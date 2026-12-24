@@ -1,6 +1,8 @@
 //! The colours views draw with: a token's value in the theme, or a colour that has no token
 //! (a terminal cell's, a city roof's). Design: `docs/ai/theming.md`.
 
+use std::sync::atomic::{AtomicPtr, Ordering};
+
 use ottospace_core::theme::{Theme, Token};
 
 /// What `rgb` takes.
@@ -8,9 +10,22 @@ pub(crate) trait Ink {
     fn hex(self) -> u32;
 }
 
+static LIVE: AtomicPtr<Theme> = AtomicPtr::new(std::ptr::null_mut());
+
 /// The theme in use, on any thread.
 pub(crate) fn theme() -> &'static Theme {
-    &Theme::DARK
+    // Null, or a theme `set` leaked: never freed, never written again.
+    unsafe { LIVE.load(Ordering::Acquire).as_ref() }.unwrap_or(&Theme::DARK)
+}
+
+/// Draws with `theme` from now on. The last one is kept, some 500 bytes: a thread may still read it.
+pub(crate) fn set(theme: Theme) {
+    LIVE.store(Box::leak(Box::new(theme)), Ordering::Release);
+}
+
+/// Which theme is in use: another after each `set`. For what keeps a colour, to make it again.
+pub(crate) fn id() -> usize {
+    theme() as *const Theme as usize
 }
 
 impl Ink for Token {

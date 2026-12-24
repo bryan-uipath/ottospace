@@ -37,10 +37,27 @@ pub fn dim(fg: u32, bg: u32) -> u32 {
     mix(16) | mix(8) | mix(0)
 }
 
+/// `hex`, a grey picked against our own ground, as far from `ground`: `0x111115` is 8 over ours, so it
+/// is 8 over any other.
+pub fn on_ground(hex: u32, ground: u32) -> u32 {
+    let ours = Theme::DARK.hex(theme::BACKGROUND);
+    [16, 8, 0].into_iter().fold(0, |out, at| {
+        let part = |hex: u32| (hex >> at & 0xff) as i32;
+        out | ((part(hex) + part(ground) - part(ours)).clamp(0, 255) as u32) << at
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::dim;
+    use super::{dim, on_ground};
     use crate::theme::{BACKGROUND, TEXT, Theme};
+
+    #[test]
+    fn a_grey_is_as_far_from_another_ground_as_from_ours() {
+        assert_eq!(on_ground(0x111115, 0x09090b), 0x111115, "ours is as it was");
+        assert_eq!(on_ground(0x111115, 0x282a36), 0x303240);
+        assert_eq!((on_ground(0, 0x09090b), on_ground(0xf0f0f0, 0x282a36)), (0, 0xffffff), "within bounds");
+    }
 
     #[test]
     fn a_query_is_answered_with_the_colours_drawn() {

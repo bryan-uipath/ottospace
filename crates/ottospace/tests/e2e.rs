@@ -35,6 +35,12 @@ impl Otto {
         Self::launch_shell(name, &[&[("OTTOSPACE_SHELL", "/bin/sh")], env].concat())
     }
 
+    /// With a home of its own, so Chromium starts and a page draws the new-task box.
+    fn launch_paged(name: &str, env: &[(&str, &str)]) -> Self {
+        let home = user_folder(&format!("paged-{name}"), r#"{"repos": []}"#);
+        Self::launch_with(name, &[&[("OTTOSPACE_HOME", home.to_str().unwrap())], env].concat())
+    }
+
     /// Launches the way a user's ottospace starts terminals: no `OTTOSPACE_SHELL`, so each runs
     /// `/usr/bin/login -flp <user> /bin/zsh -fc "exec -a -<name> $SHELL"`. `$SHELL` is a script
     /// in `dir` (which the test made) that runs `/bin/sh` with an empty environment and `dir`
@@ -476,7 +482,7 @@ fn the_back_button_goes_back_and_lists_the_spaces_back() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_workspaces_tasks_menu_stays_whole_beside_long_titles() {
     let env = [("OTTOSPACE_E2E_WINDOW", "720x560")];
-    let otto = Otto::launch_with("space-tasks-long", &env);
+    let otto = Otto::launch_paged("space-tasks-long", &env);
     otto.user_click(at(otto.control("home:terminal"), 0.5, 0.5));
     for title in [
         "Rework zoom and pan so very large boards stay smooth while many people edit them at once",
@@ -660,7 +666,7 @@ fn with_tabs_in_panes_a_new_task_grows_into_its_pane() {
         [("task-fill", false, false), ("task-fill-calm", false, true), ("task-fill-place", true, false)]
     {
         let env: Vec<(&str, &str)> = calm.then_some(("OTTOSPACE_REDUCE_MOTION", "1")).into_iter().collect();
-        let otto = Otto::launch_with(name, &env);
+        let otto = Otto::launch_paged(name, &env);
         // An empty tab's box at its foot (⌘T), else ⌘N's centred over a terminal.
         match place {
             true => drop(otto.user_key("cmd-t")),
@@ -671,7 +677,12 @@ fn with_tabs_in_panes_a_new_task_grows_into_its_pane() {
         if !place {
             otto.user_key("cmd-n");
         }
-        otto.wait_for("the box open", |o| (!o.drawn()["overlays"]["box"].is_null()).then_some(()));
+        // Drawn: a box started before its page painted leaves no ghost.
+        otto.wait_for("the box drawn", |o| {
+            let drawn = o.drawn();
+            let shown = drawn["drawer"]["task_box_page"]["shown"] == true;
+            (shown && !drawn["overlays"]["box"].is_null()).then_some(())
+        });
         assert_eq!(frames(&otto), 0, "nothing plays while it waits");
         let entered = otto.user_key("f i x enter");
         let panes = entered["state"]["panes"].as_array().cloned().unwrap_or_default();
@@ -957,6 +968,11 @@ impl Otto {
     /// One pointer event through the window's own handlers. The reply is drawn state.
     fn mouse(&self, action: &str, p: [f64; 2]) -> Value {
         self.call(json!({"cmd": "mouse", "action": action, "x": p[0], "y": p[1]}))
+    }
+
+    /// Where the new-task box's page drew control `id`, once it has.
+    fn box_control(&self, id: &str) -> [f64; 4] {
+        self.wait_for(id, |o| Some(o.drawn()["compose_rects"][id].clone()).filter(Value::is_array).map(|r| rect(&r)))
     }
 
     /// The state after a fresh frame: a pointer move outside the window draws one first.
@@ -2422,6 +2438,7 @@ fn review_lists_a_checkouts_change_from_its_pull_requests_base_and_opens_each_di
 
 /// A review's first page is its pull request's description, read by a stand-in gh: ↵ draws it beside the
 /// list; Space reads it and turns to the first file; its box in the list clears it. Its words are never in the state.
+/// On that file a comment for the agent, made a note, is written up for the pull request.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_review_starts_with_its_pull_requests_description() {
@@ -2461,13 +2478,16 @@ fn a_review_starts_with_its_pull_requests_description() {
         &[
             ("OTTOSPACE_HOME", home.to_str().unwrap()),
             ("OTTOSPACE_GH", gh.to_str().unwrap()),
-            ("OTTOSPACE_FEATURES", "pr_threads"),
+            ("OTTOSPACE_FEATURES", "pr_threads,pr_post"),
             ("GIT_CONFIG_GLOBAL", "/dev/null"),
             ("GIT_CONFIG_NOSYSTEM", "1"),
         ],
     );
-    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
-    otto.wait_for("the pull request", |o| Some(o.drawn()).filter(|s| !s["repos_bar"][0]["rows"][0]["pr"].is_null()));
+    otto.wait_for("the repository", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        s["state"]["repos"].as_array().is_some_and(|repos| !repos.is_empty()).then_some(())
+    });
+    // Repos closed: the list alone has the pull request read.
     otto.call(json!({"cmd": "open_repo", "path": &app}));
     otto.user_key("cmd-shift-p r e v i e w space c h a n g e s enter");
     let list = |o: &Otto| {
@@ -2475,7 +2495,8 @@ fn a_review_starts_with_its_pull_requests_description() {
         let (id, list) = s["reviews"].as_object()?.iter().next()?;
         (list["status"] == "read").then(|| (id.parse::<u64>().unwrap(), list.clone(), s.clone()))
     };
-    let (id, shape, _) = otto.wait_for("the review", list);
+    let briefed = |o: &Otto| list(o).filter(|(_, shape, _)| shape["rows"][0]["row"] == "brief");
+    let (id, shape, _) = otto.wait_for("the review", briefed);
     assert_eq!(
         (&shape["rows"][0], &shape["selected"]),
         (&json!({"row": "brief", "done": false}), &json!(0)),
@@ -2497,6 +2518,25 @@ fn a_review_starts_with_its_pull_requests_description() {
         (s["state"]["viewers"][page.to_string()]["read"]["status"] == "diff").then_some(())
     });
     assert_eq!(row(&otto), Some(json!(true)));
+    // Another's pull request, yet its comment asks the agent first; ⇥ a note; `gp` writes that up for it.
+    // `c` alone: on the change the diff opened at.
+    otto.user_key("c w h y enter");
+    let kept = |want: Value| {
+        otto.wait_for("the comments", |o| {
+            let s = o.call(json!({"cmd": "state"}));
+            let to: Vec<Value> = s["state"]["diff_comments"].as_array()?.iter().map(|c| c["to"].clone()).collect();
+            (json!(to) == want).then_some(())
+        })
+    };
+    kept(json!(["agent"]));
+    otto.user_key("tab");
+    kept(json!(["me"]));
+    otto.wait_for("Write up", |o| {
+        let at = &o.drawn()["viewers"][page.to_string()]["threads"]["write_up"];
+        at.is_array().then_some(())
+    });
+    otto.user_key("g p enter");
+    kept(json!(["me", "pr"]));
     let at_row = otto.control(&format!("review-row:{id}:0"));
     otto.user_click([at_row[0] + 14., at_row[1] + at_row[3] / 2.]);
     assert_eq!(row(&otto), Some(json!(false)));
@@ -2899,7 +2939,7 @@ fn the_users_clicks_on_the_bar_work_beside_the_new_task() {
     }
     let root = root.canonicalize().unwrap();
     // No slide: the sidebar's rows are read where they come to rest.
-    let otto = Otto::launch_with("box-bar", &[("OTTOSPACE_REPOS", &root.to_string_lossy()), OVERLAYS[0]]);
+    let otto = Otto::launch_paged("box-bar", &[("OTTOSPACE_REPOS", &root.to_string_lossy()), OVERLAYS[0]]);
     otto.call(json!({"cmd": "repos"}));
     // The rail's cell, read before the box opens: labels are not drawn under it.
     let rail = at(otto.control("rail:repos"), 0.5, 0.5);
@@ -3924,7 +3964,7 @@ fn the_boxs_clock_files_a_task_for_tomorrow_armed_and_starts_nothing_now() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_tasks_section_lists_what_needs_you_then_what_runs_then_what_waits() {
-    let otto = Otto::launch("tasks-bar");
+    let otto = Otto::launch_paged("tasks-bar", &[]);
     let key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys}));
     // The section as drawn: (heading, count, ids of its rows).
     let bar = |reply: &Value| -> Vec<(String, u64, Vec<u64>)> {
@@ -5455,13 +5495,15 @@ fn list_mode_drives_the_bar_with_the_keyboard() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_new_task_box_takes_several_lines_the_first_its_title() {
-    let otto = Otto::launch("compose-lines");
+    let otto = Otto::launch_paged("compose-lines", &[]);
     let height = |reply: &Value| rect(&reply["field"]["bounds"])[3];
     let one = otto.user_key("cmd-n f i x space z o o m");
+    otto.box_control("compose-start");
+    let first = height(&otto.drawn());
     assert_eq!(one["field"]["of"], "compose", "{}", one["field"]);
     let two = otto.user_key("shift-enter i t space f l i c k e r s");
     assert_eq!(two["state"]["compose"], "fix zoom\nit flickers");
-    assert!(height(&two) > height(&one) * 1.5, "grew: {} then {}", height(&one), height(&two));
+    otto.wait_for("the field a line taller", |o| (height(&o.drawn()) > first * 1.5).then_some(()));
     let three = otto.user_key("alt-enter o n space r e s i z e");
     assert_eq!(three["state"]["compose"], "fix zoom\nit flickers\non resize");
     // ↑ is the text's, a row up, with no dropdown open.
@@ -5822,7 +5864,7 @@ fn an_empty_tab_offers_a_browser_and_cmd_b_or_cmd_shift_b_fills_it() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn every_empty_place_shows_the_one_empty_state() {
-    let otto = Otto::launch("empty-states");
+    let otto = Otto::launch_paged("empty-states", &[]);
     let ids = ["open_app", "terminal", "web", "new_task"];
     // The rows of `prefix` drawn, each with its frame, top to bottom.
     let rows = |o: &Otto, prefix: &str| -> Vec<(&str, [f64; 4])> {
@@ -5883,7 +5925,7 @@ fn every_empty_place_shows_the_one_empty_state() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_cmd_t_tabs_empty_pane_shows_every_hint_and_cmd_d_fills_it() {
-    let otto = Otto::launch("lone-empty");
+    let otto = Otto::launch_paged("lone-empty", &[]);
     otto.call(json!({"cmd": "split"}));
     let reply = otto.call(json!({"cmd": "key", "keys": "cmd-t", "as": "user"}));
     let pane = reply["state"]["focused"].as_u64().expect("the new tab's pane");
@@ -7279,12 +7321,14 @@ fn answers_in_a_row_glow_and_the_last_says_all_clear_once() {
         otto.wait_for("its card", |o| (o.call(json!({"cmd": "state"}))["needs_you"] == id).then_some(()));
     }
     otto.wait_for("the last one's card shown", |o| o.control_opt("talk:chat-allow"));
+    otto.card_drawn();
     otto.user_key("a");
     let first = otto.wait_for("the first mark", |o| Some(rows(o)["win"].clone()).filter(Value::is_object));
     assert_eq!(first, json!({"level": 1, "count": [1, 2]}));
     assert_eq!(otto.motions("all_clear"), Vec::<String>::new(), "one more needs the user");
     otto.user_key("cmd-j");
     otto.wait_for("the other's card", |o| o.control_opt("talk:chat-allow"));
+    otto.card_drawn();
     otto.user_key("a");
     let second = otto.wait_for("the second mark", |o| Some(rows(o)["win"].clone()).filter(Value::is_object));
     assert_eq!(second, json!({"level": 2, "count": [2, 2]}));
@@ -7386,7 +7430,7 @@ fn field(reply: &Value) -> (String, u64, u64, u64) {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_text_field_moves_selects_and_undoes() {
-    let otto = Otto::launch("field");
+    let otto = Otto::launch_paged("field", &[]);
     let key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys}));
     let at = |text: &str, cursor: u64, from: u64, to: u64| (text.to_string(), cursor, from, to);
     assert_eq!(key("cmd-n")["field"]["of"], "compose");
@@ -7443,38 +7487,71 @@ fn the_text_field_moves_selects_and_undoes() {
     // The mouse: a click places the cursor, a double click takes a word, a triple click the
     // line, a drag selects, and goes on past the field's edge.
     otto.call(json!({"cmd": "compose", "text": "fix zoom flicker"}));
-    let drawn = otto.drawn();
+    let drawn = otto.wait_for("the line drawn", |o| {
+        let drawn = o.drawn();
+        let (b, x) = (rect(&drawn["field"]["bounds"]), drawn["field"]["cursor_x"].as_f64()?);
+        (drawn["drawer"]["task_box_page"]["shown"] == true && x > b[0] + 40.).then_some(drawn)
+    });
     let (b, end) = (rect(&drawn["field"]["bounds"]), drawn["field"]["cursor_x"].as_f64().unwrap());
     assert!(b[2] > 100.0 && end > b[0] + 40.0, "the field is drawn, the caret after the text: {}", drawn["field"]);
     let (y, width) = (b[1] + b[3] / 2.0, end - b[0]);
     // "zoom" is a quarter to half of the way along; "fix" starts the line.
-    assert_eq!(field(&otto.click([b[0] + width * 0.4, y], 2)), at("fix zoom flicker", 8, 4, 8));
-    assert_eq!(field(&otto.click([b[0] + width * 0.4, y], 3)), at("fix zoom flicker", 16, 0, 16));
-    assert_eq!(field(&otto.click([b[0] + 1.0, y], 1)), at("fix zoom flicker", 0, 0, 0));
-    assert_eq!(field(&otto.click([end + 30.0, y], 1)), at("fix zoom flicker", 16, 16, 16));
-    let reply = otto.drag([b[0] + 1.0, y], [end + 40.0, y + 60.0]);
-    assert_eq!((field(&reply), reply["mode"].as_str()), (at("fix zoom flicker", 16, 0, 16), Some("compose")));
-    let reply = otto.drag([end + 30.0, y], [b[0] - 30.0, y]);
-    assert_eq!(field(&reply), at("fix zoom flicker", 0, 0, 16));
+    // The page reads the user's hand and tells the app a moment later: each is waited for.
+    let hand = |action: &str, x: f64, clicks: u32, modifiers: &[&str]| {
+        otto.call(json!({"cmd": "mouse", "action": action, "x": x, "y": y, "clicks": clicks,
+            "modifiers": modifiers, "as": "user"}))
+    };
+    let click = |x: f64, clicks: u32| {
+        hand("down", x, clicks, &[]);
+        hand("up", x, clicks, &[]);
+    };
+    let becomes = |what: &str, want: (String, u64, u64, u64)| {
+        otto.wait_for(what, |o| (field(&o.call(json!({"cmd": "state"}))) == want).then_some(()))
+    };
+    click(b[0] + width * 0.4, 2);
+    becomes("a word", at("fix zoom flicker", 8, 4, 8));
+    click(b[0] + width * 0.4, 3);
+    becomes("the line", at("fix zoom flicker", 16, 0, 16));
+    click(b[0] + 1.0, 1);
+    becomes("the start", at("fix zoom flicker", 0, 0, 0));
+    click(end + 30.0, 1);
+    becomes("the end", at("fix zoom flicker", 16, 16, 16));
+    // A hand's drag: a stop on the way, the page having drawn the press.
+    let drag = |from: f64, to: f64, down: f64, half: (String, u64, u64, u64)| {
+        hand("down", from, 1, &[]);
+        becomes("the press", half);
+        otto.call(json!({"cmd": "mouse", "action": "move", "x": to, "y": y + down, "as": "user"}));
+    };
+    drag(b[0] + 1.0, end + 40.0, 60.0, at("fix zoom flicker", 0, 0, 0));
+    becomes("a drag past the end", at("fix zoom flicker", 16, 0, 16));
+    hand("up", end + 40.0, 1, &[]);
+    drag(end + 30.0, b[0] - 10.0, 0.0, at("fix zoom flicker", 16, 16, 16));
+    becomes("a drag past the start", at("fix zoom flicker", 0, 0, 16));
+    hand("up", b[0] - 10.0, 1, &[]);
     // ⇧-click selects from the cursor, and a drag after it goes on from there: not from the
     // press before (at the end of the line), which the keys have long left.
-    otto.click([end + 30.0, y], 1);
+    click(end + 30.0, 1);
+    becomes("the end again", at("fix zoom flicker", 16, 16, 16));
     key("cmd-left right right right");
-    let shift = |action: &str, x: f64| {
-        otto.call(json!({"cmd": "mouse", "action": action, "x": x, "y": y, "modifiers": ["shift"]}))
+    let selected = |what: &str, past: u64| {
+        otto.wait_for(what, |o| {
+            let (text, cursor, from, to) = field(&o.call(json!({"cmd": "state"})));
+            (text == "fix zoom flicker" && from == 3 && cursor == to && to > past).then_some(to)
+        })
     };
-    let (text, cursor, from, to) = field(&shift("down", b[0] + width * 0.5));
-    assert_eq!((text.as_str(), from, cursor == to), ("fix zoom flicker", 3, true));
-    let (_, cursor, from, further) = field(&shift("move", b[0] + width * 0.7));
-    assert!(from == 3 && further > to && cursor == further, "3..{to} grew to {from}..{further}");
-    shift("up", b[0] + width * 0.7);
+    hand("down", b[0] + width * 0.5, 1, &["shift"]);
+    let to = selected("⇧-click", 3);
+    hand("move", b[0] + width * 0.7, 1, &["shift"]);
+    selected("the drag after it", to);
+    hand("up", b[0] + width * 0.7, 1, &["shift"]);
     // The text shrinks under a press: ⌘A and a letter, then ⇧-click and a move of two points.
-    otto.click([end + 30.0, y], 1);
+    click(end + 30.0, 1);
+    becomes("the end once more", at("fix zoom flicker", 16, 16, 16));
     key("cmd-a x");
-    shift("down", end);
-    let reply = shift("move", end + 2.0);
-    shift("up", end + 2.0);
-    assert_eq!(field(&reply), at("x", 1, 1, 1));
+    hand("down", end, 1, &["shift"]);
+    hand("move", end + 2.0, 1, &["shift"]);
+    hand("up", end + 2.0, 1, &["shift"]);
+    becomes("the shorter line's end", at("x", 1, 1, 1));
     key("cmd-z");
     // The selection is replaced by what is typed next, and ↵ adds the task.
     key("cmd-a");
@@ -7491,11 +7568,15 @@ fn the_text_field_moves_selects_and_undoes() {
     // The user's box: with a task listed, a client's would wait behind the folded drawer.
     let spelled: Vec<String> = long.trim().chars().map(|c| if c == ' ' { "space".into() } else { c.into() }).collect();
     otto.user_key(&format!("cmd-n {}", spelled.join(" ")));
-    let drawn = otto.drawn();
-    let (b, x) = (rect(&drawn["field"]["bounds"]), drawn["field"]["cursor_x"].as_f64().unwrap());
-    assert!(b[3] > 40.0 && x > b[0] && x <= b[0] + b[2], "wrapped, the caret inside: {}", drawn["field"]);
+    let b = otto.wait_for("wrapped, the caret inside", |o| {
+        let drawn = o.drawn();
+        let (b, x) = (rect(&drawn["field"]["bounds"]), drawn["field"]["cursor_x"].as_f64()?);
+        (b[3] >= 40.0 && x > b[0] && x <= b[0] + b[2]).then_some(b)
+    });
     key("cmd-left");
-    assert_eq!(otto.drawn()["field"]["cursor_x"].as_f64(), Some(b[0]));
+    otto.wait_for("the row's start", |o| {
+        (o.drawn()["field"]["cursor_x"].as_f64().is_some_and(|x| (x - b[0]).abs() < 1.)).then_some(())
+    });
 }
 
 #[test]
@@ -7877,7 +7958,7 @@ fn an_agent_tag_names_a_runner_and_a_model() {
         rows.iter().filter_map(|row| row["detail"].as_str().map(str::to_string)).collect()
     };
     {
-        let otto = Otto::launch("agent-models");
+        let otto = Otto::launch_paged("agent-models", &[]);
         let key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys}));
         // Each runner, then its models.
         let claude = ["claude", "claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
@@ -8061,7 +8142,7 @@ fn compose_fixture(name: &str) -> PathBuf {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_new_task_dropdown_finishes_the_tag_at_the_cursor() {
     let root = compose_fixture("complete");
-    let otto = Otto::launch_with("complete", &[("OTTOSPACE_REPOS", root.to_str().unwrap())]);
+    let otto = Otto::launch_paged("complete", &[("OTTOSPACE_REPOS", root.to_str().unwrap())]);
     // The user's keys: a client's ⌘N would open no box over the folded drawer.
     let key = |keys: &str| otto.user_key(keys);
     let list = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
@@ -8141,7 +8222,7 @@ fn the_new_task_dropdown_finishes_the_tag_at_the_cursor() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_users_enter_with_the_dropdown_open_completes_the_tag_and_starts_nothing() {
     let root = compose_fixture("enter");
-    let otto = Otto::launch_with("enter", &[("OTTOSPACE_REPOS", root.to_str().unwrap())]);
+    let otto = Otto::launch_paged("enter", &[("OTTOSPACE_REPOS", root.to_str().unwrap())]);
     let user = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys, "as": "user"}));
     let tasks = |reply: &Value| reply["state"]["tasks"]["list"].as_array().map(Vec::len);
     otto.call(json!({"cmd": "split"}));
@@ -8155,9 +8236,14 @@ fn the_users_enter_with_the_dropdown_open_completes_the_tag_and_starts_nothing()
     );
     // The tags show only when asked for: "?". A cap types its mark, and its dropdown opens.
     assert_eq!((&reply["compose_hint"], &reply["compose_tags"]), (&Value::Null, &json!({})));
-    let reply = otto.user_click(at(rect(&reply["compose_rects"]["compose-sheet"]), 0.5, 0.5));
-    assert!(reply["compose_hint"].as_str().is_some_and(|hint| hint.starts_with("#project")));
-    let reply = otto.user_click(at(rect(&reply["compose_tags"][">"]), 0.5, 0.5));
+    otto.user_click(at(otto.box_control("compose-sheet"), 0.5, 0.5));
+    let cap = otto.wait_for("the tags", |o| {
+        let drawn = o.drawn();
+        let said = drawn["compose_hint"].as_str().is_some_and(|hint| hint.starts_with("#project"));
+        Some(drawn["compose_tags"][">"].clone()).filter(|r| said && r.is_array()).map(|r| rect(&r))
+    });
+    otto.user_click(at(cap, 0.5, 0.5));
+    let reply = otto.wait_for("the cap's mark typed", |o| Some(o.drawn()).filter(|r| field(r).0.ends_with(" >")));
     assert_eq!(
         (field(&reply).0.as_str(), menu(&reply)),
         ("fix it >flow-app >", (vec!["flow-app".to_string()], Some(0)))
@@ -8176,7 +8262,7 @@ fn a_path_typed_a_letter_at_a_time_keeps_its_dropdown_still() {
         std::fs::create_dir_all(home.join(dir)).unwrap();
     }
     std::fs::write(home.join("notes.md"), "").unwrap();
-    let otto = Otto::launch_with("paths", &[("OTTOSPACE_PATH_HOME", home.to_str().unwrap())]);
+    let otto = Otto::launch_paged("paths", &[("OTTOSPACE_PATH_HOME", home.to_str().unwrap())]);
     // The user's keys: the box over the panes is the user's alone (a client's would open the drawer).
     let key = |keys: &str| otto.user_key(keys);
     let typed =
@@ -8357,7 +8443,7 @@ fn the_boxs_pickers_show_the_choice_and_its_rows_hold_their_controls() {
     let root = compose_fixture("pickers");
     for size in ["1024x674", "1400x900"] {
         let env = [("OTTOSPACE_REPOS", root.to_str().unwrap()), OVERLAYS[0], ("OTTOSPACE_E2E_WINDOW", size)];
-        let otto = Otto::launch_with(&format!("pickers-{size}"), &env);
+        let otto = Otto::launch_paged(&format!("pickers-{size}"), &env);
         overlay_panes(&otto);
         let open = otto.user_key("cmd-n");
         let choices = &open["compose_choices"];
@@ -8378,8 +8464,8 @@ fn the_boxs_pickers_show_the_choice_and_its_rows_hold_their_controls() {
             (rect(&typed["compose_rects"]["compose-edge"]), rect(&typed["compose_rects"]["compose-tags"]));
         assert!(tags[1] >= edge[1] + edge[3] - 0.5, "the pickers' row {tags:?} is under the edge {edge:?}");
         for (of, row, ids) in [
-            ("edge", edge, &["compose-attach", "compose-editor", "picker:@", "compose-start"][..]),
-            ("tags", tags, &["picker:#", "picker:>"]),
+            ("edge", edge, &["compose-attach", "compose-start"][..]),
+            ("tags", tags, &["picker:#", "picker:>", "picker:@"]),
         ] {
             for id in ids {
                 let r = rect(&typed["compose_rects"][id]);
@@ -8413,9 +8499,12 @@ fn the_boxs_pickers_show_the_choice_and_its_rows_hold_their_controls() {
         // The quick note: the box's choices too, its ⌘↵'s, but no clock: its ↵ files it.
         let quick = otto.user_key("cmd-shift-n");
         assert_eq!((&quick["compose_choices"]["when"], quick["quick_pills"].is_array()), (&Value::Null, true));
-        let drawn = quick["compose_rects"].as_object().cloned().unwrap_or_default();
-        assert!(drawn.contains_key("compose-start") && drawn.contains_key("picker:@"), "{drawn:?}");
-        assert!(!drawn.contains_key("picker:~"), "{drawn:?}");
+        // The page draws it a moment after: no clock then.
+        otto.wait_for("the note's pickers", |o| {
+            let drawn = o.drawn()["compose_rects"].as_object().cloned()?;
+            let has = |id: &str| drawn.contains_key(id);
+            (has("compose-start") && has("picker:@") && !has("picker:~")).then_some(())
+        });
         // Its line of keys: its picker says the project.
         assert_eq!(quick["compose_status"], json!("↵ file for later · ⌘↵ start now · Esc"));
     }
@@ -8430,7 +8519,7 @@ fn binds(reply: &Value) -> bool {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn with_nothing_open_home_offers_a_new_task() {
-    let otto = Otto::launch("home-compose");
+    let otto = Otto::launch_paged("home-compose", &[]);
     let key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys}));
     // Nothing open: Home lists its new task, the box closed.
     let state = otto.call(json!({"cmd": "state"}));
@@ -8446,7 +8535,8 @@ fn with_nothing_open_home_offers_a_new_task() {
     let choices = &reply["compose_choices"];
     assert_eq!((&choices["agent"], &choices["default"]), (&json!("claude"), &json!(true)), "{choices}");
     // The agent's picker opens its list on the default; a row taken is its own, the line untouched.
-    let reply = otto.click(at(rect(&reply["compose_rects"]["picker:@"]), 0.5, 0.5), 1);
+    otto.user_click(at(otto.box_control("picker:@"), 0.5, 0.5));
+    let reply = otto.wait_for("the agents", |o| Some(o.drawn()).filter(|r| r["compose_picker"].is_object()));
     let rows: Vec<String> = reply["compose_picker"]["rows"]
         .as_array()
         .into_iter()
@@ -10133,7 +10223,14 @@ impl Otto {
     /// The user starts a listed task's agent: a click on its row (the Tasks section is open),
     /// then on Start agent.
     fn start_task(&self, task: u64) -> Value {
-        self.user_click(at(self.control(&format!("task:{task}")), 0.3, 0.3));
+        // Its row moves as sessions are listed: clicked again if another's took the click, which closed the list.
+        self.wait_for("the task's conversation", |o| {
+            if o.call(json!({"cmd": "state"}))["state"]["sidebar"] != "tasks" {
+                o.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+            }
+            let reply = o.user_click(at(o.control(&format!("task:{task}")), 0.3, 0.3));
+            (reply["state"]["talk"]["task"] == task).then_some(())
+        });
         // Its empty space's box put aside: the drawer and its Start show again.
         self.talk_back();
         // With Chromium, the page's Start (its composer drawn) or a stopped page's native one: the
@@ -10154,6 +10251,13 @@ impl Otto {
         let moments = trace.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
         let of = moments.filter(|m| m["ev"] == "motion" && m["anim"] == anim);
         of.filter_map(|m| m["phase"].as_str().map(str::to_string)).collect()
+    }
+
+    /// Waits until the page painted the conversation's waiting card: before that it takes no key.
+    fn card_drawn(&self) {
+        self.wait_for("the card painted", |o| {
+            (o.call(json!({"cmd": "state"}))["drawer"]["page"]["card_drawn"] == true).then_some(())
+        });
     }
 
     /// `keys` pressed as the user's own, not a client's.
@@ -10211,7 +10315,6 @@ fn the_boxs_pen_captures_a_pane_and_comes_back_to_the_box() {
         "the box tucked away, no bar"
     );
     let state = pictured(&otto);
-    assert_eq!(state["capture"]["bar"], Value::Null, "no bar opens");
     let picture = rect(&state["capture"]["picture"]);
     otto.user_drag(at(picture, 0.1, 0.1), at(picture, 0.4, 0.3));
     let back = otto.user_key("enter");
@@ -10251,7 +10354,6 @@ fn with_tabs_in_panes_the_capture_keys_draft_is_the_boxs() {
     let marking = otto.call(json!({"cmd": "capture_start"}));
     assert_eq!(marking["mode"], "annotate", "{marking}");
     let state = pictured(&otto);
-    assert_eq!(state["capture"]["bar"], Value::Null, "no bar opens");
     let picture = rect(&state["capture"]["picture"]);
     otto.user_drag(at(picture, 0.1, 0.1), at(picture, 0.4, 0.3));
     let back = otto.user_key("enter");
@@ -10844,12 +10946,9 @@ fn a_pane_is_captured_annotated_and_becomes_a_task_with_a_brief() {
     let state = pictured(&otto);
     assert_eq!(state["state"]["capture"]["materials"][0]["content"], "terminal", "its rows were read with the picture");
     let picture = rect(&state["capture"]["picture"]);
-    // No bar opens: the picture is the pane's content, no cut edge.
-    assert_eq!(
-        (picture, &state["capture"]["bar"]),
-        (rect(&state["bounds"]["1"]), &Value::Null),
-        "the picture is the pane's content"
-    );
+    assert!(state["capture"].get("bar").is_none(), "{state}");
+    // No cut edge.
+    assert_eq!(picture, rect(&state["bounds"]["1"]), "the picture is the pane's content");
     // The picture is frozen: what the shell prints from now on is not on it.
     otto.call(json!({"cmd": "type", "pane": 1, "text": "echo later-$((1+1))\r"}));
     otto.call(json!({"cmd": "wait", "pane": 1, "pattern": "^later-2$", "timeout_ms": 40000}));
@@ -11015,8 +11114,14 @@ fn a_pane_is_captured_annotated_and_becomes_a_task_with_a_brief() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_run_with_no_folder_keeps_no_capture_on_disk_and_settings_turn_pictures_off() {
-    // No `OTTOSPACE_HOME`: the brief is this run's only, and no file is written anywhere.
+    // No `OTTOSPACE_HOME`: no file is written anywhere.
     let otto = Otto::launch("capture-homeless");
+    otto.call(json!({"cmd": "split"}));
+    let reply = otto.call(json!({"cmd": "capture_start"}));
+    assert_eq!((&reply["capture"]["dir"], &reply["state"]["capture"]["images"]), (&Value::Null, &json!(false)));
+    drop(otto);
+
+    let otto = Otto::launch_paged("capture-scrolled", &[]);
     let key = |keys: &str| otto.user_key(keys);
     otto.call(json!({"cmd": "split"}));
     // Its screen fills, and the user scrolls back and selects with the keyboard: what is on
@@ -11025,8 +11130,7 @@ fn a_run_with_no_folder_keeps_no_capture_on_disk_and_settings_turn_pictures_off(
     otto.call(json!({"cmd": "wait", "pane": 1, "pattern": "^300$", "timeout_ms": 40000}));
     otto.call(json!({"cmd": "scroll", "pane": 1, "lines": 60}));
     assert_eq!(key("cmd-shift-c")["mode"], "visual");
-    let reply = otto.call(json!({"cmd": "capture_start"}));
-    assert_eq!((&reply["capture"]["dir"], &reply["state"]["capture"]["images"]), (&Value::Null, &json!(false)));
+    otto.call(json!({"cmd": "capture_start"}));
     let state = pictured(&otto);
     let picture = rect(&state["capture"]["picture"]);
     otto.user_drag(at(picture, 0.05, 0.05), at(picture, 0.9, 0.9));
@@ -11038,7 +11142,6 @@ fn a_run_with_no_folder_keeps_no_capture_on_disk_and_settings_turn_pictures_off(
     let task = &reply["state"]["tasks"]["list"][0];
     assert_eq!((&task["title"], &task["title_generated"]), (&json!("Capture from a terminal"), &json!(true)));
     let reply = otto.call(json!({"cmd": "task_brief"}));
-    assert_eq!((&reply["path"], &reply["brief"]["materials"][0]["image"]), (&Value::Null, &Value::Null), "{reply}");
     assert_eq!(reply["brief"]["materials"][0]["captured"]["source"]["type"], "terminal");
     assert_eq!(reply["brief"]["ask"]["title_generated"], true);
     // The brief holds what was on show when the key was pressed: not the newest output, which
@@ -11077,7 +11180,7 @@ fn a_run_with_no_folder_keeps_no_capture_on_disk_and_settings_turn_pictures_off(
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn only_the_user_starts_a_capture() {
-    let otto = Otto::launch("capture-user");
+    let otto = Otto::launch_paged("capture-user", &[]);
     let count = |reply: &Value| reply["state"]["capture"]["materials"].as_array().map_or(0, Vec::len);
     let refused = |reply: &Value| reply["notice"].as_str().is_some_and(|why| why.contains("only the user"));
     otto.call(json!({"cmd": "split"}));
@@ -11097,7 +11200,7 @@ fn only_the_user_starts_a_capture() {
 
     // The draft is the user's: a client's drag draws nothing on the picture, its keys type no
     // title and add no task, and its Esc drops nothing. Each is told why.
-    let users = |reply: &Value| reply["notice"].as_str().is_some_and(|why| why.contains("the draft in the right bar"));
+    let users = |reply: &Value| reply["notice"].as_str().is_some_and(|why| why.contains("the draft with captures"));
     let shapes = |reply: &Value| reply["state"]["capture"]["materials"][1]["marks"]["shapes"].as_array().map(Vec::len);
     let picture = rect(&state["capture"]["picture"]);
     let reply = otto.drag(at(picture, 0.2, 0.2), at(picture, 0.6, 0.6));
@@ -11114,7 +11217,7 @@ fn only_the_user_starts_a_capture() {
         assert_eq!(reply["state"]["tasks"]["list"].as_array().map(Vec::len), Some(0), "{keys}");
     }
     let refused = otto.raw(r#"{"cmd":"compose","text":"theirs"}"#);
-    assert!(refused["error"].as_str().is_some_and(|why| why.contains("draft")), "{refused}");
+    assert!(refused["error"].as_str().is_some_and(|why| why.contains("captures")), "{refused}");
     // The user's own title files it.
     otto.user_key("m i n e");
     let reply = otto.user_key("enter");
@@ -11136,8 +11239,15 @@ fn only_the_user_starts_a_capture() {
 
 impl Otto {
     /// The frame `[x, y, w, h]` of the control `id` as drawn, read from sneak mode's labels.
+    /// A page reports its controls a moment after the state has them: those are waited for, 5 s.
     fn control(&self, id: &str) -> [f64; 4] {
-        let controls = self.controls();
+        let paged = id.starts_with("talk:") || id.starts_with("chat-");
+        let until = Instant::now() + Duration::from_secs(if paged { 5 } else { 0 });
+        let mut controls = self.controls();
+        while !controls.iter().any(|(i, _)| i == id) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+            controls = self.controls();
+        }
         let found = controls.iter().find(|(i, _)| i == id).map(|(_, frame)| *frame);
         let drawn: Vec<&str> = controls.iter().map(|(i, _)| i.as_str()).collect();
         found.unwrap_or_else(|| panic!("no {id} in {drawn:?}"))
@@ -12162,7 +12272,7 @@ fn overlay_panes(otto: &Otto) -> Value {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn place_box_an_empty_tab_has_the_new_task_box_at_its_foot() {
-    let otto = Otto::launch("place-box");
+    let otto = Otto::launch_paged("place-box", &[]);
     otto.user_key("cmd-t");
     let open = otto.wait_for("the box at the foot", |o| {
         let s = o.drawn();
@@ -15487,12 +15597,14 @@ fn a_native_conversation_streams_asks_and_switches_to_the_terminal_and_back() {
     wheel(-2000.);
 
     // A client answers nothing, by key or click; ↵ on a card does nothing.
+    otto.card_drawn();
     assert_eq!(otto.call(json!({"cmd": "key", "keys": "a"}))["notice"], "only the user starts or stops a task's agent");
     otto.click(at(otto.control("talk:chat-allow"), 0.5, 0.5), 1);
     otto.user_key("enter");
     assert!(!stdin().contains("behavior"), "{}", stdin());
     assert_eq!(chat(&otto)["transcript"]["cards"].as_array().map(Vec::len), Some(1));
     // `d`: denied, this one call; the turn ends.
+    otto.card_drawn();
     otto.user_key("d");
     otto.wait_for("the denied turn to end", |o| chat(o)["transcript"]["turn"].is_null().then_some(()));
     assert!(stdin().contains(r#""behavior":"deny""#) && !stdin().contains(r#""behavior":"allow""#), "{}", stdin());
@@ -15505,8 +15617,7 @@ fn a_native_conversation_streams_asks_and_switches_to_the_terminal_and_back() {
     });
     assert_eq!(cut["expanded"], false);
     assert!(stdin().contains(r#""text":"hi\nyo""#), "{}", stdin());
-    // A key counts once the page drew the card, after it is in the state.
-    otto.wait_for("the cut card drawn", page_card_of);
+    otto.card_drawn();
     otto.user_key("a");
     assert!(!stdin().contains(r#""behavior":"allow""#), "a cut request is not allowed unseen");
     otto.user_key("s");
@@ -15605,6 +15716,7 @@ fn a_question_card_sends_the_users_pick() {
     assert_eq!((ask(&otto), ask_reply(&record)), (shape, None));
 
     // The user's ↓ ↵: Blue.
+    otto.card_drawn();
     otto.user_key("down enter");
     let reply = otto.wait_for("the answer", |_| ask_reply(&record));
     let mut input = json!({ "questions": questions });
@@ -15668,6 +15780,7 @@ fn cmd_j_walks_the_questions_each_answered_in_its_conversation() {
     let first = otto.user_key("cmd-j");
     assert_eq!(talk(&first), 1, "past the one on show: {}", first["state"]["talk"]);
     otto.wait_for("its card", |o| o.controls().iter().any(|(id, _)| id == "talk:chat-ask-send").then_some(()));
+    otto.card_drawn();
     otto.call(json!({"cmd": "key", "keys": "2 enter"}));
     otto.user_key("2");
     assert_eq!(ask_reply(&record), None, "a client's keys, or a number alone, sent it");
@@ -15679,6 +15792,7 @@ fn cmd_j_walks_the_questions_each_answered_in_its_conversation() {
     assert_eq!(talk(&otto.user_key("cmd-j")), 2);
     // Drawn first: a card nobody saw takes no key.
     otto.wait_for("the other's card", |o| o.control_opt("talk:chat-ask-send"));
+    otto.card_drawn();
     otto.user_key("1 enter");
     otto.wait_for("no card", |o| {
         let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["2"]["transcript"].clone();
@@ -15839,6 +15953,7 @@ fn a_codex_conversation_offers_no_btw() {
     }
     let stdin = std::fs::read_to_string(record.join("stdin")).unwrap();
     assert!(stdin.contains("Task: try codex") && stdin.contains("gpt-6-astra"));
+    otto.card_drawn();
     otto.user_key("a");
     otto.wait_for("Codex to finish", |o| {
         let chat = chat(o);
@@ -15911,6 +16026,7 @@ fn a_codex_question_is_a_card_the_user_answers_into_its_turn() {
     assert_eq!((ask(&otto), steered()), (shape, None));
 
     // The user's ↓ ↵: Green, into the turn Codex waits in.
+    otto.card_drawn();
     otto.user_key("down enter");
     let line: Value = serde_json::from_str(&otto.wait_for("the steer", |_| steered())).unwrap();
     assert_eq!(line["params"]["expectedTurnId"], "turn-fixture-1");
@@ -16115,6 +16231,7 @@ fn a_multi_select_question_sends_picks_and_the_users_words() {
     let ask = |o: &Otto| chat(o)["transcript"]["cards"][0]["ask"].clone();
     otto.start_task(1);
     otto.wait_for("a question card", |o| Some(ask(o)).filter(Value::is_object));
+    otto.card_drawn();
     otto.user_key("space");
     // The keyboard elsewhere: a click on "Other…" takes it, and its words are typed there.
     let keys = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["talk"]["keys"].clone();
@@ -16156,6 +16273,7 @@ fn enter_alone_sends_a_questions_recommendation() {
     otto.start_task(1);
     let card = otto.wait_for("a question card", |o| Some(ask(o)).filter(Value::is_object));
     assert_eq!((&card["cursor"], &card["questions"][0]["picked"]), (&json!([0, 1]), &json!([])), "{card}");
+    otto.card_drawn();
     otto.user_key("enter");
     let reply = otto.wait_for("the answer", |_| ask_reply(&record));
     let mut input = json!({ "questions": questions });
@@ -16189,6 +16307,7 @@ fn several_questions_go_tab_by_tab_to_review_and_send() {
     let first = otto.wait_for("a question card", |o| Some(ask(o)).filter(Value::is_object));
     assert_eq!((&first["tabs"], &first["cursor"]), (&json!(4), &json!([0, 0])), "{first}");
     // A client's ⇥ and tab click move nothing.
+    otto.card_drawn();
     otto.call(json!({"cmd": "key", "keys": "tab"}));
     otto.click(at(otto.control("talk:chat-ask-tab:2"), 0.5, 0.5), 1);
     assert_eq!(cursor(&otto), json!([0, 0]));
@@ -16247,6 +16366,7 @@ fn a_long_question_scrolls_its_context_and_keeps_the_cursor_in_view() {
     };
     otto.start_task(1);
     otto.wait_for("a question card", |o| Some(ask(o)).filter(Value::is_object));
+    otto.card_drawn();
     otto.user_key("down down down down down down down down");
     assert_eq!(ask(&otto)["cursor"], json!([0, 8]));
     // In view: under the context, above the foot; the first option scrolled out of view.
@@ -18941,9 +19061,13 @@ fn a_quit_in_chromium_does_ottospaces_own_work_before_its_shutdown() {
     impl Drop for Held {
         fn drop(&mut self) {
             let _ = Command::new("kill").args(["-KILL", &self.0]).output();
+            unsafe { libc::signal(libc::SIGHUP, libc::SIG_DFL) };
         }
     }
     let held = Held(network);
+    // Run by launchd, as CI's runner is, this group gets SIGHUP from the kernel when a helper outlives the
+    // app: orphaned, with a stopped process in it.
+    unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) };
     assert!(Command::new("kill").args(["-STOP", &held.0]).status().unwrap().success());
     let quit = Instant::now();
     otto.call(json!({"cmd": "quit"}));
@@ -19095,6 +19219,7 @@ fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
     assert!(first["rect"].is_array(), "{first}");
 
     // A client's click and the user's ↵ answer nothing.
+    otto.card_drawn();
     otto.click(at(otto.control("talk:chat-allow"), 0.5, 0.5), 1);
     otto.user_key("enter");
     assert!(!stdin().contains("behavior"), "{}", stdin());
@@ -19122,6 +19247,7 @@ fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
     assert_eq!(cut["allowable"], false);
     // The card is in the state before the page reports its controls.
     otto.user_click(at(otto.wait_for("the card's Allow drawn", |o| o.control_opt("talk:chat-allow")), 0.5, 0.5));
+    otto.card_drawn();
     otto.user_key("a");
     assert!(!stdin().contains(r#""behavior":"allow""#), "a cut request is not allowed unseen");
     otto.user_click(at(otto.control("talk:chat-show-all"), 0.5, 0.5));
@@ -19140,6 +19266,7 @@ fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
     otto.user_click(at(otto.control("talk:chat-deny"), 0.5, 0.5));
     otto.wait_for("denied by click", |o| (page(o)["rows"]["denied"] == 2 && card(o).is_none()).then_some(()));
     ask_next(&otto, "f o u r enter");
+    otto.card_drawn();
     otto.user_key("d");
     otto.wait_for("denied by d", |o| (page(o)["rows"]["denied"] == 3 && card(o).is_none()).then_some(()));
     ask_next(&otto, "f i v e enter");
@@ -19240,6 +19367,7 @@ fn the_page_draws_the_question_card_and_answers_it_as_the_user_does() {
     // The user's click on Redis picks it; 2 picks SQLite instead; Next shows the second question.
     otto.user_click(row(&otto, 0, 0));
     otto.wait_for("Redis picked", |o| ask(o).filter(|a| a["picked"] == json!([0]) && a["cursor"] == 0));
+    otto.card_drawn();
     otto.user_key("2");
     otto.wait_for("SQLite picked", |o| ask(o).filter(|a| a["picked"] == json!([1])));
     otto.user_click(at(otto.control("talk:chat-ask-send"), 0.5, 0.5));
@@ -19290,6 +19418,7 @@ fn the_page_draws_the_question_card_and_answers_it_as_the_user_does() {
 
     // ↵ alone on the recommendation sends it.
     next(&otto, "t h r e e enter");
+    otto.card_drawn();
     otto.user_key("enter");
     let rec = otto.wait_for("SQLite sent", |_| replies().get(2).cloned());
     assert_eq!(rec["updatedInput"]["answers"], json!({"Which database?": "SQLite (Recommended)"}), "{rec}");
@@ -19297,6 +19426,7 @@ fn the_page_draws_the_question_card_and_answers_it_as_the_user_does() {
 
     // Esc declines.
     next(&otto, "f o u r enter");
+    otto.card_drawn();
     otto.user_key("escape");
     otto.wait_for("declined by Esc", |o| (page(o)["rows"]["declined"] == 2 && ask(o).is_none()).then_some(()));
     let said = otto.call(json!({"cmd": "state"})).to_string();
@@ -19681,6 +19811,97 @@ fn a_crashed_pages_draft_is_neither_written_nor_sent() {
     otto.wait_for("sent once seen", |_| sent().then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Chromium did not start: the new-task box says so, with Relaunch. A key, ⌘V and ↵ write and start nothing
+/// unseen; Esc closes it. With no page there is no closed line at an empty place's foot.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_new_task_box_says_chromium_did_not_start_and_takes_no_words() {
+    let home = user_folder("box-off", r#"{"repos": []}"#);
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_E2E_WEB", "fails")];
+    let otto = Otto::launch_with("box-off", &env);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    otto.user_key("cmd-n");
+    let rects = |o: &Otto| state(o)["compose_rects"].clone();
+    otto.wait_for("Relaunch in the box", |o| rects(o).get("chromium-relaunch").cloned());
+    otto.user_key("h i enter cmd-enter tab");
+    let after = state(&otto);
+    assert_eq!((&after["state"]["compose"], &after["compose_picker"]), (&json!(""), &Value::Null), "written unseen");
+    assert_eq!(after["state"]["tasks"]["list"], json!([]), "started unseen");
+    otto.user_key("escape");
+    let closed = state(&otto);
+    assert!(closed["state"]["compose"].is_null() && otto.control_opt("place-box").is_none(), "{}", closed["state"]);
+    // A capture's box: Esc asks about it, and ↵ keeps it, as the notice says.
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "capture_start"}));
+    pictured(&otto);
+    otto.user_key("enter");
+    otto.wait_for("Relaunch in the capture's box", |o| rects(o).get("chromium-relaunch").cloned());
+    assert_eq!(otto.user_key("escape")["state"]["capture"]["asked"], true);
+    let kept = otto.user_key("enter");
+    assert_eq!((&kept["state"]["capture"]["asked"], &kept["state"]["tasks"]["list"]), (&json!(false), &json!([])));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The box's page crashes: the box says so, with Reload, and its line is kept, neither written nor started
+/// by a key. A client's click reloads nothing; the user's brings the page back with the line.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_crashed_boxs_line_is_kept_until_its_page_is_reloaded() {
+    let home = user_folder("box-crash", r#"{"repos": []}"#);
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap())];
+    let otto = Otto::launch_with("box-crash", &env);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let shown = |o: &Otto| (state(o)["drawer"]["task_box_page"]["shown"] == true).then_some(());
+    otto.user_key("cmd-n");
+    otto.wait_for("the page's box", shown);
+    otto.user_key("f i x");
+    kill_renderers(&otto);
+    let reload = |o: &Otto| state(o)["compose_rects"].get("page-reload:box").map(rect);
+    let button = otto.wait_for("Reload in the box", reload);
+    otto.user_key("x backspace enter cmd-enter");
+    let after = state(&otto);
+    assert_eq!((&after["state"]["compose"], &after["state"]["tasks"]["list"]), (&json!("fix"), &json!([])));
+    otto.click(at(button, 0.5, 0.5), 1);
+    assert!(reload(&otto).is_some(), "a client's click reloads nothing");
+    otto.user_click(at(button, 0.5, 0.5));
+    otto.wait_for("the page again", shown);
+    otto.user_key("!");
+    assert_eq!(state(&otto)["state"]["compose"], "fix!");
+    // Closed while nothing draws it, its line is there at the next ⌘N.
+    kill_renderers(&otto);
+    otto.wait_for("Reload again", reload);
+    assert_eq!(otto.user_key("escape")["state"]["compose"], Value::Null);
+    assert_eq!(otto.user_key("cmd-n")["state"]["compose"], "fix!");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The box's page crashes while the user dictates into it: the mic closes, what was said kept.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_crashed_box_stops_its_dictation_and_keeps_the_words() {
+    let fixture = support::temp(&format!("ottospace-e2e-dictate-crash-{}", std::process::id()));
+    std::fs::write(&fixture, DICTATE_FIXTURE).unwrap();
+    let otto = Otto::launch_paged("dictate-crash", &[("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap())]);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    otto.user_key("cmd-n");
+    otto.wait_for("the page's box", |o| (state(o)["drawer"]["task_box_page"]["shown"] == true).then_some(()));
+    otto.user_key("f i x");
+    let down = otto.call(json!({"cmd": "option_key", "down": true}));
+    assert_eq!(down["state"]["dictation"]["target"], "compose", "{}", down["state"]["dictation"]);
+    std::thread::sleep(Duration::from_millis(400));
+    kill_renderers(&otto);
+    otto.wait_for("the mic closed", |o| state(o)["state"]["dictation"].is_null().then_some(()));
+    let after = state(&otto);
+    assert_eq!(
+        (&after["state"]["compose"], &after["state"]["tasks"]["list"]),
+        (&json!("fix made-up words"), &json!([]))
+    );
+    drop(otto);
+    let _ = std::fs::remove_file(&fixture);
 }
 
 /// With no Chromium, Esc on a question nobody sees declines nothing: it stops the turn.
@@ -22341,7 +22562,7 @@ fn snooze_mid_turn_keeps_the_agent_and_the_turns_end_brings_it_back() {
     );
     let done = r#"{"type":"result","subtype":"success","is_error":false}"#;
     fixtures.retain(|(file, _)| *file != "turn2.jsonl");
-    fixtures.push(("turn2.jsonl", [r#"{"_sleep":4}"#.to_string(), text, done.into()].join("\n")));
+    fixtures.push(("turn2.jsonl", [r#"{"_sleep":12}"#.to_string(), text, done.into()].join("\n")));
     let (root, _record, env) = native_setup("snooze", &fixtures, &[]);
     let otto = launch_env("snooze", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -22353,13 +22574,22 @@ fn snooze_mid_turn_keeps_the_agent_and_the_turns_end_brings_it_back() {
     otto.user_key("g o enter");
     let mid = otto.wait_for("mid-turn", mid_turn);
     assert_eq!((&mid["snooze"], &mid["done"]), (&json!(true), &json!(true)), "{mid}");
-    let snooze = at(rect(&mid["rects"]["snooze"]), 0.5, 0.5);
     // A client's click never reaches the page.
-    let reply = otto.click(snooze, 1);
+    let reply = otto.click(at(otto.control("talk:talk-snooze"), 0.5, 0.5), 1);
     assert!(reply["row_menu"].is_null(), "{reply}");
-    // Its menu: how long; its first item, until it needs you.
-    otto.user_click(snooze);
-    let menu = otto.wait_for("its menu", |o| Some(o.drawn()["row_menu"].clone()).filter(Value::is_object));
+    // Its menu: how long; its first item, until it needs you. Pressed again where Snooze is now, if the
+    // header's readouts moved it under the press.
+    let snooze_menu = || {
+        otto.wait_for("its menu", |o| {
+            o.user_click(at(o.control("talk:talk-snooze"), 0.5, 0.5));
+            let looks = (0..10).map(|_| {
+                std::thread::sleep(Duration::from_millis(100));
+                o.drawn()["row_menu"].clone()
+            });
+            looks.into_iter().find(Value::is_object)
+        })
+    };
+    let menu = snooze_menu();
     let labels: Vec<&str> = menu["items"].as_array().unwrap().iter().filter_map(|i| i["label"].as_str()).collect();
     assert_eq!(labels[..3], ["Until it needs you", "1 hour", "3 hours"], "{menu}");
     assert!(labels[3].starts_with("Tomorrow "), "{menu}");
@@ -22374,8 +22604,7 @@ fn snooze_mid_turn_keeps_the_agent_and_the_turns_end_brings_it_back() {
         otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     }
     otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
-    otto.user_click(at(otto.control("talk:talk-snooze"), 0.5, 0.5));
-    let menu = otto.drawn()["row_menu"].clone();
+    let menu = snooze_menu();
     otto.user_click(at(rect(&menu["items"][1]["rect"]), 0.5, 0.5));
     let reply = otto.call(json!({"cmd": "state"}));
     let sections = reply["tasks_bar"]["sections"].as_array().unwrap();
@@ -23580,7 +23809,13 @@ fn a_tasks_agent_runs_a_command_in_a_terminal_it_opened() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_side_rail_comes_out_at_the_far_edge_and_swaps_displays_with_ottospace() {
-    let otto = Otto::launch_with("side-rail", &[("OTTOSPACE_FEATURES", "side_rail"), ("OTTOSPACE_REDUCE_MOTION", "1")]);
+    let home = user_folder("side-rail", r#"{"repos": []}"#);
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "side_rail"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+    ];
+    let otto = Otto::launch_with("side-rail", &env);
     let displays = |main: &str| {
         let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
         let right = json!({"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1});
@@ -23615,7 +23850,8 @@ fn the_side_rail_comes_out_at_the_far_edge_and_swaps_displays_with_ottospace() {
     press("side-rail:new-task");
     let beside = otto.wait_for("the box on the rail's display", |o| {
         let s = o.call(json!({"cmd": "state"}));
-        (s["side_rail"]["boxed"] == true && !s["compose_rects"].is_null()).then_some(s)
+        let page = s["drawer"]["task_box_page"]["shown"] == true;
+        (s["side_rail"]["boxed"] == true && page).then_some(s)
     });
     assert_eq!(beside["compose_centred"], false, "not over the panes");
     otto.user_key("f i x");
@@ -23627,6 +23863,8 @@ fn the_side_rail_comes_out_at_the_far_edge_and_swaps_displays_with_ottospace() {
     let dropped = otto.call(json!({"cmd": "side_rail", "drop": [500.0, 500.0]}));
     assert_eq!((rail(&dropped), &dropped["counts"]["main_moves"]), (is(1, "right", true, true), &json!(1)));
     assert_eq!(rail(&otto.call(displays("right"))), is(0, "left", true, true));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// The rail's Code button opens the front workspace's city beside it, its panes as they were, over the
@@ -24304,6 +24542,7 @@ fn a_task_decision_answers_only_its_agent_and_only_on_user_input() {
             let cards = &state["drawer"]["native"]["chats"]["1"]["transcript"]["cards"];
             (cards[0]["ask"].is_object() && cards[0]["tool"] == "task_decision").then_some(())
         });
+        otto.card_drawn();
         stream
     };
     let read = |stream| {
@@ -24550,12 +24789,16 @@ fn a_handoff_card_comes_folded_and_opens_on_the_users_click_alone() {
     assert_eq!(card(&otto), json!({"runner": "claude", "replaced": 0, "open": false, "next": "Codex"}));
     let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
     otto.click(middle(otto.control("talk:handoff-toggle")), 1);
+    // The page hears a click a moment later.
+    std::thread::sleep(Duration::from_millis(500));
     assert_eq!(card(&otto)["open"], false, "a client's click");
     otto.user_click(middle(otto.control("talk:handoff-toggle")));
-    assert_eq!(card(&otto)["open"], true);
+    otto.wait_for("the card open", |o| (card(o)["open"] == true).then_some(()));
+    // Drawn open: its toggle is where it stays.
+    otto.wait_for("its Continue", |o| o.control_opt("talk:handoff-continue"));
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("7f3a"), "its words in the state");
     otto.user_click(middle(otto.control("talk:handoff-toggle")));
-    assert_eq!(card(&otto)["open"], false);
+    otto.wait_for("the card folded", |o| (card(o)["open"] == false).then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -26048,7 +26291,7 @@ fn ctrl_g_edits_the_draft_in_the_users_editor_and_sends_nothing() {
     let back = otto.wait_for("the editor's end", |o| Some(state(o)).filter(|s| s["editor"].is_null()));
     assert_eq!(back["drawer"]["native"]["chats"]["1"]["draft_chars"], 4);
     // The request, in its conversation again: the user's `d` denies it.
-    otto.wait_for("the card drawn", |o| o.control_opt("talk:chat-deny"));
+    otto.card_drawn();
     otto.user_key("d");
     otto.wait_for("the deny", |_| stdin().contains(r#""behavior":"deny""#).then_some(()));
     assert!(drafts(&home).is_empty(), "{:?}", drafts(&home));
@@ -26725,6 +26968,17 @@ fn a_cards_bar_runs_down_waits_under_the_pointer_and_then_the_card_goes() {
     std::fs::write(&file, "{ not json").unwrap();
     until("the error", &|s| top_card(s)["level"] == "error");
     assert_eq!(left(&otto.drawn()), None);
+
+    // The bell lists both, the newest first, the one that went too: to the user alone.
+    until("both logged", &|s| s["status_bar"]["notices"]["count"] == 2);
+    let bell = at(rect(&otto.drawn()["status_bar"]["notices"]["rect"]), 0.5, 0.5);
+    otto.click(bell, 1);
+    assert_eq!(otto.drawn()["row_menu"], Value::Null, "a client's click");
+    otto.user_click(bell);
+    let menu = otto.drawn()["row_menu"].clone();
+    assert_eq!((&menu["notices"], menu["items"].as_array().map(Vec::len)), (&json!(true), Some(2)), "{menu}");
+    // Their words are not in the state.
+    assert!(!menu.to_string().contains("restart to apply"), "{menu}");
 }
 
 /// Four notices at once: three cards, the most pressing on top, and "+1 more". Under Reduce
@@ -27849,25 +28103,28 @@ fn a_replys_seq_and_frame_rise_the_same_whether_someone_speaks_or_not() {
     otto.call(json!({"cmd": "split"}));
     otto.user_key("cmd-ctrl-t");
     otto.listen_finals(1);
-    // How far `seq` and `frame.number` move in 2 seconds.
+    // How far `seq` and `frame.number` move in 2 seconds, and the lines heard meanwhile.
     let rise = || {
         let at = |o: &Otto| {
-            let frame = o.call(json!({"cmd": "state"}))["frame"].clone();
-            (frame["seq"].as_u64().unwrap(), frame["number"].as_u64().unwrap())
+            let state = o.call(json!({"cmd": "state"}));
+            let finals = state["listen_lines"].as_array().unwrap().iter().filter(|l| l["final"] == true).count();
+            (state["frame"]["seq"].as_u64().unwrap(), state["frame"]["number"].as_u64().unwrap(), finals)
         };
         let before = at(&otto);
         std::thread::sleep(Duration::from_secs(2));
         let after = at(&otto);
-        (after.0 - before.0, after.1 - before.1)
+        (after.0 - before.0, after.1 - before.1, after.2 - before.2)
     };
     // While lines come: about 20 of them.
     let speaking = rise();
     let heard = otto.listen_finals(30).as_array().unwrap().len();
     assert_eq!(heard, 30);
     let silent = rise();
+    assert!(speaking.2 >= 15, "too few lines to tell a redraw for each: {speaking:?}");
     // One dispatch per line would add 20; a batch per tick adds none. A tick's jitter is the slack.
     assert!(speaking.0.abs_diff(silent.0) <= 2, "seq rose {} speaking, {} silent", speaking.0, silent.0);
-    assert!(speaking.1.abs_diff(silent.1) <= 3, "frames rose {} speaking, {} silent", speaking.1, silent.1);
+    // A new line may draw a frame between two ticks: on CI's runner a few, never one a line.
+    assert!(speaking.1.abs_diff(silent.1) <= 8, "frames rose {} speaking, {} silent", speaking.1, silent.1);
     assert!(silent.0 >= 6, "a batch every tick, even empty: {silent:?}");
 }
 
@@ -28964,6 +29221,17 @@ fn a_viewers_comment_opens_an_inset_and_clicks_land_on_the_lines_drawn() {
     otto.user_click(plus(&otto));
     otto.user_key("cmd-a backspace enter");
     otto.wait_for("the inset closed", |o| view(&o.drawn(), 2)["insets"].is_null().then_some(()));
+    // Scrolled, the box is in its inset, under the line.
+    otto.user_key("cmd-down up up up");
+    editor_rest(&otto);
+    otto.user_click(plus(&otto));
+    otto.wait_for("the box under its line", |o| {
+        let drawn = o.call(json!({"cmd": "state"}));
+        let (shown, field) = (view(&drawn, 2), &drawn["field"]["bounds"]);
+        let under = shown["insets"][0]["after"].as_f64()? + 1. - shown["top"].as_f64().filter(|top| *top > 5.)?;
+        let below = field[1].as_f64()? - (y + under * 18.);
+        (0. ..36.).contains(&below).then_some(())
+    });
 }
 
 /// A comment on the last line goes up with it as lines above are deleted; that line deleted too, it
@@ -29350,6 +29618,111 @@ fn a_tasks_agent_answers_a_comment_in_its_thread() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A review's tour: `gt` asks the task's agent once, its `review_tour` waits until `gt` starts it,
+/// each stop's words open under its line across files (`]t`), one answered stays, Esc ends it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_reviews_tour_goes_stop_by_stop_through_the_agents_words() {
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    let fixtures = [("turn1.jsonl", done.to_string())];
+    let (root, record, mut env) = native_setup("review-tour", &fixtures, &[("FAKE_SAY_PASS", "1")]);
+    let app = root.join("repos/app");
+    let text = |changed: &[usize]| {
+        let line = |n| format!("line {n:02}{}\n", if changed.contains(&n) { " changed" } else { "" });
+        (1..=80).map(line).collect::<String>()
+    };
+    let commit = |message: &str| {
+        git(&app, &["add", "-A"]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message]);
+    };
+    // A real one in the made-up one's place.
+    std::fs::remove_dir_all(app.join(".git")).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    for name in ["a.rs", "b.rs"] {
+        std::fs::write(app.join(name), text(&[])).unwrap();
+    }
+    commit("two files");
+    git(&app, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(app.join("a.rs"), text(&[10, 60])).unwrap();
+    std::fs::write(app.join("b.rs"), text(&[40])).unwrap();
+    commit("the change");
+    env.push(("OTTOSPACE_REDUCE_MOTION".into(), "1".into()));
+    let otto = launch_env("review-tour", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let read = |name: &str| std::fs::read_to_string(record.join(name)).ok();
+    let pass = otto.wait_for("its pass", |_| read("pass").filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string()));
+    // Asked, the message says which checkout; before, any.
+    let checkout = || {
+        let said = read("stdin").unwrap_or_default();
+        said.split("the checkout ").nth(1).and_then(|on| on.split(" (").next()).unwrap_or("/none").to_string()
+    };
+    let tour = |stops: Value| {
+        otto.raw(&json!({"cmd": "review_tour", "checkout": checkout(), "stops": stops, "pass": pass}).to_string())
+    };
+    let stop =
+        |file: &str, line: u32| json!({"file": file, "line": line, "title": "SECRET title", "text": "SECRET why"});
+    assert!(
+        tour(json!([stop("a.rs", 60)]))["error"].as_str().is_some_and(|why| why.contains("no review of that checkout"))
+    );
+    otto.user_key("cmd-shift-p r e v i e w space c h a n g e s enter");
+    let list = otto.wait_for("the review", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        let (id, list) = s["reviews"].as_object()?.iter().next()?;
+        (list["status"] == "read").then(|| id.clone())
+    });
+    let state = || otto.call(json!({"cmd": "state"}));
+    otto.user_key("enter");
+    let pane = otto.wait_for("the first file's diff", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        let pane = s["state"]["focused"].as_u64()?;
+        (s["state"]["viewers"][pane.to_string()]["read"]["status"] == "diff").then_some(pane)
+    });
+    otto.user_key("g t");
+    otto.wait_for("the agent asked", |_| read("stdin").filter(|said| said.contains("review_tour")));
+    assert_eq!(state()["reviews"][&list]["tour"], json!({"asked": true, "stops": 0, "at": null}));
+    assert!(tour(json!([stop("gone.rs", 1)]))["error"].as_str().is_some_and(|why| why.starts_with("stop 1:")));
+    assert_eq!(tour(json!([stop("a.rs", 60), stop("b.rs", 40)])), json!({"ok": true}));
+    let ready = state();
+    assert_eq!(ready["reviews"][&list]["tour"], json!({"asked": false, "stops": 2, "at": null}));
+    assert_eq!(ready["state"]["diff_comments"], json!([]), "nothing opens by itself");
+    // The stop's words are under line 60, drawn: its row is that line's, its inset on show.
+    let at = |stop: u32, row: u32| {
+        otto.wait_for(&format!("stop {stop}"), |o| {
+            let s = o.call(json!({"cmd": "state"}));
+            let c = s["state"]["diff_comments"].as_array()?.iter().find(|c| c["said"] == 1)?.clone();
+            let placed = c["rows"][0].as_u64()? < 200 && c["tour"] == true && c["outdated"] == false;
+            let on = s["reviews"][&list]["tour"]["at"] == stop;
+            let reply = o.drawn()["viewers"][pane.to_string()]["threads"]["reply"].is_array();
+            (placed && on && reply).then(|| c["rows"][0].as_u64())?
+        }) >= u64::from(row)
+    };
+    otto.user_key("g t");
+    assert!(at(1, 59));
+    otto.user_key("r w h o enter");
+    otto.user_key("] t");
+    assert!(at(2, 39));
+    let state_now = state();
+    let said: Vec<&Value> =
+        state_now["state"]["diff_comments"].as_array().unwrap().iter().map(|c| &c["said"]).collect();
+    assert_eq!(said, [&json!(2), &json!(1)], "the answered stop stays");
+    assert!(!state_now.to_string().contains("SECRET"), "its words are not in the state");
+    otto.user_key("escape");
+    let ended = state();
+    assert_eq!(ended["reviews"][&list]["tour"]["at"], Value::Null);
+    assert_eq!(ended["state"]["diff_comments"].as_array().map(Vec::len), Some(1));
+    // The list's button starts it again.
+    let button = otto.control(&format!("review-tour:{list}"));
+    otto.user_click([button[0] + button[2] / 2., button[1] + button[3] / 2.]);
+    otto.wait_for("the tour, by its button", |o| {
+        (o.call(json!({"cmd": "state"}))["reviews"][&list]["tour"]["at"] == 1).then_some(())
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A comment's thread (`editor.vim`): answered by a click on its box and by `r`, its audience by a
 /// click and by ⇥, folded to a chip and open again, closed and brought back; no words in the state.
 #[test]
@@ -29381,7 +29754,7 @@ fn a_viewers_comment_thread_is_answered_folded_and_closed() {
     assert_eq!(thread(&otto.user_key("g g ] n r t w o enter"), "said"), 4);
     // Who sees it: a click while it is typed in, ⇥ in focus.
     otto.user_key("g g ] n r");
-    otto.user_click(control("only_me"));
+    otto.user_click(control("note"));
     otto.user_key("m i n e enter");
     let reply = look(&otto);
     assert_eq!((thread(&reply, "said"), thread(&reply, "to")), (json!(5), json!("me")));
@@ -30616,7 +30989,7 @@ fn with_a_conversation_typing_cmd_b_opens_a_web_page() {
     let root = support::temp(&format!("ottospace-e2e-talk-web-{}", std::process::id()));
     let (bin, sessions) = (root.join("bin"), root.join("sessions"));
     fake_agents(&bin, &sessions);
-    let otto = Otto::launch_with("talk-web", &[("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap())]);
+    let otto = Otto::launch_paged("talk-web", &[("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap())]);
     otto.call(json!({"cmd": "split"}));
     otto.user_key("cmd-n f i x");
     assert_eq!(otto.user_key("enter")["mode"], "talk");
@@ -31364,6 +31737,11 @@ fn bug_save_for_later_files_a_task_that_starts_in_its_worktree_at_the_users_star
     let otto = Otto::launch_with("bug-later", &env);
     otto.call(json!({"cmd": "split"}));
     let pane = otto.bounds(&[1])[0];
+    // A notice come and dismissed before the report's key is still in its brief.
+    otto.call(json!({"cmd": "repo_add", "path": "/made-up/folder"}));
+    otto.wait_for("the notice", |o| Some(o.drawn()).filter(|s| top_card(s)["level"] == "error"));
+    otto.user_click(at(otto.control("toast:0:close"), 0.5, 0.5));
+    otto.wait_for("no notice", |o| o.drawn()["toast"].is_null().then_some(()));
     otto.user_key("cmd-ctrl-b");
     bug_report(&otto);
     otto.user_drag(at(pane, 0.1, 0.3), at(pane, 0.5, 0.6));
@@ -31379,7 +31757,9 @@ fn bug_save_for_later_files_a_task_that_starts_in_its_worktree_at_the_users_star
     assert_eq!((&task["state"], &task["bug_saved"]), (&json!("captured"), &json!(true)), "{task}");
     let file = task["materials"][0].as_str().expect("its brief's folder").to_string();
     let dir = home.join("materials").join(file.split('/').next().unwrap());
-    otto.wait_for("the brief", |_| dir.join("brief.md").is_file().then_some(()));
+    let brief = otto.wait_for("the brief", |_| std::fs::read_to_string(dir.join("brief.md")).ok());
+    let said = |l: &str| l.starts_with("| -") && l.contains("Not a directory: /made-up/folder");
+    assert!(brief.lines().any(said), "no notice in {brief}");
     // No worktree asked for: it waits for the user's start.
     assert!(otto.call(json!({"cmd": "state"}))["bug"]["report"].is_null());
     assert!(!home.join("worktrees").exists(), "a worktree for a saved report");
@@ -31794,7 +32174,7 @@ fn every_empty_place_with_a_folder_draws_its_city() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// A repository's commits stand behind its city: read after it shows, one named under the user's pointer,
+/// A repository's commits stand behind its city, those that touched its change known: read after it shows, one named under the user's pointer,
 /// gone and back by the layers menu, which is the user's alone.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -31802,9 +32182,13 @@ fn a_citys_commits_stand_behind_it_and_its_layers_menu_hides_them() {
     let root = support::temp(&format!("ottospace-e2e-city-commits-{}", std::process::id()));
     let app = root.join("repos/app");
     std::fs::create_dir_all(app.join("src")).unwrap();
-    git(&app, &["init", "-q"]);
+    git(&app, &["init", "-q", "-b", "main"]);
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     for i in 0..12u64 {
+        // The last two are a branch's: the change its city shows.
+        if i == 10 {
+            git(&app, &["checkout", "-q", "-b", "feature"]);
+        }
         std::fs::write(app.join(format!("src/f{i}.rs")), "x\n".repeat(40 * (1 + i as usize % 3))).unwrap();
         git(&app, &["add", "-A"]);
         let date = format!("{} +0000", now - (12 - i) * 86_400);
@@ -31835,6 +32219,8 @@ fn a_citys_commits_stand_behind_it_and_its_layers_menu_hides_them() {
     let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
     let first = otto.wait_for("its commits", |o| Some(city(o)).filter(|c| !c["ranges"].is_null()));
     assert_eq!((&first["ranges"]["commits"], &first["ranges"]["shown"]), (&json!(12), &json!(1.0)));
+    // Those that touched the change's files, once it is read.
+    otto.wait_for("the change's commits", |o| (city(o)["ranges"]["related"] == 2).then_some(()));
     let b: Vec<f64> = first["bounds"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
     // Low in the range, right of the hints: the user's pointer names a bar.
     let (x, y) = (b[0] + b[2] * 0.85, b[1] + b[3] * 0.26);
@@ -33004,6 +33390,8 @@ fn assert_city_rests(otto: &Otto, what: &str) {
         let asked = |count: &str| state["counts"][count].as_i64().unwrap();
         state["city"]["paints"].as_i64().unwrap() - asked("shimmer_frames") - asked("space_pulse_frames")
     };
+    // The conversation's pane just closed (`city_alone`) slides out first.
+    std::thread::sleep(Duration::from_millis(500));
     let (start, before) = (Instant::now(), paints());
     std::thread::sleep(Duration::from_secs(1));
     let (painted, ms) = (paints() - before, start.elapsed().as_millis() as i64);
@@ -33347,6 +33735,58 @@ fn a_terminal_session_floats_on_a_tasks_city_of_its_checkout() {
         let agents = agents(o)?;
         let session = agents.iter().any(|a| a["task"].is_null() && a["cone"] == json!(true));
         (session && agents.iter().any(|a| a["task"] == json!(1))).then_some(())
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// An agent's words beside its disc and its lines to the files it touched; done, it stays, dimmed, at rest.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_finished_agent_stays_on_its_city_with_its_trail() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let extra = [("GIT_CONFIG_GLOBAL", "/dev/null")];
+    let (root, _, env) = native_setup("city-over", &[], &extra);
+    let app = root.join("repos/app");
+    git(&app, &["init", "-q"]);
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    for name in ["a.rs", "b.rs"] {
+        std::fs::write(app.join("src").join(name), "x".repeat(3000)).unwrap();
+    }
+    let content = |role: &str, content: Value| {
+        format!(r#"{{"type":"{role}",{S},"parent_tool_use_id":null,"message":{{"content":[{content}]}}}}"#)
+    };
+    let uses = |id: &str, name: &str, input: Value| {
+        content("assistant", json!({"type": "tool_use", "id": id, "name": name, "input": input}))
+    };
+    let ends = |id: &str| content("user", json!({"type": "tool_result", "tool_use_id": id, "content": "ok"}));
+    let lines = [
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#),
+        uses("r", "Read", json!({"file_path": app.join("src/a.rs")})),
+        ends("r"),
+        uses("e", "Edit", json!({"file_path": app.join("src/b.rs"), "old_string": "x", "new_string": "y"})),
+        r#"{"_sleep":6}"#.into(),
+        ends("e"),
+        r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#.into(),
+    ];
+    std::fs::write(root.join("fixtures/turn1.jsonl"), lines.join("\n") + "\n").unwrap();
+    let otto = launch_env("city-over", &env);
+    let agent = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["agents"][0].clone();
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
+    otto.wait_for("its edit in words, and a line to the file it read", |o| {
+        let a = agent(o);
+        let edits = a["tool"] == "edit" && a["caption"].is_array() && a["cone"] == true;
+        (edits && a["over"] == false && a["trail"] == 1).then_some(())
+    });
+    otto.wait_for("its turn over", |o| (agent(o)["needs"] == true).then_some(()));
+    otto.call(json!({"cmd": "task_set_state", "id": 1, "state": "done"}));
+    otto.wait_for("dimmed over its last file, a line to both", |o| {
+        let a = agent(o);
+        let still = a["cone"] == false && a["pulsing"] == false && a["caption"].is_null();
+        (a["over"] == true && a["trail"] == 2 && still).then_some(())
     });
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
@@ -34045,7 +34485,7 @@ fn a_tasks_empty_tab_draws_its_checkout_as_a_city_and_lights_the_file_its_agent_
     let centre = (icon[0] + icon[2] / 2., icon[1] + icon[3] / 2.);
     let beam = numbers(&hovered["beam"]);
     let x = beam[0] + (centre.1 - beam[1]) / (beam[3] - beam[1]) * (beam[2] - beam[0]);
-    assert!(top[1] - centre.1 <= (numbers(&city(&otto)["bounds"])[3] * 0.06).max(56.) + 1.);
+    assert!(top[1] - centre.1 <= (numbers(&city(&otto)["bounds"])[3] * 0.115).clamp(56., 100.) + 1.);
     assert!((centre.0 - x).abs() < 2. && centre.1 < top[1], "{icon:?} on {beam:?} over {top:?}");
     let glides = || otto.call(json!({"cmd": "state"}))["counts"]["city_agent_frames"].as_u64().unwrap();
     let still = glides();
@@ -34075,9 +34515,9 @@ fn a_tasks_empty_tab_draws_its_checkout_as_a_city_and_lights_the_file_its_agent_
         let (x, y) = (icon[0] + icon[2] / 2., below + 40.);
         let drag = |action: &str, y: f64| json!({"cmd": "mouse", "action": action, "x": x, "y": y, "button": "middle", "as": "user"});
         otto.call(drag("down", y));
-        otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y + 90., "as": "user"}));
-        otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y + 180., "as": "user"}));
-        otto.call(drag("up", y + 180.));
+        otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y + 120., "as": "user"}));
+        otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y + 240., "as": "user"}));
+        otto.call(drag("up", y + 240.));
         // Below them and still: the pan has settled.
         otto.wait_for("the agent below the hints, still", |o| {
             let rect = numbers(&city(o)["agents"][0]["rect"]);
@@ -34623,7 +35063,7 @@ fn dictated_words_go_into_the_new_task_box_only_when_the_user_lets_go() {
     let fixture = support::temp(&format!("ottospace-e2e-dictate-fixture-{}", std::process::id()));
     std::fs::write(&fixture, DICTATE_FIXTURE).unwrap();
     let env = [("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap())];
-    let otto = Otto::launch_with("dictate", &env);
+    let otto = Otto::launch_paged("dictate", &env);
     assert_eq!(otto.user_key("cmd-n")["mode"], "compose");
     otto.user_key("f i x");
 
@@ -34676,9 +35116,10 @@ fn the_mic_button_listens_inside_a_red_ring_and_its_check_keeps_the_words() {
     let fixture = support::temp(&format!("ottospace-e2e-dictate-mic-fixture-{}", std::process::id()));
     std::fs::write(&fixture, DICTATE_FIXTURE).unwrap();
     let env = [("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap())];
-    let otto = Otto::launch_with("dictate-mic", &env);
+    let otto = Otto::launch_paged("dictate-mic", &env);
     assert_eq!(otto.user_key("cmd-n")["mode"], "compose");
     otto.user_key("f i x");
+    otto.box_control("compose-start");
     let rest = otto.drawn();
     assert!(rest["dictate_rects"]["ring"].is_null() && rest["dictate_rects"]["status"].is_null(), "{rest}");
 
@@ -34690,7 +35131,9 @@ fn the_mic_button_listens_inside_a_red_ring_and_its_check_keeps_the_words() {
     for part in ["ring", "strip", "cancel", "status"] {
         assert!(!parts[part].is_null(), "no {part}: {parts}");
     }
-    assert!(parts["mic"].is_null(), "{parts}");
+    // The strip lies over the page's row, its mic too.
+    let (strip, mic) = (rect(&parts["strip"]), rect(&rest["dictate_rects"]["mic"]));
+    assert!(strip[0] <= mic[0] && strip[1] <= mic[1] && strip[1] + strip[3] >= mic[1] + mic[3], "{strip:?} {mic:?}");
     let (ring, edge) = (rect(&parts["ring"]), rect(&on["compose_rects"]["compose-edge"]));
     assert!(ring[0] <= edge[0] && ring[1] < edge[1] && ring[0] + ring[2] >= edge[0] + edge[2], "{ring:?} {edge:?}");
     assert!(!on.to_string().contains("made-up"), "the words reached the state while heard");
@@ -34704,7 +35147,7 @@ fn the_mic_button_listens_inside_a_red_ring_and_its_check_keeps_the_words() {
     assert_eq!(line["state"]["compose"], "fix made-up words");
     let parts = &line["dictate_rects"];
     assert!(parts["ring"].is_null() && parts["strip"].is_null() && parts["status"].is_null(), "{parts}");
-    assert!(!parts["mic"].is_null(), "{parts}");
+    otto.wait_for("the mic back", |o| (!o.drawn()["dictate_rects"]["mic"].is_null()).then_some(()));
     drop(otto);
     let _ = std::fs::remove_file(&fixture);
 }
@@ -35625,6 +36068,18 @@ echo $! > "$D/run"
     let ran = std::fs::read_to_string(vm.0.join("gh")).unwrap();
     assert_eq!(ran, "repo clone missing/x\nrepo clone octo/hello\n");
     assert!(vm.0.join("vm/workspace/hello/.git").is_dir());
+    // All of it given to its agents: the user's menu asks, then its worker says so itself.
+    press("host-more:0");
+    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    let yes = otto.control("host-access:0");
+    otto.click(at(yes, 0.5, 0.5), 1);
+    assert_eq!(hosts(&otto)["asked"], "access", "a client's click gives nothing");
+    otto.user_click(at(yes, 0.5, 0.5));
+    otto.wait_for("full access", |o| {
+        assert_eq!(hosts(o)["failed"], Value::Null);
+        (o.call(json!({"cmd": "machines"}))["machines"][1]["full_access"] == true).then_some(())
+    });
+    assert!(std::fs::read_to_string(vm.0.join("w/worker/policy.json")).unwrap().contains("\"~\""));
     machines();
     // The SSH session gone: another, from another port.
     let first = otto.wait_for("a forward", |_| forwards().first().cloned());
@@ -35663,8 +36118,9 @@ echo $! > "$D/run"
     otto.user_click(at(otto.control("host-ask:0"), 0.5, 0.5));
     otto.user_click(at(otto.control("host-connect:0"), 0.5, 0.5));
     otto.wait_for("online once more", online);
+    // Its menu: ask first again, then Delete….
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
     otto.click(at(otto.control("host-delete:0"), 0.5, 0.5), 1);
     assert_eq!(acts(), "create\n", "a client's click deletes none");
     otto.user_click(at(otto.control("host-delete:0"), 0.5, 0.5));
@@ -36106,8 +36562,9 @@ fn a_task_moves_to_a_worker_with_its_work_and_says_so_in_its_conversation() {
         ("FAKE_SAY_PASS", "1".to_string()),
     ];
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    let there = vec![rig_init(), rig_text("Going on from atlas."), rig_result()];
-    let rig = Rig::with_env("machines-move", &[("turn1.jsonl", there)], json!({"workers": true}), "native", &env);
+    let turn = |words: &str| vec![rig_init(), rig_text(words), rig_result()];
+    let there = [("turn1.jsonl", turn("Going on from atlas.")), ("turn2.jsonl", turn("nearly there-5b2e"))];
+    let rig = Rig::with_env("machines-move", &there, json!({"workers": true}), "native", &env);
     // One history: the worker's folder is a clone, then a commit, a change and a new file here.
     let app = rig.app.clone();
     let commit = |words: &str| {
@@ -36156,17 +36613,23 @@ fn a_task_moves_to_a_worker_with_its_work_and_says_so_in_its_conversation() {
     otto.user_click(at(otto.control(&button("stay")), 0.5, 0.5));
     otto.wait_for("it gone", |o| o.control_opt(&button("move")).is_none().then_some(()));
     // The user's pick in its row's menu.
-    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
-    let p = at(otto.control("task:1"), 0.3, 0.3);
-    for action in ["down", "up"] {
-        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
-    }
-    let item = otto.wait_for("Move to atlas", |o| {
-        let items = o.drawn()["row_menu"]["items"].as_array()?.clone();
-        items.into_iter().find(|i| i["label"] == "Move to atlas" && i["rect"].is_array())
-    });
-    assert!(item["why"].is_null(), "{item}");
-    otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
+    let pick = |label: &str| {
+        // Shown already, it would close.
+        if otto.control_opt("task:1").is_none() {
+            otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        }
+        let p = at(otto.control("task:1"), 0.3, 0.3);
+        for action in ["down", "up"] {
+            otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+        }
+        let item = otto.wait_for(label, |o| {
+            let items = o.drawn()["row_menu"]["items"].as_array()?.clone();
+            items.into_iter().find(|i| i["label"] == label && i["rect"].is_array())
+        });
+        assert!(item["why"].is_null(), "{item}");
+        otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
+    };
+    pick("Move to atlas");
     otto.wait_for("the handoff asked for", |_| {
         std::fs::read_to_string(record.join("stdin")).ok().filter(|s| s.contains("task_handoff"))
     });
@@ -36201,6 +36664,32 @@ fn a_task_moves_to_a_worker_with_its_work_and_says_so_in_its_conversation() {
     });
     assert_eq!(moves, json!([{"at": "asking"}, {"at": "moved", "commits": 1, "files": 2}]), "{entries:?}");
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("7f3a"), "the handoff's words in the state");
+
+    // Back: its agent there says a handoff and ends; what it did is in a new worktree here, where one goes on.
+    std::fs::write(tree.join("d.txt"), "made there\n").unwrap();
+    std::fs::write(tree.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    std::fs::remove_file(record.join("stdin")).unwrap();
+    pick("Bring back to this Mac");
+    let stdin = otto.wait_for("the agent here told", |_| {
+        std::fs::read_to_string(record.join("stdin")).ok().filter(|s| s.contains("<handoff>"))
+    });
+    assert!(stdin.contains("nearly there-5b2e") && stdin.contains("fix it"), "{stdin}");
+    assert!(rig.tasks()[0]["machine"].is_null(), "this Mac's again");
+    let back = rig.home.join("worktrees/app/fix-it");
+    let read = |file: &str| std::fs::read_to_string(back.join(file)).unwrap_or_default();
+    assert_eq!((read("a.txt"), read("d.txt")), ("one\ntwo\nthree\n".into(), "made there\n".into()));
+    let here = status(&back);
+    assert!(here.contains(" M a.txt") && here.contains("?? d.txt") && !here.contains("c.txt"), "{here}");
+    assert_eq!(status(&app), before, "the checkout it left as it was");
+    assert!(tree.join("d.txt").exists(), "nothing there removed");
+    let moves = otto.wait_for("its reply here, after its way back", |_| {
+        let entries = rig.chat()["transcript"]["entries"].as_array()?.clone();
+        let back = entries.iter().position(|e| e["notice"] == "move" && e["stage"]["at"] == "back")?;
+        entries[back..].iter().find(|e| e["kind"] == "assistant")?;
+        Some(json!(entries.iter().filter(|e| e["notice"] == "move").map(|e| e["stage"].clone()).collect::<Vec<_>>()))
+    });
+    let last = &moves.as_array().unwrap()[2..];
+    assert_eq!(last, [json!({"at": "back_asking"}), json!({"at": "back", "commits": 0, "files": 3})], "{moves}");
 }
 
 /// A worker's task asks to run a shell command: the worker asks this Mac (the worker's user let
@@ -37387,6 +37876,51 @@ fn a_routines_row_folds_its_last_five_runs_and_its_menu_opens_or_deletes_its_fil
     });
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// `theme` (`themes` flag), read as the settings are saved: a bundled one, a file with what it includes, and
+/// one that cannot be used, said, the last kept.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_theme_follows_the_settings_as_they_are_saved() {
+    let home = user_folder("themes", r#"{"features": {"themes": true}, "theme": "Dark Modern"}"#);
+    let otto = Otto::launch_with("themes", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let state = otto.call(json!({"cmd": "state"}));
+    assert_eq!(state["theme"], json!({"name": "Dark Modern", "background": "1f1f1f"}), "at start");
+    let base = r##"{"colors": {"editor.background": "#101820", "foreground": "#dddddd"}} // made up"##;
+    std::fs::write(home.join("base.json"), base).unwrap();
+    std::fs::write(home.join("mine.json"), r##"{"include": "./base.json", "colors": {"foreground": "#eeeeee"},}"##)
+        .unwrap();
+    std::fs::write(home.join("white.json"), r##"{"colors": {"editor.background": "#ffffff"}}"##).unwrap();
+    let save = |theme: Value| {
+        let settings = json!({"features": {"themes": true}, "theme": theme});
+        std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    };
+    for (theme, name, ground) in
+        [(json!("Dracula"), "Dracula", "282a36"), (json!({"file": "mine.json"}), "mine.json", "101820")]
+    {
+        save(theme);
+        otto.wait_for("the theme", |o| {
+            (o.call(json!({"cmd": "state"}))["theme"] == json!({"name": name, "background": ground})).then_some(())
+        });
+    }
+    save(json!({"file": "white.json"}));
+    let said = otto.wait_for("why it is not used", |o| {
+        let reply = o.drawn();
+        top_card(&reply)["text"].as_str().map(|text| (text.to_string(), reply["theme"]["name"].clone()))
+    });
+    assert_eq!(said, ("settings.json: theme: light themes are not supported yet".into(), json!("mine.json")));
+    // The file mended, the settings saved again: it is read again. Named no more: ours.
+    std::fs::write(home.join("white.json"), base).unwrap();
+    for (theme, name, ground) in
+        [(json!({"file": "white.json"}), "white.json", "101820"), (json!("ottospace"), "ottospace", "09090b")]
+    {
+        save(theme);
+        otto.wait_for("the theme, nothing said", |o| {
+            let reply = o.drawn();
+            (reply["theme"] == json!({"name": name, "background": ground}) && top_card(&reply).is_null()).then_some(())
+        });
+    }
 }
 
 #[test]

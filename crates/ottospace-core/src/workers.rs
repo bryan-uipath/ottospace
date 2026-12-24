@@ -73,7 +73,7 @@ impl Job {
     /// Whether it is taken up again under its id after a quit: the worker may have it, or its
     /// `Start` waits.
     pub fn resumes(&self) -> bool {
-        self.stage != JobState::Gone && !self.stopped
+        !matches!(self.stage, JobState::Gone | JobState::Ended) && !self.stopped
     }
 }
 
@@ -93,6 +93,18 @@ pub struct Moved {
     pub work: Work,
     pub commits: usize,
     pub files: usize,
+}
+
+/// A task's work back here, in a new worktree at `path` in `root`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Back {
+    pub path: String,
+    pub branch: String,
+    pub root: String,
+    pub commits: usize,
+    pub files: usize,
+    /// What an agent here loads by itself (hooks, settings) that its changes reach: none starts unasked then.
+    pub loads: Vec<String>,
 }
 
 /// The most a worker's agent is told (`told_len`): one argument there, and all of a Windows command
@@ -159,6 +171,8 @@ pub enum JobState {
     Running,
     /// The worker has none: it refused it, or its job list lacks it.
     Gone,
+    /// It ran there and ended: its work is there still (*Bring back*).
+    Ended,
 }
 
 impl JobState {
@@ -190,6 +204,9 @@ pub enum State {
 /// A link lost this long ago (ms) is offline, not reconnecting.
 pub const RECONNECTING: u64 = 60_000;
 
+/// The alias of a machine's home folder, granted with all of the machine (*Full access*): what a task with no
+/// repository runs in. No folder's own alias can be it.
+pub const HOME_ALIAS: &str = "~";
 /// The most aliases a worker's `Hello` is taken for.
 pub const MAX_ALIASES: usize = 64;
 
@@ -217,6 +234,10 @@ pub struct Worker {
     pub host: Option<crate::hosts::HostId>,
     /// It takes a started task's work (`Hello.version`).
     pub moves: bool,
+    /// It gives a job's work back.
+    pub gives: bool,
+    /// Its user gave agents all of it: a task may name no repository (`HOME_ALIAS`).
+    pub full: bool,
 }
 
 impl Worker {
@@ -345,7 +366,10 @@ pub enum Said {
         policy_rev: u64,
         offline_limit: u64,
         moves: bool,
+        gives: bool,
         limits: bool,
+        /// Agents there may do anything (*Full access*).
+        full: bool,
     },
     Vitals(Vitals),
 }
@@ -373,15 +397,23 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
         (_, Origin::Worker(_)) => Some(WORKERS_OWN),
         (Action::WorkerSaid { .. }, _) => Some(WORKERS_ALONE),
         (
-            Action::WorkerPaired { .. } | Action::TaskMachine { .. } | Action::RunHere { .. } | Action::TaskMove { .. },
+            Action::WorkerPaired { .. }
+            | Action::TaskMachine { .. }
+            | Action::RunHere { .. }
+            | Action::TaskMove { .. }
+            | Action::TaskBack { .. },
             Origin::User,
         ) => None,
         (
-            Action::WorkerPaired { .. } | Action::TaskMachine { .. } | Action::RunHere { .. } | Action::TaskMove { .. },
+            Action::WorkerPaired { .. }
+            | Action::TaskMachine { .. }
+            | Action::RunHere { .. }
+            | Action::TaskMove { .. }
+            | Action::TaskBack { .. },
             _,
         ) => Some(USERS_ALONE),
-        (Action::WorkerLost { .. } | Action::WorkSent { .. }, Origin::System) => None,
-        (Action::WorkSent { .. }, _) => Some(WORK_ALONE),
+        (Action::WorkerLost { .. } | Action::WorkSent { .. } | Action::WorkBack { .. }, Origin::System) => None,
+        (Action::WorkSent { .. } | Action::WorkBack { .. }, _) => Some(WORK_ALONE),
         (Action::WorkerLost { .. }, _) => Some(SHELLS_ALONE),
         (
             Action::MachinesPair
@@ -481,7 +513,7 @@ pub struct Choice {
 impl Worker {
     /// Whether it shares a folder named `alias`, whatever the case.
     pub fn shares(&self, alias: &str) -> bool {
-        self.aliases.iter().any(|a| a.eq_ignore_ascii_case(alias))
+        self.aliases.iter().any(|a| a.eq_ignore_ascii_case(alias)) || (self.full && alias == HOME_ALIAS)
     }
 }
 
@@ -499,6 +531,7 @@ pub fn unfit(worker: &Worker, ask: &Ask) -> Option<String> {
     let runner = ask.runner.unwrap_or(RunnerId::DEFAULT);
     match ask.alias {
         _ if unrun(worker, runner).is_some() => unrun(worker, runner),
+        None if worker.full => None,
         None => Some("needs a repository".into()),
         Some(alias) if !worker.shares(alias) => Some(format!("has no {alias}")),
         Some(_) => None,
@@ -531,6 +564,7 @@ pub fn suggest(workers: &[Worker], ask: &Ask) -> Choice {
         return match workers.iter().find(|w| w.name.eq_ignore_ascii_case(tag)) {
             Some(w) => match unfit(w, ask) {
                 Some(why) => here(Some(format!("{} {why}", w.name))),
+                None if w.link == Link::Up && ask.alias.is_none() => to(w, "in its home folder".into()),
                 None if w.link == Link::Up => to(w, "tagged".into()),
                 None => to(w, "tagged; waits for it".into()),
             },
@@ -590,6 +624,9 @@ pub struct Listed {
     pub state: &'static str,
     /// The folders a task may run in, by name: a worker's shared aliases; this Mac's repositories.
     pub folders: Vec<String>,
+    /// A worker whose user gave agents all of it: a task there may name no folder.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub full_access: bool,
     /// This Mac: every runner ottospace has, not checked installed; a worker: those it said.
     pub runners: Vec<&'static str>,
     /// Its tasks running: here, an agent; on a worker, a job it has (or may: unanswered).
@@ -663,6 +700,8 @@ mod tests {
             vitals: None,
             offline_limit: 0,
             moves: true,
+            gives: true,
+            full: false,
             limits: false,
             host: None,
         }

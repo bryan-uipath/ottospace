@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::agents;
+use crate::theme::{self, Theme, Token};
 
 /// The most routines listed, and the most files that did not read: a folder is input.
 pub const MAX_ROUTINES: usize = 200;
@@ -791,6 +792,40 @@ border-radius:10px;font-size:12px;background:var(--raised)}.chip.err{background:
 .chip.warn{background:var(--warn-bg);color:var(--warn)}.chip.ok{background:var(--ok-bg);color:var(--ok)}\
 .chip.info{background:var(--info-bg);color:var(--info)}summary{cursor:pointer;color:var(--muted)}";
 
+/// `REPORT_CSS`'s colours that are a theme's, and theirs.
+const REPORT_INKS: [(&str, Token); 9] = {
+    let info = theme::notice(crate::notice::Level::Info);
+    [
+        ("bg", theme::BACKGROUND),
+        ("line", theme::BORDER),
+        ("fg", theme::TEXT),
+        ("muted", theme::MUTED),
+        ("link", info),
+        ("ok", theme::DONE),
+        ("warn", theme::WARNING),
+        ("err", theme::ERROR),
+        ("info", info),
+    ]
+};
+
+/// A marked report's variables in `theme`'s colours, over its own; none in ours, which it is written in.
+/// Values are numbers printed: no text of a theme's file.
+pub fn report_vars(theme: &Theme) -> String {
+    if *theme == Theme::DARK {
+        return String::new();
+    }
+    let ground = theme.hex(theme::BACKGROUND);
+    let var = |name: String, hex: u32| format!("--{name}:#{hex:06x}!important;");
+    let inks = REPORT_INKS.map(|(name, token)| {
+        let hex = theme.hex(token);
+        // A state's chip has a fill, most of the way to the ground.
+        let fill = matches!(name, "ok" | "warn" | "err" | "info")
+            .then(|| var(format!("{name}-bg"), crate::strata::mix(hex, ground, 0.85)));
+        var(name.into(), hex) + &fill.unwrap_or_default()
+    });
+    format!(":root{{{}}}", inks.concat())
+}
+
 impl Routine {
     /// Its name as its row says it, under its repository's heading: `ci`, not `/code/app/ci`.
     pub fn label(&self) -> &str {
@@ -969,15 +1004,23 @@ mod tests {
         assert!(told.contains(REPORT_CSS) && REPORT_CSS.contains("--bg:#09090b"), "{told}");
         assert!(REPORT_CSS.starts_with(REPORT_MARK), "a report in it is drawn clear");
         // Its colours are the UI's (`theme`): a change there changes reports too.
-        use crate::theme::{BACKGROUND, BORDER, DONE, ERROR, MUTED, TEXT, Theme, WARNING, notice};
-        let info = notice(crate::notice::Level::Info);
-        for (var, colour) in [("bg", BACKGROUND), ("line", BORDER), ("fg", TEXT), ("muted", MUTED), ("err", ERROR)]
-            .into_iter()
-            .chain([("ok", DONE), ("warn", WARNING), ("info", info), ("link", info)])
-        {
+        for (var, colour) in REPORT_INKS {
             assert!(REPORT_CSS.contains(&format!("--{var}:#{:06x}", Theme::DARK.hex(colour))), "--{var}");
         }
         assert!(told.ends_with("Made up."), "the routine's body still comes last");
+    }
+
+    #[test]
+    fn a_reports_colours_are_the_themes_and_its_own_in_ours() {
+        assert_eq!(report_vars(&Theme::DARK), "", "it is written in them");
+        let text = r##"{"colors": {"editor.background": "#101820", "foreground": "#eeeeee"}}"##;
+        let vars = report_vars(&crate::theme_vscode::read(|_| Ok(text.into())).unwrap());
+        assert!(vars.contains("--bg:#101820!important;") && vars.contains("--fg:#eeeeee!important;"), "{vars}");
+        // Every colour of the sheet is given, but its veil.
+        let root = REPORT_CSS.split('}').next().unwrap();
+        for name in root.split("--").skip(2).filter_map(|var| var.split(':').next()).filter(|name| *name != "raised") {
+            assert!(vars.contains(&format!("--{name}:")), "--{name}");
+        }
     }
 
     fn event(name: &str) -> Routine {

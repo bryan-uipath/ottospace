@@ -274,6 +274,13 @@ fn offer(git: &Git, head: &str) -> Result<Vec<String>, String> {
     Ok(line.lines().chain(theirs.lines().filter_map(|l| l.strip_prefix("commit "))).map(String::from).collect())
 }
 
+/// The commits the checkout at `dir` may have in common with the other side: what a `Fetch` names.
+pub fn commits(dir: &Path) -> Result<Vec<String>, String> {
+    let git = Git::of(dir, WITHIN);
+    let head = git.head().ok_or("its folder is not a git repository with a commit")?;
+    offer(&git, &head)
+}
+
 /// What the other side lacks, packed, and how many of its commits that is. `has`: its answer to
 /// `offer`: untrusted, so only what was offered counts.
 pub fn pack(dir: &Path, work: &Snapshot, has: &[String]) -> Result<(Vec<u8>, usize), String> {

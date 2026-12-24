@@ -64,6 +64,8 @@ pub(crate) struct Panel {
     /// Every key pressed in it, caught before ottospace's bindings: ⌘Q meant for the app under it
     /// never quits ottospace.
     intercept: Option<gpui::Subscription>,
+    /// The theme it was drawn with (`look::id`).
+    theme: usize,
 }
 
 impl Panel {
@@ -104,6 +106,8 @@ impl Panel {
             return;
         };
         let moved = self.frame != Some(frame);
+        // Another theme: drawn again, whatever it shows.
+        let redraw = redraw | (std::mem::replace(&mut self.theme, crate::look::id()) != crate::look::id());
         self.frame = Some(frame);
         match self.handle {
             Some(handle) if moved || redraw => {

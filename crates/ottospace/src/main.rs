@@ -204,6 +204,7 @@ mod task_names;
 mod task_times;
 mod terminal;
 mod text_runs;
+mod themes;
 mod toast;
 mod trace;
 mod typing;
@@ -666,7 +667,6 @@ impl AssetSource for Assets {
             "icons/robot.svg" => Some(include_bytes!("../assets/icons/robot.svg")),
             "icons/accessibility.svg" => Some(include_bytes!("../assets/icons/accessibility.svg")),
             "icons/home.svg" => Some(include_bytes!("../assets/icons/home.svg")),
-            "icons/mic.svg" => Some(include_bytes!("../assets/icons/mic.svg")),
             "icons/pen.svg" => Some(include_bytes!("../assets/icons/pen.svg")),
             "icons/workbook.svg" => Some(include_bytes!("../assets/icons/workbook.svg")),
             "icons/tasks.svg" => Some(include_bytes!("../assets/icons/tasks.svg")),
@@ -685,6 +685,7 @@ impl AssetSource for Assets {
             "icons/agents.svg" => Some(include_bytes!("../assets/icons/agents.svg")),
             "icons/changes.svg" => Some(include_bytes!("../assets/icons/changes.svg")),
             "icons/calendar.svg" => Some(include_bytes!("../assets/icons/calendar.svg")),
+            "icons/bell.svg" => Some(include_bytes!("../assets/icons/bell.svg")),
             "icons/coffee.svg" => Some(include_bytes!("../assets/icons/coffee.svg")),
             "icons/coffee-off.svg" => Some(include_bytes!("../assets/icons/coffee-off.svg")),
             "icons/folder.svg" => Some(include_bytes!("../assets/icons/folder.svg")),
@@ -693,7 +694,6 @@ impl AssetSource for Assets {
             "icons/split-down.svg" => Some(include_bytes!("../assets/icons/split-down.svg")),
             "icons/plus.svg" => Some(include_bytes!("../assets/icons/plus.svg")),
             "icons/go.svg" => Some(include_bytes!("../assets/icons/go.svg")),
-            "icons/editor.svg" => Some(include_bytes!("../assets/icons/editor.svg")),
             "icons/fill-expand.svg" => Some(include_bytes!("../assets/icons/fill-expand.svg")),
             "icons/fill-collapse.svg" => Some(include_bytes!("../assets/icons/fill-collapse.svg")),
             "icons/pull-back.svg" => Some(include_bytes!("../assets/icons/pull-back.svg")),
@@ -1000,7 +1000,7 @@ enum Mark {
     ViewerPlus(PaneId),
     /// The comment tray's Send (0), × (1) and Undo (2): a test run's `viewers[n].tray`.
     CommentTray(u8),
-    /// A thread's foot in focus: Reply, Collapse, Close; typed, Agent and Only me; and all of that foot.
+    /// A thread's foot in focus: Reply, Collapse, Close; typed, Agent and Note; and all of that foot.
     ThreadFoot(u8),
     ThreadTyped,
     /// A folded thread's chip.
@@ -1342,11 +1342,10 @@ struct Workspace {
     inspector_field: field::Shared,
     slot_field: field::Shared,
     btw_field: field::Shared,
-    /// What is held of each capture of the draft in the bar, by its number.
+    /// What is held of each capture the box holds, by its number.
     shots: HashMap<u32, collect::Shot>,
-    /// Where the picture being annotated and the right bar were last drawn.
+    /// Where the picture being annotated was last drawn.
     annotate_at: Rc<Cell<Bounds<Pixels>>>,
-    bar_at: Rc<Cell<Bounds<Pixels>>>,
     /// Briefs of tasks, as added in this run or read from their folders.
     briefs: HashMap<TaskId, collect::Shown>,
     /// The folders whose brief could not be read: not tried again in this run.
@@ -2322,6 +2321,7 @@ impl Workspace {
         if let Some(text) = config::get().home.as_ref().map(|_| config::settings_text().unwrap_or_default()) {
             let effects = model.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
             // Use the read matching the stamp, falling back to startup's valid keys on a parse error.
+            themes::carry_out(&mut model, &effects);
             let settings = effects.iter().find_map(|effect| match effect {
                 Effect::ApplySettings { settings } => Some(settings.as_ref()),
                 _ => None,
@@ -2389,7 +2389,6 @@ impl Workspace {
             btw_field: field::Shared::default(),
             shots: HashMap::new(),
             annotate_at: Rc::default(),
-            bar_at: Rc::default(),
             briefs: HashMap::new(),
             no_brief: Default::default(),
             pending: Vec::new(),
@@ -2801,6 +2800,7 @@ impl Workspace {
             return Vec::new();
         }
         // Nothing writes or sends a draft the user cannot see.
+        let action = if origin == Origin::User { self.box_unseen_as(action) } else { action };
         if origin == Origin::User && self.draft_unseen(&action) {
             return Vec::new();
         }
@@ -2947,6 +2947,7 @@ impl Workspace {
         }
         // What an effect dispatches in turn (a picked app's pane, a label's control) has the same sender.
         self.with_origin(origin, |this| this.carry_out(&effects, window, cx));
+        self.log_notices();
         // Before the next request: a key it types goes to a program already told it has the focus.
         self.tell_focus(cx);
         cx.notify();
@@ -3327,10 +3328,20 @@ impl Workspace {
                     self.workers.hosts.act(Ask::Create(provider.clone()), by.clone());
                 }
                 Effect::HostDelete { host, by } => self.workers.hosts.act(Ask::Delete(host.clone()), by.clone()),
+                Effect::HostAccess { host, full } => {
+                    if let Some(provider) = self.model.workers_reach.providers.get(&host.provider) {
+                        self.workers.hosts.access(host.clone(), *full, provider.clone());
+                    }
+                }
                 Effect::HostConnect { host } => self.host_connect(host.clone(), window, cx),
                 Effect::WorkerJobDrop(task) => self.workers.jobs.drop_task(*task),
                 Effect::WorkSend { task, worker, alias, dir, name } => {
                     self.work_send((*task, *worker), (alias, dir, name), window, cx);
+                }
+                Effect::WorkFetch { task, worker, job, dir, repo, root, name } => {
+                    let (task, worker, listed) = (*task, *worker, self.model.repos.clone());
+                    let [job, dir, repo, root, name] = [job, dir, repo, root, name].map(String::clone);
+                    self.work_fetch(workers::back::Ask { task, worker, job, dir, repo, root, name, listed });
                 }
                 Effect::OpenWeb { url } => match std::env::var_os("OTTOSPACE_E2E") {
                     Some(_) => self.link_opens += 1,
@@ -3540,6 +3551,9 @@ impl Workspace {
                     }
                 }
                 Effect::Clip { text } => self.copy_text(text.clone(), None, Verb::Copied, cx),
+                Effect::ApplyTheme { .. } | Effect::ReadThemeFile { .. } => {
+                    self.theme_effects(std::slice::from_ref(effect))
+                }
                 Effect::ApplySettings { settings } => {
                     self.apply_features(settings);
                     apply_display_sync(window, settings.developer.display_sync());
@@ -4533,7 +4547,7 @@ impl Workspace {
                     self.compose_attach(&paths, Origin::Socket, window, cx);
                     None
                 }
-                // A draft in the bar has the line: this text has no box to go to.
+                // The box holds captures: this text has no box to go to.
                 Request::Compose { .. } if self.model.capture.is_some() => {
                     failure = Some(ottospace_core::capture_model::DRAFT_OPEN.into());
                     None
@@ -4957,6 +4971,19 @@ impl Workspace {
                     let _ = reply.send(why.map_or(serde_json::json!({ "ok": true }).to_string(), control::error));
                     continue;
                 }
+                Request::ReviewTour { checkout, stops } => {
+                    let Caller::Task(task) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error("review_tour requires a live task pass"));
+                        continue;
+                    };
+                    let why = self.model.tour_refused(task, &checkout, &stops);
+                    if why.is_none() {
+                        self.dispatch(Action::TourOffered { task, checkout, stops }, Origin::Socket, window, cx);
+                    }
+                    let ok = serde_json::json!({ "ok": true }).to_string();
+                    let _ = reply.send(why.map_or(ok, |why| control::error(&why)));
+                    continue;
+                }
                 Request::Handoff { id } => {
                     let message = match self.model.handoff_task(id, self.caller(pass.as_ref())) {
                         Err(why) => control::error(why),
@@ -5344,6 +5371,8 @@ impl Workspace {
                         continue;
                     };
                     let mut seen = ottospace_core::settings::for_clients(&text);
+                    let wrong = self.model.settings_wrong().into_iter().map(Into::into);
+                    seen["wrong"].as_array_mut().map(|all| all.extend(wrong));
                     seen["ok"] = true.into();
                     seen["proposable"] = ottospace_core::setting_ask::PROPOSABLE.as_slice().into();
                     let _ = reply.send(seen.to_string());
@@ -6371,9 +6400,8 @@ impl Workspace {
             // True once what the tags of the line in the new-task box may name has been read:
             // they are read on another thread, a moment after the line changes.
             "compose_read": self.model.compose_read(),
-            // Where the new-task box is: `drawer` (its new-task state), `bar` (the title of the
-            // draft being collected), or null while it is closed.
-            "compose_host": self.model.compose_host(),
+            // Where the new-task box is: `drawer`, or null while it is closed.
+            "compose_host": self.model.compose.as_ref().map(|_| "drawer"),
             // The user's box is drawn centred over the dimmed panes, not in the drawer.
             "compose_centred": self.model.compose_centred(),
             "compose_placed": self.model.compose_placed(),
@@ -6607,8 +6635,6 @@ impl Workspace {
             "compose_rects": std::env::var_os("OTTOSPACE_E2E").filter(|_| self.model.compose.is_some()).map(|_| {
                 let ids = [
                     "compose-attach",
-                    "compose-pen",
-                    "compose-editor",
                     "compose-sheet",
                     "compose-edge",
                     "compose-tags",
@@ -6623,11 +6649,14 @@ impl Workspace {
                     "picker:&",
                     "picker:…",
                     "compose-comment",
+                    // Its notice's, while nothing draws it.
+                    "page-reload:box",
+                    "chromium-relaunch",
                     "attached-off:0",
                     "attached-off:1",
                     "attached-off:2",
                 ];
-                let ids = ids.into_iter().map(str::to_string).chain(["pick:worktree".to_string()]);
+                let ids = ids.into_iter().map(str::to_string);
                 let mut drawn = ids.filter_map(|id| Some((id.clone(), rect(self.controls.bounds(&id)?)))).collect::<BTreeMap<_, _>>();
                 // The open picker's list.
                 if self.model.picker_menu().is_some() {
@@ -6740,7 +6769,7 @@ impl Workspace {
             // Test runs only: each scroll area laid out (not a terminal), also one that fits, and which of its edges
             // fade (`top`, `bottom`; the tab row's `left`, `right`). Null outside a test run.
             "overflow": std::env::var_os("OTTOSPACE_E2E").map(|_| self.bars.overflow()),
-            // The capture key, and what was drawn of the draft or the brief in the right bar.
+            // The capture key, and what was drawn of the draft or the brief.
             "capture": self.capture_snapshot(),
             // The bug button (`icon`), the report being made (`report`: its marks with their
             // comments, what has the keyboard), the rects blanked, and the picture's size in pixels.
@@ -6759,6 +6788,11 @@ impl Workspace {
             // `rect` and its Join's, never its title), the agents (`text`, `rect`), and how many
             // steps they were shortened (`shrink`, 0 to 8).
             "status_bar": self.status_snapshot(),
+            // Test runs only: the theme in use, and the ground everything is drawn on.
+            "theme": std::env::var_os("OTTOSPACE_E2E").is_some().then(|| serde_json::json!({
+                "name": self.model.theme_name(),
+                "background": format!("{:06x}", look::hex(theme::BACKGROUND)),
+            })),
             // Frames drawn (`number`), actions dispatched (`seq`) and how many of them the last
             // frame drew (`drawn`); `waited_ms`: how long a test run's reply waited for that frame.
             // `window`: the window's number, for `screencapture -l`.
@@ -9119,8 +9153,8 @@ impl Workspace {
 
     /// Pull requests: asked for while the Repos section is open (`prs::due`), the Tasks section's
     /// tasks' repositories while it is (its rows' marks), else the open chat's repository's (its
-    /// header's mark) or the open Changes section's, and what gh said, to the core. `"repos_prs": "off"`: none
-    /// read, and none shown.
+    /// header's mark) or the open Changes section's, and a review list's on show; what gh said, to the
+    /// core. `"repos_prs": "off"`: none read, and none shown.
     fn tick_prs(&mut self, window: &Window, cx: &mut Context<Self>) {
         let setting = config::live().repos_prs.unwrap_or_default();
         if setting == ottospace_core::prs::Setting::Off {
@@ -9145,10 +9179,14 @@ impl Workspace {
         let tasks = self.model.sidebar() == Some(Section::Tasks);
         let worked = if tasks { self.model.worked_checkouts() } else { Default::default() };
         let worked_in = |repo: &Repo| repo.checkouts().iter().any(|c| worked.contains(c.path.as_str()));
-        let wanted = |repo: &&Repo| listed || chat == Some(repo.path.as_str()) || worked_in(repo);
+        let reviewed = self.model.repos.iter().filter(|repo| self.model.reviews_repo(repo));
+        let reviewed: Vec<String> = reviewed.map(|repo| repo.path.clone()).collect();
+        let wanted = |repo: &&Repo| {
+            listed || chat == Some(repo.path.as_str()) || worked_in(repo) || reviewed.contains(&repo.path)
+        };
         let repos = self.model.repos.iter().filter(wanted).map(|repo| (repo.path.clone(), checkouts(repo))).collect();
         let chat = chat.map(String::from);
-        self.prs.ask(listed, chat.as_deref(), repos, now_ms());
+        self.prs.ask(listed, chat.as_deref(), reviewed, repos, now_ms());
         let reads: Vec<prs::Read> = self.prs.reads.try_iter().collect();
         for prs::Read { repo, result } in reads {
             match result {
@@ -9904,26 +9942,12 @@ impl Workspace {
         for (at, (pending, card)) in row.pending.iter().zip(cards.into_iter().flatten()).enumerate() {
             let (glyph, words, count) = match (pending, card.ask.as_ref()) {
                 (Pending::Question { shown, of }, Some(form)) => {
-                    // The question itself, as the card shows it in bold.
                     let text =
                         form.questions.get(shown.saturating_sub(1)).map(|q| q.question.text()).unwrap_or_default();
-                    let question = match conversation::question_blocks(text).1 {
-                        Some(asked) => markdown::plain(std::slice::from_ref(&asked)),
-                        None => text.to_string(),
-                    };
                     let count = (*of > 1).then(|| format!("{shown} of {of}"));
-                    ("?", ottospace_core::transcript::clean(&question), count)
+                    ("?", conversation::asked(text), count)
                 }
-                _ => {
-                    // A command as it would run (`command: git push`); any other request, its tool
-                    // and label (`Edit · auth.rs`), whose payload is JSON or a change's kind.
-                    let first = card.detail.text().lines().next().unwrap_or_default();
-                    let words = match first.strip_prefix("command: ") {
-                        Some(command) => format!("Wants to run: {}", ottospace_core::transcript::clean(command)),
-                        None => format!("Wants to use {} · {}", card.tool, card.label),
-                    };
-                    ("⚠", words, None)
-                }
+                _ => ("⚠", card.wants(), None),
             };
             // One line; spaces inside kept as they are: `rm 'a  b'` names that file.
             let words = words.replace(['\n', '\r', '\t'], " ");
@@ -10741,7 +10765,7 @@ impl Workspace {
                     ),
             )
             .children(line);
-        // Once its picture is taken. Until then the pane draws as ever, beside the bar.
+        // Once its picture is taken. Until then the pane draws as ever.
         let taken = |material: &&ottospace_core::capture::Material| self.shots.contains_key(&material.n);
         let annotated = self.model.annotated().filter(|material| material.pane == Some(id)).filter(taken);
         let content = if let Some(material) = annotated {
@@ -12054,6 +12078,7 @@ Open the conversation (⌘⇧R)"
             .children(segments.pages)
             .child(div().flex_none().w(px(1.)).h(px(14.)).bg(rgb(theme::BORDER)))
             .child(segments.agents)
+            .child(segments.notices)
             .child(segments.awake)
             .child(segments.apps)
             // Over the words too.
