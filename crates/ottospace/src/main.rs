@@ -137,6 +137,7 @@ mod home;
 mod inspector;
 mod key_use;
 mod keycaps;
+mod keychain;
 mod layout_file;
 mod listen;
 mod listen_file;
@@ -643,6 +644,7 @@ impl AssetSource for Assets {
             "icons/tool-file.svg" => Some(include_bytes!("../assets/icons/tool-file.svg")),
             "icons/tool-read.svg" => Some(include_bytes!("../assets/icons/tool-read.svg")),
             "icons/tool-edit.svg" => Some(include_bytes!("../assets/icons/tool-edit.svg")),
+            "icons/search.svg" => Some(include_bytes!("../assets/icons/search.svg")),
             "icons/tool-search.svg" => Some(include_bytes!("../assets/icons/tool-search.svg")),
             "icons/tool-shell.svg" => Some(include_bytes!("../assets/icons/tool-shell.svg")),
             "icons/tool-web.svg" => Some(include_bytes!("../assets/icons/tool-web.svg")),
@@ -686,6 +688,7 @@ impl AssetSource for Assets {
             "icons/agents.svg" => Some(include_bytes!("../assets/icons/agents.svg")),
             "icons/changes.svg" => Some(include_bytes!("../assets/icons/changes.svg")),
             "icons/calendar.svg" => Some(include_bytes!("../assets/icons/calendar.svg")),
+            "icons/bell.svg" => Some(include_bytes!("../assets/icons/bell.svg")),
             "icons/coffee.svg" => Some(include_bytes!("../assets/icons/coffee.svg")),
             "icons/coffee-off.svg" => Some(include_bytes!("../assets/icons/coffee-off.svg")),
             "icons/folder.svg" => Some(include_bytes!("../assets/icons/folder.svg")),
@@ -1476,6 +1479,8 @@ struct Workspace {
     /// once it has held for one look, so a file an editor is still writing is not.
     settings_looked: Option<config::Stamp>,
     settings_read: Option<config::Stamp>,
+    /// The installed themes being listed (`list_themes`).
+    themes_list: Option<gpui::Task<()>>,
     /// False: the tasks folder could not be read, so nothing is written to it.
     keeping: bool,
     /// The last task that could not be written, until a write of it succeeds.
@@ -2564,6 +2569,7 @@ impl Workspace {
             notice,
             settings_looked: settings_read,
             settings_read,
+            themes_list: None,
             keeping,
             unsaved: None,
             task_store,
@@ -2949,6 +2955,7 @@ impl Workspace {
         }
         // What an effect dispatches in turn (a picked app's pane, a label's control) has the same sender.
         self.with_origin(origin, |this| this.carry_out(&effects, window, cx));
+        self.log_notices();
         // Before the next request: a key it types goes to a program already told it has the focus.
         self.tell_focus(cx);
         cx.notify();
@@ -3552,7 +3559,8 @@ impl Workspace {
                     }
                 }
                 Effect::Clip { text } => self.copy_text(text.clone(), None, Verb::Copied, cx),
-                Effect::ApplyTheme { .. } | Effect::ReadThemeFile { .. } => {
+                Effect::ListThemes => self.list_themes(window, cx),
+                Effect::ApplyTheme { .. } | Effect::ReadTheme { .. } => {
                     self.theme_effects(std::slice::from_ref(effect))
                 }
                 Effect::ApplySettings { settings } => {
@@ -6216,6 +6224,10 @@ impl Workspace {
         // Home's own tab, after all the others, is no tab of the bar: `tabs` leaves it out, and
         // `active` is null while Home is on show.
         let mut model = serde_json::to_value(&self.model).unwrap_or_default();
+        // What the user types in Go to may be an address with a token (`Model::field_hidden`).
+        if self.model.palette.as_ref().is_some_and(|palette| palette.goto.is_some()) {
+            model["palette"]["query"] = "".into();
+        }
         let bar = self.model.bar_tabs();
         if let Some(tabs) = model.get_mut("tabs").and_then(serde_json::Value::as_array_mut) {
             tabs.truncate(bar);
@@ -9769,7 +9781,7 @@ impl Workspace {
         div().flex_1().min_h_0().flex().flex_col().child(list).children(footer)
     }
 
-    /// A task's row: its badge (where it works, `task_glyph`) with the state dot, title (`P1` before it when urgent) and one fact
+    /// A task's row: its badge (where it works, `task_glyph`) with the state dot, title (its priority before it unless P3) and one fact
     /// at the right (its pull request's mark, else an age); while its agent works, a muted line of what it does. The rest is in its hover
     /// card. Hover (or list mode's selection) shows Snooze and Done; on a done task, Clear.
     fn task_row(&self, row: TaskRow, at: usize, cx: &Context<Self>) -> AnyElement {
@@ -12040,6 +12052,7 @@ Open the conversation (⌘⇧R)"
             .children(segments.pages)
             .child(div().flex_none().w(px(1.)).h(px(14.)).bg(rgb(theme::BORDER)))
             .child(segments.agents)
+            .child(segments.notices)
             .child(segments.awake)
             .child(segments.apps)
             // Over the words too.
@@ -12060,10 +12073,16 @@ fn terminal_title(cwd: Option<&str>, program: Option<&str>, home: Option<&str>) 
 
 /// A task's priority and title (its name: the user's, or with `named`, `task_names` on, the summarizer's), as cells of a row.
 fn task_title_cells(task: &Task, named: bool) -> impl Iterator<Item = Div> {
-    // Only P1 is said: the other priorities are on the card.
-    let priority = (task.priority == 1).then(|| div().flex_none().text_xs().text_color(rgb(theme::ERROR)).child("P1"));
-    let title = task.shown_name(named);
-    priority.into_iter().chain([cut_text(title.to_string()).flex_1()])
+    // P1 in red, P2 in plain text; P3, the default, unsaid; lower ones dimmed, title too.
+    let color = match task.priority {
+        1 => Some(theme::ERROR),
+        2 => Some(theme::TEXT),
+        3 => None,
+        _ => Some(theme::MUTED),
+    };
+    let label = color.map(|c| div().flex_none().text_xs().text_color(rgb(c)).child(format!("P{}", task.priority)));
+    let title = cut_text(task.shown_name(named).to_string()).flex_1();
+    label.into_iter().chain([title.when(task.priority > 3, |d| d.text_color(rgb(theme::MUTED)))])
 }
 
 /// A task's tags as a cell at the end of its row, no wider than `width`. No tags: no cell.

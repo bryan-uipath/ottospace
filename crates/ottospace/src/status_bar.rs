@@ -203,6 +203,7 @@ pub struct Segments {
     pub meeting: Option<Stateful<Div>>,
     pub pages: Option<Stateful<Div>>,
     pub agents: Stateful<Div>,
+    pub notices: Stateful<Div>,
     pub awake: Stateful<Div>,
     pub apps: Stateful<Div>,
     pub fit: Fit,
@@ -351,13 +352,13 @@ impl Workspace {
             limits_fuller: limits_width(LimitsForm::Fuller),
         };
         // The bar's padding, the gaps between what it holds and the line before the agents.
-        let shown = 4 + usize::from(place.is_some()) + usize::from(meeting.is_some()) + 1;
+        let shown = 5 + usize::from(place.is_some()) + usize::from(meeting.is_some()) + 1;
         // The pages agents use behind: never left out, so its room is taken first.
         let pages = self.pages_text();
         let middle = middle + pages.as_ref().map_or(0., |text| width(window, text) + ICON + GAP);
-        // The load's gap is in its width: it may be left out. So is the time left; the cup and the
-        // robot are not.
-        let room = f32::from(window.viewport_size().width) - 16. - GAP * (shown - 1) as f32 - 1. - middle - 24.;
+        // The load's gap is in its width: it may be left out. So is the time left; the bell, the cup
+        // and the robot are not.
+        let room = f32::from(window.viewport_size().width) - 16. - GAP * (shown - 1) as f32 - 1. - middle - 36.;
         let fit = status_bar::fit(room, widths);
         Segments {
             limits: limits.map(|shown| self.limits_segment(&shown, fit.limits)),
@@ -366,6 +367,7 @@ impl Workspace {
             meeting: meeting.map(|meeting| self.meeting_segment(&meeting, fit.meeting_short, cx)),
             pages: pages.map(|text| self.pages_segment(text, cx)),
             agents: self.agents_segment(agents, fit.agents_short, cx),
+            notices: self.notices_segment(cx),
             awake: self.awake_segment(left.filter(|_| !fit.awake_left_hidden), cx),
             apps: self.apps_segment(cx),
             fit,
@@ -630,6 +632,21 @@ impl Workspace {
             .on_click(cx.listener(|this, _, window, cx| this.click_status("awake", window, cx)))
     }
 
+    /// The bell: the notices said before. No badge: it asks for nothing. Dimmed while there are none.
+    fn notices_segment(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let none = self.model.notice_log.past().next().is_none();
+        div()
+            .id("status-notices")
+            .relative()
+            .flex_none()
+            .cursor_pointer()
+            .when(none, |d| d.opacity(0.45))
+            .child(svg().path("icons/bell.svg").size(px(12.)).text_color(rgb(theme::MUTED)))
+            .child(self.controls.mark("status:notices"))
+            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Past notices".into()))))
+            .on_click(cx.listener(|this, _, window, cx| this.click_status("notices", window, cx)))
+    }
+
     /// The robot: the apps agents may use on the desktop. Lit while any is granted; a click opens
     /// their levels.
     fn apps_segment(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -670,6 +687,7 @@ impl Workspace {
                 self.dispatch(Action::Tick { now: now_ms() }, ottospace_core::Origin::System, window, cx);
                 self.open_row_menu(MenuOf::Awake, false, window, cx)
             }
+            "notices" => self.show_notices(false, window, cx),
             "apps" => self.open_row_menu(MenuOf::DesktopApps, false, window, cx),
             _ => {}
         }
@@ -731,6 +749,11 @@ impl Workspace {
                 "rect": self.controls.bounds("status:apps").map(crate::rect),
                 "granted": self.model.desktop_granted(),
             },
+            // The bell, in a test run: how many past notices there are, never their words.
+            "notices": test.then(|| serde_json::json!({
+                "rect": self.controls.bounds("status:notices").map(crate::rect),
+                "count": self.model.notice_log.past().count(),
+            })),
             // Stay awake's ☕: what holds, and a timed On's time left as drawn.
             "awake": serde_json::json!({
                 "rect": self.controls.bounds("status:awake").map(crate::rect),

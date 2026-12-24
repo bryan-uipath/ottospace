@@ -107,6 +107,8 @@ pub enum Item {
     Awake(crate::awake::Pick),
     /// A row of a city's layers menu.
     CityLayer(crate::city_layers::Pick),
+    /// A notice said before, by its number (`notice::Log`): ↵ copies its words.
+    Notice(u32),
     /// A task of the space's `▾`: its conversation in front, its workspace on show.
     Task(crate::tasks::TaskId),
     /// An agent's ⋯ in the Agents section: its colour, a place in `theme::IDENTITY`.
@@ -224,6 +226,7 @@ impl Item {
             Item::LocalForget => "local_forget",
             Item::Awake(_) => "awake",
             Item::CityLayer(_) => "city_layer",
+            Item::Notice(_) => "notice",
             Item::Task(_) => "task",
             Item::AgentColour(_) => "agent_colour",
             Item::Persona(_) => "agent",
@@ -293,6 +296,7 @@ impl Item {
             Item::LocalForget => "Ask Again About Local Access",
             Item::Awake(_) => "Stay awake",
             Item::CityLayer(_) => "Layer",
+            Item::Notice(_) => "Notice",
             Item::Task(_) => "Task",
             Item::AgentColour(_) => "Colour",
             Item::Persona(_) => "Agent",
@@ -354,6 +358,8 @@ pub enum MenuOf {
     Awake,
     /// The layers button of the city an empty place draws.
     CityLayers(crate::model::city::At),
+    /// The status bar's bell: the notices said before (`notice::Log`).
+    Notices,
     /// A space's `· 3 ▾` on the top row: its tasks, to put one in front.
     SpaceTasks(Owner),
     /// The top row's ‹: the spaces back, nearest first.
@@ -506,6 +512,7 @@ impl Model {
             MenuOf::RowSnooze(_) => &[],
             MenuOf::Awake => return crate::awake::PICKS.map(Item::Awake).to_vec(),
             MenuOf::CityLayers(_) => return crate::city_layers::PICKS.map(Item::CityLayer).to_vec(),
+            MenuOf::Notices => return self.notice_log.listed().map(Item::Notice).collect(),
             MenuOf::DesktopApps => return (0..self.desktop.listed.len() as u16).map(Item::DesktopApp).collect(),
             MenuOf::DesktopApp(_) => return Level::ALL.map(Item::Grant).to_vec(),
             MenuOf::SpaceTasks(of) => return self.space_picks(of).into_iter().map(Item::Task).collect(),
@@ -669,6 +676,7 @@ impl Model {
             }
             Item::Awake(pick) => self.awake.label(pick, self.now, self.agents().working, self.awake_due()),
             Item::CityLayer(pick) => self.city_layers.label(pick),
+            Item::Notice(n) => self.notice_log.get(n).map(|past| past.line(&self.zone)).unwrap_or_default(),
             // Its name and level: `Slack · See`.
             Item::DesktopApp(at) => self
                 .desktop
@@ -765,7 +773,7 @@ impl Model {
             | MenuOf::Back
             | MenuOf::Awake => true,
             MenuOf::CityLayers(at) => self.empty_places().contains(at) && self.city_at(*at).is_some(),
-            MenuOf::DesktopApps | MenuOf::DesktopApp(_) => true,
+            MenuOf::DesktopApps | MenuOf::DesktopApp(_) | MenuOf::Notices => true,
             // A link is not the model's: it may be open over whatever drew it.
             MenuOf::Link(..) => true,
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
@@ -801,6 +809,9 @@ impl Model {
         let open = self.row_menu.take().is_some_and(|menu| menu.row == row);
         if row == MenuOf::DesktopApps {
             self.desktop.listed = self.desktop_apps();
+        }
+        if row == MenuOf::Notices {
+            self.notice_log.list();
         }
         let listed = self.menu_there(&row);
         let selected = match row {
@@ -923,6 +934,9 @@ impl Model {
                 return Some(Action::RowSnooze { id: *id, until: self.snooze_at(*how)? });
             }
             (MenuOf::ChangesPr, Item::Pr(number)) => return Some(Action::ChangesPr { number: Some(*number) }),
+            (MenuOf::Notices, Item::Notice(n)) => {
+                return Some(Action::CopyPath { path: self.notice_log.get(*n)?.notice.text.clone() });
+            }
             (MenuOf::Awake, Item::Awake(pick)) => return Some(self.awake.action(*pick, at)),
             (MenuOf::CityLayers(_), Item::CityLayer(pick)) => {
                 return Some(Action::CityLayers { layers: self.city_layers.picked(*pick) });
@@ -1140,6 +1154,8 @@ impl Model {
             Action::TaskMove { task, to } => drop(self.task_move(task, to, effects)),
             Action::TaskBack { task } => self.task_back(task, effects),
             action @ Action::HostAsk { .. } => self.worker_act(action, effects),
+            // A past notice's words, whole.
+            Action::CopyPath { path } => effects.push(crate::model::Effect::Clip { text: path }),
             _ => {}
         }
     }

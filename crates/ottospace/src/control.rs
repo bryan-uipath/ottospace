@@ -908,7 +908,8 @@ pub enum Request {
         windows: Vec<crate::comment::FixtureWindow>,
     },
     /// For tests (`test_refusal`): the user's hand in comment mode: `{"at": [x, y]}` (global
-    /// points), `{"key": "up"}` (`escape`, `up`, `down`), `{"click": "left"}` (`right` ends).
+    /// points), `{"key": "up"}` (`escape`, `up`, `down`), `{"click": "left"}` (`right` ends),
+    /// `{"press": [x, y]}` and `{"release": [x, y]}` (between them `at` draws a box).
     /// Outside a test run only the user points, sizes and takes a block.
     CommentInput {
         input: crate::comment::Input,
