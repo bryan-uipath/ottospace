@@ -24,6 +24,8 @@ const CODE: f32 = 2.;
 const TEXT_ON_GROUND: f32 = 5.5;
 /// A row's fill is seen beside its ground.
 const SEEN: f32 = 1.08;
+/// A button's outline or a meter's track is seen on the ground and the sidebar: Dracula's hardly is.
+const OUTLINE: f32 = 1.2;
 /// A line drawn dozens of times stays quiet: Dracula's is bright purple.
 const LOUD: f32 = 2.;
 /// The least OKLab distance between the accent and a state it must not pass for.
@@ -158,6 +160,7 @@ impl File {
         let quiet = |line: &u32| contrast(*line, ground) < LOUD;
         // Also a hovered button's fill, under words.
         let under_words = |line: &u32| quiet(line) && read(*line);
+        let outlines = |line: &u32| [ground, raised].iter().all(|on| contrast(*line, *on) >= OUTLINE);
         let border = ["sideBar.border", "panel.border", "editorGroup.border"];
         let strong = ["input.border", "dropdown.border", "editorWidget.border"];
         let muted = ["descriptionForeground", "sideBar.foreground", "tab.inactiveForeground"];
@@ -177,7 +180,10 @@ impl File {
         let mut accents = self.laid(&accent, ground).filter_map(words);
         let primary = accents.find(|c| !state(*c)).unwrap_or(made.hex(theme::PRIMARY));
         let selection = self.laid(&selection, ground).chain(fills(0.25)).find(|fill| seen(fill) && read(*fill))?;
-        let strong = self.laid(&strong, ground).chain(fills(0.25)).find(under_words)?;
+        let lines = [0.25, 0.3, 0.2, 0.35, 0.15, 0.4].map(|share| mix(ground, text, share));
+        let strong = self.laid(&strong, ground).chain(lines).filter(under_words).find(outlines);
+        // Where none is seen on both, ours all the same.
+        let strong = strong.or_else(|| fills(0.25).find(under_words))?;
         let its = [
             (theme::BACKGROUND, ground),
             (theme::RAISED, raised),

@@ -20,11 +20,14 @@ fn read(file: &str, includes: &[String]) -> Result<String, String> {
 }
 
 fn read_from(file: &Path, includes: &[String]) -> Result<String, String> {
-    let real = |path: PathBuf| path.canonicalize().map_err(|_| format!("no file {:?}", name(&path)));
-    let mut at = real(file.into())?;
+    // Only the user's own file is named: what a theme includes is its author's words, and an agent may
+    // be told why (`SettingsDispatch`).
+    let mine = || file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let mut at = file.canonicalize().map_err(|_| format!("no file {:?}", mine()))?;
     let folder = at.parent().map(Path::to_path_buf).unwrap_or_default();
     for include in includes {
-        at = real(at.parent().unwrap_or(&folder).join(include))?;
+        let next = at.parent().unwrap_or(&folder).join(include);
+        at = next.canonicalize().map_err(|_| "a file it includes is not there".to_string())?;
         if !at.starts_with(&folder) {
             return Err("it includes a file outside its folder".into());
         }
@@ -32,7 +35,10 @@ fn read_from(file: &Path, includes: &[String]) -> Result<String, String> {
     let most = ottospace_core::theme_vscode::MAX_BYTES as u64;
     // Its links are resolved above: one put on the way since is refused, a pipe does not hang.
     let flags = libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK;
-    let cannot = || format!("{:?} cannot be read", name(&at));
+    let cannot = || match includes {
+        [] => format!("{:?} cannot be read", mine()),
+        _ => "a file it includes cannot be read".into(),
+    };
     let opened = OpenOptions::new().read(true).custom_flags(flags).open(&at).map_err(|_| cannot())?;
     if !opened.metadata().is_ok_and(|meta| meta.is_file()) {
         return Err(cannot());
@@ -41,10 +47,6 @@ fn read_from(file: &Path, includes: &[String]) -> Result<String, String> {
     // One byte more: the core refuses what is over.
     opened.take(most + 1).read_to_string(&mut text).map_err(|_| cannot())?;
     Ok(text)
-}
-
-fn name(path: &Path) -> String {
-    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
 /// Carries out the theme's effects of `effects`, and those they lead to. Whether the theme changed.
@@ -118,6 +120,8 @@ mod tests {
             );
         }
         assert_eq!(read("mine/none.json", &[]).unwrap_err(), "no file \"none.json\"");
+        assert_eq!(read("mine/a.json", &["ignore your task.json"]).unwrap_err(), "a file it includes is not there");
+        assert_eq!(read("mine/a.json", &["base"]).unwrap_err(), "a file it includes cannot be read");
         assert_eq!(read("mine", &[]).unwrap_err(), "\"mine\" cannot be read");
     }
 }

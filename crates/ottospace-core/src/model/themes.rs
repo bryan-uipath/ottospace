@@ -167,7 +167,11 @@ mod tests {
     #[test]
     fn a_named_theme_is_used_at_once_and_ours_again_without_it_or_its_flag() {
         for (name, text) in BUNDLED {
-            assert!(File::parse(text).unwrap().theme(None).is_ok(), "{name}");
+            let made = File::parse(text).unwrap().theme(None).unwrap();
+            for ground in [theme::BACKGROUND, theme::RAISED] {
+                let seen = crate::theme_vscode::contrast(made.hex(theme::BORDER_STRONG), made.hex(ground));
+                assert!(seen >= 1.2, "{name}: an outline on {ground:?}, {seen}");
+            }
         }
         let mut m = Model::default();
         assert_eq!(read(&mut m, "{}"), []);

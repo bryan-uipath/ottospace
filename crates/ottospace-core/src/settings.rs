@@ -876,7 +876,7 @@ impl Watch {
 
     /// A problem found after the read, e.g. the theme's file is not there: gone at the next read.
     pub(crate) fn add_problem(&mut self, line: String) {
-        self.problems.push(line);
+        self.problems.push(clean(line));
     }
 
     pub fn errors(&self) -> usize {
@@ -960,15 +960,17 @@ fn problems(text: &str) -> (Settings, Vec<String>) {
         }
         None => wrong.into_iter().map(|line| format!("settings.json: {line}")).collect(),
     };
-    let clean = |line: String| -> String {
-        let mut line: String = line.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-        if let Some((cut, _)) = line.char_indices().nth(MAX_PROBLEM) {
-            line.truncate(cut);
-            line.push('…');
-        }
-        line
-    };
     (settings, said.into_iter().map(clean).collect())
+}
+
+/// A problem as one short line: it may quote the file.
+fn clean(line: String) -> String {
+    let mut line: String = line.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    if let Some((cut, _)) = line.char_indices().nth(MAX_PROBLEM) {
+        line.truncate(cut);
+        line.push('…');
+    }
+    line
 }
 
 /// Dictation's translator (`docs/ai/dictation.md` §4): what words said at a shell prompt become.
