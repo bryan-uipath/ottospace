@@ -7,5 +7,5 @@
 {"type": "user", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_2", "content": "Running in the background", "is_error": false}]}, "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"}
 {"type": "assistant", "parent_tool_use_id": null, "message": {"content": [{"type": "text", "text": "Fixed and pushed. The smoke run is going on this commit; I'll update the pull request when it finishes."}]}, "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"}
 {"type": "result", "subtype": "success", "is_error": false, "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"}
-{"_sleep": 20}
+{"_sleep": 32}
 {"type": "system", "subtype": "task_notification", "task_id": "k1", "tool_use_id": "toolu_2", "status": "completed", "summary": "Smoke run passed", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"}

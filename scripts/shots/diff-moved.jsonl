@@ -1,0 +1,30 @@
+# Moved code in a diff: open and quiet where it came to, its edited line lit; one row where it left; then every line. Made-up code.
+{"write": "repos/relay/src/route-config/index.ts", "text": "// What a delivery asks before it starts.\nexport interface Stop {\n  id: string;\n  label?: string;\n}\n\nexport const stopLabel = (stop: Stop): string => stop.label ?? stop.id;\n\n/** Drops the answers a delivery finds out by itself. */\nexport function withoutKnown(route: string, asked: Stop[]): Stop[] {\n  return asked;\n}\n"}
+{"write": "repos/relay/src/services/prepareDelivery.ts", "text": "import {\n  PARCEL_STOP,\n  loadRoute,\n  type RoutePorts,\n} from '@relay/schema';\n\nfunction shorten(label: string, most = 24): string {\n  const words = label.trim().split(' ');\n  while (words.join(' ').length > most) words.pop();\n  return words.join(' ');\n}\n\nasync function provision(ports: RoutePorts): Promise<void> {\n  await ports.connect();\n  await ports.ready();\n}\n\n/** Ids of the route's parcel stops; none when the text is unreadable. */\nfunction parcelIds(route?: string): Set<string> {\n  try {\n    const stops: unknown = route ? JSON.parse(route).stops : undefined;\n    return new Set(\n      (Array.isArray(stops) ? stops : [])\n        .filter((stop) => stop?.type === PARCEL_STOP)\n        .map((stop) => stop.id)\n    );\n  } catch {\n    return new Set();\n  }\n}\n\n/** Asks if there is something to ask. */\nasync function configure(ports: RoutePorts, id: string): Promise<void> {\n  const route = await loadRoute(ports, id);\n  if (parcelIds(route).size === 0) return;\n  await ports.ask(route);\n}\n"}
+{"commit": "repos/relay"}
+{"write": "repos/relay/src/route-config/index.ts", "text": "// What a delivery asks before it starts.\nimport { PARCEL_STOP } from '@relay/schema';\n\nexport interface Stop {\n  id: string;\n  label?: string;\n}\n\nexport const stopLabel = (stop: Stop): string => stop.label ?? stop.id;\n\n/** Ids of the route's parcel stops; none when the text is unreadable. */\nexport function parcelIds(route?: string): Set<string> {\n  try {\n    const stops: unknown = route ? JSON.parse(route).stops : undefined;\n    return new Set(\n      (Array.isArray(stops) ? stops : [])\n        .filter((stop) => stop?.type === PARCEL_STOP)\n        .map((stop) => stop.id)\n    );\n  } catch {\n    return new Set();\n  }\n}\n\n/** Drops the answers a delivery finds out by itself. */\nexport function withoutKnown(route: string, asked: Stop[]): Stop[] {\n  const known = parcelIds(route);\n  return asked.filter((stop) => !known.has(stop.id));\n}\n"}
+{"write": "repos/relay/src/services/prepareDelivery.ts", "text": "import {\n  loadRoute,\n  type RoutePorts,\n} from '@relay/schema';\nimport { parcelIds } from '../route-config';\n\nasync function provision(ports: RoutePorts): Promise<void> {\n  await ports.connect();\n  await ports.ready();\n}\n\n/** Asks if there is something to ask. */\nasync function configure(ports: RoutePorts, id: string): Promise<void> {\n  const route = await loadRoute(ports, id);\n  if (parcelIds(route).size === 0) return;\n  await ports.ask(route);\n}\n\nfunction shorten(label: string, most = 24): string {\n  const words = label.trim().split(' ');\n  while (words.join(' ').length > most) words.pop();\n  return words.join(' ');\n}\n"}
+{"commit": "repos/relay", "branch": "feature"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/relay"}
+{"cmd": "section", "section": "repos"}
+{"until": "repos_bar.0"}
+{"settle": 1000}
+{"cmd": "open_repo", "path": "{ROOT}/repos/relay"}
+{"cmd": "close"}
+{"cmd": "key", "keys": "cmd-shift-p r e v i e w space c h a n g e s enter", "as": "user"}
+{"until": "reviews.2.status", "is": "read"}
+{"settle": 800}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"until": "viewers.3.body", "is": "diff"}
+{"settle": 800}
+{"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
+{"cmd": "key", "keys": "] c", "as": "user"}
+{"settle": 600}
+{"shot": "came"}
+{"cmd": "key", "keys": "] f", "as": "user"}
+{"until": "viewers.3.body", "is": "diff"}
+{"settle": 1000}
+{"shot": "left"}
+{"cmd": "key", "keys": "z R", "as": "user"}
+{"settle": 800}
+{"shot": "open"}

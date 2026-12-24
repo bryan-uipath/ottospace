@@ -83,6 +83,7 @@ pub mod marks;
 pub mod memory;
 pub mod model;
 pub mod motion;
+pub mod moves;
 pub mod new_window;
 pub mod notice;
 pub mod outline;

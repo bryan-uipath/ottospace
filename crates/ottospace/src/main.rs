@@ -934,8 +934,8 @@ enum Mark {
     /// The left column's title strip, and the open section's header.
     Strip,
     BarHeader,
-    /// The Tasks rail cell's needs-you dot.
-    TasksDot,
+    /// A section's rail cell's needs-you dot.
+    SectionDot(Section),
     /// The meeting timeline's band, its workday marks (0 start, 1 end), now's tick, its n-th block,
     /// and the marker of blocks before (0) or after (1) it.
     Band,
@@ -1428,6 +1428,8 @@ struct Workspace {
     rail_cells: Rc<Cell<Option<usize>>>,
     /// The working lines' sweep (`ui::shimmer`): frames while one is drawn.
     sweep: ui::Sweep,
+    /// The waiting dots' breath: frames while one is drawn.
+    breath: ui::Sweep,
     /// The seal of the user's Done, while it plays.
     seals: seal::Seals,
     /// The ghost cursors' frames and wake (`ghost_cursor`).
@@ -2429,6 +2431,7 @@ impl Workspace {
             chip_line: Rc::default(),
             rail_cells: Rc::default(),
             sweep: ui::Sweep::default(),
+            breath: ui::Sweep::default(),
             seals: seal::Seals::default(),
             ghosts: ghost::Ghosts::default(),
             fly: fly::Fly::default(),
@@ -6275,7 +6278,9 @@ impl Workspace {
                 self.zooming.tiles.borrow().iter().map(|(id, b)| (id.to_string(), rect(*b))).collect::<BTreeMap<_, _>>()
             }),
             // The Tasks rail cell's needs-you dot (null: not drawn).
-            "tasks_dot": marks.get(&Mark::TasksDot).copied().map(rect),
+            "tasks_dot": marks.get(&Mark::SectionDot(Section::Tasks)).copied().map(rect),
+            // The Routines rail cell's, while one changed since armed (null: not drawn).
+            "routines_dot": marks.get(&Mark::SectionDot(Section::Routines)).copied().map(rect),
             // While a pane is dragged: the pane a drop would land on and the zone of it, both
             // null over anything else. Null with no drag.
             "drag": cx.has_active_drag().then(|| serde_json::json!({
@@ -6521,6 +6526,8 @@ impl Workspace {
                 "city_glides": self.city_glides.get(),
                 // Frames a working line's sweep asked for: none at rest, none under Reduce Motion.
                 "shimmer_frames": self.sweep.frames.get(),
+                // Frames a waiting dot's breath asked for (not the page's, which draws its own): none once none waits, none under Reduce Motion.
+                "breath_frames": self.breath.frames.get(),
                 // Frames an animated picture in a viewer moved on to: none paused, off show or under Reduce Motion.
                 "picture_frames": self.picture_frames,
                 // Frames the editor's caret glide and eased scrolls asked for: none at rest, none under Reduce Motion.
@@ -8843,8 +8850,8 @@ impl Workspace {
                 self.model
                     .sections()
                     .into_iter()
-                    .any(|s| s.tool() && self.model.section_marked(s))
-                    .then(|| self.needs_you_dot()),
+                    .find(|s| s.tool() && self.model.section_marked(*s))
+                    .map(|s| self.needs_you_dot(s)),
             )
             .child(self.controls.mark("rail:more"))
             .on_click(cx.listener(|this, _, window, cx| this.open_row_menu(MenuOf::RailTools, false, window, cx)))
@@ -8882,20 +8889,21 @@ impl Workspace {
             .children((section == Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
             .children((section == Section::Routines).then(|| self.routines_rail_mark()).flatten())
             .children((section == Section::Changes).then(|| self.changes_rail_mark()).flatten())
-            .children(self.model.section_marked(section).then(|| self.needs_you_dot()))
+            .children(self.model.section_marked(section).then(|| self.needs_you_dot(section)))
             .child(self.controls.mark(rail_id(label)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(Action::ToggleSection { section }, this.input, window, cx);
             }))
     }
 
-    /// The Tasks cell's dot while a task needs the user: at the icon's corner, as a badge's state dot.
-    fn needs_you_dot(&self) -> Div {
+    /// A section's cell's dot while it needs the user (`section_marked`): at the icon's corner, as a
+    /// badge's state dot.
+    fn needs_you_dot(&self, section: Section) -> Div {
         // A 7-point dot centred on the 20-point icon's top right corner.
         let (top, right) = ((RAIL_CELL - 20.) / 2. - 3.5, (RAIL - 20.) / 2. - 3.5);
         let dot = div().absolute().top(px(top)).right(px(right)).size(px(7.)).rounded_full();
         let dot = dot.bg(rgb(theme::task(Group::NeedsYou))).border_1().border_color(rgb(theme::BACKGROUND));
-        dot.child(mark(&self.marks, Mark::TasksDot))
+        dot.child(mark(&self.marks, Mark::SectionDot(section)))
     }
 
     /// The strip over the rail and the section list: the traffic lights, and room to drag the
@@ -9371,7 +9379,13 @@ impl Workspace {
                     (false, Some(space)) => format!("diff · {space}"),
                     (false, None) => "diff".into(),
                 };
-                format!("{} · {said}", viewer::name_and_dir(path).0)
+                let moved = self.model.viewer(pane.id).map_or(&[][..], |view| view.moved());
+                let moved = match ottospace_core::moves::count(moved) {
+                    0 => String::new(),
+                    1 => " · 1 line moved".into(),
+                    n => format!(" · {n} lines moved"),
+                };
+                format!("{} · {said}{moved}", viewer::name_and_dir(path).0)
             }
             // Unsaved changes: a dot after its name.
             Kind::File { path } if self.model.viewer(pane.id).is_some_and(|view| view.dirty) => {
@@ -11937,7 +11951,12 @@ Open the conversation (⌘⇧R)"
         let past = self.model.viewer_past().map(|(forward, path)| {
             format!("{} again: {}", if forward { "]c" } else { "[c" }, viewer::name_and_dir(&path).0)
         });
-        let pending = self.model.viewer_pending().or(past).or_else(|| self.model.explorer_pending());
+        // At moved code: where `go` goes.
+        let moved = self.model.viewer_moved().map(|(file, line)| match file {
+            Some(path) => format!("go: {}", viewer::name_and_dir(path).0),
+            None => format!("go: line {line}"),
+        });
+        let pending = self.model.viewer_pending().or(past).or(moved).or_else(|| self.model.explorer_pending());
         // What the middle keeps whole (the hint is cut): the room left is the segments'.
         let listening = self.dictate_status_text();
         let kept = [back.as_deref(), clip.as_deref(), pending.as_deref(), listening.as_deref()];
@@ -12204,7 +12223,7 @@ fn space_breath(calm: bool) -> Option<f32> {
     const PERIOD: u64 = 2_400;
     let turn = (now_ms() % PERIOD) as f32 / PERIOD as f32;
     let still = std::env::var_os("OTTOSPACE_E2E").is_some();
-    (!calm).then(|| if still { 0.7 } else { 0.7 + 0.3 * (turn * std::f32::consts::TAU).cos() })
+    (!calm).then(|| if still { 0.7 } else { ui::breath(turn) })
 }
 
 /// Dropped files' names as text, and how many were not text (not UTF-8).
@@ -13094,7 +13113,7 @@ impl Render for Workspace {
                     | Mark::Past(_)
                     | Mark::HistoryUsage
                     | Mark::BarHeader
-                    | Mark::TasksDot
+                    | Mark::SectionDot(_)
                     | Mark::Tab(_)
                     | Mark::ToastCard(_)
                     | Mark::ToastClose(_)

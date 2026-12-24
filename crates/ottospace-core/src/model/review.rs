@@ -404,6 +404,7 @@ mod tests {
                 cut: false,
                 gone: false,
                 folds: vec![],
+                moved: vec![],
             };
             let path = format!("{ROOT}/src/{name}");
             m.update(Action::ViewerRead { pane: viewer, path, read }.sent_by(Origin::System));
