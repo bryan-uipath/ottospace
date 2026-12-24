@@ -903,12 +903,10 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
 The design system is `docs/ai/ui.md`: read it before you draw anything, and extend it, never start a second one.
 What agents get wrong most:
 
-- **Menus** are `row_menu.rs`: its items are decided in the core, in sentence case, a destructive one last.
-- **Native or web**: the sidebar, headers, menus and dialogs are GPUI, from `ui/`'s builders. The conversation,
-  the new-task box and reports are pages. A change moves none from one to the other unless asked to; a page
-  takes the theme's colours and the core's words.
-- **Motion** plays on `motion::Clock`, and is at once under Reduce Motion (`docs/ai/motion.md`).
-- **Tokens**: a colour is a `theme::Token` by its role, a size a name in `theme.rs`, never a value.
+- **Menus**: a new one is a `MenuOf` in `row_menu.rs`; "One menu" in `ui.md` has the order and the words.
+- **Native or web**: the sidebar, headers and dialogs are GPUI. The conversation, its composer with the menus
+  it opens, the new-task box and reports are pages. A change moves none from one to the other unless asked to.
+- **Tokens**: a colour is a `theme::Token` by its role, a size a name in `theme.rs`.
 
 ## Style
 
