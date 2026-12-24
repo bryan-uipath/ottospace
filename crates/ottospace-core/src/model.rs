@@ -3917,6 +3917,12 @@ pub enum Action {
     /// ↑ and ↓: the block round the one outlined, or the one inside it.
     CommentWiden,
     CommentNarrow,
+    /// The user drags from `from` to `to` (global points): a box drawn on the window it began on.
+    /// Another `from` is another drag.
+    CommentDraw {
+        from: [f64; 2],
+        to: [f64; 2],
+    },
     /// The user's click: the block outlined goes into the new-task box.
     CommentTake,
     /// Esc: the mode ends, nothing taken.
@@ -4764,6 +4770,7 @@ impl Action {
             | Action::CommentPictured { .. }
             | Action::CommentWiden
             | Action::CommentNarrow
+            | Action::CommentDraw { .. }
             | Action::CommentTake
             | Action::CommentEnd
             | Action::SlotMake { .. }
@@ -5010,6 +5017,7 @@ impl Action {
             | Action::CommentPictured { .. }
             | Action::CommentWiden
             | Action::CommentNarrow
+            | Action::CommentDraw { .. }
             | Action::CommentTake
             | Action::CommentEnd
             | Action::DiffCommentQuote { .. }
@@ -8172,6 +8180,7 @@ impl Model {
             | Action::CommentPoint { .. }
             | Action::CommentWiden
             | Action::CommentNarrow
+            | Action::CommentDraw { .. }
             | Action::CommentTake
             | Action::CommentEnd => Some(comment::USERS_ALONE),
             // A tick is what the user has read.
@@ -12718,6 +12727,7 @@ impl Model {
             | Action::CommentPictured { .. }
             | Action::CommentWiden
             | Action::CommentNarrow
+            | Action::CommentDraw { .. }
             | Action::CommentTake
             | Action::CommentEnd) => self.comment_act(action, effects),
             action @ (Action::SlotMake { .. }
@@ -18700,6 +18710,7 @@ mod tests {
         Action::CommentPictured { .. },
         Action::CommentWiden,
         Action::CommentNarrow,
+        Action::CommentDraw { .. },
         Action::CommentTake,
         Action::CommentEnd,
         Action::SlotMake { .. },
@@ -19480,6 +19491,7 @@ mod tests {
             },
             Action::CommentWiden,
             Action::CommentNarrow,
+            Action::CommentDraw { from: [0.0, 0.0], to: [9.0, 9.0] },
             Action::CommentTake,
             Action::CommentEnd,
             Action::SlotMake { pane: 1, pid: 1, slot: crate::slot::Slot::default() },
@@ -19613,6 +19625,7 @@ mod tests {
             | Action::CommentPoint { .. }
             | Action::CommentWiden
             | Action::CommentNarrow
+            | Action::CommentDraw { .. }
             | Action::CommentTake
             | Action::CommentEnd
                 if origin != Origin::User =>
