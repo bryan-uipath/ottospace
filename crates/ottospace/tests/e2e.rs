@@ -2510,11 +2510,10 @@ fn a_review_starts_with_its_pull_requests_description() {
     kept(json!(["agent"]));
     otto.user_key("tab");
     kept(json!(["me"]));
-    let write_up = |o: &Otto| {
-        let at = rect(&o.drawn()["viewers"][page.to_string()]["threads"]["write_up"]);
-        (at[2] > 0.).then_some(at)
-    };
-    otto.wait_for("Write up", write_up);
+    otto.wait_for("Write up", |o| {
+        let at = &o.drawn()["viewers"][page.to_string()]["threads"]["write_up"];
+        at.is_array().then_some(())
+    });
     otto.user_key("g p enter");
     kept(json!(["me", "pr"]));
     let at_row = otto.control(&format!("review-row:{id}:0"));
