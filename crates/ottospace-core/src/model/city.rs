@@ -3410,6 +3410,7 @@ src/main.rs:9:loop
             m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Start } });
             m.update(Action::FieldEdit { edit: Edit::Insert(text.into()) });
         };
+        m.update(Action::PaletteGoTo);
         assert_eq!(m.update(Action::PaletteGoTo), [Effect::ListFiles { folder: "/code/app".into() }]);
         let paths = ["src/main.rs", "src/model.rs", "README.md"].map(String::from).to_vec();
         m.update(
@@ -3425,7 +3426,8 @@ src/main.rs:9:loop
         assert_eq!(goto(&m), (vec!["README.md".into()], Some("README.md".into())));
         // Another checkout's files: this city lights none, and is dimmed.
         m.update(Action::GoToBack);
-        typed(&mut m, "web/");
+        typed(&mut m, "web");
+        m.update(Action::GoToDrill);
         assert_eq!((goto(&m), m.goto_over_city()), ((Vec::new(), None), false));
         // Closed: none.
         m.update(Action::ClosePalette);
@@ -3438,6 +3440,7 @@ src/main.rs:9:loop
         let mut m = listed();
         m.update(Action::RepoClick { path: "/code/app".into(), axis: Axis::Right });
         m.update(Action::Close { pane: None });
+        m.update(Action::PaletteGoTo);
         m.update(Action::PaletteGoTo);
         let paths: Vec<String> = (0..GOTO_LIT * 2).map(|n| format!("f{n:03}.rs")).collect();
         m.update(

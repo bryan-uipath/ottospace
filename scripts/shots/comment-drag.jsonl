@@ -1,0 +1,13 @@
+# Comment anywhere's drag: over a made-up board whose tree has no block, the user drags a box and
+# lets go; it is the new-task box's pill. `comment_input` stands for the user's hand (a test run
+# opens no overlay).
+{"cmd":"comment_fixture","windows":[{"id":4244,"frame":{"x":100,"y":100,"w":800,"h":600},"app":"Made-up Canvas","title":"Board","tree":{"role":"AXWindow","frame":{"x":100,"y":100,"w":800,"h":600}}}]}
+{"settle":300}
+{"click":"top:comment"}
+{"cmd":"comment_input","input":{"press":[300,250]}}
+{"cmd":"comment_input","input":{"at":[700,400]}}
+{"until":"state.comment.outline.role","is":"box drawn by the user"}
+{"cmd":"comment_input","input":{"release":[700,400]}}
+{"until":"mode","is":"compose"}
+{"settle":500}
+{"shot":"taken"}
