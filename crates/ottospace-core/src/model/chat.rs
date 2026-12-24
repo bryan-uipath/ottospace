@@ -174,6 +174,20 @@ impl Chat {
         self.form().is_some_and(Form::on_other)
     }
 
+    /// An edit of the words typed in its card: a Deny's, or a question's "Other…", which they pick.
+    pub(super) fn card_edit(&mut self, edit: crate::edit::Edit) {
+        if self.deny {
+            return drop(self.note.apply(edit));
+        }
+        let other = self.answers_other();
+        if let Some(form) = self.transcript.form_mut().filter(|_| other) {
+            if let Some(field) = form.typing() {
+                field.apply(edit);
+            }
+            form.typed();
+        }
+    }
+
     /// What `key` does in it: a question card's keys while one is shown, else `key`'s.
     pub fn key(&self, key: &str, mods: crate::keys::Mods) -> Key {
         if self.btw.as_ref().is_some_and(|btw| btw.keys) {
@@ -393,7 +407,7 @@ impl Model {
     /// question card, a draft that took a btw answer (the model's words).
     pub fn field_hidden(&self) -> bool {
         match self.field() {
-            Some(("btw", _)) => true,
+            Some(("btw" | "card", _)) => true,
             // A repository's name may be a private one's: drawn, never in the state.
             Some(("clone", _)) => true,
             // The cookie import's filter names the user's sites: drawn, never in the state.
@@ -436,19 +450,10 @@ impl Model {
 
     fn talk_edit_field(&mut self, edit: crate::edit::Edit) {
         let Some(chat) = self.shown_draft_chat_mut() else { return };
-        if chat.deny {
-            return drop(chat.note.apply(edit));
+        if chat.deny || chat.answers_other() {
+            return chat.card_edit(edit);
         }
-        let other = chat.answers_other();
-        match chat.transcript.form_mut().filter(|_| other) {
-            Some(form) => {
-                if let Some(field) = form.typing() {
-                    field.apply(edit);
-                }
-                form.typed();
-            }
-            None => drop(chat.draft.apply(edit)),
-        }
+        chat.draft.apply(edit);
     }
 
     /// Saves `given` as task `id`'s handoff, superseding its last, with its runner's name. A
@@ -2165,18 +2170,9 @@ impl Model {
                 }
             }
             Action::TalkAnswer { allow, ticket } => {
-                let (now, needed) = (self.now, self.waiting_on_user());
-                let Some(chat) = self.shown_chat_mut().filter(|chat| chat.front_is(ticket)) else { return };
-                let words = chat.note.text().trim().to_string();
-                let message = (!allow && chat.deny && !words.is_empty()).then_some(words);
-                let Some(answered) = chat.transcript.answer_saying(allow, message.clone(), now) else { return };
-                debug_assert_eq!(answered, ticket);
-                (chat.deny, chat.note) = (false, Field::lines(MAX_DRAFT));
-                let subject = chat.subject.clone();
-                effects.push(Effect::AgentAnswer { task: subject.clone(), ticket, allow, message });
-                self.end_snooze(&subject);
-                self.chat_state(&subject);
-                self.answered(&subject, needed);
+                if let Some(subject) = self.shown_chat().map(|chat| chat.subject.clone()) {
+                    self.answer_act(&subject, allow, ticket, effects);
+                }
             }
             Action::TalkExpand { ticket } => {
                 if let Some(chat) = self.shown_chat_mut().filter(|chat| chat.front_is(ticket)) {
@@ -2188,12 +2184,9 @@ impl Model {
                     self.ask_act(&subject, ticket, act, effects);
                 }
             }
-            // Not while the editor has the draft: the message would have nowhere to be typed.
-            Action::TalkDenyNote
-                if shown.as_ref().is_some_and(|subject| self.edits(subject) || !self.can_deny_note(subject)) => {}
             Action::TalkDenyNote => {
-                if let Some(chat) = self.shown_chat_mut().filter(|chat| !chat.transcript.cards.is_empty()) {
-                    (chat.deny, chat.note) = (true, Field::lines(MAX_DRAFT));
+                if let Some(subject) = self.shown_chat().map(|chat| chat.subject.clone()) {
+                    self.deny_note(&subject);
                 }
             }
             Action::TalkEscape => {
@@ -2362,6 +2355,33 @@ impl Model {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// The user's Allow or Deny of `subject`'s card `ticket`, while it is first and its agent runs.
+    pub(super) fn answer_act(&mut self, subject: &Subject, allow: bool, ticket: u64, effects: &mut Vec<Effect>) {
+        let (now, needed) = (self.now, self.waiting_on_user());
+        let waits = |chat: &&mut Chat| chat.transcript.live && chat.front_is(ticket);
+        let Some(chat) = self.chat_mut(subject).filter(waits) else { return };
+        let words = chat.note.text().trim().to_string();
+        let message = (!allow && chat.deny && !words.is_empty()).then_some(words);
+        let Some(answered) = chat.transcript.answer_saying(allow, message.clone(), now) else { return };
+        debug_assert_eq!(answered, ticket);
+        (chat.deny, chat.note) = (false, Field::lines(MAX_DRAFT));
+        effects.push(Effect::AgentAnswer { task: subject.clone(), ticket, allow, message });
+        self.end_snooze(subject);
+        self.chat_state(subject);
+        self.answered(subject, needed);
+    }
+
+    /// Words for a Deny of `subject`'s card. Not while the editor has the draft: they would have
+    /// nowhere to be typed.
+    pub(super) fn deny_note(&mut self, subject: &Subject) {
+        if self.edits(subject) || !self.can_deny_note(subject) {
+            return;
+        }
+        if let Some(chat) = self.chat_mut(subject).filter(|c| c.transcript.live && !c.transcript.cards.is_empty()) {
+            (chat.deny, chat.note) = (true, Field::lines(MAX_DRAFT));
         }
     }
 

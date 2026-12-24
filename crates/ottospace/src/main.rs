@@ -1700,6 +1700,8 @@ struct Workspace {
     toast_panels: [float_panel::Panel; toast::PIECES],
     /// Ask's panel: what say anything hears, and the dispatcher's answer.
     ask: ask_panel::AskPanel,
+    /// A waiting agent's card in a code city (`chat_page::city_card`).
+    city_card: chat_page::city_card::CityPage,
     side_rail: side_rail::SideRail,
     /// False in e2e runs, which must never move the user's real windows.
     hosting: bool,
@@ -2562,6 +2564,7 @@ impl Workspace {
             toast: notices::Toast::default(),
             toast_panels: Default::default(),
             ask: Default::default(),
+            city_card: Default::default(),
             side_rail: Default::default(),
             notice,
             settings_looked: settings_read,
@@ -2637,6 +2640,7 @@ impl Workspace {
                         this.chat_page_heard(window, cx);
                         this.box_page_heard(window, cx);
                         this.ask_page_heard(window, cx);
+                        this.city_card_heard(window, cx);
                         cx.notify();
                         // Let the display link coalesce background chat paints while typing elsewhere.
                         let draw = this.chat_page_shown()
@@ -3084,6 +3088,7 @@ impl Workspace {
                         self.city_glide.borrow_mut().push((*pane, None));
                     }
                 }
+                Effect::CityGlow { at, task } => self.city_card_glow(*at, *task),
                 Effect::HostOffer { pane, pid, window: id } => self.host_offer(*pane, *pid, *id, window, cx),
                 Effect::Opened(id) => {
                     if self.model.pane(*id).is_some_and(|p| p.kind == Kind::Terminal) {
@@ -6576,6 +6581,8 @@ impl Workspace {
                 "city_frames": self.city_frames.get(),
                 // Glides a new task's city pane started (`Effect::CityGlide`): none under Reduce Motion.
                 "city_glides": self.city_glides.get(),
+                // Buildings lit once for an answer given in a city (`Effect::CityGlow`): none under Reduce Motion.
+                "city_glows": self.city_card.glows,
                 // Frames a working line's sweep asked for: none at rest, none under Reduce Motion.
                 "shimmer_frames": self.sweep.frames.get(),
                 // Frames a waiting dot's breath asked for (not the page's, which draws its own): none once none waits, none under Reduce Motion.
@@ -6712,6 +6719,8 @@ impl Workspace {
             }),
             // Test runs only: where Ask's card is drawn. Null outside a test run.
             "ask_rects": self.ask_rects(),
+            // Test runs only: a waiting agent's card in a city (`city_card_state`). Null outside a test run.
+            "city_card": std::env::var_os("OTTOSPACE_E2E").and_then(|_| self.city_card_state()),
             // Test runs only: the side rail: its display's place, side, out, pinned. Null outside one.
             "side_rail": std::env::var_os("OTTOSPACE_E2E").and_then(|_| self.model.side_rail()),
             // Test runs only: what a copy or paste lights while its notice shows (`Clip::lights`;
@@ -7669,6 +7678,9 @@ impl Workspace {
         if self.model.mode() == Mode::List {
             self.list_key(event, window, cx);
             return;
+        }
+        if self.model.mode() == Mode::Card {
+            return self.city_card_press(event, window, cx);
         }
         if self.model.mode() == Mode::Talk {
             return self.talk_key(event, window, cx);
@@ -11968,6 +11980,7 @@ Open the conversation (⌘⇧R)"
             | Mode::Compose
             | Mode::Confirm
             | Mode::Annotate
+            | Mode::Card
             | Mode::Talk => ("", ""),
             Mode::App => ("APP", app_hint.as_str()),
             Mode::Visual => ("SELECT", "esc"),
@@ -13136,6 +13149,7 @@ impl Render for Workspace {
         // The new-task box's page (`chat_page::task_box`).
         let compose_start = Instant::now();
         self.box_page_sync(cx);
+        self.city_card_sync();
         let compose_us = compose_start.elapsed().as_micros() as u64;
         // The cell on this display's pixel grid: again once the window moves to another scale.
         self.cell = terminal::cell_size(window);

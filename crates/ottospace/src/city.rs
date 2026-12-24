@@ -336,6 +336,16 @@ pub(crate) fn placed(plan: Option<&Atlas>, folder: &str, at: Option<&str>, near:
     at.or_else(|| near.iter().find(|path| plan.index(path).is_some()).cloned())
 }
 
+/// The atlas place `agent` stands over, and whether it only rests there (its light low).
+fn stands(plan: &Atlas, folder: &str, agent: &ottospace_core::model::city::Agent) -> (bool, Option<String>) {
+    if let Some(at) = placed(Some(plan), folder, agent.at, &agent.near) {
+        return (false, Some(at));
+    }
+    // One that waits on the person is at its last file, its light whole.
+    let last = agent.last.iter().find_map(|label| placed(Some(plan), folder, Some(label), &[]));
+    last.map_or((false, None), |at| (!agent.needs, Some(at)))
+}
+
 /// The plan of the checkout at `dir` (canonical), as its city reads it, the settings'
 /// `city_exclude` left out and `city_draw` drawn: for `city-replay`.
 pub(crate) fn plan_of(dir: &Path) -> Option<Atlas> {
@@ -1048,6 +1058,8 @@ struct Floating {
     trail: Vec<String>,
     /// The lines its edit adds and removes, after its line (`Agent::edited`).
     edited: Option<(usize, usize)>,
+    /// How far through the glow of the answer just given it from here (`Effect::CityGlow`).
+    glow: Option<f32>,
 }
 
 impl Floating {
@@ -2213,17 +2225,13 @@ impl Workspace {
         let reviewed = if dots { self.model.city_reviewed(city.dir, city.changes) } else { Reviewed::new() };
         let goto: Vec<String> = city.goto.files.iter().map(|file| file.to_string()).collect();
         let goto_selected = city.goto.selected.map(String::from);
+        let glow = self.city_glow(at);
+        let glows = glow.is_some();
         let badges = self.badges.borrow();
         let glimpses = std::mem::take(&mut city.glimpses);
         let mut floating: Vec<Floating> = (city.agents.iter())
             .filter_map(|agent| {
-                let at = placed(Some(&plan), &folder, agent.at, &agent.near);
-                let last = || agent.last.iter().find_map(|label| placed(Some(&plan), &folder, Some(label), &[]));
-                // One that waits on the person is at its last file, its light whole.
-                let (rests, at) = match at {
-                    Some(at) => (false, Some(at)),
-                    None => last().map_or((false, None), |at| (!agent.needs, Some(at))),
-                };
+                let (rests, at) = stands(&plan, &folder, agent);
                 // One whose work is over, none of its files in the city: nowhere to stand.
                 if agent.over && at.is_none() {
                     return None;
@@ -2283,6 +2291,7 @@ impl Workspace {
                             over,
                             trail,
                             edited,
+                            glow: glow.filter(|(of, _)| *of == task).map(|(_, t)| t),
                         }
                     }
                     // An agent CLI in a pane, by its process: its runner's glyph, no title of its own.
@@ -2313,6 +2322,7 @@ impl Workspace {
                             over,
                             trail,
                             edited,
+                            glow: None,
                         }
                     }
                     // A session no task has: its runner's glyph, in the colour of work going on.
@@ -2343,6 +2353,7 @@ impl Workspace {
                             over,
                             trail,
                             edited,
+                            glow: None,
                         }
                     }
                 })
@@ -2430,7 +2441,7 @@ impl Workspace {
         let centred = at == At::Rail || self.model.dedicated_city(at);
         let picture = canvas(
             move |floor_bounds, window, _| {
-                if easing {
+                if easing || glows {
                     window.request_animation_frame();
                 }
                 let hints = if behind { Bounds::default() } else { hints.borrow().hints_at(floor) };
@@ -2634,7 +2645,7 @@ impl Workspace {
         let picture = div().absolute().size_full().child(picture.absolute().size_full()).on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
-                this.city_click(floor, e.position, window, cx)
+                this.city_click(floor, at, e.position, window, cx)
             }),
         );
         let backdrop = if shows {
@@ -2670,6 +2681,7 @@ impl Workspace {
             .children(tour)
             .children(tools)
             .children(self.roof_controls(floor, at, cx))
+            .children(self.city_card_body(at, cx))
             .into_any_element()
     }
 
@@ -3235,8 +3247,8 @@ impl Workspace {
     }
 
     /// A press at `at` in `floor`'s city: on an agent's icon, what the core says a click there
-    /// does (the user's own goes to its task).
-    fn city_click(&mut self, floor: Floor, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    /// does (the user's own goes to its task, or opens its card).
+    fn city_click(&mut self, floor: Floor, city: At, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         // An icon under the hints is behind them: the press is theirs.
         if self.over_hints(floor, at) {
             return;
@@ -3253,10 +3265,68 @@ impl Workspace {
             (None, Some((runner, id))) => Who::Session { runner, id, title: None },
             (None, None) => Who::Pane { pane: 0, runner: "" },
         };
-        if let Some(action) = self.model.city_agent_click(who, self.input) {
+        let size = self.city_place(city).unwrap_or_default();
+        if let Some(action) = self.model.city_agent_click(city, size, who, self.input) {
             self.dispatch(action, self.input, window, cx);
         }
         cx.notify();
+    }
+
+    /// The size of the place drawing the city at `at`, once laid out.
+    pub(crate) fn city_place(&self, at: At) -> Option<[f32; 2]> {
+        let drawn = self.city_drawn.borrow();
+        let place = drawn.places.get(&self.floor_of(at)).filter(|place| place.measured)?;
+        Some([f32::from(place.bounds.size.width), f32::from(place.bounds.size.height)])
+    }
+
+    /// Where `task`'s icon was painted last in the city at `at`, from its place's corner; none off the picture.
+    pub(crate) fn city_icon(&self, at: At, task: TaskId) -> Option<[f32; 4]> {
+        let drawn = self.city_drawn.borrow();
+        let place = drawn.places.get(&self.floor_of(at))?;
+        let icon = place.icons.iter().find(|icon| icon.task == Some(task))?;
+        Some(rect(Bounds { origin: icon.rect.origin - place.bounds.origin, ..icon.rect }))
+    }
+
+    /// A task's agent that needs the user stands in a city on show: its card may open.
+    pub(crate) fn city_waits(&self) -> bool {
+        let drawn = self.city_drawn.borrow();
+        let waits = |at| {
+            drawn.places.get(&self.floor_of(at)).is_some_and(|p| p.icons.iter().any(|i| i.needs && i.task.is_some()))
+        };
+        self.model.empty_places().into_iter().any(waits)
+    }
+
+    /// The camera goes to `task`'s building, room beside it for a card of `size`. False: its city is not
+    /// drawn yet. At no file it floats over the city, and nothing moves.
+    pub(crate) fn city_go(
+        &mut self,
+        at: At,
+        task: TaskId,
+        size: [f32; 2],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(room) = self.city_place(at) else { return false };
+        let view = {
+            let Some(city) = self.city_for(at) else { return true };
+            let drawn = self.city_drawn.borrow();
+            let place = drawn.places.get(&self.floor_of(at));
+            let made = place.and_then(|place| drawn.city_picture(place));
+            let Some(made) = made.filter(|made| made.key.rise == 1000 && made.key.dir == city.dir) else {
+                return false;
+            };
+            let folder = Path::new(city.dir).file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+            let agent = city.agents.iter().find(|agent| agent.who == Who::Task(task));
+            let on = agent.and_then(|agent| stands(&made.plan, &folder, agent).1);
+            let to = ottospace_core::model::city_card::stand(ICON, size, room);
+            on.and_then(|id| made.scene.beside_view(block_of(made, &id)?, self.model.city_view(at), to))
+        };
+        if let Some(view) = view {
+            let from = self.eased_view(at, self.model.city_view(at));
+            self.dispatch(Action::CityCamera { at, step: CameraStep::Frame(view) }, Origin::User, window, cx);
+            self.city_ease_from(at, from);
+        }
+        true
     }
 
     /// For the state of a test run: the city of the first empty place on show that draws one
@@ -4776,6 +4846,16 @@ fn agents(
         if let Some((roof, pool)) = mark.over.filter(|_| !agent.over).and_then(|i| on_roof(i, POOL)) {
             let open = glided.open * if agent.rests { RESTS } else { 1. };
             shine(window, shown, ICON / 2., (roof, &pool), lit, open, !paged(mark.over) && !agent.needs);
+        }
+        // Just answered: its building lit once, a ring widening off its roof.
+        if let Some(t) = agent.glow
+            && let Some((roof, pool)) = mark.over.and_then(|i| on_roof(i, POOL + t))
+        {
+            let mut path = PathBuilder::fill();
+            path.add_polygon(&pool.iter().map(|p| roof + point(px(p[0]), px(p[1]))).collect::<Vec<_>>(), true);
+            if let Ok(path) = path.build() {
+                window.paint_path(path, colour.opacity(0.6 * (1. - t)));
+            }
         }
         // One motion at a time. One that needs the person: its radar alone, flat on its roof (round its
         // icon at none).

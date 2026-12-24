@@ -1,0 +1,290 @@
+use super::*;
+use crate::ask::{Choice, Chosen, Question};
+use crate::features::Features;
+use crate::model::{Kind, Mode, Origin};
+use crate::tasks::State;
+use crate::transcript::{Event, Text};
+
+/// A city's place with room for a card.
+const ROOM: [f32; 2] = [900., 700.];
+
+fn mods() -> crate::keys::Mods {
+    crate::keys::Mods::default()
+}
+
+/// A task working in a listed checkout, its city in a pane beside its conversation.
+fn beside_talk() -> (Model, At) {
+    let m = crate::city_replay::Replay::new("/code/app", Features::all()).into_model();
+    let at = m.empty_places()[0];
+    assert!(m.dedicated_city(at));
+    (m, at)
+}
+
+fn events(m: &mut Model, events: Vec<Event>) -> Vec<Effect> {
+    m.update(Action::AgentEvents { task: Subject::Task(1), events, at: 5 }.sent_by(Origin::System))
+}
+
+fn permission(ticket: u64) -> Event {
+    let (tool, label, detail) = ("Bash".into(), "git push".into(), Text::new("command: git push"));
+    Event::Permission { ticket, tool, label, detail, len: 12, cut: false, claim: Text::default(), questions: vec![] }
+}
+
+fn question(ticket: u64) -> Event {
+    let options = ["Redis", "SQLite"].map(|l| Choice { label: Text::new(l), description: Text::default() });
+    let asked =
+        Question { question: Text::new("Which?"), header: Text::new("H"), multi: false, options: options.into() };
+    match permission(ticket) {
+        Event::Permission { ticket, label, detail, len, cut, claim, .. } => {
+            let tool = "AskUserQuestion".into();
+            Event::Permission { ticket, tool, label, detail, len, cut, claim, questions: vec![asked] }
+        }
+        other => other,
+    }
+}
+
+/// Its agent asks `card` mid-turn, and the user opened it from the city.
+fn opened(card: Event) -> (Model, At) {
+    let (mut m, at) = beside_talk();
+    events(&mut m, vec![Event::TurnStarted, card]);
+    let click = m.city_agent_click(at, ROOM, Who::Task(1), Origin::User).unwrap();
+    assert_eq!(click, Action::CityCard { step: CardStep::Open { at, task: 1 } });
+    m.update(click);
+    assert_eq!((m.city_card(), m.mode()), (Some(CityCard { at, task: 1, keys: true }), Mode::Card));
+    (m, at)
+}
+
+fn step(m: &mut Model, step: CardStep) -> Vec<Effect> {
+    m.update(Action::CityCard { step })
+}
+
+fn press(m: &mut Model, key: &str) -> Vec<Effect> {
+    match m.city_card_key(key, mods()) {
+        Key::Act(action) => m.update(action),
+        _ => Vec::new(),
+    }
+}
+
+fn answered(effects: &[Effect]) -> Vec<(u64, bool, Option<&str>)> {
+    let said = |e: &Effect| matches!(e, Effect::AgentAnswer { .. });
+    effects
+        .iter()
+        .filter(|e| said(e))
+        .filter_map(|e| match e {
+            Effect::AgentAnswer { ticket, allow, message, .. } => Some((*ticket, *allow, message.as_deref())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The user's click on a waiting agent opens its card, which has the keyboard; one that waits for nothing
+/// goes to its task, as does one in the side rail's backdrop.
+#[test]
+fn a_click_on_a_waiting_agent_opens_its_card() {
+    let (mut m, at) = beside_talk();
+    let go = Some(Action::TaskGo { id: Some(1) });
+    events(&mut m, vec![Event::TurnStarted]);
+    assert_eq!(m.city_agent_click(at, ROOM, Who::Task(1), Origin::User), go);
+    let (m, at) = opened(permission(1));
+    assert_eq!(m.city_agent_click(at, [240., 180.], Who::Task(1), Origin::User), go, "no room for a card");
+    assert_eq!(m.city_agent_click(At::Rail, ROOM, Who::Task(1), Origin::User), go);
+    assert_eq!(m.city_agent_click(at, ROOM, Who::Task(1), Origin::Socket), None);
+    assert!(!m.talk.as_ref().is_some_and(|talk| talk.keys), "one place has the keys");
+}
+
+/// `a` allows and `d` denies the one request, wherever it is seen; the building glows once, and the keys
+/// go back to the panes. ↵ answers nothing.
+#[test]
+fn a_key_on_the_card_answers_the_conversations_request() {
+    for (key, allow) in [("a", true), ("d", false)] {
+        let (mut m, at) = opened(permission(1));
+        assert_eq!(press(&mut m, "enter"), []);
+        let effects = press(&mut m, key);
+        assert_eq!(answered(&effects), [(1, allow, None)]);
+        assert!(effects.contains(&Effect::CityGlow { at, task: 1 }));
+        assert!(m.chat(&Subject::Task(1)).unwrap().transcript.cards.is_empty());
+        assert_eq!((m.city_card(), m.mode()), (None, Mode::Normal));
+        assert_eq!(m.tasks.get(1).unwrap().state, State::Running);
+    }
+}
+
+/// `m` writes a Deny's words in the card: never in the state, the composer's draft untouched. Esc leaves
+/// the words, Esc again the card.
+#[test]
+fn a_deny_from_the_city_carries_the_users_words() {
+    let (mut m, _) = opened(permission(1));
+    press(&mut m, "m");
+    assert_eq!(m.field().map(|(of, _)| of), Some("card"));
+    m.update(Action::FieldEdit { edit: Edit::Insert("use zed".into()) });
+    assert!(m.field_hidden() && m.dictate_target().is_none());
+    let theirs = Action::FieldEdit { edit: Edit::Insert("x".into()) };
+    assert_eq!(m.refusal(&theirs, Origin::Socket), Some(chat::USERS_ALONE));
+    assert_eq!(answered(&press(&mut m, "enter")), [(1, false, Some("use zed"))]);
+    assert_eq!(m.chat(&Subject::Task(1)).unwrap().draft.text(), "");
+
+    let (mut m, _) = opened(permission(1));
+    press(&mut m, "m");
+    assert_eq!(press(&mut m, "escape"), []);
+    assert_eq!((m.mode(), m.field().is_none()), (Mode::Card, true));
+    assert_eq!(press(&mut m, "escape"), []);
+    assert_eq!(m.city_card(), None);
+}
+
+/// Esc closes a question's card too, where in the conversation it declines: it waits still.
+#[test]
+fn esc_closes_the_card_and_answers_nothing() {
+    for card in [permission(1), question(1)] {
+        let (mut m, _) = opened(card);
+        assert_eq!(press(&mut m, "escape"), []);
+        assert_eq!((m.city_card(), m.mode()), (None, Mode::Normal));
+        assert_eq!(m.chat(&Subject::Task(1)).unwrap().transcript.cards.len(), 1);
+        assert_eq!(m.tasks.get(1).unwrap().state, State::NeedsYou);
+    }
+}
+
+/// A question's option, by its number and ↵, or its Other… in the user's words.
+#[test]
+fn a_question_is_answered_from_the_city() {
+    let answers = |effects: Vec<Effect>| {
+        effects.into_iter().find_map(|e| match e {
+            Effect::AgentAnswers { ticket: 1, answers, .. } => Some(answers),
+            _ => None,
+        })
+    };
+    let (mut m, _) = opened(question(1));
+    press(&mut m, "2");
+    assert_eq!(answers(press(&mut m, "enter")), Some(vec![Chosen { options: vec![1], other: None }]));
+    assert_eq!(m.city_card(), None);
+
+    let (mut m, _) = opened(question(1));
+    press(&mut m, "3");
+    assert_eq!(m.city_card_key("a", mods()), Key::Field);
+    m.update(Action::FieldEdit { edit: Edit::Insert("a file".into()) });
+    let other = Some("a file".to_string());
+    assert_eq!(answers(press(&mut m, "enter")), Some(vec![Chosen { options: vec![], other }]));
+}
+
+/// Answered in the conversation, withdrawn, its agent ended or its city closed: the card goes, and answers
+/// nothing. Only the user's own answer glows.
+#[test]
+fn the_card_closes_with_what_it_shows() {
+    let (mut m, at) = opened(permission(1));
+    m.update(Action::TalkKeys { on: true });
+    assert_eq!((m.city_card(), m.mode()), (Some(CityCard { at, task: 1, keys: false }), Mode::Talk));
+    let effects = m.update(Action::TalkAnswer { allow: true, ticket: 1 });
+    assert!(effects.contains(&Effect::CityGlow { at, task: 1 }));
+    assert_eq!(m.city_card(), None);
+
+    let (mut m, _) = opened(permission(1));
+    let withdrawn = events(&mut m, vec![Event::PermissionClosed { ticket: 1 }]);
+    assert!(!withdrawn.iter().any(|e| matches!(e, Effect::CityGlow { .. })));
+    assert_eq!(m.city_card(), None);
+
+    let (mut m, _) = opened(permission(1));
+    m.update(Action::AgentExited { task: Subject::Task(1) }.sent_by(Origin::System));
+    assert_eq!(m.city_card(), None);
+
+    let (mut m, at) = opened(permission(1));
+    let At::Pane(pane) = at else { panic!("{at:?}") };
+    assert_eq!(answered(&m.update(Action::Close { pane: Some(pane) })), []);
+    assert_eq!(m.city_card(), None);
+}
+
+/// Another request behind the one answered shows next, as in the conversation; a stale ticket answers none.
+#[test]
+fn the_agents_next_request_shows_after_the_first() {
+    let (mut m, at) = opened(permission(1));
+    events(&mut m, vec![permission(2)]);
+    assert_eq!(answered(&step(&mut m, CardStep::Answer { allow: true, ticket: 2 })), []);
+    assert_eq!(answered(&step(&mut m, CardStep::Answer { allow: true, ticket: 1 })), [(1, true, None)]);
+    assert_eq!(m.city_card(), Some(CityCard { at, task: 1, keys: true }));
+    assert_eq!(answered(&step(&mut m, CardStep::Answer { allow: true, ticket: 1 })), []);
+    assert_eq!(answered(&step(&mut m, CardStep::Answer { allow: false, ticket: 2 })), [(2, false, None)]);
+}
+
+/// A client, or the system, opens, answers and closes nothing, and takes no keys from it.
+#[test]
+fn only_the_user_opens_or_answers_the_card() {
+    let (mut m, at) = beside_talk();
+    events(&mut m, vec![Event::TurnStarted, permission(1)]);
+    for origin in [Origin::Socket, Origin::System] {
+        let open = Action::CityCard { step: CardStep::Open { at, task: 1 } };
+        assert_eq!(m.refusal(&open, origin), Some(chat::USERS_ALONE));
+        m.update(open.sent_by(origin));
+        assert_eq!(m.city_card(), None);
+    }
+    let (mut m, at) = opened(permission(1));
+    let steps = [CardStep::Answer { allow: true, ticket: 1 }, CardStep::Note, CardStep::Esc, CardStep::Close];
+    for step in steps {
+        assert_eq!(answered(&m.update(Action::CityCard { step }.sent_by(Origin::Socket))), []);
+    }
+    let other = m.panes.iter().find(|p| At::Pane(p.id) != at).map(|p| p.id).unwrap();
+    m.update(Action::Focus { pane: other }.sent_by(Origin::Socket));
+    assert_eq!(m.city_card(), Some(CityCard { at, task: 1, keys: true }));
+}
+
+/// ⌘J goes where it went, the keys in the conversation; its card shows in the city pane on show there as
+/// well, for clicks. With no city pane, the conversation alone.
+#[test]
+fn next_needs_you_shows_the_card_in_the_city_too() {
+    let (mut m, at) = beside_talk();
+    events(&mut m, vec![Event::TurnStarted, permission(1)]);
+    m.update(m.next_needs_you());
+    let card = CityCard { at, task: 1, keys: false };
+    assert_eq!((m.city_card(), m.mode()), (Some(card), Mode::Talk));
+    let theirs = answered(&step(&mut m, CardStep::Answer { allow: true, ticket: 1 })).len();
+    assert_eq!((theirs, m.city_card()), (1, None), "a click there answers it");
+
+    // Its Deny's words are typed where the user pressed: never in both.
+    let (mut m, _) = beside_talk();
+    events(&mut m, vec![Event::TurnStarted, permission(1)]);
+    m.update(m.next_needs_you());
+    step(&mut m, CardStep::Note);
+    assert_eq!((m.mode(), m.field().map(|(of, _)| of)), (Mode::Card, Some("card")));
+    assert!(!m.talk_typing());
+
+    let (mut m, at) = beside_talk();
+    let At::Pane(pane) = at else { panic!("{at:?}") };
+    m.update(Action::Close { pane: Some(pane) });
+    events(&mut m, vec![Event::TurnStarted, permission(1)]);
+    m.update(m.next_needs_you());
+    assert_eq!((m.city_card(), m.mode()), (None, Mode::Talk));
+    assert!(!m.panes.iter().any(|p| p.kind == Kind::City));
+}
+
+/// Going on to the conversation closes the card and leaves the request waiting there.
+#[test]
+fn the_conversation_takes_over_from_the_card() {
+    let (mut m, _) = opened(permission(1));
+    m.update(Action::TaskTalk { id: 1 });
+    m.update(Action::TalkKeys { on: true });
+    assert_eq!((m.city_card(), m.mode()), (None, Mode::Talk));
+    assert_eq!(m.chat(&Subject::Task(1)).unwrap().transcript.cards.len(), 1);
+}
+
+/// Right of the icon where there is room, else left, below or above; the icon out of its place, or no
+/// side free, asks for a glide.
+#[test]
+fn the_card_goes_beside_its_agent_inside_its_place() {
+    let room = [100., 50., 1000., 600.];
+    let size = [300., 200.];
+    assert_eq!(beside([400., 300., 20., 20.], size, room), ([432., 210.], true));
+    assert_eq!(beside([900., 300., 20., 20.], size, room), ([588., 210.], true));
+    assert_eq!(beside([400., 60., 20., 20.], size, room), ([432., 62.], true), "kept below the top edge");
+    let narrow = [0., 0., 340., 700.];
+    assert_eq!(beside([160., 100., 20., 20.], size, narrow), ([20., 132.], true), "below");
+    assert_eq!(beside([160., 600., 20., 20.], size, narrow), ([20., 388.], true), "above");
+    assert!(!beside([20., 300., 20., 20.], size, room).1, "out of the picture");
+    let (at, clear) = beside([100., 100., 20., 20.], size, [0., 0., 200., 150.]);
+    assert_eq!((at, clear), ([GAP, GAP], false), "larger than its place");
+}
+
+/// Where the glide puts the icon, its card fits right of it with no other.
+#[test]
+fn the_glide_leaves_room_for_the_card() {
+    let ([w, h], size) = (ROOM, [420., 300.]);
+    let at = stand(26., size, ROOM);
+    let icon = [at[0] * w - 13., at[1] * h - 13., 26., 26.];
+    let ([x, _], clear) = beside(icon, size, [0., 0., w, h]);
+    assert!(clear && x == icon[0] + 26. + GAP, "{x} {icon:?}");
+    assert!(roomy(ROOM) && !roomy([ROOM[0], 100.]));
+}

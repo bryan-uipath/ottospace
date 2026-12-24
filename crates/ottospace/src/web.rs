@@ -66,6 +66,8 @@ pub(crate) enum ChatHost {
     Compose,
     /// Ask's card (`chat_page::ask_slip`).
     Ask,
+    /// A waiting agent's card in a code city (`chat_page::city_card`).
+    City,
 }
 
 /// Rung as a page paints, from Chromium's work: the workspace draws again.

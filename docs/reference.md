@@ -2027,6 +2027,8 @@ moves on to the one after. Those whose agent asks you something come first: a qu
 and ↵, a message, a setting or a move with its buttons at the conversation's foot. Then this week's focus
 first, P1 first, the oldest first. A question put off (snoozed) waits its time. Only you answer: a
 client's click or key does not. With no task waiting, ⌘J goes to the first terminal session that does.
+With a code city pane on show there and the agent in it, its card shows beside it in the city too: the
+conversation has the keys, the city's card takes clicks.
 
 The week's focus: Tasks ▸ This Week's Focus… (the palette too) lists the
 Projects entries; tick up to four (↑↓ move, space ticks, ↵ sets, Esc closes, setting nothing).
@@ -2482,6 +2484,14 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   shows by its process alone (no setting, no session file read): its runner's glyph, hovering,
   until its program ends or its pane closes. With `sessions` on, its session shows instead. An icon keeps the place of its work: the
   shortcut hints are drawn over it (a click or hover there is theirs), so nothing moves when a pane opens and the hints go.
+- Answer an agent that needs you from its city: click it, and the card its conversation shows (a permission,
+  a question) opens beside it, the camera going to its building when there is no room there. The keys are
+  the card's own (`a`, `d`, `m`; 1–9 and ↵), but Esc closes it and answers nothing, a question too. It is the
+  same request: an answer in either place resolves both, and its building lights once (not under Reduce
+  Motion). Open conversation in its header goes there. It closes when the request is answered, withdrawn, its
+  agent ends or its city goes; its agent's next request, already waiting, takes its place. Only your click
+  opens it, only you answer. A click on one that asks nothing, or in a place too small for a card,
+  opens its task; one in the side rail's city too (design: [answer-card.md](ai/code-city/answer-card.md)).
 - The files are what `git ls-files` lists there (tracked, and new ones not ignored), less the
   folders `city_exclude` leaves out and built-in ones (`node_modules`, `target`, `dist`, …):
   dropped before the layout, they take no room, move nothing and count toward no limit. Read off

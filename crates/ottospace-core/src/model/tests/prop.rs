@@ -2489,6 +2489,25 @@ const MAKERS: &[Make] = &[
         Action::CityCamera { at, step }
     },
     |g| {
+        // The card of a waiting task in a city on show, mostly; else a step on the one open.
+        use crate::model::city_card::CardStep;
+        let places = g.m.empty_places();
+        let at = g.one_of(&places, |g| crate::model::city::At::Pane(g.pane()));
+        let (task, waits) = g.waiting_card();
+        let front = g.m.city_card_chat().and_then(|chat| chat.transcript.cards.front().map(|card| card.ticket));
+        let ticket = front.filter(|_| !g.rng.one_in(4)).unwrap_or(waits);
+        let step = match g.rng.below(if front.is_some() { 10 } else { 3 }) {
+            0..3 => CardStep::Open { at, task },
+            3 => CardStep::Answer { allow: g.rng.coin(), ticket },
+            4 => CardStep::Expand { ticket },
+            5 => CardStep::Note,
+            6 | 7 => CardStep::Ask { ticket, act: g.ask_act() },
+            8 => g.rng.pick(&[CardStep::Esc, CardStep::Close]).clone(),
+            _ => CardStep::Keys,
+        };
+        Action::CityCard { step }
+    },
+    |g| {
         // An empty place on show, mostly; a path of its checkout, sometimes not a plain one.
         let places = g.m.empty_places();
         let at = g.one_of(&places, |g| crate::model::city::At::Pane(g.pane()));
@@ -5291,6 +5310,13 @@ fn check(m: &Model) -> Result<(), String> {
             "the keyboard is in a conversation that is closed, has no agent, or under another: {talk:?}"
         );
     }
+    // A city's card is of an agent that waits there; the keyboard is in it or in the conversation, not both.
+    if let Some(card) = m.city_card() {
+        ensure!(m.city_asks(card.at, card.task), "a card in the city with nothing asked: {card:?}");
+        let talks = m.talk.as_ref().is_some_and(|talk| talk.keys);
+        let free = m.live.is_none() && m.list.is_none() && m.visual.is_none() && m.annotated().is_none();
+        ensure!(!card.keys || (free && !talks), "the city's card has keys another has: {card:?}");
+    }
     ensure!(m.mode() != Mode::Talk || m.talk.as_ref().is_some_and(|talk| talk.keys), "talk mode with no conversation");
     ensure!(unique(&m.agents), "an agent runs twice for one conversation: {:?}", m.agents);
     ensure!(!m.agents.iter().any(gone), "an agent runs for a task that is gone");
@@ -5405,6 +5431,8 @@ fn check(m: &Model) -> Result<(), String> {
             Mode::Annotate => m.note().is_some(),
             // A native conversation's composer, while no card has the keys.
             Mode::Talk => m.talk_typing() || m.btw_typing(),
+            // A city's card: a Deny's words, or a question's own.
+            Mode::Card => m.city_card_chat().is_some_and(|chat| chat.deny || chat.answers_other()),
             _ => false,
         };
     ensure!(m.field().is_some() == has_keys, "a text field has the keyboard in {:?} mode", m.mode());
@@ -5500,7 +5528,7 @@ fn check(m: &Model) -> Result<(), String> {
         let text = field.text();
         ensure!(text.chars().count() <= most, "the {of} field holds {} characters", text.chars().count());
         // A field of several lines (the box, a composer) keeps its line breaks; no other control.
-        let breaks = matches!(of, "talk" | "btw" | "compose");
+        let breaks = matches!(of, "talk" | "btw" | "compose" | "card");
         let control = |c: &char| c.is_control() && !(breaks && *c == '\n');
         ensure!(!text.chars().any(|c| control(&c)), "the {of} field holds a control character: {text:?}");
         let (cursor, selection) = (field.cursor(), field.selection());
@@ -7023,6 +7051,7 @@ impl Run {
         let caret_before = matches!(action, Action::ViewerKey { .. }).then(|| caret_place(m)).flatten();
         let all_drafts = |m: &Model| m.every_draft().cloned().collect::<Vec<_>>();
         let drafts_before = all_drafts(m);
+        let city_card_before = m.city_card();
         let effects = m.update(sent);
         check(m)?;
         // A key that moved the caret or the view leaves the caret on show, unless the view can go
@@ -8660,6 +8689,10 @@ impl Run {
                         kinds_before.iter().any(|(id, kind)| id == pane && matches!(kind, Kind::Conversation { .. }));
                     ensure!(conv && !held, "{origin:?}'s {action:?} grew into pane {pane}");
                 }
+                // Only for the user's own answer of the card a city showed.
+                Effect::CityGlow { task, .. } => {
+                    ensure!(user, "{origin:?}'s {action:?} lit task {task}'s building");
+                }
                 // Glides only into a city pane this step opened, new beside a task's conversation.
                 Effect::CityGlide(pane) => {
                     let city = m.pane(*pane).is_some_and(|p| p.kind == Kind::City);
@@ -9123,6 +9156,10 @@ impl Run {
                 | Effect::AgentSetModel { task, .. }
                 | Effect::AgentSetPermission { task, .. } => {
                     let shown = m.talk.as_ref().is_some_and(|t| t.open && t.task == *task);
+                    // Or on its card in a city.
+                    let shown = shown
+                        || matches!(action, Action::CityCard { .. })
+                            && city_card_before.is_some_and(|card| Subject::Task(card.task) == *task);
                     // Or Send on an agent's message to it, in its sender's conversation.
                     let decided = matches!(&action, Action::SessionSendDecide { draft, act: crate::chat_page::RowAct::Send }
                         if drafts_before.iter().find(|d| d.id == *draft).is_some_and(|d| d.given.to == *task));
