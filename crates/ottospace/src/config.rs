@@ -520,6 +520,11 @@ pub fn save_value(key: &str, value: &serde_json::Value) -> Result<(), String> {
     save_settings(|text| ottospace_core::settings::with_value(text, key, value))
 }
 
+/// Sets the theme chosen in `settings.json` as the file is now (`settings::with_theme`).
+pub fn save_theme(theme: &ottospace_core::model::themes::Choice, light: bool) -> Result<(), String> {
+    save_settings(|text| ottospace_core::settings::with_theme(text, theme, light))
+}
+
 /// Sets `dictation.translate` in `settings.json` as the file is now: a model set by hand since stays.
 pub fn save_dictation_translate(on: bool) -> Result<(), String> {
     save_settings(|text| ottospace_core::settings::with_dictation_translate(text, on))

@@ -3242,6 +3242,10 @@ impl Workspace {
                         Err(why) => self.broke(format!("{}{why}", Self::NOT_WRITTEN)),
                     }
                 }
+                Effect::SaveTheme { theme, light } => match config::save_theme(theme, *light) {
+                    Ok(()) => self.read_settings_now(true, window, cx),
+                    Err(why) => self.broke(format!("{}{why}", Self::NOT_WRITTEN)),
+                },
                 Effect::SaveWorkersInterfaces { interfaces } => {
                     if let Err(why) = config::save_workers_interfaces(interfaces) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -3832,8 +3836,7 @@ impl Workspace {
     fn watch_settings(&mut self, window: &Window, cx: &mut Context<Self>) {
         let light = themes::system_light();
         if light != self.model.system_light() {
-            drop(self.dispatch(Action::SystemLook { light }, Origin::System, window, cx));
-            cx.notify();
+            self.dispatch(Action::SystemLook { light }, Origin::System, window, cx);
         }
         let now = config::settings_stamp();
         let held = now == self.settings_looked;

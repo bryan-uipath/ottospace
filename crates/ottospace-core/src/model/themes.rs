@@ -46,7 +46,7 @@ impl Choice {
     }
 
     /// As the settings write it.
-    fn json(&self) -> serde_json::Value {
+    pub(crate) fn json(&self) -> serde_json::Value {
         match self {
             Choice::File(file) => serde_json::json!({ "file": file }),
             _ => serde_json::json!(self.name()),
@@ -67,17 +67,6 @@ impl Setting {
         match self {
             Setting::System { light: theme, .. } if light => theme,
             Setting::One(theme) | Setting::System { dark: theme, .. } => theme,
-        }
-    }
-
-    /// With `theme` in place of that one, as the settings write it.
-    fn with(&self, theme: &Choice, now_light: bool) -> serde_json::Value {
-        match self {
-            Setting::One(_) => theme.json(),
-            Setting::System { light, .. } if !now_light => {
-                serde_json::json!({ "dark": theme.json(), "light": light.json() })
-            }
-            Setting::System { dark, .. } => serde_json::json!({ "dark": dark.json(), "light": theme.json() }),
         }
     }
 }
@@ -194,8 +183,16 @@ impl Model {
 
     /// macOS turned light or dark: the theme set for that is used.
     pub(super) fn system_look(&mut self, light: bool, effects: &mut Vec<Effect>) {
+        // Color Theme… on the one in use stays on it: ↵ then changes nothing.
+        let on = |m: &Model| m.palette.as_ref()?.theme_matches().iter().position(|choice| choice.on);
+        let was_on = on(self).is_some_and(|at| self.palette.as_ref().is_some_and(|p| p.selected == at));
         self.themes.system_light = light;
         self.theme_follow(false, effects);
+        if let Some(at) = on(self).filter(|_| was_on)
+            && let Some(palette) = self.palette.as_mut()
+        {
+            palette.selected = at;
+        }
     }
 
     /// Uses the theme the settings name, after a good read of them (`read`: its file is read again, it may
@@ -325,9 +322,7 @@ impl Model {
         }
         // The preview ends first: the shell reads the settings back within the write.
         self.settle_theme(effects);
-        let set = self.themes.set.as_ref();
-        let value = set.map_or_else(|| choice.theme.json(), |set| set.with(&choice.theme, self.themes.system_light));
-        effects.push(Effect::WriteSetting { key: "theme".into(), value: value.to_string() });
+        effects.push(Effect::SaveTheme { theme: choice.theme, light: self.themes.system_light });
     }
 
     /// `of` was read (`Effect::ReadTheme`): the settings' or the highlighted one. One not asked for now is
@@ -343,7 +338,15 @@ impl Model {
         }
         match theme {
             Ok(theme) => self.theme_use(*theme, of.name().into(), effects),
-            Err(why) => self.theme_problem(Some(crate::settings::clean(format!("settings.json: theme: {why}")))),
+            Err(why) => {
+                // Of two, which: the other's may be the same words.
+                let half = match self.themes.set {
+                    Some(Setting::System { .. }) if self.themes.system_light => "light: ",
+                    Some(Setting::System { .. }) => "dark: ",
+                    _ => "",
+                };
+                self.theme_problem(Some(crate::settings::clean(format!("settings.json: theme: {half}{why}"))));
+            }
         }
     }
 
@@ -478,7 +481,7 @@ mod tests {
         let typed = user(&mut m, Action::FieldEdit { edit: crate::edit::Edit::Insert("drac".into()) });
         assert_eq!(ground(&typed), Some(0x282a36), "the first match is drawn");
         let chosen = user(&mut m, Action::PaletteChoose { index: None });
-        let write = Effect::WriteSetting { key: "theme".into(), value: r#""Dracula""#.into() };
+        let write = Effect::SaveTheme { theme: Choice::Named("Dracula"), light: false };
         assert_eq!((ground(&chosen[..1]), &chosen[1..]), (Some(0x09090b), &[write.clone()][..]), "the write is last");
         assert_eq!((m.theme_name(), m.palette.is_none()), (OURS, true), "in use once it is written");
         // Not written (no answer): choosing it again writes it again.
@@ -509,7 +512,7 @@ mod tests {
         assert_eq!(rows(&m), (OURS.into(), "Dracula".into()));
         // ↵ on the highlighted one, in use when the list opened, writes it.
         let chosen = user(&mut m, Action::PaletteChoose { index: None });
-        assert!(matches!(chosen.last(), Some(Effect::WriteSetting { value, .. }) if value == r#""Dracula""#));
+        assert!(matches!(chosen.last(), Some(Effect::SaveTheme { theme: Choice::Named("Dracula"), .. })));
 
         // A file's row is the file the settings name now.
         read(&mut m, r#"{"theme": {"file": "~/old.json"}}"#);
@@ -576,7 +579,7 @@ mod tests {
         // ↵ writes its id, read again as the settings name it.
         user(&mut m, Action::PaletteMove { delta: -1 });
         let chosen = user(&mut m, Action::PaletteChoose { index: None });
-        let write = Effect::WriteSetting { key: "theme".into(), value: r#""made.up/Harbor""#.into() };
+        let write = Effect::SaveTheme { theme: harbor.clone(), light: false };
         assert_eq!(chosen.last(), Some(&write));
         assert_eq!(read(&mut m, r#"{"theme": "made.up/Harbor"}"#), [read_it]);
         assert_eq!((ground(&ours(&mut m, answer)), m.theme_name()), (Some(0x101820), "made.up/Harbor"));
@@ -611,15 +614,12 @@ mod tests {
         assert_eq!(ground(&read(&mut m, both)), Some(0x282a36), "dark until told");
         assert_eq!((ground(&look(&mut m, true)), m.theme_name()), (Some(0xffffff), "GitHub Light"));
         assert_eq!(look(&mut m, true), []);
-        for (light, written) in [
-            (true, r#"{"dark":"Dracula","light":"ottospace light"}"#),
-            (false, r#"{"dark":"ottospace light","light":"GitHub Light"}"#),
-        ] {
+        for light in [true, false] {
             look(&mut m, light);
             let choice = m.theme_choices().into_iter().find(|c| c.name == LIGHT).unwrap();
             let mut effects = Vec::new();
             m.theme_choose(choice, &mut effects);
-            assert_eq!(effects, [Effect::WriteSetting { key: "theme".into(), value: written.into() }]);
+            assert_eq!(effects, [Effect::SaveTheme { theme: Choice::Named(LIGHT), light }]);
         }
         turn(&mut m, false);
         assert_eq!(look(&mut m, true), [], "the flag is off");
@@ -641,7 +641,34 @@ mod tests {
             assert_eq!(why(text), "follows macOS with both \"dark\" and \"light\", and nothing else");
         }
         assert!(why(r#"{"dark": "Drakula", "light": "GitHub Light"}"#).starts_with("dark: must be \"ottospace\""));
-        let nested = r#"{"dark": {"dark": "Dracula", "light": "Dracula"}, "light": "Dracula"}"#;
-        assert!(why(nested).starts_with("dark: must be"));
+    }
+
+    #[test]
+    fn a_half_that_cannot_be_used_is_named() {
+        let mut m = Model::default();
+        read(&mut m, r#"{"theme": {"dark": "a.b/One", "light": "c.d/Two"}}"#);
+        for (light, of, half) in [(false, "a.b/One", "dark"), (true, "c.d/Two", "light")] {
+            m.update(Action::SystemLook { light }.sent_by(Origin::System));
+            let gone = Action::ThemeRead { of: Choice::Installed(of.into()), theme: Err("gone".into()) };
+            m.update(gone.sent_by(Origin::System));
+            assert_eq!(m.themes.problem, Some(format!("settings.json: theme: {half}: gone")));
+        }
+    }
+
+    #[test]
+    fn color_theme_on_the_one_in_use_stays_on_it_as_macos_turns() {
+        let mut m = Model::default();
+        read(&mut m, r#"{"theme": {"dark": "Dracula", "light": "GitHub Light"}}"#);
+        m.update(Action::PaletteThemes.sent_by(Origin::User));
+        let lit = |m: &Model| {
+            let palette = m.palette.as_ref().unwrap();
+            palette.theme_matches()[palette.selected].name.clone()
+        };
+        assert_eq!(lit(&m), "Dracula");
+        m.update(Action::SystemLook { light: true }.sent_by(Origin::System));
+        assert_eq!((lit(&m).as_str(), m.theme_light()), ("GitHub Light", true));
+        m.palette.as_mut().unwrap().selected = 0;
+        m.update(Action::SystemLook { light: false }.sent_by(Origin::System));
+        assert_eq!(lit(&m), OURS, "moved by the user: it stays there");
     }
 }

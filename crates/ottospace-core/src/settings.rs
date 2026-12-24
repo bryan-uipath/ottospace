@@ -1440,6 +1440,20 @@ pub fn with_value(text: &str, key: &str, value: &serde_json::Value) -> Result<St
     Ok(format!("{bom}{}", spliced.unwrap_or_else(fresh)))
 }
 
+/// `text` with `new` as its `theme`; of two that follow macOS, the one for `light` or dark: the other stays
+/// as the file has it now, also one that cannot be read.
+pub fn with_theme(text: &str, new: &crate::model::themes::Choice, light: bool) -> Result<String, String> {
+    let new = new.json();
+    let theme = match object(text)?.remove("theme") {
+        Some(serde_json::Value::Object(mut both)) if both.contains_key("dark") || both.contains_key("light") => {
+            both.insert(if light { "light" } else { "dark" }.into(), new);
+            both.into()
+        }
+        _ => new,
+    };
+    with_value(text, "theme", &theme)
+}
+
 /// `text` with `dictation.translate` set to `on`: the other `dictation` keys, and every other key,
 /// as the file has them now.
 pub fn with_dictation_translate(text: &str, on: bool) -> Result<String, String> {
@@ -2489,5 +2503,20 @@ mod tests {
         let line = watch.line().unwrap();
         assert!(!line.chars().any(char::is_control) && line.ends_with('…'), "{line}");
         assert_eq!(line.chars().count(), MAX_PROBLEM + 1);
+    }
+
+    #[test]
+    fn a_theme_chosen_leaves_the_other_of_two_as_the_file_has_it() {
+        let new = crate::model::themes::Choice::Named("Dracula");
+        let theme = |text: &str, light| {
+            let text = with_theme(text, &new, light).unwrap();
+            (object(&text).unwrap()["theme"].to_string(), text.contains("\"opacity\": \"x\""))
+        };
+        let both = r#"{"opacity": "x", "theme": {"dark": "ottospace", "light": "Drakula"}}"#;
+        assert_eq!(theme(both, false), (r#"{"dark":"Dracula","light":"Drakula"}"#.into(), true));
+        assert_eq!(theme(both, true), (r#"{"dark":"ottospace","light":"Dracula"}"#.into(), true));
+        for one in ["{}", r#"{"theme": "ottospace"}"#, r#"{"theme": {"file": "a.json"}}"#] {
+            assert_eq!(theme(one, true).0, r#""Dracula""#);
+        }
     }
 }

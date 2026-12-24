@@ -5900,6 +5900,12 @@ pub enum Effect {
         task: TaskId,
         why: pane_record::Stopped,
     },
+    /// The user chose `theme` in Color Theme…: `theme` in `settings.json`, or of two that follow macOS the
+    /// one for `light` or dark (`settings::with_theme`).
+    SaveTheme {
+        theme: themes::Choice,
+        light: bool,
+    },
     /// The user took an agent's proposal: `key` set to `value` (JSON text) in `settings.json`.
     WriteSetting {
         key: String,

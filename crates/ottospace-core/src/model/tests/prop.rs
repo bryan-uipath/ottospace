@@ -9298,6 +9298,11 @@ impl Run {
                     let acts = user && matches!(action, Action::FocusEditSave { .. });
                     ensure!(acts && *kept == m.focus.kept(), "{origin:?}'s {action:?} wrote focus.json");
                 }
+                Effect::SaveTheme { theme, light } => {
+                    // The user's choice in Color Theme….
+                    let chose = user && matches!(action, Action::PaletteChoose { .. });
+                    ensure!(chose && *light == m.system_light(), "{origin:?}'s {action:?} wrote the theme {theme:?}");
+                }
                 // Only the user's Set it on a setting's row writes a setting: the proposal of the revision it names, as it was.
                 Effect::WriteSetting { key, value } => {
                     let named = match &action {
@@ -9316,10 +9321,8 @@ impl Run {
                         && agent_menu_before
                         && key == "agent_colors"
                         && *value == colours();
-                    // Or the user's choice in Color Theme….
-                    let themed = matches!(action, Action::PaletteChoose { .. }) && key == "theme";
                     ensure!(
-                        user && (same || picked || themed),
+                        user && (same || picked),
                         "{origin:?}'s {action:?} wrote {key} = {value}, not the revision shown"
                     );
                 }
