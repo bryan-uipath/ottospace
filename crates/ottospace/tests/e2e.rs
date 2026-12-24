@@ -10246,7 +10246,6 @@ fn the_boxs_pen_captures_a_pane_and_comes_back_to_the_box() {
         "the box tucked away, no bar"
     );
     let state = pictured(&otto);
-    assert_eq!(state["capture"]["bar"], Value::Null, "no bar opens");
     let picture = rect(&state["capture"]["picture"]);
     otto.user_drag(at(picture, 0.1, 0.1), at(picture, 0.4, 0.3));
     let back = otto.user_key("enter");
@@ -10286,7 +10285,6 @@ fn with_tabs_in_panes_the_capture_keys_draft_is_the_boxs() {
     let marking = otto.call(json!({"cmd": "capture_start"}));
     assert_eq!(marking["mode"], "annotate", "{marking}");
     let state = pictured(&otto);
-    assert_eq!(state["capture"]["bar"], Value::Null, "no bar opens");
     let picture = rect(&state["capture"]["picture"]);
     otto.user_drag(at(picture, 0.1, 0.1), at(picture, 0.4, 0.3));
     let back = otto.user_key("enter");
@@ -10879,12 +10877,9 @@ fn a_pane_is_captured_annotated_and_becomes_a_task_with_a_brief() {
     let state = pictured(&otto);
     assert_eq!(state["state"]["capture"]["materials"][0]["content"], "terminal", "its rows were read with the picture");
     let picture = rect(&state["capture"]["picture"]);
-    // No bar opens: the picture is the pane's content, no cut edge.
-    assert_eq!(
-        (picture, &state["capture"]["bar"]),
-        (rect(&state["bounds"]["1"]), &Value::Null),
-        "the picture is the pane's content"
-    );
+    assert!(state["capture"].get("bar").is_none(), "{state}");
+    // No cut edge.
+    assert_eq!(picture, rect(&state["bounds"]["1"]), "the picture is the pane's content");
     // The picture is frozen: what the shell prints from now on is not on it.
     otto.call(json!({"cmd": "type", "pane": 1, "text": "echo later-$((1+1))\r"}));
     otto.call(json!({"cmd": "wait", "pane": 1, "pattern": "^later-2$", "timeout_ms": 40000}));
@@ -11132,7 +11127,7 @@ fn only_the_user_starts_a_capture() {
 
     // The draft is the user's: a client's drag draws nothing on the picture, its keys type no
     // title and add no task, and its Esc drops nothing. Each is told why.
-    let users = |reply: &Value| reply["notice"].as_str().is_some_and(|why| why.contains("the draft in the right bar"));
+    let users = |reply: &Value| reply["notice"].as_str().is_some_and(|why| why.contains("the draft with captures"));
     let shapes = |reply: &Value| reply["state"]["capture"]["materials"][1]["marks"]["shapes"].as_array().map(Vec::len);
     let picture = rect(&state["capture"]["picture"]);
     let reply = otto.drag(at(picture, 0.2, 0.2), at(picture, 0.6, 0.6));
@@ -11149,7 +11144,7 @@ fn only_the_user_starts_a_capture() {
         assert_eq!(reply["state"]["tasks"]["list"].as_array().map(Vec::len), Some(0), "{keys}");
     }
     let refused = otto.raw(r#"{"cmd":"compose","text":"theirs"}"#);
-    assert!(refused["error"].as_str().is_some_and(|why| why.contains("draft")), "{refused}");
+    assert!(refused["error"].as_str().is_some_and(|why| why.contains("captures")), "{refused}");
     // The user's own title files it.
     otto.user_key("m i n e");
     let reply = otto.user_key("enter");
