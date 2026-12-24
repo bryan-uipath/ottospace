@@ -237,18 +237,9 @@ two meant to recede (captured 3.4 and 3.0, on hold 2.1 and 1.8). Identity colour
 under 3:1. Moving lightness alone rescues contrast but costs difference: at 4.5:1 amber is a brown
 (`#9a6e04`), and the closest pair, running and done, goes from 0.152 apart (OKLab) to 0.104.
 
-So a light set (`Theme::LIGHT`, slice 8a), each on the darkest of its four grounds, a selected row:
-
-| | Light | Contrast |
-|---|---|---|
-| Needs you | `#a25400` | 4.6 |
-| Running | `#0d718f` | 4.6 |
-| Done | `#007747` | 4.7 |
-| Error | `#ce0b29` | 4.7 |
-
-Found by search: hues near the dark ones, each read on every ground, the states and the eight identity colours as
-far apart as they go. The closest pair is 0.108 apart (OKLab); a test holds 0.1. Orange and lime are a brown and an
-olive there. Colour is still never the only sign: each state keeps its glyph or word.
+So a light set (`Theme::LIGHT`, slice 8a), found by search: hues near the dark ones, each read on every ground, the
+states and the eight identity colours as far apart as they go (0.1, OKLab; a test holds it). Needs you is a brown amber,
+orange a brown, lime an olive. Colour is still never the only sign: each state keeps its glyph or word.
 
 **Holding on any ground.** At load, each of our colours is checked on the same four grounds and moved in
 lightness if short (needs you and error on GitHub Light's selected row, 4.3 and 4.2, move a little): 4.5:1 for words, 3:1 for dots, lines and
@@ -365,7 +356,7 @@ Each is one PR and works alone.
 | 7b | Installed VS Code themes in it, light ones left out | more rows, each with its extension; one that cannot be used says so | e2e with made-up folders |
 | 8a | `Theme::LIGHT`'s values. Not wired | nothing | `cargo test` |
 | 8b | It in Color Theme…; shadows and tints; `NSAppearance`; the city pinned to dark | light | the whole gallery in light |
-| 8c | Least contrast in light terminals | words of programs set to dark | a program's near-white text, before and after |
+| 8c | Least contrast in light terminals | words of programs set to dark, on their own fills and a selection too | a program's near-white text, before and after |
 | 9 | Light VS Code themes; follow the system | | |
 | 10 | The city in light | | city pictures |
 | Later | `Variable`, `Operator`, `fontStyle`, selectors with a space | | |

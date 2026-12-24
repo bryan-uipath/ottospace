@@ -456,7 +456,7 @@ pub(crate) fn contrast(a: u32, b: u32) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-pub(crate) fn distance(a: u32, b: u32) -> f32 {
+fn distance(a: u32, b: u32) -> f32 {
     let (a, b) = (oklab(a), oklab(b));
     (0..3).map(|n| (a[n] - b[n]).powi(2)).sum::<f32>().sqrt()
 }
