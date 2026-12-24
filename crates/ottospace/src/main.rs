@@ -10418,7 +10418,7 @@ impl Workspace {
         self.header_under(pane, HEADER_NARROW)
     }
 
-    fn header_under(&self, pane: PaneId, least: f32) -> bool {
+    pub(crate) fn header_under(&self, pane: PaneId, least: f32) -> bool {
         let width = self.frames.get(&pane).map_or(0., |frame| f32::from(frame.get().size.width));
         width > 1. && width < least
     }
@@ -10459,7 +10459,10 @@ impl Workspace {
             true => 150.,
             false => 80.,
         };
-        let mut room = width - buttons - wide(&title);
+        // A review's box and marks.
+        let (marks, each) = self.meter_marks(id);
+        let meter = if self.model.review_page(id).is_some() { 60. + marks as f32 * each } else { 0. };
+        let mut room = width - buttons - meter - wide(&title);
         let name = self.header_title(id, title, cx);
         let mut fits = |wide: f32| {
             room -= wide;
@@ -10576,6 +10579,8 @@ impl Workspace {
                 };
                 div().flex().flex_none().gap(px(6.)).child(side("Before", true)).child(side("After", false))
             });
+        // A review's: whether its file is read, and which of its changes were seen.
+        let meter = self.review_meter(id, cx);
         // A diff's unchanged lines folded, all of them, or open again. None in a narrow header: Edit and × stay in.
         let diff = self.model.viewer(id).filter(|view| !view.stretches().is_empty() && !self.header_narrow(id));
         let folds = diff.map(|view| if view.only_changes() { "Whole file" } else { "Only changes" }).map(|word| {
@@ -10708,6 +10713,7 @@ impl Workspace {
                     .children(flag)
                     .children(hint)
                     .children(word)
+                    .children(meter)
                     .children(sides)
                     .children(folds)
                     .children(edit)
@@ -11961,7 +11967,13 @@ Open the conversation (⌘⇧R)"
             Some(path) => format!("go: {}", viewer::name_and_dir(path).0),
             None => format!("go: line {line}"),
         });
-        let pending = self.model.viewer_pending().or(past).or(moved).or_else(|| self.model.explorer_pending());
+        let pending = self
+            .model
+            .viewer_pending()
+            .or(past)
+            .or(moved)
+            .or_else(|| self.model.explorer_pending())
+            .or_else(|| self.review_hint());
         // What the middle keeps whole (the hint is cut): the room left is the segments'.
         let listening = self.dictate_status_text();
         let kept = [back.as_deref(), clip.as_deref(), pending.as_deref(), listening.as_deref()];

@@ -3059,6 +3059,7 @@ src/main.rs:9:loop
             crate::viewer::Read::Diff {
                 rows: 20,
                 hunks: vec![0, 12, 18],
+                ends: vec![],
                 added: 2,
                 removed: 1,
                 cut: false,

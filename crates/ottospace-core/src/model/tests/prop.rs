@@ -2554,6 +2554,8 @@ const MAKERS: &[Make] = &[
         }
         Action::ViewerOutline { pane: g.file_pane(), of: std::sync::Arc::new([one, Default::default()]) }
     },
+    |g| Action::ViewerRested { pane: g.file_pane() },
+    |g| Action::DiffChange { pane: g.file_pane(), n: g.rng.below(5) as usize },
     |g| Action::DiffFold { pane: g.file_pane(), at: (!g.rng.one_in(3)).then(|| g.rng.below(60) as u32) },
     |g| Action::DiffMoved { pane: g.file_pane(), at: g.rng.below(80) as u32 },
     |g| Action::DiffSide { pane: g.file_pane(), before: g.rng.coin() },
@@ -2589,7 +2591,17 @@ const MAKERS: &[Make] = &[
                     moved.extend(other.is_none().then(|| half(false, 38, 18, None)));
                 }
                 let hunks = vec![18, 38, 58];
-                Read::Diff { rows: 80, hunks, added: 3, removed: 1, cut: false, gone: false, folds, moved }
+                Read::Diff {
+                    rows: 80,
+                    hunks,
+                    ends: vec![],
+                    added: 3,
+                    removed: 1,
+                    cut: false,
+                    gone: false,
+                    folds,
+                    moved,
+                }
             }
             _ => Read::Shown { lines: g.rng.below(400) as u32 },
         };
@@ -11168,6 +11180,39 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// A message's ended session opened: History took it in the order of the sessions at work, not newest
+/// first (seed 93, with `ViewerRested`'s maker).
+#[test]
+fn a_messages_ended_session_joins_history_newest_first() {
+    let found = |id: &str, active, last| Found {
+        runner: "claude".into(),
+        id: id.into(),
+        cwd: "/code/app".into(),
+        repo: "/code/app".into(),
+        last_activity: Some(last),
+        active,
+        started: None,
+        len: None,
+        station: None,
+        label: None,
+        title: None,
+        model: None,
+        held: false,
+        subagents: 0,
+        sub_files: vec![],
+    };
+    let go = crate::model::call_rows::Go::Session {
+        runner: "claude".into(),
+        id: "s1".into(),
+        found: Some(Box::new(found("s1", false, 201_000_000))),
+    };
+    replay(&[
+        Action::SetHistory { on: true, listed: vec![found("s2", true, 1_000_000)] }.sent_by(Origin::System),
+        Action::CallGo { go }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
 
 /// A snoozed task's conversation, its pane still open, focused: the drawer was on it, the space on no
 /// task (seed 308, with `terminal_open`'s maker).
