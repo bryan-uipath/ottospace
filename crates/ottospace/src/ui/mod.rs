@@ -557,6 +557,8 @@ pub(crate) fn divider(id: impl Into<ElementId>, axis: Axis, state: State) -> Sta
 /// One pass of `shimmer`'s band across its line; a frame each `SWEEP_FRAME` meanwhile.
 pub(crate) const SWEEP_MS: u64 = 2_400;
 const SWEEP_FRAME: Duration = Duration::from_millis(40);
+/// A breathing dot's frame: 15 a second is smooth for so slow a fade.
+const BREATH_FRAME: Duration = Duration::from_millis(66);
 /// The band's half width, in letters, and the steps of its brightness.
 const BAND: f32 = 5.;
 const STEPS: f32 = 6.;
@@ -592,8 +594,13 @@ pub(crate) fn shimmer(text: impl Into<SharedString>, phase: Option<f32>) -> Styl
     StyledText::new(text).with_highlights(runs)
 }
 
-/// Keeps the shimmers on show moving: a frame each `SWEEP_FRAME` while one is drawn, none once
-/// none is. View state; `frames` is the state's `counts.shimmer_frames` (test runs).
+/// A breathing mark's opacity at `phase` (0 to 1, one breath): 1 to 0.4 and back.
+pub(crate) fn breath(phase: f32) -> f32 {
+    0.7 + 0.3 * (phase * std::f32::consts::TAU).cos()
+}
+
+/// Keeps the shimmers, or the waiting dots, on show moving: frames while one is drawn, none once
+/// none is. View state; `frames` is its count in the state (`counts`, test runs).
 #[derive(Default)]
 pub(crate) struct Sweep {
     asked: Rc<Cell<bool>>,
@@ -604,6 +611,15 @@ impl Sweep {
     /// Where the band is now, and an element to draw beside it that asks for the next frame
     /// when painted. None under Reduce Motion (`calm`): still, and no frame.
     pub(crate) fn now(&self, calm: bool) -> Option<(f32, AnyElement)> {
+        self.every(SWEEP_FRAME, calm)
+    }
+
+    /// `now` for a waiting dot: its opacity (`breath`), on fewer frames, as a wait may last hours.
+    pub(crate) fn breath(&self, calm: bool) -> Option<(f32, AnyElement)> {
+        self.every(BREATH_FRAME, calm).map(|(phase, next)| (breath(phase), next))
+    }
+
+    fn every(&self, frame: Duration, calm: bool) -> Option<(f32, AnyElement)> {
         if calm {
             return None;
         }
@@ -621,7 +637,7 @@ impl Sweep {
                 let view = window.current_view();
                 window
                     .spawn(cx, async move |cx| {
-                        cx.background_executor().timer(SWEEP_FRAME).await;
+                        cx.background_executor().timer(frame).await;
                         asked.set(false);
                         let _ = cx.update(|_, cx| cx.notify(view));
                     })

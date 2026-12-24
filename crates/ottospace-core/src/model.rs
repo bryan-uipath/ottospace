@@ -15534,6 +15534,7 @@ impl Model {
             live,
             thinking,
             shimmer,
+            waits: waiting,
             id: task.id,
             group,
             current,
