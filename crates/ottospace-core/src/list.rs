@@ -27,6 +27,8 @@ pub enum ListRow {
     Meeting(u64),
     /// A project or area of the Projects section, by its path.
     ProjectEntry(String),
+    /// The note of an unfolded project, by the project's path: ↵ opens it. Its tasks are `Task` rows after it.
+    ProjectNote(String),
     /// A heading of the Projects section: ↵ folds it.
     ProjectGroup(crate::projects::Group),
     /// A routine of the Routines section, by its name.

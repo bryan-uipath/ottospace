@@ -453,6 +453,7 @@ impl Gen<'_> {
     fn menu_row(&mut self) -> MenuOf {
         match self.rng.below(10) {
             0 if self.rng.coin() => MenuOf::RowSnooze(self.task()),
+            0 if self.rng.coin() => MenuOf::TaskProject(self.task()),
             1 if self.rng.coin() => MenuOf::Machine(self.worker_id()),
             1 if self.rng.coin() => MenuOf::Host(self.host_id()),
             0 if self.rng.coin() => {
@@ -1747,6 +1748,7 @@ const MAKERS: &[Make] = &[
     |g| Action::OpenRepo { path: g.repo_path(), axis: g.axis() },
     |g| Action::RepoClick { path: g.repo_path(), axis: g.axis() },
     |g| Action::RepoNewTask { path: g.repo_path(), axis: g.axis() },
+    |g| Action::ProjectNewTask { path: g.project_path() },
     |g| Action::RepoFold { path: g.repo_path(), fold: g.rng.pick(&[None, Some(true), Some(false)]) },
     |g| Action::WorktreeEdit { repo: g.repo_path() },
     |g| Action::WorktreeAdded {
@@ -3655,6 +3657,7 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutineGroupFold { repo: g.rng.coin().then(|| g.repo_path()) },
     |g| Action::SkillGroupFold { scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global } },
     |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(3)] },
+    |g| Action::ProjectUnfold { path: g.project_path() },
     |g| Action::PageOpen { page: crate::model::web::Page::Report { task: g.task() } },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
     |g| {
@@ -4181,6 +4184,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::RepoNewTask { .. }
+            | Action::ProjectNewTask { .. }
             | Action::WorktreeAdded { .. }
             | Action::EditSettings
             | Action::HostSignIn { .. }
@@ -5874,7 +5878,7 @@ fn check(m: &Model) -> Result<(), String> {
     if let Some((menu, items)) = m.row_menu() {
         let listed = match &menu.row {
             MenuOf::Row(row) => m.list_rows().contains(row),
-            MenuOf::RowSnooze(id) => m.list_rows().contains(&ListRow::Task(*id)),
+            MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) => m.list_rows().contains(&ListRow::Task(*id)),
             // A workspace's item on the top row: on the row.
             MenuOf::Space(id) => m.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
             // A tab of the row on show.
@@ -7385,6 +7389,7 @@ impl Run {
                 Action::OpenRepo { .. }
                     | Action::RepoClick { .. }
                     | Action::RepoNewTask { .. }
+                    | Action::ProjectNewTask { .. }
                     | Action::MarkGo { .. }
                     | Action::MarkEdit { .. }
                     | Action::WorkbookEdit { .. }

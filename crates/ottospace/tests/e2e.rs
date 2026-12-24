@@ -34755,7 +34755,7 @@ fn the_projects_section_lists_a_made_up_folder_only_once_opened_and_newest_first
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_project_dragged_up_stays_placed_and_a_click_opens_its_note_read_only() {
+fn a_project_dragged_up_stays_placed_and_a_click_unfolds_it_to_its_note_and_tasks() {
     use std::time::SystemTime;
     // Made-up projects: a folder with no note, and two notes of set ages.
     let notes = support::temp(&format!("ottospace-e2e-projects-open-{}", std::process::id()));
@@ -34789,14 +34789,24 @@ fn a_project_dragged_up_stays_placed_and_a_click_opens_its_note_read_only() {
     assert_eq!((&after[0]["placed"], &after[0]["modified"]), (&json!(true), &spike));
     let kept: Value = serde_json::from_str(&std::fs::read_to_string(home.join("projects.json")).unwrap()).unwrap();
     assert_eq!(kept["placed"].as_array().map(Vec::len), Some(1));
-    // A client's click opens nothing (the note's path would be in the state); the user's opens
-    // its note in a viewer; the folder with no note opens nothing.
-    let none = after.iter().position(|row| row["note"] == false).unwrap();
+    // A client's click unfolds nothing. The user's does: its open task under it, and its note, which a
+    // client's click does not open (its path would be in the state) and the user's does, in a viewer.
+    otto.call(json!({"cmd": "task_new", "line": "Try it #Spike"}));
     let panes = |reply: &Value| reply["state"]["panes"].as_array().unwrap().len();
     let count = panes(&otto.call(json!({"cmd": "state"})));
-    assert_eq!(panes(&otto.click(at(rect(&after[0]["row"]), 0.5, 0.5), 1)), count);
-    assert_eq!(panes(&otto.user_click(at(rect(&after[none]["row"]), 0.5, 0.5))), count);
-    let reply = otto.user_click(at(rect(&after[0]["row"]), 0.5, 0.5));
+    let reply = otto.click(at(rect(&rows(&otto)[0]["row"]), 0.5, 0.5), 1);
+    assert_eq!(reply["projects_bar"]["rows"][0]["open"], false);
+    let reply = otto.user_click(at(rect(&rows(&otto)[0]["row"]), 0.5, 0.5));
+    let row = &reply["projects_bar"]["rows"][0];
+    assert_eq!((&row["open"], &row["tasks"]), (&json!(true), &json!(1)));
+    otto.control("project-task:1");
+    // The `#` picker's list, asked for by a client: no name of the notes'.
+    let reply = otto.call(json!({"cmd": "compose", "text": "#"})).to_string();
+    assert!(reply.contains("Spike") && !reply.contains("launch") && !reply.contains("hiring"), "{reply}");
+    otto.user_key("escape");
+    otto.user_key("escape");
+    assert_eq!(panes(&otto.click(at(otto.control("project-note:0"), 0.5, 0.5), 1)), count);
+    let reply = otto.user_click(at(otto.control("project-note:0"), 0.5, 0.5));
     let path = dir.join("spike.md").to_string_lossy().into_owned();
     assert!(
         reply["state"]["panes"].as_array().unwrap().iter().any(|p| p["kind"] == json!({"type": "file", "path": path}))

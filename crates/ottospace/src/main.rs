@@ -6418,14 +6418,17 @@ impl Workspace {
             "compose_plan": self.model.compose_plan(),
             // What the box's pickers show (`project`, `place`, `agent`, `default`), or null without
             // them; and the open picker's list (`mark`, `rows`, `selected`), or null.
-            "compose_choices": self.model.compose_choices(),
-            "compose_picker": self.model.picker_menu(),
+            "compose_choices": self.model.compose_choices().map(|mut choices| {
+                choices.project = self.model.project_told(choices.project);
+                choices
+            }),
+            "compose_picker": self.model.picker_told(),
             // The quick note's project (⌘⇧N): the line's `#project`, else that of what was in front
             // as it opened, or the one its picker took; null untagged or closed.
-            "quick_project": self.model.quick_project(),
+            "quick_project": self.model.project_told(self.model.quick_project()),
             // The one line under the box: what ↵ does with the line as it is, then the other keys;
             // null while it is closed. The tag hint, while the box's tags' sheet shows ("?", ⌘/).
-            "compose_status": self.model.compose_status(),
+            "compose_status": self.model.compose_status_told(),
             // Images pasted in the new-task box: how many, never their names.
             "compose_images": self.model.compose_images().len(),
             "compose_hint": self.model.compose_hint(),
@@ -6443,7 +6446,7 @@ impl Workspace {
             "welcome": self.model.welcome(),
             // The dropdown that finishes the tag at the cursor, or null: its `mark`, what is
             // `typed`, the `rows` (name, kind, detail, matched letters) and the one `selected`.
-            "compose_menu": self.model.dropdown(),
+            "compose_menu": self.model.dropdown_told(),
             // Where that dropdown was drawn, or null without one.
             "compose_menu_bounds": self.model.dropdown().map(|_| rect(self.field.borrow().menu)),
             // Where each tag's cap in the box's tags' sheet was drawn, by its key (`#`, `>`, `p1`), or
@@ -8575,6 +8578,13 @@ impl Workspace {
         self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
         self.tell_compose_context(cx);
         self.dispatch(Action::RepoNewTask { path, axis }, self.input, window, cx);
+    }
+
+    /// A project's +: the box with it picked (`Action::ProjectNewTask`), as ⌘N reads the repositories first.
+    fn project_new_task(&mut self, path: String, window: &Window, cx: &mut Context<Self>) {
+        self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
+        self.tell_compose_context(cx);
+        self.dispatch(Action::ProjectNewTask { path }, self.input, window, cx);
     }
 
     /// "Done · <task>"'s New task here: as ⌘N, but the user's alone (the core refuses a client's).
