@@ -145,12 +145,7 @@ pub(crate) fn policy(home: &Home, file: Option<&str>) -> Result<(), String> {
         };
     };
     let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
-    let mut new: Policy = serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
-    for f in &mut new.folders {
-        f.path = paths::folder(&f.path)
-            .filter(|p| std::path::Path::new(p).is_dir() && home.may_grant(p))
-            .ok_or_else(|| format!("{}: not a folder a job may have (or the worker's home is in it)", f.path))?;
-    }
+    let new: Policy = serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
     print(Reply::ok(replace(home, new, None)?))
 }
 
@@ -168,7 +163,22 @@ pub(crate) fn state(home: &Home) -> Option<ottospace_worker_core::control::State
     ask(home, &Req::State)?.state.map(|state| *state)
 }
 
-/// `new` in force, its folders already canonical: by the running worker, else in the file. `base`: the
+/// `new` as it may be put in force after `was`, whoever sent it: each folder canonical, never in the worker's
+/// home nor holding it, and full access this user's own home, whatever path was sent. One granted already
+/// stays as it is, though gone since: it must not keep another grant from being taken back.
+pub(crate) fn checked(home: &Home, mut new: Policy, was: &Policy) -> Result<Policy, String> {
+    for f in new.folders.iter_mut().filter(|f| !was.folders.contains(f)) {
+        f.path = paths::folder(&f.path)
+            .filter(|p| std::path::Path::new(p).is_dir() && home.may_grant(p))
+            .ok_or_else(|| format!("{}: not a folder a job may have (or the worker's home is in it)", f.path))?;
+    }
+    if new.full.is_some() {
+        new.full = Some(crate::join::whole()?);
+    }
+    Ok(new)
+}
+
+/// `new` in force: by the running worker, else in the file. `base`: the
 /// revision it was made from, refused if that changed meanwhile.
 pub(crate) fn replace(home: &Home, new: Policy, base: Option<u64>) -> Result<String, String> {
     if let Some(reply) = ask(home, &Req::Policy { policy: Some(Box::new(new.clone())), base }) {
@@ -179,6 +189,7 @@ pub(crate) fn replace(home: &Home, new: Policy, base: Option<u64>) -> Result<Str
     if base.is_some_and(|b| b != policy.rev) {
         return Err("the policy changed meanwhile: not saved; try again".into());
     }
+    let new = checked(home, new, &policy)?;
     let host = Host { sandbox: false, locked: false, local_ui: false };
     let rev = policy.change(new, Origin::Local, host, &home.data()).map_err(|why| why.text().to_string())?;
     home.save_policy(&policy)?;

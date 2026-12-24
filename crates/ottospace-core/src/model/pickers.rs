@@ -241,7 +241,7 @@ impl Model {
 
     /// The question an Esc asked, whose answer drops the captures: the box says it whatever its room.
     pub fn compose_asks(&self) -> Option<String> {
-        self.capture.as_ref().filter(|draft| draft.boxed && draft.asked)?;
+        self.capture.as_ref().filter(|draft| draft.asked)?;
         self.compose_tip()
     }
 
@@ -252,8 +252,7 @@ impl Model {
         }
         let pills = self.quick_pills().unwrap_or_default().iter().map(|pill| Attached::Pill(pill.kind()));
         let folder = self.compose_folder().map(|_| Attached::Folder);
-        let boxed = self.capture.as_ref().filter(|draft| draft.boxed);
-        let snapshots = boxed.into_iter().flat_map(|draft| &draft.materials).map(|m| Attached::Snapshot(m.n));
+        let snapshots = self.capture.iter().flat_map(|draft| &draft.materials).map(|m| Attached::Snapshot(m.n));
         let images = (0..self.compose_images().len()).map(Attached::Image);
         pills.chain(folder).chain(snapshots).chain(images).collect()
     }

@@ -379,7 +379,6 @@ impl Jobs {
             | M::Artifacts { .. }
             | M::Has { .. }
             | M::Took { .. }
-            // Asked for by no main yet.
             | M::Work { .. }
             | M::Part { .. }
             | M::Kept { .. } => return Vec::new(),
@@ -444,7 +443,8 @@ impl Jobs {
             M::Exited { code, signal, .. } => {
                 j.answered = true;
                 let ack = ToWorker::Ack { job: job.clone(), seq: j.seq };
-                self.end(&job, Some((code, signal)));
+                // Kept: its work there may be brought back.
+                self.end_as(&job, Some((code, signal)), Some(JobState::Ended));
                 return vec![ack];
             }
             M::Hello(_)
@@ -452,7 +452,6 @@ impl Jobs {
             | M::Artifacts { .. }
             | M::Has { .. }
             | M::Took { .. }
-            // Asked for by no main yet.
             | M::Work { .. }
             | M::Part { .. }
             | M::Kept { .. } => {}
@@ -481,7 +480,11 @@ impl Jobs {
     /// The job ends, its task keeping it as `kept` (`Gone`: *Run here* offered) or not at all.
     fn end_as(&mut self, job: &JobId, exit: Option<(Option<i32>, Option<i32>)>, kept: Option<JobState>) {
         if let Some(j) = self.jobs.remove(job) {
-            let record = kept.map(|state| Kept { stage: state, ..j.record.clone() });
+            let mut record = kept.map(|state| Kept { stage: state, ..j.record.clone() });
+            // Never sent again: only what asks for its work is kept.
+            if let Some(record) = record.as_mut().filter(|r| r.stage == JobState::Ended) {
+                (record.prompt, record.told) = (String::new(), None);
+            }
             self.changes.push((j.task, record));
             let (code, signal) = exit.unwrap_or((None, None));
             drop(j.tx.send(Event::Exited { code, signal, stderr: Untrusted::default() }));
@@ -1068,7 +1071,7 @@ mod tests {
         jobs.heard(WorkerId(1), ToMain::Accepted { job: JobId("a".into()) });
         assert_eq!(state(&mut jobs), Some(Some(JobState::Running)));
         jobs.heard(WorkerId(1), ToMain::Exited { job: JobId("a".into()), code: Some(0), signal: None });
-        assert_eq!(state(&mut jobs), Some(None), "done: nothing kept");
+        assert_eq!(state(&mut jobs), Some(Some(JobState::Ended)), "done: its work may come back");
         // Refused: gone, Run here offered.
         let _remote = jobs.start(WorkerId(1), 2, kept("b", JobState::Sent));
         jobs.heard(WorkerId(1), ToMain::Rejected { job: JobId("b".into()), reason: Rejection::Alias });

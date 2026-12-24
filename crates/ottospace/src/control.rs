@@ -347,6 +347,13 @@ pub enum Request {
         comment: u32,
         text: String,
     },
+    /// A tour of the review of `checkout` open in the workspace of the live task named by the caller's pass: 1 to
+    /// 12 stops, each a `file` of the change from the checkout's top, a `line`, a `title` and its
+    /// `text`. Kept until the user starts it. The reply is `{"ok":true}`; its words are never in the state.
+    ReviewTour {
+        checkout: String,
+        stops: Vec<ottospace_core::model::tour::Stop>,
+    },
     /// A task's handoff, its words labelled untrusted: `{"ok":true,"task":7,"handoff":{"untrusted":
     /// true,"warning":"..","at":..,"runner":"..","replaced":..,"summary":"..",..}}` (`null`: none
     /// saved), not the state. Read-only. `id` as `task_brief`'s; a task's agent reads only its own.
@@ -549,8 +556,8 @@ pub enum Request {
     },
     /// For tests (`OTTOSPACE_E2E`): the user's capture key, pressed by the test. A frozen
     /// picture of a pane (default: the live one, else the focused one) to annotate, as a
-    /// material of the draft in the right bar, which opens. A window the rules ignore is
-    /// refused. With no pane, only the bar opens. Refused outside a test run: no client may ask
+    /// pill of the new-task box, which opens. A window the rules ignore is
+    /// refused. With no pane, only the box opens. Refused outside a test run: no client may ask
     /// for a pane's picture and text.
     CaptureStart {
         #[serde(default)]

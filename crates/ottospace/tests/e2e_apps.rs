@@ -2020,9 +2020,10 @@ fn a_notice_moves_no_hosted_window_and_floats_over_a_live_one() {
     let card = &shown["toast"]["cards"][0];
     // A click on the card's words does nothing, and the keys still go to the app. The pointer glides
     // there first: a jump into a panel is heard as an entry, not a move, and points at nothing.
+    // The words are the card's first third: its two buttons take the rest.
     let (x, y) = global(&shown, rect(&card["rect"]).expect("the card"));
-    glide(x - 60., y);
-    click_at(x - 60., y, false);
+    glide(x - 140., y);
+    click_at(x - 140., y, false);
     let keys = || canary.call(json!({"cmd": "state"}))["windows"][0]["keys"].clone();
     press("keystroke \"q\"");
     wait_or("the key in the app", || keys().to_string(), || keys().as_array()?.iter().any(|k| k == "q").then_some(()));

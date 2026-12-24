@@ -131,6 +131,7 @@ pub mod tasks;
 pub mod term_links;
 pub mod terminal;
 pub mod theme;
+pub mod theme_vscode;
 pub mod titlebar;
 pub mod transcript;
 pub mod typing;

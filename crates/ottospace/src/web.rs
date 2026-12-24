@@ -2365,6 +2365,11 @@ mod cef_pages {
             });
         }
 
+        /// Where a conversation page is open.
+        pub(crate) fn chat_hosts(&self) -> Vec<ChatHost> {
+            CHAT.with_borrow(|chat| chat.keys().copied().collect())
+        }
+
         /// The messages of the conversation page at `host` since the last take.
         pub(crate) fn chat_take(&self, host: ChatHost) -> Vec<(String, std::time::Instant)> {
             CHAT.with_borrow(|chat| chat.get(&host).map(|page| std::mem::take(&mut page.frame.borrow_mut().posted)))

@@ -115,17 +115,25 @@ pub(crate) fn question_blocks(text: &str) -> (Vec<Block>, Option<Block>) {
     (blocks, asked)
 }
 
+/// The question itself, in plain words, as the card shows it in bold.
+pub(crate) fn asked(text: &str) -> String {
+    let question = match question_blocks(text).1 {
+        Some(asked) => markdown::plain(std::slice::from_ref(&asked)),
+        None => text.to_string(),
+    };
+    ottospace_core::transcript::clean(&question)
+}
+
 /// The card of a message between agents, or of a proposed setting: a robot in its sender's colour,
 /// as a call is led by its icon; who, its status, what it answers, then `words`. A child goes under them.
 fn message_card(
-    colour: &str,
+    colour: theme::Token,
     who: String,
     status: Option<&'static str>,
     reply: Option<String>,
     words: impl IntoElement,
 ) -> Div {
     let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
-    let colour = u32::from_str_radix(colour.trim_start_matches('#'), 16).unwrap_or(crate::look::hex(theme::MUTED));
     let robot =
         gpui::svg().path("icons/robot.svg").size(px(16.)).absolute().left_2().top(px(6.)).text_color(rgb(colour));
     div()
@@ -1206,19 +1214,23 @@ impl Workspace {
         cx.stop_propagation();
     }
 
-    /// The user's `action` would write or send the shown conversation's draft while nothing draws it (its page
-    /// stopped, or no Chromium), by any way in: ⌘V, ⌘↵, dictation, a menu.
+    /// The user's `action` would write or send the shown conversation's draft, or the new-task box's line,
+    /// while nothing draws it (its page stopped, or no Chromium), by any way in: ⌘V, ⌘↵, dictation, a menu.
     pub(crate) fn draft_unseen(&self, action: &Action) -> bool {
-        let typing = || self.model.field().is_some_and(|(of, _)| of == "talk");
+        let writes = match action {
+            Action::FieldEdit { .. } | Action::ImagePaste { .. } | Action::EditorOpen => true,
+            // One on already may stop.
+            Action::DictateKey { down: true, .. } | Action::DictateToggle { .. } => self.model.dictation.is_none(),
+            _ => false,
+        };
+        let field = self.model.field().map(|(of, _)| of).filter(|_| writes);
+        if self.box_unseen(action) || (field == Some("compose") && self.box_page_off()) {
+            return true;
+        }
         let drafts = match action {
             Action::TalkSend | Action::TalkSendNow | Action::TalkMention { .. } => true,
             Action::Brief { does: ottospace_core::summary::Act::Take(_), .. } => true,
-            Action::FieldEdit { .. } | Action::ImagePaste { .. } | Action::EditorOpen => typing(),
-            // One on already may stop.
-            Action::DictateKey { down: true, .. } | Action::DictateToggle { .. } => {
-                self.model.dictation.is_none() && typing()
-            }
-            _ => false,
+            _ => field == Some("talk"),
         };
         drafts && self.model.shown_draft_chat().is_some_and(|chat| !self.chat_page_draws(&chat.subject))
     }
@@ -2006,7 +2018,7 @@ impl Workspace {
                     .when(long, |d| d.h(px(most)).overflow_y_scroll())
                     .child(row.text)
                     .children(inside);
-                message_card(&row.colour, row.who, Some(row.status), row.reply, words)
+                message_card(row.colour, row.who, Some(row.status), row.reply, words)
                     .flex_none()
                     .bg(rgb(theme::RAISED))
                     .children(under)
