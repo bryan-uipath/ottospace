@@ -181,6 +181,7 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         // Comment mode's read of the window under the pointer: how many nodes, how long.
         "comment_read" => &["ok", "nodes", "ms", "truncated"],
         // A Keychain call (`keychain`): the item's fixed name, never its secret.
+        "keychain_asked" => &["op", "item", "why", "n"],
         "keychain" => &["op", "item", "why", "ok", "code", "ms", "n"],
         "overlay_opened" => &["side", "by"],
         // A ⌘ shortcut (never a plain key, which is typing): what took it, in which mode.
@@ -601,6 +602,7 @@ mod tests {
                     "live": false, "made": 240, "paints": 240, "new": 236 }),
             ),
             ("ax_mode_fill", json!({ "filled": true, "before": 13, "after": 960, "ms": 2250 })),
+            ("keychain_asked", json!({ "op": "read", "item": "ottospace-main", "why": "retry", "n": 2 })),
             (
                 "keychain",
                 json!({ "op": "read", "item": "ottospace-main", "why": "worker_paired", "ok": false, "code": -128,

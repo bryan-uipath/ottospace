@@ -4,7 +4,7 @@
 
 use std::ffi::c_void;
 
-/// The browser's Safe Storage password, e.g. service `Chrome Safe Storage`, account `Chrome`.
+/// A generic password: this Mac's worker key, or a browser's Safe Storage one, service `Chrome Safe Storage`, account `Chrome`.
 /// Blocks while macOS's prompt is up: call it off the main thread. Err: the `OSStatus`.
 pub fn password(service: &str, account: &str) -> Result<Vec<u8>, i32> {
     security_framework::passwords::get_generic_password(service, account).map_err(|e| e.code())

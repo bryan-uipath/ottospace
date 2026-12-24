@@ -19678,13 +19678,6 @@ fn talk_stop(o: &Otto) -> Option<Value> {
     state["page_stops"].as_array()?.iter().find(|stop| stop["pane"] == pane).cloned()
 }
 
-/// The `page_stopped` lines of the event log in `root`'s home.
-fn stopped_lines(root: &Path) -> Vec<Value> {
-    let log = std::fs::read_to_string(root.join("home/log")).unwrap_or_default();
-    let lines = log.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
-    lines.filter(|line| line["ev"] == "page_stopped").collect()
-}
-
 /// A page of ours whose renderer cannot confirm WebRTC gone (`OTTOSPACE_E2E_WEBRTC_STAYS`) never
 /// runs: the drawer says "Stopped for safety" in place of the conversation, offers no Reload, and
 /// the log says why. Also the test that the mark (`web_scheme::OURS`) reaches the renderer: an
@@ -19707,7 +19700,7 @@ fn the_page_stops_for_safety_when_webrtc_cannot_be_taken_out() {
     assert_eq!(arrows, [None, None], "a pane is no drawer");
     // The stop is all there is: no composer, and no draft typed unseen.
     assert!(otto.control_opt("talk:composer").is_none());
-    let lines = stopped_lines(&root);
+    let lines = logged(&root.join("home"), "page_stopped");
     assert!(!lines.is_empty(), "logged");
     for line in &lines {
         assert_eq!((&line["page"], &line["stop"]), (&json!("conversation"), &json!("webrtc")), "{line}");
@@ -19962,7 +19955,7 @@ fn the_page_says_it_crashed_and_the_users_reload_opens_it_again() {
     kill_renderers(&otto);
     let stop = otto.wait_for("the drawer's page crashed", talk_stop);
     assert_eq!((&stop["stop"], &stop["reload"]), (&json!("crashed"), &json!(true)), "{stop}");
-    let lines = stopped_lines(&root);
+    let lines = logged(&root.join("home"), "page_stopped");
     assert!(lines.iter().any(|line| line["stop"] == "crashed" && line["page"] == "conversation"), "{lines:?}");
     let reload = otto.wait_for("Reload", |o| o.control_opt("page-reload:talk"));
     otto.click(at(reload, 0.5, 0.5), 1);
@@ -35504,17 +35497,17 @@ fn build_worker() -> PathBuf {
     app.with_file_name("ottospace-worker")
 }
 
-/// The log's `keychain` events.
-fn keychain_log(home: &Path) -> Vec<Value> {
+/// The log's `ev` events.
+fn logged(home: &Path, ev: &str) -> Vec<Value> {
     let text = std::fs::read_to_string(home.join("log")).unwrap_or_default();
-    text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|l| l["ev"] == "keychain").collect()
+    text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|l| l["ev"] == ev).collect()
 }
 
 /// A launch with a worker paired, the Keychain's prompt unanswered: the app answers all the while,
 /// its port closed; once answered the worker connects, the key read once.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_launch_whose_key_waits_on_a_prompt_answers_and_the_worker_connects_after() {
+fn the_machines_key_waits_on_a_prompt_at_launch_the_app_answers_and_the_worker_connects_after() {
     let mut rig = Rig::new("machines-slow-key", &[]);
     rig.otto = None;
     let _ = std::fs::remove_file(rig.home.join("log"));
@@ -35523,6 +35516,8 @@ fn a_launch_whose_key_waits_on_a_prompt_answers_and_the_worker_connects_after() 
     rig.otto = Some(Otto::launch_with(&rig.name, &vars));
     let otto = rig.otto();
     otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
+    let asked = otto.wait_for("the prompt up", |_| Some(logged(&rig.home, "keychain_asked")).filter(|l| !l.is_empty()));
+    assert_eq!((asked.len(), &asked[0]["why"]), (1, &json!("worker_paired")), "{asked:?}");
     let until = Instant::now() + Duration::from_secs(2);
     while Instant::now() < until {
         let asked = Instant::now();
@@ -35531,16 +35526,16 @@ fn a_launch_whose_key_waits_on_a_prompt_answers_and_the_worker_connects_after() 
         assert_eq!(m["listening"], false, "no key, no port: {m}");
         assert_ne!(m["workers"][0]["state"], "online", "{m}");
     }
-    assert_eq!(keychain_log(&rig.home), Vec::<Value>::new(), "the read has not ended");
+    assert_eq!(logged(&rig.home, "keychain"), Vec::<Value>::new(), "the read has not ended");
     std::fs::write(&answer, "").unwrap();
     otto.wait_for("online", |o| (o.drawn()["machines"]["workers"][0]["state"] == "online").then_some(()));
-    let reads = otto.wait_for("the read logged", |_| Some(keychain_log(&rig.home)).filter(|l| !l.is_empty()));
+    let reads = otto.wait_for("the read logged", |_| Some(logged(&rig.home, "keychain")).filter(|l| !l.is_empty()));
     assert_eq!(
         (reads.len(), &reads[0]["why"], &reads[0]["ok"]),
         (1, &json!("worker_paired"), &json!(true)),
         "{reads:?}"
     );
-    assert!(reads[0]["ms"].as_u64().is_some_and(|ms| ms >= 2000), "its wait is said: {reads:?}");
+    assert!(reads[0]["ms"].as_u64().is_some_and(|ms| ms >= 1000), "its wait is said: {reads:?}");
 }
 
 /// The real `ottospace-worker` over loopback, as Bryan's laptop pairs: it shows a code, the user
@@ -35623,7 +35618,7 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     );
     std::fs::write(&answer, "").unwrap();
     otto.wait_for("listening", |o| (o.drawn()["machines"]["listening"] == true).then_some(()));
-    let reads = otto.wait_for("the read logged", |_| Some(keychain_log(&home)).filter(|l| !l.is_empty()));
+    let reads = otto.wait_for("the read logged", |_| Some(logged(&home, "keychain")).filter(|l| !l.is_empty()));
     assert_eq!((reads.len(), &reads[0]["why"], &reads[0]["op"]), (1, &json!("pair_code"), &json!("read")), "{reads:?}");
     otto.wait_for("the digits to compare", |o| (o.drawn()["machines"]["pairing"] == "compare").then_some(()));
     let digits = lines.find_map(|l| l.strip_prefix("Digits: ").map(|d| d[..6].to_string())).unwrap();

@@ -10,7 +10,8 @@ use serde_json::json;
 /// `errSecItemNotFound`.
 pub(crate) const NOT_FOUND: i32 = -25300;
 
-/// Runs `call` (`op`: `read` or `write`) on `item` and logs it. It blocks while macOS's prompt is up:
+/// Runs `call` (`op`: `read` or `write`) on `item`, logged as it is asked (a quit while macOS's prompt
+/// is up leaves that line) and as it ends. It blocks while macOS's prompt is up:
 /// off the main thread only. `Err`: the `OSStatus`. A test run's stand-in is logged as the call it is for.
 pub(crate) fn call<T>(
     op: &'static str,
@@ -20,16 +21,16 @@ pub(crate) fn call<T>(
 ) -> Result<T, i32> {
     // This run's calls of each item: a count that climbs is one asked for too often.
     static CALLS: Mutex<BTreeMap<&str, u64>> = Mutex::new(BTreeMap::new());
-    let started = Instant::now();
-    let got = call();
-    let ms = started.elapsed().as_millis() as u64;
     let n = {
         let mut calls = CALLS.lock().unwrap_or_else(PoisonError::into_inner);
         let n = calls.entry(item).or_default();
         *n += 1;
         *n
     };
-    let code = got.as_ref().err();
+    crate::event_log::event("keychain_asked", json!({ "op": op, "item": item, "why": why, "n": n }));
+    let started = Instant::now();
+    let got = call();
+    let (code, ms) = (got.as_ref().err(), started.elapsed().as_millis() as u64);
     crate::event_log::event(
         "keychain",
         json!({ "op": op, "item": item, "why": why, "ok": code.is_none(), "code": code, "ms": ms, "n": n }),

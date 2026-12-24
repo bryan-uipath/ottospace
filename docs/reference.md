@@ -2647,7 +2647,8 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `main_waits` | Each hour: the `pings`, how many waited past 50, 100, 250 and 750 ms (`over_50`..), the longest (`max_ms`) |
 | `tasks_stored` | Each hour: what writing the tasks after every action cost the main thread. `calls`, `tasks` compared, `ms` in all, the longest (`max_ms`), how many took 100 ms or more (`over_100`); the files written (`saves`, `save_ms`, `save_max_ms`) |
 | `tasks_store_slow` | One such write took 100 ms or more: `ms`, `tasks`, and of that the files: `saves`, `save_ms`, `save_max_ms` |
-| `keychain` | A call to your Keychain ended: `op` (`read`, `write`), `item` (`ottospace-main`, this Mac's key for its workers; `Chrome Safe Storage`, an import's), `why` (`worker_paired`: the first need of the key with a worker paired, `retry`: 10 minutes after a refusal, `pair_code`, `host_setup`, `cookie_import`), `ok`, `code` (macOS's, when refused), `ms` (seconds: macOS asked you) and `n`, this run's calls of that item. Never the secret |
+| `keychain_asked` | Your Keychain is about to be called: `op`, `item`, `why` and `n`, as `keychain`'s. With no `keychain` after it, the app ended while macOS asked |
+| `keychain` | That call ended: `op` (`read`, `write`), `item` (`ottospace-main`, this Mac's key for its workers; `Chrome Safe Storage`, an import's), `why` (`worker_paired`: the first need of the key with a worker paired, `retry`: 10 minutes after a refusal, `pair_code`, `host_setup`, `cookie_import`), `ok`, `code` (macOS's, when refused), `ms` (seconds: macOS asked you) and `n`, this run's calls of that item. Never the secret |
 | `host_failed` | A window could not be hosted: its number |
 | `give_back_failed` | A hosted window could not be put back on a screen: its number |
 | `window_move_failed` | An agent's place or tile: the app would not move the window: its number and `why` |

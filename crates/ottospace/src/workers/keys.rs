@@ -32,7 +32,7 @@ pub(crate) fn load(home: &Path, why: &'static str) -> Result<Keypair, String> {
             prompt_stand_in();
             std::fs::read(&file).map_err(|_| NOT_FOUND)
         }
-        false => security_framework::passwords::get_generic_password(SERVICE, ACCOUNT).map_err(|e| e.code()),
+        false => ottospace_mac::safe_storage::password(SERVICE, ACCOUNT),
     });
     let found = match read {
         Ok(bytes) => Some(bytes),

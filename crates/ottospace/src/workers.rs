@@ -456,7 +456,6 @@ impl Workspace {
                 ids.into_iter().for_each(|id| drop(self.workers.close(id)));
                 (self.workers.listening, self.workers.window) = (Vec::new(), None);
             }
-            (self.workers.pair_waits, self.workers.host_waits) = (None, None);
             self.workers.hosts.drop_forwards();
             return;
         };
@@ -1003,10 +1002,6 @@ impl Workspace {
     pub(crate) fn pair_code_enter(&mut self, window: &Window, cx: &mut Context<Self>) {
         // The user's alone, whoever calls (a click, ↵, a socket's sneak).
         if self.input != Origin::User {
-            return;
-        }
-        // Entered already: it waits for this Mac's key.
-        if self.workers.pair_waits.is_some() {
             return;
         }
         cx.notify();
