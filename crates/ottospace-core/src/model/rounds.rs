@@ -922,6 +922,24 @@ pub(super) mod tests {
         assert_eq!((waits(&m), m.queue_of(&HOST)[0].device), (vec!["push it"], true));
     }
 
+    /// The same sent at once, the mediator idle after a turn that failed with no word; its write failed or not.
+    #[test]
+    fn a_devices_message_to_an_idle_silent_mediator_stays_its_own() {
+        for written in [true, false] {
+            let (mut m, _) = mediating();
+            let failed = Event::TurnFinished { outcome: Outcome::Failed { kind: "server_error".into() } };
+            system(&mut m, Action::AgentEvents { task: HOST, events: vec![Event::TurnStarted, failed], at: 1_500 });
+            let grants = crate::model::remote::Grants { read: true, answer: true, start: true, control: false };
+            let push = Action::RemoteMessage { task: 1, text: "push it".into() };
+            assert_eq!(sends(&m.update(push.sent_by(Origin::Remote(grants)))), ["push it"]);
+            if !written {
+                system(&mut m, Action::AgentSendFailed { task: HOST, text: "push it".into(), images: Vec::new() });
+            }
+            crashes(&mut m, false);
+            assert_eq!((waits(&m), m.queue_of(&HOST)[0].device), (vec!["push it"], true));
+        }
+    }
+
     /// Stopped for another effort before a word: started anew at once, told all again, as the user asked.
     #[test]
     fn a_silent_mediator_restarted_by_the_user_starts_anew() {
@@ -936,7 +954,8 @@ pub(super) mod tests {
     #[test]
     fn a_mediators_word_is_its_own_processs() {
         let (mut m, told) = mediating();
-        says(&mut m, HOST, "Looking.");
+        let half = vec![Event::TurnStarted, Event::Text { text: Text::new("Looking.") }];
+        system(&mut m, Action::AgentEvents { task: HOST, events: half, at: 1_500 });
         crashes(&mut m, true);
         let effects = m.update(Action::TalkStart);
         told_all(&m, &effects, &told);

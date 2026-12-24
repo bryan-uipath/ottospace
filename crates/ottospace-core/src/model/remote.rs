@@ -751,7 +751,7 @@ impl Model {
                         .for_each(|queued| queued.device = true);
                 }
                 if !grants.control {
-                    self.unheard_device(&subject, &text);
+                    self.device_sent(&subject, &text);
                 }
                 self.remote_start(task, grants, effects);
             }
@@ -1421,6 +1421,36 @@ mod tests {
         let done = Event::TurnFinished { outcome: crate::transcript::Outcome::Completed };
         let effects = turn(&mut m, vec![mode, done]);
         assert!(effects.contains(&Effect::AgentSend { task: subject.clone(), text: "push it".into() }), "{effects:?}");
+    }
+
+    /// Sent at once to an idle agent, its write failed: queued again as the device's, so a message after
+    /// it does not let it go to an agent that asks nothing.
+    #[test]
+    fn a_devices_message_not_written_is_queued_again_as_its_own() {
+        for control in [false, true] {
+            let mut m = Model::default();
+            task(&mut m);
+            let subject = Subject::Task(1);
+            crate::model::tests::started(&mut m, Action::TaskTalk { id: 1 });
+            m.update(Action::AgentStarted { task: subject.clone(), session: None, at: 1 }.sent_by(Origin::System));
+            let done = Event::TurnFinished { outcome: crate::transcript::Outcome::Completed };
+            let events = |m: &mut Model, events: Vec<Event>| {
+                m.update(Action::AgentEvents { task: subject.clone(), events, at: 2 }.sent_by(Origin::System))
+            };
+            events(&mut m, vec![done.clone()]);
+            assert!(m.chat(&subject).unwrap().unheard.is_none());
+            let from = Origin::Remote(Grants { control, ..ALL });
+            let sent = Effect::AgentSend { task: subject.clone(), text: "push it".into() };
+            assert_eq!(m.update(message(1, "push it").sent_by(from)), vec![sent.clone()]);
+            let failed = Action::AgentSendFailed { task: subject.clone(), text: "push it".into(), images: vec![] };
+            m.update(failed.sent_by(Origin::System));
+            assert_eq!(m.queue_of(&subject)[0].device, !control);
+            let mode = Event::Started { session: None, model: None, mode: Some(crate::routines::BYPASS.into()) };
+            events(&mut m, vec![mode, done]);
+            let mut effects = Vec::new();
+            m.call_send(&subject, "and the docs".into(), Vec::new(), &mut effects);
+            assert_eq!(effects.contains(&sent), control, "{effects:?}");
+        }
     }
 
     /// By its place, not its value: a theme may make white dark.
