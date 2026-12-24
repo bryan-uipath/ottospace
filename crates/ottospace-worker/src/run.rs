@@ -49,6 +49,7 @@ use crate::paths;
 use crate::signin;
 #[cfg(unix)]
 use crate::tree::{self, Procs};
+use crate::variables;
 use ottospace_worker_core::control::{JobRow, MainRow, State as Shown};
 
 /// Events a job keeps for a main that has not acked them.
@@ -1157,6 +1158,10 @@ impl Worker<'_> {
                 let r = runner(&j.spec.runner).ok_or_else(|| std::io::Error::other("no runner"))?;
                 let session = resume.then_some(j.session.as_str());
                 let (var, dir) = signin::config(self.home, r, now, session).map_err(std::io::Error::other)?;
+                // The user's own, first: none is ever the runner's sign-in or its config folder.
+                let given =
+                    variables::load(self.home).map_err(|e| std::io::Error::other(format!("its variables: {e}")))?;
+                command.envs(given.into_iter().map(|v| (v.name, v.value)));
                 signin::scrub(&mut command, r);
                 command.env(var, dir);
                 self.spawn(&j, command, wire)

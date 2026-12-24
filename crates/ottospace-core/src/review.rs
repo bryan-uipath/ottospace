@@ -675,6 +675,8 @@ pub struct Review {
     pub seen: std::collections::BTreeMap<String, Seen>,
     /// Its checkout has a pull request: its description is the first row.
     pub brief: bool,
+    /// The user moved its cursor, opened a row or marked one: the cursor is theirs.
+    pub touched: bool,
 }
 
 impl Review {

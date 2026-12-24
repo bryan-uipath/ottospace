@@ -3840,15 +3840,18 @@ impl gpui::UniformListDecoration for ThreadsOver {
             over.extend(rows.into_iter().map(|(_, on)| on));
             over
         });
-        div()
+        // The list puts this at its scrolled origin: back to the view's own.
+        let view = div()
+            .absolute()
+            .left(-scroll.x)
+            .top(-scroll.y)
             .size_full()
-            .relative()
             .overflow_hidden()
             .font_family(WORDS_FONT)
             .text_xs()
             .line_height(px(LINE))
-            .children(over)
-            .into_any_element()
+            .children(over);
+        div().size_full().relative().child(view).into_any_element()
     }
 }
 

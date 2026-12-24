@@ -770,6 +770,41 @@ fn full_access_asks_nothing_and_needs_no_repository() {
     conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Alias, .. }), 10);
 }
 
+/// The user's variables reach a task begun after them, by its environment alone: never a listing or the log.
+#[test]
+fn a_task_gets_the_variables_its_machines_user_set() {
+    let (w, mut conn) = World::started("variables", 3_600_000, false);
+    let variables = |args: &[&str], text: &str| {
+        let mut c = w.command(&[&["variables"], args].concat());
+        let mut child = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let _ = child.stdin.take().unwrap().write_all(text.as_bytes());
+        let out = child.wait_with_output().unwrap();
+        let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        (out.status.success(), said(&out.stdout), said(&out.stderr))
+    };
+    let (ok, said, _) = variables(&["set"], "# a feed's\nFEED_TOKEN='made-up 1'\nexport REGION=west\nGONE=x\n");
+    assert!(ok && said == "variable:FEED_TOKEN\nvariable:GONE\nvariable:REGION\n", "{said}");
+    let (ok, _, why) = variables(&["set"], "REGION=east\nmade-up-2");
+    assert!(!ok && why.contains("line 2") && !why.contains("made-up"), "{why}");
+    assert!(!variables(&["set"], "ANTHROPIC_API_KEY=x").0 && !variables(&["set"], "\n").0);
+    assert!(variables(&["remove", "GONE"], "").0 && !variables(&["remove", "GONE"], "").0);
+    w.start(&mut conn, "j1");
+    // Its first question comes after the fake wrote its environment.
+    conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
+    let env = std::fs::read_to_string(w.dir.0.join("fake/child_env")).unwrap();
+    let has = |line: &str| env.lines().any(|l| l == line);
+    assert!(has("FEED_TOKEN=made-up 1") && has("REGION=west") && !env.contains("GONE="), "{env}");
+    assert_eq!(variables(&[], "").1, "variable:FEED_TOKEN\nvariable:REGION\n");
+    // Not readable: no task starts without them, and why is said.
+    let kept = w.home().join("worker/test-variables");
+    std::fs::write(&kept, "FEED_TOKEN=made-up 1").unwrap();
+    w.start(&mut conn, "j2");
+    let note = |m: &ToMain| matches!(m, ToMain::Ev { event: Event::Note { text }, .. } if text.contains("its variables") && !text.contains("made-up"));
+    conn.until(note, 10);
+    let (ok, said, _) = variables(&["remove", "--all"], "");
+    assert!(ok && said.is_empty() && variables(&[], "").1.is_empty());
+}
+
 #[test]
 fn a_start_outside_the_policy_is_rejected() {
     let (w, mut conn) = World::started("reject", 3_600_000, false);
