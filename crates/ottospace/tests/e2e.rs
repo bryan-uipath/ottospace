@@ -2023,6 +2023,35 @@ fn a_task_is_renamed_in_its_row_from_its_right_click() {
     assert_eq!(menu(&otto)["items"][1]["label"], "✓ P1 · urgent");
 }
 
+/// Task 649: its conversation open and typed in, as a click on its row leaves it, Rename did nothing.
+/// The name is typed in the row, and ↵ gives the conversation the keyboard back.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_is_renamed_while_its_conversation_has_the_keyboard() {
+    let home = user_folder("rename-in-chat", r#"{"conversation_view":"native"}"#);
+    let bin = home.join("bin");
+    fake_agents(&bin, &home.join("sessions"));
+    let env = [("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()), ("OTTOSPACE_HOME", home.to_str().unwrap())];
+    let otto = Otto::launch_with("rename-in-chat", &env);
+    otto.call(json!({"cmd": "task_new", "line": "hi, can you look at the made-up thing"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.user_click(at(otto.control("bar:pin"), 0.5, 0.5));
+    otto.start_task(1);
+    let mode = |o: &Otto, want: &str| (o.call(json!({"cmd": "state"}))["mode"] == want).then_some(());
+    otto.wait_for("the conversation to have the keyboard", |o| mode(o, "talk"));
+    let p = at(otto.control("task:1"), 0.5, 0.3);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    let item = rect(&otto.drawn()["row_menu"]["items"][0]["rect"]);
+    let reply = otto.user_click(at(item, 0.5, 0.5));
+    assert_eq!(reply["state"]["mark_input"]["type"], "task", "{}", reply["mode"]);
+    let reply = otto.user_key("m a d e space u p enter");
+    let t = &reply["state"]["tasks"]["list"][0];
+    assert_eq!((t["name"].as_str(), t["renamed"].as_bool()), (Some("made up"), Some(true)), "{t}");
+    assert_eq!(reply["mode"], "talk", "typing goes on in the conversation");
+}
+
 /// An empty tab of a checkout offers its explorer: a File explorer row (⌘O) between Terminal
 /// and New task, whose click opens the checkout's explorer there. Home, with no checkout, has none.
 #[test]
