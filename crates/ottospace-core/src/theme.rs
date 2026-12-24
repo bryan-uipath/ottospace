@@ -32,7 +32,6 @@ tokens! {
     ScrollThumbHeld = 0x71717a,
     Text = 0xfafafa,
     Muted = 0x9f9fa9,
-    CodePunctuation = 0xd4d4d8,
     Primary = 0x00b8db,
     Sleeping = 0x155e75,
     App = 0xff8904,
@@ -63,6 +62,38 @@ tokens! {
     IdentityPurple = 0xc084fc,
     IdentityTan = 0xd6a77a,
     IdentityTeal = 0x5eead4,
+    OnAccent = 0x09090b,
+    AgentSee = 0x00b8db,
+    SpeakerThem = 0x00b8db,
+    SpeakerMe = 0x00d492,
+    NeedsYou = 0xffb900,
+    Warning = 0xffb900,
+    Running = 0x00b8db,
+    Done = 0x00d492,
+    ModeNormal = 0x00b8db,
+    Added = 0x00d492,
+    Removed = 0xff8484,
+    Modified = 0xffb900,
+    Meeting = 0xffb900,
+    MeetingFocus = 0x00d492,
+    StationModel = 0xa684ff,
+    StationFiles = 0x00d492,
+    StationShell = 0xff8904,
+    StationNetwork = 0x00b8db,
+    StationMcp = 0x8ec5ff,
+    StationApps = 0x00b8db,
+    StationAgents = 0xed6aff,
+    StationSkills = 0x9ae600,
+    StationMemory = 0xfb64b6,
+    SyntaxKeyword = 0xa684ff,
+    SyntaxType = 0x8ec5ff,
+    SyntaxString = 0x00d492,
+    SyntaxNumber = 0xff8904,
+    SyntaxComment = 0x9f9fa9,
+    SyntaxKey = 0x00b8db,
+    SyntaxFunction = 0xffb900,
+    SyntaxPunctuation = 0xd4d4d8,
+    SyntaxHunk = 0x51a2ff,
 }
 
 /// A value, `0xRRGGBB`, for every token. Design: `docs/ai/theming.md`.
@@ -92,10 +123,22 @@ pub const SCROLL_THUMB_HOVER: Token = Token::ScrollThumbHover;
 pub const SCROLL_THUMB_HELD: Token = Token::ScrollThumbHeld;
 pub const TEXT: Token = Token::Text;
 pub const MUTED: Token = Token::Muted;
-/// Code's brackets and separators: a step under `TEXT`, above `MUTED` comments.
-pub const CODE_PUNCTUATION: Token = Token::CodePunctuation;
+/// The accent: the primary button, links, what is picked. Never a state: a theme may make it amber.
 pub const PRIMARY: Token = Token::Primary;
-/// `PRIMARY` dimmed: an agent asleep until its own wake.
+/// Words on a filled button, pill or label.
+pub const ON_ACCENT: Token = Token::OnAccent;
+/// It waits for the person: a task, a question, a permission.
+pub const NEEDS_YOU: Token = Token::NeedsYou;
+/// Something is off, or not there yet; nothing waits for the person.
+pub const WARNING: Token = Token::Warning;
+pub const RUNNING: Token = Token::Running;
+/// Finished, or well: a passed check, an answered question, a machine online.
+pub const DONE: Token = Token::Done;
+/// A change's lines and files, in lists and diffs. The city has brighter ones (`review::Status::colour`).
+pub const ADDED: Token = Token::Added;
+pub const REMOVED: Token = Token::Removed;
+pub const MODIFIED: Token = Token::Modified;
+/// `RUNNING` dimmed: an agent asleep until its own wake.
 pub const SLEEPING: Token = Token::Sleeping;
 pub const APP: Token = Token::App;
 pub const PICK: Token = Token::Pick;
@@ -119,10 +162,10 @@ pub const INSPECT: Token = Token::Inspect;
 pub const ERROR: Token = Token::Error;
 /// A transcript is on: its dot and time.
 pub const RECORDING: Token = Token::Recording;
-/// Agent mode at See: the app's primary. At See and act: the needs-you amber. The pane's header
+/// Agent mode at See: cyan. At See and act: the needs-you amber. The pane's header
 /// line takes the level's colour.
-pub const AGENT_SEE: Token = PRIMARY;
-pub const AGENT_ACT: Token = SNEAK;
+pub const AGENT_SEE: Token = Token::AgentSee;
+pub const AGENT_ACT: Token = NEEDS_YOU;
 /// Selected terminal text: a muted cyan, dark enough for light text on it.
 pub const SELECTION: Token = Token::Selection;
 /// Sneak labels: a solid amber pill with dark text, readable over any app.
@@ -155,7 +198,7 @@ pub fn notice(level: crate::notice::Level) -> Token {
     match level {
         crate::notice::Level::Error => ERROR,
         crate::notice::Level::Meeting => MEETING,
-        crate::notice::Level::Warning => SNEAK,
+        crate::notice::Level::Warning => WARNING,
         crate::notice::Level::Info => Token::Info,
     }
 }
@@ -163,12 +206,12 @@ pub fn notice(level: crate::notice::Level) -> Token {
 /// A task's colour by its inbox heading: its node on the home screen.
 pub fn task(group: Group) -> Token {
     match group {
-        Group::NeedsYou => SNEAK,
-        Group::Running => PRIMARY,
+        Group::NeedsYou => NEEDS_YOU,
+        Group::Running => RUNNING,
         Group::Sleeping => SLEEPING,
         Group::Captured => Token::Captured,
         Group::OnHold => Token::OnHold,
-        Group::Done => PICK,
+        Group::Done => DONE,
     }
 }
 
@@ -187,7 +230,7 @@ pub fn pulse(pulse: Pulse) -> Token {
 pub fn level(level: Level) -> Token {
     match level {
         Level::Calm => MUTED,
-        Level::Amber => SNEAK,
+        Level::Amber => WARNING,
         Level::Red => ERROR,
     }
 }
@@ -196,25 +239,25 @@ pub fn level(level: Level) -> Token {
 pub fn heat(heat: crate::load::Heat) -> Token {
     match heat {
         crate::load::Heat::Idle => BORDER_STRONG,
-        crate::load::Heat::Working => PICK,
-        crate::load::Heat::Busy => SNEAK,
+        crate::load::Heat::Working => DONE,
+        crate::load::Heat::Busy => WARNING,
         crate::load::Heat::Pegged => ERROR,
     }
 }
 
-/// A dial's stations, each its own hue from the tokens above; the ones that are not tools grey.
+/// A dial's stations, each its own hue; the ones that are not tools grey.
 pub fn station(station: Station) -> Token {
     match station {
         Station::You => TEXT,
-        Station::Model => VISUAL,
-        Station::Files => PICK,
-        Station::Shell => APP,
-        Station::Network => PRIMARY,
-        Station::Mcp => INSPECT,
-        Station::Apps => AGENT_SEE,
-        Station::Agents => COMMAND,
-        Station::Skills => COMPOSE,
-        Station::Memory => LIST,
+        Station::Model => Token::StationModel,
+        Station::Files => Token::StationFiles,
+        Station::Shell => Token::StationShell,
+        Station::Network => Token::StationNetwork,
+        Station::Mcp => Token::StationMcp,
+        Station::Apps => Token::StationApps,
+        Station::Agents => Token::StationAgents,
+        Station::Skills => Token::StationSkills,
+        Station::Memory => Token::StationMemory,
         Station::Hooks | Station::Other => MUTED,
     }
 }
@@ -244,11 +287,11 @@ pub fn identity_named(name: &str) -> Option<u8> {
 }
 
 /// A meeting with a call link, on the band and in the Calendar section.
-pub const MEETING: Token = SNEAK;
+pub const MEETING: Token = Token::Meeting;
 /// A meeting with no call link: time held, drawn under the calls.
 pub const MEETING_BLOCK: Token = MUTED;
 /// A focus block (`calendar::focus`): green, apart from a call's amber and a block's grey.
-pub const MEETING_FOCUS: Token = PICK;
+pub const MEETING_FOCUS: Token = Token::MeetingFocus;
 /// Out of office.
 pub const MEETING_AWAY: Token = Token::MeetingAway;
 
@@ -260,7 +303,7 @@ pub fn identity(colour: Option<u8>) -> Token {
 /// The one colour that changes with the mode. It marks the status pill and the focused pane.
 pub fn accent(mode: Mode) -> Token {
     match mode {
-        Mode::Normal => PRIMARY,
+        Mode::Normal => Token::ModeNormal,
         Mode::App => APP,
         Mode::Pick => PICK,
         Mode::Palette | Mode::Clone => COMMAND,
@@ -298,7 +341,7 @@ mod tests {
 
     #[test]
     fn only_the_focused_pane_has_a_line_and_only_while_the_workspace_has_the_keyboard() {
-        assert_eq!(focus_line(true, Mode::Normal), Some(PRIMARY));
+        assert_eq!(focus_line(true, Mode::Normal), Some(Token::ModeNormal));
         assert_eq!(focus_line(true, Mode::App), Some(APP));
         assert_eq!(focus_line(true, Mode::Sneak), Some(SNEAK));
         assert_eq!(focus_line(false, Mode::Normal), None);

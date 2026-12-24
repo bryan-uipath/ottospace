@@ -52,6 +52,8 @@ pub(crate) struct Panel {
     pub(crate) rail: bool,
     /// Its window level, set before it opens: else the floating one.
     pub(crate) level: Option<i64>,
+    /// The side rail's code: under every app's window (`ottospace_mac::window::backdrop_panel`).
+    pub(crate) backdrop: bool,
     /// The side rail's, it takes clicks from the start; it is drawn again whenever the workspace is.
     pub(crate) clicks: bool,
     /// Keys it takes while key (Ask's ↵ and Esc), set before it opens.
@@ -155,9 +157,9 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
     let view = ws.clone();
     let kind = ws.update(cx, |ws, _| {
         let panel = slot(ws, at);
-        (panel.cover, panel.rail, panel.clicks, panel.level, panel.keys, panel.typed)
+        (panel.cover, panel.rail, panel.backdrop, panel.clicks, panel.level, panel.keys, panel.typed)
     });
-    let (cover, rail, clicks, level, keys, typed) = kind.unwrap_or_default();
+    let (cover, rail, backdrop, clicks, level, keys, typed) = kind.unwrap_or_default();
     let opened = cx.open_window(options, move |_, cx| {
         cx.new(|cx| {
             if let Some(ws) = view.upgrade().filter(|_| typed.is_some() || clicks) {
@@ -201,6 +203,9 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
                         ottospace_mac::window::rail_panel(view);
                         // One that takes text takes clicks.
                         ottospace_mac::window::click_through(view, typed.is_none() && !clicks);
+                        if backdrop {
+                            ottospace_mac::window::backdrop_panel(view);
+                        }
                     },
                     _ => unsafe { ottospace_mac::window::float_panel(view) },
                 }

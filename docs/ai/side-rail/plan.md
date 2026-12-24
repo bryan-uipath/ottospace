@@ -17,7 +17,7 @@ each slice here must earn the next.
 |---|---|
 | Sliver | 5 pt, on a display ottospace's window is not on. Lets clicks through. The pointer resting 150 ms at the edge slides the rail out; 400 ms after it leaves, back |
 | Rail | Code, pinned apps, app grid, Comment, New task; pin at the foot |
-| Code panel | City, files, changes of the front workspace. Side, half or full. Hold stops following |
+| Code backdrop | City, files, changes of the front workspace, the whole display, under every app; its button brings it over them. Hold stops following |
 | Apps | Click: open if needed, front, to its place. Right click: choose the place |
 | Layout | Several windows of an app, each with a place. Zoom's is built in |
 
@@ -37,7 +37,7 @@ each slice here must earn the next.
     even if that edge borders the third display.
   - The core decides (`SetDisplays` and ottospace's display in, the rail's display and edge out).
     Remembered by the set of displays, so docking at another desk brings back that desk's choice.
-- **A click on the second display answers there.** A file opens in the panel; "Open in ottospace" is
+- **A click on the second display answers there.** A file opens on the backdrop; "Open in ottospace" is
   the explicit way across.
 - **Reuse a slot's `Selector`, not the slot.** A slot is a pane waiting for a window. A place is
   a selector and a region of a display, with no pane, no parking and no picture.
@@ -72,20 +72,8 @@ existing app panes / slots work). we could potentially have a button or shortcut
   button of its own: the app's icon is it. Key: `snap_key`, ⌃⌥S proposed.
 - **Unsnap**: the same key while the windows are still in place returns each to its frame before the
   snap. Once the user has moved one, the key snaps again.
-- **What a layout is** (as built, `window_layout.rs`): each window's share of the display and which window it
-  is, as a window rule says it. No split tree, pane, header, parking or slot.
-- **At a snap**: a place with no window stays empty; a window with no place is left alone; other apps are never moved. Unsnap is `LayoutUndo`, as built.
-- **One arrangement per number of open windows**: with a share and without are two arrangements, each
-  starting from the default. No variants or conditions to configure.
-- **Editing** is in a map in the rail's flyout (right click): drag a gap; drop a place on another's
-  middle to swap, on its edge to split (`layout::Zone`, as panes). Each edit snaps.
-- **Snapshot makes one** (Bryan: "drag to arrange the windows ourselves, and then take a 'snapshot'
-  and adjust the slot filters to persist the layout"). The windows' frames become splits, cut where
-  they overlap least. A list then shows each window with its filter, to loosen or leave out.
-  - The filter proposed is the tightest that takes one of the windows open now: window id, then
-    title, then title with no id (`"identifier": ""`, Zoom's share), then any window of the app.
-  - The form is the slot dialog's (`Dialog::count`, `Dialog::listed`), a row a window.
-  - The windows of one app, or of the whole display: mixed layouts come free.
+- **What a layout is, seeing and changing it**: ranked windows, `layouts.md`. No split tree, pane, header, parking or slot. A
+  window with no role is left alone; other apps are never moved. Unsnap is `LayoutUndo`, as built.
 - **A window that refuses its size** keeps what it took, and may overlap.
 - **Mixed apps** (Slack ⅓, Outlook ⅔): a snapshot of the display, under a name, with its own icon.
 
@@ -129,14 +117,14 @@ Each a pull request of its own.
 1. **The rail.** Sliver, slide, pin, far edge, drag and swap; Comment and New task.
 2. **Apps.** Up to four pinned icons, then the grid. A click opens the app, brings it to the front and fills
    the display's usable area.
-3. **Layouts.** Snap, unsnap, snapshot and the map, for any app. Built first: a pinned app's right-click menu
-   (Save layout, Put windows back, Forget layout), and a click that snaps. Not yet: the key, the map, changing a filter by hand (but in
-   `window_layouts`), mixed apps.
+3. **Layouts.** Snap, unsnap, the map, for any app: ranked windows, see `layouts.md`. Not yet: the key, changing a filter, mixed
+   apps.
 4. **Zoom.** Its built-in arrangements, and hiding while its display is shared. First measured by hand in a
    real meeting: minimum sizes, the shared-display signal.
 5. **City** that follows the front workspace, with Hold. A new task then opens no city pane of its own
-   (below). Built: the Code button, a panel of 36% of the display's width, city over changed files; no Hold, no file list, no larger sizes.
-6. **Files and changes** in the panel, and its half and full sizes.
+   (below). Built: the Code button, a backdrop: the city fills the display under every app (Bryan, 2026-12-23: "i
+   expected code city to take the full screen and switching apps to go on top of that"), its changed files in a card. No Hold, no file list.
+6. **Files and navigation** on the backdrop.
 7. **App panes and slots retired** (below).
 
 After 2, a week's use: stop there if the rail goes unused.

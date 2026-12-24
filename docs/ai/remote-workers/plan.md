@@ -80,6 +80,7 @@ deferred. Chosen: Noise over TCP, any carrier.
 | Crate | Role |
 |---|---|
 | `ottospace-link` (pure) | Frames, limits, both handshakes, the pairing code and rules, `msg` |
+| `ottospace-moves` | A moved task's work taken and landed (§11) |
 | `ottospace-worker-core` (pure) | `Policy::decide`, the job table, leases, approvals |
 | `ottospace-worker` (bin) | Per-user agent in the logged-in session: dialer, journal, driver |
 | `ottospace-worker-window` (bin) | Its local window: pairing, policy, jobs |

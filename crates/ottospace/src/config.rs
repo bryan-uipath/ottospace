@@ -200,6 +200,11 @@ pub fn memory_file(name: &str) -> Option<PathBuf> {
     Some(memory_dir()?.join(ottospace_core::routines::memory_folder(name)).join("notes.md"))
 }
 
+/// Where routines' text as the user armed them is kept, to diff a changed one from: `<home>/routine-armed`.
+pub fn armed_dir() -> Option<PathBuf> {
+    std::path::absolute(get().home.as_ref()?.join("routine-armed")).ok()
+}
+
 /// Takes `<home>/routines.lock` once, held until the app exits: another instance then has none
 /// until it starts again.
 fn routines_locked(home: &Path) -> bool {
@@ -515,8 +520,8 @@ pub fn save_dictation_translate(on: bool) -> Result<(), String> {
 }
 
 /// Sets `window_layouts.<app>` in `settings.json` as the file is now: other apps' stay.
-pub fn save_window_layouts(app: &str, layouts: &[ottospace_core::window_layout::Layout]) -> Result<(), String> {
-    save_settings(|text| ottospace_core::settings::with_window_layouts(text, app, layouts))
+pub fn save_window_layout(app: &str, layout: Option<&ottospace_core::window_layout::Layout>) -> Result<(), String> {
+    save_settings(|text| ottospace_core::settings::with_window_layout(text, app, layout))
 }
 
 /// Sets `desktop_grants.<app>` in `settings.json` as the file is now: other apps' stay.

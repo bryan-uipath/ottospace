@@ -1,6 +1,6 @@
 # Theming: colour themes, from VS Code's
 
-Status: a design, nothing built. Written 2026-12-23 against `main` 6d3b21d40. Its six
+Status: slices 1 and 2 (last but one section) are built; the rest is a design. Written 2026-12-23 against `main` 6d3b21d40. Its six
 decisions are made (last section).
 
 Asked for by Bryan: theming, with VS Code's themes as the start, since VS Code extensions may be
@@ -91,28 +91,30 @@ No fade between themes: all at once.
 
 | Named for | Tokens |
 |---|---|
-| A role, good as is | `BACKGROUND`, `TEXT`, `MUTED`, `BORDER*`, `SCROLL_THUMB*`, `SELECTED`, `SELECTION`, `ERROR`, `RECORDING`, `ARMED`, `MERGED`, `CODE_PUNCTUATION`, `AGENT_*` |
+| A role, good as is | `BACKGROUND`, `TEXT`, `MUTED`, `BORDER*`, `SCROLL_THUMB*`, `SELECTED`, `SELECTION`, `ERROR`, `RECORDING`, `ARMED`, `MERGED` |
 | A place, also a role | `RAISED`, `WELL`: in a light theme "raised" may be darker than the ground. The name can stay, meaning "chrome" |
-| A mode, but used for more | `SNEAK` is needs you, warnings, meetings and a function's name. `PICK` is done, added lines and strings. `PRIMARY` is the primary button, running, network calls and JSON keys. `VISUAL`, `INSPECT`, `APP`, `MARK` also colour code |
+| A mode, but used for more, until slice 2 | `SNEAK` was needs you, warnings, meetings and a function's name. `PICK` was done, added lines and strings. `PRIMARY` was the primary button, running, network calls and JSON keys. `VISUAL`, `INSPECT`, `APP`, `MARK` also colour code |
 
-The third row is what blocks theming: one value cannot be both Dracula's accent and "running". Split,
+The third row is what blocked theming: one value cannot be both Dracula's accent and "running". Split,
 each new token starting at today's value, so nothing changes on screen:
 
 | New token | From | Its uses |
 |---|---|---|
+| `AGENT_SEE` | `PRIMARY` | an agent's level: never the colour of `AGENT_ACT` |
+| `SpeakerThem`, `SpeakerMe` | `PRIMARY`, `PICK` | a transcript's two voices |
 | `NEEDS_YOU` | `SNEAK` | `task`, `pulse`, `AGENT_ACT` |
 | `WARNING` | `SNEAK` | notices, `level` |
 | `MEETING`, `MEETING_FOCUS` | `SNEAK`, `PICK` | the band; amber and green stay ours |
 | `RUNNING` | `PRIMARY` | `task`, `pulse` |
 | `STATION_*` | six mode tokens, `PRIMARY`, `PICK` | the dial: each its own hue, as `agent-dial.md` asks |
 | `MODE_NORMAL` | `PRIMARY` | normal mode's line: a theme's accent may be amber, which is needs you |
-| `ACCENT` | `PRIMARY` | the primary button, links |
-| `theme::notice(level)`: `ERROR`, `SNEAK`, `MEETING`, `Info` | the same | a toast's left edge and glyph; its card is `RAISED`, its words `TEXT` |
+| `PRIMARY`, its name kept | itself | the accent alone: the primary button, links, what is picked |
+| `theme::notice(level)`: `ERROR`, `WARNING`, `MEETING`, `Info` | the same | a toast's left edge and glyph; its card is `RAISED`, its words `TEXT` |
 | `DONE` | `PICK`, `finish::DONE` | `task`, Done's seal. `finish::DONE` is `#34c38f`: a visible change, so in slice 6 |
 | `ADDED`, `REMOVED`, `MODIFIED` | `PICK`, `ERROR`, `review.rs` | diffs; the city keeps its brighter ones |
 | `SYNTAX_*`, one per `highlight::Token` | as `highlight::colour` | code alone |
 | `ON_ACCENT` | `BACKGROUND` | words on a filled button: the ground, the text, black or white, the first to pass 4.5:1 |
-| `SHADOW`, `VEIL`, `SHEEN` | `black()`, `white()` | a dialog's shadow, its dim, the light on its top edge |
+| `SHADOW`, `VEIL`, `SHEEN` | `black()`, `white()` | a dialog's shadow, its dim, the light on its top edge. Slice 8: only light needs them |
 
 Mode names stay for the mode's own accent. `SHEEN` matters in light: white at 7 % shows nothing there.
 
@@ -152,7 +154,7 @@ First key that is present and passes; else derived. "Mix n %" is n % text over g
 | `BORDER` | `sideBar.border`, `panel.border`, `editorGroup.border` | under 2:1 | mix 12 % |
 | `BORDER_STRONG` | `input.border`, `dropdown.border`, `editorWidget.border` | under 2:1 | mix 25 % |
 | `MUTED` | `descriptionForeground`, `sideBar.foreground`, `tab.inactiveForeground` | words | mix 65 % |
-| `ACCENT` | `textLink.foreground`, `focusBorder`, `button.background` | words; apart from needs you and error | ours |
+| `PRIMARY` | `textLink.foreground`, `focusBorder`, `button.background` | words; apart from needs you and error | ours |
 | Terminal ground, text | `terminal.background`, `terminal.foreground` | | `BACKGROUND`, `TEXT` |
 
 *Words*: 4.5:1 on `BACKGROUND`, `RAISED`, `WELL` and `SELECTED`, all four. A colour that falls short
@@ -179,7 +181,7 @@ GitHub Light Default 6.8.0. Contrast with the ground in brackets.
 | `BORDER` | `#2b2b2b` | `#41434d` derived: its `#bd93f9` is 5.9:1 | `#dfe4e9` from alpha |
 | `BORDER_STRONG` | `#3c3c3c` | `#191a21`, darker than the ground | `#d1d9e0` |
 | `MUTED` | `#9d9d9d` (6.1) | `#8e9fd4` (5.5), moved from `#6272a4` (3.0) | `#59636e` (6.1) |
-| `ACCENT` | `#4daafc` (6.7) | `#8e9fd4` (5.5), moved from the same `#6272a4` | `#0667d8` (5.3), moved from `#0969da` |
+| `PRIMARY` | `#4daafc` (6.7) | `#8e9fd4` (5.5), moved from the same `#6272a4` | `#0667d8` (5.3), moved from `#0969da` |
 | `ON_ACCENT` | the ground (6.7) | the ground (5.5) | white (5.3) |
 | `SELECTION` | `#4a4a4a` derived | `#44475a` | `#bbdfff` from alpha |
 | ANSI | 0 of 16: VS Code's | 16 | 16 |
@@ -355,7 +357,7 @@ Each is one PR and works alone.
 | # | What | Seen | Proof |
 |---|---|---|---|
 | 1 | `Token` and `Theme::DARK`; the shell's `look::rgb`; constants change type; the core's number users read `DARK`; value tests move to `Theme` | nothing | `ui-gallery`, `ui-dialogs`, home and city pictures unchanged; `scripts/bench` |
-| 2 | Split `SNEAK`, `PICK`, `PRIMARY`, notices and `SYNTAX_*` by role; literals become tokens; a test that counts literals per file and only goes down, as `OWN_CLOCKS` | nothing | the same |
+| 2 | Split `SNEAK`, `PICK`, `PRIMARY`, notices and `SYNTAX_*` by role; a test that counts colours written by value per file and only goes down, as `OWN_CLOCKS`; each literal becomes a token in the slice that themes it | nothing | the same |
 | 3 | The conversation page's literals to variables, made by the core | the page's cyan may become the app's | `chat-page` pictures |
 | 4 | The palette in `Theme`, shared with the reader's thread; a cell's default ground by name; `tone` by index | nothing | unit tests (an inverse cell, index 196 on a phone); OSC 10, 11, 12, 4 asked of an open terminal after a switch |
 | 5 | `theme_vscode::read`, pure, with fixtures of made-up themes; contrast rules; the property test. Not wired | nothing | `cargo test` |
