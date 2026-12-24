@@ -2263,6 +2263,11 @@ machine's home folder, `%atlas fix it >app` in `app`. Only you turn it on, here 
 never an agent; **Ask before acts…** turns it back, and stops the tasks running there. An agent there can read all that machine holds, the worker's own key too, so
 keep nothing on it that agents may not have. A worker an older ottospace installed: Set up again… first.
 
+**Variables** every task on a machine gets in its environment (a feed's token, a tool's sign-in): there,
+`ottospace-worker variables set < app.env` adds or replaces `NAME=value` lines, `variables` lists the names, never a value,
+`variables remove NAME` takes one away. It is `.env` text: a value in quotes may run over lines, and nothing is expanded (`$X` stays). They are kept as the worker's own key is (the Keychain, `systemd-creds`, DPAPI). A task started or
+gone on with after a change has it. Its agent can read them all, so give only what it may use; `PATH`, `HOME` and the runner's own sign-in are refused.
+
 A task on any worker takes its `@agent`'s model, effort and instructions with it, and each `$skill` that is a single
 `SKILL.md`, as words: they go to that machine and are kept there with the job. A skill with more files, one that runs a
 command as it loads, what is over 24 KB in all, and images stay on this Mac, and the task's chat says which. A worker an
