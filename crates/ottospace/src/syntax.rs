@@ -575,6 +575,8 @@ pub struct Colours {
     /// The chunk being coloured: its deadline and the languages inside parsed for it.
     until: Cell<Instant>,
     parsed: Cell<usize>,
+    /// Its parts, where asked for (`outlined`).
+    pub outline: std::sync::Arc<[ottospace_core::outline::Outline; 2]>,
 }
 
 impl Colours {
@@ -591,7 +593,27 @@ impl Colours {
         let (chunks, inner) = (RefCell::default(), RefCell::default());
         let (waiting, deferred, pending) = (Cell::new(false), Cell::new(false), Cell::new(false));
         let (outer, until, parsed) = (Cell::new(None), Cell::new(now()), Cell::new(0));
-        Colours { lang, tree, text, lines, chunks, inner, waiting, deferred, pending, outer, until, parsed }
+        Colours {
+            lang,
+            tree,
+            text,
+            lines,
+            chunks,
+            inner,
+            waiting,
+            deferred,
+            pending,
+            outer,
+            until,
+            parsed,
+            outline: Default::default(),
+        }
+    }
+
+    /// With its parts found: a file's, never a reply's code.
+    pub fn outlined(mut self) -> Self {
+        self.outline = std::sync::Arc::new([crate::outline::outline(&self.tree, &self.text), Default::default()]);
+        self
     }
 
     pub fn lang(&self) -> Lang {

@@ -1,0 +1,49 @@
+# The new-task box as a page (the web bundle: `--bin`) in a narrow window: its agents, three comments
+# ("+1" and its list), then a long project, the pickers with no room in "…". Made-up content.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_E2E_WINDOW":"700x640"}}
+{"write":"home/agents/bob.md","text":"---\nrunner: codex\nmodel: gpt-6-astra\n---\n\nYou are Bob.\n"}
+{"write":"home/agents/reviewer.md","text":"---\nrunner: claude\nmodel: opus\n---\n\nYou review.\n"}
+{"commit": "repos/app"}
+{"cmd": "section", "section": "repos"}
+{"until": "repos_bar.0"}
+{"click": "repo:{ROOT}/repos/app"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"cmd":"task_new","line":"made-up earlier task #atlas-release"}
+{"cmd":"comment_fixture","windows":[{"id":4242,"frame":{"x":100,"y":100,"w":800,"h":600},"app":"Made-up Mail","title":"Inbox","tree":{"role":"AXWindow","frame":{"x":100,"y":100,"w":800,"h":600},"children":[{"role":"AXList","frame":{"x":100,"y":140,"w":800,"h":400},"children":[{"role":"AXGroup","frame":{"x":100,"y":140,"w":800,"h":60},"children":[{"role":"AXStaticText","value":"made-up message one","frame":{"x":110,"y":150,"w":300,"h":20}}]},{"role":"AXGroup","frame":{"x":100,"y":200,"w":800,"h":60},"children":[{"role":"AXStaticText","value":"made-up message two","frame":{"x":110,"y":210,"w":300,"h":20}}]}]}]}}]}
+{"cmd": "key", "keys": "cmd-n", "as": "user"}
+{"cmd": "key", "keys": "f i x space t h e space z o o m", "as": "user"}
+{"sleep_ms":2500}
+{"shot":"narrow"}
+{"click":{"rect":"compose_rects.picker:@"}}
+{"settle":600}
+{"shot":"agents"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"click":{"rect":"compose_rects.compose-comment"}}
+{"cmd": "comment_input", "input": {"at": [150, 210]}}
+{"until": "state.comment.outline.role", "is": "AXGroup"}
+{"cmd": "comment_input", "input": {"click": "left"}}
+{"until": "mode", "is": "compose"}
+{"sleep_ms":1200}
+{"click":{"rect":"compose_rects.compose-comment"}}
+{"cmd": "comment_input", "input": {"at": [150, 150]}}
+{"until": "state.comment.outline.role", "is": "AXGroup"}
+{"cmd": "comment_input", "input": {"click": "left"}}
+{"until": "mode", "is": "compose"}
+{"sleep_ms":1200}
+{"click":{"rect":"compose_rects.compose-comment"}}
+{"cmd": "comment_input", "input": {"at": [150, 210]}}
+{"until": "state.comment.outline.role", "is": "AXGroup"}
+{"cmd": "comment_input", "input": {"click": "left"}}
+{"until": "mode", "is": "compose"}
+{"sleep_ms":1200}
+{"shot":"attached"}
+{"click":{"rect":"compose_rects.picker:&"}}
+{"settle":600}
+{"shot":"attached-list"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"cmd": "key", "keys": "space # a - p r o j e c t - w i t h - a - v e r y - l o n g - n a m e space", "as": "user"}
+{"sleep_ms":800}
+{"shot":"folded"}
+{"click":{"rect":"compose_rects.picker:…"}}
+{"settle":600}
+{"shot":"more"}

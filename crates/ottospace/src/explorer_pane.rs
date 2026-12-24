@@ -11,13 +11,14 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, Context, ElementId, MouseButton, MouseDownEvent, UniformListScrollHandle, Window, div, prelude::*, px,
-    rgb, uniform_list,
+    uniform_list,
 };
 use ottospace_core::explorer::{Entry, Listing, MAX_ENTRIES, Mark, listable};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::{Action, Origin, PaneId, theme};
 
 use crate::Workspace;
+use crate::look::rgb;
 
 /// How long `git status` may take, and how much of what it says is read.
 const STATUS_TIME: Duration = Duration::from_secs(5);

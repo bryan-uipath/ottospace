@@ -80,7 +80,7 @@ pub fn within(marks: &[Mark], shown: &str) -> Vec<Mark> {
 }
 
 /// A token's colour, from the theme's hues.
-pub fn colour(token: Token) -> u32 {
+pub fn colour(token: Token) -> theme::Token {
     match token {
         Token::Keyword => theme::VISUAL,
         Token::Type => theme::INSPECT,

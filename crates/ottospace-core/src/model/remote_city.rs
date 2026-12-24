@@ -229,6 +229,7 @@ mod tests {
             added: 1,
             removed: 0,
             commits: 0,
+            seen: String::new(),
             binary: false,
         };
         let files = vec![file("src/main.rs", Status::Modified), file("README.md", Status::Added)];

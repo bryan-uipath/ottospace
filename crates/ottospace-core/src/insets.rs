@@ -1,6 +1,7 @@
 //! Insets: openings between a viewer's lines (a comment, later a code lens), each a whole number
 //! of rows, so its list keeps one row height. Maps the file's rows to the rows on show and back.
-//! e.g. an inset of 2 rows after line 4: line 5 shows at row 7. Design: `docs/ai/editor/plan.md`.
+//! e.g. an inset of 2 rows after line 4: line 5 shows at row 7. A fold is the other way: rows shown
+//! as one. Design: `docs/ai/editor/plan.md`.
 
 use serde::{Deserialize, Serialize};
 
@@ -20,15 +21,22 @@ pub enum Shown {
     Line(u32),
     /// Row `slice`, from 0, of the inset at `index`.
     Inset { index: usize, slice: u32 },
+    /// The file's rows `first` to `last`, folded into this one.
+    Fold { first: u32, last: u32 },
 }
 
 /// The most rows a view's insets take together.
 const MOST: u32 = 1 << 20;
 
-/// A view's insets, in the order they show.
+/// A view's insets, in the order they show, and its folds.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
-pub struct Insets(Vec<Inset>);
+pub struct Insets {
+    all: Vec<Inset>,
+    /// First and last row of each, in order, apart, no inset opening within one.
+    #[serde(skip)]
+    folds: Vec<[u32; 2]>,
+}
 
 impl Insets {
     /// Of a view of `rows` rows: by row, those under one row in the order given. One of no rows, or
@@ -42,33 +50,66 @@ impl Insets {
             left -= inset.rows;
             inset.rows > 0
         });
-        Insets(insets)
+        Insets { all: insets, folds: Vec::new() }
+    }
+
+    /// With `folds` (in order, apart) in place of its own: one an inset opens within stays open.
+    pub fn folding(mut self, mut folds: Vec<[u32; 2]>) -> Self {
+        folds.retain(|&[first, last]| first < last && !self.all.iter().any(|i| first <= i.after && i.after <= last));
+        self.folds = folds;
+        self
+    }
+
+    pub fn folds(&self) -> &[[u32; 2]] {
+        &self.folds
+    }
+
+    /// The fold the file's `row` is in.
+    pub fn fold_of(&self, row: u32) -> Option<[u32; 2]> {
+        self.folds.iter().copied().find(|&[first, last]| first <= row && row <= last)
+    }
+
+    /// The rows its folds hide.
+    pub fn less(&self) -> u32 {
+        self.folds.iter().map(|[first, last]| last - first).sum()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.all.is_empty()
     }
 
     pub fn get(&self, index: usize) -> Option<&Inset> {
-        self.0.get(index)
+        self.all.get(index)
     }
 
-    /// The rows they add.
+    /// The rows its insets add.
     pub fn rows(&self) -> u32 {
-        self.0.iter().fold(0, |sum, inset| sum.saturating_add(inset.rows))
+        self.all.iter().fold(0, |sum, inset| sum.saturating_add(inset.rows))
     }
 
-    /// Where the file's `row` shows.
+    /// Where the file's `row` shows: folded, where its fold does.
     pub fn shown(&self, row: u32) -> u32 {
-        let above = self.0.iter().take_while(|inset| inset.after < row);
-        above.fold(row, |at, inset| at.saturating_add(inset.rows))
+        let hidden: u32 =
+            self.folds.iter().take_while(|fold| fold[0] < row).map(|fold| row.min(fold[1]) - fold[0]).sum();
+        let above = self.all.iter().take_while(|inset| inset.after < row);
+        above.fold(row - hidden, |at, inset| at.saturating_add(inset.rows))
     }
 
     /// What shows at row `at`.
     pub fn at(&self, at: u32) -> Shown {
-        let mut added = 0u32;
-        for (index, inset) in self.0.iter().enumerate() {
-            let start = inset.after.saturating_add(1).saturating_add(added);
+        let (mut added, mut hidden, mut folds) = (0u32, 0u32, self.folds.iter().peekable());
+        // Each inset after the folds above it, then the folds under them all.
+        for index in 0..=self.all.len() {
+            let inset = self.all.get(index);
+            while let Some(&[first, last]) = folds.next_if(|fold| inset.is_none_or(|inset| fold[0] <= inset.after)) {
+                match (first - hidden).saturating_add(added) {
+                    start if at < start => return Shown::Line(at - added + hidden),
+                    start if at == start => return Shown::Fold { first, last },
+                    _ => hidden += last - first,
+                }
+            }
+            let Some(inset) = inset else { break };
+            let start = (inset.after.saturating_add(1) - hidden).saturating_add(added);
             if at < start {
                 break;
             }
@@ -77,14 +118,14 @@ impl Insets {
             }
             added = added.saturating_add(inset.rows);
         }
-        Shown::Line(at - added)
+        Shown::Line((at - added).saturating_add(hidden))
     }
 
-    /// The file's row at `at`, or the one an inset there opens under.
+    /// The file's row at `at`, a fold's first, or the one an inset there opens under.
     pub fn row(&self, at: u32) -> u32 {
         match self.at(at) {
-            Shown::Line(row) => row,
-            Shown::Inset { index, .. } => self.0[index].after,
+            Shown::Line(row) | Shown::Fold { first: row, .. } => row,
+            Shown::Inset { index, .. } => self.all[index].after,
         }
     }
 
@@ -92,10 +133,10 @@ impl Insets {
     /// it opened under.
     pub fn moved(&self, at: u32, next: &Insets) -> u32 {
         let (index, slice) = match self.at(at) {
-            Shown::Line(row) => return next.shown(row),
+            Shown::Line(row) | Shown::Fold { first: row, .. } => return next.shown(row),
             Shown::Inset { index, slice } => (index, slice),
         };
-        let was = self.0[index];
+        let was = self.all[index];
         match next.span(was.id) {
             Some([first, last]) => (first + slice).min(last),
             None => next.shown(was.after),
@@ -104,18 +145,19 @@ impl Insets {
 
     /// The first and last row inset `id` takes on show.
     pub fn span(&self, id: u32) -> Option<[u32; 2]> {
-        let index = self.0.iter().position(|inset| inset.id == id)?;
-        let above = self.0[..index].iter().map(|inset| inset.rows).sum::<u32>();
-        let first = self.0[index].after.saturating_add(1).saturating_add(above);
-        Some([first, first.saturating_add(self.0[index].rows - 1)])
+        let index = self.all.iter().position(|inset| inset.id == id)?;
+        let Inset { after, rows, .. } = self.all[index];
+        let above = self.all[..index].iter().filter(|inset| inset.after == after).map(|inset| inset.rows);
+        let first = self.shown(after).saturating_add(1).saturating_add(above.sum());
+        Some([first, first.saturating_add(rows - 1)])
     }
 
     /// The line at `at`, else (an inset's row) the nearest the way of `down`, else the other way,
     /// within rows `top` to `bottom` of a file ending at line `end`. `None`: only insets show there.
     pub fn line_near(&self, at: u32, [top, bottom]: [u32; 2], end: u32, down: bool) -> Option<u32> {
         let above = match self.at(at) {
-            Shown::Line(row) => return Some(row.min(end)),
-            Shown::Inset { index, .. } => self.0[index].after,
+            Shown::Line(row) | Shown::Fold { first: row, .. } => return Some(row.min(end)),
+            Shown::Inset { index, .. } => self.all[index].after,
         };
         let before = Some(above).filter(|row| self.shown(*row) >= top);
         let after = Some(above.saturating_add(1)).filter(|row| *row <= end && self.shown(*row) <= bottom);
@@ -173,16 +215,32 @@ mod tests {
         assert_eq!((was.moved(15, &wider), was.moved(9, &insets(&[]))), (8, 4));
     }
 
-    /// Every row on show is one line or one slice, in order, and a line's place maps back to it.
+    #[test]
+    fn a_fold_shows_its_rows_as_one() {
+        let all = insets(&[(2, 3), (30, 2)]).folding(vec![[5, 14], [20, 29]]);
+        assert_eq!((all.less(), all.shown(5), all.shown(9), all.shown(15)), (18, 8, 8, 9));
+        assert_eq!((all.at(8), all.row(8)), (Shown::Fold { first: 5, last: 14 }, 5));
+        assert_eq!((all.at(9), all.at(14)), (Shown::Line(15), Shown::Fold { first: 20, last: 29 }));
+        assert_eq!((all.shown(30), all.span(2), all.shown(31)), (15, Some([16, 17]), 18));
+        assert_eq!((all.moved(8, &insets(&[])), all.fold_of(14), all.fold_of(15)), (5, Some([5, 14]), None));
+        assert!(insets(&[(7, 1)]).folding(vec![[5, 14]]).folds().is_empty(), "an inset opens within it");
+    }
+
+    /// Every row on show is one line, one fold or one slice, in order, and a line's place maps back to it.
     #[test]
     fn lines_and_slices_round_trip() {
         for seed in 0u32..200 {
             let pick = |n: u32, of: u32| (seed.wrapping_mul(2_654_435_761).wrapping_add(n * 40_503) >> 7) % of;
             let of: Vec<_> = (0..pick(9, 6)).map(|n| (pick(n, 20), pick(n + 50, 5))).collect();
-            let all = insets(&of);
+            let folds = [[pick(70, 5), 5 + pick(71, 3)], [9, 9 + pick(72, 4)], [14 + pick(73, 3), 18]];
+            let all = insets(&of).folding(folds.to_vec());
             let (mut line, mut slices) = (0, 0);
-            for at in 0..20 + all.rows() {
+            for at in 0..20 + all.rows() - all.less() {
                 match all.at(at) {
+                    Shown::Fold { first, last } => {
+                        assert_eq!((first, all.shown(first), all.shown(last)), (line, at, at), "{of:?}");
+                        line = last + 1;
+                    }
                     Shown::Line(row) => {
                         assert_eq!((row, all.shown(row)), (line, at), "{of:?}");
                         line += 1;
