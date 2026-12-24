@@ -134,6 +134,8 @@ const ASKS: usize = 40;
 const HOVER_GAP: f32 = 14.;
 /// The gap between icons fanned side by side, in points.
 const FAN_GAP: f32 = 4.;
+/// The most of a hovered icon's name drawn, in characters.
+const NAMED: usize = 60;
 /// A glide's least and most time: a longer way takes longer, so it reads as one move, not a jump.
 const GLIDE: Duration = Duration::from_millis(280);
 const GLIDE_MOST: Duration = Duration::from_millis(480);
@@ -337,7 +339,8 @@ pub(crate) fn placed(plan: Option<&Atlas>, folder: &str, at: Option<&str>, near:
 }
 
 /// The atlas place `agent` stands over, and whether it only rests there (its light low).
-fn stands(plan: &Atlas, folder: &str, agent: &ottospace_core::model::city::Agent) -> (bool, Option<String>) {
+fn stands(plan: &Atlas, agent: &ottospace_core::model::city::Agent) -> (bool, Option<String>) {
+    let folder = &ottospace_core::repos::name_of(agent.from);
     if let Some(at) = placed(Some(plan), folder, agent.at, &agent.near) {
         return (false, Some(at));
     }
@@ -1000,7 +1003,7 @@ struct Glimmer {
 }
 
 /// The most glimpses a place remembers as played: the oldest are forgotten first.
-const SEEN: usize = 1024;
+const SEEN: usize = 8192;
 
 impl Glimmer {
     /// Whether `key` is new: then it is played, and remembered.
@@ -1060,9 +1063,16 @@ struct Floating {
     edited: Option<(usize, usize)>,
     /// How far through the glow of the answer just given it from here (`Effect::CityGlow`).
     glow: Option<f32>,
+    /// The worktree it works in, by its branch, where that is not the city's own checkout.
+    tree: Option<String>,
 }
 
 impl Floating {
+    /// Its title as a hover says it, with its worktree.
+    fn named(&self) -> String {
+        self.tree.as_ref().map_or_else(|| self.title.clone(), |tree| in_tree(&self.title, tree))
+    }
+
     /// The colour of its disc and its light: its own, amber while it needs the person.
     fn light(&self) -> theme::Token {
         if self.needs { theme::task(Group::NeedsYou) } else { self.colour }
@@ -1114,6 +1124,8 @@ struct Icon {
     /// Its turn is over, and how many faint lines run to files it touched.
     over: bool,
     trail: usize,
+    /// It works in another worktree of the city's repository.
+    elsewhere: bool,
 }
 
 /// A sub-agent's small icon as a paint drew it: where it is and its glide, its rect, whether it is over a building, its station.
@@ -1849,7 +1861,7 @@ impl Drawn {
                 let hovered = place.is_some_and(|place| place.hovered_agent.as_ref() == Some(&i.key));
                 serde_json::json!({
                     "task": i.task, "rect": rect(i.rect), "cone": i.cone, "rests": i.rests, "fan": [i.fan.0, i.fan.1], "hovered": hovered,
-                    "over": i.over, "trail": i.trail, "pulsing": i.pulsing, "subagents": i.subagents, "needs": i.needs, "tool": i.tool, "rows": i.rows,
+                    "over": i.over, "elsewhere": i.elsewhere, "trail": i.trail, "pulsing": i.pulsing, "subagents": i.subagents, "needs": i.needs, "tool": i.tool, "rows": i.rows,
                     "station": i.station.map(|station| station.id()), "caption": i.caption.map(rect), "followed": i.followed,
                     "effect": i.effect.map(|effect| match effect { Around::Beam => "beam", Around::Antenna => "antenna" }),
                     "context": i.context.map(|(used, _)| f64::from((used * 100.).round()) / 100.),
@@ -2014,7 +2026,8 @@ impl Workspace {
             let roots = roots.get_or_insert_with(|| self.model.checkout_roots()).clone();
             let exclude = exclude.clone();
             let lit = &mut on_show.entry(city.dir.to_string()).or_insert_with(|| (roots, exclude, Vec::new())).2;
-            for one in &city.lit {
+            // A worktree's own file is not in this checkout: a call there never reads its files again.
+            for one in city.lit.iter().filter(|one| one.from == city.dir) {
                 let one = (one.label.to_string(), one.running);
                 if !lit.contains(&one) {
                     lit.push(one);
@@ -2194,19 +2207,22 @@ impl Workspace {
         // Not read yet: its grid alone (`EMPTY`), where its city will rise.
         let read = plan.is_some();
         let plan = plan.unwrap_or_else(|| EMPTY.clone());
-        // The checkout's own name: a file in its root is labelled with it.
-        let folder =
-            Path::new(city.dir).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        // A checkout's own name: a file in its root is labelled with it, an agent's by the one it works in.
+        let folder_of = ottospace_core::repos::name_of;
         let lit: Vec<(String, u32)> = (city.lit.iter())
             .flat_map(|lit| {
                 let colour = crate::look::on_dark::hex(theme::identity(lit.colour));
+                let folder = folder_of(lit.from);
                 let places = plan.labelled(lit.label, &folder);
                 places.map(move |place| (place.id.clone(), colour)).collect::<Vec<_>>()
             })
             .collect();
         // Those a call is at now, not one just left.
         let running: Vec<String> = (city.lit.iter().filter(|lit| lit.running))
-            .flat_map(|lit| plan.labelled(lit.label, &folder).map(|place| place.id.clone()))
+            .flat_map(|lit| {
+                let folder = folder_of(lit.from);
+                plan.labelled(lit.label, &folder).map(|place| place.id.clone()).collect::<Vec<_>>()
+            })
             .collect();
         let trail = self.model.tour(at);
         let markers = trail.unwrap_or_default().to_vec();
@@ -2231,7 +2247,9 @@ impl Workspace {
         let glimpses = std::mem::take(&mut city.glimpses);
         let mut floating: Vec<Floating> = (city.agents.iter())
             .filter_map(|agent| {
-                let (rests, at) = stands(&plan, &folder, agent);
+                let tree = (agent.from != city.dir).then(|| self.model.checkout_label(agent.from)).flatten();
+                let folder = folder_of(agent.from);
+                let (rests, at) = stands(&plan, agent);
                 // One whose work is over, none of its files in the city: nowhere to stand.
                 if agent.over && at.is_none() {
                     return None;
@@ -2292,6 +2310,7 @@ impl Workspace {
                             trail,
                             edited,
                             glow: glow.filter(|(of, _)| *of == task).map(|(_, t)| t),
+                            tree: tree.map(String::from),
                         }
                     }
                     // An agent CLI in a pane, by its process: its runner's glyph, no title of its own.
@@ -2323,6 +2342,7 @@ impl Workspace {
                             trail,
                             edited,
                             glow: None,
+                            tree: tree.map(String::from),
                         }
                     }
                     // A session no task has: its runner's glyph, in the colour of work going on.
@@ -2354,6 +2374,7 @@ impl Workspace {
                             trail,
                             edited,
                             glow: None,
+                            tree: tree.map(String::from),
                         }
                     }
                 })
@@ -3314,9 +3335,8 @@ impl Workspace {
             let Some(made) = made.filter(|made| made.key.rise == 1000 && made.key.dir == city.dir) else {
                 return false;
             };
-            let folder = Path::new(city.dir).file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
             let agent = city.agents.iter().find(|agent| agent.who == Who::Task(task));
-            let on = agent.and_then(|agent| stands(&made.plan, &folder, agent).1);
+            let on = agent.and_then(|agent| stands(&made.plan, agent).1);
             let to = ottospace_core::model::city_card::stand(ICON, size, room);
             on.and_then(|id| made.scene.beside_view(block_of(made, &id)?, self.model.city_view(at), to))
         };
@@ -4248,8 +4268,8 @@ fn paint(
     let over_icon = pointer.and_then(|at| icons.iter().rev().find(|icon| icon.rect.contains(&at)));
     let hovered_agent = over_icon.map(|icon| icon.key.clone());
     if let Some(icon) = over_icon {
-        let title = floating.iter().find(|f| f.key == icon.key).map(|f| f.title.as_str()).unwrap_or_default();
-        name_agent(icon.rect, title, icon.caption, bounds, window, cx, &shape);
+        let title = floating.iter().find(|f| f.key == icon.key).map(Floating::named).unwrap_or_default();
+        name_agent(icon.rect, &title, icon.caption, bounds, window, cx, &shape);
     }
     // A dot under the pointer names its files, over the box under it.
     let over_dot = pointer.and_then(|p| dot_under(&change_dots, p)).filter(|_| hovered_agent.is_none());
@@ -4599,7 +4619,7 @@ fn name_agent(
     cx: &mut gpui::App,
     shape: &dyn Fn(&str, Hsla, f32, &mut Window) -> gpui::ShapedLine,
 ) {
-    let title: String = title.chars().map(|c| if c.is_control() { ' ' } else { c }).take(60).collect();
+    let title: String = title.chars().map(|c| if c.is_control() { ' ' } else { c }).take(NAMED).collect();
     let line = shape(&title, Hsla::from(rgb(theme::TEXT)), theme::TEXT_XS, window);
     let size = gpui::size(line.width + px(12.), px(18.));
     let y = icon.center().y - size.height / 2.;
@@ -4677,6 +4697,20 @@ fn within(at: Point<Pixels>, bounds: Bounds<Pixels>, side: gpui::Size<Pixels>) -
     at.max(&(bounds.origin + half)).min(&(bounds.bottom_right() - half))
 }
 
+/// An agent's title with the worktree it works in: `fix the login · fix-login`. A long title is cut for
+/// the worktree, never the other way round.
+fn in_tree(title: &str, tree: &str) -> String {
+    let tree = ottospace_core::ax::truncate(tree, NAMED / 2);
+    let room = NAMED - tree.chars().count() - 4;
+    format!("{} · {tree}", ottospace_core::ax::truncate(title, room))
+}
+
+/// From one icon of a fan of `n` to the next, in a picture `wide` across: all of them inside it.
+fn fan_step(n: usize, wide: f32) -> f32 {
+    let room = (wide - 2. - ICON) / (n.max(2) - 1) as f32;
+    room.clamp(1., ICON + FAN_GAP)
+}
+
 /// The room an agent's sub-agents' row takes under its icon, when it has one.
 fn row_below(agent: &Floating) -> Pixels {
     if agent.subagents > 0 || !agent.subs.is_empty() { px(4. + SUB_ICON) } else { px(0.) }
@@ -4723,8 +4757,9 @@ fn agents(
     // With no live layer the window paints the marks, still.
     let still = calm || live.is_none();
     let marks = made.scene.marks(&boxes);
-    // How far aside of its place an icon in a fan stands.
-    let aside = |(k, n): (usize, usize)| point(px((k as f32 - (n as f32 - 1.) / 2.) * (ICON + FAN_GAP)), px(0.));
+    // How far aside of its place an icon in a fan stands: closer, one over the next, where a row of many
+    // would run out of the picture.
+    let aside = |(k, n): (usize, usize)| point(px((k as f32 - (n as f32 - 1.) / 2.) * fan_step(n, w)), px(0.));
     // An icon's own box at `at`, its sub-agents' row under it in it (its height alone for one in a fan).
     let room = |agent: &Floating, blocks: &[Option<usize>], fan: (usize, usize), at: Point<Pixels>| {
         let row = blocks.iter().filter(|b| b.is_none() && fan.1 == 1).count().min(SUBS) as f32;
@@ -5018,6 +5053,7 @@ fn agents(
         }
         let subagents = agent.subagents;
         icons.push(Icon {
+            elsewhere: agent.tree.is_some(),
             task,
             key,
             glided,
@@ -5501,6 +5537,26 @@ mod tests {
         let near = |p: [f32; 3]| (p[0] < 1.).then(|| point(px(p[0] * 100.), px(p[2] * 100.)));
         let ring = roof_ring([0., 0., 0.], 2., 12., &near).expect("its ring");
         assert!(ring.iter().all(|[x, y]| (x.hypot(*y) - 12.).abs() < 0.1), "{ring:?}");
+    }
+
+    /// A long title never hides the worktree, nor a long branch the title.
+    #[test]
+    fn a_hover_always_names_the_worktree() {
+        assert_eq!(in_tree("fix the login", "fix-login"), "fix the login · fix-login");
+        let long = in_tree(&"t".repeat(200), "fix-login");
+        assert!(long.ends_with(" · fix-login") && long.chars().count() <= NAMED, "{long}");
+        let both = in_tree(&"t".repeat(200), &"b".repeat(200));
+        assert!(both.starts_with("tttttttttt") && both.contains(" · bbbb") && both.chars().count() <= NAMED, "{both}");
+    }
+
+    /// A row of many agents closes up: none runs out of the picture.
+    #[test]
+    fn a_fan_of_many_fits_the_picture() {
+        for (n, wide) in [(1, 300.), (2, 300.), (30, 900.), (30, 300.), (60, 1400.)] {
+            let step = fan_step(n, wide);
+            assert!(step <= ICON + FAN_GAP && (n - 1) as f32 * step + ICON < wide, "{n} in {wide}: {step}");
+        }
+        assert_eq!(fan_step(5, 900.), ICON + FAN_GAP);
     }
 
     /// A camera moved mid-glide takes the icon with it: the glide goes on and ends on time, also
