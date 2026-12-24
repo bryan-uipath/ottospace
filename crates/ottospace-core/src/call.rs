@@ -115,11 +115,22 @@ pub struct Call {
     pub began: u64,
     #[serde(default)]
     pub ended: Option<u64>,
+    /// The mediator's turn ended with an answer: its session may go (a move to a machine and back), not this.
+    #[serde(default)]
+    pub answered: bool,
 }
 
 impl Call {
     pub fn new(members: Vec<Member>) -> Self {
-        Self { phase: Phase::Filed, members, posts: Vec::new(), no_builds: false, began: 0, ended: None }
+        Self {
+            phase: Phase::Filed,
+            members,
+            posts: Vec::new(),
+            no_builds: false,
+            began: 0,
+            ended: None,
+            answered: false,
+        }
     }
 
     pub fn member(&self, task: TaskId) -> Option<&Member> {
@@ -163,6 +174,7 @@ impl Call {
         for seat in &mut self.members {
             seat.task = seat.task.filter(|id| member(*id));
         }
+        self.answered &= self.phase == Phase::Over;
         match self.phase {
             Phase::Apart | Phase::Closing | Phase::Answer => self.end(Phase::Paused, "ottospace quit", self.began),
             Phase::Over => self.end(Phase::Over, "stopped", self.began),
@@ -238,6 +250,10 @@ mod tests {
         let mut answers = Call { phase: Phase::Answer, ..call.clone() };
         answers.restored(|_| true);
         assert_eq!(answers.phase, Phase::Paused, "a mediator cut by the quit does not go on by itself");
+        let mut over = Call { phase: Phase::Over, answered: true, ..call.clone() };
+        over = serde_json::from_value(serde_json::to_value(&over).unwrap()).unwrap();
+        over.restored(|_| true);
+        assert!(over.answered, "a quit does not take its answer");
         call.restored(|id| id == 2);
         assert_eq!((call.phase, call.members[1].task), (Phase::Paused, None));
         assert_eq!((&call.members[0].seat, call.members[1].settled()), (&Seat::Through, true));
