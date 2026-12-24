@@ -18,7 +18,7 @@ use crate::motion::Clock;
 
 /// The ring's radius at rest, and the dark disc under it that keeps the ✓ clear of what it is over.
 const RING: f32 = 28.;
-const GROUND: f32 = 44.;
+pub(crate) const GROUND: f32 = 44.;
 /// A piece of confetti, in points.
 const PIECE: (f32, f32) = (7., 4.);
 

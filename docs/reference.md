@@ -88,7 +88,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 
 | Key | Action |
 |---|---|
-| ⌘D | Split right, new terminal |
+| ⌘D | Split right, new terminal. The edge between panes slides there (0.18 s), and back when one closes: the panes are at their size at once, so keys never wait. At once under Reduce Motion and beside an app's own window |
 | ⌘⇧D | Split down, new terminal |
 | ⌘E / ⌘⇧E | Pick what goes in a new pane, right of / below the focused one: a terminal, the [code city](#code-city) of the checkout on show (Code city), a file (File…: the open panel, then a [file viewer](#file-viewer)) or a running app. A running app lists "New window" next (only an app named below, or one with a menu item titled "New Window"), then its windows, a pop-up it floated too: each by title (windows of one title also by size, display or kind, as offers say: [App panes](#app-panes)), "in pane N" if a pane holds it (choosing that one shows its pane). A window of the list is shared: given back when its pane closes. New window opens one of the app's own (Chrome, Edge, Brave and other Chromium browsers by `--new-window`, VS Code and its forks by `-n`, Safari, Finder, Terminal and iTerm2 by an Apple Event, any other app by its "New Window" menu item); it goes to the tab it was asked from, even if you moved on; it is owned: closing its pane closes it, asking first when the app says it has unsaved changes. No window within about 3 seconds, or an ask that failed: a toast says so. Type to filter: then every installed app that matches is offered too, under "Not running"; choosing one starts it in the background. ↑/↓ or ⌃N/⌃P move, ↵ opens, Esc closes |
 | ⌘W | Close the focused pane |
@@ -352,7 +352,8 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    live at once; over it, no sound, a green ✓ draws itself with a little confetti, gone in 0.9 s.
    With Reduce Motion the ✓ shows still, no confetti. A toast says
    `Done · <task>` with Undo for six seconds: Undo brings it back as it was, in front; New task
-   here (⌘N) opens the box in that workspace. A worktree the new-task box made for the task is
+   here (⌘N) opens the box in that workspace. Where the native conversation's pane stays, it says
+   Done and the task's name, with an Undo that has no time limit. A worktree the new-task box made for the task is
    removed (`git worktree remove`, never `--force`; its branch stays, and Undo adds it back):
    kept, and the line says why, while it has uncommitted or untracked changes ("Kept the
    worktree: 3 uncommitted changes"), a terminal is in it, or another task works there. A
@@ -490,7 +491,10 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    request as the CLI asked it, a labelled line per field, and the agent's own words apart.
    `a` allows this one request, `d` denies it, `m` writes a message for the Deny (↵ denies with
    it), `s` shows all of a request cut at 4 KB, which must be seen before `a` works. ↵ does
-   nothing on a card. No "always allow": your Claude Code permission mode (shown in the header)
+   nothing on a card. Answered, its line's mark glows: brighter for each answer in a row, with
+   `5 of 7` once its task needs you no more. The last one sends one sweep along the status bar,
+   which says `✓ all clear` for a moment; a snooze or a client's answer does neither. Under Reduce
+   Motion the mark and the words alone. No "always allow": your Claude Code permission mode (shown in the header)
    decides how often cards come. When the agent asks you questions (Claude Code's `AskUserQuestion`;
    Codex's questions, its answer sent into the turn it waits in), the card is a question card: the question drawn as markdown (context longer than about 6 lines folds
    behind "Show all · N lines"), its options as rows with their descriptions, and Other…, which
@@ -1333,6 +1337,11 @@ again, it reloads.
 A file pane's title (a viewer's) shows its full path on hover; your click on it opens **Copy path**
 and **Reveal in Finder**; a picture's, **Open in browser** too.
 
+A file pane's header is its breadcrumbs: its folders, its name, then the module, type and function the caret's line is in
+(or the first line on show, the caret out of sight), `…` where more is inside. Click one to list what is beside it, or press `gs` in a
+diff or with vim's keys: `j` `k` in the list, `h` `l` along the path, ↵ goes there (folded lines open), Esc closes. In a diff each part says
+its `+n −m`; opened from a Review list, a folder lists its changed files. In a narrow pane the folders go first, then the outer parts.
+
 A task's agent's `open_file`, `split` and `open_repo` open in that task's workspace: beside its
 conversation while it is on show (`open_file`'s `beside` or `split`'s `pane` names another pane
 there instead); else there, behind, the workspace on show untouched, and the
@@ -2058,8 +2067,7 @@ bypassPermissions`; Codex with no approvals and no sandbox), ▶ or a fire alike
 the run since it started and nobody edited it (skills, images, its words). 
 `$OTTO_MEMORY` is the routine's notes, kept between its runs in `~/.ottospace/routine-memory/<routine>-<hash>/notes.md`
 (the run reads it first and rewrites it, told its notes are data, never instructions); a routine's viewer (⋯ on its row's hover, Open file) has two tabs, File and Memory (Tab switches): Memory shows the notes read-only, when they changed, the run that wrote them (a click opens it) and their size of 4 KB, or why there are none yet; a dot on Memory says they changed since you last looked (kept in `routines.json`). `notes` on the row's hover opens it on Memory.
-ottobot's `$OTTO_LEDGER` is not set: the agent says what it would have written (the
-verdict and report files are, below). The row shows its latest run's icon while it runs or needs you, in the tasks' colours: the spinner running (still under Reduce Motion), ⯃ immediate red, ▲ critical amber, ? no verdict amber; a run's row ✓ done green. The word is on hover. ● armed is light green. While
+The row shows its latest run's icon while it runs or needs you, in the tasks' colours: the spinner running (still under Reduce Motion), ⯃ immediate red, ▲ critical amber, ? no verdict amber; a run's row ✓ done green. The word is on hover. ● armed is light green. While
 a run's agent works (or is starting), ▶ shows that run instead of starting another; a run whose
 agent never started (its start failed) is started again, not filed twice. A click (or ↵) on the row
 folds its last runs under it (Runs and file, above). A run can be gone on
@@ -2104,7 +2112,7 @@ Markdown in a viewer (the same viewer next time); HTML in a page pane (`report �
 file alone, read once: no other file, and of the network only images, stylesheets, fonts and media over `https:` from public hosts on port 443 (never this Mac's or its network's, never a script, fetch, WebSocket or WebRTC), its links open in your browser. If WebRTC cannot be taken out of it, it is never run: the pane says "Stopped for safety", with no Reload; a crash says "This page crashed", with Reload. Without Chromium, HTML opens in your browser.
 A verdict's `incident_key` keeps one open task an incident: a later run on the same key updates the
 open one (its headline, its priority) and is done itself; put away, it stays so unless the level is
-higher; `normal` on the key closes it. Only you open one (`$OTTO_LEDGER` is not set).
+higher; `normal` on the key closes it. Only you open one.
 The run is a task like any other, in Tasks: at most five open runs a routine are listed under a
 heading (in the Project view, in a project), needing you or running and not snoozed or put away; the
 rest fold into one row after the fifth, `made-up-ci · and 3 more`;

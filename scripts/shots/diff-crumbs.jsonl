@@ -1,0 +1,27 @@
+# A diff's breadcrumbs: the folders, the file, then the module, type and function of its change; `gs` lists the functions beside, a folder its changed files. Made-up code.
+{"write": "repos/notes/src/kept/store.rs", "text": "//! A made-up store of notes.\n\nmod kept {\n    pub struct Store {\n        notes: Vec<Note>,\n    }\n\n    impl Store {\n        pub fn open(&mut self) {\n            self.check(0);\n            self.notes.sort();\n        }\n\n        pub fn take(&mut self) {\n            self.check(1);\n            self.notes.sort();\n        }\n\n        pub fn count(&mut self) {\n            self.check(2);\n            self.notes.sort();\n        }\n\n        pub fn save(&mut self) {\n            self.check(3);\n            self.notes.sort();\n        }\n\n        pub fn sort(&mut self) {\n            self.check(4);\n            self.notes.sort();\n        }\n\n        pub fn drop_old(&mut self) {\n            self.check(5);\n            self.notes.sort();\n        }\n\n    }\n}\n\nfn made_up() {}\n"}
+{"write": "repos/notes/src/kept/note.rs", "text": "pub struct Note;\n"}
+{"commit": "repos/notes"}
+{"write": "repos/notes/src/kept/store.rs", "text": "//! A made-up store of notes.\n\nmod kept {\n    pub struct Store {\n        notes: Vec<Note>,\n    }\n\n    impl Store {\n        pub fn open(&mut self) {\n            self.check(0);\n            self.notes.sort();\n        }\n\n        pub fn take(&mut self) {\n            self.check(1);\n            let kept = self.notes.len();\n            self.say(kept);\n        }\n\n        pub fn count(&mut self) {\n            self.check(2);\n            self.notes.sort();\n        }\n\n        pub fn save(&mut self) {\n            self.check(3);\n            let kept = self.notes.len();\n            self.say(kept);\n        }\n\n        pub fn sort(&mut self) {\n            self.check(4);\n            self.notes.sort();\n        }\n\n        pub fn drop_old(&mut self) {\n            self.check(5);\n            self.notes.sort();\n        }\n\n    }\n}\n\nfn made_up() {}\n"}
+{"write": "repos/notes/src/kept/note.rs", "text": "pub struct Note(u32);\n"}
+{"commit": "repos/notes", "branch": "feature"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"cmd": "section", "section": "repos"}
+{"until": "repos_bar.0"}
+{"settle": 1000}
+{"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
+{"cmd": "close"}
+{"cmd": "key", "keys": "cmd-shift-p r e v i e w space c h a n g e s enter", "as": "user"}
+{"until": "reviews.2.status", "is": "read"}
+{"settle": 800}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"until": "viewers.3.body", "is": "diff"}
+{"settle": 800}
+{"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
+{"shot": "header"}
+{"cmd": "key", "keys": "g s", "as": "user"}
+{"settle": 400}
+{"shot": "functions"}
+{"cmd": "key", "keys": "h h h h", "as": "user"}
+{"settle": 400}
+{"shot": "files"}

@@ -1451,7 +1451,7 @@ pub enum Action {
         pane: Option<PaneId>,
         browser: bool,
     },
-    /// The user's click on a call's row that leads somewhere (`call_rows::go`).
+    /// The user's click on a call's row or a message's heading that leads somewhere (`call_rows::Go`).
     CallGo {
         go: call_rows::Go,
     },
@@ -2418,6 +2418,11 @@ pub enum Action {
         pane: PaneId,
         before: bool,
     },
+    /// The parts of a viewer's file by its rows (`outline`): as it is, and as it was. The shell's alone.
+    ViewerOutline {
+        pane: PaneId,
+        of: std::sync::Arc<[crate::outline::Outline; 2]>,
+    },
     /// What opens between a viewer's lines (its comments), measured at its width. The shell's alone.
     ViewerInsets {
         pane: PaneId,
@@ -3127,6 +3132,11 @@ pub enum Action {
     },
     /// Undo on the toast's "Done · <task>": the task as it was. Only the user's.
     DoneUndo,
+    /// Undo in a done task's own pane, however long after: as `DoneUndo`, its conversation shown there.
+    /// Only the user's.
+    DoneBack {
+        pane: PaneId,
+    },
     /// New task here on the toast's "Done · <task>": the new-task box, in the task's
     /// workspace. Only the user's. Never acted on: `done_new_task` turns the user's into `OpenCompose`.
     DoneNewTask,
@@ -4089,6 +4099,7 @@ impl Action {
                 | Action::TerminalAgentGo
                 | Action::Close { .. }
                 | Action::Focus { .. }
+                | Action::DoneBack { .. }
                 | Action::FocusDir { .. }
                 | Action::FocusCycle { .. }
                 | Action::Resize { .. }
@@ -4558,6 +4569,7 @@ impl Action {
             | Action::TaskDoneAsked { .. }
             | Action::TaskAwait { .. }
             | Action::DoneUndo
+            | Action::DoneBack { .. }
             | Action::DoneNewTask
             | Action::WorktreeRemoved { .. }
             | Action::LocalDay { .. }
@@ -4726,6 +4738,7 @@ impl Action {
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
             | Action::ViewerInsets { .. }
+            | Action::ViewerOutline { .. }
             | Action::DiffFold { .. }
             | Action::DiffSide { .. }
             | Action::ViewerRead { .. }
@@ -5382,6 +5395,7 @@ impl Action {
             | Action::TaskDoneAsked { .. }
             | Action::TaskAwait { .. }
             | Action::DoneUndo
+            | Action::DoneBack { .. }
             | Action::DoneNewTask
             | Action::WorktreeRemoved { .. }
             | Action::LocalDay { .. }
@@ -5437,6 +5451,7 @@ impl Action {
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
             | Action::ViewerInsets { .. }
+            | Action::ViewerOutline { .. }
             | Action::DiffFold { .. }
             | Action::DiffSide { .. }
             | Action::ViewerRead { .. }
@@ -5974,6 +5989,10 @@ pub enum Effect {
         text: std::sync::Arc<str>,
         save: u64,
         expect: crate::caret::Stamp,
+    },
+    /// Open `row`'s menu by keys, as its control's label does: only the shell knows where that is.
+    MenuOpen {
+        row: crate::row_menu::MenuOf,
     },
     /// Diff `pane` folds other lines than `was`; row `held` stays where it was on show.
     DiffFolded {
@@ -6527,6 +6546,7 @@ pub enum TabAt {
 pub mod zones;
 
 pub mod ask_bar;
+pub mod crumbs;
 pub mod desktop;
 pub mod displays;
 pub mod drafts;
@@ -6607,6 +6627,7 @@ mod transcribe;
 mod viewer;
 mod vim_edit;
 mod vim_repeat;
+pub mod wins;
 mod workers;
 pub mod worktrees;
 pub mod zoom;
@@ -7027,6 +7048,9 @@ pub struct Model {
     /// How much the user uses each key. Never in the snapshot: it describes the user's habits.
     #[serde(skip)]
     pub key_use: KeyUse,
+    /// The user's answers in a row (`wins`).
+    #[serde(skip)]
+    pub wins: wins::Wins,
     /// Notices the user dismissed that stay until fixed: at most one of a kind. The shell
     /// leaves them out of the bar (`notice::shown`).
     #[serde(skip)]
@@ -7614,6 +7638,7 @@ impl Default for Model {
             copy_last: 0,
             keys: false,
             key_use: KeyUse::default(),
+            wins: wins::Wins::default(),
             notice_hidden: Vec::new(),
             keys_known_open: false,
             visual: None,
@@ -8032,6 +8057,7 @@ impl Model {
             Action::ViewerRead { .. }
             | Action::ViewerScrolled { .. }
             | Action::ViewerInsets { .. }
+            | Action::ViewerOutline { .. }
             | Action::ViewerText { .. }
                 if origin == Origin::Socket =>
             {
@@ -8043,6 +8069,7 @@ impl Model {
             }
             Action::ViewerKey { key } if self.edit_keyed(key) => Some(editing::USERS_ALONE),
             Action::ViewerKey { key } if self.thread_keyed(key) => Some(diff_comments::USERS_ALONE),
+            Action::ViewerKey { key } if self.crumbs_keyed(key) => Some(crumbs::USERS_ALONE),
             Action::ViewerSaved { .. } | Action::ViewerRecovered { .. } if origin == Origin::Socket => {
                 Some(editing::SHELLS_ALONE)
             }
@@ -8259,6 +8286,15 @@ impl Model {
                 if self.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Title(_))) =>
             {
                 Some(crate::row_menu::TITLE_USERS)
+            }
+            Action::RowMenu { row: crate::row_menu::MenuOf::Crumb(..), .. } => Some(crumbs::USERS_ALONE),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self
+                    .row_menu
+                    .as_ref()
+                    .is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Crumb(..))) =>
+            {
+                Some(crumbs::USERS_ALONE)
             }
             // A pane's ⋯ holds its slot's acts: the user's alone, as the dialog is.
             Action::RowMenu { row: crate::row_menu::MenuOf::Pane(_), .. } => Some(crate::slot::USERS_ALONE),
@@ -8543,9 +8579,11 @@ impl Model {
             _ if action.zooms() => Some(zoom::USERS_ALONE),
             action if self.zoom.is_some() && action.takes_keyboard() => Some(zoom::ZOOMED_OUT),
             // Done, Snooze and Done's Undo are the user's.
-            Action::TaskDone { .. } | Action::TaskDoneAsked { .. } | Action::TaskAwait { .. } | Action::DoneUndo => {
-                Some(finish::USERS_ALONE)
-            }
+            Action::TaskDone { .. }
+            | Action::TaskDoneAsked { .. }
+            | Action::TaskAwait { .. }
+            | Action::DoneUndo
+            | Action::DoneBack { .. } => Some(finish::USERS_ALONE),
             Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
             Action::RepoNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
             Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
@@ -8988,6 +9026,7 @@ impl Model {
             | Action::WorktreeEdit { .. }
             // A click on a pane, an app's among them, or files dropped on one.
             | Action::Focus { .. }
+            | Action::DoneBack { .. }
             | Action::PaneDrop { .. }
             | Action::Enter { .. }
             // The toast's "Open settings": the keyboard goes to the editor's tab.
@@ -9110,6 +9149,9 @@ impl Model {
         self.settle_asleep();
         self.settle_rounds(&mut effects);
         self.settle_calls(&mut effects);
+        // A call that ended reports on its task: no move of it is left to offer back (seed 283).
+        let undo = self.tasks.can_undo();
+        self.undo_offer = self.undo_offer.filter(|offer| undo || offer.moved == Moved::MarkRemoved);
         self.settle_spaces(origin, &home);
         self.settle_one_layout(&mut effects);
         self.settle_selected();
@@ -9188,6 +9230,7 @@ impl Model {
         self.settle_needs(ticked, &mut effects);
         // Each step: an agent that just started holds at once, not at the next tick.
         self.judge_awake(&mut effects);
+        self.settle_wins();
         // However the list was left (Esc, a click on a pane), ⌘⌥← comes back to its row.
         if self.list.is_none() && listed.is_some() {
             self.list_kept = zones::KeptRow(listed);
@@ -9420,6 +9463,7 @@ impl Model {
             action,
             Action::Split { .. }
                 | Action::Focus { .. }
+                | Action::DoneBack { .. }
                 | Action::PaneDrop { .. }
                 | Action::FocusDir { .. }
                 | Action::FocusCycle { .. }
@@ -11593,6 +11637,7 @@ impl Model {
             Action::OpenDiff { path, beside } => self.open_diff(path, beside, None, effects),
             Action::OpenPage { path, beside, owner, tab } => self.page_file_open(path, beside, owner, tab, effects),
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
+            Action::ViewerOutline { pane, of } => self.viewer_outline(pane, of),
             Action::ViewerInsets { pane, insets } => self.viewer_insets(pane, insets),
             Action::DiffFold { pane, at } => self.diff_fold(pane, at),
             Action::DiffSide { pane, before } => self.diff_side(pane, before),
@@ -11869,6 +11914,7 @@ impl Model {
             | Action::TaskDoneAsked { .. }
             | Action::TaskAwait { .. }
             | Action::DoneUndo
+            | Action::DoneBack { .. }
             | Action::WorktreeRemoved { .. }) => self.finish_act(action, effects),
             // History's look resumes nothing.
             Action::TalkStart if self.talk.as_ref().is_some_and(|talk| self.history_inspects(&talk.task)) => {}
@@ -17965,6 +18011,7 @@ mod tests {
         Action::ViewerKey { .. },
         Action::ViewerScrolled { .. },
         Action::ViewerInsets { .. },
+        Action::ViewerOutline { .. },
         Action::DiffFold { .. },
         Action::DiffSide { .. },
         Action::ViewerRead { .. },
@@ -18031,6 +18078,7 @@ mod tests {
         Action::TaskDoneAsked { .. },
         Action::TaskAwait { .. },
         Action::DoneUndo,
+        Action::DoneBack { .. },
         Action::DoneNewTask,
         Action::WorktreeRemoved { .. },
         Action::WorktreeDelete { .. },
@@ -18666,6 +18714,7 @@ mod tests {
             Action::ViewerKey { key: "j".into() },
             Action::ViewerScrolled { pane: 1, top: 0, most: 0, page: 0 },
             Action::ViewerInsets { pane: 1, insets: Vec::new() },
+            Action::ViewerOutline { pane: 1, of: Default::default() },
             Action::DiffFold { pane: 1, at: None },
             Action::DiffSide { pane: 1, before: true },
             Action::ViewerRead { pane: 1, path: "/w/a.md".into(), read: crate::viewer::Read::Missing },
@@ -18761,6 +18810,7 @@ mod tests {
             Action::TaskDone { id: 1 },
             Action::TaskAwait { id: 1, until: None },
             Action::DoneUndo,
+            Action::DoneBack { pane: 1 },
             Action::DoneNewTask,
             Action::WorktreeRemoved { task: Some(1), path: String::new(), kept: None, changes: 0 },
             Action::WorktreeDelete { path: String::new() },
@@ -19837,6 +19887,7 @@ mod tests {
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }
                     | Action::ViewerInsets { .. }
+                    | Action::ViewerOutline { .. }
                     | Action::ViewerText { .. }
                         if origin == Origin::Socket =>
                     {
@@ -19954,7 +20005,8 @@ mod tests {
                     Action::TaskDone { .. }
                     | Action::TaskDoneAsked { .. }
                     | Action::TaskAwait { .. }
-                    | Action::DoneUndo => Some(finish::USERS_ALONE),
+                    | Action::DoneUndo
+                    | Action::DoneBack { .. } => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::RepoNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
                     Action::StrayStop { .. } => Some(sessions::STRAY_USERS),
@@ -26015,7 +26067,7 @@ mod tests {
         assert_eq!(m.list_rows()[1], ListRow::Session("claude".into(), "busy".into()));
     }
 
-    fn session(runner: &str, id: &str, cwd: &str, active: bool, at: u64) -> Found {
+    pub(crate) fn session(runner: &str, id: &str, cwd: &str, active: bool, at: u64) -> Found {
         let (runner, id, cwd, repo) = (runner.to_string(), id.to_string(), cwd.to_string(), cwd.to_string());
         let (station, label, title, model, held) = (None, None, None, None, false);
         let (started, last_activity) = (None, Some(at));
@@ -30652,6 +30704,7 @@ mod tests {
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }
                     | Action::ViewerInsets { .. }
+                    | Action::ViewerOutline { .. }
                     | Action::ViewerText { .. }
                         if origin == Origin::Socket =>
                     {
@@ -30769,7 +30822,8 @@ mod tests {
                     Action::TaskDone { .. }
                     | Action::TaskDoneAsked { .. }
                     | Action::TaskAwait { .. }
-                    | Action::DoneUndo => Some(finish::USERS_ALONE),
+                    | Action::DoneUndo
+                    | Action::DoneBack { .. } => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::RepoNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
                     Action::StrayStop { .. } => Some(sessions::STRAY_USERS),

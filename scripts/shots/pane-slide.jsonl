@@ -1,0 +1,15 @@
+# A pane opened (⌘D) and closed (⌘W): the edge slides over panes already at their size. `--record` films it.
+{"env":{"OTTOSPACE_E2E_WINDOW":"1100x740"}}
+{"cmd":"split","axis":"right"}
+{"cmd":"type","pane":1,"text":"clear; for i in 1 2 3 4 5 6 7 8 9; do printf 'line %s of made-up words, long enough that it wraps once the pane is half as wide as it was before\\n' $i; done; printf 'done\\n'\r"}
+{"cmd":"wait","pane":1,"pattern":"^done$"}
+{"settle":800}
+{"shot":"one"}
+{"record":"start"}
+{"cmd":"key","keys":"cmd-d","as":"user"}
+{"sleep_ms":1000}
+{"shot":"two"}
+{"cmd":"key","keys":"cmd-w","as":"user"}
+{"sleep_ms":1000}
+{"record":"stop"}
+{"shot":"closed"}

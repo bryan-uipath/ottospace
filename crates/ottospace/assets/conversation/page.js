@@ -356,7 +356,13 @@
     const d = el("div", "amsg"), ic = icon("robot", "ic"), b = el("div", "amsg-b"), h = el("div", "amsg-h");
     ic.style.color = r.colour;
     d.appendChild(ic);
-    h.appendChild(el("span", "amsg-w", r.who));
+    const who = h.appendChild(el("span", "amsg-w"));
+    // Who it is from or to: a click opens that conversation.
+    if (r.goes) {
+      const to = ctl(el("span", "amsg-to", r.who + " →"), "chat-row:" + key + ":" + r.id);
+      to.dataset.row = r.id; to.title = "Open this conversation";
+      who.appendChild(to);
+    } else who.textContent = r.who;
     if (r.status) h.appendChild(el("span", "amsg-s", r.status));
     b.appendChild(h);
     if (r.reply) b.appendChild(el("div", "amsg-h", r.reply));
@@ -800,12 +806,20 @@
     return d;
   }
 
-  const VERDICT = { allowed: ["ok", "Allowed"], denied: ["no", "Denied"], answered: ["ok", "Answered"], withdrawn: ["skip", "Withdrawn"] };
+  const VERDICT = { allowed: ["ok", "Allowed"], denied: ["no", "Denied"], answered: ["ok", "Answered"], declined: ["no", "Declined"], withdrawn: ["skip", "Withdrawn"] };
   // An answered card, folded into the transcript: its verdict, what it asked, your words if any.
   function answered(r) {
     const d = el("div", "call answer");
     const [cls, word] = VERDICT[r.verdict];
-    const mark = el("span", "dm " + (cls === "ok" ? "ok" : cls === "no" ? "fail" : "gone"), "⠿");
+    const won = r.win;
+    const mark = el("span", "dm " + (cls === "ok" ? "ok" : cls === "no" ? "fail" : "gone"), won ? "" : "⠿");
+    if (won) {
+      // Your last answer: its mark glows, brighter along a run, and plays once as it lands.
+      const id = "w" + key + ":" + r.id;
+      const fresh = won.fresh && !sealed.has(id) && !headStill();
+      sealed.add(id);
+      mark.appendChild(el("span", "win l" + won.level + (fresh ? " in" : ""), cls === "no" ? "×" : "✓"));
+    }
     d.appendChild(mark);
     const ic = icon(r.icon, "ic"); ic.appendChild(document.createElementNS(SVG, "title")).textContent = r.tool; d.appendChild(ic);
     const desc = el("span", "desc");
@@ -817,7 +831,8 @@
     else if (r.verdict === "allowed" || r.verdict === "answered") desc.appendChild(el("code", null, r.after ? "you · " + r.after + " after it asked" : "you"));
     else if (r.verdict === "withdrawn") desc.appendChild(el("code", null, "the agent stopped waiting"));
     d.appendChild(desc);
-    d.appendChild(el("span", "dur"));
+    // Where a call's time is: how far into the run.
+    d.appendChild(el("span", "dur", won && won.count && won.count.join(" of ")));
     return d;
   }
 
@@ -2034,7 +2049,7 @@
       post({ t: "group", id: +g.dataset.group, n: clicks });
       return;
     }
-    const r = e.target.closest(".call[data-row]");
+    const r = e.target.closest(".call[data-row], .amsg-to[data-row]");
     if (r && !getSelection().toString()) {
       if (e.target.closest(".file")) { post({ t: "call_file", id: +r.dataset.row }); return; }
       const top = r.closest("[data-group]") || r.parentElement.closest(".stream > *") || r;

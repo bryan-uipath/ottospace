@@ -75,6 +75,7 @@ use crate::look::rgb;
 
 mod agent_mode;
 mod agents_section;
+mod all_clear;
 mod app_wheel;
 mod apps;
 mod ask_panel;
@@ -153,8 +154,10 @@ mod models_read;
 mod motion;
 mod new_task;
 mod notices;
+mod outline;
 mod overlays;
 mod pane_record;
+mod pane_slide;
 mod pane_tabs;
 mod parakeet;
 mod pass;
@@ -824,6 +827,14 @@ const HEADER_NARROW_TITLE_MIN: f32 = 40.;
 /// A diff's header narrower than this has no Before and After: `gb` still turns it.
 const HEADER_SIDES: f32 = 340.;
 
+/// A breadcrumb's letter, about: enough to say what fits.
+const CRUMB_CHAR: f32 = 6.2;
+
+/// A press on a header that moved: a drag of its pane, not a click.
+fn dragged(e: &ClickEvent) -> bool {
+    matches!(e, ClickEvent::Mouse(m) if (m.up.position - m.down.position).magnitude() > 2.)
+}
+
 /// Top-bar buttons: the name in the control's id (`top:split_right`), icon, tooltip, split
 /// direction. No + for a tab, only ⌘T: two +s (workspace, tab) confused the owner.
 const SPLITS: [(&str, &str, &str, Axis); 2] = [
@@ -1425,6 +1436,8 @@ struct Workspace {
     fly: fly::Fly,
     /// The side overlays' slides in.
     slides: overlays::Slides,
+    all_clear: all_clear::AllClear,
+    pane_slide: pane_slide::PaneSlide,
     /// Zoomed out: the tiles' zoom and where it drew them (`zoom_out`).
     zooming: zoom::Zooming,
     /// The key that ended sneak mode is still down: its repeats are typed nowhere.
@@ -2416,6 +2429,8 @@ impl Workspace {
             ghosts: ghost::Ghosts::default(),
             fly: fly::Fly::default(),
             slides: overlays::Slides::default(),
+            all_clear: all_clear::AllClear::default(),
+            pane_slide: pane_slide::PaneSlide::default(),
             zooming: zoom::Zooming::default(),
             sneak_spent: false,
             zoom_spent: false,
@@ -3472,6 +3487,16 @@ impl Workspace {
                 }
                 Effect::ReviewPost { submission, left } => self.pr_threads.post(submission.clone(), left.clone()),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
+                Effect::MenuOpen { row } => {
+                    // Its breadcrumb had no room: the `…` after it.
+                    let row = match row {
+                        MenuOf::Crumb(pane, at) if self.dots_at(row).is_none() => MenuOf::Crumb(*pane, at + 1),
+                        row => row.clone(),
+                    };
+                    if self.dots_at(&row).is_some() {
+                        self.open_row_menu(row, true, window, cx);
+                    }
+                }
                 Effect::DiffFolded { pane, was, held } => self.diff_folded(*pane, was, *held, cx),
                 Effect::SaveFile { file, text, save, expect } => self.save_file(file, text.clone(), *save, *expect),
                 Effect::ChooseFile { axis, new_tab } => self.choose_file(*axis, *new_tab, window, cx),
@@ -10332,14 +10357,68 @@ impl Workspace {
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
             // No press stopped: the header still drags from here; a press that moved is a drag, not a click.
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
-                if let ClickEvent::Mouse(m) = e
-                    && (m.up.position - m.down.position).magnitude() > 2.
-                {
-                    return;
+                if !dragged(e) {
+                    this.open_row_menu(MenuOf::Title(id), false, window, cx);
                 }
-                this.open_row_menu(MenuOf::Title(id), false, window, cx);
             }))
             .into_any_element()
+    }
+
+    /// A file's title between its folders and the parts its line looked at is in, each a list to go from
+    /// (`Model::crumbs`). What has no room goes: the folders first, then the outer parts.
+    fn header_crumbs(&self, id: PaneId, title: String, cx: &mut Context<Self>) -> AnyElement {
+        let crumbs = self.model.crumbs(id);
+        let wide = |text: &str| text.chars().count() as f32 * CRUMB_CHAR + 12.;
+        let width = self.frames.get(&id).map_or(0., |frame| f32::from(frame.get().size.width));
+        // The header's buttons, about: a diff's Before and After go when it is narrow.
+        let buttons = match self.model.viewer(id).is_some_and(|view| view.diff) {
+            true if width >= HEADER_SIDES => 240.,
+            true => 150.,
+            false => 80.,
+        };
+        let mut room = width - buttons - wide(&title);
+        let name = self.header_title(id, title, cx);
+        let mut fits = |wide: f32| {
+            room -= wide;
+            room >= 0.
+        };
+        let parts = crumbs.parts.iter().rev().take_while(|word| fits(wide(word))).count();
+        let first = crumbs.parts.len() - parts;
+        let dirs = first == 0 && fits(crumbs.dirs.iter().map(|dir| wide(dir)).sum());
+        let crumb = |at: usize, word: &str, lists: bool| {
+            let row = MenuOf::Crumb(id, at as u16);
+            let open = self.model.row_menu_of() == Some(&row);
+            let name = SharedString::from(format!("crumb:{id}:{at}"));
+            div()
+                .id(name.clone())
+                .flex_none()
+                .relative()
+                .text_color(rgb(if open { theme::TEXT } else { theme::MUTED }))
+                .child(SharedString::from(word.to_string()))
+                .when(lists, |crumb| {
+                    crumb
+                        .cursor_pointer()
+                        .hover(|s| s.text_color(rgb(theme::TEXT)))
+                        .child(self.controls.mark(name.to_string()))
+                        .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                            if !dragged(e) {
+                                this.open_row_menu(row.clone(), false, window, cx);
+                            }
+                        }))
+                })
+        };
+        let sign = |sign: &'static str| div().flex_none().text_color(rgb(theme::MUTED)).opacity(0.6).child(sign);
+        let mut all: Vec<AnyElement> = Vec::new();
+        for (at, dir) in crumbs.dirs.iter().enumerate().filter(|_| dirs) {
+            all.push(crumb(at, dir, crumbs.lists).into_any_element());
+            all.push(sign("/").into_any_element());
+        }
+        all.push(name);
+        for (at, word) in crumbs.parts.iter().enumerate().skip(first) {
+            all.push(sign("›").into_any_element());
+            all.push(crumb(crumbs.dirs.len() + at, word, true).into_any_element());
+        }
+        div().flex().min_w_0().items_center().gap(px(5.)).children(all).into_any_element()
     }
 
     /// A file pane's full path for its title's tooltip, home as `~`. None: no file's pane.
@@ -10491,7 +10570,8 @@ impl Workspace {
                 cx.listener(move |this, _, window, cx| {
                     // Its title's menu open: the pane is focused already, and a Focus would close the
                     // menu the title's click then opens again, not toggles shut.
-                    if this.model.row_menu().is_some_and(|(menu, _)| menu.row == MenuOf::Title(id)) {
+                    let of = this.model.row_menu_of();
+                    if of.is_some_and(|of| matches!(of, MenuOf::Title(at) | MenuOf::Crumb(at, _) if *at == id)) {
                         return;
                     }
                     this.dispatch(Action::Focus { pane: id }, this.input, window, cx);
@@ -10515,6 +10595,7 @@ impl Workspace {
                     .child(match (tabs, &pane.kind) {
                         (Some(strip), _) => strip,
                         (None, Kind::Web { url, profile }) => self.web_header(id, url, profile.as_deref(), cx),
+                        (None, Kind::File { .. }) => self.header_crumbs(id, title, cx),
                         (None, _) => self.header_title(id, title, cx),
                     })
                     .children(marked.map(|sign| div().flex_none().text_color(rgb(theme::MARK)).child(sign)))
@@ -10661,7 +10742,7 @@ impl Workspace {
                 true => self.render_talk(None, cx),
                 false => self.chat_page_kept_body(id, subject, cx),
             };
-            drawn.unwrap_or_else(|| {
+            drawn.or_else(|| self.done_body(id, cx)).unwrap_or_else(|| {
                 div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Not shown").into_any_element()
             })
         } else if let Kind::Inspector { .. } = &pane.kind {
@@ -10903,7 +10984,7 @@ impl Workspace {
     fn render_node(&self, node: &Node, cx: &mut Context<Self>) -> AnyElement {
         match node {
             Node::Leaf(id) => match self.model.pane(*id) {
-                Some(pane) => self.render_pane(pane, cx).into_any_element(),
+                Some(pane) => self.pane_revealed(*id, self.render_pane(pane, cx).into_any_element()),
                 None => div().into_any_element(),
             },
             Node::Split { axis, ratio, a, b } => {
@@ -11813,6 +11894,7 @@ Open the conversation (⌘⇧R)"
             .border_color(rgb(theme::BORDER))
             .text_xs()
             .text_color(rgb(theme::MUTED))
+            .relative()
             .child(mark(&self.marks, Mark::Status))
             // Who has the keyboard: the mode's block, or NORMAL dimmed. It takes no click.
             .child(
@@ -11869,6 +11951,8 @@ Open the conversation (⌘⇧R)"
             .child(segments.agents)
             .child(segments.awake)
             .child(segments.apps)
+            // Over the words too.
+            .children(self.all_clear_sweep())
     }
 }
 
@@ -12997,8 +13081,10 @@ impl Render for Workspace {
         let (zoom, covered) = self.render_zoom(window, cx);
         // The tab on show: the live tree.
         let panes = Instant::now();
+        let slide = self.pane_edge(covered, window);
         let tree = self.model.layout.as_ref().filter(|_| !covered).map(|root| self.render_node(root, cx));
         let panes_us = panes.elapsed().as_micros() as u64;
+        self.all_clear_step(window);
         // Its city behind its panes (`city_behind`), under the tree.
         let behind = tree.as_ref().and_then(|_| self.render_city_behind(cx));
         // Only while the tab on show has no panes. Its lines are built once and kept: a frame
@@ -13160,6 +13246,7 @@ impl Render for Workspace {
                                                     .children(home)
                                                     .children(behind)
                                                     .children(tree)
+                                                    .children(slide)
                                                     .child(self.zoom_area())
                                                     .children(zoom),
                                             ),
