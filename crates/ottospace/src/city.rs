@@ -45,7 +45,7 @@ use ottospace_core::{status_bar, strata, theme};
 use crate::city_gpu::{Boxes, Gpu, Picture};
 use crate::city_text::Label;
 use crate::home::Floor;
-use crate::look::on_dark::rgb;
+use crate::look::rgb;
 use crate::motion::Clock;
 use crate::{Workspace, rect};
 
@@ -1608,7 +1608,7 @@ fn make(
         }
     }
     let rgba = |token, a: f32| {
-        let [r, g, b] = crate::city_gpu::rgb(crate::look::on_dark::hex(token));
+        let [r, g, b] = crate::city_gpu::rgb(crate::look::hex(token));
         [r, g, b, a]
     };
     let labels: Vec<Label> = (signs.iter())
@@ -1616,11 +1616,13 @@ fn make(
             let (origin, across, up, em) = (s.origin, s.across, s.up, s.em);
             // Brightest the top tier, then the second; labels as GPUI drew names, on a pill, on top,
             // dimmed where a box stands in front of what they name.
+            // By day a grey name fades into its pale pill.
+            let quiet = if crate::look::theme().is_light() { theme::TEXT } else { theme::MUTED };
             let (colour, on_top) = match scene.blocks[s.block].kind {
                 Kind::Plate(1) => (rgba(theme::TEXT, 0.95), false),
                 Kind::Plate(t) if t <= WALL_TIERS => (rgba(theme::TEXT, 0.8), false),
-                Kind::Plate(_) => (rgba(theme::MUTED, 1.), true),
-                _ => (rgba(theme::MUTED, 0.9), true),
+                Kind::Plate(_) => (rgba(quiet, 1.), true),
+                _ => (rgba(quiet, 0.9), true),
             };
             let dim = if on_top && city_walls::hidden(&scene, s) { DIMMED } else { 1. };
             // Rising, only plinths' names, which appear with their districts (delay 0).
@@ -2456,7 +2458,8 @@ impl Workspace {
                     room: room.map(f32::to_bits),
                     folders: crate::config::live().city_folder_colors.clone().unwrap_or_default().into_iter().collect(),
                     glass: !crate::config::live().developer.city_opaque,
-                    synthwave: crate::config::live().city_synthwave.unwrap_or(true),
+                    // Lights in the dark: none by day.
+                    synthwave: crate::config::live().city_synthwave.unwrap_or(true) && !crate::look::theme().is_light(),
                     moving,
                     detail_at,
                     calm: crate::dial::calm(),
@@ -3793,10 +3796,10 @@ fn paint(
                 fill(hints.dilate(px(d)), Hsla::from(rgb(theme::BACKGROUND)).opacity(0.04)).corner_radii(pill),
             );
         }
-        // And a black panel round the caps, so they read against any building. In light a light one: the
-        // hints' words are dark.
+        // And a black panel round the caps, so they read against any building; the ground's by day, when
+        // the hints' words are dark.
         let panel = match crate::look::theme().is_light() {
-            true => Hsla::from(crate::look::rgb(theme::BACKGROUND)).opacity(0.94),
+            true => Hsla::from(rgb(theme::BACKGROUND)).opacity(0.5),
             false => Hsla::from(rgb(crate::city_gpu::on_ground(0))).opacity(0.25),
         };
         window.paint_quad(fill(hints.dilate(px(HINTS_PAD)), panel).corner_radii(px(theme::RADIUS_MD)));
@@ -3905,7 +3908,7 @@ fn paint(
         // The bigger, the more see-through: a large one never hides the city under it.
         // And fading as its building comes near (`lod::DOT_FADE_PT`): the building takes over.
         let alpha = (0.95 - (r - 3.) / 6. * 0.45) * dot.fade;
-        let colour = Hsla::from(rgb(dot.status.colour()));
+        let colour = Hsla::from(rgb(crate::look::change(dot.status)));
         crate::dial::disc(window, at, r * 2.6, colour.opacity(0.22 * alpha));
         crate::dial::disc(window, at, r, colour.opacity(alpha));
         change_dots.push((dot, [f32::from(at.x), f32::from(at.y)]));
@@ -3959,7 +3962,7 @@ fn paint(
         for (d, _, r) in &placed {
             let foot = bounds.origin + point(px(d.at[0] * w), px(d.at[1] * h));
             let end = bounds.origin + point(px(r[0] + r[2] / 2.), px(r[1] + r[3]));
-            paint_beam(window, foot, end, Hsla::from(rgb(d.status.colour())).opacity(0.6), 1., 0., false);
+            paint_beam(window, foot, end, Hsla::from(rgb(crate::look::change(d.status))).opacity(0.6), 1., 0., false);
         }
         named_pins = placed.iter().filter_map(|(d, ..)| d.members.first().copied()).collect();
         pin_labels = placed.into_iter().map(|(_, line, r)| (line.clone(), r)).collect();
@@ -4024,7 +4027,7 @@ fn paint(
         Some((foot, end, made.scene.changes.get(i).copied().flatten()))
     };
     if let Some((foot, end, status)) = based.or_else(roofed) {
-        let colour = status.map_or(crate::look::on_dark::hex(theme::TEXT), |s| s.colour());
+        let colour = status.map_or(crate::look::hex(theme::TEXT), crate::look::change);
         paint_beam(window, foot, end, Hsla::from(rgb(colour)), 1.5, 3., true);
         cursor_beam = Some([foot.x, foot.y, end.x, end.y].map(f32::from));
     }
@@ -4862,7 +4865,8 @@ fn glass(window: &mut Window, rect: Bounds<Pixels>, line: f32, colour: Hsla) {
             .border_widths(px(line * 1.5)),
     );
     let stop = |colour, at| gpui::linear_color_stop(rgb(colour), at);
-    let [top, foot] = GLASS;
+    let day = crate::look::theme().is_light();
+    let [top, foot] = if day { [theme::BACKGROUND, theme::SELECTED].map(crate::look::hex) } else { GLASS };
     window.paint_quad(
         fill(rect, gpui::linear_gradient(180., stop(top, 0.), stop(foot, 1.)))
             .corner_radii(rect.size.width / 2.)
@@ -4891,7 +4895,7 @@ const RING: f32 = ICON * 0.9;
 const ROWS_ROOM: f32 = 38.;
 /// How wide its light falls on a roof: an agent's, and a sub-agent's.
 const POOL: f32 = ICON * 0.6;
-/// A disc's dark glass, its top and its foot.
+/// A disc's dark glass, its top and its foot; by day it is the theme's own ground.
 const GLASS: [u32; 2] = [0x1b1838, 0x07060f];
 const SUB_POOL: f32 = SUB_ICON * 0.5;
 

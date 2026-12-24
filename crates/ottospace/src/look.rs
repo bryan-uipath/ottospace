@@ -73,8 +73,8 @@ pub(crate) fn change(status: Status) -> u32 {
     }
 }
 
-/// The colours of what stays dark under a light theme, ours then: the code city, whose lights are made
-/// for a dark ground (`docs/ai/theming.md`, slice 10), and the Curtain.
+/// The colours of what is made for a dark ground, ours under a light theme: the Curtain, which stays dark,
+/// and the code city's boxes, which `palette::by_day` then turns.
 pub(crate) mod on_dark {
     use super::{Ink, Theme, Token};
 
@@ -103,7 +103,6 @@ mod tests {
         ("calendar.rs", 1),
         ("changes.rs", 1),
         ("city.rs", 3),
-        ("city/roof.rs", 2),
         ("city_gpu.rs", 22),
         ("curtain.rs", 6),
         ("field.rs", 1),

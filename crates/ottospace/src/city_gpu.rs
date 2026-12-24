@@ -100,7 +100,9 @@ fn vs(@builtin(vertex_index) i: u32, @location(0) lo: vec3<f32>, @location(1) hi
     let world = vec3(lo.x + (hi.x - lo.x) * corner.x, low_y + (top_y - low_y) * corner.y, lo.z + (hi.z - lo.z) * corner.z);
     let normal = NORMALS[i / 6u];
     // Sides darker than the top: ambient, and a light from above to one side.
-    let light = 0.3 + 0.7 * max(dot(normal, normalize(frame.light.xyz)), 0.);
+    // By day (`frame.background.w`) a shade does it: a pale box half black is no longer pale.
+    let ambient = mix(0.3, 0.72, frame.background.w);
+    let light = ambient + (1. - ambient) * max(dot(normal, normalize(frame.light.xyz)), 0.);
     var out: Out;
     out.at = frame.matrix * vec4(world, 1.);
     // A lit building glows: its own colour on every face, a step darker on the sides.
@@ -324,6 +326,11 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
         let body = mix(0.16, 0.5, smoothstep(0.45, 1., in.uv.y)) * min(in.uv.y / 0.45, 1.);
         let cap = 1. - smoothstep(1.6, 2.8, (1. - in.uv.y) / max(fwidth(in.uv.y), 1e-6));
         let lit = mix(in.colour.rgb * body, mix(in.colour.rgb, vec3(1.), 0.2) * 0.85, cap) * in.colour.a;
+        if frame.background.w > 0. {
+            // By day it is ink on the wall, not light.
+            let inked = mix(body, 0.85, cap) * in.colour.a * mix(0.35, 1., clear);
+            return vec4(mix(ground, in.colour.rgb, min(inked, 1.)), smoothstep(0., 0.12, high) * in.look.z);
+        }
         let haze = vec3(0.055, 0.03, 0.115) * frame.fog.w * (1. - smoothstep(0., 0.7, high));
         return vec4(ground + lit * mix(0.35, 1., clear) + haze * 0.6, smoothstep(0., 0.12, high) * in.look.z);
     }
@@ -337,7 +344,7 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
     let px = max(length(vec2(dpdx(p.x), dpdy(p.x))), 1e-6);
     let line = 1. - smoothstep(1.6, 3., d / px);
     let glow = exp(-d * 7.) * 0.35 * smoothstep(1.3, 1., max(abs(p.x), abs(p.y)));
-    let ink = mix(vec3(0.94, 0.64, 0.86), vec3(0.65, 0.86, 0.97), in.uv.x);
+    let ink = mix(mix(vec3(0.94, 0.64, 0.86), vec3(0.65, 0.86, 0.97), in.uv.x), in.colour.rgb, frame.background.w);
     let light = max(line, glow) * in.colour.a * in.look.z * mix(0.45, 1., in.uv.y);
     return vec4(mix(in.colour.rgb, ink, line), light);
 }
@@ -366,7 +373,7 @@ fn standing(scene: &Scene, synthwave: bool, aspect: f32) -> Vec<Standing> {
         [x, y, z, ax, ay, az, ux, uy, uz, r, g, bl, strength, kind, up[1], wall.shown]
     };
     let mix = |a: [f32; 3], b: [f32; 3], t: f32| -> [f32; 3] { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t) };
-    let ink = |token| rgb(crate::look::on_dark::hex(token));
+    let ink = |token| rgb(crate::look::hex(token));
     let (pink, cyan, violet) = (ink(Token::SkylineOld), ink(Token::SkylineNew), ink(Token::SkylineCommits));
     let quiet = if synthwave { 1. } else { 0.6 };
     let row = |bars: &[Bar], gap: f32, look: &dyn Fn(f32, &Bar) -> ([f32; 3], f32)| -> Vec<Standing> {
@@ -396,6 +403,19 @@ pub(crate) fn rgb(hex: u32) -> [f32; 3] {
     [c.r, c.g, c.b]
 }
 
+/// A box's `hex`, picked for a dark ground, as this theme's city has it (`palette::by_day` in a light one).
+fn lit(hex: u32) -> [f32; 3] {
+    // By ground and colour: a city has 100,000 boxes and few colours.
+    thread_local!(static DAY: std::cell::RefCell<HashMap<(u32, u32), u32>> = Default::default());
+    if !crate::look::theme().is_light() {
+        return rgb(hex);
+    }
+    let ground = crate::look::hex(theme::BACKGROUND);
+    rgb(DAY.with_borrow_mut(|day| {
+        *day.entry((ground, hex)).or_insert_with(|| ottospace_core::palette::by_day(hex, ground))
+    }))
+}
+
 /// `hex`, picked against our own ground, on the theme's (`palette::on_ground`).
 pub(crate) fn on_ground(hex: u32) -> u32 {
     ottospace_core::palette::on_ground(hex, crate::look::on_dark::hex(theme::BACKGROUND))
@@ -406,13 +426,13 @@ pub(crate) fn on_ground(hex: u32) -> u32 {
 /// their sides, `instance`) and buildings (edged lighter).
 fn colour(kind: Kind) -> ([f32; 3], [f32; 3]) {
     match kind {
-        Kind::Ground => (rgb(0x111115), rgb(0x111115)),
+        Kind::Ground => (lit(0x111115), lit(0x111115)),
         Kind::Plate(tier) => {
             let tier = tier.clamp(1, 5) as u32 - 1;
-            (rgb(on_ground(0x1f2632 + 0x06080a * tier)), rgb(0x56cde8))
+            (lit(on_ground(0x1f2632 + 0x06080a * tier)), lit(0x56cde8))
         }
-        Kind::Building => (rgb(on_ground(0x50505e)), rgb(on_ground(0x9a9aac))),
-        Kind::Lit(hex) => (rgb(hex), rgb(0xffffff)),
+        Kind::Building => (lit(on_ground(0x50505e)), lit(on_ground(0x9a9aac))),
+        Kind::Lit(hex) => (lit(hex), lit(0xffffff)),
     }
 }
 
@@ -595,7 +615,7 @@ impl Boxes {
             }
             // Its cap's colour on each part; its height where it stands (`placed`).
             let cap = scene.caps.get(i).copied().flatten().filter(|_| !changed(i)).map(|kind| {
-                let [r, g, b] = rgb(kind.colour());
+                let [r, g, b] = lit(kind.colour());
                 [r, g, b, 1.]
             });
             if review && see_through {
@@ -1107,13 +1127,14 @@ impl Gpu {
         // at most this thick) and the light.
         let d: f32 = (0..3).map(|i| (camera.eye[i] - camera.target[i]).powi(2)).sum::<f32>().sqrt();
         let reach = [d * 0.75, d * 1.6, 0.85, if synthwave { 1. } else { 0. }];
-        let bg = rgb(if synthwave { on_ground(0x000000) } else { crate::look::on_dark::hex(theme::BACKGROUND) });
+        let bg = rgb(if synthwave { on_ground(0x000000) } else { crate::look::hex(theme::BACKGROUND) });
+        let day = if crate::look::theme().is_light() { 1. } else { 0. };
         let mut frame: Vec<f32> = camera.matrix().iter().flatten().copied().collect();
         frame.extend([camera.eye[0], camera.eye[1], camera.eye[2], d]);
         frame.extend(reach);
-        frame.extend([bg[0], bg[1], bg[2], 1.]);
+        frame.extend([bg[0], bg[1], bg[2], day]);
         frame.extend([-0.45, 1., -0.3, rise.clamp(0., 1.)]);
-        let [r, g, b] = rgb(crate::look::on_dark::hex(theme::PRIMARY));
+        let [r, g, b] = rgb(crate::look::hex(theme::PRIMARY));
         frame.extend([r, g, b, GRID_ALPHA]);
         self.queue.write_buffer(&self.uniform, 0, bytes(&frame));
         // The solid boxes first; then the glass ones, the farthest first, each over what is behind
@@ -1365,7 +1386,7 @@ fn instance(
     base: f32,
     cap: Option<[f32; 4]>,
 ) -> [f32; 21] {
-    let ([r, g, b], edge) = tint.map_or_else(|| colour(block.kind), |(top, edge)| (rgb(top), rgb(edge)));
+    let ([r, g, b], edge) = tint.map_or_else(|| colour(block.kind), |(top, edge)| (lit(top), lit(edge)));
     let (lo, hi) = (block.min, block.max);
     let glows = if matches!(block.kind, Kind::Lit(_)) { 1. } else { 0. };
     let sides = if matches!(block.kind, Kind::Plate(_)) { 0.25 } else { 1. };
