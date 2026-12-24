@@ -8,7 +8,7 @@ use std::ops::Range;
 use serde::{Serialize, Serializer};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::buffer::Buffer;
+use crate::buffer::{Buffer, Splice, moved_rows};
 use crate::caret::Caret;
 use crate::vim::MAX_COUNT;
 use crate::vim_change::Small;
@@ -249,6 +249,8 @@ pub struct Vim {
     last: Option<(String, bool, bool)>,
     /// Visual's last selection, for `gv`.
     pub(crate) selected: Option<Selected>,
+    /// The undo step an edit moved it from, and as it was there: back there, so is it.
+    unmoved: Option<(u64, Selected)>,
 }
 
 /// A selection by the line and byte in it of each end (anchor, head), as vim's marks: an edit moves its
@@ -302,7 +304,7 @@ impl Vim {
             return Command::Pending;
         }
         // `gu`, `gU`, `g~`: over what follows, as `d`; `gugu` and `guu` the line.
-        if let Some(case) = Op::case(key).filter(|_| self.g && self.typing.is_none()) {
+        if let Some(case) = Op::case(key).filter(|_| self.g) {
             self.g = false;
             let count = self.count.take();
             return match self.op.take() {
@@ -364,7 +366,7 @@ impl Vim {
                 "Y" => selection(Op::Yank, true),
                 ">" => selection(Op::Right, true),
                 "<" => selection(Op::Left, true),
-                "~" => small(Small::Toggle),
+                "~" => selection(Op::Swap, false),
                 "u" => selection(Op::Lower, false),
                 "U" => selection(Op::Upper, false),
                 "J" => small(Small::Join),
@@ -593,6 +595,35 @@ impl Vim {
     /// `*` or `#` looked for `text`: `n` goes on with it.
     pub fn looked(&mut self, text: String, whole: bool, forward: bool) {
         self.last = Some((text, whole, forward));
+    }
+
+    /// `caret`'s selection is Visual's last, in the mode it is or was in.
+    pub(crate) fn selects(&mut self, buffer: &Buffer, caret: &Caret) {
+        let end = |at: usize| [buffer.line_of(at), at - buffer.line_start(buffer.line_of(at))];
+        let mode = Some(self.mode).filter(|mode| mode.visual()).or(self.selected.map(|last| last.mode));
+        let ends = [end(caret.anchor), end(caret.head)];
+        self.selected = Some(Selected { mode: mode.unwrap_or(Mode::Visual), ends, goal: caret.goal });
+    }
+
+    /// Its text's lines moved, from one undo step to another (`steps`): the last selection's with them.
+    pub(crate) fn selection_moved(&mut self, splices: &[Splice], [from, to]: [u64; 2]) {
+        let Some(was) = self.selected else { return };
+        if let Some((_, back)) = self.unmoved.filter(|(step, _)| *step == to && from != to) {
+            self.selected = Some(back);
+            return;
+        }
+        let ends = was.ends.map(|[line, _]| line as u32);
+        let turned = ends[0] > ends[1];
+        let [first, last] = if turned { [ends[1], ends[0]] } else { ends };
+        let mut now = moved_rows(splices, [first, last]).0.unwrap_or_else(|line| [line, line]);
+        if turned {
+            now.reverse();
+        }
+        let [a, b] = was.ends;
+        self.selected = Some(Selected { ends: [[now[0] as usize, a[1]], [now[1] as usize, b[1]]], ..was });
+        if from != to && self.selected != Some(was) {
+            self.unmoved = Some((from, was));
+        }
     }
 
     /// The search being typed, `/` or `?` first, for the pane's foot.
