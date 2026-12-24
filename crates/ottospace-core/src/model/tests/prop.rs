@@ -476,6 +476,7 @@ impl Gen<'_> {
                 MenuOf::CityLayers(self.one_of(&places, |g| crate::model::city::At::Pane(g.pane())))
             }
             7 if self.rng.coin() => MenuOf::DesktopApps,
+            7 if self.rng.coin() => MenuOf::Notices,
             7 => MenuOf::Tab(self.tab_id()),
             // Mostly the selected space's: the only one that opens.
             6 if self.rng.coin() => MenuOf::SpaceTasks(if self.rng.one_in(4) {
@@ -2145,6 +2146,11 @@ const MAKERS: &[Make] = &[
         battery: g.rng.pick(&[None, Some(5), Some(19), Some(20), Some(80)]),
     },
     |g| Action::LimitsAsk { now: g.time() },
+    |g| {
+        use crate::notice::{Kind, Notice};
+        let kind = g.rng.pick(&[Kind::Failed, Kind::Refused, Kind::Told, Kind::Meeting]);
+        Action::NoticeSaid { notice: Notice { kind, text: g.text() }, at: g.time() }
+    },
     |g| Action::WorkerPaired { worker: g.worker() },
     |g| Action::WorkerSaid { worker: g.worker_id(), said: g.said() },
     |g| Action::WorkerLost { worker: g.worker_id(), at: g.time() },
@@ -2454,6 +2460,7 @@ const MAKERS: &[Make] = &[
         panes: g.m.panes.iter().map(|p| (p.id, [p.id as f64 * 100.0, 40.0, 100.0, 800.0])).collect(),
         picture: g.rng.coin(),
         motion: Vec::new(),
+        at: g.m.now,
     },
     |g| {
         // An empty place on show, mostly; a step of any kind, its numbers sometimes none.
@@ -5829,7 +5836,7 @@ fn check(m: &Model) -> Result<(), String> {
             }
             MenuOf::Awake => true,
             MenuOf::CityLayers(at) => m.empty_places().contains(at),
-            MenuOf::DesktopApps => !items.is_empty(),
+            MenuOf::DesktopApps | MenuOf::Notices => !items.is_empty(),
             MenuOf::DesktopApp(_) => true,
             // The shown conversation's agent runs natively on a runner that changes models.
             MenuOf::Model(subject) => {
@@ -7079,9 +7086,13 @@ impl Run {
             ensure!(open_was == m.on_left.is_some(), "{action:?} from {origin:?} opened or closed the pinned sidebar");
         }
         // The overview is a view: its steps add, close and move no tab or pane. Only the user opens
-        // it, and leaving it lands on a tab that exists: the one it opened on, or the one chosen.
+        // it, and leaving it lands on a tab that exists: the one it opened on, or the one chosen. An
+        // inspector that waited opens as it ends.
         let zooms = action.zooms();
-        ensure!(!zooms || made(m) == made_before, "{action:?} changed the tabs or panes");
+        let mut made_now = made(m);
+        let inspects = |id: &PaneId| m.pane(*id).is_some_and(|p| matches!(p.kind, Kind::Inspector { .. }));
+        made_now.1.retain(|id| made_before.1.contains(id) || m.zoom.is_some() || !inspects(id));
+        ensure!(!zooms || made_now == made_before, "{action:?} changed the tabs or panes");
         ensure!(zoom_before.is_some() || m.zoom.is_none() || origin == Origin::User, "{origin:?} zoomed out");
         if let (Some(was), None, true, Origin::User) = (&zoom_before, &m.zoom, zooms, origin) {
             let main = m.tabs[m.active].id;
@@ -8063,7 +8074,10 @@ impl Run {
             );
         }
         // A count of a key is no input: it ends no mode or wait.
-        let counted = matches!(action, Action::KeyUsed { .. } | Action::ResetKeyUse | Action::RestoreKeyUse { .. });
+        let counted = matches!(
+            action,
+            Action::KeyUsed { .. } | Action::ResetKeyUse | Action::RestoreKeyUse { .. } | Action::NoticeSaid { .. }
+        );
         // Nor is a notice dismissed: the bar is outside every mode.
         let counted = counted || dismisses;
         let sneak_own = matches!(
@@ -8740,11 +8754,15 @@ impl Run {
                     ensure!(opened && given == Some(text.as_str()), "{origin:?}'s {action:?} opened the editor");
                 }
                 // Only what the editor saved goes to the clipboard, when the shell says it ended,
-                // and the folder the user's own click on the status bar copies.
+                // the folder the user's own click on the status bar copies, and the past notice they chose.
                 Effect::Clip { text } => {
                     let ended = editing_before.is_some() && m.editing.is_none();
                     let copied = matches!(&action, Action::CopyPath { path } if user && path == text);
-                    ensure!((saved && ended) || copied, "{origin:?}'s {action:?} wrote the clipboard");
+                    let past = user
+                        && matches!(action, Action::RowMenuChoose { .. })
+                        && menu_before.as_ref().is_some_and(|menu| menu.row == crate::row_menu::MenuOf::Notices)
+                        && m.notice_log.past().any(|past| past.notice.text == *text);
+                    ensure!((saved && ended) || copied || past, "{origin:?}'s {action:?} wrote the clipboard");
                 }
                 // Only the shell's read of the file applies settings, and only one with no problem.
                 Effect::ApplySettings { .. } => {
@@ -9569,9 +9587,9 @@ impl Run {
                                 action,
                                 Action::RepoRemove { .. }
                                     | Action::QuitConfirm
+                                    | Action::LocalForget { .. }
                                     | Action::TaskAwait { .. }
                                     | Action::RowMenuChoose { .. }
-                                    | Action::LocalForget { .. }
                             ))
                             || answered
                             || cloned
@@ -9914,8 +9932,8 @@ impl Run {
                     let text = crate::bug::markdown(brief, None);
                     let (first, last) = capture::fence_lines(&brief.fence);
                     let count = |fence: &str| text.lines().filter(|line| *line == fence).count();
-                    // What was read, the event log, the animations.
-                    ensure!((count(&first), count(&last)) == (3, 3), "a bug brief's blocks: {text}");
+                    // What was read, the event log, the animations, the notices.
+                    ensure!((count(&first), count(&last)) == (4, 4), "a bug brief's blocks: {text}");
                     ensure!(!text.contains(HEARD), "a bug brief holds what a transcript heard");
                     self.shell.bug = None;
                 }
@@ -10344,6 +10362,7 @@ const MODES: &[(Mode, Setup)] = &[
                 panes: m.panes.iter().map(|p| (p.id, [300.0, 40.0, 800.0, 800.0])).collect(),
                 picture: true,
                 motion: Vec::new(),
+                at: 0,
             },
         ],
     ),
@@ -12714,6 +12733,16 @@ fn a_tab_opened_by_another_leaves_the_chat_typed_in() {
         by(Origin::System, Action::NewEmptyTab),
     ])
     .unwrap();
+}
+
+/// A notice logged ends no mode, whoever sends it (seed 426).
+#[test]
+fn a_notice_said_ends_no_sneak_mode() {
+    let frame = Frame { x: 0.0, y: 0.0, w: 20.0, h: 20.0 };
+    let target = Target { frame, source: Source::Own { id: "c0".into() }, clip: None, key: None };
+    let notice = crate::notice::Notice { kind: crate::notice::Kind::Told, text: "p1".into() };
+    replay(&[Action::Sneak { targets: vec![target] }.into(), by(Origin::User, Action::NoticeSaid { notice, at: 1 })])
+        .unwrap();
 }
 
 /// Key counts read back from keys.json are the user's again; a client's count adds nothing.

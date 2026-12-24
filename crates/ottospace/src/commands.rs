@@ -52,6 +52,7 @@ actions!(
         CalendarToday,
         PauseRoutines,
         DrawCurtain,
+        ShowNotices,
         RecheckModels
     ]
 );
@@ -149,6 +150,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::PauseTranscript => Box::new(crate::listen::PauseTranscribing),
         Command::PauseRoutines => Box::new(PauseRoutines),
         Command::DrawCurtain => Box::new(DrawCurtain),
+        Command::ShowNotices => Box::new(ShowNotices),
         Command::OpenSettings => Box::new(OpenSettings),
         Command::OpenFolder => Box::new(OpenFolder),
         Command::BringBack => Box::new(BringBack),
@@ -213,6 +215,7 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &CitySpin, window, cx| this.city_spin_start(this.input, window, cx)))
             .on_action(cx.listener(|this, _: &PauseRoutines, window, cx| this.routines_pause(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowNotices, window, cx| this.show_notices(true, window, cx)))
             .on_action(cx.listener(|this, _: &DrawCurtain, window, cx| {
                 drop(this.dispatch(
                     Action::CurtainDraw { now: now_ms(), seed: crate::curtain::seed() },

@@ -26769,6 +26769,17 @@ fn a_cards_bar_runs_down_waits_under_the_pointer_and_then_the_card_goes() {
     std::fs::write(&file, "{ not json").unwrap();
     until("the error", &|s| top_card(s)["level"] == "error");
     assert_eq!(left(&otto.drawn()), None);
+
+    // The bell lists both, the newest first, the one that went too: to the user alone.
+    until("both logged", &|s| s["status_bar"]["notices"]["count"] == 2);
+    let bell = at(rect(&otto.drawn()["status_bar"]["notices"]["rect"]), 0.5, 0.5);
+    otto.click(bell, 1);
+    assert_eq!(otto.drawn()["row_menu"], Value::Null, "a client's click");
+    otto.user_click(bell);
+    let menu = otto.drawn()["row_menu"].clone();
+    assert_eq!((&menu["notices"], menu["items"].as_array().map(Vec::len)), (&json!(true), Some(2)), "{menu}");
+    // Their words are not in the state.
+    assert!(!menu.to_string().contains("restart to apply"), "{menu}");
 }
 
 /// Four notices at once: three cards, the most pressing on top, and "+1 more". Under Reduce
@@ -31527,6 +31538,11 @@ fn bug_save_for_later_files_a_task_that_starts_in_its_worktree_at_the_users_star
     let otto = Otto::launch_with("bug-later", &env);
     otto.call(json!({"cmd": "split"}));
     let pane = otto.bounds(&[1])[0];
+    // A notice come and dismissed before the report's key is still in its brief.
+    otto.call(json!({"cmd": "repo_add", "path": "/made-up/folder"}));
+    otto.wait_for("the notice", |o| Some(o.drawn()).filter(|s| top_card(s)["level"] == "error"));
+    otto.user_click(at(otto.control("toast:0:close"), 0.5, 0.5));
+    otto.wait_for("no notice", |o| o.drawn()["toast"].is_null().then_some(()));
     otto.user_key("cmd-ctrl-b");
     bug_report(&otto);
     otto.user_drag(at(pane, 0.1, 0.3), at(pane, 0.5, 0.6));
@@ -31542,7 +31558,9 @@ fn bug_save_for_later_files_a_task_that_starts_in_its_worktree_at_the_users_star
     assert_eq!((&task["state"], &task["bug_saved"]), (&json!("captured"), &json!(true)), "{task}");
     let file = task["materials"][0].as_str().expect("its brief's folder").to_string();
     let dir = home.join("materials").join(file.split('/').next().unwrap());
-    otto.wait_for("the brief", |_| dir.join("brief.md").is_file().then_some(()));
+    let brief = otto.wait_for("the brief", |_| std::fs::read_to_string(dir.join("brief.md")).ok());
+    let said = |l: &str| l.starts_with("| -") && l.contains("Not a directory: /made-up/folder");
+    assert!(brief.lines().any(said), "no notice in {brief}");
     // No worktree asked for: it waits for the user's start.
     assert!(otto.call(json!({"cmd": "state"}))["bug"]["report"].is_null());
     assert!(!home.join("worktrees").exists(), "a worktree for a saved report");
