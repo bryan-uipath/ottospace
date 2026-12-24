@@ -46,8 +46,12 @@ impl Model {
         self.viewer_editable(pane) && !self.viewer(pane).is_some_and(super::caret::typed_in_place)
     }
 
-    /// The focused viewer, while ottospace has the keyboard: its keys move it.
+    /// The viewer whose keys move it: the focused one, while ottospace has the keyboard.
     pub fn keyboard_viewer(&self) -> Option<PaneId> {
+        // The editor on a message is one, of no pane.
+        if self.editor_keys() {
+            return Some(super::editor::DRAFT);
+        }
         let id = self.focused.filter(|_| self.mode() == Mode::Normal && !self.keys)?;
         matches!(self.pane(id)?.kind, Kind::File { .. }).then_some(id)
     }
@@ -459,6 +463,10 @@ impl Model {
     /// A key in the focused viewer: a count, a move (`10j`, `3G`), a diff's `]c` or `[c`, or ⌃G.
     pub(super) fn viewer_key(&mut self, key: &str, effects: &mut Vec<Effect>) {
         let Some(id) = self.keyboard_viewer() else { return };
+        // A message's: ⌃G and ⌘S put it back, whatever vim waits for.
+        if id == super::editor::DRAFT && matches!(key, "ctrl-g" | "cmd-s") {
+            return self.editor_open(effects);
+        }
         let Some(view) = self.viewers.get_mut(&id) else { return };
         // Only `]c` again goes past the last change.
         if !matches!(key, "]" | "[" | "c") {
@@ -1099,7 +1107,9 @@ impl Model {
                 _ => None,
             })
             .collect();
-        self.viewers.retain(|id, _| files.iter().any(|(file, _)| file == id));
+        let editing = self.editing.is_some();
+        let kept = |id: PaneId| (editing && id == super::editor::DRAFT) || files.iter().any(|(file, _)| *file == id);
+        self.viewers.retain(|id, _| kept(*id));
         for (id, path) in &files {
             if !self.viewers.contains_key(id) {
                 self.viewers.insert(*id, Viewer::new(path, 0, None));

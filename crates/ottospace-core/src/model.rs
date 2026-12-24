@@ -3097,15 +3097,9 @@ pub enum Action {
     },
     /// × on the btw column: its thread ends. Only the user's.
     BtwClose,
-    /// ⌃G in a composer or the new-task box: its text in the user's editor, in the drawer; while
-    /// that runs, the keyboard back to it. Only the user's.
+    /// ⌃G in a composer or the new-task box: its text in the editor, in the drawer; there, its text
+    /// back; while it is open elsewhere, the keyboard back to it. Only the user's.
     EditorOpen,
-    /// The editor exited: `saved` is what its file held, if it exited 0 and the file could be
-    /// read; `more`: the file held more than that. Only the shell's.
-    EditorDone {
-        saved: Option<String>,
-        more: bool,
-    },
     /// A click or ↵ on a task: its conversation opens in the right drawer, with the keyboard.
     /// Its agent is started if it never ran, or its session gone on with if no terminal of it
     /// is live. The workspace stays as it is. Only the user's.
@@ -4734,7 +4728,6 @@ impl Action {
             | Action::BtwUse { .. }
             | Action::BtwClose
             | Action::EditorOpen
-            | Action::EditorDone { .. }
             | Action::SetFeatures { .. }
             | Action::ListenStart { .. }
             | Action::ListenToggle { .. }
@@ -5533,7 +5526,6 @@ impl Action {
             | Action::PaneDrop { .. }
             | Action::TalkDrop { .. }
             | Action::EditorOpen
-            | Action::EditorDone { .. }
             | Action::OpenFile { .. }
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
@@ -6612,12 +6604,7 @@ pub enum Effect {
         task: Subject,
         mode: agents::Permission,
     },
-    /// The user's editor on `text`, in the drawer: write it to a private file, run the editor on
-    /// it, and answer `EditorDone` once it exits.
-    OpenEditor {
-        text: String,
-    },
-    /// Put `text` on the clipboard: what the editor saved, whose draft is gone.
+    /// Put `text` on the clipboard: the editor's, whose draft is gone.
     Clip {
         text: String,
     },
@@ -8187,6 +8174,9 @@ impl Model {
             // A tick is what the user has read.
             Action::ReviewDone { .. } | Action::ChangesDone { .. } => Some(crate::changes::DONE_USERS),
             Action::ReviewKey { key } if key == "space" => Some(crate::changes::DONE_USERS),
+            // The editor on a message: what ↵ will send is the user's words.
+            Action::ViewerKey { .. } | Action::ViewerInput { .. } if self.editor_keys() => Some(editor::TYPES_ALONE),
+            Action::ViewerPoint { pane, .. } if *pane == editor::DRAFT => Some(editor::TYPES_ALONE),
             Action::ViewerKey { key } if self.viewer_reads(key) => Some(crate::changes::DONE_USERS),
             // What the user's keys are used for is theirs: no client adds to it or clears it.
             Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
@@ -8924,10 +8914,9 @@ impl Model {
             // Only the shell's display watcher says what the displays are.
             Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
             Action::SideRail(act) => self.side_rail_refusal(act, origin),
-            // The editor writes what ↵ will send, and has the keyboard: only the user opens it or
-            // moves to it; only the shell says what it saved.
+            // The editor writes what ↵ will send, and has the keyboard: only the user opens it,
+            // moves to it or closes it.
             Action::EditorOpen => Some(editor::USERS_ALONE),
-            Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
             // So is the composer's text: what ↵ sends must be the user's own words.
             Action::FieldEdit { .. } if self.field().is_some_and(|(of, _)| of == "talk") => Some(chat::USERS_ALONE),
             Action::FieldEdit { .. } if self.field().is_some_and(|(of, _)| of == "btw") => Some(btw::USERS_ALONE),
@@ -9339,10 +9328,7 @@ impl Model {
             return vec![Effect::NoticeDismissed { kind: *kind }];
         }
         let sneak_was = self.sneak.is_some();
-        // What the user's editor saved (⌃G) is theirs, as dictated words are, unless it was given a client's.
-        let edited = self.editing.as_ref().is_some_and(|editing| !editing.untrusted);
-        let dictated = matches!(sent.action, Action::DictateClosed { .. })
-            || (edited && matches!(sent.action, Action::EditorDone { .. }));
+        let dictated = matches!(sent.action, Action::DictateClosed { .. });
         let ticked = matches!(sent.action, Action::Tick { .. });
         let space_was = self.space().clone();
         let talk_was = self.talk_open_task();
@@ -12145,9 +12131,6 @@ impl Model {
             | Action::BtwUse { .. }
             | Action::BtwClose) => self.btw_act(action, effects),
             Action::EditorOpen => self.editor_open(effects),
-            // The shell's report alone: a key or click of the user's is none.
-            Action::EditorDone { .. } if self.by_user => {}
-            Action::EditorDone { saved, more } => self.editor_done(saved, more, effects),
             Action::TaskTalk { id } => self.talk_to(Subject::Task(id), false, effects),
             Action::TaskCard { id, ticket } => {
                 self.card_first(&Subject::Task(id), ticket);
@@ -18657,7 +18640,6 @@ mod tests {
         Action::BtwUse { .. },
         Action::BtwClose,
         Action::EditorOpen,
-        Action::EditorDone { .. },
         Action::RowMenu { .. },
         Action::RowMenuDrawn { .. },
         Action::RowMenuMove { .. },
@@ -19437,7 +19419,6 @@ mod tests {
             Action::BtwUse { id: 1 },
             Action::BtwClose,
             Action::EditorOpen,
-            Action::EditorDone { saved: None, more: false },
             Action::TasksView { view: TasksView::Project },
             Action::ToggleProject { project: None, done: false },
             Action::SessionWork { work: progress::Work::default(), cwd: None },
@@ -20450,7 +20431,6 @@ mod tests {
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
                     Action::EditorOpen => Some(editor::USERS_ALONE),
-                    Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }
                     | Action::ViewerRested { .. }
@@ -31564,7 +31544,6 @@ mod tests {
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
                     Action::EditorOpen => Some(editor::USERS_ALONE),
-                    Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }
                     | Action::ViewerRested { .. }

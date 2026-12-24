@@ -25,6 +25,7 @@ use ottospace_core::diff::Sign;
 use ottospace_core::glide::{self, Glide, Ride};
 use ottospace_core::insets::{Inset, Insets, Shown};
 use ottospace_core::model::diff_comments::DiffComment;
+use ottospace_core::model::editor::DRAFT;
 use ottospace_core::model::pr_post::counted;
 use ottospace_core::model::threads::{Audience, ThreadAct, Typed};
 use ottospace_core::moves;
@@ -433,13 +434,20 @@ impl FileView {
         spaceless: bool,
         brief: Option<Arc<str>>,
     ) -> Self {
-        let mut view = FileView {
+        let mut view = FileView { brief, diff, base, roots, spaceless, keep, ..FileView::empty(path) };
+        view.read(shows);
+        view
+    }
+
+    /// A view with nothing read yet.
+    fn empty(path: String) -> Self {
+        FileView {
             path,
-            brief,
-            diff,
-            base,
-            roots,
-            spaceless,
+            brief: None,
+            diff: false,
+            base: None,
+            roots: Vec::new(),
+            spaceless: false,
             body: Body::None,
             space: None,
             reading: None,
@@ -458,7 +466,7 @@ impl FileView {
             frame: Cell::new(0),
             dragged: Cell::new(None),
             asked: Instant::now(),
-            keep,
+            keep: false,
             pressed: false,
             text: None,
             live: None,
@@ -467,8 +475,16 @@ impl FileView {
             said: None,
             caret_at: Rc::default(),
             motion: Rc::default(),
-        };
-        view.read(shows);
+        }
+    }
+
+    /// The editor's on a message (`model::editor::DRAFT`), of no file: `text` as it was given, coloured
+    /// as markdown is.
+    fn draft(text: &str) -> Self {
+        let mut view = FileView { text: Some(text.into()), ..FileView::empty("message.md".into()) };
+        if let Loaded::Lines(lines, marks, ..) = lines_of("message.md", Shows::Text, text.to_string(), false) {
+            view.body = Body::Lines(Rc::new(lines), Rc::new(marks), None);
+        }
         view
     }
 
@@ -1185,7 +1201,8 @@ impl Workspace {
             let every = if view.seen.is_some() { SETTLE / 2 } else { LOOK };
             (view.reading.is_none() && view.looking.is_none()).then(|| view.looked + every)
         };
-        let disk = self.viewers.values().filter_map(due).min();
+        // A message in the editor is on no disk.
+        let disk = self.viewers.iter().filter(|(id, _)| **id != DRAFT).filter_map(|(_, view)| due(view)).min();
         // An animation on show: its next frame.
         let frames = self.animated_panes().into_iter().filter_map(|id| {
             let (view, core) = (self.viewers.get(&id)?, self.model.viewer(id)?);
@@ -1196,6 +1213,16 @@ impl Workspace {
             })?
         });
         disk.into_iter().chain(frames).min()
+    }
+
+    /// The editor's view on a message, made as it opens and gone as it closes: drawn in the same frame.
+    pub(crate) fn sync_draft(&mut self) {
+        let given = self.model.editing.as_ref().map(|editing| editing.given.as_str());
+        let shown = self.viewers.get(&DRAFT).and_then(|view| view.text.as_deref());
+        if given != shown {
+            self.viewers.remove(&DRAFT);
+            self.viewers.extend(given.map(|text| (DRAFT, FileView::draft(text))));
+        }
     }
 
     /// Each tick: a view for each viewer pane, the files read handed to the core, changes on
@@ -1222,8 +1249,11 @@ impl Workspace {
             if !kept {
                 retired.extend(view.frames());
             }
-            kept
+            kept || *id == DRAFT
         });
+        if self.viewers.get_mut(&DRAFT).and_then(|view| view.live.as_mut()).is_some_and(Live::take) {
+            cx.notify();
+        }
         let mut actions = Vec::new();
         // The checkouts Repos lists now: a diff read again asks git only of these.
         let roots = if files.values().any(|(_, _, diff, _)| *diff) { self.model.checkout_roots() } else { Vec::new() };
@@ -1386,7 +1416,8 @@ impl Workspace {
         // SAFETY: GPUI's own view, on the main thread.
         let seen = crate::ns_view(window).is_none_or(|view| unsafe { ottospace_mac::window::visible(view) });
         // Where each drawn view is, once laid out: put at the core's line after a read, then told.
-        let drawn = self.model.shown_panes();
+        let mut drawn = self.model.shown_panes();
+        drawn.extend(self.model.editor_shown().then_some(DRAFT));
         // Out of sight, no view is still: its moment starts when it is on show again.
         for (id, view) in &mut self.viewers {
             if view.still.is_some() && (!seen || !drawn.contains(id)) {
@@ -2160,7 +2191,7 @@ impl Workspace {
                                 })
                                 .flex()
                                 .whitespace_nowrap()
-                                .when(plus, |row| row.child(this.gutter_plus(id, at, cx)))
+                                .when(plus && id != DRAFT, |row| row.child(this.gutter_plus(id, at, cx)))
                                 .child(
                                     div()
                                         .flex_none()
@@ -2881,7 +2912,8 @@ impl Workspace {
     /// The viewers for the state: what is drawn of each, never its text. A picture's size, a
     /// markdown file's blocks by kind.
     pub(crate) fn viewers_snapshot(&self) -> serde_json::Value {
-        let drawn_panes = self.model.shown_panes();
+        let mut drawn_panes = self.model.shown_panes();
+        drawn_panes.extend(self.model.editor_shown().then_some(DRAFT));
         let marked = |id: PaneId| {
             std::env::var_os("OTTOSPACE_E2E")?;
             // A viewer off show draws no row: what it last drew is not where it is.
@@ -2992,6 +3024,8 @@ impl Workspace {
         let all: serde_json::Map<String, serde_json::Value> = self
             .viewers
             .iter()
+            // A message's: a test run's alone.
+            .filter(|(id, _)| **id != DRAFT || std::env::var_os("OTTOSPACE_E2E").is_some())
             .map(|(id, view)| {
                 let mut shape = drawn(*id, view);
                 shape["tray"] = serde_json::json!(tray(*id));
