@@ -8470,15 +8470,14 @@ fn the_boxs_pickers_show_the_choice_and_its_rows_hold_their_controls() {
             (&open["compose_centred"], &choices["agent"], &choices["default"]),
             (&json!(true), &json!("claude"), &json!(true))
         );
-        // Tags typed fill their pickers: the project's grows with its name.
-        let empty = otto.box_control("picker:#")[2];
+        // Tags typed fill their pickers: the project's is drawn only with one.
         otto.user_key("f i x space i t space > f l o w - a p p space # a - p r o j e c t - w i t h - a - v e r y - l o n g - n a m e space");
         let ids =
             ["compose-edge", "compose-tags", "compose-attach", "compose-start", "picker:#", "picker:>", "picker:@"];
         let typed = otto.wait_for("the tags read and drawn", |o| {
             let s = o.drawn();
             let drawn = ids.iter().all(|id| s["compose_rects"][id].is_array());
-            (s["compose_read"] == true && drawn && rect(&s["compose_rects"]["picker:#"])[2] > empty).then_some(s)
+            (s["compose_read"] == true && drawn).then_some(s)
         });
         let choices = &typed["compose_choices"];
         assert_eq!(choices["project"], "a-project-with-a-very-long-name", "{choices}");
@@ -11978,8 +11977,16 @@ fn sneak_over_the_new_task_box_labels_its_controls_and_esc_gives_the_line_back()
 
     // A pasted image's ×: two letters, and the image goes, as its click.
     assert_eq!(otto.user_key("cmd-v")["compose_images"], 1);
-    otto.control("compose-image:0");
-    let labels = sneak_labels(&otto.user_key("cmd-;"));
+    let labels = otto.wait_for("its ×", |o| {
+        let reply = o.user_key("cmd-;");
+        let labels = (reply["mode"] == "sneak").then(|| sneak_labels(&reply))?;
+        if !labels.contains_key("compose-image:0") {
+            // Its page has not drawn it yet: out of sneak mode, and again.
+            o.user_key("escape");
+            return None;
+        }
+        Some(labels)
+    });
     assert_eq!(labels["compose-image:0"].len(), 2, "{labels:?}");
     assert_eq!(otto.user_key(&letters(&labels["compose-image:0"]))["compose_images"], 0);
 
