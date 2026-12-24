@@ -1481,7 +1481,7 @@ says so.
   comment on it (with none selected: on the change `]c` went to) in a field under its rows (↵ keeps it, no words deletes it; on a comment,
   it writes that one again, or answers it once sent); kept, it shows in an inset: the document opens under its rows (on a spring; at once under Reduce Motion), a bracket in the gutter beside them, and moves pass over it. `]n` / `[n` select the next
   and previous comment, `dc` closes the selected one, `o` moves its other end. Each is its workspace's, back after a restart ([Restoring the layout](#restoring-the-layout)).
-  One just kept, gone to, or clicked, is a thread in focus: **r** or its box answers it (**⇧↵** a new line, **⌃G** a bigger box and back), **⇥** says who sees it
+  One just kept, gone to, or clicked, is a thread in focus: **r** or its box answers it (**⇧↵** a new line, **⌃G** types it in the [editor](#file-viewer), in a bigger box; ⌃G or ⌘S puts it back, where ↵ keeps it; left meanwhile, its words go to the clipboard), **⇥** says who sees it
   (**Agent**, or **Note**: only you see it, never sent; fixed once sent), **Collapse** (`za`) folds it to a chip on its
   line, **x** closes it (**Undo** for a few seconds). Only you close one: sent, it stays. The
   viewer's foot then holds a tray: their count and files, **Send to agent ⌘↵** (all of them as one

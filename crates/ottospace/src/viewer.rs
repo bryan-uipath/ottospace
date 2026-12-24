@@ -1480,7 +1480,7 @@ impl Workspace {
         let seen = crate::ns_view(window).is_none_or(|view| unsafe { ottospace_mac::window::visible(view) });
         // Where each drawn view is, once laid out: put at the core's line after a read, then told.
         let mut drawn = self.model.shown_panes();
-        drawn.extend(self.model.editor_shown().then_some(DRAFT));
+        drawn.extend(self.model.editor_drawn().then_some(DRAFT));
         // Out of sight, no view is still: its moment starts when it is on show again.
         for (id, view) in &mut self.viewers {
             if view.still.is_some() && (!seen || !drawn.contains(id)) {
@@ -2750,8 +2750,24 @@ impl Workspace {
             Audience::Me => "only you see it",
             Audience::Pr => "Submit review posts it",
         };
-        let size = if typed.tall { "smaller" } else { "bigger" };
-        let switch = if typed.shared { "" } else { "⇥ switches · " };
+        let editor = self.model.edits_comment();
+        let says = match (editor, typed.tall) {
+            (true, _) => "⌃G back, then ↵ keeps",
+            (false, true) => "↵ keeps · ⌃G smaller",
+            (false, false) => "↵ keeps · ⌃G bigger",
+        };
+        let field = match editor {
+            true => div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .h(px(editor_rows(&self.model) as f32 * LINE))
+                .occlude()
+                .child(self.viewer_body(DRAFT, "", cx))
+                .into_any_element(),
+            false => self.render_field(words, cx).into_any_element(),
+        };
+        let switch = if typed.shared || editor { "" } else { "⇥ switches · " };
         div()
             .flex()
             .flex_col()
@@ -2762,7 +2778,7 @@ impl Workspace {
                     .min_h(tall(least))
                     .border_color(rgb(colour(typed.to)))
                     .text_color(rgb(theme::TEXT))
-                    .child(self.render_field(words, cx)),
+                    .child(field),
             )
             .child(
                 div()
@@ -2771,7 +2787,7 @@ impl Workspace {
                     .whitespace_nowrap()
                     .overflow_hidden()
                     .children(each)
-                    .child(div().text_color(rgb(theme::MUTED)).child(format!("{switch}↵ keeps · ⌃G {size} · {seen}"))),
+                    .child(div().text_color(rgb(theme::MUTED)).child(format!("{switch}{says} · {seen}"))),
             )
             .child(crate::shown_mark(&self.marks, crate::Mark::ThreadTyped))
     }
@@ -3011,7 +3027,7 @@ impl Workspace {
     /// markdown file's blocks by kind.
     pub(crate) fn viewers_snapshot(&self) -> serde_json::Value {
         let mut drawn_panes = self.model.shown_panes();
-        drawn_panes.extend(self.model.editor_shown().then_some(DRAFT));
+        drawn_panes.extend(self.model.editor_drawn().then_some(DRAFT));
         let marked = |id: PaneId| {
             std::env::var_os("OTTOSPACE_E2E")?;
             // A viewer off show draws no row: what it last drew is not where it is.
@@ -3563,6 +3579,9 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
         let foot = (typed.is_some() || focus == Some(id)).then(|| {
             let at = y + if parts.is_empty() { 0. } else { BETWEEN };
             let field = typed.and_then(|_| model.field_of("comment")).map(|field| {
+                if model.edits_comment() {
+                    return editor_rows(model);
+                }
                 let [least, most] = comment_rows(model);
                 rows_as(field.text(), room - BOX_SIDE * 2., false).clamp(least, most)
             });
@@ -3598,10 +3617,20 @@ const KEYS_ROOM: f32 = 240.;
 /// The lines a thread's reply box is tall.
 const REPLY_ROWS: usize = 2;
 
+/// The least and most rows of a comment's bigger field.
+const TALL_ROWS: [usize; 2] = [10, 16];
+
+/// The rows of the editor on a comment: its text's, within the bigger field's.
+fn editor_rows(model: &ottospace_core::model::Model) -> usize {
+    let lines = model.viewer_buffer(DRAFT).map_or(0, |buffer| buffer.lines());
+    let more = model.viewer(DRAFT).map_or(0, |view| view.insets.rows() as usize);
+    (lines + more + END_ROWS).clamp(TALL_ROWS[0], TALL_ROWS[1])
+}
+
 /// The least and most rows of the comment's field being typed in: ⌃G's is the bigger.
 pub(crate) fn comment_rows(model: &ottospace_core::model::Model) -> [usize; 2] {
     let tall = model.panes.iter().any(|pane| model.typed_comment(pane.id).is_some_and(|typed| typed.tall));
-    if tall { [10, 16] } else { [REPLY_ROWS, crate::field::ROWS] }
+    if tall { TALL_ROWS } else { [REPLY_ROWS, crate::field::ROWS] }
 }
 
 /// A thread's colour: who sees it.

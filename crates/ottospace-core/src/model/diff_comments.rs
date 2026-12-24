@@ -950,7 +950,7 @@ impl Model {
     }
 
     /// A gone workspace's comments go with it; a comment's field with its pane's selection.
-    pub(super) fn settle_diff_comments(&mut self) {
+    pub(super) fn settle_diff_comments(&mut self, effects: &mut Vec<Effect>) {
         for view in self.viewers.values_mut() {
             let rows = view.rows();
             if !view.selectable() || view.select.is_some_and(|[a, b]| a.max(b) >= rows) {
@@ -962,6 +962,7 @@ impl Model {
         {
             self.mark_input = None;
         }
+        self.settle_editor(effects);
         // An editor's lines are picked for the comment being typed alone.
         let typing = self.mark_input.as_ref().and_then(|input| match input {
             MarkInput::Comment { pane, .. } => Some(*pane),

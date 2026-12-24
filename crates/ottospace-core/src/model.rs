@@ -4273,6 +4273,12 @@ impl Action {
         )
     }
 
+    /// The user's keys, text and clicks in the editor on a comment: they leave it open.
+    pub(crate) fn edits_comment(&self) -> bool {
+        matches!(self, Action::ViewerKey { .. } | Action::ViewerInput { .. } | Action::EditorOpen)
+            || matches!(self, Action::ViewerPoint { pane, .. } if *pane == editor::DRAFT)
+    }
+
     /// Whether the action takes the keyboard for a box, an app or another mode. Sneak mode lets
     /// only the user do that under its labels, and the quit question under itself
     /// (`Model::refusal`). Every action is named, with no
@@ -9509,7 +9515,7 @@ impl Model {
         self.settle_opened_behind();
         self.settle_pr_threads();
         self.settle_pr_replies();
-        self.settle_diff_comments();
+        self.settle_diff_comments(&mut effects);
         self.settle_tours(&mut effects);
         self.settle_threads();
         self.settle_reorder();
@@ -9651,8 +9657,11 @@ impl Model {
         let own_mark = own_mark
             || (matches!(self.mark_input, Some(MarkInput::Comment { .. }))
                 && matches!(action, Action::Thread { act: threads::ThreadAct::To(_) | threads::ThreadAct::Tall, .. }));
+        // Or it is typed in the editor.
+        let own_mark = own_mark || (self.editor_keys() && action.edits_comment());
         if user && !own_mark {
             self.mark_input = None;
+            self.settle_editor(&mut effects);
         }
         // A row's menu closes on the user's other moves; sneak mode's labels reach its items.
         let own_menu = matches!(
@@ -16771,6 +16780,8 @@ impl Model {
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Task { .. })) => "task",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Worktree { .. })) => "worktree",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Address { .. })) => "address",
+            // The editor has its words.
+            Mode::Mark if self.edits_comment() => return None,
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Comment { .. })) => "comment",
             Mode::Mark => "mark",
             Mode::Pick => "picker",
