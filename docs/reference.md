@@ -2308,8 +2308,9 @@ The numbered list preserves repeated frames. Each request replaces the trail. No
 Option-click a building or zoom in to face its roof. It is its file's code, small: each line as
 bars in its syntax's colours, each type and function named where it starts, down the page as in the file.
 The lines rise out of the roof as it nears, in place of the rows an agent's work shows there, and
-follow the file while it is edited. Lines added are green, lines removed red, where they were. A file
-over 1,600 lines shows one in so many.
+follow the file while an agent edits it (your own editor's saves show at the next zoom or read). Lines
+added are green, lines removed red, where they were; a file git does not know yet keeps its colours, its
+strip green. A file over 1,600 lines shows one in so many.
 Click a section and choose **Read** to open the file there: beside a city pane, or in
 place of an empty tab or pane. A double-click on the section does the same. Click a folder in the path to fly to its district.
 The red and green strips at the left mark deletions and additions since the review's base,
@@ -2318,7 +2319,7 @@ Click a strip to open its hunk; in a file with edits not committed, the file at 
 **Reset view** returns to the city. Option-click a folder to frame its district.
 
 Detail loads on demand for one file up to 1 MB. The map shows up to 256 scopes six deep
-and 128 runs of edits. Syntax depends on the grammar and a clean parse.
+and 128 runs of edits. Syntax depends on the grammar.
 
 An empty place (see [Empty places](#empty-places)) draws the city of its
 folder, rendered on the GPU, where the lattice was. Its folder is the nearest of: the tab's own (a

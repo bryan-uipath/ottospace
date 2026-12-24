@@ -766,15 +766,20 @@ pub(super) struct Show {
 }
 
 /// `git diff` of `rels` between `revs`.
-pub(super) fn git_patch(top: &str, revs: &[&str], rels: &[&str], show: Show) -> Result<review::Patch, Read> {
+fn git_patch(top: &str, revs: &[&str], rels: &[&str], show: Show) -> Result<review::Patch, Read> {
+    patch_by(crate::child::git_read(Path::new(top)), revs, rels, show)
+}
+
+/// `git_patch` by `diff`, a `git_read` or a `git_unfiltered` of the checkout.
+pub(super) fn patch_by(
+    mut diff: std::process::Command,
+    revs: &[&str],
+    rels: &[&str],
+    show: Show,
+) -> Result<review::Patch, Read> {
     // A fixed argv; the paths literal pathspecs, never patterns.
-    let mut diff = crate::child::git_read(Path::new(top));
     diff.env("GIT_LITERAL_PATHSPECS", "1").env("GIT_NO_LAZY_FETCH", "1");
     diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv"]);
-    // Of files as they are on disk, not of two commits or the index.
-    if revs.iter().filter(|rev| !rev.starts_with('-')).count() < 2 && !revs.contains(&"--cached") {
-        crate::child::git_unfiltered(Path::new(top), &mut diff).ok_or(Read::Unreadable)?;
-    }
     // More lines than any file read has.
     diff.arg(if show.whole { "-U1000000" } else { "-U3" });
     diff.args((!show.space).then_some("-w")).args(revs).arg("--").args(rels);

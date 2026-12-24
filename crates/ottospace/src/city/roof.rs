@@ -1,6 +1,7 @@
 //! A near file's roof is a page of its code, small: its lines as bars in their syntax's colours, an
 //! edit's green and red, drawn in the picture (`Scene::open`); here, its sections' names over them.
 use super::*;
+use crate::city_gpu::PAGE;
 use ottospace_core::model::city::Hunk;
 use ottospace_core::{
     diff::Sign,
@@ -24,14 +25,15 @@ pub(super) struct Roof {
     stale: bool,
     base: Option<review::Base>,
     parts: Vec<Part>,
-    page: Page,
+    /// None: not read yet, or its file is gone.
+    page: Option<Page>,
     pub(super) selected: Option<Lines>,
 }
 
-/// What was read of a file: its sections (none: it does not parse), its edits, its page, and the
-/// commits its edits are between (none: some are not committed).
+/// What was read of a file: its sections, its edits, its page, and the commits its edits are between
+/// (none: some are not committed).
 struct Found {
-    sections: Option<Vec<Part>>,
+    sections: Vec<Part>,
     edits: Vec<Part>,
     page: Page,
     revisions: Option<(String, String)>,
@@ -60,7 +62,19 @@ struct Part {
     start: usize,
     end: usize,
     hunk: Option<u32>,
+    /// The line that lines removed were before (past the last: at the end); none of others.
+    gone: Option<usize>,
 }
+
+/// A change's runs of lines, `MARKS` at most; each line removed with the one it was before; the lines added.
+#[derive(Default)]
+struct Edits {
+    parts: Vec<Part>,
+    gone: Vec<(usize, String)>,
+    added: Vec<usize>,
+}
+
+const MARKS: usize = 128;
 
 impl Part {
     fn lines(&self) -> Lines {
@@ -68,13 +82,9 @@ impl Part {
     }
 }
 
-fn scopes(id: &str, text: &str) -> Option<Vec<Part>> {
-    let lang = ottospace_core::viewer::lang_of(id)?;
+/// The types and functions in `tree`, also those round a line half typed.
+fn scopes(tree: &tree_sitter::Tree, text: &str) -> Vec<Part> {
     let until = crate::syntax::deadline(Duration::from_millis(100));
-    let (tree, until) = crate::syntax::parse_with_deadline(lang, text, until)?;
-    if tree.root_node().has_error() {
-        return None;
-    }
     let mut cursor = tree.walk();
     let mut parts = Vec::new();
     let mut stack = Vec::new();
@@ -120,6 +130,7 @@ fn scopes(id: &str, text: &str) -> Option<Vec<Part>> {
                 start: n.start_position().row,
                 end: n.end_position().row + 1,
                 hunk: None,
+                gone: None,
             });
             stack.push(n.end_byte());
         }
@@ -132,12 +143,13 @@ fn scopes(id: &str, text: &str) -> Option<Vec<Part>> {
             }
         }
     }
-    Some(parts)
+    parts
 }
 
-/// The runs of lines a change adds and removes, and each line removed with the one it was before.
-fn edits(patch: review::Patch, lines: usize) -> (Vec<Part>, Vec<(usize, String)>) {
-    let (mut parts, mut gone) = (Vec::new(), Vec::new());
+/// What a change adds and removes in a file of so many `lines`.
+fn edits(patch: review::Patch, lines: usize) -> Edits {
+    let Edits { mut parts, mut gone, mut added } = Edits::default();
+    let mut full = false;
     // Which change it is, by its place among them (`Patch::hunks`).
     let (mut hunk, mut pos) = (0u32, 0);
     let mut editing = false;
@@ -153,24 +165,26 @@ fn edits(patch: review::Patch, lines: usize) -> (Vec<Part>, Vec<(usize, String)>
                 editing = false;
             }
             Row::Line { sign, new, text, .. } => {
-                let added = *sign == Sign::Added;
-                let color = if added { theme::PICK } else { theme::ERROR };
+                let new_line = *sign == Sign::Added;
+                let color = if new_line { theme::PICK } else { theme::ERROR };
                 let line = pos.min(lines - 1);
-                if !added {
+                if new_line {
+                    added.push(line);
+                } else {
                     gone.push((pos, text.clone()));
                 }
                 if !editing {
                     (hunk, changes) = (changes, changes + 1);
                 }
-                if editing
+                if full {
+                } else if editing
                     && let Some(Part { color: last, end, .. }) = parts.last_mut()
                     && *last == color
                 {
                     *end = line + 1;
+                } else if parts.len() >= MARKS {
+                    full = true;
                 } else {
-                    if parts.len() >= 128 {
-                        break;
-                    }
                     parts.push(Part {
                         label: String::new(),
                         color,
@@ -178,6 +192,7 @@ fn edits(patch: review::Patch, lines: usize) -> (Vec<Part>, Vec<(usize, String)>
                         start: line,
                         end: line + 1,
                         hunk: Some(hunk),
+                        gone: (!new_line).then_some(pos),
                     });
                 }
                 editing = true;
@@ -187,7 +202,15 @@ fn edits(patch: review::Patch, lines: usize) -> (Vec<Part>, Vec<(usize, String)>
             }
         }
     }
-    (parts, gone)
+    Edits { parts, gone, added }
+}
+
+/// Whether git has no `rel` to compare the file in `top` with: not tracked, or nothing committed yet.
+fn is_new(top: &Path, rel: &str) -> bool {
+    let mut git = crate::child::git_read(top);
+    git.env("GIT_LITERAL_PATHSPECS", "1").args(["ls-files", "-z", "--", rel]);
+    let said = crate::child::run(git, TIMEOUT, 64 * 1024).ok().filter(|said| said.ok);
+    said.is_some_and(|said| said.out.is_empty() || head(top, Instant::now() + TIMEOUT, &|| false).is_none())
 }
 
 /// The file `rel` as it is now, with its edits since `base` (the reviewed change), else since the
@@ -240,11 +263,22 @@ fn read(dir: &str, rel: &str, base: Option<review::Base>, roots: &[String]) -> O
         None => vec!["HEAD"],
     };
     let show = crate::viewer::Show { space: true, whole: false };
-    let patch = crate::viewer::git_patch(top.to_str()?, &between, &rels, show);
-    let (edits, gone) = patch.map(|patch| edits(patch, lines)).unwrap_or_default();
-    let sections = scopes(rel, &text);
-    let page = Page::new(rel, &text, sections.as_deref().unwrap_or_default(), &edits, gone);
-    Some(Found { sections, edits, page, revisions: commits.and_then(|(ancestor, head)| Some((ancestor, head?))) })
+    let patch = crate::child::git_unfiltered(&top).map(|git| crate::viewer::patch_by(git, &between, &rels, show));
+    let edits = match patch {
+        Some(Ok(patch)) => edits(patch, lines),
+        // All of it one edit, its lines in their own colours: no old line to tell them from.
+        Some(Err(_)) if !text.is_empty() && is_new(&top, rel) => {
+            let (label, color) = (String::new(), theme::PICK);
+            let all = Part { label, color, depth: 0, start: 0, end: lines, hunk: Some(0), gone: None };
+            Edits { parts: vec![all], ..Edits::default() }
+        }
+        _ => Edits::default(),
+    };
+    let (tree, marks) = crate::syntax::once(rel, &text, Duration::from_millis(100));
+    let sections = tree.map(|tree| scopes(&tree, &text)).unwrap_or_default();
+    let page = Page::new(&text, &marks, &sections, &edits);
+    let revisions = commits.and_then(|(ancestor, head)| Some((ancestor, head?)));
+    Some(Found { sections, edits: edits.parts, page, revisions })
 }
 
 impl Workspace {
@@ -304,8 +338,10 @@ impl Workspace {
             let fresh = same.is_some_and(|r| r.base == base && r.requested.elapsed() < Duration::from_secs(5));
             let known = same.is_some();
             if let Some(place) = drawn.places.get_mut(&floor) {
-                let roof = if known { place.roof.take() } else { None };
-                let roof = place.roof.insert(roof.unwrap_or_else(|| Roof::new(path)));
+                if !known {
+                    place.roof = None;
+                }
+                let roof = place.roof.get_or_insert_with(|| Roof::new(path));
                 roof.base = base;
                 roof.faced = faced || frame;
             }
@@ -342,22 +378,35 @@ impl Workspace {
         }
     }
 
-    /// Reads the open roof's file. What it showed stays until then.
+    /// Reads the open roof's file, again after a read on its way. What it showed stays until then.
     fn read_parts(&self, floor: Floor, cx: &mut Context<Self>) {
         let mut drawn = self.city_drawn.borrow_mut();
         let Some(place) = drawn.places.get_mut(&floor) else { return };
         let (Some(roof), Some(dir)) = (place.roof.as_mut(), place.of.clone()) else { return };
+        if roof.reading {
+            roof.stale = true;
+            return;
+        }
         let requested = Instant::now();
         (roof.requested, roof.reading, roof.stale) = (requested, true, false);
         let (id, base, roots) = (roof.path.clone(), roof.base.clone(), self.model.checkout_roots());
+        let of = base.clone();
         cx.spawn(async move |this, cx| {
             let result = cx.background_executor().spawn(async move { read(&dir, &id, base, &roots) }).await;
             let _ = this.update(cx, |this, cx| {
                 let mut drawn = this.city_drawn.borrow_mut();
                 let roof = drawn.places.get_mut(&floor).and_then(|p| p.roof.as_mut());
-                if let Some(roof) = roof.filter(|r| r.requested == requested) {
+                let Some(roof) = roof.filter(|r| r.requested == requested) else { return };
+                roof.reading = false;
+                // Compared with another commit since: not what it shows now.
+                if roof.base == of {
                     roof.take(result);
                     cx.notify();
+                }
+                let again = roof.stale;
+                drop(drawn);
+                if again {
+                    this.read_parts(floor, cx);
                 }
             });
         })
@@ -383,40 +432,39 @@ impl Roof {
             stale: false,
             base: None,
             parts: Vec::new(),
-            page: Page::default(),
+            page: None,
             selected: None,
         }
     }
 
-    /// What was read of its file: nothing (gone, too large) closes its page; one that does not parse
-    /// (half an edit) leaves what it showed. The section chosen is followed by its name.
+    /// What was read of its file: nothing (gone, too large) closes its page. The section chosen is
+    /// followed by its name.
     fn take(&mut self, found: Option<Found>) {
-        self.reading = false;
-        let Some(found) = found else {
-            (self.parts, self.page, self.revisions, self.selected) = (Vec::new(), Page::default(), None, None);
+        let Some(Found { sections, edits, mut page, revisions }) = found else {
+            (self.parts, self.page, self.revisions, self.selected) = (Vec::new(), None, None, None);
             return;
         };
-        if found.sections.is_none() && self.parts.iter().any(|p| p.hunk.is_none()) {
-            return;
-        }
-        let sections = found.sections.unwrap_or_default();
         self.selected = self.selected.and_then(|of| {
             let was = self.parts.iter().find(|p| p.hunk.is_none() && p.lines() == of)?;
             let named = || sections.iter().filter(|p| p.label == was.label).map(Part::lines);
             named().find(|lines| *lines == of).or_else(|| named().next().filter(|_| named().count() == 1))
         });
-        self.parts = sections.into_iter().chain(found.edits).collect();
-        (self.page, self.revisions) = (found.page, found.revisions);
+        self.parts = sections.into_iter().chain(edits).collect();
+        // The same lines, the same picture: none made again.
+        if let Some(old) = self.page.take().filter(|old| old.bars == page.bars) {
+            page.bars = old.bars;
+        }
+        (self.page, self.revisions) = (Some(page), revisions);
     }
 
     /// Its lines, for its place's picture: none read yet.
     pub(super) fn lined(&self) -> Option<(String, Lined)> {
-        (!self.page.bars.is_empty()).then(|| (self.path.clone(), Lined(self.page.bars.clone())))
+        self.page.as_ref().map(|page| (self.path.clone(), Lined(page.bars.clone())))
     }
 
     /// Whether its page shows whole: it answers clicks, and its path is named.
     fn whole(&self, made: &Made, b: Bounds<Pixels>) -> bool {
-        !self.page.bars.is_empty() && self.shown(made, b) >= 1. && on_screen(self, made)
+        self.page.is_some() && self.shown(made, b) >= 1. && on_screen(self, made)
     }
 
     /// Its box in `made`'s picture, found once a plan; none where its file is gone or in a closed folder.
@@ -469,39 +517,27 @@ struct Page {
     bars: Arc<[scene::Bar]>,
 }
 
-impl Default for Page {
-    fn default() -> Page {
-        Page { rows: vec![0, 1], starts: Vec::new(), bars: Arc::new([]) }
-    }
-}
-
 impl Page {
-    fn new(path: &str, text: &str, sections: &[Part], edits: &[Part], mut gone: Vec<(usize, String)>) -> Page {
-        gone.truncate(GONE);
+    fn new(text: &str, marks: &[crate::highlight::Mark], sections: &[Part], edits: &Edits) -> Page {
         let lines: Vec<&str> = text.lines().collect();
-        let marks = crate::syntax::once(crate::viewer::extension(path), text, Duration::from_millis(100));
-        let marks = crate::highlight::by_line(text, &marks);
+        let marks = crate::highlight::by_line(text, marks);
         let mut added = vec![false; lines.len()];
-        for edit in edits.iter().filter(|e| e.color == theme::PICK) {
-            added.iter_mut().take(edit.end).skip(edit.start).for_each(|line| *line = true);
+        for line in &edits.added {
+            added.get_mut(*line).into_iter().for_each(|line| *line = true);
         }
         // Each row: the line it is at, its text, its colour if an edit's.
         let (red, green) = (Status::Removed.colour(), Status::Added.colour());
-        let mut gone = gone.iter().peekable();
+        let mut gone = edits.gone.iter().take(GONE).peekable();
         let (mut rows, mut all) = (Vec::with_capacity(lines.len() + 1), Vec::new());
         for at in 0..=lines.len() {
-            while let Some((_, text)) = gone.next_if(|(line, _)| *line <= at) {
+            // All those left at the end.
+            while let Some((_, text)) = gone.next_if(|(line, _)| *line <= at || at == lines.len()) {
                 all.push((at, text.as_str(), Some(red)));
             }
             rows.push(all.len() as u32);
             if let Some(line) = lines.get(at) {
                 all.push((at, line, added[at].then_some(green)));
             }
-        }
-        // Lines removed at the end are past the last one.
-        *rows.last_mut().expect("one a line and one more") = all.len().max(1) as u32;
-        if lines.is_empty() {
-            rows.push(1);
         }
         let mut page = Page { rows, starts: sections.iter().map(|p| p.start).collect(), bars: Arc::new([]) };
         let edited = all.iter().any(|(.., edit)| edit.is_some());
@@ -515,7 +551,7 @@ impl Page {
             let of = of.or_else(|| group.iter().position(|(_, text, _)| !text.trim().is_empty())).unwrap_or(0);
             let (at, text, edit) = group[of];
             let row = (n * step) as f32;
-            let headed = page.starts.partition_point(|s| *s <= at);
+            let headed = if edit == Some(red) { page.headed_before(at) } else { page.headed(at) };
             let tall = page.at(row + group.len() as f32, headed) - page.at(row, headed);
             let top = page.at(row, headed) + tall * 0.12;
             let marks = marks.get(at).filter(|_| edit.is_none()).map_or(&[][..], |marks| marks);
@@ -523,9 +559,9 @@ impl Page {
                 |(from, to, token)| {
                     // Plain words are most of it: quieter than what has a colour.
                     let (own, quiet) = token.map_or((theme::TEXT, 0.45), |token| (crate::highlight::colour(token), 0.));
-                    let own = ottospace_core::palette::mix(crate::look::hex(own), 0x12141c, quiet);
+                    let own = ottospace_core::palette::mix(crate::look::hex(own), PAGE, quiet);
                     // Beside an edit, code steps back.
-                    let own = if edited { ottospace_core::palette::mix(own, 0x12141c, 0.25) } else { own };
+                    let own = if edited { ottospace_core::palette::mix(own, PAGE, 0.25) } else { own };
                     let down = [top, top + tall * 0.76];
                     scene::Bar { across: [across(from), across(to)], down, colour: edit.unwrap_or(own) }
                 },
@@ -543,7 +579,33 @@ impl Page {
         TOP + (1. - 2. * TOP) * (row / rows + names * headed as f32 / sections.max(1) as f32) / (1. + names)
     }
 
-    /// The same, of a line of the file.
+    /// How many sections began by the end of `line`, and before it (a line removed there is over the
+    /// name of one that begins at it).
+    fn headed(&self, line: usize) -> usize {
+        self.starts.partition_point(|s| *s <= line)
+    }
+
+    fn headed_before(&self, line: usize) -> usize {
+        self.starts.partition_point(|s| *s < line)
+    }
+
+    /// Where an edit's own rows begin and end: the lines it adds, or those it removed.
+    fn edit(&self, part: &Part) -> [f32; 2] {
+        let row = |line: usize| self.rows.get(line).or(self.rows.last()).copied().unwrap_or(0);
+        let ([first, last], headed) = match part.gone {
+            Some(before) => {
+                let first = before.checked_sub(1).map_or(0, |line| row(line) + 1);
+                ([first.min(row(before)), row(before)], [self.headed_before(before); 2])
+            }
+            None => {
+                let end = part.end.max(1) - 1;
+                ([row(part.start), row(end) + 1], [self.headed(part.start), self.headed(end)])
+            }
+        };
+        [self.at(first as f32, headed[0]), self.at(last as f32, headed[1])]
+    }
+
+    /// The same as `at`, of a line of the file.
     fn line(&self, line: usize, headed: usize) -> f32 {
         self.at(self.rows.get(line).or(self.rows.last()).copied().unwrap_or(0) as f32, headed)
     }
@@ -598,7 +660,7 @@ impl Tile {
 /// once it answers clicks.
 pub(super) fn state(place: &Place, made: &Made) -> Option<serde_json::Value> {
     let roof = place.roof.as_ref()?;
-    let shown = if on_screen(roof, made) { roof.shown(made, place.bounds) } else { 0. };
+    let shown = if roof.page.is_some() && on_screen(roof, made) { roof.shown(made, place.bounds) } else { 0. };
     Some(serde_json::json!({ "parts": roof.parts.len(), "shown": f64::from((shown * 100.).floor()) / 100. }))
 }
 
@@ -624,8 +686,7 @@ pub(super) fn paint(
         |[l, r]: [f32; 2], [t, d]: [f32; 2]| Some([project(l, t)?, project(r, t)?, project(r, d)?, project(l, d)?]);
     let Some([a, _, _, f]) = face([0., 1.], [0., 1.]) else { return vec![] };
     let tall = ((f - a).magnitude() as f32).max(1.);
-    let page = &roof.page;
-    let headed = |line: usize| page.starts.partition_point(|s| *s <= line);
+    let Some(page) = &roof.page else { return vec![] };
     let mut tiles = Vec::new();
     let mut names = Vec::new();
     // The page's sections, then its edits' strips over them; a strip five points tall at least.
@@ -633,15 +694,17 @@ pub(super) fn paint(
     let (mut section, mut named) = (0, f32::MIN);
     for part in &roof.parts {
         let (across, [t, d]) = if part.hunk.is_some() {
-            let (t, d) = (page.line(part.start, headed(part.start)), page.line(part.end, headed(part.end - 1)));
+            let [t, d] = page.edit(part);
             let t = t.max(last).min(1. - TOP - least);
             last = d.max(t + least);
             (GUTTER, [t, last])
         } else {
             section += 1;
-            let end = page.starts.partition_point(|s| *s < part.end);
+            let end = part.end.max(1) - 1;
+            // Its last line's end: lines removed after it are not its own.
+            let end = page.line(end, page.headed(end)) + page.at(1., 0) - page.at(0., 0);
             let left = CODE[0] - 0.01 + 0.012 * part.depth as f32;
-            ([left, CODE[1] + 0.01], [page.line(part.start, section - 1), page.line(part.end, end)])
+            ([left, CODE[1] + 0.01], [page.line(part.start, section - 1), end])
         };
         let Some(face) = face(across, [t, d]) else { continue };
         let tile = Tile { face, lines: part.lines(), hunk: part.hunk };
@@ -800,9 +863,10 @@ mod tests {
     #[test]
     fn a_page_goes_down_as_its_code_does() {
         let text = "impl A {\n    fn go() {\n\tsend(1);\n    }\n}\nfn next() {}";
-        let sections = scopes("a.rs", text).unwrap();
-        let (edits, gone) = edits(review::parse("@@ -3 +3 @@\n-old();\n+\tsend(1);\n"), 6);
-        let page = Page::new("a.rs", text, &sections, &edits, gone);
+        let sections = sections("a.rs", text);
+        let of = |diff: &str, lines| edits(review::parse(diff), lines);
+        let changed = of("@@ -3 +3 @@\n-old();\n+\tsend(1);\n", 6);
+        let page = page("a.rs", text, &sections, &changed);
         assert_eq!((page.rows.as_slice(), page.starts.as_slice()), (&[0, 1, 3, 4, 5, 6, 7][..], &[0, 1, 5][..]));
         assert!(page.line(0, 0) < page.line(1, 1) && page.line(4, 2) < page.line(5, 2));
         assert!((page.line(6, 3) - (1. - TOP)).abs() < 1e-5, "all of it in the page");
@@ -810,50 +874,80 @@ mod tests {
         assert!(down.is_sorted() && page.bars.iter().all(|b| b.across[0] < b.across[1] && b.across[1] <= CODE[1]));
         let edit = |of: Status| page.bars.iter().position(|bar| bar.colour == of.colour()).unwrap();
         assert!(edit(Status::Removed) < edit(Status::Added));
+        // Each strip is on its own rows, the red one's over the green one's.
+        let [red, green] = [page.edit(&changed.parts[0]), page.edit(&changed.parts[1])];
+        assert!(red[0] < red[1] && (red[1] - green[0]).abs() < 1e-6 && green[0] < green[1]);
+        assert!((green[1] - page.line(3, 2)).abs() < 1e-6);
+        // Lines removed right before a section are over its name, not in it.
+        let changed = of("@@ -6 +5,0 @@\n-old();\n", 6);
+        let page = self::page("a.rs", text, &sections, &changed);
+        let red = page.bars.iter().find(|bar| bar.colour == Status::Removed.colour()).unwrap();
+        assert!(red.down[1] < page.line(5, 2), "{red:?}");
+        // A file emptied: what it had, on the page.
+        let page = self::page("a.rs", "", &[], &of("@@ -1,2 +0,0 @@\n-a();\n-b();\n", 1));
+        assert!(page.bars.len() == 2 && page.bars.iter().all(|bar| bar.down[1] <= 1.), "{:?}", page.bars);
+        // More runs than strips: the lines past them are green still.
+        let many: String = (0..200).map(|n| format!("@@ -{0},0 +{0} @@\n+x\n", n * 2 + 1)).collect();
+        let changed = of(&many, 400);
+        assert_eq!((changed.parts.len(), changed.added.len()), (MARKS, 200));
         // A long file: one row in so many, no more bars.
         let long = "let a = f(b, \"c\", 1);\n".repeat(50_000);
-        assert!(Page::new("a.rs", &long, &[], &[], Vec::new()).bars.len() <= ROWS * RUNS);
-        assert_eq!(Page::new("a.rs", "", &[], &[], Vec::new()).bars.len(), 0);
+        assert!(self::page("a.rs", &long, &[], &Edits::default()).bars.len() <= ROWS * RUNS);
+        assert_eq!(self::page("a.rs", "", &[], &Edits::default()).bars.len(), 0);
     }
 
-    /// A file read again after an edit: its new parts; half an edit, which does not parse, keeps the
-    /// old ones; a section chosen is followed by its name.
+    fn sections(path: &str, text: &str) -> Vec<Part> {
+        let (tree, _) = crate::syntax::once(path, text, Duration::from_secs(5));
+        tree.map(|tree| scopes(&tree, text)).unwrap_or_default()
+    }
+
+    fn page(path: &str, text: &str, sections: &[Part], edits: &Edits) -> Page {
+        Page::new(text, &crate::syntax::once(path, text, Duration::from_secs(5)).1, sections, edits)
+    }
+
+    /// A file read again after an edit: its new parts, also round a line half typed; a section chosen is
+    /// followed by its name; the same lines are the same picture.
     #[test]
     fn an_edit_keeps_the_roof_open() {
         let mut roof = Roof::new("a.rs".into());
         let mut take = |text: Option<&str>| {
             roof.take(text.map(|text| Found {
-                sections: scopes("a.rs", text),
+                sections: sections("a.rs", text),
                 edits: Vec::new(),
-                page: Page::new("a.rs", text, &[], &[], Vec::new()),
+                page: page("a.rs", text, &[], &Edits::default()),
                 revisions: None,
             }));
             // The first read's second section chosen.
             if roof.selected.is_none() && roof.parts.len() == 2 {
                 roof.selected = Some(roof.parts[1].lines());
             }
-            (roof.parts.len(), roof.page.rows.len() - 1, roof.selected.map(|l| l.first))
+            let lines = roof.page.as_ref().map_or(0, |page| page.rows.len() - 1);
+            (roof.parts.len(), lines, roof.selected.map(|l| l.first))
         };
         assert_eq!(take(Some("fn a() {}\nfn b() {}")), (2, 2, Some(2)));
-        assert_eq!(take(Some("fn a() {}\nfn b( {")), (2, 2, Some(2)));
+        assert_eq!(take(Some("fn a() {}\nfn b() {}\nlet x = ;")), (2, 3, Some(2)), "half typed");
         assert_eq!(take(Some("fn a() {}\nfn c() {}\nfn b() {}")), (3, 3, Some(3)), "followed, not its lines");
         assert_eq!(take(Some("const A: u8 = 1;")), (0, 1, None), "parsed, no section left");
         assert_eq!(take(Some("fn a() {}")), (1, 1, None));
-        assert_eq!(take(None).0, 0, "its file gone");
+        assert_eq!(take(None), (0, 0, None), "its file gone");
+        let read = |text| {
+            let page = page("a.rs", text, &[], &Edits::default());
+            Some(Found { sections: vec![], edits: vec![], page, revisions: None })
+        };
+        let mut drawn = |text| {
+            roof.take(read(text));
+            roof.lined().unwrap().1
+        };
+        let first = drawn("a();");
+        assert!(first == drawn("a();") && first != drawn("b(1);"));
+        assert!(drawn("\n").0.is_empty(), "blank, and open");
     }
 
     /// A roof is read as the camera goes over it: a filter the repository's config names never runs.
     #[test]
     fn a_roofs_edits_run_no_filter_of_the_repository() {
-        let dir = std::env::temp_dir().join(format!("ottospace-roof-filter-{}", std::process::id()));
-        struct Gone(std::path::PathBuf);
-        impl Drop for Gone {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let _gone = Gone(dir.clone());
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::scratch::Scratch::dir(&format!("ottospace-roof-filter-{}", std::process::id()));
+        let dir = scratch.to_path_buf();
         let git = |args: &[&str]| {
             let mut git = std::process::Command::new("git");
             git.arg("-C").arg(&dir).args(["-c", "user.name=a", "-c", "user.email=a@b.c"]).args(args);
@@ -877,23 +971,35 @@ mod tests {
         let found = read(&root, "a.rs", None, std::slice::from_ref(&root)).unwrap();
         assert_eq!(found.edits.iter().map(|p| (p.start, p.end)).collect::<Vec<_>>(), [(1, 2)]);
         assert!(!ran.exists(), "the repository's filter ran");
+        // A file git does not know is one edit, all of it.
+        std::fs::write(dir.join("new.rs"), "fn a() {}\nfn b() {}\n").unwrap();
+        let found = read(&root, "new.rs", None, std::slice::from_ref(&root)).unwrap();
+        assert_eq!(found.edits.iter().map(|p| (p.start, p.end)).collect::<Vec<_>>(), [(0, 2)]);
+        // A filter whose name cannot be read, or more of them than are read: no edits, and none runs.
+        let config = std::fs::read(dir.join(".git/config")).unwrap();
+        let odd = b"[filter \"\xff\"]\n\tclean = cat\n".to_vec();
+        let many = format!("[filter \"{}\"]\n\tclean = cat\n", "n".repeat(70_000)).into_bytes();
+        for more in [odd, many] {
+            std::fs::write(dir.join(".git/config"), [config.clone(), more].concat()).unwrap();
+            let found = read(&root, "a.rs", None, std::slice::from_ref(&root)).unwrap();
+            assert!(found.edits.is_empty() && !ran.exists());
+        }
     }
 
     #[test]
     fn nesting_and_source_ranges() {
         let text = "impl A {\n fn go() {\n  if ok { send(); }\n }\n}\nfn next() {}";
-        let parts = scopes("a.rs", text).unwrap();
+        let parts = sections("a.rs", text);
         assert_eq!(
             parts.iter().map(|p| (p.label.as_str(), p.depth, p.start, p.end)).collect::<Vec<_>>(),
             vec![("impl A", 0, 0, 5), ("fn go", 1, 1, 4), ("fn next", 0, 5, 6)]
         );
-        assert!(scopes("x.rs", "fn broken( {").is_none());
-        assert!(scopes("x.unknown", text).is_none());
+        assert!(sections("x.unknown", text).is_empty());
     }
     #[test]
     fn only_types_and_functions_occupy_the_roof() {
         let text = "class Routes {\n  send() { while (active) { next(); } }\n}\nconst show = () => routes.send();";
-        let parts = scopes("routes.ts", text).unwrap();
+        let parts = sections("routes.ts", text);
         assert_eq!(
             parts.iter().map(|p| (p.label.as_str(), p.depth, p.end - p.start)).collect::<Vec<_>>(),
             [("type Routes", 0, 3), ("fn send", 1, 1), ("fn show", 0, 1)]
@@ -903,7 +1009,7 @@ mod tests {
     fn replacements_and_trailing_deletion_keep_their_hunk() {
         let patch = review::parse("@@ -2 +2,2 @@\n-old\n+first\n+second\n@@ -13 +13,0 @@\n-gone\n");
         let changes = patch.hunks().len();
-        let (parts, gone) = edits(patch, 13);
+        let Edits { parts, gone, .. } = edits(patch, 13);
         assert_eq!(gone, [(1, "old".to_string()), (13, "gone".to_string())]);
         assert_eq!(parts.last().and_then(|p| p.hunk), Some(changes as u32 - 1), "as `Patch::hunks` counts");
         assert_eq!(

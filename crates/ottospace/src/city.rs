@@ -1582,7 +1582,8 @@ fn make(
             }
             // No file's over its page of code: it is what to see there.
             let paged = |i: usize| {
-                !matches!(scene.blocks[i].kind, Kind::Plate(_)) && scene.worked.iter().any(|(at, ..)| *at == i)
+                !matches!(scene.blocks[i].kind, Kind::Plate(_))
+                    && (scene.opened(i) > 0. || scene.worked.iter().any(|(at, ..)| *at == i))
             };
             signs.extend(boards.into_iter().filter(|s| !paged(s.block)));
         }
@@ -1735,6 +1736,13 @@ impl Drawn {
     /// Why `place`'s picture could not be made, if it could not.
     fn failure(&self, place: &Place) -> Option<&String> {
         self.failed.get(&place.asked.as_ref()?.standing())
+    }
+
+    /// Whether `floor`'s picture is not yet of the view asked for.
+    fn is_behind(&self, floor: Floor) -> bool {
+        let place = self.places.get(&floor);
+        let views = place.and_then(|place| Some((&place.asked.as_ref()?.view, &self.picture(place)?.key.view)));
+        views.is_some_and(|(asked, made)| asked != made)
     }
 
     /// The box under `at` (window points) in `floor`'s picture, by its index; none over the
@@ -2390,6 +2398,9 @@ impl Workspace {
                 });
                 let share = |v: Pixels| f32::from(v) / h.max(1.);
                 let (lower, room) = scene::framed(middle, share(head), share(foot));
+                // Not the roof of the folder it showed before, a file of that name there.
+                let same = place.of.as_ref() == Some(&dir);
+                let open = place.roof.as_ref().filter(|_| same).and_then(roof::Roof::lined);
                 let mut key = Some(Key {
                     dir,
                     plan: Arc::as_ptr(&plan) as usize,
@@ -2414,7 +2425,7 @@ impl Workspace {
                     changes: changes.clone(),
                     perched: perched.clone(),
                     worked: worked.clone(),
-                    open: place.roof.as_ref().and_then(roof::Roof::lined),
+                    open,
                 });
                 key = key.filter(|key| !small && key.size.0 > 0 && key.size.1 > 0);
                 // Another folder in the same place (the main window's tab switched): its own first
@@ -3000,15 +3011,25 @@ impl Workspace {
         self.city_wheeled.set(Some((at, when)));
         let handle = window.window_handle();
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(WHEELING + Duration::from_millis(20)).await;
-            let _ = handle.update(cx, |_, window, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    if closer && this.city_wheeled.get() == Some((at, when)) && this.at_of(this.floor_of(at)) == at {
-                        this.inspect_roof(this.floor_of(at), position, window, roof::Look::Stopped, cx);
-                    }
-                    cx.notify();
+            // Looked at again while its picture is of a step before (a slow one): two seconds at most.
+            for _ in 0..12 {
+                cx.background_executor().timer(WHEELING + Duration::from_millis(20)).await;
+                let behind = handle.update(cx, |_, window, cx| {
+                    this.update(cx, |this, cx| {
+                        let floor = this.floor_of(at);
+                        let last = this.city_wheeled.get() == Some((at, when)) && this.at_of(floor) == at;
+                        let behind = this.city_drawn.borrow().is_behind(floor);
+                        if closer && last {
+                            this.inspect_roof(floor, position, window, roof::Look::Stopped, cx);
+                        }
+                        cx.notify();
+                        closer && last && behind
+                    })
                 });
-            });
+                if !matches!(behind, Ok(Ok(true))) {
+                    break;
+                }
+            }
         })
         .detach();
         self.city_step(at, step, window, cx);

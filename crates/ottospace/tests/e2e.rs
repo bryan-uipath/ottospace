@@ -31058,14 +31058,14 @@ fn a_citys_open_roof_stays_while_its_file_is_edited() {
     let roof = |parts: usize| {
         move |o: &Otto| Some(state(o)["city"]["roof"].clone()).filter(|r| *r == json!({"parts": parts, "shown": 1.0}))
     };
-    otto.wait_for("its two functions", roof(2));
+    otto.wait_for("its two functions, and an edit: the file is new", roof(3));
     // The file grows (its building too: a new plan), as the agent's next turn says it read one.
     for file in ["src/east.rs", "src/west.rs"] {
         std::fs::write(app.join(file), source(3)).unwrap();
     }
     otto.user_click(at(otto.control("talk"), 0.5, 0.5));
     otto.user_key("m o r e enter");
-    otto.wait_for("the third, the roof still open", roof(3));
+    otto.wait_for("the third, the roof still open", roof(4));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -551,17 +551,17 @@ pub fn fence(label: &str, code: &str, until: &mut Until) -> Vec<Mark> {
     marks
 }
 
-/// A whole file's runs, once, off the main thread: by its grammar if it parses within `total`, else
-/// `highlight`'s lexer. Nothing is kept: a file being edited is a new text each time.
-pub fn once(label: &str, code: &str, total: Duration) -> Vec<Mark> {
-    let tree = lang_named(label).map(|lang| untagged(lang, code)).and_then(|lang| {
-        made(lang);
-        Some((lang, parse(lang, code, deadline(total))?))
-    });
-    let Some((lang, tree)) = tree else { return crate::highlight::marks(label, code) };
-    let colours = Colours::new(lang, tree, code.to_string());
+/// A whole file's tree and runs, once, off the main thread: by its grammar if it parses within `total`,
+/// else no tree and `highlight`'s lexer. Nothing is kept: a file being edited is a new text each time.
+pub fn once(path: &str, code: &str, total: Duration) -> (Option<Tree>, Vec<Mark>) {
+    let parsed =
+        ottospace_core::viewer::lang_of(path).and_then(|lang| Some((lang, parse(lang, code, deadline(total))?)));
+    let Some((lang, tree)) = parsed else {
+        return (None, crate::highlight::marks(crate::viewer::extension(path), code));
+    };
+    let colours = Colours::new(lang, tree.clone(), code.to_string());
     colours.outer.set(Some(deadline(total)));
-    colours.all()
+    (Some(tree), colours.all())
 }
 
 /// A file's tree, the languages inside it as drawn, and its lines' colours as they are drawn.

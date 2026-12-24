@@ -1252,6 +1252,7 @@ fn worked(scene: &Scene) -> Vec<[f32; 21]> {
         let Some(page) = scene.page(i) else { continue };
         let b = &scene.blocks[i];
         let shown = open.filter(|(at, _)| *at == i).map_or(0., |(_, shown)| shown);
+        let edits = scene.worked.iter().any(|(at, _, rows)| *at == i && rows.iter().any(Option::is_some));
         let colour = scene.perched.iter().find(|(at, _)| *at == i).map_or(colour, |(_, light)| *light);
         // Darker as it opens: its lines' colours stand out.
         let dark = mix((0..4).fold(colour, |c, _| dim(c, PAGE)), DEEP, 0.85 * shown);
@@ -1267,7 +1268,6 @@ fn worked(scene: &Scene) -> Vec<[f32; 21]> {
         };
         out.push(lit(page[0], page[1], [b.max[1], top], dark, colour));
         for (block, of) in row_blocks(scene, i).filter(|_| shown < 1.).into_iter().flatten() {
-            let edits = scene.worked.iter().any(|(at, _, rows)| *at == i && rows.iter().any(Option::is_some));
             let own = of.map_or_else(|| dim(colour, if edits { PAGE } else { 0xffffff }), |of| of.colour());
             let own = mix(own, dark, shown);
             let tall = (block.max[1] - block.min[1]) * (1. - shown);
@@ -1275,9 +1275,14 @@ fn worked(scene: &Scene) -> Vec<[f32; 21]> {
             out.push(lit(flat(block.min), flat(block.max), [top, top + tall], own, own));
         }
         let lines = scene.open.as_ref().filter(|_| shown > 0.).map_or(&[][..], |open| &open.lines);
+        // Its corner and sides on the plan, turned once for all its lines.
+        let [o, u, v] = [[0., 0.], [1., 0.], [0., 1.]].map(|[u, v]| scene.on_page(page, u, v));
+        let on = |across: f32, down: f32| -> [f32; 2] {
+            std::array::from_fn(|k| o[k] + (u[k] - o[k]) * across + (v[k] - o[k]) * down)
+        };
         out.extend(lines.iter().map(|bar| {
             let [[u0, u1], [v0, v1]] = [bar.across, bar.down];
-            let (p, q) = (scene.on_page(page, u0, v0), scene.on_page(page, u1, v1));
+            let (p, q) = (on(u0, v0), on(u1, v1));
             let (min, max) = ([p[0].min(q[0]), p[1].min(q[1])], [p[0].max(q[0]), p[1].max(q[1])]);
             let tall = (max[0] - min[0]).min(max[1] - min[1]) * ROW_TALL * shown;
             let own = mix(dark, bar.colour, shown);
@@ -1288,7 +1293,7 @@ fn worked(scene: &Scene) -> Vec<[f32; 21]> {
 }
 
 /// The dark a worked roof goes toward, and its rows' height, a share of their depth.
-const PAGE: u32 = 0x12141c;
+pub(crate) const PAGE: u32 = 0x12141c;
 /// An open page's own.
 const DEEP: u32 = 0x090a10;
 const ROW_TALL: f32 = 0.4;
