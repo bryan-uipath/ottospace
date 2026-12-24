@@ -2402,6 +2402,7 @@ const MAKERS: &[Make] = &[
     |_| Action::MarkBackspace,
     |_| Action::MarkSubmit,
     |_| Action::MarkCancel,
+    |_| Action::MarkLeave,
     |g| Action::ListMarkEdit { field: g.rng.pick(&[marks::Field::Name, marks::Field::Key]) },
     |g| Action::ListReorder { delta: g.delta() },
     |g| Action::CaptureStart {
@@ -4056,6 +4057,7 @@ const WAYS_OUT: &[Action] = &[
     Action::Leave,
     Action::LeaveList,
     Action::MarkCancel,
+    Action::MarkLeave,
     Action::AnnotateLeave { title: false },
 ];
 
@@ -8128,6 +8130,7 @@ impl Run {
                 | Action::MarkBackspace
                 | Action::MarkSubmit
                 | Action::MarkCancel
+                | Action::MarkLeave
                 | Action::AppWheel { .. }
                 // These start the typing of a workbook's name.
                 | Action::WorkbookEdit { .. }
