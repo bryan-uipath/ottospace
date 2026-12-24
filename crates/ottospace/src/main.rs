@@ -3161,7 +3161,7 @@ impl Workspace {
                 }
                 Effect::LaunchApp { name, path, axis, new_tab } => self.launch_picked(name, path, *axis, *new_tab),
                 Effect::MoveMain { to } => self.move_main(*to, window, cx),
-                Effect::MoveWindows { moves } => self.move_windows(moves.clone(), cx),
+                Effect::MoveWindows { moves, by_user } => self.move_windows(moves.clone(), *by_user, cx),
                 Effect::OpenApp { app, front } => self.open_desktop_app(app.clone(), *front, cx),
                 Effect::AskDispatch { id, words, context } => self.ask_dispatch(*id, words, context, window, cx),
                 Effect::AskFile { line, ask, route } => self.ask_file(line.clone(), *ask, *route),

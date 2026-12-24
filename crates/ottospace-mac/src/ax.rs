@@ -230,6 +230,16 @@ impl Window {
         value.is_some_and(|minimized| minimized.as_bool())
     }
 
+    /// True if the window is in a full-screen Space of its own.
+    pub fn full_screen(&self) -> bool {
+        let value = copy_attr(&self.element, "AXFullScreen").and_then(|v| v.downcast::<CFBoolean>().ok());
+        value.is_some_and(|full| full.as_bool())
+    }
+
+    pub fn leave_full_screen(&self) {
+        let _ = write_attr(&self.element, "AXFullScreen", CFBoolean::new(false));
+    }
+
     pub fn set_size(&self, mut size: CGSize) -> Result<(), AXError> {
         write_value(&self.element, "AXSize", AXValueType::CGSize, &mut size)
     }

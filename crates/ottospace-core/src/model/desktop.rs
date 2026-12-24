@@ -39,8 +39,14 @@ pub const BAD_APP: &str = "give an app's name or bundle id: not empty, no `/`, n
 /// How many arrangements Undo goes back over.
 const UNDO_DEPTH: usize = 20;
 /// How many reads of the windows an opened app's placement waits for its new window: an app
-/// already open may make none.
-const PENDING_READS: u8 = 20;
+/// already open may make none. 40 s, at the reads' pace while one waits.
+const PENDING_READS: u8 = 80;
+/// Reads (10 s) an app opened from the side rail is followed once a window of it is placed: its first may
+/// be a splash, and its own comes after.
+const SETTLE_READS: u8 = 20;
+/// Reads (a second or so) in which a placed window found elsewhere was put back by its app as it started, not moved
+/// by the user.
+const RESTORE_READS: u8 = 3;
 
 /// A window on the desktop, as the shell read it. Its title is the user's data: never in the state.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -128,15 +134,51 @@ struct Undone {
     placed: Vec<Move>,
 }
 
+/// An app as asked for: by a name or bundle id, and its bundle id where known.
+#[derive(Clone, Debug)]
+struct AppId {
+    named: String,
+    bundle: Option<String>,
+}
+
+impl AppId {
+    /// Its bundle id settles it: another app may have its name.
+    fn owns(&self, window: &Window) -> bool {
+        match &self.bundle {
+            Some(bundle) => window.app.eq_ignore_ascii_case(bundle),
+            None => names(window, &self.named),
+        }
+    }
+
+    fn same(&self, other: &AppId) -> bool {
+        let ids = |app: &AppId| [Some(app.named.to_lowercase()), app.bundle.as_ref().map(|b| b.to_lowercase())];
+        ids(self).iter().flatten().any(|id| ids(other).iter().flatten().any(|o| o == id))
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Pending {
-    app: String,
-    region: Region,
+    app: AppId,
+    /// None: it fills the side rail's display, wherever that is by then.
+    region: Option<Region>,
     /// The app's windows when it was asked for: a new one is not among them.
     seen: Vec<u32>,
     by_user: bool,
     /// Reads of the windows since.
     reads: u8,
+    /// The side rail's: the window placed last.
+    placed: Option<Placed>,
+}
+
+#[derive(Clone, Debug)]
+struct Placed {
+    window: u32,
+    /// Before it was placed.
+    area: f64,
+    /// Reads in a row that saw it since.
+    reads: u8,
+    /// Its app moved it as it started, and it was brought back: once.
+    put_back: bool,
 }
 
 impl Default for Desktop {
@@ -192,6 +234,11 @@ pub(crate) fn region_frame(display: Frame, region: Region) -> Frame {
 /// Whether a window at `a` is where `b` says: a point or two of rounding apart at most.
 pub fn near(a: Frame, b: Frame) -> bool {
     [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h].iter().all(|d| d.abs() <= 2.)
+}
+
+/// Whether `app` can be an app's name or bundle id: never a path or a flag.
+pub(super) fn app_named(app: &str) -> bool {
+    !(app.trim().is_empty() || app.contains('/') || app.starts_with('-'))
 }
 
 /// Whether `region` is one a window can go to: a rect needs a size.
@@ -317,11 +364,7 @@ impl Model {
             Action::WindowTile { windows, .. } => windows.clone(),
             // What an undo would move back.
             Action::LayoutUndo => self.undoable(origin).iter().map(|m| m.window).collect(),
-            Action::AppOpen { app, .. }
-                if origin != Origin::User && (app.trim().is_empty() || app.contains('/') || app.starts_with('-')) =>
-            {
-                return Some(BAD_APP);
-            }
+            Action::AppOpen { app, .. } if origin != Origin::User && !app_named(app) => return Some(BAD_APP),
             Action::AppOpen { .. } => Vec::new(),
             _ => return None,
         };
@@ -397,21 +440,73 @@ impl Model {
             Action::AppOpen { app, region } => {
                 // The user's own with a rect of no size: opened, placed nowhere.
                 if let Some(region) = region.filter(|region| sized(*region)) {
-                    let seen = self.desktop.windows.iter().filter(|w| names(w, &app)).map(|w| w.id).collect();
-                    self.desktop.pending.retain(|p| !p.app.eq_ignore_ascii_case(&app));
-                    self.desktop.pending.push(Pending { app: app.clone(), region, seen, by_user, reads: 0 });
+                    self.place_new(AppId { named: app.clone(), bundle: None }, Some(region), by_user);
                 }
                 effects.push(Effect::OpenApp { app, front: by_user });
             }
             Action::LayoutUndo => {
                 let back = self.undoable(origin);
+                // Put back where it was: the rail's app is followed no more.
+                let undone = |p: &Pending| p.placed.as_ref().is_some_and(|p| back.iter().any(|m| m.window == p.window));
+                self.desktop.pending.retain(|p| !undone(p));
                 self.desktop.undo.pop();
                 self.desktop_moved(&back);
                 if !back.is_empty() {
-                    effects.push(Effect::MoveWindows { moves: back });
+                    effects.push(Effect::MoveWindows { moves: back, by_user: origin == Origin::User });
                 }
             }
             _ => {}
+        }
+    }
+
+    /// The next new window of `app` goes to `region` (`Pending`). The user's own wait is not an agent's
+    /// to replace.
+    fn place_new(&mut self, app: AppId, region: Option<Region>, by_user: bool) {
+        if !by_user && self.desktop.pending.iter().any(|p| p.by_user && p.app.same(&app)) {
+            return;
+        }
+        let seen = self.desktop.windows.iter().filter(|w| app.owns(w)).map(|w| w.id).collect();
+        self.desktop.pending.retain(|p| !p.app.same(&app));
+        self.desktop.pending.push(Pending { app, region, seen, by_user, reads: 0, placed: None });
+    }
+
+    /// The front window on the desktop of `app` (`AppId`): they are listed front to back.
+    pub(super) fn desktop_window(&self, app: &str, bundle: Option<&str>) -> Option<u32> {
+        let app = AppId { named: app.into(), bundle: bundle.map(str::to_string) };
+        self.desktop.windows.iter().find(|w| app.owns(w)).map(|w| w.id)
+    }
+
+    /// The user's click on `app` in the side rail: to the front, its front window filling the rail's
+    /// display, or its first one once it opens.
+    pub(super) fn app_to_rail(&mut self, app: String, bundle: Option<String>, effects: &mut Vec<Effect>) {
+        let front = self.desktop_window(&app, bundle.as_deref());
+        let app = AppId { named: app, bundle };
+        effects.push(Effect::OpenApp { app: app.bundle.as_ref().unwrap_or(&app.named).clone(), front: true });
+        let (Some(id), Some(to)) = (front, self.side_rail_fill()) else { return self.place_new(app, None, true) };
+        // Clicked again as it starts: still followed, this window its placed one.
+        let area = self.frame_of(id).map_or(0., |f| f.w * f.h);
+        self.desktop.pending.retain(|p| !p.app.same(&app) || p.region.is_none());
+        if let Some(p) = self.desktop.pending.iter_mut().find(|p| p.app.same(&app) && !p.seen.contains(&id)) {
+            p.seen.push(id);
+            p.placed = Some(Placed { window: id, area, reads: 0, put_back: false });
+        }
+        // Put there by the last click, and not quite the size asked (a terminal's whole rows): undo still
+        // goes back to where it was before that.
+        let there = self.frame_of(id).is_some_and(|f| (f.x - to.x).abs() <= 2. && (f.y - to.y).abs() <= 2.);
+        self.arrange_again(id, to, there, effects);
+    }
+
+    /// The user's `id` to `to`, again if `again` (and their last arrangement put it there): Undo still goes
+    /// back to before the first time.
+    fn arrange_again(&mut self, id: u32, to: Frame, again: bool, effects: &mut Vec<Effect>) {
+        let first =
+            |u: &mut Undone| again && u.by_user && matches!(&u.placed[..], [m] if m.window == id && m.frame == to);
+        let last = self.desktop.undo.pop_if(first);
+        let depth = self.desktop.undo.len();
+        self.arrange(vec![(id, to)], true, effects);
+        if let Some(last) = last {
+            self.desktop.undo.truncate(depth);
+            self.desktop.undo.push(last);
         }
     }
 
@@ -466,7 +561,7 @@ impl Model {
             self.desktop.undo.remove(0);
         }
         self.desktop_moved(&moves);
-        effects.push(Effect::MoveWindows { moves });
+        effects.push(Effect::MoveWindows { moves, by_user });
     }
 
     /// The apps the status bar's list offers, by name: each with a window on the desktop, and each
@@ -506,10 +601,17 @@ impl Model {
 
     /// Each app opened for a region: its first new window goes there, then it is done; with none
     /// after `PENDING_READS` reads, it is given up. An agent's is held to the rules again: not
-    /// with arrange off, nor the window the user went to.
+    /// with arrange off, nor the window the user went to. The side rail's is followed a while
+    /// (`place_started`).
     fn place_pending(&mut self, effects: &mut Vec<Effect>) {
         for mut pending in std::mem::take(&mut self.desktop.pending) {
-            let new = self.desktop.windows.iter().find(|w| names(w, &pending.app) && !pending.seen.contains(&w.id));
+            let Some(region) = pending.region else {
+                if self.place_started(&mut pending, effects) {
+                    self.desktop.pending.push(pending);
+                }
+                continue;
+            };
+            let new = self.desktop.windows.iter().find(|w| pending.app.owns(w) && !pending.seen.contains(&w.id));
             let Some((id, front)) = new.map(|w| (w.id, w.front)) else {
                 pending.reads += 1;
                 if pending.reads < PENDING_READS {
@@ -518,10 +620,43 @@ impl Model {
                 continue;
             };
             let allowed = pending.by_user || (self.desktop.arrange && !front);
-            if let Some(at) = self.display_of(id, None).filter(|_| allowed) {
-                self.arrange(vec![(id, region_frame(at, pending.region))], pending.by_user, effects);
+            let to = self.display_of(id, None).map(|at| region_frame(at, region));
+            if let Some(to) = to.filter(|_| allowed) {
+                self.arrange(vec![(id, to)], pending.by_user, effects);
             }
         }
+    }
+
+    /// An app the user opened from the side rail, at a read of the windows: its new window fills the
+    /// rail's display, then the one that takes its place (a splash's app window: the splash gone, or a
+    /// larger one beside it). True while it is still followed.
+    fn place_started(&mut self, pending: &mut Pending, effects: &mut Vec<Effect>) -> bool {
+        let Some(to) = self.side_rail_fill() else { return false };
+        pending.reads += 1;
+        let area = |w: &Window| w.frame.w * w.frame.h;
+        let still = pending.placed.as_ref().and_then(|p| self.frame_of(p.window));
+        if let Some(placed) = &mut pending.placed {
+            // Gone, and back: its wait starts again.
+            placed.reads = if still.is_some() { placed.reads + 1 } else { 0 };
+        }
+        let least = pending.placed.as_ref().filter(|_| still.is_some()).map_or(0., |p| p.area);
+        let new = (self.desktop.windows.iter())
+            .find(|w| pending.app.owns(w) && !pending.seen.contains(&w.id) && area(w) > least)
+            .map(|w| (w.id, area(w)));
+        if let Some((window, area)) = new {
+            pending.seen.push(window);
+            pending.placed = Some(Placed { window, area, reads: 0, put_back: false });
+            self.arrange(vec![(window, to)], true, effects);
+        } else if let (Some(at), Some(placed)) = (still, &mut pending.placed)
+            && placed.reads <= RESTORE_READS
+            && !placed.put_back
+            && !near(at, to)
+        {
+            placed.put_back = true;
+            self.arrange_again(placed.window, to, true, effects);
+        }
+        let settled = pending.placed.as_ref().is_some_and(|p| p.reads >= SETTLE_READS);
+        !settled && pending.reads < PENDING_READS
     }
 }
 
@@ -646,10 +781,16 @@ mod tests {
         let place = Action::WindowPlace { window: 1, display: Some(1), region: Region::Right };
         let effects = m.update(place.sent_by(Origin::Socket));
         let to = Frame::new(2400., 0., 800., 1000.);
-        assert_eq!(effects, [Effect::MoveWindows { moves: vec![Move { window: 1, pid: 10, frame: to }] }]);
+        assert_eq!(
+            effects,
+            [Effect::MoveWindows { moves: vec![Move { window: 1, pid: 10, frame: to }], by_user: false }]
+        );
         assert_eq!(frame(&m, 1), to);
         let effects = m.update(Action::LayoutUndo.sent_by(Origin::Socket));
-        assert_eq!(effects, [Effect::MoveWindows { moves: vec![Move { window: 1, pid: 10, frame: was }] }]);
+        assert_eq!(
+            effects,
+            [Effect::MoveWindows { moves: vec![Move { window: 1, pid: 10, frame: was }], by_user: false }]
+        );
         assert_eq!(m.update(Action::LayoutUndo.sent_by(Origin::Socket)), []);
     }
 
@@ -725,7 +866,7 @@ mod tests {
             Move { window: 1, pid: 10, frame: Frame::new(0., 0., 800., 1000.) },
             Move { window: 2, pid: 20, frame: Frame::new(800., 0., 800., 1000.) },
         ];
-        assert_eq!(effects, [Effect::MoveWindows { moves }]);
+        assert_eq!(effects, [Effect::MoveWindows { moves, by_user: true }]);
     }
 
     #[test]
@@ -761,7 +902,10 @@ mod tests {
         windows.push(window(5, "Slack", 300., false));
         let effects = m.update(Action::DesktopWindows { windows: windows.clone() }.sent_by(Origin::System));
         let to = Frame::new(800., 0., 800., 1000.);
-        assert_eq!(effects, [Effect::MoveWindows { moves: vec![Move { window: 5, pid: 50, frame: to }] }]);
+        assert_eq!(
+            effects,
+            [Effect::MoveWindows { moves: vec![Move { window: 5, pid: 50, frame: to }], by_user: false }]
+        );
         windows.push(window(6, "Slack", 300., false));
         assert_eq!(m.update(Action::DesktopWindows { windows }.sent_by(Origin::System)), []);
     }
