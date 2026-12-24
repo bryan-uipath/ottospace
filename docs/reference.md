@@ -2410,16 +2410,18 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   runs in a terminal (`conversation_view: "terminal"`) shows by its session, read from
   its file (so `sessions` must be on and `session_dirs` must hold its config folder). The icon
   stands over the file the agent reads or edits now, a cone of its colour on it (in a chat, the
-  last file it read or edited until its next call), amber while it needs you; at a shell line, or when the file is unknown
-  or its name matches two buildings, hovering over the city's middle as high as a beam (above
-  the hints if they cover it, else under). A shell line that names a path in the checkout (after
+  last file it read or edited until its next call), amber while it needs you, what it asks written beside it.
+  A search stands it over the folder it covers, edged in its colour. At a shell line, thinking, or while its
+  sub-agents work, it stays over the file it was last at, its light low; never at one, or its name matching
+  two buildings, it hovers at the picture's top edge. On its way to another file a thin line leads it there,
+  and its cone opens as it comes. A shell line that names a path in the checkout (after
   its `cd` there: `cd <checkout> && rg loop src/ui`) stands it over that file or folder, read as
   words only, never run. While a call of it runs one thing moves: a ring breathes round its icon,
   a shell line's light falls down its beam, a network call's waves rise. Between calls: dots while it
   thinks, a bubble writing lines while it replies (all still under Reduce Motion). The roof of the
   file it reads or edits is a page of code: a read lights its rows in turn, an edit has red and
   green rows, more for a larger one, shared as its lines are (a sub-agent's file too; on a small
-  roof the page is wider than it). A terminal session's line is not read: it hovers.
+  roof the page is wider than it).
   What it reads and searches plays once over the picture: a read (`Read`, or `cat`, `head`, `sed`
   … in a shell line) flashes its building; a search (`Grep`, `Glob`, or `rg`, `grep`, `find` …)
   sweeps a band of light across the folders it names (the whole city when it names none), and the
@@ -2431,8 +2433,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   A `claude` or `codex` the user runs in one of ottospace's terminals, working in the checkout,
   shows by its process alone (no setting, no session file read): its runner's glyph, hovering,
   until its program ends or its pane closes. With `sessions` on, its session shows instead. An icon keeps the place of its work: the
-  shortcut hints are drawn over it (a click or hover there is theirs), and an agent at no file
-  hovers at the picture's top edge, so nothing moves when a pane opens and the hints go.
+  shortcut hints are drawn over it (a click or hover there is theirs), so nothing moves when a pane opens and the hints go.
 - The files are what `git ls-files` lists there (tracked, and new ones not ignored), less the
   folders `city_exclude` leaves out and built-in ones (`node_modules`, `target`, `dist`, …):
   dropped before the layout, they take no room, move nothing and count toward no limit. Read off

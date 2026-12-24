@@ -1555,6 +1555,12 @@ impl Transcript {
         Some((station, label, self.shell_of(id).filter(|_| station == Station::Shell)))
     }
 
+    /// What `own_call`'s reads or searches (`Glance`).
+    pub(crate) fn own_glance(&self) -> Option<&crate::glance::Glance> {
+        let (id, ..) = self.activity.newest_of(None)?;
+        self.glances.iter().find(|glance| glance.id == id)
+    }
+
     /// What `own_call`'s does, if on files.
     pub fn own_act(&self) -> Option<FileAct> {
         self.activity.act_of(None)
