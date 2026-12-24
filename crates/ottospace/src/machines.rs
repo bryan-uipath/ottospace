@@ -269,6 +269,7 @@ impl Workspace {
         let parts: Parts = match pairing {
             Pairing::Code { error } => {
                 let typed = self.workers.code.len();
+                let waits = self.workers.pair_waits.is_some();
                 // Continue: the code tried (a typo is said, the text kept), never sent by itself.
                 let go = ui::dialog::action(
                     "machines:continue",
@@ -289,6 +290,7 @@ impl Workspace {
                         .children(
                             error
                                 .clone()
+                                .filter(|_| !waits)
                                 .map(|e| div().text_size(px(theme::TEXT_XS)).text_color(rgb(theme::ERROR)).child(e)),
                         ),
                 );
@@ -299,7 +301,10 @@ impl Workspace {
                     Some(purpose.into()),
                     body,
                     None,
-                    Some(format!("{typed} of {CODE_LEN}").into()),
+                    Some(match waits {
+                        true => "Waiting for the Keychain…".into(),
+                        false => format!("{typed} of {CODE_LEN}").into(),
+                    }),
                     vec![cancel, go],
                 )
             }
