@@ -605,6 +605,7 @@ impl Gen<'_> {
                 moves,
                 gives: self.rng.coin(),
                 limits: self.rng.coin(),
+                full: self.rng.coin(),
             }
         } else {
             let (cpu, memory, at) = (self.rng.pick(&[0, 50, 100, 255]), self.rng.pick(&[0, 90]), self.time());
@@ -638,8 +639,9 @@ impl Gen<'_> {
 
     fn host_ask(&mut self) -> crate::hosts::Ask {
         use crate::hosts::Ask;
-        match self.rng.below(4) {
+        match self.rng.below(5) {
             0 => Ask::Connect(self.host_id()),
+            4 => Ask::Access(self.host_id(), self.rng.coin()),
             1 => Ask::Create(self.rng.pick(&["lab", "gone"]).into()),
             2 => Ask::Remove(self.worker_id()),
             _ => Ask::Delete(self.host_id()),
@@ -686,14 +688,15 @@ impl Gen<'_> {
             host: self.rng.coin().then(|| self.host_id()),
             moves: false,
             gives: true,
+            full: false,
         };
-        if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, moves, gives, limits } =
+        if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, moves, gives, limits, full } =
             self.said()
         {
             worker.moves = moves;
             (worker.os, worker.arch, worker.runners, worker.aliases, worker.policy_rev, worker.offline_limit) =
                 (os, arch, runners, aliases, policy_rev, offline_limit);
-            (worker.gives, worker.limits) = (gives, limits);
+            (worker.gives, worker.limits, worker.full) = (gives, limits, full);
         }
         worker
     }
@@ -8338,6 +8341,11 @@ impl Run {
                         user && matches!(action, Action::HostDo { .. }) && going && !busy,
                         "{origin:?}'s {action:?} deleted {host:?}"
                     )
+                }
+                Effect::HostAccess { host, .. } => {
+                    let there = m.hosts.granting.as_ref() == Some(host) && m.host_worker(host).is_some();
+                    let said = matches!(action, Action::HostDo { ask: crate::hosts::Ask::Access(..) });
+                    ensure!(user && said && there, "{origin:?}'s {action:?} changed what agents may do on {host:?}")
                 }
                 Effect::HostConnect { host, .. } => {
                     let at = m.hosts.connecting.as_ref().is_some_and(|(id, _)| *id == host.id);

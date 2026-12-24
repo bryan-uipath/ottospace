@@ -5697,6 +5697,11 @@ pub enum Effect {
         provider: String,
         by: Box<crate::settings::Provider>,
     },
+    /// `host`'s worker told what agents there may do (`Ask::Access`); `HostDone` says how it went.
+    HostAccess {
+        host: crate::hosts::HostId,
+        full: bool,
+    },
     /// The user's Delete: the provider's `delete` run (`Action::HostDone`).
     HostDelete {
         host: crate::hosts::HostId,
@@ -14407,7 +14412,10 @@ impl Model {
         let alias = match machine {
             Some(id) => {
                 let worker = self.workers.iter().find(|w| w.id == id);
-                worker.zip(draft.repo.as_deref()).map(|(w, name)| self.alias_there(w, name).to_string())
+                worker.and_then(|w| match draft.repo.as_deref() {
+                    Some(name) => Some(self.alias_there(w, name).to_string()),
+                    None => w.full.then(|| crate::workers::HOME_ALIAS.to_string()),
+                })
             }
             None => draft.repo.clone().filter(|_| path.is_none()),
         };
@@ -18572,6 +18580,7 @@ mod tests {
             offline_limit: 0,
             moves: true,
             gives: true,
+            full: false,
             limits: false,
             host: None,
         }

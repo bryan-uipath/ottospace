@@ -439,13 +439,15 @@ impl Workspace {
                 })
             }
             ("host-cancel" | "host-keep" | "machine-keep", _) => Some(Action::HostAsk { ask: None }),
-            ("host-ask" | "host-connect" | "host-delete" | "host-sign-in" | "host-clone", _) => {
+            ("host-ask" | "host-connect" | "host-delete" | "host-sign-in" | "host-clone" | "host-access", _) => {
                 let host = number.and_then(|at| self.model.hosts.all().nth(at as usize)).map(|h| h.id.clone());
                 host.and_then(|host| {
                     Some(match kind {
                         "host-ask" => Action::HostAsk { ask: Some(Ask::Connect(host)) },
                         "host-sign-in" => Action::HostSignIn { login: self.model.host_login(&host)?, host },
                         "host-clone" => Action::HostClone { host },
+                        // The question its row shows.
+                        "host-access" => Action::HostDo { ask: self.model.hosts.asked.clone()? },
                         "host-delete" => Action::HostDo { ask: Ask::Delete(host) },
                         _ => Action::HostDo { ask: Ask::Connect(host) },
                     })

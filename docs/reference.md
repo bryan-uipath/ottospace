@@ -2256,6 +2256,13 @@ it into `~/workspace` (none there: its home folder), by its own `gh` where that 
 and shares it: a task there can name it at once. Never over a folder already there. It cannot be stopped from here, and a
 branch is the task's to check out. A worker an older ottospace installed: Set up again… first.
 
+**Full access…**, in the menu (⋯) of a machine set up, is for one kept for agents. Once you confirm, agents there run any
+command, change any file and use its sign-ins without asking you: they can install tools and clone what they need.
+A question an agent has is still asked. A task there needs no repository: `%atlas check the disk` starts in the
+machine's home folder, `%atlas fix it >app` in `app`. Only you turn it on, here or there (`ottospace-worker access full`),
+never an agent; **Ask before acts…** turns it back, and stops the tasks running there. An agent there can read all that machine holds, the worker's own key too, so
+keep nothing on it that agents may not have. A worker an older ottospace installed: Set up again… first.
+
 A task on any worker takes its `@agent`'s model, effort and instructions with it, and each `$skill` that is a single
 `SKILL.md`, as words: they go to that machine and are kept there with the job. A skill with more files, one that runs a
 command as it loads, what is over 24 KB in all, and images stay on this Mac, and the task's chat says which. A worker an
