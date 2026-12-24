@@ -1065,6 +1065,8 @@ pub enum Action {
     PaletteTasks,
     /// Features…: the palette, listing the flags to turn on or off. Only the user's.
     PaletteFeatures,
+    /// Color Theme…: the palette, listing the themes; the highlighted one is drawn. Only the user's.
+    PaletteThemes,
     /// Go to (⌘P): the palette, listing places, then a place's files. Only the user's.
     PaletteGoTo,
     /// Tab in go-to: into the highlighted place's files.
@@ -4241,6 +4243,7 @@ impl Action {
             | Action::PaletteTasks
             | Action::PaletteGoTo
             | Action::PaletteFeatures
+            | Action::PaletteThemes
             | Action::InspectorFilter { on: true }
             | Action::OpenCompose { .. }
             | Action::RoutineNew
@@ -4919,6 +4922,7 @@ impl Action {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SideRail(_) => Some(Feature::SideRail),
+            Action::PaletteThemes => Some(Feature::Themes),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
             Action::CityLayers { .. } => None,
             Action::LimitsAsk { .. } => Some(Feature::UsageLimits),
@@ -8969,6 +8973,7 @@ impl Model {
             | Action::PaletteTasks
             | Action::PaletteGoTo
             | Action::PaletteFeatures
+            | Action::PaletteThemes
             | Action::PaletteMove { .. }
             | Action::GoToDrill
             | Action::GoToSplit
@@ -9080,6 +9085,13 @@ impl Model {
         if self.visual.is_some() && !named_close && (for_panes || picker) {
             return Some("visual mode is on");
         }
+        // The past notices open from the menu bar too: under what covers the window they would take its keys.
+        let covered = self.picker.is_some() || self.palette.is_some() || self.clone.is_some() || self.keys;
+        let covered = covered || self.quick_look.is_some() || self.profile_rules.is_some();
+        let covered = covered || self.cookie_import.is_some();
+        if covered && matches!(action, Action::RowMenu { row: crate::row_menu::MenuOf::Notices, .. }) {
+            return Some("something else has the keyboard");
+        }
         // The new-task box has the keyboard, as the picker does: what is behind it waits, and
         // neither opens over the other. (The picker may open again over itself: a `picker`
         // request while it is open.) The box does not open under the key reference
@@ -9092,6 +9104,7 @@ impl Model {
                 | Action::PaletteTasks
                 | Action::PaletteGoTo
                 | Action::PaletteFeatures
+                | Action::PaletteThemes
                 | Action::InspectorFilter { on: true }
                 | Action::InspectorOpen { .. }
         );
@@ -9387,6 +9400,7 @@ impl Model {
         self.settle_reorder();
         self.settle_bug(&mut effects);
         self.settle_goto();
+        self.settle_theme(&mut effects);
         self.settle_overlays(overlays, &mut effects);
         // After the overlays: closing one gives the chat back the keyboard, which hides the transcript (seed 1559).
         self.settle_listen();
@@ -9596,6 +9610,7 @@ impl Model {
                     | Action::PaletteTasks
                     | Action::PaletteGoTo
                     | Action::PaletteFeatures
+                    | Action::PaletteThemes
                     | Action::OpenCompose { .. }
                     | Action::RoutineNew
                     | Action::AgentDraft { .. }
@@ -11339,7 +11354,7 @@ impl Model {
                 }
             }
             Action::ClosePicker => self.picker = None,
-            Action::PaletteOpen | Action::PaletteTasks | Action::PaletteFeatures => {
+            Action::PaletteOpen | Action::PaletteTasks | Action::PaletteFeatures | Action::PaletteThemes => {
                 self.palette_over_talk = self.talk.as_ref().is_some_and(|talk| talk.keys);
                 self.leave(effects);
                 // The live tasks in their order, then the workbooks. Not Home: it holds no tab.
@@ -11357,7 +11372,10 @@ impl Model {
                     crate::features::ALL.into_iter().map(choice).collect()
                 });
                 let query = Field::new("", MAX_FILTER);
-                self.palette = Some(Palette { query, selected: 0, tasks, features, goto: None });
+                let themes = matches!(action, Action::PaletteThemes).then(|| self.theme_choices());
+                // The theme in use: opening the list changes nothing.
+                let selected = themes.iter().flatten().position(|choice| choice.on).unwrap_or(0);
+                self.palette = Some(Palette { query, selected, tasks, features, themes, goto: None });
             }
             Action::PaletteGoTo => {
                 self.act(Action::PaletteOpen, effects);
@@ -11412,6 +11430,17 @@ impl Model {
                         Some((feature, on)) => {
                             self.palette_closed(effects);
                             effects.push(Effect::SaveFeature { feature, on });
+                        }
+                        None => self.palette = Some(palette),
+                    }
+                    return;
+                }
+                // Listing themes: the chosen one is written in the settings.
+                if palette.themes.is_some() {
+                    match palette.theme_matches().get(at).map(|choice| (*choice).clone()) {
+                        Some(choice) => {
+                            self.palette_closed(effects);
+                            self.theme_choose(choice, effects);
                         }
                         None => self.palette = Some(palette),
                     }
@@ -12708,6 +12737,9 @@ impl Model {
     /// its wait for a letter or a name, its filter, its commands in the palette.
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
         self.features = features;
+        if !self.features.on(Feature::Themes) && self.palette.take_if(|p| p.themes.is_some()).is_some() {
+            self.palette_closed(effects);
+        }
         self.theme_follow(false, effects);
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
@@ -18074,6 +18106,7 @@ mod tests {
         Action::PaletteTasks,
         Action::PaletteGoTo,
         Action::PaletteFeatures,
+        Action::PaletteThemes,
         Action::PaletteMove { .. },
         Action::GoToDrill,
         Action::GoToSplit,
@@ -18756,6 +18789,7 @@ mod tests {
             Action::PaletteTasks,
             Action::PaletteGoTo,
             Action::PaletteFeatures,
+            Action::PaletteThemes,
             Action::GoToDrill,
             Action::GoToSplit,
             Action::GoToBack,
@@ -20025,6 +20059,11 @@ mod tests {
         }
         open(&mut m, Origin::Socket);
         assert!(m.row_menu().is_none(), "a client's");
+        // From the menu bar with the palette open: not under it, taking its ↵.
+        m.update(Action::PaletteOpen.sent_by(Origin::User));
+        open(&mut m, Origin::User);
+        assert!(m.row_menu().is_none() && m.palette.is_some(), "under the palette");
+        m.update(Action::ClosePalette.sent_by(Origin::User));
         open(&mut m, Origin::User);
         let (_, items) = m.row_menu().expect("the menu");
         let lines: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();

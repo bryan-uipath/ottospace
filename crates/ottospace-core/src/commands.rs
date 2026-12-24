@@ -128,6 +128,7 @@ commands! {
     DeleteDoneWorktrees: "Delete Done Worktrees…", Panes;
     StartFresh: "Start Fresh", App;
     Features: "Features…", App;
+    ColorTheme: "Color Theme…", App;
     MarkPane: "Mark Pane", Marks;
     MarkTab: "Mark Tab", Marks;
     MarkJump: "Go to Mark…", Marks;
@@ -178,6 +179,9 @@ pub struct Palette {
     pub tasks: Option<Vec<TaskChoice>>,
     /// Features…: the flags, each with whether it is on, not commands.
     pub features: Option<Vec<FeatureChoice>>,
+    /// Color Theme…: the themes to choose from. Never in the state: one may be a file of the user's.
+    #[serde(skip)]
+    pub themes: Option<Vec<ThemeChoice>>,
     /// Go to (⌘P): places, then a file; a query starting `>` lists the commands. Never in the state.
     #[serde(skip)]
     pub goto: Option<GoTo>,
@@ -189,6 +193,7 @@ pub enum View {
     Commands,
     Tasks,
     Features,
+    Themes,
     Places,
     Files,
 }
@@ -197,6 +202,13 @@ pub enum View {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct FeatureChoice {
     pub feature: Feature,
+    pub on: bool,
+}
+
+/// A theme Color Theme… lists, and whether it is the one in use.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThemeChoice {
+    pub theme: crate::model::themes::Choice,
     pub on: bool,
 }
 
@@ -212,6 +224,7 @@ impl Palette {
         match (&self.tasks, &self.features, &self.goto) {
             (Some(_), ..) => View::Tasks,
             (_, Some(_), _) => View::Features,
+            _ if self.themes.is_some() => View::Themes,
             (.., Some(goto)) if goto.drill.is_some() => View::Files,
             (.., Some(_)) if !self.query.text().starts_with('>') => View::Places,
             _ => View::Commands,
@@ -228,24 +241,26 @@ impl Palette {
         rank(query)
     }
 
-    /// The flags the query matches, by id, title or description, best first, ties in their order.
+    /// The flags the query matches, by id, title or description.
     pub fn feature_matches(&self) -> Vec<&FeatureChoice> {
-        let query = letters(self.query.text());
-        let named = |c: &FeatureChoice| {
-            let f = c.feature;
-            score(&query, &format!("{} {} {}", f.name(), f.title(), f.description()))
-        };
-        let mut scored: Vec<(i64, &FeatureChoice)> =
-            self.features.iter().flatten().filter_map(|choice| Some((named(choice)?, choice))).collect();
-        scored.sort_by_key(|(score, _)| -score);
-        scored.into_iter().map(|(_, choice)| choice).collect()
+        self.best(&self.features, |c| format!("{} {} {}", c.feature.name(), c.feature.title(), c.feature.description()))
     }
 
-    /// The tasks the query matches, best first, ties in their order; none while it lists commands.
+    /// The themes the query matches by name.
+    pub fn theme_matches(&self) -> Vec<&ThemeChoice> {
+        self.best(&self.themes, |c| c.theme.name().into())
+    }
+
+    /// The tasks the query matches; none while it lists commands.
     pub fn task_matches(&self) -> Vec<&TaskChoice> {
+        self.best(&self.tasks, |c| c.title.clone())
+    }
+
+    /// The choices the query matches by their `text`, best first, ties in their order.
+    fn best<'a, T>(&self, list: &'a Option<Vec<T>>, text: impl Fn(&T) -> String) -> Vec<&'a T> {
         let query = letters(self.query.text());
-        let mut scored: Vec<(i64, &TaskChoice)> =
-            self.tasks.iter().flatten().filter_map(|choice| Some((score(&query, &choice.title)?, choice))).collect();
+        let mut scored: Vec<(i64, &T)> =
+            list.iter().flatten().filter_map(|choice| Some((score(&query, &text(choice))?, choice))).collect();
         scored.sort_by_key(|(score, _)| -score);
         scored.into_iter().map(|(_, choice)| choice).collect()
     }
@@ -255,6 +270,7 @@ impl Palette {
         match (self.view(), &self.goto) {
             (View::Tasks, _) => self.task_matches().len(),
             (View::Features, _) => self.feature_matches().len(),
+            (View::Themes, _) => self.theme_matches().len(),
             (View::Places, Some(goto)) => goto.place_matches(self.query.text()).len(),
             (View::Files, Some(goto)) => goto.rows.len(),
             _ => self.matches().len(),
