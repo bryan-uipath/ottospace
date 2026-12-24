@@ -88,7 +88,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 
 | Key | Action |
 |---|---|
-| ⌘D | Split right, new terminal |
+| ⌘D | Split right, new terminal. The edge between panes slides there (0.18 s), and back when one closes: the panes are at their size at once, so keys never wait. At once under Reduce Motion and beside an app's own window |
 | ⌘⇧D | Split down, new terminal |
 | ⌘E / ⌘⇧E | Pick what goes in a new pane, right of / below the focused one: a terminal, the [code city](#code-city) of the checkout on show (Code city), a file (File…: the open panel, then a [file viewer](#file-viewer)) or a running app. A running app lists "New window" next (only an app named below, or one with a menu item titled "New Window"), then its windows, a pop-up it floated too: each by title (windows of one title also by size, display or kind, as offers say: [App panes](#app-panes)), "in pane N" if a pane holds it (choosing that one shows its pane). A window of the list is shared: given back when its pane closes. New window opens one of the app's own (Chrome, Edge, Brave and other Chromium browsers by `--new-window`, VS Code and its forks by `-n`, Safari, Finder, Terminal and iTerm2 by an Apple Event, any other app by its "New Window" menu item); it goes to the tab it was asked from, even if you moved on; it is owned: closing its pane closes it, asking first when the app says it has unsaved changes. No window within about 3 seconds, or an ask that failed: a toast says so. Type to filter: then every installed app that matches is offered too, under "Not running"; choosing one starts it in the background. ↑/↓ or ⌃N/⌃P move, ↵ opens, Esc closes |
 | ⌘W | Close the focused pane |
@@ -141,7 +141,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘⇧N | A quick note. The box, centred over the panes, with a pill for each thing it will point at: `Meeting · <title>` (the one on the calendar now), `Transcript · 10:42` (the one being written, and how far in), the workspace or task in front. The pills are inside its field, under the line. × on a pill leaves it out; nothing without a pill is kept. Its pickers are ⌘N's but the clock; the project's starts on that of the task in front (or the task in front of the workspace), "no project" leaves the note untagged, a `#project` typed wins. ↵ files it as a task for later, nothing starts, and keeps where its pickers say (a new worktree is made when you start it); ⌘↵ starts it now and goes there: in its own space, or, where the workspace has a repository, as "new worktree" (the default, its own) / "this checkout" (it joins this workspace) says (⌥⌘N), as in ⌘N's box; Esc closes. Agents read what it was filed with by `note`; the title is never in the state. Only yours |
 | ⌘J | [What needs you next](#what-needs-you-next): the space and chat of the next task that needs you, those whose agent asks you something first |
 | ⌃⌥⌘Space | Capture, from any app: the pane in use (a hosted app you are in, else the focused pane) is frozen as a picture to draw on, and a draft opens in the drawer on the right, with the new-task line as its title. A live app is parked first; "↩ back to …" in the bar returns to it. On the picture: drag circles, ⇧-drag draws a box, ⌥-drag a freehand line, a click places a note to type (↵ keeps it). ⌘Z and ⇧⌘Z go over the steps; a click on a shape's line selects it and ⌫ removes it. ↵ goes to the title, Esc leaves the picture; a click on another pane captures that one too. In the title ↵ adds the task and starts its agent, ⌘⇧↵ adds it for later; × or Esc cancels, after a question if anything was captured (Esc again discards, ↵ keeps it). The workspace stays in use beside the drawer, and ⌘N goes to the draft's title. See [Capture](#capture) |
-| ⌘⌃V | The robot's menu on the focused app pane (Off, See, See and act): what every task may do there. ↓ ↑ move, ↵ takes, any other key closes. Also Agent Mode… and Agent Mode: Off / See / See and Act (the palette). Only yours: a client's key, click or label sets nothing |
+| ⌘⌃V | The robot's menu on the focused app, web or terminal pane (Off, See, See and act): what every task may do there (a terminal's: its workspace's tasks). ↓ ↑ move, ↵ takes, any other key closes. Also Agent Mode… and Agent Mode: Off / See / See and Act (the palette). Only yours: a client's key, click or label sets nothing |
 | ⌘⌃T | Stop the transcript that is on, from any pane; else start one of the focused app pane. With focus on no such pane, the status bar says "focus an app pane to transcribe it". Also Start or Stop Transcribing (View, the palette). The app's audio is heard by ScreenCaptureKit (Screen Recording covers it) and transcribed by Apple's on-device recogniser: nothing leaves the Mac. The first start may ask the system for its speech model ("Downloading speech model…"). Below macOS 26 it says "transcripts need macOS 26". While one is on: the header of the pane heard (for an app picked, of each pane of its windows) shows a red dot (a click shows the transcript in the drawer) and ■ (Stop); a red dot on its workspace in the top row and on its tab, selected or not (a click brings the pane back); the drawer's rail has the transcript's red dot; the drawer's transcript header says "Transcribing <app>" with the time, the level, ⏸ (Pause) and ■ (Stop), each saying on hover what it does (paused: "Paused" where the level was, ▶ (Resume) in ⏸'s place; the name, then the level's words and bars, give way in a narrow drawer, the time never); → or ⌘⇧R collapses the drawer into its rail, and it records on. Pause or Resume Transcribing is also in the palette and the View menu, and the menu bar's red dot has Stop, Pause or Resume, and Show. Only yours: a socket client's ⌘⌃T, click or label starts and stops nothing |
 | Right ⌥ | Dictation: hold it and talk; your words go into the new-task box, a reply or a terminal, heard on this Mac |
 | Mark Pane / Mark Tab | Mark the focused pane / the tab on show (Mark Pane in the Pane menu, Mark Tab in the View menu, both in the palette); on one that is marked, take the mark off (the Marks section offers it back for six seconds, and marking it again within them puts the same mark back). The mark is named for the app, the terminal's directory or the tab's title. It records what to open, not a window or a process: a terminal's directory as it is then, an app's bundle id, name and window title, a tab's title, task and split tree. A marked pane or tab shows ◆ and its letter |
@@ -349,10 +349,11 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    in it", or for one it did not make, "Keeps worktree …: the task did not make it". Done (also ⌘↵ in the conversation while the agent idles: mid-turn ⌘↵ sends now) makes the task done and
    stops its agent, mid-turn too; the composer's Stop (or Esc) stops only the turn. The
    task leaves the rail, its workspace stays on the top row or closes with it. What is next is
-   live at once; over it, no sound, a green ✓ draws itself with a little confetti, gone in 0.9 s.
-   With Reduce Motion the ✓ shows still, no confetti. A toast says
+   live at once; over it, no sound, a neon ✓ draws itself with a little confetti (`done_style`), gone in
+   0.9 s. With Reduce Motion the ✓ shows still, no confetti. A toast says
    `Done · <task>` with Undo for six seconds: Undo brings it back as it was, in front; New task
-   here (⌘N) opens the box in that workspace. A worktree the new-task box made for the task is
+   here (⌘N) opens the box in that workspace. Where the native conversation's pane stays, it says
+   Done and the task's name, with an Undo that has no time limit. A worktree the new-task box made for the task is
    removed (`git worktree remove`, never `--force`; its branch stays, and Undo adds it back):
    kept, and the line says why, while it has uncommitted or untracked changes ("Kept the
    worktree: 3 uncommitted changes"), a terminal is in it, or another task works there. A
@@ -490,7 +491,10 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    request as the CLI asked it, a labelled line per field, and the agent's own words apart.
    `a` allows this one request, `d` denies it, `m` writes a message for the Deny (↵ denies with
    it), `s` shows all of a request cut at 4 KB, which must be seen before `a` works. ↵ does
-   nothing on a card. No "always allow": your Claude Code permission mode (shown in the header)
+   nothing on a card. Answered, its line's mark glows: brighter for each answer in a row, with
+   `5 of 7` once its task needs you no more. The last one sends one sweep along the status bar,
+   which says `✓ all clear` for a moment; a snooze or a client's answer does neither. Under Reduce
+   Motion the mark and the words alone. No "always allow": your Claude Code permission mode (shown in the header)
    decides how often cards come. When the agent asks you questions (Claude Code's `AskUserQuestion`;
    Codex's questions, its answer sent into the turn it waits in), the card is a question card: the question drawn as markdown (context longer than about 6 lines folds
    behind "Show all · N lines"), its options as rows with their descriptions, and Other…, which
@@ -1893,6 +1897,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `city_exclude` | Folders the code city leaves out, by checkout: `{"*": ["archive"], "~/notes": ["old/drafts"]}`. `*`: every checkout; any other key is a checkout's path (`~` for your home). An entry is a folder's name, left out wherever it is, or a path from the checkout's root (`notes/archive`), left out with all under it; no patterns, nothing outside the checkout (no `/` first, no `..`). `!target` keeps a built-in one. At most 256 | `.git`, `node_modules`, `bower_components`, `jspm_packages`, `target`, `dist`, `.next`, `.nuxt`, `.turbo`, `.gradle`, `.venv`, `venv`, `__pycache__`, `.tox`, `Pods` |
 | `city_draw` | How the code city draws folders, by checkout, named as `city_exclude` names them: `{"~/notes": {"archives": "small"}}`. `small`: a quarter of its ground, its files as low as one with no commits, muted; still opening as the camera nears (the only way yet; `!` entries are refused) | none |
 | `city_synthwave` | The city is indigo, with cyan and pink grid lighting. `false`: the slate one | `true` |
+| `done_style` | How ✓ Done celebrates, read at each Done: `neon` (a sunset-coloured ring and a cyan ✓), `sunset` (a striped sun rises over a neon grid, a ✓ on it) or `hybrid` (the neon ring and ✓ on the grid) | `hybrid` |
 | `city_layer` | Set a minimum count with `{"hotspots": 10}` (amber) or `{"fixes": 3}` (red). Other levels turn slate. Counts use the available past year of Git history. Fixes are estimated from commit subjects. Changes take precedence. Remove the setting to restore commit colours. | unset |
 | `city_folder_colors` | The code city's colours by folder name, over the built-in ones: `{"notes": "teal", "docs": "red"}`. A name is one folder's (case ignored), a colour `red`, `orange`, `yellow`, `green`, `teal`, `cyan`, `blue`, `indigo`, `violet`, `pink`, `brown` or `slate`. At most 64 | `docs`/`doc` green, `tests`/`test`/`__tests__`/`spec` violet, `e2e` pink, `src`/`lib` blue, `crates`/`packages`/`pkg` teal, `apps` cyan, `scripts`/`tools` slate, `assets` brown, `examples` yellow |
 | `opacity` | How opaque terminals', file explorers', file viewers' and conversation panes' backgrounds are over their tab's city: 0.6 to 1, kept in that range. Under 1, the tab's city is drawn once behind its panes (none while an empty or city pane draws it), dimmed by the background, with no names and taking no clicks; app panes stay opaque. Replaces `terminal_opacity` and `explorer_opacity` | `1` |
@@ -2485,6 +2490,12 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   Under Develop (See and act, and the profile's `devtools` for the page: `local`, the default
   profile's, a page on this Mac alone), `web_eval` runs a task's script once in the page, its
   result by value (at most 32 KB); the agent's CLI asks first. It runs only in the document whose address was checked.
+- A terminal has the same robot, for the tasks of its workspace. By default See: they read it
+  (`capture`, `wait`, a picture, a recording); its robot is then the dimmed glyph alone. One an agent opened
+  (`terminal_open`) is at See and act for that agent: it types into it and closes it. Your pick (Off,
+  See, See and act) wins, is kept over a restart and in a tab mark (not in a saved workspace), and holds for every `ottospace ctl` client too: Off
+  hides its text from the state. An agent that drops its pass is held by your pick alone: a guard
+  against slips, no boundary. The `agent_mode` setting is the app and web panes'.
 
 ### Zoom out
 
@@ -2681,7 +2692,9 @@ dropped; a message tagging two or more is sent as typed: calls of several agents
 conversation names the task's agent, its model and a pick that waits: `worker · opus-5.5 → bob`), `session_send` and `session_drafts` (`session_send` flag: a message to another task's agent or a session, waiting at its conversation's foot, sent only by your Send, or copied by your Copy where ottospace does not run it; and where each of its own is), `session_search` (ranked excerpts of what past Claude Code and Codex sessions of the task's repository said,
 with each session's id: the user's and the agents' words, never tool payloads or another repository's; labelled
 untrusted), and `task_evidence` (attaches
-a test run's output, a screenshot or a demo to the agent's own task, or lists it: see [Task evidence](#task-evidence)), and `task_rename` (a task's
+a test run's output, a screenshot or a demo to the agent's own task, or lists it: see [Task evidence](#task-evidence)), `terminal_open` and `terminal_type` (a terminal of
+the agent's own beside its conversation, your keyboard left where it was, and text typed into it: never
+into a terminal you or another agent opened, unless you set it to See and act; your CLI asks before each, as its permission mode says), and `task_rename` (a task's
 name as Rename in its row gives it, when you ask, e.g. by voice; `""` gives its title back; the reply is `ok`, not the
 state), each one socket request on the
 socket's terms (a task's agent's pass, agent mode's grants; with a task's pass, `capture` and

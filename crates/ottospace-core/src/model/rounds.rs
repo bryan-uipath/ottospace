@@ -737,6 +737,19 @@ mod tests {
     }
 
     #[test]
+    fn a_members_card_answered_clears_its_call() {
+        let (mut m, _) = working();
+        let events = vec![Event::TurnStarted, crate::model::chat::tests::card(7, false)];
+        system(&mut m, Action::AgentEvents { task: BOB, events, at: 1_500 });
+        assert_eq!(m.needs_you(), 1);
+        m.update(Action::TaskTalk { id: 1 });
+        // No verb shows a member's own conversation yet.
+        m.talk.as_mut().unwrap().task = BOB;
+        assert!(!m.update(Action::TalkAnswer { allow: true, ticket: 7 }).is_empty());
+        assert_eq!((m.needs_you(), m.wins.clears), (0, 1));
+    }
+
+    #[test]
     fn a_cards_wait_pauses_the_clock_and_at_the_cap_what_was_said_counts() {
         let (mut m, _) = working();
         let card = Event::Permission {

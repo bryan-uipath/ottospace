@@ -359,6 +359,8 @@ pub enum Event {
     Peer {
         name: Untrusted,
         text: Untrusted,
+        /// The CLI's id for it, in its sender's session file too.
+        msg: Option<String>,
     },
     /// A call the CLI denied without asking. `tool` a label, `by` from a fixed table.
     DeniedBy {

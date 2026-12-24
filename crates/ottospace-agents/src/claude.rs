@@ -10,7 +10,7 @@ use ottospace_core::ask::{self, Choice, Chosen, Question};
 use ottospace_core::limits::Window;
 use ottospace_core::runner::{RunnerId, SessionId};
 use ottospace_core::transcript::{By, Outcome, Status, Text, WAKEUP};
-use ottospace_sessions::claude::describe;
+use ottospace_sessions::claude::{describe, message_id};
 use ottospace_sessions::station;
 use serde_json::{Value, json};
 
@@ -398,7 +398,7 @@ impl Claude {
                     && let Some(body) = origin["body"].as_str()
                 {
                     let name = Untrusted::new(origin["name"].as_str().unwrap_or_default(), MAX_DETAIL);
-                    emit.push(Event::Peer { name, text: Untrusted::new(body, MAX_TEXT) });
+                    emit.push(Event::Peer { name, text: Untrusted::new(body, MAX_TEXT), msg: message_id(origin) });
                 }
                 for block in record["message"]["content"].as_array().into_iter().flatten() {
                     if block["type"] == "tool_result"
@@ -1470,9 +1470,9 @@ mod tests {
         let own = json!({"type": "user", "isReplay": true, "message": {"content": [{"type": "text", "text": "hi"}]}});
         assert_eq!(claude.read(&own.to_string()).events, []);
         let peer = json!({"type": "user", "isReplay": true, "isSynthetic": true, "message": {"content": "wrapped"},
-            "origin": {"kind": "peer", "name": "bright-beacon", "body": "a <b> & c"}});
+            "origin": {"kind": "peer", "name": "bright-beacon", "body": "a <b> & c", "msg_id": "aeb7-1"}});
         let (name, text) = (Untrusted::new("bright-beacon", 99), Untrusted::new("a <b> & c", 99));
-        assert_eq!(claude.read(&peer.to_string()).events, [Event::Peer { name, text }]);
+        assert_eq!(claude.read(&peer.to_string()).events, [Event::Peer { name, text, msg: Some("aeb7-1".into()) }]);
         // Its own sub-agent handing back, and one a sub-agent got: neither is the conversation's.
         let (mut own, mut inner) = (peer.clone(), peer);
         own["origin"]["senderTaskId"] = json!("a3b");

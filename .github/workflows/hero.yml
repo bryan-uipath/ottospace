@@ -1,0 +1,93 @@
+name: Hero probe
+
+# Can a hosted macOS runner record hero demos for the site? One run says: the display's size and
+# whether it can be raised, whether a whole-display recording works (the runner is a throwaway VM:
+# nothing of anyone's is on its screen), and how smoothly the code city records there.
+# By hand, or on a pull request labelled `pr-hero`; never otherwise (macOS runners are scarce).
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+
+permissions:
+  contents: read
+
+# A run that probes nothing (no label, or another label added) gets its own group, so it cannot
+# cancel one that does.
+concurrency:
+  group: hero-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && (!contains(github.event.pull_request.labels.*.name, 'pr-hero') || (github.event.action == 'labeled' && github.event.label.name != 'pr-hero')) && format('-skip-{0}', github.run_id) || '' }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+# bash -eo pipefail: a failed probe piped into tee shows red (continue-on-error still runs the rest).
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  probe:
+    if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'pr-hero') && (github.event.action != 'labeled' || github.event.label.name == 'pr-hero'))
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The display as the runner has it, and every mode it offers.
+      - name: Display
+        run: |
+          mkdir -p "$RUNNER_TEMP/hero"
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install displayplacer ffmpeg >/dev/null
+          displayplacer list | tee "$RUNNER_TEMP/hero/modes.txt"
+      # Raise the display to the widest mode it lists, by mode number (its scaling as listed); says if it cannot.
+      - name: Larger display
+        continue-on-error: true
+        run: |
+          modes="$RUNNER_TEMP/hero/modes.txt"
+          id=$(awk '/Persistent screen id:/ {print $4; exit}' "$modes")
+          line=$(grep -E '^ *mode [0-9]+: res:[0-9]+x' "$modes" | awk -F'res:' '{split($2, r, "x"); print r[1] " " $0}' | sort -n | tail -1 | cut -d' ' -f2-)
+          n=$(echo "$line" | grep -oE 'mode [0-9]+' | cut -d' ' -f2)
+          echo "screen $id, widest: $line"
+          # displayplacer can exit 1 though the mode took: the mode now current is the answer.
+          displayplacer "id:$id mode:$n origin:(0,0) degree:0" || true
+          displayplacer list | grep -- '<-- current mode' | tee "$RUNNER_TEMP/hero/after.txt"
+          grep -q "mode $n:" "$RUNNER_TEMP/hero/after.txt"
+      # A whole-display still and 8 s of video: proves Screen Recording for the display, not just a window.
+      - name: Whole-display recording
+        continue-on-error: true
+        run: |
+          screencapture -x "$RUNNER_TEMP/hero/display.png" || echo "no still"
+          screencapture -x -v -V 8 "$RUNNER_TEMP/hero/display.mov" &
+          recorder=$!
+          open -a Safari https://example.com || true
+          # The movie is whole only once the recorder exits.
+          wait "$recorder"
+          ffprobe -v error -show_entries stream=width,height,avg_frame_rate -of compact "$RUNNER_TEMP/hero/display.mov" | tee "$RUNNER_TEMP/hero/mov.txt"
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      # Same dependencies as macos.yml: reads the cache it saves on main, saves none.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: e2e
+          save-if: false
+      # The code city rising, filmed by window as scripts/shot does: its frame rate on this runner.
+      - name: City recording
+        continue-on-error: true
+        run: scripts/shot city-rise --record --no-my-flags --out "$RUNNER_TEMP/hero/shots" 2>&1 | tee "$RUNNER_TEMP/hero/city.txt"
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Hero probe"
+            for f in after mov city; do echo "### $f"; echo '```'; cat "$RUNNER_TEMP/hero/$f.txt" 2>/dev/null | tail -20; echo '```'; done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: hero-probe
+          path: ${{ runner.temp }}/hero
+          retention-days: 5
