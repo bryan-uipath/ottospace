@@ -1,12 +1,14 @@
-# Native chat: a long AskUserQuestion. The question is markdown; its context folds behind
-# Show all; the options scroll with the cursor in view and the foot pinned.
+# A long AskUserQuestion on the page. The question is markdown; its context scrolls in a box of its
+# own, the options in theirs with the cursor in view; the header, Submit and the composer stay.
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"change the export >app"}
 {"cmd":"section","section":"tasks"}
 {"click":"task:1","at":[0.3,0.3]}
 {"click":"talk:talk-start"}
 {"until":"drawer.native.chats.1.transcript.cards","len":1}
-{"shot":"folded"}
-{"click":"talk:chat-ask-show-all"}
-{"settle":300}
-{"shot":"shown"}
+{"until":"drawer.page.ask.ticket","is":1}
+{"settle":800}
+{"shot":"asked"}
+{"cmd":"key","keys":"down down down","as":"user"}
+{"settle":500}
+{"shot":"moved"}
