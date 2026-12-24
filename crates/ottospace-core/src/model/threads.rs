@@ -302,6 +302,7 @@ impl Model {
     pub(super) fn thread_kept(&mut self, pane: PaneId, id: u32) {
         let was = self.viewers.get(&pane).and_then(|view| view.caret.as_ref()).map(|caret| caret.head);
         let on = self.viewer_on(pane).filter(|_| was.is_some());
+        let places = self.viewers.get(&pane).and_then(|view| view.vim.as_ref()).map(|vim| vim.places.clone());
         self.thread_focus(pane, id);
         let rows = self.focused_thread(pane).map(|c| c.rows);
         if let (Some(head), Some(row), Some([a, b])) = (was, on, rows)
@@ -309,6 +310,11 @@ impl Model {
             && let Some(view) = self.viewers.get_mut(&pane)
         {
             (view.caret, view.thread) = (Some(Caret::at(head)), Some((id, head)));
+            // It went nowhere: no jump.
+            if let (Some(vim), Some(mut places)) = (view.vim.as_mut(), places) {
+                places.typed = vim.places.typed;
+                vim.places = places;
+            }
         }
     }
 
@@ -318,7 +324,7 @@ impl Model {
         c.folded = false;
         let rows = c.rows;
         let head = self.viewer_buffer(pane).map(|b| vim_edit::first_non_blank(b, rows[0] as usize));
-        self.vim_jumps(pane, head);
+        self.vim_goes(pane, head);
         let Some(view) = self.viewers.get_mut(&pane) else { return };
         // What was typed of another command is not its first key.
         view.drop_typed();
@@ -326,9 +332,6 @@ impl Model {
             (Some(caret), Some(head)) => {
                 *caret = Caret::at(head);
                 view.select = None;
-                if let Some(vim) = view.vim.as_mut() {
-                    vim.mode = Mode::Normal;
-                }
             }
             _ => view.select = Some(rows),
         }

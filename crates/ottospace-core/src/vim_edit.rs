@@ -479,10 +479,12 @@ impl Vim {
                 return Command::Small { small: Small::Replace(to), count };
             }
             if matches!(by, 'm' | '\'' | '`') {
-                return match (by, to) {
-                    (_, to) if !(to.is_ascii_lowercase() || matches!(to, '\'' | '`')) => Command::Unbound,
-                    ('m', name) => Command::Mark(name),
-                    (_, name) => Command::Move { motion: Motion::Mark { name, lines: by == '\'' }, count: None },
+                return match to {
+                    'a'..='z' | '\'' | '`' if by == 'm' => Command::Mark(to),
+                    'a'..='z' | '\'' | '`' => {
+                        Command::Move { motion: Motion::Mark { name: to, lines: by == '\'' }, count: None }
+                    }
+                    _ => Command::Unbound,
                 };
             }
             self.found = Some((by, to));

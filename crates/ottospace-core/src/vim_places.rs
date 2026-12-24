@@ -68,23 +68,15 @@ impl Places {
 
     /// Each line's last jump alone.
     fn once(&mut self) {
-        let past = self.at == self.jumps.len();
-        let (mut kept, mut at) = (Vec::new(), self.at);
-        for (n, jump) in self.jumps.iter().enumerate() {
-            if n == self.at {
-                at = kept.len();
-            }
-            if !self.jumps[n + 1..].iter().any(|later| later[0] == jump[0]) {
-                kept.push(*jump);
-            }
-        }
-        self.at = if past { kept.len() } else { at };
-        self.jumps = kept;
+        let last = |n: &usize| !self.jumps[n + 1..].iter().any(|later| later[0] == self.jumps[*n][0]);
+        let kept: Vec<usize> = (0..self.jumps.len()).filter(last).collect();
+        self.at = kept.iter().filter(|n| **n < self.at).count();
+        self.jumps = kept.iter().map(|n| self.jumps[*n]).collect();
     }
 
     pub(crate) fn mark(&mut self, name: char, at: Place) {
         match name {
-            '\'' | '`' => (self.before, self.from) = (self.from, at),
+            '\'' | '`' => self.keep(at),
             _ => drop(self.marks.insert(name, at)),
         }
     }
@@ -93,11 +85,16 @@ impl Places {
         if matches!(name, '\'' | '`') { Some(self.from) } else { self.marks.get(&name).copied() }
     }
 
-    /// Its text's lines moved: a line taken out, where it was.
+    /// Its text's lines moved. A line taken out: its marks go with it, a jump stays where it was.
     pub(crate) fn moved(&mut self, splices: &[Splice]) {
-        let ends = [&mut self.from, &mut self.before];
-        for [line, _] in ends.into_iter().chain(&mut self.jumps).chain(self.marks.values_mut()).chain(&mut self.typed) {
-            *line = moved_rows(splices, [*line as u32; 2]).0.map_or_else(|line| line, |[line, _]| line) as usize;
+        let now = |[line, column]: Place| match moved_rows(splices, [line as u32; 2]).0 {
+            Ok([line, _]) => Ok([line as usize, column]),
+            Err(line) => Err([line as usize, column]),
+        };
+        for jump in [&mut self.from, &mut self.before].into_iter().chain(&mut self.jumps) {
+            *jump = now(*jump).unwrap_or_else(|was| was);
         }
+        self.marks.retain(|_, at| now(*at).map(|now| *at = now).is_ok());
+        self.typed = self.typed.and_then(|at| now(at).ok());
     }
 }

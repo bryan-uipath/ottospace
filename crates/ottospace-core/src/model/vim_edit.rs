@@ -42,7 +42,7 @@ impl Model {
             Mode::Normal if key == "escape" => typed,
             // ⌘ shortcuts and pages stay the viewer's, mid-count or mid-search too.
             Mode::Normal if key == "ctrl-r" => true,
-            Mode::Normal | Mode::Visual | Mode::VisualLine if matches!(key, "ctrl-o" | "ctrl-i") => true,
+            _ if matches!(key, "ctrl-o" | "ctrl-i") => true,
             _ => !modified && !matches!(key, "pageup" | "pagedown"),
         }
     }
@@ -106,15 +106,19 @@ impl Model {
         doc.after = None;
     }
 
-    /// Viewer `id`'s caret is about to go to `head`, on another line: ⌃O comes back from there.
-    pub(super) fn vim_jumps(&mut self, id: PaneId, head: Option<usize>) {
+    /// Viewer `id`'s caret is about to go to `head`, to Normal's keys: ⌃O comes back from there, `gi` to
+    /// where it typed.
+    pub(super) fn vim_goes(&mut self, id: PaneId, head: Option<usize>) {
         let Some((view, doc)) = self.view_doc(id) else { return };
-        if let (Some(was), Some(vim), Some(head)) = (&view.caret, view.vim.as_mut(), head) {
-            let [from, to] = [was.head, head].map(|at| place(&doc.buffer, at));
-            if from[0] != to[0] {
-                vim.places.jumped(from, to);
-            }
+        let (Some(was), Some(vim), Some(head)) = (&view.caret, view.vim.as_mut(), head) else { return };
+        let [from, to] = [was.head, head].map(|at| place(&doc.buffer, at));
+        if vim.mode == Mode::Insert {
+            vim.places.typed = Some(from);
         }
+        if from != to {
+            vim.places.jumped(from, to);
+        }
+        vim.mode = Mode::Normal;
     }
 
     /// Visual is over in viewer `id`, though an operator found nothing to do: at its start.
@@ -143,7 +147,8 @@ impl Model {
                     let Some(marked) = view.vim.as_ref().and_then(|vim| vim.places.marked(name)) else {
                         return Command::Unbound;
                     };
-                    *motion = vim_edit::Motion::At { at: byte(&doc.buffer, marked), lines };
+                    *motion =
+                        vim_edit::Motion::At { at: vim_edit::normal_at(&doc.buffer, byte(&doc.buffer, marked)), lines };
                 }
                 _ => {}
             }
@@ -164,8 +169,12 @@ impl Model {
                 if motion.jumps() =>
             {
                 let to = vim_edit::moved(buffer, was.head, None, *motion, *count).0;
-                // `%` with no bracket goes nowhere.
-                Some(to).filter(|to| *to != was.head || *motion != vim_edit::Motion::Pair)
+                // `%` with no bracket goes nowhere, nor `}` past the last; `50%` on its line does.
+                let fails = match motion {
+                    vim_edit::Motion::Pair => count.is_none_or(|share| share > 100),
+                    motion => matches!(motion, vim_edit::Motion::Paragraph { .. }),
+                };
+                (to != was.head || !fails).then_some(to)
             }
             Command::Search { text, whole, forward, count }
             | Command::Operate { over: Over::Search { text, whole, forward }, count, .. } => {
@@ -191,8 +200,8 @@ impl Model {
                 };
                 Caret::span(if visual { was.anchor } else { head }, head, goal)
             }
-            Command::Search { text, whole, forward, count } => {
-                let Some(head) = vim_edit::find(buffer, was.head, &text, whole, forward, count) else {
+            Command::Search { .. } => {
+                let Some(head) = jump else {
                     effects.push(Effect::Notice { text: "Not found".into() });
                     return;
                 };
@@ -279,11 +288,12 @@ impl Model {
                 vim.places.mark(name, place(buffer, was.head));
                 return;
             }
+            // Not in Visual, as in vim.
+            Command::Jump { .. } if visual => return,
             Command::Jump { back, count } => {
                 let to = vim.places.jump(place(buffer, was.head), back, count.unwrap_or(1).max(1) as usize);
                 let Some(to) = to else { return };
-                let head = vim_edit::normal_at(buffer, byte(buffer, to));
-                Caret::span(if visual { was.anchor } else { head }, head, None)
+                Caret::at(vim_edit::normal_at(buffer, byte(buffer, to)))
             }
             Command::Reselect => {
                 let Some(last) = vim.selected else { return };
@@ -322,7 +332,11 @@ impl Model {
                     Enter::After => vim_edit::next(buffer, was.head).min(end).max(was.head),
                     Enter::LineFirst => start + vim_edit::blanks(buffer.line(line)),
                     Enter::LineEnd => end,
-                    Enter::Last => vim.places.typed.map_or(was.head, |typed| byte(buffer, typed)),
+                    Enter::Last => match vim.places.typed {
+                        // The empty line after the text's last break is typed on too.
+                        Some([line, _]) if line > vim_edit::last_line(buffer) => buffer.text().len(),
+                        typed => typed.map_or(was.head, |typed| byte(buffer, typed)),
+                    },
                     // A line opened under it, or over it, with its indent.
                     Enter::Below => {
                         let text = caret::newline(buffer, end);
@@ -1391,7 +1405,81 @@ mod tests {
         typed(&mut m, "?");
         assert_eq!(text(&m, id), "\none!?\nfive five\n");
         keys(&mut m, &["escape", "v", "ctrl-o"]);
-        assert_eq!((m.viewer_mode(id), at(&m, id).0 != at(&m, id).1), (Some(Mode::Visual), true));
+        assert_eq!((m.viewer_mode(id), at(&m, id).0), (Some(Mode::Visual), at(&m, id).1), "not in Visual");
+    }
+
+    /// Each as vim 9.1 leaves it: the text, and the caret where `Z` is.
+    #[test]
+    fn marks_go_with_their_line_and_a_jump_is_one_that_moved() {
+        let five = "one\ntwo\nthree\nfour\nfive\n";
+        for (was, press, now) in [
+            // Gone with its line; kept by a line emptied, written over or joined.
+            (five, "3 G m a d d 5 G d ' a i Z", "one\ntwo\nfour\nZfive\n"),
+            (five, "3 G m a D 5 G ' a i Z", "one\ntwo\nZ\nfour\nfive\n"),
+            (five, "3 G m a c c X escape 5 G d ' a", "one\ntwo\n"),
+            (five, "3 G A ! escape d d g g g i Z", "Zone\ntwo\nfour\nfive\n"),
+            // Past its line's end now: its last character.
+            ("hello world\n", "$ m a 0 x d ` a", "d\n"),
+            ("abc\ndef\nghi\n", "2 G m a 1 G l d ` a", "a\ndef\nghi\n"),
+            ("abc\ndef\nghi\n", "2 G m a 1 G d ` a", "def\nghi\n"),
+            // `gi` again is `i`; on the empty line it typed last.
+            (five, "A ! escape 3 G g i ? escape 4 G 0 .", "one!?\ntwo\nthree\n?four\nfive\n"),
+            ("abc", "A enter escape g g g i Z", "abc\nZ"),
+            (five, "j m ' 2 j ctrl-o i Z", "one\nZtwo\nthree\nfour\nfive\n"),
+            ("a\nb\nc\nd\n", "2 G 5 0 % j ctrl-o i Z", "a\nZb\nc\nd\n"),
+            ("a\n\nb\n\nc\n", "3 G 9 } ctrl-o i Z", "Za\n\nb\n\nc\n"),
+        ] {
+            let (mut m, id) = opened(was, true);
+            for key in press.split(' ') {
+                match key {
+                    _ if m.viewer_mode(id) != Some(Mode::Insert) || key.len() > 1 => drop(keys(&mut m, &[key])),
+                    _ => drop(typed(&mut m, key)),
+                }
+            }
+            assert_eq!(text(&m, id), now, "{press}");
+        }
+    }
+
+    #[test]
+    fn a_place_gone_to_by_a_click_remembers_the_typing_and_the_column() {
+        let (mut m, id) = opened("one\ntwo\nthree\nfour\n", true);
+        keys(&mut m, &["3", "G", "A"]);
+        typed(&mut m, "!");
+        m.row_go(id, 0, &mut Vec::new());
+        keys(&mut m, &["g", "i"]);
+        typed(&mut m, "?");
+        assert_eq!(text(&m, id), "one\ntwo\nthree!?\nfour\n");
+        // On its own line too.
+        keys(&mut m, &["escape", "g", "g", "$"]);
+        m.row_go(id, 0, &mut Vec::new());
+        assert_eq!(at(&m, id), (0, 0));
+        keys(&mut m, &["ctrl-o"]);
+        assert_eq!(at(&m, id), (2, 2));
+    }
+
+    /// A comment written on Visual's lines, the caret still on them, is no jump.
+    #[test]
+    fn a_comment_written_is_no_jump() {
+        let (mut m, id) = opened("one\ntwo\nthree\nfour\n", true);
+        keys(&mut m, &["3", "G", "V", "j", "g", "m"]);
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
+        m.update(Action::MarkSubmit);
+        assert_eq!((m.focused_thread(id).is_some(), at(&m, id)), (true, (14, 14)));
+        keys(&mut m, &["'", "'"]);
+        assert_eq!(at(&m, id), (0, 0));
+    }
+
+    /// The disk's text taken over one's own: a mark on a line both have stays on it.
+    #[test]
+    fn a_mark_outlives_the_disks_text_taken() {
+        let (mut m, id) = opened("one\ntwo\nthree\nfour\n", true);
+        keys(&mut m, &["3", "G", "m", "a", "g", "g", "x"]);
+        let (text, stamp) = ("new\none\ntwo\nthree\nfour\n".into(), Some([9, 9, 9]));
+        let read = Action::ViewerText { pane: id, path: PATH.into(), file: PATH.into(), text, stamp };
+        m.update(read.sent_by(Origin::System));
+        m.update(Action::ViewerConflict { pane: id, choice: caret::Choice::Theirs });
+        keys(&mut m, &["'", "a"]);
+        assert_eq!((self::text(&m, id).as_str(), line(&m, id)), ("new\none\ntwo\nthree\nfour\n", 3));
     }
 
     /// A line over several rows is one to `M`, and `zt` and `zb` show it whole.
