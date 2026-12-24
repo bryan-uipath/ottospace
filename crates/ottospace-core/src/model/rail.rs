@@ -90,15 +90,13 @@ impl Model {
     }
 
     /// The drawer is collapsed into its rail: nothing is in its place, neither the transcript, a
-    /// conversation, the new-task box, a capture's draft nor the inspector.
+    /// conversation, the new-task box nor the inspector.
     pub fn drawer_collapsed(&self) -> bool {
         // A conversation in its pane, the transcript over the left rail: not in the drawer.
         let talk = self.talk.as_ref().is_some_and(|talk| talk.open && self.talk_pane(&talk.task).is_none());
         let listen = self.listen.shown;
-        let boxed = self.compose.is_some() || self.welcome_shown();
         // The inspector in its pane: not in the drawer.
-        let elsewhere = self.bar_draft().is_some();
-        !(listen || talk || boxed || elsewhere)
+        !(listen || talk || self.compose.is_some())
     }
 
     /// The section open from the left rail, if one is: not the transcript.
@@ -142,10 +140,10 @@ impl Model {
     }
 
     /// The selected item while the drawer's place shows it: not while collapsed, nor while the
-    /// inspector, a capture's draft or the new-task box is there. What the rail lifts.
+    /// inspector or the new-task box is there. What the rail lifts.
     pub fn rail_shown(&self) -> Option<RailItem> {
-        let taken = self.inspector.is_some() || self.bar_draft().is_some();
-        let boxed = self.compose.is_some() || self.welcome_shown();
+        let taken = self.inspector.is_some();
+        let boxed = self.compose.is_some();
         let talk = self.talk.as_ref().is_some_and(|talk| talk.open);
         self.rail_selected().filter(|item| match item {
             RailItem::Transcript => self.listen.shown && !taken,
@@ -159,20 +157,15 @@ impl Model {
         self.drawer_collapsed() && (self.talk.is_some() || self.listen_item() || boxed)
     }
 
-    /// The fresh start's new-task box is in the drawer: never, there is no drawer.
-    pub fn welcome_shown(&self) -> bool {
-        false
-    }
-
     /// The user's choice of an item: the drawer shows it, open. The transcript is shown here,
     /// in this space's drawer (its source pane's tab is not brought up); a task is put in front.
-    /// The inspector closes and the new-task box's line is kept: they were in its place. A
-    /// capture's draft stays until kept or discarded. An item not on the rail: nothing.
+    /// The inspector closes and the new-task box's line is kept: they were in its place.
+    /// An item not on the rail: nothing.
     pub(super) fn rail_select(&mut self, item: RailItem, effects: &mut Vec<Effect>) {
         if !self.rail_items_of(self.space()).contains(&item) {
             return;
         }
-        if self.compose_host() == Some(super::Host::Drawer) {
+        if self.compose.is_some() {
             self.put_compose_aside();
         }
         match item {

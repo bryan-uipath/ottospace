@@ -34,9 +34,10 @@ impl Model {
     pub fn review_takes(&self, key: &str) -> bool {
         let review = self.keyboard_review().and_then(|id| self.reviews.get(&id));
         review.is_some_and(|review| {
-            matches!(key, "up" | "down" | "enter" | "space" | "j" | "k" | "]" | "[")
+            matches!(key, "up" | "down" | "enter" | "space" | "j" | "k" | "]" | "[" | "g")
                 || (key == "f" && review.bracket.is_some())
-        })
+                || (key == "escape" && (review.after_g || review.tour.at.is_some()))
+        }) || self.tour_listed(key).is_some()
     }
 
     /// The palette or a Repos row: the change of `root` (default: the checkout on show) in a
@@ -95,11 +96,17 @@ impl Model {
     }
 
     /// A key in the focused review list: ↑ ↓ (`k` `j`) move, ↵ opens the file's diff (or turns
-    /// the generated files), Space marks it done or not, `]f` `[f` open the next or previous file's.
+    /// the generated files), Space marks it done or not, `]f` `[f` open the next or previous file's;
+    /// `gt` asks for the tour or takes it, `]t` `[t` its stops, Esc ends it.
     pub(super) fn review_key(&mut self, key: &str, effects: &mut Vec<Effect>) {
         let Some(id) = self.keyboard_review() else { return };
+        let tours = self.tour_listed(key).is_some();
         let Some(review) = self.reviews.get_mut(&id) else { return };
+        review.touched = true;
+        let after_g = std::mem::replace(&mut review.after_g, key == "g");
         match (review.bracket.take(), key) {
+            (bracket, "t") if tours => self.tour_turn(id, bracket, effects),
+            (_, "escape") if !after_g => self.tour_end(id),
             (None, "]" | "[") => review.bracket = Some(key == "]"),
             (Some(forward), "f") => self.review_step(id, forward, effects),
             (_, "down" | "j" | "up" | "k") => {
@@ -140,7 +147,8 @@ impl Model {
         if !shown.contains(&pane) && !shown.iter().any(|id| self.review_shown(*id).is_some_and(|(of, _)| of == pane)) {
             return;
         }
-        let Some(review) = self.reviews.get(&pane) else { return };
+        let Some(review) = self.reviews.get_mut(&pane) else { return };
+        review.touched = true;
         if let Some(pick) = review.rows().get(row).and_then(|row| review.pick(row)) {
             self.review_turn_done(pane, &pick);
         }
@@ -210,7 +218,7 @@ impl Model {
 
     /// The review list that opened diff `id`, and its page there: not another diff of that file, beside
     /// the list too (a staged change's).
-    fn review_diff(&self, id: PaneId) -> Option<(PaneId, Pick)> {
+    pub(super) fn review_diff(&self, id: PaneId) -> Option<(PaneId, Pick)> {
         let view = self.viewers.get(&id)?;
         match self.review_shown(id)? {
             (list, Some(Pick::Brief)) => Some((list, Pick::Brief)),
@@ -351,6 +359,7 @@ impl Model {
     fn review_choose(&mut self, pane: PaneId, pick: Pick, effects: &mut Vec<Effect>) {
         let Some(Kind::Review { root }) = self.pane(pane).map(|p| p.kind.clone()) else { return };
         let Some(review) = self.reviews.get_mut(&pane) else { return };
+        review.touched = true;
         let path = match pick {
             Pick::Generated => {
                 review.open = !review.open;
@@ -455,9 +464,11 @@ impl Model {
                 None => Default::default(),
             };
             if !std::sync::Arc::ptr_eq(&review.change, &change) || review.brief != brief {
+                // The brief came later: a list not touched yet starts at it.
+                let starts = brief && !review.brief && !review.touched;
                 (review.change, review.brief) = (change, brief);
                 // The cursor stays on its file, else the first.
-                if review.selected_at(&review.rows()).is_none() {
+                if starts || review.selected_at(&review.rows()).is_none() {
                     review.selected = None;
                     review.selected = review.step(true, false);
                 }
@@ -955,15 +966,80 @@ mod tests {
         m.update(read.sent_by(Origin::System));
     }
 
+    /// What the city says of a changed file: ticked while its change is the same, and its open comments, the
+    /// pull request's not resolved and the user's own not sent.
+    #[test]
+    fn a_citys_changed_files_say_read_and_how_many_comments() {
+        use super::super::pr_comments::tests::thread;
+        let (mut m, id) = opened();
+        with_pr(&mut m);
+        let marks = |m: &Model| -> Vec<(String, (bool, usize))> {
+            let mut all: Vec<_> = m.city_reviewed(ROOT, m.review(id).unwrap().files()).into_iter().collect();
+            all.sort();
+            all
+        };
+        assert_eq!(marks(&m), []);
+        let row = |m: &Model, path: &str| m.review_pages(id).iter().find(|p| p.name() == path).unwrap().row;
+        m.update(Action::ReviewDone { pane: id, row: row(&m, "README.md") });
+        let of = m.review_pr(ROOT).unwrap();
+        let on =
+            |id, resolved| crate::pr_threads::Thread { path: "src/store.rs".into(), ..thread(id, resolved, &["?"]) };
+        let threads = vec![on("A", false), on("B", true), thread("C", false, &["elsewhere"])];
+        m.update(Action::SetPrThreads { of, threads, mine: true, brief: "# t".into() }.sent_by(Origin::System));
+        let said = |read, comments| [("README.md".to_string(), (read, 0)), ("src/store.rs".into(), (false, comments))];
+        assert_eq!(marks(&m), said(true, 1), "one resolved, one on a file not in the change");
+        m.update(Action::ReviewClick { pane: id, row: row(&m, "src/store.rs") });
+        let page = m.focused.unwrap();
+        let path = m.file_path(page).unwrap();
+        let read = Read::Diff {
+            rows: 9,
+            hunks: vec![0],
+            ends: vec![],
+            added: 3,
+            removed: 1,
+            cut: false,
+            gone: false,
+            folds: vec![],
+            moved: vec![],
+        };
+        m.update(Action::ViewerRead { pane: page, path, read }.sent_by(Origin::System));
+        m.update(Action::ViewerScrolled { pane: page, top: 0, most: 0, page: 9 }.sent_by(Origin::System));
+        for key in ["V", "c"] {
+            m.update(Action::ViewerKey { key: key.into() });
+        }
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
+        m.update(Action::MarkSubmit);
+        assert_eq!(marks(&m), said(true, 2), "the user's own too");
+        assert!(m.city_reviewed("/other", m.review(id).unwrap().files()).is_empty());
+        let own = m.diff_comments.iter_mut().find(|c| c.github.is_none()).unwrap();
+        own.to = super::super::threads::Audience::Me;
+        assert_eq!(marks(&m), said(true, 2), "one kept to themselves");
+        let own = m.diff_comments.iter_mut().find(|c| c.github.is_none()).unwrap();
+        own.base = Some("main at 0123456, not checked out".into());
+        assert_eq!(marks(&m), said(true, 1), "on another pull request's diff of that file");
+    }
+
     /// The first page is the pull request's description: opened, read, and unread again once its words change.
     #[test]
     fn a_reviews_first_page_is_its_pull_requests_brief() {
         let (mut m, id) = opened();
         assert!(m.prs_viewed().is_empty() && !m.review(id).unwrap().brief, "no pull request, no brief");
+        assert!(m.reviews_repo(&m.repos[0]), "its pull requests are read with the list alone open");
         with_pr(&mut m);
         assert_eq!(m.prs_viewed().iter().map(|of| of.number).collect::<Vec<_>>(), [7], "read with the list alone open");
         assert_eq!(m.review(id).unwrap().rows()[0], Entry::Brief);
-        assert_eq!(selected(&m, id), Some(Pick::File("README.md".into())), "the cursor stays on its file");
+        assert_eq!(selected(&m, id), Some(Pick::Brief), "nothing opened: it starts there");
+        for (keys, to) in [(&["down"][..], "src/store.rs"), (&["enter"], "README.md"), (&["down", "up"], "README.md")] {
+            let (mut touched, list) = opened();
+            for key in keys {
+                touched.update(Action::ReviewKey { key: (*key).into() });
+            }
+            if let Some(pane) = touched.focused.filter(|pane| *pane != list) {
+                touched.update(Action::Close { pane: Some(pane) });
+            }
+            with_pr(&mut touched);
+            assert_eq!(selected(&touched, list), Some(Pick::File(to.into())), "the user's: {keys:?}");
+        }
         m.update(Action::ReviewClick { pane: id, row: 0 });
         let page = m.focused.unwrap();
         let read = |m: &Model| m.review_page(page).map(|(_, page, next)| (page.pick, page.done, next.map(|n| n.pick)));
