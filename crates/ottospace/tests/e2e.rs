@@ -20925,6 +20925,29 @@ fn a_card_under_the_cover_takes_no_key_and_a_silent_page_reloads_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A conversation whose page Chromium stops painting as it is laid out (`OTTOSPACE_E2E_FRAMES_LOST`): it opens again
+/// by itself, whole, no Reload asked for. Stopped again, it is not opened a third time: Reload.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_page_chromium_stops_painting_opens_again_by_itself_once_in_chromium() {
+    let reopens = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["page_reopens"].as_u64().unwrap();
+    for (when, name) in [("once", "frames-once"), ("always", "frames-always")] {
+        let extra = [("OTTOSPACE_E2E_FRAMES_LOST".to_string(), when.to_string())];
+        let (otto, root, _) = web_started(name, &[("turn1.jsonl", said("Done."))], "", &extra);
+        otto.wait_for("it opened again", |o| (reopens(o) >= 1).then_some(()));
+        if when == "once" {
+            page_field(&otto);
+            assert!(talk_stop(&otto).is_none());
+        } else {
+            let stop = otto.wait_for("it counts as stopped", talk_stop);
+            assert_eq!((&stop["stop"], &stop["reload"]), (&json!("silent"), &json!(true)), "{stop}");
+        }
+        assert_eq!(reopens(&otto), 1, "{when}");
+        drop(otto);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
 /// Each key typed one at a time into the page's composer, its echo's time (key to the frame that
 /// shows it) by the app's own measure (`drawer.page.echo`); the transcript `turn`'s.
 fn echo_times(turn: String) -> Value {
@@ -34219,6 +34242,39 @@ fn an_agent_cli_in_a_pane_shows_in_its_checkouts_city_with_no_settings() {
     // Its pane closed: gone.
     otto.call(json!({"cmd": "close", "pane": pane}));
     otto.wait_for("no icon", |o| Some(agents(o)).filter(|a| a.as_array().is_some_and(Vec::is_empty)));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The city of a repository's own folder shows an agent at work in a worktree of it, marked as from there;
+/// the worktree's own city shows it as its own.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_repositorys_city_shows_the_agents_of_its_worktrees() {
+    let root = support::temp(&format!("ottospace-e2e-city-worktrees-{}", std::process::id()));
+    let app = root.join("repos/app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    git(&app, &["init", "-q"]);
+    std::fs::write(app.join("src/main.rs"), "x".repeat(3000)).unwrap();
+    git(&app, &["add", "-A"]);
+    git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "files"]);
+    git(&app, &["worktree", "add", "-q", "-b", "fix", "../app-fix"]);
+    let (app, fix) = (app.canonicalize().unwrap(), root.join("repos/app-fix").canonicalize().unwrap());
+    let home = user_folder("city-worktrees", &json!({"repos": [app], "restore_layout": false}).to_string());
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null")];
+    let otto = Otto::launch_with("city-worktrees", &env);
+    let agents = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["agents"].clone();
+    let one = |o: &Otto, elsewhere: bool| {
+        Some(agents(o)).filter(|a| a.as_array().is_some_and(|a| a.len() == 1) && a[0]["elsewhere"] == json!(elsewhere))
+    };
+    otto.call(json!({"cmd": "open_repo", "path": fix}));
+    otto.call(json!({"cmd": "type", "text": "/bin/bash -c 'exec -a claude sleep 120'\r"}));
+    otto.call(json!({"cmd": "new_tab"}));
+    otto.wait_for("its icon in its own city", |o| one(o, false));
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.call(json!({"cmd": "new_tab"}));
+    otto.wait_for("its icon in the repository's", |o| one(o, true));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
