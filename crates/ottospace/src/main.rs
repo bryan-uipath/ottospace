@@ -935,6 +935,8 @@ enum Mark {
     BarHeader,
     /// The Tasks rail cell's needs-you dot.
     TasksDot,
+    /// The Routines rail cell's dot: one changed since armed.
+    RoutinesDot,
     /// The meeting timeline's band, its workday marks (0 start, 1 end), now's tick, its n-th block,
     /// and the marker of blocks before (0) or after (1) it.
     Band,
@@ -6268,6 +6270,8 @@ impl Workspace {
             }),
             // The Tasks rail cell's needs-you dot (null: not drawn).
             "tasks_dot": marks.get(&Mark::TasksDot).copied().map(rect),
+            // The Routines rail cell's, while one changed since armed (null: not drawn).
+            "routines_dot": marks.get(&Mark::RoutinesDot).copied().map(rect),
             // While a pane is dragged: the pane a drop would land on and the zone of it, both
             // null over anything else. Null with no drag.
             "drag": cx.has_active_drag().then(|| serde_json::json!({
@@ -8835,7 +8839,7 @@ impl Workspace {
                     .sections()
                     .into_iter()
                     .any(|s| s.tool() && self.model.section_marked(s))
-                    .then(|| self.needs_you_dot()),
+                    .then(|| self.needs_you_dot(Mark::TasksDot)),
             )
             .child(self.controls.mark("rail:more"))
             .on_click(cx.listener(|this, _, window, cx| this.open_row_menu(MenuOf::RailTools, false, window, cx)))
@@ -8873,20 +8877,23 @@ impl Workspace {
             .children((section == Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
             .children((section == Section::Routines).then(|| self.routines_rail_mark()).flatten())
             .children((section == Section::Changes).then(|| self.changes_rail_mark()).flatten())
-            .children(self.model.section_marked(section).then(|| self.needs_you_dot()))
+            .children(self.model.section_marked(section).then(|| {
+                self.needs_you_dot(if section == Section::Routines { Mark::RoutinesDot } else { Mark::TasksDot })
+            }))
             .child(self.controls.mark(rail_id(label)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(Action::ToggleSection { section }, this.input, window, cx);
             }))
     }
 
-    /// The Tasks cell's dot while a task needs the user: at the icon's corner, as a badge's state dot.
-    fn needs_you_dot(&self) -> Div {
+    /// A cell's dot while it needs the user (`section_marked`): at the icon's corner, as a badge's
+    /// state dot. `at`: where it is noted as drawn.
+    fn needs_you_dot(&self, at: Mark) -> Div {
         // A 7-point dot centred on the 20-point icon's top right corner.
         let (top, right) = ((RAIL_CELL - 20.) / 2. - 3.5, (RAIL - 20.) / 2. - 3.5);
         let dot = div().absolute().top(px(top)).right(px(right)).size(px(7.)).rounded_full();
         let dot = dot.bg(rgb(theme::task(Group::NeedsYou))).border_1().border_color(rgb(theme::BACKGROUND));
-        dot.child(mark(&self.marks, Mark::TasksDot))
+        dot.child(mark(&self.marks, at))
     }
 
     /// The strip over the rail and the section list: the traffic lights, and room to drag the
@@ -13085,6 +13092,7 @@ impl Render for Workspace {
                     | Mark::HistoryUsage
                     | Mark::BarHeader
                     | Mark::TasksDot
+                    | Mark::RoutinesDot
                     | Mark::Tab(_)
                     | Mark::ToastCard(_)
                     | Mark::ToastClose(_)

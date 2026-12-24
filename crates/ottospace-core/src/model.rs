@@ -14812,9 +14812,14 @@ impl Model {
     }
 
     /// A left rail cell's needs-you dot: Tasks while a task needs the user, whichever section is
-    /// open, or the sidebar collapsed. The drawer's rail dots its tasks the same way.
+    /// open, or the sidebar collapsed. The drawer's rail dots its tasks the same way. Routines
+    /// while one changed since armed: it fires nothing until the user arms it again.
     pub fn section_marked(&self, section: Section) -> bool {
-        section == Section::Tasks && self.needs_you() > 0
+        match section {
+            Section::Tasks => self.needs_you() > 0,
+            Section::Routines => self.routines.any_changed(),
+            _ => false,
+        }
     }
 
     /// The section ⌘⇧L toggles (`ToggleSection`): the open one, which closes
