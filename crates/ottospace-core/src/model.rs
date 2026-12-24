@@ -7067,6 +7067,9 @@ pub struct Model {
     /// Tasks whose summary row the user folded, until their next brief is read.
     #[serde(skip)]
     briefs_folded: Vec<TaskId>,
+    /// Tasks whose brief's proof of older code the user unfolded, until their next brief is read.
+    #[serde(skip)]
+    pub(crate) old_proof_open: Vec<TaskId>,
     /// Tasks whose handoff card the user opened: it comes folded.
     #[serde(skip)]
     pub handoffs_open: Vec<TaskId>,
@@ -7755,6 +7758,7 @@ impl Default for Model {
             briefs_before: Vec::new(),
             brief_read: Vec::new(),
             briefs_folded: Vec::new(),
+            old_proof_open: Vec::new(),
             handoffs_open: Vec::new(),
             continuing: Vec::new(),
             handing: Vec::new(),

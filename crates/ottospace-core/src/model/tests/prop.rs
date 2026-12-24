@@ -3842,6 +3842,7 @@ const MAKERS: &[Make] = &[
             Act::Open { n: 3, browser: false },
             Act::Proof(1),
             Act::Proof(2),
+            Act::OldProof,
             take,
         ]);
         // Mostly the shown composer's task, whose suggestion a take may fill.
