@@ -6436,14 +6436,17 @@ impl Workspace {
             "compose_plan": self.model.compose_plan(),
             // What the box's pickers show (`project`, `place`, `agent`, `default`), or null without
             // them; and the open picker's list (`mark`, `rows`, `selected`), or null.
-            "compose_choices": self.model.compose_choices(),
+            "compose_choices": self.model.compose_choices().map(|mut choices| {
+                choices.project = self.model.project_told(choices.project);
+                choices
+            }),
             "compose_picker": self.model.picker_menu().map(ottospace_core::complete::Dropdown::told),
             // The quick note's project (⌘⇧N): the line's `#project`, else that of what was in front
             // as it opened, or the one its picker took; null untagged or closed.
-            "quick_project": self.model.quick_project(),
+            "quick_project": self.model.project_told(self.model.quick_project()),
             // The one line under the box: what ↵ does with the line as it is, then the other keys;
             // null while it is closed. The tag hint, while the box's tags' sheet shows ("?", ⌘/).
-            "compose_status": self.model.compose_status(),
+            "compose_status": self.model.compose_status_told(),
             // Images pasted in the new-task box: how many, never their names.
             "compose_images": self.model.compose_images().len(),
             "compose_hint": self.model.compose_hint(),

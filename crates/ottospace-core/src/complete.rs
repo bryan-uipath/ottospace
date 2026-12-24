@@ -62,12 +62,27 @@ pub struct Dropdown {
 }
 
 impl Dropdown {
-    /// As the socket's state gives it: a project no task is in yet with no name, the user's notes'.
+    /// As the socket's state gives it: without the projects no task is in yet, names of the user's
+    /// notes, and as if none had matched.
     pub fn told(mut self) -> Self {
-        for row in self.rows.iter_mut().filter(|r| r.kind == "project" && r.detail == crate::projects::NO_TASKS) {
-            row.name.clear();
+        let on =
+            self.selected.and_then(|at| self.rows.get(at)).filter(|row| !row.of_notes()).map(|row| row.name.clone());
+        let hid = self.rows.len();
+        self.rows.retain(|row| !row.of_notes());
+        if self.rows.len() < hid {
+            self.selected = on.and_then(|name| self.rows.iter().position(|row| row.name == name));
+            if self.rows.is_empty() && !self.typed.is_empty() {
+                self.note = Some("new project".into());
+            }
         }
         self
+    }
+}
+
+impl Row {
+    /// A project no task is in yet: its name is the user's notes' alone.
+    pub(crate) fn of_notes(&self) -> bool {
+        self.kind == "project" && self.detail == crate::projects::NO_TASKS
     }
 }
 

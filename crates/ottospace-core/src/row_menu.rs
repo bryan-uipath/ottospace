@@ -1129,7 +1129,10 @@ impl Model {
         if let Some(RowMenu { row: MenuOf::TaskProject(id), selected, .. }) = &menu {
             if let Some(at) = index.or(*selected) {
                 let name = at.checked_sub(1).and_then(|at| self.project_picks().into_iter().nth(at));
-                self.tasks.set_project(*id, name);
+                // A client's pick would put a name of the notes' in the state.
+                if self.by_user || self.project_told(name.clone()) == name {
+                    self.tasks.set_project(*id, name);
+                }
             }
             return;
         }

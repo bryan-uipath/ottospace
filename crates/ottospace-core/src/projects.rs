@@ -244,8 +244,8 @@ impl Projects {
     }
 }
 
-/// What the `#` picker says of a project of the notes no task is in yet. The socket's state leaves
-/// its name out: it is the user's notes'.
+/// What the `#` picker says of a project of the notes no task is in yet. Its name is the user's
+/// notes': never in the socket's state, nor a client's to pick (`Row::of_notes`).
 pub const NO_TASKS: &str = "no tasks";
 
 /// A task open under a project, and the group it is in.
@@ -305,6 +305,19 @@ impl crate::model::Model {
         };
         let headings = self.project_headings().into_iter();
         headings.flat_map(|(group, rows)| rows.into_iter().map(move |p| row(group, p))).collect()
+    }
+
+    /// `project` as the socket's state gives a choice of it: none while only the notes name it. One typed
+    /// in the box's line is given as it is: the line is in the state, and none would say the notes have it.
+    pub fn project_told(&self, project: Option<String>) -> Option<String> {
+        let same = |name: &str, other: &str| name.to_lowercase() == other.to_lowercase();
+        let noted = |name: &str| {
+            let mut all = self.projects.listed.iter().chain(&self.projects.areas);
+            all.any(|p| same(crate::focus::project_name(&p.path), name))
+        };
+        let of_task = |name: &str| self.tasks.projects().into_iter().any(|p| same(p, name));
+        let typed = self.compose_line().and_then(|line| self.draft(line).project);
+        project.filter(|name| typed.as_ref() == Some(name) || of_task(name) || !noted(name))
     }
 
     fn project_focused(&self, project: &Project) -> bool {
@@ -734,7 +747,62 @@ mod tests {
         assert_eq!(m.compose_choices().and_then(|c| c.project).as_deref(), Some("Q4 plans"));
         m.update(Action::ComposePicker { mark: Some('#') });
         let names: Vec<String> = m.picker_menu().unwrap().told().rows.into_iter().map(|row| row.name).collect();
-        assert_eq!(names, ["no project", "atlas", ""]);
+        assert_eq!(names, ["no project", "atlas"]);
+    }
+
+    /// Security review: a project only the notes name reaches no client: not in a list, the line under the
+    /// box or a choice, nor by typing its letters, taking its row, or giving it to a task.
+    #[test]
+    fn a_name_only_the_notes_have_reaches_no_client() {
+        use crate::model::{Action, Model, Origin, Section};
+        use crate::tasks::State;
+        let fresh = || {
+            let mut m = Model::default();
+            let listed = vec![project("/n/projects/launch.md", "Launch", 1)];
+            m.update(Action::SetProjects { on: true, listed, areas: Vec::new() }.sent_by(Origin::System));
+            m
+        };
+        let told = |m: &Model| (m.dropdown().map(|menu| menu.told()), m.compose_status_told());
+        // A client's own line: the letters of a hidden name and of none give the same.
+        let typed = |text: &str| {
+            let mut m = fresh();
+            m.update(Action::OpenCompose { text: text.into() }.sent_by(Origin::Socket));
+            let (menu, status) = told(&m);
+            let menu = menu.map(|menu| (menu.rows, menu.selected, menu.note));
+            (menu, status, m.dropdown().map(|menu| menu.rows.len()))
+        };
+        assert_eq!(typed("#l"), typed("#z"));
+        // One typed whole is told as typed, whether the notes have it or not.
+        for name in ["launch", "zebra"] {
+            let mut m = fresh();
+            m.update(Action::OpenCompose { text: format!("x #{name} ") }.sent_by(Origin::Socket));
+            let project = m.compose_choices().and_then(|choices| choices.project);
+            assert_eq!(m.project_told(project).as_deref(), Some(name));
+        }
+        // The user's own list shows it; a client that takes the row under their keys gets nothing.
+        let mut m = fresh();
+        m.update(Action::OpenCompose { text: "#l".into() });
+        assert_eq!(m.dropdown().unwrap().rows[0].name, "launch");
+        let (menu, status) = told(&m);
+        assert!(menu.unwrap().rows.is_empty() && !status.unwrap().contains("launch"));
+        m.update(Action::ComposeAccept { index: 0 }.sent_by(Origin::Socket));
+        assert_eq!(m.compose_line().map(String::as_str), Some("#l"));
+        // Picked by the user: the state does not say it until a task has it.
+        let mut m = fresh();
+        m.update(Action::ProjectNewTask { path: "/n/projects/launch.md".into() });
+        let picked = m.compose_choices().and_then(|choices| choices.project);
+        assert_eq!((picked.as_deref(), m.project_told(picked.clone())), (Some("launch"), None));
+        // A task's Set project…: a client's pick of it does nothing.
+        let mut m = fresh();
+        let id = m.tasks.add("task".into(), 2, State::Running);
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        let open = Action::RowMenu { row: crate::row_menu::MenuOf::TaskProject(id), dots: None, keys: false };
+        m.update(open.clone().sent_by(Origin::Socket));
+        m.update(Action::RowMenuChoose { index: Some(1) }.sent_by(Origin::Socket));
+        assert_eq!(m.tasks.get(id).unwrap().project, None);
+        m.update(open);
+        m.update(Action::RowMenuChoose { index: Some(1) });
+        assert_eq!(m.tasks.get(id).unwrap().project.as_deref(), Some("launch"));
     }
 
     #[test]

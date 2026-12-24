@@ -14076,9 +14076,10 @@ impl Model {
         }
         // Only a name its picker lists.
         let listed = |name: &String| {
-            self.picker_rows(mark)
-                .iter()
-                .any(|row| row.name == *name && !matches!(row.kind, pickers::NONE | pickers::PLACE))
+            self.picker_rows(mark).iter().any(|row| {
+                let theirs = !self.by_user && row.of_notes();
+                row.name == *name && !matches!(row.kind, pickers::NONE | pickers::PLACE) && !theirs
+            })
         };
         if name.as_ref().is_some_and(|name| !listed(name)) {
             return;
@@ -14234,6 +14235,16 @@ impl Model {
         Some(Plan { agent, starts, dir, branch })
     }
 
+    /// `compose_status` as the socket's state gives it: with no name of the notes' alone (`Row::of_notes`).
+    pub fn compose_status_told(&self) -> Option<String> {
+        let menu = self.picker_menu().or_else(|| self.dropdown());
+        let on = menu.as_ref().and_then(|menu| menu.rows.get(menu.selected?));
+        match on.is_some_and(Row::of_notes) {
+            true => Some("↵ takes it · Esc closes the list".into()),
+            false => self.compose_status(),
+        }
+    }
+
     /// The one line under the box: what ↵ does with the line as it is, then the other keys. `None`:
     /// the box is closed. `↵ start · ⌘⇧↵ later · ⌃G editor · Esc`, `↵ takes >app · Esc closes the list`,
     /// `↵ file for later · ⌘↵ start now · Esc`.
@@ -14362,8 +14373,10 @@ impl Model {
             }
         }
         projects.sort_by_key(|(count, name)| (std::cmp::Reverse(*count), name.to_lowercase()));
-        // Then the notes' own with no task yet, in the section's order.
-        for project in self.project_headings().into_iter().flat_map(|(_, rows)| rows) {
+        // Then the notes' own with no task yet, in the section's order: not for a line a client wrote,
+        // which would find their names by typing.
+        let notes = !(self.compose.is_some() && (self.compose_theirs || self.compose_picked.theirs));
+        for project in self.project_headings().into_iter().filter(|_| notes).flat_map(|(_, rows)| rows) {
             let name = crate::focus::project_name(&project.path);
             if !projects.iter().any(|(_, seen)| seen.to_lowercase() == name.to_lowercase()) {
                 projects.push((0, name));
@@ -14546,7 +14559,7 @@ impl Model {
             return self.picker_take(index, effects);
         }
         let Some(menu) = self.dropdown().filter(|menu| !menu.stale) else { return };
-        let Some(row) = menu.rows.get(index) else { return };
+        let Some(row) = menu.rows.get(index).filter(|row| self.by_user || !row.of_notes()) else { return };
         let Some((word, text)) = self.taking(index) else {
             self.compose_note = Some("no room in the line for that name".into());
             return;
