@@ -132,6 +132,12 @@ impl Otto {
         }
     }
 
+    /// Waits until every task is in its file: they are written on a thread of their own.
+    fn tasks_on_disk(&self) {
+        let saves = |o: &Self| o.call(json!({"cmd": "state"}))["counts"]["task_saves"].clone();
+        self.wait_for("the tasks' files", |o| (saves(o) == 0).then_some(()));
+    }
+
     /// Drawn bounds `[x, y, w, h]` of every pane in `ids`, once all are laid out.
     /// On timeout the panic shows the last state, so a failure explains itself.
     fn bounds(&self, ids: &[u64]) -> Vec<[f64; 4]> {
@@ -157,11 +163,22 @@ impl Otto {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
+
+    /// Before the kill: the tasks still being written reach their files, for the test's next run.
+    /// An app that is gone, or does not answer, is not waited for.
+    fn last_saves(&self) {
+        let saving = || Some(support::ask(&self.socket, r#"{"cmd":"state"}"#)?["counts"]["task_saves"].as_u64()? > 0);
+        let start = Instant::now();
+        while !std::thread::panicking() && start.elapsed() < TIMEOUT && saving() == Some(true) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 impl Drop for Otto {
     fn drop(&mut self) {
         support::exiting(self.child.id());
+        self.last_saves();
         let _ = self.child.kill();
         let _ = self.child.wait();
         // A killed app removes nothing: its socket, the lock beside it, a trace it dumped, the
@@ -6162,6 +6179,34 @@ fn the_key_reference_lists_what_is_not_known_and_folds_what_is() {
     assert_eq!(groups(&list)[0], "list", "{list}");
 }
 
+/// A disk that does not answer holds no one up: the app runs on, and the task's newest is in its
+/// file once it answers.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_slow_disk_holds_no_task_up() {
+    let home = user_folder("tasks-slow", r#"{"repos": [], "restore_layout": false}"#);
+    let otto = Otto::launch_with("tasks-slow", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    // The draft the task is written to is a pipe: its open waits for a reader, as a hung disk would.
+    std::fs::create_dir_all(home.join("tasks")).unwrap();
+    let draft = home.join(format!("tasks/.1.json.{}.tmp", otto.child.id()));
+    assert!(Command::new("/usr/bin/mkfifo").arg(&draft).status().unwrap().success());
+    otto.call(json!({"cmd": "task_add", "title": "first"}));
+    let start = Instant::now();
+    for n in 0..10 {
+        otto.call(json!({"cmd": "task_rename", "id": 1, "name": format!("renamed {n}")}));
+    }
+    let took = start.elapsed();
+    assert_eq!(state(&otto)["counts"]["task_saves"], 1, "still held");
+    assert!(took < Duration::from_secs(3), "{took:?}");
+    assert!(!home.join("tasks/1.json").exists());
+    // Read, the held write ends, and the newest follows.
+    assert!(std::fs::read_to_string(&draft).unwrap().contains("first"));
+    otto.tasks_on_disk();
+    let kept = std::fs::read_to_string(home.join("tasks/1.json")).unwrap();
+    assert!(kept.contains("renamed 9"), "{kept}");
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn tasks_are_kept_between_runs() {
@@ -6181,6 +6226,7 @@ fn tasks_are_kept_between_runs() {
         otto.call(json!({"cmd": "task_add", "title": "later", "state": "needs_you"}));
         otto.call(json!({"cmd": "task_hold", "id": 2}));
         otto.call(json!({"cmd": "task_snooze", "id": 3, "seconds": 3600}));
+        otto.tasks_on_disk();
         // One file a task, written as it changes. The tab is not kept: it ends with the run.
         let file: Value = serde_json::from_str(&std::fs::read_to_string(home.join("tasks/1.json")).unwrap()).unwrap();
         assert_eq!(
@@ -6208,6 +6254,7 @@ fn tasks_are_kept_between_runs() {
     assert!(std::fs::read_to_string(home.join("tasks/9.json")).unwrap().contains("half written"));
     // The file is the user's alone.
     use std::os::unix::fs::PermissionsExt;
+    otto.tasks_on_disk();
     assert_eq!(std::fs::metadata(home.join("tasks/10.json")).unwrap().permissions().mode() & 0o777, 0o600);
     // A title too long to read back is refused. The start-up notice outlives a later request.
     let long = otto.raw(&json!({"cmd": "task_add", "title": "x".repeat(501)}).to_string());
@@ -6248,6 +6295,7 @@ fn settings_choose_the_font_the_repos_and_the_tasks_folder() {
     assert_eq!(state["state"]["repos"][0]["name"], "app");
     assert_eq!(state["notice"], Value::Null);
     otto.call(json!({"cmd": "task_add", "title": "kept elsewhere"}));
+    otto.tasks_on_disk();
     assert!(home.join("elsewhere/1.json").is_file(), "a relative tasks folder is inside the user's folder");
     drop(otto);
 
@@ -8481,6 +8529,7 @@ fn files_dropped_on_the_new_task_box_and_what_is_pointed_at_go_into_the_line() {
     assert_eq!((reply["mode"].as_str(), task["title"].as_str()), (Some("normal"), Some("compare")));
     // The state has what tells the pane apart; the task's file keeps its name and id only.
     assert!(task["refs"][1]["cwd"].is_string(), "{}", task["refs"][1]);
+    otto.tasks_on_disk();
     let kept: Value = serde_json::from_str(&std::fs::read_to_string(home.join("tasks/3.json")).unwrap()).unwrap();
     assert_eq!(kept["refs"][0], json!({"kind": "tab", "name": "Tab 1", "id": task["refs"][0]["id"]}));
     assert_eq!(kept["refs"][1], json!({"kind": "pane", "name": pane_name, "id": 1}));
@@ -11128,6 +11177,7 @@ fn a_pane_is_captured_annotated_and_becomes_a_task_with_a_brief() {
     assert_eq!(names_in(&kept).as_deref(), Some(&files.map(String::from)[..]));
     assert!(files.iter().all(|file| mode_of(&kept.join(file)) == 0o600) && mode_of(&kept) == 0o700);
     assert!(std::fs::read(kept.join("1.annotated.png")).unwrap().starts_with(b"\x89PNG"));
+    otto.tasks_on_disk();
     assert!(
         names_in(&home.join("tasks")).is_some_and(|names| names == ["1.json"]),
         "only the task is in the tasks folder"
@@ -13454,6 +13504,7 @@ fn tasks_show_by_state_or_project_with_time_tokens_a_footer_and_a_card() {
     );
     assert!(card["started"].is_string() && card["agent_time"].is_string(), "{card}");
     assert_eq!((&card["workspace"], &card["context"]), (&json!("0 tabs · 0 panes"), &json!(61_000)));
+    otto.tasks_on_disk();
     let file: Value = serde_json::from_str(&std::fs::read_to_string(home.join("tasks/1.json")).unwrap()).unwrap();
     assert_eq!(file["work"][0]["tokens"].as_array().map(Vec::len), Some(3), "kept in the task's file");
     // Nothing of the made-up conversation is in what the app says.

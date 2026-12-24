@@ -349,6 +349,8 @@ Design note: `docs/ai/attention/plan.md`.
     Null outside a test run.
   - State field `counts.cell_art`: terminal cells drawn as shapes (box drawing, blocks), each frame's
     added up. Null outside a test run, as all of `counts`.
+  - State field `counts.task_saves`: tasks whose files are behind the state (`task_store.rs`: written on a thread).
+    A test waits for it before it reads a task's file (`Otto::tasks_on_disk`).
   - State field `clone`: the clone dialog (From GitHub… of the Repos section's +) while open, its `rows`
     (`owner/name`), `selected`, `destination` (in full) and `said`; and the clone on its way (`repo`,
     `dest`, gh's last `line`, `cancelled`). `counts.folder_picks` counts Local folder…'s folder pickers
