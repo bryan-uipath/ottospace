@@ -544,6 +544,7 @@ impl Workspace {
             ("talk", "brief-toggle") => brief(ottospace_core::summary::Act::Toggle),
             ("talk", "handoff-toggle") => task.map(|id| Action::HandoffFold { id }),
             ("talk", "handoff-continue") => task.map(|id| Action::HandoffContinue { id, agent: None }),
+            ("talk", "old-proof") => brief(ottospace_core::summary::Act::OldProof),
             ("talk", "brief-copy") => brief(ottospace_core::summary::Act::Copy),
             ("talk", "brief-refresh") => brief(ottospace_core::summary::Act::Refresh),
             ("talk", link) if let Some(n) = link.strip_prefix("suggest:") => {

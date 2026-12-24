@@ -364,7 +364,8 @@ body.box .composer:not(:has(.collapsed)) { padding: 12px; border-radius: 12px; }
 .c8-proof { padding: 0 12px 6px; }
 .shelf .label { font-size: 11px; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .shelf .snippet { margin: 0; padding: 6px 8px; border-radius: 6px; background: var(--overlay); font: 11px var(--mono); white-space: pre-wrap; color: var(--fg-2); }
-.shelf .stale { font-size: 11px; color: var(--muted); }
+.shelf .stale { align-self: flex-start; font-size: 11px; color: var(--muted); cursor: pointer; }
+.shelf .stale:hover { color: var(--fg-2); }
 .shelf .olds { display: flex; flex-wrap: wrap; gap: 6px; }
 .shelf .old { display: inline-flex; align-items: center; gap: 6px; max-width: 360px; padding: 2px 7px; border: 1px solid var(--border-2); border-radius: 5px; cursor: pointer; }
 .shelf .old:hover { background: var(--overlay); }

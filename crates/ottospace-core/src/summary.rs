@@ -48,6 +48,8 @@ pub enum Act {
     Take(Option<usize>),
     /// Its shelf's piece `n` (`evidence::shelf`), in a pane beside.
     Proof(u32),
+    /// Unfold its pieces of older code from their one line, or fold them again.
+    OldProof,
 }
 
 pub(crate) const USERS_ALONE: &str =

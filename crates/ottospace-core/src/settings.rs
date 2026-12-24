@@ -226,6 +226,12 @@ pub struct Settings {
     /// Four at most. A click opens the app and fills the rail's display with its front window.
     #[serde(default)]
     pub rail_apps: Vec<String>,
+    /// Whether the side rail's code view lists a change's files as a tree (default) or, `false`, a list.
+    #[serde(default)]
+    pub rail_tree: Option<bool>,
+    /// Whether the side rail's code view shows the code city (default); `false`, the files and their diffs alone.
+    #[serde(default)]
+    pub rail_city: Option<bool>,
     /// Where each app's windows go on the side rail's display (`side_rail` flag), by bundle id, else name: `rank`, its
     /// windows' roles, the highest first (it takes the big area while open), and `big`, that area's width as a share of
     /// the display. Set from the panel of the app's icon on the rail.
@@ -1303,6 +1309,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         desktop_arrange: _,
         // Told to the core again on each good read.
         rail_apps: _,
+        rail_tree: _,
+        rail_city: _,
         // Told to the core again on each good read.
         window_layouts: _,
         // Told to the core again on each good read.

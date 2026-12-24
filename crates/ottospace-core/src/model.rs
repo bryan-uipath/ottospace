@@ -2200,7 +2200,10 @@ pub enum Action {
     MarkBackspace,
     /// Keep the typed name.
     MarkSubmit,
+    /// Esc: a conversation the name's keys came from has them back.
     MarkCancel,
+    /// A press outside the field: as `MarkCancel`, but the keyboard goes where the press says.
+    MarkLeave,
     /// `MarkEdit` for the selected row, if it is a mark.
     ListMarkEdit {
         field: marks::Field,
@@ -4557,6 +4560,7 @@ impl Action {
             | Action::MarkBackspace
             | Action::MarkSubmit
             | Action::MarkCancel
+            | Action::MarkLeave
             | Action::ListReorder { .. }
             | Action::CaptureFacts { .. }
             | Action::CaptureContent { .. }
@@ -5103,6 +5107,7 @@ impl Action {
             | Action::MarkBackspace
             | Action::MarkSubmit
             | Action::MarkCancel
+            | Action::MarkLeave
             | Action::ListMarkEdit { .. }
             | Action::ListReorder { .. }
             | Action::ListUndo
@@ -5869,6 +5874,19 @@ pub enum Effect {
     Surge {
         over: crate::ax::Frame,
         windows: Vec<crate::ax::Frame>,
+    },
+    /// The rail's diff at row `row`, as shown, from the top.
+    RailScroll {
+        row: u32,
+    },
+    /// The rail's diff moves by this many rows: some above folded or opened.
+    RailShift {
+        by: i64,
+    },
+    /// Write how the rail's code backdrop shows a change (`rail_tree`, `rail_city`).
+    SaveRailReading {
+        tree: bool,
+        city: bool,
     },
     /// Write the apps pinned to the side rail (`rail_apps`).
     SaveRailApps {
@@ -6709,6 +6727,7 @@ pub mod focus;
 pub mod inspector_pane;
 pub mod pane_record;
 pub mod rail;
+pub mod rail_review;
 pub mod remote;
 pub mod remote_agents;
 pub mod remote_brief;
@@ -7081,6 +7100,9 @@ pub struct Model {
     /// Tasks whose summary row the user folded, until their next brief is read.
     #[serde(skip)]
     briefs_folded: Vec<TaskId>,
+    /// Tasks whose brief's proof of older code the user unfolded, until their next brief is read.
+    #[serde(skip)]
+    pub(crate) old_proof_open: Vec<TaskId>,
     /// Tasks whose handoff card the user opened: it comes folded.
     #[serde(skip)]
     pub handoffs_open: Vec<TaskId>,
@@ -7194,6 +7216,9 @@ pub struct Model {
     /// The conversation the key reference was opened over, with the keyboard: closing it gives it back.
     #[serde(skip)]
     keys_over_talk: Option<Subject>,
+    /// The conversation a row menu's Rename took the keyboard from: ↵ or Esc gives it back.
+    #[serde(skip)]
+    pub(crate) rename_over_talk: Option<Subject>,
     /// The apps found installed and the bundles running, as the shell last said (`SetInstalled`).
     #[serde(skip)]
     pub(crate) installed: (Vec<Installed>, Vec<String>),
@@ -7772,6 +7797,7 @@ impl Default for Model {
             briefs_before: Vec::new(),
             brief_read: Vec::new(),
             briefs_folded: Vec::new(),
+            old_proof_open: Vec::new(),
             handoffs_open: Vec::new(),
             continuing: Vec::new(),
             handing: Vec::new(),
@@ -7810,6 +7836,7 @@ impl Default for Model {
             inspector: None,
             palette_over_talk: false,
             keys_over_talk: None,
+            rename_over_talk: None,
             installed: (Vec::new(), Vec::new()),
             confirm: None,
             clip: None,
@@ -8606,6 +8633,7 @@ impl Model {
             | Action::MarkType { .. }
             | Action::MarkBackspace
             | Action::MarkCancel
+            | Action::MarkLeave
             | Action::MarkPrefix
             | Action::MarkEdit { .. }
                 if matches!(self.mark_input, Some(MarkInput::Workbook { .. })) =>
@@ -8620,6 +8648,7 @@ impl Model {
             | Action::MarkType { .. }
             | Action::MarkBackspace
             | Action::MarkCancel
+            | Action::MarkLeave
             | Action::MarkPrefix
             | Action::MarkEdit { .. }
                 if matches!(self.mark_input, Some(MarkInput::Tab { .. })) =>
@@ -8631,6 +8660,7 @@ impl Model {
             | Action::MarkType { .. }
             | Action::MarkBackspace
             | Action::MarkCancel
+            | Action::MarkLeave
             | Action::MarkPrefix
             | Action::MarkEdit { .. }
                 if matches!(self.mark_input, Some(MarkInput::Task { .. })) =>
@@ -8688,6 +8718,7 @@ impl Model {
             | Action::MarkType { .. }
             | Action::MarkBackspace
             | Action::MarkCancel
+            | Action::MarkLeave
             | Action::MarkPrefix
             | Action::MarkEdit { .. }
                 if matches!(self.mark_input, Some(MarkInput::Address { .. })) =>
@@ -8699,6 +8730,7 @@ impl Model {
             | Action::MarkType { .. }
             | Action::MarkBackspace
             | Action::MarkCancel
+            | Action::MarkLeave
             | Action::MarkPrefix
             | Action::MarkEdit { .. }
                 if matches!(self.mark_input, Some(MarkInput::Comment { .. })) =>
@@ -8733,6 +8765,7 @@ impl Model {
             | Action::MarkType { .. }
             | Action::MarkBackspace
             | Action::MarkCancel
+            | Action::MarkLeave
             | Action::MarkPrefix
             | Action::MarkEdit { .. }
                 if matches!(self.mark_input, Some(MarkInput::Worktree { .. })) =>
@@ -9430,6 +9463,10 @@ impl Model {
         self.settle_row_menu();
         self.settle_tab_name();
         self.settle_task_name();
+        // The name's typing ended another way (a click elsewhere): the keyboard is not given back.
+        if self.mark_input.is_none() {
+            self.rename_over_talk = None;
+        }
         self.settle_web_address();
         self.settle_opened_behind();
         self.settle_pr_threads();
@@ -9447,6 +9484,7 @@ impl Model {
         // After the overlays: an opened sidebar's list takes the keyboard, a viewer's count goes.
         self.settle_viewers(&mut effects);
         self.settle_folds(&mut effects);
+        self.settle_rail();
         self.settle_explorers(&mut effects);
         self.settle_reviews();
         self.settle_briefs();
@@ -9563,6 +9601,7 @@ impl Model {
                 | Action::MarkBackspace
                 | Action::MarkSubmit
                 | Action::MarkCancel
+                | Action::MarkLeave
                 | Action::AppWheel { .. }
         );
         // A name being typed is a text field: an edit of it is the wait's own, too.
@@ -11875,8 +11914,15 @@ impl Model {
             }
             Action::MarkType { text } => self.mark_type(&text, effects),
             Action::MarkBackspace => self.mark_backspace(),
-            Action::MarkSubmit => self.mark_submit(effects),
-            Action::MarkCancel => self.mark_input = None,
+            Action::MarkSubmit => {
+                self.mark_submit(effects);
+                self.rename_closed(effects);
+            }
+            Action::MarkCancel => {
+                self.mark_input = None;
+                self.rename_closed(effects);
+            }
+            Action::MarkLeave => self.mark_input = None,
             Action::ListMarkEdit { field } => {
                 if let Some(id) = self.selected_mark() {
                     self.mark_edit(id, field);
@@ -13605,9 +13651,19 @@ impl Model {
     }
 
     /// The key reference closed: the keyboard goes back into the conversation it was taken from.
-    /// Only the same conversation, and not under a transcript shown since (it holds the drawer).
     fn keys_closed(&mut self, effects: &mut Vec<Effect>) {
         let over = self.keys_over_talk.take();
+        self.talk_keys_back(over, effects);
+    }
+
+    /// A name typed from a row's menu is kept or not: the keyboard goes back as well.
+    fn rename_closed(&mut self, effects: &mut Vec<Effect>) {
+        let over = self.rename_over_talk.take_if(|_| self.mark_input.is_none());
+        self.talk_keys_back(over, effects);
+    }
+
+    /// Only the same conversation, and not under a transcript shown since (it holds the drawer).
+    fn talk_keys_back(&mut self, over: Option<Subject>, effects: &mut Vec<Effect>) {
         if over.is_some() && over.as_ref() == self.talk.as_ref().map(|talk| &talk.task) && !self.listen.shown {
             self.talk_keys(true, effects);
         }
@@ -13644,9 +13700,11 @@ impl Model {
     }
 
     /// The keyboard goes into the open conversation, if its agent runs, or leaves it.
-    fn talk_keys(&mut self, on: bool, effects: &mut Vec<Effect>) {
+    pub(crate) fn talk_keys(&mut self, on: bool, effects: &mut Vec<Effect>) {
         let Some(talk) = &self.talk else { return };
         let on = on && self.talk_writable(&talk.task) && self.annotated().is_none() && self.bug.is_none();
+        // A client's ⌘L takes no keys from a name being typed: ⌘↵ would act on the conversation.
+        let on = on && self.mark_input.is_none();
         if on {
             self.leave(effects);
             self.list = None;
@@ -17074,6 +17132,7 @@ impl Model {
             self.listen.mic = started.transcribe_mic.unwrap_or(true);
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
             self.side_rail.pin_apps(&started.rail_apps);
+            self.side_rail.read_as(started);
             self.side_rail.layouts = crate::window_layout::read(started.window_layouts.as_ref());
             self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
@@ -17129,6 +17188,7 @@ impl Model {
         self.agent.public_only = settings.web_go_loopback == Some(false);
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
         self.side_rail.pin_apps(&settings.rail_apps);
+        self.side_rail.read_as(&settings);
         self.side_rail.layouts = crate::window_layout::read(settings.window_layouts.as_ref());
         self.desktop.grants = desktop::grants_read(settings.desktop_grants.as_ref());
         // The models are read only at start (`agent_models`).
@@ -18367,6 +18427,7 @@ mod tests {
         Action::MarkBackspace,
         Action::MarkSubmit,
         Action::MarkCancel,
+        Action::MarkLeave,
         Action::ListMarkEdit { .. },
         Action::ListReorder { .. },
         Action::CaptureStart { .. },
@@ -19067,6 +19128,7 @@ mod tests {
             Action::MarkBackspace,
             Action::MarkSubmit,
             Action::MarkCancel,
+            Action::MarkLeave,
             Action::ListMarkEdit { field: marks::Field::Key },
             Action::ListReorder { delta: 1 },
             Action::CaptureStart { pane: None, draft: text(), word: text(), facts: Vec::new(), images: true },

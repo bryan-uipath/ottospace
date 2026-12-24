@@ -1,0 +1,23 @@
+# Rename from a task's row while its own conversation has the keyboard (its row clicked, its agent
+# started): the row's menu, Rename, the name typed (before the fix, nothing opened), then ↵.
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"task_new","line":"hi, can you look into why the made-up snooze button loses focus"}
+{"section":"tasks"}
+{"settle":300}
+{"click":"bar:pin"}
+{"click":"task:1","at":[0.3,0.3]}
+{"settle":1000}
+{"click":"talk:talk-start"}
+{"until":"mode","is":"talk"}
+{"settle":1500}
+{"click":"task:1","at":[0.5,0.3],"button":"right"}
+{"settle":300}
+{"shot":"menu"}
+{"click":"row-menu:0","at":[0.1,0.2]}
+{"settle":300}
+{"keys_typed":"Snooze focus"}
+{"settle":900}
+{"shot":"typing"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":900}
+{"shot":"renamed"}

@@ -1252,6 +1252,8 @@ fn a_hosted_window_is_captured_with_the_part_of_its_tree_under_the_circle() {
             ("OTTOSPACE_HOST_ONLY", &canary.child.id().to_string()),
             ("OTTOSPACE_RETURN_KEY", "f19"),
             ("OTTOSPACE_HOME", home.to_str().expect("a plain path")),
+            // Its page draws the task's box: without one, ↵ starts nothing.
+            ("OTTOSPACE_E2E_WEB", "1"),
         ],
     );
     let state = || otto.call(json!({"cmd": "state"}));
