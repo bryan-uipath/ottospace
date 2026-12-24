@@ -601,6 +601,9 @@ Design note: `docs/ai/attention/plan.md`.
   (`pane`, null the drawer's; `stop`: `webrtc`, `crashed` or `silent`; `reload`; `end`), never its address.
 - `OTTOSPACE_E2E_PAGE_HOLD` (a file, read only under `OTTOSPACE_E2E`): the conversation's page is not opened while
   it exists, for what stands in its place: `drawer.page.loading` after 1 s, a `silent` stop after 10 s.
+- `OTTOSPACE_E2E_FRAMES_LOST` (`once` or `always`, read only under `OTTOSPACE_E2E`): a conversation's page paints no
+  more once laid out, as when Chromium stops painting it; `once`: but one opened again. Such a page opens
+  again by itself after 2 s, once (`counts.page_reopens`, test runs only; the event log's `page_lost`), then stops as `silent`.
 - `scripts/typing-latency --loaded --no-record` measures New Task script delivery, DOM updates,
   animation callback and Chromium paint.
 - `scripts/chat-latency --bin <web bundle>` times the conversation page
