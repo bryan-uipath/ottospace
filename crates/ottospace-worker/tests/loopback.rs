@@ -1291,4 +1291,38 @@ fn a_moved_tasks_work_lands_in_its_own_worktree() {
     // The same `Start` again is the same job.
     conn.send(&start(Some(work)));
     conn.until(|m| matches!(m, ToMain::Accepted { .. }), 10);
+
+    // Back: only once its agent has ended, and only to a main that has some of its commits.
+    let fetch = |commits: &[&String]| ToWorker::Fetch {
+        job: job.clone(),
+        ask: 7,
+        commits: commits.iter().map(|commit| commit.to_string()).collect(),
+    };
+    let kept = |conn: &mut Conn, said: &str| {
+        conn.until(|m| matches!(m, ToMain::Kept { ask: 7, why, .. } if why.contains(said)), 20);
+    };
+    conn.send(&fetch(&[&head]));
+    kept(&mut conn, "still runs");
+    conn.send(&ToWorker::Stop { job: job.clone() });
+    conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
+    git(&made, &["commit", "-q", "-a", "-m", "theirs"]);
+    let theirs = git(&made, &["rev-parse", "HEAD"]);
+    conn.send(&fetch(&[&"0".repeat(40)]));
+    kept(&mut conn, "none of its commits");
+    conn.send(&fetch(&[&head]));
+    let seen = conn.until(|m| matches!(m, ToMain::Part { n: 0, last: true, .. }), 20);
+    let [.., ToMain::Work { ask: 7, commit, head: at, commits: 1, files: 1, .. }, ToMain::Part { data, .. }] =
+        &seen[..]
+    else {
+        panic!("{seen:?}")
+    };
+    assert_eq!(*at, theirs);
+    conn.send(&ToWorker::Got { job: job.clone(), n: 0 });
+    let mut index = Command::new("git");
+    index.arg("-C").arg(&mac).args(["index-pack", "--stdin", "--fix-thin", "--strict"]);
+    let mut index = index.stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    index.stdin.take().unwrap().write_all(&STANDARD.decode(data).unwrap()).unwrap();
+    assert!(index.wait().unwrap().success());
+    assert_eq!(git(&mac, &["diff", "--name-only", &theirs, commit]), "new.txt");
+    assert_eq!(git(&made, &["status", "--porcelain"]), "?? new.txt", "it stays there as it was");
 }

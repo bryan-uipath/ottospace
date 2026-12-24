@@ -216,26 +216,22 @@ impl Workspace {
                 let model = launch.model.clone().unwrap_or_else(|| launch.runner.name().to_string());
                 (command, launch.runner.spec().chooses_session().then_some((launch.runner, session)), model)
             }
-            Start::Resume { runner, session, model, effort } => {
+            Start::Resume { runner, session, model, effort, .. } => {
                 // Where the session started: the core checked its words, this checks where it leads.
                 let own = task.and_then(|id| self.model.tasks.get(id)).and_then(|task| task.repo.as_deref());
                 if let Some(dir) = cwd.filter(|dir| Some(*dir) != own) {
                     self.resumes_in(task, dir)?;
                 }
+                let mut added = resumed(
+                    task.is_some(),
+                    task.and_then(|id| self.model.task_instructions(id)).as_deref(),
+                    *runner,
+                    server.as_ref(),
+                );
+                added.extend(start.mode_args());
                 (
-                    agents::resume(
-                        *runner,
-                        session,
-                        model.as_deref(),
-                        effort.as_deref(),
-                        resumed(
-                            task.is_some(),
-                            task.and_then(|id| self.model.task_instructions(id)).as_deref(),
-                            *runner,
-                            server.as_ref(),
-                        ),
-                    )
-                    .ok_or("no command for this session")?,
+                    agents::resume(*runner, session, model.as_deref(), effort.as_deref(), added)
+                        .ok_or("no command for this session")?,
                     None,
                     model.clone().unwrap_or_else(|| runner.name().to_string()),
                 )
@@ -695,6 +691,12 @@ impl Workspace {
                 self.open_row_menu(MenuOf::Start(id, pick), true, window, cx);
                 return true;
             }
+            ("talk", "talk-mode", _) => {
+                if let Some(subject) = shown {
+                    self.open_row_menu(MenuOf::Permission(subject), true, window, cx);
+                }
+                return true;
+            }
             ("talk", "talk-done", Some(id)) => {
                 self.done(id, window, cx);
                 return true;
@@ -829,7 +831,7 @@ impl Workspace {
         }
         // Where it works, as its rail row's badge (`task_glyph`).
         let (pr, glyph) = self.model.task_where(task);
-        Some(badge_with(where_icon(glyph, pr.map(|pr| pr.look), size), border, dot, size))
+        Some(badge_with(where_icon(glyph, pr.map(|pr| pr.look), size), border, dot.map(rgb), size))
     }
 
     /// A task's letters (`Model::badges`).
@@ -845,10 +847,24 @@ impl Workspace {
 
     /// A task row's badge: its identity square and state's dot, with where it works in place of
     /// its letters (`TaskRow::glyph`): its pull request's icon in its look's colour, a branch, a folder.
+    /// The dot breathes at work (on the sweep's frames) and while a background task runs (on its own).
     pub(crate) fn task_glyph(&self, task: &Task, row: &TaskRow, size: f32) -> Div {
         let icon = where_icon(row.glyph, row.pr.map(|pr| pr.look), size);
-        let state = task.group().map(theme::task);
-        badge_with(icon, rgb(theme::identity(task.colour)), state, size)
+        // Snoozed for a time it has no dot: no frame for it.
+        let group = task.group();
+        let calm = crate::dial::calm() || group.is_none();
+        let (breath, next) = match row.waits {
+            true => self.breath.breath(calm),
+            false => self.sweep.now(calm || !row.shimmer).map(|(phase, next)| (crate::ui::breath(phase), next)),
+        }
+        .unzip();
+        let state = group.map(|group| {
+            let mut dot = rgb(theme::task(group));
+            dot.a = breath.unwrap_or(1.);
+            // Opaque: the badge's border does not show through.
+            rgb(theme::BACKGROUND).blend(dot)
+        });
+        badge_with(icon, rgb(theme::identity(task.colour)), state, size).children(next)
     }
 }
 
@@ -861,7 +877,7 @@ pub(crate) fn badge(mono: &str, colour: theme::Token, state: Option<theme::Token
 /// `badge`, its border any colour: a working one's breathes.
 fn badge_in(mono: &str, border: gpui::Rgba, state: Option<theme::Token>, size: f32) -> Div {
     let text = div().text_size(px((size * 0.4).max(9.))).text_color(rgb(theme::TEXT)).child(mono.to_string());
-    badge_with(text.into_any_element(), border, state, size)
+    badge_with(text.into_any_element(), border, state.map(rgb), size)
 }
 
 /// Where a task works, in its badge's square: its pull request's icon in its look's colour, a
@@ -881,7 +897,7 @@ fn where_icon(glyph: Glyph, look: Option<ottospace_core::prs::Look>, size: f32) 
 }
 
 /// `badge_in`, anything in its square: a task row's icon (`task_glyph`).
-fn badge_with(content: AnyElement, border: gpui::Rgba, state: Option<theme::Token>, size: f32) -> Div {
+fn badge_with(content: AnyElement, border: gpui::Rgba, state: Option<gpui::Rgba>, size: f32) -> Div {
     let dot = (size * 0.36).max(7.);
     let square = div()
         .size_full()
@@ -903,7 +919,7 @@ fn badge_with(content: AnyElement, border: gpui::Rgba, state: Option<theme::Toke
             .right(at)
             .size(px(dot))
             .rounded_full()
-            .bg(rgb(state))
+            .bg(state)
             .border_1()
             .border_color(rgb(theme::BACKGROUND))
     }))
@@ -1038,15 +1054,22 @@ impl Workspace {
         // The model opens a menu of its runner's others while one can be switched to (`talk_models`).
         let model = line.facts.iter().find(|(name, _)| *name == "Model").map(|(_, model)| model.clone());
         let switch = self.model.talk_switch(subject);
+        let on = model.clone();
         let Some(model) = model.filter(|model| switch && rest.starts_with(model.as_str())) else {
-            // No other model to switch to: the effort chip, if any, after the line.
-            if let Some(effort) = self.effort_button(subject, cx) {
+            // No other model to switch to: the effort and mode chips, if any, after the line.
+            let (effort, mode) = (self.effort_button(subject, cx), self.mode_button(subject, cx));
+            if effort.is_some() || mode.is_some() {
+                let rest = if mode.is_some() { on.unwrap_or_default() } else { rest };
                 let line = div().min_w_0().truncate().child(rest);
-                return Some(div().child(foot.flex().items_center().gap_1().child(line).child(effort)));
+                return Some(
+                    div().child(foot.flex().items_center().gap_1().child(line).children(effort).children(mode)),
+                );
             }
             return (!rest.is_empty()).then(|| div().child(foot.truncate().child(rest)));
         };
-        let after = rest[model.len()..].to_string();
+        // The mode is its chip's to say, where it has one.
+        let mode = self.mode_button(subject, cx);
+        let after = if mode.is_some() { String::new() } else { rest[model.len()..].to_string() };
         let open = self.model.row_menu().is_some_and(|(menu, _)| matches!(menu.row, MenuOf::Model(_)));
         let of = subject.clone();
         let button =
@@ -1069,32 +1092,46 @@ impl Workspace {
                 }))
                 .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Change model: from the next turn".into()))));
         let row = foot.flex().items_center().child(button);
-        let row = row.children(self.effort_button(subject, cx)).child(div().flex_none().child(after));
+        let row = row.children(self.effort_button(subject, cx)).children(mode).child(div().flex_none().child(after));
         Some(div().child(row))
     }
 
     /// The effort chip beside the model's (`effort_chip`): it opens the levels its model takes.
     fn effort_button(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let level = self.model.effort_chip(subject)?;
-        let open = self.model.row_menu().is_some_and(|(menu, _)| matches!(menu.row, MenuOf::Effort(_)));
-        let (of, now) = (subject.clone(), self.model.effort_now(subject));
+        let now = self.model.effort_now(subject);
         let tip = if now { "Change effort: it goes on at it now" } else { "Change effort: from its next start" };
-        Some(
-            div()
-                .id("talk-effort")
-                .flex_none()
-                .px_1()
-                .rounded_sm()
-                .when(open, |d| d.bg(rgb(theme::BORDER_STRONG)))
-                .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
-                .child(format!("{level} ▾"))
-                .child(self.controls.mark("talk:talk-effort"))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_row_menu(MenuOf::Effort(of.clone()), false, window, cx)
-                }))
-                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into())))),
-        )
+        Some(self.foot_chip("talk-effort", level, tip, MenuOf::Effort(subject.clone()), cx))
+    }
+
+    /// The permission mode's chip (`mode_chip`): it opens the modes.
+    fn mode_button(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let mode = self.model.mode_chip(subject)?;
+        Some(self.foot_chip("talk-mode", mode, "Change permission mode", MenuOf::Permission(subject.clone()), cx))
+    }
+
+    /// A chip beside the model's that opens `of`'s menu: `high ▾`.
+    fn foot_chip(
+        &self,
+        id: &'static str,
+        label: String,
+        tip: &'static str,
+        of: MenuOf,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let open = self.model.row_menu().is_some_and(|(menu, _)| menu.row == of);
+        div()
+            .id(id)
+            .flex_none()
+            .px_1()
+            .rounded_sm()
+            .when(open, |d| d.bg(rgb(theme::BORDER_STRONG)))
+            .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
+            .child(format!("{label} ▾"))
+            .child(self.controls.mark(format!("talk:{id}")))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| this.open_row_menu(of.clone(), false, window, cx)))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
     }
 
     /// The chips of a task not started (`Model::start_picks`).

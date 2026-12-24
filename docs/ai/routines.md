@@ -120,7 +120,8 @@ arms the routine as its file is now: `routines::Arm` keeps its name, the whole f
 (`ottospace-routines`, `sha2`), when, and the last scheduled time used, in `<home>/routines.json`
 (`Effect::SaveRoutineArms`; read at start, `SetRoutineArms`, which a client may not send). The row
 says ● armed, ◐ changed since (fires nothing; a click disarms it, never arms the unread file; arming
-again keeps its last fire), ○ off.
+again keeps its last fire), ○ off. While one is ◐ the rail's cell has the amber dot
+(`Model::section_marked`).
 Event and watch triggers are not armed.
 
 | Rule | As built |

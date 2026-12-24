@@ -673,6 +673,7 @@ impl Workspace {
                 let mut added =
                     crate::talk::resumed(subject.task().is_some(), told.as_deref(), *runner, server.as_ref());
                 added.extend(start.effort_args());
+                added.extend(start.mode_args());
                 (*runner, ottospace_agents::Start::Resume { id: session.clone() }, None, model.clone(), None, added)
             }
         };
@@ -864,6 +865,7 @@ impl Workspace {
             NativeInput::Interrupt => Input::Interrupt,
             NativeInput::SetModel(model) => Input::SetModel { model },
             NativeInput::ReadLimits => Input::ReadLimits,
+            NativeInput::SetPermission(mode) => Input::SetPermission { mode },
             NativeInput::Answer { ticket: n, allow, message } => {
                 if native.reply_decision(n, serde_json::json!({"ok": true, "declined": true})) {
                     return true;
@@ -1999,8 +2001,8 @@ impl Workspace {
 
     /// While a turn runs: what it waits on, else a verb, swept while it works (`ui::shimmer`); and
     /// for how long. Stop is at the composer. Waiting on the user: still, as the card says why.
-    /// The turn over, a background task running: what it waits on, still. Asleep: when it wakes and
-    /// why, and Wake now.
+    /// The turn over, a background task running: what it waits on, still, its dot breathing. Asleep:
+    /// when it wakes and why, and Wake now.
     fn chat_working(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
         let (now, still) = (crate::now_ms(), self.working_still(subject));
         let (said, clock) = match (chat.transcript.turn.as_ref(), chat.waiting()) {
@@ -2032,6 +2034,8 @@ impl Workspace {
         });
         let said = gpui::SharedString::from(said);
         let (phase, next) = self.sweep.now(still).unzip();
+        let waits = chat.transcript.turn.is_none() && !asleep;
+        let (breath, pulse) = self.breath.breath(crate::dial::calm() || !waits).unzip();
         Some(
             div()
                 .h(px(FOOT_ROW))
@@ -2043,7 +2047,8 @@ impl Workspace {
                 .border_color(rgb(theme::BORDER))
                 .text_xs()
                 .text_color(rgb(theme::MUTED))
-                .child(crate::home::dot(theme::task(group)))
+                .child(crate::home::dot(theme::task(group)).opacity(breath.unwrap_or(1.)))
+                .children(pulse)
                 .child(crate::cut_over(said.clone(), crate::ui::shimmer(said, phase)))
                 .child(div().flex_1().child(clock))
                 .children(wake)
@@ -3596,6 +3601,7 @@ pub enum NativeInput {
     Interrupt,
     SetModel(String),
     ReadLimits,
+    SetPermission(agents::Permission),
 }
 
 impl Native {

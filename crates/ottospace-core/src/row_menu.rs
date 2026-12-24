@@ -13,6 +13,7 @@ use crate::agent_mode::Level;
 use crate::hosts::Ask;
 use serde::Serialize;
 
+use crate::agents::Permission;
 use crate::layout::{Axis, Rect};
 use crate::links::Target;
 use crate::list::ListRow;
@@ -73,6 +74,8 @@ pub enum Item {
     /// The shown task's agent at another effort: 0 none (its own), else the level at this place
     /// less one (`Model::talk_efforts`).
     Effort(u8),
+    /// The shown conversation's agent in another permission mode: its place in `Permission::ALL`.
+    Permission(u8),
     /// The Changes section's branch group read from another base: the choice at this place
     /// (`Model::changes_choices`).
     Base(u8),
@@ -192,6 +195,7 @@ impl Item {
             Item::CopyLink => "copy_link",
             Item::Model(_) => "model",
             Item::Effort(_) => "effort",
+            Item::Permission(_) => "permission",
             Item::Base(_) => "base",
             Item::Pr(_) => "pr",
             Item::Tool(section) => section.name(),
@@ -256,6 +260,7 @@ impl Item {
             Item::CopyLink => "Copy link",
             Item::Model(_) => "Model",
             Item::Effort(_) => "Effort",
+            Item::Permission(_) => "Permission mode",
             Item::Base(_) => "Base",
             Item::Pr(_) => "Pull request",
             Item::Tool(section) => section.label(),
@@ -314,6 +319,8 @@ pub enum MenuOf {
     Effort(crate::talk::Subject),
     /// A task not started: its agent, repository or worktree, at its conversation's foot, while it shows.
     Start(crate::tasks::TaskId, StartPick),
+    /// A conversation's permission mode, beside its model: open only while that conversation shows.
+    Permission(crate::talk::Subject),
     /// The left rail's …: open only while its tools are folded (`Model::rail_folded`).
     RailTools,
     /// The base button of the Changes section's branch group (`b` in list mode).
@@ -510,6 +517,11 @@ impl Model {
                 let rows = if shown { self.start_rows(*id, *pick) } else { Vec::new() };
                 return (0..=u16::MAX).zip(&rows).map(|(at, row)| Item::Start(at, row.key())).collect();
             }
+            MenuOf::Permission(subject) => {
+                let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
+                let count = if shown && self.talk_modes(subject) { Permission::ALL.len() } else { 0 };
+                return (0..count as u8).map(Item::Permission).collect();
+            }
             // A slot's acts, with Swap and Re-sort among its app's; an app pane's: keep it as one.
             MenuOf::Pane(id) if self.slots.contains_key(id) => return self.slot_items(*id),
             MenuOf::Pane(id) => match self.pane(*id).map(|pane| &pane.kind) {
@@ -590,6 +602,13 @@ impl Model {
                     (_, true) => format!("{short} · next turn"),
                     _ => short,
                 }
+            }
+            // A mode, the one it is in checked: `✓ auto`.
+            Item::Permission(at) => {
+                let MenuOf::Permission(subject) = &menu.row else { return String::new() };
+                let Some(mode) = Permission::ALL.get(usize::from(at)) else { return String::new() };
+                let on = self.talk_mode(subject).as_deref().and_then(Permission::named) == Some(*mode);
+                format!("{}{}", if on { "✓ " } else { "" }, mode.label())
             }
             // A level, the task's pick checked; first its own with no pick: `Default · high`.
             Item::Effort(at) => {
@@ -717,6 +736,7 @@ impl Model {
             MenuOf::Model(_)
             | MenuOf::Effort(_)
             | MenuOf::Start(..)
+            | MenuOf::Permission(_)
             | MenuOf::Snooze(_)
             | MenuOf::Back
             | MenuOf::Awake => true,
@@ -843,6 +863,9 @@ impl Model {
             (MenuOf::Model(subject @ crate::talk::Subject::Task(id)), Item::Persona(at)) => {
                 let key = self.talk_agents(subject).get(usize::from(*at))?.key.clone();
                 return Some(Action::HandoffContinue { id: *id, agent: Some(key) });
+            }
+            (MenuOf::Permission(_), Item::Permission(at)) => {
+                return Some(Action::TalkPermission { mode: *Permission::ALL.get(usize::from(*at))? });
             }
             (row, Item::MoveTo(at)) => {
                 let task = Self::menu_task(row)?;
@@ -1042,7 +1065,9 @@ impl Model {
             Action::CloneOpen => self.clone_open(effects),
             Action::ChangesBase { base } => self.changes_base(base),
             Action::ChangesPr { number } => self.changes_pick_pr(number),
-            action @ (Action::TalkModel { .. } | Action::TalkEffort { .. }) => self.chat_act(action, effects),
+            action @ (Action::TalkModel { .. } | Action::TalkEffort { .. } | Action::TalkPermission { .. }) => {
+                self.chat_act(action, effects)
+            }
             action @ Action::TaskAwait { .. } => self.finish_act(action, effects),
             // The keyboard goes to the space chosen, as ⌃-'s does: the list gives it up.
             Action::SpaceHistory { steps } => {

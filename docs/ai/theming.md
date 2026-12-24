@@ -26,7 +26,7 @@ supported later. This note is colour themes alone: no extension code runs, no ic
 | Its exceptions | hex in `city_gpu.rs`, `city.rs`, `curtain.rs`, `viewer.rs` (`FLOOR`, `ONLY_ME`), `bug.rs`, `comment.rs`, `finish.rs` (`DONE`), `progress.rs`; 22 `black()`/`white()` veils and shadows | no |
 | Terminal | `palette.rs`: text and ground from `theme`, its own 16 ANSI colours; the 256 cube is xterm's | half |
 | Code | `highlight::colour`: 11 `Token`s onto UI tokens, e.g. a keyword is `VISUAL` | yes, by look |
-| Conversation page | `mockup.css`'s 16 colour variables, written by hand, and rgba copies of them: 122 literals in the two stylesheets | no: its brand is `#22d3ee`, the app's `#00b8db` |
+| Conversation page | variables from the `Theme` (`chat_page::theme_vars`, slice 3) and mixes of them; was 122 literals, its brand `#22d3ee`, the app's `#00b8db` | yes |
 | Code city | `city_gpu.rs`'s tones, `city_colours.rs`'s hues at a fixed lightness, `city_kinds.rs`, `strata.rs`, `review.rs` | ground and lit only |
 | Routine reports | `routines::REPORT_CSS`, copied into each report; drawn clear over the pane | no |
 | A phone's page | `ottospace-remote/src/page/index.html`: the conversation's variables, with a light set already | no |
@@ -262,18 +262,19 @@ assumed near-black, so with a lighter dark ground the floor is measured again.
 ## 5. The other surfaces
 
 **The conversation page.** Its stylesheets already use variables. Three steps:
-1. Every literal becomes a variable or a `color-mix` of one, e.g. `rgba(34,211,238,.28)` →
-   `color-mix(in srgb, var(--brand-hi) 28%, transparent)`.
-2. The core makes the variables from the `Theme` (`chat_page::theme_vars`), and `window.chat`'s patch
-   carries them. The theme's number joins the page's signature: an idle conversation sends nothing
-   today, and would keep the old colours. The page sets each by `style.setProperty`, which its policy allows
-   (its nonce guards `<style>`, not the script's own writes). Values are made from parsed `u32`s: no
-   text of a theme file reaches the page.
+1. **Done (slice 3).** Every literal is a variable or a `color-mix` of one, e.g.
+   `color-mix(in srgb, var(--brand-hi) 28%, transparent)`; veils, shadows and the wins' neon stay.
+   `chat_page::theme_vars` writes the variables into the document from the `Theme`. `--run` is apart
+   from the accent. The page's own cyan, green, amber and red became the app's.
+2. In slice 6 `window.chat`'s patch carries the variables too. The theme's number joins the page's signature:
+   an idle conversation sends nothing today, and would keep the old colours. The page sets each by
+   `style.setProperty`, which its policy allows (its nonce guards `<style>`, not the script's own writes).
+   Values are made from parsed `u32`s: no text of a theme file reaches the page.
 3. Task colours are sent as `#rrggbb` in each row today. Sent as a place in `IDENTITY` they become
    `var(--id-3)`, and a switch sends no rows again.
 
-First paint: the `data:` URL is made once a run, so the variables come with the first patch, before
-rows. Its brand and the app's cyan differ now; which one wins is seen in the pictures of that slice.
+First paint: the `data:` URL is made once a run, with the theme of that moment; a later one comes with the
+first patch, before rows.
 
 **Reports.** A marked report is drawn clear over the pane, so a light ground would put its pale text on
 white. The app already puts a sheet of its own before a marked report's (`web.rs`, `open_local`). That sheet

@@ -118,6 +118,8 @@ pub(crate) fn of_patch(path: &str, patch: &Patch) -> [Outline; 2] {
         for (at, row) in patch.rows.iter().enumerate() {
             if let Row::Line { sign, text: line, .. } = row
                 && *sign != other
+                // What an edited line of a move was: a line of neither side.
+                && !ottospace_core::moves::stood(row)
             {
                 text.push_str(line);
                 text.push('\n');
@@ -132,7 +134,8 @@ pub(crate) fn of_patch(path: &str, patch: &Patch) -> [Outline; 2] {
             let under =
                 (last + 1..patch.rows.len() as u32).take_while(|at| is(*at as usize, Sign::Added)).count() as u32;
             let end = last + if is(last as usize, Sign::Removed) { under } else { 0 };
-            let count = |sign| (first..=end).filter(|at| is(*at as usize, sign)).count() as u32;
+            let ours = |at: &u32| !ottospace_core::moves::stood(&patch.rows[*at as usize]);
+            let count = |sign| (first..=end).filter(ours).filter(|at| is(*at as usize, sign)).count() as u32;
             ([first, last], [Sign::Added, Sign::Removed].map(count))
         };
         let tree = syntax::parse(lang, &text, deadline);
@@ -175,6 +178,10 @@ mod tests {
         assert_eq!(said(&now), [("b".into(), [0, 1], [1, 1])]);
         assert_eq!(said(&was), [("a".into(), [0, 0], [1, 1])]);
         assert_eq!(now.get(0).map(|part| part.at), Some(1), "gone to where it is said");
+        // What an edited moved line was, over it: git removed nothing.
+        let mut patch = ottospace_core::review::parse("@@ -0,0 +1,2 @@\n+pub fn a() {\n+}\n").whole();
+        patch.rows.insert(0, Row::Line { sign: Sign::Removed, old: None, new: None, text: "fn a() {".into() });
+        assert_eq!(said(&of_patch("a.rs", &patch)[0]), [("a".into(), [0, 2], [2, 0])]);
         // Two new ones in a row: each its own lines.
         let [now, _] =
             of_patch("a.rs", &ottospace_core::review::parse("@@ -1 +1,3 @@\n x!();\n+fn a() {}\n+fn b() {}\n").whole());

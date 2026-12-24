@@ -176,6 +176,8 @@ pub struct Terminal {
     pub resume: &'static str,
     /// What a run that asks nothing is started with: an armed routine's `bypassPermissions`.
     pub bypass: &'static [&'static str],
+    /// The flag a run's permission mode follows (`agents::Permission`). `None`: it takes none.
+    pub mode_flag: Option<&'static str>,
 }
 
 /// How a new session's id is known.
@@ -214,6 +216,8 @@ pub struct Structured {
     pub mid_turn: bool,
     /// The model can change while its process runs: from the next model call on.
     pub set_model: bool,
+    /// Its permission mode can change while its process runs, also mid-turn.
+    pub set_mode: bool,
     /// A message may carry images: Claude Code as base64 image blocks in its stream-json user
     /// message, Codex as `localImage` paths in `turn/start`.
     pub images: bool,
@@ -308,6 +312,7 @@ const CLAUDE: RunnerSpec = RunnerSpec {
         session: SessionId::Chosen { flag: "--session-id" },
         resume: "--resume",
         bypass: &["--permission-mode", "bypassPermissions"],
+        mode_flag: Some("--permission-mode"),
     },
     structured: Structured {
         status: Status::Verified,
@@ -325,6 +330,9 @@ const CLAUDE: RunnerSpec = RunnerSpec {
         // Probe 2026-12-01 (2.1.333): `control_request` `set_model`, also mid-turn: the next
         // model call uses it, and each turn's `system/init` names it.
         set_model: true,
+        // Probe 2026-12-21 (2.1.354): `control_request` `set_permission_mode` answers the mode it is
+        // in now, and a `system/status` record says each change; `bypassPermissions` is refused.
+        set_mode: true,
         images: true,
         // The headless docs' error code: "You've hit your 5-hour limit".
         limited: &["rate_limit"],
@@ -421,6 +429,7 @@ const CODEX: RunnerSpec = RunnerSpec {
         resume: "resume",
         // Config overrides: the TUI and `app-server` both take them.
         bypass: &["-c", r#"approval_policy="never""#, "-c", r#"sandbox_mode="danger-full-access""#],
+        mode_flag: None,
     },
     // Its `item/tool/requestUserInput` is not read: 0.179 never sent it (probe, 2026-12-18).
     structured: Structured {
@@ -436,6 +445,7 @@ const CODEX: RunnerSpec = RunnerSpec {
         mid_turn: true,
         // `turn/start` takes a `model` for its turn: not sent yet.
         set_model: false,
+        set_mode: false,
         // Its `localImage` is a path read when the turn starts: off until the file is kept that long.
         images: false,
         // `CodexErrorInfo` (0.166 schema): the plan's limit, not a throttle (`rateLimitExceeded`).
@@ -538,6 +548,7 @@ mod tests {
         table += &row("asks the user", &|spec| format!("{:?}", spec.structured.asks));
         table += &row("side question (btw)", &|spec| spec.structured.side_question.to_string());
         table += &row("model set mid-flight", &|spec| spec.structured.set_model.to_string());
+        table += &row("permission mode set mid-flight", &|spec| spec.structured.set_mode.to_string());
         table += &row("effort", &|spec| format!("{:?}", spec.effort.map(|effort| effort.arg)));
         table += &row("held (live holder on disk)", &|spec| spec.disk.held.to_string());
         table += &row("cwd on disk", &|spec| spec.disk.cwd.to_string());

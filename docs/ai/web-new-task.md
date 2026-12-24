@@ -49,7 +49,7 @@ The owner, 2026-12-22, in place of C's one crowded row:
 - In the field: +, mic, 💬 (`CommentStart`, the snapshot comes back to the box), at most `BOX_CHIPS` attachments, "+N"
   (`&`: the list of all, a row taken or its × leaves it out), Start.
 - Under it the pickers (`compose_shown`, `compose_pickers`' order, Tab's too): where with its workspace in one, who with
-  its colour, effort, when, machine (paired workers only), project (once one is). `set` (the user's
+  its colour, effort, permission mode, when, machine (paired workers only), project (once one is). `set` (the user's
   choice) is white.
 - No room: the page hides the hint, then folds pickers into "…" (`fitBox`: defaults before the user's
   choices, where never) and says which (`ComposeMore`); its menu is the core's.

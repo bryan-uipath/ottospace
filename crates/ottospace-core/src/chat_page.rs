@@ -450,7 +450,7 @@ pub struct Working {
     pub label: String,
     pub elapsed_ms: u64,
     pub tokens: Option<String>,
-    /// No turn runs: it waits on a background task (`Transcript::waiting`). Still, nothing to stop.
+    /// No turn runs: it waits on a background task (`Transcript::waiting`). Its ● breathes; nothing to stop.
     pub waits: bool,
     /// No turn runs: it sleeps, and wakes itself then (ms since 1970; the page counts down).
     /// `label` is why. Its Wake now is `TalkWake`.
@@ -870,15 +870,20 @@ pub struct MenuRow {
 /// `subject`'s model menu, or its effort menu, as the page draws it, while open.
 pub fn model_menu(m: &crate::model::Model, subject: &crate::talk::Subject) -> Option<MenuView> {
     let (menu, items) = m.row_menu()?;
-    if menu.row == crate::row_menu::MenuOf::Effort(subject.clone()) {
+    let effort = menu.row == crate::row_menu::MenuOf::Effort(subject.clone());
+    if effort || menu.row == crate::row_menu::MenuOf::Permission(subject.clone()) {
         // Each label as the native menu's, its ✓ the row's own.
         let rows = items.iter().map(|item| {
             let label = m.menu_label(*item);
             let name = label.strip_prefix("✓ ").unwrap_or(&label).to_string();
             MenuRow { on: name.len() != label.len(), name, next: false, colour: None, handover: false }
         });
-        let foot = if m.effort_now(subject) { "Goes on at it now" } else { "From its next start" };
-        return Some(MenuView { head: "Effort", rows: rows.collect(), selected: menu.selected, foot });
+        let (head, foot) = match effort {
+            false => ("Mode", "From now, also mid-turn"),
+            true if m.effort_now(subject) => ("Effort", "Goes on at it now"),
+            true => ("Effort", "From its next start"),
+        };
+        return Some(MenuView { head, rows: rows.collect(), selected: menu.selected, foot });
     }
     if let crate::row_menu::MenuOf::Start(id, pick) = menu.row
         && *subject == crate::talk::Subject::Task(id)
@@ -1314,7 +1319,7 @@ impl RowAct {
 }
 
 /// `token` as the page reads it, `#rrggbb`.
-fn css(token: crate::theme::Token) -> String {
+pub fn css(token: crate::theme::Token) -> String {
     format!("#{:06x}", crate::theme::Theme::DARK.hex(token))
 }
 
@@ -1610,8 +1615,10 @@ pub struct Foot {
     pub effort: Option<String>,
     /// A task not started: what its start uses, each chip opening its menu.
     pub picks: Vec<StartChip>,
-    /// The permission mode's chip; `bypass`: it acts unasked (the warning colour).
+    /// The permission mode's chip; `mode_switch`: a click opens its menu; `bypass`: it acts unasked
+    /// (the warning colour).
     pub mode: Option<String>,
+    pub mode_switch: bool,
     pub bypass: bool,
     /// The mic: `Some(true)` while dictating into the composer.
     pub mic: Option<bool>,
@@ -2412,6 +2419,8 @@ pub enum Ask {
     Effort,
     /// A chip of a task not started: its menu.
     StartPick(StartPick),
+    /// The permission mode's chip: its picker.
+    Mode,
     Start,
     /// The offer line's link: `offer-restart`.
     Offer(&'static str),
@@ -2621,6 +2630,7 @@ impl Ask {
             | Ask::Model
             | Ask::Effort
             | Ask::StartPick(_)
+            | Ask::Mode
             | Ask::Start
             | Ask::Offer(_)
             | Ask::Keys
@@ -2808,13 +2818,14 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 _ => Err("not the offer's".into()),
             }
         }
-        Some(kind @ ("mic" | "comment" | "model" | "effort" | "start" | "unread" | "keys")) => {
+        Some(kind @ ("mic" | "comment" | "model" | "effort" | "mode" | "start" | "unread" | "keys")) => {
             let foot = view.foot.as_ref().ok_or("no composer")?;
             let shown = match kind {
                 "mic" => foot.mic.is_some(),
                 "comment" => foot.comment,
                 "model" => foot.switch,
                 "effort" => foot.effort.is_some(),
+                "mode" => foot.mode_switch,
                 "start" => foot.start.is_some(),
                 "unread" => foot.unread.is_some(),
                 _ => foot.draft.is_some(),
@@ -2827,6 +2838,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 "comment" => Ask::Comment,
                 "model" => Ask::Model,
                 "effort" => Ask::Effort,
+                "mode" => Ask::Mode,
                 "start" => Ask::Start,
                 "unread" => Ask::Unread,
                 _ => Ask::Keys,
@@ -3247,6 +3259,7 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
         "brief-copy" => brief.is_some_and(|b| b.open && b.state == BriefState::Ready),
         "talk-model" => foot.switch,
         "talk-effort" => foot.effort.is_some(),
+        "talk-mode" => foot.mode_switch,
         "talk-comment" => foot.comment,
         "talk-start" => foot.start.is_some(),
         "suggestion" => foot.ghost,

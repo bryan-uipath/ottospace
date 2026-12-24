@@ -6,6 +6,10 @@
 <!-- The conversation page's own look, verbatim: the prototypes use its tokens and parts. -->
 <link rel="stylesheet" href="../../../crates/ottospace/assets/conversation/mockup.css">
 <style>
+/* The colours the app fills in (`chat_page::theme_vars`). */
+:root { --surface: #09090b; --raised: #18181b; --overlay: #27272a; --hover: #3f3f46; --border: #27272a; --border-2: #3f3f46;
+  --fg: #fafafa; --fg-2: #d4d4d8; --muted: #9f9fa9; --subtle: #52525b; --brand-hi: #00b8db; --run: #00b8db;
+  --ok: #00d492; --warn: #ffb900; --err: #ff8484; --command: #ed6aff; --app: #ff8904; --merged: #a684ff; }
 html, body { margin: 0; background: #050507; color: var(--fg); font: 14px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
 .top { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 14px; align-items: center; padding: 10px 16px;
   background: rgba(9,9,11,.92); border-bottom: 1px solid var(--border); backdrop-filter: blur(8px); }
@@ -51,18 +55,18 @@ html, body { margin: 0; background: #050507; color: var(--fg); font: 14px/1.5 va
 .field { align-items: flex-start; gap: 8px; }
 .field .text { flex: 1; color: var(--fg); line-height: 20px; }
 .field .text.empty { color: var(--subtle); }
-.t-proj { color: #fbbf24; } .t-repo { color: var(--brand-hi); } .t-agent { color: #ed6aff; } .t-ref { color: #34d399; }
+.t-proj { color: var(--warn); } .t-repo { color: var(--brand-hi); } .t-agent { color: var(--command); } .t-ref { color: var(--ok); }
 .tools { display: flex; align-items: center; gap: 2px; padding: 2px 6px 6px; }
 .tools .sp { flex: 1; }
 .tools .ib svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .start { font: 600 12px var(--sans); color: var(--surface); background: var(--brand-hi); border: 1px solid var(--brand-hi); border-radius: 6px; padding: 3px 10px;
-  box-shadow: 0 0 14px -5px rgba(34,211,238,.9); display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+  box-shadow: 0 0 14px -5px color-mix(in srgb, var(--brand-hi) 90%, transparent); display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
 .start kbd { font: 10px var(--mono); color: rgba(0,0,0,.55); }
 .start.later { color: var(--fg-2); background: transparent; border-color: var(--border-2); box-shadow: none; font-weight: 400; }
 .chip { font: 11px var(--mono); color: var(--muted); border: 1px solid var(--border-2); border-radius: 4px; padding: 0 6px; white-space: nowrap; cursor: pointer; }
 .chip:hover { color: var(--fg); border-color: var(--brand-hi); }
 .chip .k { color: var(--subtle); margin-right: 4px; }
-.chip.repo .v { color: var(--brand-hi); } .chip.proj .v { color: #fbbf24; } .chip.agent .v { color: #ed6aff; }
+.chip.repo .v { color: var(--brand-hi); } .chip.proj .v { color: var(--warn); } .chip.agent .v { color: var(--command); }
 .cfoot { flex-wrap: wrap; row-gap: 6px; }
 .cfoot .hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .files { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 12px 0; }
