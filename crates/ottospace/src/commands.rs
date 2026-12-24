@@ -6,7 +6,7 @@ use gpui::{
     ParentElement, SharedString, Styled, StyledText, Window, actions, div, px,
 };
 use ottospace_core::calendar::DayStep;
-use ottospace_core::commands::{Command, FeatureChoice, Palette, TaskChoice, View};
+use ottospace_core::commands::{Command, FeatureChoice, Palette, TaskChoice, ThemeChoice, View};
 use ottospace_core::features::Stage;
 use ottospace_core::goto::{FileRow, Files, GoTo, Place, PlaceRow, file_heading};
 use ottospace_core::keys::FilterKey;
@@ -18,7 +18,7 @@ use crate::*;
 
 thread_local! {
     /// The list (commands, tasks or flags), query and highlighted row last drawn.
-    static SHOWN: std::cell::RefCell<Option<(u8, String, usize)>> = const { std::cell::RefCell::new(None) };
+    static SHOWN: std::cell::RefCell<Option<(View, String, usize)>> = const { std::cell::RefCell::new(None) };
 }
 
 // ⌘⇧P, ⌘P (go to a place or file), and the Developer menu's own.
@@ -123,6 +123,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::DeleteDoneWorktrees => Box::new(DeleteDoneWorktrees),
         Command::StartFresh => Box::new(StartFresh),
         Command::Features => Box::new(features::ShowFeatures),
+        Command::ColorTheme => Box::new(themes::ShowThemes),
         Command::MarkPane => Box::new(MarkPane),
         Command::MarkTab => Box::new(MarkTab),
         Command::MarkJump => Box::new(MarkJump),
@@ -238,6 +239,9 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &features::ShowFeatures, window, cx| {
                 this.dispatch(Action::PaletteFeatures, this.input, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &themes::ShowThemes, window, cx| {
+                this.dispatch(Action::PaletteThemes, this.input, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &EditSettings, window, cx| this.edit_settings(window, cx)))
             .on_action(cx.listener(|this, _: &ResetKeyCounts, window, cx| this.reset_key_use(window, cx)))
             .on_action(cx.listener(|this, _: &RecheckModels, window, cx| {
@@ -322,11 +326,14 @@ impl Workspace {
     /// it lists spaces: Move Tab to…'s id, the space's title, "Move to" and no key. A flag's row
     /// adds its description, stage and whether it is on. `rect`, `group_rect` (null: no group
     /// column), `stage_rect` (null: no stage icon) and `text_rect` (a flag's title over its
-    /// description; null otherwise): where they were drawn.
+    /// description; null otherwise): where they were drawn. Null while it lists places or files, and
+    /// outside a test run themes: one may be a file of the user's.
     pub fn palette_rows(&self, cx: &App) -> Option<serde_json::Value> {
         let palette = self.model.palette.as_ref()?;
-        if matches!(palette.view(), View::Places | View::Files) {
-            return None;
+        match palette.view() {
+            View::Places | View::Files => return None,
+            View::Themes => drop(std::env::var_os("OTTOSPACE_E2E")?),
+            _ => {}
         }
         let keymap = cx.key_bindings();
         let drawn =
@@ -382,8 +389,7 @@ impl Workspace {
     /// The palette: a box near the top, over the dimmed workspace. A click outside closes it.
     pub fn render_palette(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         // The highlighted row comes into view when it or the query changes (↑↓, typing, a paste).
-        let list = u8::from(palette.tasks.is_some()) + 2 * u8::from(palette.features.is_some());
-        let now = (list, palette.query.text().to_string(), palette.selected);
+        let now = (palette.view(), palette.query.text().to_string(), palette.selected);
         if SHOWN.replace(Some(now.clone())) != Some(now) {
             // The first row: the top. Scrolling it into view measures against the list's last
             // height (one row, or none), which cut a two-line first row (Features…).
@@ -397,7 +403,7 @@ impl Workspace {
             return self.render_goto(palette, goto, cx).into_any_element();
         }
         // The group column only where rows may differ in it: the commands, not tasks or flags.
-        let groups = palette.tasks.is_none() && palette.features.is_none();
+        let groups = palette.view() == View::Commands;
         let items = palette_items(palette, &cx.key_bindings().borrow());
         let rows = items.into_iter().enumerate().map(|(i, item)| {
             let row = finder_row(("command", i), i == palette.selected).relative().child(note("row", i));
@@ -417,16 +423,21 @@ impl Workspace {
             .into_any_element()
         });
         let rows = rows.collect();
-        let (scope, hint, empty, does) = match palette.view() {
+        let view = palette.view();
+        let (scope, hint, empty, does) = match view {
             View::Tasks => (Some("Move tab to"), "Find a task", "No task matches", "move"),
             View::Features => (Some("Features"), "Find a feature", "No feature matches", "turn on or off"),
+            View::Themes => (Some("Color theme"), "Find a theme", "No theme matches", "keep"),
             _ => (None, "Find a command", "No command matches", "run"),
         };
         let back = palette.goto.is_some().then_some(("⌫", "tasks"));
-        let foot = finder_foot([Some(("↵", does)), back].into_iter().flatten(), None);
+        let show = (view == View::Themes).then_some(("↑↓", "show"));
+        let foot = finder_foot([show, Some(("↵", does)), back].into_iter().flatten(), None);
         let field = self.finder_field(scope.map(Into::into), hint, cx);
         let panel = self.finder(field, rows, empty, foot);
-        palette_box(panel, crate::ui::dialog::DIM, cx).into_any_element()
+        // A theme is shown on the workspace: not dimmed.
+        let dim = if view == View::Themes { 0. } else { crate::ui::dialog::DIM };
+        palette_box(panel, dim, cx).into_any_element()
     }
 
     /// Go to: the places (each with its state's mark or its kind's icon, its name, where it is,
@@ -736,7 +747,7 @@ struct Item {
 }
 
 /// The palette's rows. While it lists tasks, each task is a row of Move Tab to…, under "Move to";
-/// while it lists flags, each a row of Features….
+/// while it lists flags, each a row of Features…; while it lists themes, each a row of Color Theme….
 fn palette_items(palette: &Palette, keymap: &Keymap) -> Vec<Item> {
     let item = |command, group, name, key, flag| Item { command, group, name, key, flag };
     if palette.tasks.is_some() {
@@ -749,6 +760,13 @@ fn palette_items(palette: &Palette, keymap: &Keymap) -> Vec<Item> {
             item(Command::Features, "Features", title, key, Some(choice.clone()))
         };
         return palette.feature_matches().into_iter().map(flag).collect();
+    }
+    if palette.themes.is_some() {
+        let theme = |choice: &ThemeChoice| {
+            let on = choice.on.then(|| "in use".to_string());
+            item(Command::ColorTheme, "Theme", choice.theme.name().to_string(), on, None)
+        };
+        return palette.theme_matches().into_iter().map(theme).collect();
     }
     let command = |c: Command| item(c, c.group().label(), c.name().to_string(), key_of(keymap, c), None);
     palette.matches().into_iter().map(command).collect()

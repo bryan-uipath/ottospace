@@ -199,6 +199,9 @@ Design note: `docs/ai/attention/plan.md`.
   `OTTOSPACE_CHROME_KEY` (its made-up Safe Storage password) stand for the user's Chrome and its
   Keychain item in a cookie import (a web pane's ⋯), read only under `OTTOSPACE_E2E`; a test
   run that names none lists no profile and gets no key, never the user's Chrome or Keychain.
+- `OTTOSPACE_KEY_WAIT` (a file) stands for a Keychain prompt over this Mac's worker key: the load waits
+  until that file is there, read only under `OTTOSPACE_E2E`; a test run keeps the key in a file, never the Keychain.
+  Every Keychain call of the app goes through `keychain::call`, off the main thread, which logs it (`keychain`).
 - `OTTOSPACE_CLIPBOARD_IMAGE` (a made-up image file) is what the test run's stand-in clipboard
   holds as an image (⌘V attaches it), read only under `OTTOSPACE_E2E`; a test run never reads the
   user's clipboard. Pasted images are kept in `<home>/images` (a test names `OTTOSPACE_HOME`).
@@ -319,7 +322,7 @@ Design note: `docs/ai/attention/plan.md`.
     `place` (`workspace`, `checkout`, `task`), `name` (its lit chars: `hits`), `detail` and `why` (`label` and `text`:
     the words it was found by that the row does not show), or each `file` (a path in the
     place's folder) with its `hits` (the chars the query lit), `kind` (its swatch's, `city_kinds`) and
-    `heading` (`recent`, `files`: drawn over it with nothing typed); `palette_rows` is null meanwhile. Null outside a test run: a file's path is in
+    `heading` (`recent`, `files`: drawn over it with nothing typed); `palette_rows` is null meanwhile, and outside a test run while Color Theme… lists. Null outside a test run: a file's path is in
     no other state.
   - `compose_drop` with `"pane"`: files dropped on that pane as the user's own drop (`Action::PaneDrop`:
     a terminal types the quoted paths; a web pane's page gets them as a drop, `web::Pages::drop_files`). Outside a test run only the user drops files; `type` is a
