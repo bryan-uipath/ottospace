@@ -787,10 +787,13 @@ fn read_under(found: Listed) -> (ScreenWindow, bool) {
     let name = name.or_else(|| ottospace_mac::capture::name_of(found.pid)).unwrap_or_default();
     let facts = ax::Window::find(found.pid, found.id).map(|w| {
         w.quick(|w| {
-            (w.title().unwrap_or_default(), w.subrole().unwrap_or_else(|| "AXStandardWindow".into()), w.identifier())
+            let subrole = w.subrole_read()?.unwrap_or_else(|| "AXStandardWindow".into());
+            Some((w.title_read()?.unwrap_or_default(), subrole, w.identifier_read()?))
         })
     });
     let read = facts.is_some();
+    // Found, but one of the three got no answer (a busy app): what a rule says of it is not known.
+    let (known, facts) = (facts.as_ref().is_some_and(Option::is_some), facts.flatten());
     let (title, subrole, identifier) = facts.unwrap_or_default();
     let window = rules::Facts {
         app: &name,
@@ -800,7 +803,7 @@ fn read_under(found: Listed) -> (ScreenWindow, bool) {
         identifier: identifier.as_deref(),
     };
     let user = &config::live().windows;
-    let ignored = if read { rules::ignores(user, &window) } else { rules::may_ignore(user, &window) };
+    let ignored = if known { rules::ignores(user, &window) } else { rules::may_ignore(user, &window) };
     let source = Source::App { name: name.clone(), bundle: bundle.clone(), title: title.clone() };
     let family = ax_mode::family(&ottospace_mac::ax_mode::frameworks(found.pid));
     let under = ScreenWindow { id: found.id, pid: found.pid, frame: found.frame, source, ignored, family, live: false };
