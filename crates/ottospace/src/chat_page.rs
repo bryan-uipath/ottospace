@@ -1309,6 +1309,7 @@ impl Workspace {
             "working": view.working,
             "said": view.said,
             "still": view.still || quiet,
+            "quiet": quiet,
             "clear": clear,
             "calm": crate::dial::calm(),
             "dropped": view.dropped,

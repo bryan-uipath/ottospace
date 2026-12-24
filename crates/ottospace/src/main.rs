@@ -1428,6 +1428,8 @@ struct Workspace {
     rail_cells: Rc<Cell<Option<usize>>>,
     /// The working lines' sweep (`ui::shimmer`): frames while one is drawn.
     sweep: ui::Sweep,
+    /// The waiting dots' breath: frames while one is drawn.
+    breath: ui::Sweep,
     /// The seal of the user's Done, while it plays.
     seals: seal::Seals,
     /// The ghost cursors' frames and wake (`ghost_cursor`).
@@ -2429,6 +2431,7 @@ impl Workspace {
             chip_line: Rc::default(),
             rail_cells: Rc::default(),
             sweep: ui::Sweep::default(),
+            breath: ui::Sweep::default(),
             seals: seal::Seals::default(),
             ghosts: ghost::Ghosts::default(),
             fly: fly::Fly::default(),
@@ -6521,6 +6524,8 @@ impl Workspace {
                 "city_glides": self.city_glides.get(),
                 // Frames a working line's sweep asked for: none at rest, none under Reduce Motion.
                 "shimmer_frames": self.sweep.frames.get(),
+                // Frames a waiting dot's breath asked for (not the page's, which draws its own): none once none waits, none under Reduce Motion.
+                "breath_frames": self.breath.frames.get(),
                 // Frames an animated picture in a viewer moved on to: none paused, off show or under Reduce Motion.
                 "picture_frames": self.picture_frames,
                 // Frames the editor's caret glide and eased scrolls asked for: none at rest, none under Reduce Motion.
@@ -12204,7 +12209,7 @@ fn space_breath(calm: bool) -> Option<f32> {
     const PERIOD: u64 = 2_400;
     let turn = (now_ms() % PERIOD) as f32 / PERIOD as f32;
     let still = std::env::var_os("OTTOSPACE_E2E").is_some();
-    (!calm).then(|| if still { 0.7 } else { 0.7 + 0.3 * (turn * std::f32::consts::TAU).cos() })
+    (!calm).then(|| if still { 0.7 } else { ui::breath(turn) })
 }
 
 /// Dropped files' names as text, and how many were not text (not UTF-8).

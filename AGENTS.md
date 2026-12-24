@@ -591,7 +591,8 @@ Design note: `docs/ai/attention/plan.md`.
   `counts.editor_frames` for the editor's caret glide and eased scrolls (`viewer.rs`, `glide`);
   `counts.shimmer_frames` for a working line's sweep (`ui::shimmer`): none at rest;
   `counts.space_pulse_frames` for a working space's mark breathing on the top row (none while none
-  works); `counts.ghost_frames` for the ghost cursor's glides (`ghost.rs`, `ghost_cursor`: none at
+  works); `counts.breath_frames` for a waiting task's dot breathing (a background task runs, its turn over;
+  not the page's: none once none waits); `counts.ghost_frames` for the ghost cursor's glides (`ghost.rs`, `ghost_cursor`: none at
   rest). The state's `act_rects` (null outside a test run) gives each pane's ghost cursor drawn:
   its tip (`cursor`), its act's `target` (null: the header), where it is bound (`to`) and its `mark`.
 - A feature is done when both loops cover it. Extend `Request` and the state snapshot when a test
