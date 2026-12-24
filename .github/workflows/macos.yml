@@ -101,6 +101,8 @@ jobs:
       - name: E2E
         id: e2e
         continue-on-error: true
+        # Under the job's: too slow, it fails alone, and the report, the app windows and the verdict still run.
+        timeout-minutes: 85
         env:
           OTTOSPACE_E2E_OUT: ${{ runner.temp }}/e2e
           SUBSET: ${{ inputs.subset }}
