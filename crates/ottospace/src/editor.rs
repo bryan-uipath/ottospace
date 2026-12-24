@@ -195,14 +195,13 @@ impl Workspace {
     }
 
     /// The drawer's body while the editor runs: what it edits, the editor's terminal (a click
-    /// gives it the keyboard), then as in the conversation the card that waits (a click gives it
-    /// the keyboard) and the composer, which says the editor has its draft.
+    /// gives it the keyboard), and a line while a request waits.
     pub(crate) fn editor_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let at = self.drawer.body.clone();
         let record = canvas(move |bounds, _, _| at.set(bounds), |_, _, _, _| {}).absolute().size_full();
         let keys = self.model.editor_keys();
         let chat = match self.model.editing.as_ref().map(|editing| &editing.target) {
-            Some(Target::Chat(subject)) => self.model.chat(subject).map(|chat| (subject.clone(), chat)),
+            Some(Target::Chat(subject)) => self.model.chat(subject),
             _ => None,
         };
         let compose = self.model.editing.as_ref().is_some_and(|editing| editing.target == Target::Compose);
@@ -217,30 +216,18 @@ impl Workspace {
             .text_color(rgb(theme::MUTED))
             .truncate()
             .child(format!("{what} · save and quit puts it back, unsent"));
-        // A card of the conversation edited: shown, and answered only once the user moves to it.
-        let card = chat.as_ref().and_then(|(subject, chat)| {
-            let card = self.chat_card(subject, chat, cx)?;
-            let words = if keys { "Click the request to answer it (a, d)" } else { "⌃G back to the editor" };
-            Some(
-                div()
-                    .id("editor-card")
-                    .relative()
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .child(self.controls.mark("talk:editor-card".to_string()))
-                    .child(card)
-                    .child(div().px_3().pb_1().text_xs().text_color(rgb(theme::WARNING)).child(words))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                            this.editor_click(false, window, cx);
-                            cx.stop_propagation();
-                        }),
-                    ),
-            )
+        // A request of the conversation edited: said, answered in the conversation once the editor closes.
+        let waits = chat.is_some_and(|chat| !chat.transcript.cards.is_empty()).then(|| {
+            div()
+                .relative()
+                .flex_none()
+                .px_3()
+                .py_1()
+                .text_xs()
+                .text_color(rgb(theme::WARNING))
+                .child(self.controls.mark("talk:editor-waits".to_string()))
+                .child("Its agent waits for your answer: close the editor to see the request")
         });
-        let composer = chat.as_ref().map(|(subject, chat)| self.chat_composer(subject, chat, cx));
         let grid = self.drawer.editor.as_ref().map(|editor| {
             let (screen, cell) = (editor.terminal.screen(), self.cell);
             canvas(|_, _, _| {}, move |bounds, _, window, _| terminal::paint(&screen, bounds, cell, keys, &[], window))
@@ -270,24 +257,22 @@ impl Workspace {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                            this.editor_click(true, window, cx);
+                            this.editor_click(window, cx);
                             cx.stop_propagation();
                         }),
                     ),
             )
-            .children(card)
-            .children(composer)
+            .children(waits)
             .into_any_element()
     }
 
-    /// A click on the editor (`on`) or on the card under it: the keyboard goes there, in the drawer.
-    pub(crate) fn editor_click(&mut self, on: bool, window: &Window, cx: &mut Context<Self>) {
+    /// A click on the editor: the keyboard goes there, in the drawer.
+    pub(crate) fn editor_click(&mut self, window: &Window, cx: &mut Context<Self>) {
         let chat = self.model.editing.as_ref().is_some_and(|editing| matches!(editing.target, Target::Chat(_)));
         if chat {
             self.dispatch(Action::Leave, self.input, window, cx);
             self.dispatch(Action::TalkKeys { on: true }, self.input, window, cx);
         }
-        self.dispatch(Action::EditorKeys { on }, self.input, window, cx);
         cx.notify();
     }
 

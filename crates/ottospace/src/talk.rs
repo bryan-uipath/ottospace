@@ -650,13 +650,6 @@ impl Workspace {
                 let act = match name {
                     "chat-ask-send" => ottospace_core::ask::Act::Submit,
                     "chat-ask-decline" => ottospace_core::ask::Act::Decline,
-                    "chat-ask-show-all" => {
-                        let tab = card.and_then(|card| card.ask.as_ref()).map(|form| form.cursor.0);
-                        if let (Some(subject), Some(q)) = (&shown, tab) {
-                            self.toggle_ask_context(subject, ticket, q, cx);
-                        }
-                        return true;
-                    }
                     _ if let Some(tab) = tab => ottospace_core::ask::Act::Show { tab },
                     _ => match row {
                         Some(act) => act,
@@ -665,9 +658,8 @@ impl Workspace {
                 };
                 Action::TalkAsk { ticket, act }
             }
-            // The editor and the card under it: the keyboard goes there.
-            ("talk", "editor-terminal" | "editor-card", _) => {
-                self.editor_click(name == "editor-terminal", window, cx);
+            ("talk", "editor-terminal", _) => {
+                self.editor_click(window, cx);
                 return true;
             }
             ("talk", "chat-stop", _) => Action::TalkInterrupt,
@@ -713,7 +705,6 @@ impl Workspace {
             ("talk", "offer-resume", _) => Action::TalkResume { on: true },
             ("talk", "offer-resume-cancel", _) => Action::TalkResume { on: false },
             ("talk", "offer-wake", _) => Action::TalkWake,
-            ("talk", "chat-btw", _) => Action::BtwOpen,
             ("talk", "btw-close", _) => Action::BtwClose,
             ("talk", "btw-input", _) => Action::BtwKeys { on: true },
             ("talk", _, _) if let Some(id) = name.strip_prefix("btw-use:").and_then(|id| id.parse().ok()) => {
@@ -1607,7 +1598,7 @@ impl Workspace {
             )
             .child(body)
             // The page's composer has the model and mode as chips (`chat_page`).
-            .children(self.agent_foot(&talk.task, cx).filter(|_| !self.chat_page_draws(&talk.task)))
+            .children(self.agent_foot(&talk.task, cx).filter(|_| !self.is_native(&talk.task)))
             .children(self.machine_chip(&talk.task, cx));
         let Some(btw) = btw else { return Some(drawer.into_any_element()) };
         // In its pane: the btw column, then the conversation in the rest.

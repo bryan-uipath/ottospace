@@ -1119,9 +1119,10 @@ impl Model {
         }
     }
 
-    /// A file pane's path, and whether it is a page an agent opened (`Page::File`). None: no file's pane.
+    /// A file pane's path, and whether it is a page an agent opened (`Page::File`). None: no file's pane, a review's brief.
     pub fn title_path(&self, pane: crate::model::PaneId) -> Option<(&str, bool)> {
         match &self.pane(pane)?.kind {
+            Kind::File { .. } if self.viewer(pane).is_some_and(crate::viewer::Viewer::is_brief) => None,
             Kind::File { path } => Some((path, false)),
             Kind::Page { page: crate::model::web::Page::File { path } } => Some((path, true)),
             _ => None,
