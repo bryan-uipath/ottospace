@@ -825,7 +825,9 @@ impl Model {
             }
             None => {
                 let Some(view) = self.viewers.get_mut(&pane) else { return };
-                *view = Viewer::diff(&path, view.opener, view.base.clone());
+                // The other file's own rename, never this one's.
+                let base = view.base.clone().map(|base| crate::review::Base { from: half.from, ..base });
+                *view = Viewer::diff(&path, view.opener, base);
                 self.marks.forget_pane(pane);
                 if let Some(open) = self.panes.iter_mut().find(|open| open.id == pane) {
                     open.kind = Kind::File { path };
@@ -1744,7 +1746,7 @@ mod tests {
 
     fn moved_half(rows: [u32; 2], away: bool, [line, to]: [u32; 2], file: Option<&str>) -> crate::moves::Moved {
         let file = file.map(str::to_string);
-        crate::moves::Moved { rows, away, at: rows[0], lines: 5, edited: 0, line, to, file, name: None }
+        crate::moves::Moved { rows, away, at: rows[0], lines: 5, edited: 0, line, to, file, from: None, name: None }
     }
 
     /// `path`'s diff read: 60 rows, changed at 10 and 40, with `moved`.
@@ -1813,5 +1815,13 @@ mod tests {
         assert_eq!(m.viewer(id).map(|v| (v.change, v.diff)), Some((Some(40), true)));
         // Its file and its name are never in the state.
         assert!(!serde_json::to_string(m.viewer(id).unwrap()).unwrap().contains("/w/b.rs"));
+        // Of a renamed file, from a base: the other file's diff is by its own old path.
+        let base =
+            |from: &str| crate::review::Base { root: "/w".into(), from: Some(from.into()), ..Default::default() };
+        m.viewers.get_mut(&id).unwrap().base = Some(base("was_a.rs"));
+        let half = moved_half([40, 44], true, [30, 12], Some("/w/b.rs"));
+        moved_read(&mut m, id, "/w/a.rs", vec![crate::moves::Moved { from: Some("was_b.rs".into()), ..half }]);
+        m.update(Action::DiffMoved { pane: id, at: 42 }.sent_by(Origin::User));
+        assert_eq!(m.viewer(id).and_then(|v| v.base.clone()), Some(base("was_b.rs")));
     }
 }

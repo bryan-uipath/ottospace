@@ -16,6 +16,8 @@ const MIN_LINES: usize = 3;
 const MIN_LETTERS: usize = 60;
 /// A line there more often than this starts no block: `return None;`.
 const MAX_SAME: usize = 8;
+/// The most text compared, in bytes, a line at least 32: past it (made-up, much repeated code) no moves.
+const MAX_WORK: usize = 32 << 20;
 
 /// Where a half of a move is: its file, by place in the change, and its lines there.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,6 +52,8 @@ pub struct Moved {
     pub to: u32,
     /// The other half's file, absolute; none: this one.
     pub file: Option<String>,
+    /// What that file was renamed from, in the change (`Patch::from`).
+    pub from: Option<String>,
     /// The function or type it is, if one starts in it.
     pub name: Option<String>,
 }
@@ -59,6 +63,11 @@ impl Moved {
     pub fn only_moved(&self) -> u32 {
         self.lines - if self.away { 0 } else { self.edited }
     }
+}
+
+/// How many of a diff's lines only moved: a move within it is both its halves, counted once.
+pub fn count(moved: &[Moved]) -> u32 {
+    moved.iter().filter(|half| !half.away || half.file.is_some()).map(Moved::only_moved).sum()
 }
 
 /// A line removed or added in the change.
@@ -129,19 +138,28 @@ pub fn find(files: &[(String, Patch)]) -> Vec<Move> {
     for (at, line) in come.iter().enumerate() {
         places.entry(line.text.trim()).or_default().push(at);
     }
+    let mut often: HashMap<&str, usize> = HashMap::new();
+    gone.iter().for_each(|line| *often.entry(line.text.trim()).or_default() += 1);
+    let mut work = MAX_WORK;
     // Every run of lines that are the same on both sides, grown from each line that says something.
     let mut seen = HashSet::new();
     let mut runs: Vec<Vec<Pair>> = Vec::new();
     for (from, line) in gone.iter().enumerate().filter(|(_, line)| line.says()) {
+        if often[line.text.trim()] > MAX_SAME {
+            continue;
+        }
         let there = places.get(line.text.trim()).filter(|there| there.len() <= MAX_SAME);
         for &to in there.into_iter().flatten().filter(|to| line.same(&come[**to])) {
             if seen.contains(&(from, to)) {
                 continue;
             }
-            let mut run = grow(&gone, &come, (from, to), false);
+            let mut run = grow(&gone, &come, (from, to), false, &mut work);
             run.reverse();
             run.push((from, to, true));
-            run.extend(grow(&gone, &come, (from, to), true));
+            run.extend(grow(&gone, &come, (from, to), true, &mut work));
+            if work == 0 {
+                return Vec::new();
+            }
             seen.extend(run.iter().map(|(from, to, _)| (*from, *to)));
             runs.push(run);
         }
@@ -185,11 +203,16 @@ fn beside(lines: &[Line], at: usize, down: bool) -> Option<usize> {
     ((line.file, line.hunk) == (other.file, other.hunk) && line.at.abs_diff(other.at) == 1).then_some(next)
 }
 
-/// The pairs that go on from one, down or up: the same lines, and single edited ones among them.
-fn grow(gone: &[Line], come: &[Line], (mut from, mut to): (usize, usize), down: bool) -> Vec<Pair> {
+/// The pairs that go on from one, down or up: the same lines, and single edited ones among them. Each
+/// takes from `work`; none left, it stops.
+fn grow(gone: &[Line], come: &[Line], (mut from, mut to): (usize, usize), down: bool, work: &mut usize) -> Vec<Pair> {
     let mut run: Vec<Pair> = Vec::new();
     while let Some(next) = beside(gone, from, down).zip(beside(come, to, down)) {
         (from, to) = next;
+        *work = work.saturating_sub(gone[from].text.len().max(32));
+        if *work == 0 {
+            break;
+        }
         let same = gone[from].same(&come[to]);
         if !same && (run.last().is_some_and(|(.., same)| !same) || !gone[from].like(&come[to])) {
             break;
@@ -227,8 +250,13 @@ pub fn mark(mut patch: Patch, file: usize, files: &[(String, Patch)], moves: &[M
         let there = rows[from..=to].iter().filter(|row| line(row).is_some()).count() as u32;
         (there == last + 1 - first).then_some([from, to])
     };
+    // A move within the file is said on both its halves or neither: `go` goes between them.
+    let both = |away: bool, half: &Half, other: &Half| {
+        let there = |away, half: &Half| place(&patch.rows, away, half.lines).is_some();
+        there(away, half) && (other.file != file || there(!away, other))
+    };
     let ours: Vec<_> = (moves.iter().flat_map(|of| halves(of).map(|half| (of, half))))
-        .filter(|(_, (away, half, _))| half.file == file && place(&patch.rows, *away, half.lines).is_some())
+        .filter(|(_, (away, half, other))| half.file == file && both(*away, half, other))
         .collect();
     let mut was: HashMap<u32, &str> = HashMap::new();
     for (of, _) in ours.iter().filter(|(_, (away, ..))| !away) {
@@ -260,6 +288,7 @@ pub fn mark(mut patch: Patch, file: usize, files: &[(String, Patch)], moves: &[M
                 line: half.lines[0] + skip as u32,
                 to: other.lines[0] + blanks(&files[other.file].1, !away, other.lines),
                 file: (other.file != file).then(|| format!("{root}/{}", files[other.file].0)),
+                from: files[other.file].1.from.clone().filter(|_| other.file != file),
                 name: None,
             })
         })
@@ -428,9 +457,35 @@ diff --git a/src/prepare.ts b/src/prepare.ts
         let text = change("a.rs", &[(3, 3, &signed('-', SHORTEN)), (40, 35, &signed('+', SHORTEN))]);
         let files = parse_all(&text);
         let mut few = parse(&text);
+        assert_eq!(count(&mark(few.clone(), 0, &files, &find(&files), "/w").moved), 5, "a move, not its two halves");
         few.rows.remove(8);
-        let marked = mark(few, 0, &files, &find(&files), "/w");
-        assert_eq!(marked.moved.iter().map(|m| m.away).collect::<Vec<_>>(), [true]);
+        // Nor its other half in the same file: `go` would go nowhere.
+        assert_eq!(mark(few, 0, &files, &find(&files), "/w").moved, []);
+    }
+
+    /// Lines much alike, in another order: each pairs with many, a long way. Given up, not worked through.
+    #[test]
+    fn much_repeated_code_is_given_up_on() {
+        let lines = |step: usize| {
+            let line = |n: usize| match n % 10 {
+                0 => format!("let total_{} = sum(rows);", n / 10 * step % 120),
+                _ => "x += 1;".into(),
+            };
+            (0..9_000).map(line).collect::<Vec<String>>()
+        };
+        let side = |sign, step| signed(sign, &lines(step).iter().map(String::as_str).collect::<Vec<_>>());
+        let text = change("a.rs", &[(1, 0, &side('-', 1))]) + &change("b.rs", &[(0, 1, &side('+', 119))]);
+        assert_eq!(find(&parse_all(&text)), []);
+    }
+
+    #[test]
+    fn a_half_says_what_the_other_file_was_renamed_from() {
+        let text = change("a.rs", &[(3, 3, &signed('-', SHORTEN))])
+            + &change("b.rs", &[(0, 1, &signed('+', SHORTEN))])
+                .replace("--- a/b.rs", "rename from old.rs\nrename to b.rs\n--- a/old.rs");
+        let files = parse_all(&text);
+        let from = |n: usize| mark(files[n].1.clone(), n, &files, &find(&files), "/w").moved[0].from.clone();
+        assert_eq!((from(0).as_deref(), from(1)), (Some("old.rs"), None));
     }
 
     #[test]

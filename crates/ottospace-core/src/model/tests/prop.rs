@@ -2565,6 +2565,7 @@ const MAKERS: &[Make] = &[
                     line: at,
                     to,
                     file,
+                    from: None,
                     name: None,
                 };
                 let mut moved = Vec::new();

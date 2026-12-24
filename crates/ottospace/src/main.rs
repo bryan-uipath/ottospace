@@ -9356,7 +9356,7 @@ impl Workspace {
                     (false, None) => "diff".into(),
                 };
                 let moved = self.model.viewer(pane.id).map_or(&[][..], |view| view.moved());
-                let moved = match moved.iter().map(ottospace_core::moves::Moved::only_moved).sum::<u32>() {
+                let moved = match ottospace_core::moves::count(moved) {
                     0 => String::new(),
                     1 => " · 1 line moved".into(),
                     n => format!(" · {n} lines moved"),

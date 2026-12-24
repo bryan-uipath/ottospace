@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
@@ -640,7 +640,11 @@ fn without_space(
 /// The change to the file at `path` since the last commit (`git diff HEAD`, hardened by
 /// `child::git_read`), parsed, its lines coloured by the lexer: only in a checkout Repos lists.
 fn read_diff(path: &str, roots: &[String], space: bool) -> (Read, Option<Loaded>) {
-    let Some(real) = fs::canonicalize(path).ok() else { return (Read::Missing, None) };
+    // A removed file's by its nearest folder still there.
+    let gone = !Path::new(path).exists();
+    let Some(real) = fs::canonicalize(path).ok().or_else(|| real_of_gone(Path::new(path))) else {
+        return (Read::Missing, None);
+    };
     // Its checkout from git's own files, resolved, checked before any git runs.
     let top = real.parent().and_then(crate::repos::checkout_of).and_then(|(top, _)| top.canonicalize().ok());
     let top = top.and_then(|top| top.to_str().map(str::to_string));
@@ -651,9 +655,18 @@ fn read_diff(path: &str, roots: &[String], space: bool) -> (Read, Option<Loaded>
         return (Read::Unreadable, None);
     };
     match git_diff(&top, &["HEAD"], &[&rel], path, Show { space, whole: true }) {
+        (Read::NoChange, None) if gone => (Read::Missing, None),
         (Read::NoChange, None) => (Read::NoChange, worktree_lines(path)),
         read => read,
     }
+}
+
+/// Where the removed file at `path` was, its folders resolved.
+fn real_of_gone(path: &Path) -> Option<PathBuf> {
+    let folder = path.ancestors().skip(1).find(|at| at.exists())?;
+    let rest = path.strip_prefix(folder).ok()?;
+    let plain = rest.components().all(|part| matches!(part, std::path::Component::Normal(_)));
+    Some(fs::canonicalize(folder).ok()?.join(rest)).filter(|_| plain)
 }
 
 /// No line changed: the file as it is in the working tree, as code. None: gone, empty or not text.
@@ -812,7 +825,7 @@ fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str, show: Show) -> 
         read => read,
     };
     let patch = match (patch, rels.last()) {
-        (Ok(patch), Some(rel)) if show.whole => with_moves(top, revs, path, rel, patch),
+        (Ok(patch), Some(rel)) if show.whole => with_moves(top, revs, path, rel, patch, show.space),
         (Ok(patch), _) => patch,
         (Err(read), _) => return (read, None),
     };
@@ -841,14 +854,14 @@ fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str, show: Show) -> 
 }
 
 /// `patch`, the diff of `path` between `revs`, with the code in it that only moved, found over their
-/// whole change (its lines alone, `-U0`). A change too large, or git too slow: as it is. It reads files
+/// whole change (its lines alone, `-U0`), its white space hidden too unless `space`. A change too large, or git too slow: as it is. It reads files
 /// nobody opened: by no filter the repository names (`git_unfiltered`), and into no submodule.
-fn with_moves(top: &str, revs: &[&str], path: &str, rel: &str, patch: review::Patch) -> review::Patch {
+fn with_moves(top: &str, revs: &[&str], path: &str, rel: &str, patch: review::Patch, space: bool) -> review::Patch {
     let Some(mut diff) = crate::child::git_unfiltered(Path::new(top)) else { return patch };
     // Paths as they are, whatever the user's git says of them.
     diff.env("GIT_NO_LAZY_FETCH", "1").args(["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff"]);
     diff.args(["--no-textconv", "--ignore-submodules=all", "--submodule=short"]);
-    diff.args(["--src-prefix=a/", "--dst-prefix=b/", "-U0", "-M"]).args(revs).arg("--");
+    diff.args(["--src-prefix=a/", "--dst-prefix=b/", "-U0", "-M"]).args((!space).then_some("-w")).args(revs).arg("--");
     let said = crate::child::run(diff, DIFF_TIME, DIFF_BYTES);
     let Some(said) = said.ok().filter(|said| said.ok && (said.out.len() as u64) < DIFF_BYTES) else { return patch };
     let files = review::parse_all(&said.out);
@@ -4399,7 +4412,7 @@ mod tests {
             assert!(git.status().is_ok_and(|s| s.success()), "git {args:?}");
         };
         let write = |name: &str, text: &str| fs::write(top.join(name), text).expect("a file");
-        let moved = "fn shorten(label: &str, most: usize) -> String {
+        let moved_text = "fn shorten(label: &str, most: usize) -> String {
     let mut words: Vec<&str> = label.split(' ').collect();
     while words.join(\" \").len() > most && words.pop().is_some() {}
     words.join(\" \")
@@ -4407,7 +4420,7 @@ mod tests {
 ";
         git(&["init", "-q", "-b", "main"]);
         git(&["config", "diff.noprefix", "true"]);
-        write("from.rs", &format!("fn one() {{}}\n\n{moved}\nfn two() {{}}\n"));
+        write("from.rs", &format!("fn one() {{}}\n\n{moved_text}\nfn two() {{}}\n"));
         write("to.rs", "fn three() {}\n");
         write("other.txt", "one\n");
         write(".gitattributes", "other.txt filter=own\n");
@@ -4418,7 +4431,7 @@ mod tests {
         git(&["config", "filter.own.clean", &format!("touch '{}'; cat", ran.display())]);
         write("other.txt", "two\n");
         write("from.rs", "fn one() {}\n\nfn two() {}\n");
-        write("to.rs", &format!("fn three() {{}}\n\npub {moved}"));
+        write("to.rs", &format!("fn three() {{}}\n\npub {moved_text}"));
         let roots = vec![top.to_string_lossy().into_owned()];
         let read = |name: &str| match read_diff(&format!("{}/{name}", roots[0]), &roots, true) {
             (Read::Diff { moved, .. }, Some(Loaded::Diff(patch, _))) => (moved, patch),
@@ -4441,6 +4454,25 @@ mod tests {
         assert_eq!(moved.iter().map(|half| (half.away, half.lines)).collect::<Vec<_>>(), [(true, 5)]);
         assert!(!patch.rows.iter().any(moves::stood));
         assert!(!ran.exists(), "the repository's filter ran");
+        // The file it left is removed: its diff is still there to go to.
+        fs::remove_file(top.join("from.rs")).expect("removed");
+        let (moved, patch) = read("from.rs");
+        assert_eq!((patch.gone, moved.len()), (true, 1));
+        let never = read_diff(&format!("{}/never.rs", roots[0]), &roots, true);
+        assert!(matches!(never, (Read::Missing, None)));
+        // White space hidden: code only indented anew in another file took nothing from there.
+        let inner: String = moved_text.lines().map(|line| format!("    {line}\n")).collect();
+        write("to.rs", &format!("fn three() {{}}\n{moved_text}"));
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "two"]);
+        write("from.rs", moved_text);
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "three"]);
+        fs::remove_file(top.join("from.rs")).expect("removed");
+        write("to.rs", &format!("fn three() {{}}\n{inner}"));
+        let (read, loaded) = read_diff(&format!("{}/from.rs", roots[0]), &roots, false);
+        let Some(Loaded::Diff(patch, _)) = loaded else { panic!("{read:?}") };
+        assert_eq!((patch.removed, patch.moved), (5, vec![]));
     }
 
     #[test]
