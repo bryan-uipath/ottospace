@@ -11448,15 +11448,13 @@ impl Model {
                     }
                     return;
                 }
-                // Listing flags: the chosen one turns the other way, in the settings.
+                // Listing flags: the chosen one turns the other way, in the settings. It stays open,
+                // for the next one; the row says On once it is (`set_features`).
                 if palette.features.is_some() {
-                    match palette.feature_matches().get(at).map(|choice| (choice.feature, !choice.on)) {
-                        Some((feature, on)) => {
-                            self.palette_closed(effects);
-                            effects.push(Effect::SaveFeature { feature, on });
-                        }
-                        None => self.palette = Some(palette),
+                    if let Some(choice) = palette.feature_matches().get(at) {
+                        effects.push(Effect::SaveFeature { feature: choice.feature, on: !choice.on });
                     }
+                    self.palette = Some(palette);
                     return;
                 }
                 // Listing themes: the chosen one is written in the settings.

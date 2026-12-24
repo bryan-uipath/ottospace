@@ -527,8 +527,8 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
 ## Command palette
 
 ⌘⇧P, or View ▸ Command Palette…, opens a box with every command of the menu bar that needs no
-argument: its group (Panes, Tabs, Tasks, Marks, View, Developer, App), its name and its
-key. Type to filter: the letters in order, ignoring case and spaces (`tr` finds Terminal Right);
+argument: its name over a line on what it does, its group (Panes, Tabs, Tasks, Marks, View,
+Developer, App) and its key. Type to filter: the letters in order, ignoring case and spaces (`tr` finds Terminal Right);
 a word's first letter and letters side by side rank first, then a group's name (`dev` lists the
 Developer group). ↑/↓ or ⌃N/⌃P move, a click or ↵ runs the command as its menu item does, Esc, ⌘⇧P
 or a click outside closes it. A command that nothing matches keeps the box open.
@@ -536,8 +536,9 @@ or a click outside closes it. A command that nothing matches keeps the box open.
 Features… (App, also ottospace ▸ Features…) turns the box into a list of the [feature
 flags](#features): each row its name, its id (`whisper`) and key, a flask for an Experimental
 one (its stage on hover), its description below, and On or Off at the right. Typing the name or
-the id filters it. ↵ or a click turns the flag the other way, writes it to `settings.json` and
-applies at once. This list and Move Tab to…'s show no group column: all their rows are of one. A command of a feature
+the id filters it (no space needed: `siderail`). Space, ↵ or a click turns the highlighted flag the
+other way, writes it to `settings.json` and applies at once; the list stays open for the next one, Esc
+closes it. This list and Move Tab to…'s show no group column: all their rows are of one. A command of a feature
 that is off is not listed.
 
 Open Settings (App, also ottospace ▸ Open Settings, ⌘,) opens `settings.json` in your editor in a
@@ -1952,7 +1953,7 @@ Parts that are not ready to be on for everyone are behind a flag, in `features` 
 `{ "features": { "whisper": true } }`. Off, a feature is absent, not greyed out: no rail cell, no
 section, its keys do nothing, its commands and menu items are not listed, and its socket requests
 answer `feature off: <name>`. What it keeps on disk stays: turned on again, it is all there.
-Palette ▸ Features… lists each flag with its name, id, stage, description and whether it is on; choosing one turns it the
+Palette ▸ Features… lists each flag with its name, id, stage, description and whether it is on; space or ↵ turns one the
 other way, writes it to `settings.json` and applies at once.
 
 A flag is temporary and about readiness: it goes when its feature is stable, and a setting of it
