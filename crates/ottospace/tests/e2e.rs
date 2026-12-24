@@ -25341,7 +25341,7 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         let name = if calm { "ghost-calm" } else { "ghost" };
         let (root, record, env) = native_setup(name, &[], &[("FAKE_SAY_PASS", "1")]);
         let mut env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        env.extend([("OTTOSPACE_FEATURES", "ghost_cursor")]);
+        env.extend([("OTTOSPACE_FEATURES", "ghost_cursor,web_devtools")]);
         if calm {
             env.push(("OTTOSPACE_REDUCE_MOTION", "1"));
         }
