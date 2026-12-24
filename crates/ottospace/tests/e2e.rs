@@ -33244,6 +33244,58 @@ fn a_terminal_session_floats_on_a_tasks_city_of_its_checkout() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// An agent's words beside its disc and its lines to the files it touched; done, it stays, dimmed, at rest.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_finished_agent_stays_on_its_city_with_its_trail() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let extra = [("GIT_CONFIG_GLOBAL", "/dev/null")];
+    let (root, _, env) = native_setup("city-over", &[], &extra);
+    let app = root.join("repos/app");
+    git(&app, &["init", "-q"]);
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    for name in ["a.rs", "b.rs"] {
+        std::fs::write(app.join("src").join(name), "x".repeat(3000)).unwrap();
+    }
+    let content = |role: &str, content: Value| {
+        format!(r#"{{"type":"{role}",{S},"parent_tool_use_id":null,"message":{{"content":[{content}]}}}}"#)
+    };
+    let uses = |id: &str, name: &str, input: Value| {
+        content("assistant", json!({"type": "tool_use", "id": id, "name": name, "input": input}))
+    };
+    let ends = |id: &str| content("user", json!({"type": "tool_result", "tool_use_id": id, "content": "ok"}));
+    let lines = [
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#),
+        uses("r", "Read", json!({"file_path": app.join("src/a.rs")})),
+        ends("r"),
+        uses("e", "Edit", json!({"file_path": app.join("src/b.rs"), "old_string": "x", "new_string": "y"})),
+        r#"{"_sleep":6}"#.into(),
+        ends("e"),
+        r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#.into(),
+    ];
+    std::fs::write(root.join("fixtures/turn1.jsonl"), lines.join("\n") + "\n").unwrap();
+    let otto = launch_env("city-over", &env);
+    let agent = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["agents"][0].clone();
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
+    otto.wait_for("its edit in words, and a line to the file it read", |o| {
+        let a = agent(o);
+        let edits = a["tool"] == "edit" && a["caption"].is_array() && a["cone"] == true;
+        (edits && a["over"] == false && a["trail"] == 1).then_some(())
+    });
+    otto.wait_for("its turn over", |o| (agent(o)["needs"] == true).then_some(()));
+    otto.call(json!({"cmd": "task_set_state", "id": 1, "state": "done"}));
+    otto.wait_for("dimmed over its last file, a line to both", |o| {
+        let a = agent(o);
+        let still = a["cone"] == false && a["pulsing"] == false && a["caption"].is_null();
+        (a["over"] == true && a["trail"] == 2 && still).then_some(())
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A task started in another task's workspace joins its space, and its agent floats on that
 /// space's city while it works, as the space's own task's would.
 #[test]
