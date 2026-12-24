@@ -1,6 +1,6 @@
 # What only a test run has
 
-The switches, requests and state fields that answer only under `OTTOSPACE_E2E`. Read it before you write or
+The switches, requests and state fields for test runs (`OTTOSPACE_E2E`). Read it before you write or
 change an e2e test, a `scripts/shot` scenario or a benchmark; search it by name (`grep -n compose_rects`), it is
 long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". One you add goes here and on
 `Request` in `control.rs`, never in `skill/guide.md` or `skill/socket.md`: an agent must not learn them.

@@ -33,6 +33,8 @@ Rules:
   `ottospace_core::motion::Anim`): no frames at rest, over at once under Reduce Motion, its start, end,
   restart and cut in the bug report's brief. A unit test counts who asks for frames otherwise; the
   count only goes down. See `docs/ai/motion.md`.
+- **The Keychain only through `keychain::call`**, off the main thread, which logs it.
+- **No machine provider's name or commands in the code**: they are the user's settings.
 - **Every action says who sent it.** `Workspace::dispatch(action, origin, ..)`: `Origin::User` (the
   person's keys, clicks and menu items: pass `self.input`), `Socket` (a control-socket request, also
   a key or click it injects) or `System` (timers, a shell that exited, lists read again). A rule
@@ -181,13 +183,14 @@ Design note: `docs/ai/attention/plan.md`.
   the core's unit tests every flag is on (`Model::default`); a test of one off sends
   `SetFeatures`. A new action names its feature in `Action::feature`.
 - What only a test run has is in `docs/test-runs.md`: the `OTTOSPACE_*` switches that stand for the user's things
-  (`gh`, `claude`, the clipboard, Chrome, displays, the microphone), and the requests and state fields that
-  answer only under `OTTOSPACE_E2E`, by one gate (`control::test_refusal`). Search it by name before you write
-  or change an e2e test, and add yours there and on `Request` in `control.rs`, never in `skill/guide.md` or
-  `skill/socket.md`: an agent must not learn them.
+  (`gh`, `claude`, the clipboard, Chrome, displays, the microphone), and the requests and state fields for tests
+  alone. Search it by name before you write or change an e2e test, a `scripts/shot` scenario or a benchmark, and
+  add yours there and on `Request` in `control.rs`, never in `skill/guide.md` or `skill/socket.md`: an agent must
+  not learn them.
 - A test run never uses what is the user's: a switch it does not name gives it none (no `gh`, no `claude`, no
-  microphone, no Keychain). A new read of the user's things gets such a switch. A field that holds the user's data
-  is null outside a test run, and an act that is the user's alone is `"as":"user"`, refused outside one.
+  microphone, no Keychain). A new read of the user's things gets such a switch. A state field added for tests is
+  null or absent outside a test run. A test's way to do what only the user may is a request with its arm in
+  `control::test_refusal`, or `"as":"user"` on one that has it (`key`, `mouse`, `drag`, `section`, `pinch`).
 - A feature is done when both loops cover it. Extend `Request` and the state snapshot when a test
   needs to drive or read something new.
 
