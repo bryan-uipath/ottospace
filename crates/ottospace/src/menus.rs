@@ -34,6 +34,7 @@ pub fn app_menus() -> Vec<Menu> {
                 MenuItem::os_submenu("Services", SystemMenuType::Services),
                 MenuItem::separator(),
                 item("Features…", features::ShowFeatures),
+                item("Color Theme…", themes::ShowThemes),
                 MenuItem::separator(),
                 item("Draw the Curtain", commands::DrawCurtain),
                 item("Hide ottospace", Hide),
