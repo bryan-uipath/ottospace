@@ -5824,6 +5824,19 @@ pub enum Effect {
         over: crate::ax::Frame,
         windows: Vec<crate::ax::Frame>,
     },
+    /// The rail's diff at row `row`, as shown, from the top.
+    RailScroll {
+        row: u32,
+    },
+    /// The rail's diff moves by this many rows: some above folded or opened.
+    RailShift {
+        by: i64,
+    },
+    /// Write how the rail's code backdrop shows a change (`rail_tree`, `rail_city`).
+    SaveRailReading {
+        tree: bool,
+        city: bool,
+    },
     /// Write the apps pinned to the side rail (`rail_apps`).
     SaveRailApps {
         apps: Vec<String>,
@@ -6653,6 +6666,7 @@ pub mod focus;
 pub mod inspector_pane;
 pub mod pane_record;
 pub mod rail;
+pub mod rail_review;
 pub mod remote;
 pub mod remote_agents;
 pub mod remote_brief;
@@ -16939,6 +16953,7 @@ impl Model {
             self.listen.mic = started.transcribe_mic.unwrap_or(true);
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
             self.side_rail.pin_apps(&started.rail_apps);
+            self.side_rail.read_as(started);
             self.side_rail.layouts = crate::window_layout::read(started.window_layouts.as_ref());
             self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
@@ -16989,6 +17004,7 @@ impl Model {
         self.agent.public_only = settings.web_go_loopback == Some(false);
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
         self.side_rail.pin_apps(&settings.rail_apps);
+        self.side_rail.read_as(&settings);
         self.side_rail.layouts = crate::window_layout::read(settings.window_layouts.as_ref());
         self.desktop.grants = desktop::grants_read(settings.desktop_grants.as_ref());
         // The models are read only at start (`agent_models`).

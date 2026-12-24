@@ -1283,7 +1283,7 @@ impl Model {
 
     /// The user's click on building `id` of `at`'s city (`review`): its diff from the checkout's
     /// base, if it is in the change. Through a review list of the checkout on its tab (its
-    /// viewer reused), else in the empty place the city is in.
+    /// viewer reused), else in the empty place the city is in. The rail's: on the rail's display.
     pub(crate) fn city_diff(&mut self, at: At, id: &str, hunk: Option<Hunk>, effects: &mut Vec<Effect>) {
         let id = id.strip_suffix('/').unwrap_or(id);
         let Some(dir) = self.empty_folder(at).filter(|_| self.empty_places().contains(&at)).map(String::from) else {
@@ -1294,13 +1294,16 @@ impl Model {
             return;
         }
         let Some(base) = self.city_diff_base(at, id) else { return };
+        if at == At::Rail {
+            return self.rail_file(id, base, hunk);
+        }
         let path = format!("{}/{id}", dir.trim_end_matches('/'));
         if let Some(list) = self.review_list_on(&dir, self.tab_at(at)) {
             self.review_pick(list, id, effects);
         } else {
             let pane = match at {
                 At::Pane(pane) => Some(pane),
-                At::Tab(_) | At::Rail => None,
+                _ => None,
             };
             self.open_diff(path.clone(), pane, Some(base), effects);
         }
@@ -3357,9 +3360,9 @@ src/main.rs:9:loop
         let tab = m.empty_places()[0];
         assert!(m.city_diff_base(At::Rail, "old.rs").is_some() && m.city_diff_base(tab, "old.rs").is_none());
         assert!(!m.city_changed(At::Rail, "old.rs"), "no building");
+        let panes = m.panes.len();
         m.update(Action::CityDiff { at: At::Rail, id: "old.rs".into(), hunk: None }.sent_by(Origin::User));
-        let shown = m.focused.and_then(|p| m.pane(p)).map(|p| p.kind.clone());
-        assert_eq!(shown, Some(Kind::File { path: "/code/app/old.rs".into() }));
+        assert_eq!((m.rail_diff().map(|(path, _)| path), m.panes.len()), (Some("old.rs"), panes));
     }
 
     /// ⌘P over a checkout's city: its best matches lit, the highlighted one brighter,
