@@ -3907,6 +3907,8 @@ fn diff_rows(
                             let styles: Vec<_> = gpui::combine_highlights(styles, lit).collect();
                             // The drawer's diff cards' marks and colours. Only moved: quiet, no colour.
                             let quiet = half.is_some() && !was && !now;
+                            // Its label stays on show: a long line is cut before it.
+                            let label = half.filter(|half| half.at == at as u32).map(&label);
                             let (mark, tint) = match sign {
                                 _ if quiet => ("┊", None),
                                 Sign::Added => ("+", Some(theme::PICK)),
@@ -3917,6 +3919,7 @@ fn diff_rows(
                             div()
                                 .h(px(LINE))
                                 .min_w(gpui::relative(1.))
+                                .when(label.is_some(), |row| row.w_full())
                                 .flex()
                                 .gap_2()
                                 .whitespace_nowrap()
@@ -3943,9 +3946,10 @@ fn diff_rows(
                                         .text_color(rgb(theme::TEXT))
                                         .when(under(at), |text| text.opacity(0.8))
                                         .when(quiet, |text| text.opacity(0.62))
+                                        .when(label.is_some(), |text| text.min_w_0().overflow_hidden())
                                         .child(StyledText::new(SharedString::from(line)).with_highlights(styles)),
                                 )
-                                .children(half.filter(|half| half.at == at as u32).map(&label))
+                                .children(label)
                         }
                     },
                 },

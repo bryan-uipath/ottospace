@@ -27638,12 +27638,13 @@ fn a_diffs_unchanged_lines_fold_by_keys_the_button_and_a_click() {
 fn a_diff_folds_moved_code_and_go_goes_to_its_other_half() {
     let dir = support::temp(&format!("ottospace-e2e-diff-moved-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let moved = "fn secret_name(label: &str, most: usize) -> String {
-    let mut words: Vec<&str> = label.split(' ').collect();
-    while words.join(\" \").len() > most && words.pop().is_some() {}
-    words.join(\" \")
-}
-";
+    let moved = [
+        "fn secret_name(label: &str, most: usize) -> String {\n",
+        "    let mut words: Vec<&str> = label.split(' ').collect();\n",
+        "    while words.concat().len() > most && words.pop().is_some() {}\n",
+        "    words.join(\"-\")\n}\n",
+    ]
+    .concat();
     let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
     write("a.rs", &format!("fn one() {{}}\n\n{moved}\nfn two() {{}}\n"));
     write("b.rs", "fn three() {}\n");
