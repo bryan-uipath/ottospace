@@ -2566,7 +2566,7 @@ const MAKERS: &[Make] = &[
         Action::RestoreLayout { layout: Box::new(layout), gone, home, launch: g.rng.coin() }
     },
     |_| Action::StartFresh,
-    |_| Action::EditSettings,
+    |_| Action::EditSettings { file: "/o/settings.json".into() },
     |_| Action::SettingsDispatch { file: "/o/settings.json".into() },
     |g| Action::OpenFile {
         path: g.file_path(),
@@ -4182,7 +4182,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::RepoClick { .. }
             | Action::RepoNewTask { .. }
             | Action::WorktreeAdded { .. }
-            | Action::EditSettings
+            | Action::EditSettings { .. }
             | Action::HostSignIn { .. }
             | Action::OpenFile { .. }
             | Action::OpenDiff { .. }
@@ -8716,18 +8716,6 @@ impl Run {
                     self.shell.live = self.shell.live.filter(|live| *live != pane.id);
                     self.shell.visual = self.shell.visual.filter(|visual| *visual != pane.id);
                 }
-                // The editor runs on settings.json only in a terminal just opened by the user's Open Settings.
-                Effect::EditSettings { pane } => {
-                    let opened = effects.contains(&Effect::Opened(*pane));
-                    let terminal = m.pane(*pane).is_some_and(|p| p.kind == Kind::Terminal);
-                    // Or the layout file's Settings tab, read by the shell at start.
-                    let restored = origin == Origin::System && matches!(action, Action::RestoreLayout { .. });
-                    let users = user && matches!(action, Action::EditSettings);
-                    ensure!(
-                        opened && terminal && (users || restored) && m.settings_pane == Some(*pane),
-                        "{origin:?} ran the editor in pane {pane}: {action:?}"
-                    );
-                }
                 // The user's editor on a viewer's file: in a terminal just opened beside it, by ⌃G or Edit.
                 Effect::EditFile { pane, path } => {
                     let opened = effects.contains(&Effect::Opened(*pane));
@@ -11709,7 +11697,7 @@ fn an_owned_empty_pane_takes_no_folder() {
         .into(),
         Action::Split { axis: Axis::Down, kind: Kind::Terminal }.into(),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
-        Action::EditSettings.into(),
+        Action::EditSettings { file: "/o/settings.json".into() }.into(),
         Action::TaskFromLine { line: "b".into(), known: Known::default(), open: false, body: None, by: None }.into(),
         Action::OpenOwned { kind: Kind::Empty, axis: Axis::Down, beside: None, cwd: Some("/w/x".into()), owner: 4 }
             .into(),
@@ -11724,7 +11712,7 @@ fn an_owned_empty_pane_takes_no_folder() {
 fn cookie_import_opened_again_ends_the_old_import_first() {
     replay(&[
         Action::OpenDiff { path: "/w/app/src/main.rs".into(), beside: None }.sent_by(Origin::Socket),
-        Action::EditSettings.into(),
+        Action::EditSettings { file: "/o/settings.json".into() }.into(),
         Action::WebNew { axis: Axis::Down }.into(),
         Action::CookieImportOpen { pane: 3 }.into(),
         Action::CookieImportOpen { pane: 3 }.into(),
@@ -14004,7 +13992,7 @@ fn seed_23315_a_closed_workspace_ending_ends_its_panes_transcript() {
     let app = Kind::App { window: 0, title: "general".into(), bundle: None, name: "\t".into() };
     replay(&[
         by(Origin::System, Action::Adopt { kind: app, beside: None, seen: None }),
-        Action::EditSettings.into(),
+        Action::EditSettings { file: "/o/settings.json".into() }.into(),
         Action::Adopt { kind: Kind::Terminal, beside: Some(4), seen: None }.into(),
         Action::ToggleKeys.into(),
         by(Origin::System, Action::ListenFixture),
@@ -16039,7 +16027,7 @@ fn a_task_over_a_stack_moves_no_pane_when_a_size_hint_goes() {
     replay(&[
         Action::Open { kind: app, axis: Axis::Right, beside: None }.into(),
         Action::PaneWants { pane: 1, content: [400.0, 600.0], outer: [406.0, 638.0], window: [520.0, 600.0] }.into(),
-        Action::EditSettings.into(),
+        Action::EditSettings { file: "/o/settings.json".into() }.into(),
         Action::TaskFromLine {
             line: "flicker  >app  $deploy  /src/My\\ Dir/".into(),
             known,

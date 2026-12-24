@@ -215,8 +215,7 @@ pub struct SavedTab {
     /// The marks that stood for it, or for one of its panes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<MarkLink>,
-    /// The terminal pane, by its id in the record, that Open Settings opened: restored, it runs
-    /// the editor on `settings.json` again. A mark, not a command: the shell builds the command.
+    /// The pane, by its id in the record, that Open Settings opened: ⌘, brings it forward again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<u32>,
     /// Its space, by place in `spaces`. None: a session's, which is not kept.
@@ -424,11 +423,8 @@ impl Model {
         let unique = |uid: &str| plain_uid(uid) && self.marks.list.iter().filter(|mark| mark.uid == uid).count() == 1;
         // A machine's sign-in keeps neither its text (a link, a code) nor its pane: a shell here is not it.
         let signing = self.hosts.signing.as_ref().map(|(pane, _)| *pane);
-        // An editor's screen is not history: the Settings pane keeps none.
-        let histories: Vec<(PaneId, History)> = histories
-            .into_iter()
-            .filter(|(pane, _)| Some(*pane) != self.settings_pane && Some(*pane) != signing)
-            .collect();
+        let histories: Vec<(PaneId, History)> =
+            histories.into_iter().filter(|(pane, _)| Some(*pane) != signing).collect();
         // The row as kept. A session's space is not: its tabs name none. Nor a
         // workspace the user closed: its tabs are not kept either.
         let closing = |of: &Owner| matches!(of, Owner::Workbook { id } if self.workbooks.closing(*id));
@@ -794,12 +790,10 @@ impl Model {
             waits.extend(panes.iter().copied().zip(saved.tab.held()));
             for (pane, kept) in panes.iter().zip(record.held()) {
                 let started = self.pane(*pane).is_some_and(|open| open.kind == Kind::Terminal);
-                // The Settings tab's terminal: the editor again, once, with no history. Its title
-                // is the one kept ("Settings").
-                if started && saved.settings == Some(kept.id) && self.settings_pane.is_none() {
+                // The Settings tab's file. A terminal, as an older build kept it, is a shell now.
+                let file = self.pane(*pane).is_some_and(|open| matches!(open.kind, Kind::File { .. }));
+                if file && saved.settings == Some(kept.id) && self.settings_pane.is_none() {
                     self.settings_pane = Some(*pane);
-                    effects.push(Effect::EditSettings { pane: *pane });
-                    continue;
                 }
                 if let Some(history) = workbook::history_of(kept).filter(|_| started) {
                     effects.push(Effect::History { pane: *pane, history });
@@ -2300,57 +2294,41 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_tab_is_kept_as_a_mark_and_comes_back_running_the_editor_once() {
+    fn the_settings_tab_comes_back_with_its_file_and_is_the_one_opened_again() {
+        let settings = || Action::EditSettings { file: "/o/settings.json".into() };
         let mut m = Model::default();
         split(&mut m, Right, Kind::Terminal);
-        m.update(Action::EditSettings);
-        let pane = m.settings_pane.unwrap_or_default();
-        // Kept as a mark on its pane, with none of its screen: an editor's screen is not history.
-        let screen = History { lines: vec!["~ settings.json".into()], command: Some("vi".into()), saved: 1 };
-        let file = m.layout_file(&[], &[(pane, screen)], 500);
+        m.update(settings());
+        let file = m.layout_file(&[], &[], 0);
         let text = write(&file);
-        assert!(
-            text.contains("\"settings\": 1") && !text.contains("settings.json") && !text.contains("\"vi\""),
-            "{text}"
-        );
+        assert!(text.contains("\"settings\": 1") && text.contains("/o/settings.json"), "{text}");
         let read = parse(&text).unwrap();
         assert_eq!(read, file);
-        // Restored by the shell at start: the editor again, in its tab, and no history there.
         let (mut r, effects) = restored(&m, read.clone(), &[], false);
         let again = r.settings_pane.unwrap_or_default();
-        assert!(effects.contains(&Effect::EditSettings { pane: again }) && effects.contains(&Effect::Opened(again)));
-        assert!(!effects.iter().any(|effect| matches!(effect, Effect::History { .. })), "{effects:?}");
-        // Its workspace's one tab, the terminal kept in it.
+        assert!(effects.contains(&Effect::ViewFile { pane: again }), "{effects:?}");
         assert_eq!(r.tabs.iter().map(|tab| tab.title.as_str()).collect::<Vec<_>>(), ["Settings", "Welcome"]);
         assert_eq!(r.panes.len(), 2);
         // ⌘, brings it forward: no second one.
         r.update(Action::SpaceOpen { space: Owner::Home });
-        assert_eq!((r.update(Action::EditSettings), r.tabs.len(), r.active), (vec![], 2, 0));
+        assert_eq!((r.update(settings()), r.tabs.len(), r.active), (vec![], 2, 0));
         assert_eq!(r.focused, r.settings_pane);
         // A client restores nothing, and opens none.
         let mut fresh = Model::default();
         assert!(fresh.update(restore(read).sent_by(Origin::Socket)).is_empty());
-        assert_eq!(fresh.refusal(&Action::EditSettings, Origin::Socket), Some(crate::model::SETTINGS_USERS));
+        assert_eq!(fresh.refusal(&settings(), Origin::Socket), Some(crate::model::SETTINGS_USERS));
     }
 
+    /// An older build's Settings tab was a terminal: a shell, and ⌘, opens the file.
     #[test]
-    fn a_hand_made_settings_mark_runs_the_editor_only_in_a_terminal_of_its_tab_and_once() {
+    fn a_settings_mark_on_a_terminal_or_on_no_pane_is_no_settings_tab() {
         let mut m = Model::default();
         split(&mut m, Right, Kind::Terminal);
-        let slack = Kind::App { window: 9, title: "general".into(), bundle: None, name: "Slack".into() };
-        m.update(Action::Open { kind: slack, axis: Right, beside: None });
-        // A second workspace's tab.
-        m.update(Action::WorkbookNew { uid: "00000000000000a1".into() });
-        split(&mut m, Right, Kind::Terminal);
         let mut file = m.layout_file(&[], &[], 0);
-        assert_eq!(file.tabs.len(), 2);
-        // On the app pane, on no pane, and twice on terminals: one editor, in the first.
-        for (marks, editors) in [([Some(2), None], 0), ([Some(99), Some(99)], 0), ([Some(1), Some(1)], 1)] {
-            file.tabs[0].settings = marks[0];
-            file.tabs[1].settings = marks[1];
-            let (r, effects) = restored(&m, file.clone(), &[], false);
-            let edits: Vec<&Effect> = effects.iter().filter(|e| matches!(e, Effect::EditSettings { .. })).collect();
-            assert_eq!((edits.len(), r.settings_pane.is_some()), (editors, editors == 1), "{marks:?}");
+        for mark in [Some(1), Some(99)] {
+            file.tabs[0].settings = mark;
+            let (r, _) = restored(&m, file.clone(), &[], false);
+            assert_eq!((r.settings_pane, r.panes.len()), (None, 1), "{mark:?}");
         }
     }
 

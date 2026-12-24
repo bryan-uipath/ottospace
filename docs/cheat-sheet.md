@@ -51,7 +51,7 @@ ottospace            # opens on the Repos list
 | Find a file in the workspace | ⌘P ⌘P, or ⌘P `/`: the checkout on show's files; type part of the name, ↵ opens it, ⌘↵ below |
 | Go to a task, workspace or checkout | ⌘P: type words of its name, number, prompt, repository, worktree, state or a page it has open, ↵ goes there. Tab lists its files. `>` for commands |
 | Go back to the task before | ⌘P ↵ |
-| Edit the settings | ⌘, (Open Settings): `settings.json` in your editor, in a tab of its own |
+| Edit the settings | ⌘, (Open Settings): `settings.json` in the editor, in a tab of its own; ⌘S saves and applies |
 | See what an app exposes to accessibility | Focus its pane, ⌘⇧P, "inspector": its tree in a panel on the right, counted by role. Click a row to outline it |
 | Switch tab (of the focused pane) | ⌘1 … ⌘9 · ⌘⇧] ⌘⇧[ · ⌃Tab |
 | Switch task or workspace | ⌘P, or its row in Tasks |

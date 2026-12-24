@@ -6320,20 +6320,8 @@ fn settings_choose_the_font_the_repos_and_the_tasks_folder() {
 fn open_settings_edits_the_file_and_the_status_bar_says_what_is_wrong_until_it_is_right() {
     let home = support::temp(&format!("ottospace-e2e-home-edit-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
-    // A stand-in for the user's editor: it says what it was given and waits to be told to quit.
-    let bin = support::temp(&format!("ottospace-e2e-editor-{}", std::process::id()));
-    std::fs::create_dir_all(&bin).unwrap();
-    let editor = bin.join("edit");
-    let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > {0}/args\nwhile [ ! -e {0}/quit ]; do sleep 0.1; done\n",
-        bin.display()
-    );
-    std::fs::write(&editor, script).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o700)).unwrap();
-    // `$VISUAL` with an argument, as `code -w`: the shell splits it. `$EDITOR` is not used then.
-    let visual = format!("{} -w", editor.display());
-    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("VISUAL", &visual), ("EDITOR", "/usr/bin/false")];
+    // No editor of the user's runs.
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("VISUAL", "/usr/bin/false"), ("EDITOR", "/usr/bin/false")];
     let otto = Otto::launch_with("settings-edit", &env);
     let file = home.join("settings.json");
     let titles = |reply: &Value| -> Vec<String> {
@@ -6346,17 +6334,29 @@ fn open_settings_edits_the_file_and_the_status_bar_says_what_is_wrong_until_it_i
     assert_eq!(titles(&otto.call(json!({"cmd": "key", "keys": "cmd-,"}))), Vec::<String>::new());
 
     // The user's, from the palette: a Settings tab (in a workspace made for it, from Home), the
-    // editor on the file, made `{}` first.
+    // file in the editor, made `{}` first.
     otto.user_key("cmd-shift-p o p e n space s e t t i n g s");
     assert_eq!(otto.call(json!({"cmd": "state"}))["palette_rows"][0]["name"], "Open Settings");
     otto.user_key("enter");
-    let args = otto.wait_for("the editor", |_| std::fs::read_to_string(bin.join("args")).ok());
-    assert_eq!(args, format!("-w\n{}\n", file.display()));
+    let shown = |o: &Otto| {
+        let reply = o.call(json!({"cmd": "state"}));
+        let kind = json!({"type": "file", "path": file.to_str().unwrap()});
+        let pane = reply["state"]["panes"].as_array()?.iter().find(|pane| pane["kind"] == kind)?;
+        let id = pane["id"].to_string();
+        (view(&reply, pane["id"].as_u64()?)["read"]["lines"] == 1).then_some(id)
+    };
+    let pane = otto.wait_for("the file in the editor", shown);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "{}\n");
     let reply = otto.call(json!({"cmd": "state"}));
     assert_eq!((titles(&reply), &reply["state"]["active"]), (vec!["Settings".to_string()], &json!(0)));
 
-    // Saved wrong: the status bar says where, in its own words, and nothing applies.
+    // Typed there and saved: it applies.
+    otto.user_key("right \" o p a c i t y \" : 0 . 9");
+    otto.user_key("cmd-s");
+    otto.wait_for("the file saved", |_| {
+        std::fs::read_to_string(&file).ok().filter(|text| text == "{\"opacity\":0.9}\n")
+    });
+    // Saved wrong, by another program: the status bar says where, in its own words, and nothing applies.
     std::fs::write(&file, "{\n  \"tasks_view\": \"project\",\n}\n").unwrap();
     let said = |o: &Otto| {
         let reply = o.call(json!({"cmd": "state"}));
@@ -6401,77 +6401,40 @@ fn open_settings_edits_the_file_and_the_status_bar_says_what_is_wrong_until_it_i
     otto.call(json!({"cmd": "open_space", "space": {"kind": "home"}}));
     let reply = otto.user_key("cmd-,");
     assert_eq!((titles(&reply).len(), &reply["state"]["active"]), (1, &json!(0)));
-    // The editor quits: its pane closes, as a shell's does.
-    let panes = pane_ids(&reply).len();
-    std::fs::write(bin.join("quit"), "").unwrap();
-    otto.wait_for("the editor's pane to close", |o| {
-        (pane_ids(&o.call(json!({"cmd": "state"}))).len() < panes).then_some(())
-    });
+    assert_eq!(reply["state"]["focused"].to_string(), pane);
 }
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn the_settings_tab_comes_back_after_a_restart_running_the_editor_again() {
+fn the_settings_tab_comes_back_after_a_restart_with_its_file() {
     let home = support::temp(&format!("ottospace-e2e-home-settings-tab-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
-    let bin = support::temp(&format!("ottospace-e2e-editor-tab-{}", std::process::id()));
-    std::fs::create_dir_all(&bin).unwrap();
-    // The stand-in editor: says what it was given, then waits until it is killed.
-    let editor = bin.join("edit");
-    let script = format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > {}/args\nwhile :; do sleep 0.1; done\n", bin.display());
-    std::fs::write(&editor, script).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let editor = editor.to_str().unwrap();
-    let env = |visual: &'static str| -> Vec<(&str, String)> {
-        let visual = if visual.is_empty() { editor.to_string() } else { visual.to_string() };
-        vec![
-            ("OTTOSPACE_HOME", home.to_str().unwrap().to_string()),
-            ("VISUAL", visual),
-            ("EDITOR", "/usr/bin/false".into()),
-        ]
-    };
-    let launch = |name: &str, visual: &'static str| {
-        let env = env(visual);
-        let env: Vec<(&str, &str)> = env.iter().map(|(key, value)| (*key, value.as_str())).collect();
-        Otto::launch_with(name, &env)
-    };
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap())];
     let titles = |reply: &Value| -> Vec<String> {
         let tabs = reply["state"]["tabs"].as_array().unwrap();
         tabs.iter().map(|tab| tab["title"].as_str().unwrap().to_string()).collect()
     };
-    let args = bin.join("args");
-    let editing = |o: &Otto| std::fs::read_to_string(&args).ok().map(|_| o.call(json!({"cmd": "state"})));
-
-    let mut otto = launch("settings-tab-1", "");
+    let file = home.join("settings.json");
+    let editing = |o: &Otto| {
+        let reply = o.call(json!({"cmd": "state"}));
+        let kind = json!({"type": "file", "path": file.to_str().unwrap()});
+        let pane = reply["state"]["panes"].as_array()?.iter().find(|pane| pane["kind"] == kind)?["id"].as_u64()?;
+        (view(&reply, pane)["read"]["lines"] == 1).then_some(reply)
+    };
+    let mut otto = Otto::launch_with("settings-tab-1", &env);
     otto.user_key("cmd-,");
-    otto.wait_for("the editor", editing);
+    otto.wait_for("the file", editing);
     otto.call(json!({"cmd": "quit"}));
     exits(&mut otto);
-    // Kept as a mark on its pane: no command, no screen.
-    let text = std::fs::read_to_string(home.join("layout.json")).unwrap();
-    assert!(text.contains("\"settings\": 1") && !text.contains("history") && !text.contains(editor), "{text}");
 
-    // Started again: one Settings tab, the editor on the file again.
-    std::fs::remove_file(&args).unwrap();
-    let mut otto = launch("settings-tab-2", "");
-    let state = otto.wait_for("the editor again", editing);
-    assert_eq!(std::fs::read_to_string(&args).unwrap(), format!("{}\n", home.join("settings.json").display()));
+    // Started again: one Settings tab, the file in it.
+    let otto = Otto::launch_with("settings-tab-2", &env);
+    let state = otto.wait_for("the file again", editing);
     assert_eq!(titles(&state), ["Settings"]);
     // ⌘, from Home: that tab comes forward, no second one.
     otto.call(json!({"cmd": "open_space", "space": {"kind": "home"}}));
     let reply = otto.user_key("cmd-,");
     assert_eq!((titles(&reply), &reply["state"]["active"]), (vec!["Settings".to_string()], &json!(0)));
-    otto.call(json!({"cmd": "quit"}));
-    exits(&mut otto);
-
-    // An editor that is gone: its pane closes as an exited shell's does, and nothing runs again.
-    let otto = launch("settings-tab-3", "/no/such/editor");
-    let closed = |o: &Otto| Some(o.call(json!({"cmd": "state"}))).filter(|state| pane_ids(state).is_empty());
-    let state = otto.wait_for("the editor's pane to close", closed);
-    assert_eq!(titles(&state), ["Settings"]);
-    std::thread::sleep(Duration::from_millis(500));
-    assert!(pane_ids(&otto.call(json!({"cmd": "state"}))).is_empty());
 }
 
 /// Terminal 1's entry in the state dump.

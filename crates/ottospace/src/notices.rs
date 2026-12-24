@@ -93,6 +93,11 @@ impl Default for Toast {
     }
 }
 
+/// Where `settings.json` is, there or not. `None`: a test run that named no folder.
+fn settings_path() -> Option<String> {
+    Some(crate::config::settings_dir()?.join("settings.json").to_string_lossy().into_owned())
+}
+
 impl Workspace {
     /// Every notice there is to show, newest and most pressing first: a meeting that started,
     /// `line` (the last step that failed), what is not saved, a workspace's change offered
@@ -295,7 +300,7 @@ impl Workspace {
     /// What `shown` offers beside its text, and the action it takes: Join only for a link.
     pub(crate) fn notice_offer(&self, shown: &Notice) -> Option<(Offer, Action)> {
         match shown.kind.offer()? {
-            Offer::OpenSettings => Some((Offer::OpenSettings, Action::EditSettings)),
+            Offer::OpenSettings => Some((Offer::OpenSettings, Action::EditSettings { file: settings_path()? })),
             // "Done · <task>"'s, else a workspace's.
             Offer::Undo if self.model.done_notice().as_ref() == Some(shown) => Some((Offer::Undo, Action::DoneUndo)),
             Offer::Undo => Some((Offer::Undo, Action::WorkbookUndo)),
@@ -323,8 +328,7 @@ impl Workspace {
         if drawn.kind != Kind::SettingsProblem || !self.card_there(drawn) {
             return;
         }
-        if let Some(dir) = crate::config::settings_dir() {
-            let file = dir.join("settings.json").to_string_lossy().into_owned();
+        if let Some(file) = settings_path() {
             self.dispatch(Action::SettingsDispatch { file }, self.input, window, cx);
         }
         cx.notify();
