@@ -642,6 +642,7 @@ impl AssetSource for Assets {
             "icons/tool-file.svg" => Some(include_bytes!("../assets/icons/tool-file.svg")),
             "icons/tool-read.svg" => Some(include_bytes!("../assets/icons/tool-read.svg")),
             "icons/tool-edit.svg" => Some(include_bytes!("../assets/icons/tool-edit.svg")),
+            "icons/search.svg" => Some(include_bytes!("../assets/icons/search.svg")),
             "icons/tool-search.svg" => Some(include_bytes!("../assets/icons/tool-search.svg")),
             "icons/tool-shell.svg" => Some(include_bytes!("../assets/icons/tool-shell.svg")),
             "icons/tool-web.svg" => Some(include_bytes!("../assets/icons/tool-web.svg")),

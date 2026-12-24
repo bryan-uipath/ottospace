@@ -1,15 +1,16 @@
-# Go to (⌘P): one list of places (workspaces, listed checkouts, tasks), then a place's files.
-# goto/repos/app is a made-up repository (`_git`: an empty one; git lists its files as new).
+# Go to (⌘P): the tasks (goto/home/tasks, made up), one found by its prompt, by its number; a
+# checkout's files (goto/repos/app: made up, `_git` an empty one; git lists its files as new).
 # Then `>`: the commands, as ⌘⇧P lists them.
-{"cmd":"task_new","line":"fix the login loop"}
+{"until":"repos_bar.0","exists":true}
 {"cmd":"key","keys":"cmd-p","as":"user"}
 {"until":"goto_rows.0"}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
 {"shot":"places"}
-{"cmd":"key","keys":"a p p tab","as":"user"}
-{"until":"goto_rows.6"}
-{"shot":"files"}
-{"cmd":"key","keys":"l o g","as":"user"}
-{"shot":"files-typed"}
-{"cmd":"key","keys":"escape","as":"user"}
-{"cmd":"key","keys":"backspace backspace backspace > s p l","as":"user"}
+{"cmd":"key","keys":"t o k e n","as":"user"}
+{"shot":"prompt"}
+{"cmd":"key","keys":"backspace backspace backspace backspace backspace a p p","as":"user"}
+{"shot":"typed"}
+{"cmd":"key","keys":"backspace backspace backspace z z z z z z z z","as":"user"}
+{"shot":"none"}
+{"cmd":"key","keys":"backspace backspace backspace backspace backspace backspace backspace backspace > s p l","as":"user"}
 {"shot":"commands"}

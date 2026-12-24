@@ -45,7 +45,7 @@ terminals do not keep running. What is designed but not built: the
 | Sneak mode (⌘; or ⌘⌃G): a letter label on each of ottospace's own controls, and on the buttons and text fields of the focused app pane; typing it clicks the control, presses the app's button, or focuses its text field | Works today |
 | Scrolling over an app pane you are not in enters it (`APP`), as a click does, and that first scroll reaches the app | Verified on CI (`e2e-apps`): the wheel enters, the window comes up under the pointer and the canary receives the first scroll |
 | [Command palette](#command-palette) (⌘⇧P): every command of the menu bar by name, with its key; a Developer group | Works today |
-| [Go to](#go-to) (⌘P): the files of the checkout on show, fuzzy, as you type; ⌫ for a workspace, a listed checkout or a task by name, then a file in its folder | Works today |
+| [Go to](#go-to) (⌘P): a task by its name, number, prompt, repository, worktree, state or what its panes show; a workspace or a listed checkout; ⌘P again for the files of the checkout on show | Works today |
 | [Accessibility inspector](#accessibility-inspector): a hosted app's accessibility tree in the right drawer's place, read-only | Works today |
 | [Zoom out](#zoom-out) (⌘⇧\\): every tab of the workspace on show as a tile on a grid, each a live miniature; arrows select, ↵ goes in, Esc goes back | Works today |
 | Marks (Mark Pane, Mark Tab, ⌘' and a letter): named ways back to a pane or a tab, kept in `~/.ottospace/marks.json` | Works today |
@@ -109,7 +109,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘O / ⌘⇧O | [File explorer](#file-explorer) of the checkout on show, right of / below the focused pane |
 | ⌥⌘I / ⌥⌘⇧I | In the web bundle: the focused page's DevTools in a pane right of / below it (also Open DevTools right and Open DevTools below in its header's ⋯, and Inspect Page and Inspect Page Below in the Pane menu and the palette); one open already is focused, and on DevTools the key goes back to its page. Chromium's own DevTools page, connected to the page through a WebSocket on 127.0.0.1 at a secret path. Its page closed, the pane stays and says so; a restart brings it back empty |
 | ⌘B / ⌘⇧B | In the web bundle: a web page right of / below the focused pane, its address to type (also Web page in ⌘E's list, New Web Page and New Web Page Below in the Pane menu and the palette); ⌘B on a web pane: its address. A web pane's header has ‹ › ↻, ↗ (the page, or local file, in the default browser, the pane kept) and its address: click it to type another (`http`/`https`; a bare host gets `https://`, one with a port or a local one `http://`; a local file as `/path`, `~/path` or `file:///path`, yours to open, never a task's), ↵ goes there; anything else stays typed and a toast says why. Its profile chip picks the logins and cookies it uses: `default`, a profile made before, or New Profile… (a name of letters, digits, `-` and `_`); each profile is kept in `<home>/web/profile-<name>`. Agent Permissions… there, or in the pane's ⋯, says what agents may do in it (`web_profiles`). A page on this Mac (`https://localhost`, `*.localhost`, `127.x`, `[::1]`) loads with a certificate no one trusts (a dev server's self-signed one) where the pane was sent (your address, a task's `web_go` or `web_open`) or from a page on this Mac; a page from elsewhere never takes it, or a form, to one. Chromium keeps that pass for the host and certificate in the profile, so the page's requests to it load too; another self-signed server it calls (an API, a WebSocket) is refused unless opened once the same way. Anywhere else Chromium refuses the certificate. Its ⋯ has Open DevTools right and Open DevTools below (⌥⌘I, ⌥⌘⇧I), and Import Sign-in from Chrome…: the sites you tick (a filter and Tick N tick many at once) of a Chrome profile, their cookies copied into the pane's profile; no Refresh yet (`docs/ai/web-sign-in-via-chrome.md`). Imported cookies are kept under Chromium's fixed key, not your Keychain. A session cookie lasts until a quit unless `web_session_cookies` is on. A page on the internet that loads from this Mac (`localhost`) or your local network asks first, on a card over it: Allow lets the site reach any server there and Block none, both kept for the site in the pane's profile until its ⋯'s Ask Again About Local Access; ×, or a minute with no answer, fails the request and the next load asks again. Yours alone to answer. What else a page may ask (notifications, your location, the clipboard) is refused |
-| ⌘P | [Go to](#go-to): a file of the checkout on show (↵ opens, ⌘↵ below); ⌫ for a place by name, Tab or `/` for its files; `>` for the commands |
+| ⌘P | [Go to](#go-to): a task, workspace or checkout (↵ goes there; ↵ at once: the one before); ⌘P again or `/` for the files of the checkout on show, Tab for the highlighted one's (↵ opens, ⌘↵ below); `>` for the commands |
 | ⌘, | Open Settings: `settings.json` in your editor, in a tab of its own (see [Settings](#settings)) |
 | F18 | From any app: take the keyboard back and bring ottospace forward (a click on ottospace does too) |
 | ⌘⌘ | Say anything, from any app or ottospace: Ask's card shows what it hears (hands-free, on this Mac); ⌘⌘ again, ↵, or a pause, asks your words, as typed into Ask; Esc cancels. While it listens the card takes the keyboard, even from another app (ottospace stays where it is), and gives it back to that app once it stops listening. The card says the answer, then closes by itself; a proposal (words the dispatcher wrote) waits up to 30 s for ↵ to send it, Esc to drop it; from another app ⌘↵ sends it. ⌘⌘ always listens at once, in place of what the card shows (a proposal left unanswered is said dropped). Esc while it listens drops your words. "Clear the card" or "never mind" closes it, no dispatcher. While the dispatcher answers, the card is a one-line pill: `Asking the dispatcher…` and its seconds; the answer shows under `You said: …`. Esc, the pill's × or ⌘⌘ closes it without dropping the ask: it goes on in a task of the dispatcher's, titled with your words (a toast says so), whose conversation shows what the dispatcher heard, did or proposes; a proposal there needs you (⌘J) and is sent only by its Send. In the web build the card itself is the dispatch slip (Heard, Will do with its trust tags, the held words with Send and Drop, the outcome), and the task it went on in shows the same first in its conversation, each line tagged Look, Arrange, Send or Held, folding to one row once seen; a snooze leaves one line with Undo. ⌘⌘ starts the dispatcher's kept router as it listens, so the answer comes in about a second. The card floats on the display with the pointer, over any app, and ottospace stays where it is: no plain key is taken from another app but while it listens |
@@ -584,35 +584,43 @@ it: the agent gets no key while it is open, and when it closes the keyboard goes
 
 ## Go to
 
-⌘P, or View ▸ Go to Place or File…, opens on the files of the checkout on show: the tab's (a
-Repos click opened it there), else its space's (a task's worktree, a workspace's default), when the
-Repos section lists it. Type to find one: a match in a file's name ranks before one only in its
+⌘P, or View ▸ Go to Place or File…, opens on your tasks (those not done) and open workspaces, the
+one used last first and the one on show left out: ⌘P ↵ goes back to the one before. ↵ or a click
+goes there as the place's own row does: a task's conversation opens, a workspace opens, a
+checkout's Repos row is clicked.
+
+Type to find one. Each word is looked for everywhere, and every word must be found, in any order
+(`app login`), best first:
+
+1. a task's number, whole (`629` or `#629`);
+2. its name, as the Tasks section shows it;
+3. its repository, worktree, branch, `#project` or state (`running`, `needs`);
+4. what its panes show: a web page's address, a file's path, an app and its window's title;
+5. its prompt, from the start of a word;
+6. the word's letters, in order but apart, in its name (`fxl`: fix-login).
+
+Among equals the one used last comes first. Workspaces are found by name, folder and panes, and the
+checkouts the Repos section lists, once something is typed, by name, folder and branch.
+
+A row is a mark in its state's colour (a ring: nothing under way; a workspace's or a checkout's
+icon), its name, its repository and worktree, its number, and how long ago it was filed, started or
+ended. What matched is in bold; matched by words the row does not show, it has a line more that quotes
+them (`prompt …after a token refresh`, `open https://…`). The foot says what each key does now.
+
+**Files.** ⌘P again, or `/` typed first, lists the files of the checkout on show: the tab's (a Repos
+click opened it there), else its space's (a task's worktree, a workspace's default), when the Repos
+section lists it. Tab lists the highlighted place's. The files are git's (tracked, and new
+ones it does not ignore). Type to find one: a match in a file's name ranks before one only in its
 folders, a name it starts before one it runs through, letters in a row and at word starts higher,
 then the files you opened recently, then the shorter path. Nothing typed: the recent ones first,
-under "recently opened", the others then under "files" (no headings while none is recent). A query longer than 32 letters is found whole.
-Each row, as VS Code's quick open: a swatch of its kind's colour (code, test, docs, config, data:
-the code city's roof colours), its name, then its folder muted and cut first; the letters that
-matched in bold. ↵ opens it in a viewer (in the focused pane if it
-is empty, else beside it), ⌘↵ below it.
-Esc closes; ⌫ with nothing typed lists the places. Elsewhere (Home, a space with no listed
-checkout) ⌘P opens on the places.
-
-The places: the workspaces, each checkout the
-Repos section lists (a repository's own folder and its worktrees, with the branch) and the tasks
-not done (needs-you first). Each row has its section's icon, its name and a muted detail: a
-workspace's default folder, a checkout's folder or repository and branch, a task's state. With
-nothing typed, the places selected most recently come first and the one on show last. Type to
-filter, as in the command palette, by name, then by name and detail. ↵ or a click goes there as
-the place's own row does: a workspace opens, a checkout's Repos row is clicked, a task's
-conversation opens.
-
-Tab, or `/` typed after a place's name, goes into the highlighted place's folder: its name over
-the list, and the files git lists there (tracked, and new ones it does not ignore), by path.
-`app/login` in one go goes into `app` when it is clearly the best match. ↵ opens the file in a
-viewer in that place, going there first. ⌫ with nothing typed, or Esc, goes back to the places; Esc
-again closes. Files are read only for a checkout the Repos section lists, off the main thread, once
-while the box is open: the first 50,000 (the title says so when there are more). A place with no
-such folder (a workspace with none, a task with no checkout) has no files.
+under "Recently opened", the others then under "Files" (no headings while none is recent). A query
+longer than 32 letters is found whole. Each row, as VS Code's quick open: a swatch of its kind's
+colour (code, test, docs, config, data: the code city's roof colours), its name, then its folder
+muted and cut first. ↵ opens it in a viewer in that place, going there first (in the focused pane if
+it is empty, else beside it), ⌘↵ below it. Esc, or ⌫ with nothing typed, goes back to the places as
+you left them; Esc again, or ⌘P, closes. Files are read only for a checkout the Repos section lists,
+off the main thread, once while the box is open: the first 50,000 (the foot says so when there are
+more). A place with no such folder has no files.
 
 `>` as the first character lists the commands, as ⌘⇧P does; deleting it lists the places again.
 Go to is the user's, as the command palette is.
@@ -1051,7 +1059,7 @@ its setting and the control socket still say `workbook`.)
 - **Restart**: a workspace open when you quit comes back with the
   [layout](#restoring-the-layout), with its name, its default worktree and its task; once closed
   it never does.
-- **Open**: go-to (⌘P, then ⌫ in a checkout: its files come first) lists the open ones: its name,
+- **Open**: go-to (⌘P) lists the open ones: its name,
   ↵, and its space is selected.
 - **Its menu**: right click its item on the top row (or its …): Rename (typed in its item). No two
   workspaces share a name (`DRI`, `DRI 2`). In the menu ↓ ↑ move, ↵ takes the item the keys are

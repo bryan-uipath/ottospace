@@ -3,19 +3,25 @@
 //! places and acts on a choice (`model/goto.rs`); this is the list and its ranking.
 
 use crate::commands::{hits, letters, lowered, score};
-use crate::tasks::TaskId;
+use crate::tasks::{Group, TaskId};
 use crate::workbook::WorkbookId;
-
-/// What a match by detail alone is behind: every match by name, however long the query.
-const DETAIL: i64 = 1 << 40;
 
 /// The files listed at most: the best this many of a query's matches.
 pub const MOST_ROWS: usize = 200;
+/// The places listed at most.
+pub const MOST_PLACES: usize = 50;
 /// A query longer than this is matched as typed, in one piece, not letter by letter: the scorer's
 /// cost grows with the query times the path, and a pasted path over 50,000 files would stall.
 const MOST_SCORED: usize = 32;
 /// Recent files kept, newest first.
 pub const MOST_RECENT: usize = 50;
+/// A name longer than this is a sentence: letters scattered through one match nearly anything.
+const FUZZY_NAME: usize = 60;
+/// The characters of a prompt searched, and of a reason shown.
+const MOST_SAID: usize = 4000;
+const REASON: usize = 160;
+/// The characters a reason shows before its match.
+const BEFORE: usize = 36;
 
 /// Where a row goes: as its section's own row does.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,16 +32,214 @@ pub enum Place {
     Task(TaskId),
 }
 
-/// A place as listed: its name, a muted detail (a folder, a repository, a task's state), and the
-/// folder its files come from, if it has one.
+/// What a place is found by besides its name and detail.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum What {
+    /// Its state's heading: "Needs you". Its row's mark says it.
+    State,
+    /// `#project`.
+    Project,
+    Branch,
+    /// What one of its panes shows: a web page's address, a file, an app's window.
+    Open,
+    /// The words it was filed with.
+    Prompt,
+}
+
+impl What {
+    /// What the line under a row it was found by says. None: the row shows it already.
+    fn label(self) -> Option<&'static str> {
+        match self {
+            What::State => None,
+            What::Project => Some("project"),
+            What::Branch => Some("branch"),
+            What::Open => Some("open"),
+            What::Prompt => Some("prompt"),
+        }
+    }
+
+    fn tier(self) -> Tier {
+        match self {
+            What::State | What::Project | What::Branch => Tier::Where,
+            What::Open => Tier::Open,
+            What::Prompt => Tier::Prompt,
+        }
+    }
+}
+
+/// How a word was found, best first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Tier {
+    Id,
+    Name,
+    Where,
+    Open,
+    Prompt,
+    /// Its letters in order, apart, in the name.
+    Letters,
+}
+
+/// Words a place is found by, on one line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Said {
+    pub what: What,
+    pub text: String,
+    /// `text` lowercased a char for a char.
+    lower: Vec<char>,
+}
+
+impl Said {
+    pub fn new(what: What, text: &str) -> Said {
+        let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MOST_SAID).collect();
+        Said { what, lower: folded(&text), text }
+    }
+}
+
+/// A place as listed: its name, a muted detail (a folder; a task's repository and worktree), and
+/// the folder its files come from, if it has one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlaceRow {
     pub place: Place,
     pub name: String,
     pub detail: String,
     pub folder: Option<String>,
-    /// The place on show: listed last, and a file opens there without going anywhere.
+    /// The place on show: not listed until something is typed; a file opens there without going anywhere.
     pub current: bool,
+    /// A task's state, and when it last did something (ms).
+    pub state: Option<Group>,
+    pub at: Option<u64>,
+    pub said: Vec<Said>,
+}
+
+impl PlaceRow {
+    fn id(&self) -> Option<TaskId> {
+        if let Place::Task(id) = self.place { Some(id) } else { None }
+    }
+
+    /// How well `words` find it, all of them, each anywhere: the worst word's tier, then the sum.
+    fn found(&self, words: &[Vec<char>]) -> Option<(Tier, i64)> {
+        let (name, detail) = (folded(&self.name), folded(&self.detail));
+        let each = words.iter().map(|word| self.word(word, &name, &detail));
+        each.collect::<Option<Vec<_>>>()?.into_iter().reduce(|a, b| (a.0.max(b.0), a.1 + b.1))
+    }
+
+    fn word(&self, word: &[char], name: &[char], detail: &[char]) -> Option<(Tier, i64)> {
+        let typed: String = word.iter().collect();
+        if self.id().is_some_and(|id| typed.trim_start_matches('#') == id.to_string()) {
+            return Some((Tier::Id, 0));
+        }
+        if let Some(at) = place_of(name, word, false) {
+            // The whole name, its start, a word's start, inside a word.
+            let start = at == 0 || !name[at - 1].is_alphanumeric();
+            return Some((Tier::Name, if at == 0 { 2 + i64::from(name.len() == word.len()) } else { start.into() }));
+        }
+        if place_of(detail, word, false).is_some() {
+            return Some((Tier::Where, 0));
+        }
+        let said = self.said.iter().filter(|said| place_of(&said.lower, word, true).is_some());
+        if let Some(tier) = said.map(|said| said.what.tier()).min() {
+            return Some((tier, 0));
+        }
+        let short = word.len() <= MOST_SCORED && name.len() <= FUZZY_NAME;
+        short.then(|| score(word, &self.name)).flatten().map(|score| (Tier::Letters, score))
+    }
+
+    /// Why `query` found it, for its row: the letters lit, and the words that did it, if the row
+    /// does not show them.
+    pub fn lit(&self, query: &str) -> Lit {
+        let words = words(query);
+        let (name, detail) = (folded(&self.name), folded(&self.detail));
+        let mut lit = Lit::default();
+        let mut hidden: Option<(Tier, &Said)> = None;
+        for word in &words {
+            let Some((tier, _)) = self.word(word, &name, &detail) else { return Lit::default() };
+            match tier {
+                Tier::Id => {}
+                Tier::Letters => lit.name.extend(hits(word, &self.name).map(|(_, at)| at).unwrap_or_default()),
+                _ => {
+                    lit.name.extend(places_of(&name, word, false));
+                    lit.detail.extend(places_of(&detail, word, false));
+                }
+            }
+            let by =
+                self.said.iter().find(|said| said.what.tier() == tier && place_of(&said.lower, word, true).is_some());
+            // The word hardest to see is the one explained.
+            if let Some(by) = by.filter(|by| by.what.label().is_some() && hidden.is_none_or(|(was, _)| was < tier))
+                && !matches!(tier, Tier::Id | Tier::Name)
+                && place_of(&detail, word, false).is_none()
+            {
+                hidden = Some((tier, by));
+            }
+        }
+        lit.why = hidden.and_then(|(_, said)| Some(reason(said.what.label()?, said, &words)));
+        for hits in [&mut lit.name, &mut lit.detail] {
+            hits.sort_unstable();
+            hits.dedup();
+        }
+        lit
+    }
+}
+
+/// What `PlaceRow::lit` says: chars (indices, ascending) of the name and the detail.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Lit {
+    pub name: Vec<usize>,
+    pub detail: Vec<usize>,
+    pub why: Option<Why>,
+}
+
+/// The words a row was found by, about their match: `prompt  …after a token refresh`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Why {
+    pub label: &'static str,
+    pub text: String,
+    pub hits: Vec<usize>,
+}
+
+fn reason(label: &'static str, said: &Said, words: &[Vec<char>]) -> Why {
+    let mut hits: Vec<usize> = words.iter().flat_map(|word| places_of(&said.lower, word, true)).collect();
+    hits.sort_unstable();
+    hits.dedup();
+    let first = hits.first().copied().unwrap_or(0);
+    // Cut at a word's start before the match, if it is far in.
+    let from = first
+        .checked_sub(BEFORE)
+        .map_or(0, |at| (at..first).find(|at| *at == 0 || said.lower[at - 1] == ' ').unwrap_or(at));
+    let cut = usize::from(from > 0);
+    let shown = said.text.chars().skip(from).take(REASON);
+    let text: String = std::iter::repeat_n('…', cut).chain(shown).collect();
+    let hits = hits.into_iter().filter(|at| (from..from + REASON).contains(at)).map(|at| at - from + cut).collect();
+    Why { label, text, hits }
+}
+
+/// `text` lowercased a char for a char: a place in it is that place in `text`.
+fn folded(text: &str) -> Vec<char> {
+    text.chars().map(|c| c.to_lowercase().next().unwrap_or(c)).collect()
+}
+
+/// A query's words, folded.
+fn words(query: &str) -> Vec<Vec<char>> {
+    query.split_whitespace().map(folded).collect()
+}
+
+/// Where `word` first is in `text`; `starts`: at a word's start alone.
+fn place_of(text: &[char], word: &[char], starts: bool) -> Option<usize> {
+    let start = |at: usize| at == 0 || !text[at - 1].is_alphanumeric() || !text[at].is_alphanumeric();
+    text.windows(word.len()).enumerate().filter(|(_, w)| *w == word).map(|(at, _)| at).find(|at| !starts || start(*at))
+}
+
+/// Every char of `text` that `word` is in.
+fn places_of(text: &[char], word: &[char], starts: bool) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(at) = text.get(from..).and_then(|rest| place_of(rest, word, starts)).map(|at| at + from) {
+        // `rest` begins at a word's start as far as `place_of` sees: check it in the whole.
+        if !starts || at == 0 || !text[at - 1].is_alphanumeric() || !text[at].is_alphanumeric() {
+            found.extend(at..at + word.len());
+        }
+        from = at + word.len();
+    }
+    found
 }
 
 /// A file as listed: its path, the chars of it the query matched (indices, ascending), and
@@ -60,13 +264,11 @@ pub enum Files {
 pub struct Drill {
     pub row: PlaceRow,
     pub back: String,
-    /// ⌘P opened on it (the checkout on show): Esc closes, ⌫ with nothing typed lists the places.
-    pub here: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GoTo {
-    /// In the order shown with nothing typed: most recently used first, the current place last.
+    /// Tasks and workspaces, most recently used first, then the checkouts; the current place last.
     pub places: Vec<PlaceRow>,
     pub drill: Option<Drill>,
     /// Each folder's files, read once while the palette is open.
@@ -78,17 +280,19 @@ pub struct GoTo {
 }
 
 impl GoTo {
-    /// The places `query` matches, best first, each with its score: by name, then by name and
-    /// detail behind every name match. Nothing typed: all, in their order. Ties keep it.
-    pub fn place_matches(&self, query: &str) -> Vec<(i64, &PlaceRow)> {
-        let query = letters(query);
-        let scored = |row: &PlaceRow| {
-            let named = score(&query, &row.name);
-            named.or_else(|| score(&query, &format!("{} {}", row.name, row.detail)).map(|s| s - DETAIL))
-        };
-        let mut found: Vec<(i64, &PlaceRow)> = self.places.iter().filter_map(|row| Some((scored(row)?, row))).collect();
-        found.sort_by_key(|(score, _)| -score);
-        found
+    /// The places every word of `query` finds, best first, at most `MOST_PLACES`: by how (`Tier`),
+    /// how well, then in their order. Nothing typed: the tasks and workspaces, the one on show
+    /// left out, so the first is the one before it.
+    pub fn place_matches(&self, query: &str) -> Vec<&PlaceRow> {
+        let words = words(query);
+        if words.is_empty() {
+            let listed = self.places.iter().filter(|row| !row.current && !matches!(row.place, Place::Checkout(_)));
+            return listed.take(MOST_PLACES).collect();
+        }
+        let found = self.places.iter().filter_map(|row| Some((row.found(&words)?, row)));
+        let mut found: Vec<((Tier, i64), &PlaceRow)> = found.collect();
+        found.sort_by_key(|((tier, score), _)| (*tier, -score));
+        found.into_iter().take(MOST_PLACES).map(|(_, row)| row).collect()
     }
 
     pub fn files_of(&self, folder: &str) -> Option<&Files> {
@@ -212,22 +416,84 @@ mod tests {
 
     fn row(name: &str, detail: &str) -> PlaceRow {
         let place = Place::Checkout(format!("/code/{name}"));
-        PlaceRow { place, name: name.into(), detail: detail.into(), folder: None, current: false }
+        let (name, detail) = (name.into(), detail.into());
+        PlaceRow { place, name, detail, folder: None, current: false, state: None, at: None, said: Vec::new() }
+    }
+
+    fn task(id: TaskId, name: &str, detail: &str, said: &[(What, &str)]) -> PlaceRow {
+        let said = said.iter().map(|(what, text)| Said::new(*what, text)).collect();
+        PlaceRow { place: Place::Task(id), said, ..row(name, detail) }
     }
 
     fn names(goto: &GoTo, query: &str) -> Vec<String> {
-        goto.place_matches(query).into_iter().map(|(_, row)| row.name.clone()).collect()
+        goto.place_matches(query).into_iter().map(|row| row.name.clone()).collect()
     }
 
     #[test]
-    fn a_name_match_ranks_above_a_detail_match_and_nothing_typed_keeps_the_order() {
+    fn a_name_match_ranks_above_a_detail_match_and_letters_apart_come_last() {
         let places = vec![row("docs", "app · main"), row("app", "~/code/app · main"), row("fix-login", "app · fix")];
         let goto = GoTo { places, ..GoTo::default() };
-        assert_eq!(names(&goto, ""), ["docs", "app", "fix-login"]);
+        // Checkouts are listed once something is typed.
+        assert!(names(&goto, "").is_empty());
         // "app" names one; the others hold it in their detail, behind it.
         assert_eq!(names(&goto, "app"), ["app", "docs", "fix-login"]);
         assert_eq!(names(&goto, "fxl"), ["fix-login"]);
+        // Not through a detail: a path has most letters.
+        assert!(names(&goto, "cdp").is_empty());
         assert!(names(&goto, "zzz").is_empty());
+    }
+
+    /// Four tasks, the last on show.
+    fn tasks() -> GoTo {
+        let long = "users who sign in land on the login page again after a token refresh, find out why";
+        let places = vec![
+            task(
+                633,
+                "City beam",
+                "ottospace · amber-fox",
+                &[(What::State, "Running"), (What::Prompt, "draw 629 beams")],
+            ),
+            task(629, "Fix the loop", "flow · quiet-harbor", &[(What::State, "Needs you"), (What::Prompt, long)]),
+            task(571, "Gateway timeouts", "flow · bold-heron", &[(What::Open, "https://grafana.dev/d/gw?orgId=1")]),
+            PlaceRow { current: true, ..task(540, "Typing", "ottospace", &[(What::Project, "#speed")]) },
+        ];
+        GoTo { places, ..GoTo::default() }
+    }
+
+    #[test]
+    fn a_task_is_found_by_its_id_name_place_state_project_open_page_and_prompt() {
+        let goto = tasks();
+        // Nothing typed: the one before the one on show first.
+        assert_eq!(names(&goto, ""), ["City beam", "Fix the loop", "Gateway timeouts"]);
+        // Its whole id before a prompt that has the number; not a part of one.
+        assert_eq!(names(&goto, "629"), ["Fix the loop", "City beam"]);
+        assert_eq!((names(&goto, "#571"), names(&goto, "57").len()), (vec!["Gateway timeouts".to_string()], 0));
+        assert_eq!(names(&goto, "heron"), ["Gateway timeouts"]);
+        assert_eq!(names(&goto, "needs"), ["Fix the loop"]);
+        assert_eq!(names(&goto, "#speed"), ["Typing"]);
+        assert_eq!(names(&goto, "grafana.dev/d"), ["Gateway timeouts"]);
+        assert_eq!(names(&goto, "Token Refresh"), ["Fix the loop"]);
+        // Words of a prompt from their start: not `ken`.
+        assert!(names(&goto, "ken").is_empty());
+        // Every word, each anywhere.
+        assert_eq!(names(&goto, "flow login"), ["Fix the loop"]);
+        assert!(names(&goto, "ottospace login").is_empty());
+    }
+
+    #[test]
+    fn a_row_lights_what_it_shows_and_quotes_what_it_does_not() {
+        let goto = tasks();
+        let lit = |at: usize, query: &str| goto.places[at].lit(query);
+        assert_eq!(lit(0, "beam"), Lit { name: (5..9).collect(), ..Lit::default() });
+        assert_eq!(lit(0, "fox").detail, [18, 19, 20]);
+        // Its mark says its state.
+        assert_eq!(lit(0, "running"), Lit::default());
+        let why = lit(1, "flow token").why.expect("quoted");
+        assert_eq!(why.label, "prompt");
+        assert!(why.text.starts_with("…on the login page again after a token"), "{}", why.text);
+        let quoted: String = why.hits.iter().filter_map(|at| why.text.chars().nth(*at)).collect();
+        assert_eq!(quoted, "token");
+        assert_eq!(lit(2, "grafana").why.map(|why| (why.label, why.hits)), Some(("open", (8..15).collect())));
     }
 
     fn strings(paths: &[&str]) -> Vec<String> {

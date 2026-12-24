@@ -48,8 +48,9 @@ ottospace            # opens on the Repos list
 | Go by a file's breadcrumbs | Click a folder, module, type or function in its header, or `gs` (a diff, or vim's keys): `j` `k` in the list, `h` `l` along the path, ↵ goes |
 | Comment on a diff's lines | In a diff: c comments on the change `]c` went to, or V selects lines, moves extend it, then c (↵ keeps: it shows under its lines, `r` answers it; ⇧↵ a new line, ⌃G a bigger box); `]n` / `[n` next and previous comment: `r` answers, ⇥ Agent, Note or `PR #n`, `gp` writes an answer or a note up for the pull request, `x` closes (Undo), `za` folds, `R` resolves a pull request's on GitHub (`pr_post`); ⌘↵ sends them to the agent, which answers in each; the tray's × discards (Undo) |
 | Review a checkout's change | Review changes in a Repos row's right click (or the palette): its change from the PR's base (else the default branch), in reading order, the PR's description first (`pr_threads`); ↵ a file's diff, Space or its box marks it done (again clears it); in the diff, Space marks it done and turns to the next not done, the header's marks light as you see each change, and the bar over the list says how far you are; `]f` / `[f` next and previous file; `gt` asks the agent for a tour of what matters most, then takes it (`]t` / `[t` stops, `r` asks, Esc ends). Its city lights the change (added green, modified blue, the rest glass); a click on a lit building opens its diff |
-| Find a file in the workspace | ⌘P: the checkout on show's files; type part of the name, ↵ opens it, ⌘↵ below |
-| Go to a workspace, checkout, task or file | ⌘P then ⌫ (at once from Home): type part of its name, ↵ goes there. Tab or `/` lists its files; ↵ opens one. `>` for commands |
+| Find a file in the workspace | ⌘P ⌘P, or ⌘P `/`: the checkout on show's files; type part of the name, ↵ opens it, ⌘↵ below |
+| Go to a task, workspace or checkout | ⌘P: type words of its name, number, prompt, repository, worktree, state or a page it has open, ↵ goes there. Tab lists its files. `>` for commands |
+| Go back to the task before | ⌘P ↵ |
 | Edit the settings | ⌘, (Open Settings): `settings.json` in your editor, in a tab of its own |
 | See what an app exposes to accessibility | Focus its pane, ⌘⇧P, "inspector": its tree in a panel on the right, counted by role. Click a row to outline it |
 | Switch tab (of the focused pane) | ⌘1 … ⌘9 · ⌘⇧] ⌘⇧[ · ⌃Tab |
@@ -142,7 +143,7 @@ workspace; tabs of nothing (a dismissed task's, a client's) go to the workspace 
 | Make a new, empty one | ⌘T on Welcome: "Workspace 2", one empty tab, selected. It never takes the tab on show |
 | Reorder | Drag its space on the top row: the order is kept. A task's tab of no workspace drags anywhere and keeps its place. Esc puts it back |
 | Close it | Its ×, ⌘⌃W, or close its last tab: off the list; Undo on a toast for six seconds. A terminal in it runs a program: asked first |
-| Go to it | Go-to (⌘P, then ⌫ in a checkout), its name, ↵ |
+| Go to it | Go-to (⌘P), its name, ↵ |
 | Rename it | Right click its item on the top row (or its …) ▸ Rename |
 
 ## Marks

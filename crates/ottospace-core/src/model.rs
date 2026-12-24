@@ -1065,7 +1065,8 @@ pub enum Action {
     PaletteTasks,
     /// Features…: the palette, listing the flags to turn on or off. Only the user's.
     PaletteFeatures,
-    /// Go to (⌘P): the palette, listing places, then a place's files. Only the user's.
+    /// Go to (⌘P): the palette, listing tasks and other places; again: the files of the checkout
+    /// on show. Only the user's.
     PaletteGoTo,
     /// Tab in go-to: into the highlighted place's files.
     GoToDrill,
@@ -9095,7 +9096,9 @@ impl Model {
                 | Action::InspectorFilter { on: true }
                 | Action::InspectorOpen { .. }
         );
-        if opens && (self.holds_keyboard() || self.mark_input.is_some()) {
+        // ⌘P again, over go-to: its files.
+        let again = matches!(action, Action::PaletteGoTo) && self.palette.as_ref().is_some_and(|p| p.goto.is_some());
+        if opens && !again && (self.holds_keyboard() || self.mark_input.is_some()) {
             return Some("something else has the keyboard");
         }
         // So does the clone dialog, but from the +'s own menu, which closes as it opens.
@@ -10559,10 +10562,9 @@ impl Model {
                 }
                 Some("palette") => {
                     let Some(palette) = &mut self.palette else { return };
-                    let (before, selected) = (palette.query.text().to_string(), palette.selected);
                     if palette.query.apply(edit) {
                         palette.selected = 0;
-                        self.goto_typed(&before, selected, effects);
+                        self.goto_typed(effects);
                     }
                 }
                 Some("clone") => {
@@ -11359,13 +11361,15 @@ impl Model {
                 let query = Field::new("", MAX_FILTER);
                 self.palette = Some(Palette { query, selected: 0, tasks, features, goto: None });
             }
+            Action::PaletteGoTo if self.palette.as_ref().is_some_and(|palette| palette.goto.is_some()) => {
+                self.goto_again(effects);
+            }
             Action::PaletteGoTo => {
                 self.act(Action::PaletteOpen, effects);
                 let goto = self.goto_places();
                 if let Some(palette) = &mut self.palette {
                     palette.goto = Some(goto);
                 }
-                self.goto_here(effects);
             }
             Action::GoToDrill => self.goto_drill(effects),
             Action::GoToSplit => {
@@ -19696,7 +19700,7 @@ mod tests {
         let Some(goto) = &palette.goto else { return Vec::new() };
         match &goto.drill {
             Some(_) => goto.rows.iter().map(|row| row.path.clone()).collect(),
-            None => goto.place_matches(palette.query.text()).into_iter().map(|(_, row)| row.name.clone()).collect(),
+            None => goto.place_matches(palette.query.text()).into_iter().map(|row| row.name.clone()).collect(),
         }
     }
 
@@ -19717,16 +19721,18 @@ mod tests {
         m
     }
 
-    /// ⌘P, then ⌫ out of the checkout on show's files: the places.
     fn goto_open(m: &mut Model) {
         m.update(Action::PaletteGoTo);
-        m.update(Action::GoToBack);
     }
 
     #[test]
-    fn go_to_opens_on_the_files_of_the_checkout_on_show_and_back_lists_the_places() {
+    fn go_to_again_or_a_slash_lists_the_files_of_the_checkout_on_show_and_back_the_places() {
         let mut m = goto_places();
-        // `app` is on show: its files, read for the user.
+        let view = |m: &Model| m.palette.as_ref().map(Palette::view);
+        assert!(m.update(Action::PaletteGoTo).is_empty());
+        assert_eq!(view(&m), Some(commands::View::Places));
+        go_type(&mut m, "fix");
+        // `app` is on show: ⌘P again lists its files, read for the user.
         let asked = m.update(Action::PaletteGoTo);
         assert_eq!(asked, [Effect::ListFiles { folder: "/code/app".into() }]);
         let files = Action::GoToFiles {
@@ -19735,8 +19741,12 @@ mod tests {
             cut: false,
         };
         m.update(files.sent_by(Origin::System));
-        assert_eq!(m.palette.as_ref().map(Palette::view), Some(commands::View::Files));
+        assert_eq!(view(&m), Some(commands::View::Files));
         assert_eq!(goto_rows(&m), ["README.md", "src/main.rs", "docs/deep/notes.md"]);
+        // Back: what was typed again.
+        m.update(Action::GoToBack);
+        assert_eq!((view(&m), goto_rows(&m)), (Some(commands::View::Places), vec!["fix login".to_string()]));
+        m.update(Action::PaletteGoTo);
         // ↵ opens it here: no other place is gone to.
         let space = m.space().clone();
         go_type(&mut m, "notes");
@@ -19753,25 +19763,55 @@ mod tests {
         assert_eq!((m.space(), viewer(&m)), (&space, vec!["/code/app/docs/deep/notes.md".to_string()]));
         // Opened since: first with nothing typed. ⌘↵ splits it below.
         m.update(Action::PaletteGoTo);
+        assert_eq!(go_type(&mut m, "/"), [Effect::ListFiles { folder: "/code/app".into() }]);
         m.update(files_again().sent_by(Origin::System));
         assert_eq!(goto_rows(&m)[0], "docs/deep/notes.md");
         go_type(&mut m, "main");
         let panes = m.panes.len();
         m.update(Action::GoToSplit);
         assert_eq!((m.panes.len(), m.palette.is_none()), (panes + 1, true));
-        // `>` first: the commands. ⌫ with nothing typed: the places.
+        // `>` first: the commands, from the files too. On the files, ⌘P closes.
+        m.update(Action::PaletteGoTo);
         m.update(Action::PaletteGoTo);
         go_type(&mut m, ">");
-        assert_eq!(m.palette.as_ref().map(Palette::view), Some(commands::View::Commands));
-        m.update(Action::ClosePalette);
+        assert_eq!(view(&m), Some(commands::View::Commands));
         m.update(Action::PaletteGoTo);
-        m.update(Action::GoToBack);
-        assert_eq!(m.palette.as_ref().map(Palette::view), Some(commands::View::Places));
-        // No checkout on show (Home): the places at once.
-        m.update(Action::ClosePalette);
+        assert_eq!(view(&m), Some(commands::View::Files));
+        m.update(Action::PaletteGoTo);
+        assert_eq!(view(&m), None);
+        // No checkout on show (Home): a slash is a letter, and ⌘P again closes.
         m.update(Action::SpaceOpen { space: Owner::Home });
+        m.update(Action::PaletteGoTo);
+        assert!(go_type(&mut m, "/").is_empty());
+        assert_eq!(view(&m), Some(commands::View::Places));
         assert!(m.update(Action::PaletteGoTo).is_empty());
-        assert_eq!(m.palette.as_ref().map(Palette::view), Some(commands::View::Places));
+        assert_eq!(view(&m), None);
+    }
+
+    /// A task's row says its repository and worktree, and is found by what its panes show.
+    #[test]
+    fn go_to_finds_a_task_by_its_worktree_and_by_a_page_its_space_has_open() {
+        let mut m = goto_places();
+        let id = m.tasks.list[0].id;
+        if let Some(task) = m.tasks.get_mut(id) {
+            task.repo = Some("/code/app".into());
+            task.worktree = Some("/code/app-2".into());
+            task.name = Some("Login".into());
+        }
+        m.update(Action::SpaceOpen { space: Owner::Task { id } });
+        let web = Kind::Web { url: "https://grafana.dev/d/gateway".into(), profile: None };
+        m.open(web, Right, None, &mut Vec::new());
+        m.update(Action::SpaceOpen { space: Owner::Home });
+        m.update(Action::ComposeEscape);
+        goto_open(&mut m);
+        let row = |m: &Model| m.palette.as_ref()?.goto.as_ref()?.places.first().cloned();
+        assert_eq!(row(&m).map(|row| row.detail), Some("app · app-2".into()));
+        go_type(&mut m, "app-2 grafana");
+        assert_eq!(goto_rows(&m).len(), 1);
+        // Its title too, while a name is drawn.
+        m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Start } });
+        go_type(&mut m, "fix log");
+        assert_eq!(goto_rows(&m).len(), 1);
     }
 
     fn files_again() -> Action {
@@ -19795,6 +19835,7 @@ mod tests {
         m.update(Action::OpenPicker { axis: Right, new_tab: false, items: vec![PickItem::File] });
         m.update(Action::PickerChoose { index: Some(0) });
         m.update(Action::PaletteGoTo);
+        m.update(Action::PaletteGoTo);
         m.update(files_again().sent_by(Origin::System));
         go_type(&mut m, "notes");
         m.update(Action::PaletteChoose { index: None });
@@ -19802,15 +19843,17 @@ mod tests {
     }
 
     #[test]
-    fn go_to_lists_places_the_last_used_first_the_current_last_for_the_user_alone() {
+    fn go_to_lists_the_last_used_first_without_the_one_on_show_for_the_user_alone() {
         let mut m = goto_places();
         assert!(m.update(Action::PaletteGoTo.sent_by(Origin::Socket)).is_empty());
         assert!(m.palette.is_none());
         goto_open(&mut m);
         assert_eq!(m.mode(), Mode::Palette);
-        // app-2's workspace was selected before; then the rest in their sections' order; the
-        // workspace on show and its checkout last.
-        assert_eq!(goto_rows(&m), ["app-2", "app-2", "fix login", "app", "app"]);
+        // app-2's workspace was selected before; the checkouts once typed, `app`'s on show last.
+        assert_eq!(goto_rows(&m), ["app-2", "fix login"]);
+        go_type(&mut m, "app");
+        assert_eq!(goto_rows(&m), ["app", "app", "app-2", "app-2"]);
+        m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Start } });
         go_type(&mut m, "fix");
         assert_eq!(goto_rows(&m), ["fix login"]);
         // A client types nothing, moves nothing, chooses nothing.
@@ -19837,7 +19880,7 @@ mod tests {
     }
 
     #[test]
-    fn tab_or_a_slash_goes_into_a_places_files_and_back_returns_to_the_places() {
+    fn tab_goes_into_a_places_files_and_back_returns_to_the_places() {
         let mut m = goto_places();
         goto_open(&mut m);
         // A task with no folder: Tab goes nowhere.
@@ -19867,8 +19910,7 @@ mod tests {
             m.palette.as_ref().map(|p| (p.view(), p.query.text().to_string())),
             Some((commands::View::Places, "app-2".into()))
         );
-        // `/` typed goes into the highlighted place, and the file query follows.
-        assert!(go_type(&mut m, "/").is_empty());
+        assert!(m.update(Action::GoToDrill).is_empty());
         go_type(&mut m, "main");
         assert_eq!(goto_rows(&m), ["src/main.rs"]);
         // ↵ opens the file in a viewer, there.
@@ -19878,19 +19920,6 @@ mod tests {
             _ => None,
         });
         assert_eq!((m.palette.is_none(), viewer), (true, Some("/code/app-2/src/main.rs".into())));
-    }
-
-    #[test]
-    fn a_place_and_a_file_typed_in_one_go_go_in_when_the_place_is_clearly_best() {
-        let mut m = goto_places();
-        goto_open(&mut m);
-        // "app" names two places equally: the slash stays a letter.
-        go_type(&mut m, "app/x");
-        assert_eq!(m.palette.as_ref().map(Palette::view), Some(commands::View::Places));
-        m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Start } });
-        let asked = go_type(&mut m, "app-2/ma");
-        assert_eq!(asked, [Effect::ListFiles { folder: "/code/app-2".into() }]);
-        assert_eq!(m.palette.as_ref().map(|p| p.query.text().to_string()), Some("ma".into()));
     }
 
     #[test]
