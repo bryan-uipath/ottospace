@@ -1381,10 +1381,8 @@ pub fn foot_rows(m: &crate::model::Model, subject: &crate::talk::Subject) -> Vec
         return Vec::new();
     }
     // A call's agents ask on every tab, each named.
-    let call = m.call_agents(subject);
-    let agents = if call.is_empty() { std::slice::from_ref(subject) } else { &call };
     let mut rows = Vec::new();
-    for agent in agents {
+    for agent in &m.call_agents(subject) {
         let of = m.asker(agent).filter(|_| agent != subject);
         rows.extend(agent_rows(m, agent).into_iter().map(|row| match &of {
             Some((name, _)) => FootRow { who: format!("{name} · {}", row.who), ..row },

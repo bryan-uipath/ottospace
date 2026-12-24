@@ -4922,7 +4922,6 @@ impl Action {
     /// The feature the action is of: while it is off the action does nothing, whoever sent it
     /// (`Model::update`). `None`: of no flag. Every action is named, with no catch-all: a new
     /// one must say. What only loads data (marks, pins, the Dock) is of none: it is kept.
-
     pub fn feature(&self) -> Option<Feature> {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
@@ -18632,11 +18631,11 @@ mod tests {
         }
     }
 
-    /// One of each action.
     fn seen() -> chat::CardId {
         chat::CardId { of: Subject::Task(1), run: 0, ticket: 1 }
     }
 
+    /// One of each action.
     fn samples() -> Vec<Action> {
         let text = String::new;
         let host = crate::hosts::HostId { provider: "p".into(), id: "h".into() };

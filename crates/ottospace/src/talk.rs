@@ -651,7 +651,7 @@ impl Workspace {
             }
             // A task decision's proof tile: its piece, beside.
             ("talk", _, _) if let Some(n) = name.strip_prefix("card-proof:").and_then(|n| n.parse().ok()) => {
-                let Some(task) = task else { return true };
+                let Some(task) = self.labelled_card().and_then(|card| card.of.task()) else { return true };
                 Action::EvidenceOpen { task, n }
             }
             // A row of the page's `@` list, as its press.
@@ -691,13 +691,13 @@ impl Workspace {
                 Action::TaskMachine { task, machine: (!picked).then_some(worker) }
             }
             ("talk", "talk-model", _) => {
-                if let Some(subject) = self.model.talk_addressed() {
+                if let Some(subject) = self.model.talk_lane() {
                     self.open_row_menu(MenuOf::Model(subject), true, window, cx);
                 }
                 return true;
             }
             ("talk", "talk-effort", _) => {
-                if let Some(subject) = self.model.talk_addressed() {
+                if let Some(subject) = self.model.talk_lane() {
                     self.open_row_menu(MenuOf::Effort(subject), true, window, cx);
                 }
                 return true;
@@ -707,7 +707,7 @@ impl Workspace {
                 return true;
             }
             ("talk", "talk-mode", _) => {
-                if let Some(subject) = self.model.talk_addressed() {
+                if let Some(subject) = self.model.talk_lane() {
                     self.open_row_menu(MenuOf::Permission(subject), true, window, cx);
                 }
                 return true;
@@ -1759,12 +1759,7 @@ impl Workspace {
     /// ⌘V while the conversation has the keyboard: the clipboard's text to the agent, bracketed
     /// if it asked for that. False: the conversation does not have the keyboard.
     pub(crate) fn talk_paste(&mut self, text: Option<String>) -> bool {
-        let shown = self
-            .model
-            .talk
-            .as_ref()
-            .filter(|_| self.model.mode() == Mode::Talk)
-            .map(|talk| self.model.lane(&talk.task));
+        let shown = self.model.talk_lane().filter(|_| self.model.mode() == Mode::Talk);
         let Some(agent) = shown.and_then(|task| self.drawer.agents.get(&task)) else { return false };
         if let Some(text) = text.filter(|_| self.input == Origin::User) {
             agent.terminal.paste(&text);

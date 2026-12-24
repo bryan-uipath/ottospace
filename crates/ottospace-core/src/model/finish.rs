@@ -964,7 +964,7 @@ mod tests {
         let mut m = idle();
         events(&mut m, vec![Event::TurnStarted]);
         assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: true }));
-        assert_eq!(m.composer_button(), Some(Primary::Stop));
+        assert!(m.turn_stops(&ONE));
         assert_eq!(m.done_key(), None, "⌘↵ mid-turn sends now: a second press stops nothing");
         let effects = m.update(Action::TaskDone { id: 1 });
         assert!(effects.contains(&Effect::StopAgent { task: ONE }), "{effects:?}");

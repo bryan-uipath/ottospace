@@ -4990,6 +4990,7 @@ impl Workspace {
                     let skip: Vec<_> = skip
                         .filter_map(|(runner, id)| Some((ottospace_core::runner::RunnerId::named(&runner)?, id)))
                         .collect();
+                    let apart = self.model.folders_unsearched(id);
                     // One at a time, off the UI thread: a search may read hundreds of megabytes.
                     static SEARCHING: AtomicBool = AtomicBool::new(false);
                     if SEARCHING.swap(true, Relaxed) {
@@ -4997,7 +4998,7 @@ impl Workspace {
                         continue;
                     }
                     std::thread::spawn(move || {
-                        let _ = reply.send(session_search(&dir, &dirs, &query, limit, &skip));
+                        let _ = reply.send(session_search(&dir, &dirs, &query, limit, &skip, &apart));
                         SEARCHING.store(false, Relaxed);
                     });
                     continue;
@@ -13460,20 +13461,26 @@ fn ctl(args: &[String]) -> ! {
     std::process::exit(if ok { 0 } else { 1 });
 }
 
-/// `session_search`'s reply: the repository of `dir`'s sessions searched, its excerpts untrusted.
+/// `session_search`'s reply: the repository of `dir`'s sessions searched, but those in the folders
+/// `apart`; its excerpts untrusted.
 fn session_search(
     dir: &str,
     dirs: &ottospace_sessions::ConfigDirs,
     query: &str,
     limit: Option<usize>,
     skip: &[(ottospace_core::runner::RunnerId, String)],
+    apart: &[String],
 ) -> String {
     use ottospace_sessions::search;
     let readers = ottospace_sessions::readers(dirs);
     let readers: Vec<_> = readers.iter().map(|reader| reader.as_ref()).collect();
     let home = PathBuf::from(config::user_home());
-    let found = search::dirs_of(Path::new(dir), Some(&home))
-        .and_then(|checkouts| search::search(&readers, &checkouts, query, limit.unwrap_or(search::DEFAULT_HITS), skip));
+    let real = |dir: &Path| dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let apart: Vec<PathBuf> = apart.iter().map(|dir| real(Path::new(dir))).collect();
+    let found = search::dirs_of(Path::new(dir), Some(&home)).and_then(|mut checkouts| {
+        checkouts.retain(|dir| !apart.contains(&real(dir)));
+        search::search(&readers, &checkouts, query, limit.unwrap_or(search::DEFAULT_HITS), skip)
+    });
     let found = match found {
         Ok(found) => found,
         Err(err) => return control::error(&format!("session_search: {err}")),

@@ -35,9 +35,14 @@ impl Model {
         call.members.iter().any(|member| member.task.is_some()).then_some((host, call))
     }
 
-    /// The agents of `subject`'s call: its mediator, then each member called.
+    /// The mediator's own tab while the members work: what is said there goes to them.
+    fn call_told(&self, subject: &Subject) -> Option<(TaskId, &Call)> {
+        self.call_of(subject).filter(|(host, call)| subject.task() == Some(*host) && call.phase.waits())
+    }
+
+    /// The agents of `subject`'s call: its mediator, then each member called. Itself, in none.
     pub(crate) fn call_agents(&self, subject: &Subject) -> Vec<Subject> {
-        let Some((host, call)) = self.call_of(subject) else { return Vec::new() };
+        let Some((host, call)) = self.call_of(subject) else { return vec![subject.clone()] };
         std::iter::once(host).chain(call.members.iter().filter_map(|m| m.task)).map(Subject::Task).collect()
     }
 
@@ -367,12 +372,10 @@ impl Model {
 
     /// The composer's chip at `subject`'s place while its call goes on: `to everyone`, `to bob`.
     pub fn addressed_words(&self, to: &Subject) -> Option<String> {
-        let (host, call) = self.call_of(to)?;
-        let id = to.task()?;
-        match call.member(id) {
+        match self.asker(to) {
             // One out, its agent gone, takes none.
-            Some(member) => self.draft_open(to).then(|| format!("to {}", member.name)),
-            None => (id == host && call.phase.waits()).then(|| "to everyone".into()),
+            Some((name, _)) => self.draft_open(to).then(|| format!("to {name}")),
+            None => self.call_told(to).map(|_| "to everyone".into()),
         }
     }
 
@@ -386,32 +389,24 @@ impl Model {
     /// Whose request waits at `subject`'s conversation, where none is drawn: `Its agent waits`, `bob and
     /// alice wait` (a call's, on any tab).
     pub fn waiting_agents(&self, subject: &Subject) -> Option<String> {
-        let mut agents = self.call_agents(subject);
-        if agents.is_empty() {
-            agents.push(subject.clone());
-        }
-        let waiting: Vec<&Subject> = agents.iter().filter(|of| self.cards_wait(of)).collect();
-        let name = |of: &&Subject| self.asker(of).map_or_else(|| "its agent".to_string(), |(name, _)| name);
-        let names: Vec<String> = waiting.iter().map(name).collect();
-        match &names[..] {
-            [] => None,
-            [_] if self.asker(waiting[0]).is_none() => Some("Its agent waits".into()),
-            [one] => Some(format!("{one} waits")),
-            _ => Some(format!("{} wait", super::rounds::and(&names.iter().map(String::as_str).collect::<Vec<_>>()))),
-        }
+        // The mediator, first of all, starts the sentence.
+        let name = |of: &Subject| self.asker(of).map_or_else(|| "Its agent".to_string(), |(name, _)| name);
+        let names: Vec<String> = self.call_agents(subject).iter().filter(|of| self.cards_wait(of)).map(name).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let verb = if names.len() == 1 { "waits" } else { "wait" };
+        (!names.is_empty()).then(|| format!("{} {verb}", super::rounds::and(&names)))
     }
 
     /// Whom a message at the mediator's tab names: `bob`, or `bob and alice`; none of a call at work.
     pub fn everyone(&self, subject: &Subject) -> Option<String> {
-        let (_, call) = self.call_of(subject).filter(|(host, c)| subject.task() == Some(*host) && c.phase.waits())?;
+        let (_, call) = self.call_told(subject)?;
         let names: Vec<&str> = call.members.iter().map(|m| m.name.as_str()).collect();
         Some(super::rounds::and(&names))
     }
 
     /// The members the mediator's composer may name with `@`, while they work.
     pub(super) fn call_tags(&self, subject: &Subject) -> Vec<Handover> {
-        let at = |(host, call): &(TaskId, &Call)| call.phase.waits() && subject.task() == Some(*host);
-        let Some((_, call)) = self.call_of(subject).filter(at) else { return Vec::new() };
+        let Some((_, call)) = self.call_told(subject) else { return Vec::new() };
         let tag = |m: &Member| Handover {
             key: m.name.clone(),
             tag: m.name.clone(),
@@ -465,7 +460,7 @@ impl Model {
 
     /// While the members work, whose work the mediator's header says: one that asks, else one at work.
     pub fn call_at_work(&self, subject: &Subject) -> Option<(Subject, String)> {
-        let (_, call) = self.call_of(subject).filter(|(host, c)| subject.task() == Some(*host) && c.phase.waits())?;
+        let (_, call) = self.call_told(subject)?;
         let members = || call.members.iter().filter_map(|m| Some((m.task?, &m.name)));
         let asks = members().find(|(id, _)| self.asks_now(*id));
         let (id, name) = asks.or_else(|| members().find(|(id, _)| self.turn_time(*id).is_some()))?;
@@ -474,8 +469,7 @@ impl Model {
 
     /// The mediator's header's Stop: every agent of the call.
     pub fn call_stops(&self, subject: &Subject) -> Option<Action> {
-        let (host, call) = self.call_of(subject).filter(|(host, _)| subject.task() == Some(*host))?;
-        call.phase.waits().then(|| Action::TaskStop { id: Subject::Task(host) })
+        self.call_told(subject).map(|(host, _)| Action::TaskStop { id: Subject::Task(host) })
     }
 }
 
@@ -756,6 +750,16 @@ mod tests {
             m.update(Action::RowMenuChoose { index: Some(2) }),
             [Effect::AgentSetPermission { task: BOB, mode }]
         );
+        // alice's card docked there: the reply is hers, the pick still bob's.
+        card(&mut m, ALICE, 9);
+        assert_eq!((m.talk_addressed(), m.talk_lane()), (Some(ALICE), Some(BOB)));
+        m.update(Action::RowMenu { row: MenuOf::Permission(ALICE), dots: None, keys: true });
+        assert_eq!(m.row_menu(), None);
+        assert_eq!(m.update(Action::TalkPermission { mode }), [Effect::AgentSetPermission { task: BOB, mode }]);
+        let model = m.talk_models(&BOB).last().cloned().expect("a model");
+        m.update(Action::TalkModel { model: model.clone() });
+        let next = |m: &Model, of| m.chat(of).and_then(|chat| chat.model_next.clone());
+        assert_eq!((next(&m, &BOB), next(&m, &ALICE)), (Some(model), None));
         // The mediator's tab writes to everyone: no one agent's menu but its own, which is not up.
         show(&mut m, 1);
         m.update(Action::RowMenu { row: MenuOf::Permission(BOB), dots: None, keys: true });
@@ -782,6 +786,9 @@ mod tests {
             ids
         };
         assert_eq!(kept(&m, 2), ["alice-before", "alice-now", "bob-now"]);
+        // Her worktree too: a session there may be on disk before its id is known.
+        let alices = m.tasks.get(3).and_then(|t| t.dir().cloned()).expect("her worktree");
+        assert_eq!((m.folders_unsearched(2), m.folders_unsearched(1).len()), (vec![alices], 2));
         for of in [BOB, ALICE] {
             says(&mut m, of.clone(), "done");
             gone(&mut m, of);
@@ -790,6 +797,7 @@ mod tests {
         up(&mut m, HOST);
         assert_eq!(kept(&m, 2), ["bob-now"], "apart no more: its own alone");
         assert!(kept(&m, 1).is_empty(), "the mediator reads them");
+        assert!(m.folders_unsearched(1).is_empty() && m.folders_unsearched(2).is_empty());
     }
 
     #[test]

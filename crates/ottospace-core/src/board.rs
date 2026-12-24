@@ -1,6 +1,5 @@
 //! A board in a conversation: the steps of work several speakers share, and what each said
-//! (`Row::Board`). A call's is made in `model/lanes.rs`; a dispatcher's ask can be one too, with
-//! other steps and speakers.
+//! (`Row::Board`). A call's is made in `model/lanes.rs`.
 
 use serde::Serialize;
 

@@ -245,8 +245,6 @@ impl Chat {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Primary {
-    /// The turn: the session goes on (`TalkInterrupt`).
-    Stop,
     /// `TalkStart`: go on with its session, or start its task's agent.
     Resume,
     Start,
@@ -1624,9 +1622,9 @@ impl Model {
         self.switching.contains(subject)
     }
 
-    /// The one button at the right of the shown native conversation's composer: Stop while a
-    /// turn runs, Resume (or Start) once its agent ended and it can be gone on with; none while
-    /// it stops, while it idles, or in a terminal (its header has Stop and its body Start).
+    /// The one button at the right of the shown native conversation's composer: Resume (or Start)
+    /// once its agent ended and it can be gone on with; none while it runs or stops (the header has
+    /// Stop), or in a terminal (its body has Start).
     pub fn composer_button(&self) -> Option<Primary> {
         let subject = &self.talk_addressed()?;
         let chat = self.chat(subject).filter(|_| self.talk_view(subject) == View::Native)?;
@@ -1634,7 +1632,7 @@ impl Model {
             return None;
         }
         if chat.transcript.live {
-            return chat.transcript.turn.is_some().then_some(Primary::Stop);
+            return None;
         }
         self.talk_resumes().map(|resumes| if resumes { Primary::Resume } else { Primary::Start })
     }
@@ -2332,7 +2330,10 @@ impl Model {
             }
             Action::TalkMention { act } => self.mention_act(act),
             Action::TalkModel { model } => {
-                let Some(subject) = shown.filter(|subject| self.talk_models(subject).contains(&model)) else { return };
+                let Some(subject) = self.talk_lane().filter(|subject| self.talk_models(subject).contains(&model))
+                else {
+                    return;
+                };
                 let Some(chat) = self.chat_mut(&subject) else { return };
                 let turn = chat.transcript.turn.is_some();
                 // It takes back a handover picked: the messages held go to the agent it runs.
@@ -2362,7 +2363,7 @@ impl Model {
                 effects.push(Effect::AgentSetModel { task: subject, model });
             }
             Action::TalkPermission { mode } => {
-                let Some(subject) = shown.filter(|subject| self.talk_modes(subject)) else { return };
+                let Some(subject) = self.talk_lane().filter(|subject| self.talk_modes(subject)) else { return };
                 // Sent though it reads as in it: a pick before may still be on its way.
                 if let Some(chat) = self.chat_mut(&subject) {
                     chat.mode_asked = Some(mode);
@@ -2370,7 +2371,7 @@ impl Model {
                 effects.push(Effect::AgentSetPermission { task: subject, mode });
             }
             Action::TalkEffort { effort } => {
-                let Some(subject) = shown.filter(|subject| subject.task().is_some()) else { return };
+                let Some(subject) = self.talk_lane().filter(|subject| subject.task().is_some()) else { return };
                 let levels = self.talk_efforts(&subject);
                 let Some(task) = subject.task().and_then(|id| self.tasks.get(id)) else { return };
                 if levels.is_empty()
@@ -3144,7 +3145,7 @@ pub(in crate::model) mod tests {
         assert_eq!(m.composer_button(), None, "no turn: no Stop anywhere");
         typed(&mut m, "go on");
         m.update(Action::TalkSend);
-        assert_eq!(m.composer_button(), Some(Primary::Stop));
+        assert!(m.turn_stops(&one) && m.composer_button().is_none());
         // The agent asked to stop: until its process exits, nothing to start and nothing to say.
         assert_eq!(m.update(Action::TaskStop { id: one.clone() }), [Effect::StopAgent { task: one.clone() }]);
         assert!(m.is_ending(&one));

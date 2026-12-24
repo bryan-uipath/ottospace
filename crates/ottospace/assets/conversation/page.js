@@ -118,15 +118,13 @@
           const code = pre.appendChild(el("code"));
           for (const [text, colour] of b.runs) code.appendChild(el("span", null, text)).style.color = colour || "";
           if (b.more) pre.appendChild(el("span", "cut", "\n… " + b.more + " more lines"));
-          // A question's code has no Copy: the app copies a reply's by its row.
+          // A question's or a post's code has no Copy: the app copies a reply's by its row.
           if (pics.bare) { parent.appendChild(pre); break; }
           const c = pics.codes++;
-          const w = el("div", "codebox"); w.appendChild(pre); parent.appendChild(w);
-          // A post on a board: its code is copied by hand.
-          if (pics.id == null) break;
           const copy = ctl(copyBtn(pics.id, "code", "Copy the code (or select part of it and ⌘C)"), "chat-code-copy:" + key + ":" + pics.id + ":" + c);
           copy.dataset.n = c;
-          w.appendChild(copy); break;
+          const w = el("div", "codebox"); w.appendChild(pre); w.appendChild(copy);
+          parent.appendChild(w); break;
         }
         case "quote": { const q = el("blockquote"); blocks(q, b.b, pics); parent.appendChild(q); break; }
         case "list": {
@@ -432,7 +430,7 @@
     if (p.status) h.appendChild(el("span", "amsg-s", p.status));
     const words = b.appendChild(el("div", "say"));
     words.dataset.say = r.id;
-    blocks(words, p.blocks, { n: 0, codes: 0, id: null });
+    blocks(words, p.blocks, { n: 0, bare: true });
     const name = key + ":" + i;
     if (p.long && !whole.has(name)) {
       words.classList.add("clip");

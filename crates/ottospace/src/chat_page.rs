@@ -402,11 +402,10 @@ fn new_thumbs(thumbs: &mut HashMap<String, bool>, images: &[ottospace_core::task
 fn new_proof_thumbs(
     sent: &mut std::collections::HashSet<(ottospace_core::tasks::TaskId, u32)>,
     model: &ottospace_core::Model,
-    task: ottospace_core::tasks::TaskId,
-    pictures: Vec<u32>,
+    pictures: Vec<(ottospace_core::tasks::TaskId, u32)>,
 ) -> Option<Value> {
     let mut new = serde_json::Map::new();
-    for n in pictures {
+    for (task, n) in pictures {
         if !sent.insert((task, n)) {
             continue;
         }
@@ -1052,7 +1051,8 @@ impl Workspace {
     /// parts (`composer_words`); the queue and the brief, the core's. A kept pane's
     /// (`host` not `Talk`) is drawn unkeyed, its draft kept: a press focuses its pane.
     /// `subject`: who it writes to (`Model::addressed`), the shown conversation's agent but for a call's card.
-    fn chat_page_foot(&self, host: ChatHost, subject: &Subject) -> Option<chat_page::Foot> {
+    /// `subject`: whom it writes to. `tab`: the page's agent, whose model, effort and mode it picks.
+    fn chat_page_foot(&self, host: ChatHost, subject: &Subject, tab: &Subject) -> Option<chat_page::Foot> {
         use ottospace_core::summary::Suggestion;
         let talk = host == ChatHost::Talk;
         let chat = if talk {
@@ -1084,10 +1084,12 @@ impl Workspace {
         let briefed = self.model.briefing().briefs && t.turn.is_none() && t.items().next().is_some();
         let brief = task.filter(|_| briefed).and_then(|id| chat_page::brief(&self.model, id));
         let handoff = task.and_then(|id| chat_page::handoff(&self.model, id));
-        let line = self.agent_line(subject);
+        let line = self.agent_line(tab);
+        // To everyone: no one model, effort or mode is its.
+        let everyone = self.model.everyone(tab).is_some();
         let fact = |name: &str| line.facts.iter().find(|(of, _)| *of == name).map(|(_, value)| value.clone());
         let mode = fact("Mode").and_then(|mode| ottospace_core::talk::unasked(&mode)).map(str::to_string);
-        let switch_mode = self.model.mode_chip(subject).filter(|_| talk && self.model.everyone(subject).is_none());
+        let switch_mode = self.model.mode_chip(tab).filter(|_| talk && !everyone);
         let (restart, unset) = (self.model.restart_offered(subject), self.model.restart_unset(subject));
         let (resume, resuming) = (self.model.resume_offered(subject), self.model.resuming(subject));
         let offer = (restart || unset).then_some(chat_page::Offer { restart, unset, resume, resuming });
@@ -1116,12 +1118,9 @@ impl Workspace {
             brief,
             handoff,
             images: chat.images.iter().map(|image| image.id().to_string()).collect(),
-            // To everyone: no one model is its.
-            model: fact("Model")
-                .filter(|_| self.model.everyone(subject).is_none())
-                .map(|on| self.model.model_chip(subject, &on)),
-            switch: talk && self.model.talk_switch(subject),
-            effort: self.model.effort_chip(subject).filter(|_| talk && self.model.everyone(subject).is_none()),
+            model: fact("Model").filter(|_| !everyone).map(|on| self.model.model_chip(tab, &on)),
+            switch: talk && self.model.talk_switch(tab),
+            effort: self.model.effort_chip(tab).filter(|_| talk && !everyone),
             picks: self.start_chips(subject).into_iter().filter(|_| talk).collect(),
             to,
             mode: switch_mode.clone().or(mode),
@@ -1261,7 +1260,7 @@ impl Workspace {
             host == ChatHost::Talk && (self.model.compose.is_some() || self.model.keyboard_terminal().is_some());
         // Whose composer and card dock: a call's member that asks shows on every tab.
         let to = &self.model.addressed(&self.model.hosted(subject));
-        let foot = self.chat_page_foot(host, to);
+        let foot = self.chat_page_foot(host, to, subject);
         let foot_json = serde_json::to_value(&foot).unwrap_or(Value::Null);
         let foot_text = foot_json.to_string();
         let head = self.chat_page_head(host, subject);
@@ -1285,7 +1284,7 @@ impl Workspace {
         if let Some(((context, asked), _)) = ask.as_ref().and_then(|a| self.asked(&a.id(), a.tab)) {
             (ask_json["context"], ask_json["asked"]) = (context, asked);
         }
-        let menu = foot.as_ref().filter(|_| talk).and_then(|_| chat_page::model_menu(&self.model, to));
+        let menu = foot.as_ref().filter(|_| talk).and_then(|_| chat_page::model_menu(&self.model, subject));
         let menu_json = serde_json::to_value(&menu).unwrap_or(Value::Null);
         let card_text = format!("{card_json}{ask_json}{menu_json}");
         // A dispatcher's ask that went on in this task: first in its scroll, or a line under it.
@@ -1455,14 +1454,16 @@ impl Workspace {
         let shelf = view.foot.as_ref().and_then(|foot| foot.brief.as_ref()).and_then(|b| b.shelf.as_ref());
         let card = view.ask.as_ref().and_then(|ask| ask.proof.as_ref());
         let tiles = shelf.into_iter().chain(card).flat_map(|shelf| &shelf.tiles).filter(|t| t.kind == screenshot);
-        let mut pictures: Vec<u32> = tiles.flat_map(|t| t.before.into_iter().chain([t.n])).collect();
+        // The shelf and the card may be another agent's of the call: each picture by its own task.
+        let tiles = tiles.flat_map(|t| t.before.into_iter().chain([t.n])).filter_map(|n| Some((to.task()?, n)));
+        let mut pictures: Vec<_> = tiles.collect();
         pictures.extend(view.rows.iter().filter_map(|row| match row {
-            Row::Call(call) => call.proof.as_ref().filter(|p| p.kind == screenshot).map(|p| p.n),
+            Row::Call(call) => {
+                call.proof.as_ref().filter(|p| p.kind == screenshot).and_then(|p| Some((subject.task()?, p.n)))
+            }
             _ => None,
         }));
-        if let Some(task) = subject.task()
-            && let Some(thumbs) = new_proof_thumbs(&mut sent.proof_thumbs, &self.model, task, pictures)
-        {
+        if let Some(thumbs) = new_proof_thumbs(&mut sent.proof_thumbs, &self.model, pictures) {
             patch["proof_thumbs"] = thumbs;
         }
         if sent.head != head_text {
@@ -2219,14 +2220,14 @@ impl Workspace {
             }
             Ask::Mic => self.dictate_toggle(window, cx),
             Ask::Comment => self.error = self.comment_start(Origin::User, true, window, cx).err(),
-            Ask::Model => self.open_row_menu(MenuOf::Model(to.clone()), false, window, cx),
-            Ask::Effort => self.open_row_menu(MenuOf::Effort(to.clone()), false, window, cx),
+            Ask::Model => self.open_row_menu(MenuOf::Model(subject.clone()), false, window, cx),
+            Ask::Effort => self.open_row_menu(MenuOf::Effort(subject.clone()), false, window, cx),
             Ask::StartPick(pick) => {
                 if let Some(id) = task {
                     self.open_row_menu(MenuOf::Start(id, pick), false, window, cx);
                 }
             }
-            Ask::Mode => self.open_row_menu(MenuOf::Permission(to.clone()), false, window, cx),
+            Ask::Mode => self.open_row_menu(MenuOf::Permission(subject.clone()), false, window, cx),
             Ask::Start => drop(self.dispatch(Action::TalkStart, Origin::User, window, cx)),
             Ask::Offer("offer-restart") => drop(self.dispatch(Action::TalkRestart, Origin::User, window, cx)),
             Ask::Offer("offer-resume") => {
@@ -2347,6 +2348,8 @@ impl Workspace {
             Ask::Moving(on) => self.web.chat_moving(host, on),
             Ask::Frame => {}
             // A card's button as its key: the core refuses it if another card is first by then.
+            // Nor before its first paint: the press was on what stood there.
+            Ask::Card { card, .. } | Ask::Question { card, .. } if !self.card_drawn(&card) => {}
             Ask::Card { card, act } => {
                 let action = match act {
                     CardAct::Allow => Action::TalkAnswer { card, allow: true },

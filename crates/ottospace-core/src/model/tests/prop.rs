@@ -6532,7 +6532,7 @@ impl Run {
         let runs_here = m.runs_here.clone();
         let import_before = m.cookie_import.is_some();
         let rules_before = m.profile_rules.clone();
-        let addressed_before = m.talk_addressed();
+        let (addressed_before, lane_before) = (m.talk_addressed(), m.talk_lane());
         let chats_before = m.chats.clone();
         let handing_before = m.handing.clone();
         let queued_before: Vec<TaskId> = m.tasks.list.iter().filter(|t| !t.queued.is_empty()).map(|t| t.id).collect();
@@ -9054,7 +9054,15 @@ impl Run {
                         && addressed_before
                             .as_ref()
                             .is_some_and(|to| *to == m.hosted(task) && m.everyone(to).is_some());
-                    let to = [&addressed_before, &m.talk_addressed()].into_iter().flatten().any(|to| to == task);
+                    // A model or mode picked is the picked tab's agent's, also while another's card is docked.
+                    let picked = matches!(
+                        action,
+                        Action::TalkModel { .. } | Action::TalkPermission { .. } | Action::RowMenuChoose { .. }
+                    );
+                    let to = match picked {
+                        true => lane_before.as_ref() == Some(task),
+                        false => [&addressed_before, &m.talk_addressed()].into_iter().flatten().any(|to| to == task),
+                    };
                     let shown = to || to_all;
                     // Or Send on an agent's message to it, in its sender's conversation.
                     let decided = matches!(&action, Action::SessionSendDecide { draft, act: crate::chat_page::RowAct::Send }

@@ -1150,7 +1150,7 @@ impl Workspace {
 
     /// The page painted `card`, and shows: the one gate a key, a label and a client's test pass. Not one
     /// that came since its last paint (as ⌃G's editor closed over it), nor another run's of the same ticket.
-    fn card_drawn(&self, card: &CardId) -> bool {
+    pub(crate) fn card_drawn(&self, card: &CardId) -> bool {
         let footed = self.model.talk_lane().is_some_and(|lane| self.chat_page_footed(&lane));
         footed && self.drawer.page.borrow().drawn_card() == Some(card)
     }
