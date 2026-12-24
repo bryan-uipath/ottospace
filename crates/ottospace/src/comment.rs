@@ -80,6 +80,15 @@ const LOOK_AGAIN: u32 = 15;
 /// With no scroll for this long, the panels take the pointer again.
 const SCROLLED: Duration = Duration::from_millis(250);
 
+/// A window is read again this often, once its last read came: a page scrolls, loads, moves. Sooner
+/// just after a scroll: Chrome tells where things were for up to a second more.
+const READ_AGAIN: Duration = Duration::from_millis(1000);
+const READ_SOON: Duration = Duration::from_millis(300);
+const SETTLES: Duration = Duration::from_secs(2);
+
+/// ottospace's own bundle: another copy's window has no tree to wait for, though it holds Chromium.
+const OWN_BUNDLE: &str = "com.bryan-uipath.ottospace";
+
 /// The panels let the pointer through, for the app under them to scroll.
 struct Through {
     /// Keeps the clicks meanwhile.
@@ -113,6 +122,10 @@ pub(crate) struct Comments {
     /// The wheel turned over the panels, in points: for the app under them.
     wheel: Option<[f32; 2]>,
     through: Option<Through>,
+    /// When the last scroll ended, and the last read was asked; the reads not yet answered.
+    settled: Option<Instant>,
+    asked: Option<Instant>,
+    reads: u32,
     /// Counts the modes started: an answer of an earlier one is dropped.
     session: u64,
     /// What the panels last drew: the outline, and whether it read, built or refined.
@@ -261,6 +274,7 @@ impl Workspace {
             self.comments.queued.push(input);
         }
         if through.guard.lapsed() || (!through.down && through.scrolled.elapsed() >= SCROLLED) {
+            self.comments.settled = Some(Instant::now());
             return self.comment_through(None, cx);
         }
         // This one the panels took: sent again, now that they let it through.
@@ -336,7 +350,11 @@ impl Workspace {
                     return;
                 }
                 (self.comments.last, self.comments.since) = (Some(at), 0);
-                Action::CommentPoint { at, window: self.window_under(at, window, cx) }
+                let mut under = self.window_under(at, window, cx);
+                if let Some(under) = under.as_mut().filter(|_| self.read_due()) {
+                    under.live = true;
+                }
+                Action::CommentPoint { at, window: under }
             }
             Input::Key(Key::Escape) | Input::Click(Click::Right) => Action::CommentEnd,
             Input::Key(Key::Up) => Action::CommentWiden,
@@ -349,6 +367,14 @@ impl Workspace {
         };
         self.dispatch(action, Origin::User, window, cx);
         self.comment_drawn(cx);
+    }
+
+    /// Whether the window under the pointer is to be read again. A made-up one never moves.
+    fn read_due(&self) -> bool {
+        let soon = self.comments.settled.is_some_and(|settled| settled.elapsed() < SETTLES);
+        let every = if soon { READ_SOON } else { READ_AGAIN };
+        let real = self.comments.fixture.is_none() && std::env::var_os("OTTOSPACE_E2E").is_none();
+        real && self.comments.reads == 0 && self.comments.asked.is_some_and(|asked| asked.elapsed() >= every)
     }
 
     /// ottospace's own window, if the outline is on it: its id and size in points.
@@ -504,6 +530,8 @@ impl Workspace {
             }),
         };
         let session = self.comments.session;
+        self.comments.asked = Some(Instant::now());
+        self.comments.reads += 1;
         let work = cx.background_executor().spawn(async move {
             let started = std::time::Instant::now();
             let tree = match fixture {
@@ -530,6 +558,7 @@ impl Workspace {
             let action = Action::CommentTree { window: id, read, root, truncated };
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.comments.session == session {
+                    this.comments.reads = this.comments.reads.saturating_sub(1);
                     this.dispatch(action, Origin::System, window, cx);
                     this.comment_drawn(cx);
                 }
@@ -895,7 +924,10 @@ fn read_under(found: Listed) -> (ScreenWindow, Read) {
     let ignores = if read == Read::Whole { rules::ignores } else { rules::may_ignore };
     let ignored = ignores(&config::live().windows, &window);
     let source = Source::App { name: name.clone(), bundle: bundle.clone(), title: title.clone() };
-    let family = ax_mode::family(&ottospace_mac::ax_mode::frameworks(found.pid));
+    let family = match bundle.as_deref() {
+        Some(OWN_BUNDLE) => Family::AppKit,
+        _ => ax_mode::family(&ottospace_mac::ax_mode::frameworks(found.pid)),
+    };
     let under = ScreenWindow { id: found.id, pid: found.pid, frame: found.frame, source, ignored, family, live: false };
     (under, read)
 }

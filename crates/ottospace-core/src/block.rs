@@ -97,6 +97,12 @@ impl Pick {
         narrower
     }
 
+    /// This pick, at the block `old` had chosen, if it is still round the point.
+    pub fn sized_as(mut self, old: &Pick) -> Pick {
+        self.at = self.blocks.iter().position(|b| b.path == old.block().path).unwrap_or(self.at);
+        self
+    }
+
     /// The block chosen.
     pub fn block(&self) -> &Block {
         &self.blocks[self.at]

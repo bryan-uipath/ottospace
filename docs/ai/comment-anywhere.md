@@ -101,7 +101,8 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
    `hotkey::comment_keys` (Esc, ↑, ↓ from any app while the mode is on), `rules::ignores`.
 4. **Shell** (built): `comment.rs`. 💬 in the top bar and Tasks › Comment on Any Window; a clear non-activating panel over each display, the outline drawn on it;
    the pointer a cross over every app (`ottospace_mac::cursor`); the
-   pointer polled each tick; the tree read off the main thread, once per window and frame; a
+   pointer polled each tick; the tree read off the main thread, again each second (each 300 ms for 2 s after a scroll:
+   Chrome's frames were 123 points off as one ended, right within a second, 2026-12-24); a
    click takes it, a drag its box, a right click or Esc ends. A scroll is the
    app's: the panels let the pointer through until 250 ms after the last one, while an event tap
    (`guard.rs`) keeps the clicks for the mode, so none presses what is under it. The picture: ScreenCaptureKit, that

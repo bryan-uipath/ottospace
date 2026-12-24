@@ -81,6 +81,9 @@ pub struct Comment {
     point: Option<[f64; 2]>,
     #[serde(skip)]
     pick: Option<Pick>,
+    /// Where the pointer was when ↑ or ↓ sized the pick: kept there, whatever is read again.
+    #[serde(skip)]
+    sized: Option<[f64; 2]>,
     /// The box being drawn, by where the drag began: outlined in place of a block, cut to the window.
     #[serde(skip)]
     drawn: Option<([f64; 2], Frame)>,
@@ -107,7 +110,12 @@ impl Comment {
     /// Pick again at the last point in the tree held; the outline follows.
     pub(super) fn repick(&mut self) {
         let held = self.under.as_ref().zip(self.tree.as_ref()).filter(|(under, _)| !under.ignored && !self.refining);
-        self.pick = held.zip(self.point).and_then(|((_, (root, _)), point)| Pick::at(root, point));
+        let pick = held.zip(self.point).and_then(|((_, (root, _)), point)| Pick::at(root, point));
+        let sized = self.pick.take().filter(|_| self.sized.is_some() && self.sized == self.point);
+        self.pick = pick.map(|pick| match sized {
+            Some(sized) => pick.sized_as(&sized),
+            None => pick,
+        });
         self.outline_again();
     }
 
@@ -188,15 +196,16 @@ impl Model {
             }
             Action::CommentTree { window, read, root, truncated } => {
                 let Some(comment) = &mut self.comment else { return };
-                let live = comment.under.as_ref().is_some_and(|under| under.live);
-                let asked = (comment.reading || live) && comment.read == read;
-                if asked && comment.under.as_ref().is_some_and(|under| under.id == window && !under.ignored) {
+                if comment.read == read
+                    && comment.under.as_ref().is_some_and(|under| under.id == window && !under.ignored)
+                {
                     (comment.tree, comment.reading) = (Some((root, truncated)), false);
                     comment.repick();
                 }
             }
             Action::CommentWiden | Action::CommentNarrow => {
                 let Some(comment) = &mut self.comment else { return };
+                comment.sized = comment.point;
                 if let Some(pick) = &mut comment.pick {
                     let _ = if action == Action::CommentWiden { pick.widen() } else { pick.narrow() };
                 }
@@ -426,6 +435,29 @@ mod tests {
         let fresh = Action::CommentTree { window: 7, read: 2, root: Node::default(), truncated: false };
         m.update(fresh.sent_by(Origin::System));
         assert_eq!(outlined(&m), None, "the new tree, empty, picked");
+    }
+
+    #[test]
+    fn a_block_sized_stays_so_when_its_window_is_read_again() {
+        let mut m = start();
+        point(&mut m, [150., 160.], Some(window(7, false)));
+        tree_of(&mut m, 7);
+        m.update(Action::CommentWiden);
+        let again = ScreenWindow { live: true, ..window(7, false) };
+        point(&mut m, [150., 160.], Some(again));
+        // The next look comes before the answer: it is still taken.
+        point(&mut m, [150., 160.], Some(window(7, false)));
+        assert_eq!(outlined(&m).map(|o| o.1), Some("AXList".into()));
+        let tree = Action::CommentTree { window: 7, read: 2, root: Node::default(), truncated: false };
+        m.update(tree.sent_by(Origin::System));
+        assert_eq!(outlined(&m), None, "its new tree");
+        // Moved, it is the block there again.
+        let mut m = start();
+        point(&mut m, [150., 160.], Some(window(7, false)));
+        tree_of(&mut m, 7);
+        m.update(Action::CommentWiden);
+        point(&mut m, [150., 161.], Some(window(7, false)));
+        assert_eq!(outlined(&m).map(|o| o.1), Some("AXGroup".into()));
     }
 
     #[test]
