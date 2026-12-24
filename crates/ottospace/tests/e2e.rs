@@ -28843,6 +28843,17 @@ fn a_viewers_comment_opens_an_inset_and_clicks_land_on_the_lines_drawn() {
     otto.user_click(plus(&otto));
     otto.user_key("cmd-a backspace enter");
     otto.wait_for("the inset closed", |o| view(&o.drawn(), 2)["insets"].is_null().then_some(()));
+    // Scrolled, the box is in its inset, under the line.
+    otto.user_key("cmd-down up up up");
+    editor_rest(&otto);
+    otto.user_click(plus(&otto));
+    otto.wait_for("the box under its line", |o| {
+        let drawn = o.call(json!({"cmd": "state"}));
+        let (shown, field) = (view(&drawn, 2), &drawn["field"]["bounds"]);
+        let under = shown["insets"][0]["after"].as_f64()? + 1. - shown["top"].as_f64().filter(|top| *top > 5.)?;
+        let below = field[1].as_f64()? - (y + under * 18.);
+        (0. ..36.).contains(&below).then_some(())
+    });
 }
 
 /// A comment on the last line goes up with it as lines above are deleted; that line deleted too, it
