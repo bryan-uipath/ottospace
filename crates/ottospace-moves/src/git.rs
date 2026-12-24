@@ -11,6 +11,8 @@ use ottospace_core::repos::git_said;
 
 /// The longest one git command that lands work may run: a large checkout is written by one.
 pub(crate) const WITHIN: Duration = Duration::from_secs(300);
+/// How long what an ended git said may take to be read.
+const READ: Duration = Duration::from_secs(60);
 /// The most of git's output read: a line each of a million files.
 const MOST_SAID: u64 = 256 * 1024 * 1024;
 
@@ -111,8 +113,11 @@ pub(crate) fn said(mut command: Command, text: Option<String>, within: Duration)
     };
     let last = Duration::from_secs(2);
     if status.success() {
-        let out = out.recv_timeout(last).unwrap_or_default();
-        let err = err.recv_timeout(last).unwrap_or_default();
+        // Not read yet is not empty: a busy machine's answer must not pass for "nothing changed".
+        let whole = |rx: mpsc::Receiver<String>| {
+            rx.recv_timeout(READ).map_err(|_| "git's answer could not be read in time".to_string())
+        };
+        let (out, err) = (whole(out)?, whole(err)?);
         return if out.len() as u64 >= MOST_SAID { Err("it has too many files".into()) } else { Ok((out, err)) };
     }
     Err(git_said(&err.recv_timeout(last).unwrap_or_default()))
@@ -137,4 +142,17 @@ pub fn end(child: &mut Child) {
     };
     let _ = child.kill();
     let _ = child.wait();
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// What comes after the program ended is waited for, never taken as nothing said.
+    #[test]
+    fn a_late_answer_is_not_an_empty_one() {
+        let mut late = Command::new("/bin/sh");
+        late.args(["-c", "(sleep 3; echo hi) &"]).stdin(Stdio::null());
+        assert_eq!(run(late, None, WITHIN).unwrap(), "hi\n");
+    }
 }

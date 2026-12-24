@@ -515,6 +515,23 @@ pub enum MoveStage {
         #[serde(skip)]
         why: String,
     },
+    /// The same from that machine, back here.
+    BackAsking,
+    BackSending,
+    /// `branch`: here.
+    Back {
+        commits: usize,
+        files: usize,
+        #[serde(skip)]
+        branch: Option<String>,
+        /// `workers::Back.loads`: its agent here waits for the user.
+        #[serde(skip)]
+        loads: Vec<String>,
+    },
+    BackFailed {
+        #[serde(skip)]
+        why: String,
+    },
 }
 
 /// A move's row in words: `Moved to atlas · 2 commits, 3 uncommitted files · on branch ottospace/fix`.
@@ -528,12 +545,32 @@ pub fn move_text(to: &str, stage: &MoveStage) -> String {
         MoveStage::Asking => format!("Moving to {to}: the agent here saves a handoff first."),
         MoveStage::Sending => format!("Moving to {to}: sending its work…"),
         MoveStage::Failed { why } => format!("Not moved to {to}: {why}. It is still here: Resume goes on."),
-        MoveStage::Moved { commits, files, branch } => {
+        MoveStage::BackAsking => format!("Coming back from {to}: the agent there says its handoff first."),
+        MoveStage::BackSending => format!("Coming back from {to}: taking its work…"),
+        MoveStage::BackFailed { why } => format!("Not brought back from {to}: {why}. Its work is still there."),
+        MoveStage::Moved { commits, files, branch } | MoveStage::Back { commits, files, branch, .. } => {
+            let back = matches!(stage, MoveStage::Back { .. });
             let went: Vec<String> =
                 [some(*commits, "commit"), some(*files, "uncommitted file")].into_iter().flatten().collect();
-            let went = if went.is_empty() { "nothing was changed here".into() } else { went.join(", ") };
+            let went = match went.is_empty() {
+                true => format!("nothing was changed {}", if back { "there" } else { "here" }),
+                false => went.join(", "),
+            };
             let on = branch.as_ref().map_or(String::new(), |branch| format!(" · on branch {branch}"));
-            format!("Moved to {to} · {went}{on} · ignored files and this checkout stay here")
+            match stage {
+                MoveStage::Back { loads, .. } => {
+                    let which = match &loads[..] {
+                        [] => None,
+                        [one] => Some(one.clone()),
+                        [one, more @ ..] => Some(format!("{one} and {} more", more.len())),
+                    };
+                    let waits = which.map_or(String::new(), |which| {
+                        format!(" · its changes reach what an agent here runs by itself ({which}): look, then start it")
+                    });
+                    format!("Back from {to} · {went}{on}, in a new worktree · ignored files stay there{waits}")
+                }
+                _ => format!("Moved to {to} · {went}{on} · ignored files and this checkout stay here"),
+            }
         }
     }
 }
@@ -1021,6 +1058,15 @@ impl Card {
         let keys = ["file_path", "notebook_path", "path", "url"];
         let named = input.as_ref().and_then(|input| keys.iter().find_map(|key| input[key].as_str()));
         clean(named.unwrap_or(value))
+    }
+
+    /// What it wants, in words: a command as it would run (`command: git push`); any other request, its
+    /// tool and label (`Edit · auth.rs`), whose payload is JSON or a change's kind.
+    pub fn wants(&self) -> String {
+        match self.detail.text().lines().next().unwrap_or_default().strip_prefix("command: ") {
+            Some(command) => format!("Wants to run: {}", clean(command)),
+            None => format!("Wants to use {} · {}", self.tool, self.label),
+        }
     }
 
     /// True if Allow may be given now.
@@ -1555,6 +1601,12 @@ impl Transcript {
         Some((station, label, self.shell_of(id).filter(|_| station == Station::Shell)))
     }
 
+    /// What `own_call`'s reads or searches (`Glance`); a search's a while past its end.
+    pub(crate) fn own_glance(&self, now: u64) -> Option<&crate::glance::Glance> {
+        let id = self.activity.own_newest(&self.is(), now)?;
+        self.glances.iter().find(|glance| glance.id == id)
+    }
+
     /// What `own_call`'s does, if on files.
     pub fn own_act(&self) -> Option<FileAct> {
         self.activity.act_of(None)
@@ -1580,9 +1632,9 @@ impl Transcript {
         self.activity.at(&self.is())
     }
 
-    /// The file its agent was last at (`Activity::file_last`).
-    pub fn file_last(&self) -> Option<&str> {
-        self.activity.file_last(&self.is())
+    /// The file its agent was last at (`Activity::files_last`).
+    pub fn files_last(&self) -> Vec<&str> {
+        self.activity.files_last(&self.is())
     }
 
     /// The labels of the files its agent is at now (`Activity::files`).
@@ -1652,7 +1704,10 @@ impl Transcript {
     /// Its task's move, a row: the one that says it is being sent becomes how that went.
     pub(crate) fn moving(&mut self, to: &str, stage: MoveStage) {
         let entry = Entry::Notice(Notice::Move { to: to.to_string(), stage });
-        let sending = |item: &Item| matches!(item.entry, Entry::Notice(Notice::Move { stage: MoveStage::Sending, .. }));
+        let sending = |item: &Item| {
+            let Entry::Notice(Notice::Move { stage, .. }) = &item.entry else { return false };
+            matches!(stage, MoveStage::Sending | MoveStage::BackSending)
+        };
         let Some(at) = self.items.iter().rposition(sending) else { return self.push(entry) };
         self.put(at, entry);
     }
