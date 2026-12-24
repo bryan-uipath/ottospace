@@ -3169,6 +3169,7 @@ const MAKERS: &[Make] = &[
         Action::TaskAwait { id: g.task(), until }
     },
     |_| Action::DoneUndo,
+    |g| Action::DoneBack { pane: g.pane() },
     |_| Action::DoneNewTask,
     |g| {
         // What the shell says runs in the task's workspace, half the time a pane's program.
@@ -3957,6 +3958,7 @@ fn selects_tab(action: &Action) -> bool {
             // Done on its own workspace's last task hides it; Undo shows it again.
             | Action::TaskDone { .. }
             | Action::DoneUndo
+            | Action::DoneBack { .. }
             | Action::WorkbookNew { .. }
             // A moved ask's Send, and the task it filed: its conversation goes over to the target.
             | Action::AskTaskAnswer { .. }
@@ -7333,8 +7335,10 @@ impl Run {
             // Its space gone (a task, a workspace), a tab is the workspace's the task was bound
             // to, else the workspace selected last's. Never Home's (`check`).
             let gone = matches!(now, Owner::Task { .. } | Owner::Workbook { .. }) && !m.owner_valid(was);
-            let undone =
-                matches!(action, Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::DoneUndo);
+            let undone = matches!(
+                action,
+                Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::DoneUndo | Action::DoneBack { .. }
+            );
             let adopted =
                 matches!((was, now, &action), (Owner::Session { .. }, Owner::Task { .. }, Action::SessionAdopt { .. }));
             ensure!(
@@ -7424,8 +7428,10 @@ impl Run {
                 action,
                 Action::ComposeSubmit { open: true } | Action::ComposeEnter | Action::TaskFromLine { open: true, .. }
             );
-            let undone =
-                matches!(action, Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::DoneUndo);
+            let undone = matches!(
+                action,
+                Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::DoneUndo | Action::DoneBack { .. }
+            );
             ensure!(
                 read || (origin == Origin::User && (starts || undone)),
                 "{origin:?}'s {action:?} bound a workspace"
@@ -15942,4 +15948,20 @@ fn seed_245_a_task_saved_in_a_worktree_keeps_its_repository() {
             "{case}"
         );
     }
+}
+
+/// Seed 283: a snooze's Undo was still offered once its call's last member exited, which reports on the task.
+#[test]
+fn a_calls_end_takes_back_the_offer_to_undo() {
+    let mut run = Run::default();
+    let (_, setup) = CALLS.iter().find(|(name, _)| *name == "apart").unwrap();
+    for make in setup.iter() {
+        let action = make(&run.m);
+        run.step(action.sent_by(Origin::User)).unwrap();
+    }
+    run.step(Action::AgentExited { task: Subject::Task(3) }.sent_by(Origin::System)).unwrap();
+    run.step(Action::RowSnooze { id: 1, until: 1 }.sent_by(Origin::User)).unwrap();
+    assert!(run.m.undo_offer.is_some());
+    run.step(Action::AgentExited { task: Subject::Task(2) }.sent_by(Origin::System)).unwrap();
+    assert_eq!(run.m.undo_offer, None);
 }

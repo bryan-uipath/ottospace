@@ -352,7 +352,8 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    live at once; over it, no sound, a green ✓ draws itself with a little confetti, gone in 0.9 s.
    With Reduce Motion the ✓ shows still, no confetti. A toast says
    `Done · <task>` with Undo for six seconds: Undo brings it back as it was, in front; New task
-   here (⌘N) opens the box in that workspace. A worktree the new-task box made for the task is
+   here (⌘N) opens the box in that workspace. Where the native conversation's pane stays, it says
+   Done and the task's name, with an Undo that has no time limit. A worktree the new-task box made for the task is
    removed (`git worktree remove`, never `--force`; its branch stays, and Undo adds it back):
    kept, and the line says why, while it has uncommitted or untracked changes ("Kept the
    worktree: 3 uncommitted changes"), a terminal is in it, or another task works there. A
