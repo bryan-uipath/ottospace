@@ -174,21 +174,24 @@ pub(crate) fn places(
 }
 
 /// "+N more", over the cards.
-fn more_label(more: usize) -> Div {
-    let label = div().h(px(MORE)).w(px(MORE_WIDTH)).max_w_full().flex().items_center().justify_center().rounded_md();
+/// Its click, the caller's, is its own as a card's button's.
+pub(crate) fn more_label(more: usize) -> Stateful<Div> {
+    let label = div().id("toast-more").relative().cursor_pointer().occlude();
+    let label = label.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+    let label = label.h(px(MORE)).w(px(MORE_WIDTH)).max_w_full().flex().items_center().justify_center().rounded_md();
     let label = label.bg(rgb(theme::RAISED)).text_xs();
     label.text_color(rgb(theme::MUTED)).child(format!("+{more} more"))
 }
 
 /// The cards, first at the foot, and "+N more" over them: the stack's inside, `mark` noting where.
-fn column(cards: Vec<Card>, more: usize, mark: impl IntoElement) -> Div {
+fn column(cards: Vec<Card>, more: Option<Stateful<Div>>, mark: impl IntoElement) -> Div {
     div()
         .flex()
         .flex_col_reverse()
         .items_end()
         .gap(px(GAP))
         .children(cards.into_iter().map(card))
-        .children((more > 0).then(|| more_label(more)))
+        .children(more)
         .child(mark)
 }
 
@@ -198,7 +201,7 @@ fn column(cards: Vec<Card>, more: usize, mark: impl IntoElement) -> Div {
 pub(crate) fn stack(
     [bottom, right, room]: [f32; 3],
     cards: Vec<Card>,
-    more: usize,
+    more: Option<Stateful<Div>>,
     shown: f32,
     mark: impl IntoElement,
 ) -> Div {
@@ -217,8 +220,8 @@ pub(crate) fn piece(of: Card) -> Div {
 }
 
 /// "+N more" in a floating panel of its own, `mark` noting where.
-pub(crate) fn more_piece(more: usize, mark: impl IntoElement) -> Div {
-    more_label(more).relative().child(mark)
+pub(crate) fn more_piece(more: Stateful<Div>, mark: impl IntoElement) -> Stateful<Div> {
+    more.child(mark)
 }
 
 #[cfg(test)]

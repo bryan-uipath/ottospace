@@ -26769,6 +26769,17 @@ fn a_cards_bar_runs_down_waits_under_the_pointer_and_then_the_card_goes() {
     std::fs::write(&file, "{ not json").unwrap();
     until("the error", &|s| top_card(s)["level"] == "error");
     assert_eq!(left(&otto.drawn()), None);
+
+    // The bell lists both, the newest first, the one that went too: to the user alone.
+    until("both logged", &|s| s["status_bar"]["notices"]["count"] == 2);
+    let bell = at(rect(&otto.drawn()["status_bar"]["notices"]["rect"]), 0.5, 0.5);
+    otto.click(bell, 1);
+    assert_eq!(otto.drawn()["row_menu"], Value::Null, "a client's click");
+    otto.user_click(bell);
+    let menu = otto.drawn()["row_menu"].clone();
+    assert_eq!((&menu["notices"], menu["items"].as_array().map(Vec::len)), (&json!(true), Some(2)), "{menu}");
+    // Their words are not in the state.
+    assert!(!menu.to_string().contains("restart to apply"), "{menu}");
 }
 
 /// Four notices at once: three cards, the most pressing on top, and "+1 more". Under Reduce
