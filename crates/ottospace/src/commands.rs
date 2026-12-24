@@ -297,9 +297,13 @@ impl Workspace {
     /// ⌘ shortcuts the filter does not use still reach their bindings, and wait behind it.
     pub fn palette_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
         // Go to: Tab goes into a place's files; Esc, or ⌫ with nothing typed, comes back out.
-        // Features…: space turns the highlighted one.
         let view = self.model.palette.as_ref().map(|palette| (palette.view(), palette.query.text().is_empty()));
         let plain = !event.keystroke.modifiers.modified();
+        // Features… stays open: a held key turns a flag once.
+        let turns = matches!(event.keystroke.key.as_str(), "space" | "enter");
+        if event.is_held && turns && matches!(view, Some((View::Features, _))) {
+            return cx.stop_propagation();
+        }
         let goto = match (view, event.keystroke.key.as_str()) {
             (Some((View::Places, _)), "tab") if plain => Some(Action::GoToDrill),
             (Some((View::Files, _)), "escape") => Some(Action::GoToBack),
@@ -341,6 +345,7 @@ impl Workspace {
         let keymap = cx.key_bindings();
         let drawn =
             |part: &str, at: usize| DRAWN.with_borrow(|drawn| drawn.get(&format!("{part}:{at}")).map(|b| rect(*b)));
+        let commands = palette.view() == View::Commands;
         let row = |(at, item): (usize, Item)| {
             let flag = item.flag.as_ref();
             serde_json::json!({
@@ -348,7 +353,7 @@ impl Workspace {
                 "name": item.name,
                 "group": item.group,
                 "key": item.key,
-                "description": item.description.or(flag.map(|choice| choice.feature.description())),
+                "description": flag.map(|choice| choice.feature.description()).or(commands.then(|| item.command.description())),
                 "stage": flag.map(|choice| choice.feature.stage().label()),
                 "on": flag.map(|choice| choice.on),
                 "rect": drawn("row", at),
@@ -405,15 +410,16 @@ impl Workspace {
         if let (View::Places | View::Files, Some(goto)) = (palette.view(), &palette.goto) {
             return self.render_goto(palette, goto, cx).into_any_element();
         }
+        let commands = palette.view() == View::Commands;
         let items = palette_items(palette, &cx.key_bindings().borrow());
         let rows = items.into_iter().enumerate().map(|(i, item)| {
             let row = finder_row(("command", i), i == palette.selected).relative().child(note("row", i));
             let small = || div().flex_none().text_xs().text_color(rgb(theme::MUTED));
-            let row = match (&item.flag, item.description) {
-                (Some(choice), _) => flag_row(row, i, choice),
+            let row = match &item.flag {
+                Some(choice) => flag_row(row, i, choice),
                 // A command: what it does under its name, its group and its key each in a column.
-                (_, Some(description)) => {
-                    let text = ui::two_lines(crate::cut_text(item.name), description).flex_1();
+                None if commands => {
+                    let text = ui::two_lines(crate::cut_text(item.name), item.command.description()).flex_1();
                     let group = small().relative().w(px(64.)).child(item.group).child(note("group", i));
                     let key = small().w(px(56.)).text_right().children(item.key);
                     row.h_auto()
@@ -422,7 +428,7 @@ impl Workspace {
                         .child(group)
                         .child(key)
                 }
-                _ => row.child(crate::cut_text(item.name).flex_1()).children(item.key.map(|key| small().child(key))),
+                None => row.child(crate::cut_text(item.name).flex_1()).children(item.key.map(|key| small().child(key))),
             };
             row.on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(Action::PaletteChoose { index: Some(i) }, this.input, window, cx);
@@ -750,21 +756,19 @@ fn stage_icon(i: usize, stage: Stage) -> Option<gpui::Stateful<gpui::Div>> {
     Some(div().id(("stage", i)).relative().child(icon).child(note("stage", i)).tooltip(tip))
 }
 
-/// A palette row: its command, group and name, its key, the flag it turns while it lists flags, and
-/// what a command does while it lists those.
+/// A palette row: its command, group and name, its key, and the flag it turns while it lists flags.
 struct Item {
     command: Command,
     group: &'static str,
     name: String,
     key: Option<String>,
     flag: Option<FeatureChoice>,
-    description: Option<&'static str>,
 }
 
 /// The palette's rows. While it lists tasks, each task is a row of Move Tab to…, under "Move to";
 /// while it lists flags, each a row of Features…; while it lists themes, each a row of Color Theme….
 fn palette_items(palette: &Palette, keymap: &Keymap) -> Vec<Item> {
-    let item = |command, group, name, key, flag| Item { command, group, name, key, flag, description: None };
+    let item = |command, group, name, key, flag| Item { command, group, name, key, flag };
     if palette.tasks.is_some() {
         let task = |choice: &TaskChoice| item(Command::MoveTabToTask, "Move to", choice.title.clone(), None, None);
         return palette.task_matches().into_iter().map(task).collect();
@@ -787,10 +791,7 @@ fn palette_items(palette: &Palette, keymap: &Keymap) -> Vec<Item> {
         };
         return palette.theme_matches().into_iter().map(theme).collect();
     }
-    let command = |c: Command| Item {
-        description: Some(c.description()),
-        ..item(c, c.group().label(), c.name().to_string(), key_of(keymap, c), None)
-    };
+    let command = |c: Command| item(c, c.group().label(), c.name().to_string(), key_of(keymap, c), None);
     palette.matches().into_iter().map(command).collect()
 }
 

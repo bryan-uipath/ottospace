@@ -9494,6 +9494,9 @@ fn a_feature_that_is_off_is_absent_and_features_turns_it_on_live() {
     let on = otto.user_key("space");
     assert_eq!((&on["state"]["features"], &on["palette_rows"][0]["on"]), (&json!(["side_questions"]), &json!(true)));
     assert_eq!(on["state"]["palette"]["query"], "btw");
+    // Held, it turns once.
+    let held = otto.call(json!({"cmd": "key", "keys": "space", "as": "user", "repeat": true}));
+    assert_eq!(held["state"]["features"], json!(["side_questions"]));
     assert_eq!(otto.user_key("space")["state"]["features"], json!([]));
     assert_eq!(otto.user_key("enter")["state"]["features"], json!(["side_questions"]));
     let settings: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();

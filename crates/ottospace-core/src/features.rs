@@ -526,6 +526,11 @@ mod tests {
             assert_eq!(row(&m), Some(true));
             let effects = m.update(Action::PaletteChoose { index: None });
             assert_eq!(effects, [Effect::SaveFeature { feature: Feature::Whisper, on: false }]);
+            // A click highlights the row it turns: space after it turns that one again.
+            m.update(Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
+            m.update(Action::FieldEdit { edit: crate::edit::Edit::Delete { to: crate::edit::Motion::Start } });
+            let clicked = m.update(Action::PaletteChoose { index: Some(3) });
+            assert_eq!(clicked, m.update(Action::PaletteChoose { index: None }));
         }
     }
 

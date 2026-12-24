@@ -11453,6 +11453,8 @@ impl Model {
                 if palette.features.is_some() {
                     if let Some(choice) = palette.feature_matches().get(at) {
                         effects.push(Effect::SaveFeature { feature: choice.feature, on: !choice.on });
+                        // A clicked row is the one space turns next.
+                        palette.selected = at;
                     }
                     self.palette = Some(palette);
                     return;
