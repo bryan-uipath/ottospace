@@ -169,7 +169,8 @@ const NEAR: (f32, f32) = (0.3, 0.75);
 
 impl Wall {
     /// The wall of `view` of a city fitted as `fit`. Its size and place are the whole city's from this
-    /// side, so a zoom or a pan goes past it as past the city. None too near to show it.
+    /// side, so a zoom goes past it as past the city. A pan does not: it would swing across the picture
+    /// as the city turned about the point panned to. None too near to show it.
     pub fn of(fit: &Fit, view: &View, aspect: f32) -> Option<Wall> {
         let t = ((view.zoom - NEAR.0) / (NEAR.1 - NEAR.0)).clamp(0., 1.);
         let shown = t * t * (3. - 2. * t);
@@ -189,6 +190,14 @@ impl Wall {
         let half = (0.5 - SIDE) * tall * aspect;
         let up = cross(across, unit(sub(whole.target, whole.eye)));
         let up = by([0.; 3], up, HIGH * tall);
+        // Moved with the camera; then as far behind the city as before, larger: the same picture.
+        let camera = fit.camera(view, aspect);
+        let forward = unit(sub(camera.target, camera.eye));
+        let depth = |p: [f32; 3]| dot(sub(p, camera.eye), forward);
+        let foot = [foot[0] + view.pan[0], foot[1] + view.elevation, foot[2] + view.pan[1]];
+        let larger = (depth(by(middle, away, BEHIND.0)) / depth(foot)).max(1.);
+        let foot = by(camera.eye, sub(foot, camera.eye), larger);
+        let (half, up) = (half * larger, up.map(|v| v * larger));
         Some(Wall { left: by(foot, across, -half), right: by(foot, across, half), up, shown, mark: true })
     }
 
@@ -351,6 +360,30 @@ mod tests {
         }
         let near = |zoom| Wall::of(&fit, &View { zoom, ..View::default() }, 1.5);
         assert!(near(0.2).is_none() && near(0.5).unwrap().shown < 1.);
+    }
+
+    /// Turned about a point off the city's middle, it stays where it is in the picture, behind the city.
+    #[test]
+    fn the_wall_holds_still_as_the_city_turns_about_any_point() {
+        let fit = fit();
+        for (zoom, pan) in [(1., [0., 0.]), (0.8, [0.4, -0.3]), (0.5, [-0.7, 0.45])] {
+            let at = |yaw: f32| {
+                let view = View { yaw, zoom, pan, elevation: 0.1, ..View::default() };
+                let (camera, wall) = (fit.camera(&view, 1.5), Wall::of(&fit, &view, 1.5).unwrap());
+                let (sin, cos) = yaw.to_radians().sin_cos();
+                let forward = unit(sub(camera.target, camera.eye));
+                let depth = |p: [f32; 3]| dot(sub(p, camera.eye), forward);
+                let rear = [fit.target[0] + sin * BEHIND.0, 0., fit.target[2] + cos * BEHIND.0];
+                assert!(depth(wall.point(0.5, 0.)) >= depth(rear) - 1e-3, "behind the city at {yaw}");
+                [wall.point(0., 0.), wall.point(1., 0.), wall.point(0., 1.)].map(|p| camera.project(p).unwrap())
+            };
+            let first = at(0.);
+            for yaw in (10..360).step_by(10) {
+                for ((x, y), (was_x, was_y)) in at(yaw as f32).into_iter().zip(first) {
+                    assert!((x - was_x).abs() < 1e-3 && (y - was_y).abs() < 1e-3, "{zoom} {pan:?} {yaw}");
+                }
+            }
+        }
     }
 
     #[test]
