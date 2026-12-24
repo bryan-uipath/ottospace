@@ -2402,6 +2402,7 @@ const MAKERS: &[Make] = &[
     |_| Action::MarkBackspace,
     |_| Action::MarkSubmit,
     |_| Action::MarkCancel,
+    |_| Action::MarkLeave,
     |g| Action::ListMarkEdit { field: g.rng.pick(&[marks::Field::Name, marks::Field::Key]) },
     |g| Action::ListReorder { delta: g.delta() },
     |g| Action::CaptureStart {
@@ -3356,7 +3357,37 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(18) {
+        Action::SideRail(match g.rng.below(24) {
+            18..=21 => {
+                use crate::model::rail_review::{Line, Step};
+                let of = |line: Line| if let Line::Folder { path, .. } = line { Some(path) } else { None };
+                let folders: Vec<String> = g.m.rail_lines().into_iter().filter_map(of).collect();
+                let path = g.one_of(&folders, |g| g.rng.pick(&["src/a.rs", "src", "", "x"]).to_string());
+                let at = g.rng.below(40) as u32;
+                Act::Review(match g.rng.below(8) {
+                    0 => Step::City { on: g.rng.coin() },
+                    1 => Step::Tree { on: g.rng.coin() },
+                    2 => Step::Expand,
+                    3 => Step::Folder { path },
+                    4 => Step::Done { path, folder: g.rng.coin() },
+                    7 => Step::DoneShown,
+                    5 => Step::Fold { at },
+                    _ => Step::Moved { at },
+                })
+            }
+            22 => {
+                use crate::model::rail_review::Reads;
+                use crate::viewer::Read as R;
+                let (hunks, ends, folds) = (vec![12], vec![14], vec![[0, 8], [18, 30]]);
+                let (added, removed, cut, gone, moved) = (2, 1, false, false, Vec::new());
+                let diff = R::Diff { rows: 40, hunks, ends, added, removed, cut, gone, folds, moved };
+                let of = g.m.rail_reads().unwrap_or(Reads {
+                    path: "/x".into(),
+                    base: Default::default(),
+                    seen: String::new(),
+                });
+                Act::Read { of, read: g.rng.pick(&[R::NoChange, R::Binary, diff]) }
+            }
             15 => Act::Covered,
             17 => Act::Seen { look: g.look() },
             16 => {
@@ -3487,7 +3518,8 @@ const MAKERS: &[Make] = &[
             note: g.rng.coin().then(|| "/projects/note.md".to_string()),
             modified: g.time(),
         };
-        Action::SetProjects { on: g.rng.coin(), listed: (0..g.rng.below(5)).map(|_| project(g)).collect() }
+        let some = |g: &mut Gen| (0..g.rng.below(5)).map(|_| project(g)).collect();
+        Action::SetProjects { on: g.rng.coin(), listed: some(g), areas: some(g) }
     },
     |g| {
         // A few made-up routines, a name sometimes twice, and files that did not read.
@@ -3625,6 +3657,7 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
     |g| Action::RoutineGroupFold { repo: g.rng.coin().then(|| g.repo_path()) },
     |g| Action::SkillGroupFold { scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global } },
+    |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(3)] },
     |g| Action::PageOpen { page: crate::model::web::Page::Report { task: g.task() } },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
     |g| {
@@ -4056,6 +4089,7 @@ const WAYS_OUT: &[Action] = &[
     Action::Leave,
     Action::LeaveList,
     Action::MarkCancel,
+    Action::MarkLeave,
     Action::AnnotateLeave { title: false },
 ];
 
@@ -4777,6 +4811,8 @@ fn check(m: &Model) -> Result<(), String> {
     if let Some(rail) = m.side_rail() {
         ensure!(Some(rail.display) != m.main_display(), "the side rail is on ottospace's display");
         ensure!(rail.out || !rail.pinned, "a pinned side rail is in");
+        let read = m.rail_lines().iter().filter(|l| matches!(l, rail_review::Line::File { done: true, .. })).count();
+        ensure!(read <= m.rail_done(), "more files drawn read than are");
     }
     check_run_folds(m)?;
     check_asleep(m)?;
@@ -4988,8 +5024,11 @@ fn check(m: &Model) -> Result<(), String> {
     ensure!(!projects_shown || m.projects.on, "the Projects section with no folder");
     let order: Vec<&String> = m.projects.ordered().into_iter().map(|p| &p.path).collect();
     ensure!(unique(&order) && order.len() == m.projects.listed.len(), "projects listed as {order:?}");
-    let rows = m.projects.rows();
-    ensure!(rows.windows(2).all(|w| w[0].placed || !w[1].placed), "a placed project after one not placed");
+    let rows = m.project_rows();
+    let first = |w: &[crate::projects::Row]| w[0].placed || !w[1].placed || w[0].group != w[1].group;
+    ensure!(rows.windows(2).all(first), "a placed project after one not placed");
+    ensure!(rows.is_sorted_by_key(|row| row.group), "the headings out of order");
+    ensure!(!rows.iter().any(|r| r.placed && r.group == crate::projects::Group::Quiet), "a placed project is quiet");
     // Routines is open, or has the rail's keyboard, only while there is a folder; each name once,
     // a row for each routine and each file that did not read.
     let routines_shown =
@@ -8128,6 +8167,7 @@ impl Run {
                 | Action::MarkBackspace
                 | Action::MarkSubmit
                 | Action::MarkCancel
+                | Action::MarkLeave
                 | Action::AppWheel { .. }
                 // These start the typing of a workbook's name.
                 | Action::WorkbookEdit { .. }
@@ -9656,6 +9696,12 @@ impl Run {
                     origin == Origin::User && apps.len() <= crate::model::side_rail::APPS && apps == m.side_rail_apps(),
                     "{origin:?}'s {action:?} wrote rail_apps"
                 ),
+                Effect::RailScroll { row } => ensure!(
+                    m.rail_diff().is_some_and(|(_, view)| *row < view.rows()),
+                    "{action:?} scrolled the rail's diff to {row}, past it"
+                ),
+                Effect::RailShift { .. } => ensure!(m.rail_diff().is_some(), "{action:?} moved no diff"),
+                Effect::SaveRailReading { .. } => ensure!(origin == Origin::User, "{origin:?} wrote rail_tree"),
                 Effect::Surge { .. } => ensure!(origin == Origin::User, "{origin:?} lit windows"),
                 Effect::SaveWindowLayout { .. } => ensure!(origin == Origin::User, "{origin:?} wrote window_layouts"),
                 Effect::SaveCurtainNoted => ensure!(
@@ -10627,6 +10673,7 @@ fn code(sent: &Envelope) -> String {
         ("runners", "RunnerId"),
         ("runner", "Group"),
         ("scope", "Scope"),
+        ("group", "crate::projects::Group"),
     ];
     // A mark is long, and half of it is JSON already: it is given as its file's text.
     if let Action::RestoreMarks { marks, extra } = &sent.action {
@@ -10812,6 +10859,7 @@ fn code(sent: &Envelope) -> String {
     if let Action::SideRail(act) = &sent.action {
         use crate::model::side_rail::Act;
         if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. } | Act::Shape { .. } | Act::Seen { .. })
+            || matches!(act, Act::Review(_) | Act::Read { .. })
         {
             let act = serde_json::to_string(act).unwrap_or_default();
             return format!("side_rail({act:?}).sent_by(Origin::{:?})", sent.origin);

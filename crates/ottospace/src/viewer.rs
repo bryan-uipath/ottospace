@@ -725,6 +725,17 @@ fn read_base_diff(path: &str, base: &review::Base, roots: &[String], space: bool
     read_base(path, base, roots, Show { space, whole: true })
 }
 
+/// A diff's rows, and each one's coloured runs.
+pub(crate) type Drawn = (Rc<review::Patch>, Rc<Vec<Vec<Mark>>>);
+
+/// `path`'s diff from `base` for the side rail, its white space shown: read off the main thread.
+pub(crate) fn read_rail(path: &str, base: &review::Base, roots: &[String]) -> (Read, Option<RailRead>) {
+    let (read, loaded) = read_base_diff(path, base, roots, true);
+    let read_as = |loaded| if let Loaded::Diff(patch, marks) = loaded { Some((patch, marks)) } else { None };
+    (read, loaded.and_then(read_as))
+}
+pub(crate) type RailRead = (review::Patch, Vec<Vec<Mark>>);
+
 fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show) -> (Read, Option<Loaded>) {
     let top = crate::explorer_pane::listed_top(&base.root, roots).and_then(|top| top.to_str().map(str::to_string));
     let Some(top) = top else { return (Read::Unreadable, None) };
@@ -2208,11 +2219,6 @@ impl Workspace {
                 let list = {
                     let core = self.model.viewer(id);
                     let change = core.and_then(|view| view.change);
-                    let open = core.into_iter().flat_map(|view| {
-                        let open = view.stretches().iter().enumerate().filter(|(n, _)| !view.folded.contains(n));
-                        let moved = view.moved().iter().enumerate().filter(|(n, _)| !view.moved_folded.contains(n));
-                        open.map(|(_, [first, _])| *first).chain(moved.map(|(_, half)| half.rows[0]))
-                    });
                     let act = |of: fn(PaneId, u32) -> Action| -> Rc<dyn Fn(u32, &mut Window, &mut gpui::App)> {
                         let workspace = cx.weak_entity();
                         Rc::new(move |at, window, cx| {
@@ -2223,7 +2229,7 @@ impl Workspace {
                         })
                     };
                     let folds = Folds {
-                        open: open.collect(),
+                        open: core.map(open_folds).unwrap_or_default(),
                         turn: act(|pane, at| Action::DiffFold { pane, at: Some(at) }),
                         go: act(|pane, at| Action::DiffMoved { pane, at }),
                         controls: self.controls.clone(),
@@ -3917,6 +3923,31 @@ fn moved_row(half: &moves::Moved) -> String {
     let name = half.name.as_ref().map(|name| format!(", {name}")).unwrap_or_default();
     let edited = if half.edited > 0 { format!(", {} edited", half.edited) } else { String::new() };
     format!("▸ {} lines{name}{edited}", half.lines)
+}
+
+/// The side rail's diff, drawn as a pane's: no comments, no caret. `turn` and `go`: a click on a fold, and on
+/// a moved block's label, by row.
+pub(crate) fn rail_rows(
+    view: &viewer::Viewer,
+    (patch, marks): Drawn,
+    turn: Rc<dyn Fn(u32, &mut Window, &mut gpui::App)>,
+    go: Rc<dyn Fn(u32, &mut Window, &mut gpui::App)>,
+    controls: crate::sneak::Controls,
+) -> gpui::UniformList {
+    let folds = Folds { open: open_folds(view), turn, go, controls };
+    let notes = RowNotes { picked: None, noted: Rc::default(), edge: 0. };
+    let insets = Rc::new(InsetsDrawn { insets: view.insets.clone(), ..InsetsDrawn::default() });
+    // No pane has this id.
+    let rows =
+        diff_rows(0, patch, marks, notes, insets, 0, None, folds, matches!(view.read, Read::Diff { gone: true, .. }));
+    rows.size_full().font_family(crate::terminal::font_family()).text_xs()
+}
+
+/// The first row of each unchanged stretch and moved block open in `view`.
+fn open_folds(view: &viewer::Viewer) -> Vec<u32> {
+    let open = view.stretches().iter().enumerate().filter(|(n, _)| !view.folded.contains(n));
+    let moved = view.moved().iter().enumerate().filter(|(n, _)| !view.moved_folded.contains(n));
+    open.map(|(_, [first, _])| *first).chain(moved.map(|(_, half)| half.rows[0])).collect()
 }
 
 /// A diff's rows (`review`): a hunk's start says the unchanged lines git left out before it; a line
