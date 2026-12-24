@@ -26,7 +26,7 @@ terminals do not keep running. What is designed but not built: the
 | Terminal scrollback, mouse selection, copy and paste | Works today |
 | Scrollbars on every list that scrolls, the key reference and a terminal's scrollback: drag the thumb, click the track to page (in a terminal a click beside the thumb is the terminal's). They follow the system's "Show scroll bars" setting. A list's edge fades where more lies beyond it; tabs past the second row's width scroll across | Works today |
 | Visual mode: select terminal text with vi keys | Works today |
-| Tasks inbox, by state: Needs you, Running, Sleeping (its agent's turn is over and it wakes itself, by its own timer, 5 minutes on or more: soonest first, its fact `wakes in 12m`; a shorter sleep stays under Running, saying so; not counted as working or needing you; its conversation ends with the same, why, and **Wake now**; a wake 2 minutes late puts it under Needs you. Claude Code's one-off timers: a repeating schedule or a remote worker's agent is not read), Later (what waits, soonest back first: snoozed ones, their fact when they are back, `back in 52m`, or `when it needs you` for one snoozed in its header; then captured or on hold), Done (last, folded). Headings fold (click, or ↵ or space in list mode). Each row is one line: its badge with the state dot (where it works, in place of letters: its open pull request's icon in its state's colour, a routine's clock for a routine's run, a branch for a worktree of its own, else a folder), its title (its priority before it unless `P3`, the default: `P1` red, `P4` and lower dimmed with their title) and one fact at the right: its checkout's open pull request (`#128` and its sign; a click opens it), else how long it has run, waited or been done (none under Needs you: the dot says it); while its session works, a muted line under says what it does now (while its native conversation runs no call, a verb such as `Pondering…`, the same as the drawer's; its turn over while a background task it started runs, `waiting on a background task`, and its conversation ends with `Waiting · ` that task's words and how long it has run), a soft light sweeping across it while the task runs (never under Needs you; still under Reduce Motion). A click opens its conversation; hover it for its card (priority, state, what it does now and its model, tags and counts of paths, skills, references and captures, filed, started, agent time, workspace, tokens by model, context) and for Snooze (a menu: 1 hour, 3 hours, tomorrow 09:00) and Done (dismiss) buttons; a done task's row has Clear alone (off the list, as `x`; only yours: a socket client's click is refused), and a task done 7 days clears by itself unless its space is open or it is in the drawer; hold is `h` in list mode. After one of those by mouse, a line at the top offers Undo for 6 seconds. A right click on a row: Rename (typed in the row: ↵ keeps it, Esc does not, empty gives the title back) and its priority (`P1` to `P5`, and its own past them, checked; the inbox sorts by it); your name wins over the title and the summarizer's (`task_names`), and its conversation's header shows it over the prompt. Kept in `~/.ottospace/tasks` | Works today |
+| Tasks inbox, by state: Needs you, Running, Sleeping (its agent's turn is over and it wakes itself, by its own timer, 5 minutes on or more: soonest first, its fact `wakes in 12m`; a shorter sleep stays under Running, saying so; not counted as working or needing you; its conversation ends with the same, why, and **Wake now**; a wake 2 minutes late puts it under Needs you. Claude Code's one-off timers: a repeating schedule or a remote worker's agent is not read), Later (what waits, soonest back first: snoozed ones, their fact when they are back, `back in 52m`, or `when it needs you` for one snoozed in its header; then captured or on hold), Done (last, folded). Headings fold (click, or ↵ or space in list mode). Each row is one line: its badge with the state dot (where it works, in place of letters: its open pull request's icon in its state's colour, a routine's clock for a routine's run, a branch for a worktree of its own, else a folder), its title (its priority before it unless `P3`, the default: `P1` red, `P4` and lower dimmed with their title) and one fact at the right: its checkout's open pull request (`#128` and its sign; a click opens it), else how long it has run, waited or been done (none under Needs you: the dot says it); while its session works, a muted line under says what it does now (while its native conversation runs no call, a verb such as `Pondering…`, the same as the drawer's; its turn over while a background task it started runs, `waiting on a background task`, and its conversation ends with `Waiting · ` that task's words and how long it has run), a soft light sweeping across it while the task runs (never under Needs you; still under Reduce Motion). A click opens its conversation; hover it for its card (priority, state, what it does now and its model, tags and counts of paths, skills, references and captures, filed, started, agent time, workspace, tokens by model, context) and for Snooze (a menu: 1 hour, 3 hours, tomorrow 09:00) and Done (dismiss) buttons; a done task's row has Clear alone (off the list, as `x`; only yours: a socket client's click is refused), and a task done 7 days clears by itself unless its space is open or it is in the drawer; hold is `h` in list mode. After one of those by mouse, a line at the top offers Undo for 6 seconds. A right click on a row: Rename (typed in the row: ↵ keeps it, Esc does not, empty gives the title back), Set project… (once there is a project: its menu lists them, its own checked, `no project` first) and its priority (`P1` to `P5`, and its own past them, checked; the inbox sorts by it); your name wins over the title and the summarizer's (`task_names`), and its conversation's header shows it over the prompt. Kept in `~/.ottospace/tasks` | Works today |
 | Tasks by project: State \| Project in the section's header, kept in `tasks_view` in the settings. One foldable group a `#project` (a task of none: its listed repository's name), named without `#`, one whatever the case of the letters, by name, with a bar of its tasks' states (hover for the numbers), its open tasks under a caption a state (`Running · 2`: needs you, running, sleeping, later), then a folded "Done · n"; the tasks of neither last. Under the list: `Today  n done · n running · agent time` | Works today |
 | A task's progress, kept in its file: when its agent started and when it was done, time at work (activity until a quiet gap of two minutes), and tokens by model (input, output, cached; a sub-agent's apart), summed from its sessions, so they outlive the session files. Tokens only: no prices | Works today |
 | "Pop next" (⌘J): the conversation of the next task that needs you; the tab on show stays | Works today |
@@ -110,7 +110,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌥⌘I / ⌥⌘⇧I | In the web bundle: the focused page's DevTools in a pane right of / below it (also Open DevTools right and Open DevTools below in its header's ⋯, and Inspect Page and Inspect Page Below in the Pane menu and the palette); one open already is focused, and on DevTools the key goes back to its page. Chromium's own DevTools page, connected to the page through a WebSocket on 127.0.0.1 at a secret path. Its page closed, the pane stays and says so; a restart brings it back empty |
 | ⌘B / ⌘⇧B | In the web bundle: a web page right of / below the focused pane, its address to type (also Web page in ⌘E's list, New Web Page and New Web Page Below in the Pane menu and the palette); ⌘B on a web pane: its address. A web pane's header has ‹ › ↻, ↗ (the page, or local file, in the default browser, the pane kept) and its address: click it to type another (`http`/`https`; a bare host gets `https://`, one with a port or a local one `http://`; a local file as `/path`, `~/path` or `file:///path`, yours to open, never a task's), ↵ goes there; anything else stays typed and a toast says why. Its profile chip picks the logins and cookies it uses: `default`, a profile made before, or New Profile… (a name of letters, digits, `-` and `_`); each profile is kept in `<home>/web/profile-<name>`. Agent Permissions… there, or in the pane's ⋯, says what agents may do in it (`web_profiles`). A page on this Mac (`https://localhost`, `*.localhost`, `127.x`, `[::1]`) loads with a certificate no one trusts (a dev server's self-signed one) where the pane was sent (your address, a task's `web_go` or `web_open`) or from a page on this Mac; a page from elsewhere never takes it, or a form, to one. Chromium keeps that pass for the host and certificate in the profile, so the page's requests to it load too; another self-signed server it calls (an API, a WebSocket) is refused unless opened once the same way. Anywhere else Chromium refuses the certificate. Its ⋯ has Open DevTools right and Open DevTools below (⌥⌘I, ⌥⌘⇧I), and Import Sign-in from Chrome…: the sites you tick (a filter and Tick N tick many at once) of a Chrome profile, their cookies copied into the pane's profile; no Refresh yet (`docs/ai/web-sign-in-via-chrome.md`). Imported cookies are kept under Chromium's fixed key, not your Keychain. A session cookie lasts until a quit unless `web_session_cookies` is on. A page on the internet that loads from this Mac (`localhost`) or your local network asks first, on a card over it: Allow lets the site reach any server there and Block none, both kept for the site in the pane's profile until its ⋯'s Ask Again About Local Access; ×, or a minute with no answer, fails the request and the next load asks again. Yours alone to answer. What else a page may ask (notifications, your location, the clipboard) is refused |
 | ⌘P | [Go to](#go-to): a task, workspace or checkout (↵ goes there; ↵ at once: the one before); ⌘P again or `/` for the files of the checkout on show, Tab for the highlighted one's (↵ opens, ⌘↵ below); `>` for the commands |
-| ⌘, | Open Settings: `settings.json` in your editor, in a tab of its own (see [Settings](#settings)) |
+| ⌘, | Open Settings: `settings.json` in the [editor](#file-viewer), in a tab of its own (see [Settings](#settings)) |
 | F18 | From any app: take the keyboard back and bring ottospace forward (a click on ottospace does too) |
 | ⌘⌘ | Say anything, from any app or ottospace: Ask's card shows what it hears (hands-free, on this Mac); ⌘⌘ again, ↵, or a pause, asks your words, as typed into Ask; Esc cancels. While it listens the card takes the keyboard, even from another app (ottospace stays where it is), and gives it back to that app once it stops listening. The card says the answer, then closes by itself; a proposal (words the dispatcher wrote) waits up to 30 s for ↵ to send it, Esc to drop it; from another app ⌘↵ sends it. ⌘⌘ always listens at once, in place of what the card shows (a proposal left unanswered is said dropped). Esc while it listens drops your words. "Clear the card" or "never mind" closes it, no dispatcher. While the dispatcher answers, the card is a one-line pill: `Asking the dispatcher…` and its seconds; the answer shows under `You said: …`. Esc, the pill's × or ⌘⌘ closes it without dropping the ask: it goes on in a task of the dispatcher's, titled with your words (a toast says so), whose conversation shows what the dispatcher heard, did or proposes; a proposal there needs you (⌘J) and is sent only by its Send. In the web build the card itself is the dispatch slip (Heard, Will do with its trust tags, the held words with Send and Drop, the outcome), and the task it went on in shows the same first in its conversation, each line tagged Look, Arrange, Send or Held, folding to one row once seen; a snooze leaves one line with Undo. ⌘⌘ starts the dispatcher's kept router as it listens, so the answer comes in about a second. The card floats on the display with the pointer, over any app, and ottospace stays where it is: no plain key is taken from another app but while it listens |
 | ⌘T | New tab in the focused pane, empty: ⌘E picks what goes in it; what the pane showed is kept behind it. On Welcome: a new, empty workspace |
@@ -541,7 +541,7 @@ other way, writes it to `settings.json` and applies at once; the list stays open
 closes it. This list and Move Tab to…'s show no group column: all their rows are of one. A command of a feature
 that is off is not listed.
 
-Open Settings (App, also ottospace ▸ Open Settings, ⌘,) opens `settings.json` in your editor in a
+Open Settings (App, also ottospace ▸ Open Settings, ⌘,) opens `settings.json` in the editor in a
 tab titled Settings; see [Settings](#settings).
 
 About ottospace (App, also ottospace ▸ About ottospace) shows the version and build in the Mac's
@@ -1103,10 +1103,8 @@ written a second after a change and at quit, readable by you alone.
   of none of them. Not kept, so asked of: a session's that is no
   task's, those past 1 MB in all (one on a whole log), a pull request's while its review may be on GitHub already.
   Start Fresh forgets them.
-- **The Settings tab** (Open Settings) is kept as a mark on its pane, never as a command and with
-  none of its screen. It comes back running your editor on `settings.json` again, built as ⌘,
-  builds it from `$VISUAL` or `$EDITOR` now; ⌘, brings it forward. An editor that is gone exits
-  at once and its pane closes.
+- **The Settings tab** (Open Settings) comes back with `settings.json` in the editor; ⌘, brings it forward. One an older build
+  kept comes back as a shell.
 - **App panes** keep the app (bundle id and name), never a window title. A running app's window
   goes back in its pane; an app that is not running is not started: its pane says so and offers
   `Open <App>`. `restore_apps: true` starts it instead.
@@ -1825,11 +1823,9 @@ One ottospace runs per folder: a second start brings the running one to the fron
 A run with its own `OTTOSPACE_HOME` (a branch build beside the installed one) is not held back.
 
 Open Settings (⌘,, the palette, or ottospace ▸ Open Settings) opens the file in a tab titled
-Settings, whose terminal runs `$VISUAL`, else `$EDITOR`, else `vi`, as your login shell sets them
-(an editor that must wait, as `code -w`, needs its flag). A file that is not there is made `{}`
-first. Again while that tab is open brings it forward; quitting the editor closes its pane. Only
-you open it: a socket client's ⌘, does nothing. Open at quit, it comes back at the next start,
-the editor running again ([Restoring the layout](#restoring-the-layout)).
+Settings, in ottospace's own editor (vim's keys with `editor.vim`; ⌘S saves). A file that is not there is made `{}`
+first. Again while that tab is open brings it forward. Only
+you open it: a socket client's ⌘, does nothing. Open at quit, it comes back at the next start ([Restoring the layout](#restoring-the-layout)).
 
 A change is read when the file is saved: what is wrong in it is said in a toast (`settings.json:3:1 trailing comma`, or the first of several and how many more) and the last good settings stay, until it is right again. Then `worktrees_dir`, `clone_dir`, `transcripts_dir`, `transcribe_mic`, `notes_dir`, `repos_prs`, `windows`, `capture`, `wheel_to_apps`, `web_go_loopback`, `workbook_scrollback_lines`, `default_agent`, `default_effort`, `agent_colors`, `agent_commands`, `account_switch`, `conversation_view`, `session_quiet_minutes`, `tasks_view`, `awake`, `awake_unlocked`, `curtain_noted`, `sessions_range`, `calendar_notify`, `calendar_notify_for`, `calendar_hide_free`, `calendar_colors`, `city_folder_colors`, `city_exclude`, `city_draw`, `opacity`, `city_beside_task` and `features` apply at once; any other key changed says "restart to apply" with its name, in muted text: information, not an error (`repos` only when changed by hand: the app's own writes are already applied). Removing the file goes back to the defaults.
 
@@ -2032,6 +2028,8 @@ moves on to the one after. Those whose agent asks you something come first: a qu
 and ↵, a message, a setting or a move with its buttons at the conversation's foot. Then this week's focus
 first, P1 first, the oldest first. A question put off (snoozed) waits its time. Only you answer: a
 client's click or key does not. With no task waiting, ⌘J goes to the first terminal session that does.
+With a code city pane on show there and the agent in it, its card shows beside it in the city too: the
+conversation has the keys, the city's card takes clicks.
 
 The week's focus: Tasks ▸ This Week's Focus… (the palette too) lists the
 Projects entries; tick up to four (↑↓ move, space ticks, ↵ sets, Esc closes, setting nothing).
@@ -2050,21 +2048,27 @@ scroll, and follows the file: changed by hand meanwhile, it shows the new value.
 The left rail has a Projects cell under Repos (design: [projects.md](ai/projects.md)). It lists your notes
 folder (`notes_dir`, by default `~/.ottospace/notes`) under three headings:
 
-- **Active**: the entries of `projects` you placed, in the week's focus, or used in the last 30 days.
+- **Active**: the entries of `projects` you placed, in the week's focus, with an open task, or used in the
+  last 30 days.
 - **Quiet**: its other entries. Folded until you open it.
 - **Areas**: the entries of `areas`, what you answer for with no end.
 
 A click (or ↵) on a heading folds it. An entry is a folder (its note is `README.md`, else `index.md`,
 else its only or newest `.md`) or a lone `.md` file. A row shows the title (the note's first heading,
 else the name) and how long ago it was last used (changed, or opened here); its hover, the whole title.
-A click (or ↵) opens its note read-only in a file viewer beside the focused pane, ⇧ below; an entry with
-no note says "no note" and opens nothing. Only you open one: a client's click, ↵ or label opens nothing.
+With open tasks it says how many instead ("3 open", "1 needs you"). A task is a project's by its `#project`:
+the folder's or file's name, whatever the case of its letters.
+A click (or ↵) unfolds a row to its Note and its open tasks, what needs you first. A click on the note opens it
+read-only in a file viewer beside the focused pane, ⇧ below; on a task, goes to it. The row's + (while the
+pointer is on it) is ⌘N with that project picked. A task gets another project, or none, from its own row's
+menu in Tasks: Set project…. Only you unfold a row, open a note or use the +: a client's click does nothing.
 Drag a row up to place it: placed ones come first under their heading, in your order, above a thin line;
 the rest follow, most recently used first. An area is placed among the areas. Esc puts a drag back. The
 order and the open times are kept in `~/.ottospace/projects.json`, never in your notes.
 
 ottospace makes the folders the notes lack (`projects`, `areas`, `resources`) and writes nothing else
-there. It reads only while the section is open (on opening, then every 10 s): no link is followed, hidden names
+there. It reads only while the section, the week's focus editor or the new-task box is open (on opening, then every
+10 s), and once each time Tasks shows: no link is followed, hidden names
 are skipped, at most 500 projects and 500 areas, 200 entries a folder, and 256 KB of a note. The state's
 `projects_bar` gives each row's heading, kind and times, never a title or path; an opened note's viewer
 pane has its path, as any viewer's.
@@ -2496,6 +2500,14 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   shows by its process alone (no setting, no session file read): its runner's glyph, hovering,
   until its program ends or its pane closes. With `sessions` on, its session shows instead. An icon keeps the place of its work: the
   shortcut hints are drawn over it (a click or hover there is theirs), so nothing moves when a pane opens and the hints go.
+- Answer an agent that needs you from its city: click it, and the card its conversation shows (a permission,
+  a question) opens beside it, the camera going to its building when there is no room there. The keys are
+  the card's own (`a`, `d`, `m`; 1–9 and ↵), but Esc closes it and answers nothing, a question too. It is the
+  same request: an answer in either place resolves both, and its building lights once (not under Reduce
+  Motion). Open conversation in its header goes there. It closes when the request is answered, withdrawn, its
+  agent ends or its city goes; its agent's next request, already waiting, takes its place. Only your click
+  opens it, only you answer. A click on one that asks nothing, or in a place too small for a card,
+  opens its task; one in the side rail's city too (design: [answer-card.md](ai/code-city/answer-card.md)).
 - The files are what `git ls-files` lists there (tracked, and new ones not ignored), less the
   folders `city_exclude` leaves out and built-in ones (`node_modules`, `target`, `dist`, …):
   dropped before the layout, they take no room, move nothing and count toward no limit. Read off

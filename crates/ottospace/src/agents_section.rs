@@ -10,9 +10,7 @@ use ottospace_core::theme;
 
 use crate::look::rgb;
 use crate::skills::sub_heading;
-use crate::{
-    Mark, Workspace, cut_text, mark, open_task, rect, row_meta, sidebar_row, task_title_cells, ui, well, words,
-};
+use crate::{Mark, Workspace, cut_text, mark, rect, row_meta, sidebar_row, ui, well, words};
 
 impl Workspace {
     pub(crate) fn render_agents_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -41,14 +39,7 @@ impl Workspace {
             for id in tasks {
                 // Under its agent's name: past the chevron's and the colour's columns.
                 rows.push(self.virtual_row(Some(at), Some(Mark::AgentRow(at)), crate::ROW, cx, move |this, cx| {
-                    let task = this.model.tasks.get(id).expect("task listed this frame");
-                    let dot = div().flex_none().size(px(6.)).rounded_full();
-                    let dot = dot.bg(rgb(task.group().map_or(theme::MUTED, theme::task)));
-                    sidebar_row(("agent-task", id as usize), this.model.list == Some(at))
-                        .pl(px(30.))
-                        .child(dot)
-                        .children(task_title_cells(task, this.model.briefing().names))
-                        .on_click(open_task(id, cx))
+                    this.task_under("agent-task", id, at, 30., cx)
                 }));
                 at += 1;
             }

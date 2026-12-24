@@ -248,7 +248,7 @@ impl Model {
         let taken = self.list.is_some()
             || self.holds_keyboard()
             || self.live.is_some()
-            || self.talk.as_ref().is_some_and(|talk| talk.keys)
+            || self.chat_keys()
             || self.mark_input.is_some();
         // An item gone from the drawer's rail takes the keyboard off it.
         let gone = matches!(self.rail_focus, Some(RailFocus::Right(item)) if !self.rail().contains(&item));

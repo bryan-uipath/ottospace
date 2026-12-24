@@ -202,6 +202,7 @@ impl Model {
                 }
                 // A mark of the file it showed stands for it no more.
                 self.marks.forget_pane(id);
+                self.settings_pane = self.settings_pane.filter(|settings| *settings != id);
                 let opener = if named == Some(id) { self.viewers.get(&id).and_then(|view| view.opener) } else { from };
                 self.viewers.insert(id, Viewer::at(&path, at, opener));
                 effects.push(Effect::ViewFile { pane: id });

@@ -448,6 +448,11 @@ By one gate (`control::test_refusal`).
   `OTTOSPACE_E2E`) stands for a machine with no GPU: every picture fails, the lattice stays. A
   number above 1 fails only the first that many opens (`=2`), logged as `city_gpu_failed` (a streak's 1st, 2nd, 4th..);
   a `display_change` opens it again at the next picture, not after its backoff.
+- State field `city_card`: a waiting agent's card open in a code city (`chat_page::city_card`): its `task`, `keys`
+  (it has the keyboard), `kind` (`permission`, `question`), `note` (how many characters of a Deny's words, null while
+  none are written), and, once its page painted that request, its `rect` and its `controls`' rects by name
+  (`chat-allow`, `chat-deny-note`, `chat-ask:0:1`); never a word of it. Null outside a test run and while none is open.
+  `counts.city_glows`: the buildings lit for the user's answer (`Effect::CityGlow`; none under Reduce Motion).
 - State fields `keys_known` (the ids of the key bindings the user knows) and `key_reference`
   (while ⌘/ shows: its groups' row ids, the known ids, whether Known is open, its header's
   rect). Null outside a test run: what the user's keys are used for is never on the socket.

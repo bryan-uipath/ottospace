@@ -440,7 +440,7 @@ impl Workspace {
         .detach();
     }
 
-    fn frame_city(&mut self, at: At, from: View, view: View, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn frame_city(&mut self, at: At, from: View, view: View, window: &Window, cx: &mut Context<Self>) {
         self.city_step(at, CameraStep::Frame(view), window, cx);
         self.city_ease_from(at, from);
     }
