@@ -44,6 +44,11 @@ impl Wraps {
         self.0.iter().find(|wrap| wrap.line as usize == line).map_or(&[], |wrap| &wrap.starts)
     }
 
+    /// The rows `line` takes past its first.
+    pub fn more(&self, line: usize) -> u32 {
+        self.starts(line).len() as u32
+    }
+
     /// Which of `line`'s rows holds its byte `column`: at a break, the row it starts.
     pub fn row(&self, line: usize, column: usize) -> u32 {
         self.starts(line).iter().take_while(|at| **at as usize <= column).count() as u32

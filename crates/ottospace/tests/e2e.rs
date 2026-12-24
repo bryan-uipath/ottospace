@@ -30148,6 +30148,14 @@ fn a_viewers_vim_keys_move_select_search_and_type() {
         view(&reply, 2)["cursor"],
         numbered(3000, true).find("fn section_1400() { let made_up = 1499;").unwrap()
     );
+    // `zt` scrolls its line to the top, a row clear; `L` goes to the last on show, nothing scrolled.
+    let reply = otto.user_key("z t");
+    assert_eq!(view(&reply, 2)["top"], 1498);
+    caret_shows(&otto, "zt");
+    let below = otto.user_key("L");
+    assert_eq!(view(&below, 2)["top"], 1498);
+    assert!(view(&below, 2)["cursor"].as_u64() > view(&reply, 2)["cursor"].as_u64());
+    caret_shows(&otto, "L");
     otto.user_key("g g");
     caret_shows(&otto, "gg");
     // `A` types at the line's end behind a bar; Esc, a block again on its last character.
