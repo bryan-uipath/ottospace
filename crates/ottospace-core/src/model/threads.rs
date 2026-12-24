@@ -275,7 +275,8 @@ impl Model {
     }
 
     /// `za` (`None`): the thread in focus, else the first on the caret's (or the selection's) line,
-    /// folded, or open again and in focus. `zM`, `zR`: every thread of the view.
+    /// folded, or open again and in focus; none there, a diff's unchanged lines. `zM`, `zR`: every
+    /// thread of the view and all of those.
     pub(super) fn threads_fold(&mut self, pane: PaneId, all: Option<bool>) {
         let Some(view) = self.viewers.get(&pane) else { return };
         let at = self.viewer_on(pane).unwrap_or(view.here());
@@ -286,6 +287,11 @@ impl Model {
             Some(_) => comments.iter().map(|c| c.id).collect(),
             None => one.map(|c| c.id).into_iter().collect(),
         };
+        match all {
+            Some(fold) => self.diff_folds(pane, fold),
+            None if ids.is_empty() => return self.diff_fold_near(pane, at),
+            None => {}
+        }
         for c in self.diff_comments.iter_mut().filter(|c| ids.contains(&c.id)) {
             c.folded = all.unwrap_or(!c.folded);
         }
@@ -337,7 +343,8 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
         let pane = m.focused.unwrap_or_default();
-        let read = Read::Diff { rows: 40, hunks: vec![0], added: 3, removed: 1, cut: false };
+        let read =
+            Read::Diff { rows: 40, hunks: vec![0], added: 3, removed: 1, cut: false, gone: false, folds: vec![] };
         m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
         m.update(Action::ViewerScrolled { pane, top: 0, most: 30, page: 10 }.sent_by(Origin::System));
         for rows in rows {

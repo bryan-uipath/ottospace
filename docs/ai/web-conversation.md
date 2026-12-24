@@ -4,8 +4,8 @@ Status: decided by the owner 2026-12-06; shipped behind the flag `web_conversati
 Mockup: `ottospace-conversation.html` (the conversation design pass), sections 1 to 5.
 
 The conversation drawer is drawn by Chromium (the web build's CEF, `web.rs`), from a page bundled
-in the app. The terminal, the explorer and the editor stay native. The lite build (no Chromium)
-keeps the native drawer; it is removed later, not by this work.
+in the app. The terminal, the explorer and the editor stay native. The lite build and its
+native transcript are gone (#1062).
 
 Why: the mockup's look (phosphor glows, the shimmer, scanlines, raised cards, the composer's glow
 ring and its glowing block caret) is CSS. Native GPUI drew none of it, and each would be a renderer
@@ -76,11 +76,11 @@ of its own.
 - Links open only through the native link rules (`open_link`): the page names a link by index.
 - Only the user's input reaches the page; a socket client's events do not.
 
-## The lite build
+## Without Chromium
 
-No Chromium: `chat_page_on()` is false, the native drawer draws as today. Without Chromium
-(lite, or the web build with Chromium not started) nothing changes
-(`web_conversation_without_chromium_keeps_the_native_drawer`).
+There is no native transcript (#1062). Where Chromium did not start, the transcript's place says why,
+with Relaunch where it may help; the header, cards and composer are drawn natively, as for a page
+that stopped.
 
 ## Decided (Bryan, 2026-12-06)
 
@@ -303,7 +303,7 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 | Native | What | Slice | Test |
 |---|---|---|---|
 | `chat-group:<k>:<id>` | open a tool group | 1 | `the_conversation_page_draws_its_groups_and_the_users_click_opens_one` |
-| `chat-row:<k>:<id>` | open a call's input and output | 1 | `chat_page::ask` unit tests; `the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put`, `the_pages_copy_controls_copy_a_reply_its_code_and_a_calls_input_and_output` |
+| `chat-row:<k>:<id>` | open a call's input and output; on a message between agents, whom it is from or to: opens that conversation | 1 | `chat_page::ask` unit tests; `the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put`, `the_pages_copy_controls_copy_a_reply_its_code_and_a_calls_input_and_output` |
 | `chat-text:`, `chat-copy:`, `chat-copy-md:`, `chat-code:`, `chat-code-copy:`, `chat-table:`, `chat-picture:` | a reply's text, copy, code, tables, pictures | 1 (draw), 2 (copy: a message's Copy and Copy as Markdown, a code block's Copy, `chat-code-copy:<k>:<id>:<n>` by its place, lit while hovered; `Ask::Copy`, the shell copying its own text) | `the_pages_copy_controls_copy_a_reply_its_code_and_a_calls_input_and_output`; `chat_page` unit tests |
 | `chat-diff:`, `chat-diff-path:`, `chat-io`, `chat-io-copy:`, `chat-out:`, `chat-row-body:` | a call's diff, path, input/output | 1 (draw), 2 (copy, path) | `chat-io-copy:` (an open call's input and output): `the_pages_copy_controls_copy_a_reply_its_code_and_a_calls_input_and_output`; a diff has no Copy, natively neither |
 | `chat-note:`, `chat-divider:`, `chat-unread`, `chat-latest`, `chat-scroll:` | notes, dividers, unread, jump to latest | done: notes, dividers and unread drawn (`rows.notes`, `rows.dividers`, `foot.unread`; a click lists unread kinds), `chat-latest` over the stream while scrolled away (nothing moves) | `the_page_draws_notes_unread_and_a_divider_and_its_stop_and_jump_to_latest_work` |

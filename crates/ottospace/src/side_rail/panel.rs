@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, Bounds, Context, DispatchPhase, Hsla, MouseButton, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels,
-    Point, Window, canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, relative, rgb, size,
+    Point, Window, canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, relative, size,
 };
 use ottospace_core::ax::Frame;
 use ottospace_core::model::side_rail::{
@@ -22,6 +22,7 @@ use super::{Pinned, Press};
 use crate::Workspace;
 use crate::ask_panel::test_run;
 use crate::dial::{colour, stroke};
+use crate::look::rgb;
 use crate::motion::Clock;
 
 /// The panels open meanwhile.

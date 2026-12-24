@@ -318,6 +318,9 @@ pub struct Settings {
     /// `false`: a slate city, not the indigo one with cyan and pink grid lighting. On by default.
     #[serde(default)]
     pub city_synthwave: Option<bool>,
+    /// How Done celebrates (`seal::Style`), read at each Done.
+    #[serde(default)]
+    pub done_style: crate::seal::Style,
     /// Folders the code city leaves out, by checkout: `{"*": ["archive"], "~/notes": ["old"]}`
     /// (`city_filter`).
     #[serde(default)]
@@ -1286,6 +1289,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         city_folder_colors: _,
         city_layer: _,
         city_synthwave: _,
+        // Read at each Done.
+        done_style: _,
         // The code city reads it for each read of a checkout.
         city_exclude: _,
         city_draw: _,
@@ -1978,6 +1983,16 @@ mod tests {
         let (bad, wrong) = Settings::read(r#"{"city_exclude": {"*": ["/etc"]}}"#);
         assert!(bad.city_exclude.is_none(), "{wrong:?}");
         assert!(wrong.len() == 1 && wrong[0].starts_with("city_exclude: \"/etc\" is outside"), "{wrong:?}");
+    }
+
+    #[test]
+    fn done_has_three_styles_the_hybrid_unless_said() {
+        use crate::seal::Style;
+        assert_eq!(Settings::read("{}").0.done_style, Style::Hybrid);
+        for (said, style) in [("neon", Style::Neon), ("sunset", Style::Sunset), ("hybrid", Style::Hybrid)] {
+            let (settings, errors) = Settings::read(&format!(r#"{{"done_style":"{said}"}}"#));
+            assert!(settings.done_style == style && errors.is_empty(), "{said}: {errors:?}");
+        }
     }
 
     #[test]

@@ -35,6 +35,8 @@ enum Plan {
     Hand { id: crate::tasks::TaskId, key: String, text: String },
     /// The task's own agent: a pick of another waiting is taken back.
     Own { id: crate::tasks::TaskId, key: String },
+    /// A machine: it moves there, the words left (`text`, maybe none) its first message there.
+    Move { id: crate::tasks::TaskId, worker: crate::workers::WorkerId, text: String },
     /// Two or more: sent as typed, said once.
     Several,
     /// Not sent: why.
@@ -43,7 +45,12 @@ enum Plan {
 
 /// The word an agent is tagged by: `bob`, `worker`, `codex-gpt-6-astra`.
 fn word(to: &Handover) -> &str {
-    to.key.strip_prefix('@').unwrap_or(&to.key)
+    to.key.strip_prefix(['@', '%']).unwrap_or(&to.key)
+}
+
+/// The mark it is tagged with: a machine's `%`, else `@`.
+fn mark(to: &Handover) -> char {
+    if to.is_machine() { '%' } else { '@' }
 }
 
 /// The agents `text` tags, in order, each once: `@bob, see @ana.` tags bob and ana. A word is a
@@ -51,9 +58,12 @@ fn word(to: &Handover) -> &str {
 fn tagged<'a>(text: &str, agents: &'a [Handover]) -> Vec<&'a Handover> {
     let mut found: Vec<&Handover> = Vec::new();
     for raw in text.split_whitespace() {
-        let Some(name) = raw.strip_prefix('@') else { continue };
+        let Some(sign) = raw.chars().next().filter(|c| matches!(c, '@' | '%')) else { continue };
+        let name = &raw[1..];
         let name = name.trim_end_matches(compose::clause_end);
-        let Some(to) = agents.iter().find(|to| word(to).eq_ignore_ascii_case(name)) else { continue };
+        let Some(to) = agents.iter().find(|to| mark(to) == sign && word(to).eq_ignore_ascii_case(name)) else {
+            continue;
+        };
         if !found.iter().any(|seen| seen.key == to.key) {
             found.push(to);
         }
@@ -67,7 +77,7 @@ fn untagged(text: &str, to: &Handover) -> String {
     let trimmed = text.trim_start();
     let lead = trimmed.split_whitespace().next().unwrap_or("");
     let rest = trimmed[lead.len()..].trim_start();
-    let named = lead.strip_prefix('@').map(|name| name.trim_end_matches(compose::clause_end));
+    let named = lead.strip_prefix(mark(to)).map(|name| name.trim_end_matches(compose::clause_end));
     match named {
         Some(name) if name.eq_ignore_ascii_case(word(to)) && !rest.is_empty() => rest.to_string(),
         _ => text.to_string(),
@@ -89,7 +99,7 @@ impl Model {
     fn mention_at(&self) -> Option<(usize, char, String)> {
         let field = &self.mention_chat()?.draft;
         let before = &field.text()[..field.cursor()];
-        let (mark, typed) = compose::completing(before).filter(|(mark, _)| *mark == '@')?;
+        let (mark, typed) = compose::completing(before).filter(|(mark, _)| matches!(mark, '@' | '%'))?;
         Some((compose::completion(before, "").0.start, mark, typed))
     }
 
@@ -102,16 +112,23 @@ impl Model {
         if mine && self.mention.key.as_ref() == Some(&key) && self.mention.dismissed {
             return None;
         }
-        let candidates = self.talk_agents(&subject).into_iter().filter(|to| compose::taggable('@', word(to)));
+        let candidates = self.talk_targets(&subject).into_iter();
+        let candidates = candidates.filter(|to| mark(to) == key.1 && compose::taggable(key.1, word(to)));
         let candidates = candidates.map(|to| {
             let name = word(&to).to_string();
+            let kind = if mark(&to) == '%' { "machine" } else { "agent" };
             // The worker says what it runs; a saved agent its kind; a model its runner's name for it.
             let detail = match () {
+                // Why it would not go, before it is picked.
+                _ if mark(&to) == '%' => {
+                    let fits = subject.task().zip(self.mover(&to.key)).map(|(id, worker)| self.move_fits(id, worker));
+                    fits.and_then(Result::err).unwrap_or_else(|| "moves this task there".into())
+                }
                 _ if to.key == super::personas::WORKER => format!("default · {}", to.tag),
                 _ if to.name.eq_ignore_ascii_case(&name) => self.agent_kind(&to.tag),
                 _ => to.name,
             };
-            Candidate { name, kind: "agent", detail }
+            Candidate { name, kind, detail }
         });
         let (start, mark, typed) = key.clone();
         let rows = complete::rows(&typed, candidates.collect());
@@ -162,7 +179,7 @@ impl Model {
         let Some(chat) = self.mention_chat() else { return false };
         let before = &chat.draft.text()[..chat.draft.cursor()];
         let last = before.ends_with(' ').then(|| before.split_whitespace().last()).flatten();
-        let agents = self.talk_agents(&chat.subject);
+        let agents = self.talk_targets(&chat.subject);
         let finished = last.is_some_and(|last| tagged(last, &agents).len() == 1);
         finished || self.mention_menu().is_some()
     }
@@ -208,7 +225,7 @@ impl Model {
         let chat = self.shown_draft_chat().filter(|chat| chat.transcript.live && !chat.deny)?;
         let (subject, text) = (&chat.subject, chat.draft.text());
         let id = subject.task()?;
-        let agents = self.talk_agents(subject);
+        let agents = self.talk_targets(subject);
         let tags = tagged(text, &agents);
         let other = |key: &str| self.handing(id).is_some_and(|h| h.armed && h.to.key != key);
         Some(match tags.as_slice() {
@@ -216,6 +233,11 @@ impl Model {
             [to] if self.handover_own(id, &to.key) => Plan::Own { id, key: to.key.clone() },
             [_] if self.is_ending(subject) => Plan::Refuse(STOPPING),
             [to] if other(&to.key) => Plan::Refuse(TAKEN),
+            [to] if mark(to) == '%' => {
+                let alone = text.split_whitespace().count() == 1;
+                let text = if alone { String::new() } else { untagged(text, to) };
+                Plan::Move { id, worker: self.mover(&to.key)?, text }
+            }
             [to] => Plan::Hand { id, key: to.key.clone(), text: untagged(text, to) },
             _ => Plan::Several,
         })
@@ -242,6 +264,19 @@ impl Model {
                 self.chat_act(action, effects);
                 if sent(self) {
                     self.several = Some(subject);
+                }
+            }
+            // Set going first, so the words wait for the agent there, never this one.
+            Some(Plan::Move { id, worker, text }) => {
+                if !self.task_move(id, worker, effects) {
+                    return;
+                }
+                if let Some(chat) = self.chat_mut(&subject) {
+                    let all = 0..chat.draft.text().len();
+                    chat.draft.splice(all, &text);
+                }
+                if !text.is_empty() {
+                    self.chat_act(action, effects);
                 }
             }
             Some(Plan::Hand { id, key, text }) => {

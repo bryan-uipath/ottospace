@@ -1,6 +1,6 @@
 # The new-task box in a web view
 
-Status: design C chosen by the owner 2026-12-10 (task 211); its rows became dropdowns 2026-12-12. Slices 1 and 2 built (`chat_page/task_box.rs`): the box is the page while it shows no ⌃G editor, tags' sheet, quick note, snapshot, pinned box or dictation strip; those stay native until slice 4. Prototypes: `web-new-task/prototypes.html` (open it served, e.g.
+Status: design C chosen by the owner 2026-12-10 (task 211); its rows became dropdowns 2026-12-12. Redesigned 2026-12-22 ("One box", below). Built (`chat_page/task_box.rs`): in the web build the page draws every new-task box (⌘N, comment, capture, quick note, new routine, new agent) but the ⌃G editor's and the bar's draft. Prototypes: `web-new-task/prototypes.html` (open it served, e.g.
 `python3 -m http.server` at the checkout's top; it loads the conversation page's `mockup.css`).
 Scope: the empty tab's box (`settle_place_box`) and ⌘N's box over the panes (`compose_centred`). Not the
 drawer's new-task state, nor the bar's draft.
@@ -41,6 +41,19 @@ Chosen: C.
 - **Motion**: the page is laid out at one height (`PAGE_HEIGHT`), clipped to the box, so opening,
   closing or growing never resizes it; until it painted the state on show (open or idle) the box is
   not drawn (no native look, no stale picture). Esc's fade and ↵'s grow take the page's border.
+
+## One box
+
+The owner, 2026-12-22, in place of C's one crowded row:
+
+- In the field: +, mic, 💬 (`CommentStart`, the snapshot comes back to the box), at most `BOX_CHIPS` attachments, "+N"
+  (`&`: the list of all, a row taken or its × leaves it out), Start.
+- Under it the pickers (`compose_shown`, `compose_pickers`' order, Tab's too): where with its workspace in one, who with
+  its colour, effort, when, machine (paired workers only), project (once one is). `set` (the user's
+  choice) is white.
+- No room: the page hides the hint, then folds pickers into "…" (`fitBox`: defaults before the user's
+  choices, where never) and says which (`ComposeMore`); its menu is the core's.
+- Only the user's click picks the workspace or a machine; a client's does nothing.
 
 ## See-through
 

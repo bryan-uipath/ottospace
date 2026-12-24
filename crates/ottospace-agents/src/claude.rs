@@ -9,8 +9,8 @@ use ottospace_core::agents::Found;
 use ottospace_core::ask::{self, Choice, Chosen, Question};
 use ottospace_core::limits::Window;
 use ottospace_core::runner::{RunnerId, SessionId};
-use ottospace_core::transcript::{By, Outcome, Status, Text};
-use ottospace_sessions::claude::describe;
+use ottospace_core::transcript::{By, Outcome, Status, Text, WAKEUP};
+use ottospace_sessions::claude::{describe, message_id};
 use ottospace_sessions::station;
 use serde_json::{Value, json};
 
@@ -160,7 +160,21 @@ pub struct Claude {
     limits: Option<String>,
     /// This turn's output tokens, by model message: sub-agents' count too, as Claude Code's own.
     tally: Tally,
+    /// The main agent's calls that set or end a wake, not answered yet: at most `MOST_WAKES`.
+    wakes: Vec<(String, WakeCall)>,
 }
+
+/// A call whose result says when the agent wakes. Seen in 2.1.356: `ScheduleWakeup`'s
+/// `tool_use_result` {scheduledFor, stopped, …}, `CronCreate`'s {id, recurring, nextFireAt, …},
+/// `CronDelete`'s {id}.
+#[derive(Debug)]
+enum WakeCall {
+    Wakeup { reason: Untrusted },
+    Cron { reason: Untrusted },
+    CronDelete,
+}
+
+const MOST_WAKES: usize = 16;
 
 /// A turn's model messages, for its output tokens. Each counts its usage's `output_tokens`; while
 /// it streams, at least its streamed chars over 4 (an estimate its final usage corrects).
@@ -267,8 +281,16 @@ impl Claude {
         let main = record["parent_tool_use_id"].is_null();
         let emit = &mut out.events;
         // Claude names no turn start: the first of its output after a `result` is one.
-        let starts =
-            matches!(kind, Some("stream_event" | "assistant")) && !std::mem::replace(&mut self.announced, true);
+        // A wake fired ({state, wakeup_source, scheduled_for}) starts one too, seconds before its first
+        // output, or the agent would look idle between.
+        let fired = record["wakeup_source"]
+            .as_str()
+            .filter(|_| kind == Some("command_lifecycle") && record["state"] == "started");
+        if let Some(source) = fired {
+            emit.push(Event::WakeOver { slot: (source == "loop_wakeup").then(|| WAKEUP.to_string()) });
+        }
+        let starts = (fired.is_some() || matches!(kind, Some("stream_event" | "assistant")))
+            && !std::mem::replace(&mut self.announced, true);
         if starts {
             // A message sent mid-turn may run as a turn of its own, after the `result`.
             self.pending = self.pending.max(1);
@@ -348,6 +370,9 @@ impl Claude {
                 }
             }
             Some("assistant") => {
+                if main {
+                    self.wake_calls(&record["message"]["content"]);
+                }
                 if let Some(kind) = assistant(record, main, emit) {
                     self.error = Some(kind);
                 }
@@ -362,7 +387,7 @@ impl Claude {
                     && let Some(body) = origin["body"].as_str()
                 {
                     let name = Untrusted::new(origin["name"].as_str().unwrap_or_default(), MAX_DETAIL);
-                    emit.push(Event::Peer { name, text: Untrusted::new(body, MAX_TEXT) });
+                    emit.push(Event::Peer { name, text: Untrusted::new(body, MAX_TEXT), msg: message_id(origin) });
                 }
                 for block in record["message"]["content"].as_array().into_iter().flatten() {
                     if block["type"] == "tool_result"
@@ -370,7 +395,10 @@ impl Claude {
                     {
                         let output = ottospace_core::gist::output(&block["content"]);
                         let output = Untrusted::new(output.text(), ottospace_core::gist::MAX_OUTPUT);
-                        emit.push(Event::ToolEnd { id, failed: block["is_error"] == true, output });
+                        let failed = block["is_error"] == true;
+                        let call = self.wakes.iter().position(|(of, _)| *of == id).map(|at| self.wakes.remove(at).1);
+                        emit.push(Event::ToolEnd { id, failed, output });
+                        emit.extend(call.filter(|_| !failed).and_then(|c| wake(c, &record["tool_use_result"])));
                     }
                 }
             }
@@ -419,6 +447,8 @@ impl Claude {
                     emit.push(Event::Windows { windows, whole: false });
                 }
             }
+            // A wake's is read above; every other command's start and end is said by its turn.
+            Some("command_lifecycle") => {}
             Some("control_request") => self.control(record, out),
             Some("control_cancel_request") => {
                 if let Some(id) = request_id(record) {
@@ -429,6 +459,23 @@ impl Claude {
             Some("control_response") if self.model_set(&record["response"], emit) => {}
             Some("control_response") => self.side_answer(&record["response"], emit),
             other => emit.push(unread(record, kind_of(other))),
+        }
+    }
+
+    /// Remembers the calls that set or end a wake: their results say when.
+    fn wake_calls(&mut self, content: &Value) {
+        for block in content.as_array().into_iter().flatten().filter(|block| block["type"] == "tool_use") {
+            let reason = |key: &str| Untrusted::new(block["input"][key].as_str().unwrap_or(""), MAX_DETAIL);
+            let call = match block["name"].as_str() {
+                Some("ScheduleWakeup") => WakeCall::Wakeup { reason: reason("reason") },
+                Some("CronCreate") => WakeCall::Cron { reason: reason("prompt") },
+                Some("CronDelete") => WakeCall::CronDelete,
+                _ => continue,
+            };
+            let Some(id) = opaque(&block["id"]) else { continue };
+            self.wakes.push((id, call));
+            let over = self.wakes.len().saturating_sub(MOST_WAKES);
+            self.wakes.drain(..over);
         }
     }
 
@@ -670,6 +717,20 @@ fn unread(record: &Value, kind: String) -> Event {
     }
 }
 
+/// What a wake call's `tool_use_result` says. The time is the CLI's, never the delay asked for
+/// (60 s asked, 102 s set). None for a repeating schedule: only its first run's time is ever said.
+fn wake(call: WakeCall, result: &Value) -> Option<Event> {
+    // `nextFireAt` may be a fraction: 1798053449928.283.
+    let time = |key: &str| result[key].as_f64().filter(|at| *at >= 1.).map(|at| at as u64);
+    Some(match call {
+        WakeCall::Wakeup { .. } if result["stopped"] == true => Event::WakeOver { slot: Some(WAKEUP.into()) },
+        WakeCall::Wakeup { reason } => Event::Wakes { slot: WAKEUP.into(), at: time("scheduledFor")?, reason },
+        WakeCall::Cron { .. } if result["recurring"] == true => return None,
+        WakeCall::Cron { reason } => Event::Wakes { slot: opaque(&result["id"])?, at: time("nextFireAt")?, reason },
+        WakeCall::CronDelete => Event::WakeOver { slot: Some(opaque(&result["id"])?) },
+    })
+}
+
 /// An assistant message's events. Returns its `error` code, if it had one.
 fn assistant(record: &Value, main: bool, emit: &mut Vec<Event>) -> Option<String> {
     let message = &record["message"];
@@ -894,6 +955,60 @@ mod tests {
         assert_eq!(models_of("not json"), None);
         let failed = json!({"type": "control_response", "response": {"subtype": "error", "request_id": MODELS}});
         assert_eq!(models_of(&failed.to_string()), Some(Vec::new()));
+    }
+
+    /// Lines as 2.1.356 wrote them, cut down: a wake set, replaced, stopped and fired; a schedule's.
+    #[test]
+    fn a_wake_is_read_from_its_calls_result_and_ends_as_it_fires() {
+        let mut c = Claude::new();
+        let mut call = |name: &str, input: Value, result: Value, parent: Value| {
+            let used = json!({"type": "assistant", "parent_tool_use_id": parent,
+                "message": {"content": [{"type": "tool_use", "id": "toolu_1", "name": name, "input": input}]}});
+            let ended = json!({"type": "user", "parent_tool_use_id": parent, "tool_use_result": result,
+                "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}]}});
+            c.read(&used.to_string());
+            let events = c.read(&ended.to_string()).events.into_iter();
+            events.filter(|e| matches!(e, Event::Wakes { .. } | Event::WakeOver { .. })).collect::<Vec<_>>()
+        };
+        let wakes = |slot: &str, at, reason: &str| {
+            vec![Event::Wakes { slot: slot.into(), at, reason: Untrusted::new(reason, MAX_DETAIL) }]
+        };
+        let over = |slot: Option<&str>| vec![Event::WakeOver { slot: slot.map(str::to_string) }];
+        let asked = json!({"delaySeconds": 60, "reason": "checking CI", "prompt": "p"});
+        let set = json!({"scheduledFor": 1798053300000u64, "clampedDelaySeconds": 60, "wasClamped": false});
+        let null = Value::Null;
+        assert_eq!(
+            call("ScheduleWakeup", asked.clone(), set.clone(), null.clone()),
+            wakes(WAKEUP, 1798053300000, "checking CI")
+        );
+        let stopped = json!({"scheduledFor": 0, "stopped": true, "cancelledWakeups": 1});
+        assert_eq!(call("ScheduleWakeup", json!({"stop": true}), stopped, null.clone()), over(Some(WAKEUP)));
+        assert_eq!(call("ScheduleWakeup", asked, set, json!("toolu_agent")), [], "a sub-agent's is not its agent's");
+        let cron = |recurring: bool| json!({"id": "9c72785c", "recurring": recurring, "nextFireAt": 1798053449928.283});
+        let id = opaque(&json!("9c72785c")).unwrap();
+        assert_eq!(
+            call("CronCreate", json!({"prompt": "look"}), cron(false), null.clone()),
+            wakes(&id, 1798053449928, "look")
+        );
+        assert_eq!(
+            call("CronCreate", json!({"prompt": "look"}), cron(true), null.clone()),
+            [],
+            "its later runs are never said"
+        );
+        assert_eq!(
+            call("CronDelete", json!({"id": "9c72785c"}), json!({"id": "9c72785c"}), null.clone()),
+            over(Some(&id))
+        );
+        assert_eq!(call("Read", json!({}), json!({"id": "x"}), null), []);
+        // `Read` above was a turn's first output: a result ends it, and the fire starts the next.
+        c.read(r#"{"type":"result","subtype":"success"}"#);
+        let mut fired = |state: &str, source: Option<&str>| {
+            c.read(&json!({"type": "command_lifecycle", "state": state, "wakeup_source": source}).to_string()).events
+        };
+        let started = |slot| [over(slot), vec![Event::TurnStarted]].concat();
+        assert_eq!(fired("started", Some("loop_wakeup")), started(Some(WAKEUP)));
+        assert_eq!(fired("started", Some("schedule_wakeup")), over(None), "its turn runs already");
+        assert_eq!((fired("completed", Some("loop_wakeup")), fired("started", None)), (vec![], vec![]), "never unread");
     }
 
     #[test]
@@ -1293,9 +1408,9 @@ mod tests {
         let own = json!({"type": "user", "isReplay": true, "message": {"content": [{"type": "text", "text": "hi"}]}});
         assert_eq!(claude.read(&own.to_string()).events, []);
         let peer = json!({"type": "user", "isReplay": true, "isSynthetic": true, "message": {"content": "wrapped"},
-            "origin": {"kind": "peer", "name": "bright-beacon", "body": "a <b> & c"}});
+            "origin": {"kind": "peer", "name": "bright-beacon", "body": "a <b> & c", "msg_id": "aeb7-1"}});
         let (name, text) = (Untrusted::new("bright-beacon", 99), Untrusted::new("a <b> & c", 99));
-        assert_eq!(claude.read(&peer.to_string()).events, [Event::Peer { name, text }]);
+        assert_eq!(claude.read(&peer.to_string()).events, [Event::Peer { name, text, msg: Some("aeb7-1".into()) }]);
         // Its own sub-agent handing back, and one a sub-agent got: neither is the conversation's.
         let (mut own, mut inner) = (peer.clone(), peer);
         own["origin"]["senderTaskId"] = json!("a3b");

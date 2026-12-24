@@ -4,6 +4,7 @@
 
 use crate::insets::Insets;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 use crate::model::PaneId;
 use crate::vim::Keys;
@@ -224,8 +225,19 @@ pub enum Read {
     Unreadable,
     /// A diff view's change since the last commit (`review`): its rows (a hunk's start or a
     /// line), the row each hunk starts at, the lines added and removed, and whether it was cut
-    /// (`review::MAX_ROWS`).
-    Diff { rows: u32, hunks: Vec<u32>, added: u32, removed: u32, cut: bool },
+    /// (`review::MAX_ROWS`); `gone`, the file is removed; `folds`, its unchanged stretches
+    /// (`review::Patch::stretches`).
+    Diff {
+        rows: u32,
+        hunks: Vec<u32>,
+        added: u32,
+        removed: u32,
+        cut: bool,
+        #[serde(default, skip_serializing)]
+        gone: bool,
+        #[serde(default, skip_serializing)]
+        folds: Vec<[u32; 2]>,
+    },
     /// A diff view of a file with no change since the last commit, or none git could read.
     NoChange,
 }
@@ -271,6 +283,15 @@ pub struct Viewer {
     /// `]c` (`true`) or `[c` past the last change that way: again, it goes on to the next file.
     #[serde(skip)]
     pub past: Option<bool>,
+    /// A diff's page is the file as it was, else as it is; the other side's lines lie under it (`gb`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub before: bool,
+    /// The parts of its file by its rows: as it is, and (a diff's) as it was. Never in the state.
+    #[serde(skip)]
+    pub outline: std::sync::Arc<[crate::outline::Outline; 2]>,
+    /// The page the user turned to: else a removed file's is what it was.
+    #[serde(skip)]
+    pub side: Option<bool>,
     /// A diff from a review list's base (`review::Base`), not from the last commit. Never in the
     /// state: its branch's name.
     #[serde(skip)]
@@ -309,6 +330,12 @@ pub struct Viewer {
     /// their rows too.
     #[serde(skip_serializing_if = "Insets::is_empty")]
     pub insets: Insets,
+    /// Which of a diff's unchanged stretches are folded, by place. A comment's rows show all the same.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub folded: BTreeSet<usize>,
+    /// The row that stays where it is as they fold or open, if not `here`.
+    #[serde(skip)]
+    pub(crate) hold: Option<u32>,
     /// The thread in focus (`model::threads`), and the caret's place then: moved, it is no more.
     #[serde(serialize_with = "thread", skip_serializing_if = "Option::is_none")]
     pub(crate) thread: Option<(u32, usize)>,
@@ -398,6 +425,19 @@ impl Viewer {
         }
     }
 
+    /// A diff's unchanged stretches, first and last row.
+    pub fn stretches(&self) -> &[[u32; 2]] {
+        match &self.read {
+            Read::Diff { folds, .. } => folds,
+            _ => &[],
+        }
+    }
+
+    /// Every unchanged stretch of its diff is folded.
+    pub fn only_changes(&self) -> bool {
+        !self.stretches().is_empty() && self.folded.len() == self.stretches().len()
+    }
+
     /// Its lines can be picked to comment on: a diff's rows, or a file's lines not drawn as markdown.
     pub fn selectable(&self) -> bool {
         self.shows != Shows::Markdown && matches!(self.read, Read::Diff { .. } | Read::Shown { .. })
@@ -463,6 +503,13 @@ impl Viewer {
     /// Rows on show clear of the foot.
     pub(crate) fn clear(&self) -> u32 {
         self.page.saturating_sub(FOOT_ROWS).max(1)
+    }
+
+    /// `row` put `CONTEXT` rows under the top, as far as the view goes. `Some`: its new top.
+    pub(crate) fn lead(&mut self, row: u32) -> Option<u32> {
+        let top = self.insets.shown(row).saturating_sub(CONTEXT);
+        let top = self.most.map_or(top, |most| top.min(most));
+        (std::mem::replace(&mut self.top, top) != top).then_some(top)
     }
 
     /// Drops what is typed of a command.

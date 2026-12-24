@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px, rgb, svg,
+    StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px, svg,
 };
 use objc2_core_foundation::CGSize;
 use ottospace_core::marks::same_app;
@@ -17,6 +17,7 @@ use ottospace_core::slot::{Look, Matching, Pick, Seen, Status, Test};
 use ottospace_core::theme;
 use ottospace_mac::{ax, display, recovery};
 
+use crate::look::rgb;
 use crate::{Hosted, Workspace, capture, dialog, ui};
 
 /// The most windows the dialog lists; its status line counts them all.
@@ -507,7 +508,8 @@ impl Workspace {
         let size = self.cells.get(&pane).map(|cell| cell.get().size).unwrap_or_default();
         // Not laid out yet (a first frame): the full one.
         let small = size.width > px(0.) && (size.width < px(260.) || size.height < px(180.));
-        let line = |text: String, colour: u32| div().text_sm().text_color(rgb(colour)).text_center().child(text);
+        let line =
+            |text: String, colour: theme::Token| div().text_sm().text_color(rgb(colour)).text_center().child(text);
         let icon = self.slot_icon(run.bundle.as_deref(), if small { 20. } else { 40. }, offered.is_none());
         let mut body = div().flex().items_center().gap_2().child(icon);
         if small {
