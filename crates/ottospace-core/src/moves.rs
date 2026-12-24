@@ -5,8 +5,6 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use serde::{Deserialize, Serialize};
-
 use crate::diff::Sign;
 use crate::review::{Patch, Row, generated};
 
@@ -24,6 +22,8 @@ const MAX_WORK: usize = 32 << 20;
 pub struct Half {
     pub file: usize,
     pub lines: [u32; 2],
+    /// Its first line that is not blank.
+    pub head: u32,
 }
 
 /// Lines that went from `away` (of the files as they were) to `here` (as they are).
@@ -36,7 +36,7 @@ pub struct Move {
 }
 
 /// A half of a move on the rows of its file's diff.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Moved {
     /// Its first and last row.
     pub rows: [u32; 2],
@@ -115,7 +115,7 @@ pub fn words(was: &str, now: &str) -> [Range<usize>; 2] {
     [start..was.len() - end, start..now.len() - end]
 }
 
-/// The moves of a change: `files`, each with its path and its patch without unchanged lines (`-U0`).
+/// The moves of a change: `files`, each with its path and its patch, unchanged lines or none.
 /// Files a tool writes have none.
 pub fn find(files: &[(String, Patch)]) -> Vec<Move> {
     let (mut gone, mut come) = (Vec::new(), Vec::new());
@@ -123,7 +123,7 @@ pub fn find(files: &[(String, Patch)]) -> Vec<Move> {
         let mut hunk = 0;
         for row in &patch.rows {
             match row {
-                Row::Hunk { .. } => hunk += 1,
+                Row::Hunk { .. } | Row::Line { sign: Sign::Context, .. } => hunk += 1,
                 Row::Line { sign: Sign::Removed, old: Some(at), text, .. } => {
                     gone.push(Line { file, hunk, at: *at, text })
                 }
@@ -230,7 +230,9 @@ fn half(lines: &[Line], [first, last]: [usize; 2], taken: &mut HashSet<usize>) -
         next.unwrap_or(at)
     };
     let (first, last) = (blank(first, false), blank(last, true));
-    Half { file: lines[first].file, lines: [lines[first].at, lines[last].at] }
+    let head =
+        lines[first..=last].iter().find(|line| !line.text.trim().is_empty()).map_or(lines[first].at, |line| line.at);
+    Half { file: lines[first].file, lines: [lines[first].at, lines[last].at], head }
 }
 
 /// `patch`, the diff of file `file` of the change `files`, with its halves of `moves` on its rows. A
@@ -238,6 +240,15 @@ fn half(lines: &[Line], [first, last]: [usize; 2], taken: &mut HashSet<usize>) -
 /// other files' paths.
 pub fn mark(mut patch: Patch, file: usize, files: &[(String, Patch)], moves: &[Move], root: &str) -> Patch {
     let halves = |of: &Move| [(true, of.away.clone(), of.here.clone()), (false, of.here.clone(), of.away.clone())];
+    // What the change says each line is: a filter only one of the two reads runs may number them otherwise.
+    let mut said: HashMap<(bool, u32), &str> = HashMap::new();
+    for row in &files[file].1.rows {
+        match row {
+            Row::Line { sign: Sign::Removed, old: Some(at), text, .. } => said.insert((true, *at), text.trim()),
+            Row::Line { sign: Sign::Added, new: Some(at), text, .. } => said.insert((false, *at), text.trim()),
+            _ => None,
+        };
+    }
     let place = |rows: &[Row], away: bool, [first, last]: [u32; 2]| {
         let line = |row: &Row| match row {
             Row::Line { sign: Sign::Removed, old, .. } if away => *old,
@@ -247,7 +258,11 @@ pub fn mark(mut patch: Patch, file: usize, files: &[(String, Patch)], moves: &[M
         // White space hidden, or the diff cut: a line of it may not be there.
         let at = |n| rows.iter().position(|row| line(row) == Some(n));
         let (from, to) = (at(first)?, at(last)?);
-        let there = rows[from..=to].iter().filter(|row| line(row).is_some()).count() as u32;
+        let as_said = |row: &&Row| match row {
+            Row::Line { text, .. } => line(row).is_some_and(|n| said.get(&(away, n)) == Some(&text.trim())),
+            Row::Hunk { .. } => false,
+        };
+        let there = rows[from..=to].iter().filter(as_said).count() as u32;
         (there == last + 1 - first).then_some([from, to])
     };
     // A move within the file is said on both its halves or neither: `go` goes between them.
@@ -278,15 +293,14 @@ pub fn mark(mut patch: Patch, file: usize, files: &[(String, Patch)], moves: &[M
             // Its first line edited: the one it was is its own too.
             let edited = |line: u32| of.edits.iter().any(|(at, _)| *at == line);
             let from = from - usize::from(!away && edited(half.lines[0]));
-            let skip = patch.rows[from..=to].iter().take_while(|row| blank(row)).count();
             Some(Moved {
                 rows: [from as u32, to as u32],
                 away: *away,
-                at: (from + skip) as u32,
+                at: from as u32 + half.head - half.lines[0],
                 lines: (patch.rows[from..=to].iter().filter(|row| !blank(row) && !stood(row))).count() as u32,
                 edited: of.edits.len() as u32,
-                line: half.lines[0] + skip as u32,
-                to: other.lines[0] + blanks(&files[other.file].1, !away, other.lines),
+                line: half.head,
+                to: other.head,
                 file: (other.file != file).then(|| format!("{root}/{}", files[other.file].0)),
                 from: files[other.file].1.from.clone().filter(|_| other.file != file),
                 name: None,
@@ -296,17 +310,6 @@ pub fn mark(mut patch: Patch, file: usize, files: &[(String, Patch)], moves: &[M
     moved.sort_by_key(|half| half.rows);
     patch.moved = moved;
     patch
-}
-
-/// How many blank lines `lines` of `patch`'s one side start with.
-fn blanks(patch: &Patch, away: bool, [first, last]: [u32; 2]) -> u32 {
-    let of = |row: &&Row| match row {
-        Row::Line { sign: Sign::Removed, old: Some(at), .. } => away && (first..=last).contains(at),
-        Row::Line { sign: Sign::Added, new: Some(at), .. } => !away && (first..=last).contains(at),
-        _ => false,
-    };
-    let blank = |row: &&Row| matches!(row, Row::Line { text, .. } if text.trim().is_empty());
-    patch.rows.iter().filter(of).take_while(blank).count() as u32
 }
 
 /// True for what an edited line was, over it (`mark`): a line of neither side of its file.
@@ -365,8 +368,8 @@ diff --git a/src/prepare.ts b/src/prepare.ts
         let moves = find(&files);
         let was = "function parcelIds(route?: string): Set<string> {";
         let want = Move {
-            away: Half { file: 1, lines: [20, 29] },
-            here: Half { file: 0, lines: [12, 20] },
+            away: Half { file: 1, lines: [20, 29], head: 20 },
+            here: Half { file: 0, lines: [12, 20], head: 12 },
             edits: vec![(13, was.into())],
         };
         assert_eq!(moves, [want]);
@@ -420,6 +423,30 @@ diff --git a/src/prepare.ts b/src/prepare.ts
         assert_eq!(halves, [([1, 5], true, 3, 35, None), ([7, 11], false, 35, 3, None)]);
     }
 
+    /// An unchanged line between them: two stretches, though git's hunk is one.
+    #[test]
+    fn an_unchanged_line_ends_a_stretch() {
+        let inner: Vec<String> = SHORTEN.iter().map(|line| format!("    {line}")).collect();
+        let inner: Vec<&str> = inner.iter().map(String::as_str).collect();
+        let lines = format!("{}\n mod inner {{\n{}", signed('-', SHORTEN), signed('+', &inner));
+        assert_eq!(find(&parse_all(&change("a.rs", &[(3, 3, &lines)]))).len(), 1);
+    }
+
+    /// The rows read otherwise than the change (a filter ran): other lines at those numbers did not move.
+    #[test]
+    fn rows_with_other_text_than_the_change_are_not_said_to_move() {
+        let text = change("a.rs", &[(3, 3, &signed('-', SHORTEN))]) + &change("b.rs", &[(0, 1, &signed('+', SHORTEN))]);
+        let files = parse_all(&text);
+        let mut other = files[1].1.clone();
+        other.rows.insert(1, Row::Line { sign: Sign::Added, old: None, new: Some(1), text: "// added".into() });
+        for (at, row) in other.rows.iter_mut().enumerate().skip(1) {
+            if let Row::Line { new, .. } = row {
+                *new = Some(at as u32);
+            }
+        }
+        assert_eq!(mark(other, 1, &files, &find(&files), "/w").moved, []);
+    }
+
     #[test]
     fn code_only_indented_anew_where_it_is_did_not_move() {
         let inner: Vec<String> = SHORTEN.iter().map(|line| format!("    {line}")).collect();
@@ -448,7 +475,10 @@ diff --git a/src/prepare.ts b/src/prepare.ts
         let text = change("a.rs", &[(3, 3, &signed('-', SHORTEN))])
             + &change("b.rs", &[(0, 1, &signed('+', SHORTEN)), (9, 20, &signed('+', SHORTEN))]);
         let moves = find(&parse_all(&text));
-        assert_eq!(moves.iter().map(|of| of.here.clone()).collect::<Vec<_>>(), [Half { file: 1, lines: [1, 5] }]);
+        assert_eq!(
+            moves.iter().map(|of| of.here.clone()).collect::<Vec<_>>(),
+            [Half { file: 1, lines: [1, 5], head: 1 }]
+        );
     }
 
     /// A diff that leaves out a line of it (white space hidden) draws no half.

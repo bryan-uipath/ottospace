@@ -153,6 +153,14 @@ impl Model {
             Item::CrumbPart(n) => {
                 let part = self.crumb_outline(pane).and_then(|outline| outline.get(usize::from(n)));
                 if let Some(row) = part.map(|part| part.at) {
+                    // In moved code folded: open, that row staying where it is.
+                    if let Some(view) = self.viewers.get_mut(&pane)
+                        && let Some(n) = view.moved().iter().position(|m| (m.rows[0]..=m.rows[1]).contains(&row))
+                        && view.moved_folded.remove(&n)
+                    {
+                        view.hold = Some(row);
+                        self.settle_folds(effects);
+                    }
                     self.row_go(pane, row, effects);
                 }
             }
@@ -299,6 +307,41 @@ mod tests {
         assert_eq!(view.insets.folds(), [[0, 9], [49, 59]]);
         let at = view.insets.shown(30);
         assert!((view.top..view.top + view.page).contains(&at), "row 30 at {at}, {} at the top", view.top);
+    }
+
+    /// Code that left is folded at first: going to a function in it opens it.
+    #[test]
+    fn a_part_in_moved_code_folded_opens_when_gone_to() {
+        let (mut m, id) = opened();
+        let half = crate::moves::Moved {
+            rows: [28, 40],
+            away: true,
+            at: 28,
+            lines: 13,
+            edited: 0,
+            line: 28,
+            to: 1,
+            file: None,
+            from: None,
+            name: None,
+        };
+        let read = Read::Diff {
+            rows: 60,
+            hunks: vec![13, 28],
+            added: 2,
+            removed: 13,
+            cut: false,
+            gone: false,
+            folds: vec![],
+            moved: vec![half],
+        };
+        m.update(Action::ViewerRead { pane: id, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
+        assert_eq!(m.viewer(id).map(|v| v.insets.folds().to_vec()), Some(vec![[28, 40]]));
+        keys(&mut m, &["g", "g", "]", "c"]);
+        open(&mut m, id, 1);
+        m.update(Action::RowMenuChoose { index: Some(1) }.sent_by(Origin::User));
+        let view = m.viewer(id).unwrap();
+        assert_eq!((view.change, view.insets.folds().len()), (Some(30), 0));
     }
 
     /// They list the file's own names and move the user's caret: a client opens and takes none.

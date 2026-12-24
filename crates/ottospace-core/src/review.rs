@@ -160,12 +160,7 @@ pub fn parse(text: &str) -> Patch {
 /// `git diff`'s output for many files: each one's path (a removed file's, as it was) and its patch. One
 /// with no line changed, or whose path git had to quote, is left out.
 pub fn parse_all(text: &str) -> Vec<(String, Patch)> {
-    const START: &str = "diff --git ";
-    let starts = text.match_indices(START).map(|(at, _)| at).filter(|at| *at == 0 || text.as_bytes()[at - 1] == b'\n');
-    let mut starts: Vec<usize> = starts.collect();
-    starts.push(text.len());
-    let file = |ends: &[usize]| {
-        let of = &text[ends[0]..ends[1]];
+    let file = |of: &str| {
         let named = |start: &str| {
             let line = of.lines().take_while(|line| !line.starts_with("@@ ")).find_map(|line| line.strip_prefix(start));
             // A path with a space ends with a tab.
@@ -173,7 +168,8 @@ pub fn parse_all(text: &str) -> Vec<(String, Patch)> {
         };
         Some((named("+++ b/").or_else(|| named("--- a/"))?, parse(of)))
     };
-    starts.windows(2).filter_map(file).collect()
+    // Only a file's header starts so: a hunk's line has its sign first.
+    text.split("\ndiff --git ").filter_map(file).collect()
 }
 
 /// Kept if there is room; else the patch is cut.

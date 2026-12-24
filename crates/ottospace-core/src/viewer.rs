@@ -238,7 +238,7 @@ pub enum Read {
         gone: bool,
         #[serde(default, skip_serializing)]
         folds: Vec<[u32; 2]>,
-        #[serde(default, skip_serializing)]
+        #[serde(skip)]
         moved: Vec<crate::moves::Moved>,
     },
     /// A diff view of a file with no change since the last commit, or none git could read.
@@ -454,14 +454,19 @@ impl Viewer {
     pub(crate) fn moved_at(&self, at: u32) -> Option<usize> {
         let hunks: &[u32] = if let Read::Diff { hunks, .. } = &self.read { hunks } else { &[] };
         let next = hunks.iter().copied().find(|hunk| *hunk > at).unwrap_or(u32::MAX);
-        let end = if self.change_shown().is_some() { next } else { at };
-        self.moved().iter().position(|half| at <= half.rows[1] && (half.rows[0] <= at || half.rows[0] < end))
+        let end = if self.change_shown().is_some() { next } else { at + 1 };
+        self.moved().iter().position(|half| at <= half.rows[1] && half.rows[0] < end)
     }
 
     /// `moved_at`, else the first one on show from there.
     pub(crate) fn moved_near(&self, at: u32) -> Option<usize> {
         let below = self.insets.row(self.top.saturating_add(self.page));
         self.moved_at(at).or_else(|| self.moved().iter().position(|half| (at..below).contains(&half.rows[0])))
+    }
+
+    /// It folds any of them.
+    pub fn folds_any(&self) -> bool {
+        !(self.folded.is_empty() && self.moved_folded.is_empty())
     }
 
     /// The rows it folds into one each: unchanged stretches and moved blocks, in order.

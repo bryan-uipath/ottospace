@@ -892,9 +892,7 @@ impl Model {
     /// After every step: each diff's folds as its rows show them, all but a comment's rows, what is
     /// held staying where it is.
     pub(super) fn settle_folds(&mut self, effects: &mut Vec<Effect>) {
-        let folds = |view: &Viewer| {
-            !(view.folded.is_empty() && view.moved_folded.is_empty()) || !view.insets.folds().is_empty()
-        };
+        let folds = |view: &Viewer| view.folds_any() || !view.insets.folds().is_empty();
         let panes: Vec<PaneId> = self.viewers.iter().filter(|(_, view)| folds(view)).map(|(id, _)| *id).collect();
         for pane in panes {
             let mut shows: Vec<[u32; 2]> = self.drawn_comments(pane).iter().map(|c| c.rows).collect();
