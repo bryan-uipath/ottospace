@@ -455,6 +455,11 @@ impl Model {
                 None => Default::default(),
             };
             if !std::sync::Arc::ptr_eq(&review.change, &change) || review.brief != brief {
+                // The brief came later: the cursor goes to it from the first file, none opened yet.
+                let first = !review.brief && review.selected == review.step_from(None, true, false);
+                if brief && first && !self.viewers.values().any(|view| view.opener == Some(id)) {
+                    review.selected = Some(Pick::Brief);
+                }
                 (review.change, review.brief) = (change, brief);
                 // The cursor stays on its file, else the first.
                 if review.selected_at(&review.rows()).is_none() {
@@ -960,10 +965,15 @@ mod tests {
     fn a_reviews_first_page_is_its_pull_requests_brief() {
         let (mut m, id) = opened();
         assert!(m.prs_viewed().is_empty() && !m.review(id).unwrap().brief, "no pull request, no brief");
+        assert!(m.reviews_repo(&m.repos[0]), "its pull requests are read with the list alone open");
         with_pr(&mut m);
         assert_eq!(m.prs_viewed().iter().map(|of| of.number).collect::<Vec<_>>(), [7], "read with the list alone open");
         assert_eq!(m.review(id).unwrap().rows()[0], Entry::Brief);
-        assert_eq!(selected(&m, id), Some(Pick::File("README.md".into())), "the cursor stays on its file");
+        assert_eq!(selected(&m, id), Some(Pick::Brief), "nothing opened: it starts there");
+        let (mut moved, list) = opened();
+        moved.update(Action::ReviewKey { key: "down".into() });
+        with_pr(&mut moved);
+        assert_eq!(selected(&moved, list), Some(Pick::File("src/store.rs".into())), "moved to a file: it stays");
         m.update(Action::ReviewClick { pane: id, row: 0 });
         let page = m.focused.unwrap();
         let read = |m: &Model| m.review_page(page).map(|(_, page, next)| (page.pick, page.done, next.map(|n| n.pick)));

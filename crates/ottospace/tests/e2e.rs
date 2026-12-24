@@ -2467,8 +2467,11 @@ fn a_review_starts_with_its_pull_requests_description() {
             ("GIT_CONFIG_NOSYSTEM", "1"),
         ],
     );
-    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
-    otto.wait_for("the pull request", |o| Some(o.drawn()).filter(|s| !s["repos_bar"][0]["rows"][0]["pr"].is_null()));
+    otto.wait_for("the repository", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        s["state"]["repos"].as_array().is_some_and(|repos| !repos.is_empty()).then_some(())
+    });
+    // Repos closed: the list alone has the pull request read.
     otto.call(json!({"cmd": "open_repo", "path": &app}));
     otto.user_key("cmd-shift-p r e v i e w space c h a n g e s enter");
     let list = |o: &Otto| {
@@ -2476,7 +2479,8 @@ fn a_review_starts_with_its_pull_requests_description() {
         let (id, list) = s["reviews"].as_object()?.iter().next()?;
         (list["status"] == "read").then(|| (id.parse::<u64>().unwrap(), list.clone(), s.clone()))
     };
-    let (id, shape, _) = otto.wait_for("the review", list);
+    let briefed = |o: &Otto| list(o).filter(|(_, shape, _)| shape["rows"][0]["row"] == "brief");
+    let (id, shape, _) = otto.wait_for("the review", briefed);
     assert_eq!(
         (&shape["rows"][0], &shape["selected"]),
         (&json!({"row": "brief", "done": false}), &json!(0)),
@@ -2499,7 +2503,8 @@ fn a_review_starts_with_its_pull_requests_description() {
     });
     assert_eq!(row(&otto), Some(json!(true)));
     // Another's pull request, yet its comment asks the agent first; ⇥ a note; `gp` writes that up for it.
-    otto.user_key("g g V j c w h y enter");
+    // `c` alone: on the change the diff opened at.
+    otto.user_key("c w h y enter");
     let kept = |want: Value| {
         otto.wait_for("the comments", |o| {
             let s = o.call(json!({"cmd": "state"}));

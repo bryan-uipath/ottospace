@@ -346,6 +346,10 @@ impl Model {
             // Vim's `o`: the other end moves next.
             ("o", Some([anchor, cursor])) => view.select = Some([cursor, anchor]),
             ("c", Some(_)) => effects = self.comment_open(id, false),
+            ("c", None) if view.change_rows().is_some() => {
+                (view.select, view.pending) = (view.change_rows(), vim::Keys::default());
+                effects = self.comment_open(id, false);
+            }
             // `gb`, `gw`, `gs` and `gp` leave the thread in focus: not yet known.
             ("g", Some(_)) if view.thread.is_some() && !view.pending.after_g() => return None,
             // A thread in focus is left by a move, never extended from.
@@ -385,12 +389,12 @@ impl Model {
     pub(super) fn viewer_comment_takes(view: &Viewer, key: &str) -> bool {
         view.selectable()
             && match view.select {
-                None => key == "V",
+                None => key == "V" || (key == "c" && view.change_rows().is_some()),
                 Some(_) => matches!(key, "V" | "escape" | "c" | "d" | "o") || view.pending.takes(key),
             }
     }
 
-    /// `c` over a selection: a field for its comment, the last words of the one it overlaps written
+    /// `c` over a selection, or at the change gone to: a field for its comment, the last words of the one it overlaps written
     /// again, or answered once those are sent. By `line`, `gm`'s and the bubble's: on its rows.
     pub(super) fn comment_open(&mut self, id: PaneId, line: bool) -> Vec<Effect> {
         let mut old = self.selected_comment(id);
@@ -995,6 +999,27 @@ mod tests {
         assert_eq!(m.focused_thread(pane).map(|c| c.rows), Some([2, 5]), "kept, in focus");
         keys(&mut m, &["j"]);
         assert_eq!(m.viewers[&pane].select, None, "a move ends it");
+    }
+
+    /// `c` with none selected: on the change gone to whole, its first row alone when the page is too small.
+    #[test]
+    fn c_comments_on_the_change_gone_to() {
+        for (page, rows) in [(20, [10, 14]), (3, [10, 10])] {
+            let (mut m, pane) = diff();
+            let view = m.viewers.get_mut(&pane).unwrap();
+            (view.page, view.change) = (page, None);
+            if let Read::Diff { hunks, ends, .. } = &mut view.read {
+                (*hunks, *ends) = (vec![10], vec![14]);
+            }
+            assert!(!m.viewer_takes("c"), "none gone to");
+            keys(&mut m, &["c"]);
+            assert!(m.mark_input.is_none());
+            keys(&mut m, &["]", "c"]);
+            assert!(m.mark_input.is_none() && m.viewer_takes("c"), "`]c` only goes there");
+            keys(&mut m, &["c"]);
+            write(&mut m, "why");
+            assert_eq!(m.viewer_comments(pane)[0].rows, rows);
+        }
     }
 
     #[test]

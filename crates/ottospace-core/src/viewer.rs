@@ -543,6 +543,14 @@ impl Viewer {
         self.change.filter(on)
     }
 
+    /// The rows `c` comments on with none selected: the change gone to, or its first row when the page
+    /// does not hold it.
+    pub(crate) fn change_rows(&self) -> Option<[u32; 2]> {
+        let first = self.change_shown()?;
+        let [_, last] = self.changes().into_iter().find(|[at, _]| *at == first)?;
+        Some([first, if last - first < self.page { last } else { first }])
+    }
+
     /// The row a diff's keys start from: the change gone to, else the first on show.
     pub(crate) fn here(&self) -> u32 {
         self.change_shown().unwrap_or(self.insets.row(self.top))

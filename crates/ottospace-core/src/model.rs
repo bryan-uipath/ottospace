@@ -17215,6 +17215,13 @@ impl Model {
         self.tasks.all().filter(|t| !t.dismissed).filter_map(|t| self.task_checkout(t)).collect()
     }
 
+    /// Whether a review list on show is of a checkout of `repo`: it opens with its pull request's words.
+    pub fn reviews_repo(&self, repo: &Repo) -> bool {
+        let kinds = self.shown_panes().into_iter().filter_map(|id| Some(&self.pane(id)?.kind));
+        let mut roots = kinds.filter_map(|kind| if let Kind::Review { root } = kind { Some(root) } else { None });
+        roots.any(|root| repo.checkouts().iter().any(|c| c.path == *root))
+    }
+
     /// The open pull request of the branch checked out at `path`, by `prs::pick`.
     pub fn checkout_pr(&self, path: &str) -> Option<&crate::prs::Pr> {
         let (prs, branch) = self.checkout_prs(path)?;
