@@ -120,7 +120,6 @@ impl Model {
             // A brief asked and not answered: its reply may be asked for a line instead.
             let (asked, briefs) = (std::mem::take(&mut self.brief_urls), std::mem::take(&mut self.briefs));
             (self.briefs_folded, self.briefs_before) = (Vec::new(), Vec::new());
-            self.old_proof_open.clear();
             let open = |at: &(TaskId, u64)| {
                 let read = briefs.iter().any(|(t, i, brief)| (*t, *i) == *at && brief.is_some());
                 asked.iter().any(|(t, i, _)| (*t, *i) == *at) && !read

@@ -38444,7 +38444,7 @@ fn the_brief_shows_the_agents_proof_and_the_users_click_opens_a_piece_beside() {
     otto.wait_for("the log beside", |o| Some(viewers(o)).filter(|v| v[..] == [json!("text")]));
 }
 
-/// Proof of older code is named on the brief, a chip each; the user's click opens the copy kept then.
+/// Proof of older code is one line on the brief; the user's click unfolds a chip each, and a chip's opens the copy kept then.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_briefs_proof_of_older_code_is_named_and_the_users_click_opens_it() {

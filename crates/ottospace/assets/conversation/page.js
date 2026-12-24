@@ -1398,6 +1398,9 @@
     const hand = foot.querySelector(".handoff"), handTop = hand ? hand.scrollTop : 0;
     // A question's scroll boxes: its context, and its own words.
     const boxes = () => [...foot.querySelectorAll("[data-asked]")], tops = boxes().map(b => [b.dataset.asked, b.scrollTop]);
+    // The brief's too, while it is the same one: unfolding its older proof keeps the line in view.
+    const read = () => foot.querySelector(".briefslot:not(.handoffslot) > .brief"), said = (b) => b.querySelector(".txt").textContent;
+    const shown = read(), briefTop = shown ? shown.scrollTop : 0;
     foot.classList.toggle("asking", !!(f && ask));
     foot.textContent = "";
     if (!f) return;
@@ -1405,7 +1408,7 @@
     if (o) foot.appendChild(o);
     // Its scroll kept across redraws: a key in the draft keeps Verify in view.
     if (f.handoff) { foot.appendChild(handoff(f.handoff)); const h = foot.querySelector(".handoff"); if (h) h.scrollTop = handTop; }
-    if (f.brief) foot.appendChild(brief(f.brief));
+    if (f.brief) { foot.appendChild(brief(f.brief)); const b = read(); if (shown && said(shown) === said(b)) b.scrollTop = briefTop; }
     // A card docks over the composer, in the queue's and brief's slot: the composer never moves.
     if (card) { foot.appendChild(cardEl(card)); const r = foot.querySelector(".c8-req"); if (r) r.scrollTop = reqTop; }
     if (menu) {
