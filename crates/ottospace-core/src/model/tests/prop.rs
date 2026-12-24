@@ -7112,12 +7112,13 @@ impl Run {
         let restores = matches!(action, Action::RestoreLayout { .. }) && origin != Origin::Socket;
         let fills = action == Action::FillDisplay && origin == Origin::User;
         ensure!(fills || restores || !m.fill_display || filled_before, "{origin:?}'s {action:?} filled the display");
-        // A notice is said to the user: only their dismissal takes one off the bar, and only a
+        // A notice is said to the user: only their dismissal, or its time, takes one off the bar, and only a
         // read of the settings (their line fixed or changed) puts one back. No input: one effect.
-        let dismisses = matches!(action, Action::NoticeDismiss { .. });
+        let dismisses = matches!(&action, Action::NoticeDismiss { notice, .. } if origin == Origin::User
+            || (origin == Origin::System && notice.lasts().is_some()));
         let reads = matches!(action, Action::SettingsRead { .. }) && origin != Origin::Socket;
         ensure!(
-            (dismisses && origin == Origin::User) || reads || m.notice_hidden == hidden,
+            dismisses || reads || m.notice_hidden == hidden,
             "{origin:?} changed the dismissed notices: {action:?}"
         );
         ensure!(!reads || m.notice_hidden.iter().all(|n| hidden.contains(n)), "a read dismissed a notice");
@@ -7129,7 +7130,7 @@ impl Run {
             ensure!(ended == (origin == Origin::User && *text == said.text), "{origin:?}'s dismissal: {ended}");
         }
         if let Action::NoticeDismiss { notice, .. } = &action {
-            let told = if origin == Origin::User { vec![Effect::NoticeDismissed { kind: *notice }] } else { vec![] };
+            let told = if dismisses { vec![Effect::NoticeDismissed { kind: *notice }] } else { vec![] };
             ensure!(effects == told, "a notice's dismissal by {origin:?} made {effects:?}");
         }
         // The user's click on a rail icon or the bar's × acts beside the new task, which keeps its
@@ -9315,7 +9316,10 @@ impl Run {
                     let was = owned_before.contains(&(*pane, *window));
                     ensure!(was && m.pane(*pane).is_none(), "{action:?} closed window {window} of pane {pane}")
                 }
-                Effect::NoticeDismissed { .. } => ensure!(user, "{origin:?} dismissed a notice"),
+                Effect::NoticeDismissed { kind } => {
+                    let up = origin == Origin::System && kind.lasts().is_some();
+                    ensure!(user || up, "{origin:?} dismissed a notice")
+                }
                 // Only the user's Done (or git's late answer to one) removes a worktree: its task's own, listed, never a checkout.
                 // The user's Yes to "Delete this worktree?": the linked one it named, listed, nothing in it.
                 Effect::RemoveWorktree { task: None, repo, path, force, .. } => {

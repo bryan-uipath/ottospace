@@ -26042,6 +26042,42 @@ fn a_notice_is_a_toast_at_the_bottom_right_moves_no_pane_and_only_the_user_dismi
     assert_eq!((rect(&after["frames"][&pane]), tab(&after)), (rect(&rest["frames"][&pane]), tab(&rest)));
 }
 
+/// Information shows its time as a bar that runs down, waits while pointed at, then goes by itself; an
+/// error has no bar and stays.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_cards_bar_runs_down_waits_under_the_pointer_and_then_the_card_goes() {
+    let home = user_folder("notice-bar", r#"{"repos": []}"#);
+    let otto = Otto::launch_with("notice-bar", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let file = home.join("settings.json");
+    let left = |s: &Value| top_card(s)["left"].as_f64();
+    let until = |what: &str, met: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| Some(o.drawn()).filter(|s| met(s)));
+    };
+    std::fs::write(&file, r#"{"repos": [], "terminal": {"font_size": 15}}"#).unwrap();
+    until("the bar to run down", &|s| top_card(s)["level"] == "info" && left(s).is_some_and(|l| l < 0.9));
+    // Pointed at, it waits: over a second, no further.
+    let card = at(rect(&top_card(&otto.drawn())["rect"]), 0.3, 0.5);
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": card[0], "y": card[1], "as": "user"}));
+    // Not `drawn`: it moves the pointer off the card.
+    let state = || otto.call(json!({"cmd": "state"}));
+    std::thread::sleep(Duration::from_millis(500));
+    let held = left(&state());
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert_eq!((held.is_some(), left(&state())), (true, held));
+    // The pointer gone, it runs on, and goes by itself.
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": 5.0, "y": 5.0, "as": "user"}));
+    let end = std::time::Instant::now() + Duration::from_secs(40);
+    while !otto.drawn()["toast"].is_null() {
+        assert!(std::time::Instant::now() < end, "still there: {}", otto.drawn()["toast"]);
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    // An error stays: no bar.
+    std::fs::write(&file, "{ not json").unwrap();
+    until("the error", &|s| top_card(s)["level"] == "error");
+    assert_eq!(left(&otto.drawn()), None);
+}
+
 /// Four notices at once: three cards, the most pressing on top, and "+1 more". Under Reduce
 /// Motion the toast is there at once: no frame asked for its motion.
 #[test]

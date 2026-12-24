@@ -1741,8 +1741,11 @@ click between two cards goes to the app.
 - **Dismiss**: × on a card, or Esc (the first card, nearest the status bar) when no mode and no terminal takes it. Only you dismiss a
   notice: a socket client cannot, and its failure never takes the place of what your own step
   said. A dismissed settings line comes back when it says something else.
-- **How long**: as before. What a step did goes after 8 seconds; a settings problem stays until
-  the file is right; a failure stays until the next one, or until dismissed.
+- **How long**: information goes after 15 seconds, a warning after 30, an Undo after 6, each with a bar
+  along the card's foot that says how much is left. The time waits while you point at the card, while
+  another app is in front and under the Curtain (an Undo's does not), so what came while you were
+  away is there when you are back. An error or a meeting has no bar: a settings problem stays until
+  the file is right, a failure until the next one, or until dismissed.
 - **Whose**: the toast is yours. Why a step did nothing, and what it did, is an answer to the one
   who took the step: your own shows on the toast; a socket client's (or a timer's) is in the
   reply's `notice` alone, so a refused client opens no toast, moves nothing of yours and
