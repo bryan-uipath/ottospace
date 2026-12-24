@@ -13171,8 +13171,13 @@ impl Model {
     }
 
     /// A session conversation's name: the session's title, else its repository's; not listed now
-    /// (the Tasks section closed), the name it had when opened; else its runner.
+    /// (the Tasks section closed), the name it had when opened; else its runner. A task's looked at
+    /// from go-to: the task's name, as its row said it.
     pub fn session_title(&self, runner: &str, id: &str) -> String {
+        let looked = self.history.looked.as_ref().filter(|s| s.runner == runner && s.id == id);
+        if let Some(name) = looked.and_then(|s| s.title.clone()) {
+            return name;
+        }
         let found = self.found.iter().find(|s| s.runner == runner && s.id == id);
         let kept = || self.talk_titles.iter().find(|(r, i, _)| (r.as_str(), i.as_str()) == (runner, id));
         // Else as History read it.
@@ -13515,7 +13520,10 @@ impl Model {
         // A session's own, or a task's that is not at work elsewhere.
         let resumes = task.is_none_or(|t| t.session.as_ref().is_some_and(|l| l.state != Some(State::Running)));
         let read = self.session_of(subject).filter(|_| resumes && !self.talk_live(subject));
-        if let Some((runner, id)) = read.filter(unlisted) {
+        // Read from go-to, it is listed by now: its turns still come with the read.
+        let looked = self.history.looked.as_ref().filter(|_| self.past_wanted(subject));
+        let looked = |(runner, id): &(String, String)| looked.is_some_and(|s| (&s.runner, &s.id) == (runner, id));
+        if let Some((runner, id)) = read.filter(|of| unlisted(of) || looked(of)) {
             self.read_sessions.retain(|(r, i, _)| (r, i) != (&runner, &id));
             self.awaiting.push(subject.clone());
             let past = self.past_wanted(subject);
@@ -20060,7 +20068,15 @@ mod tests {
             assert_eq!(m.looked_task(&shown), Some(was.id));
             // Read where its agent ran.
             assert_eq!(m.watch_target().map(|(of, _, _, cwd)| (of, cwd)), Some((shown, "/trees/amber-fox".into())));
+            // The task's name, whatever its session's title.
+            let listed =
+                sessions::Found { title: Some("Other".into()), ..m.past_session(was.id).expect("its session") };
+            m.found = vec![listed];
             assert_eq!(m.session_title("claude", SESSION), "Login");
+            // Resume over it: its turns read again for the task's own conversation.
+            let effects = m.update(Action::TaskTalk { id: was.id });
+            assert!(effects.iter().any(|e| matches!(e, Effect::ReadSession { past: true, .. })), "{effects:?}");
+            assert_eq!(m.tasks.list[0].state, State::NeedsYou);
         }
     }
 
