@@ -28,6 +28,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   assertion: `counts.awake_holds` counts the holds asked for.
 - `OTTOSPACE_SKILLS_HOME` (a made-up home) stands for the user's home whose skills folders the Skills
   section and `$skill` read, read only under `OTTOSPACE_E2E`; a test run that names none reads none, never the user's.
+- `OTTOSPACE_SYSTEM_LOOK` (a file that says `light` or `dark`) is macOS's appearance, for a `theme` that
+  follows it, read only under `OTTOSPACE_E2E`; a test run that names none is dark, never the user's.
 - `OTTOSPACE_THEMES_DIRS` (made-up folders of VS Code extensions, `:` between them) are those Color Theme…
   lists and an installed theme is read from, read only under `OTTOSPACE_E2E`; a test run that names none
   finds none, never the user's.
@@ -422,7 +424,7 @@ By one gate (`control::test_refusal`).
   `read_us` (the last file list's read), `agents` (each agent's icon drawn: `task` (null: a session no
   task has), `rect`, `cone` (it is over a building or a searched folder, lit in the picture), `rests` (at no file: over the one it was last at, its light low), `over` (its turn is over and it needs nothing: dimmed, no light), `elsewhere` (it works in another worktree of the repository), `trail` (how many faint lines run to files it touched), `fan` `[k, n]`, `hovered`, `pulsing` (a call of it runs), `subagents` (the sub-agents it runs), `station` (its call's station, `shell`; its icon drawn at its corner where it fits), `caption` (where its call's line was drawn; never the words), `followed` (a terminal session's, followed by its file while its city shows, caught up), `effect` (what its running call draws round it: `beam`, a shell line's, falling to its building or the ground; `antenna`, a network or MCP call's, rising over it), `context` (the share of its context window used, two places, its arc drawn round it) and `context_level` (`calm`, `amber`, `red`, as the dial colours it), `mood` (what it does between calls: `thinking`, dots over it; `talking`, its reply streaming, a bubble beside it; `sent`, a message just sent to it, a ring drawing in once), `subs` (each sub-agent's icon drawn, tied to it: `rect`, `cone` (over its call's building; else in a row under its agent), `station`, `tool`, `rows`), `tool` (its call's icon: `read`, `edit`, `search`, `file` (a file call, what it does not known), `shell`, `web`.., null where it does not fit), `rows` (the green and red rows of code on its file's roof, `[added, removed]`, a read's `[0, 0]`; null with none drawn), `needs` (it needs you: its task under Needs you, or a session's card; over the file it was last at, its radar pinging)), `glimmer` (the reads' flashes, searches' sweeps and
   found files' lights playing now: `flash`, `sweep`, `found`, counts), `behind` (drawn behind its
-  tab's panes: each pane that lets it show, `pane` and `opacity`; null in front), `roof` (the open roof's `parts`, how many, and
+  tab's panes: each pane that lets it show, `pane` and `opacity`; null in front), `prs` (each open pull request's disc drawn over a repository's own city: `rect`, `look`, `ties` (the lines to its files, while pointed at) and `hovered`; never its number, title or files), `roof` (the open roof's `parts`, how many, and
   how much they show at its size, `shown`, 0 to 1; never a name), `goto` (⌘P's
   matches lit: how many boxes, `lit` (a closed folder stands for its files), each lit building's
   beam, `beams`, and the highlighted one's, `selected`; null with none lit), `spin` (`running`, and the last
@@ -452,6 +454,11 @@ By one gate (`control::test_refusal`).
   `OTTOSPACE_E2E`) stands for a machine with no GPU: every picture fails, the lattice stays. A
   number above 1 fails only the first that many opens (`=2`), logged as `city_gpu_failed` (a streak's 1st, 2nd, 4th..);
   a `display_change` opens it again at the next picture, not after its backoff.
+- State field `city_card`: a waiting agent's card open in a code city (`chat_page::city_card`): its `task`, `keys`
+  (it has the keyboard), `kind` (`permission`, `question`), `note` (how many characters of a Deny's words, null while
+  none are written), and, once its page painted that request, its `rect` and its `controls`' rects by name
+  (`chat-allow`, `chat-deny-note`, `chat-ask:0:1`); never a word of it. Null outside a test run and while none is open.
+  `counts.city_glows`: the buildings lit for the user's answer (`Effect::CityGlow`; none under Reduce Motion).
 - State fields `keys_known` (the ids of the key bindings the user knows) and `key_reference`
   (while ⌘/ shows: its groups' row ids, the known ids, whether Known is open, its header's
   rect). Null outside a test run: what the user's keys are used for is never on the socket.

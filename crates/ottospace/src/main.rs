@@ -911,6 +911,8 @@ impl Render for DragChip {
 /// its ×, the tab at a place on the bar.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Mark {
+    /// A waiting agent's card in a city (`city_card`).
+    CityCard,
     Header(PaneId),
     Close(PaneId),
     Tab(usize),
@@ -1608,6 +1610,8 @@ struct Workspace {
     city_glides: Cell<usize>,
     /// Each city's checkout's change as its pictures' key holds it (`city::Changes`): copied once a change.
     city_changes: RefCell<HashMap<String, city::Changes>>,
+    /// Each repository's pull requests as its own city draws them (`city::pulls`).
+    city_pulls: RefCell<HashMap<String, std::rc::Rc<city::pulls::Pulls>>>,
     /// The code city's last wheel or trackpad step: its place moves until `city::WHEELING` after it.
     city_wheeled: Cell<Option<(ottospace_core::model::city::At, std::time::Instant)>>,
     /// The district view a roof's breadcrumb framed: shortcuts stay off while the camera holds it.
@@ -1703,6 +1707,8 @@ struct Workspace {
     toast_panels: [float_panel::Panel; toast::PIECES],
     /// Ask's panel: what say anything hears, and the dispatcher's answer.
     ask: ask_panel::AskPanel,
+    /// A waiting agent's card in a code city (`chat_page::city_card`).
+    city_card: chat_page::city_card::CityPage,
     side_rail: side_rail::SideRail,
     /// False in e2e runs, which must never move the user's real windows.
     hosting: bool,
@@ -2020,6 +2026,7 @@ impl Workspace {
                     }
                     // Each step: a read or picture made wakes the loop, and shows at once.
                     this.read_city(cx);
+                    this.city_card_glide(window, cx);
                     this.read_status_usage(cx);
                     this.poll_desktop(window, cx);
                     this.listen_menu_bar(window, cx);
@@ -2312,7 +2319,8 @@ impl Workspace {
         let notice = config::get().error.clone().or(terminal::choose_font(window)).or(kept.error).or(unread);
         // An older build's drafts a crash left are deleted, not restored.
         editor::sweep();
-        // Open Settings' editor: the login shell's environment read ahead, so it opens without the profile's wait.
+        // For the user's own editor (a file no viewer takes): the login shell's environment read ahead, so it
+        // opens without the profile's wait.
         terminal::warm_env();
         // The chosen Whisper or Parakeet model loaded ahead, its files in: the first dictation does not wait on it.
         if std::env::var_os("OTTOSPACE_E2E").is_none()
@@ -2324,6 +2332,7 @@ impl Workspace {
                 }
             });
         }
+        model.update(Action::SystemLook { light: themes::system_light() }.sent_by(Origin::System));
         // What `settings.json` says at start: what is wrong in it stays in the toast until mended.
         let settings_read = config::settings_stamp();
         if let Some(text) = config::get().home.as_ref().map(|_| config::settings_text().unwrap_or_default()) {
@@ -2518,6 +2527,7 @@ impl Workspace {
             city_glide: RefCell::new(Vec::new()),
             city_glides: Cell::new(0),
             city_changes: RefCell::default(),
+            city_pulls: RefCell::default(),
             city_wheeled: Cell::new(None),
             city_crumb: Cell::new(None),
             city_frames: Cell::new(0),
@@ -2568,6 +2578,7 @@ impl Workspace {
             toast: notices::Toast::default(),
             toast_panels: Default::default(),
             ask: Default::default(),
+            city_card: Default::default(),
             side_rail: Default::default(),
             notice,
             settings_looked: settings_read,
@@ -2643,6 +2654,7 @@ impl Workspace {
                         this.chat_page_heard(window, cx);
                         this.box_page_heard(window, cx);
                         this.ask_page_heard(window, cx);
+                        this.city_card_heard(window, cx);
                         this.pages_lost();
                         cx.notify();
                         // Let the display link coalesce background chat paints while typing elsewhere.
@@ -3099,6 +3111,7 @@ impl Workspace {
                         self.city_glide.borrow_mut().push((*pane, None));
                     }
                 }
+                Effect::CityGlow { at, task } => self.city_card_glow(*at, *task),
                 Effect::HostOffer { pane, pid, window: id } => self.host_offer(*pane, *pid, *id, window, cx),
                 Effect::Opened(id) => {
                     if self.model.pane(*id).is_some_and(|p| p.kind == Kind::Terminal) {
@@ -3116,15 +3129,12 @@ impl Workspace {
                             _ => None,
                         });
                         let spawned = Instant::now();
-                        // Open Settings, or ⌃G in a viewer: the editor on the file, not a shell.
+                        // ⌃G on a file no viewer takes: the user's editor on it, not a shell.
                         let edits = effects.iter().find_map(|effect| match effect {
                             Effect::EditFile { pane, path } if pane == id => Some(path),
                             _ => None,
                         });
-                        let started = if effects.contains(&Effect::EditSettings { pane: *id }) {
-                            let file = config::settings_file().map_err(std::io::Error::other);
-                            file.and_then(|file| Terminal::edit(&file.to_string_lossy(), &vars))
-                        } else if let Some((host, login)) = effects.iter().find_map(|effect| match effect {
+                        let started = if let Some((host, login)) = effects.iter().find_map(|effect| match effect {
                             Effect::HostSignIn { pane, host, login } if pane == id => Some((host, *login)),
                             _ => None,
                         }) {
@@ -3263,6 +3273,10 @@ impl Workspace {
                         Err(why) => self.broke(format!("{}{why}", Self::NOT_WRITTEN)),
                     }
                 }
+                Effect::SaveTheme { theme, light } => match config::save_theme(theme, *light) {
+                    Ok(()) => self.read_settings_now(true, window, cx),
+                    Err(why) => self.broke(format!("{}{why}", Self::NOT_WRITTEN)),
+                },
                 Effect::SaveWorkersInterfaces { interfaces } => {
                     if let Err(why) = config::save_workers_interfaces(interfaces) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -3523,10 +3537,7 @@ impl Workspace {
                         self.workers.hosts.signed(host.clone(), *ask, provider.clone());
                     }
                 }
-                Effect::History { .. }
-                | Effect::HostSignIn { .. }
-                | Effect::EditSettings { .. }
-                | Effect::EditFile { .. } => {}
+                Effect::History { .. } | Effect::HostSignIn { .. } | Effect::EditFile { .. } => {}
                 // Read again from the start: the next tick does (`sync_viewers`).
                 Effect::ViewFile { pane } => {
                     self.diffs_held.remove(pane);
@@ -3807,8 +3818,12 @@ impl Workspace {
     }
 
     /// Reads `settings.json` again once a change to it has held for one look: a file an editor
-    /// is still writing, or has briefly renamed away, is not read.
+    /// is still writing, or has briefly renamed away, is not read. macOS's light or dark too.
     fn watch_settings(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let light = themes::system_light();
+        if light != self.model.system_light() {
+            self.dispatch(Action::SystemLook { light }, Origin::System, window, cx);
+        }
         let now = config::settings_stamp();
         let held = now == self.settings_looked;
         self.settings_looked = now;
@@ -3836,11 +3851,13 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Open Settings: the user's editor on `settings.json` in a tab of its own, made `{}` first
-    /// if there is none.
+    /// Open Settings: `settings.json` in the editor in a tab of its own, made `{}` first if there is none.
     pub(crate) fn edit_settings(&mut self, window: &Window, cx: &mut Context<Self>) {
         match config::settings_file() {
-            Ok(_) => drop(self.dispatch(Action::EditSettings, self.input, window, cx)),
+            Ok(file) => {
+                let file = file.to_string_lossy().into_owned();
+                self.dispatch(Action::EditSettings { file }, self.input, window, cx);
+            }
             Err(why) => self.error = Some(why),
         }
         cx.notify();
@@ -6436,14 +6453,17 @@ impl Workspace {
             "compose_plan": self.model.compose_plan(),
             // What the box's pickers show (`project`, `place`, `agent`, `default`), or null without
             // them; and the open picker's list (`mark`, `rows`, `selected`), or null.
-            "compose_choices": self.model.compose_choices(),
-            "compose_picker": self.model.picker_menu(),
+            "compose_choices": self.model.compose_choices().map(|mut choices| {
+                choices.project = self.model.project_told(choices.project);
+                choices
+            }),
+            "compose_picker": self.model.picker_told(),
             // The quick note's project (⌘⇧N): the line's `#project`, else that of what was in front
             // as it opened, or the one its picker took; null untagged or closed.
-            "quick_project": self.model.quick_project(),
+            "quick_project": self.model.project_told(self.model.quick_project()),
             // The one line under the box: what ↵ does with the line as it is, then the other keys;
             // null while it is closed. The tag hint, while the box's tags' sheet shows ("?", ⌘/).
-            "compose_status": self.model.compose_status(),
+            "compose_status": self.model.compose_status_told(),
             // Images pasted in the new-task box: how many, never their names.
             "compose_images": self.model.compose_images().len(),
             "compose_hint": self.model.compose_hint(),
@@ -6461,7 +6481,7 @@ impl Workspace {
             "welcome": self.model.welcome(),
             // The dropdown that finishes the tag at the cursor, or null: its `mark`, what is
             // `typed`, the `rows` (name, kind, detail, matched letters) and the one `selected`.
-            "compose_menu": self.model.dropdown(),
+            "compose_menu": self.model.dropdown_told(),
             // Where that dropdown was drawn, or null without one.
             "compose_menu_bounds": self.model.dropdown().map(|_| rect(self.field.borrow().menu)),
             // Where each tag's cap in the box's tags' sheet was drawn, by its key (`#`, `>`, `p1`), or
@@ -6582,6 +6602,8 @@ impl Workspace {
                 "city_frames": self.city_frames.get(),
                 // Glides a new task's city pane started (`Effect::CityGlide`): none under Reduce Motion.
                 "city_glides": self.city_glides.get(),
+                // Buildings lit once for an answer given in a city (`Effect::CityGlow`): none under Reduce Motion.
+                "city_glows": self.city_card.glows,
                 // Frames a working line's sweep asked for: none at rest, none under Reduce Motion.
                 "shimmer_frames": self.sweep.frames.get(),
                 // Frames a waiting dot's breath asked for (not the page's, which draws its own): none once none waits, none under Reduce Motion.
@@ -6721,6 +6743,8 @@ impl Workspace {
             }),
             // Test runs only: where Ask's card is drawn. Null outside a test run.
             "ask_rects": self.ask_rects(),
+            // Test runs only: a waiting agent's card in a city (`city_card_state`). Null outside a test run.
+            "city_card": std::env::var_os("OTTOSPACE_E2E").and_then(|_| self.city_card_state()),
             // Test runs only: the side rail: its display's place, side, out, pinned. Null outside one.
             "side_rail": std::env::var_os("OTTOSPACE_E2E").and_then(|_| self.model.side_rail()),
             // Test runs only: the change read on the side rail's display. Null outside one.
@@ -7627,7 +7651,8 @@ impl Workspace {
             self.sneak_key(event, window, cx);
             return;
         }
-        if self.model.mark_input.is_some() {
+        // A comment typed in the editor: its keys are the editor's, below.
+        if self.model.mark_input.is_some() && !self.model.editor_keys() {
             self.mark_key(event, window, cx);
             return;
         }
@@ -7683,6 +7708,9 @@ impl Workspace {
         if self.model.mode() == Mode::List {
             self.list_key(event, window, cx);
             return;
+        }
+        if self.model.mode() == Mode::Card {
+            return self.city_card_press(event, window, cx);
         }
         if self.model.mode() == Mode::Talk {
             return self.talk_key(event, window, cx);
@@ -8596,6 +8624,13 @@ impl Workspace {
         self.dispatch(Action::RepoNewTask { path, axis }, self.input, window, cx);
     }
 
+    /// A project's +: the box with it picked (`Action::ProjectNewTask`), as ⌘N reads the repositories first.
+    fn project_new_task(&mut self, path: String, window: &Window, cx: &mut Context<Self>) {
+        self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
+        self.tell_compose_context(cx);
+        self.dispatch(Action::ProjectNewTask { path }, self.input, window, cx);
+    }
+
     /// "Done · <task>"'s New task here: as ⌘N, but the user's alone (the core refuses a client's).
     fn new_task_here(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
@@ -9179,8 +9214,8 @@ impl Workspace {
 
     /// Pull requests: asked for while the Repos section is open (`prs::due`), the Tasks section's
     /// tasks' repositories while it is (its rows' marks), else the open chat's repository's (its
-    /// header's mark) or the open Changes section's, and a review list's on show; what gh said, to the
-    /// core. `"repos_prs": "off"`: none read, and none shown.
+    /// header's mark) or the open Changes section's, a review list's on show, and one whose own city is
+    /// (`city_prs`: their files too); what gh said, to the core. `"repos_prs": "off"`: none read, and none shown.
     fn tick_prs(&mut self, window: &Window, cx: &mut Context<Self>) {
         let setting = config::live().repos_prs.unwrap_or_default();
         if setting == ottospace_core::prs::Setting::Off {
@@ -9207,14 +9242,15 @@ impl Workspace {
         let worked_in = |repo: &Repo| repo.checkouts().iter().any(|c| worked.contains(c.path.as_str()));
         let reviewed = self.model.repos.iter().filter(|repo| self.model.reviews_repo(repo));
         let reviewed: Vec<String> = reviewed.map(|repo| repo.path.clone()).collect();
+        let cities = self.model.city_prs_wanted();
         let wanted = |repo: &&Repo| {
-            listed || chat == Some(repo.path.as_str()) || worked_in(repo) || reviewed.contains(&repo.path)
+            let looked = reviewed.contains(&repo.path) || cities.contains(&repo.path);
+            listed || chat == Some(repo.path.as_str()) || worked_in(repo) || looked
         };
         let repos = self.model.repos.iter().filter(wanted).map(|repo| (repo.path.clone(), checkouts(repo))).collect();
         let chat = chat.map(String::from);
-        self.prs.ask(listed, chat.as_deref(), reviewed, repos, now_ms());
-        let reads: Vec<prs::Read> = self.prs.reads.try_iter().collect();
-        for prs::Read { repo, result } in reads {
+        self.prs.ask(listed, chat.as_deref(), reviewed, &cities, repos, now_ms());
+        for prs::Read { repo, result, .. } in self.prs.take() {
             match result {
                 Ok((prs, branches)) => {
                     self.pr_note = None;
@@ -11979,6 +12015,7 @@ Open the conversation (⌘⇧R)"
             | Mode::Compose
             | Mode::Confirm
             | Mode::Annotate
+            | Mode::Card
             | Mode::Talk => ("", ""),
             Mode::App => ("APP", app_hint.as_str()),
             Mode::Visual => ("SELECT", "esc"),
@@ -11998,6 +12035,7 @@ Open the conversation (⌘⇧R)"
                 Some(MarkInput::SetKey { .. }) => ("LETTER", "a letter for the mark · ⌫ for none · esc cancels"),
                 Some(MarkInput::Worktree { .. }) => ("", "↵ add · esc cancels"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
+                Some(MarkInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),
                 Some(MarkInput::Comment { .. }) => ("COMMENT", "↵ keep · ⇥ who sees it · esc cancels"),
                 _ => ("GO TO", "a mark's letter · esc cancels"),
             },
@@ -13147,6 +13185,7 @@ impl Render for Workspace {
         // The new-task box's page (`chat_page::task_box`).
         let compose_start = Instant::now();
         self.box_page_sync(cx);
+        self.city_card_sync();
         self.pages_await();
         let compose_us = compose_start.elapsed().as_micros() as u64;
         // The cell on this display's pixel grid: again once the window moves to another scale.
@@ -13346,6 +13385,11 @@ impl Render for Workspace {
         .size_0();
         let root = div()
             .size_full()
+            // Drawn again under the comment panels, this window would put its own cursor over their cross.
+            .children(self.model.comment.is_some().then(|| {
+                let cross = |_, _, w: &mut Window, _: &mut App| w.set_window_cursor_style(CursorStyle::Crosshair);
+                canvas(|_, _, _| {}, cross).absolute().size_0()
+            }))
             .flex()
             .flex_col()
             .when(around.is_none(), |root| root.bg(rgb(theme::BACKGROUND)))

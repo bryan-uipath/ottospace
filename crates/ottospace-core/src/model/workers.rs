@@ -670,7 +670,7 @@ impl Model {
     /// A terminal at the sign-in on `host`: one at a time.
     fn sign_in(&mut self, host: HostId, login: Login, effects: &mut Vec<Effect>) {
         if self.host_login(&host) == Some(login) {
-            let pane = self.home_terminal(login.title(), effects);
+            let pane = self.home_tab(login.title(), crate::Kind::Terminal, effects);
             self.hosts.signing = Some((pane, host.clone()));
             effects.push(Effect::HostSignIn { pane, host, login });
         }
@@ -1805,7 +1805,7 @@ pub(super) mod tests {
     #[test]
     fn an_open_sign_in_outlives_its_feature() {
         let mut m = Model::default();
-        let pane = m.home_terminal("Sign in to Claude", &mut Vec::new());
+        let pane = m.home_tab("Sign in to Claude", crate::Kind::Terminal, &mut Vec::new());
         let signing = Some((pane, HostId { provider: "lab".into(), id: "up".into() }));
         m.hosts.signing = signing.clone();
         let off = Features::all().with(Feature::Workers, false);

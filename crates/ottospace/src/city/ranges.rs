@@ -186,7 +186,8 @@ impl Workspace {
     /// `Effect::SaveCityLayers`: the user's pick, in the settings file.
     pub(crate) fn save_city_layers(&mut self, layers: ottospace_core::city_layers::Layers) {
         let saved = crate::config::save_value("city_layer", &serde_json::json!(layers.ground))
-            .and_then(|()| crate::config::save_value("city_commits", &serde_json::json!(layers.commits)));
+            .and_then(|()| crate::config::save_value("city_commits", &serde_json::json!(layers.commits)))
+            .and_then(|()| crate::config::save_value("city_prs", &serde_json::json!(layers.prs)));
         if let Err(why) = saved {
             self.broke(format!("The city's layers were not saved: {why}"));
         }

@@ -453,6 +453,7 @@ impl Gen<'_> {
     fn menu_row(&mut self) -> MenuOf {
         match self.rng.below(10) {
             0 if self.rng.coin() => MenuOf::RowSnooze(self.task()),
+            0 if self.rng.coin() => MenuOf::TaskProject(self.task()),
             1 if self.rng.coin() => MenuOf::Machine(self.worker_id()),
             1 if self.rng.coin() => MenuOf::Host(self.host_id()),
             0 if self.rng.coin() => {
@@ -1080,6 +1081,7 @@ impl Gen<'_> {
             title: Some(g.text()),
             base_ref_name: Some(g.rng.pick(&["main", "feature"]).into()),
             head_ref_oid: Some("0123456789".repeat(4)),
+            files: Some(vec![crate::prs::Touched { path: g.name(DIRS), ..Default::default() }]),
             ..Default::default()
         };
         (0..self.rng.below(3)).map(|_| pr(self)).collect()
@@ -1746,6 +1748,7 @@ const MAKERS: &[Make] = &[
     |g| Action::OpenRepo { path: g.repo_path(), axis: g.axis() },
     |g| Action::RepoClick { path: g.repo_path(), axis: g.axis() },
     |g| Action::RepoNewTask { path: g.repo_path(), axis: g.axis() },
+    |g| Action::ProjectNewTask { path: g.project_path() },
     |g| Action::RepoFold { path: g.repo_path(), fold: g.rng.pick(&[None, Some(true), Some(false)]) },
     |g| Action::WorktreeEdit { repo: g.repo_path() },
     |g| Action::WorktreeAdded {
@@ -1772,6 +1775,7 @@ const MAKERS: &[Make] = &[
         Action::SetPrs { repo: g.repo_path(), branches: branches.collect(), prs: g.prs() }
     },
     |g| Action::PrOpen { path: g.repo_path(), browser: g.rng.coin() },
+    |g| Action::CityPrOpen { repo: g.repo_path(), number: g.rng.below(200) as u32, browser: g.rng.coin() },
     |g| {
         let names = [None, Some("work".to_string()), Some("default".to_string()), Some("Not a name!".to_string())];
         Action::WebProfile { pane: g.pane(), profile: g.rng.pick(&names) }
@@ -2490,6 +2494,25 @@ const MAKERS: &[Make] = &[
         Action::CityCamera { at, step }
     },
     |g| {
+        // The card of a waiting task in a city on show, mostly; else a step on the one open.
+        use crate::model::city_card::CardStep;
+        let places = g.m.empty_places();
+        let at = g.one_of(&places, |g| crate::model::city::At::Pane(g.pane()));
+        let (task, waits) = g.waiting_card();
+        let front = g.m.city_card_chat().and_then(|chat| chat.transcript.cards.front().map(|card| card.ticket));
+        let ticket = front.filter(|_| !g.rng.one_in(4)).unwrap_or(waits);
+        let step = match g.rng.below(if front.is_some() { 10 } else { 3 }) {
+            0..3 => CardStep::Open { at, task },
+            3 => CardStep::Answer { allow: g.rng.coin(), ticket },
+            4 => CardStep::Expand { ticket },
+            5 => CardStep::Note,
+            6 | 7 => CardStep::Ask { ticket, act: g.ask_act() },
+            8 => g.rng.pick(&[CardStep::Esc, CardStep::Close]).clone(),
+            _ => CardStep::Keys,
+        };
+        Action::CityCard { step }
+    },
+    |g| {
         // An empty place on show, mostly; a path of its checkout, sometimes not a plain one.
         let places = g.m.empty_places();
         let at = g.one_of(&places, |g| crate::model::city::At::Pane(g.pane()));
@@ -2564,7 +2587,7 @@ const MAKERS: &[Make] = &[
         Action::RestoreLayout { layout: Box::new(layout), gone, home, launch: g.rng.coin() }
     },
     |_| Action::StartFresh,
-    |_| Action::EditSettings,
+    |_| Action::EditSettings { file: "/o/settings.json".into() },
     |_| Action::SettingsDispatch { file: "/o/settings.json".into() },
     |g| Action::OpenFile {
         path: g.file_path(),
@@ -2985,6 +3008,7 @@ const MAKERS: &[Make] = &[
                 r#"{"editor": {"vim": true, "relative_numbers": true, "ignore_whitespace": true}}"#,
                 r#"{"summarize": {"task_names": false, "suggested_reply": false}}"#,
                 r#"{"summarize": {"task_summaries": false}}"#,
+                r#"{"theme": {"dark": "Dracula", "light": {"file": "b.json"}}}"#,
                 r#"{"web_profiles": {"Default": {"agents": "see"}, "work": {"agents": "off"}}}"#,
                 r#"{"web_profiles": {"default": {"agents": "nope"}}}"#,
             ])
@@ -2999,6 +3023,7 @@ const MAKERS: &[Make] = &[
         },
         theme: if g.rng.coin() { Ok(Box::new(crate::theme::Theme::DARK)) } else { Err("no such file".into()) },
     },
+    |g| Action::SystemLook { light: g.rng.coin() },
     |g| Action::ThemesListed {
         themes: ["Harbor", "Fog"]
             .into_iter()
@@ -3653,6 +3678,7 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutineGroupFold { repo: g.rng.coin().then(|| g.repo_path()) },
     |g| Action::SkillGroupFold { scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global } },
     |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(3)] },
+    |g| Action::ProjectUnfold { path: g.project_path() },
     |g| Action::PageOpen { page: crate::model::web::Page::Report { task: g.task() } },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
     |g| {
@@ -4188,8 +4214,9 @@ fn selects_tab(action: &Action) -> bool {
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::RepoNewTask { .. }
+            | Action::ProjectNewTask { .. }
             | Action::WorktreeAdded { .. }
-            | Action::EditSettings
+            | Action::EditSettings { .. }
             | Action::HostSignIn { .. }
             | Action::OpenFile { .. }
             | Action::OpenDiff { .. }
@@ -5338,6 +5365,13 @@ fn check(m: &Model) -> Result<(), String> {
             "the keyboard is in a conversation that is closed, has no agent, or under another: {talk:?}"
         );
     }
+    // A city's card is of an agent that waits there; the keyboard is in it or in the conversation, not both.
+    if let Some(card) = m.city_card() {
+        ensure!(m.city_asks(card.at, card.task), "a card in the city with nothing asked: {card:?}");
+        let talks = m.talk.as_ref().is_some_and(|talk| talk.keys);
+        let free = m.live.is_none() && m.list.is_none() && m.visual.is_none() && m.annotated().is_none();
+        ensure!(!card.keys || (free && !talks), "the city's card has keys another has: {card:?}");
+    }
     ensure!(m.mode() != Mode::Talk || m.talk.as_ref().is_some_and(|talk| talk.keys), "talk mode with no conversation");
     ensure!(unique(&m.agents), "an agent runs twice for one conversation: {:?}", m.agents);
     ensure!(!m.agents.iter().any(gone), "an agent runs for a task that is gone");
@@ -5441,7 +5475,8 @@ fn check(m: &Model) -> Result<(), String> {
     let has_keys = !m.keys
         && match m.mode() {
             _ if m.slot_words().is_some() => true,
-            Mode::Mark => renaming.is_some(),
+            // A comment's field, unless the editor has it.
+            Mode::Mark => renaming.is_some() && !m.edits_comment(),
             Mode::Pick | Mode::Palette | Mode::Clone | Mode::Inspect => true,
             // The import dialog's filter, over the modes under it.
             mode if m.cookie_import.is_some() && !matches!(mode, Mode::Sneak | Mode::Confirm | Mode::Annotate) => true,
@@ -5452,11 +5487,13 @@ fn check(m: &Model) -> Result<(), String> {
             Mode::Annotate => m.note().is_some(),
             // A native conversation's composer, while no card has the keys.
             Mode::Talk => m.talk_typing() || m.btw_typing(),
+            // A city's card: a Deny's words, or a question's own.
+            Mode::Card => m.city_card_chat().is_some_and(|chat| chat.deny || chat.answers_other()),
             _ => false,
         };
     ensure!(m.field().is_some() == has_keys, "a text field has the keyboard in {:?} mode", m.mode());
     // The drawer's editor has the keyboard: no text field does, and it is on show.
-    ensure!(!m.editor_keys() || (m.field().is_none() && m.editor_shown()), "the editor has keys it cannot");
+    ensure!(!m.editor_keys() || (m.field().is_none() && m.editor_drawn()), "the editor has keys it cannot");
     // The new-task box: its dropdown, what its line points at, and what it says.
     let menu = m.dropdown();
     ensure!(menu.is_none() || m.field().is_some_and(|(of, _)| of == "compose"), "a dropdown with no line to finish");
@@ -5547,7 +5584,7 @@ fn check(m: &Model) -> Result<(), String> {
         let text = field.text();
         ensure!(text.chars().count() <= most, "the {of} field holds {} characters", text.chars().count());
         // A field of several lines (the box, a composer) keeps its line breaks; no other control.
-        let breaks = matches!(of, "talk" | "btw" | "compose");
+        let breaks = matches!(of, "talk" | "btw" | "compose" | "card");
         let control = |c: &char| c.is_control() && !(breaks && *c == '\n');
         ensure!(!text.chars().any(|c| control(&c)), "the {of} field holds a control character: {text:?}");
         let (cursor, selection) = (field.cursor(), field.selection());
@@ -5885,7 +5922,7 @@ fn check(m: &Model) -> Result<(), String> {
     if let Some((menu, items)) = m.row_menu() {
         let listed = match &menu.row {
             MenuOf::Row(row) => m.list_rows().contains(row),
-            MenuOf::RowSnooze(id) => m.list_rows().contains(&ListRow::Task(*id)),
+            MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) => m.list_rows().contains(&ListRow::Task(*id)),
             // A workspace's item on the top row: on the row.
             MenuOf::Space(id) => m.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
             // A tab of the row on show.
@@ -6688,6 +6725,7 @@ impl Run {
         let typed_before = m.sneak.as_ref().map(|s| s.typed.clone());
         let asked: Option<Vec<PaneId>> =
             m.confirm.as_ref().map(|confirm| confirm.running.iter().map(|r| r.pane).collect());
+        let comment_edited = m.editor_keys() && m.edits_comment();
         let (mark_input, marks, removed) = (m.mark_input.clone(), m.marks.list.clone(), m.marks.removed().cloned());
         let rows = m.picker.iter().flat_map(|picker| picker.matches());
         let offered: Vec<String> = rows.map(|row| row.label().to_string()).collect();
@@ -7077,6 +7115,7 @@ impl Run {
         let caret_before = matches!(action, Action::ViewerKey { .. }).then(|| caret_place(m)).flatten();
         let all_drafts = |m: &Model| m.every_draft().cloned().collect::<Vec<_>>();
         let drafts_before = all_drafts(m);
+        let city_card_before = m.city_card();
         let effects = m.update(sent);
         check(m)?;
         // A key that moved the caret or the view leaves the caret on show, unless the view can go
@@ -7396,6 +7435,7 @@ impl Run {
                 Action::OpenRepo { .. }
                     | Action::RepoClick { .. }
                     | Action::RepoNewTask { .. }
+                    | Action::ProjectNewTask { .. }
                     | Action::MarkGo { .. }
                     | Action::MarkEdit { .. }
                     | Action::WorkbookEdit { .. }
@@ -8035,7 +8075,12 @@ impl Run {
         let opens = |action: Option<&Action>| {
             matches!(
                 action,
-                Some(Action::LinkOpen { .. } | Action::CallGo { .. } | Action::PrOpen { browser: false, .. })
+                Some(
+                    Action::LinkOpen { .. }
+                        | Action::CallGo { .. }
+                        | Action::PrOpen { browser: false, .. }
+                        | Action::CityPrOpen { browser: false, .. }
+                )
             )
         };
         let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. }) || to_mark;
@@ -8123,6 +8168,7 @@ impl Run {
             let before = drafts.iter().find(|(subject, _)| *subject == chat.subject).map(|(_, text)| text.as_str());
             ensure!(before.unwrap_or("") == chat.draft.text(), "{origin:?} changed the draft of {:?}", chat.subject);
         }
+        let comment_left = editing_before.as_ref().is_some_and(|was| was.target == editor::Target::Comment);
         // What the user types to is theirs to move: no one else opens the editor, moves the keyboard
         // to it or from it, or ends it. An adopted session's draft is its task's, the editor's with it.
         if !user && m.editing != editing_before {
@@ -8136,7 +8182,13 @@ impl Run {
                 }
                 _ => false,
             };
-            ensure!(renamed, "{origin:?}'s {action:?} changed the editor: {editing_before:?} to {:?}", m.editing);
+            // A comment's ends with the comment (its pane closed).
+            let left = comment_left && m.editing.is_none() && m.mark_input.is_none();
+            ensure!(
+                renamed || left,
+                "{origin:?}'s {action:?} changed the editor: {editing_before:?} to {:?}",
+                m.editing
+            );
         }
         // A count of a key is no input: it ends no mode or wait.
         let counted = matches!(
@@ -8189,6 +8241,8 @@ impl Run {
         // Who sees a comment being typed, and its box's height, are its own field's.
         let shows = matches!(action, Action::Thread { act: ThreadAct::To(_) | ThreadAct::Tall, .. });
         let mark_own = mark_own || (typing && shows);
+        // Or it is typed in the editor.
+        let mark_own = mark_own || (comment_edited && action.edits_comment());
         // Only the user, or the mode's own keys, end sneak mode, the quit question or a mark's wait.
         // No letter but the user's is typed toward an app's label.
         if let Some(sneak) = m.sneak.as_ref().filter(|_| !user && matches!(action, Action::SneakType { .. })) {
@@ -8701,6 +8755,10 @@ impl Run {
                         kinds_before.iter().any(|(id, kind)| id == pane && matches!(kind, Kind::Conversation { .. }));
                     ensure!(conv && !held, "{origin:?}'s {action:?} grew into pane {pane}");
                 }
+                // Only for the user's own answer of the card a city showed.
+                Effect::CityGlow { task, .. } => {
+                    ensure!(user, "{origin:?}'s {action:?} lit task {task}'s building");
+                }
                 // Glides only into a city pane this step opened, new beside a task's conversation.
                 Effect::CityGlide(pane) => {
                     let city = m.pane(*pane).is_some_and(|p| p.kind == Kind::City);
@@ -8721,18 +8779,6 @@ impl Run {
                     self.shell.panes.retain(|id| *id != pane.id);
                     self.shell.live = self.shell.live.filter(|live| *live != pane.id);
                     self.shell.visual = self.shell.visual.filter(|visual| *visual != pane.id);
-                }
-                // The editor runs on settings.json only in a terminal just opened by the user's Open Settings.
-                Effect::EditSettings { pane } => {
-                    let opened = effects.contains(&Effect::Opened(*pane));
-                    let terminal = m.pane(*pane).is_some_and(|p| p.kind == Kind::Terminal);
-                    // Or the layout file's Settings tab, read by the shell at start.
-                    let restored = origin == Origin::System && matches!(action, Action::RestoreLayout { .. });
-                    let users = user && matches!(action, Action::EditSettings);
-                    ensure!(
-                        opened && terminal && (users || restored) && m.settings_pane == Some(*pane),
-                        "{origin:?} ran the editor in pane {pane}: {action:?}"
-                    );
                 }
                 // The user's editor on a viewer's file: in a terminal just opened beside it, by ⌃G or Edit.
                 Effect::EditFile { pane, path } => {
@@ -8822,7 +8868,10 @@ impl Run {
                         && matches!(action, Action::RowMenuChoose { .. })
                         && menu_before.as_ref().is_some_and(|menu| menu.row == crate::row_menu::MenuOf::Notices)
                         && m.notice_log.past().any(|past| past.notice.text == *text);
-                    ensure!((user && ended) || copied || past, "{origin:?}'s {action:?} wrote the clipboard");
+                    ensure!(
+                        ((user || comment_left) && ended) || copied || past,
+                        "{origin:?}'s {action:?} wrote the clipboard"
+                    );
                 }
                 // Only the shell's read of the file applies settings, and only one with no problem.
                 Effect::ApplySettings { .. } => {
@@ -9158,6 +9207,10 @@ impl Run {
                 | Effect::AgentSetModel { task, .. }
                 | Effect::AgentSetPermission { task, .. } => {
                     let shown = m.talk.as_ref().is_some_and(|t| t.open && t.task == *task);
+                    // Or on its card in a city.
+                    let shown = shown
+                        || matches!(action, Action::CityCard { .. })
+                            && city_card_before.is_some_and(|card| Subject::Task(card.task) == *task);
                     // Or Send on an agent's message to it, in its sender's conversation.
                     let decided = matches!(&action, Action::SessionSendDecide { draft, act: crate::chat_page::RowAct::Send }
                         if drafts_before.iter().find(|d| d.id == *draft).is_some_and(|d| d.given.to == *task));
@@ -9414,6 +9467,11 @@ impl Run {
                     let acts = user && matches!(action, Action::FocusEditSave { .. });
                     ensure!(acts && *kept == m.focus.kept(), "{origin:?}'s {action:?} wrote focus.json");
                 }
+                Effect::SaveTheme { theme, light } => {
+                    // The user's choice in Color Theme….
+                    let chose = user && matches!(action, Action::PaletteChoose { .. });
+                    ensure!(chose && *light == m.system_light(), "{origin:?}'s {action:?} wrote the theme {theme:?}");
+                }
                 // Only the user's Set it on a setting's row writes a setting: the proposal of the revision it names, as it was.
                 Effect::WriteSetting { key, value } => {
                     let named = match &action {
@@ -9432,10 +9490,8 @@ impl Run {
                         && agent_menu_before
                         && key == "agent_colors"
                         && *value == colours();
-                    // Or the user's choice in Color Theme….
-                    let themed = matches!(action, Action::PaletteChoose { .. }) && key == "theme";
                     ensure!(
-                        user && (same || picked || themed),
+                        user && (same || picked),
                         "{origin:?}'s {action:?} wrote {key} = {value}, not the revision shown"
                     );
                 }
@@ -9808,7 +9864,10 @@ impl Run {
                 }
                 // A pull request opens by the user's click alone, and only a plain GitHub link.
                 Effect::OpenPr { url } => {
-                    ensure!(user && matches!(action, Action::PrOpen { .. }), "{origin:?}'s {action:?} opened {url}");
+                    ensure!(
+                        user && matches!(action, Action::PrOpen { .. } | Action::CityPrOpen { .. }),
+                        "{origin:?}'s {action:?} opened {url}"
+                    );
                     ensure!(crate::prs::openable(url), "{url} is opened");
                 }
                 // A web pane goes where the user typed, a web page or a file; steps by the user's ‹ › ↻ alone.
@@ -11638,6 +11697,8 @@ fn a_users_pr_click_opens_a_web_pane() {
     use crate::prs::{Branch, Login, Named, Pr};
     let repo = Repo { name: "app".into(), path: "/code/app-2".into(), branch: Some("main".into()), worktrees: vec![] };
     let pr = Pr {
+        author: None,
+        files: None,
         number: 178,
         title: Some("/".into()),
         is_draft: true,
@@ -11710,7 +11771,7 @@ fn an_owned_empty_pane_takes_no_folder() {
         .into(),
         Action::Split { axis: Axis::Down, kind: Kind::Terminal }.into(),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
-        Action::EditSettings.into(),
+        Action::EditSettings { file: "/o/settings.json".into() }.into(),
         Action::TaskFromLine { line: "b".into(), known: Known::default(), open: false, body: None, by: None }.into(),
         Action::OpenOwned { kind: Kind::Empty, axis: Axis::Down, beside: None, cwd: Some("/w/x".into()), owner: 4 }
             .into(),
@@ -11725,7 +11786,7 @@ fn an_owned_empty_pane_takes_no_folder() {
 fn cookie_import_opened_again_ends_the_old_import_first() {
     replay(&[
         Action::OpenDiff { path: "/w/app/src/main.rs".into(), beside: None }.sent_by(Origin::Socket),
-        Action::EditSettings.into(),
+        Action::EditSettings { file: "/o/settings.json".into() }.into(),
         Action::WebNew { axis: Axis::Down }.into(),
         Action::CookieImportOpen { pane: 3 }.into(),
         Action::CookieImportOpen { pane: 3 }.into(),
@@ -14005,7 +14066,7 @@ fn seed_23315_a_closed_workspace_ending_ends_its_panes_transcript() {
     let app = Kind::App { window: 0, title: "general".into(), bundle: None, name: "\t".into() };
     replay(&[
         by(Origin::System, Action::Adopt { kind: app, beside: None, seen: None }),
-        Action::EditSettings.into(),
+        Action::EditSettings { file: "/o/settings.json".into() }.into(),
         Action::Adopt { kind: Kind::Terminal, beside: Some(4), seen: None }.into(),
         Action::ToggleKeys.into(),
         by(Origin::System, Action::ListenFixture),
@@ -15795,6 +15856,8 @@ fn a_window_picked_at_the_last_tick_overflows_nothing() {
 fn a_users_pr_click_may_open_a_web_pane() {
     use crate::prs::{Branch, Login, Named, Pr};
     let pr = Pr {
+        author: None,
+        files: None,
         number: 58,
         title: Some("#x".into()),
         is_draft: true,
@@ -16038,7 +16101,7 @@ fn a_task_over_a_stack_moves_no_pane_when_a_size_hint_goes() {
     replay(&[
         Action::Open { kind: app, axis: Axis::Right, beside: None }.into(),
         Action::PaneWants { pane: 1, content: [400.0, 600.0], outer: [406.0, 638.0], window: [520.0, 600.0] }.into(),
-        Action::EditSettings.into(),
+        Action::EditSettings { file: "/o/settings.json".into() }.into(),
         Action::TaskFromLine {
             line: "flicker  >app  $deploy  /src/My\\ Dir/".into(),
             known,

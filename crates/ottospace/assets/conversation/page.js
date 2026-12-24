@@ -1433,7 +1433,7 @@
     };
     // Nothing to write or say (a session another terminal writes): no empty box, as the native composer.
     const bare = !f.task && !f.draft && !f.editing && !f.placeholder && !f.hint && !f.start && !f.queue && f.mic == null && !f.chips.length && !f.images.length;
-    if (bare && !card) return settle();
+    if (key === "city" || (bare && !card)) return settle();
     foot.appendChild(composerEl(f));
     settle();
     // The field's scroll kept across redraws, and the caret scrolled into it: a long draft's end shows.
@@ -1890,6 +1890,9 @@
     // Ask's card (`drawSlip`): the slip alone.
     document.documentElement.classList.toggle("ask", key === "ask");
     document.body.classList.toggle("ask", key === "ask");
+    // A waiting agent's card in a code city: the card alone, no composer.
+    document.documentElement.classList.toggle("city", key === "city");
+    document.body.classList.toggle("city", key === "city");
     revision = patch.revision;
     still = patch.still;
     quiet = !!patch.quiet;
@@ -2051,7 +2054,7 @@
         const left = Math.max(r.left, by.left), right = Math.min(r.right, by.right);
         if (bottom - top > 1 && right - left > 1) out.push([e.dataset.control, left, top, right - left, bottom - top]);
       }
-      post({ t: "controls", rects: out, seen: key === "box" || key === "ask" ? footSerial : undefined });
+      post({ t: "controls", rects: out, seen: key === "box" || key === "ask" || key === "city" ? footSerial : undefined });
       caret();
     });
   }
@@ -2173,7 +2176,7 @@
   });
   // Where the last press was: ⌘A is the transcript's after one in it (the app's `chatSelectAll`).
   document.addEventListener("mousedown", e => {
-    if (e.button === 0 && key !== "box" && key !== "ask") post({ t: "pressed", in: scroll.contains(e.target) });
+    if (e.button === 0 && !["box", "ask", "city"].includes(key)) post({ t: "pressed", in: scroll.contains(e.target) });
   }, true);
   window.chatSelectAll = () => getSelection().selectAllChildren(stream);
   window.chatDeselect = () => getSelection().removeAllRanges();
