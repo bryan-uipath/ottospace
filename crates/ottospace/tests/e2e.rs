@@ -18974,6 +18974,7 @@ fn a_quit_in_chromium_does_ottospaces_own_work_before_its_shutdown() {
     impl Drop for Held {
         fn drop(&mut self) {
             let _ = Command::new("kill").args(["-KILL", &self.0]).output();
+            unsafe { libc::signal(libc::SIGHUP, libc::SIG_DFL) };
         }
     }
     let held = Held(network);
@@ -24402,10 +24403,13 @@ fn a_handoff_card_comes_folded_and_opens_on_the_users_click_alone() {
     assert_eq!(card(&otto), json!({"runner": "claude", "replaced": 0, "open": false, "next": "Codex"}));
     let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
     otto.click(middle(otto.control("talk:handoff-toggle")), 1);
+    // The page hears a click a moment later.
+    std::thread::sleep(Duration::from_millis(500));
     assert_eq!(card(&otto)["open"], false, "a client's click");
-    // The page hears the user's click a moment later.
     otto.user_click(middle(otto.control("talk:handoff-toggle")));
     otto.wait_for("the card open", |o| (card(o)["open"] == true).then_some(()));
+    // Drawn open: its toggle is where it stays.
+    otto.wait_for("its Continue", |o| o.control_opt("talk:handoff-continue"));
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("7f3a"), "its words in the state");
     otto.user_click(middle(otto.control("talk:handoff-toggle")));
     otto.wait_for("the card folded", |o| (card(o)["open"] == false).then_some(()));
@@ -27702,22 +27706,24 @@ fn a_replys_seq_and_frame_rise_the_same_whether_someone_speaks_or_not() {
     otto.call(json!({"cmd": "split"}));
     otto.user_key("cmd-ctrl-t");
     otto.listen_finals(1);
-    // How far `seq` and `frame.number` move in 2 seconds.
+    // How far `seq` and `frame.number` move in 2 seconds, and the lines heard meanwhile.
     let rise = || {
         let at = |o: &Otto| {
-            let frame = o.call(json!({"cmd": "state"}))["frame"].clone();
-            (frame["seq"].as_u64().unwrap(), frame["number"].as_u64().unwrap())
+            let state = o.call(json!({"cmd": "state"}));
+            let finals = state["listen_lines"].as_array().unwrap().iter().filter(|l| l["final"] == true).count();
+            (state["frame"]["seq"].as_u64().unwrap(), state["frame"]["number"].as_u64().unwrap(), finals)
         };
         let before = at(&otto);
         std::thread::sleep(Duration::from_secs(2));
         let after = at(&otto);
-        (after.0 - before.0, after.1 - before.1)
+        (after.0 - before.0, after.1 - before.1, after.2 - before.2)
     };
     // While lines come: about 20 of them.
     let speaking = rise();
     let heard = otto.listen_finals(30).as_array().unwrap().len();
     assert_eq!(heard, 30);
     let silent = rise();
+    assert!(speaking.2 >= 15, "too few lines to tell a redraw for each: {speaking:?}");
     // One dispatch per line would add 20; a batch per tick adds none. A tick's jitter is the slack.
     assert!(speaking.0.abs_diff(silent.0) <= 2, "seq rose {} speaking, {} silent", speaking.0, silent.0);
     // A new line may draw a frame between two ticks: on CI's runner a few, never one a line.
