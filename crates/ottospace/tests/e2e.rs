@@ -34006,6 +34006,12 @@ fn a_waiting_agent_is_answered_from_its_city() {
     assert!(beside[1] >= city[1] && beside[1] + beside[3] <= city[1] + city[3], "{beside:?} in {city:?}");
     assert_eq!(state(&otto)["mode"], "card");
 
+    // The palette takes the keyboard from it, and gives it back.
+    otto.user_key("cmd-shift-p");
+    otto.wait_for("the palette has the keys", |o| card(o).filter(|c| c["keys"] == false));
+    otto.user_key("escape");
+    otto.wait_for("the card has them again", |o| card(o).filter(|c| c["keys"] == true && c["rect"].is_array()));
+
     // A client's key and click answer nothing, a held key and ↵ neither; Esc closes it, the agent waiting still.
     otto.call(json!({"cmd": "key", "keys": "a"}));
     otto.click(at(rect(&shown(&otto)["controls"]["chat-allow"]), 0.5, 0.5), 1);
