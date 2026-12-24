@@ -7223,6 +7223,9 @@ pub struct Model {
     /// The palette was opened over the conversation with the keyboard: closing it gives it back.
     #[serde(skip)]
     palette_over_talk: bool,
+    /// The palette or the key reference took the keyboard from a city's card (`city_card`).
+    #[serde(skip)]
+    over_card: bool,
     /// The conversation the key reference was opened over, with the keyboard: closing it gives it back.
     #[serde(skip)]
     keys_over_talk: Option<Subject>,
@@ -7847,6 +7850,7 @@ impl Default for Model {
             opened_behind: Vec::new(),
             inspector: None,
             palette_over_talk: false,
+            over_card: false,
             keys_over_talk: None,
             rename_over_talk: None,
             installed: (Vec::new(), Vec::new()),
@@ -11472,6 +11476,7 @@ impl Model {
             Action::ClosePicker => self.picker = None,
             Action::PaletteOpen | Action::PaletteTasks | Action::PaletteFeatures | Action::PaletteThemes => {
                 self.palette_over_talk = self.talk.as_ref().is_some_and(|talk| talk.keys);
+                self.over_card = self.city_card_keys();
                 self.leave(effects);
                 // The live tasks in their order, then the workbooks. Not Home: it holds no tab.
                 let tasks = matches!(action, Action::PaletteTasks).then(|| {
@@ -11583,7 +11588,7 @@ impl Model {
                 if self.pane(pane).is_some_and(|p| !matches!(p.kind, Kind::Inspector { .. })) {
                     self.inspector = Some(Inspector::new(pane, &app));
                     // The drawer it covers keeps its state, but not the keyboard.
-                    if self.talk.as_ref().is_some_and(|talk| talk.keys) {
+                    if self.chat_keys() {
                         self.talk_keys(false, effects);
                     }
                     if let Some(draft) = &mut self.capture {
@@ -11634,6 +11639,7 @@ impl Model {
                     // One overlay at a time, and the overlay needs the keyboard to be dismissed.
                     (self.picker, self.palette, self.quick_look) = (None, None, None);
                     self.keys_over_talk = self.talk.as_ref().filter(|talk| talk.keys).map(|talk| talk.task.clone());
+                    self.over_card = self.city_card_keys();
                     self.leave(effects);
                 } else {
                     self.keys_closed(effects);
@@ -11682,7 +11688,7 @@ impl Model {
             Action::Sneak { .. } if self.sneak.is_some() => self.sneak = None,
             Action::SneakEnter { .. } if self.sneak.is_some() => {}
             Action::Sneak { targets } | Action::SneakEnter { targets } => {
-                if matches!(self.mode(), Mode::Normal | Mode::List | Mode::Talk)
+                if matches!(self.mode(), Mode::Normal | Mode::List | Mode::Talk | Mode::Card)
                     && !self.keys
                     && self.quick_look.is_none()
                 {
@@ -13713,6 +13719,14 @@ impl Model {
         if over.is_some() && over.as_ref() == self.talk.as_ref().map(|talk| &talk.task) && !self.listen.shown {
             self.talk_keys(true, effects);
         }
+        self.card_back(effects);
+    }
+
+    /// What was over a city's card closed: the card has the keyboard again.
+    fn card_back(&mut self, effects: &mut Vec<Effect>) {
+        if std::mem::take(&mut self.over_card) && self.palette.is_none() && self.city_card.is_some() {
+            self.city_card_take(effects);
+        }
     }
 
     /// The palette closed: the keyboard goes back into the conversation it was taken from.
@@ -13720,6 +13734,7 @@ impl Model {
         if std::mem::take(&mut self.palette_over_talk) && self.palette.is_none() {
             self.talk_keys(true, effects);
         }
+        self.card_back(effects);
     }
 
     /// Closes the new-task box, its line kept for the box's next opening (`OpenCompose` empty).
@@ -13752,6 +13767,10 @@ impl Model {
 
     /// The keyboard goes into the open conversation, if its agent runs, or leaves it.
     pub(crate) fn talk_keys(&mut self, on: bool, effects: &mut Vec<Effect>) {
+        // Given up for something else: by a city's card too.
+        if let Some(card) = self.city_card.as_mut().filter(|_| !on) {
+            card.keys = false;
+        }
         let Some(talk) = &self.talk else { return };
         let on = on && self.talk_writable(&talk.task) && self.annotated().is_none() && self.bug.is_none();
         // A client's ⌘L takes no keys from a name being typed: ⌘↵ would act on the conversation.

@@ -1392,8 +1392,6 @@
 
   // The composer's dock, drawn anew from the app's `foot`; none: the app draws it natively.
   function drawFoot(f) {
-    const alone = key === "city";
-    if (alone) f = { chips: [], images: [] };
     composer = f;
     const was = foot.querySelector(".field .text"), top = was ? was.scrollTop : 0;
     const req = foot.querySelector(".c8-req"), reqTop = req ? req.scrollTop : 0;
@@ -1435,7 +1433,7 @@
     };
     // Nothing to write or say (a session another terminal writes): no empty box, as the native composer.
     const bare = !f.task && !f.draft && !f.editing && !f.placeholder && !f.hint && !f.start && !f.queue && f.mic == null && !f.chips.length && !f.images.length;
-    if (alone || (bare && !card)) return settle();
+    if (key === "city" || (bare && !card)) return settle();
     foot.appendChild(composerEl(f));
     settle();
     // The field's scroll kept across redraws, and the caret scrolled into it: a long draft's end shows.

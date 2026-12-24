@@ -174,6 +174,15 @@ impl Chat {
         self.form().is_some_and(Form::on_other)
     }
 
+    /// The words typed in its card: a Deny's, or a question's "Other…".
+    pub(super) fn card_field(&self) -> Option<&Field> {
+        if self.deny {
+            return Some(&self.note);
+        }
+        let form = self.form().filter(|form| form.on_other())?;
+        form.other(form.cursor.0)
+    }
+
     /// An edit of the words typed in its card: a Deny's, or a question's "Other…", which they pick.
     pub(super) fn card_edit(&mut self, edit: crate::edit::Edit) {
         if self.deny {
@@ -432,13 +441,7 @@ impl Model {
     /// The composer's draft; while a question card's cursor is on "Other…", its words.
     pub(super) fn talk_draft(&self) -> Option<&Field> {
         let chat = self.shown_draft_chat()?;
-        if chat.deny {
-            return Some(&chat.note);
-        }
-        match chat.form().filter(|form| form.on_other()) {
-            Some(form) => form.other(form.cursor.0),
-            None => Some(&chat.draft),
-        }
+        if chat.answers_other() && !chat.deny { chat.card_field() } else { chat.card_field().or(Some(&chat.draft)) }
     }
 
     /// An edit of `talk_draft`. Words typed on "Other…" pick it.

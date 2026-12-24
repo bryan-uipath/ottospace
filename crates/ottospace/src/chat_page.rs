@@ -238,6 +238,11 @@ pub(crate) struct Sent {
 }
 
 impl Sent {
+    /// It painted the card of `ticket`, the first waiting now.
+    fn asked_painted(&self, ticket: Option<u64>) -> bool {
+        self.asked.is_some_and(|(of, at)| Some(of) == ticket && self.painted >= at)
+    }
+
     /// Where the page drew `name` (`Ask::Controls`), from its top-left.
     pub(crate) fn rect(&self, name: &str) -> Option<[f32; 4]> {
         self.rects.iter().find(|(id, _)| id == name).map(|(_, at)| *at)
@@ -801,8 +806,7 @@ impl Workspace {
     /// last paint (as ⌃G's editor closed over it).
     pub(crate) fn chat_card_drawn(&self, subject: &Subject) -> bool {
         let ticket = self.model.chat(subject).and_then(|chat| chat.transcript.cards.front()).map(|card| card.ticket);
-        let sent = |sent: &Sent| sent.asked.is_some_and(|(of, at)| Some(of) == ticket && sent.painted >= at);
-        self.chat_page_footed(subject) && sent(&self.drawer.page.borrow())
+        self.chat_page_footed(subject) && self.drawer.page.borrow().asked_painted(ticket)
     }
 
     /// The page painted the conversation it holds, at its size: it shows, its cover gone.

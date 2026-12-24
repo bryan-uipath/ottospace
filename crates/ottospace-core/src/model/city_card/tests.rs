@@ -5,9 +5,6 @@ use crate::model::{Kind, Mode, Origin};
 use crate::tasks::State;
 use crate::transcript::{Event, Text};
 
-/// A city's place with room for a card.
-const ROOM: [f32; 2] = [900., 700.];
-
 fn mods() -> crate::keys::Mods {
     crate::keys::Mods::default()
 }
@@ -46,7 +43,7 @@ fn question(ticket: u64) -> Event {
 fn opened(card: Event) -> (Model, At) {
     let (mut m, at) = beside_talk();
     events(&mut m, vec![Event::TurnStarted, card]);
-    let click = m.city_agent_click(at, ROOM, Who::Task(1), Origin::User).unwrap();
+    let click = m.city_agent_click(at, true, Who::Task(1), Origin::User).unwrap();
     assert_eq!(click, Action::CityCard { step: CardStep::Open { at, task: 1 } });
     m.update(click);
     assert_eq!((m.city_card(), m.mode()), (Some(CityCard { at, task: 1, keys: true }), Mode::Card));
@@ -65,10 +62,8 @@ fn press(m: &mut Model, key: &str) -> Vec<Effect> {
 }
 
 fn answered(effects: &[Effect]) -> Vec<(u64, bool, Option<&str>)> {
-    let said = |e: &Effect| matches!(e, Effect::AgentAnswer { .. });
     effects
         .iter()
-        .filter(|e| said(e))
         .filter_map(|e| match e {
             Effect::AgentAnswer { ticket, allow, message, .. } => Some((*ticket, *allow, message.as_deref())),
             _ => None,
@@ -83,11 +78,11 @@ fn a_click_on_a_waiting_agent_opens_its_card() {
     let (mut m, at) = beside_talk();
     let go = Some(Action::TaskGo { id: Some(1) });
     events(&mut m, vec![Event::TurnStarted]);
-    assert_eq!(m.city_agent_click(at, ROOM, Who::Task(1), Origin::User), go);
+    assert_eq!(m.city_agent_click(at, true, Who::Task(1), Origin::User), go);
     let (m, at) = opened(permission(1));
-    assert_eq!(m.city_agent_click(at, [240., 180.], Who::Task(1), Origin::User), go, "no room for a card");
-    assert_eq!(m.city_agent_click(At::Rail, ROOM, Who::Task(1), Origin::User), go);
-    assert_eq!(m.city_agent_click(at, ROOM, Who::Task(1), Origin::Socket), None);
+    assert_eq!(m.city_agent_click(at, false, Who::Task(1), Origin::User), go, "no page to draw it");
+    assert_eq!(m.city_agent_click(At::Rail, true, Who::Task(1), Origin::User), go);
+    assert_eq!(m.city_agent_click(at, true, Who::Task(1), Origin::Socket), None);
     assert!(!m.talk.as_ref().is_some_and(|talk| talk.keys), "one place has the keys");
 }
 
@@ -265,26 +260,57 @@ fn the_conversation_takes_over_from_the_card() {
 /// side free, asks for a glide.
 #[test]
 fn the_card_goes_beside_its_agent_inside_its_place() {
-    let room = [100., 50., 1000., 600.];
-    let size = [300., 200.];
-    assert_eq!(beside([400., 300., 20., 20.], size, room), ([432., 210.], true));
-    assert_eq!(beside([900., 300., 20., 20.], size, room), ([588., 210.], true));
-    assert_eq!(beside([400., 60., 20., 20.], size, room), ([432., 62.], true), "kept below the top edge");
-    let narrow = [0., 0., 340., 700.];
+    let (room, size) = ([1000., 600.], [300., 200.]);
+    assert_eq!(beside([300., 250., 20., 20.], size, room), ([332., 160.], true));
+    assert_eq!(beside([800., 250., 20., 20.], size, room), ([488., 160.], true));
+    assert_eq!(beside([300., 10., 20., 20.], size, room), ([332., GAP], true), "kept below the top edge");
+    let narrow = [340., 700.];
     assert_eq!(beside([160., 100., 20., 20.], size, narrow), ([20., 132.], true), "below");
     assert_eq!(beside([160., 600., 20., 20.], size, narrow), ([20., 388.], true), "above");
-    assert!(!beside([20., 300., 20., 20.], size, room).1, "out of the picture");
-    let (at, clear) = beside([100., 100., 20., 20.], size, [0., 0., 200., 150.]);
+    assert!(!beside([-80., 250., 20., 20.], size, room).1, "out of the picture");
+    let (at, clear) = beside([100., 100., 20., 20.], size, [200., 150.]);
     assert_eq!((at, clear), ([GAP, GAP], false), "larger than its place");
 }
 
-/// Where the glide puts the icon, its card fits right of it with no other.
+/// Where the glide puts the icon, the largest card fits right of it, in the least city too.
 #[test]
 fn the_glide_leaves_room_for_the_card() {
-    let ([w, h], size) = (ROOM, [420., 300.]);
-    let at = stand(26., size, ROOM);
-    let icon = [at[0] * w - 13., at[1] * h - 13., 26., 26.];
-    let ([x, _], clear) = beside(icon, size, [0., 0., w, h]);
-    assert!(clear && x == icon[0] + 26. + GAP, "{x} {icon:?}");
-    assert!(roomy(ROOM) && !roomy([ROOM[0], 100.]));
+    for room in [[900., 700.], [crate::empty::CITY_LEAST.0, crate::empty::CITY_LEAST.1]] {
+        let size = most(32., room);
+        let at = stand(32., size, room);
+        let icon = [at[0] * room[0] - 16., at[1] * room[1] - 16., 32., 32.];
+        let ([x, _], clear) = beside(icon, size, room);
+        assert!(clear && (x - icon[0] - 32. - GAP).abs() < 0.01, "{x} {icon:?} in {room:?}");
+    }
+}
+
+/// A city pane too small to draw one shows no card, for a click or ⌘J; an open one closes as it shrinks.
+#[test]
+fn a_pane_too_small_for_its_city_shows_no_card() {
+    let (mut m, at) = opened(permission(1));
+    let At::Pane(pane) = at else { panic!("{at:?}") };
+    m.update(Action::CitySmall { panes: vec![pane] }.sent_by(Origin::System));
+    assert_eq!(m.city_card(), None);
+    let go = Some(Action::TaskGo { id: Some(1) });
+    assert_eq!(m.city_agent_click(at, true, Who::Task(1), Origin::User), go);
+    m.update(m.next_needs_you());
+    assert_eq!((m.city_card(), m.mode()), (None, Mode::Talk));
+}
+
+/// What takes the keyboard takes it from the card, never leaving a key to answer it; the palette and the key
+/// reference give it back.
+#[test]
+fn the_card_gives_up_the_keyboard_and_gets_it_back() {
+    let (mut m, at) = opened(permission(1));
+    let card = |keys| Some(CityCard { at, task: 1, keys });
+    m.talk_keys(false, &mut Vec::new());
+    assert_eq!(m.city_card(), card(false));
+    m.update(Action::CityCard { step: CardStep::Keys });
+    assert_eq!((m.city_card(), m.mode()), (card(true), Mode::Card));
+    for (open, close) in [(Action::PaletteOpen, Action::ClosePalette), (Action::ToggleKeys, Action::CloseKeys)] {
+        m.update(open);
+        assert_eq!(m.city_card(), card(false));
+        m.update(close);
+        assert_eq!((m.city_card(), m.mode()), (card(true), Mode::Card));
+    }
 }

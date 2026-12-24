@@ -120,7 +120,7 @@ const UNCOVER: Duration = Duration::from_millis(100);
 /// Pictures no place shows, kept so a tab come back shows its city at once: the newest this many.
 const KEPT_PICTURES: usize = 2;
 /// An agent's icon's side, in points.
-const ICON: f32 = 32.;
+pub(crate) const ICON: f32 = 32.;
 /// A message sent to an agent draws in to its icon this long: as long as it shows (`SENT_MS`).
 const MOOD_SENT: Duration = Duration::from_millis(ottospace_core::transcript::SENT_MS);
 /// The station's dot at an icon's corner, and the height of its call's line under it, in points.
@@ -2644,9 +2644,7 @@ impl Workspace {
         // A press on an agent's icon: the user's own goes to its task (`Model::city_agent_click`).
         let picture = div().absolute().size_full().child(picture.absolute().size_full()).on_mouse_down(
             gpui::MouseButton::Left,
-            cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
-                this.city_click(floor, at, e.position, window, cx)
-            }),
+            cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| this.city_click(at, e.position, window, cx)),
         );
         let backdrop = if shows {
             picture.into_any_element()
@@ -3246,9 +3244,10 @@ impl Workspace {
         }
     }
 
-    /// A press at `at` in `floor`'s city: on an agent's icon, what the core says a click there
+    /// A press at `at` in `city`: on an agent's icon, what the core says a click there
     /// does (the user's own goes to its task, or opens its card).
-    fn city_click(&mut self, floor: Floor, city: At, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    fn city_click(&mut self, city: At, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let floor = self.floor_of(city);
         // An icon under the hints is behind them: the press is theirs.
         if self.over_hints(floor, at) {
             return;
@@ -3265,8 +3264,8 @@ impl Workspace {
             (None, Some((runner, id))) => Who::Session { runner, id, title: None },
             (None, None) => Who::Pane { pane: 0, runner: "" },
         };
-        let size = self.city_place(city).unwrap_or_default();
-        if let Some(action) = self.model.city_agent_click(city, size, who, self.input) {
+        let cards = self.city_card_opens();
+        if let Some(action) = self.model.city_agent_click(city, cards, who, self.input) {
             self.dispatch(action, self.input, window, cx);
         }
         cx.notify();
@@ -3323,8 +3322,7 @@ impl Workspace {
         };
         if let Some(view) = view {
             let from = self.eased_view(at, self.model.city_view(at));
-            self.dispatch(Action::CityCamera { at, step: CameraStep::Frame(view) }, Origin::User, window, cx);
-            self.city_ease_from(at, from);
+            self.with_origin(Origin::User, |this| this.frame_city(at, from, view, window, cx));
         }
         true
     }

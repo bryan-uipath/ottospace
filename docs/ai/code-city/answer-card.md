@@ -15,14 +15,17 @@ own (`ChatHost::City`, `chat_page/city_card.rs`): the conversation page's card, 
 - Only `Origin::User` opens, answers or closes it. A click opens it, or ⌘J; nothing else does.
 - One card, one place with the keys. A click gives them to the card; ⌘J leaves them in the conversation.
   Going to either takes them from the other, so a key never answers twice.
+- What takes the keyboard from a conversation takes it from the card. A press on the card gives it back,
+  as do the palette and ⌘/ closing.
 - Esc closes it and answers nothing, on a question too (in the conversation it declines). In a Deny's
   words, Esc leaves the words first.
 - It closes once its agent waits no more in that city: answered in either place, withdrawn, the agent
   ended, the city closed or off show. The agent's next request, already waiting, shows in its place.
-- A key answers only a request the page painted (the shell's check, as in the conversation).
+- A key answers only a request the page painted, in full if it was cut (the shell's check). A held key
+  answers once: never the next request too.
 - The user's answer lights the building once (`Effect::CityGlow`).
-- Not in the side rail's city (a window of its own), one drawn behind panes, or a place under 280 by 200:
-  a click there opens the task, as before. A session no task has: its read-only conversation, as before.
+- Not in the side rail's city (a window of its own), one drawn behind panes, or a pane too small for its city (`city_small`), nor
+  while no page can draw it (no Chromium): a click there opens the task, as before. A session no task has: its read-only conversation, as before.
 
 ## Where it goes
 

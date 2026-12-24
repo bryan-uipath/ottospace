@@ -910,6 +910,8 @@ impl Render for DragChip {
 /// its ×, the tab at a place on the bar.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Mark {
+    /// A waiting agent's card in a city (`city_card`).
+    CityCard,
     Header(PaneId),
     Close(PaneId),
     Tab(usize),
@@ -2018,6 +2020,7 @@ impl Workspace {
                     }
                     // Each step: a read or picture made wakes the loop, and shows at once.
                     this.read_city(cx);
+                    this.city_card_glide(window, cx);
                     this.read_status_usage(cx);
                     this.poll_desktop(window, cx);
                     this.listen_menu_bar(window, cx);

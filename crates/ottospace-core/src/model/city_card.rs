@@ -52,9 +52,7 @@ impl CardStep {
             Action::TalkAnswer { allow, ticket } => Self::Answer { allow: *allow, ticket: *ticket },
             Action::TalkExpand { ticket } => Self::Expand { ticket: *ticket },
             Action::TalkDenyNote => Self::Note,
-            Action::TalkAsk { ticket, act } => Self::Ask { ticket: *ticket, act: act.clone() },
-            Action::TalkEscape => Self::Esc,
-            Action::TalkKeys { on: true } => Self::Keys,
+            Action::TalkAsk { ticket, act } => Self::Ask { ticket: *ticket, act: *act },
             // ↵ under a Deny's words.
             Action::TalkSend => Self::Answer { allow: false, ticket: front },
             _ => return None,
@@ -65,17 +63,9 @@ impl CardStep {
 /// Space kept between the card, its agent's icon and its place's edges.
 const GAP: f32 = 12.;
 
-/// The least place a card is read in: in a smaller one a click opens the task.
-const LEAST: [f32; 2] = [280., 200.];
-
-/// A place of `size` has room for a card.
-pub fn roomy([w, h]: [f32; 2]) -> bool {
-    w >= LEAST[0] && h >= LEAST[1]
-}
-
-/// The most a card may measure in a place of `size`.
-pub fn most([w, h]: [f32; 2]) -> [f32; 2] {
-    [w.max(LEAST[0]) - 2. * GAP, h.max(LEAST[1]) - 2. * GAP]
+/// The most a card may measure in a place of `size`: an icon `icon` wide has room beside it.
+pub fn most(icon: f32, [w, h]: [f32; 2]) -> [f32; 2] {
+    [(w - icon - 3. * GAP).max(1.), (h - 2. * GAP).max(1.)]
 }
 
 /// Where in a place of `room` its icon should stand (shares) for a card of `size` right of it, the pair in
@@ -85,20 +75,19 @@ pub fn stand(icon: f32, size: [f32; 2], room: [f32; 2]) -> [f32; 2] {
     [x.max(GAP + icon / 2.) / room[0], 0.5]
 }
 
-/// Where a card of `size` goes beside `icon`, inside `room` (each `[x, y, w, h]`), and whether it leaves the
+/// Where a card of `size` goes beside `icon` (`[x, y, w, h]`), inside a place of `room`, and whether it leaves the
 /// icon clear: right of it, else left, below, above, else as near as its place allows.
-pub fn beside(icon: [f32; 4], size: [f32; 2], room: [f32; 4]) -> ([f32; 2], bool) {
+pub fn beside(icon: [f32; 4], size: [f32; 2], room: [f32; 2]) -> ([f32; 2], bool) {
     let [x, y, w, h] = icon;
     let [cw, ch] = size;
-    let low = [room[0] + GAP, room[1] + GAP];
-    let high = [room[0] + room[2] - GAP - cw, room[1] + room[3] - GAP - ch];
+    let high = [room[0] - GAP - cw, room[1] - GAP - ch];
     // The near edge wins where the card is larger than its place: its top is always read.
-    let clamp = |at: [f32; 2]| [at[0].min(high[0]).max(low[0]), at[1].min(high[1]).max(low[1])];
+    let clamp = |at: [f32; 2]| [at[0].min(high[0]).max(GAP), at[1].min(high[1]).max(GAP)];
     let (mid_x, mid_y) = (x + w / 2. - cw / 2., y + h / 2. - ch / 2.);
     let sides = [[x + w + GAP, mid_y], [x - GAP - cw, mid_y], [mid_x, y + h + GAP], [mid_x, y - GAP - ch]];
-    let shown = x >= room[0] && y >= room[1] && x + w <= room[0] + room[2] && y + h <= room[1] + room[3];
+    let shown = x >= 0. && y >= 0. && x + w <= room[0] && y + h <= room[1];
     let clears = |at: &[f32; 2]| at[0] + cw <= x || at[0] >= x + w || at[1] + ch <= y || at[1] >= y + h;
-    let fits = |at: &[f32; 2]| at[0] + cw <= room[0] + room[2] - GAP && at[1] + ch <= room[1] + room[3] - GAP;
+    let fits = |at: &[f32; 2]| at[0] <= high[0] && at[1] <= high[1];
     match sides.map(clamp).into_iter().find(|at| clears(at) && fits(at)) {
         Some(at) => (at, shown),
         None => (clamp(sides[0]), false),
@@ -126,10 +115,11 @@ impl Model {
     }
 
     /// Task `task`'s agent stands in the city at `at`, waiting with a card to answer. Not in the side
-    /// rail's backdrop: a window of its own.
+    /// rail's backdrop, a window of its own, nor a place too small for a city (`city_small`).
     pub(super) fn city_asks(&self, at: At, task: TaskId) -> bool {
         let stands = |city: super::city::City| city.agents.iter().any(|a| a.who == Who::Task(task) && a.needs);
         at != At::Rail
+            && !matches!(at, At::Pane(id) if self.city_small.contains(&id))
             && self.zoom.is_none()
             && self.chat(&Subject::Task(task)).is_some_and(asks)
             && self.empty_places().contains(&at)
@@ -137,9 +127,6 @@ impl Model {
     }
 
     pub(super) fn city_card_act(&mut self, step: CardStep, effects: &mut Vec<Effect>) {
-        if !self.by_user {
-            return;
-        }
         if let CardStep::Open { at, task } = step {
             if self.city_asks(at, task) {
                 self.city_card = Some(CityCard { at, task, keys: false });
@@ -188,16 +175,16 @@ impl Model {
 
     /// What `key` does while the card has the keyboard: the conversation's card's keys, but Esc closes it.
     pub fn city_card_key(&self, key: &str, mods: crate::keys::Mods) -> Key {
-        let esc = Action::CityCard { step: CardStep::Esc };
         let Some(chat) = self.city_card_chat() else { return Key::Swallow };
         let Some(front) = chat.transcript.cards.front().map(|card| card.ticket) else { return Key::Swallow };
+        if key == "escape" && !mods.cmd {
+            return Key::Act(Action::CityCard { step: CardStep::Esc });
+        }
         let key = match chat.form() {
-            _ if key == "escape" && !mods.cmd => Key::Act(esc),
             Some(form) => chat::ask_key(key, mods, front, form.on_other()),
             None => chat::key(key, mods, (!chat.deny).then_some(front)),
         };
         match key {
-            Key::Act(Action::CityCard { .. }) => key,
             Key::Act(act) => CardStep::of(&act, front).map_or(Key::Swallow, |step| Key::Act(Action::CityCard { step })),
             key => key,
         }
@@ -205,11 +192,7 @@ impl Model {
 
     /// The words typed in the card: a Deny's, or a question's "Other…".
     pub(super) fn city_card_field(&self) -> Option<&crate::edit::Field> {
-        let chat = self.city_card_chat()?;
-        match chat.form().filter(|form| form.on_other()) {
-            Some(form) => form.other(form.cursor.0),
-            None => chat.deny.then_some(&chat.note),
-        }
+        self.city_card_chat()?.card_field()
     }
 
     pub(super) fn city_card_edit(&mut self, edit: Edit) {

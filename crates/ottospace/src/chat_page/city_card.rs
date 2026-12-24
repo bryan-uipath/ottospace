@@ -34,8 +34,6 @@ pub(crate) struct CityPage {
     rects_due: Option<(u64, Vec<(String, [f32; 4])>)>,
     /// The card its camera was moved for: once an opening, so the user's own move stays.
     glided: Option<(At, TaskId)>,
-    /// Where it was drawn last (window points).
-    drawn: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// The building glowing, its answer just given.
     glow: std::cell::RefCell<Option<(At, TaskId, Clock)>>,
     /// The glows played, for a test run.
@@ -50,13 +48,16 @@ fn framed([w, h]: [f32; 2]) -> [f32; 2] {
 impl Workspace {
     /// The page's size in the city at `at`, once that is laid out.
     fn city_card_size(&self, at: At) -> Option<[f32; 2]> {
-        let [w, h] = most(self.city_place(at)?);
+        let [w, h] = most(crate::city::ICON, self.city_place(at)?);
         Some([w.min(WIDTH) - 2. * EDGE, (h - HEADER - 2. * EDGE).min(TALLEST)])
     }
 
     /// The page warm while an agent on show waits (its card opens at once), painting while one is open.
     pub(crate) fn city_card_sync(&mut self) {
         let card = self.model.city_card();
+        if card.is_none() {
+            self.city_card.glided = None;
+        }
         let open = card.is_some() || self.city_waits();
         let size = card.and_then(|card| self.city_card_size(card.at)).map(|[w, h]| (w as i32, h as i32));
         self.web.chat_sync(ChatHost::City, self.chat_page_on() && open, card.is_some(), size);
@@ -72,13 +73,15 @@ impl Workspace {
         };
         let subject = Subject::Task(card.task);
         let of = (card.at, card.task);
-        let draft =
-            |field: &ottospace_core::edit::Field| chat_page::Draft { keys: card.keys, ..self.page_draft(field, false) };
+        let draft = |field: &ottospace_core::edit::Field, on| chat_page::Draft {
+            keys: card.keys && on,
+            ..self.page_draft(field, false)
+        };
         let mut view = View { card: self.chat_page_card(&subject, true, false), ..Default::default() };
         if let Some(note) = view.card.as_mut().and_then(|card| card.note.as_mut()) {
             note.keys = card.keys;
         }
-        view.ask = chat_page::ask_view(chat, &|field, _| draft(field));
+        view.ask = chat_page::ask_view(chat, &draft);
         if let Some(ask) = &mut view.ask {
             ask.proof = chat_page::card_shelf(&self.model, card.task);
         }
@@ -108,14 +111,17 @@ impl Workspace {
             (sent.began, sent.fitted) = (sent.serial, false);
         }
         let ticket = chat.transcript.cards.front().map(|card| card.ticket);
-        if reset || sent.asked.map(|(ticket, _)| ticket) != ticket {
+        // Shown in full, it is another picture: Allow waits for that one's paint (`city_card_drawn`).
+        let whole = |view: Option<&View>| view.and_then(|view| view.card.as_ref()).map(|card| card.expanded);
+        let fuller = whole(sent.view.as_ref()) != whole(Some(&view));
+        if reset || fuller || sent.asked.map(|(ticket, _)| ticket) != ticket {
             sent.asked = ticket.map(|ticket| (ticket, sent.serial));
         }
         let calm = crate::dial::calm();
         let mut patch = json!({
             "key": KEY, "revision": 0, "reset": reset, "serial": sent.serial, "order": [], "rows": {},
             "working": null, "still": calm, "clear": true, "calm": calm, "dropped": 0, "clicks": 0,
-            "card": card_json, "ask": ask_json, "foot": null,
+            "card": card_json, "ask": ask_json, "foot": { "chips": [], "images": [] },
         });
         let screenshot = ottospace_core::evidence::Kind::Screenshot;
         let tiles = view.ask.iter().filter_map(|ask| ask.proof.as_ref()).flat_map(|shelf| &shelf.tiles);
@@ -140,9 +146,20 @@ impl Workspace {
 
     /// The page painted the request waiting first: a key may answer it.
     pub(crate) fn city_card_drawn(&self) -> bool {
-        let front = self.model.city_card_chat().and_then(|chat| chat.transcript.cards.front()).map(|card| card.ticket);
-        let sent = |sent: &Sent| sent.asked.is_some_and(|(of, at)| Some(of) == front && sent.painted >= at);
-        self.city_card_box().is_some() && sent(&self.city_card.page.borrow())
+        let front = self.model.city_card_chat().and_then(|chat| chat.transcript.cards.front());
+        let Some((card, front)) = self.model.city_card().zip(front) else { return false };
+        let sent = self.city_card.page.borrow();
+        // Tickets are each agent's own: another task's may be the same number.
+        let told = self.city_card.of.get() == Some((card.at, card.task))
+            && sent
+                .view
+                .as_ref()
+                .and_then(|view| view.card.as_ref())
+                .is_none_or(|told| told.expanded == front.expanded);
+        told && sent.asked_painted(Some(front.ticket)) && {
+            drop(sent);
+            self.city_card_box().is_some()
+        }
     }
 
     /// The card over the city at `at`, beside its agent's icon; the page unseen until it painted.
@@ -161,11 +178,9 @@ impl Workspace {
         let [across, down] = self.city_place(at)?;
         // Its agent off the picture: in the middle, until the camera is there.
         let icon = self.city_icon(at, card.task).unwrap_or([(across - w) / 2., down / 2., 0., 0.]);
-        let ([left, top], _) = beside(icon, size, [0., 0., across, down]);
+        let ([left, top], _) = beside(icon, size, [across, down]);
         let body =
             self.page_pointer(div().id("city-card-page"), ChatHost::City, cx).size_full().child(page(x, y, true)?);
-        let drawn = self.city_card.drawn.clone();
-        let mark = canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {}).absolute().size_full();
         let border = if card.keys { theme::NEEDS_YOU } else { theme::BORDER_STRONG };
         Some(
             div()
@@ -183,15 +198,40 @@ impl Workspace {
                 .shadow_lg()
                 .overflow_hidden()
                 .occlude()
-                // No press on the city under it, and the wheel scrolls the card.
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                // A press gives it the keyboard, none on the city under it; the wheel scrolls the card.
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        if this.input == Origin::User && !card.keys {
+                            this.dispatch(Action::CityCard { step: CardStep::Keys }, Origin::User, window, cx);
+                        }
+                        cx.stop_propagation();
+                    }),
+                )
                 .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
-                .child(mark)
+                .child(crate::mark(&self.marks, crate::Mark::CityCard))
                 .child(self.city_card_header(card, cx))
                 .child(div().relative().w_full().h(px(h)).overflow_hidden().child(body))
                 .child(self.page_input("card", None, None, false, cx))
                 .into_any_element(),
         )
+    }
+
+    /// A click may open a card: its page can draw one. One whose renderer crashed opens again.
+    pub(crate) fn city_card_opens(&self) -> bool {
+        let stop = self.web.chat_stopped(ChatHost::City);
+        let opens = self.chat_page_on() && stop.is_none_or(|stop| stop.reloads());
+        if opens && stop.is_some() {
+            self.page_open_again(ChatHost::City);
+        }
+        opens
+    }
+
+    /// On to the card's conversation, the keyboard in it.
+    pub(crate) fn city_card_talk(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(card) = self.model.city_card() else { return };
+        self.dispatch(Action::TaskTalk { id: card.task }, self.input, window, cx);
+        self.dispatch(Action::TalkKeys { on: true }, self.input, window, cx);
     }
 
     /// Whose card it is, the way on to its conversation, and ×.
@@ -201,10 +241,7 @@ impl Workspace {
         let open = crate::ui::Button::Ghost(crate::ui::Face::Label("Open conversation".into()));
         let open = crate::ui::button("city-card-open", open, crate::ui::State::Rest)
             .child(self.controls.mark("city-card:open"))
-            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                this.dispatch(Action::TaskTalk { id: card.task }, this.input, window, cx);
-                this.dispatch(Action::TalkKeys { on: true }, this.input, window, cx);
-            }));
+            .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| this.city_card_talk(window, cx)));
         let icon = gpui::svg().path("icons/dismiss.svg").size(px(12.)).text_color(crate::look::rgb(theme::MUTED));
         let close = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
             this.dispatch(Action::CityCard { step: CardStep::Close }, this.input, window, cx);
@@ -229,14 +266,14 @@ impl Workspace {
     /// The camera goes to the card's agent once an opening, if the card has no room beside it there:
     /// after the page said its size, and the city is drawn.
     pub(crate) fn city_card_glide(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some(card) = self.model.city_card() else { return self.city_card.glided = None };
+        let Some(card) = self.model.city_card() else { return };
         let of = (card.at, card.task);
         if self.city_card.glided == Some(of) {
             return;
         }
         let Some(([.., w, h], [across, down])) = self.city_card_box().zip(self.city_place(card.at)) else { return };
         let size = framed([w, h]);
-        let clear = |icon| beside(icon, size, [0., 0., across, down]).1;
+        let clear = |icon| beside(icon, size, [across, down]).1;
         if self.city_icon(card.at, card.task).is_some_and(clear) || self.city_go(card.at, card.task, size, window, cx) {
             self.city_card.glided = Some(of);
         }
@@ -263,8 +300,11 @@ impl Workspace {
             }
             sent.said = Some(at);
             drop(sent);
+            if let Ok(Ask::Moving(on)) = asked {
+                self.web.chat_moving(ChatHost::City, on);
+                continue;
+            }
             let Some(task) = self.model.city_card().map(|card| card.task) else { continue };
-            let step = |action: &Action, ticket| CardStep::of(action, ticket);
             let step = match asked {
                 Ok(Ask::Controls(rects)) => {
                     self.city_card.rects_due = Some((seen, rects));
@@ -280,12 +320,12 @@ impl Workspace {
                     None
                 }
                 // On the card painted alone: a click on one gone is for nothing.
-                Ok(Ask::Card { ticket, act }) if self.city_card_drawn() => step(&card_action(ticket, act), ticket),
-                Ok(Ask::Question { ticket, act }) if self.city_card_drawn() => {
-                    step(&Action::TalkAsk { ticket, act }, ticket)
+                Ok(Ask::Card { ticket, act }) if self.city_card_drawn() => {
+                    CardStep::of(&card_action(ticket, act), ticket)
                 }
-                // A piece of proof, a link in the question, its frames: as the conversation's page.
-                Ok(ask @ (Ask::Proof(_) | Ask::QuestionLink { .. } | Ask::Moving(_))) => {
+                Ok(Ask::Question { ticket, act }) if self.city_card_drawn() => Some(CardStep::Ask { ticket, act }),
+                // A piece of proof, a link in the question: as the conversation's page.
+                Ok(ask @ (Ask::Proof(_) | Ask::QuestionLink { .. })) => {
                     let subject = Subject::Task(task);
                     self.with_origin(Origin::User, |this| {
                         this.chat_page_asked(ChatHost::City, &subject, ask, window, cx)
@@ -315,13 +355,12 @@ impl Workspace {
     /// A key while the card has the keyboard. Only on a request the page painted.
     pub(crate) fn city_card_press(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
         let (key, mods): (&str, Mods) = (&event.keystroke.key, crate::mods(event.keystroke.modifiers));
-        // Held: one answer, and one step back.
-        if event.is_held && matches!(key, "enter" | "escape") {
-            return cx.stop_propagation();
-        }
+        let held = event.is_held || ottospace_mac::window::key_repeating();
         let closes = |action: &Action| matches!(action, Action::CityCard { step: CardStep::Esc });
         match self.model.city_card_key(key, mods) {
             Key::Pass => return,
+            // Held: one answer, never the next request's too, and one step back. An arrow goes on.
+            Key::Act(_) if held && !matches!(key, "up" | "down" | "left" | "right") => {}
             Key::Act(action) if closes(&action) || self.city_card_drawn() => {
                 drop(self.dispatch(action, self.input, window, cx));
             }
@@ -362,7 +401,7 @@ impl Workspace {
         let card = self.model.city_card()?;
         let chat = self.model.city_card_chat()?;
         let front = chat.transcript.cards.front()?;
-        let at = self.city_card.drawn.get().filter(|_| self.city_card_drawn());
+        let at = self.marks.borrow().get(&crate::Mark::CityCard).copied().filter(|_| self.city_card_drawn());
         let page = self.city_card_box();
         let mut controls = serde_json::Map::new();
         if let (Some(at), Some([x, y, ..])) = (at, page) {
@@ -373,11 +412,9 @@ impl Workspace {
             }
         }
         Some(json!({
-            "pane": if let At::Pane(pane) = card.at { Some(pane) } else { None },
             "task": card.task,
             "keys": card.keys,
             "kind": if front.ask.is_some() { "question" } else { "permission" },
-            "ticket": front.ticket,
             "note": chat.deny.then(|| chat.note.text().chars().count()),
             "rect": at.map(crate::rect),
             "controls": controls,

@@ -1015,15 +1015,15 @@ impl Model {
     }
 
     /// What a click on an agent's icon over the city at `at` does: the user's own opens the
-    /// card of one that waits there (its place, of `size`, with room for it), else goes to its task (as its
+    /// card of one that waits there (`cards`: the shell can draw one), else goes to its task (as its
     /// row does), or opens a session's conversation (as its row does); a client's click, a task gone, or
     /// an agent known by its pane alone, nothing.
-    pub fn city_agent_click(&self, at: At, size: [f32; 2], who: Who, origin: Origin) -> Option<Action> {
+    pub fn city_agent_click(&self, at: At, cards: bool, who: Who, origin: Origin) -> Option<Action> {
         if origin != Origin::User {
             return None;
         }
         match who {
-            Who::Task(task) if city_card::roomy(size) && self.city_asks(at, task) => {
+            Who::Task(task) if cards && self.city_asks(at, task) => {
                 Some(Action::CityCard { step: city_card::CardStep::Open { at, task } })
             }
             Who::Task(task) => self.tasks.live(task).is_some().then_some(Action::TaskGo { id: Some(task) }),
@@ -2622,24 +2622,21 @@ src/main.rs:9:loop
     fn only_the_users_click_on_an_agent_goes_to_its_task() {
         let m = task_in_app();
         assert_eq!(
-            m.city_agent_click(At::Tab(1), [900., 700.], Who::Task(1), Origin::User),
+            m.city_agent_click(At::Tab(1), true, Who::Task(1), Origin::User),
             Some(Action::TaskGo { id: Some(1) })
         );
-        assert_eq!(m.city_agent_click(At::Tab(1), [900., 700.], Who::Task(1), Origin::Socket), None);
-        assert_eq!(m.city_agent_click(At::Tab(1), [900., 700.], Who::Task(1), Origin::System), None);
-        assert_eq!(m.city_agent_click(At::Tab(1), [900., 700.], Who::Task(9), Origin::User), None, "no such task");
+        assert_eq!(m.city_agent_click(At::Tab(1), true, Who::Task(1), Origin::Socket), None);
+        assert_eq!(m.city_agent_click(At::Tab(1), true, Who::Task(1), Origin::System), None);
+        assert_eq!(m.city_agent_click(At::Tab(1), true, Who::Task(9), Origin::User), None, "no such task");
         let session = Who::Session { runner: "claude", id: "s1", title: None };
         let open = Action::SessionOpen { runner: "claude".into(), id: "s1".into() };
         assert_eq!(
-            m.city_agent_click(At::Tab(1), [900., 700.], session, Origin::User),
+            m.city_agent_click(At::Tab(1), true, session, Origin::User),
             Some(open),
             "its conversation, as its row opens it"
         );
-        assert_eq!(m.city_agent_click(At::Tab(1), [900., 700.], session, Origin::Socket), None);
-        assert_eq!(
-            m.city_agent_click(At::Tab(1), [900., 700.], Who::Pane { pane: 1, runner: "claude" }, Origin::User),
-            None
-        );
+        assert_eq!(m.city_agent_click(At::Tab(1), true, session, Origin::Socket), None);
+        assert_eq!(m.city_agent_click(At::Tab(1), true, Who::Pane { pane: 1, runner: "claude" }, Origin::User), None);
     }
 
     /// The user's double-click opens a building's file in a viewer and a district's folder in a
