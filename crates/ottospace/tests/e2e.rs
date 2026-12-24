@@ -38153,18 +38153,20 @@ fn color_theme_lists_the_themes_of_installed_extensions() {
     otto.user_key("enter");
     let rows = otto.wait_for("the installed themes", |o| {
         let rows = o.call(json!({"cmd": "state"}))["palette_rows"].clone();
-        (rows.as_array()?.len() == 6).then_some(rows)
+        (rows.as_array()?.len() == 8).then_some(rows)
     });
     let row = |rows: &Value, at: usize| (rows[at]["name"].clone(), rows[at]["key"].clone());
-    assert_eq!(row(&rows, 4), (json!("Broken Buoy"), json!("made-up.harbor")), "Sandbank is light: left out");
-    assert_eq!(row(&rows, 5), (json!("Harbor Night"), json!("made-up.harbor")));
-    // Up from the first is the last.
+    assert_eq!(row(&rows, 5), (json!("Broken Buoy"), json!("made-up.harbor")));
+    assert_eq!(row(&rows, 6), (json!("Harbor Night"), json!("made-up.harbor")));
+    // Up from the first is the last, a light one.
+    let light = otto.user_key("up");
+    assert_eq!(light["theme"], json!({"name": "ottospace", "background": "fdf6e3"}));
     let shown = otto.user_key("up");
     assert_eq!(shown["theme"], json!({"name": "ottospace", "background": "0f1c24"}));
     let broken = otto.user_key("up");
-    assert_eq!(row(&broken["palette_rows"], 4).1, "cannot be used");
+    assert_eq!(row(&broken["palette_rows"], 5).1, "cannot be used");
     assert_eq!(broken["theme"]["background"], "09090b");
-    assert_eq!(otto.user_key("enter")["palette_rows"][4]["key"], "cannot be used", "not chosen: the list stays");
+    assert_eq!(otto.user_key("enter")["palette_rows"][5]["key"], "cannot be used", "not chosen: the list stays");
     otto.user_key("down");
     otto.user_key("enter");
     let used = json!({"name": "made-up.harbor/Harbor", "background": "0f1c24"});
@@ -38186,7 +38188,7 @@ fn the_theme_follows_the_settings_as_they_are_saved() {
     std::fs::write(home.join("base.json"), base).unwrap();
     std::fs::write(home.join("mine.json"), r##"{"include": "./base.json", "colors": {"foreground": "#eeeeee"},}"##)
         .unwrap();
-    std::fs::write(home.join("white.json"), r##"{"colors": {"editor.background": "#ffffff"}}"##).unwrap();
+    std::fs::write(home.join("grey.json"), r##"{"colors": {"editor.background": "#707070"}}"##).unwrap();
     let save = |theme: Value| {
         let settings = json!({"features": {"themes": true}, "theme": theme});
         std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
@@ -38201,16 +38203,17 @@ fn the_theme_follows_the_settings_as_they_are_saved() {
             (o.call(json!({"cmd": "state"}))["theme"] == json!({"name": name, "background": ground})).then_some(())
         });
     }
-    save(json!({"file": "white.json"}));
+    save(json!({"file": "grey.json"}));
     let said = otto.wait_for("why it is not used", |o| {
         let reply = o.drawn();
         top_card(&reply)["text"].as_str().map(|text| (text.to_string(), reply["theme"]["name"].clone()))
     });
-    assert_eq!(said, ("settings.json: theme: light themes are not supported yet".into(), json!("mine.json")));
+    assert!(said.0.starts_with("settings.json: theme: its background is too close to mid-grey"), "{said:?}");
+    assert_eq!(said.1, "mine.json");
     // The file mended, the settings saved again: it is read again. Named no more: ours.
-    std::fs::write(home.join("white.json"), base).unwrap();
+    std::fs::write(home.join("grey.json"), base).unwrap();
     for (theme, name, ground) in
-        [(json!({"file": "white.json"}), "white.json", "101820"), (json!("ottospace"), "ottospace", "09090b")]
+        [(json!({"file": "grey.json"}), "grey.json", "101820"), (json!("ottospace"), "ottospace", "09090b")]
     {
         save(theme);
         otto.wait_for("the theme, nothing said", |o| {
