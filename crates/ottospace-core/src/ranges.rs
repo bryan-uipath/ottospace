@@ -67,7 +67,7 @@ pub fn ranges(commits: &[Commit]) -> Option<Ranges> {
             bar.added = bar.added.saturating_add(commit.added);
             bar.removed = bar.removed.saturating_add(commit.removed);
         }
-        stand(&mut row, commits.len(), size);
+        stand(&mut row, size);
         row
     };
     Some(Ranges {
@@ -166,10 +166,12 @@ impl Ranges {
 }
 
 /// Each bar's height by its `size`, on a log scale (one huge commit does not flatten the rest), half its
-/// own and half its neighbourhood's: spikes stand in ranges, quiet hours in valleys. The fewer the
-/// commits, the wider the neighbourhood: a young repository has hills, not lone spikes.
-fn stand(row: &mut [Bar], commits: usize, size: &dyn Fn(&Bar) -> f32) {
-    let wide = (row.len() as f32 / commits as f32).max(2.5);
+/// own and half its neighbourhood's: spikes stand in ranges, quiet hours in valleys. The fewer the bars
+/// with a commit, the wider the neighbourhood and the more it counts: hills, not lone spikes.
+fn stand(row: &mut [Bar], size: &dyn Fn(&Bar) -> f32) {
+    let busy = row.iter().filter(|bar| bar.commits > 0).count().max(1);
+    let gap = row.len() as f32 / busy as f32;
+    let (wide, alone) = (gap.max(2.5), 0.5 / gap.max(1.));
     let reach = (wide * 2.5) as isize;
     let own: Vec<f32> = row.iter().map(|bar| (1. + size(bar)).ln()).collect();
     let weight = |by: isize| (-((by * by) as f32) / (2. * wide * wide)).exp();
@@ -178,7 +180,7 @@ fn stand(row: &mut [Bar], commits: usize, size: &dyn Fn(&Bar) -> f32) {
         let (sum, all) = near.fold((0., 0.), |(sum, all), (h, w)| (sum + h * w, all + w));
         sum / all
     };
-    let mixed: Vec<f32> = own.iter().enumerate().map(|(i, h)| (h + around(i)) / 2.).collect();
+    let mixed: Vec<f32> = own.iter().enumerate().map(|(i, h)| h * alone + around(i) * (1. - alone)).collect();
     let most = mixed.iter().copied().fold(0., f32::max);
     for (bar, h) in row.iter_mut().zip(mixed) {
         bar.height = if most > 0. { h / most } else { 0. };
@@ -225,8 +227,8 @@ mod tests {
     #[test]
     fn bars_stand_from_nothing_to_one_in_ranges() {
         let mut all = vec![commit(0, 1, 0), commit(840, 1_000_000, 0), commit(1680, 20, 0)];
-        // Many at one time: enough of them for narrow ranges.
-        all.extend([commit(840, 0, 0); 100]);
+        // A commit in every bar: narrow ranges.
+        all.extend((0..168).map(|i| commit(i * 10, 0, 0)));
         let r = ranges(&all).unwrap();
         let h = |i: usize| r.lines[i].height;
         assert!(r.lines.iter().all(|b| (0. ..=1.).contains(&b.height)));
@@ -277,7 +279,7 @@ mod tests {
     #[test]
     fn a_point_on_a_bar_finds_it() {
         let mut all = vec![commit(0, 1, 0), commit(840, 900, 0), commit(1680, 20, 0)];
-        all.extend([commit(840, 0, 0); 100]);
+        all.extend((0..168).map(|i| commit(i * 10, 0, 0)));
         let r = ranges(&all).unwrap();
         assert_eq!(r.bar_at([84.5 / 168., 0.9]), Some(84));
         assert_eq!((r.bar_at([60.5 / 168., 0.9]), r.bar_at([60.5 / 168., 0.1])), (None, Some(60)), "over a low bar");
