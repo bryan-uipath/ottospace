@@ -13,6 +13,9 @@ use ottospace_core::{Action, Effect, Origin, theme_vscode};
 use crate::web::ChatHost;
 use crate::{Workspace, config, look};
 
+// The palette's and the app menu's Color Theme….
+gpui::actions!(ottospace, [ShowThemes]);
+
 /// The theme `file` makes (`~` expanded, else from the settings' folder), or why none.
 fn read(file: &str) -> Result<Theme, String> {
     let home = config::get().home.clone().unwrap_or_default();
