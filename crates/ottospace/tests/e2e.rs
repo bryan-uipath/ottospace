@@ -21031,6 +21031,111 @@ fn a_calls_line_in_the_new_task_box_starts_it_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// While a call's agents work apart, one reaches no pane another opened, by any request, and finds its text
+/// and file nowhere in the state; the user's own pane it reads. `+shared` in the box's line lifts it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
+    for shared in [false, true] {
+        // Each asks, so its turn goes on.
+        let fixtures = [("bob/turn1.jsonl", asks_to_run("make bob")), ("alice/turn1.jsonl", asks_to_run("make alice"))];
+        let name = if shared { "call-shared" } else { "call-sealed" };
+        let extra = [("OTTOSPACE_FEATURES", "calls,web_devtools"), ("FAKE_SAY_PASS", "1")];
+        let (root, env) = call_setup(name, &fixtures, &extra.map(|(key, value)| (key.into(), value.into())));
+        let otto = launch_env(name, &env);
+        otto.call(json!({"cmd": "split", "kind": "empty"}));
+        otto.user_key("cmd-n");
+        otto.wait_for("the box", |o| o.call(json!({"cmd": "state"}))["compose_rects"].get("compose-start").cloned());
+        let tag = if shared { "+ s h a r e d space " } else { "" };
+        otto.user_key(&format!("@ b o b space @ a l i c e space {tag}> a p p space s l o w enter"));
+        let pass = |who: &str| {
+            otto.wait_for("its pass", |_| {
+                let said = std::fs::read_to_string(root.join(format!("record/{who}/pass"))).ok()?;
+                said.ends_with('\n').then(|| said.trim().to_string())
+            })
+        };
+        let (bob, alice) = (pass("bob"), pass("alice"));
+        let by = |pass: &str, mut request: Value| {
+            request["pass"] = json!(pass);
+            otto.raw(&request.to_string())
+        };
+        // Bob's: a terminal that says a word, a file, a page.
+        let opened = by(&bob, json!({"cmd": "terminal_open"}));
+        let terminal = opened["pane"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+        let typed = by(&bob, json!({"cmd": "terminal_type", "pane": terminal, "text": "echo found-$((40+2))\n"}));
+        assert_eq!(typed["ok"], true, "{typed}");
+        let wait = json!({"cmd": "wait", "pane": terminal, "pattern": "^found-42$", "timeout_ms": 40000});
+        assert_eq!(by(&bob, wait.clone())["ok"], true);
+        let ids = |state: &Value| -> Vec<u64> {
+            state["state"]["panes"].as_array().unwrap().iter().filter_map(|pane| pane["id"].as_u64()).collect()
+        };
+        let new = |request: Value| {
+            let before = ids(&otto.call(json!({"cmd": "state"})));
+            let reply = by(&bob, request);
+            assert_eq!(reply["ok"], true, "{reply}");
+            ids(&otto.call(json!({"cmd": "state"}))).into_iter().find(|id| !before.contains(id)).unwrap()
+        };
+        std::fs::write(root.join("bobs-notes.txt"), "38 queries\n").unwrap();
+        std::fs::write(root.join("bobs-page.html"), "<title>bobs-title</title><p>38 queries").unwrap();
+        let file = new(json!({"cmd": "open_file", "path": root.join("bobs-notes.txt")}));
+        let page = new(json!({"cmd": "open_file", "path": root.join("bobs-page.html")}));
+
+        let state = by(&alice, json!({"cmd": "state"})).to_string();
+        for word in ["found-42", "bobs-notes", "bobs-page", "bobs-title"] {
+            assert_eq!(state.contains(word), shared, "{word} in alice's state");
+        }
+        let view = by(&alice, json!({"cmd": "workspace"})).to_string();
+        assert_eq!(view.contains("bobs-notes"), shared, "{view}");
+        let reads = [
+            wait,
+            json!({"cmd": "capture", "pane": terminal}),
+            json!({"cmd": "pane_snapshot", "pane": file}),
+            json!({"cmd": "app_read", "pane": page}),
+            json!({"cmd": "focus", "pane": file}),
+            json!({"cmd": "task_rename", "id": 2, "name": "mine"}),
+            json!({"cmd": "split", "axis": "right", "kind": "empty", "pane": file}),
+        ];
+        for request in reads {
+            let reply = by(&alice, request.clone());
+            assert_eq!(reply["ok"], shared, "{request}: {reply}");
+            assert!(shared || reply["error"].as_str().is_some_and(|why| why.contains("apart")), "{request}: {reply}");
+        }
+        if !shared {
+            for request in [
+                json!({"cmd": "terminal_type", "pane": terminal, "text": "exit\n"}),
+                json!({"cmd": "type", "pane": terminal, "text": "exit\n"}),
+                json!({"cmd": "close", "pane": file}),
+                json!({"cmd": "app_look", "pane": page}),
+                json!({"cmd": "web_go", "pane": page, "url": "https://example.com/"}),
+                json!({"cmd": "pane_record_start", "pane": terminal}),
+                json!({"cmd": "drop_pane", "source": file, "target": page, "zone": "right"}),
+                json!({"cmd": "enter", "pane": page}),
+                json!({"cmd": "fit", "pane": page}),
+                json!({"cmd": "ax_tree", "pane": page}),
+                json!({"cmd": "key", "keys": "a"}),
+                json!({"cmd": "sneak"}),
+                json!({"cmd": "new_tab"}),
+                json!({"cmd": "picker", "axis": "right"}),
+                json!({"cmd": "swap", "dir": "left"}),
+                json!({"cmd": "task_dismiss", "id": 1}),
+            ] {
+                let reply = by(&alice, request.clone());
+                let why = reply["error"].as_str().unwrap_or_default().to_string();
+                assert!(why.contains("apart"), "{request}: {reply}");
+            }
+        }
+        // The user's terminal is any agent's to read, and bob's are still bob's.
+        otto.call(json!({"cmd": "split", "kind": "terminal", "axis": "right"}));
+        let users = otto.call(json!({"cmd": "state"}))["state"]["focused"].as_u64().unwrap();
+        for (pass, pane) in [(&alice, users), (&bob, terminal)] {
+            let reply = by(pass, json!({"cmd": "capture", "pane": pane}));
+            assert_eq!(reply["ok"], true, "{reply}");
+        }
+        drop(otto);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
 /// The mediator dies twice at its start: Start agent, then a message, each start it anew with both answers
 /// and the user's words; no member runs again.
 #[test]

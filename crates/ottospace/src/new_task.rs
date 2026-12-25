@@ -28,6 +28,7 @@ pub fn tag_color(mark: char) -> theme::Token {
         '>' => theme::PRIMARY,
         '@' => theme::VISUAL,
         '%' => theme::APP,
+        '+' => theme::VISUAL,
         '$' => theme::SNEAK,
         '^' => theme::PICK,
         _ => theme::TEXT,

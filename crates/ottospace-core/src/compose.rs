@@ -19,6 +19,8 @@ pub struct Draft {
     /// Every `@agent` of the line with its effort, each agent once, in the order typed: two or more call
     /// them (`calls` flag). As `agent` and `effort` otherwise.
     pub agents: Vec<(String, Option<String>)>,
+    /// From `+shared` on a line that calls several agents: they reach each other's panes.
+    pub shared: bool,
     /// From `%atlas`: the paired worker it runs on (`workers` flag), as typed.
     pub machine: Option<String>,
     /// From `/src/export`, `~/notes` or `./src`: paths the task is about, as typed, each once.
@@ -252,6 +254,27 @@ fn tag(word: &str, known: &impl Fn(char, &str) -> bool) -> Option<(char, String)
     tag.or_else(pointed).or_else(|| priority.map(|digit| ('p', digit.to_string())))
 }
 
+/// The word that lets a call's agents see each other's panes.
+const SHARED: &str = "+shared";
+
+/// Where `+shared` counts in `line`: before its first word that is no tag, once, in a line that tags two
+/// agents or more. Anywhere else (in a sentence, quoted, pasted after the first word) it is text.
+fn shared_at(line: &str, known: &impl Fn(char, &str) -> bool) -> Option<std::ops::Range<usize>> {
+    let at = spaced(line).into_iter().find(|at| matches!(tag(&line[at.clone()], known), None | Some(('/', _))))?;
+    if !line[at.clone()].eq_ignore_ascii_case(SHARED) || !known('+', &SHARED[1..]) {
+        return None;
+    }
+    let head = body_from(line, Some(&at), known).unwrap_or(line.len());
+    let mut agents: Vec<String> = Vec::new();
+    for (_, name) in words(&line[..head]).into_iter().filter_map(|word| tag(word, known)).filter(|tag| tag.0 == '@') {
+        let name = crate::agents::split(&name).0.to_lowercase();
+        if !agents.contains(&name) {
+            agents.push(name);
+        }
+    }
+    (agents.len() > 1).then_some(at)
+}
+
 /// Reads a line, or several: the first with words is the title, the rest its body. `known(mark, name)`: see `tag`. Of two `#project`, `>repo`, `@agent`, `%worker` or
 /// priorities the last one counts; every `/path`, `$skill` and `^reference` is kept. A path also
 /// stays in the title: what the agent reads keeps every word of it.
@@ -264,8 +287,11 @@ pub fn parse(line: &str, known: impl Fn(char, &str) -> bool) -> Draft {
         }
     };
     // Tags count up to the title's line; the lines after it are the body, read as text.
-    let rest = body_start(line, &known);
-    for word in words(&line[..rest.unwrap_or(line.len())]) {
+    let shared = shared_at(line, &known);
+    let rest = body_from(line, shared.as_ref(), &known);
+    draft.shared = shared.is_some();
+    for at in spaced(&line[..rest.unwrap_or(line.len())]).into_iter().filter(|at| Some(at) != shared.as_ref()) {
+        let word = &line[at];
         match tag(word, &known) {
             Some(('#', project)) => draft.project = Some(project),
             Some(('>', repo)) => draft.repo = Some(repo),
@@ -298,15 +324,20 @@ pub(crate) fn body(text: &str) -> Option<String> {
 /// Where the body of `line` starts: after the first line that has a word other than a tag (the
 /// title's). None: no line after it. e.g. `#web\nfix it\nslowly` → the byte of `slowly`.
 pub fn body_start(line: &str, known: impl Fn(char, &str) -> bool) -> Option<usize> {
-    let mut at = 0;
-    for text in line.split('\n') {
-        let next = at + text.len() + 1;
-        if words(text).into_iter().any(|word| matches!(tag(word, &known), None | Some(('/', _)))) {
-            return (next <= line.len()).then_some(next);
-        }
-        at = next;
-    }
-    None
+    body_from(line, shared_at(line, &known).as_ref(), &known)
+}
+
+/// As `body_start`; `shared`: where its `+shared` is (`shared_at`), a tag too.
+fn body_from(
+    line: &str,
+    shared: Option<&std::ops::Range<usize>>,
+    known: &impl Fn(char, &str) -> bool,
+) -> Option<usize> {
+    let titled = |at: &std::ops::Range<usize>| {
+        Some(at) != shared && matches!(tag(&line[at.clone()], known), None | Some(('/', _)))
+    };
+    let first = spaced(line).into_iter().find(titled)?;
+    line[first.start..].find('\n').map(|end| first.start + end + 1)
 }
 
 /// A title longer than `most` characters cut with …, and asked whole first in the body.
@@ -324,9 +355,13 @@ pub(crate) fn cut_title(draft: &mut Draft, most: usize) {
 /// Where the tags of a line are, by the rules `parse` reads it with: what the box draws as
 /// understood.
 pub fn spans(line: &str, known: impl Fn(char, &str) -> bool) -> Vec<Span> {
-    let span = |range: std::ops::Range<usize>| tag(&line[range.clone()], &known).map(|(mark, _)| Span { range, mark });
+    let shared = shared_at(line, &known);
+    let span = |range: std::ops::Range<usize>| match shared.as_ref() == Some(&range) {
+        true => Some(Span { range, mark: '+' }),
+        false => tag(&line[range.clone()], &known).map(|(mark, _)| Span { range, mark }),
+    };
     // None in the body: it is read as text.
-    let head = body_start(line, &known).unwrap_or(line.len());
+    let head = body_from(line, shared.as_ref(), &known).unwrap_or(line.len());
     spaced(line).into_iter().filter(|word| word.start < head).filter_map(span).collect()
 }
 
@@ -356,6 +391,7 @@ pub fn parts(line: &str, task: &crate::tasks::Task) -> Vec<Part> {
         }
         '$' => task.skills.iter().any(|skill| same(skill, name)),
         '^' => !task.refs.is_empty(),
+        '+' => task.board.as_ref().is_some_and(|call| call.shared),
         _ => false,
     };
     let (mut parts, mut at) = (Vec::new(), 0);
@@ -403,7 +439,7 @@ fn knows<'a>(
     move |mark, name| {
         name.chars().count() <= MAX_TAG
             && match mark {
-                '>' | '%' => listed(mark, name),
+                '>' | '%' | '+' => listed(mark, name),
                 '@' => agent(&known.names, name).is_some(),
                 '$' => known.names.skill(name).is_some(),
                 '^' => pointed(name),

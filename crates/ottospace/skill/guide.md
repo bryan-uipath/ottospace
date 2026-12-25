@@ -11,7 +11,8 @@ those tools, see "No MCP?" at the end.
 ## Rules
 
 - **Start with `workspace`.** Pane ids come from it: your task's tabs and panes, each app, web or
-  terminal pane's grant, and other workspaces' app and web panes under `elsewhere`. Your task's
+  terminal pane's grant, and other workspaces' app and web panes under `elsewhere`.
+  One of several agents called on a task sees no pane another opened until all have answered. Your task's
   `project`, if any: its note's path and its other open tasks. Read the note when you need it.
 - **Take the user to a pane.** When asked, use `workspace` and, for web pages, `app_read`
   to find matches. Call `pane_focus` with one to eight distinct pane IDs. The user picks the

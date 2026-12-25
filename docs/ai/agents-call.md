@@ -32,9 +32,39 @@ designs. Built: the member, kept apart, the apart round's rules (`call`, `model/
   another tab is picked. A draft on the shown tab keeps the composer: the asking tab says `needs you`.
   An answer names the agent, its run and the ticket; Esc and Stop act on the shown tab's agent alone.
 - The new-task box says before ↵ who is called, the most turns, a worktree each, and `no builds` under 20 GB free.
+  With `+shared`, also that the agents see each other's terminals and pages, and `shared` in the cost.
   Its `@` picker is the mediator's: a pick changes no tag. A call needs a listed repository and this Mac; only the
   user's own line makes one. Else ↵ says why, and the line stays.
 - Four members' tabs in a narrow drawer drop their second line.
+
+
+## Apart: whose panes a member reaches
+
+The members share their task's workspace. While they work apart (until the mediator starts) each reaches the panes
+it opened and those the user has open, by the rules any task's agent has there. Another member's are refused, and
+the reply says why (`Model::apart`, `model/apart.rs`):
+
+- read or filmed: `capture`, `wait`, `pane_snapshot`, `pane_record_start`, `app_read`, `app_look`, every `web_*`;
+- typed into, closed, moved, split beside, focused; offered to the user by `pane_focus`;
+- listed: `workspace` leaves them out, the state gives their id and `withheld`;
+- a file or page another member has open opens again in a pane of the asker's own.
+
+A member sends no `key`, `sneak`, picker or unowned `new_tab`: they land wherever the user is. Nor does it name,
+hold, snooze or dismiss another agent of its call. The mediator's access is any task's, and once it starts the
+members' panes are open to all, as their posts are.
+
+**`+shared`** lifts it: `@bob @alice +shared why is login slow?`. It counts only in the user's own line in the
+new-task box, only on a line that calls agents, and only among the tags before the first word: in a sentence, in
+quotes or in the lines below it is text. No agent, client or setting can say it. Kept with the call, also one
+filed for later.
+
+What this does not stop, as members run as the same user:
+
+- a shell command that reads another's worktree, its commits, its session file or its dev server;
+- an agent that drops its pass: it is then any client of the socket (a guard against slips, no boundary);
+- `open_file` of a path in another's worktree;
+- the desktop: windows `app_open` opened, `windows`' titles;
+- a viewer of the user's that two members send to different lines.
 
 ## A member is a task
 

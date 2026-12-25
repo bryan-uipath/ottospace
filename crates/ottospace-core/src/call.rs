@@ -110,6 +110,9 @@ pub struct Call {
     /// The disk was nearly full at its start: members were told not to build.
     #[serde(default)]
     pub no_builds: bool,
+    /// The user's line said `+shared`: the members reach each other's panes (`Model::apart`).
+    #[serde(default)]
+    pub shared: bool,
     /// When its members were called, and when they were through or stopped (ms since 1970).
     #[serde(default)]
     pub began: u64,
@@ -127,6 +130,7 @@ impl Call {
             members,
             posts: Vec::new(),
             no_builds: false,
+            shared: false,
             began: 0,
             ended: None,
             answered: false,
@@ -182,7 +186,8 @@ impl Call {
             Phase::Paused => self.end(Phase::Paused, "stopped", self.began),
             // Not begun: only who it calls counts.
             Phase::Filed => {
-                *self = Self::new(self.members.drain(..).map(|m| Member::new(m.name, m.effort)).collect());
+                let members = self.members.drain(..).map(|m| Member::new(m.name, m.effort)).collect();
+                *self = Self { shared: self.shared, ..Self::new(members) };
             }
         }
     }
@@ -205,6 +210,7 @@ pub(crate) fn seen<S: serde::Serializer>(call: &Option<Call>, serializer: S) -> 
             "members": call.members.iter().map(seat).collect::<Vec<_>>(),
             "posts": call.said().count(),
             "no_builds": call.no_builds,
+            "shared": call.shared,
         })
     });
     seen.serialize(serializer)

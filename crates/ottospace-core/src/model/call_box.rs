@@ -20,8 +20,17 @@ impl Model {
     /// `draft`, read from the box's line, tags several agents to call. Not a quick note's, nor a routine's
     /// or an agent's line, which one agent writes.
     pub(super) fn box_calls(&self, draft: &Draft) -> bool {
+        draft.agents.len() > 1 && self.box_may_call()
+    }
+
+    fn box_may_call(&self) -> bool {
         let task = self.quick.is_none() && !self.compose_routine && self.compose_agent.is_none();
-        self.features.on(Feature::Calls) && draft.agents.len() > 1 && task
+        self.features.on(Feature::Calls) && task
+    }
+
+    /// Whether the box's line may say `+shared` (`compose::Draft::shared`): a call of the user's own words.
+    pub(super) fn box_shares(&self) -> bool {
+        self.box_may_call() && !self.compose_theirs
     }
 
     /// The call the box's line makes, as the box says it.
@@ -30,13 +39,15 @@ impl Model {
         let names: Vec<&str> = draft.agents.iter().map(|(name, _)| name.as_str()).collect();
         let mediator = draft.agent.as_deref().unwrap_or(self.default_agent());
         let agents = names.len() + 1;
+        let sees = if draft.shared { "; they see each other's terminals and pages" } else { "" };
+        let shared = if draft.shared { " · shared" } else { "" };
         let builds = if self.low_disk() { " · no builds" } else { "" };
         Some(BoxCall {
             steps: [
-                ("1 Apart", format!("{} each answer alone, in their own worktree", and(&names))),
+                ("1 Apart", format!("{} each answer alone, in their own worktree{sees}", and(&names))),
                 ("2 Answer", format!("{mediator} makes the change and gives you one answer")),
             ],
-            cost: format!("{agents} agents · up to {agents} turns, not 1{builds}"),
+            cost: format!("{agents} agents · up to {agents} turns, not 1{shared}{builds}"),
         })
     }
 
@@ -130,6 +141,64 @@ mod tests {
         let parts = crate::compose::parts(task.line.as_deref().unwrap(), task);
         let tags = parts.iter().filter(|part| matches!(part, crate::compose::Part::Tag { mark: '@', .. }));
         assert_eq!(tags.count(), 2);
+    }
+
+    #[test]
+    fn shared_among_the_tags_lets_the_agents_see_each_others_panes() {
+        let mut m = boxed("@bob @alice +Shared >app why is login slow?");
+        let call = m.compose_call().unwrap();
+        assert!(call.steps[0].1.ends_with("own worktree; they see each other's terminals and pages"), "{call:?}");
+        assert_eq!(call.cost, "3 agents · up to 3 turns, not 1 · shared");
+        assert!(m.compose_spans().iter().any(|span| span.mark == '+'));
+        enter(&mut m);
+        let task = m.tasks.get(1).unwrap();
+        assert!(task.title == "why is login slow?" && task.board.as_ref().unwrap().shared);
+        let parts = crate::compose::parts(task.line.as_deref().unwrap(), task);
+        assert!(parts.contains(&crate::compose::Part::Tag { mark: '+', word: "+Shared".into() }), "{parts:?}");
+    }
+
+    #[test]
+    fn shared_counts_only_in_the_users_own_call() {
+        for line in [
+            "@bob @alice >app fix it",
+            "@bob @alice >app fix it +shared",
+            "@bob @alice >app \"+shared\" fix it",
+            "@bob @alice >app fix it\n+shared",
+            "@bob @alice >app +sharedly fix it",
+        ] {
+            let mut m = boxed(line);
+            assert!(!m.compose_call().unwrap().cost.contains("shared"), "{line}");
+            assert!(m.compose_spans().iter().all(|span| span.mark != '+'), "{line}");
+            enter(&mut m);
+            assert!(!m.tasks.get(1).unwrap().board.as_ref().unwrap().shared, "{line}");
+        }
+        // One agent, or the flag off: as ever, a word of the title.
+        for (line, on) in [("@bob +shared >app fix it", true), ("@bob @alice +shared >app fix it", false)] {
+            let mut m = boxed(line);
+            m.features = m.features.with(Feature::Calls, on);
+            enter(&mut m);
+            assert_eq!(m.tasks.get(1).unwrap().title, "+shared fix it", "{line}");
+        }
+        // A client's words in the box, by the user's ↵; and a client's line.
+        let mut m = boxed("@bob @alice +shared >app fix it");
+        m.compose_theirs = true;
+        assert!(!m.compose_draft().unwrap().shared && m.compose_spans().iter().all(|span| span.mark != '+'));
+        assert!(enter(&mut m).is_empty() && m.tasks.list.is_empty());
+        let m = boxed("");
+        assert!(!m.draft_knowing("@bob @alice +shared fix it", &m.known, false).shared);
+    }
+
+    #[test]
+    fn a_shared_call_filed_for_later_stays_shared_and_is_consented_to() {
+        let mut m = boxed("@bob @alice +shared >app fix it");
+        m.update(Action::ComposeSubmit { open: false });
+        let task = m.tasks.get(1).unwrap();
+        let runs = crate::later::Runs::of(task);
+        let mut call = task.board.clone().unwrap();
+        call.restored(|_| true);
+        assert!(call.shared && runs.shared);
+        m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().shared = false;
+        assert_ne!(runs, crate::later::Runs::of(m.tasks.get(1).unwrap()));
     }
 
     #[test]

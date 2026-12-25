@@ -40,6 +40,9 @@ ottospace ctl '{"cmd":"state"}'
   `terminal_open`, or that the user set to See and act. A level the user picked holds for every
   client, with a pass or none: at See no `type`, `key`, `close`, `mouse_down`, `mouse_drag` or `scroll`; at Off no `capture` or `wait` either,
   and `"withheld":true` in the state.
+  Of several agents called on a task (`calls` flag), none reaches a pane another opened until all have answered:
+  refused ("another agent's of your call"), left out of `workspace`, and `{"id":4,"withheld":true}` in its state's `panes`.
+  `key`, `sneak`, `picker` and `new_tab` are refused it too.
 - **`focus` and `enter` on a pane in another tab switch the tab the user sees.**
 - **Other panes are not yours to read aloud.** With no pass, every reply includes the visible text of every
   terminal pane, which may show secrets. Use only the lines of panes you opened; do not quote

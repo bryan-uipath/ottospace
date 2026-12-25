@@ -424,6 +424,13 @@ pub struct AgentMode {
     /// unless the user picked a level.
     #[serde(skip)]
     pub terminals: BTreeMap<PaneId, TaskId>,
+    /// Every pane a task's agent opened, by the task: a call's members reach none of another's
+    /// while they work apart (`Model::apart`).
+    #[serde(skip)]
+    pub made: BTreeMap<PaneId, TaskId>,
+    /// The task whose agent's request the step runs.
+    #[serde(skip)]
+    pub asker: Option<TaskId>,
     /// Each web pane's first load: the address asked, and where it landed (a redirect's end), so
     /// the row of the call that asked still knows its pane (`Model::opened_pane`).
     #[serde(skip)]
@@ -452,6 +459,8 @@ impl Default for AgentMode {
             public_only: false,
             opened: BTreeMap::new(),
             terminals: BTreeMap::new(),
+            made: BTreeMap::new(),
+            asker: None,
             landed: BTreeMap::new(),
             using: BTreeMap::new(),
             stops: BTreeMap::new(),

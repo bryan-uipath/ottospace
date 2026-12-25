@@ -16,8 +16,8 @@ use ottospace_core::ax::{Frame, Node};
 
 use ottospace_core::model::Owner;
 use ottospace_core::model::desktop::Region;
-use ottospace_core::tasks::{Heading, State, TaskId};
-use ottospace_core::{Axis, Dir, PaneId, Section, Zone};
+use ottospace_core::tasks::{Caller, Heading, State, TaskId};
+use ottospace_core::{Axis, Dir, Model, PaneId, Section, Zone};
 use serde::Deserialize;
 
 use crate::pass::Pass;
@@ -1311,6 +1311,39 @@ pub fn region(region: Option<Side>, rect: Option<[f64; 4]>) -> Result<Option<Reg
         (Some(Side::Right), None) => Ok(Some(Region::Right)),
         (Some(Side::Full), None) => Ok(Some(Region::Full)),
         (None, None) => Ok(None),
+    }
+}
+
+/// Why a call's member may not send `request` while its call works apart (`Model::apart`); every other
+/// caller may. The requests that name a pane to read or type into ask `pane_access` where they are served.
+pub fn apart(request: &Request, caller: Caller, model: &Model) -> Result<(), String> {
+    match request {
+        // They land on whatever is on show, or open a pane that is nobody's.
+        Request::Key { .. }
+        | Request::Sneak
+        | Request::AxOverlay { .. }
+        | Request::AxTree { pane: None, .. }
+        | Request::NewTab
+        | Request::PaneTabNew
+        | Request::OpenApp { .. }
+        | Request::Picker { .. }
+        | Request::PickerQuery { .. }
+        | Request::PickerMove { .. }
+        | Request::PickerChoose { .. }
+        | Request::FocusDir { .. }
+        | Request::FocusCycle { .. }
+        | Request::Resize { .. }
+        | Request::Swap { .. } => model.apart_hands(caller),
+        Request::AxTree { pane: Some(pane), .. } | Request::Focus { pane } | Request::Enter { pane } => {
+            model.apart(*pane, caller)
+        }
+        Request::Fit { pane } => pane.or(model.focused).map_or(Ok(()), |pane| model.apart(pane, caller)),
+        Request::TaskSetState { id, .. }
+        | Request::TaskSnooze { id, .. }
+        | Request::TaskHold { id }
+        | Request::TaskDismiss { id }
+        | Request::TaskRename { id, .. } => model.apart_task(*id, caller),
+        _ => Ok(()),
     }
 }
 

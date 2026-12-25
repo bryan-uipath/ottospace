@@ -6854,6 +6854,7 @@ pub use spaces::{Glyph, HOME, HOME_TAB, Owner, Space};
 mod act;
 mod agent;
 pub mod agent_front;
+mod apart;
 mod ax_mode;
 pub mod btw;
 mod bug;
@@ -9551,7 +9552,13 @@ impl Model {
         let space_was = self.space().clone();
         let talk_was = self.talk_open_task();
         let ended = self.asks_ended();
+        let opener = sent.action.opener().filter(|_| origin != Origin::User).map(|task| (task, self.panes_were()));
+        self.agent.asker = opener.as_ref().map(|(task, _)| *task);
         let mut effects = self.step(sent);
+        self.agent.asker = None;
+        if let Some((task, were)) = opener {
+            self.panes_made(task, &were);
+        }
         self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
         self.settle_verdicts(&states, &mut effects);
         self.tasks.finished(&states, self.now);
@@ -10947,6 +10954,7 @@ impl Model {
                         return;
                     }
                 };
+                let shared = !called.is_empty() && self.compose_draft().is_some_and(|draft| draft.shared);
                 let line = self.compose_line().cloned().unwrap_or_default();
                 // Images only where the agent the line now names takes them (another `@agent` since
                 // the paste): else said, and dropped.
@@ -10988,7 +10996,7 @@ impl Model {
                     }
                     if !called.is_empty() {
                         // Never too many (`box_called`). Its place also when filed for later: its agents need it.
-                        let _ = self.call_file(id, called);
+                        let _ = self.call_file(id, called, shared);
                         if shares {
                             self.share_place(id);
                         }
@@ -14068,7 +14076,8 @@ impl Model {
     /// own, and a `^name` may be one it kept. A line from a client is read without them.
     fn draft_knowing(&self, line: &str, known: &compose::Known, captures: bool) -> Draft {
         // A `%worker` routes only the box's own line: in a client's it stays text, never dropped.
-        let listed = |mark: char, name: &str| (mark != '%' || captures) && self.tag_listed(mark, name);
+        // So does its `+shared`.
+        let listed = |mark: char, name: &str| (!matches!(mark, '%' | '+') || captures) && self.tag_listed(mark, name);
         let pointed = |name: &str| self.pointed(name, captures).is_some();
         compose::read(line, listed, pointed, &self.loaded(line, known, captures))
     }
@@ -16898,6 +16907,7 @@ impl Model {
         match mark {
             '>' => self.repo_named(name).is_some() || self.worker_alias(name),
             '%' => self.worker_named(name).is_some(),
+            '+' => self.box_shares(),
             _ => false,
         }
     }

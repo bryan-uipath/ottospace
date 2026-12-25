@@ -4204,6 +4204,23 @@ impl Workspace {
             // Its header names the program it runs, arguments and all.
             state["titles"].get_mut(id.to_string()).map(serde_json::Value::take);
         }
+        // Another member's panes, while its call works apart: that they are there, and no more.
+        for id in self.model.apart_panes(caller) {
+            let key = id.to_string();
+            state["titles"].get_mut(&key).map(serde_json::Value::take);
+            for shown in ["viewers", "explorers", "reviews"] {
+                if let Some(of) = state[shown].as_object_mut() {
+                    of.remove(&key);
+                }
+                if let Some(of) = state["state"][shown].as_object_mut() {
+                    of.remove(&key);
+                }
+            }
+            let panes = state["state"]["panes"].as_array_mut();
+            if let Some(pane) = panes.into_iter().flatten().find(|pane| pane["id"] == id) {
+                *pane = serde_json::json!({ "id": id, "withheld": true });
+            }
+        }
         // Each terminal's level as this task's agent has it: See in one another task's opened.
         if let Caller::Task(_) = caller {
             for id in self.terminals.keys() {
@@ -4233,6 +4250,10 @@ impl Workspace {
                 continue;
             }
             let caller = self.caller(pass.as_ref());
+            if let Err(why) = control::apart(&request, caller, &self.model) {
+                let _ = reply.send(control::error(&why));
+                continue;
+            }
             // A test's `"as":"user"`: the event is the user's, and nothing kept from a client applies.
             let sender = |by: &Option<control::By>| by.map_or(Origin::Socket, |control::By::User| Origin::User);
             // Keys go through GPUI's own dispatch, after this update: their handlers update `self`.
