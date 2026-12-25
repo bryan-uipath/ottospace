@@ -113,8 +113,8 @@ Design: [docs/ai/e2e-reliability.md](docs/ai/e2e-reliability.md).
   shared by every checkout) for the tests; it exits 2 on a taken slot, a locked screen or an e2e
   run started without it. `--wait` waits in line instead (smallest selection first; after 20
   minutes waiting, by arrival), one line saying for what. A pull request merges on the smoke set,
-  `scripts/e2e-for --smoke --run --wait --ci-size`, its summary pasted: main's run and the nightly
-  one catch the rest. For a risky change, drop `--smoke`.
+  `scripts/e2e-for --smoke --run --wait --ci-size`, its summary pasted: main's run
+  catches the rest. For a risky change, drop `--smoke`.
 - `OTTOSPACE_E2E_WINDOW=<w>x<h> cargo e2e -- <test>` runs one test at another window size.
 - `scripts/e2e-repeat 5 [filter]` runs the suite 5 times and tallies each test's failures,
   the slowest tests and the slowest waits (`--apps` for `cargo e2e-apps`, which takes the
@@ -330,10 +330,9 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
   prerelease's assets. Pull requests take none.
 - `.github/workflows/app-windows.yml`, by hand: `cargo e2e-apps`, or one test repeated.
 - `.github/workflows/hero.yml`, by hand or labelled `pr-hero`: whether a hosted runner can record hero demos.
-- `.github/workflows/reliability.yml`, nightly and by hand (`repeat`, `test`): `cargo e2e` and
+- `.github/workflows/reliability.yml`, by hand (`repeat`, `test`): `cargo e2e` and
   `cargo e2e-apps` five times each, tallied: each `cargo e2e` run on a runner of its own, then
-  tallied together; `cargo e2e-apps`' runs on one. The nightly run keeps the issue "Flaky tests", one it
-  opened (never one a person opened); a run by hand writes its body to the summary only.
+  tallied together; `cargo e2e-apps`' runs on one.
 - `.github/workflows/build-web.yml`, on pushes to `main` and on pull requests with the label
   `pr-build-web`: packages a build. On `main` it also tests the installer and publishes the
   `main-latest` prerelease. `osi install pr <n>` adds the label.
@@ -436,7 +435,7 @@ osi 8 and older update from them. Never delete them.
 ## The site
 
 `site/` is the static site at <https://bryan-uipath.github.io/ottospace/>: `index.html` (the
-landing page), `docs.html` (quickstart and reference) and `shots/` (screenshots of a test
-instance with made-up data). The home page is built, its outputs committed: change `site-src/`, run
-`site-src/build.sh`, then its checks ([site-src/NOTES.md](site-src/NOTES.md)). README is the same pitch in Markdown:
+landing page), `docs.html` (quickstart and reference) and `shots/` (README's pictures of the
+site's demos, taken by `node site-src/check/readme.mjs`). The home page is built, its outputs committed: change `site-src/`, run
+`site-src/build.sh`, then its checks ([site-src/NOTES.md](site-src/NOTES.md)). README is the same page in Markdown, section by section:
 when a claim changes in one, change the other.

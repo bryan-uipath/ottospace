@@ -10,14 +10,16 @@ use gpui::{
     AnyElement, Bounds, Context, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollWheelEvent, Window,
     actions, div, prelude::*, px, rgba,
 };
+use ottospace_core::applets::Part;
 use ottospace_core::ax::{Frame, Node};
 use ottospace_core::ax_mode::{self, Family};
 use ottospace_core::block::{self, Listed};
 use ottospace_core::capture::Source;
 use ottospace_core::model::comment::ScreenWindow;
+use ottospace_core::model::web::Page;
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::Pasted;
-use ottospace_core::{Action, Kind, Origin, bug, rules, theme};
+use ottospace_core::{Action, Kind, Origin, PaneId, bug, rules, theme};
 use ottospace_mac::guard::{Guard, Heard};
 use ottospace_mac::hotkey::{self, CommentKey};
 use ottospace_mac::{ax, on_screen as screen};
@@ -158,6 +160,8 @@ pub(crate) struct Comments {
     taking: bool,
     /// That picture (window id, PNG; none if it failed), for the take's `CommentShot`.
     preshot: Option<(u32, Option<Vec<u8>>)>,
+    /// What an app's page said is under the pointer, and its pane.
+    parts: Option<(PaneId, Vec<Part>)>,
 }
 
 impl Workspace {
@@ -362,7 +366,7 @@ impl Workspace {
                 }
                 (self.comments.last, self.comments.since) = (Some(at), 0);
                 let mut under = self.window_under(at, window, cx);
-                if let Some(under) = under.as_mut().filter(|_| self.read_due()) {
+                if let Some(under) = under.as_mut().filter(|_| !self.comment_designs() && self.read_due()) {
                     under.live = true;
                 }
                 Action::CommentPoint { at, window: under }
@@ -371,6 +375,8 @@ impl Workspace {
             Input::Key(Key::Up) => Action::CommentWiden,
             Input::Key(Key::Down) => Action::CommentNarrow,
             Input::Press(_) | Input::Release(_) => return,
+            // Design's is of ottospace's own window alone: no picture, no rules to ask again.
+            Input::Click(Click::Left) if self.comment_designs() => Action::CommentTake,
             Input::Click(Click::Left) => match self.own_outlined() {
                 Some(own) if std::env::var_os("OTTOSPACE_E2E").is_none() => return self.own_take(own, window, cx),
                 None if std::env::var_os("OTTOSPACE_E2E").is_none() => return self.sure_take(window, cx),
@@ -379,6 +385,11 @@ impl Workspace {
         };
         self.dispatch(action, Origin::User, window, cx);
         self.comment_drawn(cx);
+    }
+
+    /// Comment mode is Design's: another app's window is never marked `live`, so never read.
+    fn comment_designs(&self) -> bool {
+        self.model.comment.as_ref().is_some_and(|comment| comment.design.is_some())
     }
 
     /// Whether the window under the pointer is to be read again. A made-up one never moves.
@@ -658,9 +669,25 @@ impl Workspace {
         cx.notify();
     }
 
-    /// ottospace's own window's tree, from what it drew last: each pane (not an app's: that window
-    /// is its app's), a viewed file's rows or blocks on show and a terminal's rows, each with its
-    /// text, and the controls by id. `frame`: the window's, global points.
+    /// App pane `pane`'s page says what is under the pointer: something else, and it is looked at again.
+    pub(crate) fn comment_parts(&mut self, pane: PaneId, parts: &[Part], window: &Window, cx: &mut Context<Self>) {
+        if self.model.comment.is_none()
+            || self.comments.parts.as_ref().is_some_and(|(of, had)| *of == pane && had == parts)
+        {
+            return;
+        }
+        self.comments.parts = Some((pane, parts.to_vec()));
+        if self.comments.pressed.is_none()
+            && let Some(at) = self.comments.last.take()
+        {
+            self.comment_input(Input::At(at), window, cx);
+        }
+    }
+
+    /// ottospace's own window's tree, from what it drew last: each pane (not an app's window: that is
+    /// its app's), a page of the user's own apps by its elements under the pointer, a viewed file's rows
+    /// or blocks on show and a terminal's rows, each with its text, and the controls by id. `frame`: the
+    /// window's, global points.
     fn own_tree(&self, frame: Frame, window: &Window) -> Node {
         // Window points from the content's top left; the window's frame may hold a title bar above.
         let top = frame.h - f64::from(f32::from(window.viewport_size().height));
@@ -698,6 +725,20 @@ impl Workspace {
             let mut group = part("AXGroup", bounds, None, Some(format!("pane {id}")));
             group.title = name;
             parts.push(group);
+            if let Kind::Page { page: Page::App { id: app } } = &pane.kind
+                && let Some([x, y, w, h]) = self.web.applet_bounds(id).map(|b| rect(b).map(f64::from))
+                && let Some([px, py]) = self.comments.last
+            {
+                let page = Frame::new(frame.x + x, frame.y + top + y, w, h);
+                let covered = self
+                    .over_overlay(gpui::point(gpui::px((px - frame.x) as f32), gpui::px((py - frame.y - top) as f32)));
+                if page.contains(px, py) && !covered {
+                    // Asked what is there, for the next look (`comment_parts`).
+                    self.web.applet_run(id, &format!("window.__ottoAt?.({}, {})", px - page.x, py - page.y));
+                    let said = self.comments.parts.as_ref().filter(|(of, _)| *of == id);
+                    inside.extend(said.into_iter().flat_map(|(_, said)| said).filter_map(|p| p.node(app, id, &page)));
+                }
+            }
             let viewed = self.viewer_parts(id).into_iter().filter(|(_, b, _)| shows(b));
             inside.extend(viewed.map(|(role, b, text)| part(role, b, Some(text), None)));
             if let Some(terminal) = self.terminals.get(&id) {
@@ -715,7 +756,9 @@ impl Workspace {
                 }
             }
         }
-        for (id, b) in self.controls.drawn_with("") {
+        // An app's pane is no control round its page's parts: they would never be the one picked.
+        let page = self.comments.parts.as_ref().map(|(pane, _)| format!("pane:{pane}"));
+        for (id, b) in self.controls.drawn_with("").into_iter().filter(|(id, _)| page.as_ref() != Some(id)) {
             parts.push(part("AXButton", b, None, Some(format!("control {}", bug::control_id(&id)))));
         }
         parts.extend(inside);

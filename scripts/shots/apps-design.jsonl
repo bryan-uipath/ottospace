@@ -1,0 +1,30 @@
+# Design (`apps` flag): 💬 on the stand-up wheel, two changes said and drawn in its pane (the builder a
+# stand-in, `apps/bin/builder`), Before, and Keep.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps","OTTOSPACE_BUILDER":"{ROOT}/bin/builder"}}
+{"section":"apps"}
+{"until":"apps_bar.rows","len":2}
+{"cmd":"key","keys":"down","as":"user"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"apps_bar.ready","len":1}
+{"settle":1000}
+{"shot":"app"}
+{"click":"design:1"}
+{"until":"apps_bar.design.open","is":true}
+{"settle":500}
+{"shot":"open"}
+{"keys_typed":"Make the spin button square"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"apps_bar.design.making","is":true}
+{"keys_typed":"Ask who is up in the title"}
+{"shot":"making"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"apps_bar.design.steps","is":2}
+{"settle":1000}
+{"shot":"draft"}
+{"drag":{"rect":"apps_bar.design.rects.before"},"by":[0,0]}
+{"settle":1000}
+{"shot":"before"}
+{"cmd":"key","keys":"cmd-enter","as":"user"}
+{"until":"apps_bar.design.steps","is":0}
+{"settle":1000}
+{"shot":"kept"}
