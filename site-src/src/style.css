@@ -69,7 +69,7 @@ dt{font:500 20px/1.3 var(--display);letter-spacing:-.015em}dd{margin:6px 0 0;col
 /* ---- Agents over the city, as the app draws them ---- */
 .ag{position:absolute;left:0;top:0;width:0;height:0;color:var(--c)}
 .ag svg{position:absolute;left:-60px;top:-112px;width:120px;height:136px;overflow:visible}
-.ag .disc{position:absolute;left:-17px;top:-119px;width:34px;height:34px;border-radius:50%;border:2px solid var(--c);background:#0b0b12;color:#f4f4f6;font:500 13px/30px -apple-system,system-ui,sans-serif;text-align:center;box-shadow:0 0 14px -2px var(--c)}
+.ag .disc{position:absolute;left:-17px;top:-119px;width:34px;height:34px;border-radius:50%;border:{{BEACON_RING}}px solid var(--c);background:{{BEACON_GROUND}};color:{{BEACON_INK}};font:500 {{BEACON_LETTERS}}px/30px -apple-system,system-ui,sans-serif;text-align:center;box-shadow:0 0 {{BEACON_GLOW}}px -{{BEACON_GLOW_IN}}px var(--c)}
 .ag .name{position:absolute;left:26px;top:-112px;white-space:nowrap;font:500 13px/20px -apple-system,system-ui,sans-serif;padding:0 7px;border-radius:4px;background:#0b0b12f0;color:#e8e8ee}
 .ag.flip .name{left:auto;right:26px}.ag.need .name{background:#ffb900;color:#1a1200}
 .ag .dots{position:absolute;left:-9px;top:-132px;display:flex;gap:4px}.ag .dots i{width:4px;height:4px;border-radius:50%;background:#d4d4d8;animation:think 1.4s infinite}.ag .dots i:nth-child(2){animation-delay:.18s}.ag .dots i:nth-child(3){animation-delay:.36s}

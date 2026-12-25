@@ -34,7 +34,11 @@ const reach = `const ANSWERS='[data-card],[data-ask],.lane';let held=null;const 
 const fill = (s, m) => s.replace(/\{\{(\w+)\}\}/g, (all, k) => k in m ? m[k] : all);
 const page = fill(at(conv + 'page.html').replace(/<meta http-equiv[^>]*>/, ''), { NONCE: '', THEME: vars, MOCKUP_CSS: at(conv + 'mockup.css'), PAGE_CSS: at(conv + 'page.css') + src('chat.css'), TOOL_ICONS: tools, PAGE_JS: js + reach });
 
+// An agent's beacon, as the app draws it: `{{BEACON_RING}}`. `0.55` is `.55`, `0x0b0b12` is `#0b0b12`.
+const beacon = Object.fromEntries([...at('crates/ottospace-core/src/beacon.rs').matchAll(/^pub const (\w+): \w+ = ([\w.]+);/gm)].map(([, n, v]) => ['BEACON_' + n, v.startsWith('0x') ? '#' + v.slice(2) : String(Number(v)).replace(/^0\./, '.')]));
+const lit = p => fill(src(p), beacon).replace(/\{\{BEACON_\w+\}\}/, k => { throw Error('beacon.rs has no ' + k); });
+
 const rust = at('crates/ottospace-core/src/routines.rs'), css = rust.match(/const REPORT_CSS: &str = "([\s\S]*?)";/)[1].replace(/\\\n\s*/g, '');
 // The page, its scripts, and the demos (with the app's page in them), read when near.
-const out = { 'index.html': fill(src('page.html'), { VARS: vars, CSS: src('style.css'), SPRITE: sprite, ICON: inner(at('crates/ottospace/assets/icon.svg')) }), 'site.js': src('site.js'), 'city.js': read(join(here, 'city.js'), 'utf8'), 'panes.js': `const CHAT_PAGE = ${JSON.stringify(page)};\nconst REPORT_CSS = ${JSON.stringify(css)};\n` + src('demos.js') };
+const out = { 'index.html': fill(src('page.html'), { VARS: vars, CSS: lit('style.css'), SPRITE: sprite, ICON: inner(at('crates/ottospace/assets/icon.svg')) }), 'site.js': lit('site.js'), 'city.js': read(join(here, 'city.js'), 'utf8'), 'panes.js': `const CHAT_PAGE = ${JSON.stringify(page)};\nconst REPORT_CSS = ${JSON.stringify(css)};\n` + src('demos.js') };
 for (const [name, text] of Object.entries(out)) { writeFileSync(join(site, name), text); console.log(`${name} ${(text.length / 1024).toFixed(0)} KB`); }

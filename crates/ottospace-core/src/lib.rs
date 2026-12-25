@@ -12,6 +12,7 @@ pub mod awake;
 pub mod ax;
 pub mod ax_mode;
 pub mod ax_web;
+pub mod beacon;
 pub mod block;
 pub mod board;
 pub mod buffer;
