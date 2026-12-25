@@ -1,5 +1,6 @@
 # Routines' rows in a narrow sidebar, at 260 points (the default) and 200 (the least): one whose run works, a short
 # name, one changed since armed, a watch and an event; three `bypass`. Each keeps its ▶ (■) in the row.
+# In the same order on any day: `ci` and `docs-sweep` fire together, so go by name.
 {"cmd":"split","kind":"empty"}
 {"cmd":"section","section":"routines"}
 {"until":"routines_bar.rows","len":5}

@@ -248,23 +248,22 @@ impl Workspace {
                     let cron = matches!(routine.trigger, Trigger::Cron { .. });
                     // Ends in `…` once cut: its time long before the name, `changed` or `paused` only once the name
                     // is gone, so ▶ stays in the row.
-                    let cut = |text: String, color, shrink| {
-                        let mut cut = cut_text(text).text_xs().text_color(rgb(color));
-                        cut.style().flex_shrink = Some(shrink);
-                        cut
+                    let word = |text: String, color| cut_text(text).text_xs().text_color(rgb(color));
+                    let when = |text, color| {
+                        let mut when = word(text, color);
+                        when.style().flex_shrink = Some(1_000_000.);
+                        when
                     };
-                    let when = |text, color| cut(text, color, 1_000_000.);
-                    let word = |text: &str, color| cut(text.into(), color, 1.);
                     // Its latest run at work or needing you: its icon (the word on hover), `paused` before it.
                     let meta = match state {
                         Some(State::Running | State::NeedsYou) => {
                             let icon = last.map(|run| self.run_icon(run));
-                            let paused = paused.then(|| word("paused", theme::MUTED));
+                            let paused = paused.then(|| word("paused".into(), theme::MUTED));
                             div().min_w_0().flex().items_center().gap_1().children(paused).children(icon)
                         }
-                        _ if paused => word("paused", theme::MUTED),
+                        _ if paused => word("paused".into(), theme::MUTED),
                         // ◐ said in words: its next time would not fire.
-                        _ if armed == Armed::Changed && cron => word("changed", theme::WARNING),
+                        _ if armed == Armed::Changed && cron => word("changed".into(), theme::WARNING),
                         _ if self.model.routines.missed(routine) => {
                             when(format!("missed · {}", routine.when(now)), theme::WARNING)
                         }
@@ -302,10 +301,11 @@ impl Workspace {
                     let shown = !runs.is_empty() && self.model.routines.runs_open(&routine.name);
                     let fold = (!runs.is_empty()).then(|| ui::fold_mark(shown).text_color(rgb(theme::MUTED)));
                     let fold = div().flex_none().w(px(10.)).flex().items_center().children(fold);
-                    // A name asks for up to 56 points (`pr-tidy` beside `bypass`), and shrinks once the time is gone.
-                    let label = routine.label().to_string();
-                    let room = (label.chars().count() as f32 * 8.).min(56.);
-                    let mut label = cut_text(label).flex_grow().flex_basis(px(room));
+                    // A name asks for its own width, up to 56 points (`pr-tidy` beside `bypass`), then takes what is left.
+                    let label = gpui::SharedString::from(routine.label().to_string());
+                    let room = div().flex().max_w(px(56.)).pr(px(1.)).child(crate::Room(label.clone()));
+                    let label = div().absolute().inset_0().truncate().child(label);
+                    let mut label = div().relative().flex_grow().min_w_0().overflow_hidden().child(room).child(label);
                     label.style().flex_shrink = Some(1_000.);
                     let row = row.group("routine-row").child(arm).child(fold).child(label).children(bypass);
                     let (open, run, menu) = (routine.name.clone(), routine.name.clone(), routine.name.clone());
