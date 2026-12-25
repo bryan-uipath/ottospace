@@ -593,12 +593,20 @@ impl Model {
     /// ⌘⇧I: a page on the empty file `path`, typed into before the shell has read it.
     pub(super) fn idea_open(&mut self, path: String, stamp: Stamp, effects: &mut Vec<Effect>) {
         self.projects.ideas_dir = path.rsplit_once('/').map(|(dir, _)| dir.to_string());
+        self.text_open(path, "", stamp, true, effects);
+    }
+
+    /// A page beside the focused pane on the file `path` just made with `text`: the caret after it.
+    pub(crate) fn text_open(&mut self, path: String, text: &str, stamp: Stamp, idea: bool, effects: &mut Vec<Effect>) {
         // Never over words still held for a file of that name that went.
-        self.buffers.entry(path.clone()).or_insert_with(|| Doc { idea: true, ..Doc::new("", stamp) });
+        let doc = self.buffers.entry(path.clone()).or_insert_with(|| Doc { idea, ..Doc::new(text, stamp) });
+        let end = doc.buffer.text().len();
         let Some(id) = self.idea_view(path, Axis::Right, false, effects) else { return };
-        if self.vim
-            && let Some(view) = self.viewers.get_mut(&id)
-        {
+        let Some(view) = self.viewers.get_mut(&id) else { return };
+        if view.caret.is_some() {
+            view.caret = Some(Caret::at(end));
+        }
+        if self.vim {
             view.vim.get_or_insert_default().mode = Mode::Insert;
         }
     }

@@ -3621,6 +3621,17 @@ pub enum Action {
         path: String,
         stamp: crate::caret::Stamp,
     },
+    /// The Projects section's + (`projects::Add`), or New Project. Only the user's.
+    ProjectAdd {
+        add: crate::projects::Add,
+    },
+    /// The shell made `project` (an `area`): its folder, and its note (its real path, its `stamp`) with
+    /// `projects::first_note`. It is listed, and its note opens to type in.
+    ProjectMade {
+        area: bool,
+        project: crate::projects::Project,
+        stamp: crate::caret::Stamp,
+    },
     /// Every idea with words not saved yet is saved now: ottospace is about to quit. The shell's alone.
     IdeasSave,
     /// The settings name a calendar feed (`on`), and whether a meeting that starts alerts.
@@ -4251,6 +4262,8 @@ impl Action {
                 | Action::ChangesOpen { .. }
                 | Action::ProjectOpen { .. }
                 | Action::IdeaOpen { .. }
+                | Action::ProjectAdd { .. }
+                | Action::ProjectMade { .. }
                 | Action::RoutineRun { .. }
                 | Action::RoutineRunOpen { .. }
                 | Action::RoutineDiscuss { .. }
@@ -4356,6 +4369,8 @@ impl Action {
             | Action::TaskRename { .. }
             // So is a new worktree's branch.
             | Action::WorktreeEdit { .. }
+            // And a new project's name.
+            | Action::ProjectAdd { .. }
             | Action::WebNew { .. }
             | Action::WebAddressEdit { .. }
             // And the clone dialog's line.
@@ -4882,6 +4897,7 @@ impl Action {
             | Action::OpenDiff { .. }
             | Action::ProjectOpen { .. }
             | Action::IdeaOpen { .. }
+            | Action::ProjectMade { .. }
             | Action::IdeasSave
             | Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
@@ -5213,6 +5229,8 @@ impl Action {
             | Action::ChangesPr { .. }
             | Action::ProjectOpen { .. }
             | Action::IdeaOpen { .. }
+            | Action::ProjectAdd { .. }
+            | Action::ProjectMade { .. }
             | Action::IdeasSave
             | Action::CityCamera { .. }
             | Action::CityCard { .. }
@@ -6252,6 +6270,16 @@ pub enum Effect {
     /// The idea `file` was left with no words: remove it, only if it is empty still.
     IdeaDrop {
         file: String,
+    },
+    /// ⌘⇧I's page, from the section's +.
+    IdeaNew,
+    /// The user's choice of another notes folder: the system's picker, then `notes_dir`.
+    PickNotesFolder,
+    /// The user named a project (an `area`): make its folder `name` and its note, then `ProjectMade`.
+    ProjectMake {
+        area: bool,
+        name: String,
+        title: String,
     },
     /// Open `row`'s menu by keys, as its control's label does: only the shell knows where that is.
     MenuOpen {
@@ -8581,7 +8609,21 @@ impl Model {
             }
             // A project's note opens only by the user's hand: a client's open would put its path
             // in the state, which never gives one.
-            Action::ProjectOpen { .. } | Action::ProjectUnfold { .. } | Action::IdeaOpen { .. } => {
+            Action::ProjectOpen { .. }
+            | Action::ProjectUnfold { .. }
+            | Action::IdeaOpen { .. }
+            | Action::ProjectAdd { .. }
+            | Action::ProjectMade { .. } => Some(crate::projects::USERS_ALONE),
+            Action::FieldEdit { .. }
+            | Action::MarkSubmit
+            | Action::MarkType { .. }
+            | Action::MarkBackspace
+            | Action::MarkCancel
+            | Action::MarkLeave
+            | Action::MarkPrefix
+            | Action::MarkEdit { .. }
+                if matches!(self.mark_input, Some(MarkInput::Project { .. })) =>
+            {
                 Some(crate::projects::USERS_ALONE)
             }
             // A run starts an agent: the user's alone, as is arming one to fire by itself. ↵ on a row opens its run.
@@ -9445,6 +9487,7 @@ impl Model {
             | Action::TabEdit { .. }
             | Action::TaskRename { .. }
             | Action::WorktreeEdit { .. }
+            | Action::ProjectAdd { .. }
             // A click on a pane, an app's among them, or files dropped on one.
             | Action::Focus { .. }
             | Action::DoneBack { .. }
@@ -9617,6 +9660,7 @@ impl Model {
         self.settle_row_menu();
         self.settle_tab_name();
         self.settle_task_name();
+        self.settle_project_name();
         // The name's typing ended another way (a click elsewhere): the keyboard is not given back.
         if self.mark_input.is_none() {
             self.rename_over_talk = None;
@@ -10811,7 +10855,7 @@ impl Model {
             // To the field that has the keyboard: more than one can be open (the box's line
             // beside a note, a filter or a mark's name).
             Action::FieldEdit { edit } => match self.field().map(|(of, _)| of) {
-                Some("mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment") => {
+                Some("mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment") => {
                     if let Some(text) = self.mark_input.as_mut().and_then(MarkInput::text_mut) {
                         text.apply(edit);
                     }
@@ -12791,6 +12835,8 @@ impl Model {
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
             Action::IdeasSave => self.ideas_now(),
             Action::IdeaOpen { path, stamp } => self.idea_open(path, stamp, effects),
+            Action::ProjectAdd { add } => self.project_add(add, effects),
+            Action::ProjectMade { area, project, stamp } => self.project_made(area, project, stamp, effects),
             Action::RoutineRun { name } => self.routine_run(&name, effects),
             Action::RoutineView { name, notes, memory } => self.routine_view(&name, notes, memory, effects),
             Action::RoutineDiff { name } => self.routine_diff(&name, effects),
@@ -16914,6 +16960,7 @@ impl Model {
             Some(MarkInput::Tab { text, .. }) => return Some(("tab", text)),
             Some(MarkInput::Task { text, .. }) => return Some(("task", text)),
             Some(MarkInput::Worktree { text, .. }) => return Some(("worktree", text)),
+            Some(MarkInput::Project { text, .. }) => return Some(("project", text)),
             Some(MarkInput::Address { text, .. }) => return Some(("address", text)),
             Some(MarkInput::Comment { text, .. }) => return Some(("comment", text)),
             _ => {}
@@ -16949,6 +16996,10 @@ impl Model {
             },
             "worktree" => match &self.mark_input {
                 Some(MarkInput::Worktree { text, .. }) => Some(text),
+                _ => None,
+            },
+            "project" => match &self.mark_input {
+                Some(MarkInput::Project { text, .. }) => Some(text),
                 _ => None,
             },
             "workbook" => match &self.mark_input {
@@ -16989,6 +17040,7 @@ impl Model {
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Tab { .. })) => "tab",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Task { .. })) => "task",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Worktree { .. })) => "worktree",
+            Mode::Mark if matches!(self.mark_input, Some(MarkInput::Project { .. })) => "project",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Address { .. })) => "address",
             // The editor has its words.
             Mode::Mark if self.edits_comment() => return None,
@@ -18957,6 +19009,8 @@ mod tests {
         Action::RestoreProjects { .. },
         Action::ProjectOpen { .. },
         Action::IdeaOpen { .. },
+        Action::ProjectAdd { .. },
+        Action::ProjectMade { .. },
         Action::IdeasSave,
         Action::RoutineRun { .. },
         Action::RoutineRunOpen { .. },
@@ -19819,6 +19873,17 @@ mod tests {
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
             Action::ProjectOpen { path: "/p/a".into(), axis: Axis::Right },
             Action::IdeaOpen { path: "/p/raw/ideas/a.md".into(), stamp: None },
+            Action::ProjectAdd { add: crate::projects::Add::Project },
+            Action::ProjectMade {
+                area: false,
+                project: crate::projects::Project {
+                    path: "/p/a".into(),
+                    title: "A".into(),
+                    note: Some("/p/a/README.md".into()),
+                    modified: 0,
+                },
+                stamp: None,
+            },
             Action::IdeasSave,
             Action::SetCalendar { on: true, notify: true, links_only: false, hide_free: false, colors: Vec::new() },
             Action::CalendarRead { events: None, days: [0; calendar::DAYS], at: 0, held_from: 0 },
@@ -20997,9 +21062,11 @@ mod tests {
                         Some(rail::RAIL_USERS)
                     }
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
-                    Action::ProjectOpen { .. } | Action::ProjectUnfold { .. } | Action::IdeaOpen { .. } => {
-                        Some(crate::projects::USERS_ALONE)
-                    }
+                    Action::ProjectOpen { .. }
+                    | Action::ProjectUnfold { .. }
+                    | Action::IdeaOpen { .. }
+                    | Action::ProjectAdd { .. }
+                    | Action::ProjectMade { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
                     | Action::RoutineRunOpen { .. }
                     | Action::RoutineDiscuss { .. }
@@ -32176,9 +32243,11 @@ mod tests {
                         Some(rail::RAIL_USERS)
                     }
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
-                    Action::ProjectOpen { .. } | Action::ProjectUnfold { .. } | Action::IdeaOpen { .. } => {
-                        Some(crate::projects::USERS_ALONE)
-                    }
+                    Action::ProjectOpen { .. }
+                    | Action::ProjectUnfold { .. }
+                    | Action::IdeaOpen { .. }
+                    | Action::ProjectAdd { .. }
+                    | Action::ProjectMade { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
                     | Action::RoutineRunOpen { .. }
                     | Action::RoutineDiscuss { .. }

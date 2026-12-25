@@ -33,7 +33,7 @@ fn item_control(index: usize) -> String {
 fn dots_control(row: &MenuOf) -> Option<String> {
     match row {
         MenuOf::Space(id) => Some(format!("space-menu:{id}")),
-        MenuOf::ReposAdd => Some("bar:add".into()),
+        MenuOf::ReposAdd | MenuOf::ProjectsAdd => Some("bar:add".into()),
         MenuOf::RailTools => Some("rail:more".into()),
         MenuOf::Model(_) => Some("talk:talk-model".into()),
         MenuOf::Effort(_) => Some("talk:talk-effort".into()),

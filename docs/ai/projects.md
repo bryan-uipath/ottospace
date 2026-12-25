@@ -16,6 +16,8 @@ note") and its "Decided" note.
   switch between the two.
 - ottospace may read the notes. The user's own typed words may later be written into them;
   agent-written text never: it lives in ottospace's own folder and links to the note.
+- **Since (2026-12-25)**: ottospace makes a project's or area's folder and its `README.md`, when the user names one
+  (New project, New area). Only the title they typed is in it.
 - No MCP server: agents reach projects through the control socket, read-only.
 
 ## Assumptions (made here, not by the owner)

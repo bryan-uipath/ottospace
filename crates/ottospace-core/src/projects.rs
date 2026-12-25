@@ -23,7 +23,7 @@ const MAX_PLACED: usize = 2 * MAX_PROJECTS;
 /// `projects.json`'s largest size read: room for every kept path at its longest.
 pub const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 /// Why a client's open is refused: the note's path would be in the state.
-pub const USERS_ALONE: &str = "only the user opens a project";
+pub const USERS_ALONE: &str = "only the user opens or makes a project";
 
 /// A project not placed, not in the week's focus and not used for this long is quiet.
 pub const QUIET_AFTER_MS: u64 = 30 * crate::sessions::DAY_MS;
@@ -32,6 +32,33 @@ pub const FOLDERS: [&str; 3] = ["projects", "areas", "resources"];
 
 /// Where ideas are kept in the notes folder: made at the first one.
 pub const IDEAS: &str = "raw/ideas";
+
+/// The longest name typed for a new project, in characters.
+const MAX_NAME: usize = 80;
+
+/// What the section's + adds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Add {
+    /// A name is typed, and its folder and note are made (`Effect::ProjectMake`).
+    Project,
+    Area,
+    /// ⌘⇧I's page.
+    Idea,
+    /// Another notes folder, from the system's picker.
+    Folder,
+}
+
+/// The folder of a project called `title`: `Offline sync!` → `offline-sync`. None: no tag (`#offline-sync`).
+fn folder_of(title: &str) -> Option<String> {
+    let plain: String = title.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
+    let name = plain.split('-').filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-");
+    Some(name).filter(|name| crate::compose::taggable('#', name))
+}
+
+/// A new project's note.
+pub fn first_note(title: &str) -> String {
+    format!("# {title}\n\n")
+}
 
 /// A heading of the section, in its order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -467,6 +494,75 @@ impl crate::model::Model {
         self.focus.area_of(Some(crate::focus::project_name(&project.path)), None).is_some()
     }
 
+    /// The section's +, or New Project: the section shows, with a field for the name; or the shell makes
+    /// an idea's page or asks for a folder.
+    pub(crate) fn project_add(&mut self, add: Add, effects: &mut Vec<crate::Effect>) {
+        if !self.projects.on {
+            return;
+        }
+        let area = match add {
+            Add::Project => false,
+            Add::Area => true,
+            Add::Idea => return effects.push(crate::Effect::IdeaNew),
+            Add::Folder => return effects.push(crate::Effect::PickNotesFolder),
+        };
+        if self.mark_input_may_start() {
+            if self.sidebar() != Some(crate::Section::Projects) {
+                self.act(crate::Action::ToggleSection { section: crate::Section::Projects }, effects);
+            }
+            let text = crate::edit::Field::new("", MAX_NAME);
+            self.mark_input = Some(crate::marks::MarkInput::Project { area, text });
+        }
+    }
+
+    /// ↵ on the name: the shell makes it. One no folder can have, or taken, stays to fix; an empty one ends it.
+    pub(crate) fn project_submit(&mut self, area: bool, title: &str, effects: &mut Vec<crate::Effect>) {
+        let title = title.trim().to_string();
+        let name = folder_of(&title);
+        let why = match &name {
+            _ if title.is_empty() => None,
+            None => Some("Start the name with a letter: tasks use it as a tag"),
+            // Tasks go by the name: one for both kinds.
+            Some(name) if self.project_named(name).is_some() => Some("There is a project or area of that name"),
+            Some(_) => None,
+        };
+        if let Some(why) = why {
+            return effects.push(crate::Effect::Notice { text: why.into() });
+        }
+        self.mark_input = None;
+        effects.extend(name.map(|name| crate::Effect::ProjectMake { area, name, title }));
+    }
+
+    /// The shell made a project: listed, unfolded, and its note open to type in.
+    pub(crate) fn project_made(
+        &mut self,
+        area: bool,
+        project: Project,
+        stamp: crate::caret::Stamp,
+        effects: &mut Vec<crate::Effect>,
+    ) {
+        let Some(note) = project.note.clone() else { return };
+        let (path, text) = (project.path.clone(), first_note(&project.title));
+        let list = if area { &mut self.projects.areas } else { &mut self.projects.listed };
+        list.retain(|p| p.path != path);
+        list.truncate(MAX_PROJECTS - 1);
+        list.push(project);
+        self.projects.turned.remove(&if area { Group::Areas } else { Group::Active });
+        self.projects.open.insert(path.clone());
+        self.projects.use_at(&path, self.now);
+        effects.push(crate::Effect::SaveProjects { kept: self.projects.kept() });
+        self.text_open(note, &text, stamp, false, effects);
+    }
+
+    /// The section closed under the name being typed: the typing ends.
+    pub(crate) fn settle_project_name(&mut self) {
+        if matches!(self.mark_input, Some(crate::marks::MarkInput::Project { .. }))
+            && self.sidebar() != Some(crate::Section::Projects)
+        {
+            self.mark_input = None;
+        }
+    }
+
     /// Unfolds a project, or folds it: list mode stays on its row, or goes to the project's when it is folded away.
     pub(crate) fn project_unfold(&mut self, path: &str) {
         let selected = self.list_row();
@@ -615,6 +711,77 @@ mod tests {
 
     fn order(projects: &Projects) -> Vec<&str> {
         projects.ordered().into_iter().map(|p| p.path.as_str()).collect()
+    }
+
+    #[test]
+    fn a_folder_is_named_as_a_tag_reads() {
+        let names = ["Offline sync!", "  Q3: goals / plan ", "Été", "2027 goals", "!!!", ""].map(folder_of);
+        let some = |name: &str| Some(name.to_string());
+        assert_eq!(names, [some("offline-sync"), some("q3-goals-plan"), some("été"), None, None, None]);
+    }
+
+    /// A model with a notes folder, nothing in it.
+    fn empty_notes() -> crate::Model {
+        let mut m = crate::Model::default();
+        let set = crate::Action::SetProjects { on: true, listed: vec![], areas: vec![], ideas: None };
+        m.update(set.sent_by(crate::Origin::System));
+        m
+    }
+
+    fn name_it(m: &mut crate::Model, name: &str) -> Vec<crate::Effect> {
+        use crate::edit::Edit;
+        m.update(crate::Action::FieldEdit { edit: Edit::SelectAll });
+        m.update(crate::Action::FieldEdit { edit: Edit::Insert(name.into()) });
+        m.update(crate::Action::MarkSubmit)
+    }
+
+    #[test]
+    fn a_name_typed_makes_a_project_and_its_note_opens_to_type_in() {
+        use crate::{Action, Effect, Origin, Section};
+        let mut m = empty_notes();
+        m.update(Action::ProjectAdd { add: Add::Project });
+        assert_eq!((m.sidebar(), m.field().map(|(of, _)| of)), (Some(Section::Projects), Some("project")));
+        assert!(m.field_hidden(), "a title is never in the state");
+        // One no task could name stays to fix.
+        let said = name_it(&mut m, "2027");
+        assert!(matches!(&said[..], [Effect::Notice { .. }]) && m.mark_input.is_some(), "{said:?}");
+        let make = Effect::ProjectMake { area: false, name: "offline-sync".into(), title: "Offline sync".into() };
+        assert!(name_it(&mut m, " Offline sync ").contains(&make) && m.mark_input.is_none());
+        let note = "/n/projects/offline-sync/README.md";
+        let made = Project { note: Some(note.into()), ..project("/n/projects/offline-sync", "Offline sync", 1) };
+        m.update(Action::ProjectMade { area: false, project: made, stamp: Some([1, 0, 1]) });
+        let view = &m.viewers[&m.focused.unwrap()];
+        let end = first_note("Offline sync").len();
+        assert_eq!((view.file.as_deref(), view.caret.as_ref().map(|c| c.head)), (Some(note), Some(end)));
+        assert!(m.projects.open.contains("/n/projects/offline-sync"));
+        // An area of that name is refused: a task's tag is of one of them.
+        m.update(Action::ProjectAdd { add: Add::Area });
+        assert!(matches!(&name_it(&mut m, "offline sync")[..], [Effect::Notice { .. }]) && m.mark_input.is_some());
+        // The section closed: so is the field. Nothing typed makes nothing.
+        m.update(Action::ToggleSection { section: Section::Projects });
+        assert!(m.mark_input.is_none());
+        m.update(Action::ProjectAdd { add: Add::Area });
+        assert!(m.update(Action::MarkSubmit).is_empty() && m.mark_input.is_none());
+        // A client starts none, nor types or keeps one.
+        m.update(Action::ProjectAdd { add: Add::Area }.sent_by(Origin::Socket));
+        assert!(m.mark_input.is_none());
+        m.update(Action::ProjectAdd { add: Add::Project });
+        assert!(m.update(Action::MarkSubmit.sent_by(Origin::Socket)).is_empty() && m.mark_input.is_some());
+    }
+
+    #[test]
+    fn the_plus_offers_a_project_an_area_an_idea_and_a_folder() {
+        use crate::row_menu::MenuOf;
+        use crate::{Action, Effect};
+        let mut m = empty_notes();
+        m.update(Action::ToggleSection { section: crate::Section::Projects });
+        for (at, effect) in [(2, Effect::IdeaNew), (3, Effect::PickNotesFolder)] {
+            m.update(Action::RowMenu { row: MenuOf::ProjectsAdd, dots: None, keys: false });
+            assert_eq!(m.update(Action::RowMenuChoose { index: Some(at) }), [effect]);
+        }
+        m.update(Action::RowMenu { row: MenuOf::ProjectsAdd, dots: None, keys: false });
+        m.update(Action::RowMenuChoose { index: Some(1) });
+        assert!(matches!(m.mark_input, Some(crate::marks::MarkInput::Project { area: true, .. })));
     }
 
     #[test]

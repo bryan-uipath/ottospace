@@ -12,7 +12,8 @@ use std::time::UNIX_EPOCH;
 use gpui::{
     AnyElement, AnyView, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*, px,
 };
-use ottospace_core::projects::{self, FOLDERS, Group, MAX_ENTRIES, MAX_NOTE_BYTES, MAX_PROJECTS, Project};
+use ottospace_core::marks::MarkInput;
+use ottospace_core::projects::{self, Add, FOLDERS, Group, MAX_ENTRIES, MAX_NOTE_BYTES, MAX_PROJECTS, Project};
 use ottospace_core::tasks::{Group as State, TaskId};
 use ottospace_core::{Action, Origin, Section, theme};
 
@@ -133,6 +134,110 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The project (an `area`) the user named: its folder and note made in the notes, and the note open.
+    pub(crate) fn make_project(
+        &mut self,
+        area: bool,
+        name: &str,
+        title: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((dir, _)) = config::notes_dir() else { return };
+        match new_project(&dir.join(if area { "areas" } else { "projects" }).join(name), title) {
+            Ok((project, stamp)) => {
+                self.dispatch(Action::ProjectMade { area, project, stamp }, self.input, window, cx);
+                // A read begun before it was made does not list it.
+                self.projects.last = None;
+            }
+            Err(why) if why.kind() == std::io::ErrorKind::AlreadyExists => {
+                self.error = Some("There is a folder of that name in your notes already".into());
+            }
+            Err(why) => self.error = Some(format!("Not made: {why}")),
+        }
+        cx.notify();
+    }
+
+    /// Notes folder…: the system's folder picker, then a question if the folder lacks any of `FOLDERS`.
+    /// The user's alone. Not in a test run (it counts the ask): nothing could answer the panel.
+    pub(crate) fn pick_notes(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.input != Origin::User {
+            return;
+        }
+        if std::env::var_os("OTTOSPACE_E2E").is_some() {
+            self.folder_picks += 1;
+            return;
+        }
+        let options =
+            gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Use".into()) };
+        let chosen = cx.prompt_for_paths(options);
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else { return };
+            let Some(dir) = paths.into_iter().next() else { return };
+            let lacks: Vec<&str> = FOLDERS.into_iter().filter(|name| !dir.join(name).is_dir()).collect();
+            if !lacks.is_empty() {
+                let detail = format!("It gets the folders it lacks: {}. Nothing in it changes.", lacks.join(", "));
+                let asked = cx.update(|window, cx| {
+                    let answers = ["Use Folder", "Cancel"];
+                    window.prompt(gpui::PromptLevel::Info, "Keep your notes here?", Some(&detail), &answers, cx)
+                });
+                let Ok(asked) = asked else { return };
+                if asked.await != Ok(0) {
+                    return;
+                }
+            }
+            let _ = this.update_in(cx, |this, window, cx| this.use_notes(&dir, window, cx));
+        })
+        .detach();
+    }
+
+    /// `notes_dir` in the settings set to `dir`; the section reads it at the next tick.
+    fn use_notes(&mut self, dir: &Path, window: &Window, cx: &mut Context<Self>) {
+        let named = dir.to_str().map(|dir| short(dir, &config::user_home()));
+        let saved = named.ok_or("its name is not text".to_string());
+        match saved.and_then(|dir| config::save_value("notes_dir", &dir.into())) {
+            Ok(()) => self.read_settings_now(true, window, cx),
+            Err(why) => self.broke(format!("{}{why}", Self::NOT_WRITTEN)),
+        }
+        cx.notify();
+    }
+
+    /// The section with nothing in it: what it is for, and each way to start.
+    fn projects_empty(&self, cx: &mut Context<Self>) -> AnyElement {
+        let say = |text: &'static str| div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(text);
+        let rows = [
+            ("project", "New project", None, Add::Project),
+            ("idea", "Jot an idea", Some("⌘⇧I"), Add::Idea),
+            ("folder", "Use my notes folder…", None, Add::Folder),
+        ];
+        let row = |(id, label, key, add): (&'static str, &'static str, Option<&'static str>, Add)| {
+            sidebar_row(SharedString::from(format!("projects-empty-{id}")), false)
+                .child(gpui::svg().path("icons/plus.svg").size(px(12.)).flex_none().text_color(rgb(theme::PRIMARY)))
+                .child(div().flex_1().child(label))
+                .children(key.map(row_meta))
+                .child(self.controls.mark(format!("projects-empty:{id}")))
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.row_menu_act(Action::ProjectAdd { add }, window, cx)),
+                )
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(say("A project keeps a note and its tasks together. An area is one with no end.").pb_1())
+            .children(rows.map(row))
+            .child(say("Each is a folder of Markdown on this Mac, yours to edit anywhere.").pt_1())
+            .into_any_element()
+    }
+
+    /// The new project's or area's name as it is typed, over the list.
+    fn project_name_field(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Some(MarkInput::Project { area, .. }) = &self.model.mark_input else { return None };
+        let field = self.render_field(if *area { "Area name" } else { "Project name" }, cx);
+        let line = div().flex_none().mb_1().px_2().py_0p5().rounded_md().border_1();
+        Some(line.border_color(rgb(theme::MARK)).text_size(px(13.)).child(field).into_any_element())
+    }
+
     /// What a click on the row at `path` does: an idea opens, a project or area unfolds.
     pub(crate) fn project_click(&self, path: String, down: bool) -> Action {
         let axis = if down { ottospace_core::Axis::Down } else { ottospace_core::Axis::Right };
@@ -154,12 +259,13 @@ impl Workspace {
         let headings = self.model.project_headings();
         // By place, as `at`.
         let counts = self.model.project_rows();
-        let hint = match (&self.projects.trouble, headings.is_empty()) {
-            (Some(why), _) => Some((why.clone(), theme::ERROR)),
-            (None, true) => Some(("No projects yet".into(), theme::MUTED)),
-            _ => None,
+        let typed = self.project_name_field(cx);
+        let hint = match &self.projects.trouble {
+            Some(why) => {
+                Some(div().px_2().text_xs().text_color(rgb(theme::ERROR)).child(why.clone()).into_any_element())
+            }
+            None => (headings.is_empty() && typed.is_none()).then(|| self.projects_empty(cx)),
         };
-        let hint = hint.map(|(text, color)| div().px_2().text_xs().text_color(rgb(color)).child(text));
         let carried = self.model.reorder().filter(|_| cx.has_active_drag()).and_then(|reorder| match &reorder.item {
             ReorderItem::Project { path } => Some((path.clone(), reorder.to)),
             _ => None,
@@ -232,7 +338,7 @@ impl Workspace {
             ReorderItem::Project { .. } => this.reorder_released(dragged, window, cx),
             _ => this.reorder_cancel(window, cx),
         }));
-        let list = list.track_scroll(&self.list_scroll).children(hint).children(children);
+        let list = list.track_scroll(&self.list_scroll).children(typed).children(hint).children(children);
         self.bars.tracked("projects", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
     }
 
@@ -444,6 +550,34 @@ fn new_page(dir: &Path, at: u64, offset: i64) -> std::io::Result<(String, ottosp
     Err(std::io::ErrorKind::AlreadyExists.into())
 }
 
+/// The folder `path` made for a project called `title`, never over one there, and its `README.md`: as the
+/// section reads it, its note by its real path; and the note's stamp.
+fn new_project(path: &Path, title: &str) -> std::io::Result<(Project, ottospace_core::caret::Stamp)> {
+    fs::create_dir(path)?;
+    let note = path.join("README.md");
+    let made = || {
+        fs::write(&note, projects::first_note(title))?;
+        let meta = fs::metadata(&note)?;
+        let text = |path: &Path| path.to_str().map(str::to_string).ok_or(std::io::ErrorKind::InvalidFilename);
+        let (path, note) = (text(path)?, text(&note.canonicalize()?)?);
+        let project = Project { path, title: title.to_string(), note: Some(note), modified: ms(&meta) };
+        Ok((project, crate::editing::stamp_of(&meta)))
+    };
+    // Half made (a full disk): nothing left to be in the way of the next try.
+    made().inspect_err(|_| {
+        let _ = fs::remove_file(&note);
+        let _ = fs::remove_dir(path);
+    })
+}
+
+/// `dir` as the settings name it: under `home`, `~/notes`.
+fn short(dir: &str, home: &str) -> String {
+    match dir.strip_prefix(home).filter(|rest| !home.is_empty() && rest.starts_with('/')) {
+        Some(rest) => format!("~{rest}"),
+        None => dir.to_string(),
+    }
+}
+
 /// `file` removed if it has no words. Moved aside first and looked at there, so words another program
 /// just wrote are put back, not lost.
 pub(crate) fn drop_empty(file: &Path) {
@@ -535,6 +669,24 @@ mod tests {
         assert!(listed.iter().all(|p| p.modified > 0));
         assert_eq!(listed[2].modified, 2_208_988_800_000);
         assert_eq!(read(&dir.join("none")), []);
+    }
+
+    #[test]
+    fn a_new_project_is_a_folder_with_its_note_and_never_over_one_there() {
+        let scratch = Scratch::dir(&format!("ottospace-new-project-{}", std::process::id()));
+        let dir: &Path = scratch.as_ref();
+        let (made, stamp) = new_project(&dir.join("offline-sync"), "Offline sync!").unwrap();
+        assert_eq!(fs::read_to_string(dir.join("offline-sync/README.md")).unwrap(), "# Offline sync!\n\n");
+        // As the next read lists it.
+        let read = read(dir);
+        assert_eq!((read.len(), &read[0].path, &read[0].title), (1, &made.path, &made.title));
+        assert!(stamp.is_some() && made.note.is_some_and(|note| note.ends_with("offline-sync/README.md")));
+        // One there, with words of the user's: refused, and left as it is.
+        fs::write(dir.join("offline-sync/README.md"), "mine").unwrap();
+        let again = new_project(&dir.join("offline-sync"), "Offline sync").unwrap_err();
+        assert_eq!(again.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(dir.join("offline-sync/README.md")).unwrap(), "mine");
+        assert_eq!((short("/u/me/notes", "/u/me"), short("/u/meg", "/u/me")), ("~/notes".into(), "/u/meg".into()));
     }
 
     #[test]
