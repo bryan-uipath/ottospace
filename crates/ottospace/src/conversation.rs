@@ -1152,10 +1152,12 @@ impl Workspace {
     }
 
     /// The page painted `card`, and shows: the one gate a key, a label and a client's test pass. Not one
-    /// that came since its last paint (as ⌃G's editor closed over it), nor another run's of the same ticket.
+    /// that came since its last paint (as ⌃G's editor closed over it), nor another run's of the same ticket,
+    /// nor one opened whole (`s`) and painted only cut.
     pub(crate) fn card_drawn(&self, card: &CardId) -> bool {
         let footed = self.model.talk_lane().is_some_and(|lane| self.chat_page_footed(&lane));
-        footed && self.drawer.page.borrow().drawn_card() == Some(card)
+        let look = self.model.chat(&card.of).and_then(|chat| chat.card_look());
+        footed && look.is_some_and(|look| look.0 == *card && self.drawer.page.borrow().drawn_card() == Some(&look))
     }
 
     /// The card on show the user saw: what a control's label or a client's test presses.
@@ -1173,8 +1175,9 @@ impl Workspace {
         if event.is_held && key == "enter" && (chat.form().is_some() || self.model.mention_holds()) {
             return cx.stop_propagation();
         }
+        let held = event.is_held || ottospace_mac::window::key_repeating();
         // Esc held: one press. Its repeat would back out of a sub-agent, then stop the turn.
-        if key == "escape" && (event.is_held || ottospace_mac::window::key_repeating()) {
+        if key == "escape" && held {
             return cx.stop_propagation();
         }
         // Text selected in the transcript: Esc clears it, before it stops a turn.
@@ -1194,6 +1197,8 @@ impl Workspace {
         // A feature that is off has no key: ⌘⇧K goes on to its binding without `side_questions`.
         let what = match what {
             Key::Act(action) if self.model.disabled(&action).is_some() => Key::Pass,
+            // Held: one answer, never the next card's too. The question's cursor and tabs go on.
+            Key::Act(action) if action.card().is_some() && !action.repeats() && held => Key::Swallow,
             // A card not drawn takes no answer: nobody saw what it asks. Esc still leaves, or stops the turn.
             Key::Act(action) if action.card().is_some_and(|card| !self.card_drawn(card)) => {
                 if key == "escape" {

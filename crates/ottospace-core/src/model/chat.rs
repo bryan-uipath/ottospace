@@ -174,6 +174,11 @@ impl Chat {
         Some(CardId { of: self.subject.clone(), run: self.run, ticket })
     }
 
+    /// The card shown, and whether a cut request was opened whole (`TalkExpand`): another picture.
+    pub fn card_look(&self) -> Option<(CardId, bool)> {
+        self.card_shown().zip(self.transcript.cards.front().map(|card| card.cut && card.expanded))
+    }
+
     /// True if `ticket` is the card shown: an answer or Show all is for what the user saw.
     pub fn front_is(&self, ticket: u64) -> bool {
         self.transcript.cards.front().is_some_and(|card| card.ticket == ticket)
@@ -5111,6 +5116,25 @@ pub(in crate::model) mod tests {
         assert!(m.talk.as_ref().is_some_and(|talk| !talk.keys), "idle: Esc leaves to the workspace");
     }
 
+    /// A held key goes on through a question's rows and tabs, and answers nothing.
+    #[test]
+    fn only_a_questions_cursor_and_tabs_repeat() {
+        let card = super::CardId { of: Subject::Task(1), run: 0, ticket: 1 };
+        let repeats = |key: &str| {
+            let held = |what| matches!(what, Key::Act(action) if action.repeats());
+            (
+                held(super::ask_key(key, Default::default(), &card, false)),
+                held(super::key(key, Default::default(), Some(&card))),
+            )
+        };
+        for go in ["up", "down", "j", "k", "tab"] {
+            assert_eq!(repeats(go), (true, false), "{go}");
+        }
+        for once in ["enter", "space", "1", "escape", "a", "d", "s", "m"] {
+            assert_eq!(repeats(once), (false, false), "{once}");
+        }
+    }
+
     /// A card blocks its own conversation's composer only; answers go to the one shown; a cut
     /// card is not allowed until opened; a Deny may carry the user's words.
     #[test]
@@ -5137,13 +5161,18 @@ pub(in crate::model) mod tests {
         assert_eq!(m.update(Action::TalkAnswer { card: m.card_id(&one, 1), allow: true }.sent_by(Origin::Socket)), []);
         // Show all and Allow for another card than the one shown do nothing.
         assert_eq!(m.update(Action::TalkExpand { card: m.card_id(&one, 2) }), []);
-        assert!(m.chat(&one).is_some_and(|chat| !chat.transcript.cards[0].expanded));
+        // Opened whole, a key waits for its paint; one never cut is drawn whole already (below).
+        let look = |m: &Model| m.chat(&one).and_then(super::Chat::card_look);
+        assert_eq!(look(&m), Some((m.card_id(&one, 1), false)));
         m.update(Action::TalkExpand { card: m.card_id(&one, 1) });
+        assert_eq!(look(&m), Some((m.card_id(&one, 1), true)));
         let allowed = Effect::AgentAnswer { task: one.clone(), ticket: 1, allow: true, message: None };
         assert_eq!(m.update(Action::TalkAnswer { card: m.card_id(&one, 1), allow: true }), [allowed]);
         assert_eq!(m.update(Action::TalkAnswer { card: m.card_id(&one, 1), allow: true }), [], "answered once");
         typed(&mut m, "half a thought");
         events(&mut m, &one, vec![card(2, false)]);
+        m.update(Action::TalkExpand { card: m.card_id(&one, 2) });
+        assert_eq!(m.chat(&one).and_then(super::Chat::card_look), Some((m.card_id(&one, 2), false)));
         m.update(Action::TalkDenyNote { card: m.card_id(&one, 2) });
         assert!(m.talk_typing());
         typed(&mut m, "use git diff");
