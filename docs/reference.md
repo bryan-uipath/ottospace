@@ -213,7 +213,7 @@ a click that would put it aside waits too.
 | Esc | Closes the dropdown. With no dropdown open: closes the box |
 | `+ file` | The system's file picker: what is chosen goes into the line as `/path` words |
 | ⌘⇧M, or + then Snapshot | Mark up a pane for the task: the box tucks away, the pane in use freezes, and you circle (drag), box (⇧-drag), draw (⌥-drag) or comment (click) on it, the [capture key](#capture)'s way; a click on another pane takes it too. ↵ is the box again with each capture as a pill (the part marked, cropped); × on a pill drops it; Esc comes back with nothing of that round. The pictures and the text under the marks go into the task's brief as untrusted context. In the quick note too |
-| Comment button (top bar, or the new-task box's 💬), or Tasks › Comment on Any Window | Point at any window on screen, hosted or not, ottospace's own too (a viewed file's line or paragraph, a terminal's row, a control); its accessibility block under the pointer is outlined. ↑ widens it, ↓ narrows it, a scroll scrolls the window under the pointer, a click takes it as the new-task box's pill (its picture and its text, untrusted context in the brief); where no block fits, drag a box: it is taken instead, cut to the window it began on; Esc or a right click ends. Windows a rule ignores are never taken. Over an Electron or Chromium app (Slack) it turns that app's accessibility mode on while the mode lasts, and reads the window again once its tree fills |
+| Comment button (top bar, or the new-task box's 💬), or Tasks › Comment on Any Window | Point at any window on screen, hosted or not, ottospace's own too (a viewed file's line or paragraph, a terminal's row, a control, an element of one of your apps' pages: its file and selector go with it); its accessibility block under the pointer is outlined. ↑ widens it, ↓ narrows it, a scroll scrolls the window under the pointer, a click takes it as the new-task box's pill (its picture and its text, untrusted context in the brief); where no block fits, drag a box: it is taken instead, cut to the window it began on; Esc or a right click ends. Windows a rule ignores are never taken. Over an Electron or Chromium app (Slack) it turns that app's accessibility mode on while the mode lasts, and reads the window again once its tree fills |
 | 💬 in a conversation's composer | Where its agent takes images: comment mode as above, for that conversation. A click takes the block, or a drag its box, into the message being written as a Comment chip: the window's picture with the block boxed, sent with a note (the app, its bundle and pid, the window's title, the block's place and the accessibility tree's text under it), fenced as untrusted. ↵ waits until its chip shows. None while pictures are off (`capture.keep_images`) |
 | ⌥⌘N, or `new worktree` / `this checkout`, `new workspace` / `this workspace` | Where the task goes, when the box offers a choice (below): a new worktree, or with none to offer a new workspace in the same folder (the default); or the workspace you are in, in its checkout |
 | ⌥-click on a tab or a pane | Puts its `^reference` into the line. The tab is not selected, the pane not focused. While ⌥ is held the tab or pane under the pointer is outlined |
@@ -1389,7 +1389,7 @@ else the first pane there showing a file or page. An agent's several summaries s
   drag selects, ⇧-click extends, a double-click selects a word, a triple-click a line. ←→ a
   character, ↑↓ a line, ⌥ a word, ⌘ the line's or the file's ends; ⇧ extends. ⌘A selects all, ⌘C
   copies, Esc clears. The view follows it. A long line goes on in the next
-  rows, under its own indent (`editor.wrap`: at the edge, at a column, or off): ↑↓ go by rows, vim's `j` `k` by lines, `gj` `gk` by rows; off, the view follows the caret sideways and a swipe scrolls it. Scrolling leaves the caret where it is: once out of sight, a faint glow at
+  rows, under its own indent (`editor.wrap`: at the edge, at a column, or off; ⌥Z turns it in every file and diff until turned again): ↑↓ go by rows, vim's `j` `k` by lines, `gj` `gk` by rows; off, the view follows the caret sideways and a swipe scrolls it. Scrolling leaves the caret where it is: once out of sight, a faint glow at
   the top or bottom edge says which way, and the next move or edit brings it back, a row clear of the edge (or of a foot). The caret glides to where a move or a click puts it and a key's scroll
   eases, on one damped spring: a move lands past its place by under 4% of its distance (a page's
   shows, a line's does not), and a new key only moves its target, the motion bending; typing and a drag
@@ -1560,7 +1560,10 @@ says so.
   asks the workspace's agent for a tour: the few changes that matter most, each a stop with its words under its
   line; none is there: the new-task box holds the ask, its task to join this workspace. It waits until you start it (`gt` again); `]t` and `[t`
   go between stops, across files, `r` asks about one (⌘↵ sends it), Esc or `]t` past the last ends it. A stop
-  you answered stays as a comment; the rest go. Local objects only: a partial clone fetches nothing. Read when opened, again once
+  you answered stays as a comment; the rest go. A [code city](#code-city) of that checkout on show (a pane, or
+  the side rail's) goes along as you step: its camera glides to the stop's building, the stop's number on it, and
+  back to your view when the tour ends. Drag or zoom it and it stays where you put it until you start the tour again; a file with no
+  building moves nothing, and no city is opened for it. Local objects only: a partial clone fetches nothing. Read when opened, again once
   the pull request's base is known, and again when Review is chosen with the list on show. The state has its rows' kinds and counts, never a
   path or the base's name.
 - A city of a checkout lights its change from that base: added
@@ -1896,7 +1899,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `terminal.cell_width` | Each column is whole pixels wide, so every character is drawn alike. `round_up`: the font's width rounded up (airier; about 10% fewer columns at 12 points on a 1x display). `round_down`: rounded down (as many columns as before; letters closer, some touch) | `round_up` |
 | `editor.vim` | The file editor's keys are vim's: a file opens in Normal mode, `i` to type, Esc back | `false` |
 | `editor.relative_numbers` | Lines in the file editor are numbered from the caret's, which keeps its own number: `5j` lands on the line numbered 5. Diffs keep their numbers | `false` |
-| `editor.wrap` | Long lines in the file editor go on in the next row, under the line's own indent: `true`, at the pane's edge; a number, at that column (20 or more), or the edge if nearer; `false`, not at all, the view scrolling sideways. A diff's lines are never wrapped; a message's always are | `true` |
+| `editor.wrap` | Long lines in the file editor and in diffs go on in the next row, under the line's own indent: `true`, at the pane's edge; a number, at that column (20 or more), or the edge if nearer; `false`, not at all, the view scrolling sideways. ⌥Z turns it for all, until turned again; a message's lines always wrap, the side rail's diff's never | `true` |
 | `editor.ignore_whitespace` | Diffs start without changes of white space only; `gw` in one turns it for all | `false` |
 | `repos` | The repositories the Repos section lists, in its order: each a path, or `{"path": …, "pinned": true}`. Opt-in: the section's + (the folder you pick, or one inside a repository), a folder dropped on the section, and Add Folder to Repos (⌘⇧P: the focused terminal's folder, else the tab's task's) add one at the end, by its full path; a folder that is no repository is refused. The trash on a name takes it off; nothing on disk is touched. An entry that is a folder of repositories (older settings named folders to look in) lists them as one group, folded until you unfold it, removed whole; one of them added by itself leaves the group. `OTTOSPACE_REPOS` (`:` between directories) wins over it, and lists what they hold flat. At most 64 | none (before: `~/code`, `~/notes`) |
 | `tasks` | Where tasks are kept, one JSON file each. A relative path is inside `~/.ottospace` | `tasks` |
@@ -1971,7 +1974,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `city_layer` | How buildings are coloured; the city's layers button picks it too. Set a minimum count with `{"hotspots": 10}` (amber) or `{"fixes": 3}` (red). Other levels turn slate. Counts use the available past year of Git history. Fixes are estimated from commit subjects. Changes take precedence. Remove the setting to restore commit colours. | unset |
 | `city_folder_colors` | The code city's colours by folder name, over the built-in ones: `{"notes": "teal", "docs": "red"}`. A name is one folder's (case ignored), a colour `red`, `orange`, `yellow`, `green`, `teal`, `cyan`, `blue`, `indigo`, `violet`, `pink`, `brown` or `slate`. At most 64 | `docs`/`doc` green, `tests`/`test`/`__tests__`/`spec` violet, `e2e` pink, `src`/`lib` blue, `crates`/`packages`/`pkg` teal, `apps` cyan, `scripts`/`tools` slate, `assets` brown, `examples` yellow |
 | `theme` | The app's colours, with the `themes` flag on: `"ottospace"`, `"ottospace light"`, `"Dark Modern"`, `"Dracula"`, `"GitHub Light"`, or `{ "file": "~/themes/mine.json" }`, a VS Code colour theme's file (what it includes is read from its folder alone), or a theme of an extension installed in VS Code by its id, `"publisher.extension/theme"` (read from its folder, nothing in it changed or run). `{ "dark": "Dracula", "light": "GitHub Light" }`, each any of those, follows macOS; Color Theme… then changes the one in use now. Light ones too, but no high-contrast ones; under a light one the code city is a pale one, with no `city_synthwave` lights. Palette ▸ Color Theme… (App, also ottospace ▸ Color Theme…) lists them, the installed ones too: ↑↓ shows one, ↵ writes it, Esc puts yours back. Switched when the settings are saved; a file edited since is read again then. Words are made lighter or darker where they would be hard to read; what a colour means (needs you, running, done, an error, whose task) stays the same. | `"ottospace"` |
-| `opacity` | How opaque terminals', file explorers', file viewers' and conversation panes' backgrounds are over their tab's city: 0.6 to 1, kept in that range. Under 1, the tab's city is drawn once behind its panes (none while an empty or city pane draws it), dimmed by the background, with no names and taking no clicks; app panes stay opaque. Replaces `terminal_opacity` and `explorer_opacity` | `1` |
+| `opacity` | How opaque terminals', file explorers', file viewers' and conversation panes' backgrounds are over their tab's city: 0.6 to 1, kept in that range. Under 1, the tab's city is drawn once behind its panes (none while an empty or city pane draws it, or the side rail's display shows a city), dimmed by the background, with no names and taking no clicks; app panes stay opaque. Replaces `terminal_opacity` and `explorer_opacity` | `1` |
 | `city_beside_task` | A new task's conversation pane opens with its checkout's code city in a pane on its right (tabs in panes), once: when its workspace is made, started or not, or as it starts; a task started unseen (at its time) at its first open; closed, it stays closed. The conversation keeps the keyboard | `true` |
 | `features` | [Feature flags](#features), by name: `true` or `false`. A name that is no flag is a mistake, named in a toast with the flags there are; the others still apply | each flag's default |
 | `paste_confirm` | Retired: ⌘V never asks. Still read, so a file that has it applies; the Settings pane's header asks to remove it | |
@@ -2256,6 +2259,7 @@ typed and opened as it was. The next change can be sent meanwhile: it waits its 
 
 | | |
 |---|---|
+| 💬 in the line | [Comment mode](#keys), as in a conversation's composer: point at a part of the app (↑ ↓ size it), click it or drag a box, and the next comment is about it: the builder gets its selector, its tag and where in it. × on its chip: the whole app again |
 | ⌘Z, Undo | Takes back the last comment, one still waiting or being made first |
 | Before | The kept version; again (Draft), the draft |
 | ⌘↵, Keep | The draft becomes the app: one commit in its folder's git repository (made if it has none), named by your comments |
@@ -2473,6 +2477,7 @@ rect, the base's `picked`, `gone`, `choices` and `button` rect, the stack's `pla
 An agent that asks to frame a file or folder puts an offer on a dedicated city. **Show** lets it
 guide the city and plays what it asked; × makes no new offer there for 10 minutes. A task agent can only guide a city in its workspace. **End tour** restores the prior view.
 Manual navigation ends access. Only one pane can be enabled at a time.
+Your own tour of a review (`gt`, `]t`, `[t`) moves the city too, and takes it from an agent's.
 
 The MCP tool and control command `city_focus` take a pane ID, a checkout-relative path
 (empty for an overview) and an optional `trail` of up to 8 newline-separated file paths.
@@ -2611,7 +2616,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   display refresh.
 - With `opacity` under 1, a tab with panes draws its city behind them, seen through terminals,
   explorers, file viewers and conversation panes (their cards stay raised); none while an empty
-  pane or a city pane on show draws it.
+  pane or a city pane on show draws it, or the side rail's display shows a city.
 - **Code city** in ⌘E's list (only with a checkout on show), or **Code City** in the palette or the View menu, opens the city of the checkout on show as a pane
   beside the focused one, `City · app` in its header: the same city an empty pane draws, without
   its hints, centred in the pane. While one is on show its tab draws no city behind its panes. A restored layout brings

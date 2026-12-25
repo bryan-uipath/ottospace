@@ -21,7 +21,7 @@
   // Each line sent is answered: one the app could not read (half an emoji in a key, a value past
   // 1 MB) is refused here.
   const ask = (op, key, value) => new Promise((yes, no) => {
-    if (op !== "ready" && op !== "broke" && !(typeof key === "string" && key.length <= 200 && key.isWellFormed())) return no(failed("bad_input"));
+    if (!["ready", "broke", "parts"].includes(op) && !(typeof key === "string" && key.length <= 200 && key.isWellFormed())) return no(failed("bad_input"));
     if (value !== undefined && new TextEncoder().encode(value).length > 1 << 20) return no(failed("too_big"));
     const id = ++last;
     waiting.push({ id, line: JSON.stringify({ token, load, id, op, key, value }), done: { yes, no } });
@@ -67,6 +67,35 @@
   }, true);
   // Nothing taken up here yet (it broke, or another edit came first): what was held stays.
   let drew = false;
+  // Comment mode's pointer is here: what is under it, the page first, for the app to outline and pick from.
+  const roles = { BUTTON: "AXButton", SUMMARY: "AXButton", A: "AXLink", INPUT: "AXTextField", TEXTAREA: "AXTextArea", SELECT: "AXPopUpButton",
+    UL: "AXList", OL: "AXList", TR: "AXRow", TD: "AXCell", TH: "AXCell", H1: "AXHeading", H2: "AXHeading", H3: "AXHeading", H4: "AXHeading" };
+  const under = (x, y) => {
+    const chain = [document.body], parts = [];
+    for (let at = document.elementFromPoint(x, y); at && !at.contains(document.body); at = at.parentElement) chain.splice(1, 0, at);
+    for (const at of chain) {
+      const same = [...at.parentElement.children].filter(of => of.tagName === at.tagName);
+      const nth = same.length > 1 ? `:nth-of-type(${same.indexOf(at) + 1})` : "";
+      const names = [...at.classList].slice(0, 2).map(name => "." + CSS.escape(name)).join("");
+      const step = CSS.escape(at.localName) + (at.id ? "#" + CSS.escape(at.id) : names + nth), above = parts.at(-1)?.path;
+      const said = at.getAttribute("aria-label") || at.innerText || (at.matches("[type=button],[type=submit]") && at.value) || at.placeholder || at.alt || "";
+      const words = [...said.slice(0, 200).toWellFormed().trim().replace(/\s+/g, " ")], { left, top, width, height } = at.getBoundingClientRect();
+      parts.push({
+        role: roles[at.tagName] ?? "AXGroup",
+        label: at.localName + (words.length ? ` “${words.slice(0, 30).join("")}${words.length > 30 ? "…" : ""}”` : ""),
+        tag: at.cloneNode().outerHTML.replace(/<\/[^<]*>$/, "").slice(0, 1000).toWellFormed(),
+        // The nearest steps: cut from the front, it is a selector still.
+        path: at.id || !above ? step : [...above.split(" > ").slice(-5), step].join(" > "),
+        // The page is all that shows, also below its last line.
+        rect: at === document.body ? [0, 0, innerWidth, innerHeight] : [left, top, width, height],
+      });
+    }
+    ask("parts", undefined, JSON.stringify(parts.slice(-64))).catch(() => {});
+  };
+  // Not drawn yet, or a form whose fields are named as what is read here: nothing. An error would say its draft is broken.
+  fixed("__ottoAt", (x, y) => {
+    try { under(x, y); } catch {}
+  });
   // Before another version loads: what is scrolled, typed and open here.
   fixed("__ottoHold", () => {
     if (!drew && sessionStorage.getItem(view)) return;

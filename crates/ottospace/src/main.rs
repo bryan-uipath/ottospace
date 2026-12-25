@@ -2041,6 +2041,7 @@ impl Workspace {
                     // Each step: a read or picture made wakes the loop, and shows at once.
                     this.read_city(cx);
                     this.city_card_glide(window, cx);
+                    this.city_stop_go(window, cx);
                     this.read_status_usage(cx);
                     this.poll_desktop(window, cx);
                     this.listen_menu_bar(window, cx);
@@ -2954,6 +2955,9 @@ impl Workspace {
         if matches!(action, Action::ViewerText { .. }) {
             self.reread();
         }
+        if let Action::ViewerRead { pane, .. } = action {
+            self.diff_reread(pane);
+        }
         let mut effects = self.model.update(action.sent_by(origin));
         self.sync_draft();
         // Long lines broken again as they are typed, before they are drawn.
@@ -3144,6 +3148,7 @@ impl Workspace {
                         self.city_glide.borrow_mut().push((*pane, None));
                     }
                 }
+                Effect::CityBack { at, from } => self.city_back(*at, *from),
                 Effect::CityGlow { at, task } => self.city_card_glow(*at, *task),
                 Effect::HostOffer { pane, pid, window: id } => self.host_offer(*pane, *pid, *id, window, cx),
                 Effect::Opened(id) => {

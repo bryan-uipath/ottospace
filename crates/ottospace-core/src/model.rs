@@ -5932,6 +5932,11 @@ pub enum Effect {
     /// City pane `0` just opened beside a new task's conversation (`city_beside_task`): its camera
     /// glides in from where the city stood across the workspace. Draw-only; none under Reduce Motion.
     CityGlide(PaneId),
+    /// A review's tour gave the camera of the city at `at` back (`model::city`): it eases there from `from`.
+    CityBack {
+        at: city::At,
+        from: crate::scene::View,
+    },
     /// The user answered `task`'s card while the city at `at` showed it: its building glows once.
     CityGlow {
         at: city::At,
@@ -7769,9 +7774,12 @@ pub struct Model {
     /// Lines numbered from the caret's (`editor.relative_numbers`).
     #[serde(skip)]
     pub(crate) relative_numbers: bool,
-    /// Where a file's long lines wrap (`editor.wrap`).
+    /// Where a file's or a diff's long lines wrap (`editor.wrap`).
     #[serde(skip)]
     pub(crate) wrap: crate::settings::SoftWrap,
+    /// As ⌥Z turned it since.
+    #[serde(skip)]
+    pub(crate) wrap_turned: Option<bool>,
     /// Diffs leave out changes of white space only (`editor.ignore_whitespace`), and as `gw` turned it since.
     #[serde(skip)]
     pub(crate) ignore_whitespace: bool,
@@ -8187,6 +8195,7 @@ impl Default for Model {
             wrap: Default::default(),
             ignore_whitespace: false,
             whitespace_turned: None,
+            wrap_turned: None,
             saves: 0,
             diff_comments: Vec::new(),
             pr_threads: Vec::new(),
@@ -9220,7 +9229,11 @@ impl Model {
             {
                 None
             }
-            Action::CityCamera { step: city::CameraStep::Tracked { .. }, .. } if origin == Origin::System => None,
+            Action::CityCamera { step: city::CameraStep::Tracked { .. } | city::CameraStep::Stop { .. }, .. }
+                if origin == Origin::System =>
+            {
+                None
+            }
             Action::CityCamera { .. } => Some(city::USERS_ALONE),
             Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
             // Only the shell's display watcher says what the displays are.
@@ -9739,6 +9752,8 @@ impl Model {
         self.settle_rail();
         self.settle_explorers(&mut effects);
         self.settle_reviews();
+        // After the lists: one closed this step ended its tour.
+        self.settle_city_stop(&mut effects);
         self.settle_briefs();
         // Something shows in the drawer's place, or nothing is left to reopen: nothing to keep from a client.
         if !self.drawer_collapsed() || !self.drawer_opens() {
@@ -12380,7 +12395,7 @@ impl Model {
             Action::BugStart { word, size, controls, panes, picture, motion, at } => {
                 self.bug_start(word, size, (controls, panes), picture, (motion, at), effects)
             }
-            Action::CityCamera { at, step } => self.camera(at, step),
+            Action::CityCamera { at, step } => self.camera(at, step, effects),
             Action::CityCard { step } => self.city_card_act(step, effects),
             Action::CityOpen { at, id, folder, lines } => self.city_open(at, &id, folder, lines, effects),
             Action::CityDiff { at, id, hunk } => self.city_diff(at, &id, hunk, effects),
@@ -17670,7 +17685,7 @@ impl Model {
         self.set_reach(settings.workers.clone().unwrap_or_default());
         self.vim = settings.editor.vim;
         self.relative_numbers = settings.editor.relative_numbers;
-        self.wrap = settings.editor.wrap;
+        self.wrap_set(settings.editor.wrap);
         self.whitespace_set(settings.editor.ignore_whitespace, effects);
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);

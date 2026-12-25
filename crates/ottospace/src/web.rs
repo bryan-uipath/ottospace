@@ -2567,6 +2567,15 @@ mod cef_pages {
             }
         }
 
+        /// Where app pane `pane`'s page is drawn, in the window. None while another version loads under its last picture.
+        pub(crate) fn applet_bounds(&self, pane: PaneId) -> Option<gpui::Bounds<Pixels>> {
+            let Pages::Running(pages) = self else { return None };
+            let page = pages.get(&pane).filter(|page| page.local.as_deref().is_some_and(super::is_app))?;
+            let frame = page.frame.borrow();
+            (!frame.held)
+                .then(|| gpui::Bounds::new(frame.origin, gpui::size(px(frame.size.0 as f32), px(frame.size.1 as f32))))
+        }
+
         /// App pane `pane` loads `bytes`, as load `n` of Design; its picture stays until `applet_shown`.
         /// `anew`: in a page opened anew, as the one there crashed or hangs.
         pub(crate) fn applet_show(&mut self, pane: PaneId, bytes: Vec<u8>, n: u64, anew: bool) {

@@ -76,7 +76,7 @@ impl Reader {
 /// `call` carried out in data folder `dir`: its value as JSON text. A set is on disk before it is answered.
 fn answered(dir: &Path, call: Call) -> Result<String, Refused> {
     match call {
-        Call::Ready | Call::Broke { .. } => Ok("null".into()),
+        Call::Ready | Call::Broke { .. } | Call::Parts { .. } => Ok("null".into()),
         Call::Get { key } => Ok(kept(dir)?.get(&key).to_string()),
         Call::Set { key, value } => {
             if let Some(store) = kept(dir)?.with(key, value)? {
@@ -157,6 +157,7 @@ impl Workspace {
                 (Ok(Call::Broke { why }), Some(n)) => {
                     self.design_loaded(pane, n, Some((why.clone(), false)), window, cx)
                 }
+                (Ok(Call::Parts { parts }), _) => self.comment_parts(pane, parts, window, cx),
                 _ => {}
             }
             if let Some(dir) = config::applet_data(&id) {
