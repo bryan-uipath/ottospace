@@ -233,7 +233,7 @@ Design note: `docs/ai/attention/plan.md`.
   in), their folders tallied together; `cargo e2e-apps`' runs on one. The nightly run keeps the issue "Flaky tests", one of its own (never one a
   person opened; `issues: write` on that job only); a run by hand writes its body to the summary
   only. Never on pull requests.
-- A change that touches only `docs/`, `site/`, `README.md`, `AGENTS.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md` or `LICENSE` runs no
+- A change that touches only `docs/`, `site/`, `site-src/`, `.ottospace/`, `README.md`, `AGENTS.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md` or `LICENSE` runs no
   workflow on the pull request but `pr-title.yml`. Such a pull request has no other checks to wait
   for (the merge queue still runs `ci.yml` and `duped.yml`), and after such a push `main-latest`
   trails `main` by docs commits.
@@ -291,7 +291,7 @@ Design note: `docs/ai/attention/plan.md`.
   `duped check --base origin/<base>` (a merge group: its `base_sha`; the release binary, pinned by version and checksum) fails on an
   added helper identical to one already there, or an identical file of 10 lines or more. A deliberate
   copy goes in `duped.json` (never also a `duped.toml`: duped refuses both), with a `reason` that
-  says why the two must stay separate. A new release: change `DUPED_VERSION` and `DUPED_SHA256` together.
+  says why the two must stay separate. `site/*.js` (built from `site-src/`) is not scanned. A new release: change `DUPED_VERSION` and `DUPED_SHA256` together.
 - `.github/workflows/deps.yml`, on pull requests that change `Cargo.lock`, a `Cargo.toml`, `deny.toml`
   or the workflow, and weekly on `main`, on `ubuntu-latest` (no build): `cargo audit` (a vulnerability
   fails) and `cargo deny --locked check` (`deny.toml`: advisories, licences, bans, sources, for the
@@ -468,8 +468,10 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
   `docs/reference.md` (status tables and roadmap, keys, panes, settings, `ottospace ctl`, hosting, the list
   of design docs), `docs/install.md` (`osi`, other builds, the app bundle), `DEVELOPMENT.md`
   (building, tests, CI, releasing), `docs/test-runs.md` (what only a test run has) and `ARCHITECTURE.md` (core and shell, crates, trust boundaries). A new key, setting or capability goes in `docs/reference.md`.
-- `site/` is the static site (`index.html`, `docs.html`, `shots/`), deployed to GitHub Pages by
-  `.github/workflows/pages.yml`. Keep it in step with README's claims: when one changes, change the
+- `site/` is the static site, deployed to GitHub Pages by `.github/workflows/pages.yml`: merging a change to it
+  publishes it. `docs.html` and `shots/` are edited there; the home page and its code city are built by
+  `site-src/build.sh` from `site-src/` and the app's own sources (`site-src/NOTES.md`): never edit its outputs.
+  Keep it in step with README's claims: when one changes, change the
   other, and `site/docs.html` in step with `docs/reference.md`. Neither presents a roadmap item as
   available.
 - `docs/cheat-sheet.md` — one page for daily use. Update it when a key, a section or a setting changes.

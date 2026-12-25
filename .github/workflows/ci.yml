@@ -6,13 +6,13 @@ name: CI
 on:
   pull_request:
     # Text nobody compiles: no runner for it. (`crates/**/*.md` is compiled in: not listed.)
-    paths-ignore: ['docs/**', 'site/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'DEVELOPMENT.md', 'ARCHITECTURE.md', 'LICENSE']
+    paths-ignore: ['docs/**', 'site/**', 'site-src/**', '.ottospace/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'DEVELOPMENT.md', 'ARCHITECTURE.md', 'LICENSE']
   # The merge queue's commit. No path filter: the queue tests every pull request.
   merge_group:
   push:
     branches: [main]
     # Text nobody compiles: no runner for it. (`crates/**/*.md` is compiled in: not listed.)
-    paths-ignore: ['docs/**', 'site/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'DEVELOPMENT.md', 'ARCHITECTURE.md', 'LICENSE']
+    paths-ignore: ['docs/**', 'site/**', 'site-src/**', '.ottospace/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'DEVELOPMENT.md', 'ARCHITECTURE.md', 'LICENSE']
 
 permissions:
   contents: read
