@@ -22129,6 +22129,54 @@ mod tests {
         assert_eq!(level(&m, unpicked), Some(Level::See), "the new default");
     }
 
+    /// A second read within a second waits what is left of it, then runs; those behind it a turn each,
+    /// at most `LINE_MOST`. Asked again after the wait: Off or closed since, refused.
+    #[test]
+    fn a_read_too_soon_waits_its_turn_and_is_checked_again_after() {
+        use crate::agent_mode::{AppUse, EVERY_MS, LINE_MOST, Level, NO_PASS, Turn};
+        let mut m = Model::default();
+        m.update(Action::Open { kind: app(1), axis: Right, beside: None });
+        let slack = m.focused.unwrap_or_default();
+        let task = add_task(&mut m, "plan the week", State::Running);
+        let turn = |m: &Model, what, ahead, now| m.app_turn(slack, Caller::Task(task), what, ahead, now);
+        let served = |m: &mut Model, at| {
+            let used = Action::AppUsed { task, pane: slack, what: AppUse::Read, refused: None, at };
+            m.update(used.sent_by(Origin::System));
+        };
+        assert_eq!(turn(&m, AppUse::Read, 0, 5_000), Ok(Turn::Now(task)));
+        served(&mut m, 5_000);
+        assert_eq!(turn(&m, AppUse::Read, 0, 5_100), Ok(Turn::Wait(900)));
+        assert_eq!(turn(&m, AppUse::Look, 0, 5_100), Ok(Turn::Now(task)), "a look counts apart");
+        assert_eq!(turn(&m, AppUse::Read, 0, 1_000), Ok(Turn::Now(task)), "the clock set back: no wait for it");
+        // Several at once: a turn each, in line; one past the most is refused.
+        for ahead in 0..LINE_MOST {
+            assert_eq!(turn(&m, AppUse::Read, ahead, 5_100), Ok(Turn::Wait(900 + ahead as u64 * EVERY_MS)));
+        }
+        assert!(turn(&m, AppUse::Read, LINE_MOST, 5_100).is_err_and(|why| why.contains("already wait")));
+        // The second is up, but one waits before it: never ahead of it.
+        assert_eq!(turn(&m, AppUse::Read, 1, 6_000), Ok(Turn::Wait(EVERY_MS)));
+        // Each woken when told and served late: still a second between two.
+        let mut now = 5_100;
+        for ahead in (0..LINE_MOST).rev() {
+            let Ok(Turn::Wait(left)) = turn(&m, AppUse::Read, 0, now) else { panic!("{ahead} left: no wait at {now}") };
+            now += left;
+            assert_eq!(turn(&m, AppUse::Read, 0, now), Ok(Turn::Now(task)));
+            assert!(now - m.agent.last[&slack][&AppUse::Read] >= EVERY_MS);
+            now += 40;
+            served(&mut m, now);
+        }
+        // Refused at once, never after a wait.
+        assert_eq!(m.app_turn(slack, Caller::Anyone, AppUse::Read, 0, now), Err(NO_PASS.into()));
+        assert_eq!(m.app_turn(slack, Caller::Unknown, AppUse::Read, 0, now), Err(STALE_PASS.into()));
+        // Off, or closed, while it waited.
+        m.update(Action::AgentLevel { pane: Some(slack), level: Level::Off });
+        assert!(turn(&m, AppUse::Read, 0, now + EVERY_MS).is_err_and(|why| why.contains("agent mode is off")));
+        m.update(Action::AgentLevel { pane: Some(slack), level: Level::See });
+        assert_eq!(turn(&m, AppUse::Read, 0, now + EVERY_MS), Ok(Turn::Now(task)));
+        m.update(Action::Close { pane: Some(slack) });
+        assert!(turn(&m, AppUse::Read, 0, now + EVERY_MS).is_err_and(|why| why.contains("not an app")));
+    }
+
     /// At See and act a task presses an app pane's controls and sets its fields, never under the
     /// user's hands: not while they are in the pane, nor while their sneak labels it.
     #[test]

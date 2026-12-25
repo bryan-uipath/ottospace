@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 
 use gpui::{AnyElement, AnyView, Context, MouseDownEvent, Window, actions, div, prelude::*, px, svg};
-use ottospace_core::agent_mode::{self, AppUse, Level, WebReach, menu_key};
+use ottospace_core::agent_mode::{self, AppUse, Level, Turn, WebReach, menu_key};
 use ottospace_core::ax::{Frame, Limits, Pick, Tree};
 use ottospace_core::features::Feature;
 use ottospace_core::tasks::{Caller, TaskId};
@@ -190,6 +190,9 @@ pub(crate) struct Looks {
     refs: HashMap<(PaneId, TaskId), ((i32, u32), Vec<agent_mode::AppTarget>)>,
     next_ref: u64,
     acting: HashMap<PaneId, Acting>,
+    /// The reads and looks that wait their turn, each with its ticket, in the order asked.
+    line: Vec<(PaneId, AppUse, u64)>,
+    next_ticket: u64,
 }
 
 /// An act in flight on a pane: on that window, while `gate` is open. Closed once the user takes
@@ -202,7 +205,7 @@ struct Acting {
 impl Default for Looks {
     fn default() -> Self {
         let (folders, refs, acting) = (HashMap::new(), HashMap::new(), HashMap::new());
-        Self { folders, robot: None, refs, next_ref: 1, acting }
+        Self { folders, robot: None, refs, next_ref: 1, acting, line: Vec::new(), next_ticket: 0 }
     }
 }
 
@@ -453,8 +456,9 @@ impl Workspace {
     }
 
     /// `app_read`, `app_look` and `ax_tree`: answered to any task's pass while the pane is at See
-    /// or more (`Model::app_access`). Each one served or refused for a task is a row in its
-    /// conversation. A level gone below See while it is read: the answer is dropped.
+    /// or more (`Model::app_turn`). Each one served or refused for a task is a row in its
+    /// conversation. A level gone below See while it is read: the answer is dropped. Too soon after
+    /// the last, it waits its turn (`Model::app_turn`): `ticket`, its place in line once it does.
     pub(crate) fn serve_app(
         &mut self,
         pane: PaneId,
@@ -463,12 +467,39 @@ impl Workspace {
         limits: (Option<usize>, Option<usize>),
         pick: Pick,
         reply: Sender<String>,
+        ticket: Option<u64>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
         let at = now_ms();
         let caller = self.caller(pass.as_ref());
-        let access = self.model.app_access(pane, caller, what, at);
+        let line = self.looks.line.iter().filter(|(of, kind, _)| (*of, *kind) == (pane, what));
+        let ahead = line.take_while(|(.., of)| Some(*of) != ticket).count();
+        let access = match self.model.app_turn(pane, caller, what, ahead, at) {
+            Ok(Turn::Wait(left)) => {
+                // A pick that cannot be answered takes no turn.
+                if let Err(why) = pick.check() {
+                    return drop(reply.send(control::error(&why)));
+                }
+                let ticket = ticket.unwrap_or_else(|| {
+                    self.looks.next_ticket += 1;
+                    self.looks.line.push((pane, what, self.looks.next_ticket));
+                    self.looks.next_ticket
+                });
+                // Asked again after a timer: the main thread never waits.
+                cx.spawn_in(window, async move |this, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(left)).await;
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.serve_app(pane, what, pass, limits, pick, reply, Some(ticket), window, cx);
+                    });
+                })
+                .detach();
+                return;
+            }
+            Ok(Turn::Now(task)) => Ok(task),
+            Err(why) => Err(why),
+        };
+        self.looks.line.retain(|(.., of)| Some(*of) != ticket);
         if let Caller::Task(task) = caller {
             let refused = access.as_ref().err().cloned();
             self.dispatch(Action::AppUsed { task, pane, what, refused, at }, Origin::System, window, cx);
@@ -1329,7 +1360,7 @@ impl Workspace {
             Err(why) => return drop(reply.send(control::error(&why))),
         };
         let Some(terminal) = self.terminals.get(&pane) else {
-            return self.serve_app(pane, AppUse::Look, pass, (None, None), Pick::default(), reply, window, cx);
+            return self.serve_app(pane, AppUse::Look, pass, (None, None), Pick::default(), reply, None, window, cx);
         };
         // From the grid, not the window: nothing drawn over the pane is in it.
         let screen = terminal.screen_hiding();

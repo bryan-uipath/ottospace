@@ -5175,7 +5175,17 @@ impl Workspace {
                 }
                 // Only to the task the user let see the pane (agent mode): its pass says who asks.
                 Request::AppRead { pane, depth, nodes, root, query } => {
-                    self.serve_app(pane, AppUse::Read, pass, (depth, nodes), Pick { root, query }, reply, window, cx);
+                    self.serve_app(
+                        pane,
+                        AppUse::Read,
+                        pass,
+                        (depth, nodes),
+                        Pick { root, query },
+                        reply,
+                        None,
+                        window,
+                        cx,
+                    );
                     continue;
                 }
                 Request::AxTree { pane, depth, nodes } => {
@@ -5189,9 +5199,17 @@ impl Workspace {
                     // a level: its tree is read as before (`OTTOSPACE_HOST_ONLY`, `e2e_apps.rs`).
                     match canary {
                         Some(_) => self.serve_canary_tree(pane, (depth, nodes), reply, cx),
-                        None => {
-                            self.serve_app(pane, AppUse::Read, pass, (depth, nodes), Pick::default(), reply, window, cx)
-                        }
+                        None => self.serve_app(
+                            pane,
+                            AppUse::Read,
+                            pass,
+                            (depth, nodes),
+                            Pick::default(),
+                            reply,
+                            None,
+                            window,
+                            cx,
+                        ),
                     }
                     continue;
                 }
@@ -5208,7 +5226,7 @@ impl Workspace {
                     continue;
                 }
                 Request::AppLook { pane } => {
-                    self.serve_app(pane, AppUse::Look, pass, (None, None), Pick::default(), reply, window, cx);
+                    self.serve_app(pane, AppUse::Look, pass, (None, None), Pick::default(), reply, None, window, cx);
                     continue;
                 }
                 // At See and act, a task acts on an app pane (agent mode): its pass says who asks.

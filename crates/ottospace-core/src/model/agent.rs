@@ -2,7 +2,7 @@
 //! and menu, and who may read a pane. Who may send each action is `Model::refusal`.
 
 use super::{Action, Effect, Kind, Model, PaneId, STALE_PASS};
-use crate::agent_mode::{self, AppUse, Grant, Level, Menu, PaneView, TabView, WorkspaceView};
+use crate::agent_mode::{self, AppUse, Grant, Level, Menu, PaneView, TabView, Turn, WorkspaceView};
 use crate::features::Feature;
 use crate::tasks::{Caller, TaskId};
 use crate::transcript::Notice;
@@ -330,9 +330,9 @@ impl Model {
         }
     }
 
-    /// Who may read `pane` for `caller`, and as which task: any task's live pass, the pane an app
-    /// pane at See or more; at most one read (or look) a second. The shell asks before it reads
-    /// and again before it delivers (Off since: dropped).
+    /// Who may use `pane` for `caller`, and as which task: any task's live pass, the pane an app
+    /// pane at See or more; too soon after the last use of its kind, refused (a read or a look waits:
+    /// `app_turn`). The shell asks before it serves and again before it delivers (Off since: dropped).
     pub fn app_access(&self, pane: PaneId, caller: Caller, what: AppUse, now: u64) -> Result<TaskId, String> {
         let task = self.app_may(pane, caller, what)?;
         let last = self.agent.last.get(&pane).and_then(|uses| uses.get(&what));
@@ -341,6 +341,21 @@ impl Model {
             return Err(format!("pane {pane} was {} {when} ago: try again in a moment", what.verb()));
         }
         Ok(task)
+    }
+
+    /// As `app_access`, for a read or a look: too soon, it waits instead of being refused. `ahead`: how
+    /// many of its kind wait for this pane before it, each a turn; past `LINE_MOST`, refused. The shell
+    /// asks again after the wait (Off since: refused).
+    pub fn app_turn(&self, pane: PaneId, caller: Caller, what: AppUse, ahead: usize, now: u64) -> Result<Turn, String> {
+        let task = self.app_may(pane, caller, what)?;
+        if ahead >= agent_mode::LINE_MOST {
+            return Err(format!("{ahead} requests already wait for pane {pane}: try again once they are answered"));
+        }
+        let last = self.agent.last.get(&pane).and_then(|uses| uses.get(&what));
+        // A last use after now: the clock was set back, which nobody waits out.
+        let since = last.and_then(|at| now.checked_sub(*at)).unwrap_or(u64::MAX);
+        let left = what.every_ms().saturating_sub(since) + ahead as u64 * what.every_ms();
+        Ok(if left == 0 { Turn::Now(task) } else { Turn::Wait(left) })
     }
 
     /// As `app_access`, for a list of steps (`web_steps`), which paces itself: each step as its

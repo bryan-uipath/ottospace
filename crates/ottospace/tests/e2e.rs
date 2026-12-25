@@ -24623,7 +24623,6 @@ fn agent_mode_lets_every_task_read_an_app_pane_and_only_the_user_sets_it() {
     // Task 2's agent, another workspace's, reads it too: let through, and no window (a test run hosts none).
     says(ask("app_read", theirs, Some(&second)), "no window");
     says(ask("app_read", mine, Some(&first)), "no window");
-    says(ask("app_read", mine, Some(&first)), "less than a second");
     says(ask("app_look", mine, Some(&first)), "no picture");
     // A press names a control of the task's last read: none read, none pressed.
     let press = otto.raw(&json!({"cmd": "app_press", "pane": mine, "ref": 1, "pass": first}).to_string());
@@ -24634,7 +24633,7 @@ fn agent_mode_lets_every_task_read_an_app_pane_and_only_the_user_sets_it() {
             o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"]["entries"].clone();
         entries.as_array().map_or(0, |e| e.iter().filter(|e| e["notice"] == "app_used").count())
     };
-    assert_eq!(rows(&otto), 4, "task 1's reads, look and press");
+    assert_eq!(rows(&otto), 3, "task 1's read, look and press");
     // A client's key, click or ⌘⌃V toward the level changes nothing.
     let robot = otto.control(&format!("agent:{mine}"));
     otto.click(at(robot, 0.5, 0.5), 1);
@@ -24659,6 +24658,75 @@ fn agent_mode_lets_every_task_read_an_app_pane_and_only_the_user_sets_it() {
     assert_eq!(panes(&otto)[theirs.to_string()], json!({"level": "see"}));
     // A look: task 2's read of it may still be under the limit of one a second.
     says(ask("app_look", theirs, Some(&first)), "no picture");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Two reads of a pane in a row: the second waits what is left of the second, then runs, no refused
+/// row. Many at once: three wait, the rest are refused; Off meanwhile refuses those that wait. The pane
+/// holds no window (a test run hosts none), so a read let through says so.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_second_read_in_a_row_waits_its_turn_instead_of_being_refused() {
+    let (root, record, env) = native_setup("read-waits", &[], &[("FAKE_SAY_PASS", "1")]);
+    let otto = launch_env("read-waits", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let file = record.join("pass");
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let reply = otto.call(json!({"cmd": "app_fixture", "name": "Mail", "user": true}));
+    let pane = reply["state"]["focused"].as_u64().expect("the app pane");
+    let line = json!({"cmd": "app_read", "pane": pane, "pass": pass}).to_string();
+    // Each read's row in the conversation: why it was refused, null if it was not.
+    let rows = || -> Vec<Value> {
+        let state = otto.call(json!({"cmd": "state"}));
+        let entries = state["drawer"]["native"]["chats"]["1"]["transcript"]["entries"].clone();
+        let entries = entries.as_array().cloned().unwrap_or_default();
+        entries.into_iter().filter(|e| e["notice"] == "app_used").collect()
+    };
+    let started = Instant::now();
+    let (first, second) = (otto.raw(&line), otto.raw(&line));
+    let took = started.elapsed();
+    for reply in [&first, &second] {
+        assert!(reply["error"].as_str().is_some_and(|e| e.contains("no window")), "{reply}");
+    }
+    assert!(took >= Duration::from_millis(990), "still one a second: both in {took:?}");
+    assert_eq!(rows().len(), 2, "{:?}", rows());
+
+    // A pick that cannot be answered takes no turn.
+    let started = Instant::now();
+    let empty = otto.raw(&json!({"cmd": "app_read", "pane": pane, "pass": pass, "query": ""}).to_string());
+    assert!(empty["error"].as_str().is_some_and(|e| e.contains("empty query")), "{empty}");
+    assert!(started.elapsed() < Duration::from_millis(900), "refused at once: {:?}", started.elapsed());
+
+    // The menu open, so Off is one click; one more read, so the eight are within its second.
+    otto.user_click(at(otto.control(&format!("agent:{pane}")), 0.5, 0.5));
+    let off = at(otto.control("agent-item:0"), 0.5, 0.5);
+    otto.raw(&line);
+    let (send, replies) = std::sync::mpsc::channel();
+    for _ in 0..8 {
+        let (send, line, socket) = (send.clone(), line.clone(), otto.socket.clone());
+        std::thread::spawn(move || {
+            let reply = support::ask(&socket, &line).unwrap_or_default();
+            let _ = send.send(reply["error"].as_str().unwrap_or_default().to_string());
+        });
+    }
+    let next = || replies.recv_timeout(TIMEOUT).expect("a reply");
+    // Three wait, the rest are refused at once: Off then, while the last of the three still waits.
+    let mut said = vec![next()];
+    while !said.iter().any(|why| why.contains("3 requests already wait")) {
+        said.push(next());
+    }
+    otto.user_click(off);
+    while said.len() < 8 {
+        said.push(next());
+    }
+    let off = said.iter().filter(|why| why.contains("agent mode is off on pane")).count();
+    assert!(off >= 1, "checked again after the wait: {said:?}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
