@@ -130,6 +130,11 @@ impl PlaceRow {
         if let Place::Task(id) = self.place { Some(id) } else { None }
     }
 
+    /// A task done or dismissed: ↵ looks at it, ⌘↵ takes it up again.
+    pub fn past(&self) -> bool {
+        self.state == Some(Group::Done)
+    }
+
     /// How well `words` find it, all of them, each anywhere: the worst word's tier, then the sum.
     fn found(&self, words: &[Vec<char>]) -> Option<(Tier, i64)> {
         let (name, detail) = (lower(&self.name), lower(&self.detail));
@@ -271,7 +276,7 @@ pub struct Drill {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GoTo {
-    /// Tasks and workspaces, most recently used first, then the checkouts; the current place last.
+    /// Tasks and workspaces, most recently used first, the checkouts, the tasks done; the current place last.
     pub places: Vec<PlaceRow>,
     pub drill: Option<Drill>,
     /// Each folder's files, read once while the palette is open.
@@ -295,6 +300,13 @@ impl GoTo {
         let found = self.places.iter().filter_map(|row| Some((row.found(&words)?, row)));
         let mut found: Vec<((Tier, i64), &PlaceRow)> = found.collect();
         found.sort_by_key(|((tier, score), _)| (*tier, -score));
+        // Hundreds are done: they never crowd one not done out of the list.
+        let mut room = MOST_PLACES.saturating_sub(found.iter().filter(|(_, row)| !row.past()).count());
+        found.retain(|(_, row)| {
+            let fits = !row.past() || room > 0;
+            room = room.saturating_sub(usize::from(row.past()));
+            fits
+        });
         found.into_iter().take(MOST_PLACES).map(|(_, row)| row).collect()
     }
 
@@ -485,6 +497,20 @@ mod tests {
         assert_eq!(names(&goto, "fana.dev"), ["Gateway timeouts"]);
         let places = vec![task(1, "Loop", "", &[(What::Prompt, "ログイン後に戻る fix")])];
         assert_eq!(names(&GoTo { places, ..GoTo::default() }, "後に"), ["Loop"]);
+    }
+
+    #[test]
+    fn tasks_done_never_crowd_one_not_done_out() {
+        let done = |id| PlaceRow { state: Some(Group::Done), ..task(id, &format!("app {id}"), "", &[]) };
+        let mut places: Vec<PlaceRow> = (1..=MOST_PLACES as TaskId + 9).map(done).collect();
+        places.extend([task(100, "the app", "", &[]), task(101, "loop", "app", &[])]);
+        let goto = GoTo { places, ..GoTo::default() };
+        let rows = names(&goto, "app");
+        assert_eq!(
+            (rows.len(), rows[MOST_PLACES - 2..].to_vec()),
+            (MOST_PLACES, vec!["the app".into(), "loop".into()])
+        );
+        assert_eq!(names(&goto, "12"), ["app 12"]);
     }
 
     #[test]

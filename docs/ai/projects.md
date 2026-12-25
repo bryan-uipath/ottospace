@@ -10,8 +10,8 @@ note") and its "Decided" note.
 - **Since (2026-12-24)**: `notes_dir` replaces `projects_dir`: a notes folder with `projects`, `areas` and
   `resources`, by default `~/.ottospace/notes`, made at the first start. The section always shows, under the
   headings Active, Quiet and Areas. The plan from here: [beyond-repos/plan.md](beyond-repos/plan.md).
-- A Projects section on the left rail, like Repos. Nothing is read until it is opened, or the new-task box, the
-  focus editor or Tasks needs the names (since 2026-12-24).
+- A Projects section on the left rail, like Repos. Its notes are read once at the start, then while it, the
+  new-task box, the focus editor or Tasks needs the names (since 2026-12-24).
 - Order: projects the user dragged come first, in that order; the rest by most recently used. No
   switch between the two.
 - ottospace may read the notes. The user's own typed words may later be written into them;
@@ -40,8 +40,8 @@ note") and its "Decided" note.
   in the notes; a test run with no folder of its own keeps none.
 - **Limits.** At most 500 projects, of the first 2000 entries; 200 entries looked at in a folder;
   a note over 256 KB is titled by its name. Read with `O_NOFOLLOW | O_NONBLOCK` (no link, no pipe).
-- **When read.** Only while the section is open: on opening, then every 10 s, on a thread of its
-  own. The setting is read live: another `notes_dir` is listed at once.
+- **When read.** Once at the start, so a task that starts is told of its project; then while its names
+  show: on opening, then every 10 s, on a thread of its own. The setting is read live: another `notes_dir` is listed at once.
 - **What the socket sees.** Every reply carries the state, so titles and paths are not in it, as
   meeting titles are not: `projects_bar` has each row's kind (`file`, `note`), `placed`, `modified`
   and its drawn rect. A later read-only request may give titles, as `calendar` does (below).
@@ -57,6 +57,16 @@ tested; the shell's `projects.rs` only lists the folder and reads notes.
 false the section closes, as the Calendar's does without a feed. `Section::Projects` sits under
 Repos; its `ListRow::ProjectEntry(path)`. Neither `layout.json` nor the state keeps it open across
 a build without it.
+
+## What a task's agent is told
+
+- **At the start**, one line after the task's own words (`Model::project_line`): where the project's or area's note is, never
+  its words, the title's among them: a note may quote others. A task of no project of the notes is told nothing; nor is a
+  worker's (the file is on this Mac), a routine's run, or a draft of a routine or agent.
+- **On a call**, its own `workspace` gives `project`: `title`, `area`, `path`, `note`, and its other open `tasks`.
+  Another client's does not.
+- **With no repository or folder** it works in the project's folder (a lone `.md`: the notes' top), kept in the
+  task's file alone (`notes`), so its session goes on there. The box says `its notes folder`; its state gives no path.
 
 ## Slices
 

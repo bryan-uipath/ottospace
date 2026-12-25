@@ -208,7 +208,10 @@ impl Model {
             // An agent's or routine's own folder is no choice to show.
             _ if self.compose_agent.is_some() || self.compose_routine && draft.repo.is_none() => None,
             _ if draft.machine.is_some() => Some(draft.repo.clone().unwrap_or_else(|| "pick a folder".into())),
-            _ => self.compose_plan().and_then(|plan| plan.dir),
+            // With no place, a project's task works in its notes: said here alone, never in the state's plan.
+            _ => self.compose_plan().and_then(|plan| plan.dir).or_else(|| {
+                draft.project.as_deref().and_then(|name| self.project_home(name)).map(|_| "its notes folder".into())
+            }),
         };
         match (place, self.compose_where()) {
             (Some(place), Some(goes)) => format!("{place}, {goes}"),

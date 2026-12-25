@@ -179,6 +179,9 @@ pub struct Runs {
     /// Its permission mode: a start that asks less is not the one armed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<crate::agents::Permission>,
+    /// Its project, where that says the folder it works in (`Model::notes_dir`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
 }
 
 impl Runs {
@@ -209,6 +212,7 @@ impl Runs {
                 .map(|m| (m.name.clone(), m.effort.clone()))
                 .collect(),
             permission: task.permission,
+            project: task.project.clone().filter(|_| task.dir().is_none()),
         }
     }
 }

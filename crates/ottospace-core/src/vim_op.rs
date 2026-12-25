@@ -142,9 +142,10 @@ pub fn region(buffer: &Buffer, at: usize, op: Op, over: &Over, count: Option<u32
         Motion::Up | Motion::PrevLine if line == 0 => return None,
         Motion::Up | Motion::PrevLine => return Some(lines(buffer, line.saturating_sub(times), line)),
         // Rows as shown are the view's: no operator takes them yet. `H` comes as a line of the file's.
-        Motion::RowDown | Motion::RowUp | Motion::Seen(_) => return None,
+        Motion::RowDown | Motion::RowUp | Motion::Seen(_) | Motion::Mark { .. } => return None,
+        Motion::At { at: to, lines: false } => chars(at, to),
         Motion::LineEnd | Motion::LastNonBlank | Motion::ThisLine if line == last && times > 1 => return None,
-        Motion::Top | Motion::Bottom | Motion::ThisLine => {
+        Motion::Top | Motion::Bottom | Motion::ThisLine | Motion::At { .. } => {
             let to = buffer.line_of(to());
             return Some(lines(buffer, line.min(to), line.max(to)));
         }

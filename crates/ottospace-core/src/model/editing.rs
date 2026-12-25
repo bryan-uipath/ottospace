@@ -244,7 +244,7 @@ impl Model {
             return;
         };
         let len = doc.buffer.text().len();
-        let typing = self.viewer_mode(id).is_none_or(|mode| mode == crate::vim_edit::Mode::Insert);
+        let typing = self.viewer_mode(id).is_none_or(crate::vim_edit::Mode::types);
         let selection = self.viewer_selection(id).unwrap_or_else(|| caret.selection());
         match input {
             // Normal and Visual modes type nothing: their letters are commands.
@@ -257,23 +257,38 @@ impl Model {
                 self.vim_typed_over(id, &over, if mark { "" } else { &text });
                 // A line break typed is a step of its own, as ↵ is.
                 let run = if text.contains('\n') { Run::Alone } else { Run::Typing { at } };
+                let over = self.vim_composed(id, over, &text, mark, caret.marked.is_some());
                 self.change(id, over, &text, run, mark, effects);
             }
             Input::Unmark => {
-                let kept = caret.marked.and_then(|marked| doc.buffer.text().get(marked)).map(String::from);
-                if let Some(text) = kept.filter(|text| !text.is_empty()) {
+                let kept = caret.marked.clone().and_then(|marked| doc.buffer.text().get(marked)).map(String::from);
+                if let Some(text) = kept.clone().filter(|text| !text.is_empty()) {
                     self.vim_typed(id, Typed::Text(text));
                 }
                 if let Some(view) = self.viewers.get_mut(&id).and_then(|v| v.caret.as_mut()) {
                     view.marked = None;
                 }
+                // Kept as it is: in Replace, over what is after it.
+                if let Some((marked, text)) = caret.marked.zip(kept) {
+                    let over = self.vim_composed(id, marked.clone(), &text, false, true);
+                    if over != marked {
+                        self.change(id, over, &text, Run::Typing { at }, false, effects);
+                    }
+                }
             }
             Input::Paste { text } => {
                 let text = caret::pasted(&doc.buffer, &text);
                 self.vim_typed(id, Typed::Text(text.clone()));
+                let selection =
+                    if selection.is_empty() { self.vim_over(id, selection, &text, None) } else { selection };
                 self.change(id, selection, &text, Run::Alone, false, effects);
             }
         }
+    }
+
+    /// What ⌫ or ⌦ takes in viewer `id`.
+    fn viewer_deletes(&self, id: PaneId, back: bool, by: caret::By) -> Option<Range<usize>> {
+        Some(self.viewer(id)?.caret.as_ref()?.deletion(&self.doc(id)?.buffer, back, by))
     }
 
     /// An editing key in viewer `id`: deletes, ↵, Tab, cut, undo, redo, ⌘S.
@@ -281,7 +296,12 @@ impl Model {
         let selection = self.viewer_selection(id).unwrap_or_default();
         match key {
             // A selection's: not what the key does again.
-            EditKey::Delete { .. } if !selection.is_empty() => self.vim_typing(id),
+            // Nor one with nothing to take.
+            EditKey::Delete { back, by }
+                if !selection.is_empty() || self.viewer_deletes(id, back, by).is_none_or(|gone| gone.is_empty()) =>
+            {
+                self.vim_typing(id)
+            }
             EditKey::Delete { .. } | EditKey::Newline | EditKey::Tab => self.vim_typed(id, Typed::Key(key)),
             EditKey::Cut => self.vim_typed_ends(),
             EditKey::Undo | EditKey::Redo | EditKey::Save => {}
@@ -293,17 +313,23 @@ impl Model {
             EditKey::Delete { .. } if view.vim.as_ref().is_some_and(|vim| vim.mode.visual()) => {
                 self.change(id, selection, "", Run::Deleting, false, effects);
             }
+            EditKey::Delete { back: true, by } if caret.selection().is_empty() && view.replaces() => {
+                let gone = caret.deletion(&doc.buffer, true, by);
+                self.vim_put_back(id, gone, effects);
+            }
             EditKey::Delete { back, by } => {
                 let gone = caret.deletion(&doc.buffer, back, by);
                 self.change(id, gone, "", Run::Deleting, false, effects);
             }
             EditKey::Newline => {
                 let text = caret::newline(&doc.buffer, caret.selection().start);
-                self.change(id, caret.selection(), &text, Run::Alone, false, effects);
+                let over = self.vim_over(id, caret.selection(), &text, Some(0));
+                self.change(id, over, &text, Run::Alone, false, effects);
             }
             EditKey::Tab => {
                 let text = caret::indent(&doc.buffer);
-                self.change(id, caret.selection(), text, Run::Alone, false, effects);
+                let over = self.vim_over(id, caret.selection(), text, Some(usize::from(selection.is_empty())));
+                self.change(id, over, text, Run::Alone, false, effects);
             }
             // The shell put the selection on the clipboard first.
             EditKey::Cut if !selection.is_empty() => {
@@ -417,10 +443,14 @@ impl Model {
                 view.wraps.edited();
             }
             if let Some(vim) = view.vim.as_mut() {
-                vim.selection_moved(&splices, steps);
+                vim.lines_moved(&splices, steps);
             }
             view.dirty = buffer.dirty();
             if *pane != id {
+                // What was being typed there is not what comes next to it now.
+                if let Some(repeat) = self.repeat.as_mut() {
+                    repeat.elsewhere(*pane);
+                }
                 view.caret = view.caret.as_ref().map(|c| c.shifted(&splices, buffer));
                 continue;
             }
@@ -497,8 +527,9 @@ impl Model {
                 let Some((view, doc)) = self.view_doc(pane) else { return };
                 let Some(theirs) = doc.theirs.take() else { return };
                 doc.buffer.seal();
-                let len = doc.buffer.text().len();
-                doc.buffer.replace(0..len, &theirs);
+                // Only what differs: comments and marks elsewhere stay on their lines.
+                let (range, now) = doc.buffer.turned_into(&theirs);
+                doc.buffer.replace(range, now);
                 // The disk has theirs: clean, and undo brings ours back, unsaved.
                 if conflict == Conflict::Changed {
                     let revision = doc.buffer.revision();

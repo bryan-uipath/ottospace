@@ -199,6 +199,15 @@ impl Model {
         self.focused = Some(id);
     }
 
+    /// The user opened `subject`'s conversation: its pane, if kept behind another, comes to the front.
+    pub(crate) fn show_talk_pane(&mut self, subject: &Subject, effects: &mut Vec<Effect>) {
+        let behind = self.talk_pane(subject).filter(|id| !self.shown_panes().contains(id));
+        if let Some(id) = behind.filter(|_| self.by_user && self.live.is_none()) {
+            self.reveal(id, effects);
+            self.focus_talk_pane(id, effects);
+        }
+    }
+
     /// A conversation's pane closed: the conversation is collapsed, its agent goes on. Its row,
     /// ⌘J or a needs-you click opens it again. Not while another pane on show holds it (seed 266).
     pub(crate) fn talk_pane_closed(&mut self, kind: &Kind) {

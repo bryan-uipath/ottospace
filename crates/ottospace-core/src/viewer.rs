@@ -720,6 +720,11 @@ impl Viewer {
         (std::mem::replace(&mut self.top, top) != top).then_some(top)
     }
 
+    /// Vim's Replace has the keys.
+    pub(crate) fn replaces(&self) -> bool {
+        self.vim.as_ref().is_some_and(|vim| vim.mode == crate::vim_edit::Mode::Replace)
+    }
+
     /// Drops what is typed of a command.
     pub(crate) fn drop_typed(&mut self) {
         (self.pending, self.bracket, self.delete, self.fold) = (Default::default(), None, false, false);
