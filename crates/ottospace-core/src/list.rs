@@ -43,6 +43,8 @@ pub enum ListRow {
     Skill(String),
     /// A scope's heading in the Skills section: ↵ folds it.
     SkillGroup(crate::skills::Scope),
+    /// An app of the Apps section, by its id: ↵ opens it.
+    Applet(String),
     /// An agent of the Agents section, by its name; its tasks are `Task` rows after it.
     Agent(String),
     /// A changed file of the Changes section, by where it is and its path.

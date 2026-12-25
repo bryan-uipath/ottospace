@@ -324,6 +324,11 @@ pub trait SessionReader: Send + Sync {
     fn title(&self, _session: &SessionRef) -> Option<String> {
         None
     }
+    /// The title of session `id`, of any folder, if it has one. `None`: no such session. Found by its
+    /// file's name: no other session's file is read.
+    fn titled(&self, _id: &str) -> Option<Option<String>> {
+        None
+    }
     /// Its sub-agents' own session files, when the runner keeps them apart: each as a session
     /// whose `parent` is this one's id. Read them with `read` as any session.
     fn subagents(&self, _session: &SessionRef) -> Vec<SessionRef> {

@@ -12,6 +12,7 @@ use ottospace_core::routines::{Broken, IN_REPO, MAX_ROUTINES, Routine, Trigger, 
 use serde::Deserialize;
 
 pub mod agents;
+pub mod applets;
 pub mod skills;
 
 /// The largest routine file read; a larger one is broken.

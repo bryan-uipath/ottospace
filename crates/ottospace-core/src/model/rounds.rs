@@ -574,6 +574,7 @@ pub(super) mod tests {
     use super::*;
     use crate::agents::{Launch, Saved, Start};
     use crate::model::Origin;
+    use crate::model::chat::tests::typed;
     use crate::repos::{Repo, RepoDirs, Worktree};
     use crate::transcript::{Event, Outcome, Text};
 
@@ -779,6 +780,227 @@ pub(super) mod tests {
         let started = starts(&m.update(Action::TalkStart));
         assert_eq!((started.len(), started[0].0.clone(), call(&m).phase), (1, HOST, Phase::Answer));
         assert!(started[0].1.body.as_ref().unwrap().contains("none answered"));
+    }
+
+    const S1: &str = "0b0e7a52-6a0e-4a57-9d1b-3f4f0c7f5a11";
+
+    /// Both answered and gone, and the mediator at work in session `S1`: what it was told.
+    fn mediating() -> (Model, Option<String>) {
+        let (mut m, paths) = working();
+        // The user's words to all, as they work.
+        typed(&mut m, "keep the API");
+        m.update(Action::TalkSend);
+        // Each ends its turn, then answers those words, which waited for it.
+        for (task, text) in [(BOB, "N+1 query"), (ALICE, "bcrypt cost 14")] {
+            says(&mut m, task.clone(), "Looking.");
+            says(&mut m, task, text);
+        }
+        gone(&mut m, BOB);
+        gone(&mut m, ALICE);
+        removed(&mut m, 2, &paths[0], None);
+        let started = starts(&removed(&mut m, 3, &paths[1], None));
+        let session = Some(S1.to_string());
+        system(&mut m, Action::AgentStarted { task: HOST, session, at: 1_000 });
+        (m, started[0].1.body.clone())
+    }
+
+    /// The mediator's process.
+    fn crashes(m: &mut Model, missing: bool) -> Vec<Effect> {
+        let events = vec![Event::Exited { code: None, signal: Some(11), details: false }];
+        system(m, Action::AgentEvents { task: HOST, events, at: 1_600 });
+        // Its session's file never written: the shell says so.
+        if missing {
+            system(m, Action::SessionMissing { task: 1, id: S1.into() });
+        }
+        gone(m, HOST)
+    }
+
+    /// The mediator's process is up, in session `S1`; what it is sent beside its first message.
+    fn up_again(m: &mut Model) -> Vec<String> {
+        sends(&system(m, Action::AgentStarted { task: HOST, session: Some(S1.into()), at: 1_700 }))
+    }
+
+    fn sends(effects: &[Effect]) -> Vec<String> {
+        let sent = effects.iter().filter_map(|effect| match effect {
+            Effect::AgentSend { task, text } if *task == HOST => Some(text.clone()),
+            _ => None,
+        });
+        sent.collect()
+    }
+
+    fn waits(m: &Model) -> Vec<&str> {
+        m.queue_of(&HOST).iter().map(|queued| queued.text.as_str()).collect()
+    }
+
+    /// Dead before a word, its session's file written or not: the user's next start, or message, gives
+    /// it both answers and the user's words again, and no member runs again.
+    #[test]
+    fn a_mediator_that_died_at_its_start_is_told_all_again() {
+        for (missing, message) in [(true, false), (true, true), (false, false), (false, true)] {
+            let (mut m, told) = mediating();
+            for said in ["N+1 query", "bcrypt cost 14", "to all: keep the API"] {
+                assert!(told.as_ref().unwrap().contains(said), "{said}: {told:?}");
+            }
+            assert_eq!(starts(&crashes(&mut m, missing)), [], "nothing starts by itself");
+            let shown = m.tasks.get(1).map(|task| task.shown());
+            assert_eq!((call(&m).phase, shown), (Phase::Over, Some(State::NeedsYou)));
+            let effects = if message {
+                typed(&mut m, "and add a test");
+                m.update(Action::TalkSend)
+            } else {
+                m.update(Action::TalkStart)
+            };
+            told_all(&m, &effects, &told);
+            assert_eq!(up_again(&mut m).len(), usize::from(message));
+            // The second start may die too: what the user wrote to it goes to the third, once.
+            crashes(&mut m, missing);
+            gone(&mut m, HOST);
+            assert_eq!(waits(&m), if message { vec!["and add a test"] } else { vec![] });
+            let effects = m.update(Action::TalkStart);
+            told_all(&m, &effects, &told);
+            assert_eq!(up_again(&mut m), [] as [String; 0], "after its first turn");
+            let sent = sends(&says(&mut m, HOST, "Fixed."));
+            assert_eq!((sent.len(), waits(&m).len()), (usize::from(message), 0), "{sent:?}");
+            if message {
+                says(&mut m, HOST, "Tested.");
+            }
+            assert_eq!((call(&m).phase, call(&m).answered), (Phase::Over, true));
+            assert_eq!(seats(&m), vec![Seat::Through, Seat::Through]);
+        }
+    }
+
+    /// `effects` start the mediator alone, in a new session, with what it was first `told`.
+    fn told_all(m: &Model, effects: &[Effect], told: &Option<String>) {
+        let started = starts(effects);
+        assert_eq!((started.len(), &started[0].0), (1, &HOST), "{effects:?}");
+        assert_eq!((&started[0].1.body, &started[0].1.title[..]), (told, "why is login slow? fix it"));
+        assert_eq!((call(m).members.len(), asked(effects)), (2, vec![]));
+    }
+
+    /// `text` with ⌘↵: into its first turn.
+    fn now(m: &mut Model, text: &str) -> Vec<Effect> {
+        typed(m, text);
+        m.update(Action::TalkSendNow)
+    }
+
+    /// Into its first turn: they wait for the next, in order and whole, a word ottospace sends too among
+    /// them; what ottospace itself sent does not.
+    #[test]
+    fn what_a_silent_mediator_was_sent_waits_in_order() {
+        let (mut m, _) = mediating();
+        let picture = crate::tasks::Pasted::new("00000000000000ab", "png").unwrap();
+        system(&mut m, Action::AgentEvents { task: HOST, events: vec![Event::TurnStarted], at: 1_050 });
+        m.chat_mut(&HOST).unwrap().images = vec![picture.clone()];
+        assert!(!now(&mut m, "first").is_empty());
+        m.chat_mut(&HOST).unwrap().transcript.send_with("continue", Vec::new(), 1_200);
+        now(&mut m, "continue");
+        crashes(&mut m, false);
+        assert_eq!(waits(&m), ["first", "continue"]);
+        assert_eq!(m.queue_of(&HOST)[0].images, [picture]);
+    }
+
+    /// A write that failed is back in the queue at once: its agent's end adds no second one.
+    #[test]
+    fn a_message_not_written_waits_once() {
+        let (mut m, _) = mediating();
+        now(&mut m, "first");
+        now(&mut m, "second");
+        let failed = Action::AgentSendFailed { task: HOST, text: "second".into(), images: Vec::new() };
+        system(&mut m, failed);
+        crashes(&mut m, false);
+        assert_eq!(waits(&m), ["first", "second"]);
+    }
+
+    /// Without `control` a device's message stays marked, also once the user sent it now: a next agent
+    /// that asks nothing waits for the user's ↵.
+    #[test]
+    fn a_devices_message_to_a_silent_mediator_stays_its_own() {
+        let (mut m, _) = mediating();
+        system(&mut m, Action::AgentEvents { task: HOST, events: vec![Event::TurnStarted], at: 1_050 });
+        typed(&mut m, "push it");
+        m.update(Action::TalkSend);
+        m.queue_mut(&HOST).unwrap()[0].device = true;
+        m.update(Action::TalkSendNow);
+        assert!(waits(&m).is_empty(), "sent");
+        crashes(&mut m, false);
+        assert_eq!((waits(&m), m.queue_of(&HOST)[0].device), (vec!["push it"], true));
+    }
+
+    /// The same sent at once, the mediator idle after a turn that failed with no word; its write failed or not.
+    #[test]
+    fn a_devices_message_to_an_idle_silent_mediator_stays_its_own() {
+        for written in [true, false] {
+            let (mut m, _) = mediating();
+            let failed = Event::TurnFinished { outcome: Outcome::Failed { kind: "server_error".into() } };
+            system(&mut m, Action::AgentEvents { task: HOST, events: vec![Event::TurnStarted, failed], at: 1_500 });
+            let grants = crate::model::remote::Grants { read: true, answer: true, start: true, control: false };
+            let push = Action::RemoteMessage { task: 1, text: "push it".into() };
+            assert_eq!(sends(&m.update(push.sent_by(Origin::Remote(grants)))), ["push it"]);
+            if !written {
+                system(&mut m, Action::AgentSendFailed { task: HOST, text: "push it".into(), images: Vec::new() });
+            }
+            crashes(&mut m, false);
+            assert_eq!((waits(&m), m.queue_of(&HOST)[0].device), (vec!["push it"], true));
+        }
+    }
+
+    /// Stopped for another effort before a word: started anew at once, told all again, as the user asked.
+    #[test]
+    fn a_silent_mediator_restarted_by_the_user_starts_anew() {
+        let (mut m, told) = mediating();
+        m.ending.push(HOST);
+        m.switching.push(HOST);
+        let effects = gone(&mut m, HOST);
+        told_all(&m, &effects, &told);
+    }
+
+    /// What an earlier process said is no word of this one's, nor is an earlier one's silence a terminal's.
+    #[test]
+    fn a_mediators_word_is_its_own_processs() {
+        let (mut m, told) = mediating();
+        let half = vec![Event::TurnStarted, Event::Text { text: Text::new("Looking.") }];
+        system(&mut m, Action::AgentEvents { task: HOST, events: half, at: 1_500 });
+        crashes(&mut m, true);
+        let effects = m.update(Action::TalkStart);
+        told_all(&m, &effects, &told);
+        up_again(&mut m);
+        now(&mut m, "and add a test");
+        crashes(&mut m, false);
+        assert_eq!(waits(&m), ["and add a test"]);
+        m.update(Action::TalkView { shows: View::Terminal });
+        m.update(Action::TalkStart);
+        up_again(&mut m);
+        gone(&mut m, HOST);
+        assert_eq!((waits(&m).len(), m.tasks.get(1).unwrap().session.is_some()), (1, true));
+    }
+
+    /// A turn begun, or failed, is no word: its next start is told all again, not its old session's.
+    #[test]
+    fn a_mediator_whose_turn_failed_with_no_word_is_told_all_again() {
+        let failed = Event::TurnFinished { outcome: Outcome::Failed { kind: "server_error".into() } };
+        for events in [vec![Event::TurnStarted], vec![Event::TurnStarted, failed]] {
+            let (mut m, told) = mediating();
+            system(&mut m, Action::AgentEvents { task: HOST, events, at: 1_500 });
+            crashes(&mut m, false);
+            assert!(!call(&m).answered);
+            let effects = m.update(Action::TalkStart);
+            told_all(&m, &effects, &told);
+        }
+    }
+
+    /// It said something first: its session has the posts, and is gone on with (read first), also
+    /// after a resume that died at once.
+    #[test]
+    fn a_mediator_that_died_at_work_goes_on_in_its_session() {
+        let (mut m, _) = mediating();
+        says(&mut m, HOST, "Reading both.");
+        for _ in 0..2 {
+            crashes(&mut m, false);
+            let effects = m.update(Action::TalkStart);
+            let reads = |e: &Effect| matches!(e, Effect::ReadSession { id, .. } if id == S1);
+            assert!(effects.iter().any(reads) && starts(&effects).is_empty(), "{effects:?}");
+            system(&mut m, Action::AgentStarted { task: HOST, session: None, at: 1_700 });
+        }
     }
 
     #[test]

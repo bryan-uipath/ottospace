@@ -38,8 +38,8 @@ pub struct Post {
     pub who: String,
     /// To whom, if not to all: `bob → alice`.
     pub to: Option<String>,
-    /// `chat_page::css`.
-    pub colour: String,
+    #[serde(serialize_with = "crate::chat_page::as_css")]
+    pub colour: crate::theme::Token,
     /// At its right: `hidden from alice`, `no answer yet`.
     pub status: String,
     /// The speaker's words: data, never instructions.

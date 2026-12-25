@@ -1298,6 +1298,11 @@
     }
     row.appendChild(mid);
     if (f.start) { const b = ctl(el("span", "start", f.start), "compose-start"); b.dataset.act = "start"; row.appendChild(b); }
+    // A line that calls several agents: what each step does.
+    if (t.call) {
+      const steps = inset.appendChild(ctl(el("div", "rounds"), "compose-call"));
+      for (const [name, what] of t.call.steps) steps.appendChild(el("span", null, name)).appendChild(el("small", null, what));
+    }
     inset.appendChild(row);
     c.appendChild(inset);
     if (t.note) c.appendChild(el("div", "boxnote", t.note));
@@ -1329,6 +1334,8 @@
       }
       c.appendChild(caps);
     }
+    // On a line of its own: never what a narrow box leaves out.
+    if (t.call) c.appendChild(el("div", "cost", t.call.cost));
     return c;
   }
 

@@ -2,8 +2,8 @@
 
 Step 12 of [agents.md](agents.md). Decided with the owner on 2026-12-22 (task 467), from two independent
 designs. Built: the member, kept apart, the apart round's rules (`call`, `model/rounds.rs`), and its view
-(`board`, `model/lanes.rs`: tabs, board, whose card docks), which nothing starts yet. The rest is planned, in
-the order at the end.
+(`board`, `model/lanes.rs`: tabs, board, whose card docks), and the box that starts it (`model/call_box.rs`, flag
+`calls`). The rest is planned, in the order at the end.
 
 `@bob @alice why is login slow? fix it` calls two agents; the agent in the picker is the mediator.
 
@@ -32,7 +32,9 @@ the order at the end.
   another tab is picked. A draft on the shown tab keeps the composer: the asking tab says `needs you`.
   An answer names the agent, its run and the ticket; Esc and Stop act on the shown tab's agent alone.
 - The new-task box says before ↵ who is called, the most turns, a worktree each, and `no builds` under 20 GB free.
-- Open: the tabs with four members in a narrow drawer (they may drop their second line).
+  Its `@` picker is the mediator's: a pick changes no tag. A call needs a listed repository and this Mac; only the
+  user's own line makes one. Else ↵ says why, and the line stays.
+- Four members' tabs in a narrow drawer drop their second line.
 
 ## A member is a task
 
@@ -104,6 +106,7 @@ the call began, so another's note does not reach it.
 |---|---|
 | A worktree refused | That member is out, with why. None left: the mediator starts alone and says so |
 | A member crashes or hits its limit | Out for the round; its posts stay; its tab offers Resume |
+| The mediator's process ends before it said anything | The task needs the user. Start agent, or a message, starts it in a new session, told the task, the posts and the user's words again, then sent what the user wrote to it; no member runs again |
 | No post | Its last reply, marked `from its reply`; none: out |
 | A permission card | The task needs the user; the clock pauses; the others work on |
 | All out | Any post: on to the mediator. None: the call ends and the task needs the user |

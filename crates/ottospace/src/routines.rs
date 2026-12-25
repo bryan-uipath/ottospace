@@ -246,20 +246,28 @@ impl Workspace {
                     // Paused and armed: said first, also over its run's state.
                     let paused = self.model.routines.paused && armed == Armed::On;
                     let cron = matches!(routine.trigger, Trigger::Cron { .. });
+                    // Ends in `…` once cut: its time long before the name, `changed` or `paused` only once the name
+                    // is gone, so ▶ stays in the row.
+                    let word = |text: String, color| cut_text(text).text_xs().text_color(rgb(color));
+                    let when = |text, color| {
+                        let mut when = word(text, color);
+                        when.style().flex_shrink = Some(1_000_000.);
+                        when
+                    };
                     // Its latest run at work or needing you: its icon (the word on hover), `paused` before it.
                     let meta = match state {
                         Some(State::Running | State::NeedsYou) => {
                             let icon = last.map(|run| self.run_icon(run));
-                            let paused = paused.then(|| row_meta("paused"));
-                            div().flex_none().flex().items_center().gap_1().children(paused).children(icon)
+                            let paused = paused.then(|| word("paused".into(), theme::MUTED));
+                            div().min_w_0().flex().items_center().gap_1().children(paused).children(icon)
                         }
-                        _ if paused => row_meta("paused"),
+                        _ if paused => word("paused".into(), theme::MUTED),
                         // ◐ said in words: its next time would not fire.
-                        _ if armed == Armed::Changed && cron => row_meta("changed").text_color(rgb(theme::WARNING)),
+                        _ if armed == Armed::Changed && cron => word("changed".into(), theme::WARNING),
                         _ if self.model.routines.missed(routine) => {
-                            row_meta(format!("missed · {}", routine.when(now))).text_color(rgb(theme::WARNING))
+                            when(format!("missed · {}", routine.when(now)), theme::WARNING)
                         }
-                        _ => row_meta(routine.when(now)),
+                        _ => when(routine.when(now), theme::MUTED),
                     };
                     // ● fires by itself, ◐ its file changed since armed (fires nothing), ○ only by ▶.
                     let (glyph, color) = match armed {
@@ -293,7 +301,12 @@ impl Workspace {
                     let shown = !runs.is_empty() && self.model.routines.runs_open(&routine.name);
                     let fold = (!runs.is_empty()).then(|| ui::fold_mark(shown).text_color(rgb(theme::MUTED)));
                     let fold = div().flex_none().w(px(10.)).flex().items_center().children(fold);
-                    let label = cut_text(routine.label().to_string()).flex_1();
+                    // A name asks for its own width, up to 56 points (`pr-tidy` beside `bypass`), then takes what is left.
+                    let label = gpui::SharedString::from(routine.label().to_string());
+                    let room = div().flex().max_w(px(56.)).pr(px(1.)).child(crate::Room(label.clone()));
+                    let label = div().absolute().inset_0().truncate().child(label);
+                    let mut label = div().relative().flex_grow().min_w_0().overflow_hidden().child(room).child(label);
+                    label.style().flex_shrink = Some(1_000.);
                     let row = row.group("routine-row").child(arm).child(fold).child(label).children(bypass);
                     let (open, run, menu) = (routine.name.clone(), routine.name.clone(), routine.name.clone());
                     // ⋯ on hover (always while sneak labels, or its menu open): Open file, Delete routine….

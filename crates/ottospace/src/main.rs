@@ -77,6 +77,7 @@ mod agent_mode;
 mod agents_section;
 mod all_clear;
 mod app_wheel;
+mod applets;
 mod apps;
 mod ask_panel;
 mod awake;
@@ -864,12 +865,13 @@ pub(crate) fn rail_id(label: &str) -> String {
 }
 
 /// Rail sections in order, with their icon and label.
-const SECTIONS: [(Section, &str, &str); 11] = [
+const SECTIONS: [(Section, &str, &str); 12] = [
     (Section::Repos, "icons/repos.svg", "Repos"),
     (Section::Projects, "icons/projects.svg", "Projects"),
     (Section::Tasks, "icons/tasks.svg", "Tasks"),
     (Section::Agents, "icons/agents.svg", "Agents"),
     (Section::Routines, "icons/routines.svg", "Routines"),
+    (Section::Apps, "icons/apps.svg", "Apps"),
     (Section::Skills, "icons/skills.svg", "Skills"),
     (Section::Calendar, "icons/calendar.svg", "Calendar"),
     (Section::Marks, "icons/marks.svg", "Marks"),
@@ -926,6 +928,8 @@ enum Mark {
     Project(usize),
     /// A row of the Routines section, by its place in the list.
     Routine(usize),
+    /// A row of the Apps section, by its place in the list.
+    Applet(usize),
     /// A row of the Skills section, by its place in the list.
     Skill(usize),
     /// A row of the History section, by its place in the list.
@@ -1559,6 +1563,8 @@ struct Workspace {
     projects: projects::Reader,
     /// Reads `<home>/routines` while the Routines section is open.
     routines: routines::Reader,
+    /// Reads `<home>/apps` while the Apps section is open, and answers apps' pages.
+    applets: applets::Reader,
     /// Reads the skills folders while the Skills section is open.
     skills: skills::Reader,
     /// Remote workers' listener and links (`workers` flag).
@@ -2075,10 +2081,10 @@ impl Workspace {
                         cx.notify();
                     }
                     this.with_origin(Origin::System, |this| {
+                        this.read_power(window, cx);
                         // About every 2 s: slots' looks and Away's clock.
                         if ticks.every(120, 0) {
                             this.look_at_slots(window, cx);
-                            this.read_power(window, cx);
                             this.keep_awake();
                         }
                         if ticks.every(30, 0) {
@@ -2212,6 +2218,7 @@ impl Workspace {
                         this.tick_pr_threads(window, cx);
                         this.tick_projects(window, cx);
                         this.tick_routines(window, cx);
+                        this.tick_applets(window, cx);
                         this.tick_skills(window, cx);
                         this.tick_workers(window, cx);
                         this.tick_history(window, cx);
@@ -2268,8 +2275,8 @@ impl Workspace {
         // The Tasks section as the user last grouped it.
         let view = config::get().settings.tasks_view.unwrap_or_default();
         model.update(Action::TasksView { view }.sent_by(Origin::System));
-        // Stay awake as the user last picked, and the power source as it is.
-        let (power, battery) = awake::power_now();
+        // Stay awake as the user last picked; the power source is read off the main thread.
+        let (power, battery) = awake::launch_power();
         model.update(Action::SetPower { power, battery }.sent_by(Origin::System));
         for action in awake::from_settings(&config::get().settings, &model.awake) {
             model.update(action.sent_by(Origin::System));
@@ -2504,6 +2511,7 @@ impl Workspace {
             pr_threads: pr_threads::Reader::new(),
             projects: projects::Reader::new(),
             routines: routines::Reader::new(),
+            applets: applets::Reader::new(),
             skills: skills::Reader::new(),
             workers: workers::Link::default(),
             history: history::Reader::new(),
@@ -2657,6 +2665,7 @@ impl Workspace {
                             this.dispatch(Action::WebAt { pane, url }, Origin::System, window, cx);
                         }
                         this.local_heard(window, cx);
+                        this.applets_heard();
                         this.chat_page_heard(window, cx);
                         this.box_page_heard(window, cx);
                         this.ask_page_heard(window, cx);
@@ -3005,30 +3014,23 @@ impl Workspace {
         effects
     }
 
-    /// Tasks `from` and `to`'s folders, if one repository holds both.
-    fn draft_dirs(&self, from: TaskId, to: TaskId) -> Option<[String; 2]> {
-        let one = |[a, b]: &[String; 2]| ottospace_sessions::search::same_repository(Path::new(a), Path::new(b));
-        self.model.draft_dirs(from, to).filter(one)
-    }
-
     /// Drafts `given` for task `from`'s agent (`session_send`): the reply.
     fn session_send(
         &mut self,
         from: TaskId,
         given: ottospace_core::drafts::Given,
-        dirs: Option<[String; 2]>,
         title: Option<String>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> String {
         let refused = match self.model.features.on(Feature::SessionSend) {
             false => Some(Feature::SessionSend.off().to_string()),
-            true => self.model.draft_refusal(from, &given, dirs.as_ref()),
+            true => self.model.draft_refusal(from, &given),
         };
         if let Some(why) = refused {
             return control::error(&why);
         }
-        let draft = Action::SessionSendDraft { from, given: Box::new(given), dirs, title, at: now_ms() };
+        let draft = Action::SessionSendDraft { from, given: Box::new(given), title, at: now_ms() };
         self.dispatch(draft, Origin::Socket, window, cx);
         let id = self.model.tasks.get(from).and_then(|t| t.drafts.iter().map(|d| d.id).max());
         serde_json::json!({ "ok": true, "status": "pending", "draft": id }).to_string()
@@ -5053,30 +5055,27 @@ impl Workspace {
                     };
                     let given = ottospace_core::drafts::Given { to: self.model.draft_target(from, to), text, why };
                     let Subject::Session { runner, id } = given.to.clone() else {
-                        let dirs = given.to.task().and_then(|to| self.draft_dirs(from, to));
-                        let _ = reply.send(self.session_send(from, given, dirs, None, window, cx));
+                        let _ = reply.send(self.session_send(from, given, None, window, cx));
                         continue;
                     };
-                    let dir = self.model.tasks.get(from).and_then(|t| t.dir()).cloned();
-                    let (true, Some(dir), Some(config)) =
-                        (self.model.features.on(Feature::SessionSend), dir, config::session_dirs())
-                    else {
-                        let _ = reply.send(self.session_send(from, given, None, None, window, cx));
+                    if !self.model.features.on(Feature::SessionSend) {
+                        let _ = reply.send(control::error(Feature::SessionSend.off()));
                         continue;
-                    };
-                    // One at a time, off the UI thread: it lists every session of the repository.
+                    }
+                    let config = config::session_dirs();
+                    // One at a time, off the UI thread: it looks through every folder of sessions.
                     static LOOKING: AtomicBool = AtomicBool::new(false);
                     if LOOKING.swap(true, Relaxed) {
                         let _ = reply.send(control::error("session_send: another is being looked up; ask again"));
                         continue;
                     }
                     let look = cx.background_executor().spawn(async move {
-                        let found = session_place(&dir, &config, &runner, &id);
+                        let found = config.and_then(|config| session_titled(&config, &runner, &id));
                         LOOKING.store(false, Relaxed);
-                        found.map(|(cwd, title)| ([dir, cwd], title))
+                        found
                     });
                     cx.spawn_in(window, async move |this, cx| {
-                        let (dirs, title) = look.await.unzip();
+                        let found = look.await;
                         let _ = this.update_in(cx, |this, window, cx| {
                             // Its pass may have ended meanwhile, or a task taken the session.
                             let message = match this.caller(pass.as_ref()) {
@@ -5085,11 +5084,11 @@ impl Workspace {
                                         to: this.model.draft_target(from, given.to),
                                         ..given
                                     };
-                                    let dirs = match given.to.task() {
-                                        Some(to) => this.draft_dirs(from, to),
-                                        None => dirs,
-                                    };
-                                    this.session_send(from, given, dirs, title.flatten(), window, cx)
+                                    if found.is_none() && given.to.task().is_none() {
+                                        control::error("to: no such session (session_search lists your repository's)")
+                                    } else {
+                                        this.session_send(from, given, found.flatten(), window, cx)
+                                    }
                                 }
                                 _ => control::error("session_send requires a live task pass"),
                             };
@@ -6550,6 +6549,9 @@ impl Workspace {
             // The Routines section (`routines`): `on` while there is a routines folder, and each row
             // in its order: `kind`, `next_fire`, `bypass` and where it was drawn. Never a name or file.
             "routines_bar": self.routines_bar(),
+            // The Apps section (`applets`): `on` with the flag, whether each row is `broken`, and the
+            // panes whose app said it drew (`ready`). Never a name.
+            "apps_bar": self.apps_bar(),
             // The Skills section (`skills`): `on` while there is a home, `workspace` while the
             // workspace has a folder, and each row's runner, scope, `linked`, `broken` and rect.
             "skills_bar": self.skills_bar(),
@@ -6718,6 +6720,7 @@ impl Workspace {
                     "compose-edge",
                     "compose-tags",
                     "compose-start",
+                    "compose-call",
                     "picker:#",
                     "picker:>",
                     "picker:%",
@@ -9412,6 +9415,7 @@ impl Workspace {
             Section::Calendar => self.render_calendar(cx).into_any_element(),
             Section::Projects => self.render_projects_section(cx).into_any_element(),
             Section::Routines => self.render_routines_section(cx).into_any_element(),
+            Section::Apps => self.render_applets_section(cx).into_any_element(),
             Section::Skills => self.render_skills_section(cx).into_any_element(),
             Section::History => self.render_history_section(cx).into_any_element(),
             Section::Agents => self.render_agents_section(cx).into_any_element(),
@@ -9487,13 +9491,23 @@ impl Workspace {
         if let ottospace_core::model::web::Page::File { path } = page {
             return viewer::open_refusal(path).is_none().then(|| std::path::PathBuf::from(path));
         }
+        // Its flag off, an app closes.
+        if matches!(page, ottospace_core::model::web::Page::App { .. }) && !self.model.applets.on {
+            return None;
+        }
         if let Some(found) = self.page_paths.borrow().get(page) {
             return found.clone();
         }
-        let ottospace_core::model::web::Page::Report { task } = page else { return None };
-        let run = self.model.tasks.get(*task);
-        let path = run.and_then(|run| routines::report_path(run, ottospace_core::routines::Report::Html));
-        // Only a file found is kept: one written later is found then.
+        let path = match page {
+            ottospace_core::model::web::Page::Report { task } => {
+                let run = self.model.tasks.get(*task);
+                run.and_then(|run| routines::report_path(run, ottospace_core::routines::Report::Html))
+            }
+            ottospace_core::model::web::Page::App { id } => self.applet_page(id),
+            ottospace_core::model::web::Page::File { .. } => None,
+        };
+        // Only a file found is kept: one written later is found then. Kept, it stays its page's while an
+        // editor puts a new one in its place.
         if path.is_some() {
             self.page_paths.borrow_mut().insert(page.clone(), path.clone());
         }
@@ -13180,11 +13194,9 @@ impl Render for Workspace {
                 _ => None,
             })
             .collect();
-        let local = pages.iter().map(|(id, page)| {
-            // An agent's `open_file` page loads images beside it; a routine's report its file alone.
-            let images = matches!(page, ottospace_core::model::web::Page::File { .. });
-            (*id, self.page_path(page), shown.contains(id), keyboard == Some(*id), images)
-        });
+        let local = pages
+            .iter()
+            .map(|(id, page)| (*id, self.page_path(page), shown.contains(id), keyboard == Some(*id), page.clone()));
         let local = local.collect();
         self.web.sync(webs.collect(), tools.collect(), local);
         for pane in self.model.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })) {
@@ -13263,6 +13275,7 @@ impl Render for Workspace {
                 Mark::Repo(_)
                     | Mark::Checkout(_)
                     | Mark::Routine(_)
+                    | Mark::Applet(_)
                     | Mark::Skill(_)
                     | Mark::Project(_)
                     | Mark::Past(_)
@@ -13643,20 +13656,11 @@ fn session_search(
     .to_string()
 }
 
-/// The folder and title of `runner`'s session `id`, if it is one of the repository that holds `dir`.
-fn session_place(
-    dir: &str,
-    config: &ottospace_sessions::ConfigDirs,
-    runner: &str,
-    id: &str,
-) -> Option<(String, Option<String>)> {
-    use ottospace_sessions::search;
-    let home = PathBuf::from(config::user_home());
-    let checkouts = search::dirs_of(Path::new(dir), Some(&home)).ok()?;
+/// `runner`'s session `id`, in any folder: its title, if it has one. `None`: no such session.
+fn session_titled(config: &ottospace_sessions::ConfigDirs, runner: &str, id: &str) -> Option<Option<String>> {
     let reader =
         ottospace_core::runner::RunnerId::named(runner).and_then(|id| ottospace_sessions::reader(id, config))?;
-    let (cwd, title) = search::session_in(reader.as_ref(), &checkouts, id).ok()??;
-    Some((cwd.to_str()?.to_string(), title))
+    reader.titled(id)
 }
 
 /// `ottospace sessions [dir]`: the agent sessions of the directory's repository, worktrees included,

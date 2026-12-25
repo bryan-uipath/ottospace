@@ -44,10 +44,12 @@ pub enum Feature {
     SideRail,
     UsageLimits,
     Themes,
+    Calls,
+    Apps,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 15] = [
+pub const ALL: [Feature; 17] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
@@ -63,6 +65,8 @@ pub const ALL: [Feature; 15] = [
     Feature::SideRail,
     Feature::UsageLimits,
     Feature::Themes,
+    Feature::Calls,
+    Feature::Apps,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -142,6 +146,8 @@ impl Feature {
             Feature::SideRail => "side_rail",
             Feature::UsageLimits => "usage_limits",
             Feature::Themes => "themes",
+            Feature::Calls => "calls",
+            Feature::Apps => "apps",
         }
     }
 
@@ -161,7 +167,9 @@ impl Feature {
             | Feature::PrPost
             | Feature::SideRail
             | Feature::UsageLimits
-            | Feature::Themes => Stage::Experimental,
+            | Feature::Themes
+            | Feature::Calls
+            | Feature::Apps => Stage::Experimental,
         }
     }
 
@@ -188,6 +196,8 @@ impl Feature {
             Feature::SideRail => "Side rail on a second display",
             Feature::UsageLimits => "Usage limits in the status bar",
             Feature::Themes => "Colour themes",
+            Feature::Calls => "Several agents on one task",
+            Feature::Apps => "Apps",
         }
     }
 
@@ -227,7 +237,7 @@ impl Feature {
                 "A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md)"
             }
             Feature::SessionSend => {
-                "A task's agent drafts a message to another task's agent, or to a session, in the same repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md)"
+                "A task's agent drafts a message to another task's agent, or to a session, in any repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md)"
             }
             Feature::PrThreads => {
                 "A pull request's review threads on GitHub shown in its diffs, between the lines they are on, and its description as the first page of Review: read with gh while such a diff or its Review is open, every minute; a settled thread folded. Answering them is `pr_post` (design: docs/ai/editor/plan.md)"
@@ -243,6 +253,12 @@ impl Feature {
             }
             Feature::Themes => {
                 "The `theme` setting changes the app's colours: ottospace light, Dark Modern, Dracula, GitHub Light, an installed VS Code theme or a theme's file, dark or light, switched as the settings are saved. What a colour means stays the same (design: docs/ai/theming.md)"
+            }
+            Feature::Calls => {
+                "Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md)"
+            }
+            Feature::Apps => {
+                "Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Unfinished: made and changed by hand so far (design: docs/ai/apps/plan.md)"
             }
         }
     }
@@ -269,6 +285,8 @@ impl Feature {
             Feature::SideRail => "feature off: side_rail",
             Feature::UsageLimits => "feature off: usage_limits",
             Feature::Themes => "feature off: themes",
+            Feature::Calls => "feature off: calls",
+            Feature::Apps => "feature off: apps",
         }
     }
 }
@@ -404,6 +422,8 @@ mod tests {
             Feature::SideRail,
             Feature::UsageLimits,
             Feature::Themes,
+            Feature::Calls,
+            Feature::Apps,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -431,7 +451,9 @@ mod tests {
                 Feature::PrPost,
                 Feature::SideRail,
                 Feature::UsageLimits,
-                Feature::Themes
+                Feature::Themes,
+                Feature::Calls,
+                Feature::Apps,
             ])
         );
         assert_eq!(
@@ -450,10 +472,12 @@ mod tests {
                 .with(Feature::PrPost, true)
                 .with(Feature::SideRail, true)
                 .with(Feature::UsageLimits, true)
-                .with(Feature::Themes, true),
+                .with(Feature::Themes, true)
+                .with(Feature::Calls, true)
+                .with(Feature::Apps, true),
             Features::all()
         );
-        let list = " themes,usage_limits,side_rail,pr_post,pr_threads,session_send,warm_target,change_dots,ghost_cursor,workers,web_devtools,native_editing,remote,whisper,side_questions ";
+        let list = " apps,calls,themes,usage_limits,side_rail,pr_post,pr_threads,session_send,warm_target,change_dots,ghost_cursor,workers,web_devtools,native_editing,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -505,7 +529,9 @@ mod tests {
                     ("pr_post", false),
                     ("side_rail", false),
                     ("usage_limits", false),
-                    ("themes", false)
+                    ("themes", false),
+                    ("calls", false),
+                    ("apps", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -540,7 +566,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits, themes"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits, themes, calls, apps"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

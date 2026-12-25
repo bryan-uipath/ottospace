@@ -70,8 +70,8 @@ impl Claude {
 }
 
 impl Claude {
-    fn tail(&self, session: &SessionRef) -> Tail {
-        self.tails.get(&session.path, || tail(&session.path)).map(|(tail, ..)| tail).unwrap_or_default()
+    fn tail(&self, path: &Path) -> Tail {
+        self.tails.get(path, || tail(path)).map(|(tail, ..)| tail).unwrap_or_default()
     }
 }
 
@@ -183,7 +183,7 @@ impl SessionReader for Claude {
 
     /// The model of the last model request near the end of the transcript.
     fn model(&self, session: &SessionRef) -> Option<String> {
-        self.tail(session).model
+        self.tail(&session.path).model
     }
 
     fn process(&self, pid: u32) -> Option<crate::Process> {
@@ -230,7 +230,15 @@ impl SessionReader for Claude {
     /// The name the user gave the session (`custom-title`), else the one Claude Code's own model
     /// gave it (`ai-title`): the last of each near the end of the transcript, where both are repeated.
     fn title(&self, session: &SessionRef) -> Option<String> {
-        self.tail(session).title
+        self.tail(&session.path).title
+    }
+
+    /// `projects/<any folder>/<id>.jsonl`.
+    fn titled(&self, id: &str) -> Option<Option<String>> {
+        let file = station::is_name(id).then(|| format!("{id}.jsonl"))?;
+        let projects = self.config_dirs.iter().filter_map(|dir| fs::read_dir(dir.join("projects")).ok()).flatten();
+        let path = projects.flatten().map(|project| project.path().join(&file)).find(|path| path.is_file())?;
+        Some(self.tail(&path).title)
     }
 
     /// `<config dir>/projects/<slug of cwd, links resolved>/<id>.jsonl`, in the first config dir that has it.

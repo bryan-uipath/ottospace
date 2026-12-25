@@ -22,7 +22,9 @@ MEM = the folder of `$OTTO_MEMORY`. Read that file first: the commit last checke
 
 Run `site-src/build.sh`. If it stops because a source it reads has changed, that is this week's first finding: fix the build, not the check.
 
-Then the page's own checks (`site-src/check/`): every control clicked at 1440 and 390 px and with reduced motion, console errors, sideways scroll, the largest step the city takes between frames while scrolling, load time and main-thread blocking on a slowed phone. Compare with the numbers in `site-src/NOTES.md`; more than 20% worse is a finding.
+Then the page's own checks (`site-src/check/`): every control clicked at 1440 and 390 px and with reduced motion, words typed in each demo, console errors, sideways scroll, the largest step the city takes between frames while scrolling, load time and main-thread blocking on a slowed phone. Compare with the numbers in `site-src/NOTES.md`; more than 20% worse is a finding.
+
+`README.md` has the page's sections and words. If a section changed, change it there too, and take its pictures again: `node site-src/check/readme.mjs`.
 
 ## 3. Compare each demo with the app
 
@@ -57,7 +59,6 @@ A clip is worth proposing for a release note or a post when a moment needs motio
 Look at it the other way round too: where does a demo fall flat because of the app, not the page? A moment that is too quiet, takes too many steps, needs explaining, or that the page had to simplify. Propose at most 2 changes to ottospace, small tweaks before new features. For each: the demo it lifts, what the visitor would see, a rough size (from the code, `file:line`), and why it helps someone using the app every day. **If it only helps the demo, drop it.** It must also pass `CLAUDE.md` "Principles": nothing moves, celebrates or interrupts by itself.
 
 Check open tasks, issues and pull requests first, and do not repeat one. The owner picks; file nothing yourself. Ideas from building the site, to start from:
-- answer a waiting agent from the city (task 647, filed);
 - the review tour moves the city to each stop (task 653, filed);
 - the agent's cursor on by default (task 654, filed);
 - a second page read waits instead of showing "Refused" (task 655, filed);

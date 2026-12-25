@@ -368,9 +368,8 @@ By one gate (`control::test_refusal`).
 - State field `drawer.native.chats[k].transcript.cards[0].proof`: a `task_decision`'s pieces on its
   card, each tile's `n`, its pair's `before`, `old` (verified on older code) and `gone` (its copy
   gone); controls `talk:card-proof:<n>`. Never the agent's words. Absent outside a test run.
-- State fields `drawer.page.card.task` and `.drawn` (whose card the page has, and that a paint showed it) and
-  `drawer.page.rows.board` (a call's board: `open`, its numbered `posts`, a count) and `.asking` (how many of its
-  tabs need you); never a word.
+- State fields `drawer.page.card.task` (whose card the page has), `drawer.page.rows.board` (a call's
+  board: `open`, its numbered `posts`, a count) and `.asking` (how many of its tabs need you); never a word.
 - State field `theme`: the theme in use (`theme` setting, `themes` flag), its `name` (a file's as the settings
   write it) and the `background` everything is drawn on. Null outside a test run.
 - State field `reviews[n].rows[m].path`: a review list's file row's path from its checkout's top.

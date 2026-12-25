@@ -1,0 +1,15 @@
+# ⌃N: a word, its next places (underlined), ⌃X past one; ticks at the edge. Made-up code.
+{"write": "home/settings.json", "text": "{\"editor\":{\"vim\":true},\"restore_layout\":false}", "first": true}
+{"write": "code/tides.rs", "text": "//! Made-up tide tables.\n\npub fn next(tides: &[Tide], now: u32) -> Option<&Tide> {\n    let tide = tides.iter().find(|tide| tide.at > now)?;\n    if tide.spring {\n        return Some(tide);\n    }\n    // The tide after a neap one.\n    tides.iter().find(|next| next.at > tide.at)\n}\n\npub const HARBOUR_1: u16 = 7;\npub const HARBOUR_2: u16 = 14;\npub const HARBOUR_3: u16 = 21;\npub const HARBOUR_4: u16 = 28;\npub const HARBOUR_5: u16 = 35;\npub const HARBOUR_6: u16 = 42;\npub const HARBOUR_7: u16 = 49;\npub const HARBOUR_8: u16 = 56;\npub const HARBOUR_9: u16 = 63;\npub const HARBOUR_10: u16 = 70;\npub const HARBOUR_11: u16 = 77;\npub const HARBOUR_12: u16 = 84;\npub const HARBOUR_13: u16 = 91;\npub const HARBOUR_14: u16 = 98;\npub const HARBOUR_15: u16 = 105;\npub const HARBOUR_16: u16 = 112;\npub const HARBOUR_17: u16 = 119;\npub const HARBOUR_18: u16 = 126;\npub const HARBOUR_19: u16 = 133;\npub const HARBOUR_20: u16 = 140;\npub const HARBOUR_21: u16 = 147;\npub const HARBOUR_22: u16 = 154;\npub const HARBOUR_23: u16 = 161;\npub const HARBOUR_24: u16 = 168;\npub const HARBOUR_25: u16 = 175;\npub const HARBOUR_26: u16 = 182;\npub const HARBOUR_27: u16 = 189;\npub const HARBOUR_28: u16 = 196;\npub const HARBOUR_29: u16 = 203;\npub const HARBOUR_30: u16 = 210;\npub const HARBOUR_31: u16 = 217;\npub const HARBOUR_32: u16 = 224;\npub const HARBOUR_33: u16 = 231;\npub const HARBOUR_34: u16 = 238;\npub const HARBOUR_35: u16 = 245;\npub const HARBOUR_36: u16 = 252;\npub const HARBOUR_37: u16 = 259;\npub const HARBOUR_38: u16 = 266;\npub const HARBOUR_39: u16 = 273;\npub const HARBOUR_40: u16 = 280;\n\n/// The last tide of the day.\npub fn last(tides: &[Tide]) -> Option<&Tide> {\n    let tide = tides.last()?;\n    Some(tide)\n}\n"}
+{"cmd": "open_file", "path": "{ROOT}/code/tides.rs"}
+{"until": "viewers.1.lines_rect", "exists": true}
+{"settle": 600}
+{"cmd": "key", "keys": "4 G w w w ctrl-n ctrl-n", "as": "user"}
+{"settle": 900}
+{"shot": "next"}
+{"cmd": "key", "keys": "ctrl-x", "as": "user"}
+{"settle": 900}
+{"shot": "skipped"}
+{"cmd": "key", "keys": "ctrl-n ctrl-n ctrl-n", "as": "user"}
+{"settle": 1200}
+{"shot": "away"}

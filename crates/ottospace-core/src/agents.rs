@@ -771,9 +771,14 @@ impl Start {
 
     /// Its effort's arguments (`effort_args`), for a structured run.
     pub fn effort_args(&self) -> Vec<String> {
+        effort_args(self.runner(), self.effort())
+    }
+
+    /// The effort level it starts at. `None`: the CLI's own.
+    pub fn effort(&self) -> Option<&str> {
         match self {
-            Start::New(launch) => effort_args(launch.runner, launch.effort.as_deref()),
-            Start::Resume { runner, effort, .. } => effort_args(*runner, effort.as_deref()),
+            Start::New(launch) => launch.effort.as_deref(),
+            Start::Resume { effort, .. } => effort.as_deref(),
         }
     }
 }
