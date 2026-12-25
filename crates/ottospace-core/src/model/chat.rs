@@ -492,6 +492,8 @@ impl Model {
             Some(("project", _)) => true,
             // A comment's words are the user's review: drawn, never in the state.
             Some(("comment", _)) => true,
+            // Nor what the user asks of an app in Design.
+            Some(("design", _)) => true,
             // Go to finds by address and prompt, pasted ones too: drawn, never in the state.
             Some(("palette", _)) => self.palette.as_ref().is_some_and(|palette| palette.goto.is_some()),
             // Its draft's chat: also an ended one the composer goes on with.

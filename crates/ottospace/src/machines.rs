@@ -643,7 +643,13 @@ impl Workspace {
                     Some("Changing what agents there may do…".to_string())
                 }
                 (None, false) if hosts.cloning.as_ref() == Some(&host.id) => {
-                    Some("Cloning a repository there… it can take minutes.".to_string())
+                    let mut asked = hosts.clones.iter().map(|r| r.name.as_str());
+                    let first = asked.next().unwrap_or("a repository");
+                    let next = match asked.collect::<Vec<_>>().join(", ") {
+                        next if next.is_empty() => next,
+                        next => format!(" Next: {next}."),
+                    };
+                    Some(format!("Cloning {first} there… it can take minutes.{next}"))
                 }
                 (None, false) if signing => {
                     Some("Sign in in the terminal opened; it closes once you have.".to_string())
@@ -667,9 +673,9 @@ impl Workspace {
             };
             rows.extend(said.map(hint));
             let mut acts = Vec::new();
-            if self.model.host_clones(&host.id) {
+            if self.model.host_adds(&host.id) {
                 let clone = Action::HostClone { host: host.id.clone() };
-                acts.push(button("host-clone", ghost_label("Clone…"), clone, cx));
+                acts.push(button("host-clone", ghost_label("+ Add repo…"), clone, cx));
             }
             if let Some(login) = login {
                 let label = format!("{}…", login.title());
@@ -686,6 +692,8 @@ impl Workspace {
                 );
             }
             let why = hosts.failed.as_ref().filter(|(id, _)| *id == host.id && under.is_none());
+            rows.extend(why.map(|(_, why)| failed(why)));
+            let why = hosts.unclonable.as_ref().filter(|(id, _)| *id == host.id && under.is_none());
             rows.extend(why.map(|(_, why)| failed(why)));
         }
         children.extend(well(rows, 0.));

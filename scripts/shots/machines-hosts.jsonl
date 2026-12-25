@@ -1,6 +1,12 @@
 # Machines (`workers` flag) with a made-up provider: its machines before they are listed, listed (one
-# set up already, its SSH down; then Claude signed in there), and the confirms before one is set up,
+# set up already, its SSH down; then Claude signed in there), Add repo…'s list, and the confirms before one is set up,
 # made and deleted (none is).
+{"write": "repos/web/README.md", "text": "Made up\n"}
+{"commit": "repos/web", "remote": "git@github.com:octo/web.git"}
+{"write": "repos/app/README.md", "text": "Made up\n"}
+{"commit": "repos/app", "remote": "https://github.com/octo/app.git"}
+{"write": "repos/api/README.md", "text": "Made up\n"}
+{"commit": "repos/api", "remote": "git@github.com:octo/api.git"}
 {"cmd": "split", "kind": "empty"}
 {"section": "machines"}
 {"until": "machines.workers", "len": 1}
@@ -15,7 +21,8 @@
 {"settle": 300}
 {"shot": "github"}
 {"click": "host-clone:0"}
-{"settle": 300}
+{"settle": 600}
+{"shot": "add-repo"}
 {"cmd": "key", "keys": "o c t o / h e l l o", "as": "user"}
 {"settle": 300}
 {"shot": "clone"}

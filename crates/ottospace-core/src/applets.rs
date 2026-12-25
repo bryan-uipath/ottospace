@@ -4,7 +4,12 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::ax::{self, Frame, Node};
+use crate::model::PaneId;
+use crate::model::comment::Outline;
 use serde_json::value::RawValue;
 
 use crate::theme::{self, Theme, Token};
@@ -86,11 +91,105 @@ impl Refused {
     }
 }
 
+/// An element of an app's page under the pointer in comment mode, as the page says it: its words are content.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Part {
+    /// The accessibility role comment mode picks by (`block::Pick`).
+    role: String,
+    /// What the user reads, e.g. `button “Spin”`.
+    label: String,
+    /// Its opening tag.
+    tag: String,
+    /// A selector, from the nearest id down.
+    path: String,
+    /// Its place in the page, in points.
+    rect: [f64; 4],
+}
+
+impl Part {
+    /// As comment mode's tree has it: page `pane` of app `app` shows in `page` (global points).
+    pub fn node(&self, app: &str, pane: PaneId, page: &Frame) -> Option<Node> {
+        let [x, y, w, h] = self.rect;
+        let frame = Frame::new(page.x + x, page.y + y, w, h).clip(page);
+        let line = |text: &str, most| ax::truncate(&crate::spoken::one_line(text), most);
+        let path = line(&self.path, 400);
+        // The state has it: one of these, never the page's words.
+        const ROLES: &[&str] = &[
+            "AXButton",
+            "AXLink",
+            "AXTextField",
+            "AXTextArea",
+            "AXPopUpButton",
+            "AXHeading",
+            "AXList",
+            "AXRow",
+            "AXCell",
+        ];
+        let role = ROLES.iter().find(|role| **role == self.role).unwrap_or(&"AXGroup");
+        (frame.w > 0. && frame.h > 0.).then(|| Node {
+            role: (*role).into(),
+            title: Some(line(&self.label, 60)),
+            value: Some(format!("~/.ottospace/apps/{app}/index.html: {path}")),
+            description: Some(line(&self.tag, 400)),
+            identifier: Some(format!("{pane} {path}")),
+            frame: Some(frame),
+            ..Node::default()
+        })
+    }
+}
+
+/// The part of an app a comment in Design is about.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Spot {
+    pub label: String,
+    pub path: String,
+    pub tag: String,
+    /// Where in it: the click, or the box drawn.
+    pub at: String,
+}
+
+impl Spot {
+    /// The part of page `pane` in `root` that `taken` outlines, clicked at `point`; with none, the smallest that
+    /// holds the box drawn.
+    pub(crate) fn of(root: &Node, pane: PaneId, taken: &Outline, point: Option<[f64; 2]>) -> Option<Self> {
+        let block = &taken.frame;
+        let flat = ax::flatten(root);
+        let parts = flat.iter().filter_map(|found| {
+            let (of, path) = found.node.identifier.as_ref()?.split_once(' ')?;
+            let outlined = point.is_none() || found.node.role == taken.role;
+            let frame = found.node.frame.filter(|frame| outlined && of == pane.to_string() && frame.holds(block))?;
+            Some((frame, found.node, path))
+        });
+        // Of two the same size, the later is the inner one.
+        let area = |f: &Frame| f.w * f.h;
+        let (frame, node, path) = parts.reduce(|a, b| if area(&b.0) <= area(&a.0) { b } else { a })?;
+        let x = |x: f64| (100. * (x - frame.x) / frame.w).round();
+        let y = |y: f64| (100. * (y - frame.y) / frame.h).round();
+        let at = match point {
+            Some([px, py]) => format!("clicked {}% across, {}% down", x(px), y(py)),
+            None => {
+                let (r, b) = (block.x + block.w, block.y + block.h);
+                format!("a box from {}% to {}% across, {}% to {}% down", x(block.x), x(r), y(block.y), y(b))
+            }
+        };
+        let own = |text: &Option<String>| text.clone().unwrap_or_default();
+        Some(Self { label: own(&node.title), path: path.into(), tag: own(&node.description), at })
+    }
+}
+
 /// What a page may ask of ottospace: a closed set.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Call {
     /// It has drawn.
     Ready,
+    /// An error of its own, or a load refused: `why`, in its words.
+    Broke {
+        why: String,
+    },
+    /// What is under comment mode's pointer in it, the outermost first.
+    Parts {
+        parts: Vec<Part>,
+    },
     Get {
         key: String,
     },
@@ -107,6 +206,8 @@ pub enum Call {
 pub struct Ask {
     pub token: String,
     pub id: u64,
+    /// The load of its document in Design (`__ottoLoad`); none: opened as it is.
+    pub load: Option<u64>,
     pub call: Result<Call, Refused>,
 }
 
@@ -125,6 +226,11 @@ pub fn ask(line: &str) -> Option<Ask> {
     };
     let call = match line["op"].as_str() {
         Some("ready") => Ok(Call::Ready),
+        Some("broke") => line["value"].as_str().map(|why| Call::Broke { why: why.into() }).ok_or(Refused::BadInput),
+        Some("parts") => {
+            let parts = line["value"].as_str().and_then(|text| serde_json::from_str::<Vec<Part>>(text).ok());
+            parts.filter(|parts| parts.len() <= 64).map(|parts| Call::Parts { parts }).ok_or(Refused::BadInput)
+        }
         Some("get") => key().map(|key| Call::Get { key }),
         Some("set") => key().and_then(|key| {
             let value = line["value"].as_str().ok_or(Refused::BadInput)?;
@@ -132,7 +238,7 @@ pub fn ask(line: &str) -> Option<Ask> {
         }),
         _ => Err(Refused::BadInput),
     };
-    Some(Ask { token, id, call })
+    Some(Ask { token, id, load: line["load"].as_u64(), call })
 }
 
 /// The theme's colours an app is told, by variable: `var(--otto-ground)`.
@@ -224,12 +330,22 @@ mod tests {
         for bad in [
             r#""op":"run""#,
             r#""op":"get""#,
+            r#""op":"broke""#,
+            r#""op":"parts","value":"{}""#,
             r#""op":"get","key":"""#,
             r#""op":"set","key":"a""#,
             r#""op":"set","key":"a","value":1"#,
         ] {
             assert_eq!(call(bad), Err(Refused::BadInput), "{bad}");
         }
+        assert_eq!(
+            call(r#""op":"broke","value":"x is not defined""#),
+            Ok(Call::Broke { why: "x is not defined".into() })
+        );
+        assert_eq!(
+            (read(r#""op":"ready""#).unwrap().load, read(r#""op":"ready","load":3"#).unwrap().load),
+            (None, Some(3))
+        );
         let long = format!(r#""op":"set","key":"a","value":"{}""#, "x".repeat(MAX_VALUE + 1));
         assert_eq!(call(&long), Err(Refused::TooBig));
         for nameless in ["", "null", "{}", r#"{"token":"x","id":1,"op":"ready"}"#, r#"{"id":1,"op":"ready"}"#] {

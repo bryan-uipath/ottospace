@@ -450,7 +450,7 @@ def main(argv):
             source = f.read()
     picked, unknown, everything = select(paths, diff, source, table)
     if opts.smoke and (picked or unknown or everything):
-        # The smoke set alone: what a merge needs; main's run and the nightly one run the rest.
+        # The smoke set alone: what a merge needs; main's run runs the rest.
         names = test_names(source)
         picked, unknown, everything = {n: ["smoke"] for n in table[0] if n in names}, [], []
 

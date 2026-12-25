@@ -1,6 +1,7 @@
 //! The paired workers and each task's machine (`workers` flag; `crate::workers`).
 
 use super::{Action, Effect, Model};
+use crate::clone::Standing;
 use crate::compose::Draft;
 use crate::hosts::{Ask as HostAsk, Gh, HostId, Login, Stage, Step};
 use crate::talk::Subject;
@@ -127,24 +128,51 @@ impl Model {
             }
             Action::HostSignIn { host, login } => self.sign_in(host, login, effects),
             Action::HostClone { host } => {
-                if self.host_clones(&host) {
+                if self.host_adds(&host) {
                     self.leave(effects);
                     self.list = None;
                     let mut dialog = crate::clone::Dialog::new(Default::default());
                     dialog.on = Some(host);
                     self.clone = Some(dialog);
+                    effects.push(Effect::HostOffers);
                 }
             }
+            Action::HostOffers { mut remotes } => {
+                let at = self.clone_at();
+                let Some(dialog) = self.clone.as_mut().filter(|dialog| dialog.on.is_some()) else { return };
+                remotes.sort_by_cached_key(|r| r.slug().to_lowercase());
+                remotes.dedup_by(|a, b| a.is(b));
+                dialog.offers = remotes;
+                self.clone_keep(at);
+            }
             Action::HostCloned { host, result } => {
-                if self.hosts.cloning.take_if(|at| *at == host).is_none() {
+                if self.hosts.cloning.as_ref() != Some(&host) {
                     return;
                 }
-                effects.push(match result {
-                    Ok(()) => Effect::Told { text: "Cloned there: a task for it can run on that machine".into() },
-                    Err(why) => {
-                        self.hosts.failed = Some((host, format!("Not cloned: {why}")));
-                        Effect::Failed { text: "The clone failed there: its row in Machines says why".into() }
+                let at = self.clone_at();
+                if let Err(why) = &result {
+                    let name = self.hosts.clones.first().map_or(String::new(), |r| r.name.clone());
+                    self.hosts.not_cloned(host.clone(), &name, why);
+                }
+                // Whether it can still clone is asked with none on its way.
+                self.hosts.cloning = None;
+                let able = self.host_clones(&host);
+                self.hosts.cloning = Some(host.clone());
+                if !able {
+                    self.hosts.drop_waiting("that machine cannot clone now");
+                }
+                self.hosts.clones.drain(..1.min(self.hosts.clones.len()));
+                let next = self.hosts.clones.first().cloned();
+                if next.is_none() {
+                    self.hosts.cloning = None;
+                }
+                self.clone_keep(at);
+                effects.push(match (next, &self.hosts.unclonable) {
+                    (Some(remote), _) => Effect::HostClone { host, remote },
+                    (None, Some((at, _))) if *at == host => {
+                        Effect::Failed { text: "A clone failed there: its row in Machines says why".into() }
                     }
+                    (None, _) => Effect::Told { text: "Cloned there: a task for it can run on that machine".into() },
                 });
             }
             Action::HostSigned { host, ask, claude, github } => {
@@ -535,7 +563,7 @@ impl Model {
         match ask {
             HostAsk::Connect(id) => {
                 let Some(host) = self.host_fits(&id).cloned() else { return };
-                self.hosts.failed = None;
+                self.hosts.begin(&id);
                 self.hosts.connecting = Some((id, Stage::Checking));
                 effects.push(Effect::HostConnect { host });
             }
@@ -547,12 +575,12 @@ impl Model {
             }
             HostAsk::Delete(host) => {
                 let Some(by) = by(&host.provider) else { return };
-                self.hosts.failed = None;
+                self.hosts.begin(&host);
                 self.hosts.deleting = Some(host.clone());
                 effects.push(Effect::HostDelete { host, by });
             }
             HostAsk::Access(host, full) => {
-                self.hosts.failed = None;
+                self.hosts.begin(&host);
                 self.hosts.granting = Some(host.clone());
                 effects.push(Effect::HostAccess { host, full });
             }
@@ -655,16 +683,76 @@ impl Model {
             && self.host_worker(host).is_some_and(|w| !self.leaving(w.id))
     }
 
-    /// ↵ in the clone dialog for `host`: it closes, and the machine's row says the rest.
-    pub(super) fn host_clone(&mut self, host: HostId, remote: crate::clone::Remote, effects: &mut Vec<Effect>) {
-        if self.host_clones(&host) {
-            self.clone = None;
-            self.hosts.failed = None;
-            self.hosts.cloning = Some(host.clone());
-            effects.push(Effect::HostClone { host, remote });
-        } else if let Some(dialog) = &mut self.clone {
-            dialog.said = Some("That machine cannot clone now: see its row in Machines".into());
+    /// Whether Add repo… opens for `host`: it can clone now, or does.
+    pub fn host_adds(&self, host: &HostId) -> bool {
+        self.hosts.cloning.as_ref() == Some(host) || self.host_clones(host)
+    }
+
+    /// The clone dialog's rows. For a machine: the one the line names, then this Mac's repositories and
+    /// what was asked for there, by what is typed, in one order however each stands.
+    pub fn clone_rows(&self) -> Vec<(crate::clone::Remote, Standing)> {
+        let Some(dialog) = &self.clone else { return Vec::new() };
+        let named = dialog.rows();
+        let Some(host) = &dialog.on else { return named.into_iter().map(|r| (r, Standing::New)).collect() };
+        let clones: &[_] = if self.hosts.cloning.as_ref() == Some(host) { &self.hosts.clones } else { &[] };
+        let worker = self.host_worker(host);
+        let typed = dialog.query.text().trim().to_lowercase();
+        // The named first: ↵ on a whole `octo/app` is never `octo/app-web`.
+        let mut rows = dialog.offers.clone();
+        rows.extend(clones.iter().filter(|c| !dialog.offers.iter().any(|r| r.is(c))).cloned());
+        rows.retain(|r| r.slug().to_lowercase().contains(&typed) && !named.iter().any(|n| n.is(r)));
+        rows.sort_by_cached_key(|r| r.slug().to_lowercase());
+        let standing = |r: &crate::clone::Remote| match clones.iter().position(|c| c.is(r)) {
+            Some(0) => Standing::Cloning,
+            Some(_) => Standing::Waiting,
+            None if worker.is_some_and(|w| w.shares(&r.name)) => Standing::There,
+            None => Standing::New,
+        };
+        named.into_iter().chain(rows).map(|r| (standing(&r), r)).map(|(standing, r)| (r, standing)).collect()
+    }
+
+    /// The repository the clone dialog's keys are on.
+    fn clone_at(&self) -> Option<crate::clone::Remote> {
+        let at = self.clone.as_ref()?.selected;
+        self.clone_rows().into_iter().nth(at).map(|(r, _)| r)
+    }
+
+    /// The rows changed: the keys stay on `at`, else on the row now there, or the last.
+    fn clone_keep(&mut self, at: Option<crate::clone::Remote>) {
+        let rows = self.clone_rows();
+        let Some(dialog) = &mut self.clone else { return };
+        let found = at.and_then(|at| rows.iter().position(|(r, _)| r.is(&at)));
+        dialog.selected = found.unwrap_or(dialog.selected.min(rows.len().saturating_sub(1)));
+    }
+
+    /// ↵ in the clone dialog for `host`: cloned there, or after those on their way; one waiting is taken
+    /// off. The dialog stays, for the next. One marked there is asked for all the same: a folder of its
+    /// name may be another repository, and the worker never clones over one.
+    pub(super) fn host_clone(
+        &mut self,
+        host: HostId,
+        remote: crate::clone::Remote,
+        standing: Standing,
+        effects: &mut Vec<Effect>,
+    ) {
+        let at = self.clone_at();
+        let mut said = None;
+        match standing {
+            Standing::Cloning => {}
+            Standing::Waiting => self.hosts.clones.retain(|r| !r.is(&remote)),
+            _ if self.hosts.cloning.as_ref() == Some(&host) => self.hosts.clones.push(remote),
+            _ if self.host_clones(&host) => {
+                self.hosts.begin(&host);
+                self.hosts.unclonable = None;
+                (self.hosts.cloning, self.hosts.clones) = (Some(host.clone()), vec![remote.clone()]);
+                effects.push(Effect::HostClone { host, remote });
+            }
+            _ => said = Some("That machine cannot clone now: see its row in Machines".into()),
         }
+        if let Some(dialog) = &mut self.clone {
+            dialog.said = said;
+        }
+        self.clone_keep(at);
     }
 
     /// A terminal at the sign-in on `host`: one at a time.
@@ -1787,19 +1875,99 @@ pub(super) mod tests {
         let remote = crate::clone::Remote::new("octo", "hello").unwrap();
         let choose = Action::CloneChoose { index: None };
         assert_eq!(user(&mut m, choose), [Effect::HostClone { host: id.clone(), remote }]);
-        assert!(m.clone.is_none() && m.cloning.is_none() && m.hosts.cloning == Some(id.clone()));
+        assert!(m.clone.is_some() && m.cloning.is_none() && m.hosts.cloning == Some(id.clone()), "open for the next");
         let may = |m: &Model, ask| m.host_may(&ask);
         assert!(!may(&m, HostAsk::Delete(id.clone())) && !may(&m, HostAsk::Connect(id.clone())), "it would end it");
         m.hosts.cloning = Some(HostId { provider: "another".into(), ..id.clone() });
         assert!(!may(&m, HostAsk::Connect(id.clone())), "the same machine, by another provider");
-        m.hosts.cloning = Some(id.clone());
+        user(&mut m, Action::CloneClose { cancel: true });
         user(&mut m, open.clone());
-        assert_eq!(m.clone, None, "one at a time");
+        assert_eq!(m.clone, None, "another machine's clone is on its way");
+        m.hosts.cloning = Some(id.clone());
         let done = |result| Action::HostCloned { host: id.clone(), result };
         assert!(matches!(shell(&mut m, done(Err("no gh".into())))[..], [Effect::Failed { .. }]));
-        assert_eq!(m.hosts.failed, Some((id.clone(), "Not cloned: no gh".into())));
+        assert_eq!(m.hosts.unclonable, Some((id.clone(), "hello not cloned: no gh".into())));
         assert!(shell(&mut m, done(Ok(()))).is_empty(), "ended once");
         assert!(may(&m, HostAsk::Delete(id.clone())) && m.host_clones(&id));
+    }
+
+    /// Add repo…'s list: this Mac's repositories, how each stands there, and several asked for at once.
+    #[test]
+    fn repositories_are_picked_from_a_list_and_cloned_one_after_another() {
+        let mut m = Model::default();
+        let lab = r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"]}}}}"#;
+        m.update(Action::SettingsRead { text: lab.into(), written: false });
+        let user = |m: &mut Model, a: Action| m.update(a.sent_by(Origin::User));
+        let shell = |m: &mut Model, a: Action| m.update(a.sent_by(Origin::System));
+        let id = HostId { provider: "lab".into(), id: "up".into() };
+        let by = Box::new(m.workers_reach.providers["lab"].clone());
+        let host =
+            crate::hosts::Host { id: id.clone(), name: "up".into(), os: Os::Linux, ready: true, status: "x".into() };
+        user(&mut m, Action::HostsRead { provider: "lab".into() });
+        shell(&mut m, Action::HostsSaid { provider: "lab".into(), by, result: Ok(vec![host]) });
+        m.workers.push(Worker { host: Some(id.clone()), aliases: vec!["App".into()], ..atlas() });
+        user(&mut m, Action::ToggleSection { section: crate::model::Section::Machines });
+        assert_eq!(m.menu_items(&crate::row_menu::MenuOf::Host(id.clone()))[0], crate::row_menu::Item::AddRepo);
+        let repo = |name: &str| crate::clone::Remote::new("octo", name).unwrap();
+        assert_eq!(user(&mut m, Action::HostClone { host: id.clone() }), [Effect::HostOffers]);
+        let remotes = vec![repo("web"), repo("app"), repo("api"), repo("Web")];
+        assert!(m.update(Action::HostOffers { remotes: remotes.clone() }.sent_by(Origin::User)).is_empty());
+        assert!(m.clone_rows().is_empty(), "the shell's alone");
+        shell(&mut m, Action::HostOffers { remotes });
+        let rows = |m: &Model| m.clone_rows().iter().map(|(r, s)| (r.name.clone(), *s)).collect::<Vec<_>>();
+        let row = |name: &str, s| (name.to_string(), s);
+        use Standing::{Cloning, New, There, Waiting};
+        assert_eq!(rows(&m), [row("api", New), row("app", There), row("web", New)]);
+        let pick = |m: &mut Model, at| user(m, Action::CloneChoose { index: Some(at) });
+        let clone = |name| Effect::HostClone { host: id.clone(), remote: repo(name) };
+        assert_eq!(pick(&mut m, 2), [clone("web")]);
+        assert_eq!(rows(&m), [row("api", New), row("app", There), row("web", Cloning)], "one order");
+        assert!(pick(&mut m, 2).is_empty() && m.hosts.clones.len() == 1, "on its way: nothing to do");
+        // Queued, taken off, queued again; then one that is none of this Mac's.
+        for asked in [Waiting, New, Waiting] {
+            assert!(pick(&mut m, 0).is_empty());
+            assert_eq!(rows(&m)[0], row("api", asked));
+        }
+        m.clone.as_mut().unwrap().query = crate::edit::Field::new("https://github.com/octo/other", 100);
+        assert_eq!(rows(&m), [row("other", New)]);
+        assert!(pick(&mut m, 0).is_empty());
+        m.clone.as_mut().unwrap().query = crate::edit::Field::new("AP", 100);
+        assert_eq!(rows(&m), [row("api", Waiting), row("app", There)], "by what is typed");
+        // A whole name is that one, never one that holds it.
+        m.clone.as_mut().unwrap().query = crate::edit::Field::new("octo/ap", 100);
+        assert_eq!(rows(&m), [row("ap", New), row("api", Waiting), row("app", There)]);
+        m.clone.as_mut().unwrap().query = crate::edit::Field::new("", 100);
+        // The keys stay on their repository as one below goes.
+        m.clone.as_mut().unwrap().selected = 3;
+        assert_eq!(rows(&m)[3], row("web", Cloning));
+        // One that fails holds up none; the end says so once.
+        let done = |result| Action::HostCloned { host: id.clone(), result };
+        assert_eq!(shell(&mut m, done(Err("no".into()))), [clone("api")]);
+        // Another machine set up meanwhile takes away none of it.
+        m.hosts.begin(&HostId { provider: "lab".into(), id: "down".into() });
+        assert_eq!(shell(&mut m, done(Ok(()))), [clone("other")]);
+        assert!(matches!(shell(&mut m, done(Err("gone".into())))[..], [Effect::Failed { .. }]));
+        let why = "web not cloned: no\nother not cloned: gone";
+        assert_eq!(m.hosts.unclonable, Some((id.clone(), why.into())));
+        assert!(m.hosts.cloning.is_none() && m.hosts.clones.is_empty());
+        let at = m.clone.as_ref().unwrap().selected;
+        assert_eq!((rows(&m).len(), rows(&m)[at].0.as_str()), (3, "web"), "`other` left the list");
+        // Its worker removed: those waiting are not cloned, and it says so.
+        m.clone.as_mut().unwrap().query = crate::edit::Field::new("", 100);
+        assert_eq!(pick(&mut m, 0), [clone("api")]);
+        assert!(pick(&mut m, 2).is_empty());
+        m.workers.clear();
+        assert!(matches!(shell(&mut m, done(Ok(())))[..], [Effect::Failed { .. }]));
+        let why = "web not cloned: that machine cannot clone now";
+        assert_eq!((&m.hosts.unclonable, &m.hosts.cloning), (&Some((id.clone(), why.into())), &None));
+        // Its provider's SSH leads elsewhere: what waits is not sent there.
+        m.workers.push(Worker { host: Some(id.clone()), ..atlas() });
+        assert_eq!(pick(&mut m, 1), [clone("app")], "a folder of its name may be another repository");
+        assert!(pick(&mut m, 0).is_empty());
+        let moved = lab.replace("\"ssh\", ", "\"other\", ");
+        m.update(Action::SettingsRead { text: moved, written: false });
+        assert_eq!(m.hosts.clones, [repo("app")]);
+        assert!(matches!(shell(&mut m, done(Ok(())))[..], [Effect::Failed { .. }]));
     }
 
     #[test]
@@ -1925,7 +2093,7 @@ pub(super) mod tests {
         m.update(Action::HostsSaid { provider: "lab".into(), by, result: Ok(vec![host]) }.sent_by(Origin::System));
         m.workers.push(Worker { host: Some(id.clone()), ..atlas() });
         let menu = |m: &Model| m.menu_items(&MenuOf::Host(id.clone()));
-        assert_eq!(menu(&m), [Item::FullAccess]);
+        assert_eq!(menu(&m), [Item::AddRepo, Item::FullAccess]);
         let full = HostAsk::Access(id.clone(), true);
         let yes = Action::HostDo { ask: full.clone() };
         m.update(Action::ToggleSection { section: crate::model::Section::Machines });
@@ -1961,7 +2129,7 @@ pub(super) mod tests {
         m.update(hello(true));
         let w = &m.workers[0];
         assert_eq!((w.full, w.folders, &w.aliases[..]), (true, 1, &["app".to_string()][..]));
-        assert_eq!((unfit(&m), menu(&m)), (Ok(()), vec![Item::AskFirst]));
+        assert_eq!((unfit(&m), menu(&m)), (Ok(()), vec![Item::AddRepo, Item::AskFirst]));
         for (line, alias) in [("look around %atlas", "~"), ("fix it %atlas >app", "app")] {
             m.update(Action::OpenCompose { text: line.into() });
             m.update(Action::ComposeSubmit { open: false });

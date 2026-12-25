@@ -79,6 +79,8 @@ pub fn chip() -> Div {
 struct Painted {
     /// Counts frames, so a caller can wait for the next one.
     frame: u64,
+    /// The window drawn: a control in another (a panel's) is none of its.
+    window: Option<gpui::WindowId>,
     /// Each control's id, the part of it that shows, what its scroll area shows (window points),
     /// and its key if it has one (`mark_key`).
     controls: BTreeMap<String, (Bounds<Pixels>, Bounds<Pixels>, Option<Shortcut>)>,
@@ -90,8 +92,9 @@ pub struct Controls(Rc<RefCell<Painted>>);
 
 impl Controls {
     /// A new frame: a control that is not drawn again is gone.
-    pub fn begin(&self) {
+    pub fn begin(&self, window: &Window) {
         let mut painted = self.0.borrow_mut();
+        painted.window = Some(window.window_handle().window_id());
         painted.frame += 1;
         painted.controls.clear();
     }
@@ -110,8 +113,10 @@ impl Controls {
             // Only the part that shows: a row scrolled out of its list gets no label.
             let clip = window.content_mask().bounds;
             let shown = bounds.intersect(&clip);
-            if shown.size.width > px(1.) && shown.size.height > px(1.) {
-                painted.borrow_mut().controls.insert(id, (shown, clip, key.clone()));
+            let mut painted = painted.borrow_mut();
+            let here = painted.window == Some(window.window_handle().window_id());
+            if here && shown.size.width > px(1.) && shown.size.height > px(1.) {
+                painted.controls.insert(id, (shown, clip, key.clone()));
             }
         };
         canvas(note, |_, _, _, _| {}).absolute().top_0().left_0().size_full().into_any_element()

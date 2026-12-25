@@ -249,6 +249,13 @@ pub enum MarkInput {
         #[serde(skip)]
         text: crate::edit::Field,
     },
+    /// A change to the app in pane `pane` is being typed in Design's line (`model::design`). The user's
+    /// alone; its words are never in the state.
+    Design {
+        pane: PaneId,
+        #[serde(skip)]
+        text: crate::edit::Field,
+    },
 }
 
 impl MarkInput {
@@ -262,7 +269,8 @@ impl MarkInput {
             | MarkInput::Worktree { text, .. }
             | MarkInput::Project { text, .. }
             | MarkInput::Address { text, .. }
-            | MarkInput::Comment { text, .. } => Some(text),
+            | MarkInput::Comment { text, .. }
+            | MarkInput::Design { text, .. } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
         }
     }
@@ -276,7 +284,8 @@ impl MarkInput {
             | MarkInput::Worktree { text, .. }
             | MarkInput::Project { text, .. }
             | MarkInput::Address { text, .. }
-            | MarkInput::Comment { text, .. } => Some(text),
+            | MarkInput::Comment { text, .. }
+            | MarkInput::Design { text, .. } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
         }
     }
@@ -1512,7 +1521,8 @@ impl Model {
                 | MarkInput::Worktree { .. }
                 | MarkInput::Project { .. }
                 | MarkInput::Address { .. }
-                | MarkInput::Comment { .. },
+                | MarkInput::Comment { .. }
+                | MarkInput::Design { .. },
             ) => self.mark_input = renaming,
             None => {}
         }
@@ -1530,7 +1540,8 @@ impl Model {
                 | MarkInput::Worktree { .. }
                 | MarkInput::Project { .. }
                 | MarkInput::Address { .. }
-                | MarkInput::Comment { .. },
+                | MarkInput::Comment { .. }
+                | MarkInput::Design { .. },
             ) => {}
             Some(MarkInput::SetKey { mark }) => {
                 let mark = *mark;
@@ -1586,6 +1597,7 @@ impl Model {
                 // A read while it was written: found again.
                 self.comments_anchor_all(effects);
             }
+            Some(MarkInput::Design { .. }) => self.design_submit(effects),
             _ => {}
         }
     }

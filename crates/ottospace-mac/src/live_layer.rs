@@ -11,7 +11,7 @@ use objc2_app_kit::{NSView, NSWindowOrderingMode};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::{CALayer, CAMetalLayer};
 
-use crate::motion_layer::{Mark, Motions};
+use crate::motion_layer::{Mark, Motions, at_once};
 
 /// The view and its layer. Removed from its window when dropped.
 pub struct LiveLayer {
@@ -59,10 +59,13 @@ impl LiveLayer {
         let height = parent.bounds().size.height;
         // The content view is not flipped: y from its bottom.
         let frame = NSRect::new(NSPoint::new(x, height - y - h), NSSize::new(w, h));
-        self.view.setFrame(frame);
-        self.layer.setContentsScale(scale);
-        self.motions.resize(w, h);
-        self.view.setHidden(false);
+        // Its layer is ours, so Core Animation would fade it in: the hole over it is open at once.
+        at_once(|| {
+            self.view.setFrame(frame);
+            self.layer.setContentsScale(scale);
+            self.motions.resize(w, h);
+            self.view.setHidden(false);
+        });
     }
 
     /// Hidden, and nothing on it moves: the next `show` says its marks again.

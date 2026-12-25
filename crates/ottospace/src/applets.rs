@@ -15,6 +15,8 @@ use ottospace_core::{Action, Kind, Origin, PaneId, Section, projects, theme};
 use crate::look::rgb;
 use crate::{Mark, Tooltip, Workspace, config, cut_text, now_ms, rect, row_meta, sidebar_row, web, well};
 
+mod design;
+
 /// What an app keeps, in its data folder.
 const STORE: &str = "store.json";
 
@@ -27,6 +29,7 @@ pub struct Reader {
     calls: Sender<(PaneId, PathBuf, Ask)>,
     answers: Receiver<(PaneId, String)>,
     ready: BTreeSet<PaneId>,
+    designs: design::Designs,
 }
 
 impl Reader {
@@ -57,14 +60,23 @@ impl Reader {
                 web::PAINTED.ring();
             }
         });
-        Self { asks, reads, last: None, open: false, calls, answers, ready: BTreeSet::new() }
+        Self {
+            asks,
+            reads,
+            last: None,
+            open: false,
+            calls,
+            answers,
+            ready: BTreeSet::new(),
+            designs: design::Designs::new(),
+        }
     }
 }
 
 /// `call` carried out in data folder `dir`: its value as JSON text. A set is on disk before it is answered.
 fn answered(dir: &Path, call: Call) -> Result<String, Refused> {
     match call {
-        Call::Ready => Ok("null".into()),
+        Call::Ready | Call::Broke { .. } | Call::Parts { .. } => Ok("null".into()),
         Call::Get { key } => Ok(kept(dir)?.get(&key).to_string()),
         Call::Set { key, value } => {
             if let Some(store) = kept(dir)?.with(key, value)? {
@@ -126,7 +138,8 @@ impl Workspace {
     }
 
     /// What apps' pages asked since the last look, to the thread that answers, and its answers back.
-    pub(crate) fn applets_heard(&mut self) {
+    pub(crate) fn applets_heard(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
+        self.design_heard(window, cx);
         let app = |this: &Self, pane| match this.model.pane(pane).map(|p| &p.kind) {
             Some(Kind::Page { page: Page::App { id } }) => Some(id.clone()),
             _ => None,
@@ -137,6 +150,15 @@ impl Workspace {
                 self.applets.ready.insert(pane);
                 // The theme may have changed as it loaded.
                 self.web.applet_run(pane, &web::theme_script());
+            }
+            // A version loaded in Design: it drew, or why not.
+            match (&ask.call, ask.load) {
+                (Ok(Call::Ready), Some(n)) => self.design_loaded(pane, n, None, window, cx),
+                (Ok(Call::Broke { why }), Some(n)) => {
+                    self.design_loaded(pane, n, Some((why.clone(), false)), window, cx)
+                }
+                (Ok(Call::Parts { parts }), _) => self.comment_parts(pane, parts, window, cx),
+                _ => {}
             }
             if let Some(dir) = config::applet_data(&id) {
                 let _ = self.applets.calls.send((pane, dir, ask));
@@ -199,7 +221,7 @@ impl Workspace {
         let rows: Vec<serde_json::Value> = self.model.applets.listed.iter().enumerate().map(row).collect();
         let ready: Vec<PaneId> =
             self.applets.ready.iter().copied().filter(|pane| self.model.pane(*pane).is_some()).collect();
-        serde_json::json!({ "on": self.model.applets.on, "rows": rows, "ready": ready })
+        serde_json::json!({ "on": self.model.applets.on, "rows": rows, "ready": ready, "design": self.design_json() })
     }
 }
 
@@ -230,7 +252,7 @@ mod tests {
 
     #[test]
     fn an_answer_is_a_string_the_page_parses() {
-        let ask = Ask { token: "0123456789abcdef".into(), id: 7, call: Ok(Call::Ready) };
+        let ask = Ask { token: "0123456789abcdef".into(), id: 7, load: None, call: Ok(Call::Ready) };
         let value = r#"{"__proto__":"a"}"#;
         assert_eq!(
             script(&ask, Ok(value.into())),

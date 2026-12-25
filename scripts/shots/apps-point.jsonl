@@ -1,0 +1,32 @@
+# Comment mode over an app (`apps` flag): the 💬 of Design's line, a click on the wheel's button, the change said
+# about it (the builder a stand-in, `apps/bin/builder`); then the top bar's 💬 over the same button: the new-task
+# box's pill. A test run draws no overlay: `comment_input` stands for the pointer.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps","OTTOSPACE_BUILDER":"{ROOT}/bin/builder"}}
+{"section":"apps"}
+{"until":"apps_bar.rows","len":2}
+{"cmd":"key","keys":"down","as":"user"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"apps_bar.ready","len":1}
+{"click":"design:1"}
+{"until":"apps_bar.design.open","is":true}
+{"settle":500}
+{"drag":{"rect":"apps_bar.design.rects.comment"},"by":[0,0]}
+{"cmd":"comment_input","input":{"at":[720,405]}}
+{"settle":500}
+{"cmd":"comment_input","input":{"click":"left"}}
+{"until":"apps_bar.design.about","is":true}
+{"keys_typed":"make this square"}
+{"settle":500}
+{"shot":"picked"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"apps_bar.design.steps","is":1}
+{"settle":1000}
+{"shot":"changed"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"settle":500}
+{"click":"top:comment"}
+{"cmd":"comment_input","input":{"at":[720,405]}}
+{"settle":500}
+{"cmd":"comment_input","input":{"click":"left"}}
+{"settle":1000}
+{"shot":"box"}
