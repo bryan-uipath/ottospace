@@ -418,22 +418,15 @@ mod tests {
     }
 
     #[test]
-    fn the_ghost_cursor_is_on_until_the_settings_turn_it_off() {
-        let on = |set: &[(&str, bool)]| {
-            let set = set.iter().map(|(name, on)| (name.to_string(), *on)).collect();
-            Features::from_settings(&set).on(Feature::GhostCursor)
-        };
-        assert!(on(&[]) && on(&[("whisper", true)]));
-        assert!(!on(&[("ghost_cursor", false)]));
-    }
-
-    #[test]
     fn the_settings_turn_flags_on_and_off_and_the_rest_keep_their_default() {
         let set = |pairs: &[(&str, bool)]| pairs.iter().map(|(name, on)| (name.to_string(), *on)).collect();
         assert_eq!(
             Features::from_settings(&set(&[("whisper", true)])),
             Features::default().with(Feature::Whisper, true)
         );
+        // A preview flag: on unnamed, off when the settings say so.
+        assert!(Features::from_settings(&set(&[])).on(Feature::GhostCursor));
+        assert!(!Features::from_settings(&set(&[("ghost_cursor", false)])).on(Feature::GhostCursor));
         assert_eq!(
             Features::all().with(Feature::Whisper, false),
             Features(vec![
@@ -462,7 +455,6 @@ mod tests {
                 .with(Feature::NativeEditing, true)
                 .with(Feature::WebDevtools, true)
                 .with(Feature::Workers, true)
-                .with(Feature::GhostCursor, true)
                 .with(Feature::ChangeDots, true)
                 .with(Feature::WarmTarget, true)
                 .with(Feature::SessionSend, true)
