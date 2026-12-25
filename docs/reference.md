@@ -1993,7 +1993,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `native_editing` | Experimental | off | Native editing: Draw the New Task text field in the app while Chromium draws the surrounding controls |
 | `web_devtools` | Experimental | off | Web DevTools for agents: A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md) |
 | `workers` | Experimental | off | Remote workers: Other machines paired with this Mac run its tasks; a %name tag picks one. Machines pairs a worker by its code and shows it online; a task tagged for it runs there, its approvals answered here. Unfinished: no Run here yet (design: docs/ai/remote-workers/plan.md) |
-| `ghost_cursor` | Experimental | off | Ghost cursor: A cursor in the task's colour glides to what an agent clicked, typed into, keyed, scrolled, pressed or set in a web or app pane, and marks it, tagged with the agent's icon, the task's number and what it is doing. It waits there for the next act and fades after 4 s. A replay: never your pointer or keyboard (design: docs/ai/ghost-cursor.md) |
+| `ghost_cursor` | Preview | on | Ghost cursor: A cursor in the task's colour glides to what an agent clicked, typed into, keyed, scrolled, pressed or set in a web or app pane, and marks it, tagged with the agent's icon, the task's number and what it is doing. It waits there for the next act and fades after 4 s. A replay: never your pointer or keyboard (design: docs/ai/ghost-cursor.md) |
 | `change_dots` | Experimental | off | Change dots in the city: In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it |
 | `warm_target` | Experimental | off | Warm Cargo target in new worktrees: A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md) |
 | `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent, or to a session, in any repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md) |
@@ -2003,6 +2003,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `usage_limits` | Experimental | off | Usage limits in the status bar: The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md) |
 | `themes` | Experimental | off | Colour themes: The `theme` setting changes the app's colours: ottospace light, Dark Modern, Dracula, GitHub Light, an installed VS Code theme or a theme's file, dark or light, switched as the settings are saved. What a colour means stays the same (design: docs/ai/theming.md) |
 | `calls` | Experimental | off | Several agents on one task: Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md) |
+| `apps` | Experimental | off | Apps: Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Unfinished: made and changed by hand so far (design: docs/ai/apps/plan.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the
@@ -2218,6 +2219,48 @@ file. Nothing in it is written. The state's `routines_bar` gives each row's kind
 `bypass`, `armed` (`off`, `on`, `changed`) and `missed`, never a name, file or model (design:
 [routines.md](ai/routines.md)).
 
+### Apps
+
+Apps (the `apps` flag) lists your own small web pages: each folder of `~/.ottospace/apps` with an
+`app.json` (`{"name": "Wheel"}`) and an `index.html`. The folder's name is the app's id: lower case
+letters, digits and `-`. A click or ↵ opens it in a pane beside; one that cannot open says why in its hover.
+Only you open an app. It is one file: scripts and styles inline, pictures as `data:`. It reaches no
+network and no file but one you pick or drop in it, and its links open nothing. It asks ottospace through `otto`:
+
+| Call | Does |
+|---|---|
+| `await otto.ready()` | Says it has drawn |
+| `await otto.store.get(key)` | What it kept at `key`, else `null` |
+| `await otto.store.set(key, value)` | Keeps a JSON value (at most 1 MB, 16 MB an app), on disk once it answers; `null` takes it out |
+| `otto.theme.kind`, `otto.on("theme", fn)` | `dark`; `fn` runs when the theme changes |
+
+A refusal rejects with a `code`: `bad_input`, `too_big` or `unavailable`. The theme's colours are CSS
+variables (`--otto-ground`, `raised`, `well`, `selected`, `border`, `border-strong`, `text`, `muted`,
+`accent`, `ok`, `warn`, `error`), changed in place with it. What an app keeps is in
+`~/.ottospace/app-data/<id>`, apart from its folder. The file is read as the pane opens: close and open
+it to see a change made elsewhere. An app's pane is not restored after a restart yet. The state's `apps_bar` gives
+`on`, each row's `broken` and rect, and `ready`, never a name; an open app's pane has its title and id there, as any
+pane's (design: [apps/plan.md](ai/apps/plan.md)).
+
+**Design** changes an app in its own pane. 💬 in its header (yours alone, never a client's) opens a line at the
+pane's foot: say what to change, ↵, and the draft shows there a few seconds later, what you had scrolled,
+typed and opened as it was. The next change can be sent meanwhile: it waits its turn.
+
+| | |
+|---|---|
+| ⌘Z, Undo | Takes back the last comment, one still waiting or being made first |
+| Before | The kept version; again (Draft), the draft |
+| ⌘↵, Keep | The draft becomes the app: one commit in its folder's git repository (made if it has none), named by your comments |
+| Discard, twice | The draft goes |
+| Esc, 💬 | Leaves; the draft waits for next time |
+
+A click in the app uses it as ever, to try the change. A draft that errs, asks for something refused or does not
+call `otto.ready()` in 2 s is never shown: it goes back to be put right once, then is taken back. The app's own file
+changes only at Keep, which refuses if you changed it elsewhere meanwhile. The changes are made by your
+`claude` (Sonnet), with file tools alone, in a folder that holds only the draft (`~/.ottospace/app-drafts/<id>`).
+**A draft uses the app's real data:** Undo and Discard take back its page, not what it stored. The state's
+`apps_bar.design` gives counts and yes or no alone, never your words.
+
 ### Skills
 
 Skills, at the rail's foot under the divider, lists the skills your agents can load: each
@@ -2322,9 +2365,11 @@ page). Private repositories then clone there, and tasks there can use it as you;
 Without it only public ones clone. No `gh` there: nothing is offered. A sign-in revoked on GitHub
 still counts as one: `gh auth login` there.
 
-**Clone…** on a machine set up takes `owner/name` or a GitHub link, as From GitHub… does. The machine clones
-it into `~/workspace` (none there: its home folder), by its own `gh` where that is signed in, else a public one by `git`,
-and shares it: a task there can name it at once. Never over a folder already there. It cannot be stopped from here, and a
+**+ Add repo…** on a machine set up, also in its menu (⋯), lists this Mac's repositories on GitHub, those whose
+name a folder shared there has marked ✓. Type to narrow it, or `owner/name` or a GitHub link for another. ↵ clones the row there and the list stays
+open: several go one after another, ↵ on one that waits takes it off, and Esc closes it while they go on. The machine clones each
+into `~/workspace` (none there: its home folder), by its own `gh` where that is signed in, else a public one by `git`,
+and shares it: a task there can name it at once. What this Mac has not pushed does not go. Never over a folder already there. It cannot be stopped from here, and a
 branch is the task's to check out. A worker an older ottospace installed: Set up again… first.
 
 **Full access…**, in the menu (⋯) of a machine set up, is for one kept for agents. Once you confirm, agents there run any
@@ -2958,6 +3003,7 @@ first brainstorm:
 
 [attention/decision-sources.md](ai/attention/decision-sources.md): decisions from any source (agents, terminal sessions, Slack, Jira, PR review, calendar, routines) in one queue: the record, filing over the socket, triage as a decision (sorted in one key each), priority from the week's four focus areas and progress against them, the acts an answer takes, trust. Design note, not built.
 
+[apps/plan.md](ai/apps/plan.md): your own apps, made and changed in ottospace: the pane and `otto.store` built, behind `apps`; Design, versions and the rest of [the API](ai/apps/api.md) not.
 [theming.md](ai/theming.md): colour themes, from VS Code's: names in the core, values in a loaded theme; the mapping tried on three themes; what stays ours. Not built.
 
 [`docs/ai/backlog.md`](ai/backlog.md) is an older backlog. `docs/ideas/` holds the owner's own

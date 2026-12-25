@@ -24,6 +24,8 @@ Run `site-src/build.sh`. If it stops because a source it reads has changed, that
 
 Then the page's own checks (`site-src/check/`): every control clicked at 1440 and 390 px and with reduced motion, words typed in each demo, console errors, sideways scroll, the largest step the city takes between frames while scrolling, load time and main-thread blocking on a slowed phone. Compare with the numbers in `site-src/NOTES.md`; more than 20% worse is a finding.
 
+`README.md` has the page's sections and words. If a section changed, change it there too, and take its pictures again: `node site-src/check/readme.mjs`.
+
 ## 3. Compare each demo with the app
 
 For the hero and each demo (bug, fleet, routines, personas, review): take the app's picture with its scenario and the page's window at the same size and content, side by side, and look at both.

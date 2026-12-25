@@ -151,6 +151,11 @@ pub struct Hosts {
     pub signing: Option<(crate::model::PaneId, HostId)>,
     /// The one a repository is being cloned on.
     pub cloning: Option<HostId>,
+    /// What the user asked for there: the first is being cloned, the rest wait. Empty with none.
+    pub clones: Vec<crate::clone::Remote>,
+    /// The machine last asked to clone, and each that failed there, a line each: until the next is asked
+    /// for with none on its way, or that machine is changed.
+    pub unclonable: Option<(HostId, String)>,
     /// The one whose access is being changed.
     pub granting: Option<HostId>,
     /// The one last tried, and what failed of it.
@@ -181,10 +186,36 @@ impl Hosts {
         let ssh = |of: &BTreeMap<String, Provider>, id: &HostId| of.get(&id.provider).map(|p| p.ssh.clone());
         self.connecting = self.connecting.take().filter(|(id, _)| ssh(was, id) == ssh(now, id));
         self.signed.retain(|id, _| ssh(was, id) == ssh(now, id));
+        // The one on its way ends as it began; none waiting is sent to another machine.
+        if self.cloning.as_ref().is_some_and(|id| ssh(was, id) != ssh(now, id)) {
+            self.drop_waiting("its provider's settings changed");
+        }
         // Its command ended, and no list is coming to say it is gone.
         if self.ended.is_some() && self.deleting.as_ref().is_some_and(|id| !self.of.contains_key(&id.provider)) {
             (self.deleting, self.ended) = (None, None);
         }
+    }
+
+    /// The clones waiting are not made: `why`, on the machine's row.
+    pub(crate) fn drop_waiting(&mut self, why: &str) {
+        let waiting: Vec<_> = self.clones.drain(1.min(self.clones.len())..).map(|r| r.name).collect();
+        if let (Some(host), false) = (self.cloning.clone(), waiting.is_empty()) {
+            self.not_cloned(host, &waiting.join(", "), why);
+        }
+    }
+
+    pub(crate) fn not_cloned(&mut self, host: HostId, what: &str, why: &str) {
+        let line = format!("{what} not cloned: {why}");
+        match &mut self.unclonable {
+            Some((at, said)) if *at == host => *said += &format!("\n{line}"),
+            said => *said = Some((host, line)),
+        }
+    }
+
+    /// `host` is changed: what failed of it before is said no more.
+    pub(crate) fn begin(&mut self, host: &HostId) {
+        self.failed = None;
+        self.unclonable = self.unclonable.take().filter(|(at, _)| at != host);
     }
 
     /// A confirm of what is listed no more goes.

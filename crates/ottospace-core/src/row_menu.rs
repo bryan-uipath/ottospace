@@ -139,6 +139,8 @@ pub enum Item {
     RemoveMachine,
     /// A provider's machine's ⋯: it is deleted, after a question.
     DeleteMachine,
+    /// This Mac's GitHub repositories, or another, cloned there.
+    AddRepo,
     /// Let its agents do anything there, or ask again: its row confirms.
     FullAccess,
     AskFirst,
@@ -184,6 +186,7 @@ impl Item {
             Item::DeleteWorktree => "delete_worktree",
             Item::RemoveMachine => "remove_machine",
             Item::DeleteMachine => "delete_machine",
+            Item::AddRepo => "add_repo",
             Item::FullAccess => "full_access",
             Item::AskFirst => "ask_first",
             Item::LockWorktree => "lock_worktree",
@@ -256,6 +259,7 @@ impl Item {
             Item::DeleteWorktree => "Delete worktree…",
             Item::RemoveMachine => "Remove…",
             Item::DeleteMachine => "Delete…",
+            Item::AddRepo => "Add repo…",
             Item::FullAccess => "Full access…",
             Item::AskFirst => "Ask before acts…",
             Item::LockWorktree => "Lock worktree",
@@ -516,7 +520,8 @@ impl Model {
                     (Item::AskFirst, Ask::Access(id.clone(), false)),
                     (Item::DeleteMachine, Ask::Delete(id.clone())),
                 ];
-                return acts.into_iter().filter(|(_, ask)| self.host_may(ask)).map(|(item, _)| item).collect();
+                let acts = acts.into_iter().filter(|(_, ask)| self.host_may(ask)).map(|(item, _)| item);
+                return self.host_adds(id).then_some(Item::AddRepo).into_iter().chain(acts).collect();
             }
             MenuOf::Machine(_) | MenuOf::Host(_) => &[],
             MenuOf::RailTools => {
@@ -998,6 +1003,7 @@ impl Model {
             (MenuOf::Back, Item::Back(at)) => return Some(Action::SpaceHistory { steps: -i32::from(*at) - 1 }),
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
             (MenuOf::Machine(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Remove(*id)) }),
+            (MenuOf::Host(id), Item::AddRepo) => return Some(Action::HostClone { host: id.clone() }),
             (MenuOf::Host(id), Item::FullAccess | Item::AskFirst) => {
                 let ask = Ask::Access(id.clone(), *item == Item::FullAccess);
                 return Some(Action::HostAsk { ask: Some(ask) });
@@ -1216,7 +1222,7 @@ impl Model {
             Action::HandoffContinue { id, agent } => self.handoff_continue(id, agent, effects),
             Action::TaskMove { task, to } => drop(self.task_move(task, to, effects)),
             Action::TaskBack { task } => self.task_back(task, effects),
-            action @ Action::HostAsk { .. } => self.worker_act(action, effects),
+            action @ (Action::HostAsk { .. } | Action::HostClone { .. }) => self.worker_act(action, effects),
             // A past notice's words, whole.
             Action::CopyPath { path } => effects.push(crate::model::Effect::Clip { text: path }),
             _ => {}

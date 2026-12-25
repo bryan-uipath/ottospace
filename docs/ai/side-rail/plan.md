@@ -213,3 +213,26 @@ The map is the progress: how much is read is how much of it is lit, so there is 
 1. Up to four pinned icons, then the grid.
 2. On a swap, apps the rail placed stay.
 3. A city pane can still be opened by hand.
+
+### After trying the first slice (Bryan, 2026-12-24)
+
+"the overall ia for the diff though is great, i love the experience for when i have a worktree and want to look at results".
+
+Built with it: the city rises as the backdrop opens and glides into the map and back (its picture never stretched); a clicked
+file's old diff fades while the new one is read, code rains if that takes over 280 ms, and the next file and the one under the
+pointer are read ahead; the mountain line behind the city; square edges and a deeper shadow beside the rail.
+
+Next, each a pull request, in this order:
+
+1. **Faster and steadier.** Built: the rail's city draws straight to a live layer under its window, as the main window's; for its
+   glide it is an image. The mountain line stays where it is in the picture as the city turns, also about a point panned to.
+2. **Another base** (stacked pull requests): the Changes section's `vs … ▾` menu in the files' head: this one alone, with each
+   parent, the whole stack, the last commit. The diffs, ticks and lit buildings follow it.
+3. **Everything at once, on main**: the city of a repository's main checkout with every agent's icon on it, whatever worktree it
+   works in, and any open pull request laid over it.
+4. **What the change touches**: arcs from a changed file to those that use it. By files changed together (one `git log`, any
+   language) or by who names its symbols (truer, a parser a language): to be chosen.
+5. **Colours that tell files apart.** Hot spots mark a file from 10 commits on, a fixed count: in a busy repository most of the
+   big ones. Mark the top tenth of the repository's files instead.
+
+Two cities, one in each window, stay: nothing better to show in the empty tab was found.
