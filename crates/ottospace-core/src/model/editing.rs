@@ -15,7 +15,7 @@ use crate::caret::{self, Caret, Choice, Conflict, EditKey, Input, Saved, Stamp};
 use crate::layout::Axis;
 use crate::viewer::{Read, Shows, Viewer};
 use crate::vim_change::Changes;
-use crate::vim_edit::{Mode, Vim};
+use crate::vim_edit::Mode;
 
 /// Why a client may not type in, save or answer for a file the user edits.
 pub(crate) const USERS_ALONE: &str = "only the user edits and saves a file in a viewer";
