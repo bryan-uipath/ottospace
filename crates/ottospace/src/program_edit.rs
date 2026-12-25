@@ -83,21 +83,19 @@ pub(crate) struct Waiting {
     client: UnixStream,
 }
 
-/// "The user's own editor": what the command does with it is `own`.
-fn own_reply() -> String {
-    serde_json::json!({ "ok": false, "own": true, "error": "ottospace does not edit this here" }).to_string()
-}
-
 fn answer(end: End) -> String {
     match end {
         End::Done => serde_json::json!({ "ok": true }).to_string(),
         End::Cancelled => control::error("cancelled"),
-        End::Own => own_reply(),
+        // The command then runs `own`.
+        End::Own => {
+            serde_json::json!({ "ok": false, "own": true, "error": "ottospace does not edit this here" }).to_string()
+        }
     }
 }
 
 /// The client closed its end: ⌃C, or its terminal is gone.
-fn hung_up(client: &UnixStream) -> bool {
+pub(crate) fn hung_up(client: &UnixStream) -> bool {
     let mut fd = libc::pollfd { fd: client.as_raw_fd(), events: libc::POLLIN, revents: 0 };
     // SAFETY: one live fd, checked without blocking the UI.
     unsafe { libc::poll(&mut fd, 1, 0) > 0 && fd.revents & (libc::POLLHUP | libc::POLLERR) != 0 }
@@ -117,21 +115,20 @@ impl Workspace {
         let Some(client) = client else { return };
         // The system says who asks, never the request: only what runs in front of that terminal,
         // so no job in the background and no agent's child opens a pane.
-        let front = self.terminals.get(&pane).and_then(|terminal| {
+        let program = self.terminals.get(&pane).and_then(|terminal| {
             let group = ottospace_mac::process::peer(&client).and_then(ottospace_mac::process::group)?;
             (terminal.front_pid() == Some(group)).then(|| ottospace_mac::process::name(group)).flatten()
         });
         if crate::viewer::open_refusal(&path).is_some() {
-            return drop(reply.send(own_reply()));
+            return drop(reply.send(answer(End::Own)));
         }
         self.program_tickets += 1;
         let ticket = self.program_tickets;
-        let wait =
-            Step::Ask { ticket, terminal: pane, path, front: front.is_some(), program: front.unwrap_or_default() };
+        let wait = Step::Ask { ticket, terminal: pane, path, program };
         self.dispatch(Action::ProgramEdit { wait }, Origin::Socket, window, cx);
         // Not taken: the flag is off, or it is not the program in front.
         if !self.model.program_waits(ticket) {
-            return drop(reply.send(own_reply()));
+            return drop(reply.send(answer(End::Own)));
         }
         self.program_waits.push(Waiting { ticket, reply, client });
         cx.notify();

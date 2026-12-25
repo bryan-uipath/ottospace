@@ -35,11 +35,11 @@ pub(crate) fn agent_front(path: &str, sets: &[(ottospace_core::front::Field, Opt
     if !ottospace_core::front::plain(&text) {
         return Err("its frontmatter is not plain `key: value` lines: edit it by hand".into());
     }
-    match write_safely(path, &ottospace_core::front::apply(&text, sets), stamp_of(&meta), || {}) {
+    match write_safely(path, &ottospace_core::front::apply(&text, sets), stamp_of(&meta), false, || {}) {
         Saved::Written { .. } => Ok(()),
         Saved::Changed { .. } => Err("it changed as it was written: pick again".into()),
         Saved::Displaced { theirs, stamp } => {
-            let _ = write_safely(path, &theirs, stamp, || {});
+            let _ = write_safely(path, &theirs, stamp, false, || {});
             Err("it changed as it was written: that change is kept, pick again".into())
         }
         Saved::Failed { why } => Err(why),
@@ -50,8 +50,15 @@ pub(crate) fn agent_front(path: &str, sets: &[(ottospace_core::front::Field, Opt
 /// link, the file it names is written and the link stays. Written to a temporary file beside it,
 /// its mode copied, then swapped in with `renamex_np(RENAME_SWAP)`: the file displaced is looked
 /// at, and a write that landed after the check (`between`, for a test) comes back as `Displaced`.
-/// A file with other hard links is written in place, so they all keep it.
-pub(crate) fn write_safely(path: &str, text: &str, expect: caret::Stamp, between: impl FnOnce()) -> Saved {
+/// A file with other hard links is written in place, so they all keep it; so is one a program waits
+/// for (`in_place`): `crontab -e` refuses another put there. A crash midway may cut that one short.
+pub(crate) fn write_safely(
+    path: &str,
+    text: &str,
+    expect: caret::Stamp,
+    in_place: bool,
+    between: impl FnOnce(),
+) -> Saved {
     let failed = |err: io::Error| Saved::Failed { why: err.to_string() };
     let real = match fs::canonicalize(path) {
         Ok(real) => real,
@@ -77,7 +84,7 @@ pub(crate) fn write_safely(path: &str, text: &str, expect: caret::Stamp, between
     if now != expect {
         return Saved::Changed { stamp: now };
     }
-    if meta.nlink() > 1 {
+    if in_place || meta.nlink() > 1 {
         between();
         let file = OpenOptions::new().write(true).truncate(true).open(&real);
         return match file.and_then(|file| written(file, text)) {
@@ -140,27 +147,6 @@ pub(crate) fn write_safely(path: &str, text: &str, expect: caret::Stamp, between
     }
 }
 
-/// Writes `text` over the file at `path` itself, if it is as `expect` says: a program waits for that
-/// very file (`crontab -e` refuses another put in its place). Only then: a crash midway would leave
-/// the file cut short, which `write_safely` never does.
-fn write_in_place(path: &str, text: &str, expect: caret::Stamp) -> Saved {
-    let failed = |err: io::Error| Saved::Failed { why: err.to_string() };
-    match OpenOptions::new().write(true).open(path) {
-        Ok(file) => {
-            let now = file.metadata().ok().and_then(|meta| stamp_of(&meta));
-            if now != expect {
-                return Saved::Changed { stamp: now };
-            }
-            match file.set_len(0).and_then(|()| written(file, text)) {
-                Ok(stamp) => Saved::Written { stamp },
-                Err(err) => failed(err),
-            }
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Saved::Changed { stamp: None },
-        Err(err) => failed(err),
-    }
-}
-
 /// A free name beside `real` for its next version: `.name.ottospace-<pid>-<n>`.
 fn temporary(real: &Path) -> PathBuf {
     let name = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -216,10 +202,7 @@ impl Workspace {
         let (send, saving) = channel();
         let path = file.to_string();
         std::thread::spawn(move || {
-            let _ = send.send(match in_place {
-                true => write_in_place(&path, &text, expect),
-                false => write_safely(&path, &text, expect, || {}),
-            });
+            let _ = send.send(write_safely(&path, &text, expect, in_place, || {}));
             ottospace_mac::wake::post();
         });
         self.saves.push((file.to_string(), save, saving));
@@ -487,7 +470,7 @@ mod tests {
         let link = d.0.join("CLAUDE.md");
         std::os::unix::fs::symlink("AGENTS.md", &link).unwrap();
         let link = link.to_str().unwrap();
-        let saved = write_safely(link, "new\n", stamp_now(&file), || {});
+        let saved = write_safely(link, "new\n", stamp_now(&file), false, || {});
         // Its stamp is the file's now.
         assert_eq!(saved, Saved::Written { stamp: stamp_now(&file) });
         assert_eq!(fs::read_to_string(&file).unwrap(), "new\n");
@@ -505,12 +488,12 @@ mod tests {
         let read = stamp_now(&file);
         fs::write(&file, "theirs, longer\n").unwrap();
         let path = file.to_str().unwrap();
-        let saved = write_safely(path, "ours\n", read, || {});
+        let saved = write_safely(path, "ours\n", read, false, || {});
         assert_eq!(saved, Saved::Changed { stamp: stamp_now(&file) });
         assert_eq!(fs::read_to_string(&file).unwrap(), "theirs, longer\n");
         // An agent's write lands after the check: ours is written, theirs comes back.
         let read = stamp_now(&file);
-        let saved = write_safely(path, "ours\n", read, || fs::write(&file, "agent's\n").unwrap());
+        let saved = write_safely(path, "ours\n", read, false, || fs::write(&file, "agent's\n").unwrap());
         match saved {
             Saved::Displaced { theirs, .. } => assert_eq!(&*theirs, "agent's\n"),
             other => panic!("{other:?}"),
@@ -519,7 +502,7 @@ mod tests {
         assert_eq!(fs::read_dir(&d.0).unwrap().count(), 1);
         // One that is not text: put back, ours not written.
         let read = stamp_now(&file);
-        let saved = write_safely(path, "ours again\n", read, || fs::write(&file, b"\xff\xfe").unwrap());
+        let saved = write_safely(path, "ours again\n", read, false, || fs::write(&file, b"\xff\xfe").unwrap());
         assert_eq!(saved, Saved::Changed { stamp: stamp_now(&file) });
         assert_eq!(fs::read(&file).unwrap(), b"\xff\xfe");
         assert_eq!(fs::read_dir(&d.0).unwrap().count(), 1);
@@ -532,10 +515,13 @@ mod tests {
         let file = d.0.join("COMMIT_EDITMSG");
         fs::write(&file, "a longer text than the new one").unwrap();
         let (path, inode) = (file.to_str().unwrap(), fs::metadata(&file).unwrap().ino());
-        assert!(matches!(write_in_place(path, "new", stamp_now(&file)), Saved::Written { .. }));
+        assert!(matches!(write_safely(path, "new", stamp_now(&file), true, || {}), Saved::Written { .. }));
         assert_eq!((fs::read_to_string(&file).unwrap().as_str(), fs::metadata(&file).unwrap().ino()), ("new", inode));
-        assert!(matches!(write_in_place(path, "again", None), Saved::Changed { .. }));
+        assert!(matches!(write_safely(path, "again", None, true, || {}), Saved::Changed { .. }));
         assert_eq!(fs::read_to_string(&file).unwrap(), "new");
+        // Gone, and the user keeps theirs: made again.
+        fs::remove_file(&file).unwrap();
+        assert!(matches!(write_safely(path, "again", None, true, || {}), Saved::Written { .. }));
     }
 
     #[test]
@@ -545,14 +531,14 @@ mod tests {
         fs::write(&file, "one\n").unwrap();
         let other = d.0.join("b.txt");
         fs::hard_link(&file, &other).unwrap();
-        let saved = write_safely(file.to_str().unwrap(), "two\n", stamp_now(&file), || {});
+        let saved = write_safely(file.to_str().unwrap(), "two\n", stamp_now(&file), false, || {});
         assert!(matches!(saved, Saved::Written { .. }), "{saved:?}");
         assert_eq!(fs::read_to_string(&other).unwrap(), "two\n", "both names keep it");
         let gone = d.0.join("gone.txt");
         let path = gone.to_str().unwrap();
-        assert_eq!(write_safely(path, "x", Some([1, 1, 1]), || {}), Saved::Changed { stamp: None });
+        assert_eq!(write_safely(path, "x", Some([1, 1, 1]), false, || {}), Saved::Changed { stamp: None });
         assert!(!gone.exists());
-        assert!(matches!(write_safely(path, "x", None, || {}), Saved::Written { .. }));
+        assert!(matches!(write_safely(path, "x", None, false, || {}), Saved::Written { .. }));
         assert_eq!(fs::read_to_string(&gone).unwrap(), "x");
     }
 }

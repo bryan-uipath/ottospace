@@ -2825,7 +2825,7 @@ const MAKERS: &[Make] = &[
                 let terminals: Vec<u32> = g.m.panes.iter().filter(|p| p.kind == Kind::Terminal).map(|p| p.id).collect();
                 let terminal = if terminals.is_empty() { g.pane() } else { g.rng.pick(&terminals) };
                 let (ticket, path) = (g.rng.below(6) as u64, g.file_path());
-                Step::Ask { ticket, terminal, path, program: "git".into(), front: !g.rng.one_in(4) }
+                Step::Ask { ticket, terminal, path, program: (!g.rng.one_in(4)).then(|| "git".into()) }
             }
         };
         Action::ProgramEdit { wait: step }
@@ -8957,13 +8957,13 @@ impl Run {
                     self.shell.live = self.shell.live.filter(|live| *live != pane.id);
                     self.shell.visual = self.shell.visual.filter(|visual| *visual != pane.id);
                 }
-                // The user's editor on a viewer's file: in a terminal just opened beside it, by ⌃G or Edit.
                 // Each wait is answered once, and is over then.
                 Effect::ProgramEdited { ticket, .. } => {
                     ensure!(!m.program_waits(*ticket), "{action:?} answered wait {ticket}, still on");
                     let ends = |e: &&Effect| matches!(e, Effect::ProgramEdited { ticket: t, .. } if t == ticket);
                     ensure!(effects.iter().filter(ends).count() == 1, "{action:?} answered wait {ticket} twice");
                 }
+                // The user's editor on a viewer's file: in a terminal just opened beside it, by ⌃G or Edit.
                 Effect::EditFile { pane, path } => {
                     let opened = effects.contains(&Effect::Opened(*pane));
                     let terminal = m.pane(*pane).is_some_and(|p| p.kind == Kind::Terminal);
@@ -9031,7 +9031,13 @@ impl Run {
                     let shows = !m.file_viewers(file).is_empty();
                     let same = m.buffers.get(file).is_some_and(|doc| doc.buffer.text() == &**text);
                     let idea = m.buffers.get(file).is_some_and(|doc| doc.idea);
-                    ensure!(same && (idea || user && asked && shows), "{origin:?}'s {action:?} wrote {file:?}");
+                    // What a ⌘S on its way at ⌘↵ had missed.
+                    let again = matches!(action, Action::ViewerSaved { .. })
+                        && m.program_edits.iter().any(|w| m.file_viewers(file).contains(&w.pane));
+                    ensure!(
+                        same && (idea || again || user && asked && shows),
+                        "{origin:?}'s {action:?} wrote {file:?}"
+                    );
                 }
                 Effect::DiffAgain { pane } => {
                     ensure!(m.viewer(*pane).is_some_and(|v| v.diff), "{action:?} reads {pane} again, no diff");

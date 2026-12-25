@@ -5,7 +5,7 @@
 
 use serde::Serialize;
 
-use super::{Effect, Kind, Model, PaneId};
+use super::{Effect, Kind, Model, Origin, PaneId};
 use crate::layout::Axis;
 use crate::viewer::{Read, Shows, Viewer};
 
@@ -18,9 +18,9 @@ pub(crate) const SHELLS_ALONE: &str = "only ottospace says that a waiting progra
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Step {
-    /// `program` in terminal `terminal` asks for `path`, as wait `ticket`. `front`: it is what runs
-    /// in front there, as the system says; one in the background, or an agent's child, is refused.
-    Ask { ticket: u64, terminal: PaneId, path: String, program: String, front: bool },
+    /// `program` in terminal `terminal` asks for `path`, as wait `ticket`. None: not what runs in front
+    /// there, as the system says (in the background, or an agent's child), so refused.
+    Ask { ticket: u64, terminal: PaneId, path: String, program: Option<String> },
     /// ⌘↵ or Done in viewer `pane`: saved, then the program goes on.
     Done { pane: PaneId },
     /// Cancel in viewer `pane`: the program is told so. Unsaved text asks first, as a close.
@@ -48,10 +48,10 @@ pub struct ProgramEdit {
     pub program: String,
     #[serde(skip)]
     path: String,
-    /// Done was pressed: it ends once the save on its way is written.
+    /// Done was pressed, on this version of the text: it ends once that is written.
     #[serde(skip)]
-    finishing: bool,
-    /// Its text was unsaved after the last step: a pane closed then dropped it.
+    finishing: Option<u64>,
+    /// Its text was not all on disk after the last step: a pane closed then dropped it.
     #[serde(skip)]
     unsaved: bool,
 }
@@ -80,15 +80,17 @@ impl Model {
 
     pub(super) fn program_step(&mut self, step: Step, effects: &mut Vec<Effect>) {
         match step {
-            Step::Ask { ticket, terminal, path, program, front } => {
-                if front && !self.program_waits(ticket) {
+            Step::Ask { ticket, terminal, path, program } => {
+                if let Some(program) = program.filter(|_| !self.program_waits(ticket)) {
                     self.program_ask(ticket, terminal, path, program, effects);
                 }
             }
             Step::Done { pane } => {
+                // Not read yet: it may be no text, the user's own editor's.
+                let Some(version) = self.doc(pane).map(|doc| doc.buffer.version()) else { return };
                 let Some(wait) = self.program_edits.iter_mut().find(|wait| wait.pane == pane) else { return };
-                wait.finishing = true;
-                self.viewer_save(pane, effects);
+                wait.finishing = Some(version);
+                self.save(pane, false, effects);
                 self.program_saved(effects);
             }
             Step::Cancel { pane } => {
@@ -138,23 +140,26 @@ impl Model {
             let name = path.rsplit('/').next().unwrap_or(&path);
             effects.push(Effect::Told { text: format!("{program} waits for {name}, open beside its terminal") });
         }
-        let wait = ProgramEdit { ticket, terminal, pane, program, path, finishing: false, unsaved: false };
+        let wait = ProgramEdit { ticket, terminal, pane, program, path, finishing: None, unsaved: false };
         self.program_edits.push(wait);
     }
 
-    /// After Done, and after each save: a wait whose text is on disk ends. One whose save failed or
-    /// found the file changed stays, its foot asking; so does one typed in since Done.
+    /// After Done, and after each save: a wait whose text is on disk ends. A ⌘S on its way at Done may
+    /// have written less: saved again. One whose save failed or found the file changed stays, its foot
+    /// asking; so does one typed in since Done.
     pub(super) fn program_saved(&mut self, effects: &mut Vec<Effect>) {
-        let finishing: Vec<PaneId> = self.program_edits.iter().filter(|w| w.finishing).map(|w| w.pane).collect();
-        for pane in finishing {
-            if self.viewer_saving(pane) {
+        let finishing = |wait: &ProgramEdit| Some((wait.pane, wait.finishing?));
+        for (pane, version) in self.program_edits.iter().filter_map(finishing).collect::<Vec<_>>() {
+            let Some(doc) = self.doc(pane) else { continue };
+            if doc.settled() {
+                self.program_end(pane, End::Done, effects);
                 continue;
             }
-            // Not `viewer_unsaved`: another pane on the file keeps its text, the program would not get it.
-            if self.program_unsaved(pane) {
-                self.program_edits.iter_mut().filter(|w| w.pane == pane).for_each(|w| w.finishing = false);
-            } else {
-                self.program_end(pane, End::Done, effects);
+            if doc.saving.is_none() && doc.buffer.version() == version && doc.failed != Some(version) {
+                self.save(pane, false, effects);
+            }
+            if self.doc(pane).is_none_or(|doc| doc.saving.is_none()) {
+                self.program_edits.iter_mut().filter(|w| w.pane == pane).for_each(|w| w.finishing = None);
             }
         }
     }
@@ -179,25 +184,20 @@ impl Model {
         }
     }
 
-    /// Viewer `pane`'s file's text is not all on disk, whichever pane typed it.
-    fn program_unsaved(&self, pane: PaneId) -> bool {
-        self.doc(pane).is_some_and(|doc| doc.unsaved() || doc.conflict.is_some())
-    }
-
-    /// After every step: a wait whose pane or terminal closed is over. Text dropped with the pane
-    /// is a cancel: the program never goes on with less than the user saw.
-    pub(super) fn settle_program_edits(&mut self, effects: &mut Vec<Effect>) {
-        if self.program_edits.is_empty() {
-            return;
-        }
+    /// After every step: a wait whose pane or terminal closed is over. Only the user's close of its
+    /// pane alone is Done. Any other end is a cancel: text dropped with the pane, its terminal gone
+    /// too (a tab closed), a client's step, another file shown there.
+    pub(super) fn settle_program_edits(&mut self, origin: Origin, effects: &mut Vec<Effect>) {
         for mut wait in std::mem::take(&mut self.program_edits) {
-            let shows = self.pane(wait.pane).is_some_and(|p| p.kind == Kind::File { path: wait.path.clone() });
-            if shows && self.pane(wait.terminal).is_some() {
-                wait.unsaved = self.program_unsaved(wait.pane);
+            let (pane, terminal) = (self.pane(wait.pane), self.pane(wait.terminal).is_some());
+            if terminal && pane.is_some_and(|p| p.kind == Kind::File { path: wait.path.clone() }) {
+                // Not `viewer_unsaved`: another pane on the file keeps its text, the program would not get it.
+                wait.unsaved = self.doc(wait.pane).is_some_and(|doc| !doc.settled());
                 self.program_edits.push(wait);
                 continue;
             }
-            let end = if wait.unsaved || shows { End::Cancelled } else { End::Done };
+            let done = terminal && pane.is_none() && origin == Origin::User && !wait.unsaved;
+            let end = if done { End::Done } else { End::Cancelled };
             effects.push(Effect::ProgramEdited { ticket: wait.ticket, end });
         }
     }
@@ -220,7 +220,7 @@ mod tests {
     }
 
     fn ask(m: &mut Model, terminal: PaneId, path: &str, front: bool) -> Vec<Effect> {
-        let step = Step::Ask { ticket: 7, terminal, path: path.into(), program: "git".into(), front };
+        let step = Step::Ask { ticket: 7, terminal, path: path.into(), program: front.then(|| "git".into()) };
         m.update(Action::ProgramEdit { wait: step }.sent_by(Origin::Socket))
     }
 
@@ -350,7 +350,7 @@ mod tests {
             assert!(ends(&saved(&mut m, bad)).is_empty());
             assert!(m.program_waits(7) && m.pane(pane).is_some());
             // A later ⌘S alone does not finish it.
-            assert!(!m.program_edits[0].finishing);
+            assert!(m.program_edits[0].finishing.is_none());
         }
     }
 
@@ -408,6 +408,78 @@ mod tests {
             let action = Action::ProgramEdit { wait: step };
             assert!(m.refusal(&action, Origin::Socket).is_some());
             assert!(ends(&m.update(action.sent_by(Origin::Socket))).is_empty() && m.program_waits(7));
+        }
+    }
+
+    /// Nor by closing its pane, or its tab: a clean file would read as done.
+    #[test]
+    fn no_client_closes_it_and_a_tab_closed_with_its_terminal_is_a_cancel() {
+        let (mut m, _, pane) = waiting();
+        for close in [Action::Close { pane: Some(pane) }, Action::CloseTab { index: None }] {
+            assert!(m.refusal(&close, Origin::Socket).is_some());
+            assert!(ends(&m.update(close.sent_by(Origin::Socket))).is_empty() && m.program_waits(7));
+        }
+        let mut effects = m.update(Action::CloseTab { index: None });
+        if m.confirm.is_some() {
+            effects = m.update(Action::QuitConfirm);
+        }
+        assert_eq!((ends(&effects), m.pane(pane).is_none()), (vec![End::Cancelled], true));
+    }
+
+    #[test]
+    fn another_file_opens_beside_it_never_in_its_place() {
+        let (mut m, _, pane) = waiting();
+        let path = "/w/app/other.txt".to_string();
+        let open = Action::OpenFile {
+            path,
+            axis: Axis::Right,
+            beside: Some(pane),
+            at: None,
+            reuse: true,
+            owner: None,
+            tab: false,
+        };
+        assert!(ends(&m.update(open)).is_empty());
+        assert_eq!((m.program_waits(7), m.panes.len()), (true, 3));
+    }
+
+    #[test]
+    fn done_waits_for_the_read_and_saves_what_an_earlier_save_missed() {
+        let (mut m, shell) = terminal();
+        ask(&mut m, shell, PATH, true);
+        let pane = m.program_edits[0].pane;
+        assert!(ends(&done(&mut m, pane)).is_empty());
+        assert_eq!(ends(&read(&mut m, pane, Read::Binary)), [End::Own]);
+
+        // ⌘S, a key, then ⌘↵ before the first write lands.
+        let (mut m, _, pane) = waiting();
+        typed(&mut m);
+        m.update(Action::ViewerKey { key: "cmd-s".into() });
+        typed(&mut m);
+        assert!(ends(&done(&mut m, pane)).is_empty());
+        let effects = saved(&mut m, Saved::Written { stamp: Some([2, 2, 2]) });
+        let again = |e: &Effect| matches!(e, Effect::SaveFile { text, .. } if text.matches("made-up").count() == 2);
+        assert!(ends(&effects).is_empty() && effects.iter().any(again), "{effects:?}");
+        assert_eq!(ends(&saved(&mut m, Saved::Written { stamp: Some([3, 3, 3]) })), [End::Done]);
+    }
+
+    /// Undone to what the file was, the write on its way still puts the other text there.
+    #[test]
+    fn closed_while_a_save_is_on_its_way_is_a_cancel() {
+        let (mut m, _, pane) = waiting();
+        typed(&mut m);
+        m.update(Action::ViewerKey { key: "cmd-s".into() });
+        m.update(Action::ViewerKey { key: "cmd-z".into() });
+        let effects = m.update(Action::Close { pane: Some(pane) });
+        assert_eq!((m.confirm.is_none(), ends(&effects)), (true, vec![End::Cancelled]));
+    }
+
+    #[test]
+    fn the_flag_turned_off_leaves_a_wait_its_way_out() {
+        for (step, end) in [(Step::Done { pane: 2 }, End::Done), (Step::Cancel { pane: 2 }, End::Cancelled)] {
+            let (mut m, ..) = waiting();
+            m.update(Action::SetFeatures { features: Features::default().with(Feature::TerminalEditor, false) });
+            assert_eq!(ends(&m.update(Action::ProgramEdit { wait: step })), [end]);
         }
     }
 }

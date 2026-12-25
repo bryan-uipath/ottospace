@@ -8,6 +8,9 @@ Owner's ask, 2026-12-24.
 - **The owner, 2026-12-25:** done is ⌘↵ or the pane closed. ⌘S only saves. Cancel is exit 1.
 - Closing over unsaved text asks, as any close; a yes is a cancel: the program never goes on with less than
   the user saw.
+- Only the user's close of that pane alone is done. A client may not close it; a tab closed with its terminal, or
+  another file shown there, is a cancel.
+- The flag turned off leaves a wait already taken its Done and Cancel.
 - **Who asks** is what the system says (`LOCAL_PEERPID`), never the request: its process group must be the one
   in front of that terminal. A background job, or a command an agent runs in a session of its own, is not. So it
   is the user's own act, though it comes over the socket.
@@ -15,6 +18,8 @@ Owner's ask, 2026-12-24.
   says so.
 - **In place:** the save writes the same file. `crontab -e` refuses one swapped in ("temp file must be edited
   in place").
+  A crash inside that write may cut the file short, as for a hard-linked one; the text is kept in
+  `~/.ottospace/unsaved` once typed two seconds ago.
 - **Never round:** the user's own editor runs with `OTTOSPACE_EDIT_FALLBACK` set; the command, met again, runs `vi`.
 - **tmux:** the socket and `OTTOSPACE_PANE` both reach into it, but the pane may be another's: `$TMUX` means the
   user's own editor.

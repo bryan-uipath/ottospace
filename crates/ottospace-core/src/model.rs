@@ -5073,7 +5073,9 @@ impl Action {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::PaletteThemes => Some(Feature::Themes),
-            Action::ProgramEdit { .. } => Some(Feature::TerminalEditor),
+            // Not a wait's end: one taken before the flag went off still has its way out.
+            Action::ProgramEdit { wait: program_edit::Step::Ask { .. } } => Some(Feature::TerminalEditor),
+            Action::ProgramEdit { .. } => None,
             Action::PageOpen { page: web::Page::App { .. } } | Action::Design { .. } => Some(Feature::Apps),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
             Action::CityLayers { .. } => None,
@@ -9730,8 +9732,8 @@ impl Model {
         self.settle_overlays(overlays, &mut effects);
         // After the overlays: closing one gives the chat back the keyboard, which hides the transcript (seed 1559).
         self.settle_listen();
+        self.settle_program_edits(origin, &mut effects);
         // After the overlays: an opened sidebar's list takes the keyboard, a viewer's count goes.
-        self.settle_program_edits(&mut effects);
         self.settle_viewers(&mut effects);
         self.settle_folds(&mut effects);
         self.settle_rail();

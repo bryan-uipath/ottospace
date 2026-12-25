@@ -25,7 +25,7 @@ pub(crate) const SHELLS_ALONE: &str = "only ottospace says what a save wrote";
 /// Why a tab or a routine's other tab is not shown over unsaved text.
 pub(crate) const KEEP_FIRST: &str = "Unsaved changes: save them (⌘S) or close their pane (⌘W) first";
 /// Why a client may not close a viewer's unsaved text.
-pub(crate) const CLOSES_ALONE: &str = "only the user closes a file with unsaved changes";
+pub(crate) const CLOSES_ALONE: &str = "only the user closes a file with unsaved changes, or one a program waits for";
 
 /// Typing this long after the last key starts another undo step.
 pub(crate) const PAUSE_MS: u64 = 1000;
@@ -62,7 +62,7 @@ pub(crate) struct Doc {
     /// Their text: the file's, read under unsaved changes, or a write a save displaced.
     theirs: Option<Arc<str>>,
     /// A save on its way: its id (`Model::saves`) and the revision it writes.
-    saving: Option<(u64, u64)>,
+    pub(super) saving: Option<(u64, u64)>,
     /// Why every pane on it asks: the file and its unsaved text disagree.
     pub(super) conflict: Option<Conflict>,
     /// An idea's (`idea_open`): saved as it is typed, so nothing asks to save it.
@@ -70,7 +70,7 @@ pub(crate) struct Doc {
     /// When an idea's unsaved text is saved next.
     due: Option<u64>,
     /// The version a save could not write: not tried again until the text changes.
-    failed: Option<u64>,
+    pub(super) failed: Option<u64>,
     /// The undo step its text is at, and where each comment an edit changed was at the step before
     /// (its rows, `outdated`), by step and comment: undo and redo put it back there.
     pub(super) step: u64,
@@ -98,7 +98,7 @@ impl Doc {
     }
 
     /// Its text is the file's as last read or saved, with nothing asked or on its way.
-    fn settled(&self) -> bool {
+    pub(super) fn settled(&self) -> bool {
         !self.unsaved() && self.saving.is_none() && self.conflict.is_none()
     }
 
@@ -185,11 +185,13 @@ impl Model {
         !self.losing(&[pane]).is_empty()
     }
 
-    /// Closing `panes` ends what the user types in them: a file's text not saved, or a comment in the editor.
+    /// Closing `panes` ends what the user types in them: a file's text not saved, a comment in the
+    /// editor, or a file a program waits for.
     pub(super) fn closes_typed(&self, panes: &[PaneId]) -> bool {
         let comment = matches!(&self.mark_input, Some(crate::marks::MarkInput::Comment { pane, .. })
             if self.edits_comment() && panes.contains(pane));
-        comment || !self.losing(panes).is_empty()
+        let waits = panes.iter().any(|pane| self.program_edit(*pane).is_some());
+        comment || waits || !self.losing(panes).is_empty()
     }
 
     /// Of `panes`, one for each file whose unsaved text closing them all loses: every pane on it
@@ -536,20 +538,10 @@ impl Model {
     /// ⌘S, or Keep mine (`anyway`): the text to the shell to write, expecting the file as last
     /// read or saved (Keep mine: as last seen). Not while a conflict asks, a save is on its way,
     /// or nothing changed.
-    fn save(&mut self, id: PaneId, anyway: bool, effects: &mut Vec<Effect>) {
+    pub(super) fn save(&mut self, id: PaneId, anyway: bool, effects: &mut Vec<Effect>) {
         // Written to the file's real path, never a link the pane was opened by (it may be gone).
         let file = self.viewers.get(&id).and_then(|view| view.file.clone());
         file.into_iter().for_each(|file| self.save_text(file, anyway, effects));
-    }
-
-    /// ⌘S on viewer `id`, whatever has the keyboard: a waiting program's Done (`program_edit`).
-    pub(super) fn viewer_save(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
-        self.save(id, false, effects);
-    }
-
-    /// A save of viewer `id`'s file is on its way.
-    pub(super) fn viewer_saving(&self, id: PaneId) -> bool {
-        self.doc(id).is_some_and(|doc| doc.saving.is_some())
     }
 
     fn save_text(&mut self, file: String, anyway: bool, effects: &mut Vec<Effect>) {
