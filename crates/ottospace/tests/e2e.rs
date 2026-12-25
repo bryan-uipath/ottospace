@@ -19394,6 +19394,7 @@ fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
         o.wait_for("the page's field", |o| o.control_opt("talk:field"));
         o.user_key(line);
         o.wait_for("a card", |o| card(o).filter(|_| o.control_opt("talk:chat-deny").is_some()));
+        o.card_drawn();
     };
     ask_next(&otto, "t h r e e enter");
     otto.user_click(at(otto.control("talk:chat-deny"), 0.5, 0.5));
@@ -19587,7 +19588,10 @@ fn the_page_draws_the_question_card_and_answers_it_as_the_user_does() {
     let next = |o: &Otto, line: &str| {
         o.wait_for("the page's field", |o| o.control_opt("talk:field"));
         o.user_key(line);
-        o.wait_for("a question card", |o| ask(o).filter(|_| o.control_opt("talk:chat-ask-decline").is_some()))
+        let card =
+            o.wait_for("a question card", |o| ask(o).filter(|_| o.control_opt("talk:chat-ask-decline").is_some()));
+        o.card_drawn();
+        card
     };
     let one = next(&otto, "t w o enter");
     assert_eq!((&one["tabs"], &one["submit"], &one["cursor"]), (&json!(0), &json!("Submit"), &json!(1)), "{one}");
@@ -25352,7 +25356,9 @@ fn an_agent_picked_in_the_model_menu_takes_the_task_at_the_next_message() {
         (s.contains("<handoff>") && s.contains("tests pass-7f3a")).then_some(())
     });
     // Its turn asks first (the user's Allow); then the held message.
-    otto.user_click(middle(otto.wait_for("Bob's card", |o| o.control_opt("talk:chat-allow"))));
+    let allow = otto.wait_for("Bob's card", |o| o.control_opt("talk:chat-allow"));
+    otto.card_drawn();
+    otto.user_click(middle(allow));
     otto.wait_for("the held message", |_| stdin().contains("made up").then_some(()));
     // The task is now Bob's: his row in the Agents section counts it.
     otto.wait_for("the task under Bob", |o| {
@@ -25412,7 +25418,9 @@ fn an_agent_tagged_in_the_composer_takes_the_task_at_that_message() {
     let codex = |_: &Otto| std::fs::read_to_string(record.join("argv")).ok().filter(|a| a.starts_with("app-server"));
     otto.wait_for("Bob's Codex to start", codex);
     let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
-    otto.user_click(middle(otto.wait_for("Bob's card", |o| o.control_opt("talk:chat-allow"))));
+    let allow = otto.wait_for("Bob's card", |o| o.control_opt("talk:chat-allow"));
+    otto.card_drawn();
+    otto.user_click(middle(allow));
     let s = otto.wait_for("the held message", |_| Some(stdin()).filter(|s| s.contains("made up")));
     assert!(!s.contains("@bob made up"), "its tag dropped: {s}");
     drop(otto);
@@ -38112,6 +38120,7 @@ fn a_workers_shell_command_is_approved_on_a_card_here() {
     });
     assert_eq!((&card["tool"], &card["cut"]), (&json!("Bash"), &json!(false)), "{card}");
     assert!(!rig.stdin().contains("behavior"), "nothing answered unseen: {}", rig.stdin());
+    otto.card_drawn();
     otto.user_click(at(otto.control("talk:chat-allow"), 0.5, 0.5));
     let chat = otto.wait_for("the allowed turn to end", |_| {
         let c = rig.chat();
