@@ -72,6 +72,8 @@ type Reading = Receiver<(Read, Option<RailRead>)>;
 /// The city's way between the display and the map: the card's fade, then the city's own.
 const MAP_MS: f32 = 360.;
 const CARD_SHARE: f32 = 0.25;
+/// The longest it waits for its image.
+const HELD: Duration = Duration::from_millis(250);
 /// The file before fades over this long; past `RAIN_MS` the wait shows. Its clock's length: no read's.
 const FADE_MS: f32 = 160.;
 const RAIN_MS: f32 = 280.;
@@ -273,11 +275,28 @@ impl Workspace {
         let files_shown = page != Page::City;
         let hidden = page == Page::Files { map: false };
         let (share, moves) = if hidden {
+            self.rail_city_still(window);
             self.side_rail.map = None;
             (1., false)
         } else {
             let new = || if files_shown { Slide::rested(MAP_MS) } else { Slide::default() };
-            self.side_rail.map.get_or_insert_with(new).frame(Anim::RailMap, files_shown, calm, MAP_MS, window)
+            // Off its live layer first: that shows only where the page leaves room.
+            let live = calm.is_none() && self.rail_city_live();
+            let (map, held) = (self.side_rail.map.get_or_insert_with(new), &mut self.side_rail.map_held);
+            let hold = || {
+                let mut hold = Clock::new(Anim::RailMap, None, HELD);
+                hold.begin(Instant::now());
+                hold
+            };
+            let waits = live && map.open() != files_shown && held.get_or_insert_with(hold).frame(window).is_some();
+            // None in time: there at once, on its layer.
+            let mut at_once = calm;
+            if !waits && let Some(mut hold) = held.take() {
+                hold.end();
+                at_once = at_once.or(live.then_some(Why::Late));
+            }
+            let (share, moves) = map.frame(Anim::RailMap, files_shown != waits, at_once, MAP_MS, window);
+            (share, moves || waits)
         };
         let into = ((share - CARD_SHARE) / (1. - CARD_SHARE)).max(0.);
         let whole = share < CARD_SHARE;
@@ -328,16 +347,16 @@ impl Workspace {
             let map = map.w(between(area.width, px(COLUMN))).h(between(area.height, px(MAP)));
             map.child(city).child(buttons)
         });
-        let column = line(div().flex_none().w(px(COLUMN)).h_full().flex().flex_col().bg(rgb(theme::RAISED)));
+        let column = line(div().flex_none().w(px(COLUMN)).h_full().flex().flex_col());
         let column = if side == Side::Left { column.border_l_1() } else { column.border_r_1() };
         let list = div().flex_1().min_h_0().child(self.rail_files(files.clone(), lines, cx));
-        let column = column
-            .children(map.is_some().then(|| div().flex_none().h(px(MAP))))
-            .child(self.rail_head(dir, page, cx))
-            .child(self.rail_counts(&files));
+        // The map's room stays open: a live layer shows through it.
+        let below = div().flex_1().min_h_0().flex().flex_col().bg(rgb(theme::RAISED));
+        let below = below.child(self.rail_head(dir, page, cx)).child(self.rail_counts(&files)).child(list);
+        let column = column.children(map.is_some().then(|| div().flex_none().h(px(MAP)))).child(below);
         let page = div().absolute().inset_0().flex();
         let page = if side == Side::Left { page.flex_row_reverse() } else { page };
-        let page = page.child(column.child(list)).child(self.rail_diff_view(side, &files, window, cx));
+        let page = page.child(column).child(self.rail_diff_view(side, &files, window, cx));
         page.children(map).into_any_element()
     }
 
