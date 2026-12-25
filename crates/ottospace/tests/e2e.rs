@@ -24111,8 +24111,17 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     review("the map again", &|r| r["page"] == "map");
     press("side-rail:city-expand");
     review("the city alone", &|r| r["page"] == "city" && r["open"].is_null());
+    // Its layers, over it: the last but one takes the commits away, for every city.
+    press("city:layers:rail");
+    let items = |o: &Otto| o.call(json!({"cmd": "state"}))["row_menu"]["items"].as_array().map(Vec::len);
+    otto.wait_for("the layers", |o| (items(o) == Some(5)).then_some(()));
+    press("row-menu:3");
+    otto.wait_for("the menu closed, no commits", |o| {
+        (items(o).is_none() && o.call(json!({"cmd": "state"}))["city"]["ranges"].is_null()).then_some(())
+    });
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
     assert_eq!((&saved["rail_tree"], &saved["rail_city"]), (&json!(true), &json!(true)));
+    assert_eq!(saved["city_commits"], false);
     git(&web, &["add", "-A"]);
     git(&web, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "two"]);
     otto.call(json!({"cmd": "open_repo", "path": web}));

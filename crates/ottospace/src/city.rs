@@ -115,6 +115,8 @@ const FADE: Duration = Duration::from_millis(120);
 const RISE: Duration = Duration::from_millis(400);
 const RISE_BUDGET_US: u64 = 16_000;
 const FADE_IN: Duration = Duration::from_millis(250);
+/// The longest the picture the rail's city came with stays over the next.
+const GHOST: Duration = Duration::from_secs(1);
 /// A live layer whose hole closed hides, or goes, this long after: by then the window's frame
 /// without the hole is on screen. Hidden at once, the old frame's hole showed through (a flicker).
 const UNCOVER: Duration = Duration::from_millis(100);
@@ -949,6 +951,8 @@ struct Place {
     behind: bool,
     /// The size it is on its way to: its picture is made at that, once, not at each size between.
     goal: Option<gpui::Size<Pixels>>,
+    /// Its picture on that way, over the next one: whole until that shows, then it fades (`city_ghost`).
+    ghost: Option<(Arc<gpui::RenderImage>, Clock, bool)>,
     /// The size of the picture its live layer holds: the rail's, whose size changes at a click.
     layer: Option<(u32, u32)>,
     /// A glide's hold (`city_glide_start`): never a picture at its end shows, to jump back from.
@@ -3817,20 +3821,60 @@ impl Workspace {
 
     /// The rail's city is drawn on its way to `goal`'s size; at its own.
     pub(crate) fn city_goal(&self, goal: Option<gpui::Size<Pixels>>) {
-        self.city_drawn.borrow_mut().places.entry(Floor::Rail).or_default().goal = goal;
+        let mut drawn = self.city_drawn.borrow_mut();
+        let there = goal.is_none() && drawn.places.get(&Floor::Rail).is_some_and(|place| place.goal.is_some());
+        let last = drawn.places.get(&Floor::Rail).filter(|_| there).and_then(|place| drawn.picture(place));
+        let last = last.filter(|made| !made.live).map(|made| {
+            let mut wait = Clock::new(Anim::RailMap, None, GHOST);
+            wait.begin(Instant::now());
+            (made.image.clone(), wait, false)
+        });
+        let place = drawn.places.entry(Floor::Rail).or_default();
+        place.goal = goal;
+        if there || goal.is_some() {
+            place.ghost = last;
+        }
+    }
+
+    /// The picture the rail's city came with, until the one of its new size is on show under it.
+    pub(crate) fn city_ghost(&self, window: &Window) -> Option<AnyElement> {
+        let (mut drawn, floor) = (self.city_drawn.borrow_mut(), Floor::Rail);
+        let drawn = &mut *drawn;
+        let place = drawn.places.get(&floor).filter(|place| place.ghost.is_some())?;
+        let size = place.asked.as_ref()?.size;
+        let live = |made: &Made| !made.live || drawn.live_shown.contains_key(&floor) && place.layer == Some(size);
+        let shown = drawn.picture(place).is_some_and(|made| made.key.size == size && made.painted && live(made));
+        let place = drawn.places.get_mut(&floor)?;
+        let (image, clock, fades) = place.ghost.as_mut()?;
+        if shown && !*fades {
+            clock.end();
+            (*clock, *fades) = (Clock::new(Anim::CityFade, None, FADE_IN), true);
+            clock.begin(Instant::now());
+        }
+        // Its wait over, the next never made: gone, as if there had been no ghost.
+        let share = clock.frame(window).map(|share| if *fades { share } else { 0. });
+        let Some(share) = share else {
+            place.ghost = None;
+            return None;
+        };
+        let image = gpui::img(image.clone()).size_full().object_fit(gpui::ObjectFit::Cover);
+        Some(div().absolute().inset_0().overflow_hidden().opacity(1. - share).child(image).into_any_element())
     }
 
     /// Whether the city at `at` has a layers menu, and commits behind it: not one behind panes, nor the side
-    /// rail's (a window of its own, no menus; its commits: `city_ranged`).
+    /// rail's as a map over the files.
     pub(super) fn city_ranges_fit(&self, at: At) -> bool {
-        let behind = matches!(at, At::Tab(tab) if self.model.behind_tab() == Some(tab));
-        !behind && at != At::Rail
+        match at {
+            At::Tab(tab) => self.model.behind_tab() != Some(tab),
+            At::Rail => self.model.rail_page() == Some(ottospace_core::model::rail_review::Page::City),
+            At::Pane(_) => true,
+        }
     }
 
     fn city_ranged(&self, at: At) -> bool {
-        // Behind the rail's, over its whole display: not over the files.
-        let whole = at == At::Rail && self.model.rail_page() == Some(ottospace_core::model::rail_review::Page::City);
-        self.model.city_layers.commits && (whole || self.city_ranges_fit(at))
+        // On its way to the map or back it is the whole city's picture, all along.
+        let glides = || self.city_drawn.borrow().places.get(&Floor::Rail).is_some_and(|place| place.goal.is_some());
+        self.model.city_layers.commits && (self.city_ranges_fit(at) || at == At::Rail && glides())
     }
 
     /// The city `at` draws: an empty place's, or the one under a test run's pane.

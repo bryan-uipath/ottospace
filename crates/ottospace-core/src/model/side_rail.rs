@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::displays::Display;
-use super::rail_review::{Reading, Reads, Step};
+use super::rail_review::{Page, Reading, Reads, Step};
 use super::{Action, Effect, Kind, Model, Origin};
 use crate::ax::Frame;
 use crate::features::Feature;
@@ -469,10 +469,21 @@ impl Model {
         Some(Frame::new(x, at.y + GRID_DOWN, w, h))
     }
 
-    /// Where the code backdrop is, while it is open: where an app fills the display.
+    /// Where the code backdrop is, while it is open: its whole display, under the menu bar and Dock too.
     pub fn side_rail_code_frame(&self) -> Option<Frame> {
-        self.side_rail().filter(|rail| rail.code)?;
-        self.side_rail_fill()
+        let rail = self.side_rail().filter(|rail| rail.code)?;
+        Some(self.displays[rail.display].frame)
+    }
+
+    /// Where on it its page is: clear of the menu bar, the Dock and the pinned rail. From its top left.
+    pub fn side_rail_code_room(&self) -> Option<Frame> {
+        let (all, room) = (self.side_rail_code_frame()?, self.side_rail_fill()?);
+        Some(Frame { x: room.x - all.x, y: room.y - all.y, ..room })
+    }
+
+    /// The backdrop's city is over its whole display, and in sight: it has its layers menu.
+    pub fn side_rail_city_whole(&self) -> bool {
+        self.side_rail().is_some_and(|rail| rail.code_front) && self.rail_page() == Some(Page::City)
     }
 
     /// The window the user is in, and whether it is on the rail's display.
@@ -1292,7 +1303,8 @@ mod tests {
         };
         read(&mut m, 100., true);
         user(&mut m, Act::Code);
-        assert_eq!((m.side_rail_code_frame(), front(&m)), (Some(all), Some((true, true))));
+        assert_eq!((m.side_rail_code_frame(), front(&m)), (Some(displays[0].frame), Some((true, true))));
+        assert_eq!(m.side_rail_code_room(), Some(Frame { x: 0., y: 30., ..all }));
         // The rail comes and goes over it.
         assert!(at(&mut m, -500., 0) && !at(&mut m, -500., 5000));
         // The user in an app on ottospace's display: nothing covers it. An app brought here does.
@@ -1334,7 +1346,8 @@ mod tests {
         assert_eq!(front(&m), Some((false, false)));
         user(&mut m, Act::Code);
         user(&mut m, Act::Pin);
-        assert_eq!(m.side_rail_code_frame(), Some(Frame::new(-1920. + WIDTH, 30., 1920. - WIDTH, 1050.)));
+        assert_eq!(m.side_rail_code_frame(), Some(displays[0].frame));
+        assert_eq!(m.side_rail_code_room(), Some(Frame::new(WIDTH, 30., 1920. - WIDTH, 1050.)));
         user(&mut m, Act::Pin);
         // Its city is the front workspace's: a place on show, while there is a rail.
         assert!(m.empty_places().contains(&At::Rail));

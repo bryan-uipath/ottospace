@@ -422,6 +422,24 @@ mod tests {
         m.update(Action::SideRail(Act::Read { of, read }).sent_by(Origin::System))
     }
 
+    #[test]
+    fn its_layers_menu_is_open_only_over_the_whole_city_in_sight() {
+        let row = crate::row_menu::MenuOf::CityLayers(At::Rail);
+        let menu = |m: &mut Model| {
+            m.update(Action::RowMenu { row: row.clone(), dots: None, keys: false }.sent_by(Origin::User));
+            m.row_menu().is_some()
+        };
+        let mut m = reading();
+        assert!(menu(&mut m));
+        // A file open, the city is a map; an app over it, or it closed: no menu keeps the user's keys.
+        open(&mut m, "z.md");
+        assert!(m.row_menu().is_none() && !menu(&mut m));
+        step(&mut m, Step::Expand);
+        assert!(menu(&mut m));
+        m.update(Action::SideRail(Act::Covered).sent_by(Origin::System));
+        assert!(m.row_menu().is_none() && !menu(&mut m));
+    }
+
     fn diff(rows: u32) -> Read {
         let (hunks, ends, folds) = (vec![40], vec![41], vec![[0, 30], [50, 80]]);
         Read::Diff { rows, hunks, ends, added: 1, removed: 1, cut: false, gone: false, folds, moved: Vec::new() }

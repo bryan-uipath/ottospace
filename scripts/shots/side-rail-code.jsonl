@@ -1,5 +1,5 @@
 # The side rail's code backdrop (`side_rail` flag): the front workspace's city over the display, its change
-# lit, its changed files in a card.
+# lit, its changed files in a column beside it.
 {"env":{"OTTOSPACE_FEATURES":"side_rail"}}
 {"tree": "repos/app", "files": 150}
 {"write": "repos/app/m0/part0/f0.rs", "text": "// made up, changed\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\n"}
@@ -22,6 +22,11 @@
 {"until":"city.picture"}
 {"settle":2500}
 {"shot":"code"}
+{"click":"city:layers:rail"}
+{"settle":600}
+{"shot":"layers"}
+{"click":"city:layers:rail"}
+{"settle":300}
 {"click":"side-rail:file-5"}
 {"until":"rail_review.drawn","is":true}
 {"settle":2500}

@@ -17,6 +17,7 @@ use crate::agents::Permission;
 use crate::layout::{Axis, Rect};
 use crate::links::Target;
 use crate::list::ListRow;
+use crate::model::city::At;
 use crate::model::start_picks::StartPick;
 use crate::model::{Action, HOME_TAB, Kind, Model, Owner, Section};
 use crate::workbook::WorkbookId;
@@ -810,6 +811,8 @@ impl Model {
             | MenuOf::Snooze(_)
             | MenuOf::Back
             | MenuOf::Awake => true,
+            // Out of sight on the side rail's display, it would keep the main window's keys.
+            MenuOf::CityLayers(At::Rail) => self.side_rail_city_whole() && self.city_at(At::Rail).is_some(),
             MenuOf::CityLayers(at) => self.empty_places().contains(at) && self.city_at(*at).is_some(),
             MenuOf::DesktopApps | MenuOf::DesktopApp(_) | MenuOf::Notices => true,
             // A link is not the model's: it may be open over whatever drew it.
