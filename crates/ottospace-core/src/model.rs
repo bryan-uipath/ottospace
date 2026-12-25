@@ -7701,9 +7701,12 @@ pub struct Model {
     /// Lines numbered from the caret's (`editor.relative_numbers`).
     #[serde(skip)]
     pub(crate) relative_numbers: bool,
-    /// Where a file's long lines wrap (`editor.wrap`).
+    /// Where a file's or a diff's long lines wrap (`editor.wrap`).
     #[serde(skip)]
     pub(crate) wrap: crate::settings::SoftWrap,
+    /// As ⌥Z turned it since.
+    #[serde(skip)]
+    pub(crate) wrap_turned: Option<bool>,
     /// Diffs leave out changes of white space only (`editor.ignore_whitespace`), and as `gw` turned it since.
     #[serde(skip)]
     pub(crate) ignore_whitespace: bool,
@@ -8115,6 +8118,7 @@ impl Default for Model {
             wrap: Default::default(),
             ignore_whitespace: false,
             whitespace_turned: None,
+            wrap_turned: None,
             saves: 0,
             diff_comments: Vec::new(),
             pr_threads: Vec::new(),
@@ -17527,7 +17531,7 @@ impl Model {
         self.set_reach(settings.workers.clone().unwrap_or_default());
         self.vim = settings.editor.vim;
         self.relative_numbers = settings.editor.relative_numbers;
-        self.wrap = settings.editor.wrap;
+        self.wrap_set(settings.editor.wrap);
         self.whitespace_set(settings.editor.ignore_whitespace, effects);
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
