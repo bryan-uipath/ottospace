@@ -719,7 +719,7 @@ mod tests {
         let (mut m, _) = working();
         let given = |to| crate::drafts::Given { to, text: "cache it".into(), why: "it is slow".into() };
         for to in [ALICE, HOST] {
-            assert_eq!(m.draft_refusal(2, &given(to), None).as_deref(), Some(super::super::drafts::APART));
+            assert_eq!(m.draft_refusal(2, &given(to)).as_deref(), Some(super::super::drafts::APART));
         }
         for of in [BOB, ALICE] {
             says(&mut m, of.clone(), "done");
@@ -727,7 +727,7 @@ mod tests {
         }
         system(&mut m, Action::Tick { now: 60_000 });
         up(&mut m, HOST);
-        assert_ne!(m.draft_refusal(2, &given(ALICE), None).as_deref(), Some(super::super::drafts::APART));
+        assert_ne!(m.draft_refusal(2, &given(ALICE)).as_deref(), Some(super::super::drafts::APART));
     }
 
     #[test]

@@ -3224,13 +3224,8 @@ const MAKERS: &[Make] = &[
         } else {
             Subject::Task(g.task())
         };
-        let dirs = match to.task() {
-            Some(to) => g.m.draft_dirs(from, to),
-            None => g.m.draft_dirs(from, from),
-        };
-        let dirs = dirs.filter(|_| !g.rng.one_in(4));
         let given = Box::new(crate::drafts::Given { to, text, why: "it helps".into() });
-        Action::SessionSendDraft { from, given, dirs, title: None, at: g.time() }
+        Action::SessionSendDraft { from, given, title: None, at: g.time() }
     },
     |g| {
         let waiting = g.m.drafts_pending().first().map(|d| d.id).filter(|_| !g.rng.one_in(4));
@@ -10920,15 +10915,11 @@ fn code(sent: &Envelope) -> String {
             sent.origin
         );
     }
-    if let Action::SessionSendDraft { from, given, dirs, title, at } = &sent.action {
+    if let Action::SessionSendDraft { from, given, title, at } = &sent.action {
         let to = subject_code(&given.to);
         return format!(
-            "Action::SessionSendDraft {{ from: {from}, given: Box::new(crate::drafts::Given {{ to: {}, text: {:?}.into(), why: {:?}.into() }}), dirs: {}, title: {title:?}, at: {at} }}.sent_by(Origin::{:?})",
-            to,
-            given.text,
-            given.why,
-            dirs.as_ref().map_or("None".into(), |[a, b]| format!("Some([{a:?}.into(), {b:?}.into()])")),
-            sent.origin
+            "Action::SessionSendDraft {{ from: {from}, given: Box::new(crate::drafts::Given {{ to: {}, text: {:?}.into(), why: {:?}.into() }}), title: {title:?}, at: {at} }}.sent_by(Origin::{:?})",
+            to, given.text, given.why, sent.origin
         );
     }
     if let Action::TaskDecision { id, ticket, .. } = &sent.action {
@@ -11695,8 +11686,7 @@ fn tasks_read_back_take_their_drafts_with_them() {
     };
     replay(&[
         restore_tasks(task, 5).sent_by(Origin::User),
-        Action::SessionSendDraft { from: 7, given: Box::new(given), dirs: None, title: None, at: 60000 }
-            .sent_by(Origin::System),
+        Action::SessionSendDraft { from: 7, given: Box::new(given), title: None, at: 60000 }.sent_by(Origin::System),
         restore_tasks(task, 0).sent_by(Origin::System),
     ])
     .unwrap();
