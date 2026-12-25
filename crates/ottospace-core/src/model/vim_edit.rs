@@ -3,6 +3,7 @@
 //! this runs. The keys' grammar and motions: `crate::vim_edit`. Design: `docs/ai/editor/plan.md`.
 
 use super::editing::Run;
+use super::vim_repeat::Extent;
 use super::{Effect, Model, PaneId};
 use crate::caret::{self, Caret};
 use crate::viewer::Viewer;
@@ -11,6 +12,7 @@ use crate::vim_edit::{self, Command, Enter, Mode};
 use crate::vim_object;
 use crate::vim_op::{self, Op, Over, Region};
 use crate::vim_places::{byte, place};
+use unicode_segmentation::UnicodeSegmentation;
 
 impl Model {
     /// Viewer `pane`'s vim mode, while vim has its keys.
@@ -75,8 +77,14 @@ impl Model {
         let Some(vim) = view.vim.as_mut() else { return false };
         // Esc: Insert to Normal, back onto the character typed last; Visual to Normal.
         if key == "escape" && vim.search().is_none() && vim.pending().is_none() && vim.mode != Mode::Normal {
-            self.vim_typed_times(id, effects);
-            self.vim_escape(id);
+            let typed = self.typed_here(id);
+            self.at_each(id, effects, |m, _, effects| {
+                m.vim_typed_times(id, effects);
+                m.vim_escape(id);
+            });
+            if typed {
+                self.cursors_kept(id);
+            }
             self.vim_typed_ends();
             return true;
         }
@@ -133,7 +141,7 @@ impl Model {
 
     /// `command`, its `H`, `M` or `L` as the line on show there in viewer `id` (`12G`), its mark as where
     /// that is; none by that name: nothing to do.
-    fn vim_seen(&self, id: PaneId, mut command: Command) -> Command {
+    pub(super) fn vim_seen(&self, id: PaneId, mut command: Command) -> Command {
         if let Command::Move { motion, count } | Command::Operate { over: Over::Motion(motion), count, .. } =
             &mut command
             && let (Some(view), Some(doc)) = (self.viewer(id), self.doc(id))
@@ -159,8 +167,18 @@ impl Model {
 
     /// What vim's `command` does in viewer `id`.
     pub(super) fn vim_do(&mut self, id: PaneId, command: Command, effects: &mut Vec<Effect>) {
-        let (command, clear) = (self.vim_seen(id, command), self.viewer_clear(id));
+        let clear = self.viewer_clear(id);
+        let command = match (self.vim_seen(id, command.clone()), command) {
+            // Its mark went with what another cursor took: what this one takes was found before.
+            (Command::Unbound, Command::Operate { op, over, count })
+                if self.viewer(id).is_some_and(|view| view.cursors.taken.is_some()) =>
+            {
+                return self.vim_operate(id, op, &over, count, effects);
+            }
+            (seen, _) => seen,
+        };
         let Some((view, doc)) = self.view_doc(id) else { return };
+        let aside = view.cursors.aside;
         let (Some(was), Some(vim)) = (view.caret.clone(), view.vim.as_mut()) else { return };
         let buffer = &doc.buffer;
         let visual = vim.mode.visual();
@@ -183,7 +201,7 @@ impl Model {
             }
             _ => None,
         };
-        if let Some(to) = jump {
+        if let Some(to) = jump.filter(|_| !aside) {
             vim.places.jumped(place(buffer, was.head), place(buffer, to));
         }
         let now = match command {
@@ -214,7 +232,9 @@ impl Model {
                 vim.looked(text.to_string(), whole, forward);
                 let found = vim_edit::find(buffer, word.start, text, whole, forward, count);
                 let head = found.unwrap_or(word.start);
-                vim.places.jumped(place(buffer, was.head), place(buffer, head));
+                if !aside {
+                    vim.places.jumped(place(buffer, was.head), place(buffer, head));
+                }
                 Caret::span(if visual { was.anchor } else { head }, head, None)
             }
             Command::Place { spot, count } => {
@@ -368,9 +388,23 @@ impl Model {
 
     /// `r`, `~` or `J` in viewer `id`.
     fn vim_small(&mut self, id: PaneId, small: Small, count: Option<u32>, effects: &mut Vec<Effect>) {
-        let selected = self.vim_selected(id, false).map(|region| region.range);
+        let mut selected = self.vim_selected(id, false).map(|region| region.range);
+        let taken = self.viewers.get_mut(&id).and_then(|view| view.cursors.taken.take());
         let Some((caret, doc)) = self.viewer(id).and_then(|v| v.caret.as_ref()).zip(self.doc(id)) else { return };
-        if let Some(changes) = vim_change::small(&doc.buffer, caret.head, small, count.unwrap_or(1), selected) {
+        let (mut at, mut count) = (caret.head, count.unwrap_or(1));
+        // With several cursors, found before any of them changed the text.
+        match taken {
+            Some(None) => return,
+            Some(Some((span, _))) if selected.is_some() => selected = Some(span.selection()),
+            Some(Some((span, lines))) => {
+                let [first, last] = span.lines(&doc.buffer);
+                let text = doc.buffer.text().get(span.selection()).unwrap_or_default();
+                count = if lines { last - first + 1 } else { text.graphemes(true).count() as u32 };
+                at = span.anchor;
+            }
+            None => {}
+        }
+        if let Some(changes) = vim_change::small(&doc.buffer, at, small, count, selected) {
             self.viewer_changes(id, changes, effects);
         }
     }
@@ -388,17 +422,64 @@ impl Model {
         })
     }
 
-    /// `d`, `c` or `y` in viewer `id`: what it takes is kept for `p`; `y`'s is on the clipboard too.
-    fn vim_operate(&mut self, id: PaneId, op: Op, over: &Over, count: Option<u32>, effects: &mut Vec<Effect>) {
+    /// What `command` takes at viewer `id`'s caret, nothing changed: an operator, `~` or `J`; with
+    /// `extent`, over as much text as Visual's was.
+    pub(super) fn vim_takes_at(&mut self, id: PaneId, command: &Command, extent: Option<Extent>) -> Option<Region> {
+        if let Some(extent) = extent {
+            let was = (self.viewer(id)?.caret.clone(), self.viewer_mode(id)?);
+            self.vim_select(id, extent);
+            let region = self.vim_takes_at(id, command, None);
+            let view = self.viewers.get_mut(&id)?;
+            view.caret = was.0;
+            view.vim.as_mut()?.mode = was.1;
+            return region;
+        }
+        match command {
+            Command::Operate { op, over, count } => self.vim_region(id, *op, over, *count),
+            Command::Small { small, count } => {
+                let selected = self.vim_selected(id, *small == Small::Join);
+                let (caret, buffer) = (self.viewer(id)?.caret.as_ref()?, &self.doc(id)?.buffer);
+                let count = count.unwrap_or(1);
+                selected.or_else(|| match small {
+                    Small::Join => {
+                        let line = buffer.line_of(caret.head);
+                        let last = line.saturating_add(count.max(2) as usize - 1).min(vim_edit::last_line(buffer));
+                        Some(vim_op::lines(buffer, line, last.max(line)))
+                    }
+                    _ => {
+                        let changes = vim_change::small(buffer, caret.head, *small, count, None)?;
+                        let range = changes.edits.first()?.0.start..changes.edits.last()?.0.end;
+                        Some(Region { range, lines: false })
+                    }
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// What `op` takes in viewer `id`, widened as the text's edit widens it: `p` puts back all that went.
+    pub(super) fn vim_region(&self, id: PaneId, op: Op, over: &Over, count: Option<u32>) -> Option<Region> {
+        let (caret, buffer) = (self.viewer(id)?.caret.as_ref()?, &self.doc(id)?.buffer);
         let selected = match over {
             Over::Selection { lines } => self.vim_selected(id, *lines),
             _ => None,
         };
+        let mut region = selected.or_else(|| vim_op::region(buffer, caret.head, op, over, count))?;
+        region.range = buffer.snap(region.range.start)..buffer.snap_up(region.range.end);
+        Some(region)
+    }
+
+    /// `d`, `c` or `y` in viewer `id`: what it takes is kept for `p`; `y`'s is on the clipboard too.
+    fn vim_operate(&mut self, id: PaneId, op: Op, over: &Over, count: Option<u32>, effects: &mut Vec<Effect>) {
+        // With several cursors, found before any of them changed the text.
+        let found = self.viewers.get_mut(&id).and_then(|view| view.cursors.taken.take());
+        let region = match found {
+            Some(taken) => taken.map(|(span, lines)| Region { range: span.selection(), lines }),
+            None => self.vim_region(id, op, over, count),
+        };
+        let Some(region) = region else { return };
         let Some((view, doc)) = self.view_doc(id) else { return };
         let (Some(at), buffer) = (view.caret.as_ref().map(|c| c.head), &doc.buffer) else { return };
-        let Some(mut region) = selected.or_else(|| vim_op::region(buffer, at, op, over, count)) else { return };
-        // As the text's edit widens it: `p` puts back all that went.
-        region.range = buffer.snap(region.range.start)..buffer.snap_up(region.range.end);
         if matches!(op, Op::Right | Op::Left) {
             let [from, to] = Caret::span(region.range.start, region.range.end, None).lines(buffer);
             let times = count.filter(|_| matches!(over, Over::Selection { .. })).unwrap_or(1) as usize;
@@ -469,7 +550,7 @@ impl Model {
             }
         }
         if !register.text.is_empty() {
-            self.register = register;
+            self.took(register);
         }
     }
 
@@ -513,8 +594,14 @@ impl Model {
         }
         self.vim_put(id, Caret::at(put.caret), effects);
         if let Some(was) = was.filter(|was| !was.text.is_empty()) {
-            self.register = was;
+            self.took(was);
         }
+    }
+
+    /// `register` is what `p` puts, at every cursor.
+    fn took(&mut self, register: vim_op::Register) {
+        self.register = register;
+        self.registers.clear();
     }
 
     /// Viewer `id`'s caret is `now`: what was typed of a count dropped, its line on show.
@@ -748,12 +835,12 @@ mod tests {
         let (mut m, id) = opened(TEXT, true);
         keys(&mut m, &["w", "v", "e"]);
         assert_eq!(m.viewer_mode(id), Some(Mode::Visual));
-        assert_eq!(m.viewer_copy(), Some((id, "main")));
+        assert_eq!(m.viewer_copy(), Some((id, "main".into())));
         // Backwards: the anchor's character stays in.
         keys(&mut m, &["b", "b"]);
-        assert_eq!(m.viewer_copy(), Some((id, "fn m")));
+        assert_eq!(m.viewer_copy(), Some((id, "fn m".into())));
         keys(&mut m, &["V", "j"]);
-        assert_eq!((m.viewer_mode(id), m.viewer_copy()), (Some(Mode::VisualLine), Some((id, &TEXT[..32]))));
+        assert_eq!((m.viewer_mode(id), m.viewer_copy()), (Some(Mode::VisualLine), Some((id, TEXT[..32].into()))));
         keys(&mut m, &["escape"]);
         assert_eq!((m.viewer_mode(id), m.viewer_copy()), (Some(Mode::Normal), None));
         // ⇧→ or a drag selects into Visual; a click ends it.
@@ -778,17 +865,17 @@ mod tests {
         let (mut m, id) = opened(TEXT, true);
         let down = |clicks| Pointer::Down { clicks, shift: false };
         m.update(Action::ViewerPoint { pane: id, line: 0, column: 4, pointer: down(2) });
-        assert_eq!((m.viewer_mode(id), m.viewer_copy()), (Some(Mode::Visual), Some((id, "main"))));
+        assert_eq!((m.viewer_mode(id), m.viewer_copy()), (Some(Mode::Visual), Some((id, "main".into()))));
         m.update(Action::ViewerPoint { pane: id, line: 0, column: 0, pointer: down(1) });
         for column in [1, 2] {
             m.update(Action::ViewerPoint { pane: id, line: 0, column, pointer: Pointer::Drag });
         }
         m.update(Action::ViewerPoint { pane: id, line: 0, column: 2, pointer: Pointer::Up });
-        assert_eq!(m.viewer_copy(), Some((id, "fn")));
+        assert_eq!(m.viewer_copy(), Some((id, "fn".into())));
         keys(&mut m, &["escape", "0", "shift-right"]);
-        assert_eq!((m.viewer_mode(id), m.viewer_copy()), (Some(Mode::Visual), Some((id, "f"))));
+        assert_eq!((m.viewer_mode(id), m.viewer_copy()), (Some(Mode::Visual), Some((id, "f".into()))));
         keys(&mut m, &["escape", "cmd-a"]);
-        assert_eq!(m.viewer_copy(), Some((id, TEXT)));
+        assert_eq!(m.viewer_copy(), Some((id, TEXT.into())));
         keys(&mut m, &["escape", "g", "g", "w", "v", "e", "cmd-backspace"]);
         assert_eq!(text(&m, id), TEXT.replacen("main", "", 1));
     }

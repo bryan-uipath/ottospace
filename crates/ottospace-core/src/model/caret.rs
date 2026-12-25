@@ -6,6 +6,7 @@ use super::{Effect, Model, PaneId};
 use crate::buffer::Buffer;
 use crate::caret::{self, Caret, Pointer};
 use crate::viewer::{Read, Shows, Viewer};
+use std::borrow::Cow;
 
 /// A view the caret goes in: code or text read as lines, not a diff, not markdown drawn.
 pub(super) fn takes_caret(view: &Viewer) -> bool {
@@ -36,11 +37,27 @@ impl Model {
     }
 
     /// What ⌘C copies: the focused viewer's selection, while not empty.
-    pub fn viewer_copy(&self) -> Option<(PaneId, &str)> {
+    /// Of several cursors', a line each.
+    pub fn viewer_copy(&self) -> Option<(PaneId, Cow<'_, str>)> {
         let id = self.keyboard_viewer()?;
-        let range = self.viewer_selection(id)?;
-        let text = self.doc(id)?.buffer.text().get(range)?;
-        (!text.is_empty()).then_some((id, text))
+        let buffer = &self.doc(id)?.buffer;
+        let lines = self.viewer_mode(id) == Some(crate::vim_edit::Mode::VisualLine);
+        let mut ranges: Vec<_> = (self.viewer_others(id).into_iter())
+            .map(|(caret, visual)| visual.map_or_else(|| caret.selection(), |(range, _)| range))
+            .chain([self.viewer_selection(id)?])
+            .filter(|range| !range.is_empty())
+            .collect();
+        ranges.sort_by_key(|range| range.start);
+        if let [range] = &ranges[..] {
+            return Some((id, buffer.text().get(range.clone())?.into()));
+        }
+        let took = |range: std::ops::Range<usize>| {
+            // Lines whole have their breaks.
+            let lines = lines || buffer.text()[range.clone()].ends_with('\n');
+            crate::vim_op::taken(buffer, &crate::vim_op::Region { range, lines })
+        };
+        let took: Vec<_> = ranges.into_iter().map(took).collect();
+        Some((id, super::cursors::joined(&took).text.into())).filter(|(_, text): &(_, Cow<str>)| !text.is_empty())
     }
 
     /// The comment foot shows in viewer `id`: a selection or a comment where its keys work (not
@@ -71,20 +88,33 @@ impl Model {
     /// True if `key` is the caret's in `view`: an arrow's move, ⌘A, Esc over a selection.
     pub(super) fn caret_takes(view: &Viewer, key: &str) -> bool {
         view.caret.as_ref().is_some_and(|c| {
-            caret::key_move(key).is_some() || key == "cmd-a" || (key == "escape" && c.anchor != c.head)
+            caret::key_move(key).is_some()
+                || key == "cmd-a"
+                || (key == "escape" && (c.anchor != c.head || !view.cursors.is_empty()))
         })
     }
 
-    /// The caret's key in viewer `id`, if it is one: moved, and the view follows it.
+    /// The caret's key in viewer `id`, if it is one: at each cursor; ⌥⇧↓ ⌥⇧↑ make one more, Esc
+    /// leaves one.
     pub(super) fn caret_key(&mut self, id: PaneId, key: &str, effects: &mut Vec<Effect>) -> bool {
+        let Some(view) = self.viewers.get_mut(&id).filter(|view| Self::caret_takes(view, key)) else { return false };
+        if let Some(below) = super::cursors::adds(key) {
+            self.cursor_beside(id, below, effects);
+        } else if key == "escape" && !view.cursors.is_empty() {
+            view.cursors.others.clear();
+            self.caret_key_one(id, key, effects);
+        } else {
+            self.at_each(id, effects, |m, _, effects| m.caret_key_one(id, key, effects));
+        }
+        true
+    }
+
+    fn caret_key_one(&mut self, id: PaneId, key: &str, effects: &mut Vec<Effect>) {
         let clear = self.viewer_clear(id);
-        let Some((view, doc)) = self.view_doc(id) else { return false };
+        let Some((view, doc)) = self.view_doc(id) else { return };
         doc.after = None;
         let buffer = &doc.buffer;
-        if !Self::caret_takes(view, key) {
-            return false;
-        }
-        let Some(was) = view.caret.clone() else { return false };
+        let Some(was) = view.caret.clone() else { return };
         if let Some(vim) = view.vim.as_mut() {
             vim.clear();
         }
@@ -121,7 +151,6 @@ impl Model {
         if let Some(top) = view.follow_caret(buffer, clear) {
             effects.push(Effect::ViewerScroll { pane: id, top });
         }
-        true
     }
 
     /// The pointer over viewer `pane`'s `line` at byte `column` of it.
@@ -142,10 +171,14 @@ impl Model {
         // Past the line's end: its end; past the last line: the last.
         let line = (line as usize).min(buffer.lines() - 1);
         let at = buffer.line_start(line) + (column as usize).min(buffer.line(line).len());
+        if matches!(pointer, Pointer::Down { shift: false, .. }) {
+            view.cursors.others.clear();
+        }
         let mut now = match pointer {
             Pointer::Down { clicks, shift } => was.click(buffer, at, clicks, shift),
             Pointer::Drag => was.dragged(buffer, at),
             Pointer::Up => was.released(),
+            Pointer::Another => return self.cursor_turn(pane, at),
         };
         // Out of Insert a new selection (a drag, a double click) is Visual's, as many characters.
         let fresh = matches!(pointer, Pointer::Drag | Pointer::Down { shift: false, .. });
@@ -169,6 +202,7 @@ impl Model {
                 view.caret.get_or_insert_default();
             } else {
                 view.caret = None;
+                view.cursors.others.clear();
             }
         }
         let viewers = &self.viewers;
@@ -238,13 +272,13 @@ mod tests {
         assert!(m.viewer_takes("shift-right") && m.viewer_takes("cmd-a") && !m.viewer_takes("escape"));
         keys(&mut m, &["alt-right", "shift-alt-right"]);
         assert_eq!(at(&m, id), Some((2, 7)));
-        assert_eq!(m.viewer_copy(), Some((id, " main")));
+        assert_eq!(m.viewer_copy(), Some((id, " main".into())));
         // Esc collapses it; ⌃D scrolls, the caret with it at its column; `j` is a letter, typed.
         assert!(m.viewer_takes("escape") && !m.viewer_takes("j"));
         keys(&mut m, &["escape", "ctrl-d"]);
         assert_eq!((at(&m, id), m.viewer(id).map(|v| v.top)), (Some((19, 19)), Some(1)));
         keys(&mut m, &["cmd-a"]);
-        assert_eq!((at(&m, id), m.viewer_copy()), (Some((0, TEXT.len())), Some((id, TEXT))));
+        assert_eq!((at(&m, id), m.viewer_copy()), (Some((0, TEXT.len())), Some((id, TEXT.into()))));
         // Only text and code, never a diff or markdown drawn; a client may not hand the text.
         let refused =
             Action::ViewerText { pane: id, path: PATH.into(), file: PATH.into(), text: Arc::from(""), stamp: None };
@@ -505,7 +539,7 @@ mod tests {
         point(&mut m, 9, 0, Pointer::Down { clicks: 1, shift: false });
         assert_eq!(at(&m, id), Some((TEXT.len(), TEXT.len())));
         point(&mut m, 0, 4, Pointer::Down { clicks: 2, shift: false });
-        assert_eq!(m.viewer_copy(), Some((id, "main")));
+        assert_eq!(m.viewer_copy(), Some((id, "main".into())));
     }
 
     /// Lines of three rows with comments between them: every row move and page ends with the caret on show,

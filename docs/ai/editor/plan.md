@@ -58,6 +58,13 @@ read and posted, with back-and-forth navigation.
 - **The owner, 2026-12-22:** scrolling never moves the caret, vim's keys on or not (a terminal editor's
   limit, not ours): out of sight, a glow at the edge says which way it is.
 - **The owner, 2026-12-22:** to design: several cursors, and a gesture for them (was a non-goal).
+  Proposed (`cursors-mockup.html`): ⌥ click adds one, ⌥ drag a column, ⌃N the word's next place (⌘D splits a pane), ⌃X skips one,
+  ⌥⇧↓ ↑ the next line, ⌃V vim's block; every key acts at each, one `u` for all, Esc back to one.
+- **The owner, 2026-12-25:** that mockup is good; `V` makes cursors too: `I` at each line's first letter, `A` at its end, none on
+  an empty line. Lines deleted: a line goes once, however many cursors are on it; each cursor lands on the line that takes its
+  place; those that land on one place are one; `u` brings back the lines and the cursors.
+  Done: ⌥ click, ⌥⇧↓ ⌥⇧↑ and every key at each (`cursors.rs`, `model/cursors.rs`: each takes a turn as the main one, its text for `p`
+  its own). Next: ⌃N and ⌃X, ticks at the edge; then ⌥ drag, ⌃V, `V` with `I` `A`.
 - **The owner, 2026-12-23:** wants the editor and diffs in other places. Proposed, after breadcrumbs: first an
   editor with no pane and no file behind it, laid over what asks for it (⌃G in the message box, then the
   new-task box and comments); then a diff of any two texts in a pane, first a routine against the one last

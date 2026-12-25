@@ -29,9 +29,14 @@ pub enum Move {
 /// while pressed, or let go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pointer {
-    Down { clicks: u8, shift: bool },
+    Down {
+        clicks: u8,
+        shift: bool,
+    },
     Drag,
     Up,
+    /// ⌥ click: one more cursor there, or one fewer.
+    Another,
 }
 
 /// Text into the focused editable viewer, the user's: typed or the input method's,

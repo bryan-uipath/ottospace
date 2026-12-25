@@ -6822,6 +6822,7 @@ pub mod zones;
 pub mod ask_bar;
 pub mod call_box;
 pub mod crumbs;
+mod cursors;
 pub mod desktop;
 pub mod displays;
 pub mod drafts;
@@ -7718,6 +7719,9 @@ pub struct Model {
     /// What vim's `y`, `d` or `c` took last in the editor. Not in the state: a file's text.
     #[serde(skip)]
     pub(crate) register: crate::vim_op::Register,
+    #[serde(skip)]
+    /// What each of several cursors took last, in the text's order: as many put back their own.
+    pub(crate) registers: Vec<crate::vim_op::Register>,
     /// Vim's `.`, one for every viewer. Never in the state.
     #[serde(skip)]
     pub(crate) repeat: Option<vim_repeat::Repeat>,
@@ -8120,6 +8124,7 @@ impl Default for Model {
             review_left: Vec::new(),
             next_comment: 0,
             register: Default::default(),
+            registers: Vec::new(),
             repeat: None,
             comment_quote: None,
             comments_discarded: Vec::new(),
@@ -8368,6 +8373,7 @@ impl Model {
             // The editor on a message: what ↵ will send is the user's words.
             Action::ViewerKey { .. } | Action::ViewerInput { .. } if self.editor_keys() => Some(editor::TYPES_ALONE),
             Action::ViewerPoint { pane, .. } if *pane == editor::DRAFT => Some(editor::TYPES_ALONE),
+            Action::ViewerPoint { pointer: crate::caret::Pointer::Another, .. } => Some(editing::USERS_ALONE),
             Action::ViewerKey { key } if self.viewer_reads(key) => Some(crate::changes::DONE_USERS),
             // What the user's keys are used for is theirs: no client adds to it or clears it.
             Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),

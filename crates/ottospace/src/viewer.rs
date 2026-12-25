@@ -344,16 +344,6 @@ impl Motion {
         top || opens || self.left.get().moving(now) || self.ride.get().moving(now) || self.shape.get().moving(now)
     }
 
-    /// The caret's box with its top-left at `[x, y]`'s bar: as its shape `s` makes it, a bar
-    /// centred on `x`, a block from it, or a line under it.
-    fn caret_box(&self, origin: Point<Pixels>, [x, y]: [f32; 2], s: f32) -> Bounds<Pixels> {
-        let low = (LINE - UNDER_H) * (s - 1.).clamp(0., 1.);
-        let s = s.clamp(0., if low > 0. { 1. } else { 1.2 });
-        let width = CARET_W + (self.block.get().max(CARET_W) - CARET_W) * s;
-        let left = x - CARET_W / 2. * (1. - s.min(1.));
-        Bounds::new(origin + point(px(left), px(y + low)), gpui::size(px(width), px(LINE - low)))
-    }
-
     /// The caret drawn this frame, from the text area's top-left corner.
     fn head(&self) -> [f32; 2] {
         self.ride.get().head(self.now.get(), self.area.get(), [CARET_W, LINE])
@@ -1972,6 +1962,8 @@ impl Workspace {
         }
         match pointer {
             Pointer::Down { .. } => view.pressed = true,
+            // No drag from it.
+            Pointer::Another => {}
             _ if !view.pressed => return,
             Pointer::Up => view.pressed = false,
             Pointer::Drag => {}
@@ -2229,6 +2221,7 @@ impl Workspace {
                             styled.borrow_mut().clear();
                         }
                         let all = rows + spare + insets.rows();
+                        let others = this.model.viewer_others(id);
                         with_more(range, all, [insets.spare(), insets.more()], |shown| {
                             let (at, part) = match insets.insets.at(shown as u32) {
                                 // Only a diff folds.
@@ -2282,6 +2275,12 @@ impl Workspace {
                                 let lit = lit_row(b, c, row.clone(), goes_on, visual.as_ref());
                                 (lit, Rc::<str>::from(line.as_str()))
                             });
+                            // The other cursors on it.
+                            let others: Vec<Lit> = (this.model.viewer_buffer(id).into_iter())
+                                .flat_map(|b| others.iter().map(move |(c, v)| (b, c, v)))
+                                .map(|(b, c, visual)| lit_row(b, c, row.clone(), goes_on, visual.as_ref()))
+                                .filter(Lit::shows)
+                                .collect();
                             // A press past the end of a row that goes on: before its last character.
                             let most = match goes_on {
                                 true => line.char_indices().next_back().map_or(0, |(at, _)| at),
@@ -2300,6 +2299,8 @@ impl Workspace {
                                     scrolled.clone(),
                                 )
                             });
+                            let beside = (!others.is_empty())
+                                .then(|| others_canvas(others, layout.clone(), focused, motion.clone()));
                             let on = marked.as_ref().is_some_and(|marked| marked.contains(&at));
                             let row = div()
                                 .h(px(LINE))
@@ -2329,7 +2330,10 @@ impl Workspace {
                                             }
                                             let clicks = e.click_count.clamp(1, 3) as u8;
                                             let column = in_line(column_at(&press, &down, e.position, clicks == 1));
-                                            let pointer = Pointer::Down { clicks, shift: e.modifiers.shift };
+                                            let pointer = match e.modifiers.alt {
+                                                true => Pointer::Another,
+                                                false => Pointer::Down { clicks, shift: e.modifiers.shift },
+                                            };
                                             this.viewer_point(id, at, column, pointer, window, cx);
                                         }),
                                     )
@@ -2379,6 +2383,7 @@ impl Workspace {
                                         .relative()
                                         .overflow_hidden()
                                         .children(painted)
+                                        .children(beside)
                                         .child(
                                             div()
                                                 .relative()
@@ -2470,6 +2475,9 @@ impl Workspace {
         let caret =
             self.model.keyboard_viewer() == Some(id) && self.model.viewer(id).is_some_and(|v| v.caret.is_some());
         let noted = std::env::var_os("OTTOSPACE_E2E").map(|_| self.marks.clone());
+        // The main one of several is told apart: the others have its colour.
+        let several = self.model.viewer(id).is_some_and(|v| !v.cursors.is_empty());
+        let main = if several { theme::TEXT } else { theme::PRIMARY };
         let shift = self.insets_drawn(id).shift(view.motion.line.get());
         let list = view.handle();
         let foot = if self.model.viewer_foot(id) { FOOT_TOP } else { 0. };
@@ -2488,12 +2496,11 @@ impl Workspace {
                     Bounds::new(origin + point(px(x - CARET_W / 2.), px(y)), gpui::size(px(CARET_W), px(LINE)))
                 };
                 // It rides with its line while an inset over it opens or closes.
-                let along = |[x, y]: [f32; 2], s: f32| m.caret_box(origin, [x, y + shift], s);
+                let along = |[x, y]: [f32; 2], s: f32| caret_box(origin, [x, y + shift], s, m.block.get());
                 // A block lets its character show through.
                 let s = m.shape.get().at(now);
                 let drawn = along(m.head(), s);
-                let ink =
-                    gpui::Hsla::from(rgb(theme::PRIMARY)).opacity(1. - 0.45 * (1. - (s - 1.).abs()).clamp(0., 1.));
+                let ink = gpui::Hsla::from(rgb(main)).opacity(1. - 0.45 * (1. - (s - 1.).abs()).clamp(0., 1.));
                 // The trail: a streak from its tail, thin and faint, to the caret, as thick as it.
                 let trail = m.ride.get().trail(now, m.area.get(), [CARET_W, LINE]);
                 let strength = crate::config::live().developer.springs().trail;
@@ -2507,7 +2514,7 @@ impl Workspace {
                         );
                         window.paint_quad(gpui::fill(
                             step,
-                            gpui::Hsla::from(rgb(theme::PRIMARY))
+                            gpui::Hsla::from(rgb(main))
                                 .opacity(strength * (glide::TRAIL_FAINT + (1. - glide::TRAIL_FAINT) * t)),
                         ));
                     }
@@ -2525,7 +2532,7 @@ impl Workspace {
                     let at = point(left + px(x.clamp(0., width.max(0.)) - GLOW_W / 2.), area.top() + px(edge));
                     let glow = Bounds::new(at, gpui::size(px(GLOW_W), px(2.)));
                     let shade = |opacity: f32, blur: f32, spread: f32| gpui::BoxShadow {
-                        color: gpui::Hsla::from(rgb(theme::PRIMARY)).opacity(opacity * away.abs()),
+                        color: gpui::Hsla::from(rgb(main)).opacity(opacity * away.abs()),
                         offset: point(px(0.), px(0.)),
                         blur_radius: px(blur),
                         spread_radius: px(spread),
@@ -2540,7 +2547,7 @@ impl Workspace {
                     }
                 }
                 // Where it lands: its ride's end, over the view as it will rest, in its shape; once its row shows.
-                let landed = m.caret_box(origin, m.ride.get().to(), m.shape.get().to());
+                let landed = caret_box(origin, m.ride.get().to(), m.shape.get().to(), m.block.get());
                 if m.head.get() {
                     caret_at.set(Some(landed));
                 }
@@ -2568,18 +2575,28 @@ impl Workspace {
     /// Viewer `id`'s vim mode at its bottom right (`editor.vim`), and the search being typed;
     /// `over` a foot (a conflict's, the comments'), above it.
     fn vim_foot(&self, id: PaneId, over: bool) -> Option<gpui::Div> {
-        let mode = self.model.viewer_mode(id)?;
-        let colour = match mode {
+        let mode = self.model.viewer_mode(id);
+        let colour = |mode| match mode {
             Mode::Normal => theme::MUTED,
             Mode::Insert | Mode::Replace => theme::PRIMARY,
             Mode::Visual | Mode::VisualLine => theme::VISUAL,
         };
+        // How many cursors, and the key that leaves one.
+        let count = self.model.viewer(id).map_or(0, |view| view.cursors.others.len()) + 1;
+        let several = (count > 1).then(|| {
+            let esc = if mode.is_none_or(|mode| mode == Mode::Normal) { "  esc one cursor" } else { "" };
+            div().text_color(rgb(theme::MUTED)).child(format!("{count} cursors{esc}"))
+        });
+        if mode.is_none() && several.is_none() {
+            return None;
+        }
         let search = self.model.viewer_search(id).map(|typed| {
             div().px_2().rounded_md().bg(rgb(theme::RAISED)).text_color(rgb(theme::TEXT)).child(format!("{typed}▏"))
         });
         let foot =
             div().absolute().bottom(px(if over { 44. } else { 4. })).right_3().flex().items_center().gap_2().text_xs();
-        Some(foot.children(search).child(crate::ui::pill(mode.word(), crate::ui::Pill::Mode(colour))))
+        let pill = mode.map(|mode| crate::ui::pill(mode.word(), crate::ui::Pill::Mode(colour(mode))));
+        Some(foot.children(search).children(several).children(pill))
     }
 
     /// A sideways wheel or swipe over viewer `id`'s text: it follows at once, no further
@@ -3215,6 +3232,16 @@ impl Workspace {
     }
 }
 
+/// A caret's box with its top-left at `[x, y]`'s bar: as its shape `s` makes it, a bar centred on `x`,
+/// a block from it as wide as `block`, or a line under it.
+fn caret_box(origin: Point<Pixels>, [x, y]: [f32; 2], s: f32, block: f32) -> Bounds<Pixels> {
+    let low = (LINE - UNDER_H) * (s - 1.).clamp(0., 1.);
+    let s = s.clamp(0., if low > 0. { 1. } else { 1.2 });
+    let width = CARET_W + (block.max(CARET_W) - CARET_W) * s;
+    let left = x - CARET_W / 2. * (1. - s.min(1.));
+    Bounds::new(origin + point(px(left), px(y + low)), gpui::size(px(width), px(LINE - low)))
+}
+
 fn snapped(at: f32) -> Glide {
     let mut glide = Glide::default();
     glide.snap(at);
@@ -3236,6 +3263,14 @@ struct Lit {
     block_end: Option<usize>,
     /// Vim's Visual selection on the row (`editor.vim`), drawn in place of the caret's.
     visual: Option<Visual>,
+}
+
+impl Lit {
+    /// Something of it is on its row.
+    fn shows(&self) -> bool {
+        let visual = self.visual.as_ref().is_some_and(|visual| visual.selected.is_some() || visual.broken);
+        self.caret.is_some() || self.selected.is_some() || self.broken || visual
+    }
 }
 
 /// Visual mode's selection on a row: its bytes, its line break, of whole lines.
@@ -3348,20 +3383,9 @@ fn lit_canvas(
                 m.remeasure.set(true);
             }
         }
-        // Visual mode's selection (`editor.vim`): strong, still while the caret glides; of lines,
-        // the row across.
+        // Visual mode's selection (`editor.vim`): still while the caret glides.
         if let Some(visual) = &lit.visual {
-            let colour = gpui::Hsla::from(rgb(theme::VISUAL)).opacity(if focused { 0.34 } else { 0.18 });
-            let span = match (visual.lines, &visual.selected) {
-                (true, _) if visual.selected.is_some() || visual.broken => Some((row.left(), row.right())),
-                (false, Some(range)) => x(range.start).zip(x(range.end)),
-                _ => None,
-            };
-            let nub = x(len).filter(|_| visual.broken && !visual.lines).map(|end| (end, end + px(6.)));
-            for (from, to) in span.into_iter().chain(nub) {
-                let lit = Bounds::from_corners(point(from, row.top()), point(to, row.bottom()));
-                window.paint_quad(gpui::fill(lit, colour));
-            }
+            paint_visual(visual, row, &layout, focused, window);
         }
         let colour = rgb(if focused { theme::SELECTION } else { theme::SELECTED });
         // Up to the caret as drawn: across on its row, and no row past it.
@@ -3397,6 +3421,52 @@ fn lit_canvas(
         if let Some((from, to)) = lit.marked.as_ref().and_then(|r| Some((x(r.start)?, x(r.end)?))) {
             let under = Bounds::from_corners(point(from, row.bottom() - px(2.)), point(to, row.bottom() - px(1.)));
             window.paint_quad(gpui::fill(under, rgb(theme::TEXT)));
+        }
+    };
+    canvas(|_, _, _| {}, paint).absolute().top_0().left_0().size_full()
+}
+
+/// Visual mode's selection on `row`, strong; of lines, the row across.
+fn paint_visual(visual: &Visual, row: Bounds<Pixels>, layout: &gpui::TextLayout, focused: bool, window: &mut Window) {
+    let len = layout.len();
+    let x = |at: usize| layout.position_for_index(at.min(len)).map(|p| p.x);
+    let colour = gpui::Hsla::from(rgb(theme::VISUAL)).opacity(if focused { 0.34 } else { 0.18 });
+    let span = match (visual.lines, &visual.selected) {
+        (true, _) if visual.selected.is_some() || visual.broken => Some((row.left(), row.right())),
+        (false, Some(range)) => x(range.start).zip(x(range.end)),
+        _ => None,
+    };
+    let nub = x(len).filter(|_| visual.broken && !visual.lines).map(|end| (end, end + px(6.)));
+    for (from, to) in span.into_iter().chain(nub) {
+        let lit = Bounds::from_corners(point(from, row.top()), point(to, row.bottom()));
+        window.paint_quad(gpui::fill(lit, colour));
+    }
+}
+
+/// The cursors beside the main one on a row, with what they select: in the main one's shape, still.
+fn others_canvas(others: Vec<Lit>, layout: gpui::TextLayout, focused: bool, m: Rc<Motion>) -> impl IntoElement {
+    let paint = move |row: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
+        let len = layout.len();
+        let x = |at: usize| layout.position_for_index(at.min(len)).map(|p| p.x);
+        for lit in &others {
+            if let Some(visual) = &lit.visual {
+                paint_visual(visual, row, &layout, focused, window);
+            }
+            let nub = x(len).filter(|_| lit.broken).map(|end| (end, end + px(6.)));
+            let selected = lit.selected.as_ref().and_then(|range| x(range.start).zip(x(range.end)));
+            for (from, to) in selected.into_iter().chain(nub) {
+                let lit = Bounds::from_corners(point(from, row.top()), point(to, row.bottom()));
+                window.paint_quad(gpui::fill(lit, rgb(if focused { theme::SELECTION } else { theme::SELECTED })));
+            }
+            let Some((head, left)) = lit.caret.and_then(|head| Some((head, x(head)?))).filter(|_| focused) else {
+                continue;
+            };
+            let block = lit.block_end.filter(|end| *end > head).and_then(x);
+            let shape = m.shape.get().to();
+            let at = [f32::from(left - row.left()), 0.];
+            let drawn = caret_box(row.origin, at, shape, block.map_or(BLOCK_W, |to| f32::from(to - left)));
+            let ink = gpui::Hsla::from(rgb(theme::PRIMARY)).opacity(if shape == 1. { 0.55 } else { 1. });
+            window.paint_quad(gpui::fill(drawn, ink));
         }
     };
     canvas(|_, _, _| {}, paint).absolute().top_0().left_0().size_full()

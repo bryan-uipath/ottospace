@@ -644,7 +644,7 @@ impl Model {
                         }
                         let to = follows.then(|| view.follow_caret(buffer, [0, 0])).flatten();
                         effects.extend(to.map(|top| Effect::ViewerScroll { pane: id, top }));
-                        return;
+                        return self.cursors_paged(id, on);
                     }
                     // By rows on show; in an inset, the nearest line on show the way it goes.
                     let end = lowest as u32;
@@ -669,6 +669,7 @@ impl Model {
                     {
                         effects.push(Effect::ViewerScroll { pane: id, top });
                     }
+                    self.cursors_paged(id, on);
                 }
             }
             Press::Unbound if key == "ctrl-g" => self.viewer_edit(Some(id), effects),
@@ -1190,6 +1191,7 @@ impl Model {
         self.settle_ideas(effects);
         self.settle_carets();
         self.settle_vim();
+        self.settle_cursors();
     }
 
     /// A restored viewer: its file, at its line, read again; `source`: markdown's, not drawn.

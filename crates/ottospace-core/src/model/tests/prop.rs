@@ -103,6 +103,8 @@ const CARET_KEYS: &[&str] = &[
 ];
 /// Vim's keys in an editable viewer (`editor.vim`): modes, motions, counts, a search typed.
 const VIM_KEYS: &[&str] = &[
+    "alt-shift-down",
+    "alt-shift-up",
     "R",
     "d",
     "c",
@@ -2770,9 +2772,10 @@ const MAKERS: &[Make] = &[
     |g| Action::ViewerComment { pane: g.file_pane(), line: g.rng.below(6) as u32 },
     |g| {
         use crate::caret::Pointer;
-        let pointer = match g.rng.below(4) {
+        let pointer = match g.rng.below(6) {
             0 => Pointer::Drag,
             1 => Pointer::Up,
+            2 | 3 => Pointer::Another,
             _ => Pointer::Down { clicks: 1 + g.rng.below(3) as u8, shift: g.rng.coin() },
         };
         let (line, column) = (g.rng.below(6) as u32, g.rng.below(20) as u32);
@@ -6246,6 +6249,18 @@ fn check_viewers(m: &Model) -> Result<(), String> {
             }
         }
         ensure!(view.caret.is_some() || view.vim.is_none(), "viewer {id} keeps vim's keys with no caret");
+        // Other cursors only beside a main one, each on a boundary, no two in one place; none is mid-turn.
+        let mut heads: Vec<usize> = view.cursors.others.iter().map(|cursor| cursor.caret.head).collect();
+        ensure!(heads.is_empty() || view.caret.is_some(), "viewer {id} has cursors and no caret");
+        ensure!(buffer.is_none_or(|b| heads.iter().all(|at| b.snap(*at) == *at)), "viewer {id}: cursors {heads:?}");
+        heads.extend(view.caret.as_ref().map(|c| c.head));
+        let count = heads.len();
+        heads.sort();
+        heads.dedup();
+        ensure!(heads.len() == count, "viewer {id}: two cursors in one place, {:?} {:?}", view.caret, view.cursors);
+        let kept = view.cursors.taken.is_some() || view.cursors.others.iter().any(|cursor| cursor.taken.is_some());
+        let kept = kept || !view.cursors.before.is_empty();
+        ensure!(!view.cursors.aside && !kept, "viewer {id}: a cursor's turn never ended");
         // The dot says unsaved, and a conflict asks only of a text.
         ensure!(view.dirty == m.viewer_dirty(*id), "viewer {id} dirty {}, its text says otherwise", view.dirty);
         ensure!(view.conflict.is_none() || buffer.is_some(), "viewer {id} asks with no text");
