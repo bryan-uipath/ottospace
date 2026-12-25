@@ -452,15 +452,13 @@ impl Model {
     pub fn menu_items(&self, of: &MenuOf) -> Vec<Item> {
         let items: &[Item] = match of {
             // Any checkout: its explorer, and its change (`review`); a linked worktree, never a
-            // repository's own folder: delete it, and lock or unlock it.
+            // repository's own folder: lock or unlock it, and, last as in every menu, delete it.
             MenuOf::Row(ListRow::Repo(path)) => {
-                let mut items = Vec::new();
+                let mut items = vec![Item::ExplorerHere, Item::Review];
                 if let Some((_, worktree)) = self.linked_worktree(path) {
                     let lock = if worktree.locked { Item::UnlockWorktree } else { Item::LockWorktree };
-                    items.extend([Item::DeleteWorktree, lock]);
+                    items.extend([lock, Item::DeleteWorktree]);
                 }
-                items.push(Item::ExplorerHere);
-                items.push(Item::Review);
                 return items;
             }
             // A folder; a file; a link (shown, never read through).
