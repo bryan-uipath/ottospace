@@ -5,7 +5,7 @@
 use std::io::{self, Read, Write};
 #[cfg(unix)]
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 use std::process::Child;
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -14,7 +14,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::lines::{Line, Lines, MAX_LINE};
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 use crate::session::Child;
 use crate::{Event, Input, Process, Untrusted, Wire};
 
@@ -107,7 +107,7 @@ impl Driver {
         #[cfg(windows)]
         windows::prepare(&mut command);
         let child = command.spawn()?;
-        #[cfg(unix)]
+        #[cfg(target_os = "macos")]
         let child = Child::from(child);
         Self::drive(child, protocol)
     }

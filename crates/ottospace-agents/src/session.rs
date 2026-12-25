@@ -1,7 +1,11 @@
-//! A child process in a session of its own. On macOS it is started without `fork`: with Chromium
-//! loaded, macOS's fork handlers can crash the child before it runs the program.
+//! A child process in a session of its own, started without `fork` (macOS): with Chromium loaded,
+//! macOS's fork handlers can crash the child before it runs the program.
 
+use std::collections::BTreeMap;
+use std::ffi::{CString, OsStr, OsString};
 use std::io;
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::process::ExitStatusExt;
 use std::process::{ChildStderr, ChildStdin, ChildStdout, ExitStatus};
 
@@ -40,18 +44,15 @@ impl Child {
 
 /// Starts `command` with piped stdin and stdout, and stderr piped or `/dev/null`. Give it an absolute
 /// program. Its stdio, `env_clear`, `arg0` and `pre_exec` are not seen: `Command` has no way to read them.
-#[cfg(target_os = "macos")]
 pub fn spawn(command: &std::process::Command, pipe_stderr: bool) -> io::Result<Child> {
-    use std::collections::BTreeMap;
-    use std::ffi::{CString, OsStr, OsString};
-    use std::os::fd::{AsRawFd, OwnedFd};
-    use std::os::unix::ffi::{OsStrExt, OsStringExt};
-
     /// `<spawn.h>`'s, not in the libc crate.
     const POSIX_SPAWN_SETSID: libc::c_int = 0x0400;
 
-    let text = |text: &OsStr| CString::new(text.as_bytes()).map_err(io::Error::from);
-    let program = text(command.get_program())?;
+    let text = |text: &OsStr| match text.as_bytes() {
+        // What `Command` holds in place of a text with a NUL, which std's own `spawn` refuses.
+        b"<string-with-nul>" => Err(io::Error::new(io::ErrorKind::InvalidInput, "nul byte found in provided data")),
+        bytes => CString::new(bytes).map_err(io::Error::from),
+    };
     let args = std::iter::once(command.get_program()).chain(command.get_args());
     let args = args.map(text).collect::<io::Result<Vec<_>>>()?;
     let mut vars: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
@@ -107,7 +108,7 @@ pub fn spawn(command: &std::process::Command, pipe_stderr: bool) -> io::Result<C
             check(libc::posix_spawnattr_setsigdefault(&mut attrs, &defaults))?;
             let flags = POSIX_SPAWN_SETSID | libc::POSIX_SPAWN_SETSIGDEF;
             check(libc::posix_spawnattr_setflags(&mut attrs, flags as libc::c_short))?;
-            check(libc::posix_spawnp(&mut pid, program.as_ptr(), &actions, &attrs, argv.as_ptr(), envp.as_ptr()))
+            check(libc::posix_spawnp(&mut pid, argv[0], &actions, &attrs, argv.as_ptr(), envp.as_ptr()))
         })();
         libc::posix_spawnattr_destroy(&mut attrs);
         libc::posix_spawn_file_actions_destroy(&mut actions);

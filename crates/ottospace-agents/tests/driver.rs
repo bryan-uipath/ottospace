@@ -500,26 +500,29 @@ fn a_cli_a_signal_ended_says_which() {
 
 #[cfg(unix)]
 #[test]
-fn a_missing_folder_or_a_program_that_cannot_run_is_an_error() {
+fn what_cannot_start_is_an_error() {
     let mut command = Command::new("/bin/cat");
     command.current_dir("/nonexistent");
     let kind = |command| Driver::spawn(command, Echo).err().map(|error| error.kind());
     assert_eq!(kind(command), Some(std::io::ErrorKind::NotFound));
     assert_eq!(kind(Command::new("/etc/hosts")), Some(std::io::ErrorKind::PermissionDenied));
+    let mut command = Command::new("/bin/cat");
+    command.arg("a\0b");
+    assert_eq!(kind(command), Some(std::io::ErrorKind::InvalidInput));
 }
 
 /// Its arguments as given, its folder, its variables over this process's, one of them removed.
 #[cfg(unix)]
 #[test]
 fn the_cli_gets_its_arguments_folder_and_variables() {
-    let dir = Scratch(std::mem::ManuallyDrop::new(record_dir("given")).canonicalize().unwrap());
+    let dir = record_dir("given");
     let mut command = Command::new("/bin/sh");
     let script = r#"printf '%s|' "$1" "$2" "$PWD" "$GIVEN" "${CARGO_MANIFEST_DIR-none}" "${PATH:+path}" >out"#;
     command.args(["-c", script, "sh", "a b", ""]).current_dir(&*dir);
     command.env("GIVEN", "x=y").env_remove("CARGO_MANIFEST_DIR");
     assert_eq!(exit_of(command), (Some(0), None));
     let out = std::fs::read_to_string(dir.join("out")).unwrap();
-    assert_eq!(out, format!("a b||{}|x=y|none|path|", dir.display()));
+    assert_eq!(out, format!("a b||{}|x=y|none|path|", dir.canonicalize().unwrap().display()));
 }
 
 /// One CLI does not hold another's pipes: closing the first's stdin ends it while the second runs.
