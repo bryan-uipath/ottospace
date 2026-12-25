@@ -1554,7 +1554,7 @@ struct Workspace {
     /// the user opened (a test run counts them and opens none).
     prs: prs::Reader,
     pr_threads: pr_threads::Reader,
-    /// Reads the notes folder while the Projects section is open.
+    /// Reads the notes folder at the start and while its names show.
     projects: projects::Reader,
     /// Reads `<home>/routines` while the Routines section is open.
     routines: routines::Reader,

@@ -10,8 +10,8 @@ note") and its "Decided" note.
 - **Since (2026-12-24)**: `notes_dir` replaces `projects_dir`: a notes folder with `projects`, `areas` and
   `resources`, by default `~/.ottospace/notes`, made at the first start. The section always shows, under the
   headings Active, Quiet and Areas. The plan from here: [beyond-repos/plan.md](beyond-repos/plan.md).
-- A Projects section on the left rail, like Repos. Nothing is read until it is opened, or the new-task box, the
-  focus editor or Tasks needs the names (since 2026-12-24).
+- A Projects section on the left rail, like Repos. Its notes are read once at the start, then while it, the
+  new-task box, the focus editor or Tasks needs the names (since 2026-12-24).
 - Order: projects the user dragged come first, in that order; the rest by most recently used. No
   switch between the two.
 - ottospace may read the notes. The user's own typed words may later be written into them;

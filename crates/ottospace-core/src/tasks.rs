@@ -761,6 +761,11 @@ impl Task {
     pub fn dir(&self) -> Option<&String> {
         self.folder.as_ref().or(self.repo.as_ref())
     }
+
+    /// `dir`, else the folder of the notes its session was started in. Never for the state.
+    pub fn works_in(&self) -> Option<&String> {
+        self.dir().or(self.notes.as_ref())
+    }
 }
 
 /// What a reference points at.

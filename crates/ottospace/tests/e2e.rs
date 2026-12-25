@@ -35110,6 +35110,21 @@ fn a_projects_task_starts_in_its_notes_folder_told_of_its_note_and_resumes_there
         agent_argv(&bin, "claude").filter(|argv| argv.get(1).is_some_and(|a| a == "--resume"))
     });
     assert_eq!((real(&argv[0]), Some(argv[2].as_str())), (folder, session.as_str()));
+    // Its folder gone: said, with no path.
+    let ended = |o: &Otto| (o.call(json!({"cmd": "state"}))["state"]["agents"] == json!([])).then_some(());
+    otto.wait_for("it at the prompt", |o| {
+        let lines = o.call(json!({"cmd": "state"}))["drawer"]["agents"]["1"]["lines"].clone();
+        lines.as_array()?.iter().any(|l| l == "fake claude ready").then_some(())
+    });
+    otto.user_key("ctrl-d");
+    otto.wait_for("it ended again", ended);
+    std::fs::rename(notes.join("projects/atlas"), notes.join("projects/gone")).unwrap();
+    otto.user_start();
+    otto.wait_for("why nothing started", |o| {
+        let state = o.call(json!({"cmd": "state"})).to_string();
+        state.contains("its notes folder is gone").then_some(())
+    });
+    hidden(&otto);
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);

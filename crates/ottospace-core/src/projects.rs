@@ -248,9 +248,6 @@ impl Projects {
 /// notes': never in the socket's state, nor a client's to pick (`Model::notes_alone`).
 pub const NO_TASKS: &str = "no tasks";
 
-/// The most open tasks a `workspace` request lists of a project.
-const MAX_VIEW_TASKS: usize = 20;
-
 /// A task's project as its own agent's `workspace` request gives it. Titles are the user's words: data.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ProjectView {
@@ -304,12 +301,7 @@ impl crate::model::Model {
         open
     }
 
-    /// The project or area of the notes task `id` is in: the first read of its name, as `open_projects`.
-    fn noted_project(&self, id: crate::tasks::TaskId) -> Option<&Project> {
-        let name = self.tasks.get(id)?.project.as_deref()?;
-        self.project_named(name)
-    }
-
+    /// The project or area of the notes called `name`: the first read of it, as `open_projects`.
     fn project_named(&self, name: &str) -> Option<&Project> {
         let name = name.to_lowercase();
         let mut all = self.projects.listed.iter().chain(&self.projects.areas);
@@ -335,10 +327,11 @@ impl crate::model::Model {
 
     /// The line task `id`'s new session is told of its project: where the note is, never its words, the
     /// title's among them (a note may hold others' text). None to a worker's, whose Mac has no such file, nor to
-    /// a routine's run (unattended).
+    /// a routine's run (unattended) or a draft.
     pub(crate) fn project_line(&self, id: crate::tasks::TaskId) -> Option<String> {
-        self.tasks.get(id).filter(|task| task.machine.is_none() && task.routine.is_none())?;
-        let project = self.noted_project(id)?;
+        let draft = |task: &crate::tasks::Task| task.routine_draft || task.agent_draft.is_some();
+        let task = self.tasks.get(id).filter(|t| t.machine.is_none() && t.routine.is_none() && !draft(t))?;
+        let project = self.project_named(task.project.as_deref()?)?;
         let kind = if self.is_area(project) { "area" } else { "project" };
         let at = match &project.note {
             Some(note) => format!("Its note is the file {}", crate::agents::plain(note)),
@@ -356,7 +349,7 @@ impl crate::model::Model {
 
     /// Task `id`'s project for its own agent's `workspace` request.
     pub(crate) fn project_view(&self, id: crate::tasks::TaskId) -> Option<ProjectView> {
-        let project = self.noted_project(id)?;
+        let project = self.project_named(self.tasks.get(id)?.project.as_deref()?)?;
         let others = self.project_tasks(&project.path).into_iter().filter(|(_, task)| task.id != id);
         let tasks = others.map(|(state, task)| TaskView { id: task.id, title: task.title.clone(), state });
         Some(ProjectView {
@@ -364,7 +357,7 @@ impl crate::model::Model {
             area: self.is_area(project),
             path: project.path.clone(),
             note: project.note.clone(),
-            tasks: tasks.take(MAX_VIEW_TASKS).collect(),
+            tasks: tasks.collect(),
         })
     }
 
@@ -398,13 +391,9 @@ impl crate::model::Model {
     /// in the box's line is given as it is: the line is in the state, and none would say the notes have it.
     pub fn project_told(&self, project: Option<String>) -> Option<String> {
         let same = |name: &str, other: &str| name.to_lowercase() == other.to_lowercase();
-        let noted = |name: &str| {
-            let mut all = self.projects.listed.iter().chain(&self.projects.areas);
-            all.any(|p| same(crate::focus::project_name(&p.path), name))
-        };
         let of_task = |name: &str| self.tasks.projects().into_iter().any(|p| same(p, name));
         let typed = self.compose_line().and_then(|line| self.draft(line).project);
-        project.filter(|name| typed.as_ref() == Some(name) || of_task(name) || !noted(name))
+        project.filter(|name| typed.as_ref() == Some(name) || of_task(name) || self.project_named(name).is_none())
     }
 
     /// Whether `row`, of a list of the box, is a project only the notes name (`project_told`).
@@ -992,6 +981,33 @@ mod tests {
         assert_eq!((atlas.title.as_str(), atlas.area), ("Atlas launch", false));
         assert_eq!(atlas.tasks.iter().map(|t| t.id).collect::<Vec<_>>(), [first]);
         assert_eq!(view(other), None);
+        // Codex names its own session: looked for where it runs.
+        m.update(
+            Action::SetAgents {
+                claude: None,
+                codex: None,
+                default: Some("codex".into()),
+                effort: None,
+                shows: Default::default(),
+            }
+            .sent_by(Origin::System),
+        );
+        let (codex, _, cwd, _) = start(&mut m, "try it #atlas");
+        m.update(Action::AgentStarted { task: Subject::Task(codex), session: None, at: 5 }.sent_by(Origin::System));
+        assert_eq!(m.seeking().last(), Some(&(crate::runner::RunnerId::Codex, cwd)));
+        // Its next new session, of no project: elsewhere, so it does not go on in the notes.
+        m.update(Action::AgentExited { task: Subject::Task(codex) }.sent_by(Origin::System));
+        m.tasks.get_mut(codex).unwrap().project = None;
+        let effects = m.update(Action::TalkStart);
+        assert!(effects.iter().any(|e| matches!(e, Effect::StartAgent { cwd: None, .. })), "{effects:?}");
+        assert_eq!(m.tasks.get(codex).unwrap().notes, None);
+        // Armed to start in one project's notes, it is not in another's; with a folder, its project says nothing.
+        let mut armed = m.tasks.get(second).unwrap().clone();
+        let runs = crate::later::Runs::of(&armed);
+        armed.project = Some("ci".into());
+        assert_ne!(runs, crate::later::Runs::of(&armed));
+        armed.folder = Some("/x".into());
+        assert_eq!(crate::later::Runs::of(&armed).project, None);
         // A worker's file is not this Mac's.
         m.tasks.get_mut(second).unwrap().machine = Some(crate::workers::WorkerId(1));
         assert_eq!(m.project_line(second), None);

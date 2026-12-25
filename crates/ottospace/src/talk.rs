@@ -190,7 +190,11 @@ impl Workspace {
         if let Some(worker) = machine.filter(|_| self.model.features.on(ottospace_core::features::Feature::Workers)) {
             return self.start_remote(subject, worker, start);
         }
-        folder_there(cwd)?;
+        // The notes' path is in no error: the state gives it.
+        let notes = subject.task().and_then(|id| self.model.tasks.get(id)).filter(|task| task.dir().is_none());
+        let notes = notes.and_then(|task| task.notes.as_deref()).filter(|notes| cwd == Some(notes));
+        folder_there(cwd)
+            .map_err(|why| notes.map_or(why, |_| "its notes folder is gone: nothing was started".into()))?;
         let task = subject.task();
         // A call's member reads its task's.
         let brief = brief
@@ -289,7 +293,11 @@ impl Workspace {
         let home = home.and_then(|home| std::fs::canonicalize(home).ok()).or_else(notes);
         match (home, std::fs::canonicalize(dir).ok()) {
             (Some(home), Some(real)) if real == home => Ok(()),
-            _ => self.in_checkout(dir),
+            // One of a notes folder the settings no longer name: said with no path.
+            _ => self.in_checkout(dir).map_err(|why| match task.and_then(|task| task.notes.as_deref()) {
+                Some(notes) if notes == dir => "it started in a notes folder the settings no longer name".into(),
+                _ => why,
+            }),
         }
     }
 
@@ -961,9 +969,12 @@ impl Workspace {
     /// `agent_line` as the socket's state gives it: no folder of the user's notes its agent works in for want
     /// of another (`Task::notes`).
     fn agent_line_told(&self, subject: &Subject) -> talk::AgentLine {
-        let own = subject.task().and_then(|id| self.model.tasks.get(id)).and_then(|task| task.dir());
-        let notes = crate::config::notes_dir().map(|(dir, _)| dir).filter(|_| own.is_none());
-        let hidden = |dir: &String| notes.as_ref().is_some_and(|notes| std::path::Path::new(dir).starts_with(notes));
+        let task = subject.task().and_then(|id| self.model.tasks.get(id));
+        // As it started, and as it would: the settings may name another folder since.
+        let kept = task.and_then(|task| task.notes.clone()).map(std::path::PathBuf::from);
+        let notes = kept.into_iter().chain(crate::config::notes_dir().map(|(dir, _)| dir));
+        let notes: Vec<_> = notes.filter(|_| task.is_none_or(|task| task.dir().is_none())).collect();
+        let hidden = |dir: &String| notes.iter().any(|notes| std::path::Path::new(dir).starts_with(notes));
         self.agent_line_in(subject, self.agent_dir(subject).filter(|dir| !hidden(dir)))
     }
 

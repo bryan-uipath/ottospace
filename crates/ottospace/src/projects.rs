@@ -1,5 +1,5 @@
 //! The Projects section in the shell: the notes folder's `projects` and `areas` read on a thread of
-//! its own while their names show (`tick_projects`), and the section's rows drawn. The one thing written is the folders the
+//! its own at the start and while their names show (`tick_projects`), and the section's rows drawn. The one thing written is the folders the
 //! notes must have (`set_up`); no link in `projects` or `areas` is followed, nor more read than the core's limits.
 //! What is listed, under which heading and in which order, is the core's.
 
@@ -79,21 +79,19 @@ impl Workspace {
     pub(crate) fn tick_projects(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
         let notes = config::notes_dir();
         let dir = notes.as_ref().map(|(dir, _)| dir.clone());
-        if dir != self.projects.dir || dir.is_some() != self.model.projects.on {
+        let changed = dir != self.projects.dir || dir.is_some() != self.model.projects.on;
+        if changed {
             let set = Action::SetProjects { on: dir.is_some(), listed: Vec::new(), areas: Vec::new() };
             self.dispatch(set, Origin::System, window, cx);
             (self.projects.last, self.projects.dir, self.projects.trouble) = (None, dir.clone(), None);
-            if let Some((dir, own)) = notes.clone() {
-                // Read too: a task that starts before any list shows is told of its project.
-                let _ = self.projects.asks.send(Ask { dir, own });
-            }
         }
         // The week's focus editor and the new-task box list the projects too.
         let open = self.model.sidebar() == Some(Section::Projects)
             || self.model.focus_edit.is_some()
             || self.model.compose_line().is_some();
         let tasks = self.model.sidebar() == Some(Section::Tasks);
-        let opened = (open && !self.projects.open) || (tasks && !self.projects.tasks);
+        // At the start too: a task that starts before any list shows is told of its project.
+        let opened = changed || (open && !self.projects.open) || (tasks && !self.projects.tasks);
         (self.projects.open, self.projects.tasks) = (open, tasks);
         let now = now_ms();
         if let Some((dir, own)) = notes.filter(|_| projects::due(open || opened, opened, self.projects.last, now)) {
