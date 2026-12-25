@@ -147,6 +147,12 @@ impl AppUse {
         }
     }
 
+    /// Whether it is of the pane as a whole, at no place in it: its ghost cursor stays where it is.
+    pub fn whole(self) -> bool {
+        use AppUse::*;
+        matches!(self, Read | Look | Console | Wait | Network | Eval | Open | Scroll)
+    }
+
     /// Whether it acts on the pane: only at See and act.
     pub fn acts(self) -> bool {
         !matches!(self, AppUse::Read | AppUse::Look | AppUse::Console | AppUse::Wait | AppUse::Network)

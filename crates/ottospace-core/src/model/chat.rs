@@ -2092,6 +2092,10 @@ impl Model {
                     chat.unheard = None;
                 }
                 let mut answered = false;
+                let well = |event: &Event| {
+                    matches!(event, Event::TurnFinished { outcome: crate::transcript::Outcome::Completed })
+                };
+                let well = events.iter().any(well);
                 for event in events {
                     let ends = matches!(event, Event::TurnFinished { .. });
                     // An agent that exited in this batch asks nothing and starts no turn: nothing to answer or stop.
@@ -2119,6 +2123,9 @@ impl Model {
                 // Before the queue's next turn, or an exit in the batch: either may be cut.
                 if answered && let Some(id) = subject.task() {
                     self.call_answered(id);
+                }
+                if well && let Some(id) = subject.task() {
+                    self.acts_cheer(id, at);
                 }
                 if ended && let Some(id) = subject.task() {
                     self.handover_go(id, true, effects);

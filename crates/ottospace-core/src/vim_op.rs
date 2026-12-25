@@ -9,7 +9,7 @@ use crate::caret;
 use crate::vim_edit::{self, Motion};
 use crate::vim_object::{self, Object};
 
-/// `d`, `c`, `y`, `>`, `<`.
+/// `d`, `c`, `y`, `>`, `<`, `gu`, `gU`, `g~`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
     Delete,
@@ -17,6 +17,9 @@ pub enum Op {
     Yank,
     Right,
     Left,
+    Lower,
+    Upper,
+    Swap,
 }
 
 impl Op {
@@ -31,13 +34,26 @@ impl Op {
         }
     }
 
-    pub fn key(self) -> char {
+    /// The case operator `key` names after a `g`.
+    pub fn case(key: &str) -> Option<Op> {
+        match key {
+            "u" => Some(Op::Lower),
+            "U" => Some(Op::Upper),
+            "~" => Some(Op::Swap),
+            _ => None,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
         match self {
-            Op::Delete => 'd',
-            Op::Change => 'c',
-            Op::Yank => 'y',
-            Op::Right => '>',
-            Op::Left => '<',
+            Op::Delete => "d",
+            Op::Change => "c",
+            Op::Yank => "y",
+            Op::Right => ">",
+            Op::Left => "<",
+            Op::Lower => "gu",
+            Op::Upper => "gU",
+            Op::Swap => "g~",
         }
     }
 }
