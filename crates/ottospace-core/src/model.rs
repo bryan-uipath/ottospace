@@ -1728,7 +1728,7 @@ pub enum Action {
         host: crate::hosts::HostId,
         login: crate::hosts::Login,
     },
-    /// The user's Clone…: the clone dialog, for that machine.
+    /// The user's Add repo…: the clone dialog, for that machine.
     HostClone {
         host: crate::hosts::HostId,
     },
@@ -1736,6 +1736,10 @@ pub enum Action {
     HostCloned {
         host: crate::hosts::HostId,
         result: Result<(), String>,
+    },
+    /// This Mac's repositories on GitHub, for that dialog's list. The shell's alone.
+    HostOffers {
+        remotes: Vec<crate::clone::Remote>,
     },
     /// Whether Claude, and its `gh`, are signed in there; `None`: it could not be asked. The shell's alone.
     HostSigned {
@@ -4716,6 +4720,7 @@ impl Action {
             | Action::HostDone { .. }
             | Action::HostSigned { .. }
             | Action::HostCloned { .. }
+            | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -5086,6 +5091,7 @@ impl Action {
             | Action::HostDo { .. }
             | Action::HostSigned { .. }
             | Action::HostCloned { .. }
+            | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -5865,6 +5871,8 @@ pub enum Effect {
         host: crate::hosts::HostId,
         login: crate::hosts::Login,
     },
+    /// Read where this Mac's listed repositories come from (`Action::HostOffers`).
+    HostOffers,
     /// The user's choice in the clone dialog, cloned on that machine (`Action::HostCloned`).
     HostClone {
         host: crate::hosts::HostId,
@@ -12958,6 +12966,7 @@ impl Model {
             | Action::HostDone { .. }
             | Action::HostSigned { .. }
             | Action::HostCloned { .. }
+            | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -13164,6 +13173,8 @@ impl Model {
             // An open sign-in's terminal stays: its text is still in no file.
             (self.hosts.signing, self.hosts.sign_asks) = (was.signing, was.sign_asks);
             self.hosts.cloning = was.cloning;
+            // The one on its way goes on; none after it.
+            self.hosts.clones = was.clones.into_iter().take(1).collect();
             self.clone = self.clone.take().filter(|dialog| dialog.on.is_none());
         }
         let sections = self.sections();
@@ -19113,6 +19124,7 @@ mod tests {
         Action::HostDone { .. },
         Action::HostSigned { .. },
         Action::HostCloned { .. },
+        Action::HostOffers { .. },
         Action::HostStepped { .. },
         Action::WorkersRestore { .. },
         Action::TaskJob { .. },
@@ -19894,6 +19906,7 @@ mod tests {
             Action::HostSignIn { host: host.clone(), login: crate::hosts::Login::GitHub },
             Action::HostClone { host: host.clone() },
             Action::HostCloned { host: host.clone(), result: Err(text()) },
+            Action::HostOffers { remotes: Vec::new() },
             Action::HostSigned { host: host.clone(), ask: 1, claude: Some(true), github: None },
             Action::HostDone { ask: crate::hosts::Ask::Create("p".into()), result: Err(text()) },
             Action::HostStepped { host, step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
@@ -21057,6 +21070,7 @@ mod tests {
                     | Action::HostDone { .. }
                     | Action::HostSigned { .. }
                     | Action::HostCloned { .. }
+                    | Action::HostOffers { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
                     | Action::TaskJob { .. }
@@ -32238,6 +32252,7 @@ mod tests {
                     | Action::HostDone { .. }
                     | Action::HostSigned { .. }
                     | Action::HostCloned { .. }
+                    | Action::HostOffers { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
                     | Action::TaskJob { .. }

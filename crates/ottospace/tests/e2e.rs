@@ -37337,7 +37337,13 @@ fn the_machines_pane_sets_a_providers_machine_up_as_a_worker_over_ssh() {
             "ssh": [vms, "ssh", "{id}", "{options}", "{command}"],
             "create": [vms, "create"], "delete": [vms, "delete", "{id}"]},
     });
-    let settings = json!({"features": {"workers": true}, "workers": {"port": port, "providers": providers}});
+    // This Mac's: one from GitHub, offered for the machine, and one with no remote, never.
+    let (hello, local) = (vm.join("mac/hello"), vm.join("mac/local"));
+    fake_repo(&hello);
+    fake_repo(&local);
+    std::fs::write(hello.join(".git/config"), "[remote \"origin\"]\n\turl = git@github.com:octo/hello.git\n").unwrap();
+    let settings = json!({"features": {"workers": true}, "repos": [hello, local],
+        "workers": {"port": port, "providers": providers}});
     let home = user_folder("machines-hosts", &settings.to_string());
     std::fs::create_dir_all(vm.join("bin")).unwrap();
     fake_repo(&vm.join("vm/workspace/app"));
@@ -37497,29 +37503,30 @@ echo $! > "$D/run"
     let hosts = |o: &Otto| o.drawn()["machines"]["hosts"].clone();
     otto.click(at(otto.control("host-clone:0"), 0.5, 0.5), 1);
     assert_eq!(otto.drawn()["clone"]["dialog"], Value::Null, "a client's click opens none");
-    let clone = |keys: &str| {
-        press("host-clone:0");
-        otto.user_key(keys);
-        assert_eq!(otto.drawn()["clone"]["dialog"]["destination"], Value::Null, "not on this Mac");
-        otto.user_key("enter");
-        assert_eq!(otto.drawn()["clone"], json!({"dialog": null, "job": null}));
-    };
-    clone("m i s s i n g / x");
-    let why = otto.wait_for("why not", |o| hosts(o)["failed"].as_str().map(String::from));
-    assert_eq!(why, "Not cloned: Not found on GitHub, or not yours to read: missing/x");
-    clone("o c t o / h e l l o");
+    // One named, one picked from this Mac's while it goes: one after another, the list open.
+    press("host-more:0");
+    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    let rows = |o: &Otto| o.drawn()["clone"]["dialog"]["rows"].clone();
+    otto.wait_for("this Mac's repositories", |o| (rows(o) == json!(["octo/hello"])).then_some(()));
+    otto.user_key("m i s s i n g / x");
+    assert_eq!(otto.drawn()["clone"]["dialog"]["destination"], Value::Null, "not on this Mac");
+    otto.user_key("enter cmd-a backspace o c t o enter");
+    let why = otto.wait_for("why not", |o| hosts(o)["unclonable"].as_str().map(String::from));
+    assert_eq!(why, "x not cloned: Not found on GitHub, or not yours to read: missing/x");
     otto.wait_for("the repository shared", |o| {
         let machines = o.call(json!({"cmd": "machines"}));
         (machines["machines"][1]["folders"] == json!(["app", "hello"])).then_some(())
     });
     otto.wait_for("the clone's end", |o| hosts(o)["cloning"].is_null().then_some(()));
-    assert_eq!(hosts(&otto)["failed"], Value::Null);
+    otto.wait_for("there", |o| (o.drawn()["clone"]["dialog"]["standing"] == json!(["there"])).then_some(()));
+    otto.user_key("escape");
+    assert_eq!(otto.drawn()["clone"], json!({"dialog": null, "job": null}));
     let ran = std::fs::read_to_string(vm.0.join("gh")).unwrap();
     assert_eq!(ran, "repo clone missing/x\nrepo clone octo/hello\n");
     assert!(vm.0.join("vm/workspace/hello/.git").is_dir());
     // All of it given to its agents: the user's menu asks, then its worker says so itself.
     press("host-more:0");
-    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
     let yes = otto.control("host-access:0");
     otto.click(at(yes, 0.5, 0.5), 1);
     assert_eq!(hosts(&otto)["asked"], "access", "a client's click gives nothing");
@@ -37567,9 +37574,9 @@ echo $! > "$D/run"
     otto.user_click(at(otto.control("host-ask:0"), 0.5, 0.5));
     otto.user_click(at(otto.control("host-connect:0"), 0.5, 0.5));
     otto.wait_for("online once more", online);
-    // Its menu: ask first again, then Delete….
+    // Its menu: Add repo…, ask first again, then Delete….
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
     otto.click(at(otto.control("host-delete:0"), 0.5, 0.5), 1);
     assert_eq!(acts(), "create\n", "a client's click deletes none");
     otto.user_click(at(otto.control("host-delete:0"), 0.5, 0.5));
