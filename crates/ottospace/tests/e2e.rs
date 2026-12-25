@@ -29701,6 +29701,114 @@ fn a_viewer_types_undoes_and_saves_its_file() {
     assert!(otto.call(json!({"cmd": "state"}))["state"]["confirm"].is_object(), "closed unasked");
 }
 
+/// A stand-in program in a terminal runs `$EDITOR` (`terminal_editor`): its file opens beside it with
+/// the keyboard, and it goes on once the user is done (⌘↵, or the pane closed), with what they
+/// saved in the same file. Cancel is an error. Where ottospace does not edit it (tmux, not text, a
+/// background job, no file), the user's own editor runs.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_program_that_runs_editor_waits_for_the_user_and_goes_on() {
+    let dir = support::temp(&format!("ottospace-e2e-program-edit-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = std::fs::canonicalize(&dir).unwrap();
+    let (file, own) = (dir.join("MESSAGE.md"), dir.join("own.sh"));
+    std::fs::write(&file, "made-up\n").unwrap();
+    std::fs::write(&own, "#!/bin/sh\necho \"own-editor-ran\"\n").unwrap();
+    // As git does: the editor through the shell, then what it left.
+    let program = "sh -c \"$EDITOR \\\"\\$@\\\"\" editor \"$2\"\necho \"$1-status-$?\"\n";
+    std::fs::write(dir.join("program.sh"), program).unwrap();
+    let inode = || std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&file).unwrap());
+    let first = inode();
+    let editor = format!("{} edit --wait", support::app().display());
+    let otto = Otto::launch_with(
+        "program-edit",
+        &[
+            ("OTTOSPACE_FEATURES", "terminal_editor"),
+            ("EDITOR", &editor),
+            ("OTTOSPACE_USER_EDITOR", &format!("sh {}", own.display())),
+            ("TMUX", ""),
+            ("STY", ""),
+            ("SSH_CONNECTION", ""),
+            ("SSH_TTY", ""),
+        ],
+    );
+    otto.call(json!({"cmd": "split"}));
+    let run = |before: &str, token: &str, file: &Path, after: &str| {
+        let line = format!("{before} sh {}/program.sh {token} {} {after}\r", dir.display(), file.display());
+        otto.call(json!({"cmd": "type", "pane": 1, "text": line}));
+    };
+    let ended = |token: &str, status: u8| {
+        let pattern = format!("^{token}-status-{status}$");
+        otto.call(json!({"cmd": "wait", "pane": 1, "pattern": pattern, "timeout_ms": 20000}));
+    };
+    // The viewer a program waits for, once read and drawn.
+    let waiting = || {
+        otto.wait_for("the program's file", |o| {
+            let drawn = o.drawn();
+            let pane = drawn["state"]["program_edits"][0]["pane"].as_u64()?;
+            let buttons = drawn["viewers"][pane.to_string()]["program_rects"][0].is_array();
+            (buttons && view(&drawn, pane)["cursor"].is_u64()).then_some((pane, drawn))
+        })
+    };
+
+    // ⌘↵ saves and lets it go on: the same file, the keyboard back in the terminal.
+    run("", "saved", &file, "");
+    let (pane, drawn) = waiting();
+    assert_eq!((drawn["state"]["focused"].as_u64(), &view(&drawn, pane)["shows"]), (Some(pane), &json!("code")));
+    otto.user_key("x y");
+    // No client's: neither its keys nor its ⌘↵.
+    otto.raw(&json!({"cmd": "key", "keys": "cmd-enter"}).to_string());
+    assert!(otto.call(json!({"cmd": "state"}))["state"]["program_edits"].is_array(), "a client finished it");
+    otto.user_key("cmd-enter");
+    ended("saved", 0);
+    assert_eq!((std::fs::read_to_string(&file).unwrap().as_str(), inode()), ("xymade-up\n", first));
+    let state = otto.call(json!({"cmd": "state"}));
+    assert_eq!((state["state"]["focused"].as_u64(), &state["state"]["program_edits"]), (Some(1), &Value::Null));
+
+    // Closed with nothing unsaved: done too.
+    run("", "closed", &file, "");
+    waiting();
+    otto.user_key("cmd-w");
+    ended("closed", 0);
+
+    // Cancel: an error.
+    run("", "cancelled", &file, "");
+    let (pane, drawn) = waiting();
+    otto.user_click(at(rect(&drawn["viewers"][pane.to_string()]["program_rects"][1]), 0.5, 0.5));
+    ended("cancelled", 1);
+
+    // ⌃C ends the program: its file stays, nobody waiting.
+    run("", "stopped", &file, "");
+    let (pane, _) = waiting();
+    otto.call(json!({"cmd": "type", "pane": 1, "text": "\u{3}"}));
+    let left = otto.wait_for("the wait over", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        state["state"]["program_edits"].is_null().then_some(state)
+    });
+    assert!(pane_ids(&left).contains(&pane), "its file closed");
+    otto.call(json!({"cmd": "close", "pane": pane}));
+    otto.call(json!({"cmd": "focus", "pane": 1}));
+
+    // Not here: the user's own editor, in the terminal.
+    let binary = dir.join("made-up.bin");
+    std::fs::write(&binary, b"a\0b").unwrap();
+    for (n, (before, file, after)) in [
+        ("TMUX=1", file.as_path(), ""),
+        ("", binary.as_path(), ""),
+        ("", &dir.join("gone.txt"), ""),
+        ("", file.as_path(), "& wait"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        otto.user_key("cmd-k");
+        run(before, &format!("own{n}"), file, after);
+        otto.call(json!({"cmd": "wait", "pane": 1, "pattern": "^own-editor-ran$", "timeout_ms": 20000}));
+        ended(&format!("own{n}"), 0);
+    }
+    assert_eq!(pane_ids(&otto.call(json!({"cmd": "state"}))), [1]);
+}
+
 /// Typed in a Rust file: the frame after each key keeps the grammar's colours
 /// (`viewers[n].styled`), never plain or the lexer's (no `function`); once parsed again, what was
 /// typed is the grammar's too.

@@ -400,6 +400,8 @@ By one gate (`control::test_refusal`).
   `drawn_caret_rect`, where the caret is drawn this frame (on its way it rides over the view,
   within the lines), and `trail_rect`, its trail's span (null with none: at rest, under Reduce
   Motion). Null outside a test run.
+- State field `viewers[n].program_rects` (Done, Cancel): the foot's buttons over a file a program waits for
+  (`terminal_editor`), drawn. Null outside a test run.
 - State fields `viewers[n].plus_rect` (the gutter's + on the caret's
   line) and `conflict_rects` (`mine`, `theirs`, `diff`: the conflict foot's buttons, while it asks)
   (drawn). Null outside a test run.

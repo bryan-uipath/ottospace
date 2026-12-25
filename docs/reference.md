@@ -1444,6 +1444,16 @@ else the first pane there showing a file or page. An agent's several summaries s
 - ⌃G or **Edit** in its header, where you cannot type in place: a diff's after, or drawn markdown's
   source, beside it, to type into. A file the viewer cannot take (too large, not text): your editor
   (`$VISUAL`, else `$EDITOR`, else `vi`) on it in a terminal beside. Not on a picture.
+- **Programs that open `$EDITOR`** (`terminal_editor` flag; off by default): `git commit`, `git rebase -i`,
+  `crontab -e`, or ⌃G in an agent's CLI, run in one of ottospace's terminals. In a shell's profile:
+  `export EDITOR="ottospace edit --wait"` (and `VISUAL`, if yours is set), and your own editor as
+  `OTTOSPACE_USER_EDITOR`. The file opens beside that terminal and the program waits. **Done** (⌘↵) saves and
+  lets it go on, and so does closing the pane; ⌘S only saves. **Cancel**, or closing over unsaved text, ends
+  the command with an error: git aborts. So does ottospace quitting. It takes the keyboard only if that
+  terminal has it; else it opens there and a toast says so. A save writes the same file, not a new one in its
+  place. Your own editor (else `vi`) runs in the terminal instead with the flag off, over SSH, in tmux or
+  screen, for a program in the background, a file that is not there, is too large or is not text, and for
+  several files or a flag (`+12`). `GIT_EDITOR` and git's `core.editor` win over `EDITOR`.
 - Links in it open only on your click: a web page in the browser; a file in the file's folder is
   revealed in Finder, or with ⌘ opened in the viewer beside. A right click: Open link, Copy link. A web picture is never fetched.
 - Restored after a restart with its file and line. The state has its path, kind, line and line
@@ -2004,6 +2014,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `themes` | Experimental | off | Colour themes: The `theme` setting changes the app's colours: ottospace light, Dark Modern, Dracula, GitHub Light, an installed VS Code theme or a theme's file, dark or light, switched as the settings are saved. What a colour means stays the same (design: docs/ai/theming.md) |
 | `calls` | Experimental | off | Several agents on one task: Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md) |
 | `apps` | Experimental | off | Apps: Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Unfinished: made and changed by hand so far (design: docs/ai/apps/plan.md) |
+| `terminal_editor` | Experimental | off | The editor for programs in terminals: A program in a terminal that opens `$EDITOR` (`git commit`, `git rebase -i`, `crontab -e`, ⌃G in an agent's CLI) opens its file in ottospace's editor beside it, and waits: set `EDITOR` to `ottospace edit --wait`. Done, or closing the pane, lets it go on; Cancel ends it with an error, so git aborts (design: docs/ai/editor/terminal-editor.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the

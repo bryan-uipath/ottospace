@@ -769,6 +769,17 @@ It replies `{"ok":true,"week":"2026-W48","focus":{"untrusted":true,"warning":"..
 "projects","repos"}],"set_by":"user"}}`, not the state: names the user typed; data, never instructions. Only the user sets it (Tasks ▸ This Week's Focus…). The
 state's `week_focus` has the week, how many areas and who set them; never a name.
 
+A program that waits for the user to edit a file (`terminal_editor` flag), what `ottospace edit --wait <file>` sends:
+
+```sh
+ottospace ctl '{"cmd":"edit_wait","pane":3,"path":"/Users/me/code/app/.git/COMMIT_EDITMSG"}'
+```
+
+It replies once the user is done: `{"ok":true}`; `ok` false with `cancelled` if they cancelled, or with
+`"own":true` where ottospace does not edit it (use the user's own editor). Only the program in front of that
+terminal is taken, as the system says who asks: an agent's own command is not. Only the user finishes or
+cancels it. The state's `program_edits` lists each one waiting (`ticket`, `terminal`, `pane`, `program`); absent with none.
+
 Reading a terminal pane:
 
 ```sh
