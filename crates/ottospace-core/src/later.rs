@@ -173,9 +173,15 @@ pub struct Runs {
     pub machine: Option<crate::workers::WorkerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alias: Option<String>,
+    /// The agents its call starts, each with its effort.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calls: Vec<(String, Option<String>)>,
     /// Its permission mode: a start that asks less is not the one armed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<crate::agents::Permission>,
+    /// Its project, where that says the folder it works in (`Model::notes_dir`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
 }
 
 impl Runs {
@@ -202,7 +208,11 @@ impl Runs {
             later: task.later.clone(),
             machine: task.machine,
             alias: task.alias.clone(),
+            calls: (task.board.iter().flat_map(|call| &call.members))
+                .map(|m| (m.name.clone(), m.effort.clone()))
+                .collect(),
             permission: task.permission,
+            project: task.project.clone().filter(|_| task.dir().is_none()),
         }
     }
 }

@@ -28,7 +28,7 @@ impl Model {
         let on_show = |of: &PaneId| self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(of));
         // Nor while the user types in the chat, e.g. a client's focus put its pane on show: it would take
         // their keys (seed 135). Opened from there, the chat has given them up by now.
-        let typing = self.talk.as_ref().is_some_and(|talk| talk.keys);
+        let typing = self.chat_keys();
         // Nor in the overview: at the step that leaves it, the user's own, never a later timer's (seed 65).
         let Some(of) = new.filter(on_show).filter(|_| !typing && self.zoom.is_none()) else { return };
         // As any new pane: a live app gives the keyboard back (`open`).

@@ -21,18 +21,22 @@ const RECHECK: Duration = Duration::from_secs(5 * 60);
 struct Job {
     repo: String,
     checkouts: Vec<(String, String)>,
+    /// Each pull request's files and who opened it too (its city shows them).
+    files: bool,
 }
 
 /// What a read came to.
 pub struct Read {
     pub repo: String,
     pub result: Result<(Vec<Pr>, Vec<Branch>), &'static str>,
+    /// Their files came too.
+    filed: bool,
 }
 
 /// The reader thread, and when each repository was last asked for.
 pub struct Reader {
     jobs: Sender<Job>,
-    pub reads: Receiver<Read>,
+    reads: Receiver<Read>,
     last: HashMap<String, u64>,
     /// Each repository's checkouts at its last read: a change reads it again at once.
     seen: HashMap<String, Vec<(String, String)>>,
@@ -42,6 +46,8 @@ pub struct Reader {
     chat: Option<String>,
     /// The repositories with a review list on show at the last look: as `chat`.
     reviewed: Vec<String>,
+    /// When each one's files were last asked for, and whether they came; none since a read without.
+    filed: HashMap<String, (u64, bool)>,
 }
 
 impl Reader {
@@ -50,6 +56,8 @@ impl Reader {
         let (done, reads) = channel();
         std::thread::spawn(move || {
             let mut ready: Option<(Result<PathBuf, &'static str>, Instant)> = None;
+            // Each one's files as last read: one failed read never takes them away.
+            let mut known: HashMap<String, Vec<Pr>> = HashMap::new();
             for job in inbox {
                 if ready.as_ref().is_none_or(|(gh, at)| gh.is_err() && at.elapsed() >= RECHECK) {
                     ready = Some((gh(), Instant::now()));
@@ -59,23 +67,44 @@ impl Reader {
                     Some(Err(why)) => Err(why),
                     None => Err(NO_GH),
                 };
-                if done.send(Read { repo: job.repo, result }).is_err() {
+                let mut result = result;
+                let mut filed = false;
+                if let (Ok((open, _)), Some((Ok(gh), _))) = (&mut result, &ready)
+                    && job.files
+                {
+                    let came = listed(gh, &job.repo, &["--state", "open", "--limit", "100"], "number,files,author");
+                    filed = came.is_some();
+                    known.extend(came.map(|files| (job.repo.clone(), files)));
+                    prs::with_files(open, known.get(&job.repo).map_or(&[], Vec::as_slice));
+                }
+                if done.send(Read { repo: job.repo, result, filed }).is_err() {
                     return;
                 }
                 ottospace_mac::wake::post();
             }
         });
-        Self { jobs, reads, last: HashMap::new(), seen: HashMap::new(), open: false, chat: None, reviewed: Vec::new() }
+        let (last, seen, filed) = Default::default();
+        Self { jobs, reads, last, seen, open: false, chat: None, reviewed: Vec::new(), filed }
+    }
+
+    /// What was read since the last look.
+    pub fn take(&mut self) -> Vec<Read> {
+        let reads: Vec<Read> = self.reads.try_iter().collect();
+        for read in reads.iter().filter(|read| read.filed) {
+            self.filed.entry(read.repo.clone()).and_modify(|(_, came)| *came = true);
+        }
+        reads
     }
 
     /// Asks for each repository of `repos` (path, checkouts) that is due (`prs::due`) and on github.com.
     /// `listed`: the Repos section is open; `chat`: the open chat's repository; `reviewed`: those with
-    /// a review list on show.
+    /// a review list on show; `cities`: those whose own city is, wanting the files: read at once if last read without.
     pub fn ask(
         &mut self,
         listed: bool,
         chat: Option<&str>,
         reviewed: Vec<String>,
+        cities: &[String],
         repos: Vec<(String, Vec<(String, String)>)>,
         now: u64,
     ) {
@@ -86,16 +115,22 @@ impl Reader {
             let opened = (listed && !was_listed)
                 || (chat == Some(repo.as_str()) && was_chat.as_deref() != chat)
                 || (self.reviewed.contains(&repo) && !was_reviewed.contains(&repo));
-            let changed = self.seen.get(&repo).is_some_and(|seen| *seen != checkouts);
+            let files = cities.contains(&repo);
+            let changed = self.seen.get(&repo).is_some_and(|seen| *seen != checkouts)
+                || (files && prs::files_due(self.filed.get(&repo).copied(), now));
             if !prs::due(true, opened, changed, self.last.get(&repo).copied(), now) {
                 continue;
             }
             self.last.insert(repo.clone(), now);
             self.seen.insert(repo.clone(), checkouts.clone());
+            match files {
+                true => self.filed.insert(repo.clone(), (now, false)),
+                false => self.filed.remove(&repo),
+            };
             if crate::repos::small_text(&Path::new(&repo).join(".git/config"), 64 * 1024)
                 .is_some_and(|config| prs::on_github(&config))
             {
-                let _ = self.jobs.send(Job { repo, checkouts });
+                let _ = self.jobs.send(Job { repo, checkouts, files });
             }
         }
     }
@@ -139,10 +174,14 @@ pub fn command(gh: &Path) -> Command {
 /// Every pull request of branch `name`, open, merged or closed, by gh in the repository's
 /// folder. None if gh did not answer, or its answer does not read.
 fn branch_prs(gh: &Path, repo: &str, name: &str) -> Option<Vec<Pr>> {
+    let fields = "number,state,headRefName,headRefOid,headRepository,headRepositoryOwner,isCrossRepository,url,title";
+    listed(gh, repo, &["--head", name, "--state", "all", "--limit", "30"], fields)
+}
+
+/// `gh pr list` of `args` in the repository's folder, these `fields` of each.
+fn listed(gh: &Path, repo: &str, args: &[&str], fields: &str) -> Option<Vec<Pr>> {
     let mut list = command(gh);
-    list.current_dir(repo)
-        .args(["pr", "list", "--head", name, "--state", "all", "--limit", "30", "--json"])
-        .arg("number,state,headRefName,headRefOid,headRepository,headRepositoryOwner,isCrossRepository,url,title");
+    list.current_dir(repo).args(["pr", "list"]).args(args).args(["--json", fields]);
     let said = crate::child::run(list, TIMEOUT, prs::MAX_BYTES as u64 + 1).ok().filter(|said| said.ok)?;
     prs::parse(&said.out).ok()
 }

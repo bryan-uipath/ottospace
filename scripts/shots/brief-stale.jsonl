@@ -1,5 +1,5 @@
 # A task's brief whose proof is all of older code: the checkout changed after the agent attached it.
-# Each piece is named with its commit.
+# One line counts them.
 # The page's: `--bin target/web/ottospace.app/Contents/MacOS/ottospace`.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_SUMMARIZE":"{ROOT}/summarize","OTTOSPACE_TASK_SUMMARY":"{ROOT}/brief","OTTOSPACE_E2E_WEB":"1"}}
 {"write":"repos/app/README.md","text":"# App\n"}

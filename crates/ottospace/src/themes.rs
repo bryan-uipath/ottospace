@@ -19,6 +19,16 @@ use crate::{Workspace, config, look};
 // The palette's and the app menu's Color Theme….
 gpui::actions!(ottospace, [ShowThemes]);
 
+/// Whether macOS is light. A test run's is what the file `OTTOSPACE_SYSTEM_LOOK` names says (`light`; else
+/// dark), never the user's.
+pub(crate) fn system_light() -> bool {
+    if std::env::var_os("OTTOSPACE_E2E").is_none() {
+        return ottospace_mac::window::system_light();
+    }
+    let said = std::env::var_os("OTTOSPACE_SYSTEM_LOOK").and_then(|file| std::fs::read_to_string(file).ok());
+    said.is_some_and(|said| said.trim() == "light")
+}
+
 /// The theme `file` makes (`~` expanded, else from the settings' folder), or why none.
 fn read(file: &str) -> Result<Theme, String> {
     let home = config::get().home.clone().unwrap_or_default();
@@ -146,7 +156,10 @@ fn files<'a>(
 pub(crate) fn carry_out(model: &mut Model, effects: &[Effect]) {
     for effect in effects {
         match effect {
-            Effect::ApplyTheme { theme } => look::set(theme.as_ref().clone()),
+            Effect::ApplyTheme { theme } => {
+                look::set(theme.as_ref().clone());
+                ottospace_mac::window::appearance(theme.is_light());
+            }
             Effect::ReadTheme { theme: of } => {
                 let theme = match of {
                     Choice::Installed(id) => read_installed(id),

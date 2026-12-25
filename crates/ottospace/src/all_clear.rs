@@ -64,7 +64,9 @@ impl Workspace {
         let alpha = self.all_clear.words()?;
         // At least as wide as the count, so none of it shows beside the words.
         let over = div().absolute().right_0().min_w_full().flex().justify_end().whitespace_nowrap().pl(px(6.));
-        let over = over.bg(rgb(theme::BACKGROUND)).text_color(rgb(INK)).opacity(alpha);
+        // The neon is not read on a light ground.
+        let ink = if crate::look::theme().is_light() { crate::look::hex(theme::PRIMARY) } else { INK };
+        let over = over.bg(rgb(theme::BACKGROUND)).text_color(rgb(ink)).opacity(alpha);
         Some(over.child("✓ all clear"))
     }
 

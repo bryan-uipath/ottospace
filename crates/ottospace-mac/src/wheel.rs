@@ -5,10 +5,11 @@ use std::ptr::NonNull;
 use std::sync::Mutex;
 
 use block2::RcBlock;
-use objc2_app_kit::{NSEvent, NSEventMask};
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSApplication, NSEvent, NSEventMask};
 use objc2_core_foundation::CGPoint;
 use ottospace_core::ax::Frame;
-use objc2_core_graphics::{CGEvent, CGEventTapLocation, CGEventType, CGMouseButton, CGScrollEventUnit};
+use objc2_core_graphics::{CGEvent, CGEventField, CGEventTapLocation, CGEventType, CGMouseButton, CGScrollEventUnit};
 
 /// Where the pointer is now: global, top-left origin.
 pub fn pointer() -> CGPoint {
@@ -47,6 +48,17 @@ pub fn listen_moves() {
     std::mem::forget(unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::MouseMoved, &own) });
 }
 
+/// Marks a scroll sent again, in its event's user data.
+const SENT: i64 = 0x6f74_746f;
+
+/// Whether the event AppKit is handling is a scroll sent again (`scroll`): sent once more, it could
+/// come back for ever.
+pub fn sent_again() -> bool {
+    let event = MainThreadMarker::new().and_then(|main| NSApplication::sharedApplication(main).currentEvent());
+    let event = event.and_then(|event| event.CGEvent());
+    event.is_some_and(|e| CGEvent::integer_value_field(Some(&e), CGEventField::EventSourceUserData) == SENT)
+}
+
 /// A scroll of `dx, dy` points at `at`, to the window under it. A move there first: without it the
 /// window server sent a scroll again to ottospace's window, under the app's, on CI.
 pub fn scroll(at: CGPoint, dx: i32, dy: i32) {
@@ -54,5 +66,6 @@ pub fn scroll(at: CGPoint, dx: i32, dy: i32) {
     CGEvent::post(CGEventTapLocation::HIDEventTap, moved.as_deref());
     let event = CGEvent::new_scroll_wheel_event2(None, CGScrollEventUnit::Pixel, 2, dy, dx, 0);
     CGEvent::set_location(event.as_deref(), at);
+    CGEvent::set_integer_value_field(event.as_deref(), CGEventField::EventSourceUserData, SENT);
     CGEvent::post(CGEventTapLocation::HIDEventTap, event.as_deref());
 }

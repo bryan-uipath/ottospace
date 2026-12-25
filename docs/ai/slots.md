@@ -417,7 +417,7 @@ follow; `skill/guide.md` says a slot is the user's and a client cannot fill it.
 of slots Absent, Empty, Offered or Away on the tab on show. The shell reads their windows' facts
 every 2 s and sends `SlotWindows` when they change. No look with no such slot.
 
-**Test-only** (`control::test_refusal`, documented in `CLAUDE.md` and on `Request`, never in the
+**Test-only** (`control::test_refusal`, documented in `docs/test-runs.md` and on `Request`, never in the
 guide): `slot_windows` (a fixture of what a look finds: a test run hosts no window) and `slot_make`
 (the dialog's Keep, as the user's act, as `repo_add` is). `"as":"user"` clicks drive the rest.
 

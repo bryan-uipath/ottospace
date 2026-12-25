@@ -10,6 +10,8 @@ use crate::features::Feature;
 use crate::talk::Subject;
 use crate::tasks::TaskId;
 
+/// Agents of one call answer apart: nothing goes between them until its mediator starts.
+pub(super) const APART: &str = "to: an agent of your call: each answers alone first";
 /// Why a message cannot go now: its recipient's queue is full. It stays pending.
 const FULL: &str = "has a full queue";
 /// Why it cannot go yet: ottospace is starting or ending its agent, a new effort's say.
@@ -67,6 +69,38 @@ impl Model {
                 && self.runner_of(&of).is_some_and(|of| of.name() == runner)
     }
 
+    /// The sessions (runner, id) task `of`'s agent finds nothing in (`session_search`): its own words,
+    /// and while its call's members work apart, every agent's of the call.
+    pub fn sessions_unsearched(&self, of: TaskId) -> Vec<(String, String)> {
+        let sealed = self.call_waits(self.tasks.host(of));
+        let call = if sealed { self.call_agents(&Subject::Task(of)) } else { Vec::new() };
+        let tasks = std::iter::once(of).chain(call.iter().filter_map(Subject::task).filter(|id| *id != of));
+        let ids = tasks.flat_map(|id| {
+            let subject = Subject::Task(id);
+            let ran = self.tasks.get(id).into_iter().flat_map(|t| &t.work);
+            let ran = ran.map(|w| (w.runner.clone(), w.session.clone()));
+            // One just started: known from its agent before its file is linked.
+            let live = self.chat(&subject).and_then(|chat| chat.transcript.session.clone());
+            let live = self.runner_of(&subject).zip(live).map(|(runner, id)| (runner.name().to_string(), id));
+            self.session_of(&subject).into_iter().chain(ran).chain(live).collect::<Vec<_>>()
+        });
+        ids.collect()
+    }
+
+    /// The worktrees task `of`'s agent finds nothing in while its call's members work apart: the other
+    /// members', whose sessions may start before their ids are known.
+    pub fn folders_unsearched(&self, of: TaskId) -> Vec<String> {
+        let host = self.tasks.host(of);
+        if !self.call_waits(host) {
+            return Vec::new();
+        }
+        let dir = |id: TaskId| self.tasks.get(id).and_then(|task| task.dir().cloned());
+        // Not the caller's own, nor the task's checkout, which holds others' sessions.
+        let shared = [dir(of), dir(host)];
+        let others = self.call_agents(&Subject::Task(of)).into_iter().filter_map(|a| dir(a.task()?));
+        others.filter(|dir| !shared.contains(&Some(dir.clone()))).collect()
+    }
+
     /// The task, not dismissed, whose session `id` is or was.
     pub fn session_task(&self, runner: &str, id: &str) -> Option<TaskId> {
         let there = |task: &&crate::tasks::Task| self.tasks.there(task.id).is_some();
@@ -76,23 +110,20 @@ impl Model {
     }
 
     /// Why task `from`'s agent may not draft `given` now, or `None`. `given.to` is as `draft_target`
-    /// says. `dirs`: the sender's folder and the recipient's, if the shell found them to be of one
-    /// repository.
-    pub fn draft_refusal(&self, from: TaskId, given: &Given, dirs: Option<&[String; 2]>) -> Option<String> {
+    /// says, in any repository: the user reads each message before it goes.
+    pub fn draft_refusal(&self, from: TaskId, given: &Given) -> Option<String> {
         if given.to == Subject::Task(from) {
             return Some("to: your own task".into());
+        }
+        let host = self.tasks.host(from);
+        if given.to.task().is_some_and(|to| self.tasks.host(to) == host) && self.call_waits(host) {
+            return Some(APART.into());
         }
         if let Some(to) = given.to.task().filter(|to| !self.undone(*to)) {
             return Some(format!("to: no open task {to}"));
         }
         if self.draft_target(from, given.to.clone()) != given.to {
             return Some("to: that session is a task's: send to the task".into());
-        }
-        if dirs.is_none_or(|dirs| !self.draft_stands(from, &given.to, dirs)) {
-            return Some(match given.to.task() {
-                Some(to) => format!("to: task {to} is in another repository"),
-                None => "to: no such session in your repository (session_search lists them)".into(),
-            });
         }
         if let Some(why) = given.wrong() {
             return Some(why);
@@ -105,20 +136,6 @@ impl Model {
             return Some(format!("{MAX_OPEN} of your messages wait for their agents already"));
         }
         None
-    }
-
-    /// The folders are still those the shell checked. A session's never moves.
-    fn draft_stands(&self, from: TaskId, to: &Subject, dirs: &[String; 2]) -> bool {
-        match to {
-            Subject::Task(to) => self.draft_dirs(from, *to).as_ref() == Some(dirs),
-            Subject::Session { .. } => self.tasks.get(from).and_then(|task| task.dir()) == Some(&dirs[0]),
-        }
-    }
-
-    /// The folders of a draft's two tasks, for the shell to say whether one repository holds both.
-    pub fn draft_dirs(&self, from: TaskId, to: TaskId) -> Option<[String; 2]> {
-        let dir = |id| self.tasks.get(id)?.dir().cloned();
-        Some([dir(from)?, dir(to)?])
     }
 
     fn undone(&self, id: TaskId) -> bool {
@@ -196,7 +213,7 @@ impl Model {
     /// The conversation shown is task `task`'s, its foot rows drawn: not under the editor.
     pub(crate) fn foot_on_show(&self, task: TaskId) -> bool {
         let of = Subject::Task(task);
-        self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == of)
+        self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == self.hosted(&of))
             && self.foot_drawn(&of)
             && !self.editor_shown()
     }
@@ -253,10 +270,10 @@ impl Model {
 
     pub(super) fn drafts_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         match action {
-            Action::SessionSendDraft { from, given, dirs, title, at } => {
-                let Some(dirs) = dirs.filter(|dirs| self.draft_refusal(from, &given, Some(dirs)).is_none()) else {
+            Action::SessionSendDraft { from, given, title, at } => {
+                if self.draft_refusal(from, &given).is_some() {
                     return;
-                };
+                }
                 // As the card shows it whole: one short line, each character one that shows.
                 let name = shown(&self.row_named(&Subject::Task(self.tasks.host(from))));
                 let title = title.as_deref().map(shown);
@@ -274,7 +291,6 @@ impl Model {
                         title,
                         answers,
                         again: false,
-                        dirs,
                         given: *given,
                         at,
                         status: Status::Pending,
@@ -325,45 +341,29 @@ impl Model {
     }
 
     /// A draft waiting for a session that an open task has now (the user took it over) is that
-    /// task's; its sender's own, or one whose task is in a folder nobody checked: over.
+    /// task's; its sender's own: over.
     fn drafts_follow(&mut self, effects: &mut Vec<Effect>) {
         let waits = |d: &&Draft| d.status == Status::Pending && d.given.to.task().is_none();
         let held: Vec<(u64, TaskId, TaskId)> = (self.every_draft().filter(waits))
             .filter_map(|d| Some((d.id, d.from, self.draft_target(d.from, d.given.to.clone()).task()?)))
             .collect();
         for (id, from, to) in held {
-            let dirs = self.draft_dirs(from, to).filter(|_| from != to);
-            let draft = self.tasks.all_mut().flat_map(|task| &mut task.drafts).find(|d| d.id == id);
-            let Some(draft) = draft else { continue };
-            match dirs {
-                // One of the two folders the shell checked.
-                Some(dirs) if dirs[0] == draft.dirs[0] && draft.dirs.contains(&dirs[1]) => {
-                    (draft.given.to, draft.dirs) = (Subject::Task(to), dirs);
-                }
-                _ => self.draft_set(Some(id), Status::Expired, effects),
+            if from == to {
+                self.draft_set(Some(id), Status::Expired, effects);
+            } else if let Some(draft) = self.tasks.all_mut().flat_map(|task| &mut task.drafts).find(|d| d.id == id) {
+                draft.given.to = Subject::Task(to);
             }
         }
     }
 
-    /// After every step: a draft waits no more once its sender's or its recipient's task ended or
-    /// moved to a folder the shell did not check, or after a day; one the user took off its
-    /// recipient's queue failed. One already approved goes on after a day or its sender's end, but
-    /// never to a recipient that moved: it leaves that queue, failed.
+    /// After every step: a draft waits no more once its sender's or its recipient's task ended, or
+    /// after a day; one the user took off its recipient's queue failed. One already approved goes on
+    /// after a day or its sender's end.
     pub(super) fn settle_drafts(&mut self, effects: &mut Vec<Effect>) {
         self.drafts_follow(effects);
-        let moved: Vec<u64> = self
-            .every_draft()
-            .filter(|d| {
-                d.given.to.task().and_then(|id| self.tasks.get(id)).is_some_and(|task| task.dir() != Some(&d.dirs[1]))
-            })
-            .map(|d| d.id)
-            .collect();
-        for task in self.tasks.all_mut().filter(|_| !moved.is_empty()) {
-            task.queued.retain(|q| q.draft.is_none_or(|id| !moved.contains(&id)));
-        }
         let stands = |d: &Draft| {
             let ends = [Some(d.from), d.given.to.task()].into_iter().flatten().all(|id| self.tasks.open(id));
-            ends && self.draft_stands(d.from, &d.given.to, &d.dirs) && self.now < d.at.saturating_add(EXPIRES_MS)
+            ends && self.now < d.at.saturating_add(EXPIRES_MS)
         };
         let waits = |d: &Draft| self.queue_of(&d.given.to).iter().any(|q| q.draft == Some(d.id));
         let ended: Vec<(u64, Status)> = self
@@ -397,12 +397,7 @@ mod tests {
 
     fn draft(m: &mut Model, from: TaskId, to: TaskId, text: &str) -> Vec<Effect> {
         let given = Box::new(Given { to: Subject::Task(to), text: text.into(), why: "it helps".into() });
-        let dirs = m.draft_dirs(from, to);
-        m.update(Action::SessionSendDraft { from, given, dirs, title: None, at: 9 }.sent_by(Origin::Socket))
-    }
-
-    fn refusal(m: &Model, from: TaskId, given: &Given) -> Option<String> {
-        m.draft_refusal(from, given, given.to.task().and_then(|to| m.draft_dirs(from, to)).as_ref())
+        m.update(Action::SessionSendDraft { from, given, title: None, at: 9 }.sent_by(Origin::Socket))
     }
 
     fn sends(effects: &[Effect]) -> Vec<(Subject, String)> {
@@ -493,7 +488,6 @@ mod tests {
         let (mut m, host, to) = two();
         let member = m.tasks.add("bob".into(), 3, State::NeedsYou);
         let mut tasks: Vec<_> = m.tasks.all().cloned().collect();
-        tasks.iter_mut().for_each(|task| task.repo = Some("/code/app".into()));
         tasks[0].routine = Some("nightly".into());
         tasks[2].member_of = Some(host);
         m.tasks.restore(tasks, 0);
@@ -602,10 +596,8 @@ mod tests {
         assert_eq!(m.draft_target(a, session("s-a")), Subject::Task(a));
         assert_eq!(m.draft_target(a, session("s-c")), session("s-c"));
         let given = Given { to: session("s-c"), text: "x".into(), why: "w".into() };
-        assert!(m.draft_refusal(a, &given, None).is_some_and(|why| why.contains("no such session")));
-        let dirs = Some(["/code/app".into(), "/code/app-2".into()]);
         let title = Some("fix\nthe build".into());
-        let action = Action::SessionSendDraft { from: a, given: Box::new(given), dirs, title, at: 9 };
+        let action = Action::SessionSendDraft { from: a, given: Box::new(given), title, at: 9 };
         m.update(action.sent_by(Origin::Socket));
         let draft = m.message_draft(1).unwrap();
         assert_eq!((m.draft_way(draft), draft.title.as_deref()), (Ok(Way::Copy), Some("fix the build")));
@@ -661,23 +653,14 @@ mod tests {
         assert_eq!(status(&m, 1), Some(Status::Expired));
     }
 
-    /// The shell's word that one repository holds both is for those two folders alone.
     #[test]
-    fn a_draft_to_itself_elsewhere_or_past_three_is_refused() {
+    fn a_draft_to_itself_or_past_three_is_refused() {
         let (mut m, a, b) = two();
         let given = |to| Given { to: Subject::Task(to), text: "x".into(), why: "w".into() };
-        assert!(refusal(&m, a, &given(a)).is_some_and(|why| why.contains("own task")));
-        assert!(refusal(&m, a, &given(99)).is_some_and(|why| why.contains("no open task")));
-        assert!(m.draft_refusal(a, &given(b), None).is_some_and(|why| why.contains("another repository")));
-        let dirs = m.draft_dirs(a, b);
-        m.tasks.list[1].repo = Some("/code/other".into());
-        assert!(m.draft_refusal(a, &given(b), dirs.as_ref()).is_some_and(|why| why.contains("another repository")));
+        assert!(m.draft_refusal(a, &given(a)).is_some_and(|why| why.contains("own task")));
+        assert!(m.draft_refusal(a, &given(99)).is_some_and(|why| why.contains("no open task")));
         (0..5).for_each(|_| drop(draft(&mut m, a, b, "x")));
         assert_eq!((m.every_draft().count(), ready(&m)), (MAX_PENDING, vec![1]), "answered in order");
-        // Its folder moved since: nobody checked that one.
-        m.tasks.list[1].repo = Some("/code/third".into());
-        m.update(Action::Tick { now: 20 }.sent_by(Origin::System));
-        assert_eq!(status(&m, 1), Some(Status::Expired));
     }
 
     /// Each recipient's are answered in the order written; a rename changes nothing said.
@@ -767,17 +750,22 @@ mod tests {
         assert!(listed.is_sorted_by_key(|d| d["draft"].as_u64()), "by id, not by change: {listed:?}");
     }
 
-    /// Approved and still queued as its recipient moves to a folder nobody checked: it never goes.
+    /// A task of another repository, or of none (a routine's run), either way: still only by the
+    /// user's Send. One that moves as a message waits for it still gets it.
     #[test]
-    fn a_queued_message_leaves_a_recipient_that_moved() {
-        let (mut m, a, b) = two();
-        m.chat_mut(&Subject::Task(b)).unwrap().held = true;
-        draft(&mut m, a, b, "x");
-        send(&mut m);
-        assert_eq!(queue(&m, b), [Some(1)]);
-        m.tasks.list[1].repo = Some("/code/other".into());
-        m.settle_drafts(&mut Vec::new());
-        assert_eq!((status(&m, 1), queue(&m, b)), (Some(Status::Failed), vec![]));
+    fn a_draft_reaches_a_task_of_any_repository() {
+        for repo in [Some("/code/other".to_string()), None] {
+            for at in [0, 1] {
+                let (mut m, a, b) = two();
+                m.tasks.list[at].repo = repo.clone();
+                assert!(sends(&draft(&mut m, a, b, "x")).is_empty());
+                assert_eq!(status(&m, 1), Some(Status::Pending));
+                m.tasks.list[1].repo = Some("/code/third".into());
+                m.update(Action::Tick { now: 20 }.sent_by(Origin::System));
+                assert_eq!(sends(&send(&mut m))[0].0, Subject::Task(b), "{repo:?}");
+                assert_eq!(status(&m, 1), Some(Status::Delivered));
+            }
+        }
     }
 
     /// Two files' drafts with one id (a tasks folder two Macs share): the first is kept.
@@ -800,8 +788,7 @@ mod tests {
         let (mut m, a, b) = two();
         let to = Subject::Session { runner: "claude".into(), id: "s-c".into() };
         let given = Box::new(Given { to, text: "x".into(), why: "w".into() });
-        let dirs = Some(["/code/app".into(), "/code/app".into()]);
-        m.update(Action::SessionSendDraft { from: a, given, dirs, title: None, at: 9 }.sent_by(Origin::Socket));
+        m.update(Action::SessionSendDraft { from: a, given, title: None, at: 9 }.sent_by(Origin::Socket));
         m.tasks.list[1].session =
             Some(crate::sessions::Link { runner: "claude".into(), id: "s-c".into(), state: None });
         m.settle_drafts(&mut Vec::new());

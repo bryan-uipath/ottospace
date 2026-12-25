@@ -24,12 +24,17 @@ const ROW: f32 = 22.;
 
 /// A changed file's box, the user's to tick and clear, its hover saying what a click does.
 pub(crate) fn done_box(id: (&'static str, usize), done: bool) -> gpui::Stateful<gpui::Div> {
-    let tip = if done { "Done: click to clear (Space)" } else { "Mark as done (Space)" };
+    done_mark(id, done, " (Space)")
+}
+
+/// `done_box`, `key` its key's words.
+pub(crate) fn done_mark(id: (&'static str, usize), done: bool, key: &'static str) -> gpui::Stateful<gpui::Div> {
+    let tip = gpui::SharedString::from(format!("{}{key}", if done { "Done: click to clear" } else { "Mark as done" }));
     crate::conversation::task_box(done)
         .mt_0()
         .cursor_pointer()
         .id(id)
-        .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into()))))
+        .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.clone()))))
 }
 
 /// The least a file's piece of the progress bar takes, its gap too; under it, one bar for all.
@@ -485,8 +490,8 @@ impl Workspace {
                                 let done = done.contains(&file.path);
                                 let shown = if *away { file.path.clone() } else { file_name(&file.path).into() };
                                 let letter = file.status.letter();
-                                // In the city's colours (`Status::colour`): one change, one colour.
-                                let colour = file.status.colour();
+                                // In the city's colours: one change, one colour.
+                                let colour = crate::look::change(file.status);
                                 let counts = if file.binary {
                                     div().text_color(rgb(theme::MUTED)).child("binary")
                                 } else {

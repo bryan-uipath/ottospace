@@ -69,20 +69,15 @@ impl Attribute {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Mode {
     pub attribute: Attribute,
-    /// How long the tree may take to fill after the write (the spike: 1.96–2.23 s).
+    /// How long the tree is watched for after the write: it fills in about 2.1–2.5 s, later on a busy Mac.
     pub settle_ms: u64,
     /// The app animates accessibility moves while the mode is on (Chrome, about 300 ms): ottospace
     /// turns it off before it parks or moves one of its windows, and on again after.
     pub animates_moves: bool,
-    /// A window tree of this many nodes or more, before any write, is already full: someone else
-    /// (VoiceOver, another tool) has the mode on. Chrome reads 41 off and 96 on; VS Code 13 and 260.
-    pub full_nodes: usize,
 }
 
-const ELECTRON: Mode =
-    Mode { attribute: Attribute::ManualAccessibility, settle_ms: 2300, animates_moves: false, full_nodes: 60 };
-const CHROMIUM: Mode =
-    Mode { attribute: Attribute::EnhancedUserInterface, settle_ms: 2300, animates_moves: true, full_nodes: 80 };
+const ELECTRON: Mode = Mode { attribute: Attribute::ManualAccessibility, settle_ms: 6000, animates_moves: false };
+const CHROMIUM: Mode = Mode { attribute: Attribute::EnhancedUserInterface, settle_ms: 6000, animates_moves: true };
 
 /// Apps that get no write until measured, by bundle id: Zoom's and Teams' trees are their own.
 const UNMEASURED: &[&str] = &["us.zoom.xos", "com.microsoft.teams2", "com.microsoft.teams"];
@@ -98,6 +93,13 @@ pub fn profile(bundle: Option<&str>, family: Family) -> Option<Mode> {
         Family::Chromium => Some(CHROMIUM),
         Family::AppKit => None,
     }
+}
+
+/// Whether a window's tree is the full one: its page is in it, as with the mode on (VoiceOver's,
+/// another tool's). Off, Chrome and Slack show no web area at all; a count of nodes cannot tell
+/// (Chrome's toolbar and tabs alone were 82, a page and its toolbar 96).
+pub fn built(root: &crate::ax::Node) -> bool {
+    (root.role == "AXWebArea" && !root.children.is_empty()) || root.children.iter().any(built)
 }
 
 /// Nodes a tree must gain after the write to count as filled: a redraw moves a few.
@@ -266,6 +268,20 @@ mod tests {
         // Not measured: no write, whatever it is built with.
         assert_eq!(attribute(Some("com.microsoft.teams2"), Family::Electron), None);
         assert_eq!(attribute(Some("com.apple.TextEdit"), Family::AppKit), None);
+    }
+
+    #[test]
+    fn a_browsers_many_tabs_are_no_page_and_only_a_page_is_the_full_tree() {
+        let node = |role: &str, children: Vec<crate::ax::Node>| crate::ax::Node {
+            role: role.into(),
+            children,
+            ..crate::ax::Node::default()
+        };
+        let tabs = || (0..100).map(|_| node("AXRadioButton", vec![])).collect::<Vec<_>>();
+        assert!(!built(&node("AXWindow", vec![node("AXTabGroup", tabs())])));
+        let page = |inside| node("AXWindow", vec![node("AXGroup", vec![node("AXWebArea", inside)])]);
+        assert!(!built(&page(vec![])), "named, not built yet");
+        assert!(built(&page(vec![node("AXHeading", vec![])])));
     }
 
     #[test]

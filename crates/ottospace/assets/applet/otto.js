@@ -47,8 +47,10 @@
       // Its JSON, kept as written. `undefined` takes the key out, as `null`.
       set: async (key, value) => ask("set", key, JSON.stringify(value) ?? "null"),
     }),
-    // Every theme is dark so far.
-    theme: Object.freeze({ kind: "dark" }),
+    theme: Object.freeze({
+      // As the colours given last say.
+      get kind() { return document.getElementById("otto-theme").textContent.startsWith(":root{color-scheme:light") ? "light" : "dark"; },
+    }),
     // Hears `name` ("theme") until the function it gives is called.
     on: (name, fn) => {
       if (name !== "theme") throw failed("bad_input");

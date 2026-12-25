@@ -429,8 +429,8 @@ mod tests {
         // Answered where it is: the next.
         m.update(m.next_needs_you());
         assert_eq!(talk(&m), Some(b));
-        m.update(Action::TalkAsk { ticket: 1, act: Act::Number { n: 1 } });
-        m.update(Action::TalkAsk { ticket: 1, act: Act::Submit });
+        m.update(Action::TalkAsk { card: m.card_id(&Subject::Task(b), 1), act: Act::Number { n: 1 } });
+        m.update(Action::TalkAsk { card: m.card_id(&Subject::Task(b), 1), act: Act::Submit });
         assert_eq!((queue(&m), m.next_task()), (vec![a], Some(a)));
     }
 

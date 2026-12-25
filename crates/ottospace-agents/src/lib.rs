@@ -12,6 +12,8 @@ pub mod driver;
 pub mod lines;
 pub mod payload;
 pub mod say;
+#[cfg(target_os = "macos")]
+pub mod session;
 pub mod summarize;
 pub mod translate;
 

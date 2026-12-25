@@ -7,6 +7,15 @@ use crate::settings::AgentModels;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// An agent's `icon:` as kept: one character as a person sees it (`🦊`, `É`); none for anything else.
+pub fn icon(text: &str) -> Option<String> {
+    use unicode_segmentation::UnicodeSegmentation;
+    let text = text.trim();
+    // Kept as written: `plain` takes out what joins an emoji (`👩‍💻`). All of it hidden: none.
+    let shows = !crate::capture::plain(text, 16).is_empty() && !text.chars().any(char::is_control);
+    (shows && text.chars().count() <= 16 && text.graphemes(true).count() == 1).then(|| text.to_string())
+}
+
 /// The longest model id, or what follows `claude-` in one typed outright.
 pub const MAX_MODEL: usize = 64;
 
@@ -289,6 +298,8 @@ pub struct Saved {
     pub model: Option<String>,
     /// Its `effort:`, else its `model:`'s `@effort` (`claude/opus@high`).
     pub effort: Option<String>,
+    /// Its `icon:`, one character (`🦊`): on its ghost cursor, in place of its runner's.
+    pub icon: Option<String>,
     pub instructions: String,
 }
 
@@ -309,7 +320,7 @@ impl Saved {
         let model = model.or_else(|| alias(runner?, model_text?));
         let file = format!("{name}.md");
         let effort = model_text.and_then(model_effort);
-        Saved { name, file, runner, model, effort, instructions: instructions.trim().to_string() }
+        Saved { name, file, runner, model, effort, icon: None, instructions: instructions.trim().to_string() }
     }
 }
 
@@ -760,9 +771,14 @@ impl Start {
 
     /// Its effort's arguments (`effort_args`), for a structured run.
     pub fn effort_args(&self) -> Vec<String> {
+        effort_args(self.runner(), self.effort())
+    }
+
+    /// The effort level it starts at. `None`: the CLI's own.
+    pub fn effort(&self) -> Option<&str> {
         match self {
-            Start::New(launch) => effort_args(launch.runner, launch.effort.as_deref()),
-            Start::Resume { runner, effort, .. } => effort_args(*runner, effort.as_deref()),
+            Start::New(launch) => launch.effort.as_deref(),
+            Start::Resume { effort, .. } => effort.as_deref(),
         }
     }
 }

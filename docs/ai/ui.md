@@ -40,6 +40,9 @@ the same today may not under another theme.
 A colour written by value (`0x18181b`, `black()`) is one no theme can change: a test in `look.rs`
 counts them by file, and the counts only go down.
 
+A shadow or a dim is `look::veil()`, black, weaker under a light theme; the light on a top edge is
+`look::sheen()`. The code city draws with `look::on_dark::rgb`: under a light theme it keeps our dark.
+
 ## Components
 
 | Builder | For | Variants |
@@ -81,6 +84,23 @@ Rows that wrap unpredictably still need normal layout.
 Compare `scripts/typing-latency --tasks 12 --no-record` with `--tasks 200`. Check layout,
 prepaint and total render time together. Test a jump to the last row and back, then click
 a newly visible control.
+
+## Sidebar sections
+
+One pattern for every section, from an audit of all eleven (2026-12-24,
+[sidebar-audit.md](beyond-repos/sidebar-audit.md): what each does today). New sections follow it; old ones
+move to it.
+
+- **Header**: `bar_header`. What a section can create, its + creates; + on a heading creates inside it.
+- **Heading**: `section_heading`: the chevron left, `· n`, a click folds. `sub_heading` is a caption inside one, never folds.
+- **Row**: `sidebar_row` in `virtual_row`, no gap between rows. At its left what state it is in, at its right one fact.
+- **A click is ↵.** Both do the same on every row; a row that does nothing has no hover and no pointer. What
+  opens a pane takes ⇧ for below, by mouse and key.
+- **Actions** show on hover over the right-hand fact, built with `words.rs`: two at most, then ⋯. The ⋯ and a
+  right click open the same menu.
+- **Every row is a `ListRow`**: the keys reach all that is drawn.
+- **Hover** gives at least the whole title.
+- **Empty**: one short line, and one action where there is one. **Broken**: the name in `ERROR`, why on hover.
 
 ## Dialogs
 

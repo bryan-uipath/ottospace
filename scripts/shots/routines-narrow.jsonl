@@ -1,0 +1,32 @@
+# Routines' rows in a narrow sidebar, at 260 points (the default) and 200 (the least): one whose run works, a short
+# name, one changed since armed, a watch and an event; three `bypass`. Each keeps its ▶ (■) in the row.
+# In the same order on any day: `ci` and `docs-sweep` fire together, so go by name.
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"until":"routines_bar.rows","len":5}
+{"settle":300}
+{"click":"routine-arm:2"}
+{"until":"routines_bar.rows.2.armed","is":"on"}
+{"write":"home/routines/docs-sweep.md","text":"---\nname: docs-sweep\npermission_mode: bypassPermissions\ntrigger:\n  cron: \"0 0 1 1 *\"\n---\n\nMade-up body, edited.\n"}
+{"until":"routines_bar.rows.2.armed","is":"changed"}
+{"click":"routine-run:0"}
+{"until":"routines_bar.rows.0.run.state","is":"running"}
+{"section":"routines"}
+{"hover":"bar:pause"}
+{"settle":500}
+{"shot":"at-260"}
+{"drag":{"rect":"overlays.sidebar"},"at":[1,0.5],"by":[-60,0]}
+{"settle":500}
+{"shot":"at-200"}
+# Paused, then armed (nothing fires): `paused` beside `bypass`, with a run's icon and without.
+{"click":"bar:pause"}
+{"until":"routines_bar.paused","is":true}
+{"click":"routine-arm:0"}
+{"until":"routines_bar.rows.0.armed","is":"on"}
+{"click":"routine-arm:2"}
+{"until":"routines_bar.rows.2.armed","is":"off"}
+{"click":"routine-arm:2"}
+{"until":"routines_bar.rows.2.armed","is":"on"}
+{"hover":"bar:pause"}
+{"settle":500}
+{"shot":"paused-200"}
