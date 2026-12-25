@@ -4,15 +4,17 @@
 use std::collections::BTreeMap;
 
 use super::{Action, Kind, Model, PaneId};
-use crate::marks::{Mark, MarkOf};
+use crate::marks::{Mark, MarkOf, MarkRef};
 use crate::tasks::{Caller, TaskId};
 
 /// Why a member's key, label or act on what is on show is refused: it lands wherever the user is, another
 /// member's pane too.
 pub const HANDS: &str = "your call's agents work apart: name a pane of yours, or open one with open_file, web_open, \
                          terminal_open or split; nothing here acts on what is on show";
-/// Why one may not use a mark whose pane or tab is not open: whose it was is not known.
-const MARK_CLOSED: &str = "that mark's pane is not open: your call's agents work apart, and it may be another's";
+/// Why one may not use a mark: it says nothing of whose, nor that its pane is closed.
+const NO_MARK: &str = "that mark is not one of yours or the user's open panes: your call's agents work apart";
+/// Why one may not give a letter another's mark has.
+pub const LETTER_TAKEN: &str = "that letter is taken";
 
 impl Action {
     /// The task whose agent asked for a pane by it.
@@ -84,10 +86,19 @@ impl Model {
             return Ok(());
         }
         match (self.mark_pane(mark), self.mark_tab(mark)) {
-            (Some(pane), _) => self.apart(pane, caller),
-            (_, Some(tab)) => self.apart_tab(Some(tab), caller),
-            _ => Err(MARK_CLOSED.into()),
+            (Some(pane), _) => self.apart(pane, caller).is_ok(),
+            (_, Some(tab)) => self.apart_tab(Some(tab), caller).is_ok(),
+            // Not open: whose it was is not known.
+            _ => false,
         }
+        .then_some(())
+        .ok_or_else(|| NO_MARK.into())
+    }
+
+    /// Whether `caller` may give a mark the letter `key`: it moves from the mark that has it (`Marks::set_key`).
+    pub fn apart_letter(&self, key: char, caller: Caller) -> Result<(), String> {
+        let has = self.marks.find(&MarkRef::Key(key)).and_then(|id| self.marks.get(id));
+        has.map_or(Ok(()), |mark| self.apart_mark(mark, caller).map_err(|_| LETTER_TAKEN.into()))
     }
 
     /// Whether `caller` may mark `of`, or change its mark.
@@ -278,6 +289,16 @@ mod tests {
         assert!(m.apart_mark_of(of(None), ALICE).is_err() && m.apart_mark_of(MarkOf::Tab(None), ALICE).is_err());
         let tab = m.tab_of(bobs).unwrap();
         assert!(m.apart_mark_of(MarkOf::Tab(Some(tab)), ALICE).is_err());
+        // A letter given moves off the mark that has it.
+        let letter = |m: &Model, uid: &str| m.marks.list.iter().find(|mark| mark.uid == uid).unwrap().key;
+        m.marks.set_key(theirs.id, Some('b'));
+        assert_eq!(m.apart_letter('B', ALICE), Err(LETTER_TAKEN.into()));
+        assert!(m.apart_letter('b', BOB).is_ok() && m.apart_letter('c', ALICE).is_ok());
+        m.marks.set_key(own.id, Some('b'));
+        assert_eq!((letter(&m, "a"), letter(&m, "b")), (None, Some('b')));
+        // A name taken is not: the new mark's gets a number.
+        m.marks.rename(own.id, &theirs.name);
+        assert_eq!(m.marks.get(theirs.id).unwrap().name, theirs.name);
         // Closed, whose it was is not known: no member's.
         m.update(Action::Close { pane: Some(bobs) });
         assert!(m.apart_mark(&theirs, ALICE).is_err() && m.apart_mark(&theirs, Caller::Anyone).is_ok());

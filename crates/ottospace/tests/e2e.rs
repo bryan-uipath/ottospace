@@ -21079,7 +21079,7 @@ fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
         std::fs::write(root.join("bobs-page.html"), "<title>bobs-title</title><p>38 queries").unwrap();
         let file = new(json!({"cmd": "open_file", "path": root.join("bobs-notes.txt")}));
         let page = new(json!({"cmd": "open_file", "path": root.join("bobs-page.html")}));
-        assert_eq!(by(&bob, json!({"cmd": "mark_add", "pane": file, "name": "bobs-mark"}))["ok"], true);
+        assert_eq!(by(&bob, json!({"cmd": "mark_add", "pane": file, "name": "bobs-mark", "key": "b"}))["ok"], true);
 
         // All that is let through, or missing where it is shared.
         let mut wrong = Vec::new();
@@ -21107,6 +21107,14 @@ fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
             assert!(shared || reply["error"].as_str().is_some_and(|why| why.contains("apart")), "{request}: {reply}");
         }
         if !shared {
+            // A letter given moves to the mark given it: not bob's, for alice's own pane.
+            let hers = by(&alice, json!({"cmd": "terminal_open"}))["pane"].clone();
+            let taken = by(&alice, json!({"cmd": "mark_add", "pane": hers, "name": "alices", "key": "b"}));
+            let marks = by(&bob, json!({"cmd": "marks"}))["marks"].as_array().unwrap().clone();
+            let bobs = marks.iter().find(|mark| mark["name"] == "bobs-mark").unwrap();
+            if taken["error"] != "that letter is taken" || bobs["key"] != "b" {
+                wrong.push(format!("the letter: {} {}, bob's now {}", taken["ok"], taken["error"], bobs["key"]));
+            }
             // The last act on a task is another's, on the mediator's.
             otto.call(json!({"cmd": "task_snooze", "id": 1, "seconds": 3600}));
             for request in [

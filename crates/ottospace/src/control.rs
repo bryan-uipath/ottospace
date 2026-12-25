@@ -1351,8 +1351,9 @@ pub fn apart(request: &Request, caller: Caller, model: &Model) -> Result<(), Str
         Request::Fit { pane } => pane.map_or_else(|| model.apart_hands(caller), |pane| model.apart(pane, caller)),
         Request::Focus { pane } | Request::Enter { pane } => model.apart(*pane, caller),
         Request::SelectTab { index } => model.apart_tab(Some(*index), caller),
-        Request::MarkAdd { pane, tab, .. } => {
-            model.apart_mark_of(tab.map_or(MarkOf::Pane(*pane), |tab| MarkOf::Tab(Some(tab))), caller)
+        Request::MarkAdd { pane, tab, key, .. } => {
+            model.apart_mark_of(tab.map_or(MarkOf::Pane(*pane), |tab| MarkOf::Tab(Some(tab))), caller)?;
+            key.map_or(Ok(()), |key| model.apart_letter(key, caller))
         }
         Request::MarkGo { name, key, .. }
         | Request::MarkRemove { name, key }
