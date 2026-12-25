@@ -37,7 +37,7 @@
 <div class="page">
   <h1>Several cursors</h1>
   <p>Click the editor, then use the keys or the mouse. Made-up code.
-    <span class="try" data-k="next">Show: next matches</span><span class="try" data-k="column">Show: a column</span><span class="try" data-k="block">Show: ⌃V block</span></p>
+    <span class="try" data-k="next">Show: next matches</span><span class="try" data-k="column">Show: a column</span><span class="try" data-k="block">Show: ⌃V block</span><span class="try" data-k="lines">Show: V, then I</span><span class="try" data-k="apart">Show: dd, lines apart</span><span class="try" data-k="beside">Show: dd, lines together</span></p>
   <div class="cols">
     <div class="win" tabindex="0" id="win">
       <div class="bar"><b>src/tides.rs</b><span class="sp"></span><span id="undo"></span></div>
@@ -54,6 +54,7 @@
         <tr><td><kbd>⌃X</kbd></td><td>not this one: on to the next</td></tr>
         <tr><td><kbd>⌥⇧↓</kbd> <kbd>⌥⇧↑</kbd></td><td>one more on the line below, above</td></tr>
         <tr><td><kbd>⌃V</kbd></td><td>vim's block; <kbd>I</kbd> <kbd>A</kbd> <kbd>c</kbd> <kbd>d</kbd> on it</td></tr>
+        <tr><td><kbd>V</kbd></td><td>lines; <kbd>I</kbd> a cursor at each one's first letter, <kbd>A</kbd> at its end (empty lines: none)</td></tr>
       </table>
       <h2>Use them</h2>
       <table>
@@ -61,6 +62,14 @@
         <tr><td><kbd>u</kbd></td><td>one step takes back all of them</td></tr>
         <tr><td><kbd>esc</kbd></td><td>Insert, Normal, then one cursor (the white one)</td></tr>
         <tr><td>a click</td><td>one cursor again</td></tr>
+      </table>
+      <h2>Lines deleted</h2>
+      <table>
+        <tr><td><kbd>dd</kbd></td><td>at each: every line with a cursor goes, once</td></tr>
+        <tr><td>lines apart</td><td>each cursor stays, on the line that moved up</td></tr>
+        <tr><td>together</td><td>they land on the same line: one cursor</td></tr>
+        <tr><td><kbd>V</kbd> <kbd>d</kbd></td><td>one cursor</td></tr>
+        <tr><td><kbd>u</kbd></td><td>the lines, and the cursors, back</td></tr>
       </table>
       <h2>See them</h2>
       <table>
@@ -115,12 +124,13 @@ const $ = id => document.getElementById(id), doc = $("doc"), win = $("win");
 const cmp = (p,q) => p[0]-q[0] || p[1]-q[1];
 const ends = c => cmp(c.a,c.h) <= 0 ? [c.a,c.h] : [c.h,c.a];
 const at = (l,k) => ({a:[l,k],h:[l,k]});
-const vis = () => mode === "VISUAL" || mode === "V-BLOCK";
+const vis = () => mode === "VISUAL" || mode === "V-BLOCK" || mode === "V-LINE";
+const span = c => mode === "V-LINE" ? [[ends(c)[0][0],0],[ends(c)[1][0],1e9]] : ends(c);
 const clamp = p => [p[0], Math.max(0, Math.min(p[1], L[p[0]].length - (mode === "INSERT" || !L[p[0]].length ? 0 : 1)))];
 function settle() {
   C = C.map(c => ({...c, a:clamp(vis()||c.keep ? c.a : c.h), h:clamp(c.h)}));
   // Two that meet are one.
-  C = C.filter((c,i) => !C.slice(i+1).some(d => { const [s,e]=ends(c),[t,f]=ends(d); return cmp(s,f) <= 0 && cmp(t,e) <= 0; }));
+  C = C.filter((c,i) => !C.slice(i+1).some(d => { const [s,e]=span(c),[t,f]=span(d); return cmp(s,f) <= 0 && cmp(t,e) <= 0; }));
 }
 const esc = s => s.replace(/[&<>]/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[m]));
 function draw(follow) {
@@ -131,7 +141,7 @@ function draw(follow) {
     for (let k = 0; k <= t.length; k++) {
       const cls = [];
       C.forEach(c => {
-        const [s,e] = ends(c);
+        const [s,e] = span(c);
         if (vis() && cmp(s,[l,k]) <= 0 && cmp([l,k],e) <= 0 && k < t.length) cls.push("s");
         if (c.h[0]===l && c.h[1]===k) cls.push(mode==="INSERT" ? "bar-c" : "c", c===main ? "main" : "");
       });
@@ -150,6 +160,12 @@ function draw(follow) {
     const y = main.h[0]*20+6;
     if (y < doc.scrollTop+40 || y > doc.scrollTop+doc.clientHeight-60) doc.scrollTo({top:y-doc.clientHeight/2, behavior:"smooth"});
   }
+}
+// Every line with a cursor, or in a V, once; each cursor on the line that takes its place.
+const linesOf = () => { const on=new Set(); C.forEach(c => { const [s,e]=ends(c); for (let l=s[0];l<=e[0];l++) on.add(l); }); return [...on].sort((a,b)=>a-b); };
+function deleteLines() {
+  const on = linesOf(); L = L.filter((_,l) => !on.includes(l)); if (!L.length) L=[""];
+  C = C.map(c => { const s=ends(c)[0][0], l=Math.min(L.length-1, s-on.filter(o => o<s).length); return at(l, L[l].search(/\S|$/)); });
 }
 const W = /\w/;
 const whole = (t,i) => !W.test(t[i-1]||" ") && !W.test(t[i+word.length]||" ");
@@ -211,6 +227,7 @@ function key(e) {
   }
   if (wait==="d" || wait==="c") {
     const op=wait; wait="";
+    if (k===op) { save(); if (op==="d") deleteLines(); else { C=linesOf().map(l => at(l,L[l].search(/\S|$/))); edit(c => [c.h,[c.h[0],L[c.h[0]].length],""]); mode="INSERT"; } }
     if (k==="w"||k==="e"||k==="b"||k==="$") { save(); C.forEach(c => { c.a=[...c.h]; const was=mode; mode="VISUAL"; move(c, op==="c"&&k==="w"?"e":k); mode=was; if (c.h[0]!==c.a[0]) c.h=[c.a[0],L[c.a[0]].length]; });
       const inc = k==="e"||(op==="c"&&k==="w"); edit(c => { const [s,t]=ends(c); return [s,[t[0],Math.min(L[t[0]].length,t[1]+(inc?1:0))],""]; }); if (op==="c") mode="INSERT"; }
     return done(e);
@@ -218,6 +235,13 @@ function key(e) {
   if (k==="Escape") { if (vis()) { mode="NORMAL"; block=null; } else if (word) word=null, C=[C.at(-1)]; else C=[C.at(-1)]; if (mode==="NORMAL" && one) word=null; }
   else if (k==="u") { const s=undo.pop(); if (s) [L,C]=JSON.parse(s); mode="NORMAL"; word=null; }
   else if (mode==="V-BLOCK" && block && "hjkl0$web".includes(k)) { const c={a:block[0],h:block[1]}; move(c,k); block[1]=c.h; C=column(block[0],block[1]); }
+  else if (mode==="V-LINE" && "cdxIA".includes(k)) {
+    save();
+    if (k==="d"||k==="x") { deleteLines(); mode="NORMAL"; }
+    else if (k==="c") { const [s,e]=ends(C.at(-1)); const pad=L[s[0]].match(/^\s*/)[0]; L.splice(s[0],e[0]-s[0]+1,pad); C=[at(s[0],pad.length)]; mode="INSERT"; }
+    else { const on=linesOf(), full=on.filter(l => L[l].trim()); C=(full.length?full:on).map(l => at(l, k==="I" ? L[l].search(/\S|$/) : L[l].length)); mode="INSERT"; }
+    word=null;
+  }
   else if (vis() && "cdxIA".includes(k)) {
     save();
     if (k==="I"||k==="A") C.forEach(c => { const [s,t]=ends(c); c.h = k==="I" ? [...s] : [t[0],Math.min(L[t[0]].length,t[1]+1)]; c.a=[...c.h]; });
@@ -227,6 +251,7 @@ function key(e) {
   else if ("iaIA".includes(k) && k.length===1) { save(); mode="INSERT"; word=null; C.forEach(c => { const t=L[c.h[0]]; c.h=[c.h[0], k==="i"?c.h[1]:k==="a"?Math.min(t.length,c.h[1]+1):k==="I"?t.search(/\S|$/):t.length]; c.a=[...c.h]; }); }
   else if (k==="x") { save(); edit(c => [c.h,[c.h[0],Math.min(L[c.h[0]].length,c.h[1]+1)],""]); }
   else if (k==="d"||k==="c") wait=k;
+  else if (k==="V") { mode = mode==="V-LINE" ? "NORMAL" : "V-LINE"; block=null; word=null; }
   else if (k==="v") { mode = mode==="VISUAL" ? "NORMAL" : "VISUAL"; }
   else if (!C.map(c => move(c,k)).some(Boolean)) return;
   done(e);
@@ -265,6 +290,9 @@ document.querySelectorAll(".try").forEach(b => b.onclick = () => {
   if (b.dataset.k==="next") { C=[at(8,12)]; press("^n ^n ^n ^n"); }
   if (b.dataset.k==="column") { C=column([29,8],[32,8]); draw(); }
   if (b.dataset.k==="block") { C=[at(2,4)]; press("^v j j l l"); }
+  if (b.dataset.k==="lines") { C=[at(2,4)]; press("V j j I"); }
+  if (b.dataset.k==="apart") { C=[at(2,4),at(8,4),at(14,4)]; press("d d"); }
+  if (b.dataset.k==="beside") { C=[at(2,4),at(3,4),at(4,4)]; press("d d"); }
   draw(true); win.focus({preventScroll:true});
 });
 draw();
