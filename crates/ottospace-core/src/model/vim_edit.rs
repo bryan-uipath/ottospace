@@ -37,7 +37,7 @@ impl Model {
         let modified = ["cmd-", "alt-", "ctrl-", "shift-"].iter().any(|m| key.contains(m));
         let typed = vim.search().is_some() || vim.pending().is_some();
         match vim.mode {
-            Mode::Insert => key == "escape",
+            Mode::Insert | Mode::Replace => key == "escape",
             // Esc with nothing to end is the viewer's (its marked lines) or the toast's.
             Mode::Normal if key == "escape" => typed,
             // ⌘ shortcuts and pages stay the viewer's, mid-count or mid-search too.
@@ -50,7 +50,7 @@ impl Model {
     /// What Normal and Visual modes swallow: an editing key that is not a ⌘ shortcut (⌃W, ⌫ by
     /// a word). Only Insert edits by typing.
     pub(super) fn vim_blocks(view: &Viewer, key: &str) -> bool {
-        view.vim.as_ref().is_some_and(|vim| vim.mode != Mode::Insert)
+        view.vim.as_ref().is_some_and(|vim| !vim.mode.types())
             && caret::edit_key(key).is_some()
             && !key.starts_with("cmd-")
     }
@@ -75,6 +75,7 @@ impl Model {
         let Some(vim) = view.vim.as_mut() else { return false };
         // Esc: Insert to Normal, back onto the character typed last; Visual to Normal.
         if key == "escape" && vim.search().is_none() && vim.pending().is_none() && vim.mode != Mode::Normal {
+            self.vim_typed_times(id, effects);
             self.vim_escape(id);
             self.vim_typed_ends();
             return true;
@@ -93,12 +94,12 @@ impl Model {
         let Some((view, doc)) = self.view_doc(id) else { return };
         let (Some(was), Some(vim), buffer) = (&view.caret, view.vim.as_mut(), &doc.buffer) else { return };
         let head = match vim.mode {
-            Mode::Insert if was.head > buffer.line_start(buffer.line_of(was.head)) => {
+            mode if mode.types() && was.head > buffer.line_start(buffer.line_of(was.head)) => {
                 vim_edit::moved(buffer, was.head, None, vim_edit::Motion::Left, None).0
             }
             _ => was.head,
         };
-        if vim.mode == Mode::Insert {
+        if vim.mode.types() {
             vim.places.typed = Some(place(buffer, was.head));
         }
         vim.mode = Mode::Normal;
@@ -112,7 +113,7 @@ impl Model {
         let Some((view, doc)) = self.view_doc(id) else { return };
         let (Some(was), Some(vim), Some(head)) = (&view.caret, view.vim.as_mut(), head) else { return };
         let [from, to] = [was.head, head].map(|at| place(&doc.buffer, at));
-        if vim.mode == Mode::Insert {
+        if vim.mode.types() {
             vim.places.typed = Some(from);
         }
         if from != to {
@@ -322,13 +323,14 @@ impl Model {
                 return;
             }
             // `I`, `A`, `O` in Visual: not yet.
-            Command::Insert(_) if visual => return,
-            Command::Insert(enter) => {
-                vim.mode = Mode::Insert;
+            Command::Insert { .. } if visual => return,
+            Command::Insert { enter, .. } => {
+                vim.mode = if enter == Enter::Over { Mode::Replace } else { Mode::Insert };
+                vim.replaced.1.clear();
                 let line = buffer.line_of(was.head);
                 let (start, end) = (buffer.line_start(line), buffer.line_start(line) + buffer.line(line).len());
                 let at = match enter {
-                    Enter::Before => was.head,
+                    Enter::Before | Enter::Over => was.head,
                     Enter::After => vim_edit::next(buffer, was.head).min(end).max(was.head),
                     Enter::LineFirst => start + vim_edit::blanks(buffer.line(line)),
                     Enter::LineEnd => end,
@@ -359,7 +361,7 @@ impl Model {
         };
         self.vim_put(id, now, effects);
         // One step until Esc, as vim's `u` takes it back.
-        if self.viewer_mode(id) == Some(Mode::Insert) {
+        if self.viewer_mode(id).is_some_and(Mode::types) {
             self.change_starts(id);
         }
     }
@@ -516,7 +518,7 @@ impl Model {
     }
 
     /// Viewer `id`'s caret is `now`: what was typed of a count dropped, its line on show.
-    fn vim_put(&mut self, id: PaneId, now: Caret, effects: &mut Vec<Effect>) {
+    pub(super) fn vim_put(&mut self, id: PaneId, now: Caret, effects: &mut Vec<Effect>) {
         let clear = self.viewer_clear(id);
         let Some((view, doc)) = self.view_doc(id) else { return };
         doc.after = None;
@@ -538,7 +540,7 @@ impl Model {
                 continue;
             };
             let vim = view.vim.get_or_insert_default();
-            if vim.mode == Mode::Insert {
+            if vim.mode.types() {
                 continue;
             }
             if vim.mode == Mode::Normal && caret.anchor != caret.head {
@@ -602,6 +604,14 @@ mod tests {
     fn typed(m: &mut Model, text: &str) {
         let input = caret::Input::Type { text: text.into(), over: None, mark: false };
         m.update(Action::ViewerInput { input, at: 0 });
+    }
+
+    /// `key` pressed, or typed where that is text.
+    fn pressed(m: &mut Model, id: PaneId, key: &str) {
+        match m.viewer_mode(id) {
+            Some(mode) if mode.types() && key.len() == 1 => typed(m, key),
+            _ => drop(keys(m, &[key])),
+        }
     }
 
     fn at(m: &Model, id: PaneId) -> (usize, usize) {
@@ -1430,12 +1440,7 @@ mod tests {
             ("a\n\nb\n\nc\n", "3 G 9 } ctrl-o i Z", "Za\n\nb\n\nc\n"),
         ] {
             let (mut m, id) = opened(was, true);
-            for key in press.split(' ') {
-                match key {
-                    _ if m.viewer_mode(id) != Some(Mode::Insert) || key.len() > 1 => drop(keys(&mut m, &[key])),
-                    _ => drop(typed(&mut m, key)),
-                }
-            }
+            press.split(' ').for_each(|key| pressed(&mut m, id, key));
             assert_eq!(text(&m, id), now, "{press}");
         }
     }
@@ -1455,6 +1460,54 @@ mod tests {
         assert_eq!(at(&m, id), (0, 0));
         keys(&mut m, &["ctrl-o"]);
         assert_eq!(at(&m, id), (2, 2));
+    }
+
+    /// Each as vim 9.1 leaves it, text and caret.
+    #[test]
+    fn counts_before_an_insert_and_replace_type_as_vim_does() {
+        for (was, press, now, to) in [
+            ("123456789", "R a b escape", "ab3456789", Some(1)),
+            ("123456789", "3 R a b escape", "ababab789", Some(5)),
+            ("123456789", "R a b escape l .", "abab56789", Some(3)),
+            ("1234567890123456", "3 R a b escape l .", "abababababab3456", Some(11)),
+            ("12", "l R a b c d escape", "1abcd", Some(4)),
+            ("123456789", "l l R a b backspace escape", "12a456789", Some(2)),
+            ("123456789", "l l R a b backspace backspace backspace escape", "123456789", Some(0)),
+            ("123456789", "l l R a b backspace backspace backspace c escape", "1c3456789", Some(1)),
+            ("12", "l R a b c backspace backspace escape", "1a", Some(1)),
+            ("123456789", "l l R a b enter c d escape", "12ab\ncd789", Some(6)),
+            ("123456789", "l l R a b enter c backspace backspace backspace escape", "12a456789", Some(2)),
+            ("123456789", "R tab x escape", "\tx3456789", Some(1)),
+            ("123456789", "3 R a b escape u", "123456789", Some(0)),
+            ("12", "3 R a b escape", "ababab", Some(5)),
+            ("123456", "2 R a enter escape", "a\na\n3456", Some(4)),
+            ("123456789", "3 i a b escape", "ababab123456789", Some(5)),
+            ("123456789", "3 i a b escape .", "ababaabababb123456789", Some(10)),
+            ("123456789", "3 i a b escape 2 . .", "ababaabaababbb123456789", None),
+            ("123", "3 o a b escape", "123\nab\nab\nab", Some(11)),
+            ("123", "3 O a b escape", "ab\nab\nab\n123", Some(7)),
+            ("123", "3 o escape", "123\n\n\n", Some(6)),
+            ("123", "3 A a enter b escape", "123a\nba\nba\nb", None),
+            ("123456789", "l l 3 i a b backspace backspace backspace c escape", "1c3456789", Some(1)),
+            ("123456789", "6 l 3 i a backspace backspace escape", "123789", Some(2)),
+            ("123", "3 O a b backspace escape", "a\na\na\n123", Some(4)),
+            ("123456789", "4 R a backspace backspace b escape", "bbbb56789", Some(3)),
+            ("123456789", "l l 3 i escape", "123456789", Some(1)),
+            ("123", "A x escape 0 3 g i y escape", "123xyyy", Some(6)),
+            ("123456789", "l l 3 i a b escape 0 g i Z escape", "12abababZ3456789", Some(8)),
+            ("123456789", "3 i a b escape u", "123456789", Some(0)),
+        ] {
+            let (mut m, id) = opened(&format!("{was}\n"), true);
+            press.split(' ').for_each(|key| pressed(&mut m, id, key));
+            let is = (text(&m, id), at(&m, id).1);
+            assert_eq!(is, (format!("{now}\n"), to.unwrap_or(is.1)), "{press}");
+        }
+        // An accent picked for a letter takes that letter alone.
+        let (mut m, id) = opened("12345\n", true);
+        ["R", "e"].into_iter().for_each(|key| pressed(&mut m, id, key));
+        let input = caret::Input::Type { text: "é".into(), over: Some([0, 1]), mark: false };
+        m.update(Action::ViewerInput { input, at: 0 });
+        assert_eq!((text(&m, id).as_str(), m.viewer_mode(id)), ("é2345\n", Some(Mode::Replace)));
     }
 
     /// A comment written on Visual's lines, the caret still on them, is no jump.
