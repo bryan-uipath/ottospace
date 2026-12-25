@@ -842,8 +842,16 @@ pub unsafe fn set_frame(ns_view: *mut c_void, frame: Frame) {
     let view = unsafe { &*(ns_view as *const NSView) };
     if let Some(window) = view.window() {
         // AppKit measures from the main screen's bottom left.
-        let height = NSScreen::screens(mtm).firstObject().map_or(0.0, |s| s.frame().size.height);
+        let screens = NSScreen::screens(mtm);
+        let height = screens.firstObject().map_or(0.0, |s| s.frame().size.height);
         let origin = NSPoint::new(frame.x, height - frame.y - frame.h);
+        // Off every screen, a window has none, and GPUI aborts on that: it stays where it is.
+        // e.g. the dragged rail's chip, the pointer at the last display's right edge.
+        let to = Frame { y: origin.y, ..frame };
+        let on = |s: objc2_foundation::NSRect| Frame::new(s.origin.x, s.origin.y, s.size.width, s.size.height);
+        if !screens.iter().any(|screen| on(screen.frame()).intersects(&to)) {
+            return;
+        }
         window.setFrame_display(
             objc2_foundation::NSRect::new(origin, objc2_foundation::NSSize::new(frame.w, frame.h)),
             true,
