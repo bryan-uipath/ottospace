@@ -744,6 +744,8 @@ pub enum Section {
     Agents,
     /// The routine files of `<home>/routines`. Only while there is a home.
     Routines,
+    /// The user's own apps (`applets`). Only with the `apps` flag, while there is a home.
+    Apps,
     /// The skills the agents can load, global and the workspace's. Only while there is a home.
     Skills,
     /// The workspace checkout's changes: local, then its branch's from its base (`changes`).
@@ -763,6 +765,7 @@ impl Section {
             Section::Tasks => "tasks",
             Section::Agents => "agents",
             Section::Routines => "routines",
+            Section::Apps => "apps",
             Section::Skills => "skills",
             Section::Calendar => "calendar",
             Section::Marks => "marks",
@@ -780,6 +783,7 @@ impl Section {
             Section::Tasks => "Tasks",
             Section::Agents => "Agents",
             Section::Routines => "Routines",
+            Section::Apps => "Apps",
             Section::Skills => "Skills",
             Section::Calendar => "Calendar",
             Section::Marks => "Marks",
@@ -2960,8 +2964,6 @@ pub enum Action {
     SessionSendDraft {
         from: TaskId,
         given: Box<crate::drafts::Given>,
-        /// The sender's folder and the recipient's, if the shell found one repository holds both.
-        dirs: Option<[String; 2]>,
         /// A session's title, as the shell read it.
         title: Option<String>,
         at: u64,
@@ -3425,6 +3427,11 @@ pub enum Action {
         dir: Option<String>,
         listed: Vec<crate::routines::Routine>,
         broken: Vec<crate::routines::Broken>,
+    },
+    /// The user's apps as last read (`applets`); `on`: the flag is on and there is a home.
+    SetApplets {
+        on: bool,
+        listed: Vec<crate::applets::App>,
     },
     /// There is a home to read skills in (`on`), the workspace folder read (`dir`), and the skills
     /// as last read (none until a read). The shell's alone.
@@ -4766,6 +4773,7 @@ impl Action {
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
             | Action::SetRoutineNotes { .. }
+            | Action::SetApplets { .. }
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
             | Action::HistoryOpen { .. }
@@ -5016,6 +5024,12 @@ impl Action {
         )
     }
 
+    /// A step in a card that a key held down goes on taking: the question's cursor and tabs.
+    pub fn repeats(&self) -> bool {
+        use crate::ask::Act;
+        matches!(self, Action::TalkAsk { act: Act::Move { .. } | Act::Tab { .. }, .. })
+    }
+
     /// The card an answer, or a step to one, is for.
     pub fn card(&self) -> Option<&chat::CardId> {
         match self {
@@ -5036,6 +5050,7 @@ impl Action {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::PaletteThemes => Some(Feature::Themes),
+            Action::PageOpen { page: web::Page::App { .. } } => Some(Feature::Apps),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
             Action::CityLayers { .. } => None,
             Action::LimitsAsk { .. } => Some(Feature::UsageLimits),
@@ -5612,6 +5627,7 @@ impl Action {
             | Action::TalkStart
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
+            | Action::SetApplets { .. }
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
             | Action::SetSavedAgents { .. }
@@ -6816,7 +6832,9 @@ pub enum TabAt {
 pub mod zones;
 
 pub mod ask_bar;
+pub mod call_box;
 pub mod crumbs;
+mod cursors;
 pub mod desktop;
 pub mod displays;
 pub mod drafts;
@@ -7456,6 +7474,9 @@ pub struct Model {
     /// Those asked for and not yet started, each with the runner of a new session.
     #[serde(skip)]
     starting: Vec<(Subject, Option<RunnerId>)>,
+    /// The effort level each agent here was started at (`None`: the CLI's own), until it exits.
+    #[serde(skip)]
+    efforts_run: Vec<(Subject, Option<String>)>,
     /// What each new start added beside the user's words, as it was sent: the conversation's
     /// context dot takes it once its agent started (`chat_started`).
     #[serde(skip)]
@@ -7626,6 +7647,9 @@ pub struct Model {
     /// The Curtain's first-use note was shown once (`curtain_noted` in the settings).
     #[serde(skip)]
     pub curtain_noted: bool,
+    /// The Apps section's list. Not in the state: names are the user's (`apps_bar`).
+    #[serde(skip)]
+    pub applets: crate::applets::Apps,
     /// The Skills section's list. Not in the state: names and paths are the user's (`skills_bar`).
     #[serde(skip)]
     pub skills: crate::skills::Skills,
@@ -7710,6 +7734,9 @@ pub struct Model {
     /// What vim's `y`, `d` or `c` took last in the editor. Not in the state: a file's text.
     #[serde(skip)]
     pub(crate) register: crate::vim_op::Register,
+    #[serde(skip)]
+    /// What each of several cursors took last, in the text's order: as many put back their own.
+    pub(crate) registers: Vec<crate::vim_op::Register>,
     /// Vim's `.`, one for every viewer. Never in the state.
     #[serde(skip)]
     pub(crate) repeat: Option<vim_repeat::Repeat>,
@@ -8007,6 +8034,7 @@ impl Default for Model {
             opened: Vec::new(),
             seeking: Vec::new(),
             starting: Vec::new(),
+            efforts_run: Vec::new(),
             adding: Vec::new(),
             awaiting: Vec::new(),
             read_sessions: Vec::new(),
@@ -8075,6 +8103,7 @@ impl Default for Model {
             limits_seen: None,
             curtain: None,
             curtain_noted: false,
+            applets: Default::default(),
             skills: crate::skills::Skills::default(),
             history: crate::history::History::default(),
             changes_bar: crate::changes::Changes::default(),
@@ -8111,6 +8140,7 @@ impl Default for Model {
             review_left: Vec::new(),
             next_comment: 0,
             register: Default::default(),
+            registers: Vec::new(),
             repeat: None,
             comment_quote: None,
             comments_discarded: Vec::new(),
@@ -8359,6 +8389,9 @@ impl Model {
             // The editor on a message: what ↵ will send is the user's words.
             Action::ViewerKey { .. } | Action::ViewerInput { .. } if self.editor_keys() => Some(editor::TYPES_ALONE),
             Action::ViewerPoint { pane, .. } if *pane == editor::DRAFT => Some(editor::TYPES_ALONE),
+            Action::ViewerPoint { pointer: crate::caret::Pointer::Another | crate::caret::Pointer::Column, .. } => {
+                Some(editing::USERS_ALONE)
+            }
             Action::ViewerKey { key } if self.viewer_reads(key) => Some(crate::changes::DONE_USERS),
             // What the user's keys are used for is theirs: no client adds to it or clears it.
             Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
@@ -8567,6 +8600,7 @@ impl Model {
             Action::ProjectOpen { .. } | Action::ProjectUnfold { .. } | Action::IdeaOpen { .. } => {
                 Some(crate::projects::USERS_ALONE)
             }
+            Action::PageOpen { page: web::Page::App { .. } } => Some(crate::applets::USERS_ALONE),
             // A run starts an agent: the user's alone, as is arming one to fire by itself. ↵ on a row opens its run.
             Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
@@ -8602,6 +8636,10 @@ impl Model {
             Action::SetZone { .. } if origin != Origin::System => Some(crate::later::ZONE_SHELLS),
             Action::ListChoose { .. } if self.sidebar() == Some(Section::Routines) && self.rail_focus.is_none() => {
                 Some(crate::routines::USERS_ALONE)
+            }
+            // ↵ on an app opens it, as its click does.
+            Action::ListChoose { .. } if self.sidebar() == Some(Section::Apps) && self.rail_focus.is_none() => {
+                Some(crate::applets::USERS_ALONE)
             }
             Action::ListChoose { .. }
                 if self.sidebar() == Some(Section::Projects)
@@ -10766,6 +10804,8 @@ impl Model {
             Action::ToggleSection { section: Section::Projects } if !self.projects.on => {}
             // Nor Routines without a routines folder.
             Action::ToggleSection { section: Section::Routines } if !self.routines.on() => {}
+            // Nor Apps with its flag off or no home.
+            Action::ToggleSection { section: Section::Apps } if !self.applets.on => {}
             // Nor Skills without a home.
             Action::ToggleSection { section: Section::Skills } if !self.skills.on => {}
             // Nor History while no session is read.
@@ -10923,6 +10963,13 @@ impl Model {
                     self.compose_note = Some(why);
                     return;
                 }
+                let called = match self.box_called() {
+                    Ok(called) => called,
+                    Err(why) => {
+                        self.compose_note = Some(why.into());
+                        return;
+                    }
+                };
                 let line = self.compose_line().cloned().unwrap_or_default();
                 // Images only where the agent the line now names takes them (another `@agent` since
                 // the paste): else said, and dropped.
@@ -10961,6 +11008,13 @@ impl Model {
                     }
                     if let Some(name) = agent {
                         self.agent_draft(id, name);
+                    }
+                    if !called.is_empty() {
+                        // Never too many (`box_called`). Its place also when filed for later: its agents need it.
+                        let _ = self.call_file(id, called);
+                        if shares {
+                            self.share_place(id);
+                        }
                     }
                     self.tasks.set_permission(id, permission);
                     self.compose = None;
@@ -11421,6 +11475,7 @@ impl Model {
                 Some(ListRow::RoutineGroup(repo)) => self.act(Action::RoutineGroupFold { repo }, effects),
                 Some(ListRow::ProjectGroup(group)) => self.act(Action::ProjectGroupFold { group }, effects),
                 Some(ListRow::SkillGroup(scope)) => self.act(Action::SkillGroupFold { scope }, effects),
+                Some(ListRow::Applet(id)) => self.act(Action::PageOpen { page: web::Page::App { id } }, effects),
                 // ↵ on a skill opens its SKILL.md in a viewer.
                 Some(ListRow::Skill(at)) => {
                     if let Some(path) = self.skills.listed.iter().find(|s| s.at == at).map(|s| s.file.clone()) {
@@ -12048,7 +12103,14 @@ impl Model {
             Action::ListUndo
                 if matches!(
                     self.sidebar(),
-                    Some(Section::Routines | Section::Skills | Section::Changes | Section::History | Section::Machines)
+                    Some(
+                        Section::Routines
+                            | Section::Apps
+                            | Section::Skills
+                            | Section::Changes
+                            | Section::History
+                            | Section::Machines
+                    )
                 ) => {}
             Action::ListUndo => self.later_undo(),
             Action::MarkRemove { mark } => {
@@ -12142,7 +12204,9 @@ impl Model {
             Action::ViewerRecovered { file, text, stamp } => self.viewer_recovered(&file, &text, stamp, effects),
             Action::ViewerConflict { pane, choice } => self.viewer_conflict(pane, choice, effects),
             Action::ViewerComment { pane, line } => self.viewer_comment(pane, line, effects),
-            Action::ViewerPoint { pane, line, column, pointer } => self.viewer_point(pane, line, column, pointer),
+            Action::ViewerPoint { pane, line, column, pointer } => {
+                self.viewer_point(pane, line, column, pointer, effects)
+            }
             Action::ViewerRead { pane, path, read } => {
                 self.viewer_read(pane, &path, read);
                 // Read again: its comments found again by what they quote; none left, outdated.
@@ -12528,6 +12592,7 @@ impl Model {
                 }
                 self.agents.retain(|id| *id != subject);
                 self.starting.retain(|(id, _)| *id != subject);
+                self.efforts_run.retain(|(id, _)| *id != subject);
                 self.awaiting.retain(|id| *id != subject);
                 self.ending.retain(|id| *id != subject);
                 // Its worker's conversation ended for *Run here*: it starts on this Mac now.
@@ -12545,6 +12610,12 @@ impl Model {
                 };
                 // No longer looked for: a later agent's session must not be taken for its.
                 self.seeking.retain(|seek| seek.task != task);
+                // A mediator gone with no word: its session may lack the posts, so its next start is a new one,
+                // sent again what this one was.
+                if self.chat(&subject).is_some_and(|chat| chat.unheard.is_some()) {
+                    self.tasks.unlink(task);
+                    self.requeue_unheard(&subject, effects);
+                }
                 // Its program is gone: the session is no longer at work there.
                 if ran && self.tasks.get(task).is_some_and(|task| task.session.is_some()) {
                     self.tasks.followed(task, State::NeedsYou);
@@ -12727,6 +12798,15 @@ impl Model {
                     self.section_gone(Section::Routines);
                 }
                 self.armed_diffs(effects);
+            }
+            Action::SetApplets { on, listed } => {
+                // A read may reorder rows: list mode stays on its app.
+                let kept = self.list_row();
+                self.applets.set(on, listed);
+                self.list_back(kept);
+                if !on {
+                    self.section_gone(Section::Apps);
+                }
             }
             Action::SetSkills { on, dir, listed } => {
                 self.skills.on = on;
@@ -13793,15 +13873,17 @@ impl Model {
     }
 
     /// `StartAgent`, with what the user's shell runs for its runner: `account_switch` before its
-    /// `agent_commands` or program (`ja` + `claude`: `ja claude`).
+    /// `agent_commands` or program (`ja` + `claude`: `ja claude`). Its effort is kept as the one it runs at.
     pub(crate) fn start_effect(
-        &self,
+        &mut self,
         task: Subject,
         start: agents::Start,
         cwd: Option<String>,
         brief: Option<String>,
     ) -> Effect {
         let command = self.runner_command(start.runner());
+        self.efforts_run.retain(|(of, _)| *of != task);
+        self.efforts_run.push((task.clone(), start.effort().map(String::from)));
         Effect::StartAgent { task, start, cwd, brief, command }
     }
 
@@ -13863,6 +13945,7 @@ impl Model {
         self.ending.iter_mut().for_each(rename);
         self.opened.iter_mut().for_each(rename);
         self.starting.iter_mut().for_each(|(subject, _)| rename(subject));
+        self.efforts_run.iter_mut().for_each(|(subject, _)| rename(subject));
         self.talk.iter_mut().for_each(|talk| rename(&mut talk.task));
         // Its pane goes with it: else the task's would be a second.
         for pane in &mut self.panes {
@@ -13971,6 +14054,7 @@ impl Model {
         self.opened.retain(|id| !gone(id));
         self.seeking.retain(|seek| tasks.get(seek.task).is_some_and(|task| task.session.is_none()));
         self.starting.retain(|(id, _)| !gone(id));
+        self.efforts_run.retain(|(id, _)| !gone(id));
         self.awaiting.retain(|id| !gone(id));
         self.ending.retain(|id| !gone(id));
         self.talk = self.talk.take().filter(|talk| !gone(&talk.task));
@@ -14002,6 +14086,12 @@ impl Model {
         let Picked { project, repo, machine, agent, effort, .. } = &self.compose_picked;
         draft.project = draft.project.take().or_else(|| project.clone());
         draft.repo = draft.repo.take().or_else(|| repo.clone());
+        // A call's tags are its members: the picker's agent is the mediator.
+        if self.box_calls(draft) {
+            // Kept by name: the default may change while the members work.
+            draft.agent = Some(agent.as_deref().unwrap_or(self.default_agent()).to_string());
+            draft.effort = None;
+        }
         draft.agent = draft.agent.take().or_else(|| agent.clone());
         draft.effort = draft.effort.take().or_else(|| effort.clone());
         // A routine's or an agent's file is written here.
@@ -14028,7 +14118,8 @@ impl Model {
     fn loaded(&self, line: &str, known: &compose::Known, captures: bool) -> compose::Known {
         let (listed, pointed) =
             (|mark: char, name: &str| self.tag_listed(mark, name), |name: &str| self.pointed(name, captures).is_some());
-        let typed = compose::read(line, listed, pointed, known).agent;
+        let read = compose::read(line, listed, pointed, known);
+        let typed = read.agent.clone().filter(|_| !(captures && self.box_calls(&read)));
         let agent = typed.or_else(|| self.compose_picked.agent.clone().filter(|_| captures));
         let names = known.names.loaded(self.agent_runner(agent.as_deref()));
         compose::Known { names, paths: known.paths.clone(), entries: Vec::new() }
@@ -14362,6 +14453,10 @@ impl Model {
                 self.compose_picked.machine = name;
             }
             _ => self.compose_picked.agent = name,
+        }
+        // The mediator's: a call's tags are its members, and stay.
+        if matches!(mark, '@' | '!') && self.compose_draft().is_some_and(|draft| self.box_calls(&draft)) {
+            return;
         }
         // The choice is the picker's: a tag of its mark typed in the line goes, or it would win.
         let Some(text) = self.compose_untagged(mark) else { return };
@@ -14951,6 +15046,7 @@ impl Model {
             Section::Calendar => self.calendar.on,
             Section::Projects => self.projects.on,
             Section::Routines => self.routines.on(),
+            Section::Apps => self.applets.on,
             Section::Skills => self.skills.on,
             Section::History => self.history.on,
             Section::Machines => self.features.on(Feature::Workers),
@@ -16999,6 +17095,7 @@ impl Model {
                 }
                 rows
             }
+            Some(Section::Apps) => self.applets.listed.iter().map(|app| ListRow::Applet(app.id.clone())).collect(),
             Some(Section::Skills) => self.skills.list_rows(),
             Some(Section::History) => {
                 self.history_shown().into_iter().map(|s| ListRow::Past(s.runner.clone(), s.id.clone())).collect()
@@ -18893,6 +18990,7 @@ mod tests {
         Action::TalkStart,
         Action::SetProjects { .. },
         Action::SetRoutines { .. },
+        Action::SetApplets { .. },
         Action::SetSkills { .. },
         Action::SetHistory { .. },
         Action::HistoryOpen { .. },
@@ -19662,6 +19760,7 @@ mod tests {
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new(), ideas: None },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
+            Action::SetApplets { on: true, listed: Vec::new() },
             Action::SetSkills { on: true, dir: None, listed: Vec::new() },
             Action::SetHistory { on: true, listed: Vec::new() },
             Action::HistoryOpen { runner: "claude".into(), id: "h".into() },
@@ -19809,7 +19908,6 @@ mod tests {
             Action::SessionSendDraft {
                 from: 1,
                 given: Box::new(crate::drafts::Given { to: talk::Subject::Task(2), text: text(), why: text() }),
-                dirs: None,
                 title: None,
                 at: 0,
             },
@@ -25969,6 +26067,8 @@ mod tests {
     #[test]
     fn the_agent_dropdown_offers_each_runner_and_its_models() {
         let mut m = composing();
+        // Two tags in the line are no call: the last counts.
+        m.features = m.features.with(Feature::Calls, false);
         let agents = crate::agents::names(&Default::default(), vec!["ana".into()]);
         let names = compose::Names { agents, skills: Vec::new() };
         m.update(Action::SetKnown {

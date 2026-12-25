@@ -6,7 +6,7 @@
 use std::ops::Range;
 
 use serde::{Serialize, Serializer};
-use unicode_segmentation::UnicodeSegmentation;
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 use crate::buffer::{Buffer, Splice, moved_rows};
 use crate::caret::Caret;
@@ -27,11 +27,13 @@ pub enum Mode {
     Replace,
     Visual,
     VisualLine,
+    /// ⌃V: a block, a cursor on each of its lines (`Cursors::block`).
+    VisualBlock,
 }
 
 impl Mode {
     pub fn visual(self) -> bool {
-        matches!(self, Mode::Visual | Mode::VisualLine)
+        matches!(self, Mode::Visual | Mode::VisualLine | Mode::VisualBlock)
     }
 
     /// What is typed is text: Insert and Replace.
@@ -47,6 +49,7 @@ impl Mode {
             Mode::Replace => "REPLACE",
             Mode::Visual => "VISUAL",
             Mode::VisualLine => "V-LINE",
+            Mode::VisualBlock => "V-BLOCK",
         }
     }
 }
@@ -162,10 +165,8 @@ pub enum Command {
         enter: Enter,
         count: Option<u32>,
     },
-    /// `v`, `V`.
-    Visual {
-        line: bool,
-    },
+    /// `v`, `V`, ⌃V.
+    Visual(Mode),
     /// `/text↵`, `?text↵`, `n`, `N`: the `count`th match of `text` on from the caret.
     /// `whole`: as a word alone (`*`'s).
     Search {
@@ -251,6 +252,40 @@ impl Command {
         }
     }
 
+    /// Each of several cursors does it, not the main one alone.
+    pub(crate) fn at_each(&self) -> bool {
+        // To a mark, or where Insert was: one place.
+        if let Command::Move { motion: Motion::Mark { .. }, .. } | Command::Insert { enter: Enter::Last, .. } = self {
+            return false;
+        }
+        self.changes()
+            || self.takes_visual()
+            || matches!(
+                self,
+                Command::Move { .. }
+                    | Command::Search { .. }
+                    | Command::Star { .. }
+                    | Command::Visual(_)
+                    | Command::Select { .. }
+                    | Command::OtherEnd
+                    | Command::Repeat { .. }
+            )
+    }
+
+    /// In a block it moves a corner, or makes it something else: not each line's cursor's.
+    pub(crate) fn shapes_block(&self) -> bool {
+        matches!(
+            self,
+            Command::Move { .. }
+                | Command::Search { .. }
+                | Command::Star { .. }
+                | Command::Place { .. }
+                | Command::Visual(_)
+                | Command::Select { .. }
+                | Command::OtherEnd
+        )
+    }
+
     /// It takes Visual's selection, and ends it.
     pub fn takes_visual(&self) -> bool {
         matches!(self, Command::Operate { .. } | Command::Put { .. } | Command::Small { .. })
@@ -297,7 +332,7 @@ pub struct Vim {
     /// Visual's last selection, for `gv`.
     pub(crate) selected: Option<Selected>,
     /// The undo step an edit moved it from, and as it was there: back there, so is it.
-    unmoved: Option<(u64, Selected)>,
+    pub(crate) unmoved: Option<(u64, Selected)>,
     pub(crate) places: Places,
     /// Replace: what each character typed took the place of (at a line's end, nothing), and where the
     /// last of them ends: ⌫ there puts it back.
@@ -621,7 +656,9 @@ impl Vim {
             "o" => return Command::Insert { enter: Enter::Below, count },
             "O" => return Command::Insert { enter: Enter::Above, count },
             "R" => return Command::Insert { enter: Enter::Over, count },
-            "v" | "V" => return Command::Visual { line: key == "V" },
+            "v" => return Command::Visual(Mode::Visual),
+            "V" => return Command::Visual(Mode::VisualLine),
+            "ctrl-v" => return Command::Visual(Mode::VisualBlock),
             "n" | "N" => {
                 let Some((text, whole, forward)) = self.last.clone() else { return Command::Unbound };
                 return Command::Search { text, whole, forward: forward == (key == "n"), count };
@@ -748,6 +785,11 @@ pub fn next(buffer: &Buffer, at: usize) -> usize {
 pub fn selected(buffer: &Buffer, anchor: usize, head: usize, mode: Mode) -> Range<usize> {
     let (from, to) = (anchor.min(head), anchor.max(head));
     match mode {
+        // Never a line's break: on an empty line, nothing.
+        Mode::VisualBlock => {
+            let line = buffer.line_of(to);
+            from..next(buffer, to).min(buffer.line_start(line) + buffer.line(line).len()).max(from)
+        }
         Mode::VisualLine => buffer.line_start(buffer.line_of(from))..buffer.line_start(buffer.line_of(to) + 1),
         _ => from..next(buffer, to),
     }
@@ -1070,6 +1112,34 @@ pub(crate) fn word_end(text: &str, at: usize, kind: Kinds) -> usize {
     end
 }
 
+/// True if a caret can stand at `at`: between characters as shown. By what is next to it, not its whole line.
+fn stands(text: &str, at: usize) -> bool {
+    GraphemeCursor::new(at, text.len(), true).is_boundary(text, 0).unwrap_or(false)
+}
+
+/// True if `at` is no part of a longer word. By whole characters: an accent typed after its letter is the
+/// word's too.
+fn stands_alone(text: &str, at: Range<usize>) -> bool {
+    let word = |g: Option<&str>| g.is_some_and(|g| kind(g) == 2);
+    stands(text, at.start)
+        && stands(text, at.end)
+        && !word(text[..at.start].graphemes(true).next_back())
+        && !word(text[at.end..].graphemes(true).next())
+}
+
+/// Every place of `word` in `text`, those over one another too: of whole characters; `whole`: no part of
+/// a longer word.
+pub(crate) fn places(text: &str, word: &str, whole: bool) -> Vec<usize> {
+    let step = word.chars().next().map_or(1, char::len_utf8);
+    let next = |from: usize| text[from..].find(word).map(|i| from + i);
+    let all = std::iter::successors(next(0).filter(|_| !word.is_empty()), |at| next(at + step));
+    let alone = |at: &usize| {
+        let at = *at..*at + word.len();
+        if whole { stands_alone(text, at) } else { stands(text, at.start) && stands(text, at.end) }
+    };
+    all.filter(alone).collect()
+}
+
 /// Where the `count`th match of `text` is from `at` on (`forward`) or back, wrapping past the
 /// text's end: a match's first byte, on a boundary. `whole`: no part of a longer word.
 pub fn find(buffer: &Buffer, at: usize, text: &str, whole: bool, forward: bool, count: Option<u32>) -> Option<usize> {
@@ -1077,16 +1147,7 @@ pub fn find(buffer: &Buffer, at: usize, text: &str, whole: bool, forward: bool, 
     if text.is_empty() {
         return None;
     }
-    // By whole characters: an accent typed after its letter is the word's too.
-    let word = |g: Option<&str>| g.is_some_and(|g| kind(g) == 2);
-    let alone = |i: &usize| {
-        let to = *i + text.len();
-        !whole
-            || buffer.snap(*i) == *i
-                && buffer.snap(to) == to
-                && !word(hay[..*i].graphemes(true).next_back())
-                && !word(hay[to..].graphemes(true).next())
-    };
+    let alone = |i: &usize| !whole || stands_alone(hay, *i..*i + text.len());
     let first = |from: usize| hay[from..].match_indices(text).map(|(i, _)| from + i).find(alone);
     let last = |end: usize| hay[..end].rmatch_indices(text).map(|(i, _)| i).find(alone);
     let one = |at: usize| -> Option<usize> {
@@ -1143,7 +1204,7 @@ mod tests {
         assert_eq!(vim.press("0"), Command::Move { motion: Motion::LineStart, count: None }, "0 alone: no count");
         assert_eq!(press(&mut vim, &["5", "G"])[1], Command::Move { motion: Motion::Bottom, count: Some(5) });
         assert_eq!(vim.press("o"), Command::Insert { enter: Enter::Below, count: None });
-        assert_eq!(vim.press("V"), Command::Visual { line: true });
+        assert_eq!(vim.press("V"), Command::Visual(Mode::VisualLine));
         // Esc drops a count; `g` then another key drops both.
         assert_eq!(press(&mut vim, &["4", "escape"]), [Command::Pending, Command::Cleared]);
         assert_eq!(press(&mut vim, &["g", "x"]), [Command::Pending, Command::Unbound]);

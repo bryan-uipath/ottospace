@@ -11,12 +11,13 @@ use crate::model::PaneId;
 
 /// The left rail's sections, top to bottom, as the shell draws them; the tools (`Section::tool`)
 /// last, in its foot. Calendar only while a feed is set: `Model::sections`.
-pub const SECTIONS: [Section; 11] = [
+pub const SECTIONS: [Section; 12] = [
     Section::Repos,
     Section::Projects,
     Section::Tasks,
     Section::Agents,
     Section::Routines,
+    Section::Apps,
     Section::Skills,
     Section::Calendar,
     Section::Marks,

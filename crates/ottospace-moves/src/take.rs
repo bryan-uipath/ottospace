@@ -713,7 +713,8 @@ mod tests {
         let (scratch, app) = repo();
         let app = PathBuf::from(real(&app).unwrap());
         let base = git(&app, &["rev-parse", "HEAD"]);
-        let job = app.join(".ottospace/worktrees/fix");
+        // By parts, as `Job::cwd`: `give` compares it as text, and Windows' canonical path has no `/`.
+        let job = app.join(".ottospace").join("worktrees").join("fix");
         git(&app, &["worktree", "add", "-q", "-b", "fix", job.to_str().unwrap()]);
         std::fs::write(job.join("b"), "b\n").unwrap();
         git(&job, &["add", "b"]);

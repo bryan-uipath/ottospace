@@ -59,6 +59,7 @@ impl Model {
         // Editable: letters are typed (`ViewerInput`); its keys, ⌃ moves, pages and ⌃G are its.
         if let Some(view) = view.filter(|view| view.caret.is_some()) {
             return key == "ctrl-g"
+                || self.keyboard_viewer().is_some_and(|id| self.next_takes(id, key))
                 || Self::vim_takes(view, key)
                 || crate::caret::edit_key(key).is_some()
                 || Self::caret_takes(view, key)
@@ -490,11 +491,22 @@ impl Model {
         view.delete &= key == "c";
         // Editable: its editing keys and the caret's; of the rest only ⌃ moves, pages and Esc.
         if view.caret.is_some() {
-            if self.vim_key(id, key, effects) || self.viewers.get(&id).is_some_and(|v| Self::vim_blocks(v, key)) {
+            if self.cursor_next(id, key, effects)
+                || self.vim_key(id, key, effects)
+                || self.viewers.get(&id).is_some_and(|v| Self::vim_blocks(v, key))
+            {
                 return;
             }
             if let Some(edit) = crate::caret::edit_key(key) {
                 return self.viewer_edit_key(id, edit, effects);
+            }
+            // A move of the arrows, or a page: the block's corner.
+            if (scrolls(key) || crate::caret::key_move(key).is_some())
+                && super::cursors::adds(key).is_none()
+                && let Some(was) = self.block_alone(id)
+            {
+                self.viewer_key(key, effects);
+                return self.block_spread(id, Some(was), false, effects);
             }
             if self.caret_key(id, key, effects) || !(scrolls(key) || key == "escape" || key == "ctrl-g") {
                 return;
@@ -644,7 +656,7 @@ impl Model {
                         }
                         let to = follows.then(|| view.follow_caret(buffer, [0, 0])).flatten();
                         effects.extend(to.map(|top| Effect::ViewerScroll { pane: id, top }));
-                        return;
+                        return self.cursors_paged(id, on);
                     }
                     // By rows on show; in an inset, the nearest line on show the way it goes.
                     let end = lowest as u32;
@@ -669,6 +681,7 @@ impl Model {
                     {
                         effects.push(Effect::ViewerScroll { pane: id, top });
                     }
+                    self.cursors_paged(id, on);
                 }
             }
             Press::Unbound if key == "ctrl-g" => self.viewer_edit(Some(id), effects),
@@ -1190,6 +1203,7 @@ impl Model {
         self.settle_ideas(effects);
         self.settle_carets();
         self.settle_vim();
+        self.settle_cursors();
     }
 
     /// A restored viewer: its file, at its line, read again; `source`: markdown's, not drawn.

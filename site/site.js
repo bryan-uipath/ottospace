@@ -49,7 +49,7 @@ $('#wave').addEventListener('animationend', e => e.target.classList.remove('go')
 function open(a) {
   asking = a; body.classList.add('asking'); shift(); const file = a.path.split('/').pop(), q = a.q; $('#spot').textContent = file; fly(a.path, phone.matches ? .5 : .46);
   askEl.className = '';
-  askEl.innerHTML = `<header><span class="d">${a.id}</span><span><b>${a.name}</b><small>${file}</small></span><button aria-label="Close" data-shut>✕</button></header><div class="in" aria-live="polite"><b>${q.title}</b><p>${q.text}</p>${q.cmd ? `<pre><i>$</i> ${q.cmd}</pre><div class="two"><button data-a="0">Allow <kbd>a</kbd></button><button data-a="1">Deny <kbd>d</kbd></button></div>` : `<div class="opts">${q.opts.map(([l, d, r], i) => `<button data-a="${i}"><i>${i + 1}</i><span>${l}${r ? '<em>rec</em>' : ''}<small>${d}</small></span></button>`).join('')}</div>`}<p class="soon"><b>Coming soon:</b> answering from the city. Today the question opens in its conversation.</p></div>`;
+  askEl.innerHTML = `<header><span class="d">${a.id}</span><span><b>${a.name}</b><small>${file}</small></span><button aria-label="Close" data-shut>✕</button></header><div class="in" aria-live="polite"><b>${q.title}</b><p>${q.text}</p>${q.cmd ? `<pre><i>$</i> ${q.cmd}</pre><div class="two"><button data-a="0">Allow <kbd>a</kbd></button><button data-a="1">Deny <kbd>d</kbd></button></div>` : `<div class="opts">${q.opts.map(([l, d, r], i) => `<button data-a="${i}"><i>${i + 1}</i><span>${l}${r ? '<em>rec</em>' : ''}<small>${d}</small></span></button>`).join('')}</div>`}</div>`;
   askEl.hidden = false; $('[data-a]', askEl).focus({ preventScroll: true, focusVisible: false });
 }
 function shut() { asking = null; askEl.hidden = true; body.classList.remove('asking'); shift(); $('#spot').textContent = 'code city'; fly(null); place(); }
@@ -106,7 +106,7 @@ function lend(d) {
   framed = () => { left.width = live.width; left.height = live.height; left.getContext('2d').drawImage(live, 0, 0); host.after(left); move(); };
   city.render();
 }
-$$('.win').forEach(w => soon.observe(w));
+$$('[data-demo]').forEach(w => soon.observe(w));
 addEventListener('click', e => { const b = e.target.closest('[data-play],[data-next],[data-act]'); if (!b) return; const { play, next: n, act } = b.dataset; demos[play]?.play(); demos[n]?.next(); demos[act]?.act(); });
 
 const spots = new IntersectionObserver(list => { for (const { isIntersecting, target } of list) if (isIntersecting) go(target.dataset.stop); }, { rootMargin: '-49% 0px -49% 0px' });
@@ -117,12 +117,6 @@ let wide = innerWidth; addEventListener('resize', () => { if (phone.matches && i
 const net = navigator.connection, thin = net?.saveData || /2g/.test(net?.effectiveType ?? '');
 const idle = window.requestIdleCallback ?? (f => setTimeout(f, 400));
 if (!thin) addEventListener('load', () => setTimeout(() => idle(() => { city.start('city-wasm.js').then(turn).catch(e => { console.warn('The city stays a picture:', e?.message ?? e); }); }, { timeout: 4000 }), 300));
-
-// The group, as designed: apart, then cross-talk, then one answers.
-const CALL = [['@ada', '#c084fc', 'apart', 'One file each. People copy, back up and send loops, and a file does all three.'], ['@max', '#d6a77a', 'apart', 'One database. A crash halfway through a save cannot leave half a loop.'], ['@ada', '#c084fc', 'agrees with #2, in part', 'Then write beside the old file and swap the two. No half loops, still files.'], ['@max', '#d6a77a', 'agrees with #3', 'That closes it. I tried to break the swap and could not.'], ['@bob answers you', '#5eead4', 'read all four', 'One file each, written beside the old one and swapped. An index speeds up the list.']];
-const STEP = [0, 0, 1, 1, 2], board = $('.board'), callB = $('[data-call]'); let shown = 2;
-const drawCall = fresh => { const now = STEP[shown - 1]; board.innerHTML = `<div class="steps">${['Apart', 'Cross-talk', '@bob answers'].map((s, i) => `<span class="${i === now ? 'on' : i < now ? 'was' : ''}">${s}</span>`).join('')}</div>` + CALL.slice(0, shown).map(([w, c, s, t], i) => `<div class="post" style="--c:${c}${i < fresh ? ';animation:none' : ''}"><i>#${i + 1}</i><div><b>${w}</b><small>${s}</small><p>${t}</p></div></div>`).join(''); callB.textContent = shown === CALL.length ? 'Start over' : 'Next post'; };
-callB.addEventListener('click', () => { const was = shown; shown = was === CALL.length ? 2 : was + 1; drawCall(was); }); drawCall(9);
 
 // Copy, and the app's own seal for a thing done.
 $('[data-copy]').addEventListener('click', async e => {

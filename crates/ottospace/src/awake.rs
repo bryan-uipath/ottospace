@@ -37,11 +37,12 @@ pub fn from_settings(settings: &Settings, awake: &ottospace_core::awake::Awake) 
     actions
 }
 
-/// What powers the Mac now, and the battery's charge; in a test run, what `OTTOSPACE_POWER` says.
-pub fn power_now() -> (Power, Option<u8>) {
+/// The power source at launch: a battery until it is read (`read_power`), so Auto holds nothing
+/// before; in a test run, what `OTTOSPACE_POWER` says.
+pub fn launch_power() -> (Power, Option<u8>) {
     match std::env::var_os("OTTOSPACE_E2E") {
         Some(_) => test_power(),
-        None => (ottospace_mac::power::source(), ottospace_mac::power::battery()),
+        None => (Power::Battery, None),
     }
 }
 
@@ -72,10 +73,10 @@ impl Workspace {
         }
     }
 
-    /// The power source and the battery's charge, told to the core when either changed. About every 2 s.
+    /// The power source and the battery's charge, told to the core when `UsageReader` read a change.
     pub fn read_power(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let (power, battery) = power_now();
-        if (power, battery) != (self.model.awake.power, self.model.awake.battery) {
+        let read = self.usage_reader.as_ref().and_then(|reader| reader.power.try_iter().last());
+        if let Some((power, battery)) = read {
             drop(self.dispatch(Action::SetPower { power, battery }, Origin::System, window, cx));
         }
     }

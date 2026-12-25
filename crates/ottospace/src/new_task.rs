@@ -462,6 +462,10 @@ fn snapshot_text(material: &ottospace_core::capture::Material) -> String {
 }
 
 /// The new-task box's button: Start, or Later once the clock has a time (`when`, its words).
-pub(crate) fn start_label(when: Option<&str>) -> &'static str {
-    if when.is_some_and(|when| when != "now") { "Later ↵" } else { "Start ↵" }
+pub(crate) fn start_label(when: Option<&str>, call: bool) -> &'static str {
+    match when.is_some_and(|when| when != "now") {
+        true => "Later ↵",
+        false if call => "Start call ↵",
+        false => "Start ↵",
+    }
 }

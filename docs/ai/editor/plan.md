@@ -58,6 +58,15 @@ read and posted, with back-and-forth navigation.
 - **The owner, 2026-12-22:** scrolling never moves the caret, vim's keys on or not (a terminal editor's
   limit, not ours): out of sight, a glow at the edge says which way it is.
 - **The owner, 2026-12-22:** to design: several cursors, and a gesture for them (was a non-goal).
+  Proposed (`cursors-mockup.html`): ⌥ click adds one, ⌥ drag a column, ⌃N the word's next place (⌘D splits a pane), ⌃X skips one,
+  ⌥⇧↓ ↑ the next line, ⌃V vim's block; every key acts at each, one `u` for all, Esc back to one.
+- **The owner, 2026-12-25:** that mockup is good; `V` makes cursors too: `I` at each line's first letter, `A` at its end, none on
+  an empty line. Lines deleted: a line goes once, however many cursors are on it; each cursor lands on the line that takes its
+  place; those that land on one place are one; `u` brings back the lines and the cursors.
+  Done: ⌥ click, ⌥⇧↓ ⌥⇧↑ and every key at each (`cursors.rs`, `model/cursors.rs`: each takes a turn as the main one, its text for `p`
+  its own); ⌃N and ⌃X, ticks at the edge; ⌥ drag, ⌃V (`Cursors::block`: its corners; its lines' cursors made
+  again at each move), `V` with `I` `A`. 5,000 cursors at most: each key's time goes by their square. Not as vim: Esc leaves a cursor on each line; `I` on
+  a line too short for the block types nothing there, nor does `A` past its end.
 - **The owner, 2026-12-23:** wants the editor and diffs in other places. Proposed, after breadcrumbs: first an
   editor with no pane and no file behind it, laid over what asks for it (⌃G in the message box, then the
   new-task box and comments); then a diff of any two texts in a pane, first a routine against the one last
@@ -78,7 +87,7 @@ read and posted, with back-and-forth navigation.
   - Added since: `*` `#`, `zz` `zt` `zb`, `H M L`, `ge` `gE`, `_` `-` `g_`, ⌃D / ⌃U / ⌃F / ⌃B where the view cannot go; `gu` `gU` `g~`,
     Visual's `u` `U`, `gv`; ⌃O ⌃I `''`, marks, `gi`; a count before `i a I A o O`, and `R`. `d*`: not yet. A case operator over nothing (`gU0` at a line's start) does nothing; vim's takes a letter.
   - Missing, most used first: `( )`, `[{` `]}`, ⌃E / ⌃Y, ⌃A / ⌃X,
-    `gJ`, Visual's `I` `A`; ⌃V (with several cursors), named registers, macros, `:` (`:w`, `:s`), `is` `it`, `=` `gq`.
+    `gJ`, `O` in a block, named registers, macros, `:` (`:w`, `:s`), `is` `it`, `=` `gq`.
   - Not as vim: ⌃F keeps the caret's row; after `o`, Esc, `u` the caret is at
     the line's end; `di(` in `()` leaves the caret before it; `>` guesses the indent from the text (one odd line can change it); a
     change that did nothing (`X` at a line's start) still becomes `.`'s. `v$` never takes the break: ours by choice.

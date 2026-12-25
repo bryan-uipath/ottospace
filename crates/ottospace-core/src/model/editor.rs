@@ -444,7 +444,7 @@ mod tests {
             assert_eq!((at(&m), m.viewer(DRAFT).map(|v| v.top)), (Some(head), Some(top)), "{press}");
         }
         key(&mut m, "shift-down");
-        assert_eq!(m.viewer_copy(), Some((DRAFT, "three ")));
+        assert_eq!(m.viewer_copy(), Some((DRAFT, "three ".into())));
         // Narrower: the caret, on show, stays so, and the shell is told where the view went.
         let scrolled = wraps(&mut m, vec![4, 8, 14], false);
         assert_eq!(scrolled, vec![Effect::ViewerScroll { pane: DRAFT, top: top(&m).unwrap_or_default() }]);

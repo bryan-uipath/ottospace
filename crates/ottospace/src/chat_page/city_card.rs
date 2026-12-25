@@ -110,13 +110,7 @@ impl Workspace {
             sent.rects.clear();
             (sent.began, sent.fitted) = (sent.serial, false);
         }
-        let shown = chat.card_shown();
-        // Shown in full, it is another picture: Allow waits for that one's paint (`city_card_drawn`).
-        let whole = |view: Option<&View>| view.and_then(|view| view.card.as_ref()).map(|card| card.expanded);
-        let fuller = whole(sent.view.as_ref()) != whole(Some(&view));
-        if reset || fuller || sent.carded.1 != shown {
-            sent.carded = (sent.serial, shown);
-        }
+        sent.show_card(reset, chat.card_look());
         let calm = crate::dial::calm();
         let mut patch = json!({
             "key": KEY, "revision": 0, "reset": reset, "serial": sent.serial, "order": [], "rows": {},
@@ -147,18 +141,10 @@ impl Workspace {
     /// The page painted the request waiting first: a key may answer it.
     pub(crate) fn city_card_drawn(&self) -> bool {
         let Some((card, chat)) = self.model.city_card().zip(self.model.city_card_chat()) else { return false };
-        let Some((front, shown)) = chat.transcript.cards.front().zip(chat.card_shown()) else { return false };
-        let sent = self.city_card.page.borrow();
+        let Some(look) = chat.card_look() else { return false };
         let told = self.city_card.of.get() == Some((card.at, card.task))
-            && sent
-                .view
-                .as_ref()
-                .and_then(|view| view.card.as_ref())
-                .is_none_or(|told| told.expanded == front.expanded);
-        told && sent.drawn_card() == Some(&shown) && {
-            drop(sent);
-            self.city_card_box().is_some()
-        }
+            && self.city_card.page.borrow().drawn_card() == Some(&look);
+        told && self.city_card_box().is_some()
     }
 
     /// The card over the city at `at`, beside its agent's icon; the page unseen until it painted.

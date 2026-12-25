@@ -772,7 +772,9 @@ review the export PR >canvas-app @codex $code-review /src/export
   row, a drop or ⌥-click writes them for you. The task keeps the name without them. A name
   with a line break or a tab in it cannot be in the line: it is left out, and the box says so.
 - **How many.** One `#project`, one `>repo`, one `@agent`, one priority: of two, the last one
-  counts. Every `/path` and `$skill` is kept, each once (at most 20 of each). `@agent` and
+  counts. Every `/path` and `$skill` is kept, each once (at most 20 of each). With `calls` on, two
+  `@agent`s or more call each of them, at most 4: they answer apart, each in a worktree of its own, then
+  the agent in the picker makes the change and answers (`docs/ai/agents-call.md`). `@agent` and
   `$skill` are kept as their file or folder spells them, whatever the case typed.
 - **A runner and a model.** `@claude-opus-5-5` is Claude Code with the model `claude-opus-5-5`
   (Claude's ids start with `claude-`, so the tag is the id); `@codex-gpt-6-astra` is Codex with
@@ -793,7 +795,7 @@ review the export PR >canvas-app @codex $code-review /src/export
   those its CLI lists for it (else Claude's `low` to `max`, Codex's `low` to `high`). Else a saved
   agent's `effort:`, else `default_effort` (only on the worker's runner), else none: the CLI's own.
   In a conversation the chip beside the model's changes it: an idle agent on its session goes on at
-  it at once, a running one from its next start.
+  it at once, a running one from its next start (`low → high` until then; picked again once idle, at once).
 - **A permission mode.** Claude Code's `manual`, `accept edits`, `plan` or `auto`, from the picker after
   the effort's (`mode`: your own Claude Code default); never `bypass`. In a conversation the mode's chip
   changes it at once, also mid-turn, and a resume keeps it. Yours alone to pick: no client can. Codex and a worker's task (`%`) have none.
@@ -1413,9 +1415,9 @@ else the first pane there showing a file or page. An agent's several summaries s
   `H M L` go to the top, middle and last line on show; `zt zz zb` scroll the caret's line there; ⌃D/⌃U half a page, ⌃F/⌃B a page. `*` and `#` go to
   the next place the word at the caret is, or the one before (then `n`/`N`). `gm`
   comments on the line, or the lines selected (on a comment, goes to it: there `r` answers, and `gm` again writes it again if not sent); `]n` / `[n` go to the next and previous comment (`2]n`: two on), where `r`, `x` and ⇥ are its thread's (below); `za` folds it, `zM` every one, `zR` opens them. `i a I A o O` type (Insert,
-  a bar), Esc back; with a count, that many times (`3o`). `R` types over what is there (Replace, a line under the character), ⌫ putting it back. `v` selects by characters, `V` by lines, both ends in it; Esc ends it. `/` or
+  a bar), Esc back; with a count, that many times (`3o`). `R` types over what is there (Replace, a line under the character), ⌫ putting it back. `v` selects by characters, `V` by lines, ⌃V a block (Several cursors, below), both ends in it; Esc ends it. `/` or
   `?` and ↵ search on or back, wrapping; `n`/`N` again. The mode at the pane's bottom right, the
-  search as typed beside it; in the state `vim.mode` (`normal`, `insert`, `replace`, `visual`, `visual_line`)
+  search as typed beside it; in the state `vim.mode` (`normal`, `insert`, `replace`, `visual`, `visual_line`, `visual_block`)
   and `vim.searching`, never its words, and `vim.operating`. ⌘ shortcuts (⌘S, ⌘Z, ⌘C, ⌘V, ⌘X) work in every mode;
   ⇧, a drag or ⌘A selects into Visual. `d`, `c` and `y` take a motion's
   text (`dw`, `c2e`, `y}`, `dt,`), `dd cc yy` lines, each with counts (`2d3w`); the caret is a line under its character
@@ -1429,6 +1431,16 @@ else the first pane there showing a file or page. An agent's several summaries s
   the place; `'a` goes to its line, `` `a `` to the very character, after an operator too (`d'a`). `gi` types where Insert last ended.
   `.` does the last change again, with what was typed in it (`ciw`, a word, Esc, then `.` on the next); a count takes the place of its own, and after an insert types it that many times.
   All typed from Insert to Esc is one step for `u`, unless the caret moved. Sentences and tags: not yet.
+- **Several cursors**: ⌥-click puts one more there (on one, it goes), ⌥⇧↓ or ⌥⇧↑ one on the next line down or up. An ⌥-drag makes a column:
+  one on each line from the press to the pointer, what is between selected, the ones before it gone; a line too short has none. What you type, a move,
+  a deletion, ⌘C, ⌘X and ⌘V are at each, vim's keys too (`cw`, `dd`, `v`, `.`); one ⌘Z (`u`) takes it all back, the cursors as they were. The newest is the white one: the view
+  follows it. Each copies and puts back its own text; as many lines pasted as there are cursors are a line each. A line two of them are on is
+  deleted once, and cursors that meet are one. The foot counts them; Esc (in vim's Normal) or a plain click leaves one.
+  ⌃N selects the word at each (not while vim's Insert types; one on no word goes); again, its next place too, past the end from the start: underlined, where it can go. ⌃X
+  skips one: the next in its place. On a selection, ⌃N goes by its text, within words too. A tick at the right edge says where each is, off the view too.
+  Vim's ⌃V selects a block, a cursor on each of its lines, its corner moved by any motion (`$`: to each line's end; `o`: from the other corner): `I` types before it,
+  `A` after it, `d c y r ~ p` take it, `D` and `C` to the lines' ends, `J X Y > <` its whole lines; Esc leaves a cursor on each, `gv` brings it back. `V` then `I`
+  types at each line's first letter, `A` at its end, not on an empty line; after `v`, at the selection's start or end. A block or a column makes 5,000 cursors at most.
 - ⌃G or **Edit** in its header, where you cannot type in place: a diff's after, or drawn markdown's
   source, beside it, to type into. A file the viewer cannot take (too large, not text): your editor
   (`$VISUAL`, else `$EDITOR`, else `vi`) on it in a terminal beside. Not on a picture.
@@ -1981,12 +1993,14 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `ghost_cursor` | Experimental | off | Ghost cursor: A cursor in the task's colour glides to what an agent clicked, typed into, keyed, scrolled, pressed or set in a web or app pane, and marks it, tagged with the agent's icon, the task's number and what it is doing. It waits there for the next act and fades after 4 s. A replay: never your pointer or keyboard (design: docs/ai/ghost-cursor.md) |
 | `change_dots` | Experimental | off | Change dots in the city: In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it |
 | `warm_target` | Experimental | off | Warm Cargo target in new worktrees: A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md) |
-| `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent, or to a session, in the same repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md) |
+| `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent, or to a session, in any repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md) |
 | `pr_threads` | Experimental | off | Pull request threads in diffs: A pull request's review threads on GitHub shown in its diffs, between the lines they are on, and its description as the first page of Review: read with gh while such a diff or its Review is open, every minute; a settled thread folded. Answering them is `pr_post` (design: docs/ai/editor/plan.md) |
 | `pr_post` | Experimental | off | Pull request reviews from diffs: With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md) |
 | `side_rail` | Experimental | off | Side rail on a second display: With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map), your pinned apps (`rail_apps`; right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md) |
 | `usage_limits` | Experimental | off | Usage limits in the status bar: The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md) |
 | `themes` | Experimental | off | Colour themes: The `theme` setting changes the app's colours: ottospace light, Dark Modern, Dracula, GitHub Light, an installed VS Code theme or a theme's file, dark or light, switched as the settings are saved. What a colour means stays the same (design: docs/ai/theming.md) |
+| `calls` | Experimental | off | Several agents on one task: Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md) |
+| `apps` | Experimental | off | Apps: Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Unfinished: made and changed by hand so far (design: docs/ai/apps/plan.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the
@@ -2201,6 +2215,29 @@ names, `node_modules` and `target` are skipped, at most 4 folders deep, 200 rout
 file. Nothing in it is written. The state's `routines_bar` gives each row's kind, next fire,
 `bypass`, `armed` (`off`, `on`, `changed`) and `missed`, never a name, file or model (design:
 [routines.md](ai/routines.md)).
+
+### Apps
+
+Apps (the `apps` flag) lists your own small web pages: each folder of `~/.ottospace/apps` with an
+`app.json` (`{"name": "Wheel"}`) and an `index.html`. The folder's name is the app's id: lower case
+letters, digits and `-`. A click or ↵ opens it in a pane beside; one that cannot open says why in its hover.
+Only you open an app. It is one file: scripts and styles inline, pictures as `data:`. It reaches no
+network and no file but one you pick or drop in it, and its links open nothing. It asks ottospace through `otto`:
+
+| Call | Does |
+|---|---|
+| `await otto.ready()` | Says it has drawn |
+| `await otto.store.get(key)` | What it kept at `key`, else `null` |
+| `await otto.store.set(key, value)` | Keeps a JSON value (at most 1 MB, 16 MB an app), on disk once it answers; `null` takes it out |
+| `otto.theme.kind`, `otto.on("theme", fn)` | `dark`; `fn` runs when the theme changes |
+
+A refusal rejects with a `code`: `bad_input`, `too_big` or `unavailable`. The theme's colours are CSS
+variables (`--otto-ground`, `raised`, `well`, `selected`, `border`, `border-strong`, `text`, `muted`,
+`accent`, `ok`, `warn`, `error`), changed in place with it. What an app keeps is in
+`~/.ottospace/app-data/<id>`, apart from its folder. The file is read as the pane opens: close and open
+it to see a change. An app's pane is not restored after a restart yet. The state's `apps_bar` gives
+`on`, each row's `broken` and rect, and `ready`, never a name; an open app's pane has its title and id there, as any
+pane's (design: [apps/plan.md](ai/apps/plan.md)).
 
 ### Skills
 
@@ -2941,6 +2978,7 @@ first brainstorm:
 
 [attention/decision-sources.md](ai/attention/decision-sources.md): decisions from any source (agents, terminal sessions, Slack, Jira, PR review, calendar, routines) in one queue: the record, filing over the socket, triage as a decision (sorted in one key each), priority from the week's four focus areas and progress against them, the acts an answer takes, trust. Design note, not built.
 
+[apps/plan.md](ai/apps/plan.md): your own apps, made and changed in ottospace: the pane and `otto.store` built, behind `apps`; Design, versions and the rest of [the API](ai/apps/api.md) not.
 [theming.md](ai/theming.md): colour themes, from VS Code's: names in the core, values in a loaded theme; the mapping tried on three themes; what stays ours. Not built.
 
 [`docs/ai/backlog.md`](ai/backlog.md) is an older backlog. `docs/ideas/` holds the owner's own

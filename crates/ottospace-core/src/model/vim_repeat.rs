@@ -13,7 +13,7 @@ use unicode_segmentation::UnicodeSegmentation;
 pub(crate) struct Repeat {
     command: Command,
     /// Where what it typed starts, for its count (`3i`).
-    from: usize,
+    pub(super) from: usize,
     /// Visual's selection it was over, by its size.
     extent: Option<Extent>,
     /// What was typed after it, until Esc.
@@ -25,7 +25,7 @@ pub(crate) struct Repeat {
 /// As much text again: `rows` lines on; of characters, `chars` on one line, else up to that
 /// column of the last (`$`: its end).
 #[derive(Clone, Copy, Debug)]
-struct Extent {
+pub(super) struct Extent {
     lines: bool,
     rows: usize,
     chars: usize,
@@ -45,8 +45,16 @@ impl Repeat {
 }
 
 impl Model {
-    /// `command` in viewer `id`, kept for `.` if it changed the text or began typing.
-    pub(super) fn vim_run(&mut self, id: PaneId, command: Command, effects: &mut Vec<Effect>) {
+    /// What `.` does, `count` in place of its own, and over how much text where that was Visual's.
+    pub(super) fn vim_repeats(&self, count: Option<u32>) -> (Command, Option<Extent>) {
+        let Some(repeat) = &self.repeat else { return (Command::Unbound, None) };
+        let mut command = repeat.command.clone();
+        command.recount(count);
+        (command, repeat.extent)
+    }
+
+    /// `command` at viewer `id`'s main cursor, kept for `.` if it changed the text or began typing.
+    pub(super) fn vim_run_one(&mut self, id: PaneId, command: Command, effects: &mut Vec<Effect>) {
         if let Command::Repeat { count } = command {
             return self.vim_again(id, count, effects);
         }
@@ -329,7 +337,7 @@ impl Model {
         repeat.typed.iter().all(|typed| {
             match typed {
                 Typed::Text(text) => self.vim_type(id, text, effects),
-                Typed::Key(key) => self.viewer_edit_key(id, *key, effects),
+                Typed::Key(key) => self.viewer_edit_key_one(id, *key, effects),
             }
             len(self) <= most
         })
@@ -346,7 +354,7 @@ impl Model {
         self.viewer(id).and_then(|view| view.caret.as_ref()).map_or(0, |c| c.head)
     }
     /// Visual over as much text as `extent`, from the caret of viewer `id` on.
-    fn vim_select(&mut self, id: PaneId, extent: Extent) {
+    pub(super) fn vim_select(&mut self, id: PaneId, extent: Extent) {
         let Some((view, doc)) = self.view_doc(id) else { return };
         let (Some(at), Some(vim), buffer) = (view.caret.as_ref().map(|c| c.head), view.vim.as_mut(), &doc.buffer)
         else {

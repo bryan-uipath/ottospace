@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use gpui::{AnyView, Context, Div, FontWeight, Rems, Stateful, TextRun, Window, div, prelude::*, px, rems, svg};
 use ottospace_core::activity::{Level, ago};
-use ottospace_core::awake::{Hold, Mode};
+use ottospace_core::awake::{Hold, Mode, Power};
 use ottospace_core::limits::{Bar, Shown};
 use ottospace_core::load::{Heat, cores_text, ram_text};
 use ottospace_core::model::Owner;
@@ -109,9 +109,12 @@ type Sample = (Usage, Vec<Heavy>, Vec<Heavy>);
 
 /// Samples the Mac's load (not in a test run: `system`) and weighs each agent's and terminal's
 /// processes (`roots`) on a thread of its own, and wakes the loop only when what the bar shows
-/// changed. Dropped, the thread ends at its next sample.
+/// changed, or the power source, read here too: macOS can take seconds to answer. Dropped, the
+/// thread ends at its next sample.
 pub struct UsageReader {
     reads: Receiver<Sample>,
+    /// The power source and the battery's charge, sent when either changed; none in a test run.
+    pub(crate) power: Receiver<(Power, Option<u8>)>,
     /// The processes to weigh, by the space they count toward: set from the main thread.
     roots: std::sync::Arc<std::sync::Mutex<Vec<(Owner, i32)>>>,
     _alive: Sender<()>,
@@ -121,18 +124,33 @@ impl UsageReader {
     pub fn new(system: bool) -> Self {
         let (alive, stop) = std::sync::mpsc::channel::<()>();
         let (done, reads) = std::sync::mpsc::channel();
+        let (powered, power) = std::sync::mpsc::channel();
         let roots = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(Owner, i32)>::new()));
         let weighing = roots.clone();
         std::thread::spawn(move || {
+            let mut last_power = None;
+            let mut read_power = move || {
+                let now = (ottospace_mac::power::source(), ottospace_mac::power::battery());
+                if last_power != Some(now) {
+                    last_power = Some(now);
+                    let _ = powered.send(now);
+                    ottospace_mac::wake::nudge();
+                }
+            };
             let mut sampler = ottospace_mac::usage::Sampler::default();
-            // The CPU's baseline: the first sample sent says it, so the segment does not widen after.
+            // The power source at once. The CPU's baseline: the first sample sent says it, so the
+            // segment does not widen after.
             if system {
+                read_power();
                 sampler.sample();
             }
             let mut shares = ottospace_mac::process::Shares::default();
             let cores = std::thread::available_parallelism().map_or(1, usize::from);
             let mut sent = None;
             while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = stop.recv_timeout(USAGE_EVERY) {
+                if system {
+                    read_power();
+                }
                 let usage = if system { sampler.sample() } else { Usage::default() };
                 let roots = weighing.lock().map(|roots| roots.clone()).unwrap_or_default();
                 let now = ottospace_mac::process::ticks();
@@ -161,7 +179,7 @@ impl UsageReader {
                 }
             }
         });
-        Self { reads, roots, _alive: alive }
+        Self { reads, power, roots, _alive: alive }
     }
 }
 

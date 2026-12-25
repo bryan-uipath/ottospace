@@ -103,6 +103,15 @@ const CARET_KEYS: &[&str] = &[
 ];
 /// Vim's keys in an editable viewer (`editor.vim`): modes, motions, counts, a search typed.
 const VIM_KEYS: &[&str] = &[
+    "alt-shift-down",
+    "alt-shift-up",
+    "ctrl-n",
+    "ctrl-n",
+    "ctrl-v",
+    "ctrl-v",
+    "I",
+    "A",
+    "ctrl-x",
     "R",
     "d",
     "c",
@@ -2770,9 +2779,11 @@ const MAKERS: &[Make] = &[
     |g| Action::ViewerComment { pane: g.file_pane(), line: g.rng.below(6) as u32 },
     |g| {
         use crate::caret::Pointer;
-        let pointer = match g.rng.below(4) {
+        let pointer = match g.rng.below(8) {
+            6 | 7 => Pointer::Column,
             0 => Pointer::Drag,
             1 => Pointer::Up,
+            2 | 3 => Pointer::Another,
             _ => Pointer::Down { clicks: 1 + g.rng.below(3) as u8, shift: g.rng.coin() },
         };
         let (line, column) = (g.rng.below(6) as u32, g.rng.below(20) as u32);
@@ -3224,13 +3235,8 @@ const MAKERS: &[Make] = &[
         } else {
             Subject::Task(g.task())
         };
-        let dirs = match to.task() {
-            Some(to) => g.m.draft_dirs(from, to),
-            None => g.m.draft_dirs(from, from),
-        };
-        let dirs = dirs.filter(|_| !g.rng.one_in(4));
         let given = Box::new(crate::drafts::Given { to, text, why: "it helps".into() });
-        Action::SessionSendDraft { from, given, dirs, title: None, at: g.time() }
+        Action::SessionSendDraft { from, given, title: None, at: g.time() }
     },
     |g| {
         let waiting = g.m.drafts_pending().first().map(|d| d.id).filter(|_| !g.rng.one_in(4));
@@ -3705,7 +3711,21 @@ const MAKERS: &[Make] = &[
     |g| Action::SkillGroupFold { scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global } },
     |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(4)] },
     |g| Action::ProjectUnfold { path: g.project_path() },
-    |g| Action::PageOpen { page: crate::model::web::Page::Report { task: g.task() } },
+    |g| Action::PageOpen {
+        page: match g.rng.coin() {
+            true => crate::model::web::Page::Report { task: g.task() },
+            false => crate::model::web::Page::App { id: g.name(&["wheel", "notes", "draw"]) },
+        },
+    },
+    |g| {
+        // A few made-up apps, one sometimes twice or broken.
+        let app = |g: &mut Gen| crate::applets::App {
+            id: g.name(&["wheel", "notes", "draw", "Not One"]),
+            name: g.text(),
+            why: g.rng.coin().then(|| g.text()),
+        };
+        Action::SetApplets { on: g.rng.coin(), listed: (0..g.rng.below(4)).map(|_| app(g)).collect() }
+    },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
     |g| {
         let arm = |g: &mut Gen| crate::routines::Arm {
@@ -5691,6 +5711,8 @@ fn check(m: &Model) -> Result<(), String> {
     if let Some(confirm) = &m.confirm {
         let loses = match confirm.dismiss {
             Some(id) => m.call_runs(id),
+            // "Close <title>? It has unsaved changes".
+            None if let Some(pane) = confirm.edited => m.unsaved(pane),
             None if let Some(path) = &confirm.unlist => m.repos.iter().any(|r| r.path == *path),
             // "Delete this worktree?" of a listed linked worktree nothing is in.
             None if let Some(path) = &confirm.delete => m.deletable(path),
@@ -6251,6 +6273,20 @@ fn check_viewers(m: &Model) -> Result<(), String> {
             }
         }
         ensure!(view.caret.is_some() || view.vim.is_none(), "viewer {id} keeps vim's keys with no caret");
+        // Other cursors only beside a main one, each on a boundary, no two in one place; none is mid-turn.
+        let mut heads: Vec<usize> = view.cursors.others.iter().map(|cursor| cursor.caret.head).collect();
+        ensure!(heads.is_empty() || view.caret.is_some(), "viewer {id} has cursors and no caret");
+        ensure!(buffer.is_none_or(|b| heads.iter().all(|at| b.snap(*at) == *at)), "viewer {id}: cursors {heads:?}");
+        heads.extend(view.caret.as_ref().map(|c| c.head));
+        let count = heads.len();
+        heads.sort();
+        heads.dedup();
+        ensure!(heads.len() == count, "viewer {id}: two cursors in one place, {:?} {:?}", view.caret, view.cursors);
+        let kept = view.cursors.taken.is_some() || view.cursors.others.iter().any(|cursor| cursor.taken.is_some());
+        let kept = kept || !view.cursors.before.is_empty();
+        let block = m.viewer_mode(*id) == Some(crate::vim_edit::Mode::VisualBlock);
+        ensure!(block == view.cursors.block.is_some(), "viewer {id}: a block and its mode part: {:?}", view.cursors);
+        ensure!(!view.cursors.aside && !kept, "viewer {id}: a cursor's turn never ended");
         // The dot says unsaved, and a conflict asks only of a text.
         ensure!(view.dirty == m.viewer_dirty(*id), "viewer {id} dirty {}, its text says otherwise", view.dirty);
         ensure!(view.conflict.is_none() || buffer.is_some(), "viewer {id} asks with no text");
@@ -10801,6 +10837,8 @@ fn code(sent: &Envelope) -> String {
         ("choice", "crate::caret::Choice"),
         ("report", "Report"),
         ("page", "crate::model::web::Page"),
+        // An app's `applets::App`, a struct whose name a pane's kind also has.
+        ("listed", "crate::applets"),
         ("end", "RendererEnd"),
         ("result", "crate::clone::Failure"),
         // A review's files: `review::File`, a struct whose name a pane's kind also has.
@@ -10920,15 +10958,11 @@ fn code(sent: &Envelope) -> String {
             sent.origin
         );
     }
-    if let Action::SessionSendDraft { from, given, dirs, title, at } = &sent.action {
+    if let Action::SessionSendDraft { from, given, title, at } = &sent.action {
         let to = subject_code(&given.to);
         return format!(
-            "Action::SessionSendDraft {{ from: {from}, given: Box::new(crate::drafts::Given {{ to: {}, text: {:?}.into(), why: {:?}.into() }}), dirs: {}, title: {title:?}, at: {at} }}.sent_by(Origin::{:?})",
-            to,
-            given.text,
-            given.why,
-            dirs.as_ref().map_or("None".into(), |[a, b]| format!("Some([{a:?}.into(), {b:?}.into()])")),
-            sent.origin
+            "Action::SessionSendDraft {{ from: {from}, given: Box::new(crate::drafts::Given {{ to: {}, text: {:?}.into(), why: {:?}.into() }}), title: {title:?}, at: {at} }}.sent_by(Origin::{:?})",
+            to, given.text, given.why, sent.origin
         );
     }
     if let Action::TaskDecision { id, ticket, .. } = &sent.action {
@@ -11534,6 +11568,34 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// Esc in the sidebar, opened over the new-task box, opened the closed conversation behind it with no pane
+/// (seed 140, with the apps' makers).
+#[test]
+fn esc_in_the_sidebar_opens_no_closed_conversation() {
+    let assign = Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] };
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign }.into(),
+        Action::TaskTalk { id: 1 }.into(),
+        Action::TalkStart.into(),
+        Action::TalkToggle.into(),
+        Action::FocusList.into(),
+        Action::LeaveList.into(),
+    ])
+    .unwrap();
+}
+
+/// A viewer's close asks about its unsaved text, which `check` did not know (seed 855, with the apps' makers).
+#[test]
+fn a_recovered_notes_close_asks_about_its_text() {
+    let file = "/raw/ideas/0.md";
+    replay(&[
+        Action::IdeaOpen { path: file.into(), stamp: Some([1, 0, 1]) }.into(),
+        Action::ViewerRecovered { file: file.into(), text: "x".into(), stamp: None }.sent_by(Origin::System),
+        Action::Close { pane: None }.into(),
+    ])
+    .unwrap();
+}
+
 /// A dismissed task's card clicked: its session was resumed, as only Resume and ⌘↵ may (seed 14).
 #[test]
 fn a_dismissed_tasks_card_starts_nothing() {
@@ -11695,8 +11757,7 @@ fn tasks_read_back_take_their_drafts_with_them() {
     };
     replay(&[
         restore_tasks(task, 5).sent_by(Origin::User),
-        Action::SessionSendDraft { from: 7, given: Box::new(given), dirs: None, title: None, at: 60000 }
-            .sent_by(Origin::System),
+        Action::SessionSendDraft { from: 7, given: Box::new(given), title: None, at: 60000 }.sent_by(Origin::System),
         restore_tasks(task, 0).sent_by(Origin::System),
     ])
     .unwrap();
