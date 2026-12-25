@@ -1156,8 +1156,14 @@ impl Workspace {
     /// nor one opened whole (`s`) and painted only cut.
     pub(crate) fn card_drawn(&self, card: &CardId) -> bool {
         let footed = self.model.talk_lane().is_some_and(|lane| self.chat_page_footed(&lane));
+        footed && self.card_painted(card)
+    }
+
+    /// The page painted `card` as it looks now: a press on it counts, also the one that focused its
+    /// kept pane, whose page shows as the drawer's only from its next paint.
+    pub(crate) fn card_painted(&self, card: &CardId) -> bool {
         let look = self.model.chat(&card.of).and_then(|chat| chat.card_look());
-        footed && look.is_some_and(|look| look.0 == *card && self.drawer.page.borrow().drawn_card() == Some(&look))
+        look.is_some_and(|look| look.0 == *card && self.drawer.page.borrow().drawn_card() == Some(&look))
     }
 
     /// The card on show the user saw: what a control's label or a client's test presses.

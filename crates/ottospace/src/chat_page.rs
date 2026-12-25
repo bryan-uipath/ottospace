@@ -2447,7 +2447,7 @@ impl Workspace {
             Ask::Frame => {}
             // A card's button as its key: the core refuses it if another card is first by then.
             // Nor before its first paint: the press was on what stood there.
-            Ask::Card { card, .. } | Ask::Question { card, .. } if !self.card_drawn(&card) => {}
+            Ask::Card { card, .. } | Ask::Question { card, .. } if !self.card_painted(&card) => {}
             Ask::Card { card, act } => {
                 if act == CardAct::Note {
                     // Its words are typed: the keyboard to the drawer first.
