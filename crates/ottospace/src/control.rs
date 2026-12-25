@@ -14,7 +14,7 @@ use std::{fs, thread};
 
 use ottospace_core::ax::{Frame, Node};
 
-use ottospace_core::marks::{MarkOf, MarkRef};
+use ottospace_core::marks::MarkOf;
 use ottospace_core::model::Owner;
 use ottospace_core::model::desktop::Region;
 use ottospace_core::tasks::{Caller, Heading, State, TaskId};
@@ -1316,15 +1316,12 @@ pub fn region(region: Option<Side>, rect: Option<[f64; 4]>) -> Result<Option<Reg
 }
 
 /// Why a call's member may not send `request` while its call works apart (`Model::apart`); every other
-/// caller may. No `_`: a new request is put in a group here first.
+/// caller may. No `_`: a new request is put in a group here first. A pane is judged before its kind is, so a
+/// refusal says nothing of it.
 pub fn apart(request: &Request, caller: Caller, model: &Model) -> Result<(), String> {
-    let marked = |name: &Option<String>, key: &Option<char>| {
-        let by_name = name.clone().map(MarkRef::Name);
-        let mark = by_name.or(key.map(MarkRef::Key)).and_then(|mark| model.marks.find(&mark));
-        mark.and_then(|id| model.marks.get(id)).map_or(Ok(()), |mark| model.apart_mark(mark, caller))
-    };
+    let reaches = |pane: &Option<PaneId>| pane.or(model.focused).map_or(Ok(()), |pane| model.apart(pane, caller));
     match request {
-        // They act on whatever is on show or was done last, or open a pane that is nobody's.
+        // They act on whatever is on show or was done last, open a pane that is nobody's, or end every agent.
         Request::Key { .. }
         | Request::Leave
         | Request::Resize { .. }
@@ -1344,20 +1341,54 @@ pub fn apart(request: &Request, caller: Caller, model: &Model) -> Result<(), Str
         | Request::PickerChoose { .. }
         | Request::PickerClose
         | Request::TaskPop
-        | Request::LayoutUndo => model.apart_hands(caller),
-        Request::AxTree { pane, .. } => {
+        | Request::LayoutUndo
+        | Request::Quit => model.apart_hands(caller),
+        Request::AxTree { pane, .. } | Request::Fit { pane } => {
             pane.map_or_else(|| model.apart_hands(caller), |pane| model.apart(pane, caller))
         }
-        Request::Fit { pane } => pane.map_or_else(|| model.apart_hands(caller), |pane| model.apart(pane, caller)),
-        Request::Focus { pane } | Request::Enter { pane } => model.apart(*pane, caller),
-        Request::SelectTab { index } => model.apart_tab(Some(*index), caller),
+        Request::Type { pane, .. }
+        | Request::Close { pane }
+        | Request::MovePane { pane, .. }
+        | Request::MouseDown { pane, .. }
+        | Request::MouseDrag { pane, .. }
+        | Request::Scroll { pane, .. }
+        | Request::Capture { pane, .. }
+        | Request::PaneSnapshot { pane }
+        | Request::PaneRecordStart { pane, .. }
+        | Request::Wait { pane, .. } => reaches(pane),
+        Request::Focus { pane }
+        | Request::Enter { pane }
+        | Request::AppRead { pane, .. }
+        | Request::AppLook { pane }
+        | Request::AppPress { pane, .. }
+        | Request::AppSet { pane, .. }
+        | Request::WebClick { pane, .. }
+        | Request::WebType { pane, .. }
+        | Request::WebSteps { pane, .. }
+        | Request::WebKey { pane, .. }
+        | Request::WebScroll { pane, .. }
+        | Request::WebGo { pane, .. }
+        | Request::WebConsole { pane }
+        | Request::WebNetwork { pane, .. }
+        | Request::WebEval { pane, .. }
+        | Request::WebWait { pane, .. }
+        | Request::TerminalType { pane, .. }
+        | Request::CityFocus { pane, .. } => model.apart(*pane, caller),
+        // None named: the caller's own.
+        Request::Workspace { pane }
+        | Request::PaneRecordStop { pane }
+        | Request::OpenFile { beside: pane, .. }
+        | Request::Split { pane, .. } => pane.map_or(Ok(()), |pane| model.apart(pane, caller)),
+        Request::DropPane { source, target, .. } => {
+            model.apart(*source, caller).and_then(|()| model.apart(*target, caller))
+        }
+        Request::PaneFocus { panes } => panes.iter().try_for_each(|pane| model.apart(*pane, caller)),
+        Request::SelectTab { index } => model.apart_tab(*index, caller),
+        Request::CloseTab { index } => model.apart_tab(index.unwrap_or(model.active), caller),
         Request::MarkAdd { pane, tab, key, .. } => {
             model.apart_mark_of(tab.map_or(MarkOf::Pane(*pane), |tab| MarkOf::Tab(Some(tab))), caller)?;
             key.map_or(Ok(()), |key| model.apart_letter(key, caller))
         }
-        Request::MarkGo { name, key, .. }
-        | Request::MarkRemove { name, key }
-        | Request::MarkRename { name, key, .. } => marked(name, key),
         Request::TaskSetState { id, .. }
         | Request::TaskSnooze { id, .. }
         | Request::TaskHold { id }
@@ -1368,46 +1399,14 @@ pub fn apart(request: &Request, caller: Caller, model: &Model) -> Result<(), Str
         Request::SessionAdopt { runner, id }
         | Request::SessionHide { runner, id }
         | Request::SessionClick { runner, id } => model.apart_session(runner, id, caller),
-        // Judged where they are served: each pane they name, or the focused one, by `pane_access`, `app_may`
-        // or `pane_types`; what they tell without other members' panes (`withhold`, `workspace_view`).
-        Request::State
+        // They find no hidden mark (`mark_ref`), or tell nothing of hidden panes (`withhold`).
+        Request::MarkGo { .. }
+        | Request::MarkRemove { .. }
+        | Request::MarkRename { .. }
         | Request::Marks
-        | Request::Workspace { .. }
-        | Request::Split { .. }
-        | Request::Type { .. }
-        | Request::Close { .. }
-        | Request::MovePane { .. }
-        | Request::DropPane { .. }
-        | Request::CloseTab { .. }
-        | Request::MouseDown { .. }
-        | Request::MouseDrag { .. }
-        | Request::Scroll { .. }
-        | Request::OpenFile { .. }
-        | Request::OpenRepo { .. }
-        | Request::Capture { .. }
-        | Request::PaneSnapshot { .. }
-        | Request::PaneRecordStart { .. }
-        | Request::PaneRecordStop { .. }
-        | Request::Wait { .. }
-        | Request::PaneFocus { .. }
-        | Request::CityFocus { .. }
-        | Request::AppRead { .. }
-        | Request::AppLook { .. }
-        | Request::AppPress { .. }
-        | Request::AppSet { .. }
-        | Request::WebClick { .. }
-        | Request::WebType { .. }
-        | Request::WebSteps { .. }
-        | Request::WebKey { .. }
-        | Request::WebScroll { .. }
-        | Request::WebGo { .. }
-        | Request::WebConsole { .. }
-        | Request::WebNetwork { .. }
-        | Request::WebEval { .. }
-        | Request::WebOpen { .. }
-        | Request::WebWait { .. }
-        | Request::TerminalOpen
-        | Request::TerminalType { .. } => Ok(()),
+        | Request::State => Ok(()),
+        // They open a pane of the caller's own, in no other's place (`Model::asker_reaches`).
+        Request::OpenRepo { .. } | Request::WebOpen { .. } | Request::TerminalOpen => Ok(()),
         // The caller's own task's alone, or by the posts' rule (`call_waits`).
         Request::TaskDecision { .. }
         | Request::TaskHandoff { .. }
@@ -1421,9 +1420,9 @@ pub fn apart(request: &Request, caller: Caller, model: &Model) -> Result<(), Str
         | Request::TaskEvidence { .. }
         | Request::TaskMove { .. }
         | Request::SettingsPropose { .. } => Ok(()),
-        // They name nothing of an agent's and tell nothing of one: lists of the user's, a sidebar or a
-        // workspace shown, a task filed. A brief and a note are the user's own captures. The desktop's windows
-        // are not sealed (`docs/ai/agents-call.md`).
+        // They name nothing of an agent's and tell nothing of one: lists of the user's, a sidebar or a workspace
+        // shown, a task filed (its `^` names by `asker_reaches`). A brief and a note are the user's own captures.
+        // The desktop's windows are not sealed (`docs/ai/agents-call.md`).
         Request::Section { .. }
         | Request::SelectSpace { .. }
         | Request::HideSpace { .. }
@@ -1447,8 +1446,7 @@ pub fn apart(request: &Request, caller: Caller, model: &Model) -> Result<(), Str
         | Request::Settings
         | Request::Note { .. }
         | Request::WeekFocus
-        | Request::Trace
-        | Request::Quit => Ok(()),
+        | Request::Trace => Ok(()),
         // A test run's alone (`test_refusal`).
         Request::Mouse { .. }
         | Request::Drag { .. }

@@ -4204,26 +4204,8 @@ impl Workspace {
             // Its header names the program it runs, arguments and all.
             state["titles"].get_mut(id.to_string()).map(serde_json::Value::take);
         }
-        // Another member's panes and their marks, while its call works apart: that the panes are there, no more.
         if self.model.apart_hands(caller).is_err() {
-            state["marks"] = self.marks_json(caller).into();
-            state["mark_removed"] = serde_json::Value::Null;
-        }
-        for id in self.model.apart_panes(caller) {
-            let key = id.to_string();
-            state["titles"].get_mut(&key).map(serde_json::Value::take);
-            for shown in ["viewers", "explorers", "reviews"] {
-                if let Some(of) = state[shown].as_object_mut() {
-                    of.remove(&key);
-                }
-                if let Some(of) = state["state"][shown].as_object_mut() {
-                    of.remove(&key);
-                }
-            }
-            let panes = state["state"]["panes"].as_array_mut();
-            if let Some(pane) = panes.into_iter().flatten().find(|pane| pane["id"] == id) {
-                *pane = serde_json::json!({ "id": id, "withheld": true });
-            }
+            self.withhold_apart(state, caller);
         }
         // Each terminal's level as this task's agent has it: See in one another task's opened.
         if let Caller::Task(_) = caller {
@@ -4239,6 +4221,52 @@ impl Workspace {
         }
         for subject in self.drawer.agents.keys().filter(|subject| !own(subject)) {
             state["drawer"]["agents"].get_mut(talk::key(subject)).map(blank);
+        }
+    }
+
+    /// Another member's panes, while `caller`'s call works apart: that they are there, and no more.
+    fn withhold_apart(&self, state: &mut serde_json::Value, caller: Caller) {
+        use serde_json::Value;
+        let hidden = self.model.apart_panes(caller);
+        // Rows of what is in one, or of its agent's session, wherever they are listed.
+        let shown = |row: &Value| {
+            let of = |key: &str| row[key].as_str();
+            !hidden.iter().any(|id| row["pane"] == *id)
+                && (of("runner").zip(of("id")))
+                    .is_none_or(|(runner, id)| self.model.apart_session(runner, id, caller).is_ok())
+        };
+        fn keep(value: &mut Value, shown: &impl Fn(&Value) -> bool) {
+            match value {
+                Value::Array(rows) => {
+                    rows.retain(shown);
+                    rows.iter_mut().for_each(|row| keep(row, shown));
+                }
+                Value::Object(fields) => fields.values_mut().for_each(|field| keep(field, shown)),
+                _ => {}
+            }
+        }
+        keep(state, &shown);
+        for pane in state["state"]["panes"].as_array_mut().into_iter().flatten() {
+            if let Some(id) = hidden.iter().find(|id| pane["id"] == **id) {
+                *pane = serde_json::json!({ "id": id, "withheld": true });
+            }
+        }
+        for of in ["/titles", "/viewers", "/explorers", "/reviews", "/state/viewers"] {
+            if let Some(of) = state.pointer_mut(of).and_then(Value::as_object_mut) {
+                hidden.iter().for_each(|id| drop(of.remove(&id.to_string())));
+            }
+        }
+        state["marks"] = self.marks_json(caller).into();
+        state["mark_removed"] = Value::Null;
+        // The `^` list names panes and marks.
+        if state["compose_menu"]["mark"] == "^" {
+            state["compose_menu"] = Value::Null;
+        }
+        if self.model.status_pane().is_some_and(|pane| hidden.contains(&pane.id)) {
+            state["status_bar"]["place"] = Value::Null;
+        }
+        if self.model.apart_typing(caller) {
+            (state["field"], state["state"]["mark_input"]) = (Value::Null, Value::Null);
         }
     }
 
@@ -5677,11 +5705,11 @@ impl Workspace {
                     None
                 }
                 Request::MarkGo { name, key, axis } => {
-                    let found = self.mark_ref(name, key);
+                    let found = self.mark_ref(name, key, caller);
                     failure = found.and_then(|mark| self.go_to_mark(mark, axis, window, cx)).err();
                     None
                 }
-                Request::MarkRemove { name, key } => match self.mark_ref(name, key) {
+                Request::MarkRemove { name, key } => match self.mark_ref(name, key, caller) {
                     Ok(mark) => Some(Action::MarkRemove { mark }),
                     Err(why) => {
                         failure = Some(why);
@@ -5692,7 +5720,7 @@ impl Workspace {
                     failure = Some("the new name is empty".into());
                     None
                 }
-                Request::MarkRename { name, key, to } => match self.mark_ref(name, key) {
+                Request::MarkRename { name, key, to } => match self.mark_ref(name, key, caller) {
                     Ok(mark) => Some(Action::MarkRename { mark, name: to }),
                     Err(why) => {
                         failure = Some(why);

@@ -210,7 +210,6 @@ pub(crate) fn seen<S: serde::Serializer>(call: &Option<Call>, serializer: S) -> 
             "members": call.members.iter().map(seat).collect::<Vec<_>>(),
             "posts": call.said().count(),
             "no_builds": call.no_builds,
-            "shared": call.shared,
         })
     });
     seen.serialize(serializer)

@@ -2,6 +2,8 @@
 //! `%worker`, `/path`, `$skill`, `^reference`, `p1`..`p9`; the rest, and every path, is the title.
 //! See "Tags" in `docs/reference.md`.
 
+use std::collections::BTreeSet;
+
 use crate::tasks::MAX_TAG;
 
 /// What one line says. e.g. `fix zoom flicker #canvas >app @claude p1`.
@@ -265,14 +267,17 @@ fn shared_at(line: &str, known: &impl Fn(char, &str) -> bool) -> Option<std::ops
         return None;
     }
     let head = body_from(line, Some(&at), known).unwrap_or(line.len());
-    let mut agents: Vec<String> = Vec::new();
-    for (_, name) in words(&line[..head]).into_iter().filter_map(|word| tag(word, known)).filter(|tag| tag.0 == '@') {
-        let name = crate::agents::split(&name).0.to_lowercase();
-        if !agents.contains(&name) {
-            agents.push(name);
-        }
-    }
+    let tags = words(&line[..head]).into_iter().filter_map(|word| tag(word, known)).filter(|tag| tag.0 == '@');
+    let agents: BTreeSet<String> = tags.map(|(_, name)| crate::agents::split(&name).0.to_lowercase()).collect();
     (agents.len() > 1).then_some(at)
+}
+
+/// `line` without the word `SHARED` in it.
+pub(crate) fn unshared(line: &str) -> String {
+    let at: Vec<_> = spaced(line).into_iter().filter(|at| line[at.clone()].eq_ignore_ascii_case(SHARED)).collect();
+    at.into_iter().rev().fold(line.to_string(), |line, at| {
+        format!("{}{}", &line[..at.start], line[at.end..].strip_prefix(' ').unwrap_or(&line[at.end..]))
+    })
 }
 
 /// Reads a line, or several: the first with words is the title, the rest its body. `known(mark, name)`: see `tag`. Of two `#project`, `>repo`, `@agent`, `%worker` or
@@ -428,7 +433,7 @@ pub fn agent(names: &Names, typed: &str) -> Option<String> {
 }
 
 /// Whether a tag names something, given what is known: `listed(mark, name)` says if a repository
-/// (`>`) or a paired worker (`%`) of that name is listed, `pointed(name)` if something open has
+/// (`>`) or a paired worker (`%`) of that name is listed, or the line may say `+shared` (`+`), `pointed(name)` if something open has
 /// that name. A name longer than a task may keep (`MAX_TAG`) is no tag: it stays in the title, so
 /// nothing typed goes missing.
 fn knows<'a>(

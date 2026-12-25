@@ -9552,13 +9552,10 @@ impl Model {
         let space_was = self.space().clone();
         let talk_was = self.talk_open_task();
         let ended = self.asks_ended();
-        let opener = sent.action.opener().filter(|_| origin != Origin::User).map(|task| (task, self.panes_were()));
-        self.agent.asker = opener.as_ref().map(|(task, _)| *task);
+        self.agent.asker = sent.action.asker().filter(|_| origin != Origin::User);
         let mut effects = self.step(sent);
+        self.panes_made(&effects);
         self.agent.asker = None;
-        if let Some((task, were)) = opener {
-            self.panes_made(task, &were);
-        }
         self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
         self.settle_verdicts(&states, &mut effects);
         self.tasks.finished(&states, self.now);
@@ -10954,7 +10951,7 @@ impl Model {
                         return;
                     }
                 };
-                let shared = !called.is_empty() && self.compose_draft().is_some_and(|draft| draft.shared);
+                let shared = self.compose_draft().is_some_and(|draft| draft.shared);
                 let line = self.compose_line().cloned().unwrap_or_default();
                 // Images only where the agent the line now names takes them (another `@agent` since
                 // the paste): else said, and dropped.
@@ -14244,7 +14241,8 @@ impl Model {
             let title = Some(tab.title.clone());
             found.push((Ref { id: Some(tab.id), title, ..blank(RefKind::Tab, &tab.title) }, detail));
         }
-        for pane in &self.panes {
+        // An agent's line names nothing its call keeps from it.
+        for pane in self.panes.iter().filter(|pane| self.asker_reaches(pane.id)) {
             let id = Some(pane.id as u32);
             match &pane.kind {
                 Kind::Empty
@@ -14277,7 +14275,8 @@ impl Model {
                 }
             }
         }
-        for mark in self.mark_rows() {
+        let known = |row: &marks::MarkRow| self.marks.get(row.id).is_some_and(|mark| self.asker_knows(mark));
+        for mark in self.mark_rows().into_iter().filter(known) {
             found.push((
                 Ref { id: Some(mark.id as u32), ..blank(RefKind::Mark, &mark.name) },
                 format!("mark · {}", mark.kind),
@@ -17171,7 +17170,8 @@ impl Model {
         }
         // An empty pane takes the new one's kind, but never becomes its own inspector: that goes beside it.
         let own = |t: &PaneId| matches!(kind, Kind::Inspector { of } if of == *t);
-        let empty = target.filter(|t| !own(t) && self.pane(*t).is_some_and(|p| p.kind == Kind::Empty));
+        let empty = target
+            .filter(|t| !own(t) && self.asker_reaches(*t) && self.pane(*t).is_some_and(|p| p.kind == Kind::Empty));
         let id = match empty.and_then(|t| self.panes.iter_mut().find(|p| p.id == t)) {
             Some(pane) => {
                 pane.kind = kind;

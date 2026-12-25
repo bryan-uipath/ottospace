@@ -200,13 +200,16 @@ impl Workspace {
     }
 
     /// The mark a request names by its `name` or its `key`, or why there is none.
-    pub(crate) fn mark_ref(&self, name: Option<String>, key: Option<char>) -> Result<MarkRef, String> {
+    pub(crate) fn mark_ref(&self, name: Option<String>, key: Option<char>, caller: Caller) -> Result<MarkRef, String> {
         let (mark, missing) = match (name, key) {
             (Some(name), None) => (MarkRef::Name(name.clone()), format!("no mark named {name:?}")),
             (None, Some(key)) => (MarkRef::Key(key), format!("no mark with the letter {key}")),
             _ => return Err("name the mark by `name` or by `key`: one of them".into()),
         };
-        self.model.marks.find(&mark).map(MarkRef::Id).ok_or(missing)
+        // One kept from `caller` is none: the same words.
+        let found = self.model.marks.find(&mark).and_then(|id| self.model.marks.get(id));
+        let found = found.filter(|mark| self.model.apart_mark(mark, caller).is_ok());
+        found.map(|mark| MarkRef::Id(mark.id)).ok_or(missing)
     }
 
     /// The name of the mark the Marks section offers to put back, while it offers.

@@ -1,28 +1,27 @@
 //! While a call's members work apart, whose panes each reaches: its own and the user's, never another
 //! member's, unless the user's line said `+shared`. What a request may do is asked here (`docs/ai/agents-call.md`).
 
-use std::collections::BTreeMap;
-
-use super::{Action, Kind, Model, PaneId};
-use crate::marks::{Mark, MarkOf, MarkRef};
+use super::{Action, Effect, Model, PaneId};
+use crate::marks::{Mark, MarkInput, MarkOf, MarkRef};
 use crate::tasks::{Caller, TaskId};
 
 /// Why a member's key, label or act on what is on show is refused: it lands wherever the user is, another
 /// member's pane too.
-pub const HANDS: &str = "your call's agents work apart: name a pane of yours, or open one with open_file, web_open, \
+const HANDS: &str = "your call's agents work apart: name a pane of yours, or open one with open_file, web_open, \
                          terminal_open or split; nothing here acts on what is on show";
 /// Why one may not use a mark: it says nothing of whose, nor that its pane is closed.
 const NO_MARK: &str = "that mark is not one of yours or the user's open panes: your call's agents work apart";
 /// Why one may not give a letter another's mark has.
-pub const LETTER_TAKEN: &str = "that letter is taken";
+const LETTER_TAKEN: &str = "that letter is taken";
 
 impl Action {
-    /// The task whose agent asked for a pane by it.
-    pub(super) fn opener(&self) -> Option<TaskId> {
+    /// The task whose agent asked for a pane, or filed a line, by it.
+    pub(super) fn asker(&self) -> Option<TaskId> {
         match self {
             Action::OpenOwned { owner, .. } => Some(*owner),
             Action::OpenFile { owner, .. } | Action::OpenPage { owner, .. } => *owner,
             Action::WebOpen { task, .. } | Action::TerminalOpen { task } => Some(*task),
+            Action::TaskFromLine { by, .. } => *by,
             _ => None,
         }
     }
@@ -48,10 +47,15 @@ impl Model {
         Err(format!("pane {pane} is another agent's of your call: you work apart until each has answered"))
     }
 
-    /// Whether the agent whose request this step runs, if one's, reaches `pane` (`apart`): its file moves or
-    /// reloads no viewer or page of another's.
+    /// Whether the agent whose request this step runs, if one's, reaches `pane` (`apart`): what it opens
+    /// fills, covers, moves or reloads no pane of another's.
     pub(super) fn asker_reaches(&self, pane: PaneId) -> bool {
         self.agent.asker.is_none_or(|task| self.apart(pane, Caller::Task(task)).is_ok())
+    }
+
+    /// Whether it may know of `mark`, as `asker_reaches`.
+    pub(super) fn asker_knows(&self, mark: &Mark) -> bool {
+        self.agent.asker.is_none_or(|task| self.apart_mark(mark, Caller::Task(task)).is_ok())
     }
 
     /// The panes `caller` may not know of (`apart`).
@@ -74,9 +78,9 @@ impl Model {
         }
     }
 
-    /// Whether `caller` reaches the tab at `index` (none: the one on show): every pane in it.
-    pub fn apart_tab(&self, index: Option<usize>, caller: Caller) -> Result<(), String> {
-        let panes = self.tab_panes().into_iter().nth(index.unwrap_or(self.active)).unwrap_or_default();
+    /// Whether `caller` reaches the tab at `index`: every pane in it.
+    pub fn apart_tab(&self, index: usize, caller: Caller) -> Result<(), String> {
+        let panes = self.tab_panes().into_iter().nth(index).unwrap_or_default();
         panes.into_iter().try_for_each(|pane| self.apart(pane, caller))
     }
 
@@ -87,7 +91,7 @@ impl Model {
         }
         match (self.mark_pane(mark), self.mark_tab(mark)) {
             (Some(pane), _) => self.apart(pane, caller).is_ok(),
-            (_, Some(tab)) => self.apart_tab(Some(tab), caller).is_ok(),
+            (_, Some(tab)) => self.apart_tab(tab, caller).is_ok(),
             // Not open: whose it was is not known.
             _ => false,
         }
@@ -107,7 +111,7 @@ impl Model {
             MarkOf::Pane(Some(pane)) => self.apart(pane, caller),
             MarkOf::Tab(Some(id)) => {
                 let index = self.tabs.iter().position(|tab| tab.id == id);
-                index.map_or(Ok(()), |index| self.apart_tab(Some(index), caller))
+                index.map_or(Ok(()), |index| self.apart_tab(index, caller))
             }
             MarkOf::Pane(None) | MarkOf::Tab(None) => self.apart_hands(caller),
         }
@@ -118,21 +122,49 @@ impl Model {
         self.tasks.undoes().map_or(Ok(()), |id| self.apart_task(id, caller))
     }
 
-    /// Whether `caller` may act on session `id` of `runner`: not one of another agent of its call.
+    /// Whether `caller` may know of session `id` of `runner` and act on it: not one of another agent of its
+    /// call, nor one run in a pane that agent opened.
     pub fn apart_session(&self, runner: &str, id: &str, caller: Caller) -> Result<(), String> {
-        self.session_task(runner, id).map_or(Ok(()), |task| self.apart_task(task, caller))
+        if let Some(task) = self.session_task(runner, id) {
+            self.apart_task(task, caller)?;
+        }
+        let listed = || self.unadopted().find(|session| session.runner == runner && session.id == id);
+        let pane = self.runs_in(runner, id).or_else(|| self.found_pane(listed()?));
+        pane.map_or(Ok(()), |pane| self.apart(pane, caller))
     }
 
-    /// Each pane there and what it shows, before a step a task's agent asked for.
-    pub(super) fn panes_were(&self) -> BTreeMap<PaneId, std::mem::Discriminant<Kind>> {
-        self.panes.iter().map(|pane| (pane.id, std::mem::discriminant(&pane.kind))).collect()
+    /// Whether what the user types now is about a pane or mark `caller` may not know of.
+    pub fn apart_typing(&self, caller: Caller) -> bool {
+        match &self.mark_input {
+            Some(MarkInput::Rename { mark, .. } | MarkInput::SetKey { mark }) => {
+                self.marks.get(*mark).is_some_and(|mark| self.apart_mark(mark, caller).is_err())
+            }
+            Some(MarkInput::Address { pane, .. } | MarkInput::Comment { pane, .. }) => {
+                self.apart(*pane, caller).is_err()
+            }
+            _ => false,
+        }
     }
 
-    /// The panes `owner`'s step opened or filled are its, until they close.
-    pub(super) fn panes_made(&mut self, owner: TaskId, were: &BTreeMap<PaneId, std::mem::Discriminant<Kind>>) {
-        for pane in &self.panes {
-            if were.get(&pane.id) != Some(&std::mem::discriminant(&pane.kind)) {
-                self.agent.made.insert(pane.id, owner);
+    /// Task `id`'s line for the new-task box, to be the user's own there (Edit as new task). A `+shared` its call
+    /// was not given was text, maybe an agent's: it goes.
+    pub fn refiled(&self, id: TaskId) -> Option<String> {
+        let task = self.tasks.get(id)?;
+        let line = task.line.clone().unwrap_or_else(|| task.title.clone());
+        match task.board.as_ref().is_some_and(|call| call.shared) {
+            true => Some(line),
+            false => Some(crate::compose::unshared(&line)),
+        }
+    }
+
+    /// The panes `effects` say this step opened or filled are its asker's, until they close.
+    pub(super) fn panes_made(&mut self, effects: &[Effect]) {
+        let Some(task) = self.agent.asker else { return };
+        for effect in effects {
+            if let Effect::Opened(pane) = effect {
+                #[cfg(test)]
+                assert!(self.asker_reaches(*pane), "task {task} took pane {pane} of {:?}", self.agent.made.get(pane));
+                self.agent.made.insert(*pane, task);
             }
         }
     }
@@ -140,8 +172,8 @@ impl Model {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Origin;
     use super::super::rounds::tests::{gone, says, system, working};
+    use super::super::{Kind, Origin};
     use super::*;
     use crate::agent_mode::AppUse;
     use crate::layout::Axis::Right;
@@ -270,6 +302,64 @@ mod tests {
         assert!(m.apart(alices, BOB).is_err());
         let page = |owner| Action::OpenPage { path: "/w/a.html".into(), beside: None, owner: Some(owner), tab: false };
         assert_ne!(socket(&mut m, page(2)), socket(&mut m, page(3)));
+    }
+
+    /// An open with no pane named fills no empty pane of another's, nor goes in front of its file.
+    #[test]
+    fn a_members_open_takes_no_place_of_anothers() {
+        let empty = Action::OpenOwned { kind: Kind::Empty, axis: Right, beside: None, cwd: None, owner: 2 };
+        let shell = Action::OpenOwned { kind: Kind::Terminal, axis: Right, beside: None, cwd: None, owner: 3 };
+        let page = |owner| Action::OpenPage { path: "/w/b.html".into(), beside: None, owner: Some(owner), tab: true };
+        let tabbed = |path: &str, owner| {
+            let (path, axis, owner) = (path.into(), Right, Some(owner));
+            Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner, tab: true }
+        };
+        for on_show in [true, false] {
+            for (bobs, alices) in [
+                (empty.clone(), file("/w/b.rs", 3)),
+                (empty.clone(), shell.clone()),
+                (empty.clone(), page(3)),
+                (file("/w/a.rs", 2), tabbed("/w/b.rs", 3)),
+                (file("/w/a.rs", 2), page(3)),
+            ] {
+                let (mut m, _) = working();
+                m.update(Action::SpaceOpen { space: super::super::Owner::Task { id: 1 } });
+                let bobs = socket(&mut m, bobs);
+                m.update(Action::Focus { pane: bobs });
+                if !on_show {
+                    m.update(Action::SpaceOpen { space: super::super::Owner::Home });
+                }
+                let kind = m.pane(bobs).unwrap().kind.clone();
+                let alices = socket(&mut m, alices);
+                assert_eq!((m.agent.made.get(&bobs), &m.pane(bobs).unwrap().kind), (Some(&2), &kind));
+                assert_eq!((m.agent.made.get(&alices), m.stack_of(bobs).is_none()), (Some(&3), true), "{kind:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_members_line_names_nothing_of_anothers() {
+        let (mut m, _) = at_work();
+        let bobs = socket(&mut m, Action::TerminalOpen { task: 2 });
+        m.panes.iter_mut().find(|pane| pane.id == bobs).unwrap().cwd = Some("/w/secret".into());
+        let of = MarkOf::Pane(Some(bobs));
+        m.update(Action::MarkAdd { of, name: Some("hers".into()), key: None, uid: "a".into(), cwds: Vec::new() });
+        for (by, refs) in [(3, 0), (2, 2)] {
+            let (known, line) = (crate::compose::Known::default(), "look ^secret ^hers".to_string());
+            m.update(
+                Action::TaskFromLine { line, known, open: false, body: None, by: Some(by) }.sent_by(Origin::Socket),
+            );
+            assert_eq!(m.tasks.list.last().unwrap().refs.len(), refs, "by {by}");
+        }
+    }
+
+    #[test]
+    fn a_line_filed_again_has_only_the_users_shared() {
+        let (mut m, _) = at_work();
+        m.tasks.get_mut(1).unwrap().line = Some("@bob @alice +Shared why? +sharedly".into());
+        assert_eq!(m.refiled(1).as_deref(), Some("@bob @alice why? +sharedly"));
+        m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().shared = true;
+        assert_eq!(m.refiled(1).as_deref(), Some("@bob @alice +Shared why? +sharedly"));
     }
 
     #[test]

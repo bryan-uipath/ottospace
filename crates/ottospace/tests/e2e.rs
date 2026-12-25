@@ -21095,8 +21095,6 @@ fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
         let reads = [
             wait,
             json!({"cmd": "capture", "pane": terminal}),
-            json!({"cmd": "pane_snapshot", "pane": file}),
-            json!({"cmd": "app_read", "pane": page}),
             json!({"cmd": "focus", "pane": file}),
             json!({"cmd": "task_rename", "id": 2, "name": "mine"}),
             json!({"cmd": "split", "axis": "right", "kind": "empty", "pane": file}),
@@ -21115,9 +21113,34 @@ fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
             if taken["error"] != "that letter is taken" || bobs["key"] != "b" {
                 wrong.push(format!("the letter: {} {}, bob's now {}", taken["ok"], taken["error"], bobs["key"]));
             }
+            // Another's empty pane, focused, is not filled; its file is not covered; its place is not told.
+            let empty = new(json!({"cmd": "split", "axis": "right", "kind": "empty"}));
+            otto.call(json!({"cmd": "focus", "pane": empty}));
+            by(&alice, json!({"cmd": "open_file", "path": root.join("bobs-notes.txt"), "tab": true}));
+            let there = by(&bob, json!({"cmd": "workspace"}))["tabs"].to_string();
+            for pane in [empty, file] {
+                if !there.contains(&format!("\"id\":{pane}")) {
+                    wrong.push(format!("bob's {pane} is gone: {there}"));
+                }
+            }
+            otto.call(json!({"cmd": "focus", "pane": file}));
+            let place = by(&alice, json!({"cmd": "state"}))["status_bar"]["place"].clone();
+            if !place.is_null() {
+                wrong.push(format!("the status bar: {place}"));
+            }
+            let menu = by(&alice, json!({"cmd": "compose", "text": "^"}))["compose_menu"].clone();
+            if !menu.is_null() {
+                wrong.push(format!("the ^ list: {menu}"));
+            }
+            otto.user_key("escape escape");
             // The last act on a task is another's, on the mediator's.
             otto.call(json!({"cmd": "task_snooze", "id": 1, "seconds": 3600}));
             for request in [
+                json!({"cmd": "pane_snapshot", "pane": file}),
+                json!({"cmd": "app_read", "pane": page}),
+                json!({"cmd": "app_read", "pane": terminal}),
+                json!({"cmd": "wait", "pane": file, "pattern": "x"}),
+                json!({"cmd": "quit"}),
                 json!({"cmd": "task_undo"}),
                 json!({"cmd": "mark_add", "pane": terminal, "name": "mine"}),
                 json!({"cmd": "mark_go", "name": "bobs-mark"}),
@@ -21148,7 +21171,9 @@ fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
                 json!({"cmd": "task_dismiss", "id": 1}),
             ] {
                 let reply = by(&alice, request.clone());
-                if !reply["error"].as_str().is_some_and(|why| why.contains("apart")) {
+                // A hidden mark is no mark.
+                let refused = |why: &str| why.contains("apart") || why == "no mark named \"bobs-mark\"";
+                if !reply["error"].as_str().is_some_and(refused) {
                     wrong.push(format!("{request}: {} {}", reply["ok"], reply["error"]));
                 }
             }
