@@ -37340,6 +37340,7 @@ fn go_to_reads_a_done_task_and_its_resume_takes_it_up_again() {
     assert_eq!(kept(), (json!("done"), true), "read only");
     goto_place(&otto, "b e a c o n");
     otto.control("talk:chat-task-resume");
+    assert_eq!(kept(), (json!("done"), true), "still read only");
     goto_place(&otto, "f l i c k e r");
     otto.user_click(at(otto.control("talk:chat-task-resume"), 0.5, 0.5));
     otto.wait_for("the task taken up again", |_| (kept().0 != json!("done") && !kept().1).then_some(()));
