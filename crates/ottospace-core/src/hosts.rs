@@ -151,6 +151,8 @@ pub struct Hosts {
     pub signing: Option<(crate::model::PaneId, HostId)>,
     /// The one a repository is being cloned on.
     pub cloning: Option<HostId>,
+    /// What the user asked for there: the first is being cloned, the rest wait. Empty with none.
+    pub clones: Vec<crate::clone::Remote>,
     /// The one whose access is being changed.
     pub granting: Option<HostId>,
     /// The one last tried, and what failed of it.

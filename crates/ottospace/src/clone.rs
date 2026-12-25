@@ -15,8 +15,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{Context, KeyDownEvent, Window, div, prelude::*, px};
-use ottospace_core::clone::{Dialog, Failure, Provider, Remote, STAGING, after_gh};
+use ottospace_core::clone::{Dialog, Failure, Provider, Remote, STAGING, Standing, after_gh};
+use ottospace_core::hosts::Gh;
 use ottospace_core::keys::FilterKey;
+use ottospace_core::repos::Repo;
 use ottospace_core::{Action, Origin, theme};
 
 use crate::look::rgb;
@@ -31,8 +33,16 @@ const MOST_SAID: usize = 4096;
 
 /// What a clone says: its last line, or its end (the folder it made, or why not).
 pub enum News {
-    Line { id: u64, line: String },
-    Done { id: u64, result: Result<String, Failure> },
+    Line {
+        id: u64,
+        line: String,
+    },
+    Done {
+        id: u64,
+        result: Result<String, Failure>,
+    },
+    /// This Mac's repositories on GitHub, for a machine's list.
+    Offers(Vec<Remote>),
 }
 
 /// What a provider runs to clone a repository: a second provider (GitLab, a plain URL) is a
@@ -72,6 +82,20 @@ impl Cloner {
     pub fn new() -> Self {
         let (news_in, news) = channel();
         Self { news_in, news, stops: Arc::default() }
+    }
+
+    /// Reads where each listed repository comes from; those on GitHub are offered for a machine. Listed
+    /// anew: the model's list may be older while no view shows it.
+    pub fn offer(&self) {
+        let news = self.news_in.clone();
+        std::thread::spawn(move || {
+            let origin = |repo: Repo| {
+                let config = std::fs::read_to_string(Path::new(&repo.path).join(".git/config")).ok()?;
+                ottospace_core::clone::parse(ottospace_core::prs::origin(&config)?)
+            };
+            let _ = news.send(News::Offers(crate::repos::scan().into_iter().filter_map(origin).collect()));
+            ottospace_mac::wake::post();
+        });
     }
 
     /// Starts clone `id` of `remote` into `staging`, then `dest`, on a thread of its own.
@@ -282,6 +306,9 @@ impl Workspace {
         let news: Vec<News> = self.cloner.news.try_iter().collect();
         for news in news {
             match news {
+                News::Offers(remotes) => {
+                    drop(self.dispatch(Action::HostOffers { remotes }, Origin::System, window, cx))
+                }
                 News::Line { id, line } => {
                     drop(self.dispatch(Action::CloneProgress { id, line }, Origin::System, window, cx))
                 }
@@ -312,9 +339,16 @@ impl Workspace {
     /// gh's last line while it clones. A click outside hides it; a clone on its way goes on.
     pub(crate) fn render_clone(&self, dialog: &Dialog, cx: &mut Context<Self>) -> impl IntoElement {
         let mut rows = Vec::new();
-        for (i, remote) in dialog.rows().into_iter().enumerate() {
+        for (i, (remote, standing)) in self.model.clone_rows().into_iter().enumerate() {
+            let (mark, color) = match standing {
+                Standing::New => ("", theme::MUTED),
+                Standing::Waiting => ("next · ↵ takes it off", theme::MUTED),
+                Standing::Cloning => ("◌ cloning…", theme::TEXT),
+                Standing::There => ("✓ there", theme::MUTED),
+            };
             let row = dialog::filter_row(("clone", i), i == dialog.selected)
                 .child(crate::cut_text(remote.slug()).flex_1())
+                .child(div().flex_none().text_xs().text_color(rgb(color)).child(mark))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.dispatch(Action::CloneChoose { index: Some(i) }, this.input, window, cx);
                 }));
@@ -322,7 +356,10 @@ impl Workspace {
         }
         let header = div()
             .h(px(40.))
-            .child(div().flex_none().text_xs().text_color(rgb(theme::COMMAND)).child("Clone"))
+            .child(div().flex_none().text_xs().text_color(rgb(theme::COMMAND)).child(match dialog.on {
+                Some(_) => "Add repo",
+                None => "Clone",
+            }))
             .child(self.render_field("owner/name, or a GitHub link", cx));
         let panel = dialog::floating(560.).max_w_full().max_h(px(440.));
         let panel = self.list_panel(panel, header, "clone", rows, "Paste owner/name, or a GitHub link");
@@ -342,10 +379,22 @@ impl Workspace {
             line(format!("◌ Cloning {} · {said}", job.remote.slug()), theme::TEXT)
         });
         let said = dialog.said.clone().map(|said| line(said, theme::ERROR));
-        let hint =
-            if job.is_some() { "esc stops the clone · click outside hides it" } else { "↵ clone · esc close" };
+        // Said before a private one is refused there.
+        let signed = on.and_then(|on| self.model.hosts.signed.get(on)).and_then(|signed| signed.github);
+        let private = match signed {
+            Some(Gh::Out) => {
+                Some("Private repositories need GitHub signed in there first: Sign in to GitHub… on its row")
+            }
+            _ => None,
+        };
+        let hint = match (on, job) {
+            (Some(_), _) => "↵ clone, several one after another · esc close, clones go on",
+            (None, Some(_)) => "esc stops the clone · click outside hides it",
+            (None, None) => "↵ clone · esc close",
+        };
         let panel = panel
             .children(dest.filter(|_| job.is_none()).map(|dest| line(dest, theme::MUTED)))
+            .children(private.map(|text| line(text.into(), theme::MUTED)))
             .children(busy)
             .children(said)
             .child(dialog::hint(hint));
@@ -362,9 +411,11 @@ impl Workspace {
     /// never in an ordinary reply.
     pub(crate) fn clone_json(&self) -> serde_json::Value {
         let dialog = self.model.clone.as_ref().map(|dialog| {
-            let rows: Vec<String> = dialog.rows().iter().map(Remote::slug).collect();
+            let rows = self.model.clone_rows();
+            let standing: Vec<_> = rows.iter().map(|(_, standing)| *standing).collect();
+            let rows: Vec<String> = rows.iter().map(|(remote, _)| remote.slug()).collect();
             serde_json::json!({
-                "rows": rows, "selected": dialog.selected, "destination": self.model.clone_destination(),
+                "rows": rows, "standing": standing, "selected": dialog.selected, "destination": self.model.clone_destination(),
                 "said": dialog.said,
             })
         });

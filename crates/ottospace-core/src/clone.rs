@@ -47,6 +47,11 @@ impl Remote {
         (valid_owner(owner) && valid_name(name)).then(|| Remote { owner: owner.into(), name: name.into() })
     }
 
+    /// The same repository: GitHub ignores case.
+    pub fn is(&self, other: &Remote) -> bool {
+        self.owner.eq_ignore_ascii_case(&other.owner) && self.name.eq_ignore_ascii_case(&other.name)
+    }
+
     /// `owner/name`.
     pub fn slug(&self) -> String {
         format!("{}/{}", self.owner, self.name)
@@ -205,6 +210,8 @@ pub struct Dialog {
     pub provider: Provider,
     /// The machine it clones on; `None`: this Mac.
     pub on: Option<crate::hosts::HostId>,
+    /// This Mac's repositories on GitHub, offered for that machine: by name, each once.
+    pub offers: Vec<Remote>,
     pub query: Field,
     pub selected: usize,
     pub said: Option<String>,
@@ -214,13 +221,26 @@ pub struct Dialog {
 impl Dialog {
     pub fn new(provider: Provider) -> Dialog {
         let query = Field::new("", crate::model::MAX_FILTER);
-        Dialog { provider, on: None, query, selected: 0, said: None, make_dir: None }
+        Dialog { provider, on: None, offers: Vec::new(), query, selected: 0, said: None, make_dir: None }
     }
 
     /// Its rows: the repository the line names, if it names one.
     pub fn rows(&self) -> Vec<Remote> {
         parse(self.query.text()).into_iter().collect()
     }
+}
+
+/// How a repository stands on a machine, in Add repo…'s list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Standing {
+    /// ↵ clones it there.
+    New,
+    /// ↵ takes it off the queue.
+    Waiting,
+    Cloning,
+    /// A folder of its name is shared there.
+    There,
 }
 
 /// A clone on its way: which ask it is, of what, to where, and gh's last line.

@@ -3544,6 +3544,7 @@ impl Workspace {
                         self.workers.hosts.clone_on(host.clone(), remote.slug(), provider.clone());
                     }
                 }
+                Effect::HostOffers => self.cloner.offer(),
                 Effect::HostSignCheck { host, ask } => {
                     if let Some(provider) = self.model.workers_reach.providers.get(&host.provider) {
                         self.workers.hosts.signed(host.clone(), *ask, provider.clone());
