@@ -4686,7 +4686,7 @@ dependencies = [
  "security-framework",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tree-sitter",
  "tree-sitter-bash",
  "tree-sitter-c",
@@ -4791,7 +4791,7 @@ dependencies = [
  "ottospace-core",
  "serde",
  "serde_norway",
- "sha2 0.10.9",
+ "sha2 0.11.1",
 ]
 
 [[package]]

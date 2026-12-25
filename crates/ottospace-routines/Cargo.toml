@@ -17,7 +17,7 @@ jiff = "1.0.3"
 ottospace-core = { path = "../ottospace-core" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_norway = "0.9.42"
-sha2 = "0.10.9"
+sha2 = "0.11.1"
 
 # `plain`: opens a file without following a link or blocking on a pipe.
 [target.'cfg(unix)'.dependencies]
