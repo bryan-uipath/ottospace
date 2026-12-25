@@ -35772,7 +35772,13 @@ fn the_projects_section_with_nothing_in_it_makes_a_first_project() {
     // The note's opening closed the section, as a file's does.
     let plus = |otto: &Otto| {
         otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
-        otto.user_click(at(otto.control("bar:add"), 0.5, 0.5));
+        // Drawn at one place twice: the section slides in, and the + is small.
+        let last = std::cell::Cell::new(None);
+        let p = otto.wait_for("the + at rest", |o| {
+            let now = o.control_opt("bar:add")?;
+            (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+        });
+        otto.user_click(p);
         otto.drawn()["row_menu"].clone()
     };
     let menu = plus(&otto);
