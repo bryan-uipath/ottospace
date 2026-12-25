@@ -156,6 +156,9 @@ pub(crate) struct Sent {
     /// Its header as a kept pane drew it, until swapped in heard a header press: a first click on
     /// Done is read against it (the shown one's may have none: over a sub-agent).
     kept_head: Option<chat_page::Head>,
+    /// The card drawn on a kept pane, as it looked, when the user's last press went down on it: that
+    /// press answers it, though it also made the page the shown one's, not painted as that yet.
+    pressed_card: Option<(CardId, bool)>,
     /// What the view was made from last (`signature`): the same, and nothing is made or sent.
     signature: Option<u64>,
     key: String,
@@ -295,6 +298,11 @@ impl Sent {
     /// The card on show as it looks now, once a paint showed it: a key answers only what the user can see.
     pub(crate) fn drawn_card(&self) -> Option<&(CardId, bool)> {
         self.carded.1.as_ref().filter(|_| self.painted >= self.carded.0)
+    }
+
+    /// The last press was on `look`, a card drawn on a kept pane. Once: a press answers once.
+    pub(crate) fn take_press(&mut self, look: &(CardId, bool)) -> bool {
+        self.pressed_card.take().as_ref() == Some(look)
     }
 
     /// A key came: its echo is timed from now, unless one is on its way. One a second old is lost.
@@ -1476,7 +1484,7 @@ impl Workspace {
             sent.pictures.clear();
             sent.thumbs.clear();
             sent.looks.clear();
-            (sent.pressed, sent.menu_at) = (false, None);
+            (sent.pressed, sent.menu_at, sent.pressed_card) = (false, None, None);
         }
         let mut looks = None;
         let mut changed = serde_json::Map::new();
@@ -1887,6 +1895,9 @@ impl Workspace {
             send(this, e.position, Pointer::Release { button: e.button, clicks: e.click_count }, e.modifiers)
         };
         let left = MouseButton::Left;
+        // The card this frame draws on a kept pane: a press answers what the user saw, not one painted since.
+        let kept = matches!(host, ChatHost::Pane(_)) && self.page_shown(host);
+        let card = if kept { self.sent_at(host).and_then(|sent| sent.drawn_card().cloned()) } else { None };
         body.relative()
             .flex_1()
             .min_h_0()
@@ -1895,6 +1906,10 @@ impl Workspace {
             .on_mouse_down(
                 left,
                 cx.listener(move |this, e: &MouseDownEvent, _, _| {
+                    // Before the press focuses its pane, which swaps the page.
+                    if let Some(mut sent) = this.sent_at(host).filter(|_| this.input == Origin::User) {
+                        sent.pressed_card = card.clone();
+                    }
                     send(this, e.position, Pointer::Press { button: e.button, clicks: e.click_count }, e.modifiers)
                 }),
             )
@@ -2447,7 +2462,7 @@ impl Workspace {
             Ask::Frame => {}
             // A card's button as its key: the core refuses it if another card is first by then.
             // Nor before its first paint: the press was on what stood there.
-            Ask::Card { card, .. } | Ask::Question { card, .. } if !self.card_drawn(&card) => {}
+            Ask::Card { card, .. } | Ask::Question { card, .. } if !self.card_pressed(&card) => {}
             Ask::Card { card, act } => {
                 if act == CardAct::Note {
                     // Its words are typed: the keyboard to the drawer first.
@@ -2725,6 +2740,24 @@ mod tests {
     }
 
     use super::*;
+
+    /// A press on a kept pane's page answers the card drawn there as it went down, once: not one not
+    /// painted yet, another's, one opened whole since, nor after a press elsewhere.
+    #[test]
+    fn a_press_answers_the_card_a_kept_page_had_painted() {
+        let look = |task, run, ticket, whole| (CardId { of: Subject::Task(task), run, ticket }, whole);
+        let card = look(1, 1, 1, false);
+        let kept = |painted| Sent { serial: 2, painted, carded: (2, Some(card.clone())), ..Default::default() };
+        assert_eq!((kept(1).drawn_card(), kept(2).drawn_card()), (None, Some(&card)));
+        // Its pane focused: the shown one's page, not painted as that yet.
+        let pressed = |card| Sent { began: 3, pressed_card: card, ..kept(2) };
+        let mut sent = pressed(Some(card.clone()));
+        assert!(sent.take_press(&card) && !sent.take_press(&card), "once");
+        for other in [look(2, 1, 1, false), look(1, 2, 1, false), look(1, 1, 2, false), look(1, 1, 1, true)] {
+            assert!(!pressed(Some(card.clone())).take_press(&other), "{other:?}");
+        }
+        assert!(!pressed(None).take_press(&card), "a press on no card");
+    }
 
     #[test]
     fn only_a_gif_of_frames_plays() {
