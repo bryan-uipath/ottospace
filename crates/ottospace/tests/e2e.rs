@@ -20304,7 +20304,7 @@ fn the_page_composer_types_queues_and_sends_now() {
     assert_eq!(foot["send_now"], true, "{foot}");
     let state = otto.call(json!({"cmd": "state"}));
     assert!(!state["drawer"].to_string().contains("alpha"), "a queued message's words are never in the state");
-    assert!(otto.control_opt("talk:queue-now").is_some(), "one Send now");
+    otto.control("talk:queue-now");
     // Each row's ✎ and ×, by its id, oldest first.
     let ids = |kind: &str| -> Vec<String> {
         drawn_by_id(&otto, &format!("talk:queue-{kind}:")).into_iter().map(|(id, _)| id).collect()
@@ -20324,7 +20324,9 @@ fn the_page_composer_types_queues_and_sends_now() {
     otto.user_click(at(otto.control(&first_x), 0.5, 0.5));
     otto.wait_for("alpha removed", |o| (page_foot(o)["queued"] == 2).then_some(()));
     // ✎ on beta: back in the composer, unsent. Alpha's is there until the page draws without it.
-    let edits = otto.wait_for("alpha's row gone", |_| Some(ids("edit")).filter(|e| e.len() == 2));
+    let alpha = first_x.replace("remove", "edit");
+    let edits =
+        otto.wait_for("alpha's row gone", |_| Some(ids("edit")).filter(|e| e.len() == 2 && !e.contains(&alpha)));
     otto.user_click(at(otto.control(&edits[0]), 0.5, 0.5));
     let edited = otto.wait_for("beta in the composer", |o| Some(chat(o)).filter(|c| c["queued"] == 1));
     assert_eq!(edited["draft_chars"], "beta".len(), "{edited}");
@@ -22072,7 +22074,9 @@ fn the_composers_comment_sends_the_block_with_its_picture_and_note() {
         "title": "Private inbox", "tree": tree});
     otto.call(json!({"cmd": "comment_fixture", "windows": [window]}));
     let button = at(otto.control("talk:talk-comment"), 0.5, 0.5);
-    assert_eq!(otto.click(button, 1)["state"]["comment"], Value::Null, "a client's click starts none");
+    otto.click(button, 1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["comment"], Value::Null, "a client's click starts none");
     otto.user_click(button);
     otto.wait_for("the user's starts it", |o| {
         o.call(json!({"cmd": "state"}))["state"]["comment"].is_object().then_some(())
@@ -22290,13 +22294,12 @@ fn finish_launch_with(name: &str, extra: &[(&str, &str)]) -> (PathBuf, PathBuf, 
 
 /// The open conversation's Later and Done (`drawer.finish`).
 fn finish(o: &Otto) -> Value {
-    let drawer = o.call(json!({"cmd": "state"}))["drawer"].clone();
-    let mut finish = drawer["finish"].clone();
+    let mut drawer = o.call(json!({"cmd": "state"}))["drawer"].clone();
     // A slow page's cover has the buttons too, elsewhere: gone as the page shows, a click on them lost.
-    if drawer["page"]["loading"] == true && finish.is_object() {
-        finish["rects"] = Value::Null;
+    if drawer["page"]["loading"] == true {
+        drawer["finish"]["rects"] = Value::Null;
     }
-    finish
+    drawer["finish"].take()
 }
 
 /// The middle of the header's Done, once the page draws it.
@@ -39148,6 +39151,7 @@ fn a_briefs_suggested_reply_is_taken_into_the_composer_by_the_users_tab_or_optio
     otto.user_key("cmd-a backspace");
     suggests(&otto, json!({"kind": "choices", "count": 3, "recommended": 0}));
     otto.click(middle(otto.control("talk:suggest:0")), 1);
+    std::thread::sleep(Duration::from_millis(300));
     assert_eq!(chat(&now(&otto))["draft_chars"], 0, "a client's click");
     otto.user_click(middle(otto.control("talk:suggest:0")));
     let chosen = |s: &Value| chat(s)["draft_chars"] == "Close it on focus".len();
