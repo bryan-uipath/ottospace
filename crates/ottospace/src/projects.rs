@@ -578,7 +578,7 @@ mod tests {
         assert_eq!(ideas(dir).unwrap().1[0].title, "A quieter city");
         // Only one with no words goes.
         fs::write(&second, "\n").unwrap();
-        [&first, &second].map(|path| drop_empty(Path::new(path)));
+        [&first, &second].iter().for_each(|path| drop_empty(Path::new(path)));
         assert!(Path::new(&first).exists() && !Path::new(&second).exists());
     }
 }
