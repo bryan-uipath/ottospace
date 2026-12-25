@@ -140,6 +140,27 @@ pub(crate) fn write_safely(path: &str, text: &str, expect: caret::Stamp, between
     }
 }
 
+/// Writes `text` over the file at `path` itself, if it is as `expect` says: a program waits for that
+/// very file (`crontab -e` refuses another put in its place). Only then: a crash midway would leave
+/// the file cut short, which `write_safely` never does.
+fn write_in_place(path: &str, text: &str, expect: caret::Stamp) -> Saved {
+    let failed = |err: io::Error| Saved::Failed { why: err.to_string() };
+    match OpenOptions::new().write(true).open(path) {
+        Ok(file) => {
+            let now = file.metadata().ok().and_then(|meta| stamp_of(&meta));
+            if now != expect {
+                return Saved::Changed { stamp: now };
+            }
+            match file.set_len(0).and_then(|()| written(file, text)) {
+                Ok(stamp) => Saved::Written { stamp },
+                Err(err) => failed(err),
+            }
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Saved::Changed { stamp: None },
+        Err(err) => failed(err),
+    }
+}
+
 /// A free name beside `real` for its next version: `.name.ottospace-<pid>-<n>`.
 fn temporary(real: &Path) -> PathBuf {
     let name = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -191,11 +212,14 @@ pub(crate) fn edit_name(event: &KeyDownEvent) -> Option<String> {
 
 impl Workspace {
     /// `Effect::SaveFile`: `text` written to file `file` on a thread; `ViewerSaved` once done.
-    pub(crate) fn save_file(&mut self, file: &str, text: Arc<str>, save: u64, expect: caret::Stamp) {
+    pub(crate) fn save_file(&mut self, file: &str, text: Arc<str>, save: u64, expect: caret::Stamp, in_place: bool) {
         let (send, saving) = channel();
         let path = file.to_string();
         std::thread::spawn(move || {
-            let _ = send.send(write_safely(&path, &text, expect, || {}));
+            let _ = send.send(match in_place {
+                true => write_in_place(&path, &text, expect),
+                false => write_safely(&path, &text, expect, || {}),
+            });
             ottospace_mac::wake::post();
         });
         self.saves.push((file.to_string(), save, saving));
@@ -499,6 +523,19 @@ mod tests {
         assert_eq!(saved, Saved::Changed { stamp: stamp_now(&file) });
         assert_eq!(fs::read(&file).unwrap(), b"\xff\xfe");
         assert_eq!(fs::read_dir(&d.0).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_file_a_program_waits_for_is_the_same_file_after_a_save() {
+        use std::os::unix::fs::MetadataExt;
+        let d = dir("program");
+        let file = d.join("COMMIT_EDITMSG");
+        fs::write(&file, "a longer text than the new one").unwrap();
+        let (path, inode) = (file.to_str().unwrap(), fs::metadata(&file).unwrap().ino());
+        assert!(matches!(write_in_place(path, "new", stamp_now(&file)), Saved::Written { .. }));
+        assert_eq!((fs::read_to_string(&file).unwrap().as_str(), fs::metadata(&file).unwrap().ino()), ("new", inode));
+        assert!(matches!(write_in_place(path, "again", None), Saved::Changed { .. }));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "new");
     }
 
     #[test]

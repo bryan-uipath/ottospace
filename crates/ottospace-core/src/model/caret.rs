@@ -74,9 +74,11 @@ impl Model {
                 .is_some_and(|view| view.selectable() && ((view.select.is_some() && view.thread.is_none()) || tray))
     }
 
-    /// A foot (a comment's, a conflict's) covers the last rows of viewer `id`.
+    /// A foot (a comment's, a conflict's, a waiting program's) covers the last rows of viewer `id`.
     pub fn viewer_foot(&self, id: PaneId) -> bool {
-        self.comment_foot_shows(id) || self.viewer(id).is_some_and(|view| view.conflict.is_some())
+        self.comment_foot_shows(id)
+            || self.program_edit(id).is_some()
+            || self.viewer(id).is_some_and(|view| view.conflict.is_some())
     }
 
     /// The rows a move of the caret keeps from viewer `id`'s top and bottom edges: not under a

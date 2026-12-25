@@ -2728,6 +2728,11 @@ pub enum Action {
     ViewerEdit {
         pane: Option<PaneId>,
     },
+    /// A program in a terminal waits for the user to edit a file (`terminal_editor`): asked, done,
+    /// cancelled or gone.
+    ProgramEdit {
+        wait: program_edit::Step,
+    },
     /// The theme `of`'s file makes (`theme_vscode::read`), as asked (`Effect::ReadTheme`), or why none.
     ThemeRead {
         of: themes::Choice,
@@ -4952,6 +4957,7 @@ impl Action {
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
             | Action::Thread { .. }
+            | Action::ProgramEdit { .. }
             | Action::ViewerEdit { .. }
             | Action::BugPress { .. }
             | Action::BugDrag { .. }
@@ -5050,6 +5056,7 @@ impl Action {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::PaletteThemes => Some(Feature::Themes),
+            Action::ProgramEdit { .. } => Some(Feature::TerminalEditor),
             Action::PageOpen { page: web::Page::App { .. } } => Some(Feature::Apps),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
             Action::CityLayers { .. } => None,
@@ -6260,6 +6267,13 @@ pub enum Effect {
         text: std::sync::Arc<str>,
         save: u64,
         expect: crate::caret::Stamp,
+        /// A program waits for this very file (`program_edit`): written over, not swapped for a new one.
+        in_place: bool,
+    },
+    /// Program's wait `ticket` (`Step::Ask`) is over: answer it.
+    ProgramEdited {
+        ticket: u64,
+        end: program_edit::End,
     },
     /// The idea `file` was left with no words: remove it, only if it is empty still.
     IdeaDrop {
@@ -6904,6 +6918,7 @@ mod place_box;
 pub mod pr_comments;
 pub mod pr_post;
 mod profile_rules;
+pub mod program_edit;
 pub mod quick;
 pub mod quick_look;
 pub mod quit;
@@ -7706,6 +7721,9 @@ pub struct Model {
     settings_sent: Option<(TaskId, String)>,
     /// Each file viewer's view, by pane: one for each `Kind::File` pane (`settle_viewers`).
     pub viewers: std::collections::BTreeMap<PaneId, crate::viewer::Viewer>,
+    /// Programs in terminals that wait for the user to edit a file, one a viewer pane.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub program_edits: Vec<program_edit::ProgramEdit>,
     /// Each file's text the shell read and what editing it keeps, by its real path
     /// (`Viewer::file`), shared by every viewer on it: never in the state.
     #[serde(skip)]
@@ -8120,6 +8138,7 @@ impl Default for Model {
             // In this crate's tests every feature is on (a test of one that is off turns it off).
             features: if cfg!(test) { Features::all() } else { Features::default() },
             settings_pane: None,
+            program_edits: Vec::new(),
             settings_sent: None,
             cameras: city::Cameras::default(),
             city_card: None,
@@ -8450,6 +8469,12 @@ impl Model {
             // A file the user edits is theirs to change and save; what a save wrote, the shell's.
             Action::ViewerInput { .. } | Action::ViewerConflict { .. } | Action::ViewerComment { .. } => {
                 Some(editing::USERS_ALONE)
+            }
+            Action::ProgramEdit { wait: program_edit::Step::Done { .. } | program_edit::Step::Cancel { .. } } => {
+                Some(program_edit::USERS_ALONE)
+            }
+            Action::ProgramEdit { wait: program_edit::Step::Gone { .. } } if origin == Origin::Socket => {
+                Some(program_edit::SHELLS_ALONE)
             }
             Action::ViewerKey { key } if self.edit_keyed(key) => Some(editing::USERS_ALONE),
             Action::ViewerKey { key } | Action::ReviewKey { key } if self.tour_asks(key) => Some(tour::USERS_ALONE),
@@ -9657,6 +9682,7 @@ impl Model {
         // After the overlays: closing one gives the chat back the keyboard, which hides the transcript (seed 1559).
         self.settle_listen();
         // After the overlays: an opened sidebar's list takes the keyboard, a viewer's count goes.
+        self.settle_program_edits(&mut effects);
         self.settle_viewers(&mut effects);
         self.settle_folds(&mut effects);
         self.settle_rail();
@@ -12200,7 +12226,10 @@ impl Model {
                 self.viewer_input(input, at, effects);
                 self.editor_typed(effects);
             }
-            Action::ViewerSaved { file, save, saved } => self.viewer_saved(&file, save, saved, effects),
+            Action::ViewerSaved { file, save, saved } => {
+                self.viewer_saved(&file, save, saved, effects);
+                self.program_saved(effects);
+            }
             Action::ViewerRecovered { file, text, stamp } => self.viewer_recovered(&file, &text, stamp, effects),
             Action::ViewerConflict { pane, choice } => self.viewer_conflict(pane, choice, effects),
             Action::ViewerComment { pane, line } => self.viewer_comment(pane, line, effects),
@@ -12216,8 +12245,10 @@ impl Model {
                 } else if view.is_some_and(|view| view.rows() == 0) {
                     self.comments_emptied(pane);
                 }
+                self.program_read(pane, effects);
             }
             Action::ViewerEdit { pane } => self.viewer_edit(pane, effects),
+            Action::ProgramEdit { wait: step } => self.program_step(step, effects),
             Action::ViewerZoom { pane, step, fit } => self.viewer_zoom(pane, step, fit),
             Action::ViewerPan { pane, by } => self.viewer_pan(pane, by),
             Action::ViewerPlay { pane, play } => self.viewer_play(pane, play),
@@ -18919,6 +18950,7 @@ mod tests {
         Action::Thread { .. },
         Action::SetChanges { .. },
         Action::ViewerEdit { .. },
+        Action::ProgramEdit { .. },
         Action::SettingsRead { .. },
         Action::ThemeRead { .. },
         Action::ThemesListed { .. },
@@ -19676,6 +19708,7 @@ mod tests {
             Action::Thread { pane: 1, thread: 1, act: threads::ThreadAct::Fold },
             Action::SetChanges { root: "/w".into(), locals: None },
             Action::ViewerEdit { pane: None },
+            Action::ProgramEdit { wait: program_edit::Step::Done { pane: 1 } },
             Action::SettingsRead { text: "{}".into(), written: false },
             Action::ThemeRead { of: themes::Choice::File("a.json".into()), theme: Err("gone".into()) },
             Action::ThemesListed { themes: Vec::new() },
@@ -21182,6 +21215,7 @@ mod tests {
                     Action::ViewerInput { .. } | Action::ViewerConflict { .. } | Action::ViewerComment { .. } => {
                         Some(editing::USERS_ALONE)
                     }
+                    Action::ProgramEdit { wait: program_edit::Step::Done { .. } } => Some(program_edit::USERS_ALONE),
                     Action::ViewerKey { key } if m.edit_keyed(key) => Some(editing::USERS_ALONE),
                     Action::ViewerSaved { .. } | Action::ViewerRecovered { .. } if origin == Origin::Socket => {
                         Some(editing::SHELLS_ALONE)
@@ -32361,6 +32395,7 @@ mod tests {
                     Action::ViewerInput { .. } | Action::ViewerConflict { .. } | Action::ViewerComment { .. } => {
                         Some(editing::USERS_ALONE)
                     }
+                    Action::ProgramEdit { wait: program_edit::Step::Done { .. } } => Some(program_edit::USERS_ALONE),
                     Action::ViewerKey { key } if m.edit_keyed(key) => Some(editing::USERS_ALONE),
                     Action::ViewerSaved { .. } | Action::ViewerRecovered { .. } if origin == Origin::Socket => {
                         Some(editing::SHELLS_ALONE)

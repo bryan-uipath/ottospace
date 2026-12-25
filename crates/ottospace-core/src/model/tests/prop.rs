@@ -2791,6 +2791,23 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ViewerEdit { pane: g.rng.coin().then(|| g.file_pane()) },
     |g| {
+        use crate::model::program_edit::Step;
+        let waits: Vec<(u64, u32)> = g.m.program_edits.iter().map(|wait| (wait.ticket, wait.pane)).collect();
+        let (ticket, pane) = if waits.is_empty() { (g.rng.below(4) as u64, g.file_pane()) } else { g.rng.pick(&waits) };
+        let step = match g.rng.below(6) {
+            0 | 1 => Step::Done { pane },
+            2 => Step::Cancel { pane },
+            3 => Step::Gone { ticket },
+            _ => {
+                let terminals: Vec<u32> = g.m.panes.iter().filter(|p| p.kind == Kind::Terminal).map(|p| p.id).collect();
+                let terminal = if terminals.is_empty() { g.pane() } else { g.rng.pick(&terminals) };
+                let (ticket, path) = (g.rng.below(6) as u64, g.file_path());
+                Step::Ask { ticket, terminal, path, program: "git".into(), front: !g.rng.one_in(4) }
+            }
+        };
+        Action::ProgramEdit { wait: step }
+    },
+    |g| {
         use crate::viewer::ZoomStep;
         let step = match g.rng.below(5) {
             0 => ZoomStep::In,
@@ -4924,6 +4941,12 @@ fn check(m: &Model) -> Result<(), String> {
     check_models(m)?;
     check_needs(m)?;
     check_focus(m)?;
+    for wait in &m.program_edits {
+        let file = m.pane(wait.pane).is_some_and(|p| matches!(p.kind, Kind::File { .. }));
+        let shell = m.pane(wait.terminal).is_some_and(|p| p.kind == Kind::Terminal);
+        ensure!(file && shell, "a program waits on no viewer, or in no terminal: {wait:?}");
+        ensure!(m.program_edits.iter().filter(|w| w.pane == wait.pane).count() == 1, "two wait on {}", wait.pane);
+    }
     check_zoom(m)?;
     // Ask's panel holds the keyboard only while say anything listens: never under the Curtain or with ⌘↵ armed.
     let keys = m.ask_keys();
@@ -6524,7 +6547,7 @@ fn check_views(m: &Model) -> Result<(), String> {
         ensure!(!seen.contains(&&group.project), "project {:?} is two groups", group.project);
         seen.push(&group.project);
         let bar = group.bar;
-        let open = bar.needs_you + bar.running + bar.later;
+        let open = bar.needs_you + bar.running + bar.sleeping + bar.later;
         ensure!(bar.done == group.done, "the bar of {:?} counts {} done of {}", group.project, bar.done, group.done);
         // A routine's runs past its cap are counted, folded into the row after its fifth.
         let hidden: usize = group.rows.iter().filter_map(|r| r.fold.as_ref().filter(|f| !f.open)).map(|f| f.more).sum();
@@ -8888,6 +8911,12 @@ impl Run {
                     self.shell.visual = self.shell.visual.filter(|visual| *visual != pane.id);
                 }
                 // The user's editor on a viewer's file: in a terminal just opened beside it, by ⌃G or Edit.
+                // Each wait is answered once, and is over then.
+                Effect::ProgramEdited { ticket, .. } => {
+                    ensure!(!m.program_waits(*ticket), "{action:?} answered wait {ticket}, still on");
+                    let ends = |e: &&Effect| matches!(e, Effect::ProgramEdited { ticket: t, .. } if t == ticket);
+                    ensure!(effects.iter().filter(ends).count() == 1, "{action:?} answered wait {ticket} twice");
+                }
                 Effect::EditFile { pane, path } => {
                     let opened = effects.contains(&Effect::Opened(*pane));
                     let terminal = m.pane(*pane).is_some_and(|p| p.kind == Kind::Terminal);
@@ -8949,6 +8978,9 @@ impl Run {
                 Effect::SaveFile { file, text, .. } => {
                     let asked = matches!(&action, Action::ViewerKey { key } if key == "cmd-s")
                         || matches!(&action, Action::ViewerConflict { choice: crate::caret::Choice::Mine, .. });
+                    // Or by ⌘↵ on what a program waits for.
+                    let done = |step: &_| matches!(step, crate::model::program_edit::Step::Done { .. });
+                    let asked = asked || matches!(&action, Action::ProgramEdit { wait: step } if done(step));
                     let shows = !m.file_viewers(file).is_empty();
                     let same = m.buffers.get(file).is_some_and(|doc| doc.buffer.text() == &**text);
                     let idea = m.buffers.get(file).is_some_and(|doc| doc.idea);
@@ -9812,6 +9844,9 @@ impl Run {
                 Effect::Told { text } => {
                     let cloned = origin != Origin::Socket && matches!(action, Action::CloneDone { .. });
                     let back = origin != Origin::Socket && matches!(action, Action::ViewerRecovered { .. });
+                    // A program the user ran waits for them, its file opened out of their way.
+                    let waits = |step: &_| matches!(step, crate::model::program_edit::Step::Ask { .. });
+                    let back = back || matches!(&action, Action::ProgramEdit { wait: step } if waits(step));
                     // Where an ask moved, and what its answer did there.
                     let asked = (user
                         && matches!(
@@ -10823,6 +10858,7 @@ fn code(sent: &Envelope) -> String {
         ("dots", "Rect"),
         ("show", "Show"),
         ("step", "DayStep"),
+        ("wait", "crate::model::program_edit::Step"),
         ("caller", "crate::tasks::Caller"),
         ("pair", "crate::workers::PairStep"),
         ("failure", "Failure"),
@@ -16697,6 +16733,24 @@ fn a_workspace_made_as_another_goes_is_not_that_one() {
         Action::ComposeEnter.sent_by(Origin::User),
         Action::CloseTabAsked { index: None, running: vec![] }.sent_by(Origin::User),
         Action::RestoreTasks { tasks: vec![], floor: 7 }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A sleeping task is listed as an open one: the check left it out of its count (seed 293).
+#[test]
+fn a_sleeping_task_is_an_open_one_of_its_project() {
+    let assign = Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let wakes = Said::Wakes { slot: "cron".into(), at: 535653, reason: Text::new("made-up") };
+    let events =
+        vec![wakes, Said::TurnFinished { outcome: Outcome::Interrupted }, Said::PermissionClosed { ticket: 2 }];
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(1), events, at: 5000 }.sent_by(Origin::System),
     ])
     .unwrap();
 }

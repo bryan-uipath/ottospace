@@ -2486,7 +2486,8 @@ impl Workspace {
         let pane = div().absolute().size_full().when(opacity == 1., |d| d.bg(rgb(theme::BACKGROUND)));
         let ime = self.viewer_ime_canvas(id, cx);
         // A conflict asks over the comment foot.
-        let foot = self.conflict_foot(id, cx).or_else(|| self.comment_foot(id, cx));
+        let foot =
+            self.conflict_foot(id, cx).or_else(|| self.program_foot(id, cx)).or_else(|| self.comment_foot(id, cx));
         let motion = view.map(|view| self.motion_canvas(id, view));
         let front = self.front_bar(id, cx);
         let mode = self.vim_foot(id, foot.is_some());
@@ -3184,6 +3185,11 @@ impl Workspace {
                     shape["lines_rect"] = serde_json::json!(crate::rect(view.handle().bounds()));
                     // The gutter's +, and the conflict foot's Keep mine, Take theirs, Show diff.
                     shape["plus_rect"] = serde_json::json!(at(crate::Mark::ViewerPlus(id)));
+                    shape["program_rects"] = serde_json::json!(
+                        self.model
+                            .program_edit(id)
+                            .map(|_| { [at(crate::Mark::ProgramEdit(id, 0)), at(crate::Mark::ProgramEdit(id, 1))] })
+                    );
                     let conflict = self.model.viewer(id).is_some_and(|v| v.conflict.is_some());
                     shape["conflict_rects"] = match conflict {
                         true => serde_json::json!({

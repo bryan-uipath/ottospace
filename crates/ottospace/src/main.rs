@@ -168,6 +168,7 @@ mod picture;
 mod pop_ups;
 mod pr_threads;
 mod profile_rules;
+mod program_edit;
 mod progress;
 mod projects;
 mod prs;
@@ -1005,6 +1006,8 @@ enum Mark {
     /// A viewer's conflict foot's Keep mine (0), Take theirs (1), Show diff (2): a test run's
     /// `viewers[n].conflict_rects`.
     Conflict(PaneId, u8),
+    /// A waiting program's foot over its file: Done (0), Cancel (1): a test run's `viewers[n].program_rects`.
+    ProgramEdit(PaneId, u8),
     /// The gutter's + on a viewer's caret line (`diff_comments`): a test run's `plus_rect`.
     ViewerPlus(PaneId),
     /// The comment tray's Send (0), × (1) and Undo (2): a test run's `viewers[n].tray`.
@@ -1257,6 +1260,9 @@ struct Workspace {
     viewers: HashMap<PaneId, viewer::FileView>,
     /// Saves being written (`editing`): the file (real path), its save's id, and what the write did.
     saves: Vec<(String, u64, std::sync::mpsc::Receiver<ottospace_core::caret::Saved>)>,
+    /// Programs waiting for the user to edit a file, and the last one's ticket (`program_edit`).
+    program_waits: Vec<program_edit::Waiting>,
+    program_tickets: u64,
     /// Each web pane's page (`web`), Chromium started on the first.
     web: web::Pages,
     /// `quit_work` ran.
@@ -2012,6 +2018,7 @@ impl Workspace {
                     this.serve_remote(window, cx);
                     this.sync_viewers(window, cx);
                     this.sync_saves(window, cx);
+                    this.sync_program_waits(window, cx);
                     this.sync_unsaved(window, cx);
                     this.sync_tasks(cx);
                     // A grammar's query built aside: what was drawn plain or by the lexer, again.
@@ -2369,6 +2376,8 @@ impl Workspace {
             terminals: HashMap::new(),
             viewers: HashMap::new(),
             saves: Vec::new(),
+            program_waits: Vec::new(),
+            program_tickets: 0,
             web: web::Pages::default(),
             quit_done: false,
             relaunch: false,
@@ -2788,7 +2797,9 @@ impl Workspace {
         self.save_ideas(|this, action| {
             for effect in this.model.update(action.sent_by(Origin::System)) {
                 match effect {
-                    Effect::SaveFile { file, text, save, expect } => this.save_file(&file, text, save, expect),
+                    Effect::SaveFile { file, text, save, expect, in_place } => {
+                        this.save_file(&file, text, save, expect, in_place)
+                    }
                     Effect::IdeaDrop { file } => projects::drop_empty(Path::new(&file)),
                     _ => {}
                 }
@@ -3601,7 +3612,10 @@ impl Workspace {
                 }
                 Effect::DiffFolded { pane, was, held } => self.diff_folded(*pane, was, *held, cx),
                 Effect::IdeaDrop { file } => projects::drop_empty(Path::new(file)),
-                Effect::SaveFile { file, text, save, expect } => self.save_file(file, text.clone(), *save, *expect),
+                Effect::SaveFile { file, text, save, expect, in_place } => {
+                    self.save_file(file, text.clone(), *save, *expect, *in_place)
+                }
+                Effect::ProgramEdited { ticket, end } => self.program_edited(*ticket, *end),
                 Effect::ChooseFile { axis, new_tab } => self.choose_file(*axis, *new_tab, window, cx),
                 Effect::Clip { text } => self.copy_text(text.clone(), None, Verb::Copied, cx),
                 Effect::ListThemes => self.list_themes(window, cx),
@@ -5166,6 +5180,10 @@ impl Workspace {
                     });
                     let candidate = at.and_then(|at| self.candidate(at, None)).map(rect);
                     let _ = reply.send(serde_json::json!({ "ok": true, "candidate": candidate }).to_string());
+                    continue;
+                }
+                Request::EditWait { pane, path } => {
+                    self.edit_wait(pane, path, reply, client, window, cx);
                     continue;
                 }
                 Request::Wait { pane, pattern, timeout_ms } => {
@@ -12932,6 +12950,9 @@ impl Workspace {
                     this.dispatch(Action::TalkSendNow, this.input, window, cx);
                 } else if this.model.compose_keys() {
                     this.dispatch(Action::ComposeSubmit { open: true }, this.input, window, cx);
+                } else if let Some(pane) = this.model.program_done_takes() {
+                    let wait = ottospace_core::model::program_edit::Step::Done { pane };
+                    this.dispatch(Action::ProgramEdit { wait }, this.input, window, cx);
                 } else if this.model.comments_send_takes() {
                     this.dispatch(Action::DiffCommentsSend, this.input, window, cx);
                 } else if let Some(Action::TaskDone { id }) = this.model.done_key() {
@@ -13312,6 +13333,7 @@ impl Render for Workspace {
                     | Mark::ThreadTyped
                     | Mark::ThreadChip(_)
                     | Mark::Conflict(..)
+                    | Mark::ProgramEdit(..)
                     | Mark::ViewerPlus(_)
                     | Mark::AgentRow(_)
             )
@@ -13717,6 +13739,10 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).is_some_and(|a| a == "ctl") {
         ctl(&args[2..]);
+    }
+    // `$EDITOR` of a program in a terminal: waits for the user.
+    if args.get(1).is_some_and(|a| a == "edit") {
+        program_edit::main(&args[2..]);
     }
     // The MCP server of a task's agent: a client of the socket, as `ctl`, its pass kept.
     if args.get(1).is_some_and(|a| a == "mcp") {

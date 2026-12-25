@@ -542,6 +542,16 @@ impl Model {
         file.into_iter().for_each(|file| self.save_text(file, anyway, effects));
     }
 
+    /// ⌘S on viewer `id`, whatever has the keyboard: a waiting program's Done (`program_edit`).
+    pub(super) fn viewer_save(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
+        self.save(id, false, effects);
+    }
+
+    /// A save of viewer `id`'s file is on its way.
+    pub(super) fn viewer_saving(&self, id: PaneId) -> bool {
+        self.doc(id).is_some_and(|doc| doc.saving.is_some())
+    }
+
     fn save_text(&mut self, file: String, anyway: bool, effects: &mut Vec<Effect>) {
         let save = self.saves + 1;
         let Some(doc) = self.buffers.get_mut(&file) else { return };
@@ -553,7 +563,8 @@ impl Model {
         let expect = if anyway { doc.disk } else { doc.base };
         let text = Arc::from(doc.buffer.text());
         self.saves = save;
-        effects.push(Effect::SaveFile { file, text, save, expect });
+        let in_place = self.program_holds(&file);
+        effects.push(Effect::SaveFile { file, text, save, expect, in_place });
     }
 
     /// What the shell's write `save` of file `file` did.

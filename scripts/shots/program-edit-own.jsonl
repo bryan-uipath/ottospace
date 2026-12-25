@@ -1,0 +1,8 @@
+# The same git commit with the user's own editor, as without terminal_editor: vi over the terminal.
+{"env":{"OTTOSPACE_FEATURES":"terminal_editor","EDITOR":"vi","VISUAL":"","TMUX":"","GIT_EDITOR":"","OTTOSPACE_SHELL":"/bin/sh"}}
+{"cmd":"split"}
+{"cmd":"type","pane":1,"text":"unset GIT_EDITOR; PS1='$ '; mkdir -p {ROOT}/tides && cd {ROOT}/tides && git init -q -b main . && git config user.name Made-up && git config user.email made-up@example.com && echo 'high tide 04:12' > tides.txt && git add . ; clear\r"}
+{"settle":1500}
+{"cmd":"type","pane":1,"text":"git commit\r"}
+{"settle":2000}
+{"shot":"waiting"}
