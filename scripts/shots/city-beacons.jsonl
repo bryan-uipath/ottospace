@@ -1,0 +1,18 @@
+# An agent's beacon, move by move, for `--record`: reads, edits, a search, three sub-agents out and
+# back, a shell line, its reply, then waiting on the user.
+{"tree": "repos/app", "files": 120}
+{"history": "repos/app", "commits": 300}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"until": "repos_bar.0"}
+{"cmd": "task_new", "line": "fix the login loop >app"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:1", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"cmd": "open_space", "space": {"kind": "task", "id": 1}}
+{"until": "city.picture", "timeout_ms": 30000}
+{"record": "start"}
+{"until": "city.agents.0.needs", "is": true, "timeout_ms": 60000}
+{"sleep_ms": 2500}
+{"record": "stop"}
+{"shot": "needs"}

@@ -230,6 +230,16 @@ impl Window {
         value.is_some_and(|minimized| minimized.as_bool())
     }
 
+    /// True if the window is in a full-screen Space of its own.
+    pub fn full_screen(&self) -> bool {
+        let value = copy_attr(&self.element, "AXFullScreen").and_then(|v| v.downcast::<CFBoolean>().ok());
+        value.is_some_and(|full| full.as_bool())
+    }
+
+    pub fn leave_full_screen(&self) {
+        let _ = write_attr(&self.element, "AXFullScreen", CFBoolean::new(false));
+    }
+
     pub fn set_size(&self, mut size: CGSize) -> Result<(), AXError> {
         write_value(&self.element, "AXSize", AXValueType::CGSize, &mut size)
     }
@@ -286,10 +296,24 @@ impl Window {
     /// `AXIdentifier` as read now: `Some(None)` when the window has none (no value, unsupported or
     /// empty), `None` when the app gave no answer (a timeout, an error).
     pub fn identifier_read(&self) -> Option<Option<String>> {
-        match copy_attr_or(&self.element, "AXIdentifier") {
+        self.text_read("AXIdentifier")
+    }
+
+    /// Its title, as `identifier_read`: no answer is not no title.
+    pub fn title_read(&self) -> Option<Option<String>> {
+        self.text_read("AXTitle")
+    }
+
+    /// Its subrole, as `identifier_read`.
+    pub fn subrole_read(&self) -> Option<Option<String>> {
+        self.text_read("AXSubrole")
+    }
+
+    fn text_read(&self, name: &str) -> Option<Option<String>> {
+        match copy_attr_or(&self.element, name) {
             Ok(value) => {
-                let id = value.and_then(|value| value.downcast::<CFString>().ok()).map(|id| id.to_string());
-                Some(id.filter(|id| !id.is_empty()))
+                let text = value.and_then(|value| value.downcast::<CFString>().ok()).map(|text| text.to_string());
+                Some(text.filter(|text| !text.is_empty()))
             }
             Err(AXError::NoValue | AXError::AttributeUnsupported) => Some(None),
             Err(_) => None,

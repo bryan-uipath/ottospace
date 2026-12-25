@@ -11,12 +11,13 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, BoxShadow, CursorStyle, Div, ElementId, FontWeight, HighlightStyle, Hsla, Refineable, Rgba,
-    SharedString, Stateful, StyleRefinement, StyledText, Svg, black, canvas, div, point, prelude::*, px, rgb, svg,
+    SharedString, Stateful, StyleRefinement, StyledText, Svg, canvas, div, point, prelude::*, px, svg,
     transparent_black,
 };
 use ottospace_core::features::Stage;
 use ottospace_core::{Axis, notice, theme};
 
+use crate::look::rgb;
 use crate::{PANE_HEADER, RAIL_CELL, ROW, cut_text};
 
 /// A control's state. `Rest` is live: hover and press show as the pointer makes them. `Hover`
@@ -115,7 +116,7 @@ pub(crate) fn button(id: impl Into<ElementId>, kind: Button, state: State) -> St
     };
     let d = match kind {
         Button::Primary(text) => {
-            let d = label(d, text).bg(rgb(theme::PRIMARY)).text_color(rgb(theme::BACKGROUND));
+            let d = label(d, text).bg(rgb(theme::PRIMARY)).text_color(rgb(theme::ON_ACCENT));
             states(d.font_weight(FontWeight::SEMIBOLD), state, |s| s.opacity(0.9), Some(|s| s.opacity(0.8)))
         }
         Button::Secondary(text) => {
@@ -134,7 +135,7 @@ pub(crate) fn button(id: impl Into<ElementId>, kind: Button, state: State) -> St
         }
         Button::Danger(text) => states(label(d, text).text_color(rgb(theme::CONFIRM)), state, fill, Some(held)),
         Button::DangerPrimary(text) => {
-            let d = label(d, text).bg(rgb(theme::CONFIRM)).text_color(rgb(theme::BACKGROUND));
+            let d = label(d, text).bg(rgb(theme::CONFIRM)).text_color(rgb(theme::ON_ACCENT));
             states(d.font_weight(FontWeight::SEMIBOLD), state, |s| s.opacity(0.9), Some(|s| s.opacity(0.8)))
         }
     };
@@ -145,7 +146,7 @@ pub(crate) fn button(id: impl Into<ElementId>, kind: Button, state: State) -> St
 /// bar's mode in the mode's accent.
 pub(crate) enum Pill {
     Key { lit: bool, small: bool },
-    Mode(u32),
+    Mode(theme::Token),
 }
 
 pub(crate) fn pill(text: impl Into<SharedString>, kind: Pill) -> Div {
@@ -178,7 +179,7 @@ pub(crate) fn pill(text: impl Into<SharedString>, kind: Pill) -> Div {
             .px(px(theme::SPACE_2))
             .rounded(px(theme::RADIUS_SM))
             .bg(rgb(accent))
-            .text_color(rgb(theme::BACKGROUND))
+            .text_color(rgb(theme::ON_ACCENT))
             .child(text.into()),
     }
 }
@@ -187,7 +188,7 @@ pub(crate) fn pill(text: impl Into<SharedString>, kind: Pill) -> Div {
 /// close shadow under its edge and a deep wide one under the whole.
 pub(crate) fn lifted(d: Div) -> Div {
     let layer = |opacity: f32, y: f32, blur: f32| BoxShadow {
-        color: black().opacity(opacity),
+        color: crate::look::veil().opacity(opacity),
         offset: point(px(0.), px(y)),
         blur_radius: px(blur),
         spread_radius: px(0.),
@@ -196,7 +197,7 @@ pub(crate) fn lifted(d: Div) -> Div {
         .rounded(px(crate::dialog::RADIUS))
         .bg(rgb(theme::RAISED))
         .border_1()
-        .border_color(Hsla::white().opacity(0.07))
+        .border_color(crate::look::sheen().opacity(0.07))
         .shadow(vec![layer(0.5, 1., 2.), layer(0.3, 8., 16.), layer(0.45, 28., 72.)])
 }
 
@@ -206,8 +207,8 @@ pub(crate) fn well(d: Div) -> Div {
     let shade = div().absolute().top_0().left_0().right_0().h(px(3.)).rounded_t(px(crate::dialog::INNER_RADIUS)).bg(
         gpui::linear_gradient(
             180.,
-            gpui::linear_color_stop(black().opacity(0.35), 0.),
-            gpui::linear_color_stop(black().opacity(0.), 1.),
+            gpui::linear_color_stop(crate::look::veil().opacity(0.35), 0.),
+            gpui::linear_color_stop(crate::look::veil().opacity(0.), 1.),
         ),
     );
     d.relative()
@@ -218,39 +219,8 @@ pub(crate) fn well(d: Div) -> Div {
         .child(shade)
 }
 
-/// A picker in the new-task box's edge: what is chosen (`@claude`, `>app · main`), ▾. One line:
-/// a long one is cut with … ; `open` while its list shows. The caller adds its click and its list.
-pub(crate) fn picker(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    accent: u32,
-    open: bool,
-) -> Stateful<Div> {
-    let d = div()
-        .id(id)
-        .relative()
-        .flex()
-        .flex_shrink()
-        .min_w(px(48.))
-        .max_w(px(220.))
-        .items_center()
-        .gap(px(theme::SPACE_1))
-        .h(px(theme::CONTROL))
-        .px(px(theme::SPACE_2))
-        .rounded(px(theme::RADIUS_SM))
-        .bg(rgb(if open { theme::BORDER_STRONG } else { theme::SELECTED }))
-        .text_size(px(theme::TEXT_XS))
-        .text_color(rgb(theme::TEXT))
-        .whitespace_nowrap()
-        .cursor_pointer()
-        .child(div().min_w_0().truncate().text_color(rgb(accent)).child(label.into()))
-        .child(div().flex_none().text_color(rgb(theme::MUTED)).child("▾"));
-    states(d, State::Rest, |s| s.bg(rgb(theme::BORDER_STRONG)), None)
-}
-
-/// An attachment in the new-task box (a meeting, the workspace in front, a folder): its label in a
-/// quiet fill, `accent` its text's colour (none: the text's). The caller adds its × and click.
-pub(crate) fn chip(text: impl Into<SharedString>, accent: Option<u32>) -> Div {
+/// A small label in a quiet fill, `accent` its text's colour (none: the text's).
+pub(crate) fn chip(text: impl Into<SharedString>, accent: Option<theme::Token>) -> Div {
     div()
         .flex()
         .flex_none()
@@ -428,7 +398,12 @@ pub(crate) enum Side {
 /// A rail cell, as wide as its rail. `open`: it shows in the panel beside it, raised in the
 /// panel's background with an accent bar (this colour) at the window's edge and no line toward
 /// the panel: one piece with it. Not open: the line toward the panel, and hover fills it.
-pub(crate) fn rail_cell(id: impl Into<ElementId>, side: Side, open: Option<u32>, state: State) -> Stateful<Div> {
+pub(crate) fn rail_cell(
+    id: impl Into<ElementId>,
+    side: Side,
+    open: Option<theme::Token>,
+    state: State,
+) -> Stateful<Div> {
     let d = div().id(id).relative().flex_none().w_full().h(px(RAIL_CELL)).flex().items_center().justify_center();
     let d = d.cursor_pointer();
     let d = match open {
@@ -446,9 +421,9 @@ pub(crate) fn rail_cell(id: impl Into<ElementId>, side: Side, open: Option<u32>,
 
 /// An open rail cell, raised: the panel's background, a soft shadow below it, and an accent bar
 /// at the window's edge. No line or shadow above: every cell reads as the first one does.
-fn raised(cell: Stateful<Div>, accent: u32, side: Side) -> Stateful<Div> {
+fn raised(cell: Stateful<Div>, accent: theme::Token, side: Side) -> Stateful<Div> {
     let shadow = BoxShadow {
-        color: black().opacity(0.85),
+        color: crate::look::veil().opacity(0.85),
         offset: point(px(0.), px(7.)),
         blur_radius: px(9.),
         spread_radius: px(-6.),
@@ -486,29 +461,43 @@ pub(crate) fn tooltip(text: SharedString, tip: Tip) -> Div {
         .child(text)
 }
 
-/// A notice's line in its level's colours (a toast card's): the level's glyph, then `text`; the
-/// caller adds what it offers and ×. An error's `!` sits in a filled circle: no cross
-/// beside the text that could read as the ×.
+/// A notice's line (a toast card's): a neutral card, its left edge and glyph in the level's colour,
+/// then `text`; the caller adds what it offers and ×. An error's `!` sits in a filled circle: no
+/// cross beside the text that could read as the ×.
 pub(crate) fn notice_line(level: notice::Level, glyph: &'static str, text: impl IntoElement) -> Div {
-    let (background, ink) = theme::notice(level);
-    let mark = div().flex_none().child(glyph);
-    let mark = match level {
+    notice_frame(level).items_center().gap(px(theme::SPACE_2)).child(notice_mark(level, glyph)).child(text)
+}
+
+/// A notice's glyph in its level's colour.
+pub(crate) fn notice_mark(level: notice::Level, glyph: &'static str) -> Div {
+    let ink = rgb(theme::notice(level));
+    let mark = div().flex_none().text_color(ink).child(glyph);
+    match level {
         notice::Level::Error => {
             let round = mark.size(px(13.)).rounded_full().flex().items_center().justify_center();
-            round.bg(rgb(ink)).text_color(rgb(background)).font_weight(FontWeight::BOLD)
+            round.bg(ink).text_color(rgb(theme::RAISED)).font_weight(FontWeight::BOLD)
         }
         _ => mark,
-    };
+    }
+}
+
+/// A notice's neutral card, its left edge in the level's colour.
+pub(crate) fn notice_frame(level: notice::Level) -> Div {
+    // An element has one border colour, so the edge is another over it, as round, its left border alone.
+    let edge = div().absolute().left_0().top(px(-1.)).bottom(px(-1.)).right(px(-1.));
+    let edge = edge.rounded(px(theme::RADIUS_MD)).border_l(px(3.)).border_color(rgb(theme::notice(level)));
     div()
+        .relative()
+        .rounded(px(theme::RADIUS_MD))
+        .border_1()
+        .border_l_0()
+        .border_color(rgb(theme::BORDER_STRONG))
         .px(px(theme::SPACE_3))
         .flex()
-        .items_center()
-        .gap(px(theme::SPACE_2))
-        .bg(rgb(background))
+        .bg(rgb(theme::RAISED))
         .text_size(px(theme::TEXT_XS))
-        .text_color(rgb(ink))
-        .child(mark)
-        .child(text)
+        .text_color(rgb(theme::TEXT))
+        .child(edge)
 }
 
 /// How far across a divider its grab reaches: a pane's border and padding on each side (3 points),
@@ -542,6 +531,8 @@ pub(crate) fn divider(id: impl Into<ElementId>, axis: Axis, state: State) -> Sta
 /// One pass of `shimmer`'s band across its line; a frame each `SWEEP_FRAME` meanwhile.
 pub(crate) const SWEEP_MS: u64 = 2_400;
 const SWEEP_FRAME: Duration = Duration::from_millis(40);
+/// A breathing dot's frame: 15 a second is smooth for so slow a fade.
+const BREATH_FRAME: Duration = Duration::from_millis(66);
 /// The band's half width, in letters, and the steps of its brightness.
 const BAND: f32 = 5.;
 const STEPS: f32 = 6.;
@@ -577,8 +568,13 @@ pub(crate) fn shimmer(text: impl Into<SharedString>, phase: Option<f32>) -> Styl
     StyledText::new(text).with_highlights(runs)
 }
 
-/// Keeps the shimmers on show moving: a frame each `SWEEP_FRAME` while one is drawn, none once
-/// none is. View state; `frames` is the state's `counts.shimmer_frames` (test runs).
+/// A breathing mark's opacity at `phase` (0 to 1, one breath): 1 to 0.4 and back.
+pub(crate) fn breath(phase: f32) -> f32 {
+    0.7 + 0.3 * (phase * std::f32::consts::TAU).cos()
+}
+
+/// Keeps the shimmers, or the waiting dots, on show moving: frames while one is drawn, none once
+/// none is. View state; `frames` is its count in the state (`counts`, test runs).
 #[derive(Default)]
 pub(crate) struct Sweep {
     asked: Rc<Cell<bool>>,
@@ -589,6 +585,15 @@ impl Sweep {
     /// Where the band is now, and an element to draw beside it that asks for the next frame
     /// when painted. None under Reduce Motion (`calm`): still, and no frame.
     pub(crate) fn now(&self, calm: bool) -> Option<(f32, AnyElement)> {
+        self.every(SWEEP_FRAME, calm)
+    }
+
+    /// `now` for a waiting dot: its opacity (`breath`), on fewer frames, as a wait may last hours.
+    pub(crate) fn breath(&self, calm: bool) -> Option<(f32, AnyElement)> {
+        self.every(BREATH_FRAME, calm).map(|(phase, next)| (breath(phase), next))
+    }
+
+    fn every(&self, frame: Duration, calm: bool) -> Option<(f32, AnyElement)> {
         if calm {
             return None;
         }
@@ -606,7 +611,7 @@ impl Sweep {
                 let view = window.current_view();
                 window
                     .spawn(cx, async move |cx| {
-                        cx.background_executor().timer(SWEEP_FRAME).await;
+                        cx.background_executor().timer(frame).await;
                         asked.set(false);
                         let _ = cx.update(|_, cx| cx.notify(view));
                     })

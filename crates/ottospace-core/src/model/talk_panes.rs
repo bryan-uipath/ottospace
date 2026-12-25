@@ -11,6 +11,8 @@ use crate::transcript::{Transcript, View};
 impl Model {
     /// The pane of the tab on show holding `subject`'s conversation, kept behind or not.
     pub fn talk_pane(&self, subject: &Subject) -> Option<PaneId> {
+        // A call's tab is in its task's.
+        let subject = &self.hosted(subject);
         let holds = |id: &PaneId| matches!(self.pane(*id).map(|p| &p.kind), Some(Kind::Conversation { subject: s }) if s == subject);
         self.with_stacked(self.leaves_of(self.active)).into_iter().find(holds)
     }
@@ -157,10 +159,13 @@ impl Model {
     }
 
     /// `city_beside_task`: a city pane right of new task conversation pane `id`, unless its tab
-    /// shows one, a live window is on show, or there is no checkout to draw. The caller sets the focus after.
+    /// shows one, the side rail does, a live window is on show, or there is no checkout to draw. The caller sets the focus after.
     fn city_beside(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
         // Not while a live window is on show: the conversation waits behind it, and the city would split it.
-        let shown = self.city_beside_task && self.live.is_none() && !self.city_pane_shown();
+        let shown = self.city_beside_task
+            && self.live.is_none()
+            && !self.city_pane_shown()
+            && self.side_rail_code_frame().is_none();
         if !shown || self.empty_folder(super::city::At::Pane(id)).is_none() {
             return;
         }
@@ -192,6 +197,15 @@ impl Model {
     fn focus_talk_pane(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
         self.leave_visual(effects);
         self.focused = Some(id);
+    }
+
+    /// The user opened `subject`'s conversation: its pane, if kept behind another, comes to the front.
+    pub(crate) fn show_talk_pane(&mut self, subject: &Subject, effects: &mut Vec<Effect>) {
+        let behind = self.talk_pane(subject).filter(|id| !self.shown_panes().contains(id));
+        if let Some(id) = behind.filter(|_| self.by_user && self.live.is_none()) {
+            self.reveal(id, effects);
+            self.focus_talk_pane(id, effects);
+        }
     }
 
     /// A conversation's pane closed: the conversation is collapsed, its agent goes on. Its row,
@@ -229,7 +243,13 @@ impl Model {
         }
         // Its conversation is the space's: in front, or a session looked at over it.
         match &subject {
-            Subject::Task(task) => self.set_front(*task),
+            // One snoozed, its pane left open, is opened again by it. A done one stays put away.
+            Subject::Task(task) => {
+                if self.snoozed(*task) {
+                    self.finish.away.retain(|id| id != task);
+                }
+                self.set_front(*task);
+            }
             Subject::Session { .. } if Owner::of(&subject) != *self.space() => {
                 self.glance = Some((self.space().clone(), subject.clone()));
             }

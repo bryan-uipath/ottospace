@@ -59,6 +59,12 @@ pub fn by_line(text: &str, marks: &[Mark]) -> Vec<Vec<Mark>> {
     out
 }
 
+/// `marks` of a line as its text from byte `start` has them: a wrapped line's next row.
+pub fn from(marks: Vec<Mark>, start: usize) -> Vec<Mark> {
+    let shifted = |(run, token): Mark| (run.start.saturating_sub(start)..run.end.saturating_sub(start), token);
+    marks.into_iter().map(shifted).filter(|(run, _)| !run.is_empty()).collect()
+}
+
 /// `marks` (of a line, in order) cut to `shown`, what is drawn of it: each end snapped down to a
 /// character of `shown`, a run left empty dropped. Never a range that would split a character.
 pub fn within(marks: &[Mark], shown: &str) -> Vec<Mark> {
@@ -80,18 +86,20 @@ pub fn within(marks: &[Mark], shown: &str) -> Vec<Mark> {
 }
 
 /// A token's colour, from the theme's hues.
-pub fn colour(token: Token) -> u32 {
+pub fn colour(token: Token) -> theme::Token {
     match token {
-        Token::Keyword => theme::VISUAL,
-        Token::Type => theme::INSPECT,
-        Token::String | Token::Added => theme::PICK,
-        Token::Number => theme::APP,
-        Token::Comment => theme::MUTED,
-        Token::Key => theme::PRIMARY,
-        Token::Function => theme::SNEAK,
-        Token::Punctuation => theme::CODE_PUNCTUATION,
-        Token::Removed => theme::ERROR,
-        Token::Hunk => theme::MARK,
+        Token::Keyword => theme::Token::SyntaxKeyword,
+        Token::Type => theme::Token::SyntaxType,
+        Token::String => theme::Token::SyntaxString,
+        Token::Added => theme::ADDED,
+        Token::Number => theme::Token::SyntaxNumber,
+        Token::Comment => theme::Token::SyntaxComment,
+        Token::Key => theme::Token::SyntaxKey,
+        Token::Function => theme::Token::SyntaxFunction,
+        // A step under `TEXT`, above comments.
+        Token::Punctuation => theme::Token::SyntaxPunctuation,
+        Token::Removed => theme::REMOVED,
+        Token::Hunk => theme::Token::SyntaxHunk,
     }
 }
 

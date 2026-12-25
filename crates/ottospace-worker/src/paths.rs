@@ -7,29 +7,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use ottospace_core::escape::unescaped;
-
-/// `path` with its links resolved, as text: it exists. Windows' `\\?\C:\x` is `C:\x`.
-pub(crate) fn real(path: &Path) -> Option<String> {
-    let found = std::fs::canonicalize(path).ok()?;
-    plain(found.to_str()?)
-}
-
-/// A canonical path as a plain one: on Windows without its `\\?\` (a disk's) or `\\?\UNC\` (a
-/// share's); any other verbatim or device path is refused.
-#[cfg(windows)]
-fn plain(path: &str) -> Option<String> {
-    if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
-        return Some(format!(r"\\{share}"));
-    }
-    let disk = path.strip_prefix(r"\\?\")?;
-    let b = disk.as_bytes();
-    (b.len() >= 3 && b[0].is_ascii_alphabetic() && &b[1..3] == br":\").then(|| disk.to_string())
-}
-
-#[cfg(unix)]
-fn plain(path: &str) -> Option<String> {
-    Some(path.to_string())
-}
+use ottospace_moves::disk::real;
 
 /// Windows: whether `path` may reach the filesystem at all, by its text alone: a local disk's
 /// absolute path (no share, so no SMB to another host; no verbatim or device path), every name as
@@ -193,8 +171,8 @@ pub(crate) fn canonical(cwd: &str, path: &str) -> Option<String> {
     let mut existing = full.clone();
     let mut rest: Vec<std::ffi::OsString> = Vec::new();
     let base = loop {
-        if let Ok(found) = std::fs::canonicalize(&existing) {
-            break PathBuf::from(plain(found.to_str()?)?);
+        if let Some(found) = real(&existing) {
+            break PathBuf::from(found);
         }
         // There but not resolvable: a dangling link, which a write would follow out.
         if std::fs::symlink_metadata(&existing).is_ok() {
@@ -363,28 +341,11 @@ fn pattern_ok(pattern: &str) -> bool {
     })
 }
 
-/// Runner settings and instructions a job could rewrite to widen what its next run may do:
-/// `.claude/`, `.codex/`, `.mcp.json`, `CLAUDE.md`, `AGENTS.md`, `.git/` (hooks), at any depth.
+/// Runner settings and instructions a job could rewrite to widen what its next run may do, at any depth.
 pub(crate) fn runner_config(folder: &str, path: &str) -> bool {
     let Ok(rel) = Path::new(path).strip_prefix(folder) else { return false };
     rel.components().any(|c| match c {
-        Component::Normal(name) => {
-            // Folded as a case-insensitive disk may: `ſ` is `s` (APFS, NTFS), `ı` is `i` (NTFS),
-            // so `.mcp.jſon` is `.mcp.json`.
-            let name: String = name
-                .to_string_lossy()
-                .chars()
-                .map(|c| match c {
-                    'ſ' => 's',
-                    'ı' => 'i',
-                    '\u{212A}' => 'k',
-                    c => c.to_ascii_lowercase(),
-                })
-                .collect();
-            matches!(name.as_str(), ".claude" | ".codex" | ".git" | ".mcp.json" | "agents.md")
-                || name.starts_with("claude.") && name.ends_with(".md")
-                || name == "claude.md"
-        }
+        Component::Normal(name) => ottospace_core::paths::runner_config(&name.to_string_lossy()),
         _ => false,
     })
 }
@@ -645,6 +606,8 @@ mod tests {
             "/w/.mcp.json",
             "/w/CLAUDE.md",
             "/w/a/AGENTS.md",
+            "/w/AGENTS.override.md",
+            "/w/.agents/skills/x/SKILL.md",
             "/w/.git/hooks/pre-commit",
             "/w/CLAUDE.local.md",
         ] {

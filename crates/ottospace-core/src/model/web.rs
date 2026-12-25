@@ -63,6 +63,8 @@ pub enum RendererEnd {
     OutOfMemory,
     /// Never started.
     NotLaunched,
+    /// It runs, or never opened, and has drawn nothing for too long.
+    Silent,
     /// Any other end Chromium names: its code.
     Other(i32),
 }
@@ -96,7 +98,11 @@ impl PageStop {
 
     /// `webrtc` or `crashed`: for the state and the event log.
     pub fn kind(self) -> &'static str {
-        if self.webrtc() { "webrtc" } else { "crashed" }
+        match self.end {
+            _ if self.webrtc() => "webrtc",
+            RendererEnd::Silent => "silent",
+            _ => "crashed",
+        }
     }
 
     /// Reload is offered after a crash, never after the WebRTC stop: it would stop again, every time.
@@ -106,13 +112,19 @@ impl PageStop {
 
     /// The page's headline.
     pub fn title(self) -> &'static str {
-        if self.webrtc() { "Stopped for safety" } else { "This page crashed" }
+        match self.end {
+            _ if self.webrtc() => "Stopped for safety",
+            RendererEnd::Silent => "This page is not answering",
+            _ => "This page crashed",
+        }
     }
 
     /// What it means, in a sentence.
     pub fn summary(self) -> &'static str {
         if self.webrtc() {
             "WebRTC couldn't be removed from this page, so it wasn't run."
+        } else if self.end == RendererEnd::Silent {
+            "It has not drawn the conversation, which goes on. Reload opens it again."
         } else {
             "Its renderer ended while the page was open. Reload opens it again."
         }
@@ -129,6 +141,7 @@ impl PageStop {
             RendererEnd::Crashed(signal) => format!("Renderer crashed (signal {signal})"),
             RendererEnd::OutOfMemory => "Renderer ran out of memory".into(),
             RendererEnd::NotLaunched => "Renderer never started".into(),
+            RendererEnd::Silent => "No frame from its renderer in 10 s".into(),
             RendererEnd::Other(code) => format!("Renderer ended (code {code})"),
         }
     }
@@ -405,9 +418,17 @@ impl Model {
             return;
         }
         let kind = Kind::Web { url, profile };
+        if let Some(id) = self.open_beside_talk(task, kind, effects) {
+            self.agent.opened.insert(id, task);
+        }
+    }
+
+    /// A pane of `kind` a task's agent asked for, in its workspace (`owner_place`), never taking the
+    /// keyboard; `None`: its workspace is gone.
+    pub(super) fn open_beside_talk(&mut self, task: TaskId, kind: Kind, effects: &mut Vec<Effect>) -> Option<PaneId> {
         let right = crate::layout::Axis::Right;
-        let id = match self.owner_place(task, None) {
-            None => return,
+        Some(match self.owner_place(task, None) {
+            None => return None,
             Some(super::spaces::Place::Behind(at, from)) => {
                 self.open_in_background(at, kind, right, from, false, effects)
             }
@@ -427,8 +448,7 @@ impl Model {
                 effects.push(Effect::Opened(id));
                 id
             }
-        };
-        self.agent.opened.insert(id, task);
+        })
     }
 
     /// The user's choice of web pane `pane`'s profile (none: the default); a name only as

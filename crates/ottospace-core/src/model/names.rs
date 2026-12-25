@@ -227,6 +227,7 @@ impl Model {
         self.briefs.push((id, item, Some(brief)));
         // A new brief comes open, even one the user folded before: it is what they come back to.
         self.briefs_folded.retain(|folded| *folded != id);
+        self.old_proof_open.retain(|open| *open != id);
         self.briefs_before.retain(|(task, _, _)| *task != id);
         self.brief_read.retain(|(task, _)| *task != id);
         self.brief_read.push((id, self.now));
@@ -305,11 +306,24 @@ impl Model {
     /// The user's `act` on task `id`'s summary row.
     pub(super) fn brief_act(&mut self, id: TaskId, act: crate::summary::Act, effects: &mut Vec<Effect>) {
         use crate::summary::{Act, Row};
-        // The shelf's own: drawn with the brief, its piece opens while on it.
+        // The shelf's own: drawn with the brief, its piece opens while on it, an older code's too.
         if let Act::Proof(n) = act {
-            let shelf = self.evidence.statuses(id).map(|pieces| crate::evidence::shelf(&pieces));
-            if shelf.is_some_and(|shelf| shelf.shows(n)) {
+            if self.evidence.statuses(id).is_some_and(|pieces| crate::evidence::on_brief(&pieces, n)) {
                 effects.push(Effect::OpenEvidence { task: id, n });
+            }
+            return;
+        }
+        if act == Act::OldProof {
+            match self.old_proof_open.iter().position(|open| *open == id) {
+                Some(at) => drop(self.old_proof_open.remove(at)),
+                None if self
+                    .evidence
+                    .statuses(id)
+                    .is_some_and(|pieces| !crate::evidence::stale(&pieces).is_empty()) =>
+                {
+                    self.old_proof_open.push(id)
+                }
+                None => {}
             }
             return;
         }
@@ -343,7 +357,7 @@ impl Model {
                 }
             }
             Act::Take(which) => self.suggestion_take(id, which),
-            Act::Proof(_) => {}
+            Act::Proof(_) | Act::OldProof => {}
         }
     }
 

@@ -4,8 +4,8 @@ Status: decided by the owner 2026-12-06; shipped behind the flag `web_conversati
 Mockup: `ottospace-conversation.html` (the conversation design pass), sections 1 to 5.
 
 The conversation drawer is drawn by Chromium (the web build's CEF, `web.rs`), from a page bundled
-in the app. The terminal, the explorer and the editor stay native. The lite build (no Chromium)
-keeps the native drawer; it is removed later, not by this work.
+in the app. The terminal, the explorer and the editor stay native. The lite build and its
+native transcript are gone (#1062).
 
 Why: the mockup's look (phosphor glows, the shimmer, scanlines, raised cards, the composer's glow
 ring and its glowing block caret) is CSS. Native GPUI drew none of it, and each would be a renderer
@@ -76,11 +76,12 @@ of its own.
 - Links open only through the native link rules (`open_link`): the page names a link by index.
 - Only the user's input reaches the page; a socket client's events do not.
 
-## The lite build
+## Without Chromium
 
-No Chromium: `chat_page_on()` is false, the native drawer draws as today. Without Chromium
-(lite, or the web build with Chromium not started) nothing changes
-(`web_conversation_without_chromium_keeps_the_native_drawer`).
+There is no native conversation (#1062). Where Chromium did not start, or its page stopped, its place
+says why, with Relaunch or Reload where it may help, and whether a request waits. The header stays,
+native: Terminal is the way out. No key answers a request, or types or sends a message, that nothing
+draws (`chat_key`).
 
 ## Decided (Bryan, 2026-12-06)
 
@@ -149,10 +150,12 @@ No Chromium: `chat_page_on()` is false, the native drawer draws as today. Withou
   Answered (each question's answer), or Withdrawn; a question declined is a notice. One the agent
   took back while its turn runs is drawn stale (dashed, dim, one line),
   a Withdrawn row at the turn's end.
-- The page has no btw: it is native only, behind `side_questions`.
+- The page has no btw button: ⌘⇧K opens the native column, behind `side_questions`.
 - **No flash of the native drawer:** until the page drew the first push after it loaded
-  (`Sent::shown`) its ground covers it; the native drawer only if it has not within `COVER_WAIT`
-  (1 s: a page stuck or slow). Before, the native drawer drew at once, then the page (#235).
+  (`Sent::shown`) its ground covers it, also while the page itself loads; past `COVER_WAIT` (1 s) the
+  cover has the header (Terminal is the way out) and says it is loading (`chat_cover`). Past
+  `SILENT_WAIT` (10 s) it counts as stopped (`RendererEnd::Silent`): Reload. Under the cover a waiting card takes no key: nobody saw it. Before, the
+  native drawer drew at once, then the page (#235), and after #952 still while the page loaded.
 - **Measured** (`drawer.page.echo`, `drawer.page.frames`, test runs only), 1024x674, 2026-12-06:
   a key's echo in release, page p50 24 ms, p95 30 ms; native p50 7 ms, p95 13 ms (dev build: page
   21–23 / 26–28, native 1–5 / 7–8). Native is timed to its render, the page to the first GPUI frame
@@ -177,7 +180,7 @@ Mockup §7 (`ottospace-conversation.html`): running, needs you, done, collapsed;
   Reduce Motion), coalesced while one plays. ⇤ and ⇥ only in the side drawer.
 - **Clicks** are `Ask::Head(id)`, checked against what the header shows (`head_control`).
 - The native header and context dot are not drawn while the page's header shows
-  (`chat_page_heads`); until the page painted, its ground covers it (the native one past `COVER_WAIT`).
+  (`chat_page_heads`); until the page painted, its cover has the header past `COVER_WAIT`.
 - Not yet: Reopen on a done task (no action), a row's own calls in the hover.
 
 ## The page draws on the app's frames
@@ -270,7 +273,7 @@ again, so no page swap. A session with no id known yet (Codex's, until found) or
 "Not shown". Its messages' images are not kept (a city's follow keeps none).
 
 First open is mostly the page laying out again at its real place (its warm size is the drawer's);
-its ground covers it meanwhile (the native drawer past `COVER_WAIT`). Each row's JSON is not cached: building a
+its ground covers it meanwhile. Each row's JSON is not cached: building a
 push takes 0.2 ms, 2.6 ms over 400 replies and 1,200 calls (`--long 400`), and neither path waits
 for it: a click shows before its push (8 ms there), a key's push carries the foot alone (1.4 ms).
 
@@ -280,14 +283,14 @@ Each with a test that fails when it does not hold.
 
 | Criterion | How it is measured |
 |---|---|
-| Typing latency no worse than native | `the_page_composer_echoes_a_key_about_as_fast_as_the_native_field`: p95 ≤ native's + 25 ms and < 50 ms; in a long transcript (400 entries of replies and calls) `a_keys_echo_in_the_page_is_about_as_fast_in_a_long_transcript`: p50 ≤ a short one's + 3 ms, on a runner that cannot draw the page at 60 Hz ≤ twice it (a key pushes the composer alone; the page measures only the controls in view). Done |
+| Typing latency | `the_page_composer_echoes_a_key_fast`: p95 < 40 ms; in a long transcript (400 entries of replies and calls) `a_keys_echo_in_the_page_is_about_as_fast_in_a_long_transcript`: p50 ≤ a short one's + 3 ms, on a runner that cannot draw the page at 60 Hz ≤ twice it (a key pushes the composer alone; the page measures only the controls in view). Done |
 | Smooth scrolling at refresh, long transcripts | `a_long_transcript_scrolls_smoothly_in_the_page`: p50 ≤ 17.5 ms, p95 ≤ 34 ms over 400 kept replies (the core keeps 400 entries; 2,000 rows never reach the page). Done |
 | Stick to the bottom while streaming; no jump when a group opens | `the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put`: the newest row drawn over the composer; scrolled up, a row's rect unchanged as rows come; an opened row's and group's head's before and after. Done |
 | Selection and ⌘C across messages | `the_user_selects_across_the_pages_messages_and_copies_them`. Done |
 | IME, dictation (Right Option), image paste | dictation: `dictating_into_the_page_composer_keeps_the_words_in_its_draft`; IME (the test request `input_method`): `the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc`; image paste: `an_image_pasted_into_the_page_composer_shows_its_thumbnail`. Done |
 | Every native key the same | the key table below, one e2e each |
 | Focus handoff loses no keystroke | none: keys never leave GPUI (above). `the_page_composer_types_queues_and_sends_now` types right after the click |
-| First paint fast, no flash of the native drawer | page kept warm (below), its ground over it until it drew its rows (the native drawer past `COVER_WAIT`): `scripts/chat-latency --first` |
+| First paint fast, no flash of the native drawer | page kept warm (below), its ground over it until it drew its rows: `scripts/chat-latency --first` |
 | Sneak labels and e2e rects | the page's reported rects (slice 1 does this) |
 
 Dictation is kept exactly: Right Option, the mic, strip, cancel and keep controls, the ⇧ variant,
@@ -300,7 +303,7 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 | Native | What | Slice | Test |
 |---|---|---|---|
 | `chat-group:<k>:<id>` | open a tool group | 1 | `the_conversation_page_draws_its_groups_and_the_users_click_opens_one` |
-| `chat-row:<k>:<id>` | open a call's input and output | 1 | `chat_page::ask` unit tests; `the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put`, `the_pages_copy_controls_copy_a_reply_its_code_and_a_calls_input_and_output` |
+| `chat-row:<k>:<id>` | open a call's input and output; on a message between agents, whom it is from or to: opens that conversation | 1 | `chat_page::ask` unit tests; `the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put`, `the_pages_copy_controls_copy_a_reply_its_code_and_a_calls_input_and_output` |
 | `chat-text:`, `chat-copy:`, `chat-copy-md:`, `chat-code:`, `chat-code-copy:`, `chat-table:`, `chat-picture:` | a reply's text, copy, code, tables, pictures | 1 (draw), 2 (copy: a message's Copy and Copy as Markdown, a code block's Copy, `chat-code-copy:<k>:<id>:<n>` by its place, lit while hovered; `Ask::Copy`, the shell copying its own text) | `the_pages_copy_controls_copy_a_reply_its_code_and_a_calls_input_and_output`; `chat_page` unit tests |
 | `chat-diff:`, `chat-diff-path:`, `chat-io`, `chat-io-copy:`, `chat-out:`, `chat-row-body:` | a call's diff, path, input/output | 1 (draw), 2 (copy, path) | `chat-io-copy:` (an open call's input and output): `the_pages_copy_controls_copy_a_reply_its_code_and_a_calls_input_and_output`; a diff has no Copy, natively neither |
 | `chat-note:`, `chat-divider:`, `chat-unread`, `chat-latest`, `chat-scroll:` | notes, dividers, unread, jump to latest | done: notes, dividers and unread drawn (`rows.notes`, `rows.dividers`, `foot.unread`; a click lists unread kinds), `chat-latest` over the stream while scrolled away (nothing moves) | `the_page_draws_notes_unread_and_a_divider_and_its_stop_and_jump_to_latest_work` |
@@ -315,7 +318,7 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 | `brief`, `brief-toggle`, `brief-refresh`, `brief-copy`, `brief-link:` | the brief | 2, done | `the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_taken`; stale: `a_brief_of_the_reply_before_is_stale_while_the_next_is_asked`, `a_folded_brief_opens_again_with_the_next` (core) |
 | `handoff-continue` | the opened handoff card's Continue with the other runner (`Action::HandoffContinue`), the user's alone | done | `a_handoff_continues_with_the_other_runner_on_the_users_word_alone` (core), `a_handoffs_continue_hands_the_task_to_the_other_runner_on_the_users_click_alone` (native), `the_page_handoff_card_comes_folded_and_opens_on_the_users_click_alone` (page: offered) |
 | `handoff-toggle` | the handoff card (`task_handoff`), folded until the user's click | done | `a_handoff_card_comes_folded_and_only_the_users_click_opens_it` (core), `a_handoff_card_comes_folded_and_opens_on_the_users_click_alone` (native), `the_page_handoff_card_comes_folded_and_opens_on_the_users_click_alone` (page) |
-| `btw`, `chat-btw`, `btw-*` | by the way | not ported: `side_questions` flag, off; native | `without_side_questions_the_composer_offers_no_btw` |
+| `btw`, `btw-*` | by the way | not ported: `side_questions` flag, off; native | `without_side_questions_cmd_shift_k_opens_no_column` |
 | `dictate-mic`, `dictate-chip`, `dictate-cancel`, `dictate-keep`, `dictate-card` | dictation | 2, done (mic in the page; strip, ring, keep native over it) | `dictating_into_the_page_composer_keeps_the_words_in_its_draft` |
 | `talk-*` header (title, status, stop, done, snooze, hide, wide, close, back, switch, pr, where, face) | the drawer's header | header slice, done: `talk-snooze`, `talk-adopt`, `talk-hide`, `chat-stop`, `talk-done`, `talk-wide` (⇤), `talk-close` (⇥), `talk-pr`, `view-chat`/`view-terminal`, `dial` (the face), the sub-agents' `face:N`, `faces-more` and its list's `switch:N`; a sub-agent's view (back) stays native | `the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went`, `the_page_header_shows_running_sub_agents_as_faces_and_a_face_opens_one`; `chat_page` unit tests |
 

@@ -4,7 +4,7 @@
 
 use gpui::{
     AnyElement, AppContext, Context, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, rgb,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
 };
 use ottospace_core::copy_ask::{self, Answer};
 use ottospace_core::layout::Axis;
@@ -15,6 +15,7 @@ use ottospace_core::{rules, theme};
 
 use ottospace_core::slot::Seen as SlotSeen;
 
+use crate::look::rgb;
 use crate::{Hosted, Mark, Marks, Workspace, capture, cut_text, event_log, mark};
 
 /// What a new window was, for the log line. Never its title.
@@ -116,7 +117,12 @@ fn list_control(pane: PaneId) -> String {
 
 impl Workspace {
     /// One of the chip's small buttons.
-    fn offer_button(&self, id: String, label: impl Into<gpui::SharedString>, colour: u32) -> gpui::Stateful<gpui::Div> {
+    fn offer_button(
+        &self,
+        id: String,
+        label: impl Into<gpui::SharedString>,
+        colour: theme::Token,
+    ) -> gpui::Stateful<gpui::Div> {
         div()
             .id(gpui::SharedString::from(id.clone()))
             .flex_none()
@@ -288,7 +294,7 @@ impl Workspace {
         let said = format!("{} replaced its window", offer.app.1);
         let title = (!offer.title.is_empty())
             .then(|| div().text_sm().text_color(rgb(theme::MUTED)).child(format!("“{}”", offer.title)));
-        let button = |id: String, label: &'static str, colour: u32| {
+        let button = |id: String, label: &'static str, colour: theme::Token| {
             div()
                 .id(gpui::SharedString::from(id.clone()))
                 .px_2()
@@ -356,8 +362,8 @@ impl Workspace {
         if !ask.too_large && p.ends_with_newline {
             warnings.push("ends with a newline".to_string());
         }
-        let warning =
-            (!warnings.is_empty()).then(|| div().flex_none().text_color(rgb(theme::SNEAK)).child(warnings.join(" · ")));
+        let warning = (!warnings.is_empty())
+            .then(|| div().flex_none().text_color(rgb(theme::WARNING)).child(warnings.join(" · ")));
         let send = |answer| {
             cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window: &mut Window, cx| {
                 this.offer_send(Action::CopyAnswer { pane, ask: id, answer, now: crate::loop_ms() }, window, cx)

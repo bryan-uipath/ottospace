@@ -11,7 +11,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 use std::{fs, io};
 
-use ottospace_core::repos::git_said;
+use ottospace_core::repos::{self, Repo, git_said};
 
 use crate::warm_target::Warm;
 
@@ -29,6 +29,8 @@ pub struct Made {
     pub fresh: bool,
     /// A new task's, refused for a branch a ref has: the core may ask for another.
     pub taken: bool,
+    /// The untracked files of the checkout it starts from (`from`), left out of it.
+    pub left: Vec<String>,
     pub result: Result<String, String>,
 }
 
@@ -64,8 +66,9 @@ pub fn start(
             warm.place(target);
         }
         let taken = fresh && made.as_ref().is_err_and(|why| *why == taken_said(&branch));
+        let left = from.as_ref().filter(|_| made.is_ok()).map(|from| untracked(Path::new(from))).unwrap_or_default();
         let result = made.map(|target| target.to_string_lossy().into_owned());
-        let _ = done.send(Made { repo, asked: path, fresh, taken, result });
+        let _ = done.send(Made { repo, asked: path, fresh, taken, left, result });
         ottospace_mac::wake::post();
     });
 }
@@ -87,13 +90,15 @@ pub fn start_remove(
     repo: String,
     path: String,
     root: Option<String>,
-    force: Option<String>,
+    (branch, force): (Option<String>, bool),
     done: mpsc::Sender<Removed>,
 ) {
     std::thread::spawn(move || {
         let kept = match task {
-            Some(_) => remove(Path::new(&repo), Path::new(&path), root.as_deref().map(Path::new), force.as_deref()),
-            None => git_remove(Path::new(&repo), Path::new(&path), None),
+            Some(_) => {
+                remove(Path::new(&repo), Path::new(&path), root.as_deref().map(Path::new), branch.as_deref(), force)
+            }
+            None => git_remove(Path::new(&repo), Path::new(&path), None, false),
         };
         let (kept, changes) = kept.err().unzip();
         let _ = done.send(Removed { task, path, kept, changes: changes.unwrap_or(0) });
@@ -105,7 +110,13 @@ pub fn start_remove(
 /// untracked files, and it stays; its branch always does. Why it stays, for the status bar: "Kept
 /// the worktree: 3 uncommitted changes". Only one at `<root>/<repo>/<branch>`, both resolved: as
 /// `target` makes one.
-fn remove(repo: &Path, path: &Path, root: Option<&Path>, force: Option<&str>) -> Result<(), (String, usize)> {
+fn remove(
+    repo: &Path,
+    path: &Path,
+    root: Option<&Path>,
+    branch: Option<&str>,
+    force: bool,
+) -> Result<(), (String, usize)> {
     let resolved = (path.canonicalize().ok(), root.and_then(|root| root.canonicalize().ok()));
     let rest = match &resolved {
         (Some(path), Some(root)) => path.strip_prefix(root).ok(),
@@ -114,21 +125,22 @@ fn remove(repo: &Path, path: &Path, root: Option<&Path>, force: Option<&str>) ->
     if rest.is_none_or(|rest| rest.components().count() != 2) {
         return Err(("Kept the worktree: it is not in worktrees_dir".into(), 0));
     }
-    git_remove(repo, path, force)
+    git_remove(repo, path, branch, force)
 }
 
 /// `git worktree remove` of the worktree at `path`: git refuses a dirty or locked one, and says
-/// why, with its count of changes when it refused for them. `force` (the user's yes to losing a
-/// done task's changes, on this branch): `--force` while the worktree is on that branch still, a
-/// dirty one goes too. Never the branch.
-fn git_remove(repo: &Path, path: &Path, force: Option<&str>) -> Result<(), (String, usize)> {
+/// why, with its count of changes when it refused for them. One not on `branch` still stays: its
+/// commits may be on no branch. `force` (the user's yes to losing a done task's changes): a dirty
+/// one goes too. Never the branch.
+fn git_remove(repo: &Path, path: &Path, branch: Option<&str>, force: bool) -> Result<(), (String, usize)> {
     let mut args = vec![OsStr::new("worktree"), OsStr::new("remove")];
-    if let Some(branch) = force {
-        // Switched since the question: another branch's changes are not the ones the user let go.
+    if let Some(branch) = branch {
         let on = git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"]).map_err(|why| (why, 0))?;
         if !on.0 || on.1.trim() != branch {
             return Err(("Kept the worktree: it is on another branch now".into(), 0));
         }
+    }
+    if force {
         args.push(OsStr::new("--force"));
     }
     args.extend([OsStr::new("--"), path.as_os_str()]);
@@ -260,6 +272,14 @@ fn tip(repo: &Path, from: &Path) -> Result<String, String> {
     Err(format!("{} is being committed to: try again", from.display()))
 }
 
+/// The files of the checkout at `dir` git does not track nor ignore, from its top.
+fn untracked(dir: &Path) -> Vec<String> {
+    let Ok(said) = git_out(dir, &["ls-files", "--others", "--exclude-standard", "-z"]) else {
+        return vec!["(too many to list)".into()];
+    };
+    said.split('\0').filter(|path| !path.is_empty()).map(String::from).collect()
+}
+
 /// What git says there, its last newline off, or why it could not.
 fn git_out(dir: &Path, args: &[&str]) -> Result<String, String> {
     let mut command = crate::child::git(dir);
@@ -284,6 +304,35 @@ fn remote_branch(repo: &Path, branch: &str) -> Option<String> {
         [one] => Some(one.clone()),
         _ => None,
     }
+}
+
+/// A new branch named for `title` that no local or remote ref has, and its worktree's folder in `root`, not there
+/// yet: for a task's work back from a worker. Also the repository's folder in `root`, if made here.
+pub(crate) fn free_place(
+    repo: &Path,
+    root: &Path,
+    listed: &[Repo],
+    title: &str,
+) -> Result<(PathBuf, String, Option<PathBuf>), String> {
+    let (repo_at, root_at) = (repo.to_string_lossy(), root.to_string_lossy());
+    let dir = |branch: &str| PathBuf::from(repos::worktree_dir(&root_at, &repo_at, listed, branch));
+    // One git cannot say of ends the search, refused: never taken for free.
+    let unread = std::cell::RefCell::new(None);
+    let has = |branch: &str| -> Result<bool, String> {
+        let local = git(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")])?.0;
+        Ok(local || !remote_refs(repo, branch)?.is_empty() || fs::symlink_metadata(dir(branch)).is_ok())
+    };
+    let branch = repos::branch_for(title, |branch| {
+        has(branch).unwrap_or_else(|why| {
+            *unread.borrow_mut() = Some(why);
+            false
+        })
+    });
+    if let Some(why) = unread.into_inner() {
+        return Err(why);
+    }
+    let (path, made, _) = target(&dir(&branch), root, false)?;
+    Ok((path, branch, made))
 }
 
 /// The folder to make, resolved: `path` is `<root>/<repo>/<branch>`, two plain names under
@@ -314,8 +363,12 @@ fn target(path: &Path, root: &Path, restore: bool) -> Result<(PathBuf, Option<Pa
         Ok(meta) if meta.is_dir() => None,
         Ok(_) => return Err(format!("{} is a link or a file, not a folder", folder.display())),
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            fs::create_dir(&folder).map_err(|err| failed(&folder, err))?;
-            Some(folder.clone())
+            match fs::create_dir(&folder) {
+                Ok(()) => Some(folder.clone()),
+                // Another of a call's worktrees made it meanwhile.
+                Err(_) if fs::symlink_metadata(&folder).is_ok_and(|meta| meta.is_dir()) => None,
+                Err(err) => return Err(failed(&folder, err)),
+            }
         }
         Err(err) => return Err(failed(&folder, err)),
     };
@@ -480,7 +533,7 @@ mod tests {
         let root = scratch.join("worktrees");
         let path = root.join("app/quiet-oak");
         let made = add(&repo, "quiet-oak", &path, &root, true, false, None).unwrap();
-        remove(&repo, &made, Some(&root), None).unwrap();
+        remove(&repo, &made, Some(&root), None, false).unwrap();
         fs::create_dir_all(made.join("web/.vite")).unwrap();
         fs::write(made.join("web/.vite/deps.json"), "{}").unwrap();
         fs::write(made.join("README"), "mine").unwrap();
@@ -532,7 +585,7 @@ mod tests {
         repository(&repo);
         let root = scratch.join("worktrees");
         let clean = add(&repo, "fix-login", &root.join("app/fix-login"), &root, true, false, None).unwrap();
-        remove(&repo, &clean, Some(&root), None).unwrap();
+        remove(&repo, &clean, Some(&root), None, false).unwrap();
         assert!(!clean.exists());
         let mut branch = Command::new("git");
         branch.arg("-C").arg(&repo).args(["rev-parse", "--verify", "--quiet", "refs/heads/fix-login"]);
@@ -541,7 +594,7 @@ mod tests {
         fs::write(dirty.join("a.md"), "a").unwrap();
         fs::write(dirty.join("b.md"), "b").unwrap();
         assert_eq!(
-            remove(&repo, &dirty, Some(&root), None),
+            remove(&repo, &dirty, Some(&root), None, false),
             Err(("Kept the worktree: 2 uncommitted changes".into(), 2))
         );
         assert!(dirty.join("a.md").exists(), "nothing of it went");
@@ -561,11 +614,11 @@ mod tests {
         git_in(&repo, &["worktree", "add", "-q", "-b", "fix-login", elsewhere.to_str().unwrap()]);
         let kept = Err(("Kept the worktree: it is not in worktrees_dir".into(), 0));
         // Not even forced: only one in the folder is Done's to remove.
-        assert_eq!(remove(&repo, &elsewhere, Some(&root), Some("fix-login")), kept);
-        assert_eq!(remove(&repo, &elsewhere, None, None), kept);
+        assert_eq!(remove(&repo, &elsewhere, Some(&root), Some("fix-login"), true), kept);
+        assert_eq!(remove(&repo, &elsewhere, None, None, false), kept);
         // Its `<repo>/<branch>` through a link into the folder: resolved, still outside.
         std::os::unix::fs::symlink(scratch.join("code"), root.join("code")).unwrap();
-        assert_eq!(remove(&repo, &root.join("code/app"), Some(&root), None), kept);
+        assert_eq!(remove(&repo, &root.join("code/app"), Some(&root), None, false), kept);
         assert!(elsewhere.join(".git").is_file(), "it stays");
     }
 
@@ -578,7 +631,7 @@ mod tests {
         repository(&repo);
         let by_hand = scratch.join("app-wheel");
         git_in(&repo, &["worktree", "add", "-q", "-b", "wheel", by_hand.to_str().unwrap()]);
-        git_remove(&repo, &by_hand, None).unwrap();
+        git_remove(&repo, &by_hand, None, false).unwrap();
         assert!(!by_hand.exists());
         let mut branch = Command::new("git");
         branch.arg("-C").arg(&repo).args(["rev-parse", "--verify", "--quiet", "refs/heads/wheel"]);
@@ -587,20 +640,20 @@ mod tests {
         git_in(&repo, &["worktree", "add", "-q", "-b", "locked", locked.to_str().unwrap()]);
         git_in(&repo, &["worktree", "lock", locked.to_str().unwrap()]);
         fs::write(locked.join("a.md"), "a").unwrap();
-        let (err, changes) = git_remove(&repo, &locked, None).unwrap_err();
+        let (err, changes) = git_remove(&repo, &locked, None, false).unwrap_err();
         assert!(err.starts_with("Kept the worktree: ") && err.contains("locked") && changes == 0, "{err}");
-        assert!(git_remove(&repo, &locked, Some("locked")).is_err(), "--force once leaves a locked one");
+        assert!(git_remove(&repo, &locked, Some("locked"), true).is_err(), "--force once leaves a locked one");
         let dirty = scratch.join("app-dirty");
         git_in(&repo, &["worktree", "add", "-q", "-b", "dirty", dirty.to_str().unwrap()]);
         fs::write(dirty.join("a.md"), "a").unwrap();
-        assert_eq!(git_remove(&repo, &dirty, None), Err(("Kept the worktree: 1 uncommitted change".into(), 1)));
+        assert_eq!(git_remove(&repo, &dirty, None, false), Err(("Kept the worktree: 1 uncommitted change".into(), 1)));
         // The user's yes to losing them, but the worktree switched since: kept.
-        let switched = git_remove(&repo, &dirty, Some("other"));
+        let switched = git_remove(&repo, &dirty, Some("other"), true);
         assert_eq!(switched, Err(("Kept the worktree: it is on another branch now".into(), 0)));
         // On its branch: `--force`, the branch still kept.
-        git_remove(&repo, &dirty, Some("dirty")).unwrap();
+        git_remove(&repo, &dirty, Some("dirty"), true).unwrap();
         assert!(!dirty.exists());
-        assert!(git_remove(&repo, &repo, Some("main")).is_err() && repo.join(".git").is_dir());
+        assert!(git_remove(&repo, &repo, Some("main"), true).is_err() && repo.join(".git").is_dir());
     }
 
     #[test]
@@ -662,6 +715,7 @@ mod tests {
         fs::write(&hook, "#!/bin/sh\ntouch hooked\n").unwrap();
         fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         let made = make("dirty").unwrap();
+        assert_eq!(untracked(&from), ["secret", "untracked"], "said to who works in it");
         fs::remove_file(&hook).unwrap();
         assert!(!from.join("hooked").exists(), "a hook ran");
         // `git worktree add` runs the user's hooks in the new one, as ever.

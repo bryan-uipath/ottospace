@@ -35,7 +35,8 @@ jobs:
   macos:
     # Apple Silicon. The build links macOS frameworks (ScreenCaptureKit, AppKit) and runs Swift.
     runs-on: macos-26
-    timeout-minutes: 90
+    # A full run takes about 100: setup 20 (more with no cache), e2e 75 (628 tests), app windows 5.
+    timeout-minutes: 135
     permissions:
       contents: read
     outputs:
@@ -59,7 +60,7 @@ jobs:
           shared-key: e2e
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           cache-on-failure: true
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest@0.9.149
       # The app every e2e test runs. A failed build fails the job here.
@@ -73,7 +74,7 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
-          { cargo clippy --workspace --features ottospace/web --all-targets --locked -- -D unused &&
+          { cargo clippy --workspace --all-targets --locked -- -D unused &&
             cargo clippy -p ottospace-mac --all-targets --locked -- -D unused -D unreachable_pub; } 2>&1 |
             tee "$RUNNER_TEMP/logs/clippy.log"
       # Every crate, the pure ones too: macOS paths and its case-insensitive file system. The
@@ -83,7 +84,7 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
-          cargo test --workspace --features ottospace/web --exclude ottospace-worker-core --exclude ottospace-worker --locked 2>&1 |
+          cargo test --workspace --exclude ottospace-worker-core --exclude ottospace-worker --locked 2>&1 |
             tee "$RUNNER_TEMP/logs/unit.log"
       # The remote worker: worker-core, its unit tests, and its loopback tests against a small main
       # (pairing, a job with the fake CLI, reconnect, revocation, every descendant ended). macOS
@@ -100,12 +101,14 @@ jobs:
       - name: E2E
         id: e2e
         continue-on-error: true
+        # Should nextest's own limit (80) fail: the report, the app windows and the verdict still run.
+        timeout-minutes: 85
         env:
           OTTOSPACE_E2E_OUT: ${{ runner.temp }}/e2e
           SUBSET: ${{ inputs.subset }}
         run: |
           set -o pipefail
-          full() { cargo nextest run -p ottospace --features web --test e2e --run-ignored only --profile e2e --locked; }
+          full() { cargo nextest run -p ottospace --test e2e --run-ignored only --profile e2e --locked; }
           if [ "$SUBSET" = true ]; then
             # The full suite itself when the diff reaches every test (a dependency, the harness, a
             # path its table does not know).

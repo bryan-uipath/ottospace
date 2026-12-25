@@ -41,12 +41,47 @@ read and posted, with back-and-forth navigation.
   sends the agent's alone; a PR's are posted only by Submit review, which asks first.
 - **The owner, 2026-12-22:** to design once insets land: moving through a diff in the editor (next and
   previous change, before / after), its deleted lines perhaps drawn in insets.
+  Mockup: [diff-mockup.html](diff-mockup.html), its keys agreed by the owner 2026-12-23. The page is one side, whole; the other side's lines lie in
+  insets. All open to start with, unchanged lines too, so the context shows (the owner, 2026-12-23); `za` or a click folds one
+  stretch, `zM` leaves only the changes, `zR` opens everything (folding: done). `]c` / `[c` go on to the next file when pressed again at the last change,
+  `]f` / `[f` by file, `gb` flips before and after with the caret's line held on screen (done; the other side's rows stay in their place, drawn sunk).
+- **The owner, 2026-12-23:** (done: `crumbs.rs`, `gs`) at the top, the file's full path, then what holds the line in the file (module, type, function), each
+  part easy to go from. In the same mockup: a click, or `gs`, lists the changed files of a folder, or the types and functions beside one
+  with what changed in each. It speaks of the caret's line, or of the first on show once the caret is scrolled out of sight.
+- **The owner, 2026-12-23:** a diff can leave out changes of white space only; said while it does.
+- **The owner, 2026-12-23:** to design: a review mode. Files marked complete collapse (as on GitHub); a progress bar of
+  the files reviewed, the brief one of the things to read; after the first read, a tour of the key changes, and comments
+  that ask an agent about them, not posted (yet). To build on: the review list (`review/plan.md`), whose tick is the
+  user's own (built: a box they tick and clear; opening ticks nothing); threads for the agent; the city's tour. Built: Space, the bar, the meter, the brief (the pull request's description; none without one) as the first page. Built too: comments (the agent first on a Review's pages, a note, `gp`), and the tour (`gt`, `]t` / `[t`, esc). Mockup: [review-mockup.html](review-mockup.html): one page at a time (the owner, 2026-12-23: no single long page), the brief first, Space reads it and turns to the next unread, a meter of the changes in the file seen so far
+  (the owner, 2026-12-23; a change on show and still for a moment; never blocks), a one-page view maybe later, a comment asks the agent first, ⇥ makes it a note only the user sees (the owner, 2026-12-23), then one for the pull request;
+  `gp` writes an answer or a note up for the pull request.
 - **The owner, 2026-12-22:** scrolling never moves the caret, vim's keys on or not (a terminal editor's
   limit, not ours): out of sight, a glow at the edge says which way it is.
 - **The owner, 2026-12-22:** to design: several cursors, and a gesture for them (was a non-goal).
+- **The owner, 2026-12-23:** wants the editor and diffs in other places. Proposed, after breadcrumbs: first an
+  editor with no pane and no file behind it, laid over what asks for it (⌃G in the message box, then the
+  new-task box and comments); then a diff of any two texts in a pane, first a routine against the one last
+  approved (today only its hash is kept). A conversation keeps its small diff cards; a click opens the diff.
+- **The owner, 2026-12-23:** a diff says when a block only moved, within a file or from another, not as new code. Picked from
+  `moved-mockup.html`: one row where it left, open and quiet where it came to, `go` between the two. Our own matching
+  (`moves.rs`, over the whole change's `-U0` patches), not `git diff --color-moved`: that leaves out a line edited on the
+  way, and takes a lock file's lines for a move.
 - **The owner, 2026-12-22:** relative line numbers, a setting (done: `editor.relative_numbers`, the caret's line its own number). ⌃G opens this editor in
   place of `$EDITOR`, and the `editor` flag goes, after vim's operators and crash recovery. Files: done, the flag
-  retired (`$EDITOR` only for a file no viewer takes). Messages and the new-task line: next.
+  retired (`$EDITOR` only for a file no viewer takes). Messages and the new-task line: done (`model::editor::DRAFT`, a view of no pane
+  and no file), their long lines wrapped (`wraps.rs`: a line's next rows are held as an inset). Later: `dgj`, `⌘←` by row.
+
+- **The owner, 2026-12-24:** soft wrap in files, at the edge or at a fixed column (done: `editor.wrap`, on by default). A
+  wrapped line's next rows are `Insets::wrapping`'s, before any comment under it. Later: diffs; a key that turns it; `0` `$` by row.
+- **Vim audit, 2026-12-24** (the owner's ask): each key, and 4000 made-up runs of the keys we have, through vim 9.1
+  and through the model. Of the runs 3899 end with the same text and caret.
+  - Added since: `*` `#`, `zz` `zt` `zb`, `H M L`, `ge` `gE`, `_` `-` `g_`, ⌃D / ⌃U / ⌃F / ⌃B where the view cannot go; `gu` `gU` `g~`,
+    Visual's `u` `U`, `gv`; ⌃O ⌃I `''`, marks, `gi`; a count before `i a I A o O`, and `R`. `d*`: not yet. A case operator over nothing (`gU0` at a line's start) does nothing; vim's takes a letter.
+  - Missing, most used first: `( )`, `[{` `]}`, ⌃E / ⌃Y, ⌃A / ⌃X,
+    `gJ`, Visual's `I` `A`; ⌃V (with several cursors), named registers, macros, `:` (`:w`, `:s`), `is` `it`, `=` `gq`.
+  - Not as vim: ⌃F keeps the caret's row; after `o`, Esc, `u` the caret is at
+    the line's end; `di(` in `()` leaves the caret before it; `>` guesses the indent from the text (one odd line can change it); a
+    change that did nothing (`X` at a line's start) still becomes `.`'s. `v$` never takes the break: ours by choice.
 
 - **PR threads, 2026-12-22** (`pr_threads`): a thread is a `DiffComment` from GitHub, so steps, folds and
   insets are the same. Placed by side and line at the head read, only where the line still has the text it

@@ -4,13 +4,14 @@
 
 use std::time::Instant;
 
-use gpui::{Bounds, IntoElement, Pixels, div, prelude::*, px, rgb};
+use gpui::{Bounds, IntoElement, Pixels, div, prelude::*, px};
 use ottospace_core::ax::{self, Frame, Labelled, Limits, Source, Tree, Truncated};
 use ottospace_core::sneak_apps::{self, AppRead};
 use ottospace_core::{PaneId, theme};
 use ottospace_mac::{ax as mac_ax, ax_tree};
 use serde::Serialize;
 
+use crate::look::rgb;
 use crate::sneak;
 
 /// An app pane's window, as plain data so it can cross threads.

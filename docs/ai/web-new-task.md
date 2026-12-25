@@ -1,9 +1,8 @@
 # The new-task box in a web view
 
-Status: design C chosen by the owner 2026-12-10 (task 211); its rows became dropdowns 2026-12-12. Slices 1 and 2 built (`chat_page/task_box.rs`): the box is the page while it shows no ⌃G editor, tags' sheet, quick note, snapshot, pinned box or dictation strip; those stay native until slice 4. Prototypes: `web-new-task/prototypes.html` (open it served, e.g.
+Status: design C chosen by the owner 2026-12-10 (task 211); its rows became dropdowns 2026-12-12. Redesigned 2026-12-22 ("One box", below). Built (`chat_page/task_box.rs`): the page draws every new-task box (⌘N, comment, capture, quick note, new routine, new agent, beside the side rail); the native one is gone (#1062). While ⌃G has its line, the user's editor is in its place; where no page draws it (it stopped, or Chromium does not run), a notice says why, with Reload or Relaunch, and its keys write and start nothing. Prototypes: `web-new-task/prototypes.html` (open it served, e.g.
 `python3 -m http.server` at the checkout's top; it loads the conversation page's `mockup.css`).
-Scope: the empty tab's box (`settle_place_box`) and ⌘N's box over the panes (`compose_centred`). Not the
-drawer's new-task state, nor the bar's draft.
+Scope: the empty tab's box (`settle_place_box`) and ⌘N's box over the panes (`compose_centred`).
 
 ## Why
 
@@ -31,8 +30,8 @@ Chosen: C.
   Arriving at an empty tab still opens the box, empty and typing (`settle_place_box`): idle is not
   "empty".
 - **Open** (rows replaced by dropdowns, the owner, 2026-12-12): the field, then one row: the tools
-  (+, ✎, ⌃G, ?, mic), then the dropdowns, then Start ↵; the hint line under it (`compose_status`).
-  - Dropdowns, each what ↵ uses (`compose_choices`, as the native box's pickers), a click opens its
+  (+, comment, ?, mic; ✎ is ⌘⇧M, the editor ⌃G), then the dropdowns, then Start ↵; the hint line under it (`compose_status`).
+  - Dropdowns, each what ↵ uses (`compose_choices`), a click opens its
     picker's list (`picker_menu`, native over the page until slice 3): where (`>`, `no repository`
     its list's first row), `this checkout ⇄ new worktree` or `this workspace ⇄ new workspace` (a toggle, `ComposeWorktree`, ⌥⌘N, where
     offered), who (`@`), and project (`#`) only while some task has one (`compose_offers_project`).
@@ -42,10 +41,23 @@ Chosen: C.
   closing or growing never resizes it; until it painted the state on show (open or idle) the box is
   not drawn (no native look, no stale picture). Esc's fade and ↵'s grow take the page's border.
 
+## One box
+
+The owner, 2026-12-22, in place of C's one crowded row:
+
+- In the field: +, mic, 💬 (`CommentStart`, the snapshot comes back to the box), at most `BOX_CHIPS` attachments, "+N"
+  (`&`: the list of all, a row taken or its × leaves it out), Start.
+- Under it the pickers (`compose_shown`, `compose_pickers`' order, Tab's too): where with its workspace in one, who with
+  its colour, effort, permission mode, when, machine (paired workers only), project (once one is). `set` (the user's
+  choice) is white.
+- No room: the page hides the hint, then folds pickers into "…" (`fitBox`: defaults before the user's
+  choices, where never) and says which (`ComposeMore`); its menu is the core's.
+- Only the user's click picks the workspace or a machine; a client's does nothing.
+
 ## See-through
 
 - The page paints transparent where it does not paint (as the drawer over the city, `clear`). The
-  box's surface is opaque, `--raised` (the native box's `RAISED`): a tint (`a` .86) let the text under
+  box's surface is opaque, `--raised`: a tint (`a` .86) let the text under
   it through and was hard to read.
 - **Blur is the shell's, not the page's.** A windowless Chromium page never sees what GPUI draws
   under it, so CSS `backdrop-filter` blurs nothing. A frosted look needs the shell to draw a blurred
@@ -61,8 +73,7 @@ one page warm, not two), windowless, the shell's ⌘ bindings first, keys never 
 core's draft drawn by the page, as the conversation's slice 2). A windowless page draws only inside its own surface:
 its rect is the box's, grown by an open list's room (the shell knows it from the core's
 `Dropdown`: rows × row height, above or below where there is room). Until slice 3 the lists stay
-native overlays over the page. Controls' rects are reported for sneak labels and `compose_rects`. Web build only; the lite
-build keeps the native box.
+native overlays over the page. Controls' rects are reported for sneak labels and `compose_rects`. 
 
 ## Slices
 

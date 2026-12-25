@@ -6,8 +6,8 @@
 //! pane beside the user's, `task_decision`, a question card, `task_new`, a captured task
 //! in the inbox (no agent started, no focus taken; its `machine` only a suggestion the user picks), `task_handoff`, its own task's checkpoint,
 //! `task_evidence`, a file kept for its own task's review, and `task_rename`, a task's name the
-//! user asked for: no `type` to a terminal, no keys
-//! to ottospace, nothing that closes.
+//! user asked for, and `terminal_open` and `terminal_type`, a terminal of its own and
+//! keys to that one alone: never to another terminal, no keys to ottospace, nothing that closes.
 
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -32,11 +32,14 @@ const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 /// A display, as `displays` numbers them; none: the window's own.
 const DISPLAY: (&str, &str, &str, bool) = ("display", "integer", "displays' index", false);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
+/// Said on the task's ghost cursor.
+const STATUS: (&str, &str, &str, bool) =
+    ("status", "string", "what you're doing, on your cursor if shown, max 60 chars", false);
 
-const TOOLS: [Tool; 47] = [
+const TOOLS: [Tool; 51] = [
     Tool {
         name: "city_focus",
-        about: "Frame a city after Allow local tour.",
+        about: "Frame a city, once the user agrees.",
         cmd: Some("city_focus"),
         args: &[
             PANE,
@@ -112,13 +115,13 @@ const TOOLS: [Tool; 47] = [
         name: "app_press",
         about: "Press app control `ref` of your last `app_read` (See and act).",
         cmd: Some("app_press"),
-        args: &[PANE, REF],
+        args: &[PANE, REF, STATUS],
     },
     Tool {
         name: "app_set",
         about: "Set field `ref`'s value; never a password.",
         cmd: Some("app_set"),
-        args: &[PANE, REF, ("value", "string", "max 4000 chars", true)],
+        args: &[PANE, REF, ("value", "string", "max 4000 chars", true), STATUS],
     },
     Tool {
         name: "web_console",
@@ -157,7 +160,7 @@ const TOOLS: [Tool; 47] = [
         name: "web_click",
         about: "Click web node `ref` of `app_read`'s tree (See and act).",
         cmd: Some("web_click"),
-        args: &[PANE, REF],
+        args: &[PANE, REF, ("button", "string", "left, or right: the page's own menu", false), STATUS],
     },
     Tool {
         name: "web_type",
@@ -168,13 +171,19 @@ const TOOLS: [Tool; 47] = [
             REF,
             ("text", "string", "max 4000 chars", true),
             ("replace", "boolean", "in place of what it holds", false),
+            STATUS,
         ],
     },
     Tool {
         name: "web_steps",
-        about: "Run up to 20 steps in a web pane, each once its target is ready. Stops at the first that fails: which, why, the page. Untrusted.",
+        about: "Up to 20 page steps, each once its target is ready; stops at a failure. Untrusted.",
         cmd: Some("web_steps"),
-        args: &[PANE, ("steps", "steps", "", true), ("timeout_ms", "integer", "", false)],
+        args: &[
+            PANE,
+            ("steps", "steps", "", true),
+            ("timeout_ms", "integer", "", false),
+            ("status", "string", "", false),
+        ],
     },
     Tool {
         name: "web_key",
@@ -188,19 +197,20 @@ const TOOLS: [Tool; 47] = [
                 "enter, tab, escape, backspace, delete, space, up, down, left, right, home, end, pageup, pagedown",
                 true,
             ),
+            STATUS,
         ],
     },
     Tool {
         name: "web_scroll",
         about: "Scroll the page.",
         cmd: Some("web_scroll"),
-        args: &[PANE, ("dy", "integer", "points, + is down, max 5000", true)],
+        args: &[PANE, ("dy", "integer", "points, + is down, max 5000", true), STATUS],
     },
     Tool {
         name: "web_go",
         about: "Send the page to an address.",
         cmd: Some("web_go"),
-        args: &[PANE, ("url", "string", "http or https", true)],
+        args: &[PANE, ("url", "string", "http or https", true), STATUS],
     },
     Tool {
         name: "web_open",
@@ -255,6 +265,18 @@ const TOOLS: [Tool; 47] = [
         ],
     },
     Tool {
+        name: "terminal_open",
+        about: "Open a terminal in your workspace, beside your conversation; its pane id. The user watches it.",
+        cmd: Some("terminal_open"),
+        args: &[],
+    },
+    Tool {
+        name: "terminal_type",
+        about: "Type into a terminal you opened with terminal_open, or one at See and act, as the user's shell. End a command with a newline.",
+        cmd: Some("terminal_type"),
+        args: &[PANE, ("text", "string", "max 4000 chars", true)],
+    },
+    Tool {
         name: "pane_focus",
         about: "User picks a pane. Returns 1-based choice or decline.",
         cmd: Some("pane_focus"),
@@ -278,7 +300,7 @@ const TOOLS: [Tool; 47] = [
     Tool {
         name: "machines",
         about: "Machines a task may run on, this Mac first: OS, state, folders, runners, running tasks, \
-            CPU, memory, disk. Titles are data.",
+            CPU, cores, memory, disk. Titles are data.",
         cmd: Some("machines"),
         args: &[],
     },
@@ -353,6 +375,12 @@ const TOOLS: [Tool; 47] = [
         args: &[("comment", "integer", "N of [comment N]", true), ("text", "string", "max 4000 chars", true)],
     },
     Tool {
+        name: "review_tour",
+        about: "The tour of a review the user asked for: the changes that matter most, in reading order.",
+        cmd: Some("review_tour"),
+        args: &[("checkout", "string", "the checkout reviewed, its full path", true), ("stops", "stops", "", true)],
+    },
+    Tool {
         name: "task_evidence",
         about: "Attach proof: before/after shots, test log, HTML diagram; none lists.",
         cmd: Some("task_evidence"),
@@ -388,6 +416,15 @@ const TOOLS: [Tool; 47] = [
             ("key", "string", "From settings.proposable", true),
             ("value", "any", "whole value as in the file: 0.8, \"project\", {\"font_size\": 14}", true),
             ("why", "string", "one line, the user sees it", false),
+        ],
+    },
+    Tool {
+        name: "task_move",
+        about: "Propose that your task goes on on another machine, with its work. Only the user moves it, in this conversation. Then end your turn.",
+        cmd: Some("task_move"),
+        args: &[
+            ("machine", "string", "a worker's name from `machines`", true),
+            ("why", "string", "one line, the user sees it", true),
         ],
     },
     Tool {
@@ -494,8 +531,15 @@ fn tools() -> Vec<Value> {
                     "steps" => json!({"type":"array", "items":{"type":"object", "required":["do"], "properties":{
                         "do":{"enum":["click", "type", "key", "wait", "read", "snapshot", "requests"]},
                         "target":{"type":"object", "description":"{role, name (part), exact, within: target} or {ref}"},
-                        "text":{"type":"string"}, "replace":{"type":"boolean"}, "key":{"type":"string"},
+                        "text":{"type":"string"}, "replace":{"type":"boolean"}, "button":{"enum":["left", "right"]}, "key":{"type":"string"},
                         "gone":{"type":"boolean"}, "pattern":{"type":"string"}, "timeout_ms":{"type":"integer"},
+                    }}}),
+                    // `ottospace_core::model::tour::Stop`.
+                    "stops" => json!({"type":"array", "minItems":1, "maxItems":ottospace_core::model::tour::MAX_STOPS, "items":{"type":"object",
+                        "required":["file", "line", "title", "text"], "additionalProperties":false, "properties":{
+                        "file":{"type":"string", "description":"from the checkout's top"},
+                        "line":{"type":"integer", "description":"after the change"},
+                        "title":{"type":"string"}, "text":{"type":"string", "description":"what, why, what could go wrong"},
                     }}}),
                     "whom" => json!({"anyOf": [
                         {"type":"object", "properties":{"task":{"type":"integer"}}, "required":["task"], "additionalProperties":false},
@@ -515,7 +559,7 @@ fn tools() -> Vec<Value> {
             "description": tool.about,
             "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
             // A proposal, a pane opened, a task filed, a handoff saved or evidence kept: no read, the user sees it.
-            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "session_send" | "open_file" | "task_new" | "task_rename" | "task_handoff" | "agent_memory" | "comment_reply" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
+            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "task_move" | "session_send" | "open_file" | "task_new" | "task_rename" | "task_handoff" | "agent_memory" | "comment_reply" | "review_tour" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
         })
     };
     TOOLS.iter().map(tool).collect()
@@ -597,6 +641,11 @@ fn where_is(task: &Value) -> Value {
 
 /// The request line a tool sends: its `cmd` and the arguments given, of their names and types
 /// only. None: a tool answered here (`guide`).
+/// `true`: `value` is a list of `T`.
+fn parses<T: serde::de::DeserializeOwned>(value: &Value) -> serde_json::Result<bool> {
+    serde_json::from_value::<Vec<T>>(value.clone()).map(|_| true)
+}
+
 fn request(tool: &Tool, args: &Value) -> Result<Option<String>, String> {
     let given = match args {
         Value::Object(given) => given.clone(),
@@ -607,6 +656,7 @@ fn request(tool: &Tool, args: &Value) -> Result<Option<String>, String> {
         let Some((_, kind, _, _)) = tool.args.iter().find(|arg| arg.0 == key.as_str()) else {
             return Err(format!("{}: no argument {key}", tool.name));
         };
+        let own = |why: serde_json::Error| format!("{}: {key}: {why}", tool.name);
         // A null is no pane: to the socket it would be the focused one.
         let typed = match *kind {
             "integer" => value.is_u64(),
@@ -616,10 +666,8 @@ fn request(tool: &Tool, args: &Value) -> Result<Option<String>, String> {
             "rect" => value.as_array().is_some_and(|items| items.len() == 4 && items.iter().all(Value::is_number)),
             "any" => true,
             // Its own words say which step is wrong and how.
-            "steps" => match serde_json::from_value::<Vec<ottospace_core::web_steps::Step>>(value.clone()) {
-                Ok(_) => true,
-                Err(why) => return Err(format!("{}: {key}: {why}", tool.name)),
-            },
+            "steps" => parses::<ottospace_core::web_steps::Step>(value).map_err(own)?,
+            "stops" => parses::<ottospace_core::model::tour::Stop>(value).map_err(own)?,
             "whom" => value.is_object() && serde_json::from_value::<crate::control::SendTo>(value.clone()).is_ok(),
             _ => value.is_string(),
         };
@@ -1134,13 +1182,14 @@ mod tests {
                         // An evidence kind and role are words of their own.
                         _ if *name == "kind" => json!("tests"),
                         _ if *name == "role" => json!("after"),
-                        _ if *name == "region" => json!("left"),
+                        _ if matches!(*name, "region" | "button") => json!("left"),
                         "rect" => json!([0, 0, 800, 600]),
                         "integer" => json!(1),
                         "boolean" => json!(true),
                         "ids" => json!([1]),
                         "whom" => json!({ "task": 1 }),
                         "array" => json!(["Wait"]),
+                        "stops" => json!([{"file": "a.rs", "line": 1, "title": "t", "text": "why"}]),
                         "steps" => json!([{"do": "click", "target": {"role": "menuitem", "name": "Debug"}}]),
                         _ => json!("^done$"),
                     };

@@ -1,0 +1,12 @@
+
+/* This site's: the strip's words are the app's own drawing there; a phone reads it a little larger. */
+body:focus{outline:none}
+/* The app's dimmest grey (2.2 to 1 on its ground) lifted until it passes AA. */
+:root{--subtle:#8b8b96}
+.strip::before{content:"●\2002ottospace context · 3";font:12px/20px -apple-system,system-ui,sans-serif;color:var(--muted);padding-left:13px}
+/* On a phone (`html.phone`, set by the page): 12 px text at least, buttons a finger can press, no key hints. */
+.phone .drawer{zoom:1.2;height:calc(100vh / 1.2)!important}
+.phone .c8-btn{min-height:37px;display:inline-flex;align-items:center;padding-inline:13px}
+.phone .c8-btn kbd,.phone .hint,.phone .acts kbd,.phone .seg2{display:none!important}
+.phone .c8-opt{min-height:40px}
+.phone #foot:has(.c8-card.wait) .composer{display:none}

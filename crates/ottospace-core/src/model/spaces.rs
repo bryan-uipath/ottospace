@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Action, Confirm, Effect, Envelope, Host, Kind, Model, Origin, PaneId, Running, Tab};
+use super::{Action, Confirm, Effect, Envelope, Kind, Model, Origin, PaneId, Running, Tab};
 use crate::talk::{Subject, Talk};
 use crate::tasks::{Group, Task, TaskId};
 use crate::workbook::WorkbookId;
@@ -238,7 +238,9 @@ impl Model {
 
     /// A task of the space is still the user's to settle: listed, not done, snoozed or held.
     pub(crate) fn space_pending(&self, of: &Owner) -> bool {
-        let pending = |task: &Task| matches!(task.group(), Some(Group::NeedsYou | Group::Running | Group::Captured));
+        let pending = |task: &Task| {
+            matches!(task.group(), Some(Group::NeedsYou | Group::Running | Group::Sleeping | Group::Captured))
+        };
         self.members(of).iter().any(|id| self.tasks.get(*id).is_some_and(pending))
     }
 
@@ -716,7 +718,7 @@ impl Model {
 
     /// Why a client's change of space waits, if it does.
     pub(crate) fn space_refusal(&self, action: &Action, origin: Origin) -> Option<&'static str> {
-        let typing = self.talk.as_ref().is_some_and(|talk| talk.keys);
+        let typing = self.chat_keys();
         (origin != Origin::User && typing && self.changes_space(action)).then_some(CHAT_TYPING)
     }
 
@@ -907,8 +909,12 @@ impl Model {
         }
         // Put away, it is never in front: still the one shown while the user is in its pane, its agent
         // gone, so its composer can resume it. Left, the next one takes neither its keys nor a pane.
+        // Nor does another's step (a tab opened beside it) close it while the user types in it.
+        let typed = origin != Origin::User && self.talk.as_ref().is_some_and(|talk| talk.keys);
         let left = match self.away_talk() {
-            Some(s) if !self.is_ending(s) && self.focused.is_some() && self.focused == self.talk_pane(s) => return,
+            Some(s) if !self.is_ending(s) && (typed || self.focused.is_some() && self.focused == self.talk_pane(s)) => {
+                return;
+            }
             away => away.is_some(),
         };
         if left {
@@ -923,7 +929,7 @@ impl Model {
             return;
         }
         // The box at an empty place's foot is the place's: it opens no drawer.
-        let open = self.drawer_open || (self.compose_host() == Some(Host::Drawer) && !self.compose_placed());
+        let open = self.drawer_open || (self.compose.is_some() && !self.compose_placed());
         // The box stays over it, pinned where it was opened (`compose_space`): a change of space takes no line.
         // Not under an app, the list, visual mode or a picture being drawn on.
         let free = self.live.is_none() && self.list.is_none() && self.visual.is_none() && self.annotated().is_none();
@@ -933,7 +939,13 @@ impl Model {
             && free
             && origin == Origin::User
             && self.talk_live(&subject)
-            && self.compose_host() != Some(Host::Drawer);
+            && self.compose.is_none();
+        // A done task's session, its space gone back to: looked at, as it was opened.
+        if let Subject::Session { runner, id } = &subject
+            && self.tasks.adopter(runner, id).is_some_and(|task| !task.undone())
+        {
+            self.history.open = Some((runner.clone(), id.clone()));
+        }
         self.talk = Some(Talk { task: subject.clone(), open, keys });
         self.drawer_open = open;
         self.opened.retain(|seen| *seen != subject);
@@ -946,8 +958,7 @@ impl Model {
     /// The space the box's ↵ starts its task in: the one it was opened in (or switched to),
     /// followed by a tab of it through renames. None while nothing pins it.
     pub fn compose_space(&self) -> Option<Owner> {
-        // A capture's draft in the bar is no box of the drawer: its task goes where the user is.
-        let (tab, of) = self.compose_to.as_ref().filter(|_| self.bar_draft().is_none())?;
+        let (tab, of) = self.compose_to.as_ref()?;
         let by_tab = self.tabs.iter().find(|t| t.id == *tab).map(|t| t.space.clone());
         let of = by_tab.unwrap_or_else(|| of.clone());
         // Closed or hidden: it pins nothing.
@@ -961,7 +972,7 @@ impl Model {
 
     /// The box in the drawer goes to another space than the one on show: it says so, and offers Switch.
     pub fn compose_elsewhere(&self) -> bool {
-        self.compose_host() == Some(Host::Drawer) && self.compose_space().is_some_and(|of| of != *self.space())
+        self.compose.is_some() && self.compose_space().is_some_and(|of| of != *self.space())
     }
 
     /// The box now goes to the space on show; the user's choice of where it works stays.
@@ -987,7 +998,7 @@ impl Model {
             if let Some((_, was)) = &mut self.compose_to {
                 *was = of;
             }
-        } else if self.bar_draft().is_none() {
+        } else {
             self.compose_here();
         }
     }

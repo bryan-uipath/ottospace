@@ -80,6 +80,7 @@ deferred. Chosen: Noise over TCP, any carrier.
 | Crate | Role |
 |---|---|
 | `ottospace-link` (pure) | Frames, limits, both handshakes, the pairing code and rules, `msg` |
+| `ottospace-moves` | A moved task's work taken and landed (§11) |
 | `ottospace-worker-core` (pure) | `Policy::decide`, the job table, leases, approvals |
 | `ottospace-worker` (bin) | Per-user agent in the logged-in session: dialer, journal, driver |
 | `ottospace-worker-window` (bin) | Its local window: pairing, policy, jobs |
@@ -161,6 +162,19 @@ Sealed on the worker, edited only there; `Policy::decide` refuses every policy a
 | `network` for the agent's children | on |
 | `bypass`, per folder | off |
 | `offline_limit` | 1 h |
+| `full`: *Full access*, the home folder as `~` and everything unasked | off; `access full` there, or the user's menu over SSH |
+
+**Variables** (`ottospace-worker variables set | remove`, its user's alone): `.env` text on stdin, given to every job
+in its environment, a resumed one too. Kept as the static key is (Keychain, `systemd-creds --user`, DPAPI), never in an argument,
+the journal, a log or a message to a main; a listing says names alone. The agent can read them all, and could print one:
+its conversation is on the Mac. Refused by name: what the worker or its runner is held by (`PATH`, `LD_*`, `CLAUDE_*`, a sign-in's).
+Not readable: the job does not start and says why, never without them.
+
+**Full access** is for a machine that is itself the boundary (a VM kept for agents). Every file, command and address
+is allowed there and the runner still asks the user its questions. No file is kept from it, the worker's own neither, as
+a command reaches any: its key and journal are the agents' to read. A main still cannot give it over the link: the Mac's
+menu runs `ottospace-worker access full` over the provider's SSH, as its user. The greeting says it (`Hello.full`), so an
+older Mac sends no task to the home folder. Taken back, every job running there is stopped. Not with the shell off.
 
 **Nothing confines a granted shell to the folders yet.** What holds: the path checks on each file
 request (inside the job's folder, never the worker's own files or runner settings), the CLI's
@@ -188,11 +202,12 @@ and by each path it names; the strictest stands. The main is shown the whole req
 One way to show an agent acting, on the Mac and on a worker (the owner, 2026-12-18):
 
 - **The ghost cursor** glides from the robot (a pane's header on the Mac; a screen edge on a
-  worker) to the act's target and marks it: a ring, a caret, a key cap, a sweep, the header's
+  worker) to the act's target and marks it: a ring, a wash, a key cap, the page's outline, the header's
   address; a cross on failure. A replay: the act is sent first; a target gone ends at the header
   with the act's words.
 - It never moves the real pointer or takes the keyboard, never delays the act; under Reduce
   Motion it is drawn at once. `ottospace-core::act` decides; the shell draws. Flag `ghost_cursor`.
+  On the Mac it now waits where it acted, tagged, on app panes too: [ghost-cursor.md](../ghost-cursor.md).
 - **On a worker:** a click-through, non-activating overlay; the robot (a click shows the task and
   *Stop*), a strip with the running command, app control through accessibility actions, real
   input pausing it. Rectangles stay on the worker.
@@ -202,7 +217,7 @@ One way to show an agent acting, on the Mac and on a worker (the owner, 2026-12-
 - **The Machines pane** (`workers` flag; the owner, 2026-12-20): a tool on the left rail, in
   place of a Workers tool and of remote-devices' Devices tool (its §8). Three sections:
   - **Workers**: a row each: name, OS, state (`online`, `busy`, `reconnecting`,
-    `offline · 12m`), CPU, memory and free disk, the lease left while disconnected; a click unfolds the
+    `offline · 12m`), CPU (a dot a core), memory used of all and free disk, the lease left while disconnected; a click unfolds the
     tasks running there. *Pair a worker…* (the code field, then the digits and *Pair*), *Remove*.
   - **Remote UIs**: the phone and the Quest (remote-devices), their grants and *Remove*.
   - **Trusted networks**: where the listeners open; *Remove*.
@@ -311,6 +326,56 @@ for agents.
 - **The Mac still keeps the time:** asleep, a fire is missed though a VM is up. Open decision 3 (schedules
   held by the worker) is what changes that, and a cloud VM is always on: the better first case than a Mac Mini.
 
+## 11. Moving a running task to a machine
+
+A task started here goes on on a worker, its work with it; *Bring back* (below) is the same the other way.
+
+- **Who:** the user alone (rule 7): *Move to…* in the task's menu, or `%atlas` in its composer. Its agent may
+  only propose it (`task_move`): a card in its conversation with the machine and why; *Move* on it is the user's.
+- **One writer:** as a change of agent here (`handover_ask`): the agent saves a handoff (`task_handoff`), its turn
+  ends, its process ends, and only then does the worker start. A step that fails, the worker's
+  refusal of the `Start` too, leaves the task here with its session, and says why. Once the worker may have the `Start`, nothing here runs it again (§7).
+- **What goes:** the checkout as it is, in one commit over `HEAD`: changes not committed and new files git does
+  not ignore. Made through an index of its own: the user's index, branch and files stay as they are, and nothing
+  is pushed anywhere. Ignored files (`.env`, builds), stashes, submodules' contents and LFS objects stay.
+- **How:** a git pack over the link. `Offer` names commits this checkout has; the worker answers with those it
+  has too (`Has`); the pack holds only what is past them. In parts of 1 MiB, 64 MiB at most, one at a time
+  (`Took`). The `Start` names the commit, so a worker starts on whole work or not at all. None in common: refused.
+- **There:** a branch and worktree of its own, `<folder>/.ottospace/worktrees/<name>`: inside the shared folder, so
+  the policy's file check holds unchanged, and never over the user's checkout. The folder must allow writing. git
+  runs by a fixed argv, no hooks and no filter the repository's config names (the moved files could pick one; a repository whose own config has an `includeIf` is refused),
+  every object checked (`index-pack --strict`). A linked worktree, a sparse checkout, or files past 8 GB or half
+  the free disk: refused. One move at a time from a main; a stop while it lands starts nothing. Changes not committed here are
+  not committed there either.
+- **What the agent there knows:** the task's words and the handoff, labelled another agent's. Not the conversation:
+  a session's file stays on the machine that ran it.
+- **In the conversation:** a row where it moved, `Moved to atlas`: the commits and files that went, what stayed,
+  and the branch there. What was said here stays above it, what is said there comes below.
+- **An older worker** (`Hello.version` under 3): not offered; it says to set the machine up again.
+
+**Bring back** (built):
+
+- **Who:** the user alone. The agent there is asked for a handoff as its last reply (it has none of our tools),
+  then stopped: one writer at a time.
+- **How:** `Fetch` names the job and commits this side has; the worker takes the job's checkout as it is, as
+  above, and answers `Work` (the commit, `HEAD`, how many commits and files), then the pack in parts, each after
+  the last is `Got`. Or `Kept` and why: its agent still runs, its folder is no longer shared or is read only,
+  no commit in common, over 64 MB.
+- **What a job may have changed:** its own `.git`: config, hooks (git 2.54 runs those a config names), index flags,
+  refs. So the worker's git there only reads names; the files are read by a repository of ours in a temp folder,
+  over the job's objects and a copy of its index, with none of its config, and gone after. Refused: a worktree
+  that is a link or names another repository, objects borrowed from another (alternates, links), a submodule
+  checked out there, a sparse checkout, a file marked so that git misses its changes, a changed file a filter there
+  stores in another form (LFS, git-crypt: its plain content would go), a shallow history that ends short of ours.
+  An agent begun in that folder, or a grant taken back, while git ran or its pack went: `Kept`.
+- **One connection:** what was asked on a connection now gone is dropped, unless asked again on this one.
+- **There:** nothing is removed or changed, whatever comes of it; a try that fails is asked again.
+- **Here:** a new branch and worktree, never over the checkout it left; then an agent here goes on from the handoff.
+  Not by itself where the changes reach what a runner loads unasked: its settings, hooks, MCP servers or
+  instructions changed, or settings of theirs are there and anything changed (a script they run may be it). The user starts it then.
+  Not followed: a file an unchanged `CLAUDE.md` imports (`@notes.md`), text its agent reads as any other there.
+- **An older worker** (`Hello.version` under 5): not offered.
+
 ## Tests
 
 - **Link:** every pairing path, replay, malformed and oversized frames, `IK` pinned and unknown.
@@ -366,3 +431,14 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
 ## Later
 
 - **Local approvals** (`AskLocal`): the robot asks on the worker.
+- **Claude cloud** (the owner, 2026-12-23), after *Bring back*: a place to send a task, not a worker. Tried with
+  `claude` 2.1.356: `claude --cloud "<task>"` needs a terminal and prints the session's id and link in about 5 s;
+  a repository with no GitHub is uploaded once its user allows it, changes to tracked files too, new files not.
+  `claude -p "<text>" --cloud <id> --output-format json` sends a follow-up from a script (1.7 s) and never the reply.
+  Attaching (`--cloud <id>`) may be off for an account. `claude --teleport <id>` opens the conversation here, with
+  none of the files it left uncommitted: its brief must say to commit and push. So: *Sent to Claude cloud*, Open,
+  follow-ups, *Bring back* by teleport; no live rows, approvals or needs-you.
+- **What a machine has** (the owner, 2026-12-23): beyond its OS, runners and folders, each worker says what it
+  has: tools (`docker`, `xcode`), and what is attached (an Android phone, a simulator). Its user allows each, as
+  a folder is; `Hello` carries the names, untrusted. A task or a routine's `machine:` may ask for one
+  (`machine: [has:android]`), the box refuses a machine without it, and a device takes one task at a time.

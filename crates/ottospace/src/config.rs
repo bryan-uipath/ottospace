@@ -85,14 +85,26 @@ pub fn settings_text() -> Option<String> {
     fs::read_to_string(get().home.as_ref()?.join("settings.json")).ok()
 }
 
-/// Where Open Settings edits: `settings.json` in the user's folder, made `{}` if there is none
-/// yet. `Err`: a test run that named no folder, or the file could not be made.
+/// The folder `settings.json` is in, absolute: its fixer's agent works there. `None` in a test run
+/// that named none.
+pub fn settings_dir() -> Option<PathBuf> {
+    std::path::absolute(get().home.as_ref()?).ok()
+}
+
+/// Where `settings.json` is, there or not: absolute, as a pane's file is. `None` as `settings_dir`.
+pub fn settings_path() -> Option<PathBuf> {
+    Some(settings_dir()?.join("settings.json"))
+}
+
+/// Where Open Settings edits: `settings_path`, made `{}` if there is none yet. `Err`: a test run
+/// that named no folder, or the file could not be made.
 pub fn settings_file() -> Result<PathBuf, String> {
-    let Some(home) = get().home.as_ref() else { return Err("no ottospace folder in this run".into()) };
-    let file = home.join("settings.json");
+    let (Some(home), Some(file)) = (settings_dir(), settings_path()) else {
+        return Err("no ottospace folder in this run".into());
+    };
     // A link, even to nowhere, is the user's: the editor follows it.
     if fs::symlink_metadata(&file).is_err() {
-        fs::create_dir_all(home).map_err(|err| format!("settings.json: {err}"))?;
+        fs::create_dir_all(&home).map_err(|err| format!("settings.json: {err}"))?;
         match fs::OpenOptions::new().write(true).create_new(true).open(&file) {
             Ok(mut made) => io::Write::write_all(&mut made, b"{}\n").map_err(|err| format!("settings.json: {err}"))?,
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
@@ -149,7 +161,7 @@ pub fn clone_dir() -> Option<String> {
 }
 
 /// `dir` with its links resolved, as far as it is there: `/var/x/new` → `/private/var/x/new`.
-fn resolved(dir: &Path) -> PathBuf {
+pub(crate) fn resolved(dir: &Path) -> PathBuf {
     match (dir.canonicalize(), dir.parent(), dir.file_name()) {
         (Ok(dir), ..) => dir,
         (Err(_), Some(parent), Some(name)) => resolved(parent).join(name),
@@ -166,13 +178,15 @@ pub fn transcripts_dir() -> Option<PathBuf> {
     Some(named.unwrap_or_else(|| home.join("transcripts")))
 }
 
-/// The projects folder: `projects_dir` (`~` expanded; a relative path is inside the ottospace
-/// folder). None by default, and in a test run with no folder of its own: nothing is read.
-pub fn projects_dir() -> Option<PathBuf> {
+/// The notes folder: `notes_dir` (`~` expanded; a relative path is inside the ottospace folder),
+/// else `notes` there; and whether it is that one, ottospace's own to make. None in a test run with
+/// no folder of its own: nothing is read or made.
+pub fn notes_dir() -> Option<(PathBuf, bool)> {
     let home = get().home.as_ref()?;
     // An empty one is none: joined, it would be the ottospace folder.
-    let dir = live().projects_dir.clone().filter(|dir| !dir.trim().is_empty())?;
-    Some(home.join(expand_home(&dir, &user_home())))
+    let named = live().notes_dir.clone().filter(|dir| !dir.trim().is_empty());
+    let dir = named.as_ref().map_or_else(|| home.join("notes"), |dir| home.join(expand_home(dir, &user_home())));
+    Some((std::path::absolute(dir).ok()?, named.is_none()))
 }
 
 /// The routines folder: `routines` in the ottospace folder, as an absolute path (a run works there).
@@ -198,6 +212,11 @@ pub fn memory_dir() -> Option<PathBuf> {
 /// Routine `name`'s notes, kept between its runs (`$OTTO_MEMORY`): `<home>/routine-memory/<folder>/notes.md`.
 pub fn memory_file(name: &str) -> Option<PathBuf> {
     Some(memory_dir()?.join(ottospace_core::routines::memory_folder(name)).join("notes.md"))
+}
+
+/// Where routines' text as the user armed them is kept, to diff a changed one from: `<home>/routine-armed`.
+pub fn armed_dir() -> Option<PathBuf> {
+    std::path::absolute(get().home.as_ref()?.join("routine-armed")).ok()
 }
 
 /// Takes `<home>/routines.lock` once, held until the app exits: another instance then has none
@@ -509,9 +528,19 @@ pub fn save_value(key: &str, value: &serde_json::Value) -> Result<(), String> {
     save_settings(|text| ottospace_core::settings::with_value(text, key, value))
 }
 
+/// Sets the theme chosen in `settings.json` as the file is now (`settings::with_theme`).
+pub fn save_theme(theme: &ottospace_core::model::themes::Choice, light: bool) -> Result<(), String> {
+    save_settings(|text| ottospace_core::settings::with_theme(text, theme, light))
+}
+
 /// Sets `dictation.translate` in `settings.json` as the file is now: a model set by hand since stays.
 pub fn save_dictation_translate(on: bool) -> Result<(), String> {
     save_settings(|text| ottospace_core::settings::with_dictation_translate(text, on))
+}
+
+/// Sets `window_layouts.<app>` in `settings.json` as the file is now: other apps' stay.
+pub fn save_window_layout(app: &str, layout: Option<&ottospace_core::window_layout::Layout>) -> Result<(), String> {
+    save_settings(|text| ottospace_core::settings::with_window_layout(text, app, layout))
 }
 
 /// Sets `desktop_grants.<app>` in `settings.json` as the file is now: other apps' stay.

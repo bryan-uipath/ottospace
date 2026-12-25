@@ -20,7 +20,7 @@ pub enum Kind {
     Btw,
     /// The new-task box's line, open or put aside.
     NewTask,
-    /// The capture draft in the right bar: a title or captures.
+    /// The new-task box's captures.
     Capture,
     /// ⌃G's editor on a message or on the new-task line.
     Editor,
@@ -160,7 +160,7 @@ impl Model {
                 row(Kind::Btw, place, Some(subject.clone()));
             }
         }
-        // While a capture draft is in the bar, `compose` is its title.
+        // While the box holds captures, `compose` is its title.
         // The editor's row stands for the open line, not one put aside.
         let open = self.compose.as_ref().filter(|_| self.capture.is_none() && editing != Some(&Target::Compose));
         let kept = self.compose_kept.as_ref().map(|kept| &kept.line);
@@ -168,26 +168,23 @@ impl Model {
             row(Kind::NewTask, String::new(), None);
         }
         if let Some(bar) = &self.capture {
-            let titled = self.compose.as_ref().is_some_and(|title| words(title.text()));
-            if titled || !bar.materials.is_empty() {
-                let from = |n: usize| match &bar.materials[n].source {
-                    Source::App { .. } => bar.materials[n].source.name(),
-                    Source::Terminal { .. } => format!("pane {}", bar.materials[n].pane.unwrap_or_default()),
-                };
-                let place = match bar.materials.len() {
-                    0 => String::new(),
-                    1 => from(0),
-                    n => format!("{} +{}", from(0), n - 1),
-                };
-                row(Kind::Capture, place, None);
-            }
+            let from = |n: usize| match &bar.materials[n].source {
+                Source::App { .. } => bar.materials[n].source.name(),
+                Source::Terminal { .. } => format!("pane {}", bar.materials[n].pane.unwrap_or_default()),
+            };
+            let place = match bar.materials.len() {
+                1 => from(0),
+                n => format!("{} +{}", from(0), n - 1),
+            };
+            row(Kind::Capture, place, None);
         }
         // A workspace's comments the layout's file does not keep: one row, by its name.
         let spaces = self.comments_lost();
         match editing {
             Some(Target::Chat(subject)) => row(Kind::Editor, self.row_named(subject), Some(subject.clone())),
             Some(Target::Compose) => row(Kind::Editor, "New task".into(), None),
-            None => {}
+            // A comment's ended as the quit was asked: its words are on the clipboard.
+            Some(Target::Comment) | None => {}
         }
         for space in spaces {
             let (place, space) = (self.space_title(space), Some(space.clone()));
@@ -210,9 +207,7 @@ impl Model {
         let Action::QuitGo { row } = sent.action else { return None };
         let question = self.confirm.as_ref().filter(|confirm| sent.origin == Origin::User && confirm.quits());
         let go = question.and_then(|confirm| confirm.unsent.get(row))?;
-        // An editor's row gives the keyboard to the editor, not the composer under it.
         let keys = match go.kind {
-            Kind::Editor => Action::EditorKeys { on: true },
             Kind::Btw => Action::BtwKeys { on: true },
             _ => Action::TalkKeys { on: true },
         };
@@ -225,7 +220,7 @@ impl Model {
                     vec![Action::SessionOpen { runner: runner.clone(), id: id.clone() }, keys]
                 }
                 None if go.kind == Kind::Capture => vec![Action::CaptureTitle],
-                // One draft at a time: while a capture is in the bar, the box waits (⌘N is its title).
+                // One draft at a time: the box that holds captures is the one open.
                 None if self.capture.is_some() => Vec::new(),
                 // The box, still open, has the keyboard again once the question is gone.
                 None if self.compose.is_some() => Vec::new(),
@@ -445,13 +440,13 @@ mod tests {
         assert_eq!(rows(&m), ["New task, not started", "Message open in your editor · New task"]);
     }
 
-    /// The editor's row gives the keyboard to the editor, not to a card that took it.
+    /// The editor's row gives the keyboard back to the editor.
     #[test]
     fn the_editors_row_gives_the_editor_the_keyboard() {
         let (mut m, _) = live();
         m.update(Action::FieldEdit { edit: Edit::Replace { range: None, text: "fix it".into() } });
         m.update(Action::EditorOpen);
-        m.update(Action::EditorKeys { on: false });
+        m.update(Action::TalkKeys { on: false });
         assert!(!m.editor_keys());
         ask(&mut m);
         m.update(Action::QuitGo { row: 0 });

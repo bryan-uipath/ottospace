@@ -1,7 +1,9 @@
 # A call: several agents on one task
 
 Step 12 of [agents.md](agents.md). Decided with the owner on 2026-12-22 (task 467), from two independent
-designs. Built: the member, kept apart. The rest is planned, in the order at the end.
+designs. Built: the member, kept apart, the apart round's rules (`call`, `model/rounds.rs`), and its view
+(`board`, `model/lanes.rs`: tabs, board, whose card docks), which nothing starts yet. The rest is planned, in
+the order at the end.
 
 `@bob @alice why is login slow? fix it` calls two agents; the agent in the picker is the mediator.
 
@@ -22,9 +24,13 @@ designs. Built: the member, kept apart. The rest is planned, in the order at the
   after the call. No Board tab. A pane at full width has the board at its right.
 - Each agent's name is in its own colour: tags, the box, posts. The header drops its prompt line while a call shows.
 - Posts are numbered (`#3`); an agreement names the post it agrees with.
-- A member's post shows to the user at once, though it is sealed from the other members until all are through.
+- A member's post shows to the user at once, though it is sealed from the other members until all are through:
+  until then `session_search` finds them nothing of each other's sessions, and `session_send` between them is refused.
 - The composer writes to the picked tab's agent (its chip says `to bob`). On the mediator's tab, during the
   call, to every member (`to everyone`); there `@bob` writes to bob alone.
+- A member's card or question docks in the conversation on any tab, naming its agent, and stays until it closes or
+  another tab is picked. A draft on the shown tab keeps the composer: the asking tab says `needs you`.
+  An answer names the agent, its run and the ticket; Esc and Stop act on the shown tab's agent alone.
 - The new-task box says before ↵ who is called, the most turns, a worktree each, and `no builds` under 20 GB free.
 - Open: the tabs with four members in a narrow drawer (they may drop their second line).
 
@@ -63,6 +69,17 @@ place of its own, so it is kept apart: `Tasks::members`, beside `Tasks::list`, i
 - Caps: 3 posts a turn; 20 minutes apart and 10 a cross-talk turn (to tune), paused while a card waits; 4 members.
   At a cap the member is interrupted and what it posted counts. No token cap: it would cut an edit in two.
 - In a running conversation the task's agent saves a handoff first, and members start from it.
+
+How it is built: the task's `board` (`call::Call`) says who is in the call and where it is: filed, apart, closing
+(members stop, their clean worktrees go), answer, over, or paused by a quit. `settle_rounds` moves it on after every
+step, from the members' transcripts alone; there is no action for it, so no client can. Until the members are
+through, `agent_start` starts no mediator. A member is always drawn from its agent's events, whatever
+`conversation_view` says: a terminal's turn end is not seen. In a task of no listed repository no member gets a
+worktree, so the mediator does it alone and says so.
+
+A turn that failed or was stopped is no post. No worktree is asked to go under an agent not gone yet, nor one
+switched from its own branch; ignored files go with a clean one, and members are told so. A member's memory is as
+the call began, so another's note does not reach it.
 
 ## The board
 
@@ -103,7 +120,7 @@ place of its own, so it is kept apart: `Tasks::members`, beside `Tasks::list`, i
 3. Two tags call several agents (flag `calls`): the box, members, apart, the mediator, tabs, caps, Stop, Done.
 4. The board and cross-talk. Before it ships: replay five finished tasks, apart alone against apart plus
    cross-talk, judged blind. No difference: stop at 3.
-5. The board drawn as itself, native and page.
+5. The board drawn as itself.
 6. Notes, Finish now, resume after a restart.
 7. A call in a running conversation.
 8. The board beside a wide pane.

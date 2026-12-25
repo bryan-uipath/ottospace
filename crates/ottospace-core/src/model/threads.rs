@@ -5,12 +5,16 @@
 use serde::{Deserialize, Serialize};
 
 use super::diff_comments::{DiffComment, MAX_COMMENT, overlaps};
+use super::editor::Target;
 use super::{Action, Effect, Model, PaneId};
 use crate::caret::Caret;
 use crate::edit::Field;
 use crate::marks::MarkInput;
 use crate::viewer::Viewer;
 use crate::vim_edit::{self, Mode};
+
+/// Said when `gp` has more than one comment holds (`MAX_COMMENT`).
+pub(super) const TOO_LONG: &str = "Too long for one comment (4,000 characters at most): not written up";
 
 /// Who sees a thread. Fixed once shared (`DiffComment::shared`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,8 +44,10 @@ pub enum ThreadAct {
     Resolve,
     /// Who sees it, or the comment being typed in it.
     To(Audience),
-    /// The field being typed in bigger, or back.
+    /// The comment being typed in the editor, bigger, or back in its field.
     Tall,
+    /// The agent's answer, or the user's note, as a new comment for the pull request, to edit.
+    WriteUp,
 }
 
 /// The comment being typed in a viewer, as its inset draws it.
@@ -115,10 +121,11 @@ impl Model {
         self.focused_thread(pane).filter(|_| free)
     }
 
-    /// `r`, `x`, ⇥ and Esc, and `R` where it resolves, are viewer `pane`'s thread's in focus.
+    /// `r`, `x`, ⇥ and Esc, `R` where it resolves and `gp` where it writes up, are viewer `pane`'s thread's in focus.
     pub fn thread_takes(&self, pane: PaneId, key: &str) -> bool {
         let on = self.thread_keys(pane);
         matches!(key, "r" | "x" | "tab" | "escape") && on.is_some()
+            || self.writes_up(pane, key)
             || key == "R" && on.is_some_and(|c| self.resolves(c) || self.resolving(c))
     }
 
@@ -126,10 +133,33 @@ impl Model {
     /// alone, as each goes to the agent under their name.
     pub(super) fn thread_keyed(&self, key: &str) -> bool {
         self.keyboard_viewer().is_some_and(|id| {
-            let on = |view: &Viewer| view.delete || (view.select.is_some() && (view.bracket.is_none() || !view.diff));
+            let on = |view: &Viewer| {
+                let picked = view.select.is_some() || view.change_rows().is_some();
+                view.delete || (picked && (view.bracket.is_none() || !view.diff))
+            };
             let comments = key == "c" && self.viewers.get(&id).is_some_and(on);
             comments || (key != "escape" && self.thread_takes(id, key))
         })
+    }
+
+    /// `gp` in viewer `pane`: its thread in focus has words to write up for the pull request.
+    fn writes_up(&self, pane: PaneId, key: &str) -> bool {
+        key == "p"
+            && self.viewers.get(&pane).is_some_and(|view| view.pending.after_g())
+            && self.focused_thread(pane).is_some_and(|c| self.written_up(pane, c).is_some())
+    }
+
+    /// What `c` says for its pull request: the agent's last answer, or the user's whole note. None:
+    /// neither, or its lines are not the pull request's in viewer `pane`.
+    pub fn written_up(&self, pane: PaneId, c: &DiffComment) -> Option<String> {
+        if c.outdated || c.github.is_some() || !self.posts_on(pane, &c.spot) {
+            return None;
+        }
+        match c.to {
+            Audience::Agent => c.said.get(*c.agents.last()?).cloned(),
+            Audience::Me => Some(c.said.join("\n\n")),
+            Audience::Pr => None,
+        }
     }
 
     pub(super) fn thread_key(&mut self, pane: PaneId, key: &str, effects: &mut Vec<Effect>) -> bool {
@@ -141,10 +171,16 @@ impl Model {
             "r" => self.thread_act(pane, id, ThreadAct::Reply, effects),
             "x" => self.thread_act(pane, id, ThreadAct::Close, effects),
             "R" => self.thread_act(pane, id, ThreadAct::Resolve, effects),
+            "p" => self.thread_act(pane, id, ThreadAct::WriteUp, effects),
             "tab" => self.thread_act(pane, id, ThreadAct::To(self.audience_next(pane, id, to)), effects),
             _ => {
                 if let Some(view) = self.viewers.get_mut(&pane) {
                     (view.thread, view.select) = (None, None);
+                }
+                if self.tour_stop(id).is_some()
+                    && let Some((list, _)) = self.diff_tour(pane)
+                {
+                    self.tour_end(list);
                 }
             }
         }
@@ -169,10 +205,16 @@ impl Model {
             return;
         }
         if act == ThreadAct::Tall {
-            if let Some(MarkInput::Comment { tall, .. }) =
+            if self.edits_comment() {
+                self.editor_done(effects);
+            } else if let Some(MarkInput::Comment { tall, .. }) =
                 self.mark_input.as_mut().filter(|_| typed.is_some_and(|typed| typed.id == id))
             {
                 *tall = !*tall;
+                // The editor open on a message: the field alone, bigger.
+                if *tall && self.editing.is_none() {
+                    self.editor_start(Target::Comment, effects);
+                }
             }
             return;
         }
@@ -220,6 +262,25 @@ impl Model {
                 let reply = again.is_none();
                 self.mark_input = Some(MarkInput::Comment { pane, comment: Some(id), reply, to, tall: false, text });
             }
+            ThreadAct::WriteUp => {
+                let (rows, words) = (c.rows, self.written_up(pane, c));
+                let Some(words) = words else { return };
+                // Never cut unsaid.
+                if words.chars().count() > MAX_COMMENT {
+                    return effects.push(Effect::Notice { text: TOO_LONG.into() });
+                }
+                if !self.mark_input_may_start() {
+                    return;
+                }
+                self.thread_focus(pane, id);
+                let text = Field::lines_of(&words, MAX_COMMENT);
+                let (comment, to) = (None, Audience::Pr);
+                self.mark_input = Some(MarkInput::Comment { pane, comment, reply: false, to, tall: false, text });
+                if let Some(view) = self.viewers.get_mut(&pane) {
+                    (view.select, view.reveal) = (Some(rows), Some(self.next_comment + 1));
+                }
+                effects.push(Effect::CommentQuote { pane, rows });
+            }
             ThreadAct::Tall => {}
             ThreadAct::Resolve => self.thread_resolve(at, effects),
             ThreadAct::Fold => self.diff_comments[at].folded ^= true,
@@ -241,6 +302,7 @@ impl Model {
     pub(super) fn thread_kept(&mut self, pane: PaneId, id: u32) {
         let was = self.viewers.get(&pane).and_then(|view| view.caret.as_ref()).map(|caret| caret.head);
         let on = self.viewer_on(pane).filter(|_| was.is_some());
+        let places = self.viewers.get(&pane).and_then(|view| view.vim.as_ref()).map(|vim| vim.places.clone());
         self.thread_focus(pane, id);
         let rows = self.focused_thread(pane).map(|c| c.rows);
         if let (Some(head), Some(row), Some([a, b])) = (was, on, rows)
@@ -248,6 +310,11 @@ impl Model {
             && let Some(view) = self.viewers.get_mut(&pane)
         {
             (view.caret, view.thread) = (Some(Caret::at(head)), Some((id, head)));
+            // It went nowhere: no jump.
+            if let (Some(vim), Some(mut places)) = (view.vim.as_mut(), places) {
+                places.typed = vim.places.typed;
+                vim.places = places;
+            }
         }
     }
 
@@ -257,6 +324,7 @@ impl Model {
         c.folded = false;
         let rows = c.rows;
         let head = self.viewer_buffer(pane).map(|b| vim_edit::first_non_blank(b, rows[0] as usize));
+        self.vim_goes(pane, head);
         let Some(view) = self.viewers.get_mut(&pane) else { return };
         // What was typed of another command is not its first key.
         view.drop_typed();
@@ -264,9 +332,6 @@ impl Model {
             (Some(caret), Some(head)) => {
                 *caret = Caret::at(head);
                 view.select = None;
-                if let Some(vim) = view.vim.as_mut() {
-                    vim.mode = Mode::Normal;
-                }
             }
             _ => view.select = Some(rows),
         }
@@ -275,10 +340,11 @@ impl Model {
     }
 
     /// `za` (`None`): the thread in focus, else the first on the caret's (or the selection's) line,
-    /// folded, or open again and in focus. `zM`, `zR`: every thread of the view.
+    /// folded, or open again and in focus; none there, a diff's unchanged lines. `zM`, `zR`: every
+    /// thread of the view and all of those.
     pub(super) fn threads_fold(&mut self, pane: PaneId, all: Option<bool>) {
         let Some(view) = self.viewers.get(&pane) else { return };
-        let at = self.viewer_on(pane).unwrap_or(view.insets.row(view.top));
+        let at = self.viewer_on(pane).unwrap_or(view.here());
         let here = |c: &&&DiffComment| overlaps(c.rows, [at, at]);
         let comments = self.drawn_comments(pane);
         let one = self.focused_thread(pane).or_else(|| comments.iter().find(here).copied());
@@ -286,6 +352,11 @@ impl Model {
             Some(_) => comments.iter().map(|c| c.id).collect(),
             None => one.map(|c| c.id).into_iter().collect(),
         };
+        match all {
+            Some(fold) => self.diff_folds(pane, fold),
+            None if ids.is_empty() => return self.diff_fold_near(pane, at),
+            None => {}
+        }
         for c in self.diff_comments.iter_mut().filter(|c| ids.contains(&c.id)) {
             c.folded = all.unwrap_or(!c.folded);
         }
@@ -337,7 +408,17 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
         let pane = m.focused.unwrap_or_default();
-        let read = Read::Diff { rows: 40, hunks: vec![0], added: 3, removed: 1, cut: false };
+        let read = Read::Diff {
+            rows: 40,
+            hunks: vec![0],
+            ends: vec![],
+            added: 3,
+            removed: 1,
+            cut: false,
+            gone: false,
+            folds: vec![],
+            moved: vec![],
+        };
         m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
         m.update(Action::ViewerScrolled { pane, top: 0, most: 30, page: 10 }.sent_by(Origin::System));
         for rows in rows {
@@ -608,6 +689,14 @@ mod tests {
             let view = &m.viewers[&pane];
             assert!(view.top <= 35 && 35 < view.top + 10, "from {away}: {}", view.top);
         }
+        // The same in the editor.
+        act(&mut m, pane, 1, ThreadAct::Tall);
+        for key in ["x", "h"] {
+            m.update(scrolled(0));
+            keys(&mut m, key);
+            let view = &m.viewers[&pane];
+            assert!(view.top <= 35 && 35 < view.top + 10, "by {key}: {}", view.top);
+        }
     }
 
     #[test]
@@ -619,6 +708,61 @@ mod tests {
             m.update(close);
             assert_eq!((m.viewers[&pane].select, m.space_discarded().map(|gone| gone.count)), (None, Some(1)));
         }
+    }
+
+    /// ⌃G on a comment: its words in the editor, back in its field by ⌃G or ⌘S, where ↵ keeps them.
+    #[test]
+    fn a_comment_is_typed_in_the_editor_and_kept_from_its_field() {
+        use crate::caret::Input;
+        use crate::model::editor::DRAFT;
+        let (mut m, pane) = diff(&[[2, 2]]);
+        let typed = |m: &mut Model, text: &str| {
+            m.update(Action::ViewerInput { input: Input::Paste { text: text.into() }, at: 1 })
+        };
+        let field = |m: &Model| m.field().map(|(_, field)| field.text().to_string());
+        keys(&mut m, "] n r");
+        m.update(Action::FieldEdit { edit: Edit::Insert("one".into()) });
+        for back in ["ctrl-g", "cmd-s"] {
+            act(&mut m, pane, 1, ThreadAct::Tall);
+            assert_eq!((m.keyboard_editor(), field(&m), m.editor_shown()), (Some(DRAFT), None, false));
+            // A click in it, and who sees it: it stays open.
+            act(&mut m, pane, 1, ThreadAct::To(Audience::Me));
+            typed(&mut m, "\ntwo");
+            assert!(m.edits_comment());
+            keys(&mut m, back);
+            assert!(m.editing.is_none() && m.viewer(DRAFT).is_none());
+            assert_eq!(m.typed_comment(pane).map(|typed| typed.tall), Some(false));
+        }
+        assert_eq!(field(&m).as_deref(), Some("one\ntwo\ntwo"));
+        // Never kept, nor the others sent, from the editor.
+        act(&mut m, pane, 1, ThreadAct::Tall);
+        assert!(!m.comments_send_takes());
+        m.update(Action::MarkSubmit);
+        assert_eq!((m.diff_comments[0].said.len(), m.edits_comment()), (1, false));
+        m.update(Action::MarkSubmit);
+        assert_eq!(m.diff_comments[0].said[1], "one\ntwo\ntwo");
+
+        // Left while typed there: its words go to the clipboard, and that is said.
+        keys(&mut m, "r");
+        act(&mut m, pane, 1, ThreadAct::Tall);
+        typed(&mut m, "kept");
+        let effects = m.update(Action::Thread { pane, thread: 1, act: ThreadAct::Focus });
+        assert!(effects.contains(&Effect::Clip { text: "kept".into() }), "{effects:?}");
+        assert!(m.editing.is_none() && m.editor_note().is_some_and(|note| note.contains("clipboard")));
+        assert_eq!(m.diff_comments[0].said.len(), 2);
+
+        // Its file closed under it: the same.
+        keys(&mut m, "r");
+        act(&mut m, pane, 1, ThreadAct::Tall);
+        typed(&mut m, "kept too");
+        // No client closes it.
+        let close = Action::Close { pane: Some(pane) };
+        assert!(m.update(close.sent_by(Origin::Socket)).is_empty() && m.edits_comment());
+        assert!(m.update(Action::CloseTab { index: None }.sent_by(Origin::Socket)).is_empty());
+        assert!(m.edits_comment());
+        let effects = m.update(Action::Close { pane: Some(pane) }.sent_by(Origin::System));
+        assert!(effects.contains(&Effect::Clip { text: "kept too".into() }), "{effects:?}");
+        assert!(m.editing.is_none() && m.viewer(DRAFT).is_none());
     }
 
     #[test]

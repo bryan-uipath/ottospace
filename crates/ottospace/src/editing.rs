@@ -14,11 +14,12 @@ use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::time::UNIX_EPOCH;
 
-use gpui::{Context, KeyDownEvent, Window, div, prelude::*, px, rgb};
+use gpui::{Context, KeyDownEvent, Window, div, prelude::*, px};
 use ottospace_core::caret::{self, Choice, Conflict, Input, Saved};
 use ottospace_core::{Action, Origin, PaneId, theme};
 
 use crate::Workspace;
+use crate::look::rgb;
 
 /// A file's stamp as the core keeps it: modified (ns), size, inode.
 pub(crate) fn stamp_of(meta: &fs::Metadata) -> caret::Stamp {
@@ -212,17 +213,39 @@ impl Workspace {
             Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
         });
         for (file, save, saved) in done {
-            // Every pane on the file.
-            for pane in self.model.file_viewers(&file) {
-                match &saved {
-                    // What it wrote is no change to read again.
-                    Saved::Written { stamp } | Saved::Displaced { stamp, .. } => self.viewer_written(pane, *stamp),
-                    Saved::Changed { .. } => self.viewer_reread(pane),
-                    Saved::Failed { .. } => {}
-                }
-            }
+            self.save_seen(&file, &saved);
             self.dispatch(Action::ViewerSaved { file, save, saved }, Origin::System, window, cx);
             cx.notify();
+        }
+    }
+
+    /// What a save of `file` did, to every pane on it.
+    fn save_seen(&mut self, file: &str, saved: &Saved) {
+        for pane in self.model.file_viewers(file) {
+            match saved {
+                // What it wrote is no change to read again.
+                Saved::Written { stamp } | Saved::Displaced { stamp, .. } => self.viewer_written(pane, *stamp),
+                Saved::Changed { .. } => self.viewer_reread(pane),
+                Saved::Failed { .. } => {}
+            }
+        }
+    }
+
+    /// Before a quit: each idea's words saved, and every save on its way waited for (2 s at most
+    /// each), so one that fails is asked about. `act` sends an action on.
+    pub(crate) fn save_ideas(&mut self, mut act: impl FnMut(&mut Self, Action)) {
+        // Twice: words typed while a save was on its way go in the next.
+        for _ in 0..2 {
+            act(self, Action::IdeasSave);
+            for (file, save, saving) in std::mem::take(&mut self.saves) {
+                match saving.recv_timeout(std::time::Duration::from_secs(2)) {
+                    Ok(saved) => {
+                        self.save_seen(&file, &saved);
+                        act(self, Action::ViewerSaved { file, save, saved });
+                    }
+                    Err(_) => self.saves.push((file, save, saving)),
+                }
+            }
         }
     }
 

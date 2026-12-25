@@ -43,6 +43,10 @@ pub enum Ask {
     Create(String),
     /// The machine goes for good, and its worker here.
     Delete(HostId),
+    /// Agents there may do anything its account can, unasked; `false`: they ask again.
+    Access(HostId, bool),
+    /// The worker's pairing is forgotten; the machine stays. Asked while Machines shows, never later.
+    Remove(crate::workers::WorkerId),
 }
 
 /// Setting one up, step by step.
@@ -147,11 +151,18 @@ pub struct Hosts {
     pub signing: Option<(crate::model::PaneId, HostId)>,
     /// The one a repository is being cloned on.
     pub cloning: Option<HostId>,
+    /// The one whose access is being changed.
+    pub granting: Option<HostId>,
     /// The one last tried, and what failed of it.
     pub failed: Option<(HostId, String)>,
 }
 
 impl Hosts {
+    /// Whether machine `id`'s row shows a question: Connect, Delete or its access.
+    pub(crate) fn asks_of(&self, id: &HostId) -> bool {
+        matches!(&self.asked, Some(Ask::Connect(of) | Ask::Delete(of) | Ask::Access(of, _)) if of == id)
+    }
+
     /// Every machine listed, provider by provider: a row's number is its place here.
     pub fn all(&self) -> impl Iterator<Item = &Host> {
         self.of.values().flat_map(|l| l.list.iter().flatten())
@@ -179,8 +190,10 @@ impl Hosts {
     /// A confirm of what is listed no more goes.
     pub fn prune(&mut self) {
         self.asked = self.asked.take().filter(|ask| match ask {
-            Ask::Connect(id) | Ask::Delete(id) => self.find(id).is_some(),
+            Ask::Connect(id) | Ask::Delete(id) | Ask::Access(id, _) => self.find(id).is_some(),
             Ask::Create(provider) => self.of.contains_key(provider),
+            // Its worker is the model's to look for (`remove_worker`).
+            Ask::Remove(_) => true,
         });
     }
 }

@@ -23,7 +23,7 @@ use alacritty_terminal::vi_mode::ViMotion;
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Processor, Rgb};
 use gpui::{
     Bounds, ContentMask, FontFeatures, FontStyle, FontWeight, Hsla, Pixels, Size, StrikethroughStyle, TextRun,
-    UnderlineStyle, Window, fill, font, point, px, rgb, size,
+    UnderlineStyle, Window, fill, font, point, px, size,
 };
 use ottospace_core::keys::{self, Kitty, Mods};
 use ottospace_core::term_links::{self, Link};
@@ -35,6 +35,8 @@ use ottospace_core::workbook::{self, History};
 use ottospace_core::{cell_art, clip, palette, settings, theme};
 use ottospace_mac::process;
 use ottospace_mac::time::utc_offset;
+
+use crate::look::rgb;
 
 /// The font terminals draw with, once `choose_font` has run. Until then, the default.
 static FONT: OnceLock<settings::Terminal> = OnceLock::new();
@@ -97,8 +99,6 @@ struct Shared {
     /// How often the user scrolled the history: the scrollbar shows on a change.
     scrolls: AtomicU32,
     input: OnceLock<EventLoopSender>,
-    /// How the program ended: its exit code, or `None` for a signal. Set before `exited`.
-    status: OnceLock<Option<i32>>,
     /// The text area's width and height in points as drawn, for a program that asks (CSI 14 t).
     area: std::sync::Mutex<Option<[f32; 2]>>,
     /// The text the program last asked to put on the clipboard (OSC 52), for the core to hold.
@@ -156,7 +156,6 @@ impl Shared {
     }
 
     fn set_exited(&self) {
-        // Release: whoever sees `exited` sees the status.
         self.exited.store(true, Release);
         ottospace_mac::wake::post();
     }
@@ -189,7 +188,7 @@ impl EventListener for Listener {
             }
             Event::ColorRequest(..) | Event::TextAreaSizeRequest(_) => {
                 let area = *self.0.area.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(text) = answer(&event, area) {
+                if let Some(text) = answer(&event, area, crate::look::theme()) {
                     self.send_event(Event::PtyWrite(text))
                 }
             }
@@ -204,11 +203,7 @@ impl EventListener for Listener {
                 *self.0.copy.lock().unwrap_or_else(|e| e.into_inner()) = Some(text);
                 self.0.set_dirty()
             }
-            Event::ChildExit(status) => {
-                let _ = self.0.status.set(status.code());
-                self.0.set_exited()
-            }
-            Event::Exit => self.0.set_exited(),
+            Event::ChildExit(_) | Event::Exit => self.0.set_exited(),
             _ => {}
         }
     }
@@ -217,10 +212,10 @@ impl EventListener for Listener {
 /// The answer to a program's question about the terminal: a colour (OSC 10/11/12/4, e.g. the
 /// background, to pick a light or dark theme) as drawn, or the text area in points (CSI 14 t).
 /// Never the clipboard: OSC 52 reads are refused (`Config::osc52`).
-fn answer(event: &Event, area: Option<[f32; 2]>) -> Option<String> {
+fn answer(event: &Event, area: Option<[f32; 2]>, theme: &theme::Theme) -> Option<String> {
     match event {
         Event::ColorRequest(index, reply) => {
-            let c = palette::queried(*index);
+            let c = theme.queried(*index);
             Some(reply(Rgb { r: (c >> 16) as u8, g: (c >> 8) as u8, b: c as u8 }))
         }
         // One cell the size of the whole area: the reply multiplies cells by their size, and a
@@ -281,7 +276,7 @@ struct Underline {
 impl Span {
     /// Anything but plain text on the default background.
     fn styled(&self) -> bool {
-        self.fg != palette::FOREGROUND
+        self.fg != crate::look::hex(theme::TEXT)
             || self.bg.is_some()
             || self.bold
             || self.italic
@@ -295,6 +290,8 @@ pub struct Screen {
     rows: Vec<Vec<Span>>,
     /// Row, column and the shape the program asked for (DECSCUSR): block, underline or beam.
     cursor: Option<(usize, usize, CursorShape)>,
+    /// The theme's ground its colours were picked for: a picture made later keeps it.
+    ground: u32,
     /// The output it shows (`Shared::seq`), and its terminal while a key is timed: painting it stamps.
     seq: u64,
     timed: Option<Arc<Shared>>,
@@ -373,21 +370,16 @@ impl Terminal {
     /// Runs the user's editor on `file`, as `run` runs a program: `$VISUAL`, else `$EDITOR`,
     /// else `vi`, as the login shell sets them. The shell splits the variable itself, so
     /// `code -w` works (zsh is told to split as POSIX shells do, and none expands a glob).
-    /// Open Settings and ⌃G's message both run it.
+    /// Once the login shell was read (`warm_env`), the editor it named starts at once under
+    /// `/bin/sh`, in its environment. Cold, a profile can take seconds.
     pub fn edit(file: &str, vars: &[(&str, String)]) -> io::Result<Self> {
-        Self::edit_launched(file, vars).map(|(terminal, _)| terminal)
-    }
-
-    /// `edit`, and whether it started warm: once the login shell was read (`warm_env`), the editor
-    /// it named starts at once under `/bin/sh`, in its environment. Cold, a profile can take seconds.
-    pub(crate) fn edit_launched(file: &str, vars: &[(&str, String)]) -> io::Result<(Self, bool)> {
         const EDIT: &str = "if [ -n \"$ZSH_VERSION\" ]; then setopt shwordsplit noglob; else set -f; fi; \
                             exec ${VISUAL:-${EDITOR:-vi}} \"$1\"";
         let warm = WARM.lock().unwrap_or_else(|e| e.into_inner()).clone();
         // Read again for the next one: a profile changed since is picked up.
         warm_env();
         let Some(warm) = warm else {
-            return Self::script(EDIT, "ottospace-editor", vec![file.to_string()], vars, None).map(|t| (t, false));
+            return Self::script(EDIT, "ottospace-editor", vec![file.to_string()], vars, None);
         };
         let mut all: Vec<(&str, String)> =
             warm.env.iter().map(|(name, value)| (name.as_str(), value.clone())).collect();
@@ -395,7 +387,7 @@ impl Terminal {
         // `$1` unquoted: split as the shell's own variable was (`code -w`), no glob.
         let argv =
             ["-c", "set -f; exec $1 \"$2\"", "ottospace-editor", &warm.editor, file].map(str::to_string).to_vec();
-        Self::start(Some(tty::Shell::new("/bin/sh".into(), argv)), &all, None, None).map(|t| (t, true))
+        Self::start(Some(tty::Shell::new("/bin/sh".into(), argv)), &all, None, None)
     }
 
     /// Runs `program` with `args` directly, no shell: a timed run's throwaway `cat` (`typing`).
@@ -893,17 +885,6 @@ impl Terminal {
         self.shared.exited.load(Acquire)
     }
 
-    /// The name of the program the terminal started, as it runs now (`nvim` once the shell
-    /// exec'd it). `None` once it has exited.
-    pub fn program(&self) -> Option<String> {
-        (!self.exited()).then(|| process::name(self.child as i32)).flatten()
-    }
-
-    /// True once the program has exited with status 0. A signal, or no status heard, is not.
-    pub fn exited_ok(&self) -> bool {
-        self.exited() && self.shared.status.get() == Some(&Some(0))
-    }
-
     /// True while the program asked for application-cursor arrow keys.
     pub fn app_cursor(&self) -> bool {
         self.term.lock().mode().contains(TermMode::APP_CURSOR)
@@ -1043,7 +1024,7 @@ fn plain_spans(text: &str) -> Vec<Span> {
                 let base = s.text.pop().unwrap_or(' ');
                 s.cells -= 1;
                 let text = format!("{base}{c}");
-                let fg = palette::FOREGROUND;
+                let fg = crate::look::hex(theme::TEXT);
                 let alone = Span {
                     text,
                     col: col - 1,
@@ -1067,7 +1048,7 @@ fn plain_spans(text: &str) -> Vec<Span> {
                 s.cells += 1;
             }
             _ => {
-                let fg = palette::FOREGROUND;
+                let fg = crate::look::hex(theme::TEXT);
                 let (text, alone, cells) = (c.to_string(), !c.is_ascii(), cells.max(1));
                 spans.push(Span {
                     text,
@@ -1100,6 +1081,9 @@ fn screen_of<T: EventListener>(term: &Term<T>, rows: usize) -> Screen {
     let mut lines: Vec<Vec<Span>> = (0..rows).map(|_| Vec::new()).collect();
     let offset = content.display_offset as i32;
     let selection = content.selection;
+    // Text made to read in light, once for each pair of colours on show.
+    let (light, page) = (crate::look::theme().is_light(), crate::look::hex(theme::BACKGROUND));
+    let mut read = std::collections::HashMap::new();
     for cell in content.display_iter {
         let Some(row) = usize::try_from(cell.point.line.0 + offset).ok().and_then(|r| lines.get_mut(r)) else {
             continue;
@@ -1107,15 +1091,21 @@ fn screen_of<T: EventListener>(term: &Term<T>, rows: usize) -> Screen {
         if cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
             continue; // second half of a wide character
         }
-        let (mut fg, mut bg) = (colour(cell.fg), colour(cell.bg));
-        if cell.flags.contains(Flags::INVERSE) {
-            (fg, bg) = (bg, fg);
-        }
+        let (text, ground) = if cell.flags.contains(Flags::INVERSE) { (cell.bg, cell.fg) } else { (cell.fg, cell.bg) };
+        let (mut fg, bg) = (colour(text), colour(ground));
         if cell.flags.contains(Flags::DIM) {
             fg = palette::dim(fg, bg);
         }
         let selected = selection.is_some_and(|s| s.contains(cell.point));
-        let bg = if selected { Some(theme::SELECTION) } else { (bg != palette::BACKGROUND).then_some(bg) };
+        // Nothing painted: the ground by its name, or a program's 24-bit colour equal to it (it asked OSC 11).
+        let plain = ground == Color::Named(NamedColor::Background)
+            || matches!(ground, Color::Spec(_)) && bg == crate::look::hex(theme::BACKGROUND);
+        let bg = if selected { Some(crate::look::hex(theme::SELECTION)) } else { (!plain).then_some(bg) };
+        let concealed = cell.flags.contains(Flags::HIDDEN);
+        if light && !concealed && !palette::is_drawing(cell.c) {
+            let pair = (fg, bg.unwrap_or(page), cell.flags.contains(Flags::DIM));
+            fg = *read.entry(pair).or_insert_with(|| palette::readable(pair.0, pair.1, pair.2));
+        }
         let bold = cell.flags.contains(Flags::BOLD);
         let italic = cell.flags.contains(Flags::ITALIC);
         let strike = cell.flags.contains(Flags::STRIKEOUT);
@@ -1123,7 +1113,7 @@ fn screen_of<T: EventListener>(term: &Term<T>, rows: usize) -> Screen {
             curly: cell.flags.contains(Flags::UNDERCURL),
             color: cell.underline_color().map(colour),
         });
-        let hidden = cell.c == '\t' || cell.flags.contains(Flags::HIDDEN);
+        let hidden = cell.c == '\t' || concealed;
         let c = if hidden { ' ' } else { cell.c };
         // Its zero-width characters: a combining accent, an emoji's joiner or presentation selector.
         // A cell with an underline colour has an empty list: none.
@@ -1157,7 +1147,7 @@ fn screen_of<T: EventListener>(term: &Term<T>, rows: usize) -> Screen {
         .then(|| usize::try_from(at.line.0 + offset).ok().map(|row| (row, at.column.0, shape)))
         .flatten()
         .filter(|(row, ..)| *row < rows); // scrolled back past it
-    Screen { rows: lines, cursor, seq: 0, timed: None }
+    Screen { rows: lines, cursor, ground: page, seq: 0, timed: None }
 }
 
 impl Screen {
@@ -1188,7 +1178,7 @@ impl Screen {
             for span in row {
                 let gap = span.col.saturating_sub(at);
                 if gap > 0 {
-                    runs.push(Run { text: " ".repeat(gap), fg: palette::FOREGROUND, bg: None, bold: false });
+                    runs.push(Run { text: " ".repeat(gap), fg: crate::look::hex(theme::TEXT), bg: None, bold: false });
                 }
                 let text = match span.alone {
                     true => span.text.chars().take(1).chain(" ".repeat(span.cells - 1).chars()).collect(),
@@ -1201,7 +1191,7 @@ impl Screen {
         };
         let rows: Vec<Vec<Run>> = self.rows.iter().map(runs).collect();
         let font = terminal_font();
-        let (font_size, background) = (f64::from(font.font_size), palette::BACKGROUND);
+        let (font_size, background) = (f64::from(font.font_size), self.ground);
         draw(&Grid { rows: &rows, size, cell, font: &font.font, font_size, background, scale })
     }
 }
@@ -1257,7 +1247,7 @@ fn shown_lines<T>(term: &Term<T>, offset: usize) -> Vec<String> {
 
 /// `Terminal::remote_screen`.
 fn remote_screen_of<T>(term: &Term<T>) -> serde_json::Value {
-    use ottospace_core::model::remote::tone;
+    use ottospace_core::model::remote::{ansi_tone, tone};
     let (rows, cols) = (term.screen_lines(), term.columns());
     let hidden = shown_lines(term, 0);
     let spacer = Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER;
@@ -1267,7 +1257,12 @@ fn remote_screen_of<T>(term: &Term<T>) -> serde_json::Value {
         // Runs of (text, tone, bold, inverse).
         let mut runs: Vec<(String, &'static str, bool, bool)> = Vec::new();
         for cell in cells {
-            let fg = match tone(colour(cell.fg)) {
+            let word = match cell.fg {
+                Color::Indexed(i @ 0..16) => ansi_tone(i),
+                Color::Named(name) => u8::try_from(name as usize).map_or("default", ansi_tone),
+                other => tone(colour(other)),
+            };
+            let fg = match word {
                 "default" if cell.flags.contains(Flags::DIM) => "dim",
                 fg => fg,
             };
@@ -1635,12 +1630,9 @@ fn clear_grid<T: EventListener>(term: &mut Term<T>) {
 fn colour(color: Color) -> u32 {
     match color {
         Color::Spec(c) => (c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32,
-        Color::Indexed(i) => palette::xterm(i),
-        Color::Named(NamedColor::Background) => palette::BACKGROUND,
-        // The 16 ANSI names are 0-15. The rest (foreground, cursor, dim) draw as foreground.
-        Color::Named(name) => {
-            u8::try_from(name as usize).ok().filter(|i| *i < 16).map_or(palette::FOREGROUND, palette::xterm)
-        }
+        Color::Indexed(i) => crate::look::theme().xterm(i),
+        // Its names are numbered as a query's: 0-15 ANSI, 257 the ground, any other the text.
+        Color::Named(name) => crate::look::theme().queried(name as usize),
     }
 }
 
@@ -1825,11 +1817,11 @@ pub fn paint_scaled(
         for (row, from, to) in link {
             let origin = bounds.origin + point(cell.width * *from as f32, cell.height * (*row as f32 + 1.) - px(2.));
             let line = size(cell.width * (to + 1 - from) as f32, px(1.));
-            window.paint_quad(fill(Bounds { origin, size: line }, Hsla::from(rgb(palette::FOREGROUND))));
+            window.paint_quad(fill(Bounds { origin, size: line }, Hsla::from(rgb(theme::TEXT))));
         }
         if let Some((row, col, shape)) = screen.cursor {
             let origin = bounds.origin + point(cell.width * col as f32, cell.height * row as f32);
-            let color: Hsla = rgb(palette::FOREGROUND).into();
+            let color: Hsla = rgb(theme::TEXT).into();
             // The shape the program asked for when this pane has the keyboard, a faint block when not.
             let (at, size) = match shape {
                 CursorShape::Beam if focused => (origin, size(px(2.), cell.height)),
@@ -2128,24 +2120,32 @@ mod tests {
         let mut term = Term::new(Config::default(), &Grid { cols: 80, rows: 24 }, heard.clone());
         Processor::<StdSyncHandler>::new().advance(&mut term, b"\x1b]11;?\x1b\\\x1b]10;?\x07\x1b]4;1;?\x07\x1b[14t");
         let area = Some([80. * 8., 24. * 18.]);
-        let answers: Vec<Option<String>> = heard.0.lock().unwrap().iter().map(|e| answer(e, area)).collect();
-        let ansi_red = format!("{:06x}", palette::xterm(1));
-        let red = format!("{0}{0}/{1}{1}/{2}{2}", &ansi_red[..2], &ansi_red[2..4], &ansi_red[4..]);
+        // The theme in use then, not one the terminal opened with.
+        let mut made_up = theme::Theme::DARK;
+        made_up.ansi = [0xab; 16];
+        let answers: Vec<Option<String>> = heard.0.lock().unwrap().iter().map(|e| answer(e, area, &made_up)).collect();
         assert_eq!(
             answers,
             [
                 Some("\x1b]11;rgb:0909/0909/0b0b\x1b\\".to_string()),
                 Some("\x1b]10;rgb:fafa/fafa/fafa\x07".to_string()),
-                Some(format!("\x1b]4;1;rgb:{red}\x07")),
+                Some("\x1b]4;1;rgb:0000/0000/abab\x07".to_string()),
                 Some("\x1b[4;432;640t".to_string()),
             ]
         );
-        assert_eq!(answer(&Event::TextAreaSizeRequest(Arc::new(|_| String::new())), None), None, "no size yet");
+        assert_eq!(
+            answer(&Event::TextAreaSizeRequest(Arc::new(|_| String::new())), None, &made_up),
+            None,
+            "no size yet"
+        );
         // 100 columns of Menlo 13 (7.83 points a cell): the width as drawn, not 100 × 7.
         let reply = Arc::new(|size: WindowSize| {
             format!("{}x{}", size.num_cols * size.cell_width, size.num_lines * size.cell_height)
         });
-        assert_eq!(answer(&Event::TextAreaSizeRequest(reply), Some([783.2, 432.])).as_deref(), Some("783x432"));
+        assert_eq!(
+            answer(&Event::TextAreaSizeRequest(reply), Some([783.2, 432.]), &made_up).as_deref(),
+            Some("783x432")
+        );
     }
 
     /// Spans of row 0 as (text, fg, strike, underline).
@@ -2154,17 +2154,33 @@ mod tests {
         screen.rows[0].iter().map(|s| (s.text.clone(), s.fg, s.strike, s.underline)).collect()
     }
 
+    /// A cell on the ground paints none: by the ground's name, or a 24-bit colour equal to it. Inverse
+    /// text does, and text of the ground's colour turned over does not.
+    #[test]
+    fn a_cell_on_the_ground_paints_none() {
+        let [_, r, g, b] = crate::look::hex(theme::BACKGROUND).to_be_bytes();
+        let same = format!("{r};{g};{b}");
+        let row = term(5, 1, &format!("a\x1b[7mb\x1b[0;48;2;{same}mc\x1b[0;7;38;2;{same}md\x1b[0;41me"));
+        let bg: Vec<_> = screen_of(&row, 1).rows[0].iter().map(|s| (s.text.clone(), s.bg)).collect();
+        let (text, red) = (crate::look::hex(theme::TEXT), crate::look::theme().xterm(1));
+        assert_eq!(
+            bg,
+            [("a", None), ("b", Some(text)), ("c", None), ("d", None), ("e", Some(red))]
+                .map(|(t, c)| (t.to_string(), c))
+        );
+    }
+
     /// The styles the grid keeps are drawn: dim, strikethrough, a curly underline in its own colour.
     #[test]
     fn dim_strikethrough_and_underline_styles_are_drawn() {
-        let fg = palette::FOREGROUND;
+        let fg = crate::look::hex(theme::TEXT);
         let plain = |text: &str| (text.to_string(), fg, false, None);
         let styled = term(40, 2, "a\x1b[2mdim\x1b[0m\x1b[9mx\x1b[0m\x1b[4:3;58:2::255:0:0mcu\x1b[4:2;59md\x1b[0m.");
         assert_eq!(
             spans(&styled),
             [
                 plain("a"),
-                ("dim".into(), palette::dim(fg, palette::BACKGROUND), false, None),
+                ("dim".into(), palette::dim(fg, crate::look::hex(theme::BACKGROUND)), false, None),
                 ("x".into(), fg, true, None),
                 ("cu".into(), fg, false, Some(Underline { curly: true, color: Some(0xff0000) })), // one run
                 ("d".into(), fg, false, Some(Underline { curly: false, color: None })),
@@ -2172,7 +2188,7 @@ mod tests {
             ]
         );
         // Dim reversed text dims toward its new background.
-        assert_eq!(spans(&term(4, 1, "\x1b[2;7mr"))[0].1, palette::dim(palette::BACKGROUND, fg));
+        assert_eq!(spans(&term(4, 1, "\x1b[2;7mr"))[0].1, palette::dim(crate::look::hex(theme::BACKGROUND), fg));
     }
 
     /// A combining accent and an emoji's presentation selector are drawn with their cell.

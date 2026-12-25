@@ -1,4 +1,4 @@
-//! The review threads of each pull request whose diff is open, read with `gh api graphql` on a
+//! The review threads and description of each pull request whose diff or review list is open, read with `gh api graphql` on a
 //! thread of its own: a fixed query, its variables a listed pull request's. What they mean and
 //! where they go is the core's (`pr_threads`, `model::pr_comments`). The user's reviews are posted
 //! on the same thread (`review_post`), so no read is older than what was posted.
@@ -25,11 +25,14 @@ enum Job {
     Resolve(Of, String, bool),
 }
 
+/// What a pull request's read gave: its threads, whether the user opened it, its description.
+type Said = (Vec<Thread>, bool, String);
+
 /// What a job came to: the threads read; none: that read failed, and what was drawn stays.
 struct Done {
     ended: Option<Action>,
     of: Of,
-    threads: Option<(Vec<Thread>, bool)>,
+    threads: Option<Said>,
 }
 
 pub struct Reader {
@@ -72,7 +75,7 @@ impl Reader {
                 }
                 let threads = gh.as_ref().and_then(|gh| read(gh, &of));
                 // Its answer lost, but done all the same.
-                if let (Some(Action::ThreadResolved { thread, resolved, turns, .. }), Some((all, _))) =
+                if let (Some(Action::ThreadResolved { thread, resolved, turns, .. }), Some((all, ..))) =
                     (&mut ended, &threads)
                     && let Some(now) = all.iter().find(|t| t.id == *thread && t.resolved == *resolved)
                 {
@@ -93,7 +96,7 @@ impl Reader {
         for Done { ended, of, threads } in self.reads.try_iter() {
             self.asked.iter_mut().filter(|(asked, _)| *asked == of).for_each(|(_, at)| *at = Some(Instant::now()));
             all.extend(ended);
-            all.extend(threads.map(|(threads, mine)| Action::SetPrThreads { of, threads, mine }));
+            all.extend(threads.map(|(threads, mine, brief)| Action::SetPrThreads { of, threads, mine, brief }));
         }
         all
     }
@@ -125,8 +128,8 @@ impl Reader {
     }
 }
 
-/// Every page of `of`'s threads. None: gh failed, or the pull request is at another commit now.
-fn read(gh: &std::path::Path, of: &Of) -> Option<(Vec<Thread>, bool)> {
+/// Every page of `of`'s threads, and its description. None: gh failed, or the pull request is at another commit now.
+fn read(gh: &std::path::Path, of: &Of) -> Option<Said> {
     let (owner, name) = of.slug.split_once('/')?;
     let (mut threads, mut after): (Vec<Thread>, Option<String>) = (Vec::new(), None);
     let mut sizes = PAGES.into_iter();
@@ -152,7 +155,7 @@ fn read(gh: &std::path::Path, of: &Of) -> Option<(Vec<Thread>, bool)> {
         // A page that starts where it did would never end.
         if page.next.is_none() || page.next == after || threads.len() >= MAX_THREADS {
             threads.truncate(MAX_THREADS);
-            return Some((threads, page.mine));
+            return Some((threads, page.mine, page.brief));
         }
         after = page.next;
     }

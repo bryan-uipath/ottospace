@@ -1,0 +1,36 @@
+# Three agents ask (the web bundle): each answer's mark glows brighter, `1 of 3` on, and the last sends the
+# sweep along the status bar and "all clear". `--record` films it. The stand-in `claude` replays answer-streak/fixtures.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_E2E_WINDOW":"1100x740"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"fix the login form >app"}
+{"cmd":"task_new","line":"bump the parser >app"}
+{"cmd":"task_new","line":"rename the crate >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.transcript.cards","len":1}
+{"cmd":"section","section":"tasks"}
+{"click":"task:2","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.2.transcript.cards","len":1}
+{"cmd":"section","section":"tasks"}
+{"click":"task:3","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.3.transcript.cards","len":1}
+{"settle":1500}
+{"record":"start"}
+{"cmd":"key","keys":"a","as":"user"}
+{"sleep_ms":1200}
+{"shot":"first"}
+{"cmd":"key","keys":"cmd-j","as":"user"}
+{"sleep_ms":900}
+{"cmd":"key","keys":"a","as":"user"}
+{"sleep_ms":1200}
+{"cmd":"key","keys":"cmd-j","as":"user"}
+{"sleep_ms":900}
+{"cmd":"key","keys":"a","as":"user"}
+{"sleep_ms":900}
+{"shot":"clear"}
+{"sleep_ms":2200}
+{"record":"stop"}
+{"shot":"after"}

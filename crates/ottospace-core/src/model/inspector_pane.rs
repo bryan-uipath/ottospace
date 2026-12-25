@@ -28,8 +28,9 @@ impl Model {
         let on_show = |of: &PaneId| self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(of));
         // Nor while the user types in the chat, e.g. a client's focus put its pane on show: it would take
         // their keys (seed 135). Opened from there, the chat has given them up by now.
-        let typing = self.talk.as_ref().is_some_and(|talk| talk.keys);
-        let Some(of) = new.filter(on_show).filter(|_| !typing) else { return };
+        let typing = self.chat_keys();
+        // Nor in the overview: at the step that leaves it, the user's own, never a later timer's (seed 65).
+        let Some(of) = new.filter(on_show).filter(|_| !typing && self.zoom.is_none()) else { return };
         // As any new pane: a live app gives the keyboard back (`open`).
         let id = self.open(Kind::Inspector { of }, Axis::Right, Some(of), effects);
         // Focused, its rows take the keys, as the drawer's did.
@@ -160,5 +161,24 @@ mod tests {
         assert!(m.panes.iter().any(|p| matches!(p.kind, Kind::Inspector { of } if of == terminal)));
         assert!(inspectors(&m).is_empty(), "its pane is on show");
         assert!(m.inspector.as_ref().is_some_and(|i| !i.filtering));
+    }
+
+    /// Zooming out ends the typing the inspector waited for: it opens on the way back, not in the overview (seed 65).
+    #[test]
+    fn an_inspector_that_waits_opens_as_the_overview_ends() {
+        let mut m = Model::default();
+        let assign = crate::tasks::Assign::default();
+        m.update(Action::TaskAdd { title: "a".into(), priority: 1, state: State::Triaged, tab: None, assign });
+        m.update(Action::TaskTalk { id: 1 });
+        m.update(Action::TalkStart);
+        let pane = m.focused.unwrap_or_default();
+        m.update(Action::SpaceOpen { space: crate::model::Owner::Home });
+        m.update(Action::InspectorOpen { pane, app: "Chat".into() });
+        m.update(Action::TaskTalk { id: 1 });
+        m.update(Action::ZoomOut);
+        m.update(Action::Tick { now: 1 }.sent_by(crate::model::Origin::System));
+        assert_eq!((m.zoom.is_some(), inspectors(&m).len()), (true, 0));
+        m.update(Action::ZoomOut);
+        assert_eq!((m.zoom.is_some(), inspectors(&m).len()), (false, 1));
     }
 }

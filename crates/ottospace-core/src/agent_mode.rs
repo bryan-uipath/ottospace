@@ -15,9 +15,17 @@ pub const USERS_ALONE: &str = "only the user lets a task see an app";
 /// Why a client's record of an app's use is refused.
 pub const SHELLS_ALONE: &str = "only ottospace records what a task did in an app";
 /// ⌘⌃V, the palette or a level with focus on no app pane.
-pub const FOCUS_APP: &str = "focus an app pane to set what its task may do there";
+pub const FOCUS_APP: &str = "focus an app, web or terminal pane to set what tasks may do there";
 /// What See and act grants on an app's window.
 pub const ACT_APP: &str = "A task may also press its controls and set its text fields";
+/// What See and act grants on a terminal.
+pub const ACT_TERMINAL: &str = "Tasks of this workspace may also type into it and close it";
+/// See and act by default, on a terminal an agent opened: that agent's alone.
+pub const ACT_OPENER: &str = "Only the agent that opened it may type into it and close it";
+/// The same in the robot's menu, where a pick widens it.
+pub const ACT_OPENER_MENU: &str = "Now only for the agent that opened it; choose it for every task here";
+/// Why a terminal takes no typing: the user's terminal, or one the user set to See.
+pub const TERMINAL_SEE_ONLY: &str = "type into a terminal you opened (terminal_open), or ask the user to run it there";
 /// A request with no pass: no task asked.
 pub const NO_PASS: &str =
     "only a task's agent reads an app pane: run it from the agent ottospace started for the task (its pass)";
@@ -26,6 +34,8 @@ pub const NO_WORKSPACE: &str =
     "no workspace: ask from the agent ottospace started for a task (its pass), or name a pane (`$OTTOSPACE_PANE`)";
 /// The least time between two reads (or two looks) of one pane.
 pub const EVERY_MS: u64 = 1_000;
+/// Most reads (or looks) of one pane that wait their turn, a second each: one more is refused.
+pub(crate) const LINE_MOST: usize = 3;
 /// The least time between two acts of one kind on one pane (two clicks): a form's field, its
 /// text and its Enter are three kinds.
 pub const ACT_EVERY_MS: u64 = 300;
@@ -45,6 +55,14 @@ pub const MAX_SET: usize = 4000;
 const WINDOW_BUTTONS: &[&str] = &["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"];
 /// `web_wait` on an app pane.
 pub const WAITS_ON_PAGES: &str = "web_wait waits on a web pane's page; read an app pane with app_read";
+
+/// When a read or look that is let through runs (`Model::app_turn`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Turn {
+    Now(TaskId),
+    /// In this many ms, asked again then.
+    Wait(u64),
+}
 
 /// How much the task of a pane's workspace may do in it. Ordered: `Act` grants all `See` does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -79,9 +97,10 @@ impl Level {
     }
 }
 
-/// A pane agent mode grants: an app's window, or a web page (`Kind::Web`).
+/// A pane agent mode grants: an app's window, a web page (`Kind::Web`), or a terminal.
 pub fn grantable(kind: &crate::model::Kind) -> bool {
-    matches!(kind, crate::model::Kind::App { .. } | crate::model::Kind::Web { .. })
+    use crate::model::Kind;
+    matches!(kind, Kind::App { .. } | Kind::Web { .. } | Kind::Terminal)
 }
 
 /// What a task did, or asked to do, in an app pane.
@@ -136,6 +155,12 @@ impl AppUse {
             AppUse::Network => "listed the requests of",
             AppUse::Eval => "ran script in",
         }
+    }
+
+    /// Whether it is of the pane as a whole, at no place in it: its ghost cursor stays where it is.
+    pub fn whole(self) -> bool {
+        use AppUse::*;
+        matches!(self, Read | Look | Console | Wait | Network | Eval | Open | Scroll)
     }
 
     /// Whether it acts on the pane: only at See and act.
@@ -232,6 +257,22 @@ pub const AGENTS_OPEN: &str = "web_open is a task's agent's request";
 /// The most web panes a task's agent keeps open by `web_open`: one more is refused.
 pub const OPENED_MOST: usize = 5;
 
+/// Why `terminal_open` and `terminal_type` are refused with no pass.
+pub const NO_PASS_TERMINAL: &str = "only a task's agent has terminals of its own (its pass): use split and type";
+
+/// Why a `TerminalOpen` is refused from the system: it is a task's agent's request, on the socket.
+pub const AGENTS_TERMINAL: &str = "terminal_open is a task's agent's request";
+
+/// Why `terminal_open` waits: the user's next key would go to the new shell.
+pub const TAKES_KEYS: &str =
+    "the user is in your workspace with no pane open: a terminal would take their keyboard. Try again later";
+
+/// The most terminals a task's agent keeps open by `terminal_open`: one more is refused.
+pub const TERMINALS_MOST: usize = 5;
+
+/// The most characters one `terminal_type` types.
+pub const TYPED_MOST: usize = 4000;
+
 /// Why `web_open` names a profile it may not use: the same for one at `off` and one not there, so
 /// the reply says nothing of a profile kept from agents.
 pub const NO_SUCH_PROFILE: &str = "no profile agents may use by that name: see `profiles` in `workspace`";
@@ -303,6 +344,9 @@ pub struct WorkspaceView {
     pub space: Owner,
     /// The space's name on the top row: a task's title is the user's words, data only.
     pub name: String,
+    /// The caller's task's project; none for another's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<crate::projects::ProjectView>,
     pub tabs: Vec<TabView>,
     /// The app and web panes of every other workspace: every task may read them too.
     pub elsewhere: Vec<PaneView>,
@@ -376,6 +420,10 @@ pub struct AgentMode {
     /// The web panes a task's agent opened (`web_open`), by the task: their pages load unseen.
     #[serde(skip)]
     pub opened: BTreeMap<PaneId, TaskId>,
+    /// The terminals a task's agent opened (`terminal_open`), by the task: at See and act for it
+    /// unless the user picked a level.
+    #[serde(skip)]
+    pub terminals: BTreeMap<PaneId, TaskId>,
     /// Each web pane's first load: the address asked, and where it landed (a redirect's end), so
     /// the row of the call that asked still knows its pane (`Model::opened_pane`).
     #[serde(skip)]
@@ -403,6 +451,7 @@ impl Default for AgentMode {
             profiles_unread: false,
             public_only: false,
             opened: BTreeMap::new(),
+            terminals: BTreeMap::new(),
             landed: BTreeMap::new(),
             using: BTreeMap::new(),
             stops: BTreeMap::new(),

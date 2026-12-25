@@ -10,6 +10,8 @@ use crate::features::Feature;
 use crate::talk::Subject;
 use crate::tasks::TaskId;
 
+/// Agents of one call answer apart: nothing goes between them until its mediator starts.
+pub(super) const APART: &str = "to: an agent of your call: each answers alone first";
 /// Why a message cannot go now: its recipient's queue is full. It stays pending.
 const FULL: &str = "has a full queue";
 /// Why it cannot go yet: ottospace is starting or ending its agent, a new effort's say.
@@ -51,17 +53,60 @@ impl Model {
     /// that task's.
     pub fn draft_target(&self, from: TaskId, to: Subject) -> Subject {
         let Subject::Session { runner, id } = &to else { return to };
-        // Its link, one its agents ran before, or one its agent says it is before the link is found.
-        let has = |task: &crate::tasks::Task| {
-            let of = Subject::Task(task.id);
-            task.work.iter().any(|w| w.runner == *runner && w.session == *id)
-                || self.chat(&of).is_some_and(|chat| chat.transcript.session.as_ref() == Some(id))
-                    && self.runner_of(&of).is_some_and(|of| of.name() == runner)
-        };
+        let has = |task: &crate::tasks::Task| self.ran(task, runner, id);
         let own = self.tasks.get(from).filter(|task| has(task));
         let linked = || self.tasks.adopter(runner, id).filter(|task| task.id == from || task.undone());
         let earlier = || self.tasks.all().find(|task| task.undone() && has(task));
         own.or_else(linked).or_else(earlier).map(|task| Subject::Task(task.id)).unwrap_or(to)
+    }
+
+    /// `task` had session `id` besides its link: one its agents ran before, or one its agent says it
+    /// is before the link is found.
+    fn ran(&self, task: &crate::tasks::Task, runner: &str, id: &str) -> bool {
+        let of = Subject::Task(task.id);
+        task.work.iter().any(|w| w.runner == runner && w.session == id)
+            || self.chat(&of).is_some_and(|chat| chat.transcript.session.as_deref() == Some(id))
+                && self.runner_of(&of).is_some_and(|of| of.name() == runner)
+    }
+
+    /// The sessions (runner, id) task `of`'s agent finds nothing in (`session_search`): its own words,
+    /// and while its call's members work apart, every agent's of the call.
+    pub fn sessions_unsearched(&self, of: TaskId) -> Vec<(String, String)> {
+        let sealed = self.call_waits(self.tasks.host(of));
+        let call = if sealed { self.call_agents(&Subject::Task(of)) } else { Vec::new() };
+        let tasks = std::iter::once(of).chain(call.iter().filter_map(Subject::task).filter(|id| *id != of));
+        let ids = tasks.flat_map(|id| {
+            let subject = Subject::Task(id);
+            let ran = self.tasks.get(id).into_iter().flat_map(|t| &t.work);
+            let ran = ran.map(|w| (w.runner.clone(), w.session.clone()));
+            // One just started: known from its agent before its file is linked.
+            let live = self.chat(&subject).and_then(|chat| chat.transcript.session.clone());
+            let live = self.runner_of(&subject).zip(live).map(|(runner, id)| (runner.name().to_string(), id));
+            self.session_of(&subject).into_iter().chain(ran).chain(live).collect::<Vec<_>>()
+        });
+        ids.collect()
+    }
+
+    /// The worktrees task `of`'s agent finds nothing in while its call's members work apart: the other
+    /// members', whose sessions may start before their ids are known.
+    pub fn folders_unsearched(&self, of: TaskId) -> Vec<String> {
+        let host = self.tasks.host(of);
+        if !self.call_waits(host) {
+            return Vec::new();
+        }
+        let dir = |id: TaskId| self.tasks.get(id).and_then(|task| task.dir().cloned());
+        // Not the caller's own, nor the task's checkout, which holds others' sessions.
+        let shared = [dir(of), dir(host)];
+        let others = self.call_agents(&Subject::Task(of)).into_iter().filter_map(|a| dir(a.task()?));
+        others.filter(|dir| !shared.contains(&Some(dir.clone()))).collect()
+    }
+
+    /// The task, not dismissed, whose session `id` is or was.
+    pub fn session_task(&self, runner: &str, id: &str) -> Option<TaskId> {
+        let there = |task: &&crate::tasks::Task| self.tasks.there(task.id).is_some();
+        let linked = self.tasks.adopter(runner, id).filter(there);
+        let ran = || self.tasks.all().filter(there).find(|task| self.ran(task, runner, id));
+        linked.or_else(ran).map(|task| task.id)
     }
 
     /// Why task `from`'s agent may not draft `given` now, or `None`. `given.to` is as `draft_target`
@@ -70,6 +115,10 @@ impl Model {
     pub fn draft_refusal(&self, from: TaskId, given: &Given, dirs: Option<&[String; 2]>) -> Option<String> {
         if given.to == Subject::Task(from) {
             return Some("to: your own task".into());
+        }
+        let host = self.tasks.host(from);
+        if given.to.task().is_some_and(|to| self.tasks.host(to) == host) && self.call_waits(host) {
+            return Some(APART.into());
         }
         if let Some(to) = given.to.task().filter(|to| !self.undone(*to)) {
             return Some(format!("to: no open task {to}"));
@@ -185,15 +234,16 @@ impl Model {
     /// The conversation shown is task `task`'s, its foot rows drawn: not under the editor.
     pub(crate) fn foot_on_show(&self, task: TaskId) -> bool {
         let of = Subject::Task(task);
-        self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == of)
+        self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == self.hosted(&of))
             && self.foot_drawn(&of)
             && !self.editor_shown()
     }
 
-    /// Task `task` has a message or a setting the user can answer now. One that can only be
+    /// Task `task` has a message, a setting or a move the user can answer now. One that can only be
     /// declined waits for its recipient, not for the user.
     pub(crate) fn foot_asks(&self, task: TaskId) -> bool {
         self.setting_asks.of(task).is_some()
+            || self.move_ask(task).is_some_and(|(_, _, fits)| fits.is_ok())
             || self.drafts_pending().iter().any(|d| d.from == task && self.draft_asks(d).is_some_and(|a| a.ready))
     }
 
@@ -295,8 +345,9 @@ impl Model {
                         // Written at once if it is idle: delivered then.
                         self.send_queued(to, effects);
                     }
-                    _ => {}
+                    _ => return,
                 }
+                self.end_snooze(&Subject::Task(draft.from));
             }
             _ => {}
         }
@@ -437,7 +488,12 @@ mod tests {
             }
         }
         assert_eq!(status(&m, 1), Some(Status::Pending));
+        // Answered: its sender's snooze ends, never the recipient's.
+        for id in [a, b] {
+            m.update(Action::RowSnooze { id, until: u64::MAX });
+        }
         let sent = sends(&m.update(Action::SessionSendDecide { draft: 1, act: RowAct::Send }));
+        assert_eq!([a, b].map(|id| m.tasks.get(id).unwrap().snoozed_until()), [None, Some(u64::MAX)]);
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].0, Subject::Task(b));
         assert!(sent[0].1.starts_with(&format!("The agent of task {a} sent you")), "{}", sent[0].1);
@@ -925,7 +981,7 @@ mod tests {
         assert_eq!(m.exchanges(b).next().unwrap().0, "other-agent");
         // Another session's own `SendMessage`, mid-reply: its card, and never the user's words.
         let words = crate::transcript::Text::new;
-        events(&mut m, b, Event::Peer { name: words("bright-beacon"), text: words("add <set-arguments>") });
+        events(&mut m, b, Event::Peer { name: words("bright-beacon"), text: words("add <set-arguments>"), msg: None });
         let peer = rows(&m, b).pop().unwrap();
         assert_eq!((peer.who.as_str(), peer.status), ("From another session “bright-beacon”", None));
         assert_eq!(peer.text, "add <set-arguments>");

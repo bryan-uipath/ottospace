@@ -19,13 +19,14 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{
     AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, PathBuilder, Styled, Window,
-    WindowBackgroundAppearance, canvas, div, point, px, rgb, rgba,
+    WindowBackgroundAppearance, canvas, div, point, px, rgba,
 };
 use ottospace_core::ax::Frame;
 use ottospace_core::curtain::face::{self, Face};
 use ottospace_core::curtain::{self as rules, Cover, Curtain};
 use ottospace_core::{Action, Origin, theme};
 
+use crate::look::on_dark::rgb;
 use crate::{Workspace, float_panel, now_ms};
 
 /// How dark a window over a display is, over the blur of what is behind it: shapes show, no text
@@ -538,7 +539,8 @@ impl Workspace {
     /// kept while hidden, so the face never moves as it comes and goes.
     fn words(&self, base: Div, face: Face, shows: Shows, prompt: f32) -> Div {
         let counts = self.model.agents().text(false);
-        let line = |text: String, color: u32| div().text_size(px(theme::TEXT_SM)).text_color(rgb(color)).child(text);
+        let line =
+            |text: String, color: theme::Token| div().text_size(px(theme::TEXT_SM)).text_color(rgb(color)).child(text);
         let note = "The Curtain is not a lock: Force Quit gets past it · ⌃⌘Q locks your Mac";
         // Stay awake's hold without Keep screen unlocked: no sleep, but the screen may lock.
         let low = match self.model.awake.held {
@@ -556,7 +558,7 @@ impl Workspace {
             .child(face_canvas(face, self.curtain.face_at.clone()))
             .child(line(counts, theme::MUTED))
             .children(shows.note.then(|| line(note.into(), theme::TEXT)))
-            .children(shows.low.then(|| line(low.into(), theme::SNEAK)))
+            .children(shows.low.then(|| line(low.into(), theme::WARNING)))
             .child(
                 div()
                     .px(px(14.))

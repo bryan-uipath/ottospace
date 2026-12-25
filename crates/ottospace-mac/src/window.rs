@@ -8,13 +8,13 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{AnyThread, MainThreadMarker, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSApplicationPresentationOptions, NSEvent, NSEventModifierFlags,
-    NSEventType, NSFloatingWindowLevel, NSImage, NSScreen, NSScreenSaverWindowLevel, NSView,
+    NSAppearance, NSAppearanceNameAqua,     NSApplication, NSApplicationActivationPolicy, NSApplicationPresentationOptions, NSEvent, NSEventModifierFlags,
+    NSEventType, NSFloatingWindowLevel, NSImage, NSNormalWindowLevel, NSScreen, NSScreenSaverWindowLevel, NSView,
     NSWindow, NSWindowCollectionBehavior, NSWindowOcclusionState,
 };
 use objc2_core_foundation::CGPoint;
 use objc2_core_graphics::{CGEvent, CGEventField, CGEventFlags, CGEventType, CGMouseButton, CGScrollEventUnit};
-use objc2_foundation::{NSPoint, NSRect, NSSize};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSUserDefaults, ns_string};
 use ottospace_core::ax::Frame;
 
 /// One pointer event for `send_mouse`. `x`, `y`: points from the top-left of the view.
@@ -55,6 +55,20 @@ pub enum MouseKind {
     /// The pointer leaves the window, or comes back into it.
     Exit,
     Enter,
+}
+
+/// AppKit's menus, sheets and pickers light (`light`), else as the system's.
+pub fn appearance(light: bool) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    // SAFETY: a constant of AppKit's; none while it has no such name.
+    let look = light.then(|| NSAppearance::appearanceNamed(unsafe { NSAppearanceNameAqua })).flatten();
+    NSApplication::sharedApplication(mtm).setAppearance(look.as_deref());
+}
+
+/// Whether macOS is light now. Its own setting, as `appearance` sets what AppKit says of the app.
+pub fn system_light() -> bool {
+    let style = NSUserDefaults::standardUserDefaults().stringForKey(ns_string!("AppleInterfaceStyle"));
+    style.is_none_or(|style| style.to_string() != "Dark")
 }
 
 /// Set GPUI's backing layer only. Return the actual setting if it changed.
@@ -489,6 +503,82 @@ pub unsafe fn float_panel(ns_view: *mut c_void) {
     }
 }
 
+/// Makes the view's window the side rail's: over other apps, on every Space of its display, a full
+/// screen app's too. Click-through until `click_through` says otherwise.
+///
+/// # Safety
+/// `ns_view` must point to a live `NSView`, and this must run on the main thread.
+pub unsafe fn rail_panel(ns_view: *mut c_void) {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    let Some(window) = view.window() else { return };
+    window.setLevel(NSFloatingWindowLevel);
+    window.setHidesOnDeactivate(false);
+    window.setHasShadow(false);
+    window.setIgnoresMouseEvents(true);
+    let _: () = unsafe { msg_send![&*window, setBecomesKeyOnlyIfNeeded: true] };
+    window.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::Stationary
+            | NSWindowCollectionBehavior::FullScreenAuxiliary
+            | NSWindowCollectionBehavior::IgnoresCycle,
+    );
+}
+
+/// Makes a `rail_panel` the desktop's backdrop instead: under every app's window, on no full screen
+/// app's Space.
+///
+/// # Safety
+/// As `rail_panel`.
+pub unsafe fn backdrop_panel(ns_view: *mut c_void) {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    let Some(window) = view.window() else { return };
+    window.setLevel(NSNormalWindowLevel - 1);
+    window.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::Stationary
+            | NSWindowCollectionBehavior::IgnoresCycle,
+    );
+}
+
+/// The backdrop over the apps on its display, a full screen one too, until one comes to the front; or under
+/// them all again.
+///
+/// # Safety
+/// As `rail_panel`.
+pub unsafe fn backdrop_front(ns_view: *mut c_void, on: bool) {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    let Some(window) = view.window() else { return };
+    window.setLevel(if on { NSNormalWindowLevel } else { NSNormalWindowLevel - 1 });
+    let full_screen = NSWindowCollectionBehavior::FullScreenAuxiliary;
+    let behavior = window.collectionBehavior() & !full_screen;
+    window.setCollectionBehavior(if on { behavior | full_screen } else { behavior });
+    if on {
+        window.orderFrontRegardless();
+    }
+}
+
+/// The view's window back from the Dock, if it is minimized there.
+///
+/// # Safety
+/// `ns_view` must point to a live `NSView`, and this must run on the main thread.
+pub unsafe fn unminimize(ns_view: *mut c_void) {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    if let Some(window) = view.window().filter(|window| window.isMiniaturized()) {
+        window.deminiaturize(None);
+    }
+}
+
+/// Whether the view's window lets every click through to what is under it.
+///
+/// # Safety
+/// As `rail_panel`.
+pub unsafe fn click_through(ns_view: *mut c_void, on: bool) {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    if let Some(window) = view.window() {
+        window.setIgnoresMouseEvents(on);
+    }
+}
+
 /// Makes a `float_panel` key without activating ottospace (a non-activating panel, as Spotlight's):
 /// its keys come to it, the main window stays where it is. The app in front before it, to give
 /// the keyboard back to (`give_keys`); none if ottospace was.
@@ -589,8 +679,8 @@ pub unsafe fn curtain_spaces(ns_view: *mut c_void, on: bool) {
     }
 }
 
-/// A Curtain window's level (`ottospace_core::curtain::cover_level`): under macOS's sheet while it
-/// asks, else screen-saver level.
+/// A panel's window level: comment mode's overlay's, or a Curtain window's
+/// (`ottospace_core::curtain::cover_level`: under macOS's sheet while it asks, else screen-saver level).
 ///
 /// # Safety
 /// As `curtain_panel`.

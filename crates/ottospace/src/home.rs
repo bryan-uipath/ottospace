@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, Context, Div, EntityId, FontWeight, Hsla, Modifiers, Path, PathBuilder, Pixels, Point,
-    SharedString, Window, canvas, div, point, prelude::*, px, relative, rgb, svg,
+    SharedString, Window, canvas, div, point, prelude::*, px, relative, svg,
 };
 use ottospace_core::empty::{self, Surface};
 use ottospace_core::home::{HOME, Home, NEAR, View};
@@ -17,6 +17,7 @@ use ottospace_core::model::city::At;
 use ottospace_core::tasks::{Group, TaskId};
 use ottospace_core::{PaneId, Rect, theme};
 
+use crate::look::rgb;
 use crate::{HOME_ICON, Workspace, open_task, rect, task_tags_cell, task_title_cells};
 
 /// Where the new-task box starts, as a part of the height.
@@ -42,6 +43,8 @@ const FIRST_GUESS: [Rect; 2] = [Rect { x: 0.26, y: 0., w: 0.48, h: 0.63 }, Rect 
 pub enum Floor {
     Main,
     Pane(PaneId),
+    /// The side rail's code backdrop.
+    Rail,
 }
 
 impl Floor {
@@ -49,7 +52,7 @@ impl Floor {
     pub(crate) fn surface(self, model: &ottospace_core::Model) -> Surface {
         match self {
             Floor::Pane(id) => model.empty_surface(id),
-            Floor::Main => Surface::Tab,
+            Floor::Main | Floor::Rail => Surface::Tab,
         }
     }
 }
@@ -265,7 +268,7 @@ fn disc(radius: f32, color: Hsla) -> Div {
 }
 
 /// A node on a crossing of `view`: a soft glow, the body, a bright core. Nearer nodes are larger.
-fn node(view: &View, crossing: (i32, i32), color: u32) -> Div {
+fn node(view: &View, crossing: (i32, i32), color: theme::Token) -> Div {
     let (x, z) = (crossing.0 as f32, crossing.1 as f32);
     let (left, top) = view.project(x, z);
     // A far task is still a dot you can see.
@@ -283,7 +286,7 @@ fn node(view: &View, crossing: (i32, i32), color: u32) -> Div {
 }
 
 /// A coloured dot before a label.
-pub fn dot(color: u32) -> Div {
+pub fn dot(color: theme::Token) -> Div {
     div().size(px(8.)).flex_none().rounded_full().bg(rgb(color))
 }
 
@@ -330,7 +333,7 @@ impl Workspace {
         let surface = floor.surface(&self.model);
         let (prefix, pane) = match floor {
             Floor::Pane(id) => (format!("empty:{id}"), Some(id)),
-            Floor::Main => ("home".to_string(), None),
+            Floor::Main | Floor::Rail => ("home".to_string(), None),
         };
         let (view, drawn) = (cx.entity_id(), &self.home);
         let folder = self.model.empty_folder(self.at_of(floor)).is_some();
@@ -353,7 +356,7 @@ impl Workspace {
         let at = self.at_of(floor);
         // With a folder: its city, where the lattice was.
         let backdrop = self.render_city(floor, at, lines, cx);
-        let foot = self.place_box(floor, held, cx);
+        let foot = self.place_box(floor, cx);
         let place = if hide_hints {
             drawn.borrow_mut().bare.remove(&floor);
             place
@@ -386,9 +389,14 @@ impl Workspace {
     /// `floor` keeps the new-task box at its foot (`Model::empty_place`).
     pub(crate) fn has_foot(&self, floor: Floor) -> bool {
         let Some(tab) = self.model.empty_place() else { return false };
+        // Its closed line is the page's: with none, ⌘N opens the box, which says why.
+        if !self.model.compose_placed() && self.box_page_off() {
+            return false;
+        }
         match floor {
             Floor::Main => self.model.layout.as_ref().is_none(),
             Floor::Pane(id) => self.model.tab_of(id) == Some(tab),
+            Floor::Rail => false,
         }
     }
 
@@ -406,36 +414,14 @@ impl Workspace {
 
     /// The new-task box at an empty place's foot: the user's box while open there; else blurred,
     /// the line Esc put aside (or the question) and ⌘N, a click away. None while open elsewhere.
-    fn place_box(&self, floor: Floor, held: Modifiers, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn place_box(&self, floor: Floor, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.has_foot(floor) {
             return None;
         }
         let shown = if self.model.compose_placed() {
             self.render_new_task_centred(relative(1.).into(), cx).into_any_element()
         } else if self.model.compose.is_none() {
-            let keymap = cx.key_bindings();
-            let stroke = crate::keycaps::stroke(&keymap.borrow(), ottospace_core::commands::Command::NewTask);
-            let (text, colour) = match self.model.kept_line() {
-                Some(line) => (line.lines().next().unwrap_or_default().to_string(), theme::TEXT),
-                None => ("What needs doing?".to_string(), theme::MUTED),
-            };
-            let line = move |this: &Self, cx: &mut Context<Self>| {
-                crate::dialog::panel(theme::BORDER_STRONG)
-                    .id("place-box")
-                    .relative()
-                    .p_3()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .cursor_pointer()
-                    .hover(|s| s.border_color(rgb(theme::COMPOSE)))
-                    .child(div().flex_1().min_w_0().truncate().text_color(rgb(colour)).child(text))
-                    .children(stroke.as_ref().map(|stroke| crate::keycaps::key_caps(&stroke, held, false)))
-                    .child(this.controls.mark("place-box"))
-                    .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx)))
-            };
-            // Its page's closed line once that painted (`chat_page::task_box`).
-            self.box_page_or(line, cx)
+            self.box_page(cx)
         } else {
             return None;
         };
@@ -624,6 +610,7 @@ impl Workspace {
                 .child(measure(drawn, view, |drawn, bounds| std::mem::replace(&mut drawn.legend, bounds) != bounds))
                 .child(item(Group::NeedsYou, counts.needs_you))
                 .child(item(Group::Running, counts.running))
+                .children((counts.sleeping > 0).then(|| item(Group::Sleeping, counts.sleeping)))
                 .child(item(Group::Captured, counts.captured))
                 .children((counts.on_hold > 0).then(|| item(Group::OnHold, counts.on_hold)))
                 .child(item(Group::Done, counts.done))
@@ -669,7 +656,7 @@ impl Workspace {
             .children(nodes)
             .children(panel)
             .children(legend)
-            .children((!on_home).then(|| self.place_box(Floor::Main, held, cx)).flatten())
+            .children((!on_home).then(|| self.place_box(Floor::Main, cx)).flatten())
             .into_any_element()
     }
 }

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError, channel, sync_channel};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -31,9 +31,11 @@ use ottospace_link::{Key, Keypair, Session};
 
 use crate::{Workspace, config, now_ms};
 
+pub(crate) mod back;
 mod hosts;
 pub(crate) mod job;
 pub(crate) mod keys;
+mod work;
 
 use keys::{Book, Paired};
 
@@ -106,6 +108,12 @@ pub(crate) struct Link {
     gate: Gate,
     /// This Mac's key, loaded at start or on the user's Pair, never on a peer's connection.
     keys: Option<Keypair>,
+    /// Its load on its way, on a thread (a Keychain prompt may hold it): one at a time, so two never
+    /// each make a key.
+    key_load: Option<Receiver<Result<Keypair, String>>>,
+    /// What the user asked that waits for the key: the code entered, the machine to set up.
+    pub(crate) pair_waits: Option<PairingCode>,
+    host_waits: Option<Host>,
     /// When loading it last failed: tried again on the user's Pair, or after `KEY_RETRY`.
     key_failed: Option<Instant>,
     book: Option<Book>,
@@ -123,14 +131,15 @@ pub(crate) struct Link {
     drawn: Option<Instant>,
     /// The pairing dialog's disclosure open: every line the worker allows.
     pub(crate) details: bool,
-    /// The worker whose ⋯ asked to remove it: its row asks to confirm.
-    pub(crate) removing: Option<WorkerId>,
     /// A test run's made-up pairing (`OTTOSPACE_PAIRING`) played, once a field opened.
     played: bool,
     /// The interfaces as last read for the pane, and when.
     nics: Option<(Instant, Vec<Nic>)>,
     /// The tasks running on workers.
     pub(crate) jobs: job::Jobs,
+    /// Tasks' work on its way to them.
+    moves: work::Moves,
+    backs: back::Backs,
     renewed: Option<Instant>,
     /// The providers' machines set up as workers, and their links' forwards.
     pub(crate) hosts: hosts::Machines,
@@ -148,6 +157,9 @@ impl Default for Link {
             // A pinned worker's hello may list 64 aliases: more than a stranger's 4 KiB.
             gate: Gate::new(Limits { handshake_bytes: 64 * 1024, ..Limits::default() }),
             keys: None,
+            key_load: None,
+            pair_waits: None,
+            host_waits: None,
             key_failed: None,
             book: None,
             kept: Vec::new(),
@@ -158,10 +170,11 @@ impl Default for Link {
             confirmed: None,
             drawn: None,
             details: false,
-            removing: None,
             played: false,
             nics: None,
             jobs: job::Jobs::default(),
+            moves: work::Moves::new(),
+            backs: back::Backs::new(),
             renewed: None,
             hosts: hosts::Machines::default(),
         }
@@ -346,18 +359,29 @@ fn spawn_conn(id: ConnId, stream: &TcpStream, tx: SyncSender<In>) -> std::io::Re
 }
 
 impl Link {
-    /// This Mac's key, loaded when due (`key_due`). A failure (the Keychain's prompt denied) is said.
-    fn load_keys(&mut self, home: &std::path::Path, asked: bool) -> Result<(), String> {
-        if !key_due(self.keys.is_some(), self.key_failed, asked) {
-            return match self.keys {
-                Some(_) => Ok(()),
-                None => Err("not loaded".into()),
-            };
+    /// This Mac's key, `load`ed on a thread when due (`key_due`) and not on its way already.
+    fn ask_key(&mut self, asked: bool, load: impl FnOnce() -> Result<Keypair, String> + Send + 'static) {
+        if self.key_load.is_some() || !key_due(self.keys.is_some(), self.key_failed, asked) {
+            return;
         }
-        let loaded = keys::load(home);
+        let (tx, rx) = channel();
+        self.key_load = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(load());
+            ottospace_mac::wake::post();
+        });
+    }
+
+    /// The load that just ended, its key kept; `Err`: why not (the Keychain's prompt denied).
+    fn key_loaded(&mut self) -> Option<Result<(), String>> {
+        let loaded = match self.key_load.as_ref()?.try_recv() {
+            Ok(loaded) => loaded,
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => Err("its load ended early".into()),
+        };
+        self.key_load = None;
         self.key_failed = loaded.is_err().then(Instant::now);
-        self.keys = loaded.as_ref().ok().cloned();
-        loaded.map(drop)
+        Some(loaded.map(|keys| self.keys = Some(keys)))
     }
 
     /// Whether anything needs the port: a worker paired, or a pairing. A removed one is told when
@@ -424,6 +448,8 @@ impl Workspace {
     /// pairing's time checked.
     pub(crate) fn tick_workers(&mut self, window: &Window, cx: &mut Context<Self>) {
         let on = self.model.features.on(Feature::Workers);
+        self.workers.moves.keep(|task| self.model.work_goes(task));
+        self.workers.backs.keep(|task| self.model.work_comes(task));
         let Some(home) = config::get().home.clone().filter(|_| on) else {
             if !self.workers.listening.is_empty() || !self.workers.conns.is_empty() {
                 let ids: Vec<ConnId> = self.workers.conns.keys().copied().collect();
@@ -449,7 +475,12 @@ impl Workspace {
         }
         // A worker paired: the key now, not on a peer's connection (a stranger's can't prompt).
         if self.workers.paired() {
-            let _ = self.workers.load_keys(&home, false);
+            let why = if self.workers.key_failed.is_some() { "retry" } else { "worker_paired" };
+            let home = home.clone();
+            self.workers.ask_key(false, move || keys::load(&home, why));
+        }
+        if let Some(loaded) = self.workers.key_loaded() {
+            self.key_ready(loaded, window, cx);
         }
         // The interfaces, read again while the pane shows or the port is wanted: a new Wi-Fi
         // address shows, and is listened on.
@@ -474,6 +505,12 @@ impl Workspace {
             }
         }
         self.flush_jobs();
+        let (out, ended) = self.workers.moves.step();
+        out.into_iter().for_each(|(worker, msg)| self.send_to(worker, vec![msg]));
+        self.work_ended(ended, window, cx);
+        let (out, ended) = self.workers.backs.step();
+        out.into_iter().for_each(|(worker, msg)| self.send_to(worker, vec![msg]));
+        self.back_ended(ended, window, cx);
         // What each task keeps of its job: a `Start` written, answered, refused, ended.
         for (task, job) in self.workers.jobs.take_changes() {
             self.dispatch(Action::TaskJob { task, job }, Origin::System, window, cx);
@@ -500,18 +537,15 @@ impl Workspace {
             self.pair_end(Some("The worker did not finish pairing: pair again."), window, cx);
         }
         // The field closed: what was typed goes.
-        if !matches!(self.model.pairing, Some(core_workers::Pairing::Code { .. })) && !self.workers.code.is_empty() {
+        if !matches!(self.model.pairing, Some(core_workers::Pairing::Code { .. })) {
             self.workers.code.clear();
+            self.workers.pair_waits = None;
         }
         // The dialog closed: its disclosure shut for the next.
         if self.model.pairing.is_none() {
             self.workers.details = false;
         }
-        // Remove's confirm lasts while Machines shows and its worker is listed: never armed later.
         let shown = self.model.sidebar() == Some(ottospace_core::Section::Machines);
-        if self.workers.removing.is_some_and(|id| !shown || !self.model.workers.iter().any(|w| w.id == id)) {
-            self.workers.removing = None;
-        }
         self.play_pairing(window, cx);
         // A worker not up ages in the pane (`offline · 12m`): redrawn once a second while it shows.
         let clocks = self.model.workers.iter().any(|w| w.link != WorkerLink::Up);
@@ -684,8 +718,12 @@ impl Workspace {
                             arch: hello.arch,
                             runners: hello.runners.iter().filter_map(|r| RunnerId::named(r)).collect(),
                             aliases: hello.aliases,
+                            full: hello.full,
                             policy_rev: hello.policy_rev,
                             offline_limit: hello.offline_limit,
+                            moves: hello.version >= ottospace_link::msg::MOVES,
+                            limits: hello.version >= ottospace_link::msg::LIMITS,
+                            gives: hello.version >= ottospace_link::msg::GIVES,
                         };
                         self.dispatch(Action::WorkerSaid { worker, said }, Origin::Worker(worker), window, cx);
                         // Its jobs: an unanswered `Start` again; answers bound to its policy now.
@@ -704,7 +742,7 @@ impl Workspace {
                     Ok(Some(msg)) => self.worker_message(worker, msg, window, cx),
                     Err(_) => {
                         self.workers.close(conn);
-                        self.dispatch(Action::WorkerLost { worker, at: now_ms() }, Origin::System, window, cx);
+                        self.worker_lost(worker, window, cx);
                     }
                 }
             }
@@ -735,6 +773,45 @@ impl Workspace {
         }
     }
 
+    /// A task's checkout to `worker` (`Effect::WorkSend`), under the policy it said last.
+    pub(crate) fn work_send(
+        &mut self,
+        (task, worker): (TaskId, WorkerId),
+        (alias, dir, name): (&str, &str, &str),
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rev = self.model.workers.iter().find(|w| w.id == worker).map_or(0, |w| w.policy_rev);
+        let ended = self.workers.moves.start((task, worker, rev), alias, dir, name);
+        self.work_ended(ended.into_iter().collect(), window, cx);
+    }
+
+    fn work_ended(&mut self, ended: Vec<work::Ended>, window: &Window, cx: &mut Context<Self>) {
+        for (task, sent) in ended {
+            self.dispatch(Action::WorkSent { task, sent }, Origin::System, window, cx);
+        }
+    }
+
+    /// A task's work asked of its worker (`Effect::WorkFetch`).
+    pub(crate) fn work_fetch(&mut self, ask: back::Ask) {
+        self.workers.backs.start(ask);
+    }
+
+    fn back_ended(&mut self, ended: Vec<back::Ended>, window: &Window, cx: &mut Context<Self>) {
+        for (task, back) in ended {
+            self.dispatch(Action::WorkBack { task, back }, Origin::System, window, cx);
+        }
+    }
+
+    /// Its link dropped: a task's work on its way there or back is not gone on with.
+    fn worker_lost(&mut self, worker: WorkerId, window: &Window, cx: &mut Context<Self>) {
+        let ended = self.workers.moves.lost(worker);
+        self.work_ended(ended.into_iter().collect(), window, cx);
+        let ended = self.workers.backs.lost(worker);
+        self.back_ended(ended.into_iter().collect(), window, cx);
+        self.dispatch(Action::WorkerLost { worker, at: now_ms() }, Origin::System, window, cx);
+    }
+
     /// Sealed and sent to `worker`, if its link is up.
     fn send_to(&mut self, worker: WorkerId, msgs: Vec<ToWorker>) {
         let up = self
@@ -757,14 +834,24 @@ impl Workspace {
     /// A worker's message after its `Hello`: its load now. Jobs' messages come with sending tasks.
     fn worker_message(&mut self, worker: WorkerId, msg: ToMain, window: &Window, cx: &mut Context<Self>) {
         if !matches!(msg, ToMain::Vitals(_)) {
+            let (next, ended) = self.workers.moves.heard(worker, &msg);
+            self.send_to(worker, next.into_iter().collect());
+            self.work_ended(ended.into_iter().collect(), window, cx);
+            let (next, ended) = self.workers.backs.heard(worker, &msg);
+            self.send_to(worker, next.into_iter().collect());
+            self.back_ended(ended.into_iter().collect(), window, cx);
             let back = self.workers.jobs.heard(worker, msg);
+            let refused = std::mem::take(&mut self.workers.jobs.unmoved);
+            self.work_ended(refused.into_iter().map(|(task, why)| (task, Err(why))).collect(), window, cx);
             return self.send_to(worker, back);
         }
         if let ToMain::Vitals(v) = msg {
             self.workers.jobs.vitals(worker, &v.jobs);
             let vitals = Vitals {
                 cpu: v.cpu.min(100),
+                cores: v.cores,
                 memory: v.memory.min(100),
+                ram: Some(v.ram),
                 disk: Some(v.disk),
                 on_battery: v.on_battery,
                 jobs: v.jobs.len().try_into().unwrap_or(u32::MAX),
@@ -918,23 +1005,52 @@ impl Workspace {
             return;
         }
         cx.notify();
-        // This Mac's key first: a Keychain prompt now, when the user asked, and its refusal said.
-        let home = config::get().home.clone();
-        if let Some(Err(e)) = home.map(|home| self.workers.load_keys(&home, true)) {
-            let step = PairStep::Failed { why: format!("This Mac's key: {e}") };
-            return drop(self.dispatch(Action::MachinesPairing { pair: step }, Origin::System, window, cx));
-        }
         // A typo keeps what was typed, to mend.
-        let step = match PairingCode::parse(&self.workers.code) {
-            Ok(code) => {
-                self.workers.code.clear();
-                let now = now_ms();
-                (self.workers.window, self.workers.held) = (Some(PairingWindow::open(&code, now)), None);
-                PairStep::Waiting { closes: now + WINDOW_MS }
-            }
-            Err(_) => PairStep::Mistyped { why: "That code has a typo: check the 21 characters.".into() },
+        let Ok(code) = PairingCode::parse(&self.workers.code) else {
+            let step = PairStep::Mistyped { why: "That code has a typo: check the 21 characters.".into() };
+            return drop(self.dispatch(Action::MachinesPairing { pair: step }, Origin::System, window, cx));
         };
+        // This Mac's key first: a Keychain prompt now, when the user asked, and its refusal said.
+        if self.workers.keys.is_none()
+            && let Some(home) = config::get().home.clone()
+        {
+            self.workers.pair_waits = Some(code);
+            return self.workers.ask_key(true, move || keys::load(&home, "pair_code"));
+        }
+        self.pair_open(&code, window, cx);
+    }
+
+    /// The code entered and this Mac's key there: the window opened.
+    fn pair_open(&mut self, code: &PairingCode, window: &Window, cx: &mut Context<Self>) {
+        self.workers.code.clear();
+        let now = now_ms();
+        (self.workers.window, self.workers.held) = (Some(PairingWindow::open(code, now)), None);
+        let step = PairStep::Waiting { closes: now + WINDOW_MS };
         self.dispatch(Action::MachinesPairing { pair: step }, Origin::System, window, cx);
+    }
+
+    /// This Mac's key came, or was refused: what waited for it goes on, or says why not. One the user
+    /// closed meanwhile is dropped.
+    fn key_ready(&mut self, loaded: Result<(), String>, window: &Window, cx: &mut Context<Self>) {
+        cx.notify();
+        let why = loaded.err().map(|e| format!("This Mac's key: {e}"));
+        let typing = matches!(self.model.pairing, Some(core_workers::Pairing::Code { .. }));
+        if let Some(code) = self.workers.pair_waits.take().filter(|_| typing) {
+            match why.clone() {
+                None => self.pair_open(&code, window, cx),
+                Some(why) => {
+                    let step = PairStep::Failed { why };
+                    self.dispatch(Action::MachinesPairing { pair: step }, Origin::System, window, cx);
+                }
+            }
+        }
+        let connecting = self.model.hosts.connecting.as_ref().map(|(id, _)| id);
+        if let Some(host) = self.workers.host_waits.take().filter(|host| connecting == Some(&host.id)) {
+            match why {
+                None => self.host_set_up(host, window, cx),
+                Some(why) => self.host_failed(host.id, why, window, cx),
+            }
+        }
     }
 
     /// `Effect::WorkerPairConfirm`: the user's Pair, sent.
@@ -1054,20 +1170,30 @@ impl Workspace {
     /// `Effect::HostConnect`: this Mac's key first (a Keychain prompt now, when the user asked), then
     /// the machine set up over SSH.
     pub(crate) fn host_connect(&mut self, host: Host, window: &Window, cx: &mut Context<Self>) {
-        let home = config::get().home.clone();
-        let loaded = home.map_or(Err("no home folder".into()), |home| self.workers.load_keys(&home, true));
+        if self.workers.keys.is_some() {
+            return self.host_set_up(host, window, cx);
+        }
+        let Some(home) = config::get().home.clone() else {
+            return self.host_failed(host.id, "This Mac's key: no home folder".into(), window, cx);
+        };
+        self.workers.host_waits = Some(host);
+        self.workers.ask_key(true, move || keys::load(&home, "host_setup"));
+    }
+
+    /// The machine set up over SSH, this Mac's key there.
+    fn host_set_up(&mut self, host: Host, window: &Window, cx: &mut Context<Self>) {
         let main = self.workers.keys.as_ref().map(Keypair::public);
         let provider = self.model.workers_reach.providers.get(&host.id.provider).cloned();
-        match (loaded, main, provider) {
-            (Ok(()), Some(main), Some(provider)) => {
+        match main.zip(provider) {
+            Some((main, provider)) => {
                 self.workers.hosts.connect(hosts::Setup { host, provider, main, name: this_mac() })
             }
-            (loaded, ..) => {
-                let why = format!("This Mac's key: {}", loaded.err().unwrap_or_default());
-                let step = Step::Failed { why };
-                self.dispatch(Action::HostStepped { host: host.id, step }, Origin::System, window, cx);
-            }
+            None => self.host_failed(host.id, "Its provider is gone".into(), window, cx),
         }
+    }
+
+    fn host_failed(&mut self, host: HostId, why: String, window: &Window, cx: &mut Context<Self>) {
+        self.dispatch(Action::HostStepped { host, step: Step::Failed { why } }, Origin::System, window, cx);
     }
 
     /// `Effect::HostSignIn`: the sign-in there, in a terminal of the user's. Failed
@@ -1126,7 +1252,7 @@ impl Workspace {
         let Some(gone) = self.workers.close(conn) else { return };
         match gone.state {
             State::Up { worker, .. } => {
-                self.dispatch(Action::WorkerLost { worker, at: now_ms() }, Origin::System, window, cx);
+                self.worker_lost(worker, window, cx);
             }
             State::Pairing { .. } if self.workers.held == Some(conn) => {
                 self.workers.held = None;
@@ -1177,6 +1303,10 @@ impl Workspace {
             cx.notify();
             return true;
         }
+        // Entered, waiting for this Mac's key: the code stays as it was; esc still cancels.
+        if self.workers.pair_waits.is_some() && key != "escape" {
+            return true;
+        }
         let pasted = (key == "paste").then(|| cx.read_from_clipboard().and_then(|item| item.text())).flatten();
         // A paste is the whole code: it replaces what was typed (a typo kept).
         if pasted.is_some() {
@@ -1206,7 +1336,7 @@ impl Workspace {
         use core_workers::Pairing;
         let pairing = self.model.pairing.as_ref().map(|p| match p {
             Pairing::Code { error } => {
-                if error.is_some() {
+                if error.is_some() && self.workers.pair_waits.is_none() {
                     "mistyped"
                 } else {
                     "code"
@@ -1225,12 +1355,14 @@ impl Workspace {
                 let run_here: Vec<u32> =
                     self.model.worker_tasks(w.id).iter().map(|t| t.id).filter(|id| self.model.run_here(*id)).collect();
                 // Its load while up only: the last reading is stale once its link is lost.
-                let up = w.vitals.filter(|_| w.link == WorkerLink::Up);
+                let up = w.vitals.as_ref().filter(|_| w.link == WorkerLink::Up);
                 serde_json::json!({
                     "name": w.name,
                     "state": crate::machines::state_word(w, now),
                     "cpu": up.map(|v| v.cpu),
+                    "cores": up.map(|v| crate::status_bar::heats(&v.cores)),
                     "memory": up.map(|v| v.memory),
+                    "ram": up.and_then(|v| v.ram).map(|(used, total)| serde_json::json!({"used": used, "total": total})),
                     "disk": up.and_then(|v| v.disk).map(|(free, total)| serde_json::json!({"free": free, "total": total})),
                     "lease_left": w.lease_left(now),
                     "open": self.model.machines_open.contains(&w.id),
@@ -1281,6 +1413,8 @@ impl Workspace {
                 Ask::Connect(_) => "connect",
                 Ask::Create(_) => "create",
                 Ask::Delete(_) => "delete",
+                Ask::Access(..) => "access",
+                Ask::Remove(_) => "remove",
             }),
             "deleting": h.deleting.is_some(),
             "connecting": h.connecting.as_ref().map(|(_, stage)| stage.words()),
@@ -1309,6 +1443,10 @@ fn restored(p: &Paired, now: u64) -> Worker {
         policy_rev: 0,
         vitals: None,
         offline_limit: 0,
+        moves: false,
+        limits: false,
+        gives: false,
+        full: false,
         host: p.host.clone(),
     }
 }
@@ -1338,6 +1476,46 @@ mod tests {
         assert!(key_due(false, refused, true));
         let old = Instant::now().checked_sub(KEY_RETRY);
         assert!(old.is_none() || key_due(false, old, false));
+    }
+
+    /// A key load as slow as a Keychain prompt never holds the caller; asked again it is still one
+    /// load; the port opens once the key is there.
+    #[test]
+    fn a_slow_key_load_holds_nothing_and_runs_once() {
+        let code = PairingCode::from_random([1; 13]);
+        let mut link = Link { window: Some(PairingWindow::open(&code, 0)), ..Link::default() };
+        let (answer, prompt) = channel::<Result<Keypair, String>>();
+        link.ask_key(false, move || prompt.recv().unwrap());
+        // Were it run here, this would wait for ever.
+        assert!(link.key_loaded().is_none() && !link.wanted());
+        link.ask_key(true, || panic!("a second load"));
+        answer.send(Ok(Keypair::from_private([7; 32]))).unwrap();
+        assert_eq!(ended(&mut link), Ok(()));
+        assert!(link.wanted());
+        link.ask_key(true, || panic!("loaded already"));
+        assert!(link.key_load.is_none());
+    }
+
+    #[test]
+    fn a_refused_key_load_says_why_and_the_user_may_ask_again() {
+        let mut link = Link::default();
+        link.ask_key(false, || Err("denied".into()));
+        assert_eq!(ended(&mut link), Err("denied".into()));
+        link.ask_key(false, || panic!("before KEY_RETRY"));
+        assert!(link.key_load.is_none());
+        link.ask_key(true, || Ok(Keypair::from_private([7; 32])));
+        assert_eq!(ended(&mut link), Ok(()));
+    }
+
+    fn ended(link: &mut Link) -> Result<(), String> {
+        let until = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < until {
+            if let Some(loaded) = link.key_loaded() {
+                return loaded;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("the load never ended");
     }
 
     #[test]

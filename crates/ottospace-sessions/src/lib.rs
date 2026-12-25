@@ -240,6 +240,8 @@ pub enum What {
     Peer {
         name: ottospace_core::transcript::Text,
         text: ottospace_core::transcript::Text,
+        /// The runner's id for it, in its sender's file too (`SessionReader::sender`).
+        msg: Option<String>,
     },
     /// `diff`: an edit's change, and `gist`: what its row shows, only for a cursor `with_edits`.
     ToolStart {
@@ -339,6 +341,11 @@ pub trait SessionReader: Send + Sync {
     /// session it holds and, if the runner says (`Disk::waits`), what it waits on the user for.
     /// From the process records alone: no transcript is opened. The caller knows `pid` lives.
     fn process(&self, _pid: u32) -> Option<Process> {
+        None
+    }
+    /// The id of the session that sent message `msg` (`What::Peer`), by its own file's record of
+    /// it. `name`: what that session went by, a hint of where to look first. Reads files: slow.
+    fn sender(&self, _name: &str, _msg: &str) -> Option<String> {
         None
     }
 }

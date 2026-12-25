@@ -347,6 +347,13 @@ pub enum Request {
         comment: u32,
         text: String,
     },
+    /// A tour of the review of `checkout` open in the workspace of the live task named by the caller's pass: 1 to
+    /// 12 stops, each a `file` of the change from the checkout's top, a `line`, a `title` and its
+    /// `text`. Kept until the user starts it. The reply is `{"ok":true}`; its words are never in the state.
+    ReviewTour {
+        checkout: String,
+        stops: Vec<ottospace_core::model::tour::Stop>,
+    },
     /// A task's handoff, its words labelled untrusted: `{"ok":true,"task":7,"handoff":{"untrusted":
     /// true,"warning":"..","at":..,"runner":"..","replaced":..,"summary":"..",..}}` (`null`: none
     /// saved), not the state. Read-only. `id` as `task_brief`'s; a task's agent reads only its own.
@@ -549,8 +556,8 @@ pub enum Request {
     },
     /// For tests (`OTTOSPACE_E2E`): the user's capture key, pressed by the test. A frozen
     /// picture of a pane (default: the live one, else the focused one) to annotate, as a
-    /// material of the draft in the right bar, which opens. A window the rules ignore is
-    /// refused. With no pane, only the bar opens. Refused outside a test run: no client may ask
+    /// pill of the new-task box, which opens. A window the rules ignore is
+    /// refused. With no pane, only the box opens. Refused outside a test run: no client may ask
     /// for a pane's picture and text.
     CaptureStart {
         #[serde(default)]
@@ -584,6 +591,17 @@ pub enum Request {
     /// the Curtain ottospace is brought back (`counts.curtain_fronts`). Refused outside a test run:
     /// only macOS says which app is in front.
     AppActivated,
+    /// For tests (`OTTOSPACE_E2E`): the side rail's pointer (`at`, global, at `now` ms), or its drop at
+    /// a point (`drop`), over `displays_set`'s made-up displays. Refused outside a test run: only
+    /// the user's own hand calls or moves the rail.
+    SideRail {
+        #[serde(default)]
+        at: Option<[f64; 2]>,
+        #[serde(default)]
+        now: u64,
+        #[serde(default)]
+        drop: Option<[f64; 2]>,
+    },
     /// For tests (`OTTOSPACE_E2E`): the app shown again after a hide (⌘H), the app in front kept
     /// in front. Refused outside a test run: only the user brings ottospace back.
     Unhide,
@@ -722,6 +740,9 @@ pub enum Request {
         pane: PaneId,
         #[serde(rename = "ref")]
         node: u64,
+        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        #[serde(default)]
+        status: Option<String>,
     },
     /// As `app_press`, the text field `ref`'s value set to `value` (at most 4000 characters): no
     /// focus, no key. Never a password field.
@@ -730,16 +751,25 @@ pub enum Request {
         #[serde(rename = "ref")]
         node: u64,
         value: String,
+        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        #[serde(default)]
+        status: Option<String>,
     },
     /// At See and act, on a web pane, for any task's pass (as `app_read`): a click in the middle of the
     /// node `ref` of the page's tree (`app_read`'s `ref`), scrolled into view first. The reply is
     /// `{"ok":true,"pane":1,"task":2,"done":"click"}`, not the state. With `ghost_cursor` on, a
     /// test run's state gives each pane's ghost cursor drawn (`act_rects`: `cursor`, `target`, `to`,
     /// `mark`; null outside a test run) and `counts.ghost_frames`, the frames its glides asked for.
+    /// `button`: `left` or `right`, for the page's own menu; it shows none, the reply's `note` says so.
     WebClick {
         pane: PaneId,
         #[serde(rename = "ref")]
         node: u64,
+        #[serde(default)]
+        button: ottospace_core::web_steps::Button,
+        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        #[serde(default)]
+        status: Option<String>,
     },
     /// Text typed into the field `ref`, focused first: at most 4000 characters; never a password field.
     /// `replace`: in place of what it holds (empty: cleared).
@@ -750,6 +780,9 @@ pub enum Request {
         text: String,
         #[serde(default)]
         replace: bool,
+        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        #[serde(default)]
+        status: Option<String>,
     },
     /// On a web pane (`web_devtools` flag), each step at its single request's grant: `steps`
     /// (`web_steps::Step`, 1 to 20) in order, each once its target is there, enabled and not
@@ -762,22 +795,34 @@ pub enum Request {
         steps: Vec<ottospace_core::web_steps::Step>,
         #[serde(default)]
         timeout_ms: Option<u64>,
+        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        #[serde(default)]
+        status: Option<String>,
     },
     /// A key pressed in the page: `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, `up`,
     /// `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`.
     WebKey {
         pane: PaneId,
         key: String,
+        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        #[serde(default)]
+        status: Option<String>,
     },
     /// The page scrolled by `dy` points (down positive), at most 5000 either way.
     WebScroll {
         pane: PaneId,
         dy: i32,
+        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        #[serde(default)]
+        status: Option<String>,
     },
     /// The page sent to `url` (`http`, `https`, or a host as the address bar takes it).
     WebGo {
         pane: PaneId,
         url: String,
+        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        #[serde(default)]
+        status: Option<String>,
     },
     /// At See and act, on a web pane (`web_devtools` flag): the page's console errors and warnings,
     /// at most 100, oldest first. The reply is `{"ok":true,"pane":1,"task":2,"captured":{"untrusted":
@@ -816,6 +861,16 @@ pub enum Request {
         url: String,
         #[serde(default)]
         profile: Option<String>,
+    },
+    /// A task's agent's (its pass): a new terminal in its workspace, the keyboard where it was
+    /// (`Model::terminal_open_check`), in the folder the task works in. The reply is
+    /// `{"ok":true,"pane":5,"task":2,"cwd":"/src/app"}`.
+    TerminalOpen,
+    /// A task's agent's (its pass): `text` (at most 4000 characters; a newline is Return) typed into a
+    /// terminal it opened by `terminal_open`, no other. The reply is `{"ok":true,"pane":5,"task":2}`.
+    TerminalType {
+        pane: PaneId,
+        text: String,
     },
     /// At See, on a web pane (`web_devtools` flag): waits until a node shows, `root` (its `ref`) or
     /// `query` (a name's part, any case), or with `gone` until none does; `timeout_ms` at most 60000
@@ -877,7 +932,8 @@ pub enum Request {
         windows: Vec<crate::comment::FixtureWindow>,
     },
     /// For tests (`test_refusal`): the user's hand in comment mode: `{"at": [x, y]}` (global
-    /// points), `{"key": "up"}` (`escape`, `up`, `down`), `{"click": "left"}` (`right` ends).
+    /// points), `{"key": "up"}` (`escape`, `up`, `down`), `{"click": "left"}` (`right` ends),
+    /// `{"press": [x, y]}` and `{"release": [x, y]}` (between them `at` draws a box).
     /// Outside a test run only the user points, sizes and takes a block.
     CommentInput {
         input: crate::comment::Input,
@@ -908,6 +964,18 @@ pub enum Request {
         name: String,
         #[serde(default)]
         user: bool,
+    },
+    /// For tests (`test_refusal`): an act the caller's task did on `pane` (an `app_fixture` pane,
+    /// which has no window to act on), aimed at `target` (`[x, y, w, h]`), as `app_press` or
+    /// (with `text`) `app_set` tells its ghost cursor. Nothing is pressed.
+    ActFixture {
+        pane: PaneId,
+        target: [f32; 4],
+        /// What `app_set` set.
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        status: Option<String>,
     },
     /// For tests (`test_refusal`): `pane` (an `app_fixture` pane) as an Electron app's, of a
     /// made-up process: its accessibility mode `already` on or not, and its tree filling after a
@@ -997,7 +1065,7 @@ pub enum Request {
         #[serde(default)]
         shift: bool,
     },
-    /// For tests (`test_refusal`): the input method's words in the field with the keyboard, as
+    /// For tests (`test_refusal`): the input method's words in the field or editor with the keyboard, as
     /// macOS hands them over: `mark` composing (marked; `selected` the caret in it, UTF-16), else
     /// `commit` final. The reply: where the candidate window goes (`candidate`, the window's
     /// points), not the state. Refused outside a test run: only the user's input method types.
@@ -1046,6 +1114,14 @@ pub enum Request {
     /// are left out, only named. No file, or a test run that names no folder: `values` empty. A file
     /// that cannot be read: an error. Only the user changes them.
     Settings,
+    /// Proposes that the pass's task goes on on a paired machine: `{"cmd":"task_move","machine":"atlas",
+    /// "why":".."}`. Nothing moves: a card in its conversation asks the user. The reply is
+    /// `{"ok":true,"status":"pending","revision":..}`. Refused: no live task pass, no such machine, or
+    /// one that cannot take the task now, saying why.
+    TaskMove {
+        machine: String,
+        why: String,
+    },
     /// Proposes one setting, for the pass's task: `{"cmd":"settings_propose","key":"opacity",
     /// "value":0.8,"why":".."}`. It writes nothing: the foot of its conversation asks the user. The
     /// reply is `{"ok":true,"status":"pending","revision":..}` (or `same`: the file says it already).
@@ -1258,7 +1334,7 @@ pub fn region(region: Option<Side>, rect: Option<[f64; 4]>) -> Result<Option<Reg
 /// `pinch`: it would zoom the user's canvas or city as their trackpad does.
 /// `modifier_flags`: it would take the keyboard from the user's app and bring ottospace forward.
 /// `display_change`: no client needs it, and it makes the window draw by GPUI's own paths.
-/// `displays_set`: it would make up displays that are not there.
+/// `displays_set`: it would make up displays that are not there. `side_rail`: it would move ottospace's window.
 pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
     match request {
         _ if e2e => None,
@@ -1319,6 +1395,9 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
         Request::DesktopFixture { .. } => {
             Some("desktop_fixture is for tests (OTTOSPACE_E2E): only ottospace reads the desktop")
         }
+        Request::ActFixture { .. } => {
+            Some("act_fixture is for tests (OTTOSPACE_E2E): only ottospace shows an agent's act")
+        }
         Request::AxModeFixture { .. } => {
             Some("ax_mode_fixture is for tests (OTTOSPACE_E2E): ottospace reads what an app is itself")
         }
@@ -1352,6 +1431,9 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
             Some("display_change is for tests (OTTOSPACE_E2E): macOS says when the displays change")
         }
         Request::UiGallery { .. } => Some("ui_gallery is for tests (OTTOSPACE_E2E): it covers the user's workspace"),
+        Request::SideRail { .. } => {
+            Some("side_rail is for tests (OTTOSPACE_E2E): only the user's own hand calls or moves the rail")
+        }
         Request::DisplaysSet { .. } => {
             Some("displays_set is for tests (OTTOSPACE_E2E): ottospace reads the displays itself")
         }

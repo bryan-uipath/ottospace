@@ -10,13 +10,14 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, Context, CursorStyle, Div, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit,
-    SharedString, Stateful, Window, div, img, prelude::*, px, relative, rgb, rgba,
+    SharedString, Stateful, Window, div, img, prelude::*, px, relative, rgba,
 };
 use ottospace_core::bug::{self as core_bug, Brief, Mark, RepoFacts, Report};
 use ottospace_core::capture::Shape;
 use ottospace_core::settings::{Settings, expand_home};
 use ottospace_core::{Action, Kind, Origin, PaneId, theme};
 
+use crate::look::rgb;
 use crate::{Workspace, collect, config, dialog, ns_view, rect, sneak, ui};
 
 /// A comment's card, in points.
@@ -55,7 +56,7 @@ fn os_version() -> String {
 /// `rgba`, `w` pixels wide, with each of `blank` (window points, `scale` pixels a point) filled.
 fn blanked(mut rgba: Vec<u8>, w: usize, scale: f64, blank: &[[f64; 4]]) -> Vec<u8> {
     let h = rgba.len() / (w * 4).max(1);
-    let fill = theme::WELL.to_be_bytes();
+    let fill = crate::look::hex(theme::WELL).to_be_bytes();
     for [x, y, bw, bh] in blank {
         let px = |v: f64, most: usize| ((v * scale).round().max(0.0) as usize).min(most);
         let (x0, x1, y0, y1) = (px(*x, w), px(x + bw, w), px(*y, h), px(y + bh, h));
@@ -97,7 +98,8 @@ impl Workspace {
         let word = collect::new_word().ok_or("bug report: the system's random source could not be read")?;
         let word_kept = word.clone();
         // At the key: by Send, the comment typed, they would be too old.
-        let motion = crate::motion::recent();
+        self.log_notices();
+        let (motion, at) = (crate::motion::recent(), crate::now_ms());
         let start = move |picture| Action::BugStart {
             word: word.clone(),
             size: points,
@@ -105,6 +107,7 @@ impl Workspace {
             panes: panes.clone(),
             picture,
             motion: motion.clone(),
+            at,
         };
         if let Some(why) = self.model.refusal(&start(false), origin) {
             return Err(why.into());
@@ -211,14 +214,20 @@ impl Workspace {
             let scale = w as f64 / pictured.captured.content.window[0].max(1.0);
             let rgba = blanked(shot.rgba, w, scale, &blank);
             let png = ottospace_mac::image::png_from_rgba(w, h, &rgba)?;
-            let drawn = ottospace_mac::image::annotate(&png, &shapes(&pictured), theme::SNEAK, scale)?;
+            let drawn =
+                ottospace_mac::image::annotate(&png, &shapes(&pictured), crate::look::hex(theme::SNEAK), scale)?;
             let taken = config::write_private(&dir, "report.png", &png);
             taken.and_then(|()| config::write_private(&dir, "report.annotated.png", &drawn)).ok()
         });
         let at = at.clone();
         let brief = brief.clone();
         cx.spawn(async move |this, cx| {
-            if work.await.is_none() {
+            if work.await.is_some() {
+                let _ = this.update(cx, |this, cx| {
+                    this.captures_written(std::path::Path::new(&at));
+                    cx.notify();
+                });
+            } else {
                 // Named in the brief only if both are there.
                 let text = core_bug::markdown(&brief.clone().without_picture(), Some(&at));
                 let dir = std::path::Path::new(&at);

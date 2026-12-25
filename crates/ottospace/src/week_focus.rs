@@ -49,7 +49,7 @@ impl Workspace {
             })
             .collect();
         let empty = rows.is_empty().then(|| {
-            div().text_xs().text_color(gpui::rgb(ottospace_core::theme::MUTED)).child("No projects: set projects_dir")
+            div().text_xs().text_color(crate::look::rgb(ottospace_core::theme::MUTED)).child("No projects yet")
         });
         // A long list scrolls; the buttons stay in view.
         let list = div().id("week-focus-rows").max_h(gpui::px(320.)).overflow_y_scroll().flex().flex_col().gap_0p5();
@@ -69,7 +69,7 @@ impl Workspace {
         let panel = ui::dialog::frame(
             ui::dialog::QUESTION,
             "This week's focus",
-            Some("Up to four areas for the week: what is in them comes first under Needs you.".into()),
+            Some("Up to four projects for the week: what is in them comes first under Needs you.".into()),
             close,
             Some(body),
             ui::dialog::actions(None, Some(status.into()), vec![set.into_any_element()]),

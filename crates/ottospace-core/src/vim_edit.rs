@@ -8,12 +8,13 @@ use std::ops::Range;
 use serde::{Serialize, Serializer};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::buffer::Buffer;
+use crate::buffer::{Buffer, Splice, moved_rows};
 use crate::caret::Caret;
 use crate::vim::MAX_COUNT;
 use crate::vim_change::Small;
 use crate::vim_object::Object;
 use crate::vim_op::{Op, Over};
+use crate::vim_places::{Place, Places, place};
 
 /// Who has the keys: Normal's commands, typing, or a selection grown by motions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -22,6 +23,8 @@ pub enum Mode {
     #[default]
     Normal,
     Insert,
+    /// `R`: what is typed takes the place of what is there.
+    Replace,
     Visual,
     VisualLine,
 }
@@ -31,11 +34,17 @@ impl Mode {
         matches!(self, Mode::Visual | Mode::VisualLine)
     }
 
+    /// What is typed is text: Insert and Replace.
+    pub fn types(self) -> bool {
+        matches!(self, Mode::Insert | Mode::Replace)
+    }
+
     /// Its word in the pane's foot.
     pub fn word(self) -> &'static str {
         match self {
             Mode::Normal => "NORMAL",
             Mode::Insert => "INSERT",
+            Mode::Replace => "REPLACE",
             Mode::Visual => "VISUAL",
             Mode::VisualLine => "V-LINE",
         }
@@ -51,6 +60,9 @@ pub enum Motion {
     /// `j`, `k`: a line, the column kept.
     Down,
     Up,
+    /// `gj`, `gk`: a row, a wrapped line having several.
+    RowDown,
+    RowUp,
     /// `w`, `b`, `e`: the next word's start, the previous one's, a word's end.
     Word,
     Back,
@@ -59,6 +71,9 @@ pub enum Motion {
     BigWord,
     BigBack,
     BigEnd,
+    /// `ge`, `gE`: the end of the word before.
+    BackEnd,
+    BigBackEnd,
     /// `f`, `F`, `t`, `T` and a character: onto the `count`th on the line, or just short of it
     /// (`till`). `again`: `;` or `,`.
     Find {
@@ -75,17 +90,48 @@ pub enum Motion {
     LineStart,
     FirstNonBlank,
     LineEnd,
-    /// ↵, `+`: the next line's first non-blank.
+    /// `g_`: the line's last non-blank.
+    LastNonBlank,
+    /// ↵, `+`: the next line's first non-blank; `-`: the previous one's; `_`: this one's (`3_`: two on).
     NextLine,
+    PrevLine,
+    ThisLine,
     /// `gg`, `G`: the first line or the last; with a count, that line.
     Top,
     Bottom,
     /// `%`: the bracket that pairs with the one at the caret, or the line's next; with a count,
     /// that far into the file (`50%`).
     Pair,
+    /// `'a`, `` `a ``, `''`: a mark's line, or its very place. The view's, which gives it as `At`.
+    Mark {
+        name: char,
+        lines: bool,
+    },
+    At {
+        at: usize,
+        lines: bool,
+    },
+    /// `H`, `M`, `L`: a line on show. The view's (`Viewer::seen`), which gives it as `12G`.
+    Seen(Spot),
 }
 
-/// Where Insert mode starts: `i`, `a`, `I`, `A`, `o`, `O`.
+impl Motion {
+    /// ⌃O comes back from it.
+    pub(crate) fn jumps(self) -> bool {
+        use Motion::{At, Bottom, Mark, Pair, Paragraph, Seen, Top};
+        matches!(self, Top | Bottom | Pair | Paragraph { .. } | Seen(_) | Mark { .. } | At { .. })
+    }
+}
+
+/// A place in the view: `H M L` go to it, `zt zz zb` put the caret's line there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spot {
+    Top,
+    Middle,
+    Bottom,
+}
+
+/// Where Insert mode starts: `i`, `a`, `I`, `A`, `o`, `O`, `gi`; `R`, Replace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Enter {
     Before,
@@ -94,6 +140,10 @@ pub enum Enter {
     LineEnd,
     Below,
     Above,
+    /// Where it last ended.
+    Last,
+    /// `R`: where the caret is, over what is there.
+    Over,
 }
 
 /// What one key did.
@@ -107,15 +157,31 @@ pub enum Command {
         motion: Motion,
         count: Option<u32>,
     },
-    Insert(Enter),
+    /// With a count, what is typed as many times.
+    Insert {
+        enter: Enter,
+        count: Option<u32>,
+    },
     /// `v`, `V`.
     Visual {
         line: bool,
     },
     /// `/text↵`, `?text↵`, `n`, `N`: the `count`th match of `text` on from the caret.
+    /// `whole`: as a word alone (`*`'s).
     Search {
         text: String,
+        whole: bool,
         forward: bool,
+        count: Option<u32>,
+    },
+    /// `*`, `#`: the next place the word at the caret is, or the one before.
+    Star {
+        forward: bool,
+        count: Option<u32>,
+    },
+    /// `zt`, `zz`, `zb`: the view scrolled, the caret's line there; with a count, that line.
+    Place {
+        spot: Spot,
         count: Option<u32>,
     },
     /// `d`, `c` or `y` over what follows it, or over Visual's selection.
@@ -151,8 +217,19 @@ pub enum Command {
     },
     /// Visual's `o`: its other end moves next.
     OtherEnd,
+    /// `gv`: Visual's last selection again.
+    Reselect,
+    /// `ma`: the caret's place, by name.
+    Mark(char),
+    /// ⌃O, ⌃I: to where the caret jumped from, or on again.
+    Jump {
+        back: bool,
+        count: Option<u32>,
+    },
     /// `gm`: a comment on the caret's line, or Visual's.
     Comment,
+    /// `gs`: the file's breadcrumbs, by keys.
+    Crumbs,
     /// `]n`, `[n`: the caret to the next comment, or the one before.
     CommentStep {
         forward: bool,
@@ -169,7 +246,7 @@ impl Command {
     pub fn changes(&self) -> bool {
         match self {
             Command::Operate { op, .. } => *op != Op::Yank,
-            Command::Insert(_) | Command::Put { .. } | Command::Small { .. } => true,
+            Command::Insert { .. } | Command::Put { .. } | Command::Small { .. } => true,
             _ => false,
         }
     }
@@ -181,8 +258,13 @@ impl Command {
 
     /// `3.`: three in place of the count it had.
     pub fn recount(&mut self, to: Option<u32>) {
-        if let (Command::Operate { count, .. } | Command::Put { count, .. } | Command::Small { count, .. }, Some(_)) =
-            (self, to)
+        if let (
+            Command::Operate { count, .. }
+            | Command::Put { count, .. }
+            | Command::Small { count, .. }
+            | Command::Insert { count, .. },
+            Some(_),
+        ) = (self, to)
         {
             *count = to;
         }
@@ -201,16 +283,36 @@ pub struct Vim {
     object: Option<char>,
     /// `]` (true) or `[` typed: `n` is next.
     bracket: Option<bool>,
-    /// `z` typed: `a`, `M` or `R` folds.
+    /// `z` typed: `a`, `M` or `R` folds; `t`, `z` or `b` scrolls.
     z: bool,
-    /// `f`, `F`, `t` or `T` typed: the next key is the character it goes to (`r`: that it puts).
+    /// `f`, `F`, `t` or `T` typed: the next key is the character it goes to (`r`: that it puts; `m`, `'`,
+    /// `` ` ``: a mark's name).
     find: Option<char>,
     /// The last of those and its character, for `;` and `,`.
     found: Option<(char, char)>,
     /// `/` (true) or `?` typed, and what follows it until ↵.
     typing: Option<(bool, String)>,
-    /// The last search and its way, for `n` and `N`.
-    last: Option<(String, bool)>,
+    /// The last search, whether of a whole word, and its way, for `n` and `N`.
+    last: Option<(String, bool, bool)>,
+    /// Visual's last selection, for `gv`.
+    pub(crate) selected: Option<Selected>,
+    /// The undo step an edit moved it from, and as it was there: back there, so is it.
+    unmoved: Option<(u64, Selected)>,
+    pub(crate) places: Places,
+    /// Replace: what each character typed took the place of (at a line's end, nothing), and where the
+    /// last of them ends: ⌫ there puts it back.
+    pub(crate) replaced: (usize, Vec<String>),
+    /// What an input method composes began over text (an accent, its letter): it takes no more.
+    pub(crate) composes_over: bool,
+}
+
+/// A selection by the line and byte in it of each end (anchor, head), as vim's marks: an edit moves its
+/// lines alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Selected {
+    pub(crate) mode: Mode,
+    pub(crate) ends: [Place; 2],
+    pub(crate) goal: Option<usize>,
 }
 
 /// In the state: its `mode`, whether a search is being typed (never its words), and whether an
@@ -227,6 +329,12 @@ impl Serialize for Vim {
 }
 
 impl Vim {
+    /// `up` or `down` by the rows shown, as `gj`: not after an operator, nor as what `f` looks for.
+    pub fn press_row(&mut self, key: &str) -> Command {
+        self.g |= self.pending().is_none_or(|typed| typed.parse::<u32>().is_ok()) && self.typing.is_none();
+        self.press(key)
+    }
+
     /// A key in Normal or Visual mode, named as the shell names it (`j`, `G`, `$`, `escape`).
     pub fn press(&mut self, key: &str) -> Command {
         // Alone after its operator, or with a count: no `g`, `f` or search is being typed.
@@ -248,6 +356,24 @@ impl Vim {
             self.object = key.chars().next();
             return Command::Pending;
         }
+        // `gu`, `gU`, `g~`: over what follows, as `d`; `gugu` and `guu` the line.
+        if let Some(case) = Op::case(key).filter(|_| self.g) {
+            self.g = false;
+            let count = self.count.take();
+            return match self.op.take() {
+                None if self.mode.visual() => {
+                    Command::Operate { op: case, over: Over::Selection { lines: false }, count }
+                }
+                None => {
+                    self.op = Some((case, count));
+                    Command::Pending
+                }
+                Some((op, before)) if op == case => {
+                    Command::Operate { op, over: Over::Lines, count: product(before, count) }
+                }
+                Some(_) => Command::Unbound,
+            };
+        }
         if self.op.is_none() && free {
             if let Some(command) = self.operates(key) {
                 return command;
@@ -255,15 +381,15 @@ impl Vim {
         }
         let Some((op, before)) = self.op else { return self.keyed(key) };
         let times = |after| product(before, after);
-        if free && Op::of(key) == Some(op) {
+        if free && Op::of(key).or(Op::case(key)) == Some(op) {
             self.op = None;
             return Command::Operate { op, over: Over::Lines, count: times(self.count.take()) };
         }
         let command = match self.keyed(key) {
             Command::Pending => return Command::Pending,
             Command::Move { motion, count } => Command::Operate { op, over: Over::Motion(motion), count: times(count) },
-            Command::Search { text, forward, count } => {
-                Command::Operate { op, over: Over::Search { text, forward }, count: times(count) }
+            Command::Search { text, whole, forward, count } => {
+                Command::Operate { op, over: Over::Search { text, whole, forward }, count: times(count) }
             }
             Command::Cleared => Command::Cleared,
             _ if key == "escape" => Command::Cleared,
@@ -293,7 +419,9 @@ impl Vim {
                 "Y" => selection(Op::Yank, true),
                 ">" => selection(Op::Right, true),
                 "<" => selection(Op::Left, true),
-                "~" => small(Small::Toggle),
+                "~" => selection(Op::Swap, false),
+                "u" => selection(Op::Lower, false),
+                "U" => selection(Op::Upper, false),
                 "J" => small(Small::Join),
                 "o" => Command::OtherEnd,
                 "p" | "P" => Command::Put { before: key == "P", count },
@@ -341,12 +469,14 @@ impl Vim {
                     let (forward, text) = (*forward, std::mem::take(text));
                     self.typing = None;
                     // `/↵`: the last search again, this way.
-                    let Some(text) = Some(text).filter(|t| !t.is_empty()).or_else(|| Some(self.last.clone()?.0)) else {
+                    let typed = Some((text, false)).filter(|(text, _)| !text.is_empty());
+                    let Some((text, whole)) = typed.or_else(|| self.last.clone().map(|(text, whole, _)| (text, whole)))
+                    else {
                         self.count = None;
                         return Command::Cleared;
                     };
-                    self.last = Some((text.clone(), forward));
-                    return Command::Search { text, forward, count: self.count.take() };
+                    self.last = Some((text.clone(), whole, forward));
+                    return Command::Search { text, whole, forward, count: self.count.take() };
                 }
                 "backspace" if text.pop().is_none() => {
                     (self.typing, self.count) = (None, None);
@@ -372,6 +502,15 @@ impl Vim {
             if by == 'r' {
                 return Command::Small { small: Small::Replace(to), count };
             }
+            if matches!(by, 'm' | '\'' | '`') {
+                return match to {
+                    'a'..='z' | '\'' | '`' if by == 'm' => Command::Mark(to),
+                    'a'..='z' | '\'' | '`' => {
+                        Command::Move { motion: Motion::Mark { name: to, lines: by == '\'' }, count: None }
+                    }
+                    _ => Command::Unbound,
+                };
+            }
             self.found = Some((by, to));
             return Command::Move { motion: find_by(by, to, false), count };
         }
@@ -384,8 +523,11 @@ impl Vim {
             };
         }
         if std::mem::take(&mut self.z) {
-            self.count = None;
+            let count = self.count.take();
             return match key {
+                "t" => Command::Place { spot: Spot::Top, count },
+                "z" => Command::Place { spot: Spot::Middle, count },
+                "b" => Command::Place { spot: Spot::Bottom, count },
                 "a" => Command::Fold(None),
                 "M" | "R" => Command::Fold(Some(key == "M")),
                 "escape" => Command::Cleared,
@@ -414,7 +556,7 @@ impl Vim {
                 self.bracket = Some(key == "]");
                 return Command::Pending;
             }
-            (_, "f" | "F" | "t" | "T") if !self.g => {
+            (_, "f" | "F" | "t" | "T" | "m" | "'" | "`") if !self.g => {
                 self.find = key.chars().next();
                 return Command::Pending;
             }
@@ -432,7 +574,15 @@ impl Vim {
         self.count = None;
         let motion = match key {
             "g" if g => Motion::Top,
+            "j" | "down" if g => Motion::RowDown,
+            "k" | "up" if g => Motion::RowUp,
+            "e" if g => Motion::BackEnd,
+            "E" if g => Motion::BigBackEnd,
+            "_" if g => Motion::LastNonBlank,
             "m" if g => return Command::Comment,
+            "s" if g => return Command::Crumbs,
+            "v" if g => return Command::Reselect,
+            "i" if g => return Command::Insert { enter: Enter::Last, count },
             _ if g => return Command::Unbound,
             "h" | "left" | "backspace" => Motion::Left,
             "l" | "right" | " " | "space" => Motion::Right,
@@ -455,18 +605,26 @@ impl Vim {
             "^" => Motion::FirstNonBlank,
             "$" => Motion::LineEnd,
             "enter" | "+" => Motion::NextLine,
+            "-" => Motion::PrevLine,
+            "_" => Motion::ThisLine,
+            "H" => Motion::Seen(Spot::Top),
+            "M" => Motion::Seen(Spot::Middle),
+            "L" => Motion::Seen(Spot::Bottom),
+            "ctrl-o" | "ctrl-i" => return Command::Jump { back: key == "ctrl-o", count },
+            "*" | "#" => return Command::Star { forward: key == "*", count },
             "G" => Motion::Bottom,
             "%" => Motion::Pair,
-            "i" => return Command::Insert(Enter::Before),
-            "a" => return Command::Insert(Enter::After),
-            "I" => return Command::Insert(Enter::LineFirst),
-            "A" => return Command::Insert(Enter::LineEnd),
-            "o" => return Command::Insert(Enter::Below),
-            "O" => return Command::Insert(Enter::Above),
+            "i" => return Command::Insert { enter: Enter::Before, count },
+            "a" => return Command::Insert { enter: Enter::After, count },
+            "I" => return Command::Insert { enter: Enter::LineFirst, count },
+            "A" => return Command::Insert { enter: Enter::LineEnd, count },
+            "o" => return Command::Insert { enter: Enter::Below, count },
+            "O" => return Command::Insert { enter: Enter::Above, count },
+            "R" => return Command::Insert { enter: Enter::Over, count },
             "v" | "V" => return Command::Visual { line: key == "V" },
             "n" | "N" => {
-                let Some((text, forward)) = self.last.clone() else { return Command::Unbound };
-                return Command::Search { text, forward: forward == (key == "n"), count };
+                let Some((text, whole, forward)) = self.last.clone() else { return Command::Unbound };
+                return Command::Search { text, whole, forward: forward == (key == "n"), count };
             }
             _ => return Command::Unbound,
         };
@@ -497,6 +655,40 @@ impl Vim {
             }
         );
         (!shown.is_empty() && self.typing.is_none()).then_some(shown)
+    }
+
+    /// `*` or `#` looked for `text`: `n` goes on with it.
+    pub fn looked(&mut self, text: String, whole: bool, forward: bool) {
+        self.last = Some((text, whole, forward));
+    }
+
+    /// `caret`'s selection is Visual's last, in the mode it is or was in.
+    pub(crate) fn selects(&mut self, buffer: &Buffer, caret: &Caret) {
+        let mode = Some(self.mode).filter(|mode| mode.visual()).or(self.selected.map(|last| last.mode));
+        let ends = [caret.anchor, caret.head].map(|at| place(buffer, at));
+        self.selected = Some(Selected { mode: mode.unwrap_or(Mode::Visual), ends, goal: caret.goal });
+    }
+
+    /// Its text's lines moved, from one undo step to another (`steps`): the last selection's with them.
+    pub(crate) fn lines_moved(&mut self, splices: &[Splice], [from, to]: [u64; 2]) {
+        self.places.moved(splices);
+        let Some(was) = self.selected else { return };
+        if let Some((_, back)) = self.unmoved.filter(|(step, _)| *step == to && from != to) {
+            self.selected = Some(back);
+            return;
+        }
+        let ends = was.ends.map(|[line, _]| line as u32);
+        let turned = ends[0] > ends[1];
+        let [first, last] = if turned { [ends[1], ends[0]] } else { ends };
+        let mut now = moved_rows(splices, [first, last]).0.unwrap_or_else(|line| [line, line]);
+        if turned {
+            now.reverse();
+        }
+        let [a, b] = was.ends;
+        self.selected = Some(Selected { ends: [[now[0] as usize, a[1]], [now[1] as usize, b[1]]], ..was });
+        if from != to && self.selected != Some(was) {
+            self.unmoved = Some((from, was));
+        }
     }
 
     /// The search being typed, `/` or `?` first, for the pane's foot.
@@ -604,6 +796,10 @@ pub fn moved(
             let after = buffer.text()[at..start + buffer.line(line).len()].grapheme_indices(true).nth(times);
             after.map_or(start + buffer.line(line).len(), |(i, _)| at + i)
         }
+        // The view's (`Wraps::stepped`, `Viewer::seen`).
+        Motion::RowDown | Motion::RowUp | Motion::Seen(_) | Motion::Mark { .. } => return (at, goal),
+        Motion::At { at, lines: true } => first_non_blank(buffer, buffer.line_of(at)),
+        Motion::At { at, .. } => at,
         Motion::Down | Motion::Up => {
             let want = goal.unwrap_or(column);
             let to =
@@ -618,6 +814,8 @@ pub fn moved(
         Motion::BigWord => repeat(word_start, big_kind),
         Motion::BigBack => repeat(word_back, big_kind),
         Motion::BigEnd => repeat(word_end, big_kind),
+        Motion::BackEnd => repeat(word_back_end, kind),
+        Motion::BigBackEnd => repeat(word_back_end, big_kind),
         Motion::Find { to, forward, till, again } => {
             // Next to it already, `;` after a `t` goes on to the one after, as in vim.
             let skip = again && till && times == 1;
@@ -639,7 +837,18 @@ pub fn moved(
             let to = (line + times - 1).min(last.max(line));
             return (normal_at(buffer, buffer.line_start(to) + buffer.line(to).len()), Some(usize::MAX));
         }
-        Motion::NextLine => first_non_blank(buffer, (line + times).min(last.max(line))),
+        Motion::LastNonBlank | Motion::ThisLine if line >= last && times > 1 => return (at, goal),
+        Motion::LastNonBlank => {
+            let to = (line + times - 1).min(last.max(line));
+            let text = buffer.line(to).grapheme_indices(true).rev().find(|(_, g)| kind(g) != 0);
+            buffer.line_start(to) + text.map_or(0, |(i, _)| i)
+        }
+        // No line that way: it stays, as vim.
+        Motion::NextLine if line >= last => return (at, goal),
+        Motion::PrevLine if line == 0 => return (at, goal),
+        Motion::NextLine => first_non_blank(buffer, (line + times).min(last)),
+        Motion::PrevLine => first_non_blank(buffer, line.saturating_sub(times)),
+        Motion::ThisLine => first_non_blank(buffer, (line + times - 1).min(last.max(line))),
         Motion::Top | Motion::Bottom => {
             let named = count.map(|n| (n as usize).saturating_sub(1));
             let to = named.unwrap_or(if motion == Motion::Top { 0 } else { last }).min(last);
@@ -817,6 +1026,34 @@ fn word_back(text: &str, at: usize, kind: Kinds) -> usize {
     start
 }
 
+/// `ge`: the last character of the word before the one `at` is in, or an empty line; none, the
+/// text's start.
+fn word_back_end(text: &str, at: usize, kind: Kinds) -> usize {
+    let here = text[at..].graphemes(true).next().map_or(0, kind);
+    let mut chars = text[..at].grapheme_indices(true).rev().peekable();
+    if here != 0 {
+        while chars.next_if(|(_, g)| kind(g) == here).is_some() {}
+    }
+    chars.find(|&(i, g)| kind(g) != 0 || empty_line(text, i)).map_or(0, |(i, _)| i)
+}
+
+/// The word `*` looks for from `at`: the one there or next on its line, else what is not blank
+/// (`false`: found inside other words too).
+pub fn word_here(buffer: &Buffer, at: usize) -> Option<(std::ops::Range<usize>, bool)> {
+    let line = buffer.line_of(at);
+    let (start, text) = (buffer.line_start(line), buffer.line(line));
+    let here = |least: u8| {
+        let mut on = text[at - start..].grapheme_indices(true);
+        on.find(|(_, g)| kind(g) >= least).map(|(i, g)| (at - start + i, kind(g)))
+    };
+    let (from, of) = here(2).or_else(|| here(1))?;
+    let before = text[..from].grapheme_indices(true).rev().take_while(|(_, g)| kind(g) == of).last();
+    // Not a word: on to a blank, as vim.
+    let after = text[from..].grapheme_indices(true).find(|(_, g)| kind(g) < of);
+    let to = after.map_or(text.len(), |(i, _)| from + i);
+    Some((start + before.map_or(from, |(i, _)| i)..start + to, of == 2))
+}
+
 /// `e`: the last character of the word after `at` (or the one `at` is in, if not at its end);
 /// none left, the text's end.
 pub(crate) fn word_end(text: &str, at: usize, kind: Kinds) -> usize {
@@ -834,23 +1071,34 @@ pub(crate) fn word_end(text: &str, at: usize, kind: Kinds) -> usize {
 }
 
 /// Where the `count`th match of `text` is from `at` on (`forward`) or back, wrapping past the
-/// text's end: a match's first byte, on a boundary.
-pub fn find(buffer: &Buffer, at: usize, text: &str, forward: bool, count: Option<u32>) -> Option<usize> {
+/// text's end: a match's first byte, on a boundary. `whole`: no part of a longer word.
+pub fn find(buffer: &Buffer, at: usize, text: &str, whole: bool, forward: bool, count: Option<u32>) -> Option<usize> {
     let hay = buffer.text();
     if text.is_empty() {
         return None;
     }
+    // By whole characters: an accent typed after its letter is the word's too.
+    let word = |g: Option<&str>| g.is_some_and(|g| kind(g) == 2);
+    let alone = |i: &usize| {
+        let to = *i + text.len();
+        !whole
+            || buffer.snap(*i) == *i
+                && buffer.snap(to) == to
+                && !word(hay[..*i].graphemes(true).next_back())
+                && !word(hay[to..].graphemes(true).next())
+    };
+    let first = |from: usize| hay[from..].match_indices(text).map(|(i, _)| from + i).find(alone);
+    let last = |end: usize| hay[..end].rmatch_indices(text).map(|(i, _)| i).find(alone);
     let one = |at: usize| -> Option<usize> {
         let found = if forward {
-            let from = next(buffer, at);
-            hay[from..].find(text).map(|i| from + i).or_else(|| hay.find(text))
+            first(next(buffer, at)).or_else(|| first(0))
         } else {
             // A match that starts before `at`, though it may end past it.
             let mut end = (at + text.len()).saturating_sub(1).min(hay.len());
             while !hay.is_char_boundary(end) {
                 end -= 1;
             }
-            hay[..end].rfind(text).or_else(|| hay.rfind(text))
+            last(end).or_else(|| last(hay.len()))
         };
         found
     };
@@ -894,7 +1142,7 @@ mod tests {
         assert_eq!(vim.press("j"), Command::Move { motion: Motion::Down, count: Some(3) });
         assert_eq!(vim.press("0"), Command::Move { motion: Motion::LineStart, count: None }, "0 alone: no count");
         assert_eq!(press(&mut vim, &["5", "G"])[1], Command::Move { motion: Motion::Bottom, count: Some(5) });
-        assert_eq!(vim.press("o"), Command::Insert(Enter::Below));
+        assert_eq!(vim.press("o"), Command::Insert { enter: Enter::Below, count: None });
         assert_eq!(vim.press("V"), Command::Visual { line: true });
         // Esc drops a count; `g` then another key drops both.
         assert_eq!(press(&mut vim, &["4", "escape"]), [Command::Pending, Command::Cleared]);
@@ -998,17 +1246,20 @@ mod tests {
         press(&mut vim, &["2", "/", "f", "o"]);
         assert_eq!(vim.search().as_deref(), Some("/fo"));
         assert_eq!(vim.pending(), None, "the foot shows it, not the status bar");
-        assert_eq!(vim.press("enter"), Command::Search { text: "fo".into(), forward: true, count: Some(2) });
-        assert_eq!(vim.press("N"), Command::Search { text: "fo".into(), forward: false, count: None });
+        assert_eq!(
+            vim.press("enter"),
+            Command::Search { text: "fo".into(), whole: false, forward: true, count: Some(2) }
+        );
+        assert_eq!(vim.press("N"), Command::Search { text: "fo".into(), whole: false, forward: false, count: None });
         press(&mut vim, &["?", "x", "backspace", "backspace"]);
         assert_eq!(vim.search(), None, "⌫ past `?` ends it");
         // `?↵`: the last again, backwards; Esc takes a search back.
         assert_eq!(
             press(&mut vim, &["?", "enter"])[1],
-            Command::Search { text: "fo".into(), forward: false, count: None }
+            Command::Search { text: "fo".into(), whole: false, forward: false, count: None }
         );
         assert_eq!(press(&mut vim, &["/", "a", "escape"])[2], Command::Cleared);
-        assert_eq!(vim.press("n"), Command::Search { text: "fo".into(), forward: false, count: None });
+        assert_eq!(vim.press("n"), Command::Search { text: "fo".into(), whole: false, forward: false, count: None });
         let json = serde_json::to_value(&vim).unwrap();
         assert_eq!(json, serde_json::json!({"mode": "normal", "operating": false, "searching": false}));
     }
@@ -1090,10 +1341,10 @@ mod tests {
     #[test]
     fn a_huge_search_count_and_overlaps_stay_quick_and_go_back() {
         let long = Buffer::new(&"x".repeat(100_000));
-        assert!(find(&long, 0, "x", true, Some(99_999)).is_some());
+        assert!(find(&long, 0, "x", false, true, Some(99_999)).is_some());
         let b = Buffer::new("banana");
-        assert_eq!(find(&b, 1, "ana", true, None), Some(3));
-        assert_eq!(find(&b, 3, "ana", false, None), Some(1));
+        assert_eq!(find(&b, 1, "ana", false, true, None), Some(3));
+        assert_eq!(find(&b, 3, "ana", false, false, None), Some(1));
     }
 
     #[test]
@@ -1106,11 +1357,43 @@ mod tests {
     #[test]
     fn search_wraps_and_counts() {
         let b = Buffer::new("one x two x three x\n");
-        assert_eq!(find(&b, 0, "x", true, None), Some(4));
-        assert_eq!(find(&b, 4, "x", true, Some(2)), Some(18));
-        assert_eq!(find(&b, 18, "x", true, None), Some(4), "past the end: from the top");
-        assert_eq!(find(&b, 4, "x", false, None), Some(18), "before the start: from the end");
-        assert_eq!(find(&b, 0, "zz", true, None), None);
-        assert_eq!(find(&b, 0, "", true, None), None);
+        assert_eq!(find(&b, 0, "x", false, true, None), Some(4));
+        assert_eq!(find(&b, 4, "x", false, true, Some(2)), Some(18));
+        assert_eq!(find(&b, 18, "x", false, true, None), Some(4), "past the end: from the top");
+        assert_eq!(find(&b, 4, "x", false, false, None), Some(18), "before the start: from the end");
+        assert_eq!(find(&b, 0, "zz", false, true, None), None);
+        assert_eq!(find(&b, 0, "", false, true, None), None);
+    }
+
+    /// `ge` and `gE`: the end of the word before, an empty line one too; `-`, `_` and `g_`.
+    #[test]
+    fn ge_goes_back_to_a_words_end_and_minus_to_the_line_above() {
+        let b = Buffer::new("  ab.c d  \n\n e f\n");
+        let ge = |at, count| go(&b, at, Motion::BackEnd, count);
+        assert_eq!([ge(15, None), ge(13, None), ge(11, None), ge(7, None), ge(5, None)], [13, 11, 7, 5, 4]);
+        assert_eq!([ge(4, None), ge(3, None), ge(0, None), ge(15, Some(3))], [3, 0, 0, 7]);
+        assert_eq!(go(&b, 7, Motion::BigBackEnd, None), 5);
+        assert_eq!([go(&b, 15, Motion::PrevLine, None), go(&b, 15, Motion::PrevLine, Some(2))], [11, 2]);
+        assert_eq!([go(&b, 5, Motion::PrevLine, None), go(&b, 15, Motion::NextLine, None)], [5, 15], "none that way");
+        assert_eq!(go(&b, 13, Motion::LastNonBlank, Some(2)), 13);
+        assert_eq!([go(&b, 5, Motion::ThisLine, None), go(&b, 5, Motion::ThisLine, Some(3))], [2, 13]);
+        assert_eq!([go(&b, 2, Motion::LastNonBlank, None), go(&b, 2, Motion::LastNonBlank, Some(3))], [7, 15]);
+    }
+
+    #[test]
+    fn a_whole_word_is_no_part_of_a_longer_one() {
+        let b = Buffer::new("aéa é aé é_ é");
+        assert_eq!(find(&b, 0, "é", true, true, None), Some(5));
+        assert_eq!(find(&b, 5, "é", true, true, None), Some(16));
+        assert_eq!(find(&b, 5, "é", true, false, None), Some(16));
+        assert_eq!(find(&b, 0, "a", true, true, None), None);
+        // `é` as two: the same word as it, and no end of `caf`.
+        let b = Buffer::new("e x e\u{301}x xe\u{301} x");
+        assert_eq!(find(&b, 2, "x", true, true, None), Some(14));
+        let b = Buffer::new("aéa é aé é_ é");
+        assert_eq!(word_here(&b, 3), Some((0..4, true)));
+        assert_eq!(word_here(&b, 4), Some((5..7, true)));
+        assert_eq!(word_here(&Buffer::new("a => "), 1), Some((2..4, false)));
+        assert_eq!(word_here(&Buffer::new("a  "), 1), None);
     }
 }

@@ -5,7 +5,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -159,7 +159,7 @@ fn finish(mut command: Command, gone: &AtomicBool, within: Duration) -> Result<R
     let start = Instant::now();
     loop {
         if gone.load(Ordering::Relaxed) || start.elapsed() > within {
-            end(&mut child);
+            ottospace_moves::git::end(&mut child);
             let late = !gone.load(Ordering::Relaxed);
             return Err(if late { "it took longer than 30 minutes" } else { "its SSH session ended" }.into());
         }
@@ -169,17 +169,6 @@ fn finish(mut command: Command, gone: &AtomicBool, within: Duration) -> Result<R
             None => std::thread::sleep(Duration::from_millis(50)),
         }
     }
-}
-
-/// gh and the git it started.
-fn end(child: &mut Child) {
-    #[cfg(unix)]
-    // SAFETY: its own group, its leader not yet reaped.
-    unsafe {
-        libc::killpg(child.id() as i32, libc::SIGKILL)
-    };
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 #[cfg(test)]

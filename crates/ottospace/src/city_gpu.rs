@@ -6,8 +6,9 @@
 
 use std::collections::HashMap;
 
-use ottospace_core::scene::{Block, Camera, Kind, Layer, Scene};
-use ottospace_core::theme;
+use ottospace_core::ranges::{Bar, Tone};
+use ottospace_core::scene::{Block, Camera, Kind, Layer, ROWS, Row, RowOf, Scene};
+use ottospace_core::theme::{self, Token};
 
 use crate::city_text::{self, Label, Text};
 
@@ -47,7 +48,7 @@ const CELL: f32 = 0.125;
 const GRID_ALPHA: f32 = 0.55;
 
 const SHADER: &str = r#"
-struct Frame { matrix: mat4x4<f32>, eye: vec4<f32>, fog: vec4<f32>, background: vec4<f32>, light: vec4<f32> };
+struct Frame { matrix: mat4x4<f32>, eye: vec4<f32>, fog: vec4<f32>, background: vec4<f32>, light: vec4<f32>, grid: vec4<f32> };
 @group(0) @binding(0) var<uniform> frame: Frame;
 // `scene::STAGGER`, written in at start.
 const STAGGER: f32 = {STAGGER};
@@ -99,7 +100,9 @@ fn vs(@builtin(vertex_index) i: u32, @location(0) lo: vec3<f32>, @location(1) hi
     let world = vec3(lo.x + (hi.x - lo.x) * corner.x, low_y + (top_y - low_y) * corner.y, lo.z + (hi.z - lo.z) * corner.z);
     let normal = NORMALS[i / 6u];
     // Sides darker than the top: ambient, and a light from above to one side.
-    let light = 0.3 + 0.7 * max(dot(normal, normalize(frame.light.xyz)), 0.);
+    // By day (`frame.background.w`) a shade does it: a pale box half black is no longer pale.
+    let ambient = mix(0.3, 0.72, frame.background.w);
+    let light = ambient + (1. - ambient) * max(dot(normal, normalize(frame.light.xyz)), 0.);
     var out: Out;
     out.at = frame.matrix * vec4(world, 1.);
     // A lit building glows: its own colour on every face, a step darker on the sides.
@@ -142,7 +145,8 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
     }
     let line = (1. - smoothstep(0.25, 1.1, to_edge)) * smoothstep(4., 10., size);
     // A side's edges (any face but the top and bottom) dimmed: a plinth's lit rim.
-    let edge = select(in.edge * in.sides, in.edge, in.axis == 1u);
+    let dimmed = mix(in.edge * in.sides, mix(in.colour, in.edge, in.sides), frame.background.w);
+    let edge = select(dimmed, in.edge, in.axis == 1u);
     // A roof cap (`city_kinds`): the box's top `cap.w` in its kind's colour.
     let capped = in.cap.w > 0. && in.world.y >= in.hi.y - in.cap.w;
     var colour = mix(select(in.colour, in.cap.rgb, capped), edge, line);
@@ -184,7 +188,6 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
 
 // The ground's grid: a square of the ground round the point under the eye (`frame.eye.w`: the
 // eye's distance from what it looks at), drawn under the boxes, the city standing on it.
-const GRID: vec4<f32> = vec4<f32>({GRID});
 const CELL: f32 = {CELL};
 const QUAD = array<vec2<f32>, 6>(vec2(-1., -1.), vec2(1., -1.), vec2(1., 1.), vec2(-1., -1.), vec2(1., 1.), vec2(-1., 1.));
 
@@ -218,7 +221,7 @@ fn fs_grid(in: GridOut) -> @location(0) vec4<f32> {
         let tint = synthwave(in.world.xz - vec2(0.8, 0.5), 1.05);
         return vec4(tint, line * crowd * far * 0.682);
     }
-    return vec4(GRID.rgb, GRID.a * line * crowd * far);
+    return vec4(frame.grid.rgb, frame.grid.a * line * crowd * far);
 }
 "#;
 
@@ -270,28 +273,180 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
     let f = max(fwidth(e), 1e-4);
     let shown = select(smoothstep(0.5 - w, 0.5 + w, d), 1. - smoothstep(-f, f, e), in.pill.x > 0.5);
     let far = clamp((distance(in.world, frame.eye.xyz) - frame.fog.x) / (frame.fog.y - frame.fog.x), 0., 1.);
-    return vec4(mix(in.colour.rgb, frame.background.rgb, far * frame.fog.z), shown * in.colour.a);
+    // By day dark names fade sooner than their pale walls: less fog.
+    let fog = far * frame.fog.z * mix(1., 0.4, frame.background.w);
+    return vec4(mix(in.colour.rgb, frame.background.rgb, fog), shown * in.colour.a);
 }
 "#;
 
+/// The commits behind the city (`ottospace_core::ranges`): quads on a wall, blended back to front and depth
+/// tested, so the city stands before them. `look`: what it is (0 the sky that ends the grid, 1 a bar, 2 the
+/// repository's mark) and its top, as a share of the wall's height; `colour.a` its strength.
+const RANGES_SHADER: &str = r#"
+struct Frame { matrix: mat4x4<f32>, eye: vec4<f32>, fog: vec4<f32>, background: vec4<f32>, light: vec4<f32> };
+@group(0) @binding(0) var<uniform> frame: Frame;
+
+struct Out {
+    @builtin(position) at: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) colour: vec4<f32>,
+    @location(2) @interpolate(flat) look: vec3<f32>,
+};
+
+const QUAD = array<vec2<f32>, 6>(vec2(0., 0.), vec2(1., 0.), vec2(1., 1.), vec2(0., 0.), vec2(1., 1.), vec2(0., 1.));
+
+@vertex
+fn vs(@builtin(vertex_index) i: u32, @location(0) corner: vec3<f32>, @location(1) across: vec3<f32>, @location(2) up: vec3<f32>, @location(3) colour: vec4<f32>, @location(4) look: vec3<f32>) -> Out {
+    let c = QUAD[i];
+    // The bars rise with the city.
+    let rest = 1. - frame.light.w;
+    let grown = select(1., 1. - rest * rest * rest, look.x == 1.);
+    var out: Out;
+    out.at = frame.matrix * vec4(corner + across * c.x + up * grown * c.y, 1.);
+    out.uv = c;
+    out.colour = colour;
+    out.look = look;
+    return out;
+}
+
+fn segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+    let t = clamp(dot(p - a, b - a) / dot(b - a, b - a), 0., 1.);
+    return distance(p, a + (b - a) * t);
+}
+
+@fragment
+fn fs(in: Out) -> @location(0) vec4<f32> {
+    let ground = frame.background.rgb;
+    // How far up the wall: everything on it goes into the haze at its foot. `look.z`: how much it shows.
+    let high = in.uv.y * in.look.y;
+    let clear = smoothstep(0., 0.45, high);
+    if in.look.x == 0. {
+        let sides = smoothstep(0., 0.12, min(in.uv.x, 1. - in.uv.x));
+        return vec4(ground, smoothstep(0., 0.14, high) * sides * in.look.z);
+    }
+    if in.look.x == 1. {
+        // Bright at its top, gone at its foot, over what is behind it.
+        let body = mix(0.16, 0.5, smoothstep(0.45, 1., in.uv.y)) * min(in.uv.y / 0.45, 1.);
+        let cap = 1. - smoothstep(1.6, 2.8, (1. - in.uv.y) / max(fwidth(in.uv.y), 1e-6));
+        let lit = mix(in.colour.rgb * body, mix(in.colour.rgb, vec3(1.), 0.2) * 0.85, cap) * in.colour.a;
+        if frame.background.w > 0. {
+            // By day it is ink on the wall, not light.
+            let inked = mix(body, 0.85, cap) * in.colour.a * mix(0.35, 1., clear);
+            return vec4(mix(ground, in.colour.rgb, inked), smoothstep(0., 0.12, high) * in.look.z);
+        }
+        let haze = vec3(0.055, 0.03, 0.115) * frame.fog.w * (1. - smoothstep(0., 0.7, high));
+        return vec4(ground + lit * mix(0.35, 1., clear) + haze * 0.6, smoothstep(0., 0.12, high) * in.look.z);
+    }
+    // A box in lines, as code hosts draw a repository: its outline, and its top's folds.
+    let p = (in.uv - 0.5) * 2.6;
+    const C = array<vec2<f32>, 6>(vec2(0., 1.), vec2(0.866, 0.5), vec2(0.866, -0.5), vec2(0., -1.), vec2(-0.866, -0.5), vec2(-0.866, 0.5));
+    var d = min(segment(p, vec2(0.), C[1]), min(segment(p, vec2(0.), C[3]), segment(p, vec2(0.), C[5])));
+    for (var k = 0u; k < 6u; k++) {
+        d = min(d, segment(p, C[k], C[(k + 1u) % 6u]));
+    }
+    let px = max(length(vec2(dpdx(p.x), dpdy(p.x))), 1e-6);
+    let line = 1. - smoothstep(1.6, 3., d / px);
+    let glow = exp(-d * 7.) * 0.35 * smoothstep(1.3, 1., max(abs(p.x), abs(p.y)));
+    let ink = mix(vec3(0.94, 0.64, 0.86), vec3(0.65, 0.86, 0.97), in.uv.x);
+    let light = max(line, glow) * in.colour.a * in.look.z * mix(0.45, 1., in.uv.y);
+    return vec4(mix(in.colour.rgb, ink, line * (1. - frame.background.w)), light);
+}
+"#;
+
+/// A bar's colour by what its lines say: green and red as far-off lights, a slate between.
+pub(crate) fn tone(tone: Tone) -> Token {
+    match tone {
+        Tone::Grew => Token::SkylineGrew,
+        Tone::Shrank => Token::SkylineShrank,
+        Tone::Even => Token::SkylineEven,
+    }
+}
+
+/// How bright a bar is, of the commits that touched the change on show and of those that did not.
+const RELATED: f32 = 1.3;
+const UNRELATED: f32 = 0.4;
+
+/// A quad on the wall: corner, across, up, colour, look.
+type Standing = [f32; 16];
+
+/// The commits' quads, farthest back first: the sky that ends the grid, the commits' row, the
+/// lines' row, the repository's mark. Slate cities have them quieter.
+fn standing(scene: &Scene, synthwave: bool, aspect: f32) -> Vec<Standing> {
+    let Some((ranges, wall)) = &scene.ranges else { return Vec::new() };
+    let quad = |along: [f32; 2], up: [f32; 2], colour: [f32; 3], strength: f32, kind: f32| -> Standing {
+        let (a, b, top) = (wall.point(along[0], up[0]), wall.point(along[1], up[0]), wall.point(along[0], up[1]));
+        let ([r, g, bl], across, high) = (colour, [0, 1, 2].map(|i| b[i] - a[i]), [0, 1, 2].map(|i| top[i] - a[i]));
+        let [[x, y, z], [ax, ay, az], [ux, uy, uz]] = [a, across, high];
+        [x, y, z, ax, ay, az, ux, uy, uz, r, g, bl, strength, kind, up[1], wall.shown]
+    };
+    let mix = |a: [f32; 3], b: [f32; 3], t: f32| -> [f32; 3] { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t) };
+    let ink = |token| rgb(crate::look::hex(token));
+    let (pink, cyan, violet) = (ink(Token::SkylineOld), ink(Token::SkylineNew), ink(Token::SkylineCommits));
+    let quiet = if synthwave { 1. } else { 0.6 };
+    let lit = ranges.lines.iter().any(|bar| bar.related > 0);
+    let row = |bars: &[Bar], gap: f32, look: &dyn Fn(f32, &Bar) -> ([f32; 3], f32)| -> Vec<Standing> {
+        let step = 1. / bars.len() as f32;
+        (bars.iter().enumerate().filter(|(_, bar)| bar.height > 0.))
+            .map(|(i, bar)| {
+                let (colour, strength) = look(i as f32 * step, bar);
+                // With a change on show, the commits that touched it stand out of the rest.
+                let strength = match (lit, bar.related > 0) {
+                    (false, _) => strength,
+                    (true, true) => strength * RELATED,
+                    (true, false) => strength * UNRELATED,
+                };
+                let along = [(i as f32 + gap) * step, (i as f32 + 1. - gap) * step];
+                quad(along, [0., bar.height], colour, strength * quiet, 1.)
+            })
+            .collect()
+    };
+    let mut quads = vec![quad([-0.6, 1.6], [0., 8.], [0.; 3], 1., 0.)];
+    let own = |t: f32| mix(pink, cyan, t);
+    quads.extend(row(&ranges.commits, 0.07, &|t, _| (mix(own(t), violet, 0.4), 0.7)));
+    quads.extend(row(&ranges.lines, 0.13, &|t, bar| (mix(ink(tone(bar.tone())), own(t), 0.22), 0.75 + 0.35 * t)));
+    // Last: the mark is what to see, faint.
+    if wall.mark {
+        let half = wall.square(aspect) * 0.5;
+        quads.push(quad([0.5 - half, 0.5 + half], [0.5, 1.5], ink(Token::SkylineMark), 0.32 * quiet, 2.));
+    }
+    quads
+}
+
 pub(crate) fn rgb(hex: u32) -> [f32; 3] {
-    let c = gpui::rgb(hex);
+    let c = crate::look::rgb(hex);
     [c.r, c.g, c.b]
+}
+
+/// A box's top and edge, picked for a dark ground, as this theme's city has them.
+fn lit((top, edge): (u32, u32)) -> ([f32; 3], [f32; 3]) {
+    (rgb(crate::look::by_day(top)), rgb(crate::look::by_day(edge)))
+}
+
+/// `hex`, picked against our own ground, on the theme's (`palette::on_ground`).
+pub(crate) fn on_ground(hex: u32) -> u32 {
+    ottospace_core::palette::on_ground(hex, crate::look::on_dark::hex(theme::BACKGROUND))
 }
 
 /// A box's top colour and its edges'. Four tones, quiet behind the hints: the background, the
 /// ground (streets), districts (plinths a step lighter per tier, their top edge lit: dimmed on
 /// their sides, `instance`) and buildings (edged lighter).
-fn colour(kind: Kind) -> ([f32; 3], [f32; 3]) {
+fn colour(kind: Kind) -> (u32, u32) {
     match kind {
-        Kind::Ground => (rgb(0x111115), rgb(0x111115)),
-        Kind::Plate(tier) => {
-            let tier = tier.clamp(1, 5) as u32 - 1;
-            (rgb(0x1f2632 + 0x06080a * tier), rgb(0x56cde8))
-        }
-        Kind::Building => (rgb(0x50505e), rgb(0x9a9aac)),
-        Kind::Lit(hex) => (rgb(hex), rgb(0xffffff)),
+        Kind::Ground => (0x111115, 0x111115),
+        Kind::Plate(tier) => (plate(tier), 0x56cde8),
+        Kind::Building => (on_ground(0x50505e), on_ground(0x9a9aac)),
+        Kind::Lit(hex) => (hex, 0xffffff),
     }
+}
+
+fn plate(tier: usize) -> u32 {
+    on_ground(0x1f2632 + 0x06080a * (tier.clamp(1, 5) as u32 - 1))
+}
+
+/// A district's side that faces away from the light, by day: what its name is read on.
+pub(crate) fn shaded(tier: usize) -> u32 {
+    let hex = crate::look::by_day(plate(tier));
+    [16, 8, 0].into_iter().fold(0, |out, at| out | ((hex >> at & 0xff) * 18 / 25) << at)
 }
 
 /// A live layer gave no drawable this time (`render_into`): not a failure of the picture.
@@ -308,7 +463,9 @@ pub struct Gpu {
     glass: wgpu::RenderPipeline,
     /// The ground's grid (`vs_grid`): drawn after the solid boxes, under the glass.
     grid: wgpu::RenderPipeline,
-    /// The frame's uniform (camera, eye, fog, background, light: 32 floats), bound once.
+    /// The commits behind the city (`standing`): after the grid, under the text and the glass.
+    ranges: wgpu::RenderPipeline,
+    /// The frame's uniform (camera, eye, fog, background, light, grid: 36 floats), bound once.
     uniform: wgpu::Buffer,
     group: wgpu::BindGroup,
     layout: wgpu::BindGroupLayout,
@@ -336,6 +493,8 @@ struct TextGpu {
 struct Kept {
     targets: Option<Targets>,
     instances: Option<wgpu::Buffer>,
+    /// The commits' quads.
+    standing: Option<wgpu::Buffer>,
 }
 
 struct Targets {
@@ -393,7 +552,7 @@ impl Boxes {
         let delays = scene.rise_delays();
         let review = !scene.changes.is_empty();
         let changed = |i: usize| scene.changes.get(i).is_some_and(Option::is_some);
-        let ground = 0x111115;
+        let ground = on_ground(0x111115);
         let tint = |i: usize| {
             let original = scene.tints.get(i).copied().flatten();
             if review && (scene.blocks[i].kind == Kind::Building || changed(i)) {
@@ -450,31 +609,36 @@ impl Boxes {
                     inset.max[axis] -= gap;
                 }
                 inset.max[1] = b.min[1] + (b.max[1] - b.min[1]) * height;
-                let colour = file.status.colour();
-                let tint = (colour, ottospace_core::palette::dim(colour, 0xffffff));
+                // Its dot's colour, as it is: not turned again.
+                let colour = crate::look::change(file.status);
+                let end = if crate::look::theme().is_light() { 0 } else { 0xffffff };
+                let tint = (rgb(colour), rgb(ottospace_core::palette::dim(colour, end)));
                 boxes.insets.push((i, instance(&inset, delays[i], Some(tint), 1., b.min[1], None)));
                 if dots {
                     // A little wider than the building, so it shows round the glass.
-                    // Half its colour, half the dark: faint, yet seen once its dot has gone.
-                    let half = |s: u32| ((colour >> s & 0xff) + (0x09090b >> s & 0xff)) / 2 << s;
+                    // Half its colour, half the ground: faint, yet seen once its dot has gone.
+                    let ground = crate::look::hex(theme::BACKGROUND);
+                    let half = |s: u32| ((colour >> s & 0xff) + (ground >> s & 0xff)) / 2 << s;
                     let faint = half(16) | half(8) | half(0);
                     let mut foot = Block { kind: Kind::Lit(faint), ..*b };
                     for axis in [0, 2] {
                         let margin = (b.max[axis] - b.min[axis]) * FOOTPRINT_MARGIN;
                         (foot.min[axis], foot.max[axis]) = (b.min[axis] - margin, b.max[axis] + margin);
                     }
-                    boxes.footprints.push((i, instance(&foot, delays[i], Some((faint, faint)), 1., b.min[1], None)));
+                    boxes
+                        .footprints
+                        .push((i, instance(&foot, delays[i], Some((rgb(faint), rgb(faint))), 1., b.min[1], None)));
                 }
             }
             // Its cap's colour on each part; its height where it stands (`placed`).
             let cap = scene.caps.get(i).copied().flatten().filter(|_| !changed(i)).map(|kind| {
-                let [r, g, b] = rgb(kind.colour());
+                let [r, g, b] = rgb(crate::look::by_day(kind.colour()));
                 [r, g, b, 1.]
             });
             if review && see_through {
                 let shell = Block { kind: Kind::Building, ..*b };
                 boxes.glass.push(boxes.base.len() as u32);
-                boxes.base.push(instance(&shell, delays[i], tint(i), alpha, b.min[1], cap));
+                boxes.base.push(instance(&shell, delays[i], tint(i).map(lit), alpha, b.min[1], cap));
                 boxes.owner.push(i as u32);
                 boxes.layer.push(None);
                 boxes.above.push(f32::INFINITY);
@@ -499,7 +663,7 @@ impl Boxes {
                     boxes.solid.push(at)
                 }
                 let base = ottospace_core::scene::rise_base(b.kind, b.min[1]);
-                boxes.base.push(instance(b, delays[i], colours, alpha, base, cap));
+                boxes.base.push(instance(b, delays[i], colours.map(lit), alpha, base, cap));
                 boxes.owner.push(i as u32);
                 boxes.layer.push(y);
             }
@@ -541,10 +705,6 @@ impl Gpu {
                     .replace("{STAGGER}", &format!("{:?}", ottospace_core::scene::STAGGER))
                     .replace("{APPEAR}", &format!("{:?}", ottospace_core::scene::APPEAR))
                     .replace("{CELL}", &format!("{CELL:?}"))
-                    .replace("{GRID}", &{
-                        let [r, g, b] = rgb(theme::PRIMARY);
-                        format!("{r:?}, {g:?}, {b:?}, {GRID_ALPHA:?}")
-                    })
                     .into(),
             ),
         });
@@ -640,14 +800,53 @@ impl Gpu {
             multiview_mask: None,
             cache: None,
         });
-        let uniform = buffer(&device, &[0.; 32], wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("ranges"),
+            source: wgpu::ShaderSource::Wgsl(RANGES_SHADER.into()),
+        });
+        let ranges = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("ranges"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: size_of::<Standing>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x4, 4 => Float32x3],
+                })],
+            },
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: FORMAT,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let uniform = buffer(&device, &[0.; 36], wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &layout,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
         });
         let (kept, text) = Default::default();
-        Ok(Self { instance, device, queue, pipeline, glass, grid, uniform, group, layout, kept, text })
+        Ok(Self { instance, device, queue, pipeline, glass, grid, ranges, uniform, group, layout, kept, text })
     }
 
     /// `text`'s width in ems as drawn (`city_text::Text::width`); none if it cannot be drawn.
@@ -945,12 +1144,15 @@ impl Gpu {
         // at most this thick) and the light.
         let d: f32 = (0..3).map(|i| (camera.eye[i] - camera.target[i]).powi(2)).sum::<f32>().sqrt();
         let reach = [d * 0.75, d * 1.6, 0.85, if synthwave { 1. } else { 0. }];
-        let bg = rgb(if synthwave { 0x000000 } else { theme::BACKGROUND });
+        let bg = rgb(if synthwave { on_ground(0x000000) } else { crate::look::hex(theme::BACKGROUND) });
+        let day = if crate::look::theme().is_light() { 1. } else { 0. };
         let mut frame: Vec<f32> = camera.matrix().iter().flatten().copied().collect();
         frame.extend([camera.eye[0], camera.eye[1], camera.eye[2], d]);
         frame.extend(reach);
-        frame.extend([bg[0], bg[1], bg[2], 1.]);
+        frame.extend([bg[0], bg[1], bg[2], day]);
         frame.extend([-0.45, 1., -0.3, rise.clamp(0., 1.)]);
+        let [r, g, b] = rgb(crate::look::hex(theme::PRIMARY));
+        frame.extend([r, g, b, GRID_ALPHA]);
         self.queue.write_buffer(&self.uniform, 0, bytes(&frame));
         // The solid boxes first; then the glass ones, the farthest first, each over what is behind
         // it. Each as made once (`Boxes`), standing where the scene has it (a lit one's line of
@@ -972,11 +1174,21 @@ impl Gpu {
         clear.sort_by_cached_key(far);
         let solid: Vec<u32> = boxes.solid.iter().filter(shown).copied().collect();
         let solid_count = solid.len() as u32;
+        // Each occupied building's colour, its first agent's, by block: every box asks.
+        let mut there = vec![None; if scene.perched.is_empty() { 0 } else { scene.blocks.len() }];
+        for &(at, colour) in &scene.perched {
+            there[at].get_or_insert(colour);
+        }
         let placed = |i: &u32| {
             let block = boxes.owner[*i as usize] as usize;
             let (b, mut one) = (&scene.blocks[block], boxes.base[*i as usize]);
             // A closed box standing for a lit file glows in its colour.
-            if let Some(colour) = scene.glows(block) {
+            let own = |colour: &u32| !ottospace_core::review::change_colour(*colour);
+            let lit =
+                scene.glows(block).filter(own).or(if let Kind::Lit(colour) = b.kind { Some(colour) } else { None });
+            if let Some(colour) = there.get(block).copied().flatten().or(lit) {
+                one = inhabited(b, colour, one);
+            } else if let Some(colour) = scene.glows(block) {
                 one = instance(&Block { kind: Kind::Lit(colour), ..*b }, one[13], None, one[15], one[16], None);
             }
             one[..3].copy_from_slice(&b.min);
@@ -992,8 +1204,9 @@ impl Gpu {
             }
             one
         };
-        // The agents' places, solid, after the solid boxes: a beam and a glowing roof each.
+        // The agents' places, solid, after the solid boxes: a glowing roof or a page of code each.
         let mut perches = perches(scene);
+        perches.extend(worked(scene));
         perches.extend(boxes.insets.iter().filter_map(|&(i, mut inset)| {
             let block = &scene.blocks[i];
             if !scene.is_shown(i) {
@@ -1026,6 +1239,16 @@ impl Gpu {
             kept.instances = Some(buffer(device, &data, wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST));
         }
         alloc_us += allocating.elapsed().as_micros() as u64;
+        let standing = standing(scene, synthwave, width as f32 / height as f32);
+        if !standing.is_empty() {
+            if kept.standing.as_ref().is_none_or(|b| b.size() < size_of_val(&standing[..]) as u64) {
+                let usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;
+                kept.standing = Some(buffer(device, standing.as_flattened(), usage));
+            }
+            if let Some(quads) = &kept.standing {
+                self.queue.write_buffer(quads, 0, bytes(standing.as_flattened()));
+            }
+        }
         let (Some(t), Some(instances)) = (&kept.targets, &kept.instances) else { return Err("no targets".into()) };
         let resolve = into.or(t.back.as_ref().map(|b| &b.into)).ok_or("no target to resolve into")?;
         self.queue.write_buffer(instances, 0, bytes_of);
@@ -1065,6 +1288,11 @@ impl Gpu {
             }
             pass.set_pipeline(&self.grid);
             pass.draw(0..6, 0..1);
+            if let Some(quads) = kept.standing.as_ref().filter(|_| !standing.is_empty()) {
+                pass.set_pipeline(&self.ranges);
+                pass.set_vertex_buffer(0, quads.slice(..));
+                pass.draw(0..6, 0..standing.len() as u32);
+            }
             let glass = solid_count..solid_count + clear.len() as u32;
             // Text over the solid boxes, under the glass.
             if let Some(TextGpu { pipeline, group, instances: Some(instances), .. }) = text.filter(|_| under > 0) {
@@ -1180,12 +1408,12 @@ fn texture(
 fn instance(
     block: &Block,
     delay: f32,
-    tint: Option<(u32, u32)>,
+    tint: Option<([f32; 3], [f32; 3])>,
     alpha: f32,
     base: f32,
     cap: Option<[f32; 4]>,
 ) -> [f32; 21] {
-    let ([r, g, b], edge) = tint.map_or_else(|| colour(block.kind), |(top, edge)| (rgb(top), rgb(edge)));
+    let ([r, g, b], edge) = tint.unwrap_or_else(|| lit(colour(block.kind)));
     let (lo, hi) = (block.min, block.max);
     let glows = if matches!(block.kind, Kind::Lit(_)) { 1. } else { 0. };
     let sides = if matches!(block.kind, Kind::Plate(_)) { 0.25 } else { 1. };
@@ -1196,46 +1424,115 @@ fn instance(
     ]
 }
 
+/// Box `b` (made as `one`) an agent is at: its walls and floors drawn in the agent's colour, the box itself
+/// only tinted, so what it is still shows; a folder a search covers fainter.
+fn inhabited(b: &Block, colour: u32, one: [f32; 21]) -> [f32; 21] {
+    let mix = |t| ottospace_core::strata::mix(crate::look::on_dark::hex(Token::CityTenanted), colour, t);
+    let body = if matches!(b.kind, Kind::Plate(_)) { mix(0.12) } else { mix(0.32) };
+    instance(&Block { kind: Kind::Lit(colour), ..*b }, one[13], Some(lit((body, colour))), one[15], one[16], None)
+}
+
 /// The agents' places (`Scene::perched`), each shown once, its first agent's: its roof glowing in
-/// its colour (a slab over its top, more than half way to white, edged whiter), and its beam, a
-/// shaft from the slab up to the icon's point (`Scene::beam`) in its colour a third of the way to
-/// white. Both lit (unfogged), standing (no rise), depth tested as any box.
+/// its colour (a slab over its top, edged whiter). Lit (unfogged), standing (no rise), depth tested as
+/// any box. A folder has none: it is tinted (`inhabited`). Its disc's light is the window's (`city::shine`).
 fn perches(scene: &Scene) -> Vec<[f32; 21]> {
     let mut seen = Vec::new();
     let mut out = Vec::new();
     for &(i, colour) in &scene.perched {
         let Some(b) = scene.blocks.get(i).filter(|_| !seen.contains(&i) && scene.is_shown(i)) else { continue };
         seen.push(i);
-        let side = (b.max[0] - b.min[0]).min(b.max[2] - b.min[2]);
         let top = roof_top(b);
-        let roof = Block { min: [b.min[0], b.max[1], b.min[2]], max: [b.max[0], top, b.max[2]], ..*b };
-        let bright = ottospace_core::palette::dim(ottospace_core::palette::dim(colour, 0xffffff), 0xffffff);
-        let edge = ottospace_core::palette::dim(bright, 0xffffff);
-        out.push(instance(
-            &Block { kind: Kind::Lit(colour), ..roof },
-            -1.,
-            Some((bright, edge)),
-            1.,
-            roof.min[1],
-            None,
-        ));
-        let Some(end) = scene.agent_tip(i).filter(|end| end[1] > top) else { continue };
-        let (x, z, w) = ((b.min[0] + b.max[0]) / 2., (b.min[2] + b.max[2]) / 2., side * SHAFT / 2.);
-        let shaft = Block { min: [x - w, top, z - w], max: [x + w, end[1], z + w], ..*b };
-        let hue = ottospace_core::palette::dim(colour, 0xffffff);
-        out.push(instance(&Block { kind: Kind::Lit(colour), ..shaft }, -1., Some((hue, hue)), 1., shaft.min[1], None));
+        // A page of code is its slab (`worked`).
+        if scene.page(i).is_none() && !matches!(b.kind, Kind::Plate(_)) {
+            let roof = Block { min: [b.min[0], b.max[1], b.min[2]], max: [b.max[0], top, b.max[2]], ..*b };
+            let bright = ottospace_core::palette::dim(ottospace_core::palette::dim(colour, 0xffffff), 0xffffff);
+            let edge = ottospace_core::palette::dim(bright, 0xffffff);
+            let slab = Block { kind: Kind::Lit(colour), ..roof };
+            out.push(instance(&slab, -1., Some(lit((bright, edge))), 1., roof.min[1], None));
+        }
     }
     out
 }
+
+/// The rows of code on worked block `i`'s roof (`Scene::roof_rows`), low blocks on its glowing slab.
+pub(crate) fn row_blocks(scene: &Scene, i: usize) -> Option<[(Block, RowOf); ROWS]> {
+    let (rows, b) = (scene.roof_rows(i)?, scene.blocks.get(i)?);
+    let block = |row: Row| {
+        let tall = (row.max[1] - row.min[1]).min(row.max[0] - row.min[0]) * ROW_TALL;
+        let (min, max) = ([row.min[0], roof_top(b), row.min[1]], [row.max[0], roof_top(b) + tall, row.max[1]]);
+        (Block { min, max, ..*b }, row.of)
+    };
+    Some(rows.map(block))
+}
+
+/// Every page of code: a dark slab edged in its worker's colour (amber: one there needs the person),
+/// and on it rows of code in that colour, dimmer beside an edit's red and green. An open roof's
+/// (`Scene::open`) go down into the page as it nears, and its file's own lines rise out of it.
+fn worked(scene: &Scene) -> Vec<[f32; 21]> {
+    use ottospace_core::{palette::dim, strata::mix};
+    let mut out = Vec::new();
+    let open = scene.open.as_ref().map(|open| (open.block, scene.opened(open.block))).filter(|(_, shown)| *shown > 0.);
+    let idle = open.filter(|(i, _)| scene.worked.iter().all(|(at, ..)| at != i));
+    let (page_dark, deep) = (on_ground(PAGE), on_ground(DEEP));
+    let rim = dim(crate::look::on_dark::hex(theme::PRIMARY), page_dark);
+    let pages = scene.worked.iter().map(|(i, colour, _)| (*i, *colour)).chain(idle.map(|(i, _)| (i, rim)));
+    for (i, colour) in pages {
+        let Some(page) = scene.page(i) else { continue };
+        let b = &scene.blocks[i];
+        let shown = open.filter(|(at, _)| *at == i).map_or(0., |(_, shown)| shown);
+        let edits = scene.worked.iter().any(|(at, _, rows)| *at == i && rows.iter().any(Option::is_some));
+        let colour = scene.perched.iter().find(|(at, _)| *at == i).map_or(colour, |(_, light)| *light);
+        // Darker as it opens: its lines' colours stand out.
+        let dark = mix((0..4).fold(colour, |c, _| dim(c, page_dark)), deep, 0.85 * shown);
+        // No one's page opens from the roof's middle.
+        let wide = if idle.is_some_and(|(at, _)| at == i) { shown } else { 1. };
+        let page: [[f32; 2]; 2] = std::array::from_fn(|end| {
+            std::array::from_fn(|k| (page[0][k] + page[1][k]) / 2. * (1. - wide) + page[end][k] * wide)
+        });
+        let top = b.max[1] + (roof_top(b) - b.max[1]) * wide;
+        let row = |min: [f32; 2], max: [f32; 2], y: [f32; 2], top: u32, edge: u32| {
+            let block = Block { min: [min[0], y[0], min[1]], max: [max[0], y[1], max[1]], kind: Kind::Lit(top), ..*b };
+            instance(&block, -1., Some(lit((top, edge))), 1., y[0], None)
+        };
+        out.push(row(page[0], page[1], [b.max[1], top], dark, colour));
+        for (block, of) in row_blocks(scene, i).filter(|_| shown < 1.).into_iter().flatten() {
+            let own = of.map_or_else(|| dim(colour, if edits { page_dark } else { 0xffffff }), |of| of.colour());
+            let own = mix(own, dark, shown);
+            let tall = (block.max[1] - block.min[1]) * (1. - shown);
+            let flat = |p: [f32; 3]| [p[0], p[2]];
+            out.push(row(flat(block.min), flat(block.max), [top, top + tall], own, own));
+        }
+        let lines = scene.open.as_ref().filter(|_| shown > 0.).map_or(&[][..], |open| &open.lines);
+        // Its corner and sides on the plan, turned once for all its lines.
+        let [o, u, v] = [[0., 0.], [1., 0.], [0., 1.]].map(|[u, v]| scene.on_page(page, u, v));
+        let on = |across: f32, down: f32| -> [f32; 2] {
+            std::array::from_fn(|k| o[k] + (u[k] - o[k]) * across + (v[k] - o[k]) * down)
+        };
+        out.extend(lines.iter().map(|bar| {
+            let [[u0, u1], [v0, v1]] = [bar.across, bar.down];
+            let (p, q) = (on(u0, v0), on(u1, v1));
+            let (min, max) = ([p[0].min(q[0]), p[1].min(q[1])], [p[0].max(q[0]), p[1].max(q[1])]);
+            let tall = (max[0] - min[0]).min(max[1] - min[1]) * ROW_TALL * shown;
+            let own = mix(dark, bar.colour, shown);
+            row(min, max, [top, top + tall], own, own)
+        }));
+    }
+    out
+}
+
+/// The dark a worked roof goes toward (`on_ground`), and its rows' height, a share of their depth.
+pub(crate) const PAGE: u32 = 0x12141c;
+/// An open page's own.
+const DEEP: u32 = 0x090a10;
+const ROW_TALL: f32 = 0.4;
 
 /// The top of a perched building's glowing slab: where its radar lies (`city::radar`).
 pub(crate) fn roof_top(b: &Block) -> f32 {
     b.max[1] + (b.max[0] - b.min[0]).min(b.max[2] - b.min[2]) * ROOF
 }
 
-/// A glowing roof's slab, and a beam's shaft, as shares of the building's shorter side.
+/// A glowing roof's slab, a share of the building's shorter side.
 const ROOF: f32 = 0.12;
-const SHAFT: f32 = 0.16;
 
 /// The fewest pixels a side of a change's inset is drawn: smaller, zoomed out, it flickered out.
 const MIN_INSET_PX: f32 = 6.;
@@ -1296,6 +1593,7 @@ pub(crate) mod tests {
             added: 25,
             removed: 0,
             commits: 1,
+            seen: String::new(),
             binary: false,
         };
         scene.changes = ottospace_core::review::block_changes(&plan, &scene.blocks, std::slice::from_ref(&file));
@@ -1418,7 +1716,7 @@ pub(crate) mod tests {
             let (w, h) = (2400, 1500);
             let mut times: Vec<f64> = (0..40)
                 .map(|step| {
-                    let view = View::default().orbited(step as f32 * 3., (step % 7) as f32).zoomed(0.9, [0., 0.]);
+                    let view = View::default().orbited(step as f32 * 3., (step % 7) as f32).zoomed(0.9, [0.; 3]);
                     let started = std::time::Instant::now();
                     let scene = ottospace_core::scene::scene(&plan, &[], w as f32 / h as f32, &view);
                     drop(gpu.render(&scene, w, h, 1., true, &[]).unwrap());

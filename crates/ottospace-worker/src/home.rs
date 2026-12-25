@@ -80,24 +80,34 @@ impl Home {
         })
     }
 
+    /// The lock `name`, waited for: one change of a file at a time. Released when dropped.
+    pub(crate) fn hold(&self, name: &str) -> Result<fs::File, String> {
+        let file = private().create(true).truncate(false).write(true).open(self.path(name));
+        let file = file.map_err(|e| e.to_string())?;
+        file.lock().map_err(|e| format!("{name}: {e}"))?;
+        Ok(file)
+    }
+
     /// `mains.json` read, changed and written under its own lock (`mains.lock`): `pair` and a
     /// running worker never write over each other (a revocation undone by a pairing's stale copy).
     /// Not written if `edit` refuses.
     pub(crate) fn edit_mains<R>(&self, edit: impl FnOnce(&mut Vec<Main>) -> Result<R, String>) -> Result<R, String> {
-        let file = private().create(true).truncate(false).write(true).open(self.path("mains.lock"));
-        let file = file.map_err(|e| e.to_string())?;
-        // Released when `file` drops.
-        file.lock().map_err(|e| format!("mains.lock: {e}"))?;
+        let _held = self.hold("mains.lock")?;
         let mut mains = self.mains()?;
         let out = edit(&mut mains)?;
         write_json(&self.path("mains.json"), &mains)?;
         Ok(out)
     }
 
+    /// `main`'s pack on its way (`moves`).
+    pub(crate) fn pack(&self, main: &ottospace_link::Key) -> PathBuf {
+        self.dir.join(format!("move-{}.pack", hex(&main[..8])))
+    }
+
     /// This home, canonical, for `Policy::check` (no folder holds it or is in it). Empty if it
     /// can't be resolved: then the policy grants nothing.
     pub(crate) fn data(&self) -> String {
-        crate::paths::real(&self.dir).unwrap_or_default()
+        ottospace_moves::disk::real(&self.dir).unwrap_or_default()
     }
 
     /// Whether a folder (canonical) may be granted: neither in this home nor holding it.
@@ -107,7 +117,7 @@ impl Home {
         #[cfg(not(target_os = "macos"))]
         let configs: Vec<String> = crate::signin::user_dirs()
             .iter()
-            .filter_map(|d| crate::paths::real(d).or_else(|| d.to_str().map(str::to_string)))
+            .filter_map(|d| ottospace_moves::disk::real(d).or_else(|| d.to_str().map(str::to_string)))
             .collect();
         #[cfg(target_os = "macos")]
         let configs = Vec::new();
@@ -117,7 +127,7 @@ impl Home {
     /// `may_grant`, the user's runner config folders given: none held, none holding it.
     fn grantable(&self, folder: &str, configs: &[String]) -> bool {
         use ottospace_core::paths::inside;
-        let dir = crate::paths::real(&self.dir).or_else(|| self.dir.to_str().map(str::to_string));
+        let dir = ottospace_moves::disk::real(&self.dir).or_else(|| self.dir.to_str().map(str::to_string));
         let holds_home = dir.is_none_or(|d| inside(folder, &d));
         let config = configs.iter().any(|c| inside(folder, c) || inside(c, folder));
         !self.holds(folder) && !holds_home && !config
@@ -126,7 +136,7 @@ impl Home {
     /// Whether `path` (canonical) is in this home: its keys, pins, journal, policy and runner
     /// config. No job reads or writes there, whatever folder it was given.
     pub(crate) fn holds(&self, path: &str) -> bool {
-        let dir = crate::paths::real(&self.dir).or_else(|| self.dir.to_str().map(str::to_string));
+        let dir = ottospace_moves::disk::real(&self.dir).or_else(|| self.dir.to_str().map(str::to_string));
         dir.is_some_and(|d| ottospace_core::paths::inside(&d, path))
     }
 
@@ -163,6 +173,15 @@ pub(crate) fn private() -> fs::OpenOptions {
     #[cfg(unix)]
     options.mode(0o600);
     options
+}
+
+/// What `path` holds, if it is there.
+pub(crate) fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
 }
 
 pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -307,7 +326,7 @@ mod tests {
         let dir = root.join("worker");
         fs::create_dir_all(&dir).unwrap();
         let home = Home { dir: dir.clone() };
-        let r = crate::paths::real(root).unwrap();
+        let r = ottospace_moves::disk::real(root).unwrap();
         let (holds_root, grant_root) = (home.holds(&r), home.may_grant(&r));
         let inner = format!("{r}/worker/runners/claude");
         let (holds_inner, grant_inner) = (home.holds(&inner), home.may_grant(&inner));

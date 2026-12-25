@@ -6,6 +6,8 @@
 use std::sync::Arc;
 
 use crate::atlas::Atlas;
+use crate::review::Status;
+use crate::transcript::Work;
 
 /// The plan is this much wider than deep, as the atlas cuts it.
 const WIDE: f32 = 1.6;
@@ -138,11 +140,79 @@ pub struct Scene {
     /// The strata a building is drawn as, in place of its box (`Layer`), by block. Shared with
     /// its layout: a camera move copies none.
     pub layers: Arc<[Layer]>,
-    /// The blocks agents are over and their colours: each drawn with its beam and its roof
+    /// The blocks agents are over and their colours: each drawn tinted, its roof
     /// glowing (the shell's `city_gpu::perch`). Empty: none.
     pub perched: Vec<(usize, u32)>,
     /// Minimum room for the badge and its sub-agent row, as a share of the picture.
     pub agent_room: f32,
+    /// The blocks whose files agents work on, each once with its agent's colour: rows of code on
+    /// their roofs (`roof_rows`).
+    pub worked: Vec<Worked>,
+    /// The least a worked roof's page is on screen, along each side, as a share of the picture's height.
+    pub rows_room: f32,
+    /// The roof whose file's own lines are drawn (`Open`).
+    pub open: Option<Open>,
+    /// The commits behind the city, and where they stand.
+    pub ranges: Option<(Arc<crate::ranges::Ranges>, crate::ranges::Wall)>,
+}
+
+/// A roof near enough to read: its block, its file's lines, and the picture's height in points.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Open {
+    pub block: usize,
+    pub lines: Arc<[Bar]>,
+    pub height: f32,
+}
+
+/// A run of a line of code on a roof's page: where it is across the page and down it (0 to 1), and
+/// its colour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bar {
+    pub across: [f32; 2],
+    pub down: [f32; 2],
+    pub colour: u32,
+}
+
+/// A roof's shorter side on screen, in points: its file's lines start to show, and show whole.
+pub const FAINT: f32 = 90.;
+pub const FULL: f32 = 140.;
+
+/// A row on a worked roof: its ends and near and far edges on the ground plan, and what it stands for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Row {
+    pub min: [f32; 2],
+    pub max: [f32; 2],
+    pub of: RowOf,
+}
+
+/// What a row stands for: lines added or removed; none, code.
+pub type RowOf = Option<Status>;
+/// A block worked on, its agent's colour and what its rows stand for.
+pub type Worked = (usize, u32, [RowOf; ROWS]);
+
+/// Rows on a roof, and each one's indent and length as shares of the roof (made up: a page of code).
+pub const ROWS: usize = 6;
+const PAGE: [(f32, f32); ROWS] = [(0., 0.7), (0.12, 0.8), (0.12, 0.55), (0.24, 0.6), (0.12, 0.7), (0., 0.4)];
+
+/// A page's side seen on edge is grown as if no shorter on screen than the other over this.
+const TURNED: f32 = 2.5;
+
+/// What each row stands for: a read, code alone; an edit, red then green rows, more for a larger
+/// one, shared as its lines are, each colour it has at least once, and a row of code left either side.
+pub fn row_kinds(work: Work) -> [RowOf; ROWS] {
+    let mut rows = [None; ROWS];
+    let Work::Edit { added, removed } = work else { return rows };
+    let total = added + removed;
+    if total == 0 {
+        return rows;
+    }
+    let both = usize::from(added > 0) + usize::from(removed > 0);
+    let n = (total.ilog2() as usize + 1).clamp(both, ROWS - 2);
+    let red = (n * removed + total / 2) / total;
+    let red = red.clamp(usize::from(removed > 0), n - usize::from(added > 0));
+    rows[1..1 + red].fill(Some(Status::Removed));
+    rows[1 + red..1 + n].fill(Some(Status::Added));
+    rows
 }
 
 /// A slice of building `block`'s box, drawn in place of it: from `y[0]` up to `y[1]` (no higher
@@ -192,6 +262,11 @@ impl Default for View {
 }
 
 impl View {
+    /// Whether the whole city is in view.
+    pub fn is_whole(&self) -> bool {
+        self.zoom >= WHOLE
+    }
+
     /// Inside its clamps: yaw from 0 to 360, pitch and zoom in their ranges, the point looked
     /// at over the plan (the whole city in view: as far as the plan's corner, any way round, so a
     /// turn keeps its pan). Not finite: the fitted view's.
@@ -272,19 +347,21 @@ impl View {
         View { lift: self.lift.max(lower - SHIFT_MOST).min(lower + SHIFT_MOST), ..self }.clamped()
     }
 
-    /// Nearer by `factor` (under 1: in), keeping `about` (a point of the plan, from the city's
-    /// middle) where it is in the picture: the point looked at moves toward it as much. Farther:
+    /// Nearer by `factor` (under 1: in), keeping `about` (a point of a roof, a wall or the ground, across
+    /// the plan from the city's middle) where it is in the picture: the point looked at moves toward it
+    /// as much, up too (kept on the ground, it flew into a tall building's wall). Farther:
     /// the point looked at goes back to the city's middle, there once all of it is in view (kept
     /// about `about`, in at one point and out at another left the city off its middle).
-    pub fn zoomed(self, factor: f32, about: [f32; 2]) -> View {
+    pub fn zoomed(self, factor: f32, about: [f32; 3]) -> View {
         let zoom = (self.zoom * factor).clamp(self.nearest(), ZOOM_RANGE.1);
         if factor > 1. {
             let left = if self.zoom < 1. { (1. - zoom) / (1. - self.zoom) } else { 0. };
-            return View { zoom, pan: self.pan.map(|p| p * left), ..self }.clamped();
+            return View { zoom, pan: self.pan.map(|p| p * left), elevation: self.elevation * left, ..self }.clamped();
         }
         let f = zoom / self.zoom;
-        let pan = [about[0] + (self.pan[0] - about[0]) * f, about[1] + (self.pan[1] - about[1]) * f];
-        View { zoom, pan, ..self }.clamped()
+        let to = |about: f32, was: f32| about + (was - about) * f;
+        let (pan, elevation) = ([to(about[0], self.pan[0]), to(about[2], self.pan[1])], to(about[1], self.elevation));
+        View { zoom, pan, elevation, ..self }.clamped()
     }
 
     /// Inside its clamps and finite: for the model's check.
@@ -589,6 +666,10 @@ impl Layout {
                 layers,
                 perched: Vec::new(),
                 agent_room: 0.,
+                worked: Vec::new(),
+                rows_room: 0.,
+                open: None,
+                ranges: None,
             };
         };
         let camera = fit.camera(view, self.aspect);
@@ -608,6 +689,10 @@ impl Layout {
             layers,
             perched: Vec::new(),
             agent_room: 0.,
+            worked: Vec::new(),
+            rows_room: 0.,
+            open: None,
+            ranges: None,
         }
     }
 }
@@ -717,7 +802,7 @@ pub fn layout_over(atlas: &Atlas, lit: &[(&str, u32)], aspect: f32, lower: f32, 
 impl Camera {
     /// The ray from the eye through a point of the picture (shares of it, 0,0 top left): its
     /// direction, not of unit length.
-    fn ray(&self, x: f32, y: f32) -> [f32; 3] {
+    pub(crate) fn ray(&self, x: f32, y: f32) -> [f32; 3] {
         let (r, u, f) = self.axes();
         let tan = (self.fov / 2.).tan();
         let (dx, dy) = ((2. * x - 1.) * tan * self.aspect, (1. - 2. * y + 2. * self.shift) * tan);
@@ -733,7 +818,21 @@ impl Camera {
     }
 }
 
+/// From how near a camera shows an agent's building for its card: the city round it still seen.
+const BESIDE_ZOOM: f32 = 0.5;
+
 impl Scene {
+    /// `view` moved so box `i` stands at `at` (shares of the picture), near enough to tell it from its
+    /// neighbours: room beside it for its agent's card.
+    pub fn beside_view(&self, i: usize, view: View, at: [f32; 2]) -> Option<View> {
+        let (fit, [x, _, z]) = (self.fit?, self.blocks.get(i)?.top());
+        let pan = [x - fit.target[0], z - fit.target[2]];
+        let to = View { elevation: 0., pan, zoom: view.zoom.min(BESIDE_ZOOM), ..view }.clamped();
+        // The camera moves with the ground under it: what is at `at` now is as far off after.
+        let [gx, gz] = fit.camera(&to, self.camera?.aspect).ground(at[0], at[1])?;
+        Some(View { pan: [pan[0] + x - gx, pan[1] + z - gz], ..to }.clamped())
+    }
+
     /// Fit a folder in the existing plan, including folders with no plinth.
     pub fn folder_view(&self, plan: &Atlas, folder: &str, view: View) -> Option<View> {
         if folder.is_empty() {
@@ -795,12 +894,17 @@ impl Scene {
     /// The box under a point of the picture (shares of it, 0,0 top left), by its index: the
     /// nearest building or district the camera's ray through it meets. Never the ground.
     pub fn hit(&self, x: f32, y: f32) -> Option<usize> {
-        let camera = self.camera?;
+        Some(self.struck(&self.camera?, x, y)?.0)
+    }
+
+    /// The first box seen by `camera` under a point of its picture, and where on it.
+    pub fn struck(&self, camera: &Camera, x: f32, y: f32) -> Option<(usize, [f32; 3])> {
         let d = camera.ray(x, y);
         let to: [f32; 3] = std::array::from_fn(|i| camera.eye[i] + d[i] * camera.far);
         let hits = self.blocks.iter().enumerate().filter(|(i, b)| b.kind != Kind::Ground && self.is_shown(*i));
         let near = hits.filter_map(|(i, b)| Some((b.crossed(camera.eye, to)?.0, i)));
-        near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, i)| i)
+        let (t, i) = near.min_by(|a, b| a.0.total_cmp(&b.0))?;
+        Some((i, std::array::from_fn(|axis| camera.eye[axis] + (to[axis] - camera.eye[axis]) * t)))
     }
 
     /// Box `i`'s beam: from the middle of its top straight up `beam_height` (vertical in the
@@ -887,6 +991,77 @@ impl Scene {
         Some([a?, b?, c?, d?])
     }
 
+    /// Says what is worked on: each block once (a closed folder stands for its files), an edit's rows
+    /// before a read's.
+    pub fn work_on(&mut self, mut all: Vec<Worked>) {
+        all.sort_by_key(|(at, _, rows)| (*at, *rows == [None; ROWS]));
+        all.dedup_by_key(|(at, ..)| *at);
+        self.worked = all;
+    }
+
+    /// Box `i`'s top's sides on screen, along x then z, as shares of the picture's height.
+    pub fn roof_edges(&self, i: usize) -> Option<[f32; 2]> {
+        let (aspect, corners) = (self.camera?.aspect, self.outline(i)?);
+        let edge = |j: usize| ((corners[0].0 - corners[j].0) * aspect).hypot(corners[0].1 - corners[j].1);
+        Some([edge(1), edge(3)])
+    }
+
+    /// How much a roof's lines show at its size, the picture `height` points: 0 up to `FAINT`, 1 from `FULL`.
+    pub fn nearness(&self, i: usize, height: f32) -> f32 {
+        let side = self.roof_edges(i).map_or(0., |[x, z]| x.min(z) * height);
+        ((side - FAINT) / (FULL - FAINT)).clamp(0., 1.)
+    }
+
+    /// How much of its file's lines block `i`'s roof shows in place of made-up rows: 0 if it is not `open`.
+    pub fn opened(&self, i: usize) -> f32 {
+        self.open.as_ref().filter(|open| open.block == i).map_or(0., |open| self.nearness(i, open.height))
+    }
+
+    /// Where `u` across and `v` down a page (0 to 1) is on the ground plan, the page from `min` to `max`:
+    /// its top away from the camera, by the quarter turn nearest, so its lines read level.
+    pub fn on_page(&self, [min, max]: [[f32; 2]; 2], u: f32, v: f32) -> [f32; 2] {
+        let back = self.camera.map_or([0.; 3], |c| sub(c.eye, c.target));
+        let (a, c) = match ((-back[0]).atan2(-back[2]).to_degrees() / 90.).round().rem_euclid(4.) as u8 {
+            0 => (1. - u, 1. - v),
+            1 => (1. - v, u),
+            2 => (u, v),
+            _ => (v, 1. - u),
+        };
+        [min[0] + (max[0] - min[0]) * a, min[1] + (max[1] - min[1]) * c]
+    }
+
+    /// Worked (or open) block `i`'s page: its roof on the ground plan (near and far corners), grown about its
+    /// middle to `rows_room` on screen, so a thin tower's rows show. None: not worked on, or not drawn.
+    pub fn page(&self, i: usize) -> Option<[[f32; 2]; 2]> {
+        if !self.worked.iter().any(|(at, ..)| *at == i) && self.opened(i) <= 0. {
+            return None;
+        }
+        let edges = self.roof_edges(i).filter(|_| self.is_shown(i))?;
+        let b = &self.blocks[i];
+        let sides = [b.max[0] - b.min[0], b.max[2] - b.min[2]];
+        // How long a unit of the plan is on screen along each side; one turned away counts for more
+        // than it is, or a flat camera's page would cover the street.
+        let units: [f32; 2] = std::array::from_fn(|k| edges[k] / sides[k].max(1e-6));
+        let least = units[0].max(units[1]).max(1e-6) / TURNED;
+        let [w, d] = std::array::from_fn(|k| sides[k].max(self.rows_room / units[k].max(least)) / 2.);
+        let (x, z) = (b.top()[0], b.top()[2]);
+        Some([[x - w, z - d], [x + w, z + d]])
+    }
+
+    /// The rows on block `i`'s page, down it as its lines are.
+    pub fn roof_rows(&self, i: usize) -> Option<[Row; ROWS]> {
+        let kinds = self.worked.iter().find(|(at, ..)| *at == i)?.2;
+        let page = self.page(i)?;
+        Some(std::array::from_fn(|k| {
+            let ((indent, long), pitch) = (PAGE[k], 0.8 / ROWS as f32);
+            let along = [0.1 + indent * 0.8, 0.1 + (indent + long) * 0.8];
+            let across = [0.1 + pitch * (k as f32 + 0.15), 0.1 + pitch * (k as f32 + 0.85)];
+            let (a, b) = (self.on_page(page, along[0], across[0]), self.on_page(page, along[1], across[1]));
+            let low = |of: fn(f32, f32) -> f32| std::array::from_fn(|k| of(a[k], b[k]));
+            Row { min: low(f32::min), max: low(f32::max), of: kinds[k] }
+        }))
+    }
+
     /// The top edge of box `i`'s side that faces the camera most, on screen (shares of the
     /// picture), its left end first: where a terrace's name is written.
     pub fn front_edge(&self, i: usize) -> Option<[(f32, f32); 2]> {
@@ -905,10 +1080,88 @@ impl Scene {
         Some(if p.0 <= q.0 { [p, q] } else { [q, p] })
     }
 
+    /// How high the boxes' tops reach in the picture (a share of its height from its top, 0 for one
+    /// running past it): what an agent at no file floats over. None with no top in it.
+    pub fn roofline(&self) -> Option<f32> {
+        let camera = self.camera?;
+        let matrix = camera.matrix();
+        let tops = self.blocks.iter().enumerate().filter(|(i, b)| b.kind != Kind::Ground && self.is_shown(*i));
+        let seen = tops.filter_map(|(_, b)| {
+            let ([x0, _, z0], [x1, y, z1]) = (b.min, b.max);
+            // No list a box: a large city has tens of thousands, each paint.
+            let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+            for p in [[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]] {
+                let (x, y) = camera.project_by(&matrix, p)?;
+                b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+            }
+            (b[0] < 1. && b[2] > 0. && b[1] < 1. && b[3] > 0.).then_some(b[1].max(0.))
+        });
+        seen.min_by(f32::total_cmp)
+    }
+
+    /// Where each pull request stands, by the boxes of the files it changes: over their middle, above the
+    /// highest roof (`tall`, `beam_height`; lower where that is off the picture). Pushed apart to
+    /// `apart` of the ground's longer side, in the city itself, so a turning camera never shuffles them. None for one with no box here.
+    pub fn over_files(&self, files: &[Vec<usize>], apart: f32, tall: f32) -> Vec<Option<[f32; 3]>> {
+        let (Some(camera), Some(ground)) = (self.camera, self.blocks.first()) else { return vec![None; files.len()] };
+        let middle = |of: &Vec<usize>| {
+            let boxes = of.iter().filter_map(|i| self.blocks.get(*i));
+            let (n, x, z) = boxes.fold((0., 0., 0.), |(n, x, z), b| {
+                (n + 1., x + (b.min[0] + b.max[0]) / 2., z + (b.min[2] + b.max[2]) / 2.)
+            });
+            (n > 0.).then(|| [x / n, z / n])
+        };
+        let middles: Vec<Option<[f32; 2]>> = files.iter().map(middle).collect();
+        let (low, high) = ([ground.min[0], ground.min[2]], [ground.max[0], ground.max[2]]);
+        let longer = (high[0] - low[0]).max(high[1] - low[1]);
+        let mut spots = spread(middles.iter().copied().flatten().collect(), longer * apart, low, high).into_iter();
+        let height = tall + longer * PULL_LIFT;
+        let matrix = camera.matrix();
+        let stand = |[x, z]: [f32; 2]| {
+            let inside = |h: f32| camera.project_by(&matrix, [x, h, z]).is_some_and(|(_, y)| y >= PULL_MARGIN);
+            [x, highest_inside(&inside, height), z]
+        };
+        middles.iter().map(|at| at.and_then(|_| spots.next()).map(stand)).collect()
+    }
+
     /// How high a beam rises: the city's highest top, at least `BEAM`.
     pub fn beam_height(&self) -> f32 {
         self.blocks.iter().map(|b| b.max[1]).fold(BEAM, f32::max)
     }
+}
+
+/// How far over the highest roof pull requests stand (a share of the ground's longer side), how near the
+/// picture's top, and the most passes that push them apart.
+const PULL_LIFT: f32 = 0.05;
+const PULL_MARGIN: f32 = 0.06;
+const SPREADS: usize = 60;
+
+/// `points` pushed `least` apart, two by two, as far as they fit between `low` and `high`: the same each time.
+fn spread(mut points: Vec<[f32; 2]>, least: f32, low: [f32; 2], high: [f32; 2]) -> Vec<[f32; 2]> {
+    for _ in 0..SPREADS {
+        let mut moved = false;
+        for i in 0..points.len() {
+            for j in i + 1..points.len() {
+                let (dx, dz) = (points[j][0] - points[i][0], points[j][1] - points[i][1]);
+                let far = dx.hypot(dz);
+                if far >= least * 0.999 {
+                    continue;
+                }
+                // Two at one place part in a direction of their own.
+                let (ux, uz) = if far > least * 1e-3 { (dx / far, dz / far) } else { (j as f32 * 2.4).sin_cos() };
+                let push = (least - far) / 2.;
+                for (at, way) in [(i, -push), (j, push)] {
+                    points[at][0] = (points[at][0] + ux * way).clamp(low[0], high[0]);
+                    points[at][1] = (points[at][1] + uz * way).clamp(low[1], high[1]);
+                }
+                moved = true;
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+    points
 }
 
 /// `h` if `inside(h)`, else the highest rise below it still inside (none: 0).
@@ -1023,6 +1276,32 @@ mod tests {
     use super::*;
     use crate::atlas::{atlas, repo_with};
 
+    /// Pull requests stand over their files, apart from each other and in the picture; two of the same files
+    /// too. One with no file here stands nowhere.
+    #[test]
+    fn pull_requests_stand_over_their_files_apart() {
+        let plan = city(&[("a/x.rs", 900), ("a/y.rs", 4000), ("b/z.rs", 2000), ("c/w.rs", 7000)]);
+        let scene = layout(&plan, &[], 1.5, LOWER).scene(&View::default());
+        let leaves: Vec<usize> = (0..scene.blocks.len())
+            .filter(|i| !matches!(scene.blocks[*i].kind, Kind::Ground | Kind::Plate(_)))
+            .collect();
+        let same = vec![leaves[0], leaves[1]];
+        let at =
+            scene.over_files(&[same.clone(), vec![], same.clone(), same, vec![leaves[3]]], 0.15, scene.beam_height());
+        assert_eq!(at.iter().map(Option::is_some).collect::<Vec<_>>(), [true, false, true, true, true]);
+        let stood: Vec<_> = at.into_iter().flatten().collect();
+        let g = scene.blocks[0];
+        let least = 0.15 * (g.max[0] - g.min[0]).max(g.max[2] - g.min[2]);
+        for (i, top) in stood.iter().enumerate() {
+            assert!((g.min[0]..=g.max[0]).contains(&top[0]) && (g.min[2]..=g.max[2]).contains(&top[2]));
+            let (_, y) = scene.camera.unwrap().project(*top).unwrap();
+            assert!(y >= PULL_MARGIN - 1e-3, "in the picture: {y}");
+            for other in &stood[..i] {
+                assert!((top[0] - other[0]).hypot(top[2] - other[2]) >= least * 0.95, "{top:?} {other:?}");
+            }
+        }
+    }
+
     fn city(files: &[(&str, u64)]) -> Atlas {
         let files: Vec<(String, u64)> = files.iter().map(|(p, b)| (p.to_string(), *b)).collect();
         plan(&files)
@@ -1048,6 +1327,16 @@ mod tests {
     }
 
     /// As the owner's strata: a stub, and a level a commit on it, up to 120.
+    /// The boxes are the ground, the folders, then the buildings, each in the places' order: a place's
+    /// box is found by halving.
+    #[test]
+    fn boxes_are_in_their_places_order_folders_first() {
+        let atlas = many();
+        let blocks = layout(&atlas, &[], 1.5, 0.).blocks;
+        let keys: Vec<_> = blocks.iter().map(|b| (b.place.is_some_and(|p| !atlas.places[p].group), b.place)).collect();
+        assert!(keys.is_sorted() && keys.iter().any(|(building, _)| *building));
+    }
+
     #[test]
     fn a_file_is_as_tall_as_its_commits_stack_in_the_owners_city() {
         assert_eq!((height(0), height(60), height(120), height(u32::MAX)), (0., 0.5, 1., 1.));
@@ -1399,6 +1688,24 @@ mod tests {
         assert_eq!(s.folder_view(&atlas, "unknown", view), None);
     }
 
+    /// An agent's building goes to the place asked for, its card's room beside it, nearer but never past it.
+    #[test]
+    fn a_building_goes_where_its_card_has_room() {
+        let atlas = crate::atlas::atlas(&crate::atlas::repo(&[("a/x.rs".into(), 900), ("b/y.rs".into(), 500)]));
+        let turned = View { yaw: 30., ..View::default() };
+        let s = scene(&atlas, &[], 1.6, &turned);
+        let i = s.blocks.iter().position(|b| b.place.is_some_and(|i| atlas.places[i].id == "b/y.rs")).unwrap();
+        for at in [[0.5, 0.5], [0.3, 0.5]] {
+            let to = s.beside_view(i, turned, at).unwrap();
+            assert_eq!((to.yaw, to.pitch, to.zoom), (turned.yaw, turned.pitch, BESIDE_ZOOM));
+            let [x, _, z] = s.blocks[i].top();
+            let (px, py) = s.fit.unwrap().camera(&to, 1.6).project([x, 0., z]).unwrap();
+            assert!((px - at[0]).abs() < 0.01 && (py - at[1]).abs() < 0.01, "{px} {py}, not {at:?}");
+        }
+        let near = View { zoom: 0.2, ..turned };
+        assert_eq!(s.beside_view(i, near, [0.5, 0.5]).unwrap().zoom, 0.2);
+    }
+
     #[test]
     fn focus_fits_a_tall_roof_and_can_be_redirected_mid_turn() {
         let atlas = crate::atlas::atlas(&crate::atlas::repo(&[("a.rs".into(), 1), ("z.rs".into(), 100)]));
@@ -1425,10 +1732,58 @@ mod tests {
     }
 
     #[test]
+    fn an_edits_rows_are_shared_as_its_lines_are() {
+        let of = |added, removed| {
+            let rows = row_kinds(Work::Edit { added, removed });
+            let count = |kind| rows.iter().filter(|row| **row == kind).count();
+            assert_eq!((rows[0], rows[ROWS - 1]), (None, None), "code either side");
+            (count(Some(Status::Added)), count(Some(Status::Removed)))
+        };
+        assert_eq!(row_kinds(Work::Read { now: true }), [None; ROWS]);
+        assert_eq!([of(0, 0), of(1, 0), of(0, 1), of(1, 1)], [(0, 0), (1, 0), (0, 1), (1, 1)]);
+        assert_eq!([of(900, 0), of(0, 900), of(900, 1), of(1, 900)], [(4, 0), (0, 4), (3, 1), (1, 3)]);
+    }
+
+    #[test]
+    fn a_worked_roof_has_rows_and_a_small_one_a_larger_page() {
+        let mut s = scene(&many(), &[], 1.6, &View::default());
+        let i = s.blocks.iter().position(|b| b.kind == Kind::Building).unwrap();
+        assert_eq!(s.roof_rows(i), None, "not worked on");
+        let (read, edit) = (row_kinds(Work::Read { now: true }), row_kinds(Work::Edit { added: 1, removed: 0 }));
+        s.work_on(vec![(i, 1, read), (i, 2, edit), (i, 3, read)]);
+        assert_eq!(s.worked, vec![(i, 2, edit)], "each block once, an edit's rows first");
+        let b = s.blocks[i];
+        let rows = s.roof_rows(i).unwrap();
+        for row in rows {
+            assert!(row.min[0] > b.min[0] && row.max[0] < b.max[0] && row.min[0] < row.max[0]);
+            assert!(row.min[1] >= b.min[2] && row.max[1] <= b.max[2] && row.min[1] < row.max[1]);
+        }
+        let [min, max] = s.page(i).unwrap();
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        assert!(near(min[0], b.min[0]) && near(max[1], b.max[2]), "its roof");
+        // An open one's lines are down the same page, whoever works on it.
+        s.work_on(Vec::new());
+        assert_eq!(s.page(i), None);
+        let near_enough = FULL / s.roof_edges(i).unwrap().into_iter().fold(f32::MAX, f32::min);
+        s.open = Some(Open { block: i, lines: Arc::new([]), height: near_enough * 1.01 });
+        assert_eq!((s.opened(i), s.page(i).is_some()), (1., true));
+        // Seen from the fitted view: its top away from the camera, its left on the left.
+        let on = |u: f32, v: f32| {
+            let [x, z] = s.on_page([[b.min[0], b.min[2]], [b.max[0], b.max[2]]], u, v);
+            s.camera.unwrap().project([x, b.max[1], z]).unwrap()
+        };
+        assert!(on(0.5, 0.).1 < on(0.5, 1.).1 && on(0., 0.5).0 < on(1., 0.5).0);
+        s.work_on(vec![(i, 2, edit)]);
+        s.rows_room = 1.;
+        let [min, max] = s.page(i).unwrap();
+        assert!(min[0] < b.min[0] && max[1] > b.max[2] && near((min[0] + max[0]) / 2., b.top()[0]));
+    }
+
+    #[test]
     fn steep_views_keep_agents_near_their_roofs() {
         let mut s = scene(&many(), &[], 1.6, &View { pitch: 80., ..View::default() });
         let camera = s.camera.unwrap();
-        for reach in [AGENT_SHARE, 32. / 240.] {
+        for reach in [AGENT_SHARE, 56. / 240.] {
             s.agent_room = reach;
             for (i, b) in s.blocks.iter().enumerate().skip(1) {
                 let (x, y) = camera.project(b.top()).unwrap();
@@ -1436,6 +1791,31 @@ mod tests {
                 assert!(((u - x) * camera.aspect).hypot(v - y) <= reach + 0.001);
             }
         }
+    }
+
+    /// The roofline is the highest edge of a top in the picture: a tower's at the back, not one's off
+    /// the picture's side; none with the city out of it.
+    #[test]
+    fn the_roofline_is_the_highest_top_in_the_picture() {
+        let mut s = scene(&many(), &[], 1.6, &View::default());
+        let flat = s.roofline().unwrap();
+        let camera = s.camera.unwrap();
+        let shown = |b: &Block| camera.project(b.top()).unwrap().1;
+        assert!(s.blocks.iter().filter(|b| b.kind != Kind::Ground).all(|b| flat < shown(b)), "{flat}");
+        let tops = s.blocks.iter_mut().filter(|b| b.kind != Kind::Ground);
+        let back = tops.min_by(|a, b| shown(a).total_cmp(&shown(b))).unwrap();
+        back.max[1] += 0.3;
+        let height = back.max[1];
+        let top = shown(back);
+        let tall = s.roofline().unwrap();
+        assert!(tall < flat && (top - 0.05..top).contains(&tall), "{tall} {top} {flat}");
+        // The same tower moved off the picture's side.
+        let mut aside = s.clone();
+        let tower = aside.blocks.iter_mut().find(|b| b.max[1] == height).unwrap();
+        (tower.min[0], tower.max[0]) = (tower.min[0] + 9., tower.max[0] + 9.);
+        assert!((aside.roofline().unwrap() - flat).abs() < 0.02);
+        s.blocks.retain(|b| b.kind == Kind::Ground);
+        assert_eq!(s.roofline(), None);
     }
 
     #[test]
@@ -1486,7 +1866,7 @@ mod tests {
         let lit_id = atlas.places.iter().rev().find(|p| !p.group).unwrap().id.clone();
         let lit = [(lit_id.as_str(), 0xff0000)];
         let laid = layout(&atlas, &lit, 1.4, LOWER);
-        let turned = View::default().orbited(50., -10.).zoomed(0.5, [0.1, 0.]);
+        let turned = View::default().orbited(50., -10.).zoomed(0.5, [0.1, 0., 0.]);
         let (a, b) = (laid.scene(&turned), laid.scene(&View::default().panned(0.2, 0.1, 0.)));
         assert_eq!((&a.blocks, &b.blocks), (&laid.blocks, &laid.blocks));
         assert!(a.camera != b.camera);
@@ -1597,8 +1977,8 @@ mod tests {
         let v = View::default().orbited(1000., 500.);
         assert_eq!((v.pitch, (v.yaw - (YAW + 1000.).rem_euclid(360.)).abs() < 1e-3), (PITCH_RANGE.1, true));
         assert_eq!(View::default().orbited(0., -500.).pitch, PITCH_RANGE.0);
-        assert_eq!(View::default().zoomed(1e-6, [0., 0.]).zoom, ZOOM_RANGE.0);
-        assert_eq!(View::default().zoomed(1e6, [0., 0.]).zoom, ZOOM_RANGE.1);
+        assert_eq!(View::default().zoomed(1e-6, [0., 0., 0.]).zoom, ZOOM_RANGE.0);
+        assert_eq!(View::default().zoomed(1e6, [0., 0., 0.]).zoom, ZOOM_RANGE.1);
         let far = View::default().panned(9., -9., 9.).pan;
         assert!((far[0].hypot(far[1]) - (WIDE / 2.).hypot(0.5)).abs() < 1e-3, "{far:?}");
         assert_eq!(View { zoom: 0.5, ..View::default() }.panned(9., -9., 9.).pan, [WIDE / 2., -0.5]);
@@ -1612,7 +1992,7 @@ mod tests {
             lift: f32::NAN,
         };
         assert_eq!(nan.clamped(), View { pan: [0., 0.5], ..View::default() });
-        for v in [View::default(), v, nan.clamped(), View::default().zoomed(0.3, [0.2, 0.1])] {
+        for v in [View::default(), v, nan.clamped(), View::default().zoomed(0.3, [0.2, 0., 0.1])] {
             assert!(v.sound(), "{v:?}");
         }
     }
@@ -1625,7 +2005,7 @@ mod tests {
         let fit = s.fit.unwrap();
         let before = fit.camera(&View::default(), 1.6);
         let at = before.ground(0.3, 0.6).unwrap();
-        let about = [at[0] - fit.target[0], at[1] - fit.target[2]];
+        let about = [at[0] - fit.target[0], 0., at[1] - fit.target[2]];
         let near = View::default().zoomed(0.5, about);
         let after = fit.camera(&near, 1.6);
         let (x, y) = after.project([at[0], 0., at[1]]).unwrap();
@@ -1637,15 +2017,38 @@ mod tests {
         assert!((x - 0.5).abs() < 1e-3 && (y - 0.6).abs() < 1e-3, "{x} {y}");
     }
 
+    /// All the way in over a tall building's roof: that point of it stays under the pointer, seen from
+    /// outside. Out again: the fitted view.
+    #[test]
+    fn a_zoom_over_a_roof_goes_to_the_roof() {
+        let s = scene(&many(), &[], 1.6, &View::default());
+        let fit = s.fit.unwrap();
+        let tall = (s.blocks.iter().enumerate().filter(|(i, b)| {
+            b.place.is_some() && s.camera.unwrap().project(b.top()).and_then(|(x, y)| s.hit(x, y)) == Some(*i)
+        }))
+        .max_by(|a, b| a.1.max[1].total_cmp(&b.1.max[1]))
+        .unwrap()
+        .0;
+        let (x, y) = s.camera.unwrap().project(s.blocks[tall].top()).unwrap();
+        let mut view = View::default();
+        for _ in 0..200 {
+            let (i, at) = s.struck(&fit.camera(&view, 1.6), x, y).unwrap();
+            assert_eq!(i, tall, "{view:?}");
+            view = view.zoomed(0.97, [at[0] - fit.target[0], at[1], at[2] - fit.target[2]]);
+        }
+        assert!(view.zoom < ZOOM_RANGE.0 && view.elevation > 0., "{view:?}");
+        assert_eq!(view.zoomed(1e6, [0.; 3]), View::default());
+    }
+
     /// In at one point and out at another: the whole city again, on its middle.
     #[test]
     fn zoomed_all_the_way_out_the_city_is_on_its_middle_again() {
-        let near = View::default().zoomed(0.3, [0.6, -0.4]);
-        let half = near.zoomed(1.5, [-0.7, 0.4]);
+        let near = View::default().zoomed(0.3, [0.6, 0., -0.4]);
+        let half = near.zoomed(1.5, [-0.7, 0., 0.4]);
         assert!(half.pan[0] > 0. && half.pan[0] < near.pan[0], "on its way: {half:?}");
-        assert_eq!(half.zoomed(9., [-0.7, 0.4]), View::default());
+        assert_eq!(half.zoomed(9., [-0.7, 0., 0.4]), View::default());
         // Panned with all of it in view (or kept so by an older build): out centres it too.
-        assert_eq!(View::default().panned(0.3, 0.2, 0.).zoomed(1.1, [0.5, 0.]), View::default());
+        assert_eq!(View::default().panned(0.3, 0.2, 0.).zoomed(1.1, [0.5, 0., 0.]), View::default());
     }
 
     /// The whole city turns in place wherever it was panned, an agent with no file over its
@@ -1672,7 +2075,7 @@ mod tests {
             (there.pan[1] + WIDE / 2.).abs() < 1e-3 && (back.pan[0] - WIDE / 2.).abs() < 1e-3,
             "{there:?} {back:?}"
         );
-        let near = View::default().zoomed(0.4, [0.3, 0.2]);
+        let near = View::default().zoomed(0.4, [0.3, 0., 0.2]);
         assert_eq!(near.orbited(90., 0.).pan, near.pan);
     }
 
@@ -1692,7 +2095,7 @@ mod tests {
         let at = after.ground(0.3, 0.4).unwrap();
         let (x, y) = after.project([at[0], 0., at[1]]).unwrap();
         assert!((x - 0.3).abs() < 1e-3 && (y - 0.4).abs() < 1e-3, "{x} {y}");
-        let near = lifted.zoomed(0.5, [at[0] - fit.target[0], at[1] - fit.target[2]]);
+        let near = lifted.zoomed(0.5, [at[0] - fit.target[0], 0., at[1] - fit.target[2]]);
         let (x, y) = fit.camera(&near, 1.6).project([at[0], 0., at[1]]).unwrap();
         assert!((x - 0.3).abs() < 1e-3 && (y - 0.4).abs() < 1e-3, "{x} {y}");
     }
@@ -1820,7 +2223,7 @@ mod tests {
     fn a_turned_view_hits_what_it_draws_and_cuts_nothing() {
         let atlas = many();
         let id = atlas.places.iter().find(|p| !p.group && p.depth == 3).unwrap().id.clone();
-        let turned = View::default().orbited(120., 15.).zoomed(0.4, [0.1, 0.]);
+        let turned = View::default().orbited(120., 15.).zoomed(0.4, [0.1, 0., 0.]);
         let s = scene(&atlas, &[(&id, 1)], 1.6, &turned);
         let camera = s.camera.unwrap();
         let mut hit = 0;

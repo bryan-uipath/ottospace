@@ -71,7 +71,7 @@ fixture_osi() {
   echo "# fixture osi $2" >>"$1"
 }
 
-# make_build <dir> <id> <commit> [<osi version>]: the files scripts/package.sh --web makes: an ad hoc
+# make_build <dir> <id> <commit> [<osi version>]: the files scripts/package.sh makes: an ad hoc
 # signed fake app (its id in Resources), zipped, BUILD and SHA256SUMS (a release's: BUILD-web and
 # SHA256SUMS-web). With a version, also this osi with that OSI_VERSION and a last line
 # `# fixture osi <version>`.

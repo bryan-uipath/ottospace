@@ -32,6 +32,12 @@ pub enum Anim {
     DrawerSlide,
     /// The drawer pulled out wider, or back.
     DrawerWidth,
+    /// The side rail on another display, out from its edge or back.
+    SideRail,
+    /// Round each window of a layout just saved.
+    Surge,
+    /// Where an app's windows would go, coming on over their display.
+    Projector,
     /// Zoom-out, both ways.
     Zoom,
     /// Done's ✓ and confetti.
@@ -42,6 +48,12 @@ pub enum Anim {
     BoxGrow,
     BoxFill,
     BoxFade,
+    /// The status bar's sweep and "all clear".
+    AllClear,
+    /// The edge between panes, one of them opened or closed.
+    PaneSlide,
+    /// The building of an agent just answered from a city.
+    CityGlow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -77,8 +89,8 @@ pub enum Why {
     Gone,
 }
 
-/// The word an enum of this module is written as (`city_rise`).
-fn word(value: impl Serialize) -> String {
+/// The word an enum is written as in the state (`city_rise`).
+pub(crate) fn word(value: impl Serialize) -> String {
     serde_json::to_value(value).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
 }
 

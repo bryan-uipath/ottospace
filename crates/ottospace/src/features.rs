@@ -58,6 +58,7 @@ impl Workspace {
         let effects = self.model.update(Action::SetFeatures { features }.sent_by(Origin::System));
         // A flag's change may end a mode: its accessibility writes go off.
         self.ax_mode_effects(&effects);
+        self.theme_effects(&effects);
     }
 
     /// Whether `feature` is on: a key of one that is off is no key of ottospace's.

@@ -2,11 +2,13 @@
 //! the controls a dialog holds. Each draws its look only: the caller adds the mark and the click.
 
 use gpui::{
-    AnyElement, Div, ElementId, FontWeight, IntoElement, SharedString, Stateful, black, div, prelude::*, px, rgb, svg,
+    AnyElement, Div, ElementId, FontWeight, IntoElement, SharedString, Stateful, black, div, prelude::*, px, svg,
 };
 use ottospace_core::theme;
 
 use super::{Button, State, states};
+
+use crate::look::rgb;
 
 /// Widths: a question, a form.
 pub(crate) const QUESTION: f32 = 360.;
@@ -211,7 +213,7 @@ fn checkbox(on: bool) -> Div {
     d.when(on, |d| {
         d.bg(rgb(theme::TEXT))
             .border_color(rgb(theme::TEXT))
-            .text_color(rgb(theme::BACKGROUND))
+            .text_color(rgb(theme::ON_ACCENT))
             .text_size(px(theme::TEXT_2XS))
             .font_weight(FontWeight::BOLD)
             .child("✓")

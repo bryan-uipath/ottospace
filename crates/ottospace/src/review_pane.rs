@@ -6,17 +6,47 @@
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
-use gpui::{AnyElement, Context, ElementId, UniformListScrollHandle, Window, div, prelude::*, px, rgb, uniform_list};
-use ottospace_core::review::{self, Entry, File, LAST_COMMIT, Listing, Status, commit_id, parse_change, ref_name};
+use gpui::{AnyElement, Context, ElementId, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list};
+use ottospace_core::model::tour::Touring;
+use ottospace_core::review::{
+    self, BRIEF_NAME, Entry, File, LAST_COMMIT, Listing, Page, commit_id, parse_change, ref_name,
+};
 use ottospace_core::{Action, Origin, PaneId, theme};
 
 use crate::Workspace;
+use crate::look::rgb;
 
 /// How long git may take over a change, and how much of what it says is read.
 const DIFF_TIME: Duration = Duration::from_secs(10);
 const DIFF_BYTES: u64 = 8 << 20;
 /// One row, in points.
 const ROW: f32 = 22.;
+
+/// A changed file's box, the user's to tick and clear, its hover saying what a click does.
+pub(crate) fn done_box(id: (&'static str, usize), done: bool) -> gpui::Stateful<gpui::Div> {
+    done_mark(id, done, " (Space)")
+}
+
+/// `done_box`, `key` its key's words.
+pub(crate) fn done_mark(id: (&'static str, usize), done: bool, key: &'static str) -> gpui::Stateful<gpui::Div> {
+    let tip = gpui::SharedString::from(format!("{}{key}", if done { "Done: click to clear" } else { "Mark as done" }));
+    crate::conversation::task_box(done)
+        .mt_0()
+        .cursor_pointer()
+        .id(id)
+        .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.clone()))))
+}
+
+/// The least a file's piece of the progress bar takes, its gap too; under it, one bar for all.
+const PIECE: f32 = 5.;
+/// The most changes the meter has a mark each for, and the most its marks take together.
+const MARKS: usize = 20;
+const MARKS_WIDTH: f32 = 110.;
+
+/// A bar filled to `share` of it.
+fn filled(share: f32, colour: theme::Token) -> gpui::Div {
+    div().h_full().w(gpui::relative(share)).rounded_full().bg(rgb(colour))
+}
 
 pub struct Job {
     root: String,
@@ -100,7 +130,17 @@ fn read_change(
     let from = moved(base);
     let mut diff = crate::child::git_read(&top);
     diff.env("GIT_NO_LAZY_FETCH", "1");
-    diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--raw", "--numstat", "-z"]);
+    diff.args([
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "-M",
+        "--raw",
+        "--no-abbrev",
+        "--numstat",
+        "-z",
+    ]);
     // `--`: a base that is also a folder's name is still the base.
     diff.args(["--merge-base", &from, &head, "--"]);
     let mut files = match crate::child::run(diff, DIFF_TIME, DIFF_BYTES) {
@@ -171,8 +211,12 @@ impl Workspace {
         if m.platform || m.control || m.alt || m.function {
             return false;
         }
+        // Held, Space marks a file once.
+        if event.is_held && key.key == "space" {
+            return true;
+        }
         let name = match key.key.as_str() {
-            "up" | "down" | "enter" => key.key.clone(),
+            "up" | "down" | "enter" | "space" => key.key.clone(),
             _ => match key.key_char.as_deref() {
                 Some(typed) if typed.chars().count() == 1 => typed.to_string(),
                 _ => return false,
@@ -186,12 +230,177 @@ impl Workspace {
         true
     }
 
+    /// How far review `id` is: each file a piece as wide as its change is long, full once read, else
+    /// as far as its changes were seen; a click opens it. No room for each: one bar.
+    fn review_progress(&self, id: PaneId, pages: &[Page], shown: Option<usize>, cx: &Context<Self>) -> gpui::Div {
+        let bar =
+            div().flex_none().h(px(if pages.is_empty() { 1. } else { 8. })).px_2().flex().items_center().gap(px(2.));
+        let bar = bar.border_b_1().border_color(rgb(theme::BORDER));
+        let width = self.frames.get(&id).map_or(0., |frame| f32::from(frame.get().size.width));
+        if pages.len() as f32 * PIECE + 16. > width {
+            let share = pages.iter().filter(|page| page.done).count() as f32 / pages.len() as f32;
+            let whole = div().w_full().h(px(3.)).rounded_full().bg(rgb(theme::SELECTED));
+            return bar.child(whole.child(filled(share, theme::PRIMARY)));
+        }
+        bar.children(pages.iter().map(|page| {
+            let row = page.row;
+            let control = format!("review-piece:{id}:{row}");
+            let (share, colour) = match page.done {
+                true => (1., theme::PRIMARY),
+                false => (page.seen() as f32 / page.seen.len().max(1) as f32, theme::MUTED),
+            };
+            let mut piece = div()
+                .id(ElementId::Name(control.clone().into()))
+                .relative()
+                .h_full()
+                .min_w(px(3.))
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .tooltip({
+                    let name = gpui::SharedString::from(page.name().to_string());
+                    move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(name.clone())))
+                })
+                .child(self.controls.mark(control))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.dispatch(Action::ReviewClick { pane: id, row }, this.input, window, cx);
+                }));
+            // As wide as it is long, by the square root: one long file leaves the rest to be seen.
+            piece.style().flex_grow = Some((page.size as f32).sqrt());
+            piece.style().flex_basis = Some(px(0.).into());
+            let at = shown == Some(row);
+            piece.child(
+                div()
+                    .w_full()
+                    .h(px(if at { 5. } else { 3. }))
+                    .rounded_full()
+                    .bg(rgb(if at { theme::BORDER_STRONG } else { theme::SELECTED }))
+                    .child(filled(share, colour)),
+            )
+        }))
+    }
+
+    /// How many of diff `id`'s changes have a mark in its header, and each one's width with its gap: none
+    /// where they would push its buttons out.
+    pub(crate) fn meter_marks(&self, id: PaneId) -> (usize, f32) {
+        let changes = self.model.viewer(id).map_or(0, |view| view.changes().len());
+        let each = (MARKS_WIDTH / changes.max(1) as f32).min(11.);
+        match changes > MARKS || self.header_under(id, 440. + changes as f32 * each) {
+            true => (0, 0.),
+            false => (changes, each),
+        }
+    }
+
+    /// In the header of a diff a review list opened: its file's box, and its changes, a mark each,
+    /// lit once seen (`Model::viewer_rested`); a click goes to one.
+    pub(crate) fn review_meter(&self, id: PaneId, cx: &Context<Self>) -> Option<gpui::Div> {
+        let (list, page, _) = self.model.review_page(id)?;
+        let changes = self.model.viewer(id)?.changes().len();
+        let row = page.row;
+        let tick = done_box(("review-read", id as usize), page.done)
+            .relative()
+            .child(self.controls.mark(format!("review-read:{id}")))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.dispatch(Action::ReviewDone { pane: list, row }, this.input, window, cx);
+            }));
+        let meter = div().flex().flex_none().items_center().gap(px(6.)).child(tick);
+        if changes == 0 {
+            return Some(meter);
+        }
+        let seen = page.seen();
+        let lit = |n: usize| page.seen.get(n).copied().unwrap_or_default();
+        let (marks, each) = self.meter_marks(id);
+        let marks = div().flex().flex_none().children((0..marks).map(|n| {
+            let control = format!("diff-change:{id}:{n}");
+            let colour = if lit(n) { theme::MUTED } else { theme::BORDER_STRONG };
+            div()
+                .id(ElementId::Name(control.clone().into()))
+                .relative()
+                .py(px(5.))
+                .pr(px(2.))
+                .cursor_pointer()
+                .child(div().w(px(each - 2.)).h(px(4.)).rounded_full().bg(rgb(colour)))
+                .child(self.controls.mark(control))
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.dispatch(Action::DiffChange { pane: id, n }, this.input, window, cx);
+                }))
+        }));
+        let tip = gpui::SharedString::from(format!("{seen} of {changes} changes seen"));
+        let count = div()
+            .id(("review-seen", id as usize))
+            .text_color(rgb(theme::MUTED))
+            .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.clone()))))
+            .child(format!("{seen}/{changes}"));
+        Some(meter.child(marks).child(count))
+    }
+
+    /// What Space does in the focused diff of a review, for the status bar.
+    pub(crate) fn review_hint(&self) -> Option<String> {
+        let id = self.model.keyboard_viewer()?;
+        let (list, page, next) = self.model.review_page(id)?;
+        let tour = match self.model.review(list)?.tour.touring() {
+            Touring::At(at, of) => {
+                let next = if at == of { "ends it" } else { "next" };
+                return Some(format!("tour {at} of {of} · ]t {next} · r asks · esc ends"));
+            }
+            Touring::None => "gt asks for a tour".into(),
+            Touring::Asked => "the tour is on its way".into(),
+            Touring::Ready(n) => format!("gt takes the tour, {n} stop{}", if n == 1 { "" } else { "s" }),
+        };
+        let to = next.map(|next| file_name(next.name()).to_string());
+        Some(match (page.done, to) {
+            (true, None) => format!("all read · {tour}"),
+            (true, Some(to)) => format!("space goes on to {to}"),
+            (false, to) => {
+                let to = to.map(|to| format!(", on to {to}")).unwrap_or_default();
+                let unseen = match page.seen.len() - page.seen() {
+                    0 => String::new(),
+                    1 => " · 1 change not seen yet".into(),
+                    n => format!(" · {n} changes not seen yet"),
+                };
+                format!("space marks it read{to}{unseen}")
+            }
+        })
+    }
+
+    /// The tour of review `id`: a click asks the agent for it, starts it, or goes on to its next stop.
+    fn tour_button(&self, id: PaneId, cx: &Context<Self>) -> Option<impl IntoElement> {
+        let review = self.model.review(id).filter(|review| !review.files().is_empty())?;
+        let (said, tip): (gpui::SharedString, _) = match review.tour.touring() {
+            Touring::None => ("Tour".into(), "Ask the agent for a tour of the changes that matter most (gt)"),
+            Touring::Asked => ("Tour asked".into(), "The agent is making the tour"),
+            Touring::Ready(n) => (format!("Tour · {n}").into(), "Take the tour (gt)"),
+            Touring::At(at, of) => {
+                (format!("Tour {at} of {of} ›").into(), "The next stop (]t); past the last, it ends")
+            }
+        };
+        let lit = matches!(review.tour.touring(), Touring::Ready(_) | Touring::At(..));
+        let control = format!("review-tour:{id}");
+        Some(
+            crate::ui::button(
+                ElementId::Name(control.clone().into()),
+                crate::ui::Button::Ghost(crate::ui::Face::Label(said)),
+                crate::ui::State::Rest,
+            )
+            .ml_2()
+            .when(lit, |d| d.text_color(rgb(theme::PRIMARY)))
+            .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into()))))
+            .child(self.controls.mark(control))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.dispatch(Action::ReviewTour { pane: id }, this.input, window, cx);
+                cx.notify();
+            })),
+        )
+    }
+
     /// A review list's body: a header with the checkout, its base and its counts; the rows.
     pub(crate) fn review_body(&self, id: PaneId, root: &str, cx: &mut Context<Self>) -> AnyElement {
         let Some(review) = self.model.review(id) else { return div().into_any_element() };
         let rows = std::rc::Rc::new(review.rows());
         let files = std::rc::Rc::new(review.files().to_vec());
-        let read = std::rc::Rc::new(review.read.clone());
+        let done = std::rc::Rc::new(self.model.review_files_done(id));
         let selected = review.selected_at(&rows);
         let said = match &review.change.listing {
             Listing::Reading => Some("Reading the change…".to_string()),
@@ -214,7 +423,11 @@ impl Workspace {
             Listing::Read { files, base, cut } => {
                 let (added, removed) = files.iter().fold((0, 0), |(a, r), f| (a + f.added, r + f.removed));
                 let more = if *cut { "+" } else { "" };
-                format!("{name} · from {base} · {}{more} files · +{added} −{removed}", files.len())
+                let done = match done.len() {
+                    0 => String::new(),
+                    n => format!(" · {n} done"),
+                };
+                format!("{name} · from {base} · {}{more} files · +{added} −{removed}{done}", files.len())
             }
             _ => name,
         };
@@ -226,10 +439,12 @@ impl Workspace {
             .items_center()
             .text_xs()
             .text_color(rgb(theme::MUTED))
-            .border_b_1()
-            .border_color(rgb(theme::BORDER))
-            .child(div().flex_1().min_w_0().truncate().child(head));
+            .child(div().flex_1().min_w_0().truncate().child(head))
+            .children(self.tour_button(id, cx));
         let focused = self.model.focused == Some(id);
+        let pages = self.model.review_pages(id);
+        let brief = self.model.review_brief_done(id);
+        let progress = self.review_progress(id, &pages, selected, cx);
         let list = uniform_list(
             ElementId::Name(format!("review:{id}").into()),
             rows.len(),
@@ -247,6 +462,12 @@ impl Workspace {
                             .flex()
                             .items_center()
                             .gap_2();
+                        let tick = |done| {
+                            done_box(("review-done", at), done).on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.dispatch(Action::ReviewDone { pane: id, row: at }, this.input, window, cx);
+                            }))
+                        };
                         let row = match &rows[at] {
                             Entry::Folder(dir) => {
                                 return row
@@ -256,37 +477,34 @@ impl Workspace {
                                     .child(crate::cut_text(format!("{dir}/")))
                                     .into_any_element();
                             }
+                            Entry::Brief => row
+                                .text_color(rgb(if brief { theme::MUTED } else { theme::TEXT }))
+                                .child(tick(brief))
+                                .child(div().flex_1().child(BRIEF_NAME)),
                             Entry::Generated { count, open } => row
                                 .text_color(rgb(theme::MUTED))
                                 .child(div().flex_none().w(px(10.)).child(if *open { "▾" } else { "▸" }))
                                 .child(format!("{count} generated {}", if *count == 1 { "file" } else { "files" })),
                             Entry::File { at: file, away } => {
                                 let file = &files[*file];
-                                let ticked = read.contains(&file.path);
+                                let done = done.contains(&file.path);
                                 let shown = if *away { file.path.clone() } else { file_name(&file.path).into() };
-                                let letter = match file.status {
-                                    Status::Added => "A",
-                                    Status::Modified => "M",
-                                    Status::Removed => "D",
-                                    Status::Renamed => "R",
-                                };
-                                // In the city's colours (`Status::colour`): one change, one colour.
-                                let colour = file.status.colour();
+                                let letter = file.status.letter();
+                                // In the city's colours: one change, one colour.
+                                let colour = crate::look::change(file.status);
                                 let counts = if file.binary {
                                     div().text_color(rgb(theme::MUTED)).child("binary")
                                 } else {
                                     div()
                                         .flex()
                                         .gap_1()
-                                        .child(div().text_color(rgb(theme::PICK)).child(format!("+{}", file.added)))
-                                        .child(div().text_color(rgb(theme::ERROR)).child(format!("−{}", file.removed)))
+                                        .child(div().text_color(rgb(theme::ADDED)).child(format!("+{}", file.added)))
+                                        .child(
+                                            div().text_color(rgb(theme::REMOVED)).child(format!("−{}", file.removed)),
+                                        )
                                 };
-                                row.text_color(rgb(if ticked { theme::MUTED } else { theme::TEXT }))
-                                    .child(div().flex_none().w(px(10.)).text_color(rgb(theme::PICK)).child(if ticked {
-                                        "✓"
-                                    } else {
-                                        ""
-                                    }))
+                                row.text_color(rgb(if done { theme::MUTED } else { theme::TEXT }))
+                                    .child(tick(done))
                                     .child(div().flex_none().w(px(10.)).text_xs().text_color(rgb(colour)).child(letter))
                                     .child(crate::cut_text(shown).flex_1())
                                     .child(counts.flex_none().text_xs())
@@ -328,6 +546,7 @@ impl Workspace {
             .flex_col()
             .bg(rgb(theme::BACKGROUND))
             .child(header)
+            .child(progress)
             .child(body)
             .into_any_element()
     }
@@ -335,9 +554,10 @@ impl Workspace {
     /// The review lists for the state: their shape, never a path. A test run's adds each file row's path.
     pub(crate) fn reviews_snapshot(&self) -> serde_json::Value {
         let test = std::env::var_os("OTTOSPACE_E2E").is_some();
-        let shape = |review: &ottospace_core::review::Review| {
-            let rows = review.rows();
+        let shape = |id: PaneId, review: &ottospace_core::review::Review| {
+            let (rows, done) = (review.rows(), self.model.review_files_done(id));
             let files = review.files();
+            let brief = self.model.review_brief_done(id);
             let status = match &review.change.listing {
                 Listing::Reading => "reading",
                 Listing::Read { .. } => "read",
@@ -351,6 +571,7 @@ impl Workspace {
                 _ => None,
             };
             let row = |row: &Entry| match row {
+                Entry::Brief => serde_json::json!({ "row": "brief", "done": brief }),
                 Entry::Folder(_) => serde_json::json!({ "row": "folder" }),
                 Entry::Generated { count, open } => {
                     serde_json::json!({ "row": "generated", "count": count, "open": open })
@@ -364,7 +585,7 @@ impl Workspace {
                         "removed": file.removed,
                         "binary": file.binary,
                         "away": away,
-                        "read": review.read.contains(&file.path),
+                        "done": done.contains(&file.path),
                         "path": test.then(|| file.path.clone()),
                     })
                 }
@@ -375,11 +596,14 @@ impl Workspace {
                 "files": files.len(),
                 "rows": rows.iter().map(row).collect::<Vec<_>>(),
                 "selected": review.selected_at(&rows),
-                "read": review.read.len(),
+                "done": done.len(),
+                "tour": (review.tour.touring() != Touring::None).then(|| serde_json::json!({
+                    "asked": review.tour.asked, "stops": review.tour.stops.len(), "at": review.tour.at.map(|at| at + 1),
+                })),
             })
         };
         let all: serde_json::Map<String, serde_json::Value> = (self.model.panes.iter())
-            .filter_map(|pane| Some((pane.id.to_string(), shape(self.model.review(pane.id)?))))
+            .filter_map(|pane| Some((pane.id.to_string(), shape(pane.id, self.model.review(pane.id)?))))
             .collect();
         serde_json::Value::Object(all)
     }
@@ -393,6 +617,7 @@ fn file_name(path: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ottospace_core::review::Status;
     use std::process::Command;
 
     struct Dir(std::path::PathBuf);

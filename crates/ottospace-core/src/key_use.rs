@@ -47,6 +47,8 @@ pub enum Binding {
     NewTask,
     /// ⌘⇧N, the quick note box.
     QuickNote,
+    /// ⌘⇧I, a page for an idea.
+    NewIdea,
     /// ⌘J. `next_task` was ⌘⇧N's: its count is of the old key, so it is not read.
     NextNeedsYou,
     TalkFocus,
@@ -107,6 +109,7 @@ pub const ALL: &[Binding] = &[
     Binding::ZoomOut,
     Binding::NewTask,
     Binding::QuickNote,
+    Binding::NewIdea,
     Binding::NextNeedsYou,
     Binding::TalkFocus,
     Binding::DrawerToggle,
@@ -161,6 +164,7 @@ impl Binding {
             Binding::ZoomOut => &[C::ZoomOut],
             Binding::NewTask => &[C::NewTask],
             Binding::QuickNote => &[C::QuickNote],
+            Binding::NewIdea => &[C::NewIdea],
             Binding::NextNeedsYou => &[C::NextNeedsYou],
             Binding::TalkFocus => &[C::TalkFocus],
             Binding::DrawerToggle => &[C::DrawerToggle],
@@ -232,6 +236,7 @@ impl Binding {
             | B::MarkNumber => Group::Tabs,
             B::NewTask
             | B::QuickNote
+            | B::NewIdea
             | B::NextNeedsYou
             | B::TalkFocus
             | B::DrawerToggle
@@ -280,6 +285,7 @@ impl Binding {
             B::MarkNumber => "Go to mark",
             B::NewTask => "New task",
             B::QuickNote => "Quick note: filed for later, its context as pills",
+            B::NewIdea => "New idea: a page beside this, saved as you type",
             B::NextNeedsYou => "What needs you next",
             B::TalkFocus => "Type to the agent",
             B::DrawerToggle => "Collapse / open drawer",
@@ -292,7 +298,7 @@ impl Binding {
             B::GoBack => "Back / forward through workspaces visited",
             B::CaptureKey => "Capture, from any app",
             B::Transcribe => "Transcribe the pane / stop",
-            B::AgentMenu => "What the task may do in the app pane",
+            B::AgentMenu => "What tasks may do in the app, page or terminal",
             B::Copy => "Copy",
             B::Paste => "Paste",
             B::VisualMode => "Select text with keys",

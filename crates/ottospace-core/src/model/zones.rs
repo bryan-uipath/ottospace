@@ -93,7 +93,7 @@ impl Model {
             {
                 Target::Pane(id)
             }
-            None if self.talk.as_ref().is_some_and(|talk| talk.keys) || self.drawer_compose() => Target::Drawer,
+            None if self.talk.as_ref().is_some_and(|talk| talk.keys) || self.compose_keys() => Target::Drawer,
             None => self.focused.map_or(Target::Nothing, Target::Pane),
         }
     }
@@ -183,15 +183,10 @@ impl Model {
         }
     }
 
-    /// The new task in the drawer has the keyboard. A capture's draft title is not the drawer's.
-    fn drawer_compose(&self) -> bool {
-        self.compose_keys() && self.compose_host() == Some(super::Host::Drawer)
-    }
-
     /// The new task being typed in the drawer gives up the keyboard: its line is kept for the
     /// box's next opening.
     fn compose_aside(&mut self) {
-        if self.drawer_compose() {
+        if self.compose_keys() {
             self.put_compose_aside();
         }
     }
@@ -253,7 +248,7 @@ impl Model {
         let taken = self.list.is_some()
             || self.holds_keyboard()
             || self.live.is_some()
-            || self.talk.as_ref().is_some_and(|talk| talk.keys)
+            || self.chat_keys()
             || self.mark_input.is_some();
         // An item gone from the drawer's rail takes the keyboard off it.
         let gone = matches!(self.rail_focus, Some(RailFocus::Right(item)) if !self.rail().contains(&item));

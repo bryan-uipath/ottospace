@@ -12,14 +12,15 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString, Styled, Window, div};
-use gpui::{StatefulInteractiveElement, prelude::FluentBuilder, px, rgb};
+use gpui::{StatefulInteractiveElement, prelude::FluentBuilder, px};
 use ottospace_core::cookie_import::{Browser, CHROME, Dialog, Failure, Row, SameSite, SourceProfile, Stage, Write};
 use ottospace_core::{Action, Kind, Origin, theme};
 use rusqlite::{Connection, OpenFlags};
 use sha2::{Digest, Sha256};
 
+use crate::look::rgb;
 use crate::web::CookieOut;
-use crate::{Workspace, ui};
+use crate::{Workspace, keychain, ui};
 
 /// A copy's folder in the browser's (`<home>/web`): `cookie-import-<pid>-<id>`.
 const FOLDER: &str = "cookie-import-";
@@ -158,11 +159,14 @@ fn browser_root(browser: &Browser) -> Option<PathBuf> {
 /// The browser's key: its Safe Storage password through PBKDF2. In a test run only the made-up
 /// password `OTTOSPACE_CHROME_KEY` gives, never the Keychain.
 fn key(browser: &Browser) -> Option<[u8; 16]> {
-    let password = if std::env::var_os("OTTOSPACE_E2E").is_some() {
-        std::env::var("OTTOSPACE_CHROME_KEY").ok()?.into_bytes()
-    } else {
-        ottospace_mac::safe_storage::password(browser.keychain_service, browser.keychain_account).ok()?
-    };
+    let (service, account) = (browser.keychain_service, browser.keychain_account);
+    let password = keychain::call("read", service, "cookie_import", || {
+        if std::env::var_os("OTTOSPACE_E2E").is_some() {
+            return std::env::var("OTTOSPACE_CHROME_KEY").map(String::into_bytes).map_err(|_| keychain::NOT_FOUND);
+        }
+        ottospace_mac::safe_storage::password(service, account)
+    })
+    .ok()?;
     ottospace_mac::safe_storage::pbkdf2_sha1(&password, b"saltysalt", 1003)
 }
 
@@ -352,8 +356,6 @@ fn unseal(sealed: &[u8], host: &str, key: &[u8; 16], schema: i64) -> Option<Stri
 
 /// Whether a request could send cookies `a` and `b` (name, domain as kept, path) together: one's
 /// domain covers the other's host, and one's path is the other's or above it.
-// Used by Chromium's side, a build with `--features web`, alone.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) fn overlap(a: &(String, String, String), b: &(String, String, String)) -> bool {
     // `.github.com` covers github.com and its subdomains; a host-only `github.com` itself alone.
     let covers = |domain: &str, host: &str| match domain.strip_prefix('.') {

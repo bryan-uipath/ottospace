@@ -40,7 +40,7 @@ already publish to gists and pull requests.
   - **Understand**: one HTML page (a diagram of the change or the decision), its first screen.
   - **Snippet**: at most 6 lines of text, under the tiles.
 - Only pieces that still speak for the checkout: current, or unknown (no checkout: nothing to
-  compare); stale ones are a count (`◌ 1`), never drawn; missing ones are dropped. With nothing current and nothing stale, no shelf row at all.
+  compare); stale ones are one line under them (`3 proofs from older code ▸`), which the user's click unfolds to a chip each, named with their commit, opening the kept copy (the brief folded: a count, `◌1`); missing ones are dropped. With nothing current and nothing stale, no shelf row at all.
 - A failing verdict leads (the only reorder): the person sees what is broken first.
 - Collapsed brief row: the tiles' glyphs after the status words (`◧ ✓812 ▤`); the words win room,
   the last glyph goes first.

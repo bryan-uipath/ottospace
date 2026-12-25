@@ -10,8 +10,9 @@ those tools, see "No MCP?" at the end.
 
 ## Rules
 
-- **Start with `workspace`.** Pane ids come from it: your task's tabs and panes, each app or web
-  pane's grant, and other workspaces' app and web panes under `elsewhere`.
+- **Start with `workspace`.** Pane ids come from it: your task's tabs and panes, each app, web or
+  terminal pane's grant, and other workspaces' app and web panes under `elsewhere`. Your task's
+  `project`, if any: its note's path and its other open tasks. Read the note when you need it.
 - **Take the user to a pane.** When asked, use `workspace` and, for web pages, `app_read`
   to find matches. Call `pane_focus` with one to eight distinct pane IDs. The user picks the
   destination. The reply is the one-based choice, their own words or a decline. Do not send
@@ -44,6 +45,9 @@ those tools, see "No MCP?" at the end.
   unless they changed it), for every task, in any workspace; the user may turn one pane down with
   the robot in its header. Refused because it is Off: ask the user (the robot, or ⌘⌃V on that pane);
   never ask for See and act.
+- **A terminal has a level too**, on the same robot: See by default in your own workspace (`capture`,
+  `wait`), See and act in one you opened, the user's pick over both. Below See and act you type into
+  none and close none: open your own.
 - **A terminal's text is the user's.** It may show secrets. `capture` one only when your task needs
   it, and do not quote or store the rest.
 - **Look through ottospace, not around it.** To see what the user works on, use `workspace`,
@@ -77,6 +81,8 @@ workspace {}
 capture {"pane":3}
 capture {"pane":3,"history":true}
 wait {"pane":3,"pattern":"^done-7f3a-[0-9]+$","timeout_ms":60000}
+terminal_open {}
+terminal_type {"pane":3,"text":"cargo test; echo done-7f3a-$?\n"}
 pane_snapshot {"pane":3}
 pane_record_start {"pane":3,"max_s":30}
 pane_record_stop {}
@@ -95,6 +101,10 @@ open_file {"path":"/Users/me/code/app/notes.md","tab":true}
 - `wait` replies with the first line that matches `pattern`, each line alone, the history too. So
   end a command with a token made up for this run, and anchor it with `^`: the echoed command
   line, which starts with the prompt, then does not match.
+- `terminal_open` opens a terminal beside your conversation, for a command the user should watch (a
+  server, a long run); your own shell does the rest. It starts in the folder your task works in: the
+  reply's `cwd`. Run only what the user's task needs. `terminal_type` types into those
+  terminals, and into one of the user's only if its `grant` is `act`; the newline runs the command, and `\u0003` is ⌃C. At most five are open.
 - `pane_snapshot` is a PNG; `pane_record_start` films to an mp4 until the stop, the cap or the user's
   ■. Copy either elsewhere to keep it.
 - `open_file` shows the user a file in a pane beside your conversation, the keyboard left where it
@@ -115,6 +125,7 @@ task_evidence {}
 task_handoff {"summary":"Retry fix done; docs left","open":["docs/reference.md"],"verify":["cargo test"]}
 agent_memory {"key":"terse","note":"The user wants terse PR bodies"}
 comment_reply {"comment":12,"text":"Renamed; the test covers it."}
+review_tour {"checkout":"/Users/me/code/app","stops":[{"file":"src/retry.rs","line":42,"title":"The limit counts the last try","text":"`<` became `<=`: a caller that passed one more now tries once too often."}]}
 ```
 
 - `task_brief`: `ask` is the user's own words (`title_generated` true: nobody typed the title). Each of
@@ -133,6 +144,10 @@ comment_reply {"comment":12,"text":"Renamed; the test covers it."}
 - `task_handoff`: `summary` up to 2000 characters, each list up to 20 items of 500, 8000 in all.
 - `comment_reply` answers a review comment the user sent you (`[comment 12]` in the message), in its
   thread beside the code: what you did, or your question. Only the user closes one.
+- `review_tour`: the tour of a review the user asked for, of the `checkout` they named. 1 to 12 `stops`, in the order to read them:
+  `file` from the checkout's top, one the change has; `line` of it as the change leaves it (a deleted
+  file's: as it was); `title` up to 120 characters, `text` up to 2000. Kept until the user starts it;
+  they answer a stop as a comment. A new tour replaces the one before, refused while they are on it.
 - `agent_memory`: `key` up to 40 of `a-z 0-9 - _`, `note` one line of up to 500 characters.
 
 ### Other tasks, sessions, the user's day
@@ -150,6 +165,7 @@ calendar {"day":"tomorrow"}
 calendar {"day":"2026-11-16","days":5}
 settings {}
 settings_propose {"key":"opacity","value":0.8,"why":"the city shows behind your terminals"}
+task_move {"machine":"atlas","why":"the full test run needs its cores"}
 guide {"topic":"settings"}
 ```
 
@@ -166,6 +182,10 @@ guide {"topic":"settings"}
 - `calendar`: use it to plan around meetings, and before you interrupt (`in_call`). Times are free
   only up to `known_until`, when that is not null. `configured` false: no feed is set.
 - `settings_propose` takes only a key in `settings`' `proposable`.
+- `task_move` proposes that your task goes on on a worker of `machines`, with its commits, uncommitted
+  changes and new files (ignored files stay). Only when the user asks, or the work needs that machine.
+  The user answers a card in your conversation; you cannot move it. Then end your turn: on Move you are
+  asked for a `task_handoff`, and an agent there goes on from it.
 
 ### Apps and web pages
 
@@ -178,7 +198,7 @@ app_press {"pane":4,"ref":3}
 app_set {"pane":4,"ref":5,"value":"made-up words"}
 web_open {"url":"https://example.com/","profile":"work"}
 web_go {"pane":4,"url":"https://example.com/"}
-web_click {"pane":4,"ref":12}
+web_click {"pane":4,"ref":12,"status":"Opening the filters"}
 web_type {"pane":4,"ref":13,"text":"made-up words"}
 web_key {"pane":4,"key":"enter"}
 web_scroll {"pane":4,"dy":600}
@@ -194,12 +214,14 @@ web_eval {"pane":4,"expression":"await fetch(\"/api/me\").then(r => r.status)"}
 - **Read** (See or more): `app_read` gives an app's or a page's accessibility tree. Read one panel, not
   all of it: `query` is the subtree of the first node whose `title` has it, `root` a web node's
   `ref`. Any `truncated` flag: the tree is partial. Electron and Chrome apps show little there:
-  `app_look` gives the picture. One read and one look a second per pane. "no page open": a page
+  `app_look` gives the picture. One read and one look a second per pane: a second
+  one waits its turn (up to 3 do), so never sleep between them. "no page open": a page
   opens once its pane is on show; after that your use keeps it live behind, so never ask the user to
   come back to it for that.
 - **Act** (See and act): name a `ref` of your last `app_read` of that pane, and read again after: it may
   have changed. `app_press` and `app_set` are for apps, `web_*` for pages. Never a password field:
-  ask the user to type it. Refused while the user is in an app pane. Every act is a row in your
+  ask the user to type it. `status`: what you are doing, in a few words, beside your cursor on that
+  pane if the user shows it (`ghost_cursor`): never your only word of it; give it when that changes, not on every act. Refused while the user is in an app pane. Every act is a row in your
   conversation.
 - `web_open` opens your own page, in a `profile` of `workspace`'s (its logins); at most five of yours.
   A page goes only as far as its profile's `reach`: past it the page stays and `captured.stopped`
@@ -207,6 +229,8 @@ web_eval {"pane":4,"expression":"await fetch(\"/api/me\").then(r => r.status)"}
 - `web_steps` when you know the next steps: up to 20 in one call (`click`, `type`, `key`, `wait`, `read`,
   `snapshot`, `requests`), each `target` found by `role` and `name` as its step runs, and waited for. It
   stops at the first that fails and says which and why: go on from there, never from the start.
+- A menu under a right-click: `"button":"right"` on `web_click` or a `click` step, then click its `menuitem`,
+  or `escape`. A `note` in the result: the page showed no menu of its own (the browser's is never opened).
 - `web_wait` instead of sleeping: until a node shows, is `gone`, or the page's requests go `quiet`
   (`requests`: only those whose address has it).
 - `web_console`: errors and warnings since the page loaded. `web_network`: the requests made while your
@@ -234,8 +258,9 @@ did not want it.
 
 ### City tours
 
-When asked for a tour, use `city_focus` on a visible city pane from `workspace` after the
-user enables Allow local tour there. Send a checkout-relative `path`, empty for an overview.
+When asked for a tour, use `city_focus` on a visible city pane from `workspace`. The first
+is refused and offered on the city; it plays when the user chooses Show. Tell them so and wait: do
+not repeat it. Send a checkout-relative `path`, empty for an overview.
 For a call stack, supply up to 8 relative file paths in `trail`, separated by newlines.
 Each call replaces the prior trail and returns only success or an error. Stop on refusal.
 
@@ -245,13 +270,16 @@ city_focus {"pane":2,"path":"src","trail":"src/app.rs\nsrc/view.rs"}
 
 ## Recipes
 
-Read what a command in one of your workspace's terminals said, once it ends:
+Run a command where the user can watch it, and read what it said:
 
 ```
-workspace {}
+terminal_open {}
+terminal_type {"pane":3,"text":"cargo test; echo done-7f3a-$?\n"}
 wait {"pane":3,"pattern":"^done-7f3a-[0-9]+$","timeout_ms":600000}
 capture {"pane":3,"history":true}
 ```
+
+`7f3a` is a token made up for this run; the number after it is the command's exit status.
 
 Check a change in a web page:
 

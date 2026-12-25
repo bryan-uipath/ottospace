@@ -12,17 +12,19 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, Bounds, BoxShadow, Context, Div, FontWeight, Hsla, IntoElement, KeyDownEvent, Keystroke, Pixels,
-    Window, black, canvas, div, point, prelude::*, px, rgb,
+    Window, canvas, div, point, prelude::*, px,
 };
 use ottospace_core::ax::{Frame, Labelled, Shortcut, Source, Target};
 use ottospace_core::hosts::Ask;
 use ottospace_core::marks::Field;
+use ottospace_core::model::city_card::CardStep;
 use ottospace_core::skills::Scope;
 use ottospace_core::sneak::{Sneak, SneakKey, sneak_key};
 use ottospace_core::sneak_place;
 use ottospace_core::tasks::Caller;
 use ottospace_core::{Action, Axis, Origin, PaneId, theme};
 
+use crate::look::rgb;
 use crate::{SECTIONS, SPLITS, Workspace, control};
 
 /// The mode's own shortcuts: ⌘; on the home row, and ⌘⌃G. Not ⌃G alone: that is BEL in a
@@ -61,11 +63,11 @@ pub fn chip() -> Div {
         .rounded_sm()
         .whitespace_nowrap()
         .bg(rgb(theme::SNEAK))
-        .text_color(rgb(theme::BACKGROUND))
+        .text_color(rgb(theme::ON_ACCENT))
         .text_xs()
         // The raised-panel shadow, scaled down for a chip.
         .shadow(vec![BoxShadow {
-            color: black().opacity(0.7),
+            color: crate::look::veil().opacity(0.7),
             offset: point(px(0.), px(2.)),
             blur_radius: px(6.),
             spread_radius: px(0.),
@@ -213,6 +215,7 @@ impl Workspace {
     /// ⌘; or ⌘⌃G: labels on the controls of the last painted frame, or out of the mode if it is on.
     pub(crate) fn toggle_sneak(&mut self, window: &Window, cx: &mut Context<Self>) {
         let targets = self.controls.targets();
+        self.drawer.labelled = self.drawn_card();
         self.dispatch(Action::Sneak { targets }, self.input, window, cx);
     }
 
@@ -256,6 +259,9 @@ impl Workspace {
                 // Enter only: if ⌘; / ⌘⌃G or another caller got here first, the mode stays on.
                 let enter = Action::SneakEnter { targets: this.controls.targets() };
                 let refused = this.model.refusal(&enter, Origin::Socket);
+                if this.model.sneak.is_none() {
+                    this.drawer.labelled = this.drawn_card();
+                }
                 this.dispatch(enter, Origin::Socket, window, cx);
                 this.sync_sneak(window, cx);
                 match this.model.sneak {
@@ -371,6 +377,9 @@ impl Workspace {
                 let section = SECTIONS.iter().find(|(_, _, label)| crate::rail_id(label) == format!("rail:{name}"));
                 section.map(|(section, ..)| Action::ToggleSection { section: *section })
             }
+            ("city-card", "open") => return self.city_card_talk(window, cx),
+            ("city-card", "close") => Some(Action::CityCard { step: CardStep::Close }),
+            ("done-undo", _) => number.map(|pane| Action::DoneBack { pane }),
             ("changes", "base") => {
                 return self.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesBase, true, window, cx);
             }
@@ -378,6 +387,11 @@ impl Workspace {
                 return self.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesPr, true, window, cx);
             }
             ("bar", "pin") => Some(Action::SidebarPin),
+            ("city", "read:tab") => return self.read_roof(crate::home::Floor::Main, window, cx),
+            ("city", read) if read.starts_with("read:") => {
+                let pane = read.trim_start_matches("read:").parse().ok();
+                return pane.into_iter().for_each(|pane| self.read_roof(crate::home::Floor::Pane(pane), window, cx));
+            }
             // Machines' buttons and a worker's row (`machine:0`) and its Remove: as their clicks.
             ("machines", "add" | "again") => Some(Action::MachinesPair),
             ("machines", "pair") => Some(Action::MachinesPairConfirm),
@@ -401,18 +415,26 @@ impl Workspace {
                 let on = !self.model.workers_reach.interfaces.contains(&interface);
                 Some(Action::MachinesReach { interface, on })
             }
-            // ⋯ as its click: the user's alone (Keep, anyone's: it removes nothing).
-            ("machine-more", _) if self.input != ottospace_core::Origin::User => return,
-            ("machine-more" | "machine-keep", _) => {
+            // ⋯ as its click: its menu, the keys on its first item.
+            ("machine-more", _) => {
                 let worker = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id);
-                self.workers.removing = worker.filter(|_| kind == "machine-more");
-                return cx.notify();
+                if let Some(id) = worker {
+                    self.open_row_menu(ottospace_core::row_menu::MenuOf::Machine(id), true, window, cx);
+                }
+                None
+            }
+            ("host-more", _) => {
+                let host = number.and_then(|at| self.model.hosts.all().nth(at as usize)).map(|h| h.id.clone());
+                if let Some(id) = host {
+                    self.open_row_menu(ottospace_core::row_menu::MenuOf::Host(id), true, window, cx);
+                }
+                None
             }
             ("machine" | "machine-remove", _) => {
                 let worker = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id);
                 worker.map(|worker| match kind {
                     "machine" => Action::MachineOpen { worker },
-                    _ => Action::WorkerRemove { worker },
+                    _ => Action::HostDo { ask: Ask::Remove(worker) },
                 })
             }
             ("host-list" | "host-new" | "host-create", _) => {
@@ -423,15 +445,16 @@ impl Workspace {
                     _ => Action::HostDo { ask: Ask::Create(provider) },
                 })
             }
-            ("host-cancel" | "host-keep", _) => Some(Action::HostAsk { ask: None }),
-            ("host-ask" | "host-connect" | "host-more" | "host-delete" | "host-sign-in" | "host-clone", _) => {
+            ("host-cancel" | "host-keep" | "machine-keep", _) => Some(Action::HostAsk { ask: None }),
+            ("host-ask" | "host-connect" | "host-delete" | "host-sign-in" | "host-clone" | "host-access", _) => {
                 let host = number.and_then(|at| self.model.hosts.all().nth(at as usize)).map(|h| h.id.clone());
                 host.and_then(|host| {
                     Some(match kind {
                         "host-ask" => Action::HostAsk { ask: Some(Ask::Connect(host)) },
-                        "host-more" => Action::HostAsk { ask: Some(Ask::Delete(host)) },
                         "host-sign-in" => Action::HostSignIn { login: self.model.host_login(&host)?, host },
                         "host-clone" => Action::HostClone { host },
+                        // The question its row shows.
+                        "host-access" => Action::HostDo { ask: self.model.hosts.asked.clone()? },
                         "host-delete" => Action::HostDo { ask: Ask::Delete(host) },
                         _ => Action::HostDo { ask: Ask::Connect(host) },
                     })
@@ -451,18 +474,20 @@ impl Workspace {
                     Action::TaskCard { id, ticket: ticket.filter(|_| at < ottospace_core::tasks::PENDING_LINES) }
                 })
             }
-            // A toast card's ×, its offer and Done's New task here, `<n>:close`: the core takes each from the user alone.
+            // A toast card's ×, its offer, a settings problem's Dispatch and Done's New task here, `<n>:close`: the core takes each from the user alone.
             ("toast", _) => {
                 let (at, what) = name.split_once(':').unwrap_or((name, ""));
                 let card = at.parse::<usize>().ok().and_then(|at| self.notice_stack().0.into_iter().nth(at));
                 match (card, what) {
                     (Some(card), "close") => self.dismiss_card(&card, window, cx),
                     (Some(card), "new-task") if self.offers_new_task(&card) => self.new_task_here(window, cx),
+                    (Some(card), "dispatch") => self.dispatch_settings(&card, window, cx),
                     (Some(card), "offer") => {
                         if let Some((offer, _)) = self.notice_offer(&card) {
                             self.take_notice_offer(&card, offer, window, cx);
                         }
                     }
+                    _ if name == "more" => self.show_notices(false, window, cx),
                     _ => {}
                 }
                 None
@@ -523,10 +548,10 @@ impl Workspace {
             }
             ("repo-terminal", _) => Some(Action::OpenRepo { path: name.into(), axis: Axis::Right }),
             // The one verb, as a click: the user's starts the conversation, a client's shows the tabs.
-            ("task" | "home-row" | "home-node", _) if self.input == ottospace_core::Origin::User => {
+            ("task" | "home-row" | "home-node" | "project-task", _) if self.input == ottospace_core::Origin::User => {
                 number.map(|id| Action::TaskTalk { id })
             }
-            ("task" | "home-row" | "home-node", _) => number.map(|id| Action::TaskGo { id: Some(id) }),
+            ("task" | "home-row" | "home-node" | "project-task", _) => number.map(|id| Action::TaskGo { id: Some(id) }),
             ("space", _) => name.parse().ok().map(|index| Action::SpaceClick { index }),
             ("agent-chip", _) => self.model.agent_chip().map(|chip| chip.click()),
             ("space-hide", _) => {
@@ -585,6 +610,11 @@ impl Workspace {
                 }
                 None
             }
+            // Its `diff`, by its row's place: what changed since armed.
+            ("routine-diff", _) => {
+                let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
+                drawn.flatten().map(|name| Action::RoutineDiff { name })
+            }
             // Its `notes`, by its row's place: its memory opens.
             ("routine-notes", _) => {
                 let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
@@ -606,16 +636,18 @@ impl Workspace {
             ("viewer-tab", _) => name.split_once(':').and_then(|(pane, tab)| {
                 Some(Action::ViewerTab { pane: Some(pane.parse().ok()?), memory: Some(tab == "memory") })
             }),
-            // A Projects row, by its place: its note opens.
-            ("projects-row", _) => {
-                let path = name
-                    .parse::<usize>()
-                    .ok()
-                    .and_then(|at| self.model.projects.ordered().get(at).map(|p| p.path.clone()));
-                if let Some(path) = path {
-                    self.open_project(path, false, window, cx);
+            // A Projects row, by its place: it unfolds; its note opens; its + is the new-task box.
+            ("projects-row" | "project-note" | "project-new", _) => {
+                let path = name.parse().ok().and_then(|at| self.project_at(at)).map(|project| project.path.clone());
+                match (kind, path) {
+                    ("projects-row", Some(path)) => Some(self.project_click(path, false)),
+                    ("project-note", Some(path)) => Some(Action::ProjectOpen { path, axis: Axis::Right }),
+                    (_, Some(path)) => {
+                        self.project_new_task(path, window, cx);
+                        None
+                    }
+                    _ => None,
                 }
-                None
             }
             // `project:` with no name is the group of no project.
             ("project" | "project-done", _) => {
@@ -629,6 +661,10 @@ impl Workspace {
                 Some(Action::RoutineGroupFold { repo: Some(name.to_string()).filter(|n| !n.is_empty()) })
             }
             // A Skills scope's heading: `workspace` or `global`.
+            ("project-group", _) => {
+                let group = ottospace_core::projects::Group::ALL.into_iter().find(|group| group.name() == name);
+                group.map(|group| Action::ProjectGroupFold { group })
+            }
             ("skill-group", "workspace") => Some(Action::SkillGroupFold { scope: Scope::Workspace }),
             ("skill-group", _) => Some(Action::SkillGroupFold { scope: Scope::Global }),
             ("task-heading", _) => {
@@ -671,7 +707,7 @@ impl Workspace {
                 self.new_task(window, cx);
                 None
             }
-            // The right bar, the tool strip and the way back: `draft:add`, `draft:edit:2`.
+            // The tool strip and the way back: `draft:undo`, `draft:back`.
             ("draft", _) => {
                 self.click_capture(name, window, cx);
                 None
@@ -721,13 +757,33 @@ impl Workspace {
             ("explorer-ignored", _) => name.parse().ok().map(|pane| Action::ExplorerIgnored { pane }),
             // A stopped page's Reload (`page-reload:talk`, `page-reload:3`).
             ("page-reload", _) => {
+                if name == "box" {
+                    self.box_page_reload(cx);
+                }
                 let pane = if name == "talk" { Some(None) } else { name.parse().ok().map(Some) };
                 if let Some(pane) = pane {
                     self.page_reload_press(pane, window, cx);
                 }
                 None
             }
+            ("chromium-relaunch", _) => {
+                self.relaunch(window, cx);
+                None
+            }
             ("viewer-browser", _) => number.map(|pane| Action::WebPopOut { pane }),
+            // A breadcrumb's list (`crumb:3:1`), the keys in it.
+            ("crumb", _) => {
+                if let Some((pane, at)) =
+                    name.split_once(':').and_then(|(p, at)| Some((p.parse().ok()?, at.parse().ok()?)))
+                {
+                    self.open_row_menu(ottospace_core::row_menu::MenuOf::Crumb(pane, at), true, window, cx);
+                }
+                None
+            }
+            // A moved block's label in a diff (`diff-moved:3:12`).
+            ("diff-moved", _) => name
+                .split_once(':')
+                .and_then(|(pane, at)| Some(Action::DiffMoved { pane: pane.parse().ok()?, at: at.parse().ok()? })),
             // A review list's row (`review-row:3:2`).
             ("review-row", _) => name
                 .split_once(':')

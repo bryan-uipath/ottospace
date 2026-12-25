@@ -6,13 +6,14 @@ use std::hash::{BuildHasher, Hasher};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use gpui::{AnyView, ClickEvent, Context, Div, KeyDownEvent, Stateful, Window, div, prelude::*, px, rgb};
+use gpui::{AnyView, ClickEvent, Context, Div, KeyDownEvent, Stateful, Window, div, prelude::*, px};
 use ottospace_core::marks::{self, Field, MarkId, MarkInput, MarkOf, MarkRef, MarkRow, Need, Pick};
 use ottospace_core::settings::Installed;
 use ottospace_core::tasks::Moved;
 use ottospace_core::{Action, Axis, Kind, Origin, PaneId, theme};
 use ottospace_mac::{ax, capture, icon};
 
+use crate::look::rgb;
 use crate::{Hosted, Tooltip, Workspace, config, list_button, rect, window_managed};
 
 /// An app window the core asked for (`Effect::HostWindow`).
@@ -64,7 +65,7 @@ fn lettered(event: &KeyDownEvent) -> Option<String> {
 }
 
 /// A small control at the end of a mark's row: dim until the pointer is on the row.
-fn row_button(id: (&'static str, usize), group: &str, label: &'static str, hover: u32) -> Stateful<Div> {
+fn row_button(id: (&'static str, usize), group: &str, label: &'static str, hover: theme::Token) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
@@ -544,7 +545,7 @@ impl Workspace {
                     this.remove_mark(id, window, cx);
                 }));
             // A dot while its pane or tab is open; the same room when it is not, so rows line up.
-            let dot = div().flex_none().size(px(6.)).rounded_full().when(row.open, |d| d.bg(rgb(theme::PICK)));
+            let dot = div().flex_none().size(px(6.)).rounded_full().when(row.open, |d| d.bg(rgb(theme::DONE)));
             let line = div()
                 .w_full()
                 .flex()

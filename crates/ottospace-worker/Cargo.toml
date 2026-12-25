@@ -24,6 +24,7 @@ doc = false
 ottospace-agents = { path = "../ottospace-agents" }
 ottospace-core = { path = "../ottospace-core" }
 ottospace-link = { path = "../ottospace-link" }
+ottospace-moves = { path = "../ottospace-moves" }
 ottospace-worker-core = { path = "../ottospace-worker-core" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1"
@@ -42,6 +43,7 @@ security-framework = { version = "3", features = ["OSX_10_15"] }
 # session (the lock), vitals, the system's generator, the Run value (start at login). Already in the lock file.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
+    "Wdk_System_SystemInformation",
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",
@@ -54,4 +56,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_StationsAndDesktops",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
 ] }
+
+[dev-dependencies]
+# A pack in the link's JSON.
+base64 = "0.23"

@@ -2,13 +2,14 @@
 //! conversation, inside the drawer, and the composer's "btw" control. Answers are what a model
 //! wrote: drawn as a reply is, never in the state. The core decides; this draws.
 
-use gpui::{AnyElement, Context, Div, MouseButton, Stateful, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, Div, MouseButton, Stateful, div, prelude::*, px};
 use ottospace_core::model::btw::{Btw, Reply};
 use ottospace_core::talk::Subject;
 use ottospace_core::{Action, theme};
 
 use crate::Workspace;
 use crate::conversation::Links;
+use crate::look::rgb;
 use crate::markdown;
 
 /// The column's width: the drawer widens by it while it shows.
@@ -35,16 +36,6 @@ impl Workspace {
     /// The btw column is drawn: open, and the conversation shows (not the editor).
     pub(crate) fn btw_drawn(&self) -> bool {
         self.model.shown_btw().is_some() && !self.model.editor_shown()
-    }
-
-    /// The composer's "btw": only where the conversation offers one and its column is closed.
-    pub(crate) fn btw_button(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let open = self.model.chat(subject).is_some_and(|chat| chat.btw.is_some());
-        (self.model.btw_offered(subject) && !open).then(|| {
-            self.talk_button("chat-btw", "btw", "Ask on the side · ⌘⇧K").on_click(
-                cx.listener(|this, _, window, cx| drop(this.dispatch(Action::BtwOpen, this.input, window, cx))),
-            )
-        })
     }
 
     /// The btw column of the shown conversation, if open: its header, the thread, its input.
@@ -148,10 +139,6 @@ impl Workspace {
             .child(self.render_field_of("btw", placeholder, cx))
             // Before the field's own press, so the press lands in this field, not the composer.
             .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-                // The keys leave the transcript: Esc and ⌘A are the input's.
-                if let Some(subject) = this.model.shown_chat().map(|chat| chat.subject.clone()) {
-                    this.transcript_leave(&subject);
-                }
                 this.dispatch(Action::Leave, this.input, window, cx);
                 this.dispatch(Action::BtwKeys { on: true }, this.input, window, cx);
             }))

@@ -96,6 +96,17 @@ impl Kind {
         }
     }
 
+    /// How long its card shows before it goes by itself (`Clocks`), in ms. None: until dismissed,
+    /// mended or over; an Undo's time is its offer's (`Model::undo_left`).
+    pub fn lasts(self) -> Option<u64> {
+        match (self, self.level()) {
+            (Kind::Undo, _) => None,
+            (_, Level::Info) => Some(INFO_MS),
+            (_, Level::Warning) => Some(WARNING_MS),
+            (_, Level::Meeting | Level::Error) => None,
+        }
+    }
+
     /// It is held in a slot, emptied on a dismissal: said again, it shows again. The others (the
     /// settings' line, what was found at start) stay as they are until fixed, so the core
     /// remembers them as dismissed (`Model::notice_hidden`). A meeting is held by the calendar:
@@ -165,6 +176,136 @@ impl Notice {
     }
 }
 
+/// How long information and a warning show (`Kind::lasts`).
+pub const INFO_MS: u64 = 15_000;
+pub const WARNING_MS: u64 = 30_000;
+/// How often a card's bar is drawn again while its time runs: steps, not every frame.
+pub const BAR_MS: u64 = 250;
+/// The most time one look takes off a card: a loop that slept or stalled ends none unseen.
+const LOOK_MS: u64 = 1_000;
+
+/// A live notice, and which saying of it this is: the same words said again are a new one.
+pub type Said = (Notice, u64);
+
+/// Whether `a` and `b` are one saying. A meeting's line ages: it is one while it is that meeting's.
+fn one(a: &Said, b: &Said) -> bool {
+    a == b || (a.0.kind == Kind::Meeting && b.0.kind == Kind::Meeting && a.1 == b.1)
+}
+
+/// Most notices the log keeps, and most characters of one its menu says.
+pub const LOG_MOST: usize = 50;
+const LOG_LINE: usize = 90;
+/// Why a client may not read the log: it holds paths and meetings' titles.
+pub const LOG_USERS: &str = "the notices said before are the user's to read";
+/// Why only the shell adds to it.
+pub const LOG_SHELLS: &str = "only ottospace says what its toast showed";
+
+/// A notice the toast had, and when (ms since 1970). `n`: its own number, never used again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Past {
+    pub n: u32,
+    pub at: u64,
+    pub notice: Notice,
+}
+
+/// The notices the toast had, dismissed and replaced ones too, until ottospace quits. Never in the state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Log {
+    past: std::collections::VecDeque<Past>,
+    said: u32,
+    /// What the open menu lists, kept whole: a notice that comes meanwhile moves no row and drops none.
+    listed: Vec<Past>,
+}
+
+impl Log {
+    pub(crate) fn add(&mut self, notice: Notice, at: u64) {
+        // Said again and again (a key held down): one entry, at its last time. Two Undos are two things done.
+        let again = |last: &&mut Past| last.notice == notice && notice.kind != Kind::Undo;
+        if let Some(last) = self.past.front_mut().filter(again) {
+            last.at = at;
+            return;
+        }
+        self.said += 1;
+        self.past.push_front(Past { n: self.said, at, notice });
+        self.past.truncate(LOG_MOST);
+    }
+
+    /// Newest first.
+    pub fn past(&self) -> impl Iterator<Item = &Past> {
+        self.past.iter()
+    }
+
+    pub fn get(&self, n: u32) -> Option<&Past> {
+        self.listed.iter().chain(&self.past).find(|past| past.n == n)
+    }
+
+    /// The menu opens: it lists what there is now.
+    pub(crate) fn list(&mut self) {
+        self.listed = self.past.iter().cloned().collect();
+    }
+
+    pub(crate) fn listed(&self) -> impl Iterator<Item = u32> {
+        self.listed.iter().map(|past| past.n)
+    }
+}
+
+impl Past {
+    /// Its row: `09:41  No repository in /tmp`, cut; a click copies all of it.
+    pub(crate) fn line(&self, zone: &crate::later::Zone) -> String {
+        let at = crate::calendar::clock(self.at, zone.at(self.at));
+        format!("{at}  {}", crate::ax::truncate(&self.notice.text, LOG_LINE))
+    }
+}
+
+/// The time each card has left. It runs only while the card can be read: on show, not pointed
+/// at, ottospace in front.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Clocks {
+    seen: Vec<Said>,
+    /// Each with the time left, and whether it ran at the last look.
+    left: Vec<(Said, u64, bool)>,
+    at: u64,
+}
+
+impl Clocks {
+    /// Those of `live` that came since this was last asked, to be logged.
+    pub fn came(&mut self, live: &[Said]) -> Vec<Notice> {
+        let new = live.iter().filter(|said| !self.seen.iter().any(|seen| one(seen, said)));
+        let came = new.map(|said| said.0.clone()).collect();
+        self.seen = live.to_vec();
+        came
+    }
+
+    /// A look at `now` (a clock that only goes on): `live` are the notices there are, `runs` whether
+    /// a card's time runs. Those whose time is up, to be taken off.
+    pub fn look(&mut self, live: &[Said], runs: impl Fn(&Notice) -> bool, now: u64) -> Vec<Notice> {
+        let passed = now.saturating_sub(self.at).min(LOOK_MS);
+        self.at = now;
+        self.left.retain(|(said, ..)| live.contains(said));
+        for (said, left, ran) in &mut self.left {
+            // Only between two looks that both found it running: the time away is not taken off at the return.
+            let run = runs(&said.0);
+            if std::mem::replace(ran, run) && run {
+                *left = left.saturating_sub(passed);
+            }
+        }
+        for said in live {
+            if let Some(lasts) = said.0.kind.lasts()
+                && !self.left.iter().any(|(held, ..)| held == said)
+            {
+                self.left.push((said.clone(), lasts, runs(&said.0)));
+            }
+        }
+        self.left.iter().filter(|(_, left, _)| *left == 0).map(|(said, ..)| said.0.clone()).collect()
+    }
+
+    /// How much of `notice`'s time is left, 1 to 0. None: it does not go by itself.
+    pub fn left(&self, notice: &Notice) -> Option<f32> {
+        let (_, left, _) = self.left.iter().find(|((held, _), ..)| held == notice)?;
+        Some(*left as f32 / notice.kind.lasts()? as f32)
+    }
+}
+
 /// The notice on top (the toast's first card, what Esc dismisses) of `live` (newest and most pressing first, as the shell lists
 /// them): the first of the highest level, so an error is not replaced by information. One the
 /// user dismissed (`hidden`) is not shown again while it says the same.
@@ -221,6 +362,8 @@ pub fn said(refused: bool, broke: bool, by: Origin) -> Kind {
 pub struct Held {
     pub said: Option<Notice>,
     pub by: Option<Origin>,
+    /// How many lines it has taken: the same words said again are another.
+    pub count: u64,
 }
 
 impl Held {
@@ -233,7 +376,8 @@ impl Held {
             Some(notice) => on_bar(notice.kind, by) && replaces(by, held_by),
             None => by != Origin::Socket || held_by.is_none_or(|held_by| held_by == by),
         };
-        if takes { Held { said: now, by: Some(by) } } else { self.clone() }
+        let count = self.count + u64::from(now.is_some());
+        if takes { Held { said: now, by: Some(by), count } } else { self.clone() }
     }
 }
 
@@ -344,35 +488,145 @@ mod tests {
     fn a_refusal_of_another_sender_leaves_the_bar_as_it_was() {
         use Origin::*;
         let line = |kind, text: &str| Some(Notice { kind, text: text.into() });
-        let held = |said: &Option<Notice>, by| Held { said: said.clone(), by: Some(by) };
+        // Its count is `the_same_words_said_again_are_another_line`'s.
+        let held = |said: &Option<Notice>, by| Held { said: said.clone(), by: Some(by), count: 0 };
+        let line_of = |held: Held| Held { count: 0, ..held };
         let (refused, failed) =
             (line(Kind::Refused, "only the user renames a workspace"), line(Kind::Failed, "no shell"));
         let users = line(Kind::Refused, "No repository in /tmp");
         // An empty bar stays empty, and so closed: nothing under the top row moves.
         for by in [Socket, System] {
-            assert_eq!(Held::default().after(refused.clone(), by), Held::default(), "{by:?}");
+            assert_eq!(line_of(Held::default().after(refused.clone(), by)), Held::default(), "{by:?}");
         }
         // What stands, whoever said it, is neither covered nor cleared by the refusal.
         for stands in [held(&users, User), held(&failed, System), held(&failed, Socket)] {
-            assert_eq!(stands.after(refused.clone(), Socket), stands);
-            assert_eq!(stands.after(refused.clone(), System), stands);
+            assert_eq!(line_of(stands.after(refused.clone(), Socket)), stands);
+            assert_eq!(line_of(stands.after(refused.clone(), System)), stands);
         }
         // The user's own refusal shows, also over a client's failure.
-        assert_eq!(Held::default().after(users.clone(), User), held(&users, User));
-        assert_eq!(held(&failed, Socket).after(users.clone(), User), held(&users, User));
+        assert_eq!(line_of(Held::default().after(users.clone(), User)), held(&users, User));
+        assert_eq!(line_of(held(&failed, Socket).after(users.clone(), User)), held(&users, User));
         // The app's failure shows whoever's step found it, but a client's never over the user's.
-        assert_eq!(Held::default().after(failed.clone(), Socket), held(&failed, Socket));
-        assert_eq!(held(&failed, System).after(failed.clone(), Socket), held(&failed, Socket));
-        assert_eq!(held(&users, User).after(failed.clone(), Socket), held(&users, User));
-        assert_eq!(held(&users, User).after(failed.clone(), System), held(&failed, System));
+        assert_eq!(line_of(Held::default().after(failed.clone(), Socket)), held(&failed, Socket));
+        assert_eq!(line_of(held(&failed, System).after(failed.clone(), Socket)), held(&failed, Socket));
+        assert_eq!(line_of(held(&users, User).after(failed.clone(), Socket)), held(&users, User));
+        assert_eq!(line_of(held(&users, User).after(failed.clone(), System)), held(&failed, System));
         // Nor does a client's step clear the user's or the system's: only a client's.
-        assert_eq!(held(&users, User).after(None, Socket), held(&users, User));
-        assert_eq!(held(&failed, System).after(None, Socket), held(&failed, System));
-        assert_eq!(held(&failed, Socket).after(None, Socket), held(&None, Socket));
-        assert_eq!(held(&failed, Socket).after(None, System), held(&None, System));
-        assert_eq!(held(&users, User).after(None, User), held(&None, User));
+        assert_eq!(line_of(held(&users, User).after(None, Socket)), held(&users, User));
+        assert_eq!(line_of(held(&failed, System).after(None, Socket)), held(&failed, System));
+        assert_eq!(line_of(held(&failed, Socket).after(None, Socket)), held(&None, Socket));
+        assert_eq!(line_of(held(&failed, Socket).after(None, System)), held(&None, System));
+        assert_eq!(line_of(held(&users, User).after(None, User)), held(&None, User));
         // The user's line once cleared, a client's failure shows.
-        assert_eq!(held(&None, User).after(failed.clone(), Socket), held(&failed, Socket));
+        assert_eq!(line_of(held(&None, User).after(failed.clone(), Socket)), held(&failed, Socket));
+    }
+
+    #[test]
+    fn the_same_words_said_again_are_another_line() {
+        let line = Some(Notice { kind: Kind::Refused, text: "No repository in /tmp".into() });
+        let once = Held::default().after(line.clone(), Origin::User);
+        let again = once.after(line.clone(), Origin::User);
+        assert_eq!((once.count, again.count), (1, 2));
+        // A client's refusal is not taken, so the user's card keeps its time.
+        assert_eq!(again.after(line, Origin::Socket), again);
+    }
+
+    #[test]
+    fn information_and_warnings_run_out_and_errors_meetings_and_undos_do_not() {
+        use Kind::*;
+        for kind in [Told, SettingsRestart, Editor] {
+            assert_eq!(kind.lasts(), Some(INFO_MS), "{kind:?}");
+        }
+        for kind in [Refused, Keys] {
+            assert_eq!(kind.lasts(), Some(WARNING_MS), "{kind:?}");
+        }
+        for kind in [Failed, Unsaved, SettingsProblem, Start, Meeting, Undo] {
+            assert_eq!(kind.lasts(), None, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_cards_time_runs_only_while_it_can_be_read() {
+        let said = |kind, text: &str, n| (Notice { kind, text: text.into() }, n);
+        let (told, failed) = (said(Kind::Told, "Made app-fix", 1), said(Kind::Failed, "no shell", 1));
+        let live = [told.clone(), failed.clone()];
+        let mut clocks = Clocks::default();
+        assert!(clocks.look(&live, |_| true, 50_000).is_empty());
+        assert_eq!((clocks.left(&told.0), clocks.left(&failed.0)), (Some(1.), None));
+        // Paused (pointed at, or another app in front): nothing goes, however long.
+        for s in 1..=60 {
+            assert!(clocks.look(&live, |_| false, 50_000 + s * 1_000).is_empty());
+        }
+        assert_eq!(clocks.left(&told.0), Some(1.));
+        // Back just before a look: the time away is not taken off.
+        assert!(clocks.look(&live, |_| true, 110_000).is_empty());
+        assert_eq!(clocks.left(&told.0), Some(1.));
+        // Running: down to nothing in its time, then it is up. The error stays.
+        for s in 1..15 {
+            assert!(clocks.look(&live, |_| true, 110_000 + s * 1_000).is_empty(), "{s}");
+        }
+        assert!((clocks.left(&told.0).unwrap() - 1. / 15.).abs() < 0.001);
+        assert_eq!(clocks.look(&live, |_| true, 125_000), [told.0.clone()]);
+        // Gone, then the same words again: a whole time anew.
+        assert!(clocks.look(std::slice::from_ref(&failed), |_| true, 125_100).is_empty());
+        let again = said(Kind::Told, "Made app-fix", 2);
+        assert!(clocks.look(std::slice::from_ref(&again), |_| true, 125_200).is_empty());
+        assert_eq!(clocks.left(&again.0), Some(1.));
+    }
+
+    #[test]
+    fn a_loop_that_slept_takes_one_look_off_a_card_and_said_again_it_starts_anew() {
+        let said = |n| [(Notice { kind: Kind::Refused, text: "No repository in /tmp".into() }, n)];
+        let mut clocks = Clocks::default();
+        clocks.look(&said(1), |_| true, 0);
+        assert!(clocks.look(&said(1), |_| true, 3_600_000).is_empty(), "asleep for an hour");
+        assert_eq!(clocks.left(&said(1)[0].0), Some(29. / 30.));
+        clocks.look(&said(2), |_| true, 3_600_250);
+        assert_eq!(clocks.left(&said(2)[0].0), Some(1.));
+    }
+
+    #[test]
+    fn each_saying_comes_once_and_an_ageing_meeting_is_one() {
+        let said = |kind, text: &str, n| (Notice { kind, text: text.into() }, n);
+        let mut clocks = Clocks::default();
+        let mut came = |live: &[Said]| clocks.came(live).len();
+        let error = said(Kind::Failed, "no shell", 1);
+        assert_eq!((came(&[error.clone()]), came(&[error])), (1, 0));
+        assert_eq!(came(&[said(Kind::Failed, "no shell", 2)]), 1, "said again");
+        // The same meeting a minute on; then another.
+        assert_eq!(came(&[said(Kind::Meeting, "Meeting: Sync · just started", 7)]), 1);
+        assert_eq!(came(&[said(Kind::Meeting, "Meeting: Sync · started 1m ago", 7)]), 0);
+        assert_eq!(came(&[said(Kind::Meeting, "Meeting: Sync · just started", 8)]), 1);
+    }
+
+    #[test]
+    fn the_log_keeps_the_last_newest_first_and_an_open_menu_keeps_its_rows() {
+        let mut log = Log::default();
+        for n in 0..LOG_MOST as u64 + 5 {
+            log.add(Notice { kind: Kind::Told, text: format!("step {n}") }, n);
+        }
+        assert_eq!((log.past().count(), log.past().next().map(|past| past.at)), (LOG_MOST, Some(LOG_MOST as u64 + 4)));
+        log.list();
+        let listed: Vec<u32> = log.listed().collect();
+        log.add(Notice { kind: Kind::Told, text: "one more".into() }, 100);
+        // The oldest went for it; no other row moved.
+        assert_eq!(log.listed().collect::<Vec<_>>(), listed);
+        // The row the log dropped meanwhile is still whole in the menu.
+        let oldest = log.get(listed[LOG_MOST - 1]).map(|past| past.notice.text.clone());
+        assert_eq!(oldest.as_deref(), Some("step 5"));
+    }
+
+    #[test]
+    fn the_log_keeps_a_held_keys_line_once_and_two_undos_apart() {
+        let mut log = Log::default();
+        for at in 0..60 {
+            log.add(Notice { kind: Kind::Refused, text: "Not found".into() }, at);
+        }
+        assert_eq!(log.past().map(|past| past.at).collect::<Vec<_>>(), [59]);
+        for at in [100, 200] {
+            log.add(Notice { kind: Kind::Undo, text: "Workspace closed".into() }, at);
+        }
+        assert_eq!(log.past().map(|past| past.at).collect::<Vec<_>>(), [200, 100, 59]);
     }
 
     #[test]

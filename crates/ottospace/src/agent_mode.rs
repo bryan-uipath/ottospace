@@ -10,13 +10,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 
-use gpui::{AnyElement, AnyView, Context, MouseDownEvent, Window, actions, div, prelude::*, px, rgb, svg};
-use ottospace_core::agent_mode::{self, AppUse, Level, WebReach, menu_key};
+use gpui::{AnyElement, AnyView, Context, MouseDownEvent, Window, actions, div, prelude::*, px, svg};
+use ottospace_core::agent_mode::{self, AppUse, Level, Turn, WebReach, menu_key};
 use ottospace_core::ax::{Frame, Limits, Pick, Tree};
 use ottospace_core::features::Feature;
 use ottospace_core::tasks::{Caller, TaskId};
+use ottospace_core::web_steps::Button;
 use ottospace_core::{Action, Origin, PaneId, theme};
 
+use crate::look::rgb;
 use crate::pass::Pass;
 use crate::{Tooltip, Workspace, control, dialog, now_ms, rect};
 
@@ -31,7 +33,7 @@ const LOOK_MOST: usize = 1600;
 /// What a task does on its web page, at See and act (`web_click`, `web_type`, …).
 pub(crate) enum WebAct {
     /// A click in the middle of a node of the page's tree, by its `ref`.
-    Click(u64),
+    Click(u64, Button),
     /// Text typed into a field, by its `ref`. `replace`: in place of what it holds. `shown`: only one
     /// that has the keys already or has nothing drawn over it (a loading page's cover).
     Type { node: u64, text: String, replace: bool, shown: bool },
@@ -49,7 +51,7 @@ const SCROLL_MOST: i32 = 5000;
 impl WebAct {
     fn used(&self) -> AppUse {
         match self {
-            WebAct::Click(_) => AppUse::Click,
+            WebAct::Click(..) => AppUse::Click,
             WebAct::Type { .. } => AppUse::Type,
             WebAct::Key(_) => AppUse::Key,
             WebAct::Scroll(_) => AppUse::Scroll,
@@ -57,10 +59,22 @@ impl WebAct {
         }
     }
 
+    fn right(&self) -> bool {
+        matches!(self, WebAct::Click(_, Button::Right))
+    }
+
+    /// What it types, for its ghost cursor's tag.
+    fn text(&self) -> Option<String> {
+        match self {
+            WebAct::Type { text, .. } => Some(text.clone()),
+            _ => None,
+        }
+    }
+
     /// What its reply says it did.
     fn done(&self) -> &'static str {
         match self {
-            WebAct::Click(_) => "click",
+            WebAct::Click(..) => "click",
             WebAct::Type { .. } => "type",
             WebAct::Key(_) => "key",
             WebAct::Scroll(_) => "scroll",
@@ -119,6 +133,9 @@ impl<T: Into<String>> From<T> for Undone {
 /// How a DevTools step the page did not do starts its error.
 const PAGE_FAILED: &str = "the page did not do";
 const INSPECTED: &str = "this page's DevTools is open: run it in their Console";
+/// A right-click the page did not take, and how long Chromium's ask for a menu is waited for.
+const NO_MENU: &str = "the page showed no menu of its own; the browser's menu is never opened for an agent";
+const MENU_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
 const NO_PAGE: &str = "no page open in this pane: it opens once on show";
 const GONE: &str = "agent mode is no longer See and act on this pane";
 /// How long a web page's DevTools answer is waited for.
@@ -173,6 +190,9 @@ pub(crate) struct Looks {
     refs: HashMap<(PaneId, TaskId), ((i32, u32), Vec<agent_mode::AppTarget>)>,
     next_ref: u64,
     acting: HashMap<PaneId, Acting>,
+    /// The reads and looks that wait their turn, each with its ticket, in the order asked.
+    line: Vec<(PaneId, AppUse, u64)>,
+    next_ticket: u64,
 }
 
 /// An act in flight on a pane: on that window, while `gate` is open. Closed once the user takes
@@ -185,7 +205,7 @@ struct Acting {
 impl Default for Looks {
     fn default() -> Self {
         let (folders, refs, acting) = (HashMap::new(), HashMap::new(), HashMap::new());
-        Self { folders, robot: None, refs, next_ref: 1, acting }
+        Self { folders, robot: None, refs, next_ref: 1, acting, line: Vec::new(), next_ticket: 0 }
     }
 }
 
@@ -199,8 +219,16 @@ fn item_control(index: usize) -> String {
 }
 
 /// What the robot says on hover, at a level.
-fn tip(level: Level) -> String {
+fn tip(level: Level, terminal: bool, picked: bool) -> String {
     match level {
+        Level::Act if terminal && !picked => {
+            format!("Tasks of this workspace can read this terminal. {}", agent_mode::ACT_OPENER)
+        }
+        Level::Off if terminal => "Off: no agent reads this terminal".into(),
+        Level::See if terminal => "Tasks of this workspace can read this terminal".into(),
+        Level::Act if terminal => {
+            format!("Tasks of this workspace can read this terminal. {}", agent_mode::ACT_TERMINAL)
+        }
         Level::Off => "Agent mode off: no task can see this window".into(),
         Level::See => "Every task can see this window".into(),
         Level::Act => format!("Every task can see this window. {}", agent_mode::ACT_APP),
@@ -258,7 +286,7 @@ fn picked(
     (Some((pick, limits)), (None, None))
 }
 
-fn colour(level: Level) -> u32 {
+fn colour(level: Level) -> theme::Token {
     match level {
         Level::Off => theme::MUTED,
         Level::See => theme::AGENT_SEE,
@@ -267,13 +295,15 @@ fn colour(level: Level) -> u32 {
 }
 
 impl Workspace {
-    /// The robot in an app pane's header: the glyph, the level's word and a caret, in the level's
-    /// colour. None on any other pane.
+    /// The robot in an app, web or terminal pane's header: the glyph, the level's word and a caret, in
+    /// the level's colour; on a terminal at its default See, the glyph alone, dimmed. None on any other pane.
     pub(crate) fn agent_header(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {
         let grant = self.model.agent.panes.get(&pane).copied()?;
-        let (shown, colour) = (grant.level, colour(grant.level));
+        let quiet = grant.level == Level::See && self.agent_header_line(pane).is_none();
+        let (shown, colour) = (grant.level, if quiet { theme::MUTED } else { colour(grant.level) });
         let open = self.model.agent.menu.is_some_and(|menu| menu.pane == pane);
-        let tip = tip(shown);
+        let picked = self.model.agent.chosen.contains_key(&pane);
+        let tip = tip(shown, self.terminals.contains_key(&pane), picked);
         let robot = div()
             .id(("agent", pane as usize))
             .relative()
@@ -291,7 +321,7 @@ impl Workspace {
             .child(svg().path("icons/robot.svg").size(px(13.)).flex_none().text_color(rgb(colour)))
             // The word and ▾ give way first, cut where the header is short and gone where it is narrow:
             // the glyph, its colour, the tooltip and the click stay.
-            .when(!self.header_narrow(pane), |d| {
+            .when(!quiet && !self.header_narrow(pane), |d| {
                 d.child(
                     div().flex().gap_1().min_w_0().overflow_hidden().whitespace_nowrap().child(shown.word()).child("▾"),
                 )
@@ -305,10 +335,13 @@ impl Workspace {
     }
 
     /// The colour of the pane's header line where a task may use it: See's blue, See and act's
-    /// amber. None at Off.
-    pub(crate) fn agent_header_line(&self, pane: PaneId) -> Option<u32> {
+    /// amber. None at Off, nor on a terminal at its default See.
+    pub(crate) fn agent_header_line(&self, pane: PaneId) -> Option<theme::Token> {
         let grant = self.model.agent.panes.get(&pane)?;
-        (grant.level != Level::Off).then(|| colour(grant.level))
+        let default = self.terminals.contains_key(&pane)
+            && grant.level == Level::See
+            && !self.model.agent.chosen.contains_key(&pane);
+        (grant.level != Level::Off && !default).then(|| colour(grant.level))
     }
 
     /// Opens (or shuts) the menu of `pane`, default the focused one. `keys`: by a key or a label.
@@ -382,10 +415,16 @@ impl Workspace {
         let list =
             dialog::floating(WIDTH).absolute().left(px(left)).top(px((y + h) as f32 + 2.)).p_1().text_sm().occlude();
         let shown = grant.level;
+        let terminal = self.terminals.contains_key(&menu.pane);
+        let opener = terminal && shown == Level::Act && !self.model.agent.chosen.contains_key(&menu.pane);
+        let (act, head) = match terminal {
+            true if opener => (agent_mode::ACT_OPENER_MENU, "What tasks here may do"),
+            true => (agent_mode::ACT_TERMINAL, "What tasks here may do"),
+            false => (agent_mode::ACT_APP, "What every task may do here"),
+        };
         let rows = Level::ALL.into_iter().enumerate().map(|(index, level)| {
             let ticked = level == shown;
-            let later =
-                (level == Level::Act).then(|| div().text_xs().text_color(rgb(theme::MUTED)).child(agent_mode::ACT_APP));
+            let later = (level == Level::Act).then(|| div().text_xs().text_color(rgb(theme::MUTED)).child(act));
             div()
                 .id(("agent-item", index))
                 .relative()
@@ -412,13 +451,14 @@ impl Workspace {
                     this.agent_send(Action::AgentMenuChoose { index: Some(index) }, window, cx);
                 }))
         });
-        let head = div().px_2().py_1().text_xs().text_color(rgb(theme::MUTED)).child("What every task may do here");
+        let head = div().px_2().py_1().text_xs().text_color(rgb(theme::MUTED)).child(head);
         Some(list.child(head).children(rows))
     }
 
     /// `app_read`, `app_look` and `ax_tree`: answered to any task's pass while the pane is at See
-    /// or more (`Model::app_access`). Each one served or refused for a task is a row in its
-    /// conversation. A level gone below See while it is read: the answer is dropped.
+    /// or more (`Model::app_turn`). Each one served or refused for a task is a row in its
+    /// conversation. A level gone below See while it is read: the answer is dropped. Too soon after
+    /// the last, it waits its turn (`Model::app_turn`): `ticket`, its place in line once it does.
     pub(crate) fn serve_app(
         &mut self,
         pane: PaneId,
@@ -427,12 +467,39 @@ impl Workspace {
         limits: (Option<usize>, Option<usize>),
         pick: Pick,
         reply: Sender<String>,
+        ticket: Option<u64>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
         let at = now_ms();
         let caller = self.caller(pass.as_ref());
-        let access = self.model.app_access(pane, caller, what, at);
+        let line = self.looks.line.iter().filter(|(of, kind, _)| (*of, *kind) == (pane, what));
+        let ahead = line.take_while(|(.., of)| Some(*of) != ticket).count();
+        let access = match self.model.app_turn(pane, caller, what, ahead, at) {
+            Ok(Turn::Wait(left)) => {
+                // A pick that cannot be answered takes no turn.
+                if let Err(why) = pick.check() {
+                    return drop(reply.send(control::error(&why)));
+                }
+                let ticket = ticket.unwrap_or_else(|| {
+                    self.looks.next_ticket += 1;
+                    self.looks.line.push((pane, what, self.looks.next_ticket));
+                    self.looks.next_ticket
+                });
+                // Asked again after a timer: the main thread never waits.
+                cx.spawn_in(window, async move |this, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(left)).await;
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.serve_app(pane, what, pass, limits, pick, reply, Some(ticket), window, cx);
+                    });
+                })
+                .detach();
+                return;
+            }
+            Ok(Turn::Now(task)) => Ok(task),
+            Err(why) => Err(why),
+        };
+        self.looks.line.retain(|(.., of)| Some(*of) != ticket);
         if let Caller::Task(task) = caller {
             let refused = access.as_ref().err().cloned();
             self.dispatch(Action::AppUsed { task, pane, what, refused, at }, Origin::System, window, cx);
@@ -525,6 +592,7 @@ impl Workspace {
         &mut self,
         pane: PaneId,
         act: WebAct,
+        status: Option<String>,
         pass: Option<Pass>,
         reply: Sender<String>,
         window: &Window,
@@ -545,18 +613,24 @@ impl Workspace {
         };
         self.page_used(pane, task, window, cx);
         let done = act.done();
-        let what = act.used();
+        let tells = Tells { what: act.used(), right: act.right(), typed: act.text(), status };
         cx.spawn_in(window, async move |this, cx| {
             let mut sent = None;
             let acted = web_act(&this, cx, pane, (task, pass.as_ref()), act, &|_| Ok(()), &mut sent).await;
-            let (ok, ended) = (acted.is_ok(), now_ms());
+            let ok = acted.is_ok();
             let answer = match acted {
-                Ok(()) => serde_json::json!({ "ok": true, "pane": pane, "task": task, "done": done }).to_string(),
+                Ok(note) => {
+                    let mut answer = serde_json::json!({ "ok": true, "pane": pane, "task": task, "done": done });
+                    if let Some(note) = note {
+                        answer["note"] = note.into();
+                    }
+                    answer.to_string()
+                }
                 Err(undone) => control::error(&undone.why),
             };
             let _ = reply.send(answer);
             // After the reply: a box asked for its ghost cursor delays no act.
-            ghost(&this, cx, pane, (task, pass.as_ref()), what, sent, (ok, ended)).await;
+            ghost(&this, cx, pane, (task, pass.as_ref()), tells, sent, ok).await;
         })
         .detach();
     }
@@ -569,6 +643,7 @@ impl Workspace {
         pane: PaneId,
         reference: u64,
         value: Option<String>,
+        status: Option<String>,
         pass: Option<Pass>,
         reply: Sender<String>,
         window: &Window,
@@ -603,6 +678,7 @@ impl Workspace {
         };
         let gate = Arc::new(AtomicBool::new(true));
         self.looks.acting.insert(pane, Acting { host, gate: gate.clone() });
+        let (aim, tells) = (target.at, Tells { what, right: false, typed: value.clone(), status });
         let acted = cx.background_executor().spawn(async move {
             let act = value.as_deref().map_or(ottospace_mac::ax_press::Act::Press, ottospace_mac::ax_press::Act::Set);
             let (role, at) = (target.role.as_str(), target.at);
@@ -619,6 +695,17 @@ impl Workspace {
                     window,
                     cx,
                 );
+                // Its window is drawn unscaled from the pane's top left, less the title bar cropped off it.
+                // Past what shows of it: the header, never a mark no one sees.
+                let aim = this.hosted.get(&pane).and_then(|hosted| {
+                    let page = Frame::new(0., 0., hosted.shown.width, hosted.shown.height);
+                    let window = Frame { h: page.h + hosted.crop, ..page };
+                    let at = ottospace_core::ax::on_pane(aim, window, hosted.crop, page)?;
+                    let [x, y, w, h] = [at.x, at.y, at.w, at.h].map(|v| v as f32);
+                    Some(ottospace_core::Rect { x, y, w, h })
+                });
+                let act = this.ghosts.next_act();
+                this.ghost_act(pane, (task, act), tells, aim, refused.is_none(), window, cx);
                 let done = if what == AppUse::Set { "set" } else { "press" };
                 let answer = match refused {
                     None => serde_json::json!({ "ok": true, "pane": pane, "task": task, "done": done }).to_string(),
@@ -628,6 +715,28 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// The ghost cursor of `task`'s act number `act` on `pane` (`ghost_cursor`), over by now: it glides
+    /// from now, not from a send long past.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn ghost_act(
+        &mut self,
+        pane: PaneId,
+        (task, act): (TaskId, u64),
+        Tells { what, right, typed, status }: Tells,
+        target: Option<ottospace_core::Rect>,
+        ok: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.model.features.on(Feature::GhostCursor) {
+            return;
+        }
+        let at = now_ms();
+        let started = Action::ActStarted { pane, act, task, what, right, target, typed, status, at };
+        self.dispatch(started, Origin::System, window, cx);
+        self.dispatch(Action::ActEnded { pane, act, ok, at }, Origin::System, window, cx);
     }
 
     /// At See and act on a web pane, for the task whose pass asks: the page's console errors and
@@ -806,12 +915,29 @@ impl Workspace {
         };
         RUNNING.with_borrow_mut(|running| running.insert(pane));
         self.page_used(pane, task, window, cx);
+        // Its ghost cursor from the start, however long the script runs.
+        let act = self.ghosts.next_act();
+        let (what, now) = (AppUse::Eval, crate::now_ms());
+        let started = Action::ActStarted {
+            pane,
+            act,
+            task,
+            what,
+            right: false,
+            target: None,
+            typed: None,
+            status: None,
+            at: now,
+        };
+        self.dispatch(started, Origin::System, window, cx);
         cx.spawn_in(window, async move |this, cx| {
             let ran = web_eval(&this, cx, (pane, browser), (task, pass.as_ref()), expression).await;
             RUNNING.with_borrow_mut(|running| running.remove(&pane));
             let answer = this.update_in(cx, |this, window, cx| {
                 // Its record, once known whether it ran: a script that never did is a refusal.
                 let refused = ran.as_ref().err().cloned();
+                let ended = Action::ActEnded { pane, act, ok: refused.is_none(), at: crate::now_ms() };
+                this.dispatch(ended, Origin::System, window, cx);
                 this.dispatch(
                     Action::AppUsed { task, pane, what: AppUse::Eval, refused, at },
                     Origin::System,
@@ -838,6 +964,45 @@ impl Workspace {
         .detach();
     }
 
+    /// `terminal_open`: a task's agent's terminal in its workspace, its pane id the reply.
+    pub(crate) fn terminal_open(
+        &mut self,
+        caller: Caller,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        let task = ottospace_core::Model::terminal_caller(caller)?;
+        self.model.terminal_open_check(task)?;
+        let action = Action::TerminalOpen { task };
+        if let Some(why) = self.model.refusal(&action, Origin::Socket) {
+            return Err(why.into());
+        }
+        let before = self.model.agent.terminals.clone();
+        self.dispatch(action, Origin::Socket, window, cx);
+        let opened = self.model.agent.terminals.keys().find(|pane| !before.contains_key(pane)).copied();
+        let pane = opened.ok_or("no terminal opened: its workspace is gone")?;
+        if !self.terminals.contains_key(&pane) {
+            // A pane with no shell: closed, or it would count as one of the task's.
+            let why = self.error.clone().unwrap_or("the shell did not start".into());
+            self.dispatch(Action::Close { pane: Some(pane) }, Origin::Socket, window, cx);
+            return Err(why);
+        }
+        let cwd = self.model.pane(pane).and_then(|pane| pane.cwd.clone());
+        Ok(serde_json::json!({ "ok": true, "pane": pane, "task": task, "cwd": cwd }).to_string())
+    }
+
+    /// `terminal_type`: `text` into a terminal the task's agent opened. A newline is Return, as a key sends it.
+    pub(crate) fn terminal_type(&self, pane: PaneId, text: &str, caller: Caller) -> Result<String, String> {
+        let task = self.model.terminal_type_access(pane, caller)?;
+        let most = agent_mode::TYPED_MOST;
+        if text.chars().count() > most {
+            return Err(format!("text: at most {most} characters"));
+        }
+        let terminal = self.terminals.get(&pane).ok_or("that terminal has ended")?;
+        terminal.write(text.replace("\r\n", "\r").replace('\n', "\r").into_bytes());
+        Ok(serde_json::json!({ "ok": true, "pane": pane, "task": task }).to_string())
+    }
+
     /// `web_open`: a task's agent's page in its workspace (`Model::web_open_check`), its address as
     /// `web_go`'s (a name looked up: none on the local network). The reply names the new pane.
     pub(crate) fn serve_web_open(
@@ -854,9 +1019,9 @@ impl Workspace {
             Caller::Unknown => return drop(reply.send(control::error("this pass is no running agent's"))),
             Caller::Anyone => return drop(reply.send(control::error(agent_mode::NO_PASS))),
         };
-        // No Chromium (a lite build, or it failed to start): no page would load.
+        // No Chromium (it failed to start): no page would load.
         if !self.web.running() {
-            return drop(reply.send(control::error("no web pages in this build or run: Chromium is not running")));
+            return drop(reply.send(control::error("no web pages: Chromium is not running")));
         }
         // One open a task at a time: its name lookup holds a worker until it answers.
         if !OPENING.with_borrow_mut(|opening| opening.insert(task)) {
@@ -962,7 +1127,11 @@ impl Workspace {
     ) {
         let at = now_ms();
         let caller = self.caller(pass.as_ref());
-        let access = self.model.app_access(pane, caller, AppUse::Wait, at);
+        // One wait a pane: each reads the whole page every second.
+        let access = self.model.app_access(pane, caller, AppUse::Wait, at).and_then(|task| {
+            let waits = WAITING.with_borrow(|waiting| waiting.contains(&pane));
+            (!waits).then_some(task).ok_or_else(|| ALREADY_WAITED.to_string())
+        });
         if let Caller::Task(task) = caller {
             let refused = access.as_ref().err().cloned();
             self.dispatch(Action::AppUsed { task, pane, what: AppUse::Wait, refused, at }, Origin::System, window, cx);
@@ -981,7 +1150,7 @@ impl Workspace {
                 return drop(reply.send(control::error("`quiet` waits on the page's requests: at See and act only")));
             }
             Until::Quiet { quiet_ms, requests } => {
-                return self.wait_quiet(pane, (task, pass), (quiet_ms, requests), timeout_ms, reply, cx);
+                return self.wait_quiet(pane, (task, pass), (quiet_ms, requests), timeout_ms, reply, window, cx);
             }
         };
         if pick.is_none() {
@@ -990,15 +1159,12 @@ impl Workspace {
         if let Err(why) = pick.check() {
             return drop(reply.send(control::error(&why)));
         }
-        // One wait a pane: each reads the whole page every second.
-        if !WAITING.with_borrow_mut(|waiting| waiting.insert(pane)) {
-            return drop(reply.send(control::error("this page is already waited on: try again when that wait ends")));
-        }
+        WAITING.with_borrow_mut(|waiting| waiting.insert(pane));
         let limit = std::time::Duration::from_millis(timeout_ms.unwrap_or(10_000).min(WAIT_MOST_MS));
         let limits = Limits::default();
-        let window = self.cells.get(&pane).map(|cell| rect(cell.get())).unwrap_or_default();
-        let window = Frame::new(window[0].into(), window[1].into(), window[2].into(), window[3].into());
-        cx.spawn(async move |this, cx| {
+        let area = self.cells.get(&pane).map(|cell| rect(cell.get())).unwrap_or_default();
+        let area = Frame::new(area[0].into(), area[1].into(), area[2].into(), area[3].into());
+        cx.spawn_in(window, async move |this, cx| {
             let started = std::time::Instant::now();
             let until = started + limit;
             let answer = loop {
@@ -1023,7 +1189,7 @@ impl Workspace {
                 let cut = tree.truncated.nodes || tree.truncated.depth;
                 let seen = Tree { root: agent_mode::seen(tree.root), ..tree };
                 match (ottospace_core::ax::pick(seen, &pick, limits), gone) {
-                    (Ok(node), false) => break read_answer(pane, Some(task), (window, millis, node), url, None),
+                    (Ok(node), false) => break read_answer(pane, Some(task), (area, millis, node), url, None),
                     (Err(_), true) if !cut => {
                         break serde_json::json!({ "ok": true, "pane": pane, "task": task, "gone": true }).to_string();
                     }
@@ -1034,6 +1200,7 @@ impl Workspace {
                     let why = if cut { " (the page is larger than a read: its tree was cut)" } else { "" };
                     break control::error(&format!("the node {what} after {} ms{why}", limit.as_millis()));
                 }
+                keep_ghost(&this, cx, pane, task);
                 cx.background_executor().timer(WAIT_EVERY).await;
             };
             WAITING.with_borrow_mut(|waiting| waiting.remove(&pane));
@@ -1051,14 +1218,13 @@ impl Workspace {
         (quiet_ms, requests): (Option<u64>, Option<String>),
         timeout_ms: Option<u64>,
         reply: Sender<String>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if !WAITING.with_borrow_mut(|waiting| waiting.insert(pane)) {
-            return drop(reply.send(control::error("this page is already waited on: try again when that wait ends")));
-        }
+        WAITING.with_borrow_mut(|waiting| waiting.insert(pane));
         let limit = timeout_ms.unwrap_or(10_000).min(WAIT_MOST_MS);
         let quiet_ms = quiet_ms.unwrap_or(500).min(limit);
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let started = std::time::Instant::now();
             let mut quiet = ottospace_core::ax_web::Quiet::default();
             let answer = loop {
@@ -1092,6 +1258,7 @@ impl Workspace {
                 }
                 // The last look at the limit itself.
                 let next = (limit - now).min(100);
+                keep_ghost(&this, cx, pane, task);
                 cx.background_executor().timer(std::time::Duration::from_millis(next)).await;
             };
             WAITING.with_borrow_mut(|waiting| waiting.remove(&pane));
@@ -1184,7 +1351,7 @@ impl Workspace {
         };
         // Its own workspace's panes only, also an app's or a page's (`app_look` lets any task look).
         let caller = self.caller(pass.as_ref());
-        let task = self.model.pane_access(pane, caller).and_then(|()| match caller {
+        let task = self.model.pane_reads(pane, caller).and_then(|()| match caller {
             Caller::Task(task) => Ok(task),
             _ => Err("pane_snapshot is for a task's agent: its pass says whose panes it may picture".to_string()),
         });
@@ -1193,7 +1360,7 @@ impl Workspace {
             Err(why) => return drop(reply.send(control::error(&why))),
         };
         let Some(terminal) = self.terminals.get(&pane) else {
-            return self.serve_app(pane, AppUse::Look, pass, (None, None), Pick::default(), reply, window, cx);
+            return self.serve_app(pane, AppUse::Look, pass, (None, None), Pick::default(), reply, None, window, cx);
         };
         // From the grid, not the window: nothing drawn over the pane is in it.
         let screen = terminal.screen_hiding();
@@ -1218,7 +1385,7 @@ impl Workspace {
     /// A look folder's pane may still be pictured for `task`: a terminal of its workspace, else at See or more.
     fn may_look(&self, pane: PaneId, task: TaskId) -> bool {
         match self.terminals.contains_key(&pane) {
-            true => self.model.pane_access(pane, Caller::Task(task)).is_ok(),
+            true => self.model.pane_reads(pane, Caller::Task(task)).is_ok(),
             false => self.still_sees(pane),
         }
     }
@@ -1528,21 +1695,22 @@ async fn ask(
     serde_json::from_slice(&json).map_err(|_| format!("the page's answer to {method} could not be read"))
 }
 
+/// Why a second wait on a page is refused.
+const ALREADY_WAITED: &str = "this page is already waited on: try again when that wait ends";
+
 /// Where the ghost cursor aims an act, in the page's CSS pixels (one to a point from the pane's
-/// top left: no page zoom): a box known when sent; a node's box after the act, the one it had
-/// when sent if known (gone or moved: the header); what has the keys after it (else the page); or
-/// nothing (the header).
+/// top left: no page zoom): a node's box after the act (gone or moved
+/// since: the middle of the one it had when sent, if known, else the header); what has the keys
+/// after it (else the page); or nothing (the header).
 enum Aim {
-    Css([f64; 4]),
     After(u64, Option<[f64; 4]>),
     Focused,
     Nothing,
 }
 
-/// An act that reached the page: its number (a later one replaces it), when, and its aim.
+/// An act that reached the page: its number (a later one replaces it), and its aim.
 struct Sent {
     act: u64,
-    at: u64,
     aim: Aim,
 }
 
@@ -1577,40 +1745,55 @@ fn reached<T>(asked: &Result<T, String>) -> bool {
     asked.as_ref().err().is_none_or(|why| why.starts_with(PAGE_FAILED) || why.ends_with("could not be read"))
 }
 
-/// The act's number and time, taken just before its first event: two acts on a pane are numbered
+/// The act's number, taken just before its first event: two acts on a pane are numbered
 /// in the order they were sent, whichever answer comes back first. `may` refused: it is not sent.
 fn stamp(
     this: &gpui::WeakEntity<Workspace>,
     cx: &mut gpui::AsyncApp,
     may: &dyn Fn(&Workspace) -> Result<(), String>,
-) -> Result<Option<(u64, u64)>, String> {
-    this.update(cx, |this, _| may(this).map(|()| Some((this.ghosts.next_act(), now_ms())))).unwrap_or(Ok(None))
+) -> Result<Option<u64>, String> {
+    this.update(cx, |this, _| may(this).map(|()| Some(this.ghosts.next_act()))).unwrap_or(Ok(None))
 }
 
-/// The act's number and time, once its first event `asked` reached the page.
-fn mark_sent<T>(asked: &Result<T, String>, at: Option<(u64, u64)>, aim: Aim) -> Option<Sent> {
-    let (act, at) = at?;
-    reached(asked).then_some(Sent { act, at, aim })
+/// The act's number, once its first event `asked` reached the page.
+fn mark_sent<T>(asked: &Result<T, String>, act: Option<u64>, aim: Aim) -> Option<Sent> {
+    let act = act?;
+    reached(asked).then_some(Sent { act, aim })
 }
 
-/// The ghost cursor of an act that reached the page (`ghost_cursor`): `ok`, and when it ended.
+/// What an act's ghost cursor says: the act, what it typed or set, and its agent's status.
+pub(crate) struct Tells {
+    pub(crate) what: AppUse,
+    /// A click of the right button.
+    pub(crate) right: bool,
+    pub(crate) typed: Option<String>,
+    pub(crate) status: Option<String>,
+}
+
+/// The ghost cursor of an act that reached the page (`ghost_cursor`), done (`ok`) or not.
 async fn ghost(
     this: &gpui::WeakEntity<Workspace>,
     cx: &mut gpui::AsyncWindowContext,
     pane: PaneId,
     (task, pass): (TaskId, Option<&Pass>),
-    what: AppUse,
+    tells: Tells,
     sent: Option<Sent>,
-    (ok, ended): (bool, u64),
+    ok: bool,
 ) {
     let Some(sent) = sent.filter(|_| ghost_on(this, cx)) else { return };
     let target = aimed(this, cx, pane, (task, pass, Level::Act), sent.aim).await;
-    // A slow act or lookup glides from now, not from a send long past (`act::late`).
-    let (at, ended) = ottospace_core::act::late(sent.at, ended, now_ms());
     let _ = this.update_in(cx, |this, window, cx| {
-        let started = Action::ActStarted { pane, act: sent.act, task, what, target, at };
-        this.dispatch(started, Origin::System, window, cx);
-        this.dispatch(Action::ActEnded { pane, act: sent.act, ok, at: ended }, Origin::System, window, cx);
+        this.ghost_act(pane, (task, sent.act), tells, target, ok, window, cx);
+    });
+}
+
+/// `task` still waits on `pane`: its ghost cursor stays, said once a second.
+fn keep_ghost(this: &gpui::WeakEntity<Workspace>, cx: &mut gpui::AsyncWindowContext, pane: PaneId, task: TaskId) {
+    let _ = this.update_in(cx, |this, window, cx| {
+        let at = now_ms();
+        if this.model.acts.get(&pane).is_some_and(|act| act.task == task && act.used + 1_000 <= at) {
+            this.dispatch(Action::ActKept { pane, task, status: None, at }, Origin::System, window, cx);
+        }
     });
 }
 
@@ -1623,11 +1806,12 @@ async fn aimed(
     aim: Aim,
 ) -> Option<ottospace_core::Rect> {
     let css = match aim {
-        Aim::Css(css) => Some(css),
         Aim::After(node, before) => {
-            let now = node_quad(this, cx, pane, who, node).await.ok().and_then(|quad| quad_box(&quad))?;
-            let moved = before.is_some_and(|b| b.iter().zip(now).any(|(a, b)| (a - b).abs() > 2.));
-            (!moved).then_some(now)
+            let now = node_quad(this, cx, pane, who, node).await.ok().and_then(|quad| quad_box(&quad));
+            let stayed = |now: &[f64; 4]| before.is_none_or(|b| b.iter().zip(now).all(|(a, b)| (a - b).abs() <= 2.));
+            // The click itself took it away (a menu's item, a link): the cursor stays where it
+            // clicked, as a point, never a ring round what is there now.
+            now.filter(stayed).or(before.map(|[x, y, w, h]| [x + w / 2., y + h / 2., 0., 0.]))
         }
         Aim::Focused => match focused(this, cx, pane, who).await {
             Ok((Some(node), name, _)) if !matches!(name.as_str(), "BODY" | "HTML") => {
@@ -1697,7 +1881,8 @@ async fn reachable(
 
 /// A task's act on its web page, step by step through DevTools. `sent`: once it reached the page,
 /// its ghost cursor's number, time and aim. `may`: asked just before its first event (a list of
-/// steps stopped meanwhile, or out of time): refused, nothing reaches the page.
+/// steps stopped meanwhile, or out of time): refused, nothing reaches the page. Done, what the task
+/// should know of it, if anything (`NO_MENU`).
 async fn web_act(
     this: &gpui::WeakEntity<Workspace>,
     cx: &mut gpui::AsyncApp,
@@ -1706,22 +1891,23 @@ async fn web_act(
     act: WebAct,
     may: &dyn Fn(&Workspace) -> Result<(), String>,
     sent: &mut Option<Sent>,
-) -> Result<(), Undone> {
+) -> Result<Option<&'static str>, Undone> {
     use serde_json::json;
     let who = (task, pass, Level::Act);
     match act {
-        WebAct::Click(node) => {
+        WebAct::Click(node, button) => {
+            let name = if button == Button::Right { "right" } else { "left" };
             let (quad, x, y) = reachable(this, cx, pane, who, node).await?;
             let mouse =
                 |kind: &str, button: &str| json!({ "type": kind, "x": x, "y": y, "button": button, "clickCount": 1 });
-            let at = stamp(this, cx, may)?;
+            let act = stamp(this, cx, may)?;
             let moved = ask(this, cx, pane, who, "Input.dispatchMouseEvent", mouse("mouseMoved", "none")).await;
-            *sent = mark_sent(&moved, at, Aim::After(node, quad_box(&quad)));
+            *sent = mark_sent(&moved, act, Aim::After(node, quad_box(&quad)));
             moved?;
-            ask(this, cx, pane, who, "Input.dispatchMouseEvent", mouse("mousePressed", "left")).await?;
+            ask(this, cx, pane, who, "Input.dispatchMouseEvent", mouse("mousePressed", name)).await?;
             // Pressed, it is let go whatever happens: an Off meanwhile must not leave the button down.
             let release = this.update(cx, |this, _| {
-                this.web.devtools(pane, "Input.dispatchMouseEvent", mouse("mouseReleased", "left"))
+                this.web.devtools(pane, "Input.dispatchMouseEvent", mouse("mouseReleased", name))
             });
             if let Ok(Some(answer)) = release {
                 cx.background_executor()
@@ -1730,6 +1916,13 @@ async fn web_act(
                     .ok()
                     .and_then(Result::ok)
                     .ok_or_else(|| format!("{PAGE_FAILED} the release"))?;
+            }
+            if button == Button::Right {
+                // Chromium asks for its menu apart from its answer to the press: a moment for it.
+                cx.background_executor().timer(MENU_WAIT).await;
+                if this.read_with(cx, |this, _| this.web.menu_refused(pane, (x, y))).unwrap_or(false) {
+                    return Ok(Some(NO_MENU));
+                }
             }
         }
         WebAct::Type { node, text, replace, shown } => {
@@ -1751,7 +1944,7 @@ async fn web_act(
             if !takes(focused(this, cx, pane, who).await?) {
                 return Err(Undone::early(astray()));
             }
-            let at = stamp(this, cx, may)?;
+            let act = stamp(this, cx, may)?;
             if replace {
                 select_all(this, cx, pane, who, node, &name).await?;
                 if !takes(focused(this, cx, pane, who).await?) {
@@ -1759,10 +1952,11 @@ async fn web_act(
                 }
             }
             if let (true, Some(delete)) = (replace && text.is_empty(), ottospace_core::ax_web::key("delete")) {
-                return Ok(press(this, cx, pane, who, &delete, (at, Aim::After(node, None)), sent).await?);
+                press(this, cx, pane, who, &delete, (act, Aim::After(node, None)), sent).await?;
+                return Ok(None);
             }
             let typed = ask(this, cx, pane, who, "Input.insertText", json!({ "text": text })).await;
-            *sent = mark_sent(&typed, at, Aim::After(node, None));
+            *sent = mark_sent(&typed, act, Aim::After(node, None));
             typed?;
         }
         WebAct::Key(name) => {
@@ -1775,18 +1969,18 @@ async fn web_act(
                     return Err("no text field has the keys (never a password): web_type, or web_click a button".into());
                 }
             }
-            let at = stamp(this, cx, may)?;
+            let act = stamp(this, cx, may)?;
             // What has the keys once pressed (asked after the reply, never before the act).
-            press(this, cx, pane, who, &key, (at, Aim::Focused), sent).await?;
+            press(this, cx, pane, who, &key, (act, Aim::Focused), sent).await?;
         }
         WebAct::Scroll(dy) => {
             let metrics = ask(this, cx, pane, who, "Page.getLayoutMetrics", json!({})).await?;
             let view = &metrics["cssVisualViewport"];
             let (w, h) = (view["clientWidth"].as_f64().unwrap_or(800.), view["clientHeight"].as_f64().unwrap_or(600.));
             let event = json!({ "type": "mouseWheel", "x": w / 2., "y": h / 2., "deltaX": 0, "deltaY": dy });
-            let at = stamp(this, cx, may)?;
+            let act = stamp(this, cx, may)?;
             let wheeled = ask(this, cx, pane, who, "Input.dispatchMouseEvent", event).await;
-            *sent = mark_sent(&wheeled, at, Aim::Css([0., 0., w, h]));
+            *sent = mark_sent(&wheeled, act, Aim::Nothing);
             wheeled?;
         }
         WebAct::Go(url) => {
@@ -1825,18 +2019,18 @@ async fn web_act(
             }
             // Where it was sent: a dev server's own certificate there passes (`ax_web::certificate_passes`).
             this.update(cx, |this, _| this.web.asked(pane, &url)).map_err(|_| "ottospace is closing".to_string())?;
-            let at = stamp(this, cx, may)?;
+            let act = stamp(this, cx, may)?;
             let went = ask(this, cx, pane, who, "Page.navigate", json!({ "url": url })).await;
             // A page that could not load answers with `errorText` (`net::ERR_NAME_NOT_RESOLVED`): failed.
             let went = went.and_then(|r| match r["errorText"].as_str().filter(|e| !e.is_empty()) {
                 Some(why) => Err(format!("{PAGE_FAILED} {url}: {why}")),
                 None => Ok(r),
             });
-            *sent = mark_sent(&went, at, Aim::Nothing);
+            *sent = mark_sent(&went, act, Aim::Nothing);
             went?;
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 /// A key, down and up; `sent` once it reached the page, by the act's stamp and aim.
@@ -1846,7 +2040,7 @@ async fn press(
     pane: PaneId,
     who: (TaskId, Option<&Pass>, Level),
     key: &ottospace_core::ax_web::Key,
-    (at, aim): (Option<(u64, u64)>, Aim),
+    (act, aim): (Option<u64>, Aim),
     sent: &mut Option<Sent>,
 ) -> Result<(), String> {
     use serde_json::json;
@@ -1859,7 +2053,7 @@ async fn press(
         }
         let pressed = ask(this, cx, pane, who, "Input.dispatchKeyEvent", event).await;
         if let Some(aim) = aim.take() {
-            *sent = mark_sent(&pressed, at, aim);
+            *sent = mark_sent(&pressed, act, aim);
         }
         pressed?;
     }

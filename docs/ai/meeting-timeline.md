@@ -120,7 +120,7 @@ His feed has no attendees, so "only me in it" cannot be read: the title and no l
   word `Focus` or the words `Deep Work` (any space between them). The prefix ends at a word's
   end: `Focus`, `Focus: writing`, `Deep work - API` are; `Focusing`, `Focus2`, `Refocus`,
   `Deepwork`, `Deep workshop` and a `Focus sync` on Zoom are not.
-- **Colour** (`calendar::paint`): `theme::MEETING_FOCUS`, the theme's green (`PICK`): no other
+- **Colour** (`calendar::paint`): `theme::MEETING_FOCUS`, a green of its own: no other
   kind on the band has it, and it is far from a call's amber and a block's grey. Order: a
   `calendar_colors` rule that matches the title (the user's is more specific), then away's
   slate, then focus, then call or block. Tentative, free and past lighten it as any entry.
@@ -263,7 +263,8 @@ first:
 read failed and none said `InCall`); `Unknown` gives no alert. It is asked every 2 seconds from a minute
 before a meeting until it ends, never otherwise, and not in a test run (`calendar_call` stands in).
 
-Limits: a microphone in use for something else (dictation, a voice memo, a recording app) counts as
+Limits: another app's microphone in use for something else (a voice memo, a recording app; not
+ottospace's own dictation or transcript, since 2026-12-23) counts as
 a call, so the alert is wrongly held back; and a user who joined without computer audio is "in no
 call", so the alert comes. The first is the safe failure for "non-intrusive", the second costs one
 Dismiss.
@@ -277,17 +278,19 @@ whose predecessor ran over alerted nothing, unless that call ended in its first 
 - `CallSeen { in_call, at }`: the core keeps when the call on was first seen (`call_since`),
   forgotten when one is seen off or not known. A call first seen at least `JOINED_EARLY` (10
   minutes) before a start, or before its last minute while another meeting ran (a short one
-  overrunning), is another call: the meeting alerts, and its banner shows in that call for its
-  first 10 minutes. One seen later, or after the start, is taken for this meeting: no alert.
+  overrunning), is another call: the meeting alerts, and its banner shows in that call
+  until the meeting ends when the call is surely an earlier one (first seen `JOINED_EARLY` before,
+  since 2026-12-23), else for its first 10 minutes: it may be this meeting's, joined early. One seen later, or after the start, is taken for this meeting: no alert.
 - A call that is on is watched (every 2 seconds) until it is seen off, not only near a meeting,
   so `call_since` is of this call: a call that ended unseen and a new one would otherwise read
   as the old one.
 - Once per occurrence, at most twice (start and 2 minutes on), as before: a feed read keeps the
   alerts of an id, and the same call read again changes nothing. A new call ends the alert.
 - Limits: leaving one call and joining the next between two looks (2 seconds) reads as one call,
-  so the joined meeting alerts (one Dismiss; the banner goes after 10 minutes). Joining early
+  so the joined meeting alerts (one Dismiss). Joining early
   while another meeting's slot still runs reads as another call too. A call with no meeting
-  before it is first looked at a minute before the start, so it is taken for this meeting.
+  before it is first looked at a minute before the start, so it is taken for this meeting. Another
+  recorder on since before (a voice memo) hides the join: every recorder is one yes or no.
 
 ## Declined meetings
 

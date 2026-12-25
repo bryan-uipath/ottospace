@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ottospace · Editor: review mode (mockup)</title>
+<style>
+  :root { --bg:#111114; --floor:#1b1b20; --raised:#18181b; --sel:#27272a; --border:#27272a; --border2:#3f3f46; --text:#fafafa; --muted:#9f9fa9;
+    --dim:#5c5c66; --primary:#00b8db; --pr:#a78bfa; --note:#e3b341; --add:#3fb950; --del:#f0616d; --row:20px;
+    --mono:"SF Mono",ui-monospace,Menlo,monospace; --ui:-apple-system,"SF Pro Text",system-ui,sans-serif; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#000; color:var(--text); font:13px/20px var(--ui); }
+  .page { max-width:1180px; margin:0 auto; padding:24px; }
+  h1 { font-size:18px; margin:0 0 4px; } h2 { font-size:12px; margin:0 0 4px; } p { color:var(--muted); margin:0 0 14px; }
+  kbd { font:11px var(--mono); background:var(--sel); border-radius:3px; padding:1px 5px; color:var(--text); }
+  .cols { display:grid; grid-template-columns:minmax(0,1fr) 270px; gap:16px; align-items:start; }
+  .win { border:1px solid var(--border2); border-radius:10px; overflow:hidden; background:var(--bg); outline:none; }
+  .bar { height:34px; padding:0 12px; display:flex; align-items:center; gap:12px; background:var(--raised); color:var(--muted); font-size:12px; white-space:nowrap; }
+  .bar b { color:var(--text); font-weight:500; } .bar .sp { flex:1; } #foot { overflow:hidden; text-overflow:ellipsis; }
+  .plus { color:var(--add); } .minus { color:var(--del); } a { color:var(--primary); cursor:pointer; }
+  /* How far the first read is: the brief, then each file, as wide as it is long. */
+  #prog { display:flex; gap:3px; padding:0 12px 8px; background:var(--raised); border-bottom:1px solid var(--border); }
+  #prog i { height:4px; border-radius:2px; background:var(--sel); cursor:pointer; min-width:14px; transition:background .25s; }
+  #prog i.done { background:var(--primary); } #prog i.at { box-shadow:0 0 0 1px var(--muted); }
+  .two { display:grid; grid-template-columns:220px minmax(0,1fr); height:600px; }
+  #list { border-right:1px solid var(--border); padding:6px; overflow:hidden auto; }
+  .it { display:flex; align-items:center; gap:8px; height:28px; padding:0 8px; border-radius:6px; cursor:pointer; white-space:nowrap; } .it .name { flex:1; overflow:hidden; text-overflow:ellipsis; }
+  .it.done .name { color:var(--dim); } .it.at { background:var(--sel); } .it small { font-size:11px; }
+  .doc { overflow:hidden auto; position:relative; } .doc.turn { animation:turn .16s ease-out; } @keyframes turn { from { opacity:0; transform:translateY(10px); } }
+  .head { position:sticky; top:0; z-index:3; height:30px; padding:0 12px; display:flex; align-items:center; gap:10px; background:var(--bg); border-bottom:1px solid var(--border); cursor:pointer; white-space:nowrap; }
+  .head .name { overflow:hidden; text-overflow:ellipsis; } 
+  .head .sp { flex:1; } .head small { color:var(--dim); font-size:11px; }
+  .box { width:14px; height:14px; border:1px solid var(--border2); border-radius:4px; flex:none; font:10px/12px var(--ui); text-align:center; color:#000; }
+  .box.on { background:var(--primary); border-color:var(--primary); } .box:hover { border-color:var(--text); }
+  .pad { padding:6px 0 60px; }
+  .brief { padding:10px 16px 16px 36px; max-width:720px; } .brief p { color:var(--text); margin:0 0 8px; } .brief li { color:var(--muted); } .brief ul { margin:0; padding-left:18px; }
+  .ln { height:var(--row); display:flex; overflow:hidden; font:12.5px/20px var(--mono); white-space:pre; cursor:text; }
+  .no { width:46px; padding-right:8px; margin-right:12px; border-right:1px solid #26262c; text-align:right; color:var(--dim); flex:none; }
+  .ln.a { background:color-mix(in srgb, var(--add) 8%, transparent); } .ln.d { background:var(--floor); } .ln.d > span { opacity:.75; }
+  .ln.a .no { color:var(--add); } .ln.d .no { color:var(--del); }
+  .ln.cur { background:var(--sel); } .ln.cur .no { color:var(--text); }
+  /* The page opens onto the floor under it: a thread, or the tour's words. */
+  .inset { position:relative; background:var(--floor); font:13px/19px var(--ui); padding:10px 16px 10px 58px; }
+  .inset::before, .inset::after { content:""; position:absolute; left:0; right:0; pointer-events:none; }
+  .inset::before { top:0; height:9px; background:linear-gradient(#0009,transparent); } .inset::after { bottom:0; height:6px; background:linear-gradient(transparent,#0006); }
+  .who { display:flex; gap:8px; font-size:11px; color:var(--muted); margin-bottom:2px; } .who b { color:var(--text); } .who .sp { flex:1; } .msg + .msg { margin-top:10px; }
+  .agent { color:var(--primary) !important; } .pr { color:var(--pr) !important; } .note { color:var(--note) !important; }
+  .inset textarea { width:100%; height:44px; resize:none; background:var(--bg); color:var(--text); border:1px solid var(--border2); border-radius:6px; padding:3px 8px; font:13px/19px var(--ui); outline:none; }
+  .inset textarea:focus { border-color:var(--primary); } .inset.to-pr textarea:focus { border-color:var(--pr); } .inset.to-note textarea:focus { border-color:var(--note); }
+  .tour { border-left:2px solid var(--primary); padding-left:56px; } .tour h3 { font-size:13px; margin:0 0 2px; }
+  .end { margin:18px 16px; padding:14px 16px; border:1px solid var(--border2); border-radius:8px; background:var(--raised); } .end p { margin:0 0 8px; }
+  /* The changes in this file, one each: filled once it was on show. */
+  .met { display:flex; align-items:center; gap:3px; } .met i { width:12px; height:6px; border-radius:2px; background:var(--sel); cursor:pointer; transition:background .25s; } .met i:hover { outline:1px solid var(--muted); }
+  .met i.on { background:var(--muted); } .met small { margin-left:5px; } .warn { color:var(--note); }
+  .side table { width:100%; border-collapse:collapse; font-size:12px; margin-bottom:16px; }
+  .side td { padding:3px 0; color:var(--muted); vertical-align:top; } .side td:first-child { width:86px; }
+  @media (max-width:900px) { .cols { grid-template-columns:minmax(0,1fr); } .page { padding:12px; } .hide { display:none; } .two { grid-template-columns:minmax(0,1fr); } #list { display:none; } }
+  @media (prefers-reduced-motion:reduce) { #prog i { transition:none; } .doc.turn { animation:none; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Review mode</h1>
+  <p>Click the window, then press <kbd>space</kbd>. One page at a time: the brief, then each file; <kbd>space</kbd> says it is read and turns to the next. Made-up code.</p>
+  <div class="cols">
+    <div class="win" tabindex="0" id="win">
+      <div class="bar"><b>Review</b><span class="hide">Wait less between retries</span><span class="sp"></span><span id="sum"></span></div>
+      <div id="prog"></div>
+      <div class="two"><div id="list"></div><div class="doc" id="doc"></div></div>
+      <div class="bar" style="border-top:1px solid var(--border)"><span id="foot"></span><span class="sp"></span><span id="drafts"></span></div>
+    </div>
+    <div class="side">
+      <h2>1 · Read</h2>
+      <table>
+        <tr><td><kbd>space</kbd></td><td>read; turns to the next page not read yet</td></tr>
+        <tr><td><kbd>]f</kbd> <kbd>[f</kbd></td><td>turn a page without that; or click one in the list or the bar</td></tr>
+        <tr><td>the box</td><td>click it to clear it: not read after all</td></tr>
+        <tr><td><kbd>]c</kbd> <kbd>[c</kbd></td><td>next, previous change in the file</td></tr>
+        <tr><td>the meter</td><td>beside the file's name: one mark a change, filled once it was on show for a moment. <kbd>space</kbd> never waits for it; the foot says what you have not seen</td></tr>
+        <tr><td><kbd>j</kbd> <kbd>k</kbd></td><td>by line</td></tr>
+      </table>
+      <h2>2 · Tour</h2>
+      <table>
+        <tr><td><kbd>gt</kbd></td><td>an agent walks you through the changes that matter, in the order they make sense. Offered once all is read; any time by key</td></tr>
+        <tr><td><kbd>]t</kbd> <kbd>[t</kbd></td><td>next, previous stop; <kbd>esc</kbd> ends it</td></tr>
+      </table>
+      <h2>3 · Ask, then maybe post</h2>
+      <table>
+        <tr><td><kbd>c</kbd></td><td>comment on the line. It asks the agent: nothing is posted</td></tr>
+        <tr><td><kbd>⇥</kbd></td><td>while typing: for the agent, a note only you see, or for the pull request</td></tr>
+        <tr><td><kbd>gp</kbd></td><td>on an answer or a note: write it up as a pull request comment</td></tr>
+        <tr><td><kbd>S</kbd></td><td>submit what is for the pull request, in one review</td></tr>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+const FILES = [
+{ name:'crates/relay/src/retry.rs', text:` impl Retry {
+     pub fn again(&mut self, key: &str) -> bool {
+         let tries = self.seen.entry(key.into()).or_insert(0);
+         *tries += 1;
+-        *tries < self.limit
++        *tries <= self.limit
+     }
+ 
+-    pub fn wait(&self, tries: u32) -> u64 {
+-        100 * 2u64.pow(tries)
++    pub fn wait(&self, tries: u32) -> Duration {
++        let ms = 100 * 2u64.pow(tries.min(7));
++        Duration::from_millis(ms.min(10_000))
+     }
+ 
+     pub fn fresh(&self) -> usize {
+         self.seen.values().filter(|tries| **tries == 1).count()
+     }
+ 
+     pub fn tired(&self) -> usize {
+         self.seen.values().filter(|tries| **tries > 3).count()
+     }
+ 
+     pub fn spent(&self) -> usize {
+         self.seen.values().filter(|tries| **tries == self.limit).count()
+     }
+ 
+     pub fn busy(&self) -> usize {
+         self.seen.values().filter(|tries| **tries > 0).count()
+     }
+ 
+     pub fn quiet(&self) -> usize {
+         self.seen.values().filter(|tries| **tries == 0).count()
+     }
+ 
++    /// A call that landed starts afresh.
+     pub fn forget(&mut self, key: &str) {
+         self.seen.remove(key);
+     }
+ }` },
+{ name:'crates/relay/src/send.rs', text:` pub async fn send(call: Call, retry: &mut Retry) -> Reply {
+     loop {
+         match post(&call).await {
+             Reply::Busy if retry.again(&call.key) => {
+-                sleep(Duration::from_millis(retry.wait(call.tries))).await;
++                sleep(retry.wait(call.tries)).await;
+             }
+-            reply => return reply,
++            reply => {
++                retry.forget(&call.key);
++                return reply;
++            }
+         }
+     }
+ }` },
+{ name:'crates/relay/tests/retry.rs', text:`+#[test]
++fn a_wait_is_never_over_ten_seconds() {
++    let retry = Retry::new(40);
++    assert_eq!(retry.wait(39), Duration::from_secs(10));
++}` },
+{ name:'docs/relay.md', text:` ## Retries
+ 
+-A busy call is tried again, each wait twice the last.
++A busy call is tried again, each wait twice the last, up to ten seconds.` },
+];
+const TOUR = [
+  { f:1, at:6, title:'The limit now counts the last try', say:'`<` became `<=`: a limit of 3 used to try twice. Callers that passed one more to make up for it now try once too often.' },
+  { f:1, at:11, title:'The wait has a ceiling', say:'Seven doublings, then ten seconds. The `min(7)` also stops the overflow a long outage hit.' },
+  { f:2, at:8, title:'A landed call is forgotten', say:'Without this the counts only grew, and a key used again started near its limit.' },
+];
+const ANSWERS = ['Two callers pass a limit: `sync.rs` passes 4 and meant 3, so it now tries 4 times. `upload.rs` is right as it is.', 'Yes. It is covered by the new test; nothing else reads it.'];
+// Who a comment is for; ⇥ goes round.
+const TO = {
+  agent:{ next:'note', name:'For the agent', said:'to the agent', hint:'Ask the agent; nothing is posted', send:'ask' },
+  note:{ next:'pr', name:'Note, only you see it', said:'note, only you see it', hint:'A note to yourself; no agent reads it, nothing is posted', send:'keep' },
+  pr:{ next:'agent', name:'For the pull request', said:'for the pull request, not posted', hint:'For the pull request; posted when you submit', send:'keep' },
+};
+const N = FILES.length + 1;   // 0 is the brief
+const $ = id => document.getElementById(id), esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+const code = s => esc(s).replace(/`([^`]+)`/g,'<code>$1</code>');
+FILES.forEach(f => { let b = 0, a = 0; f.rows = f.text.split('\n').map(t => { const s = t[0]; if (s !== '+') b++; if (s !== '-') a++; return { s, t:t.slice(1), n: s === '-' ? b : a }; });
+  // Its changes: each run of changed lines, and which were on show.
+  f.hunks = []; f.seen = new Set(); f.rows.forEach((r, n) => { if (r.s === ' ') return; const last = f.hunks.at(-1); last && last[1] === n - 1 ? last[1] = n : f.hunks.push([n, n]); });
+  f.add = f.rows.filter(r => r.s === '+').length; f.del = f.rows.filter(r => r.s === '-').length; });
+let done = new Set(), at = { i:0, r:0 }, threads = {}, typing = null, tour = -1, keys = '', asked = 0, posted = false;
+const rows = i => FILES[i-1] ? FILES[i-1].rows.length : 0;
+const left = () => [...Array(N).keys()].filter(i => !done.has(i));
+
+function inset(i, r) {
+  let h = '';
+  if (tour >= 0 && TOUR[tour].f === i && TOUR[tour].at - 1 === r)
+    h += `<div class="inset tour"><div class="who"><b class="agent">Tour</b>${tour+1} of ${TOUR.length}<span class="sp"></span><kbd>c</kbd> ask <a data-t="1"><kbd>]t</kbd> ${tour+1 < TOUR.length ? 'next' : 'end'}</a></div><h3>${TOUR[tour].title}</h3>${code(TOUR[tour].say)}</div>`;
+  const t = threads[i+':'+r];
+  if (t) h += `<div class="inset" data-at="${r}">` + t.map(m => `<div class="msg"><div class="who"><b class="${m.who === 'Agent' ? 'agent' : ''}">${m.who}</b>${m.who === 'You' ? `<span class="${m.to === 'agent' ? '' : m.to}">${m.to === 'pr' && posted ? 'posted on the pull request' : TO[m.to].said}</span>` : ''}</div>${code(m.text)}</div>`).join('') +
+    (t.wait ? '<div class="msg"><div class="who"><b class="agent">Agent</b>reading…</div></div>' : t.some(m => m.who === 'Agent' || m.to === 'note') && !t.some(m => m.to === 'pr') ? '<div class="who" style="margin:8px 0 0"><a data-p="1"><kbd>gp</kbd> write it up for the pull request</a></div>' : '') + '</div>';
+  if (typing && typing.i === i && typing.r === r)
+    h += `<div class="inset to-${typing.to}"><textarea id="ta" placeholder="${TO[typing.to].hint}">${esc(typing.text)}</textarea><div class="who" style="margin:4px 0 0"><b class="${typing.to}">${TO[typing.to].name}</b><a data-to="1"><kbd>⇥</kbd> ${TO[TO[typing.to].next].name.replace(', only you see it','').toLowerCase()}</a><span class="sp"></span><kbd>↵</kbd> ${TO[typing.to].send} <kbd>esc</kbd></div></div>`;
+  return h;
+}
+function draw() {
+  const i = at.i, f = FILES[i-1], n = left().length;
+  const box = i => `<span class="box${done.has(i) ? ' on' : ''}" data-box="${i}">${done.has(i) ? '✓' : ''}</span>`;
+  const sums = f => `<small><span class="plus">+${f.add}</span> <span class="minus">−${f.del}</span></small>`;
+  const said = i => Object.keys(threads).filter(k => k.startsWith(i+':')).length;
+  let h = '';
+  if (i === N) h = `<div class="end"><p style="color:var(--text)">All read.</p><p>${TOUR.length} changes are worth a second look.</p><a data-tour="1"><kbd>gt</kbd> Take the tour</a></div>`;
+  else h = `<div class="head">${box(i)}<span class="name">${f ? f.name : 'The brief'}</span>${f ? sums(f) + '<span class="met" id="met"></span>' : ''}<span class="sp"></span><small>${i+1} of ${N}</small></div><div class="pad">` + (f ? f.rows.map((r, n) => `<div class="ln ${r.s === '+' ? 'a' : r.s === '-' ? 'd' : ''}${at.r === n ? ' cur' : ''}" data-i="${i}" data-r="${n}"><span class="no">${r.n}</span><span>${esc(r.t) || ' '}</span></div>` + inset(i, n)).join('')
+    : `<div class="brief"><p>A busy relay made calls wait minutes: each wait doubled with no ceiling. Waits now stop at ten seconds, and a call that landed is forgotten.</p><ul><li>Risk: the limit now counts the last try. Look at who sets one.</li><li>Tested: one new test, and a run against a relay kept busy for an hour.</li></ul></div>`) + '</div>';
+  $('list').innerHTML = [...Array(N).keys()].map(i => `<div class="it${done.has(i) ? ' done' : ''}${at.i === i ? ' at' : ''}" data-go="${i}" title="${i ? FILES[i-1].name : ''}">${box(i)}<span class="name">${i ? FILES[i-1].name.split('/').slice(-2).join('/') : 'The brief'}</span>${said(i) ? `<small style="color:var(--muted)">${said(i)} ✎</small>` : ''}${i ? sums(FILES[i-1]) : ''}</div>`).join('');
+  $('doc').innerHTML = h;
+  const lines = left().reduce((s, i) => s + (i ? FILES[i-1].add + FILES[i-1].del : 0), 0);
+  $('sum').innerHTML = n ? `<b>${N-n} of ${N}</b> read · ${lines} changed lines left` : `<b>All read</b>`;
+  const all = Object.values(threads).flat(), pr = all.filter(m => m.to === 'pr').length, ask = all.filter(m => m.to === 'agent').length, notes = all.filter(m => m.to === 'note').length;
+  $('drafts').innerHTML = [ask && `${ask} asked`, notes && `<span class="note">${notes} note${notes > 1 ? 's' : ''}</span>`,
+    pr && (posted ? `<span class="pr">${pr} posted</span>` : `<a class="pr" data-s="1"><kbd>S</kbd> Submit ${pr} to the pull request</a>`)].filter(Boolean).join(' · ');
+  meter();
+  if (typing) { const ta = $('ta'); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+}
+// What of this file was on show: its marks, its part of the bar, the foot.
+function meter() {
+  const i = at.i, f = FILES[i-1], n = left().length, unseen = f && !done.has(i) ? f.hunks.length - f.seen.size : 0;
+  const size = i => i ? FILES[i-1].rows.length : 6;
+  const share = i => 100 * FILES[i-1].seen.size / FILES[i-1].hunks.length;
+  $('prog').innerHTML = [...Array(N).keys()].map(i => `<i class="${done.has(i) ? 'done' : ''}${at.i === i ? ' at' : ''}" style="flex:${size(i)};${done.has(i) || !i ? '' : `background:linear-gradient(90deg, #00b8db66 ${share(i)}%, var(--sel) 0)`}" data-go="${i}" title="${i ? FILES[i-1].name : 'The brief'}"></i>`).join('');
+  if (f && $('met')) $('met').innerHTML = f.hunks.map((h, k) => `<i class="${f.seen.has(k) ? 'on' : ''}" data-h="${k}" title="line ${f.rows[h[0]].n}"></i>`).join('') + `<small>${f.seen.size === f.hunks.length ? 'all changes seen' : `${f.seen.size} of ${f.hunks.length} changes seen`}</small>`;
+  $('foot').innerHTML = typing ? '' : tour >= 0 ? `Tour · stop ${tour+1} of ${TOUR.length} · <kbd>]t</kbd> next · <kbd>c</kbd> ask · <kbd>esc</kbd> end` : !n ? '<kbd>gt</kbd> take the tour' : `<kbd>space</kbd> ${done.has(i) ? 'on to the next' : n === 1 ? 'read, the last one' : 'read, next'}${i && unseen ? ` · <span class="warn">${unseen} change${unseen > 1 ? 's' : ''} not seen yet</span>` : ''}${i ? ' · <kbd>c</kbd> comment on this line' : ''}`;
+}
+// A change on show and still for a moment was seen; a scroll past it does not count.
+let still;
+function look() {
+  clearTimeout(still);
+  still = setTimeout(() => {
+    const f = FILES[at.i-1], d = $('doc'); if (!f) return;
+    const before = f.seen.size;
+    f.hunks.forEach(([a, b], k) => { const [x, y] = [a, b].map(n => d.querySelector(`.ln[data-r="${n}"]`)); if (x && x.offsetTop >= d.scrollTop + 30 && y.offsetTop + 20 <= d.scrollTop + d.clientHeight) f.seen.add(k); });
+    if (f.seen.size !== before) meter();
+  }, 450);
+}
+$('doc').addEventListener('scroll', look);
+function change(d) { const f = FILES[at.i-1]; if (!f) return; const h = d > 0 ? f.hunks.find(h => h[0] > at.r) : f.hunks.findLast(h => h[0] < at.r); if (h) { at.r = h[0]; draw(); see(); } }
+// The line looked at in view; a page turned to: from its top.
+function see(turned) {
+  const d = $('doc');
+  if (turned) { d.scrollTop = 0; d.classList.remove('turn'); d.offsetHeight; d.classList.add('turn'); }
+  const el = d.querySelector(`.ln[data-r="${at.r}"]`); if (!el) return;
+  const y = el.offsetTop; if (y < d.scrollTop + 34 || y > d.scrollTop + d.clientHeight - 110) d.scrollTo({ top:Math.max(0, y - 150), behavior:turned || matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+}
+function turn(i, r) { at = { i, r:r || 0 }; draw(); see(true); look(); }
+function read() {
+  if (at.i === N) return;
+  done.add(at.i);
+  const next = [...Array(N).keys()].map(k => (at.i + 1 + k) % N).find(k => !done.has(k));
+  turn(next ?? N);
+}
+function clear(i) { done.has(i) ? done.delete(i) : done.add(i); draw(); }
+function move(d) { at.r = Math.max(0, Math.min(Math.max(0, rows(at.i) - 1), at.r + d)); draw(); see(); }
+function file(d) { turn(Math.max(0, Math.min(N-1, at.i + d))); }
+function stop(n) {
+  if (n < 0 || n >= TOUR.length) { tour = -1; draw(); return; }
+  tour = n; turn(TOUR[n].f, TOUR[n].at - 1);
+}
+function ask(to, text) { if (!rows(at.i)) return; typing = { i:at.i, r:at.r, to:to || 'agent', text:text || '' }; draw(); }
+function send() {
+  const text = $('ta').value.trim(), k = typing.i+':'+typing.r, to = typing.to; typing = null;
+  if (text) { const t = threads[k] = threads[k] || []; t.push({ who:'You', to, text });
+    if (to === 'agent') { t.wait = true; setTimeout(() => { t.wait = false; t.push({ who:'Agent', text:ANSWERS[asked++ % ANSWERS.length] }); if (typing) typing.text = $('ta').value; draw(); }, 900); } if (to === 'pr') posted = false; }
+  draw(); $('win').focus();
+}
+function writeUp() { const t = threads[at.i+':'+at.r]; const a = t && (t.find(m => m.who === 'Agent') || t.find(m => m.to === 'note')); if (a) ask('pr', a.text); }
+$('win').addEventListener('keydown', e => {
+  if (typing) {
+    if (e.key === 'Escape') { typing = null; draw(); $('win').focus(); } else if (e.key === 'Tab') { typing.text = $('ta').value; typing.to = TO[typing.to].next; draw(); }
+    else if (e.key === 'Enter' && !e.shiftKey) send(); else return;
+    e.preventDefault(); return;
+  }
+  if (e.metaKey || e.ctrlKey || e.key === 'Shift') return;
+  const k = keys + e.key; keys = '';
+  const on = { ' ':read, j:() => move(1), k:() => move(-1), ArrowDown:() => move(1), ArrowUp:() => move(-1), ']c':() => change(1), '[c':() => change(-1), ']f':() => file(1), '[f':() => file(-1),
+    gt:() => stop(0), ']t':() => stop(tour+1), '[t':() => tour > 0 && stop(tour-1),
+    Escape:() => stop(-1), c:() => ask(), gp:writeUp, S:() => { posted = true; draw(); } }[k];
+  if (on) on(); else if (/^[\]\[zg]$/.test(e.key)) keys = e.key; else return;
+  e.preventDefault();
+});
+$('win').addEventListener('click', e => {
+  const x = e.target.closest('[data-box],[data-h],[data-go],[data-tour],[data-t],[data-p],[data-to],[data-s],[data-r]'); if (!x) return;
+  const d = x.dataset;
+  if (d.box) clear(+d.box); else if (d.h) { at.r = FILES[at.i-1].hunks[+d.h][0]; draw(); see(); } else if (d.go) turn(+d.go); else if (d.tour) stop(0); else if (d.t) stop(tour+1); else if (d.p) { at.r = +x.closest('.inset').dataset.at; writeUp(); }
+  else if (d.to) { typing.text = $('ta').value; typing.to = TO[typing.to].next; draw(); } else if (d.s) { posted = true; draw(); }
+  else if (d.r) { at = { i:+d.i, r:+d.r }; draw(); }
+  if (!typing) $('win').focus({ preventScroll:true });
+});
+draw();
+</script>
+</body>
+</html>

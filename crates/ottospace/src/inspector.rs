@@ -5,11 +5,12 @@
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-use gpui::{Context, Div, IntoElement, KeyDownEvent, MouseButton, Window, div, px, rgb};
+use gpui::{Context, Div, IntoElement, KeyDownEvent, MouseButton, Window, div, px};
 use ottospace_core::ax::Frame;
 use ottospace_core::inspect::{self, Row};
 use ottospace_core::{Action, Kind, Origin, PaneId, theme};
 
+use crate::look::rgb;
 use crate::*;
 
 thread_local! {
@@ -291,7 +292,7 @@ impl Workspace {
             .border_color(rgb(theme::BORDER))
             .child(header)
             .child(small(read).px_3())
-            .when(counts.sparse, |d| d.child(small(sparse_note(counts.nodes)).px_3().text_color(rgb(theme::SNEAK))))
+            .when(counts.sparse, |d| d.child(small(sparse_note(counts.nodes)).px_3().text_color(rgb(theme::WARNING))))
             .child(div().px_3().flex().flex_wrap().gap_1().children(roles))
             .child(filter)
             .child(self.bars.area("inspector", list, theme::RAISED))

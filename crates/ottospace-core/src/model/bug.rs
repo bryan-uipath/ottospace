@@ -20,7 +20,7 @@ impl Model {
         size: [f64; 2],
         (controls, panes): (Vec<(String, [f64; 4])>, Vec<(PaneId, [f64; 4])>),
         picture: bool,
-        motion: Vec<crate::motion::Moment>,
+        (motion, at): (Vec<crate::motion::Moment>, u64),
         effects: &mut Vec<Effect>,
     ) {
         if self.bug.is_some() || self.bug_repo.is_none() || crate::tasks::materials_dir(0, &word).is_none() {
@@ -33,6 +33,7 @@ impl Model {
         let panes = panes.into_iter().filter_map(|(id, rect)| Some((id, kind(id)?, rect))).collect();
         let mut report = Report::new(word, size, controls, panes);
         (report.picture, report.motion) = (picture, motion);
+        report.notices = crate::bug::notices(&self.notice_log, at);
         self.bug = Some(report);
     }
 
@@ -131,20 +132,7 @@ impl Model {
         };
         let base = crate::repos::branch_for(&title, |base| taken(&format!("{base}-{tag}")));
         let branch = format!("{base}-{tag}");
-        let path = crate::repos::worktree_dir(&root, &repo, &self.repos, &branch);
-        let (asked, refused) = (path.clone(), Vec::new());
-        let making = Making {
-            task: id,
-            asked,
-            branch: branch.clone(),
-            bug: true,
-            repo: repo.clone(),
-            root: root.clone(),
-            seed: 0,
-            refused,
-        };
-        self.making.push(making);
-        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true, restore: false, from: None });
+        self.make_worktree(Making { bug: true, ..Making::new(id, repo, root, branch, 0) }, effects);
     }
 
     /// A worktree asked for at `asked` is a bug report's: its repository need not be listed.
@@ -186,6 +174,7 @@ mod tests {
             panes: vec![(1, [300.0, 40.0, 350.0, 400.0])],
             picture: true,
             motion: vec![],
+            at: 0,
         }
     }
 
@@ -432,6 +421,7 @@ mod tests {
             panes,
             picture: false,
             motion: vec![],
+            at: 0,
         });
         m.update(Action::BugWhole);
         let blank = |effects: Vec<Effect>| {

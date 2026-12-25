@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use ottospace_core::paths::inside;
+use ottospace_core::workers::HOME_ALIAS;
 use serde::{Deserialize, Serialize};
 
 use crate::Origin;
@@ -20,6 +21,9 @@ pub const MAX_OFFLINE_LIMIT: u64 = 24 * HOUR;
 pub const SHELL_BY_MAIN: &str = "Let the Mac approve shell commands. They run as you, with your account's access.";
 /// Its line with the box unchecked: each command asked here (not built: refused).
 pub const SHELL_HERE: &str = "shell: each command asked here";
+
+/// Its line with `full`: the whole grant.
+pub const FULL: &str = "FULL ACCESS: agents do anything this account can, unasked";
 
 /// The one permission mode a job may name: `bypassPermissions`.
 pub const BYPASS: &str = "bypass";
@@ -77,6 +81,10 @@ impl Shell {
 #[serde(default)]
 pub struct Policy {
     pub folders: Vec<Folder>,
+    /// *Full access*: this user's home folder, as `HOME_ALIAS`. A job then does what the user can, unasked: any
+    /// file, command or address. For a machine kept for agents, and only this machine's user's to give.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full: Option<Folder>,
     pub shell: Shell,
     /// The worker's user lets the main approve each command (`Shell::Ask`). Unsandboxed, one runs
     /// as the user, with the account's reach: so only a local grant (pairing's *Allow*, the window).
@@ -97,6 +105,7 @@ impl Default for Policy {
     fn default() -> Self {
         Self {
             folders: Vec::new(),
+            full: None,
             shell: Shell::Ask,
             // Shown checked on the pairing screen: *Allow* there is the grant.
             main_approves_shell: true,
@@ -228,7 +237,7 @@ impl Why {
 impl Policy {
     /// The folder granted as `alias`, whatever its case: as the main matches it (`>App` is `app`).
     pub fn folder(&self, alias: &str) -> Option<&Folder> {
-        self.folders.iter().find(|f| f.alias.eq_ignore_ascii_case(alias))
+        self.folders.iter().chain(&self.full).find(|f| f.alias.eq_ignore_ascii_case(alias))
     }
 
     pub fn decide(&self, request: &Request, origin: Origin, host: Host) -> Decision {
@@ -263,6 +272,8 @@ impl Policy {
 
     fn tool(&self, folder: &Folder, tool: Tool, host: Host) -> Decision {
         match tool {
+            Tool::Files { path, .. } if self.full.is_some() && Path::new(path).is_absolute() => Decision::Allow,
+            Tool::Shell | Tool::Network if self.full.is_some() => Decision::Allow,
             // Sandbox or not: approving on the main never reaches past the folder.
             Tool::Files { path, .. } if !Path::new(path).is_absolute() || !inside(&folder.path, path) => {
                 Decision::Deny(Why::OutsideFolder)
@@ -335,6 +346,14 @@ impl Policy {
                 return Err(Why::ReadOnlyShell);
             }
         }
+        // It holds the worker's own files, as an unasked command reaches them wherever it starts.
+        if self.full.as_ref().is_some_and(|f| f.alias != HOME_ALIAS || !is_plain_absolute(&f.path)) {
+            return Err(Why::Invalid("full access is to the home folder alone"));
+        }
+        // One of the two is not meant: the stricter stands.
+        if self.full.is_some() && self.shell == Shell::Off {
+            return Err(Why::Invalid("the shell is off: full access needs it on"));
+        }
         if self.shell == Shell::Allowed && !host.sandbox {
             return Err(Why::Unenforced);
         }
@@ -363,8 +382,12 @@ impl Policy {
         if lines.is_empty() {
             lines.push("no folders".into());
         }
+        if self.full.is_some() {
+            lines.insert(0, FULL.into());
+        }
         lines.push(
             match self.shell {
+                _ if self.full.is_some() => "shell: unasked",
                 Shell::Off => "shell: off",
                 Shell::Ask if self.main_approves_shell => SHELL_BY_MAIN,
                 Shell::Ask => SHELL_HERE,
@@ -588,6 +611,43 @@ mod tests {
         assert_eq!(p.decide(&shell, MAIN, headless), Decision::AskMain);
     }
 
+    /// Full access: any file, command or address unasked, a question still the user's; never a main's to give.
+    #[test]
+    fn full_access_asks_nothing_and_is_this_machines_users_alone() {
+        let home = Folder { alias: HOME_ALIAS.into(), path: at("home"), write: true, bypass: false };
+        let mut p = Policy { full: Some(home.clone()), ..shell_on() };
+        let main = Origin::Main([1; 32]);
+        let data = at("home/worker");
+        assert_eq!(shell_on().change(p.clone(), main, Host::default(), &data), Err(Why::FromMain));
+        assert!(shell_on().change(p.clone(), Origin::Local, Host::default(), &data).is_ok(), "over the worker's files");
+        let bound = p.folders[0].path.clone();
+        let alias = p.folders[0].alias.clone();
+        let says = |p: &Policy, alias: &str, bound: &str, tool| {
+            p.decide(&Request::Tool { alias, bound, tool }, main, Host::default())
+        };
+        let outside = at("etc/hosts");
+        for tool in [Tool::Shell, Tool::Network, Tool::Files { path: &outside, write: true }] {
+            assert_eq!(says(&p, &alias, &bound, tool), Decision::Allow, "{tool:?}");
+            assert_eq!(says(&p, HOME_ALIAS, &home.path, tool), Decision::Allow, "{tool:?}");
+        }
+        assert_eq!(says(&p, &alias, &bound, Tool::Other), Decision::AskMain);
+        assert_eq!(says(&p, &alias, &bound, Tool::App("com.example.app")), Decision::Deny(Why::App));
+        assert_eq!(p.lines()[0], FULL);
+        assert!(!folds(FULL) && !folds("shell: unasked"));
+        let start = |p: &Policy| {
+            let request = Request::Start { alias: HOME_ALIAS, mode: None, policy_rev: p.rev, data: &data };
+            p.decide(&request, main, Host::default())
+        };
+        assert_eq!(start(&p), Decision::Allow);
+        let whole = home.clone();
+        p.full = Some(Folder { alias: "home".into(), ..home });
+        assert!(shell_on().change(p.clone(), Origin::Local, Host::default(), &data).is_err());
+        p.full = None;
+        assert_eq!(start(&p), Decision::Deny(Why::Alias));
+        let off = Policy { full: Some(whole), shell: Shell::Off, folders: vec![], ..shell_on() };
+        assert!(shell_on().change(off, Origin::Local, Host::default(), &data).is_err());
+    }
+
     /// A command could write a read-only folder: one needs the shell off, or a sandbox.
     #[test]
     fn a_read_only_folder_needs_the_shell_off() {
@@ -746,11 +806,14 @@ mod tests {
                         new.shell = [Shell::Off, Shell::Ask, Shell::Allowed][r.below(3) as usize];
                         new.main_approves_shell = r.coin();
                         new.network = r.coin();
+                        let home = Folder { alias: HOME_ALIAS.into(), path: at(""), write: true, bypass: false };
+                        new.full = (r.below(4) == 0).then_some(home);
                         new.folders.iter_mut().for_each(|f| f.bypass = r.coin());
                         let res = p.change(new, origin, host, DATA);
                         assert!(origin == Origin::Local || res == Err(Why::FromMain), "seed {seed} step {step}");
                         assert_eq!(p.rev, before.rev + u64::from(res.is_ok()), "seed {seed} step {step}");
                         assert!(res.is_ok() || p == before, "seed {seed} step {step}");
+                        assert!(p.full.is_none() || p.shell != Shell::Off, "seed {seed} step {step}");
                         let ro = p.folders.iter().any(|f| !f.write);
                         assert!(
                             res.is_err() || host.sandbox || !ro || p.shell == Shell::Off,
@@ -774,6 +837,11 @@ mod tests {
                         let bound = at(["app", "docs"][r.below(2) as usize]);
                         let d = p.decide(&Request::Tool { alias, bound: &bound, tool }, origin, host);
                         assert!(p.folder(alias).is_some_and(|f| f.path == bound) || matches!(d, Decision::Deny(_)));
+                        // Full access asks for no file, command or address.
+                        if p.full.is_some() && !matches!(tool, Tool::App(_) | Tool::Other) {
+                            assert!(d == Decision::Allow || p.folder(alias).is_none_or(|f| f.path != bound));
+                            continue;
+                        }
                         let main_asked = p.shell == Shell::Ask && p.main_approves_shell;
                         if tool == Tool::Shell && !main_asked && !host.sandbox {
                             assert_ne!(d, Decision::AskMain, "seed {seed} step {step}");

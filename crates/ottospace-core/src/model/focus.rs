@@ -49,10 +49,13 @@ impl Model {
             Action::SettingAccept { revision } if self.setting_row_on_show(revision) => {
                 if let Some(p) = self.setting_asks.take(revision) {
                     effects.push(Effect::WriteSetting { key: p.key, value: p.value });
+                    self.end_snooze(&crate::talk::Subject::Task(p.task));
                 }
             }
             Action::SettingDecline { revision } if self.setting_row_on_show(revision) => {
-                self.setting_asks.take(revision);
+                if let Some(p) = self.setting_asks.take(revision) {
+                    self.end_snooze(&crate::talk::Subject::Task(p.task));
+                }
             }
             Action::FocusEditClose => self.focus_edit = None,
             Action::FocusEditMove { delta } => {
@@ -111,6 +114,7 @@ impl Model {
         // Its task over, a proposal has no conversation to be answered in.
         let tasks = &self.tasks;
         self.setting_asks.pending.retain(|p| tasks.open(p.task));
+        self.settle_move_asks();
         // The palette or the picker over it takes the keys: the editor closes, setting nothing.
         if self.picker.is_some() || self.palette.is_some() {
             self.focus_edit = None;
@@ -231,7 +235,7 @@ mod tests {
                 modified: 0,
             })
             .collect();
-        m.update(Action::SetProjects { on: true, listed }.sent_by(Origin::System));
+        m.update(Action::SetProjects { on: true, listed, areas: Vec::new(), ideas: None }.sent_by(Origin::System));
     }
 
     #[test]
@@ -279,7 +283,10 @@ mod tests {
         m.update(Action::FocusEditToggle { row: Some(1) });
         m.update(Action::FocusEditSave { at: 1 });
         // Opened again before the folder is read: the area kept as is, ticked; read, it is its entry.
-        m.update(Action::SetProjects { on: true, listed: Vec::new() }.sent_by(Origin::System));
+        m.update(
+            Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new(), ideas: None }
+                .sent_by(Origin::System),
+        );
         m.update(Action::FocusEditOpen);
         assert_eq!(m.focus_edit.as_ref().map(|e| (e.count, e.ticked.clone())), Some((1, vec![0])));
         projects(&mut m, &["atlas", "beacon", "cobalt"]);
@@ -322,7 +329,10 @@ mod tests {
         let want = Effect::WriteSetting { key: "opacity".into(), value: "0.9".into() };
         assert!(effects.contains(&want) && m.setting_asks.pending.is_empty(), "{effects:?}");
         propose_setting(&mut m, "tasks_view", "\"project\"", 4);
+        // Its answer ends its task's snooze.
+        m.update(Action::RowSnooze { id: task, until: u64::MAX });
         assert!(!written(m.update(Action::SettingDecline { revision: 3 })) && m.setting_asks.pending.is_empty());
+        assert_eq!(m.tasks.list[0].snoozed_until(), None);
     }
 
     #[test]

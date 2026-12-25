@@ -21,6 +21,13 @@ pub enum Row {
     Line { sign: Sign, old: Option<u32>, new: Option<u32>, text: String },
 }
 
+impl Row {
+    /// A line added or removed.
+    pub fn changed(&self) -> bool {
+        matches!(self, Row::Line { sign: Sign::Added | Sign::Removed, .. })
+    }
+}
+
 /// One file's patch.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Patch {
@@ -33,15 +40,55 @@ pub struct Patch {
     pub removed: u32,
     /// More than `MAX_ROWS`: the rest not kept.
     pub cut: bool,
+    /// The file is removed.
+    pub gone: bool,
+    /// Its file's parts by its rows, as it is and as it was: the shell's to find (`outline`).
+    pub outline: std::sync::Arc<[crate::outline::Outline; 2]>,
     /// The commit it ends at, where its read asked for one.
     pub head: Option<String>,
+    /// The code in it that only moved, by its rows (`moves::mark`).
+    pub moved: Vec<crate::moves::Moved>,
 }
 
+/// The fewest unchanged rows worth folding into one.
+const MIN_FOLD: u32 = 4;
+
 impl Patch {
-    /// The row of each hunk's start, in order: what `]c` and `[c` step between.
+    /// The first row of each change (lines added or removed in a row), in order: what `]c` and `[c`
+    /// step between.
     pub fn hunks(&self) -> Vec<u32> {
-        let at = |(n, row): (usize, &Row)| matches!(row, Row::Hunk { .. }).then_some(n as u32);
-        self.rows.iter().enumerate().filter_map(at).collect()
+        let starts = |n: &usize| self.rows[*n].changed() && !n.checked_sub(1).is_some_and(|n| self.rows[n].changed());
+        (0..self.rows.len()).filter(starts).map(|n| n as u32).collect()
+    }
+
+    /// The last row of each change of `hunks`.
+    pub fn ends(&self) -> Vec<u32> {
+        let ends = |n: &usize| self.rows[*n].changed() && !self.rows.get(n + 1).is_some_and(Row::changed);
+        (0..self.rows.len()).filter(ends).map(|n| n as u32).collect()
+    }
+
+    /// Its stretches of unchanged rows long enough to fold, first and last row: all but the
+    /// `CONTEXT` rows beside a change.
+    pub fn stretches(&self) -> Vec<[u32; 2]> {
+        let (context, end) = (crate::viewer::CONTEXT, self.rows.len() as u32);
+        let mut at = 0;
+        let runs = self.rows.chunk_by(|a, b| a.changed() == b.changed()).map(|run| {
+            let [first, next] = [at, at + run.len() as u32];
+            at = next;
+            let first = if first == 0 { 0 } else { first + context };
+            let next = if next == end { end } else { next.saturating_sub(context) };
+            (!run[0].changed() && next >= first + MIN_FOLD).then(|| [first, next - 1])
+        });
+        runs.flatten().collect()
+    }
+
+    /// Read with every line of the file, one hunk from its first: no row says where it starts.
+    pub fn whole(mut self) -> Self {
+        let starts = self.rows.iter().filter(|row| matches!(row, Row::Hunk { .. })).count();
+        if starts == 1 && matches!(self.rows[0], Row::Hunk { skipped: 0, .. }) {
+            self.rows.remove(0);
+        }
+        self
     }
 }
 
@@ -72,6 +119,8 @@ pub fn parse(text: &str) -> Patch {
         if !in_hunk {
             if let Some(path) = line.strip_prefix("rename from ") {
                 patch.from = Some(path.to_string());
+            } else if line.starts_with("deleted file mode ") {
+                patch.gone = true;
             } else if line.starts_with("Binary files ") || line == "GIT binary patch" {
                 patch.binary = true;
             }
@@ -114,6 +163,21 @@ pub fn parse(text: &str) -> Patch {
     patch
 }
 
+/// `git diff`'s output for many files: each one's path (a removed file's, as it was) and its patch. One
+/// with no line changed, or whose path git had to quote, is left out.
+pub fn parse_all(text: &str) -> Vec<(String, Patch)> {
+    let file = |of: &str| {
+        let named = |start: &str| {
+            let line = of.lines().take_while(|line| !line.starts_with("@@ ")).find_map(|line| line.strip_prefix(start));
+            // A path with a space ends with a tab.
+            line.map(|path| path.trim_end_matches('\t').to_string())
+        };
+        Some((named("+++ b/").or_else(|| named("--- a/"))?, parse(of)))
+    };
+    // Only a file's header starts so: a hunk's line has its sign first.
+    text.split("\ndiff --git ").filter_map(file).collect()
+}
+
 /// Kept if there is room; else the patch is cut.
 fn push(patch: &mut Patch, row: Row) -> bool {
     if patch.rows.len() >= MAX_ROWS {
@@ -133,6 +197,28 @@ fn hunk_header(line: &str) -> Option<(u32, u32, u32)> {
     let start = |range: &str| range.split(',').next()?.parse::<u32>().ok();
     let len = |range: &str| range.split_once(',').map_or(Some(1), |(_, len)| len.parse::<u32>().ok());
     Some((start(old)?, start(new)?, len(new)?))
+}
+
+/// Where `rows` of a file's whole diff are in `few`, the same diff without its changes of white
+/// space. `None`: any of them is left out. A removed line is only ever itself; an added one may read
+/// as unchanged there.
+pub fn within(whole: &[Row], [first, last]: [u32; 2], few: &[Row]) -> Option<[u32; 2]> {
+    let same = |row: &Row, other: &Row| match (row, other) {
+        (Row::Line { sign, new, text, .. }, Row::Line { sign: to, new: now, text: said, .. }) => {
+            row == other || (*sign == Sign::Added && *to == Sign::Context && new == now && text == said)
+        }
+        _ => row == other,
+    };
+    let at = |row: u32| {
+        let row = whole.get(row as usize)?;
+        few.iter().position(|other| same(row, other)).map(|at| at as u32)
+    };
+    let to = [at(first)?, at(last)?];
+    let (was, now) = (whole.get(first as usize..=last as usize)?, few.get(to[0] as usize..=to[1] as usize)?);
+    // A hunk's start inside may count its lines otherwise.
+    let kept =
+        |(row, other): (&Row, &Row)| same(row, other) || matches!((row, other), (Row::Hunk { .. }, Row::Hunk { .. }));
+    (was.len() == now.len() && was.iter().zip(now).all(kept)).then_some(to)
 }
 
 /// The hunk `]c` (`forward`) or `[c` goes to from row `top`: the next one below it, or the last
@@ -155,6 +241,16 @@ pub enum Status {
 }
 
 impl Status {
+    /// As git's: its row's letter in a list.
+    pub fn letter(self) -> &'static str {
+        match self {
+            Status::Added => "A",
+            Status::Modified => "M",
+            Status::Removed => "D",
+            Status::Renamed => "R",
+        }
+    }
+
     /// Its colour in the city's changes layer: added green, modified (and renamed) blue, removed
     /// red. Amber is "needs you", never a change; apart from the roof caps' and the tasks' colours.
     pub fn colour(self) -> u32 {
@@ -219,6 +315,10 @@ pub struct File {
     /// Non-merge commits touching this path in the comparison range. Zero when unavailable.
     #[serde(default)]
     pub commits: u32,
+    /// Git's raw record of it (modes, both sides' blob ids, status) and its old path: another once the
+    /// change is. What the user's tick is of (`changes::Done`).
+    #[serde(default)]
+    pub seen: String,
 }
 
 impl File {
@@ -257,7 +357,17 @@ pub fn parse_change(out: &str) -> (Vec<File>, bool) {
                 _ => Status::Modified,
             };
             let from = from.filter(|_| status == Status::Renamed).map(str::to_string);
-            files.push(File { path: path.to_string(), from, status, added: 0, removed: 0, commits: 0, binary: false });
+            let seen = format!("{raw} {}", from.as_deref().unwrap_or_default());
+            files.push(File {
+                path: path.to_string(),
+                from,
+                status,
+                added: 0,
+                removed: 0,
+                commits: 0,
+                seen,
+                binary: false,
+            });
         } else if let [added, removed, path] = part.splitn(3, '\t').collect::<Vec<_>>()[..] {
             // A rename's paths follow, its new one last.
             let path = if path.is_empty() { parts.nth(1).unwrap_or_default() } else { path };
@@ -278,7 +388,7 @@ pub fn parse_change(out: &str) -> (Vec<File>, bool) {
 }
 
 /// Lock files, snapshots and other files a tool writes: last in the list, folded.
-fn generated(path: &str) -> bool {
+pub(crate) fn generated(path: &str) -> bool {
     const NAMES: &[&str] = &[
         "Cargo.lock",
         "package-lock.json",
@@ -298,7 +408,9 @@ fn generated(path: &str) -> bool {
     ];
     let name = path.rsplit('/').next().unwrap_or(path);
     NAMES.contains(&name)
-        || [".snap", ".lock", ".min.js", ".min.css", ".pb.go", "_pb2.py"].iter().any(|end| name.ends_with(end))
+        || [".snap", ".lock", ".lock.json", ".min.js", ".min.css", ".pb.go", "_pb2.py"]
+            .iter()
+            .any(|end| name.ends_with(end))
         || name.contains(".generated.")
         || path.split('/').any(|part| part == "__snapshots__")
 }
@@ -405,16 +517,22 @@ pub const STAGED: &str = ":staged";
 pub const UNSTAGED: &str = ":unstaged";
 /// A conflicted file's: the working tree from `HEAD` (`git diff HEAD`), markers and all.
 pub const CONFLICTED: &str = ":conflicted";
+/// A routine's file from its text as the user armed it: the copy kept under `Base::from`, its hash.
+pub const ARMED: &str = ":armed";
 /// The Changes section's pick of the last commit: no ref's name (`~`), read as one.
 pub const LAST_COMMIT: &str = "HEAD~1";
+/// A review's first page, not a diff: its pull request's description, `Base::from` its record once read.
+pub const BRIEF: &str = ":brief";
+/// What that page is called.
+pub const BRIEF_NAME: &str = "The brief";
 
 /// Where a diff view's change starts: a checkout's merge base with `base`, to its `HEAD`; or
-/// `STAGED`, `UNSTAGED`, `CONFLICTED`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// `STAGED`, `UNSTAGED`, `CONFLICTED`, `ARMED`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Base {
     pub root: String,
     pub base: String,
-    /// A rename's old path: its diff is read across both, as a rename.
+    /// A rename's old path: its diff is read across both, as a rename. `ARMED`: the armed text's hash.
     pub from: Option<String>,
     /// Another pull request's commit (`commit_id`) the change ends at, not checked out; none: `HEAD`.
     pub head: Option<String>,
@@ -423,6 +541,13 @@ pub struct Base {
 /// The base a change to another commit `head` is read from: the last commit's is `head`'s parent.
 pub fn moved_base(base: &str, head: &str) -> String {
     if base == LAST_COMMIT { format!("{head}~1") } else { base.to_string() }
+}
+
+impl Base {
+    /// A review's brief, not a diff.
+    pub fn is_brief(&self) -> bool {
+        self.base == BRIEF
+    }
 }
 
 /// A full commit id (`git rev-parse` of a pull request's head): what a change may end at besides `HEAD`.
@@ -441,9 +566,10 @@ pub enum Listing {
     Unlisted,
 }
 
-/// What the list's cursor is on: a file, by path, or the folded generated files' row.
+/// What the list's cursor is on: the brief, a file, by path, or the folded generated files' row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pick {
+    Brief,
     File(String),
     Generated,
 }
@@ -451,6 +577,8 @@ pub enum Pick {
 /// One row of the list as drawn.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Entry {
+    /// Its pull request's description, the first page to read.
+    Brief,
     /// A folder's heading (`""` is the checkout's top: none drawn).
     Folder(String),
     /// A file, by index into the listing's files; `away`: a test placed by its code, out of its folder.
@@ -489,24 +617,70 @@ impl Change {
     }
 }
 
+/// What was on show of a file's changes in a diff from the list, while it is as `of` (`File::seen`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Seen {
+    pub of: String,
+    pub changes: Vec<[u32; 2]>,
+    pub rows: std::collections::BTreeSet<u32>,
+}
+
+impl Seen {
+    /// Which changes were on show, every row of each, in one view or over several.
+    pub fn whole(&self) -> Vec<bool> {
+        let all = |[first, last]: &[u32; 2]| self.rows.range(first..=last).count() as u32 == last - first + 1;
+        self.changes.iter().map(all).collect()
+    }
+}
+
+/// A file of a review list, or its brief, as a page to read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Page {
+    /// Its row in the list.
+    pub row: usize,
+    pub pick: Pick,
+    /// The lines it changes.
+    pub size: u32,
+    pub done: bool,
+    /// Each of its changes, whether it was on show; none: its diff was not open yet.
+    pub seen: Vec<bool>,
+}
+
+impl Page {
+    /// Its file's path, or what the brief is called.
+    pub fn name(&self) -> &str {
+        match &self.pick {
+            Pick::File(path) => path,
+            _ => BRIEF_NAME,
+        }
+    }
+
+    /// How many of its changes were on show.
+    pub fn seen(&self) -> usize {
+        self.seen.iter().filter(|seen| **seen).count()
+    }
+}
+
 /// A review list's state, by pane (`Kind::Review`): its checkout's change, shared, and its own
 /// cursor and ticks.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Review {
     pub change: std::sync::Arc<Change>,
     pub selected: Option<Pick>,
-    /// The files whose diff was opened from the list: ticked.
-    pub read: std::collections::BTreeSet<String>,
     /// The generated files shown.
     pub open: bool,
     /// `]` or `[` typed, waiting for `f`: `true` for `]`.
     pub bracket: Option<bool>,
-}
-
-impl Default for Review {
-    fn default() -> Self {
-        Review { change: Default::default(), selected: None, read: Default::default(), open: false, bracket: None }
-    }
+    /// `g` typed, waiting for `t`.
+    pub after_g: bool,
+    /// By path, what was on show of each file's changes.
+    pub seen: std::collections::BTreeMap<String, Seen>,
+    /// Its checkout has a pull request: its description is the first row.
+    pub brief: bool,
+    /// The user moved its cursor, opened a row or marked one: the cursor is theirs.
+    pub touched: bool,
+    /// Its agent's tour of the change, if any.
+    pub tour: crate::model::tour::Tour,
 }
 
 impl Review {
@@ -525,6 +699,7 @@ impl Review {
         let files = self.files();
         let (groups, made) = order(files);
         let mut rows = Vec::new();
+        rows.extend((self.brief && !files.is_empty()).then_some(Entry::Brief));
         for (dir, ats) in groups {
             if !dir.is_empty() {
                 rows.push(Entry::Folder(dir.clone()));
@@ -543,6 +718,7 @@ impl Review {
     /// What row `row` picks: none for a folder's heading.
     pub fn pick(&self, row: &Entry) -> Option<Pick> {
         match row {
+            Entry::Brief => Some(Pick::Brief),
             Entry::Folder(_) => None,
             Entry::File { at, .. } => Some(Pick::File(self.files().get(*at)?.path.clone())),
             Entry::Generated { .. } => Some(Pick::Generated),
@@ -556,12 +732,16 @@ impl Review {
     }
 
     /// The next row (`forward`) or the previous one from the selected one (none selected: the
-    /// first or the last), headings skipped; `files`: the next file. `None`: none that way.
+    /// first or the last), headings skipped; `files`: the next page to read. `None`: none that way.
     pub fn step(&self, forward: bool, files: bool) -> Option<Pick> {
+        self.step_from(self.selected.as_ref(), forward, files)
+    }
+
+    pub(crate) fn step_from(&self, from: Option<&Pick>, forward: bool, files: bool) -> Option<Pick> {
         let rows = self.rows();
         let picks: Vec<Pick> = rows.iter().filter_map(|row| self.pick(row)).collect();
-        let at = self.selected.as_ref().and_then(|s| picks.iter().position(|p| p == s));
-        let wanted = |pick: &&Pick| !files || matches!(pick, Pick::File(_));
+        let at = from.and_then(|s| picks.iter().position(|p| p == s));
+        let wanted = |pick: &&Pick| !files || **pick != Pick::Generated;
         let found = match (at, forward) {
             (Some(at), true) => picks[at + 1..].iter().find(wanted),
             (Some(at), false) => picks[..at].iter().rev().find(wanted),
@@ -611,10 +791,36 @@ index 1111111..2222222 100644
         assert_eq!(line(&patch.rows[5]), Some((Sign::Context, Some(5), Some(6), "d")));
         // Lines 7 to 20 of the new side are unchanged: folded.
         assert_eq!(patch.rows[6], Row::Hunk { skipped: 14, old: 20, new: 21 });
-        assert_eq!(patch.hunks(), [0, 6]);
+        assert_eq!(patch.hunks(), [2, 8], "the first row of each change");
+        assert_eq!(patch.clone().whole(), patch, "two hunks: not the whole file");
+        let whole = parse("@@ -1,2 +1,2 @@\n a\n-b\n+B\n").whole();
+        assert_eq!((whole.rows.len(), whole.hunks()), (3, vec![1]));
     }
 
     /// `]c` goes to the next hunk below the top, `[c` to the last one above; none past the ends.
+    #[test]
+    fn rows_are_found_without_white_space_only_as_the_same_lines() {
+        // Line 2 indented, 5 changed; a brace like the indented one is added as 6.
+        let whole = parse("@@ -1,5 +1,6 @@\n a\n-}\n+  }\n c\n d\n-e\n+E\n+  }\n").rows;
+        let few = parse("@@ -1,5 +1,6 @@\n a\n   }\n c\n d\n-e\n+E\n+  }\n").rows;
+        assert_eq!(within(&whole, [3, 3], &few), Some([2, 2]), "added there, unchanged here");
+        assert_eq!(within(&whole, [2, 2], &few), None, "its old self is left out");
+        assert_eq!(within(&whole, [8, 8], &few), Some([7, 7]), "the other brace is itself");
+        assert_eq!(within(&whole, [3, 7], &few), Some([2, 6]));
+        // Its hunk left out: not the brace that reads the same.
+        let far = parse("@@ -4,2 +4,3 @@\n d\n-e\n+E\n+  }\n").rows;
+        assert_eq!((within(&whole, [3, 3], &far), within(&whole, [3, 7], &far)), (None, None));
+    }
+
+    #[test]
+    fn unchanged_stretches_keep_three_rows_beside_each_change() {
+        let same = |n: usize| " a\n".repeat(n);
+        let of = |a, b, c| parse(&format!("@@ -1,99 +1,99 @@\n{}+x\n{}-y\n{}", same(a), same(b), same(c))).whole();
+        assert_eq!(of(7, 10, 8).stretches(), [[0, 3], [11, 14], [22, 26]]);
+        assert!(of(6, 9, 6).stretches().is_empty(), "too few rows to fold");
+        assert_eq!(parse(&format!("@@ -1,9 +1,9 @@\n{}", same(9))).whole().stretches(), [[0, 8]]);
+    }
+
     #[test]
     fn the_hunk_steps_go_down_and_up_and_stop_at_the_ends() {
         let hunks = [0, 6, 30];
@@ -639,6 +845,7 @@ index 1111111..2222222 100644
         assert_eq!(added.rows[0], Row::Hunk { skipped: 0, old: 1, new: 1 });
         assert_eq!(line(&added.rows[2]), Some((Sign::Added, None, Some(2), "y")));
         let gone = parse("diff --git a/g.rs b/g.rs\ndeleted file mode 100644\n@@ -1,2 +0,0 @@\n-x\n-y\n");
+        assert!(gone.gone && !parse("diff --git a/g.rs b/g.rs\n@@ -1 +0,0 @@\n-deleted file mode 1\n").gone);
         assert_eq!((gone.removed, line(&gone.rows[2])), (2, Some((Sign::Removed, Some(2), None, "y"))));
     }
 
@@ -662,6 +869,7 @@ index 1111111..2222222 100644
             added: size,
             removed: 0,
             commits: 0,
+            seen: String::new(),
             binary: false,
         }
     }
@@ -799,7 +1007,9 @@ index 1111111..2222222 100644
         };
         let caps =
             [FileKind::Code, FileKind::Test, FileKind::Docs, FileKind::Config, FileKind::Data].map(FileKind::colour);
-        let others: Vec<u32> = caps.into_iter().chain(crate::theme::IDENTITY).chain([crate::theme::SNEAK]).collect();
+        let hex = |token| crate::theme::Theme::DARK.hex(token);
+        let others: Vec<u32> =
+            caps.into_iter().chain(crate::theme::IDENTITY.map(hex)).chain([hex(crate::theme::NEEDS_YOU)]).collect();
         for ours in [ADDED, MODIFIED, REMOVED] {
             assert!(others.iter().all(|o| apart(ours, *o)), "{ours:06x}");
         }

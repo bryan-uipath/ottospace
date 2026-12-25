@@ -140,6 +140,8 @@ impl Model {
             };
             let fresh = later.worktree.clone().filter(|_| task.machine.is_none());
             task.later = None;
+            // Kept until git makes it (`worktree_made`): failing, the next Start makes it.
+            task.fresh = fresh.clone();
             self.later.started.push((id, runner));
             match fresh {
                 Some(fresh) => {

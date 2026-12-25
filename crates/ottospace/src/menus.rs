@@ -34,6 +34,7 @@ pub fn app_menus() -> Vec<Menu> {
                 MenuItem::os_submenu("Services", SystemMenuType::Services),
                 MenuItem::separator(),
                 item("Features…", features::ShowFeatures),
+                item("Color Theme…", themes::ShowThemes),
                 MenuItem::separator(),
                 item("Draw the Curtain", commands::DrawCurtain),
                 item("Hide ottospace", Hide),
@@ -95,6 +96,7 @@ pub fn app_menus() -> Vec<Menu> {
             .chain(transcribe)
             .chain([item("Pause or Resume Routines", commands::PauseRoutines)])
             .chain([item("Show Changes", commands::ShowChanges)])
+            .chain([item("Past Notices", commands::ShowNotices)])
             .chain(agent)
             .chain([
                 MenuItem::separator(),
@@ -160,6 +162,7 @@ pub fn app_menus() -> Vec<Menu> {
                 .into_iter()
                 .chain([
                     item("Quick Note", QuickNote),
+                    item("New Idea", NewIdea),
                     item("This Week's Focus…", crate::week_focus::WeekFocus),
                     item("Capture the Pane", CapturePane),
                     item("Comment on Any Window", crate::comment::CommentAnywhere),

@@ -145,7 +145,7 @@ impl Model {
     /// The pull request comments in viewer `pane` may go to: its threads were read there.
     fn viewer_posts(&self, pane: PaneId) -> Option<(Of, bool)> {
         let of = self.viewer_pr(pane).filter(|_| self.posts())?;
-        self.pr_threads.iter().find(|(read, ..)| *read == of).map(|(of, _, mine)| (of.clone(), *mine))
+        self.pr_threads.iter().find(|read| read.of == of).map(|read| (read.of.clone(), read.mine))
     }
 
     /// Where a comment on `lines` of viewer `pane`'s diff would be posted.
@@ -155,19 +155,24 @@ impl Model {
         Some(Spot { of, path, lines })
     }
 
-    /// A new comment in viewer `pane` is the pull request's unless told otherwise: another's.
+    /// A new comment in viewer `pane` is the pull request's unless told otherwise: another's, and not
+    /// a review list's page, where the agent is asked first.
     pub(super) fn posts_first(&self, pane: PaneId) -> bool {
         self.viewer_posts(pane).is_some_and(|(_, mine)| !mine)
+            && self.viewers.get(&pane).is_none_or(|view| view.record.is_none())
+    }
+
+    /// A comment at `spot` may be posted from viewer `pane`.
+    pub(super) fn posts_on(&self, pane: PaneId, spot: &Option<Spot>) -> bool {
+        spot.as_ref().is_some_and(|spot| spot.lines.is_some()) && self.viewer_posts(pane).is_some()
     }
 
     /// Who may see thread `id` of viewer `pane`, or the new comment typed there: ⇥ goes round them.
     pub fn audiences(&self, pane: PaneId, id: u32) -> Vec<Audience> {
-        let on = |spot: &Option<Spot>| spot.as_ref().is_some_and(|spot| spot.lines.is_some());
-        let posts = self.viewer_posts(pane).is_some()
-            && match self.diff_comments.iter().find(|c| c.id == id) {
-                Some(c) => c.github.is_none() && c.said.len() < 2 && on(&c.spot),
-                None => self.comment_quote.as_ref().is_some_and(|quote| on(&quote.spot)),
-            };
+        let posts = match self.diff_comments.iter().find(|c| c.id == id) {
+            Some(c) => c.github.is_none() && c.said.len() < 2 && self.posts_on(pane, &c.spot),
+            None => self.comment_quote.as_ref().is_some_and(|quote| self.posts_on(pane, &quote.spot)),
+        };
         let all = [Audience::Agent, Audience::Me, Audience::Pr];
         all.into_iter().filter(|to| *to != Audience::Pr || posts).collect()
     }
@@ -266,7 +271,7 @@ impl Model {
             }
         };
         // As the next read will say, which may fail.
-        let read = self.pr_threads.iter_mut().flat_map(|(_, threads, _)| threads).filter(|t| t.id == thread);
+        let read = self.pr_threads.iter_mut().flat_map(|read| &mut read.threads).filter(|t| t.id == thread);
         read.for_each(|t| (t.resolved, t.turns) = (resolved, turns));
         // In focus it stays open, so `R` takes it back.
         let focused: Vec<u32> = self.viewers.values().filter_map(|view| Some(view.thread?.0)).collect();
@@ -325,7 +330,7 @@ impl Model {
             });
         }
         // Those of its threads read last; none: not known. A cut read (`MAX_THREADS`) misses some.
-        let read = self.pr_threads.iter().find(|(read, ..)| same_pr(read, &of)).map(|(_, threads, _)| threads);
+        let read = self.pr_threads.iter().find(|read| same_pr(&read.of, &of)).map(|read| &read.threads);
         let read = read.filter(|threads| threads.len() < crate::pr_threads::MAX_THREADS);
         let there = |reply: &&Reply| read.is_none_or(|threads| threads.iter().any(|t| t.id == reply.thread));
         let (replies, gone): (Vec<&Reply>, Vec<&Reply>) = drafts.replies.into_iter().partition(there);
@@ -431,7 +436,7 @@ mod tests {
         let (mut m, pane) = viewer();
         let of = m.viewer_pr(pane).unwrap();
         let threads = vec![thread("A", false, &["why?"])];
-        m.update(Action::SetPrThreads { of, threads, mine }.sent_by(Origin::System));
+        m.update(Action::SetPrThreads { of, threads, mine, brief: String::new() }.sent_by(Origin::System));
         placed(&mut m, pane, &[("A", [2, 4])]);
         (m, pane)
     }
@@ -487,6 +492,87 @@ mod tests {
             // ⇥ goes on to the agent.
             keys(&mut m, "tab");
             assert!(m.review_drafts().is_none() && m.space_comments().len() == 1);
+        }
+    }
+
+    /// `gp`: the agent's answer, or a note, in a new comment for the pull request; what it came from stays.
+    #[test]
+    fn an_answer_or_a_note_is_written_up_for_the_pull_request() {
+        for to in [Audience::Agent, Audience::Me] {
+            let (mut m, pane) = posts(true);
+            write(&mut m, pane, 9, "why");
+            let id = m.typed_comment(pane).unwrap().id;
+            m.update(Action::Thread { pane, thread: id, act: ThreadAct::To(to) });
+            m.update(Action::MarkSubmit);
+            if to == Audience::Agent {
+                keys(&mut m, "g");
+                assert!(!m.viewer_takes("p"), "not answered: nothing to write up");
+                keys(&mut m, "escape");
+                m.thread_focus(pane, id);
+                let c = m.diff_comments.iter_mut().find(|c| c.id == id).unwrap();
+                (c.said, c.sent, c.agents) = (vec!["why".into(), "it leaks".into()], 2, vec![1]);
+            }
+            m.update(Action::ViewerKey { key: "g".into() });
+            assert!(m.viewer_takes("p"));
+            m.update(Action::ViewerKey { key: "p".into() }.sent_by(Origin::Socket));
+            assert!(m.mark_input.is_none(), "the user's alone");
+            let asked = m.update(Action::ViewerKey { key: "p".into() });
+            assert!(asked.contains(&Effect::CommentQuote { pane, rows: [9, 9] }), "{asked:?}");
+            let quote = vec!["+row 9".to_string()];
+            let quote = Action::DiffCommentQuote { pane, rows: [9, 9], quote, lines: Some([9, 9]), on: on(9) };
+            m.update(quote.sent_by(Origin::System));
+            assert_eq!(m.typed_comment(pane).map(|typed| (typed.to, typed.adds)), Some((Audience::Pr, true)));
+            m.update(Action::MarkSubmit);
+            let said = if to == Audience::Agent { "it leaks" } else { "why" };
+            let drafts = m.review_drafts().unwrap();
+            assert_eq!(drafts.fresh.iter().map(|c| c.said.clone()).collect::<Vec<_>>(), [[said]]);
+            assert_eq!(m.diff_comments.iter().find(|c| c.id == id).map(|c| c.to), Some(to), "it stays");
+            // In focus, on the note's rows: `dc` takes it, not the note.
+            keys(&mut m, "d c");
+            assert!(m.review_drafts().is_none() && m.diff_comments.iter().any(|c| c.id == id));
+        }
+    }
+
+    /// Rows the shell cannot quote whole (what an edited moved line was): a note, never a draft lost.
+    #[test]
+    fn a_note_whose_rows_are_not_all_the_pull_requests_is_not_written_up_for_it() {
+        let (mut m, pane) = posts(true);
+        write(&mut m, pane, 9, "why");
+        let id = m.typed_comment(pane).unwrap().id;
+        m.update(Action::Thread { pane, thread: id, act: ThreadAct::To(Audience::Me) });
+        m.update(Action::MarkSubmit);
+        keys(&mut m, "g p");
+        let none = Action::DiffCommentQuote { pane, rows: [9, 9], quote: vec![], lines: None, on: on(9) };
+        m.update(none.sent_by(Origin::System));
+        assert_eq!(m.typed_comment(pane).map(|typed| typed.to), Some(Audience::Me));
+        // One too long for a comment is said, never cut.
+        keys(&mut m, "escape");
+        m.diff_comments.iter_mut().find(|c| c.id == id).unwrap().said = vec!["a".repeat(3000), "b".repeat(1001)];
+        m.thread_focus(pane, id);
+        keys(&mut m, "g");
+        let said = m.update(Action::ViewerKey { key: "p".into() });
+        assert_eq!(said, [Effect::Notice { text: crate::model::threads::TOO_LONG.into() }]);
+        assert!(m.mark_input.is_none());
+    }
+
+    /// Another's pull request read page by page: its comments ask the agent first.
+    #[test]
+    fn a_reviews_comment_asks_the_agent_first() {
+        let (mut m, pane) = posts(false);
+        let repo =
+            crate::repos::Repo { name: "r".into(), path: "/r".into(), branch: Some("fix".into()), worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
+        m.update(Action::ReviewOpen { root: Some("/r".into()) });
+        let list = m.focused.filter(|id| m.review(*id).is_some()).unwrap();
+        m.update(Action::Focus { pane });
+        // Opened from Changes beside the list: no page of it.
+        for (record, to) in [(None, Audience::Pr), (Some("a".to_string()), Audience::Agent)] {
+            let view = m.viewers.get_mut(&pane).unwrap();
+            (view.opener, view.record) = (Some(list), record);
+            write(&mut m, pane, 9, "hm");
+            let typed = m.typed_comment(pane).unwrap();
+            assert_eq!((typed.to, m.audiences(pane, typed.id).len()), (to, 3));
+            keys(&mut m, "escape");
         }
     }
 
@@ -589,7 +675,7 @@ mod tests {
         m.viewers.get_mut(&pane).unwrap().base.as_mut().unwrap().head = Some(head.clone());
         read(&mut m, pane, Vec::new());
         let id = m.viewer_comments(pane)[0].id;
-        let moved = vec![Anchored { id, rows: Some([11, 11]), lines: Some([11, 11]), on: on(11) }];
+        let moved = vec![Anchored { id, rows: Some([11, 11]), lines: Some([11, 11]), on: on(11), quote: vec![] }];
         m.update(Action::DiffCommentsAnchored { pane, moved }.sent_by(Origin::System));
         let (going, _) = submit(&mut m);
         assert_eq!((going.of.head, Some(going.fresh[0].lines)), (head, on(11)));
@@ -624,7 +710,7 @@ mod tests {
         spot.of.number = 8;
         m.diff_comments.iter_mut().find(|c| c.id == was.id).unwrap().spot = Some(spot.clone());
         assert!(m.viewer_comments(pane).iter().all(|c| c.id != was.id));
-        let moved = vec![Anchored { id: was.id, rows: Some([1, 1]), lines: None, on: on(1) }];
+        let moved = vec![Anchored { id: was.id, rows: Some([1, 1]), lines: None, on: on(1), quote: vec![] }];
         m.update(Action::DiffCommentsAnchored { pane, moved }.sent_by(Origin::System));
         assert_eq!((draft(&m).spot, draft(&m).rows), (Some(spot), was.rows));
     }

@@ -85,6 +85,7 @@ impl Model {
             let note = !self.curtain_noted;
             let since = now.max(self.now);
             let peeks_from = since.saturating_add(face::FIRST_PEEK_MS);
+            self.side_rail_covered();
             self.curtain = Some(Curtain {
                 since,
                 prompt_until: None,

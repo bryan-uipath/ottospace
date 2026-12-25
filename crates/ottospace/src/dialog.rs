@@ -3,12 +3,13 @@
 
 use gpui::{
     AnyElement, BoxShadow, Context, Div, ElementId, KeyDownEvent, MouseButton, SharedString, Stateful, Styled, Window,
-    black, div, point, prelude::*, px, rgb,
+    div, point, prelude::*, px,
 };
 use ottospace_core::keys::{self, FilterKey};
 use ottospace_core::{Action, theme};
 
 use crate::Workspace;
+use crate::look::rgb;
 use crate::scrollbar::Fade;
 
 /// Corner radius of a panel, and of what sits inside one.
@@ -17,17 +18,27 @@ pub const INNER_RADIUS: f32 = 8.;
 
 /// Two layers: a tight dark one that lifts the edge, a wide soft one under the panel.
 pub fn shadow() -> Vec<BoxShadow> {
-    let layer = |opacity, y, blur| BoxShadow {
-        color: black().opacity(opacity),
+    layers([(0.55, 2., 6.), (0.45, 18., 48.)])
+}
+
+/// As `shadow`, of a small thing just over a page: a ghost cursor's tag.
+pub fn lift() -> Vec<BoxShadow> {
+    layers([(0.28, 1., 3.), (0.24, 4., 14.)])
+}
+
+/// Each layer's opacity, drop and blur.
+fn layers(layers: [(f32, f32, f32); 2]) -> Vec<BoxShadow> {
+    let layer = |(opacity, y, blur)| BoxShadow {
+        color: crate::look::veil().opacity(opacity),
         offset: point(px(0.), px(y)),
         blur_radius: px(blur),
         spread_radius: px(0.),
     };
-    vec![layer(0.55, 2., 6.), layer(0.45, 18., 48.)]
+    layers.map(layer).to_vec()
 }
 
 /// A floating panel: raised, rounded, bordered in `border`, with the shared shadow.
-pub fn panel(border: u32) -> Div {
+pub fn panel(border: theme::Token) -> Div {
     div().rounded(px(RADIUS)).bg(rgb(theme::RAISED)).border_1().border_color(rgb(border)).shadow(shadow())
 }
 
@@ -42,7 +53,7 @@ pub fn floating(width: f32) -> Div {
 
 /// The window, dimmed by `dim`, under a panel: it takes every click, and one on it sends `close`.
 pub fn backdrop(id: &'static str, dim: f32, close: Action, cx: &mut Context<Workspace>) -> Stateful<Div> {
-    div().id(id).absolute().top_0().left_0().size_full().bg(black().opacity(dim)).occlude().on_mouse_down(
+    div().id(id).absolute().top_0().left_0().size_full().bg(crate::look::veil().opacity(dim)).occlude().on_mouse_down(
         MouseButton::Left,
         cx.listener(move |this, _, window, cx| drop(this.dispatch(close.clone(), this.input, window, cx))),
     )

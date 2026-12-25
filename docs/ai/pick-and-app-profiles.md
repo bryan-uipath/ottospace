@@ -266,13 +266,14 @@ Each ships alone, behind a flag.
   write off only what was written on, once.
 - **Family** from the bundle's `Contents/Frameworks` (`Electron Framework.framework`, a Chromium
   `<Name> Framework.framework`); the platform reads the names, the core decides. Profiles built in:
-  Electron (`AXManualAccessibility`, settle 2.3 s, full at 60 nodes), Chromium
-  (`AXEnhancedUserInterface`, settle 2.3 s, `animates_moves`, full at 80); Zoom and Teams none.
+  Electron (`AXManualAccessibility`, watched 6 s), Chromium
+  (`AXEnhancedUserInterface`, watched 6 s, `animates_moves`); Zoom and Teams none.
   User overrides (`app_profiles`) are not built.
-- **Already on**: the attribute reads on, or the main window's tree already has the profile's
-  `full_nodes`; a tree that cannot be read counts as on. Then nothing is ever written.
+- **Already on**: the attribute reads on, or the main window's tree already has its page
+  (`ax_mode::built`: a web area with something in it. A count of nodes said on for a Chrome with many
+  tabs, 82 with the mode off, and its page was never asked for, 2026-12-24); a tree that cannot be read counts as on. Then nothing is ever written.
 - **Filled**: the tree grew by 10 nodes or more within the settle time (`ax_mode::filled`), not the
-  write's return code.
+  write's return code. Several apps are watched at once: going over another ends no watch.
 - **Moves** (`animates_moves`): off before ottospace parks or places one of its windows, on after;
   only when the window actually moves.
 - **Reset**: writes run in order on one worker thread. A write on is recorded first in
