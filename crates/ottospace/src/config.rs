@@ -207,6 +207,11 @@ pub fn applet_data(id: &str) -> Option<PathBuf> {
     std::path::absolute(get().home.as_ref()?.join("app-data").join(id)).ok()
 }
 
+/// App `id`'s draft while it is changed in Design: `<home>/app-drafts/<id>`, its builder's folder.
+pub fn applet_draft(id: &str) -> Option<PathBuf> {
+    std::path::absolute(get().home.as_ref()?.join("app-drafts").join(id)).ok()
+}
+
 /// A routine run's folder, `<home>/runs/<routines::run_folder>`, as an absolute path: its agent
 /// writes its verdict and report there. None with no home.
 pub fn run_dir(task: &ottospace_core::tasks::Task) -> Option<PathBuf> {

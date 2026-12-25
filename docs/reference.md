@@ -1990,7 +1990,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `native_editing` | Experimental | off | Native editing: Draw the New Task text field in the app while Chromium draws the surrounding controls |
 | `web_devtools` | Experimental | off | Web DevTools for agents: A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md) |
 | `workers` | Experimental | off | Remote workers: Other machines paired with this Mac run its tasks; a %name tag picks one. Machines pairs a worker by its code and shows it online; a task tagged for it runs there, its approvals answered here. Unfinished: no Run here yet (design: docs/ai/remote-workers/plan.md) |
-| `ghost_cursor` | Experimental | off | Ghost cursor: A cursor in the task's colour glides to what an agent clicked, typed into, keyed, scrolled, pressed or set in a web or app pane, and marks it, tagged with the agent's icon, the task's number and what it is doing. It waits there for the next act and fades after 4 s. A replay: never your pointer or keyboard (design: docs/ai/ghost-cursor.md) |
+| `ghost_cursor` | Preview | on | Ghost cursor: A cursor in the task's colour glides to what an agent clicked, typed into, keyed, scrolled, pressed or set in a web or app pane, and marks it, tagged with the agent's icon, the task's number and what it is doing. It waits there for the next act and fades after 4 s. A replay: never your pointer or keyboard (design: docs/ai/ghost-cursor.md) |
 | `change_dots` | Experimental | off | Change dots in the city: In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it |
 | `warm_target` | Experimental | off | Warm Cargo target in new worktrees: A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md) |
 | `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent, or to a session, in any repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md) |
@@ -2235,9 +2235,28 @@ A refusal rejects with a `code`: `bad_input`, `too_big` or `unavailable`. The th
 variables (`--otto-ground`, `raised`, `well`, `selected`, `border`, `border-strong`, `text`, `muted`,
 `accent`, `ok`, `warn`, `error`), changed in place with it. What an app keeps is in
 `~/.ottospace/app-data/<id>`, apart from its folder. The file is read as the pane opens: close and open
-it to see a change. An app's pane is not restored after a restart yet. The state's `apps_bar` gives
+it to see a change made elsewhere. An app's pane is not restored after a restart yet. The state's `apps_bar` gives
 `on`, each row's `broken` and rect, and `ready`, never a name; an open app's pane has its title and id there, as any
 pane's (design: [apps/plan.md](ai/apps/plan.md)).
+
+**Design** changes an app in its own pane. 💬 in its header (yours alone, never a client's) opens a line at the
+pane's foot: say what to change, ↵, and the draft shows there a few seconds later, what you had scrolled,
+typed and opened as it was. The next change can be sent meanwhile: it waits its turn.
+
+| | |
+|---|---|
+| ⌘Z, Undo | Takes back the last comment, one still waiting or being made first |
+| Before | The kept version; again (Draft), the draft |
+| ⌘↵, Keep | The draft becomes the app: one commit in its folder's git repository (made if it has none), named by your comments |
+| Discard, twice | The draft goes |
+| Esc, 💬 | Leaves; the draft waits for next time |
+
+A click in the app uses it as ever, to try the change. A draft that errs, asks for something refused or does not
+call `otto.ready()` in 2 s is never shown: it goes back to be put right once, then is taken back. The app's own file
+changes only at Keep, which refuses if you changed it elsewhere meanwhile. The changes are made by your
+`claude` (Sonnet), with file tools alone, in a folder that holds only the draft (`~/.ottospace/app-drafts/<id>`).
+**A draft uses the app's real data:** Undo and Discard take back its page, not what it stored. The state's
+`apps_bar.design` gives counts and yes or no alone, never your words.
 
 ### Skills
 
