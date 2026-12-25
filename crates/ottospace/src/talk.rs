@@ -963,7 +963,7 @@ impl Workspace {
     fn agent_line_told(&self, subject: &Subject) -> talk::AgentLine {
         let own = subject.task().and_then(|id| self.model.tasks.get(id)).and_then(|task| task.dir());
         let notes = crate::config::notes_dir().map(|(dir, _)| dir).filter(|_| own.is_none());
-        let hidden = |dir: &String| notes.as_ref().is_some_and(|notes| Path::new(dir).starts_with(notes));
+        let hidden = |dir: &String| notes.as_ref().is_some_and(|notes| std::path::Path::new(dir).starts_with(notes));
         self.agent_line_in(subject, self.agent_dir(subject).filter(|dir| !hidden(dir)))
     }
 
