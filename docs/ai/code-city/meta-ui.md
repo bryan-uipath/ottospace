@@ -3,53 +3,74 @@
 From reading the code at `6d3b21d40` (2026-12-23). Timings are from a loaded machine:
 trust the ratios and counts.
 
+Checked against main at `b68ba3802` (2026-12-25): most has shipped. Each part below says what is in and what is
+left; what the city does now is in [reference.md](../../reference.md#code-city).
+
 ## Performance
 
 | Found | Fix |
 |---|---|
-| A running shell or network call, a mood or a radar redraws the whole window every refresh, for as long as it lasts; only the pulse is throttled (66 ms) | Loops move to Core Animation layers over the Metal one: no app frames |
+| A running shell or network call, a mood or a radar redraws the whole window every refresh, for as long as it lasts; only the pulse is throttled (66 ms) | Done (#1480): Core Animation layers over the Metal one, no app frames |
 | Each agent, lit file and sub-agent was found by a scan of every file, each frame, on the UI thread | Done (#1467), an index in `Atlas`: 27 µs → 1.9 µs a lookup at 10,000 files, 409 µs → 0.5 µs at 100,000 |
 | A file call reads the checkout twice (`git ls-files` and a stat of every file), as it starts and as it ends | Kept: the first is what shows an edit already over, or a sub-agent's, whose end is never told. It is off the UI thread |
-| A new layer (`city_layer`) reads the checkout again | Computed at layout from the counts already read |
+| A new layer (`city_layer`) reads the checkout again (its files; their lines and commits are kept) | To do: computed at layout from the counts already read |
 
 ## Agents' motion
 
-- A shell line's beam and a network call's arcs blink more than they say; a halo pulses under them too. One motion at
-  a time: a call's effect replaces the halo.
-- The radar jumps twice every 4 s. One ping, then a still ring.
-- An icon vanishes in one frame when its turn ends. Fade, 400 ms.
+Done:
+
+- A shell line's beam and a network call's arcs blinked more than they said; a halo pulsed under them too. One motion
+  at a time: a call's effect replaces the halo (#1480).
+- The radar jumped twice every 4 s. One ping every 4.5 s, then a still ring (#1480).
+- A write has green and red rows on its roof (#1504). A task's agent whose turn is over stays, dimmed (#1566).
+
+To do:
+
+- A terminal session's icon still vanishes in one frame when its turn ends. Fade, 400 ms.
 - Switching tabs plays the other checkout's old reads again. Drop them with the place.
-- Nothing marks a write, a test run, an error, a turn done or a commit. A write first: its building rises once.
+- Nothing marks a test run, an error or a commit. For a write, its building rising once is not built.
 - `Effect.blocks` keeps box indices, wrong after a new layout. Keep ids.
 
 ## Follow
 
-- Stops working, still labelled Following, while a chat, a viewer or the city has focus.
+Done (#1472): it keeps its terminal while a chat, a viewer or the city has focus; a folder the plan has not frames the
+nearest above it; a middle press that does not move no longer stops it.
+
+To do:
+
 - Follows the shell's folder only, never the agent.
-- `cd` to an ignored folder, or out of the checkout, leaves the last view and says nothing. Use the nearest folder
-  the plan has; else show it paused.
-- A middle press that does not move stops it.
+- `cd` out of the checkout leaves the last view and says nothing. Show it paused.
 
 ## Local tour
 
-A standing "Allow local tour" button asks for a permission nobody wants yet. Consent stays, the button goes: an
-agent that calls `city_focus` puts one offer on that city ("An agent wants to show you something", Show, ×).
-Show grants it and plays that request. × keeps later requests quiet on that pane for 10 minutes.
+Done (#1472). A standing "Allow local tour" button asked for a permission nobody wanted yet. Consent stays, the button
+is gone: an agent that calls `city_focus` puts one offer on that city ("fix the login wants to show you store.rs",
+Show, ×). Show grants it and plays that request. × keeps later requests quiet on that pane for 10 minutes.
 
 ## In a file, and zoom
 
-- An agent's edit drops the roof you are reading: its plan is a new one. Find it again by path.
-- Zooming out of a roof keeps its pitch and lift.
-- Large files lose parts past 30,000 nodes: stop at function bodies.
-- A file with no parts shows a blank roof, with no reason.
-- Over about 2,000 files, zoom alone never opens an average file.
-- One zoom-out notch on a panned city snaps it to the middle. Ease it.
-- Zoom flies through tall buildings.
-- TypeScript arrow functions, C++ names and Rust `impl Trait for` are missing or misnamed.
+Done (#1522, a near roof is a small page of its file's code):
 
-#1436 (Read in a pane) changes the same files.
+- An agent's edit dropped the roof you were reading. It stays, read again in place.
+- A file with no parts showed a blank roof. Its lines show.
+- Over about 2,000 files, zoom alone never opened an average file. It does, and goes to the roof under the pointer,
+  not through a tall building to the ground behind it.
+- TypeScript arrow functions have their names.
+
+**Read** opens the file in a pane (#1436).
+
+To do:
+
+- Zooming out of a roof keeps its pitch and lift.
+- A large file's names stop at 256 parts or 100 ms of parsing: stop at function bodies.
+- One zoom-out notch on a panned city snaps it to the middle. Ease it.
+- C++ functions are named by their return type, and Rust's `impl Trait for X` as `impl X` (`scopes` in `roof.rs`;
+  `outline.rs` has both right).
 
 ## Layers
+
+Built (#1540, #1604): the icon in the city's corner and its menu, with commit colours, hot spots or fixes, the commit
+skyline and pull requests. Not as layers: kinds (roof caps, always on), agents, changes, a call trail, errors.
 
 One icon in the city's corner opens the list. A layer is one of two sorts:
 
@@ -61,14 +82,17 @@ those is a layer. Heat is slate to violet to coral: amber stays for what needs y
 
 ## The repository's own checkout
 
+Done:
+
 - Agents of every worktree, each path mapped from its own worktree to main's plan. Another worktree's call reads
-  nothing again here.
-- Pull requests, as the first code-city drew them: an avatar on beams over its files, scaffolding for a draft. Needs
-  each one's file list from `gh`, read only while the layer is on.
+  nothing again here (#1592).
+- Pull requests, as the first code-city drew them: its author's initials on a disc over its files, a draft grey and
+  fainter (no avatar, no scaffolding). Each one's file list is from `gh`, read only while such a city is on show
+  (#1604).
 
 ## Rain
 
-Three mockups of one brief ([brief](rain/brief.md)); none draws a frame at rest.
+Not built. Three mockups of one brief ([brief](rain/brief.md)); none draws a frame at rest.
 
 | | Idea | For | Against |
 |---|---|---|---|
@@ -87,9 +111,9 @@ Reading lines changed (`git log --numstat`) for the commit ranges, CPU time in t
 | 400, with lines | 2.8 s |
 | 160, with lines | 1.5 s |
 
-So: the ranges stand on the names already read (how many commits), and lines come after, off the UI thread, newest
-160 first. A commit never changes: its counts are kept by hash, and only new ones are read.
-Frame times were not measured: the machine was too loaded (load 319 on 14 cores).
+Built (#1540) so: the newest 400 commits are read off the UI thread once the city's files are, their lines 50 commits
+at a time. A commit never changes: its counts are kept by hash (in memory), and only new ones are read.
+Frame times were not measured for this plan: the machine was too loaded (load 319 on 14 cores).
 Each step below runs `scripts/bench --compare` on a quiet one, or in CI (`pr-bench`).
 
 ## How agents look
@@ -103,36 +127,38 @@ Two sets of three mockups of one brief ([brief](agents/brief.md)): [Opus](agents
 | A route of its last stops (Lines, Transit) | Both | Says where it has been | Tangles past six agents |
 | A crane at work (Cranes) | Opus | Posture says the state | Busy with twelve |
 
-Recommended: Tenants, with the route of the one agent you point at.
+Recommended then: Tenants, with the route of the one agent you point at. The owner picked Beacons (below).
 
 Second round, over the synthwave city ([mockup](agents/tenants.html)): Tenants; Beacons, the first code city's pull
 request markers (an author's disc on a cone of light over the files of a change), for agents too; and both,
 agents in their files and pull requests as beacons.
 
 Picked by the owner (2026-12-23): Beacons, sub-agents as small agents of their own, each over its own call's file
-(#1492). The rows of code on a roof being worked on, from the same mockup (#1504).
+(#1492, #1546). The rows of code on a roof being worked on, from the same mockup (#1504). Both are in.
 
 Tool icons ([mockup](agents/icons.html)): drawn as things of the city. Picked: C, an open book reads, a pencil edits,
-a lens with a building searches (#1511). One set for the city, the dial and the conversation.
+a lens with a building searches (#1511, in). One set for the city, the dial and the conversation.
 
 ## A diff in the city
 
-The city lights a change (added, edited, removed) and opens a file's diff on a click. It does not say what the list and
-the viewer know. Proposed ([mockup](agents/tenants.html), Diff):
+The city lights a change (added, edited, removed) and opens a file's diff on a click. Proposed, so it says what the
+list and the viewer know ([mockup](agents/tenants.html), Diff):
 
-- **Commits behind it** (the owner's idea): those that touched the change's files stay bright, the same folders half,
-  the rest dim. Point at a file for its commits, at a bar for its files.
-- **Read or not**: a file whose diff you opened keeps its outline and a tick (`Review`'s ticks, not in the city today).
-- **Comments**: how many are open, on the file.
+- **Commits behind it** (the owner's idea): those that touched the change's files stay bright, the rest dim. In
+  (#1568): where none did, those that touched its folders are lit; a bar pointed at says how many of its commits touch
+  the change. To do: point at a file for its commits, at a bar for its files.
+- **Read or not**: a file ticked in the review list has a tick and a faint name. In (#1570), with `change_dots` on.
+- **Comments**: how many are open, on the file. In (#1570), with `change_dots` on.
 - **Also changed elsewhere**: a red cage when another pull request changes the file too, from the first code city.
-  Needs each pull request's file list.
+  To do. Each pull request's file list is read since #1604, but only for a repository's own city.
 
 ## Commit history behind the city
 
-A bar a commit, newest on the right ([mockup](commits/bars.html)). Drawn in the city's own picture, so still at rest.
-Three readings of green, red and grey:
+Built (#1540): the mountains below, coloured by lines. First, a bar a commit, newest on the right
+([mockup](commits/bars.html)). Drawn in the city's own picture, so still at rest. Three readings of green, red and
+grey:
 
-- **Lines**: added up, removed down. One more git read, after the city shows.
+- **Lines**: added up, removed down. One more git read, after the city shows. The one built.
 - **Kind**: feature, fix, other. Free: the city reads it already.
 - **Checks**: passed, failed, not run. Needs GitHub.
 
@@ -145,21 +171,22 @@ mountain ranges behind the city ([mockup](commits/mountains.html)), over the sam
 The repository's or org's icon alone over them, faded, no sun. In the city's picture, so buildings hide it and nothing
 moves at rest.
 
-Open:
+Settled: real commits are spikier than the mockup's, so heights are on a log scale over a smoothed range (#1540). An
+agent at no file hovers over the highest roof (#1584); the icon hides meanwhile (#1540).
 
-- Real commits are spikier than the mockup's. Heights on a log scale, over a smoothed range.
-- The icon: a file in the repository, else GitHub's avatar, read once and kept.
-- An agent at no file hovers where the icon is. It moves aside, or the new agent look ends the hovering.
+Open: the icon. Every repository has the same drawn box. It could be a file in the repository, else GitHub's avatar,
+read once and kept.
 
 ## Order
 
 1. An index (#1467, done).
 2. Controls as icons; the tour as an offer; follow's faults (#1472, done).
 3. Agents' motion on Core Animation (#1480, done).
-4. Beacons (#1492, done), rows of code on roofs (#1504, done), tool icons (#1511).
-5. Zooming in, a roof's rows become the file's own functions and types, one view; with In a file's faults.
-6. A thread from each agent to the files it touched, so it stays over its work.
-7. Layers, the commit mountains among them.
-8. The diff: its commits lit behind it, then read ticks and comments.
-9. Every worktree's agents on the repository's checkout, then pull requests.
+4. Beacons (#1492, #1546, done), rows of code on roofs (#1504, done), tool icons (#1511, done).
+5. Zooming in, a roof's rows become the file's own code, one view (#1522, done). In a file's other faults: to do.
+6. A thread from each agent to the files it touched, so it stays over its work (#1566, done).
+7. Layers, the commit mountains among them (#1540, done; see Layers for those not in the menu).
+8. The diff: its commits lit behind it (#1568, done), then read ticks and comments (#1570, done). Also changed
+   elsewhere: to do.
+9. Every worktree's agents on the repository's checkout (#1592, done), then pull requests (#1604, done).
 10. Rain, as the sky over the commit ranges. Later (the owner, 2026-12-23).
