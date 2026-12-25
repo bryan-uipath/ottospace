@@ -30,6 +30,10 @@ pub struct Cursors {
     pub(crate) taken: Option<Taken>,
     /// Where they all were before those that take the same text were made one.
     pub(crate) before: Vec<usize>,
+    /// What ⌃N looks for, and whether whole words alone: while the main one has it selected.
+    pub(crate) word: Option<(String, bool)>,
+    /// It had a place left for ⌃N to go when last pressed.
+    pub(crate) more: bool,
 }
 
 impl Serialize for Cursors {

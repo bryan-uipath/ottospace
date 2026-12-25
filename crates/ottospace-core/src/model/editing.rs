@@ -175,6 +175,7 @@ impl Model {
         let Some(id) = self.keyboard_editor() else { return false };
         caret::edit_key(key).is_some()
             || super::cursors::adds(key).is_some()
+            || super::cursors::nexts(key).is_some()
             || self.viewers.get(&id).is_some_and(|view| Self::vim_takes(view, key))
     }
 

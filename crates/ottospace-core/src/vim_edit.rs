@@ -1090,6 +1090,16 @@ pub(crate) fn word_end(text: &str, at: usize, kind: Kinds) -> usize {
     end
 }
 
+/// True if `at` is no part of a longer word. By whole characters: an accent typed after its letter is the
+/// word's too.
+pub(crate) fn stands_alone(buffer: &Buffer, at: Range<usize>) -> bool {
+    let (text, word) = (buffer.text(), |g: Option<&str>| g.is_some_and(|g| kind(g) == 2));
+    buffer.snap(at.start) == at.start
+        && buffer.snap(at.end) == at.end
+        && !word(text[..at.start].graphemes(true).next_back())
+        && !word(text[at.end..].graphemes(true).next())
+}
+
 /// Where the `count`th match of `text` is from `at` on (`forward`) or back, wrapping past the
 /// text's end: a match's first byte, on a boundary. `whole`: no part of a longer word.
 pub fn find(buffer: &Buffer, at: usize, text: &str, whole: bool, forward: bool, count: Option<u32>) -> Option<usize> {
@@ -1097,16 +1107,7 @@ pub fn find(buffer: &Buffer, at: usize, text: &str, whole: bool, forward: bool, 
     if text.is_empty() {
         return None;
     }
-    // By whole characters: an accent typed after its letter is the word's too.
-    let word = |g: Option<&str>| g.is_some_and(|g| kind(g) == 2);
-    let alone = |i: &usize| {
-        let to = *i + text.len();
-        !whole
-            || buffer.snap(*i) == *i
-                && buffer.snap(to) == to
-                && !word(hay[..*i].graphemes(true).next_back())
-                && !word(hay[to..].graphemes(true).next())
-    };
+    let alone = |i: &usize| !whole || stands_alone(buffer, *i..*i + text.len());
     let first = |from: usize| hay[from..].match_indices(text).map(|(i, _)| from + i).find(alone);
     let last = |end: usize| hay[..end].rmatch_indices(text).map(|(i, _)| i).find(alone);
     let one = |at: usize| -> Option<usize> {

@@ -10,6 +10,7 @@ use crate::viewer::Viewer;
 use crate::vim_change::Small;
 use crate::vim_edit::{self, Command, Mode};
 use crate::vim_op::{Op, Region, Register};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// The way `key` makes one more cursor: on the line below (true) or above.
 pub(super) fn adds(key: &str) -> Option<bool> {
@@ -18,6 +19,40 @@ pub(super) fn adds(key: &str) -> Option<bool> {
         "alt-shift-up" => Some(false),
         _ => None,
     }
+}
+
+/// ⌃N (false): the word's next place too; ⌃X (true): the next in place of this one.
+pub(super) fn nexts(key: &str) -> Option<bool> {
+    match key {
+        "ctrl-n" => Some(false),
+        "ctrl-x" => Some(true),
+        _ => None,
+    }
+}
+
+/// `range` selected: in vim's Visual its last character is the caret's.
+fn picked(buffer: &Buffer, range: std::ops::Range<usize>, vim: bool) -> Caret {
+    let last = buffer.text()[range.clone()].grapheme_indices(true).next_back().map_or(0, |(i, _)| i);
+    Caret::span(range.start, if vim { range.start + last } else { range.end }, None)
+}
+
+/// The word a cursor at `at` is on; a bar (no `vim`) is on the one it ends, too.
+fn word_at(buffer: &Buffer, at: usize, vim: bool) -> Option<(std::ops::Range<usize>, bool)> {
+    let ended = || {
+        let before = buffer.text()[..at].graphemes(true).next_back().filter(|_| !vim)?;
+        vim_edit::word_here(buffer, at - before.len()).filter(|(word, whole)| *whole && word.end == at)
+    };
+    ended().or_else(|| vim_edit::word_here(buffer, at))
+}
+
+/// The first place of `text` after `from`, past the end from the start, that is over none of `spans`.
+fn next_free(buffer: &Buffer, text: &str, whole: bool, from: usize, spans: &[std::ops::Range<usize>]) -> Option<usize> {
+    let next = |at: usize| vim_edit::find(buffer, at, text, whole, true, None);
+    let first = next(from);
+    // Once round the text; each step passes a place.
+    let mut round =
+        std::iter::successors(first, |at| next(*at).filter(|at| Some(*at) != first)).take(buffer.text().len());
+    round.find(|at| spans.iter().all(|span| at + text.len() <= span.start || span.end <= *at))
 }
 
 /// `Model::cursor_places`.
@@ -289,6 +324,99 @@ impl Model {
             }
         }
         view.cursors.others.push(made);
+    }
+
+    /// What each of viewer `id`'s cursors selects, the main one's last.
+    fn cursor_spans(&self, id: PaneId) -> Vec<std::ops::Range<usize>> {
+        let others = self.viewer_others(id).into_iter();
+        let span = |(caret, visual): (&Caret, Option<(_, bool)>)| visual.map_or(caret.selection(), |(span, _)| span);
+        others.map(span).chain(self.viewer_selection(id)).collect()
+    }
+
+    /// What ⌃N looks for in viewer `id`: what the main cursor selects, if ⌃N found it.
+    fn cursor_word(&self, id: PaneId) -> Option<&(String, bool)> {
+        let word = self.viewer(id)?.cursors.word.as_ref()?;
+        let selected = self.viewer_selection(id)?;
+        let lines = self.viewer_mode(id) == Some(Mode::VisualLine);
+        (!lines && self.doc(id)?.buffer.text().get(selected) == Some(word.0.as_str())).then_some(word)
+    }
+
+    /// How far down viewer `id`'s text each cursor is, 0 to 1, the main one's last: the edge's ticks.
+    pub fn cursor_ticks(&self, id: PaneId) -> Vec<f32> {
+        let Some((view, doc)) = self.viewer(id).zip(self.doc(id)) else { return Vec::new() };
+        let last = (doc.buffer.lines() - 1).max(1) as f32;
+        let heads = view.cursors.others.iter().map(|cursor| &cursor.caret).chain(&view.caret).map(|c| c.head);
+        heads.map(|at| doc.buffer.line_of(at) as f32 / last).collect()
+    }
+
+    /// True while ⌃N goes on and ⌃X skips in viewer `id`, for the pane's foot.
+    pub fn viewer_goes_next(&self, id: PaneId) -> bool {
+        self.cursor_word(id).is_some() && self.viewer(id).is_some_and(|view| view.cursors.more)
+    }
+
+    /// Where ⌃N can go within bytes `row` of viewer `id`'s text.
+    pub fn viewer_nexts(&self, id: PaneId, row: std::ops::Range<usize>) -> Vec<std::ops::Range<usize>> {
+        let Some(((text, whole), doc)) = self.cursor_word(id).zip(self.doc(id)) else { return Vec::new() };
+        let spans = self.cursor_spans(id);
+        let free = |at: &std::ops::Range<usize>| spans.iter().all(|span| at.end <= span.start || span.end <= at.start);
+        let found = doc.buffer.text()[row.clone()].match_indices(text.as_str());
+        found
+            .map(|(i, _)| row.start + i..row.start + i + text.len())
+            .filter(|at| free(at) && (!whole || vim_edit::stands_alone(&doc.buffer, at.clone())))
+            .collect()
+    }
+
+    /// True if `key` is ⌃N, or ⌃X on a word ⌃N found, where viewer `id` types nothing by it.
+    pub(super) fn next_takes(&self, id: PaneId, key: &str) -> bool {
+        let caret = self.viewer(id).is_some_and(|view| view.caret.is_some());
+        let types = self.viewer_mode(id).is_some_and(Mode::types);
+        caret && !types && nexts(key).is_some_and(|skip| !skip || self.cursor_word(id).is_some())
+    }
+
+    /// ⌃N in viewer `id`: the word at each cursor; again (or on a selection), one more cursor at its next place
+    /// that has none, past the text's end from its start. ⌃X: there in place of the main one.
+    pub(super) fn cursor_next(&mut self, id: PaneId, key: &str, effects: &mut Vec<Effect>) -> bool {
+        if !self.next_takes(id, key) {
+            return false;
+        }
+        let (word, spans) = (self.cursor_word(id).cloned(), self.cursor_spans(id));
+        let mode = self.viewer_mode(id);
+        let Some(main) = spans.last().cloned().filter(|_| mode != Some(Mode::VisualLine)) else { return true };
+        let Some((view, doc)) = self.view_doc(id) else { return true };
+        let (buffer, vim) = (&doc.buffer, view.vim.is_some());
+        let now = if main.is_empty() {
+            let Some((at, whole)) = view.caret.as_ref().and_then(|c| word_at(buffer, c.head, vim)) else { return true };
+            for caret in view.cursors.others.iter_mut().map(|cursor| &mut cursor.caret) {
+                if let Some((at, _)) = word_at(buffer, caret.head, vim) {
+                    *caret = picked(buffer, at, vim);
+                }
+            }
+            view.cursors.word = Some((buffer.text()[at.clone()].into(), whole));
+            picked(buffer, at, vim)
+        } else {
+            let (text, whole) = word.unwrap_or_else(|| (buffer.text()[main.clone()].into(), false));
+            let now = next_free(buffer, &text, whole, main.start, &spans);
+            let now = now.map(|to| picked(buffer, to..to + text.len(), vim));
+            view.cursors.word = Some((text, whole));
+            let Some(now) = now else { return true };
+            if key == "ctrl-n" {
+                self.cursor_made(id, now.clone());
+            }
+            now
+        };
+        self.vim_put(id, now, effects);
+        if let Some(vim) = self.viewers.get_mut(&id).and_then(|view| view.vim.as_mut()) {
+            vim.clear();
+            vim.mode = Mode::Visual;
+        }
+        self.cursors_meet(id);
+        let spans = self.cursor_spans(id);
+        if let Some((view, doc)) = self.view_doc(id)
+            && let Some(((text, whole), main)) = view.cursors.word.as_ref().zip(spans.last())
+        {
+            view.cursors.more = next_free(&doc.buffer, text, *whole, main.start, &spans).is_some();
+        }
+        true
     }
 
     /// ⌥⇧↓ (`below`) or ⌥⇧↑ in viewer `id`: one more cursor, on the line past the lowest or the highest.
@@ -943,5 +1071,82 @@ mod tests {
                 assert_eq!(shown(&m, id).replace('|', "¦"), each.join("\n") + "\nend", "seed {seed}: {:?}", &run[..=n]);
             }
         }
+    }
+
+    /// What each cursor selects, the main one's last.
+    fn spans(m: &Model, id: PaneId) -> Vec<(usize, usize)> {
+        m.cursor_spans(id).into_iter().map(|span| (span.start, span.end)).collect()
+    }
+
+    #[test]
+    fn ctrl_n_takes_the_word_then_its_next_places_and_ctrl_x_skips_one() {
+        const TEXT: &str = "tide a\ntides\ntide b\ntide c\n";
+        let (mut m, id) = at(TEXT, &[[2, 2]]);
+        keys(&mut m, "ctrl-n");
+        assert_eq!((spans(&m, id), m.viewer_mode(id)), (vec![(13, 17)], Some(Mode::Visual)));
+        assert_eq!(m.viewer_nexts(id, 0..TEXT.len()), [0..4, 20..24], "whole words, not the one it has");
+        assert!(m.viewer_goes_next(id));
+        keys(&mut m, "ctrl-n ctrl-n");
+        assert_eq!(spans(&m, id), [(13, 17), (20, 24), (0, 4)], "past the end, from the start");
+        assert!(m.viewer_nexts(id, 0..TEXT.len()).is_empty());
+        assert_eq!((m.cursor_ticks(id), m.viewer_goes_next(id)), (vec![0.5, 0.75, 0.], false));
+        keys(&mut m, "ctrl-n ctrl-x");
+        assert_eq!(cursors(&m, id), 3, "all taken");
+        keys(&mut m, "c e b b escape");
+        assert_eq!(shown(&m, id), "eb|b a\ntides\neb¦b b\neb¦b c\n");
+        keys(&mut m, "u");
+        assert_eq!(shown(&m, id).replace(['|', '¦'], ""), TEXT);
+        // Not this one: the first stays, the next has its place.
+        let (mut m, id) = at(TEXT, &[[0, 0]]);
+        keys(&mut m, "ctrl-n ctrl-n ctrl-x");
+        assert_eq!(spans(&m, id), [(0, 4), (20, 24)]);
+        assert_eq!(m.viewer_nexts(id, 0..TEXT.len()), [13..17], "to come back to");
+        keys(&mut m, "escape escape");
+        assert_eq!((cursors(&m, id), m.viewer_goes_next(id)), (1, false));
+        assert!(!m.viewer_takes("ctrl-x"), "nothing to skip");
+    }
+
+    #[test]
+    fn ctrl_n_goes_on_from_a_selection_by_its_text() {
+        let (mut m, id) = at("xab ab\nabab\n", &[[0, 1]]);
+        keys(&mut m, "v l ctrl-n ctrl-n ctrl-n ctrl-n");
+        assert_eq!(spans(&m, id), [(1, 3), (4, 6), (7, 9), (9, 11)], "within words too");
+        // Matches over one another are one place.
+        let (mut m, id) = at("aaaaa\n", &[[0, 0]]);
+        keys(&mut m, "v l ctrl-n ctrl-n");
+        assert_eq!(spans(&m, id), [(0, 2), (2, 4)]);
+        let (mut m, id) = at("a\na\n", &[[0, 0]]);
+        keys(&mut m, "V ctrl-n");
+        assert_eq!((cursors(&m, id), m.viewer_mode(id)), (1, Some(Mode::VisualLine)), "not by lines");
+    }
+
+    #[test]
+    fn ctrl_n_modeless_takes_the_word_a_bar_ends() {
+        let (mut m, id) = opened("foo.bar foo", false);
+        click(&mut m, id, [0, 3], Pointer::Down { clicks: 1, shift: false });
+        keys(&mut m, "ctrl-n ctrl-n");
+        assert_eq!(spans(&m, id), [(0, 3), (8, 11)]);
+        keys(&mut m, "x");
+        assert_eq!(shown(&m, id), "x¦.bar x|");
+        // Two in one word are one; each takes its own.
+        click(&mut m, id, [0, 0], Pointer::Down { clicks: 1, shift: false });
+        click(&mut m, id, [0, 3], Pointer::Another);
+        click(&mut m, id, [0, 4], Pointer::Another);
+        keys(&mut m, "ctrl-n");
+        assert_eq!(spans(&m, id), [(0, 1), (2, 5)]);
+    }
+
+    #[test]
+    fn ctrl_n_is_the_users_and_not_inserts() {
+        let (mut m, id) = at("a a\n", &[[0, 0]]);
+        m.update(Action::ViewerKey { key: "ctrl-n".into() }.sent_by(Origin::Socket));
+        assert_eq!(m.viewer_mode(id), Some(Mode::Normal));
+        keys(&mut m, "i");
+        assert!(!m.viewer_takes("ctrl-n"));
+        keys(&mut m, "escape");
+        // Nothing there to take.
+        let (mut m, id) = at("\n\n", &[[0, 0]]);
+        keys(&mut m, "ctrl-n");
+        assert_eq!((cursors(&m, id), m.viewer_mode(id)), (1, Some(Mode::Normal)));
     }
 }

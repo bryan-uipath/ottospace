@@ -59,6 +59,7 @@ impl Model {
         // Editable: letters are typed (`ViewerInput`); its keys, ⌃ moves, pages and ⌃G are its.
         if let Some(view) = view.filter(|view| view.caret.is_some()) {
             return key == "ctrl-g"
+                || self.keyboard_viewer().is_some_and(|id| self.next_takes(id, key))
                 || Self::vim_takes(view, key)
                 || crate::caret::edit_key(key).is_some()
                 || Self::caret_takes(view, key)
@@ -490,7 +491,10 @@ impl Model {
         view.delete &= key == "c";
         // Editable: its editing keys and the caret's; of the rest only ⌃ moves, pages and Esc.
         if view.caret.is_some() {
-            if self.vim_key(id, key, effects) || self.viewers.get(&id).is_some_and(|v| Self::vim_blocks(v, key)) {
+            if self.cursor_next(id, key, effects)
+                || self.vim_key(id, key, effects)
+                || self.viewers.get(&id).is_some_and(|v| Self::vim_blocks(v, key))
+            {
                 return;
             }
             if let Some(edit) = crate::caret::edit_key(key) {
