@@ -286,7 +286,7 @@ impl Model {
                         [] => "everyone".to_string(),
                         some => super::rounds::and(&some.iter().map(|id| member(*id)).collect::<Vec<_>>()),
                     }),
-                    colour: post.by.map_or(self.muted(), |id| self.agent_css(member(id))),
+                    colour: post.by.map_or(crate::theme::identity(None), |id| self.agent_token(member(id))),
                     status,
                     text: post.text.clone(),
                 }
@@ -312,16 +312,12 @@ impl Model {
                 n: None,
                 who: member.name.clone(),
                 to: None,
-                colour: self.agent_css(&member.name),
+                colour: self.agent_token(&member.name),
                 status: status.into(),
                 text,
             });
         }
         posts
-    }
-
-    fn muted(&self) -> String {
-        crate::chat_page::css(crate::theme::identity(None))
     }
 
     fn call_note(&self, call: &Call, mediator: &str) -> Option<String> {
@@ -873,7 +869,7 @@ mod tests {
         let bob = &board.posts[0];
         assert_eq!((bob.n, bob.who.as_str(), bob.status.as_str()), (Some(1), "bob", "hidden from alice"));
         assert_eq!((board.posts[1].who.as_str(), board.posts[1].status.as_str()), ("alice", "no answer yet"));
-        assert_ne!(bob.colour, "", "in its own colour");
+        assert_ne!(bob.colour, crate::theme::identity(None), "in its own colour");
         assert_eq!(board.steps.iter().map(|s| s.state).collect::<Vec<_>>(), [StepState::On, StepState::Todo]);
         says(&mut m, ALICE, "bcrypt cost 14");
         gone(&mut m, BOB);

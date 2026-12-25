@@ -128,6 +128,12 @@ pub struct Chat {
     pub run: u64,
     /// Its process was started asking nothing (`Launch::bypass`).
     pub unasked: bool,
+    /// A call's mediator, started anew, that has said and done nothing yet: what others than ottospace sent
+    /// it since its first message (their ids 0), for the next one if it ends so (`requeue_unheard`).
+    pub unheard: Option<Vec<Queued>>,
+    /// The last message of a device without `control` its process was sent (`Queued::device`): queued again
+    /// as such if its write fails (`AgentSendFailed`, in the same step as the send).
+    pub device: Option<String>,
     /// Comments taken for its draft whose picture the shell is still keeping: ↵ waits for them.
     pub commenting: u32,
     /// The user's Resume after a limit: at this time (ms since 1970) its agent is sent `continue`.
@@ -135,6 +141,16 @@ pub struct Chat {
 }
 
 impl Chat {
+    /// Its agent is sent `text`, not ottospace's own: kept while the agent has said nothing (`unheard`).
+    fn sending(&mut self, text: &str, images: &[Pasted], device: bool, draft: Option<u64>) {
+        if device {
+            self.device = Some(text.into());
+        }
+        if let Some(sent) = &mut self.unheard {
+            sent.push(Queued { id: 0, text: text.into(), images: images.to_vec(), device, draft });
+        }
+    }
+
     /// The sub-agent shown, while its call is still kept (one evicted shows the agent again).
     pub fn drilled(&self) -> Option<&crate::transcript::Face> {
         self.transcript.face(self.drilled.as_deref()?)
@@ -263,6 +279,8 @@ impl Chat {
             mode_asked: None,
             run: 0,
             unasked: false,
+            unheard: None,
+            device: None,
             commenting: 0,
             resume_at: None,
         }
@@ -1119,6 +1137,7 @@ impl Model {
             // In a terminal now: a message that waited is not typed into its TUI; it goes back.
             if let Some(chat) = self.chat_mut(subject) {
                 unqueue(chat);
+                chat.unheard = None;
             }
             return;
         }
@@ -1145,18 +1164,20 @@ impl Model {
         let now = self.now;
         self.runs += 1;
         let run = self.runs;
+        let called = subject.task().is_some_and(|id| self.call_phase(id).is_some());
         if let Some(chat) = self.chat_mut(subject) {
             (chat.run, chat.unasked) = (run, added.as_ref().is_some_and(|added| added.bypass));
             chat.transcript.started(resumed);
-            chat.mode_asked = None;
+            (chat.mode_asked, chat.unheard, chat.device) = (None, None, None);
             (chat.deny, chat.btw) = (false, None);
             if let Some(line) = line.filter(|_| !resumed) {
                 chat.transcript.send_with(&line, pictures, now);
                 chat.asked = chat.transcript.items().last().map(|item| item.id).zip(parts);
-                chat.added = added;
+                (chat.added, chat.unheard) = (added, called.then(Vec::new));
             }
             if let Some(text) = chat.queued.take() {
                 let images = std::mem::take(&mut chat.images);
+                chat.sending(&text, &images, false, None);
                 chat.transcript.send_with(&text, images.clone(), now);
                 effects.push(sent(subject, text, images));
             }
@@ -1288,6 +1309,7 @@ impl Model {
         let Some(next) = self.queue_mut(subject).map(|queue| queue.remove(0)) else { return };
         if let Some(chat) = self.chat_mut(subject) {
             chat.transcript.send_with(&next.text, next.images.clone(), now);
+            chat.sending(&next.text, &next.images, next.device, next.draft);
         }
         // Before the write: one that fails says so after it (`AgentSendFailed`).
         self.draft_set(next.draft, DraftStatus::Delivered, effects);
@@ -1398,6 +1420,7 @@ impl Model {
             self.send_queued(subject, effects);
             return queued;
         }
+        chat.sending(&text, &[], false, None);
         chat.transcript.send(&text, now);
         effects.push(sent(subject, text, Vec::new()));
         self.end_snooze(subject);
@@ -1528,8 +1551,12 @@ impl Model {
         let sent: Vec<Queued> = queue.drain(..taken).collect();
         let text = sent.iter().map(|queued| queued.text.as_str()).collect::<Vec<_>>().join("\n\n");
         let draft = sent.first().and_then(|queued| queued.draft);
+        let devices = sent.iter().any(|queued| queued.device);
         let images = sent.into_iter().flat_map(|queued| queued.images).collect();
-        self.send_now(subject.clone(), text, images, (device, draft), effects);
+        self.send_now(subject.clone(), text.clone(), images, (device, draft), effects);
+        if devices {
+            self.device_sent(subject, &text);
+        }
     }
 
     /// `text` now, in `subject`'s conversation: into its turn where its runner takes
@@ -1553,6 +1580,7 @@ impl Model {
         let (running, owned) = (chat.transcript.turn.is_some(), subject.task().is_some());
         if !carded && !ending && ((running && !stops) || !owned) {
             chat.transcript.send_with(&text, images.clone(), now);
+            chat.sending(&text, &images, device, draft);
             self.draft_set(draft, DraftStatus::Delivered, effects);
             effects.push(sent(&subject, text, images));
         } else if !owned {
@@ -1570,6 +1598,35 @@ impl Model {
         }
         self.send_queued(&subject, effects);
         self.chat_state(&subject);
+    }
+
+    /// `subject`'s agent ended with no word: what it was sent after its first message is first in the
+    /// queue again, in order, for the next one. Not what ottospace itself sent.
+    pub(super) fn requeue_unheard(&mut self, subject: &Subject, effects: &mut Vec<Effect>) {
+        let Some(chat) = self.chat_mut(subject) else { return };
+        let mut lost = chat.unheard.take().unwrap_or_default();
+        // Written as it stopped: after those.
+        if let Some(text) = chat.queued.take() {
+            let images = std::mem::take(&mut chat.images);
+            lost.push(Queued { id: 0, text, images, device: false, draft: None });
+        }
+        for (at, Queued { text, images, device, draft, .. }) in lost.into_iter().enumerate() {
+            self.draft_set(draft, DraftStatus::Failed, effects);
+            let queued = Queued { device, draft, ..self.queued(text, images) };
+            if let Some(queue) = self.queue_mut(subject) {
+                queue.insert(at, queued);
+            }
+        }
+    }
+
+    /// `text`, just sent to `subject`'s agent, holds words of a device without `control`: so do they queued again.
+    pub(super) fn device_sent(&mut self, subject: &Subject, text: &str) {
+        let Some(chat) = self.chat_mut(subject) else { return };
+        chat.device = Some(text.into());
+        let sent = chat.unheard.iter_mut().flatten().rfind(|sent| sent.text == text);
+        if let Some(sent) = sent {
+            sent.device = true;
+        }
     }
 
     /// Its agent is gone: its transcript stops being live. Returns whether the user switched it
@@ -1618,9 +1675,18 @@ impl Model {
         if let Some(id) = subject.task().filter(|id| self.continuing.contains(id)) {
             return self.continue_start(id, effects);
         }
-        if let Some((start @ agents::Start::Resume { .. }, cwd)) = self.agent_start(&subject) {
-            self.starting.push((subject.clone(), None));
-            effects.push(self.start_effect(subject, start, cwd, None));
+        match self.agent_start(&subject) {
+            Some((start @ agents::Start::Resume { .. }, cwd)) => {
+                self.starting.push((subject.clone(), None));
+                effects.push(self.start_effect(subject, start, cwd, None));
+            }
+            // A call's mediator with no word yet has no session to go on with: told all again.
+            Some(start) if subject.task().is_some_and(|id| self.call_phase(id).is_some()) => {
+                let task = subject.task().and_then(|id| self.tasks.get(id));
+                let brief = task.and_then(|task| task.materials_dir().map(str::to_string));
+                self.launch(subject, start, brief, effects);
+            }
+            _ => {}
         }
     }
 
@@ -2035,6 +2101,14 @@ impl Model {
                 }
                 // A turn's end switches a model picked mid-turn, also with the next turn's start in the batch.
                 let ended = events.iter().any(|event| matches!(event, Event::TurnFinished { .. }));
+                let word = |event: &Event| match event {
+                    Event::Text { text } | Event::TextDelta { text } => !text.text().trim().is_empty(),
+                    Event::ToolStart { .. } | Event::AutoDenied { .. } => true,
+                    _ => false,
+                };
+                if events.iter().any(word) {
+                    chat.unheard = None;
+                }
                 let mut answered = false;
                 let well = |event: &Event| {
                     matches!(event, Event::TurnFinished { outcome: crate::transcript::Outcome::Completed })
@@ -2193,6 +2267,7 @@ impl Model {
                 }
                 let Some(chat) = self.chat_mut(&subject) else { return };
                 let images = std::mem::take(&mut chat.images);
+                chat.sending(&text, &images, false, None);
                 chat.transcript.send_with(&text, images.clone(), now);
                 chat.draft = Field::lines(MAX_DRAFT);
                 let subject = chat.subject.clone();
@@ -2287,8 +2362,15 @@ impl Model {
             Action::AgentSendFailed { .. } if self.by_user => {}
             Action::AgentSendFailed { task: subject, text, images } => {
                 let draft = self.draft_failed(&subject, &text, effects);
+                // Back in the queue here, so not again as its agent ends (`requeue_unheard`).
+                if let Some(sent) = self.chat_mut(&subject).and_then(|chat| chat.unheard.as_mut())
+                    && let Some(at) = sent.iter().rposition(|sent| sent.text == text)
+                {
+                    sent.remove(at);
+                }
                 if subject.task().is_some() {
-                    let queued = Queued { draft, ..self.queued(text, images) };
+                    let device = self.chat(&subject).is_some_and(|chat| chat.device.as_ref() == Some(&text));
+                    let queued = Queued { draft, device, ..self.queued(text, images) };
                     if let Some(queue) = self.queue_mut(&subject) {
                         queue.insert(0, queued);
                     }

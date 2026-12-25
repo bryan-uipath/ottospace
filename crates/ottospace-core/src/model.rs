@@ -6820,6 +6820,7 @@ pub enum TabAt {
 pub mod zones;
 
 pub mod ask_bar;
+pub mod call_box;
 pub mod crumbs;
 pub mod desktop;
 pub mod displays;
@@ -10931,6 +10932,13 @@ impl Model {
                     self.compose_note = Some(why);
                     return;
                 }
+                let called = match self.box_called() {
+                    Ok(called) => called,
+                    Err(why) => {
+                        self.compose_note = Some(why.into());
+                        return;
+                    }
+                };
                 let line = self.compose_line().cloned().unwrap_or_default();
                 // Images only where the agent the line now names takes them (another `@agent` since
                 // the paste): else said, and dropped.
@@ -10969,6 +10977,13 @@ impl Model {
                     }
                     if let Some(name) = agent {
                         self.agent_draft(id, name);
+                    }
+                    if !called.is_empty() {
+                        // Never too many (`box_called`). Its place also when filed for later: its agents need it.
+                        let _ = self.call_file(id, called);
+                        if shares {
+                            self.share_place(id);
+                        }
                     }
                     self.tasks.set_permission(id, permission);
                     self.compose = None;
@@ -12554,6 +12569,12 @@ impl Model {
                 };
                 // No longer looked for: a later agent's session must not be taken for its.
                 self.seeking.retain(|seek| seek.task != task);
+                // A mediator gone with no word: its session may lack the posts, so its next start is a new one,
+                // sent again what this one was.
+                if self.chat(&subject).is_some_and(|chat| chat.unheard.is_some()) {
+                    self.tasks.unlink(task);
+                    self.requeue_unheard(&subject, effects);
+                }
                 // Its program is gone: the session is no longer at work there.
                 if ran && self.tasks.get(task).is_some_and(|task| task.session.is_some()) {
                     self.tasks.followed(task, State::NeedsYou);
@@ -14015,6 +14036,12 @@ impl Model {
         let Picked { project, repo, machine, agent, effort, .. } = &self.compose_picked;
         draft.project = draft.project.take().or_else(|| project.clone());
         draft.repo = draft.repo.take().or_else(|| repo.clone());
+        // A call's tags are its members: the picker's agent is the mediator.
+        if self.box_calls(draft) {
+            // Kept by name: the default may change while the members work.
+            draft.agent = Some(agent.as_deref().unwrap_or(self.default_agent()).to_string());
+            draft.effort = None;
+        }
         draft.agent = draft.agent.take().or_else(|| agent.clone());
         draft.effort = draft.effort.take().or_else(|| effort.clone());
         // A routine's or an agent's file is written here.
@@ -14041,7 +14068,8 @@ impl Model {
     fn loaded(&self, line: &str, known: &compose::Known, captures: bool) -> compose::Known {
         let (listed, pointed) =
             (|mark: char, name: &str| self.tag_listed(mark, name), |name: &str| self.pointed(name, captures).is_some());
-        let typed = compose::read(line, listed, pointed, known).agent;
+        let read = compose::read(line, listed, pointed, known);
+        let typed = read.agent.clone().filter(|_| !(captures && self.box_calls(&read)));
         let agent = typed.or_else(|| self.compose_picked.agent.clone().filter(|_| captures));
         let names = known.names.loaded(self.agent_runner(agent.as_deref()));
         compose::Known { names, paths: known.paths.clone(), entries: Vec::new() }
@@ -14375,6 +14403,10 @@ impl Model {
                 self.compose_picked.machine = name;
             }
             _ => self.compose_picked.agent = name,
+        }
+        // The mediator's: a call's tags are its members, and stay.
+        if matches!(mark, '@' | '!') && self.compose_draft().is_some_and(|draft| self.box_calls(&draft)) {
+            return;
         }
         // The choice is the picker's: a tag of its mark typed in the line goes, or it would win.
         let Some(text) = self.compose_untagged(mark) else { return };
@@ -25981,6 +26013,8 @@ mod tests {
     #[test]
     fn the_agent_dropdown_offers_each_runner_and_its_models() {
         let mut m = composing();
+        // Two tags in the line are no call: the last counts.
+        m.features = m.features.with(Feature::Calls, false);
         let agents = crate::agents::names(&Default::default(), vec!["ana".into()]);
         let names = compose::Names { agents, skills: Vec::new() };
         m.update(Action::SetKnown {

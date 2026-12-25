@@ -1766,6 +1766,8 @@ pub struct TaskBox {
     pub note: Option<String>,
     /// The tags the line understands, UTF-16 `[from, to)` and their mark: drawn in its colour.
     pub tags: Vec<(usize, usize, char)>,
+    /// The call its line makes (`calls` flag): its steps under the field, its cost under the row.
+    pub call: Option<crate::model::call_box::BoxCall>,
 }
 
 /// A dropdown: its picker's mark and what ↵ will use; a click opens its list.
@@ -3321,6 +3323,7 @@ fn box_control(foot: &Foot, task: &TaskBox, name: &str) -> bool {
         "new-task-box" | "compose-edge" => true,
         "place-box" => task.idle,
         "compose-start" => foot.start.is_some(),
+        "compose-call" => task.call.is_some(),
         "compose-attach" | "compose-sheet" | "compose-tags" => !task.idle,
         "compose-comment" => foot.comment,
         "compose-switch" => task.goes.is_some(),
@@ -4106,6 +4109,7 @@ mod tests {
         let both =
             asked(json!({"t": "controls", "rects": [["talk-image:0", 0, 0, 5, 5], ["compose-start", 0, 9, 5, 5]]}));
         assert!(both.is_ok(), "{both:?}");
+        assert!(rects("compose-call").is_err(), "no call");
         for name in ["picker:>", "picker:@", "picker:…", "compose-attach", "compose-start", "compose-folder-clear"] {
             assert!(rects(name).is_ok(), "{name}");
         }

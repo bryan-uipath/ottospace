@@ -2624,9 +2624,8 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
     // The permission card over the composer: its state, where it is; never its words.
     let card = sent.view.as_ref().and_then(|view| view.card.as_ref()).map(|card| {
         json!({
-            // Whose it is, and that the page said it drew it.
+            // Whose it is.
             "task": card.by.task(),
-            "drawn": sent.drawn_card().is_some(),
             "ticket": card.ticket,
             "icon": card.icon,
             "allowable": card.allowable,
