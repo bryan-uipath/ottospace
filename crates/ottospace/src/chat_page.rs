@@ -300,7 +300,8 @@ impl Sent {
         self.carded.1.as_ref().filter(|_| self.painted >= self.carded.0)
     }
 
-    /// The last press went down on a frame that drew `look`.
+    /// The last press went down on a frame that drew `look`. Not used up: two quick clicks on a
+    /// question's options both count.
     pub(crate) fn pressed_on(&self, look: &(CardId, bool)) -> bool {
         self.pressed_card.as_ref() == Some(look)
     }
@@ -2461,7 +2462,7 @@ impl Workspace {
             Ask::Moving(on) => self.web.chat_moving(host, on),
             Ask::Frame => {}
             // A card's button as its key: the core refuses it if another card is first by then.
-            // Nor before its first paint: the press was on what stood there.
+            // Nor unless the press went down on a frame that drew it.
             Ask::Card { card, .. } | Ask::Question { card, .. } if !self.card_pressed(&card) => {}
             Ask::Card { card, act } => {
                 if act == CardAct::Note {
@@ -2742,17 +2743,15 @@ mod tests {
     use super::*;
 
     /// A press answers the card drawn as it went down: not one not painted yet, another's, one opened
-    /// whole since, nor after a press on no card. Two quick ones on it (a question's options) both count.
+    /// whole since, nor after a press on no card.
     #[test]
     fn a_press_answers_the_card_its_frame_drew() {
         let look = |task, run, ticket, whole| (CardId { of: Subject::Task(task), run, ticket }, whole);
         let card = look(1, 1, 1, false);
         let kept = |painted| Sent { serial: 2, painted, carded: (2, Some(card.clone())), ..Default::default() };
         assert_eq!((kept(1).drawn_card(), kept(2).drawn_card()), (None, Some(&card)));
-        // Its pane focused: the shown one's page, not painted as that yet.
-        let pressed = |card| Sent { began: 3, pressed_card: card, ..kept(2) };
-        let sent = pressed(Some(card.clone()));
-        assert!(sent.pressed_on(&card) && sent.pressed_on(&card), "both");
+        let pressed = |card| Sent { pressed_card: card, ..Default::default() };
+        assert!(pressed(Some(card.clone())).pressed_on(&card));
         for other in [look(2, 1, 1, false), look(1, 2, 1, false), look(1, 1, 2, false), look(1, 1, 1, true)] {
             assert!(!pressed(Some(card.clone())).pressed_on(&other), "{other:?}");
         }
