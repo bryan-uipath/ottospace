@@ -4874,13 +4874,12 @@ fn the_asks_close_takes_the_press_before_the_page_draws_the_card() {
     std::fs::write(&hold, "").unwrap();
     env.push(("OTTOSPACE_E2E_PAGE_HOLD".into(), hold.to_str().unwrap().into()));
     let otto = launch_env("ask-press", &env);
-    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
     let first = otto.call(json!({"cmd": "ask_bar", "text": "what waits on me?"}));
     let close = rect(&first["ask_rects"]["close"]);
     let p = at(close, 0.5, 0.5);
     let mouse = |action: &str| otto.call(json!({"cmd": "mouse", "action": action, "x": p[0], "y": p[1], "as": "user"}));
-    mouse("down");
-    otto.wait_for("the card gone", |o| state(o)["ask_bar"].is_null().then_some(()));
+    let pressed = mouse("down");
+    assert!(pressed["ask_bar"].is_null(), "{}", pressed["ask_bar"]);
     mouse("up");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
