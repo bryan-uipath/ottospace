@@ -7435,7 +7435,7 @@ pub struct Model {
     starting: Vec<(Subject, Option<RunnerId>)>,
     /// The effort level each agent here was started at (`None`: the CLI's own), until it exits.
     #[serde(skip)]
-    pub(crate) efforts_run: Vec<(Subject, Option<String>)>,
+    efforts_run: Vec<(Subject, Option<String>)>,
     /// What each new start added beside the user's words, as it was sent: the conversation's
     /// context dot takes it once its agent started (`chat_started`).
     #[serde(skip)]
@@ -12561,8 +12561,7 @@ impl Model {
                         // Its earlier turns on show first: the resume then goes on below them.
                         self.chat_past(&subject, &past);
                         self.starting.push((subject.clone(), None));
-                        let effect = self.start_effect(subject, start, cwd, None);
-                        effects.push(effect);
+                        effects.push(self.start_effect(subject, start, cwd, None));
                     }
                 }
             }
@@ -13744,8 +13743,7 @@ impl Model {
         self.adding.retain(|(of, _)| *of != subject);
         self.adding.extend(added.map(|added| (subject.clone(), added)));
         self.starting.push((subject.clone(), runner));
-        let effect = self.start_effect(subject, start, cwd, brief);
-        effects.push(effect);
+        effects.push(self.start_effect(subject, start, cwd, brief));
     }
 
     /// `StartAgent`, with what the user's shell runs for its runner: `account_switch` before its

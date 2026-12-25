@@ -861,7 +861,11 @@ impl Model {
     pub fn effort_chip(&self, subject: &Subject) -> Option<String> {
         let task =
             subject.task().and_then(|id| self.tasks.get(id)).filter(|_| !self.talk_efforts(subject).is_empty())?;
-        let next = self.task_effort(task).1;
+        // On the model waiting for the turn's end, if any: it may not take the level picked.
+        let model = self.chat(subject).and_then(|chat| chat.model_next.as_deref()).zip(self.runner_of(subject));
+        let ahead =
+            model.map(|(model, runner)| crate::tasks::Task { agent: Some(agents::tag(runner, model)), ..task.clone() });
+        let next = self.task_effort(ahead.as_ref().unwrap_or(task)).1;
         match self.effort_run(subject).filter(|on| *on != next.as_deref()) {
             Some(on) => Some(format!("{} → {}", on.unwrap_or("default"), next.as_deref().unwrap_or("default"))),
             None => Some(next.unwrap_or_else(|| "effort".into())),
@@ -1543,8 +1547,7 @@ impl Model {
         }
         if let Some((start @ agents::Start::Resume { .. }, cwd)) = self.agent_start(&subject) {
             self.starting.push((subject.clone(), None));
-            let effect = self.start_effect(subject, start, cwd, None);
-            effects.push(effect);
+            effects.push(self.start_effect(subject, start, cwd, None));
         }
     }
 
@@ -2303,7 +2306,7 @@ impl Model {
                 let Some(task) = subject.task().and_then(|id| self.tasks.get(id)) else { return };
                 // Held against the level it runs at: one picked mid-turn, picked again, is not in effect yet.
                 let next = self.effort_at(task, effort.as_deref()).1;
-                let runs = self.effort_run(&subject).map_or(task.effort == effort, |on| on == next.as_deref());
+                let runs = self.effort_run(&subject).is_none_or(|on| on == next.as_deref());
                 if levels.is_empty()
                     || effort.as_ref().is_some_and(|level| !levels.contains(level))
                     || (runs && task.effort == effort)
@@ -4865,10 +4868,7 @@ pub(in crate::model) mod tests {
         live(&mut m, true);
         assert_eq!(m.update(high), [Effect::StopAgent { task: one.clone() }]);
         let resumed = m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
-        let effort = |start: &crate::agents::Start| match start {
-            crate::agents::Start::Resume { effort, .. } => effort.clone(),
-            crate::agents::Start::New(launch) => launch.effort.clone(),
-        };
+        let effort = |start: &crate::agents::Start| start.effort().map(String::from);
         let started: Vec<_> = resumed
             .iter()
             .filter_map(|e| match e {
@@ -4921,6 +4921,25 @@ pub(in crate::model) mod tests {
         assert_eq!(chip(&m), "high → default");
         turn(&mut m, false);
         assert_eq!((m.update(pick(Some("high"))), chip(&m)), (vec![], "high".into()));
+        // A model waiting for the turn's end that does not take the level picked: the chip says what
+        // its next start is given.
+        turn(&mut m, true);
+        m.update(pick(Some("max")));
+        let found = |id: &str, efforts: &[&str]| crate::agents::Found {
+            id: id.into(),
+            efforts: efforts.iter().map(|level| level.to_string()).collect(),
+        };
+        let claude =
+            vec![found("claude-opus-5-6", &["low", "high", "max"]), found("claude-sonnet-5-6", &["low", "high"])];
+        let read =
+            Action::ModelsRead { asked: m.models_asked, models: vec![(crate::runner::RunnerId::Claude, claude)] };
+        m.update(read.sent_by(Origin::System));
+        assert_eq!(chip(&m), "high → max");
+        m.update(Action::TalkModel { model: "claude-sonnet-5-6".into() });
+        assert_eq!(chip(&m), "high → default");
+        let exited = m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
+        assert_eq!(exited, []);
+        assert_eq!(m.agent_start(&one).and_then(|(start, _)| start.effort().map(String::from)), None);
     }
 
     /// A model picked for a saved agent's task rewrites its tag; its persona keeps its row and
