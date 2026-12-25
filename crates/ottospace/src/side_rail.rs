@@ -12,7 +12,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, MouseButton, SharedString, UniformListScrollHandle, Window, div, img, prelude::*, px, svg,
+    AnyElement, App, Bounds, Context, MouseButton, SharedString, UniformListScrollHandle, Window, div, img, point,
+    prelude::*, px, svg,
 };
 use ottospace_core::ax::Frame;
 use ottospace_core::model::city::At;
@@ -195,6 +196,8 @@ pub(crate) struct SideRail {
     slide: Slide,
     /// The code backdrop's city, on its way between its display and the map; none: at rest there.
     map: Option<Slide>,
+    /// While it waits for an image of its city to glide.
+    map_held: Option<crate::motion::Clock>,
     /// It slides: each tick looks.
     moves: bool,
     /// Whether its panel lets clicks through, as last set.
@@ -488,10 +491,12 @@ impl Workspace {
         }
         let (hovered, share) = (self.side_rail.hovered, self.side_rail.share);
         let drawn = format!(
-            "{shown:?} {target:?} {} {hovered:?} {share:.2} {} {}",
+            "{shown:?} {target:?} {} {hovered:?} {share:.2} {} {} {:?} {:?}",
             self.model.comment.is_some(),
             self.side_rail.held.is_some(),
-            self.layout_panel_drawn()
+            self.layout_panel_drawn(),
+            self.model.side_rail_code_room(),
+            self.model.row_menu().map(|(menu, _)| menu.selected),
         );
         let beside = shown.filter(|rail| rail.out || self.side_rail.moves).map(|rail| {
             let (f, w) = (rail.frame, f64::from(BESIDE));
@@ -574,7 +579,11 @@ impl Workspace {
             3 => self.side_rail_box_view(window, cx),
             4 => Some(self.side_rail_chip()),
             5 => self.side_rail_grid_view(cx),
-            6 => self.side_rail_code_view(window.viewport_size(), window, cx),
+            6 => self.model.side_rail_code_room().and_then(|room| {
+                let of = |x: f64| px(x as f32);
+                let room = Bounds::new(point(of(room.x), of(room.y)), gpui::size(of(room.w), of(room.h)));
+                self.side_rail_code_view(room, window, cx)
+            }),
             7 => self.projector_view(window),
             8 => self.layout_panel_view(cx),
             9 => self.side_rail.surge.as_mut().and_then(|surge| surge.view(window)),
@@ -621,7 +630,7 @@ impl Workspace {
             let at = div().absolute().top(px(crate::TOP_BAR)).bottom_0().left_0().right_0();
             let at = if side == Side::Left { at.left(inset) } else { at.right(inset) };
             let area = window.viewport_size() - gpui::size(inset, px(crate::TOP_BAR));
-            Some(at.child(self.side_rail_code_view(area, window, cx)?))
+            Some(at.child(self.side_rail_code_view(Bounds::new(point(px(0.), px(0.)), area), window, cx)?))
         });
         let shines = self.projector_view(window).map(|view| {
             let at = div().absolute().top(px(crate::TOP_BAR)).bottom_0().left_0().right_0();
@@ -634,17 +643,23 @@ impl Workspace {
         Some(view.into_any_element())
     }
 
-    /// The front workspace's code: its checkout's city, and the files of its change (`review`).
+    /// The front workspace's code: its checkout's city, and the files of its change (`review`), in `room` of
+    /// the panel (`side_rail_code_room`).
     fn side_rail_code_view(
         &mut self,
-        area: gpui::Size<gpui::Pixels>,
+        room: Bounds<gpui::Pixels>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let rail = self.model.side_rail().filter(|rail| rail.code)?;
         self.side_rail.code_bars.begin();
         let muted = |says: String| div().text_xs().text_color(rgb(theme::MUTED)).child(says);
-        let panel = div().id("side-rail-code").relative().size_full().overflow_hidden().bg(rgb(theme::BACKGROUND));
+        let panel = div().id("side-rail-code").relative().size_full().overflow_hidden();
+        // Open where its city is on a live layer, under this window's content.
+        let panel = match self.rail_background(window) {
+            Some(around) => panel.child(around),
+            None => panel.bg(rgb(theme::BACKGROUND)),
+        };
         // As the workspace's root: the city's hover and drags follow the pointer.
         let panel = panel
             .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {
@@ -662,7 +677,12 @@ impl Workspace {
             let says = "This workspace has no checkout: its city shows here once you open one from Repos.";
             return Some(panel.child(none.child(muted(says.into()))).into_any_element());
         };
-        Some(panel.child(self.rail_page_view(rail.side, area, &dir, files, window, cx)).into_any_element())
+        let page = self.rail_page_view(rail.side, room.size, &dir, files, window, cx);
+        let at = div().absolute().left(room.origin.x).top(room.origin.y).w(room.size.width).h(room.size.height);
+        // The files are between a city and a rail on its left.
+        let beside = if rail.side == Side::Left { review::COLUMN } else { 0. };
+        let layers = self.rail_layers_view(beside + self.rail_tools_off(), cx);
+        Some(panel.child(at.child(page).children(layers)).into_any_element())
     }
 
     /// Every app, those running first (a dot under each, as in the Dock); its pin at its corner.

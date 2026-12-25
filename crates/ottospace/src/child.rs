@@ -2,7 +2,7 @@
 //! its standard input, its output read up to a cap, killed if it takes too long.
 
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -78,6 +78,60 @@ fn run_fed(
     // A process it left behind (a hook's `&`) may hold its pipes open: what came by then is enough.
     let done = |rx: mpsc::Receiver<String>| rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
     Ok(Said { ok: status.success(), out: done(out), err: done(err) })
+}
+
+/// A program kept running, a line in and lines out: a group of its own, ended when dropped.
+pub struct Lined {
+    child: Child,
+    /// Its stdin, written on a thread of its own: one that reads nothing holds nobody up.
+    pub asks: Sender<String>,
+    /// Ends as its output does.
+    pub lines: Receiver<String>,
+}
+
+impl Lined {
+    pub fn start(mut command: Command) -> std::io::Result<Self> {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::process::CommandExt;
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0);
+        let mut child = command.spawn()?;
+        let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+        let (send, lines) = channel();
+        std::thread::spawn(move || {
+            for line in stdout.into_iter().flat_map(|stdout| BufReader::new(stdout).lines()).map_while(Result::ok) {
+                if send.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let (asks, asked) = channel::<String>();
+        std::thread::spawn(move || {
+            let Some(mut stdin) = stdin else { return };
+            for line in asked {
+                if writeln!(stdin, "{line}").and_then(|()| stdin.flush()).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Self { child, asks, lines })
+    }
+
+    /// Still running. Asked without reaping it: until `Drop` reaps it, its id names no other group.
+    pub fn alive(&self) -> bool {
+        // SAFETY: `info` is a zeroed `siginfo_t` that `waitid` writes into; `WNOWAIT` leaves it unreaped.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let id = self.child.id() as libc::id_t;
+        let waited = unsafe { libc::waitid(libc::P_PID, id, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) };
+        waited == 0 && info.si_pid == 0
+    }
+}
+
+impl Drop for Lined {
+    fn drop(&mut self) {
+        // SAFETY: a signal to the group this child leads.
+        unsafe { libc::kill(-(self.child.id() as libc::pid_t), libc::SIGKILL) };
+        let _ = self.child.wait();
+    }
 }
 
 /// `git -C <dir>`: no prompt, and no environment that points it at another repository.

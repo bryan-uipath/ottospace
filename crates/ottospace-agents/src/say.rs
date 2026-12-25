@@ -37,8 +37,11 @@ const KEPT: &str = " Each message is one request: earlier ones are context, neve
 /// say and lines of JSON out, so one process answers many. `None`: `model` is no model name.
 pub fn kept(model: &str, as_bare: bool) -> Option<crate::Argv> {
     let system = format!("{SYSTEM}{KEPT}");
-    let mut argv =
-        if as_bare { crate::translate::bare(model, &system)? } else { crate::translate::no_tools(model, &system)? };
+    lined(if as_bare { crate::translate::bare(model, &system)? } else { crate::translate::no_tools(model, &system)? })
+}
+
+/// `argv` (a `translate` one) kept between turns: a line of JSON in for each, lines of JSON out.
+pub(crate) fn lined(mut argv: crate::Argv) -> Option<crate::Argv> {
     let format = argv.args.iter().position(|arg| arg == "text")?;
     argv.args[format] = "stream-json".into();
     argv.args.extend(["--input-format", "stream-json", "--verbose"].map(String::from));
