@@ -318,7 +318,7 @@ impl Model {
             Shown::Line(row) => row..row + 1,
             // Moved code folded: its one row says all of it.
             Shown::Fold { first, last } => first..last + 1,
-            Shown::Inset { .. } => 0..0,
+            Shown::Wrap { .. } | Shown::Inset { .. } => 0..0,
         });
         let on: Vec<u32> = on.collect();
         let Some(review) = self.reviews.get_mut(&list) else { return };

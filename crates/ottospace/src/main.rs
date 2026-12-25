@@ -2914,13 +2914,16 @@ impl Workspace {
         let loses = if origin == Origin::User { self.model.quit_loses() } else { Vec::new() };
         let agrees = origin == Origin::User && matches!(action, Action::QuitConfirm);
         let rewrapped = matches!(action, Action::ViewerWraps { .. });
+        if matches!(action, Action::ViewerText { .. }) {
+            self.reread();
+        }
         let mut effects = self.model.update(action.sent_by(origin));
         self.sync_draft();
-        // A message's long lines broken again as it is typed, before they are drawn.
-        let again = self.draft_wraps(cx);
-        if again.is_some() || rewrapped {
-            effects.extend(again.map(|wraps| self.model.update(wraps.sent_by(Origin::System))).unwrap_or_default());
-            self.draft_wrapped(&effects);
+        // Long lines broken again as they are typed, before they are drawn.
+        let again = self.wraps_due(window, cx);
+        if !again.is_empty() || rewrapped {
+            effects.extend(again.into_iter().flat_map(|wraps| self.model.update(wraps.sent_by(Origin::System))));
+            self.wrapped(&effects);
         }
         // A yes to the quit question lets go of the unsaved text it named, no other.
         if effects.contains(&Effect::Quit) {
@@ -5197,12 +5200,12 @@ impl Workspace {
                     continue;
                 }
                 // At See and act, a task acts on an app pane (agent mode): its pass says who asks.
-                Request::AppPress { pane, node } => {
-                    self.serve_app_act(pane, node, None, pass, reply, window, cx);
+                Request::AppPress { pane, node, status } => {
+                    self.serve_app_act(pane, node, None, status, pass, reply, window, cx);
                     continue;
                 }
-                Request::AppSet { pane, node, value } => {
-                    self.serve_app_act(pane, node, Some(value), pass, reply, window, cx);
+                Request::AppSet { pane, node, value, status } => {
+                    self.serve_app_act(pane, node, Some(value), status, pass, reply, window, cx);
                     continue;
                 }
                 Request::TerminalOpen => {
@@ -5216,14 +5219,15 @@ impl Workspace {
                     continue;
                 }
                 // At See and act, the page's task acts on it (agent mode): its pass says who asks.
-                Request::WebClick { pane, node, button } => {
-                    self.serve_web_act(pane, agent_mode::WebAct::Click(node, button), pass, reply, window, cx);
+                Request::WebClick { pane, node, button, status } => {
+                    self.serve_web_act(pane, agent_mode::WebAct::Click(node, button), status, pass, reply, window, cx);
                     continue;
                 }
-                Request::WebType { pane, node, text, replace } => {
+                Request::WebType { pane, node, text, replace, status } => {
                     self.serve_web_act(
                         pane,
                         agent_mode::WebAct::Type { node, text, replace, shown: false },
+                        status,
                         pass,
                         reply,
                         window,
@@ -5231,20 +5235,20 @@ impl Workspace {
                     );
                     continue;
                 }
-                Request::WebSteps { pane, steps, timeout_ms } => {
-                    self.serve_web_steps(pane, steps, timeout_ms, pass, reply, window, cx);
+                Request::WebSteps { pane, steps, timeout_ms, status } => {
+                    self.serve_web_steps(pane, steps, timeout_ms, status, pass, reply, window, cx);
                     continue;
                 }
-                Request::WebKey { pane, key } => {
-                    self.serve_web_act(pane, agent_mode::WebAct::Key(key), pass, reply, window, cx);
+                Request::WebKey { pane, key, status } => {
+                    self.serve_web_act(pane, agent_mode::WebAct::Key(key), status, pass, reply, window, cx);
                     continue;
                 }
-                Request::WebScroll { pane, dy } => {
-                    self.serve_web_act(pane, agent_mode::WebAct::Scroll(dy), pass, reply, window, cx);
+                Request::WebScroll { pane, dy, status } => {
+                    self.serve_web_act(pane, agent_mode::WebAct::Scroll(dy), status, pass, reply, window, cx);
                     continue;
                 }
-                Request::WebGo { pane, url } => {
-                    self.serve_web_act(pane, agent_mode::WebAct::Go(url), pass, reply, window, cx);
+                Request::WebGo { pane, url, status } => {
+                    self.serve_web_act(pane, agent_mode::WebAct::Go(url), status, pass, reply, window, cx);
                     continue;
                 }
                 Request::WebConsole { pane } => {
@@ -5401,6 +5405,26 @@ impl Workspace {
                     let kind = Kind::App { window: id, title: name.clone(), bundle: None, name };
                     let origin = if user { Origin::User } else { Origin::Socket };
                     self.dispatch(Action::Open { kind, axis: Axis::Right, beside: None }, origin, window, cx);
+                    None
+                }
+                Request::ActFixture { pane, target: [x, y, w, h], text, status } => {
+                    let what = if text.is_some() { AppUse::Set } else { AppUse::Press };
+                    match caller {
+                        ottospace_core::tasks::Caller::Task(task) => {
+                            let act = (task, self.ghosts.next_act());
+                            let tells = agent_mode::Tells { what, right: false, typed: text, status };
+                            self.ghost_act(
+                                pane,
+                                act,
+                                tells,
+                                Some(ottospace_core::Rect { x, y, w, h }),
+                                true,
+                                window,
+                                cx,
+                            )
+                        }
+                        _ => failure = Some("act_fixture needs a task's pass".into()),
+                    }
                     None
                 }
                 Request::AxModeFixture { pane, already, filled } => {
@@ -6748,7 +6772,8 @@ impl Workspace {
                 marks.iter().filter_map(named).collect::<BTreeMap<_, _>>()
             }),
             // Test runs only: each pane's ghost cursor drawn this frame (`ghost_cursor`): its tip,
-            // its act's target, where it is bound and its mark. Null outside a test run.
+            // its act's target, where it is bound, its mark, how much of it shows, its task's number and
+            // whether a status is said. Null outside a test run.
             "act_rects": std::env::var_os("OTTOSPACE_E2E").map(|_| {
                 let drawn = self.ghosts.drawn.borrow();
                 drawn.iter().map(|(pane, ghost)| (pane.to_string(), ghost.clone())).collect::<BTreeMap<_, _>>()
@@ -9180,7 +9205,7 @@ impl Workspace {
                 }
                 // Taken: the core asks for the next pair, unsaid; past its tries it says why.
                 Err(why) => {
-                    if !(taken && self.model.retries_worktree(&asked)) {
+                    if !(taken && self.model.retries_worktree(&asked, &repos)) {
                         self.error = Some(why);
                     }
                     self.dispatch(Action::WorktreeFailed { asked, fresh, taken, repos }, Origin::System, window, cx);
@@ -13956,7 +13981,7 @@ mod tests {
     /// them (see `AGENTS.md`).
     #[test]
     fn the_socket_reference_covers_every_request() {
-        const TESTS_ONLY: [&str; 37] = [
+        const TESTS_ONLY: [&str; 38] = [
             "desktop_fixture",
             "capture_start",
             "bug_start",
@@ -13974,6 +13999,7 @@ mod tests {
             "record_stop",
             "listen_end",
             "app_fixture",
+            "act_fixture",
             "ax_mode_fixture",
             "audio_probe_start",
             "audio_probe_stop",

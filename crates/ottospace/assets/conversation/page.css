@@ -230,6 +230,7 @@ body.calm .flip .it.enter { opacity: 1; }
 body.calm * { transition: none !important; }
 
 /* The place line: the place cuts, the pull request after it stays whole. */
+.hdr .num, .compact .num { margin-right: 6px; font: 11px var(--mono); color: var(--muted); } /* the task's number */
 .hdr .ttl > span.place { display: flex; min-width: 0; }
 .hdr .ttl > span.prompt { font: 12px var(--sans); color: var(--muted); } /* a named task's prompt, as natively */
 .hdr .ttl > span.place .where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

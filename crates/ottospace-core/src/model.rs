@@ -2483,12 +2483,12 @@ pub enum Action {
         pane: PaneId,
         insets: Vec<crate::insets::Inset>,
     },
-    /// Where the lines too long for the editor on a message break, at its size: then `most` and `page` as
-    /// `ViewerScrolled`'s. `edited`: its text is another than when last broken. The shell's alone.
+    /// Where a viewer's lines too long for it break. `size`, the editor on a message's: then `most` and
+    /// `page` as `ViewerScrolled`'s. `edited`: its text is another than when last broken. The shell's alone.
     ViewerWraps {
+        pane: PaneId,
         wraps: Vec<crate::wraps::Wrap>,
-        most: u32,
-        page: u32,
+        size: Option<[u32; 2]>,
         edited: bool,
     },
     /// What the shell read of the file a viewer shows, never its text. The shell's alone.
@@ -3883,13 +3883,17 @@ pub enum Action {
     },
     /// The shell's (`ghost_cursor`): `task`'s act number `act` on `pane` was sent at `at`, aimed at
     /// `target` in the pane's points (none: nothing to aim at). It replaces an older one
-    /// (`crate::act`).
+    /// (`crate::act`). `right`: a click of the right button. `typed`: the text it typed or set. `status`: what its agent says it is doing;
+    /// empty: no more, none: as it last said.
     ActStarted {
         pane: PaneId,
         act: u64,
         task: TaskId,
         what: crate::agent_mode::AppUse,
+        right: bool,
         target: Option<Rect>,
+        typed: Option<String>,
+        status: Option<String>,
         at: u64,
     },
     /// The shell's: act number `act` on `pane` landed (`ok`) or failed, at `at`.
@@ -3897,6 +3901,13 @@ pub enum Action {
         pane: PaneId,
         act: u64,
         ok: bool,
+        at: u64,
+    },
+    /// The shell's: `task` still uses `pane` (a wait on it): its ghost cursor stays. `status`: as `ActStarted`'s.
+    ActKept {
+        pane: PaneId,
+        task: TaskId,
+        status: Option<String>,
         at: u64,
     },
     /// The shell hosted `pane`'s window: its process and the folder names under its bundle's
@@ -4679,7 +4690,8 @@ impl Action {
             | Action::TaskBack { .. }
             | Action::WorkBack { .. }
             | Action::ActStarted { .. }
-            | Action::ActEnded { .. } => false,
+            | Action::ActEnded { .. }
+            | Action::ActKept { .. } => false,
             | Action::SetAgents { .. }
             | Action::RecheckModels { .. }
             | Action::ModelsRead { .. }
@@ -5024,7 +5036,7 @@ impl Action {
             | Action::WorkSent { .. }
             | Action::TaskBack { .. }
             | Action::WorkBack { .. } => Some(Feature::Workers),
-            Action::ActStarted { .. } | Action::ActEnded { .. } => Some(Feature::GhostCursor),
+            Action::ActStarted { .. } | Action::ActEnded { .. } | Action::ActKept { .. } => Some(Feature::GhostCursor),
             Action::ReviewSubmit | Action::ReviewDiscard => Some(Feature::PrPost),
             Action::SessionSendDraft { .. } | Action::SessionSendDecide { .. } => Some(Feature::SessionSend),
             Action::RemoteAnswer { .. }
@@ -7359,6 +7371,9 @@ pub struct Model {
     /// Each pane's last act, replayed by the ghost cursor (`ghost_cursor`).
     #[serde(skip)]
     pub acts: std::collections::BTreeMap<PaneId, crate::act::Act>,
+    /// Each open pane's tasks whose cursor has been there: it says hello once.
+    #[serde(skip)]
+    pub(crate) acts_met: std::collections::BTreeSet<(PaneId, TaskId)>,
     #[serde(skip)]
     cookie_import_asks: u64,
     /// The clone on its way, the dialog open or not; and the last clone's id.
@@ -7630,6 +7645,9 @@ pub struct Model {
     /// Lines numbered from the caret's (`editor.relative_numbers`).
     #[serde(skip)]
     pub(crate) relative_numbers: bool,
+    /// Where a file's long lines wrap (`editor.wrap`).
+    #[serde(skip)]
+    pub(crate) wrap: crate::settings::SoftWrap,
     /// Diffs leave out changes of white space only (`editor.ignore_whitespace`), and as `gw` turned it since.
     #[serde(skip)]
     pub(crate) ignore_whitespace: bool,
@@ -7924,6 +7942,7 @@ impl Default for Model {
             workers_reach: Default::default(),
             runs_here: Vec::new(),
             acts: std::collections::BTreeMap::new(),
+            acts_met: std::collections::BTreeSet::new(),
             cookie_import_asks: 0,
             cloning: None,
             clone_asks: 0,
@@ -8031,6 +8050,7 @@ impl Default for Model {
             buffers: Default::default(),
             vim: false,
             relative_numbers: false,
+            wrap: Default::default(),
             ignore_whitespace: false,
             whitespace_turned: None,
             saves: 0,
@@ -8259,7 +8279,9 @@ impl Model {
             }
             Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
             Action::TerminalOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_TERMINAL),
-            Action::ActStarted { .. } | Action::ActEnded { .. } if origin == Origin::Socket => {
+            Action::ActStarted { .. } | Action::ActEnded { .. } | Action::ActKept { .. }
+                if origin == Origin::Socket =>
+            {
                 Some(crate::act::SHELLS_ALONE)
             }
             // What an app is and what its tree did are the shell's: a client's would aim a write
@@ -12043,9 +12065,7 @@ impl Model {
             }
             Action::ViewerOutline { pane, of } => self.viewer_outline(pane, of),
             Action::ViewerInsets { pane, insets } => self.viewer_insets(pane, insets),
-            Action::ViewerWraps { wraps, most, page, edited } => {
-                self.viewer_wraps(wraps, [most, page], edited, effects)
-            }
+            Action::ViewerWraps { pane, wraps, size, edited } => self.viewer_wraps(pane, wraps, size, edited, effects),
             Action::ViewerRested { pane } => self.viewer_rested(pane),
             Action::DiffChange { pane, n } => self.diff_change(pane, n, effects),
             Action::DiffFold { pane, at } => self.diff_fold(pane, at),
@@ -12759,7 +12779,9 @@ impl Model {
             | Action::WorkSent { .. }
             | Action::TaskBack { .. }
             | Action::WorkBack { .. }) => self.worker_act(action, effects),
-            action @ (Action::ActStarted { .. } | Action::ActEnded { .. }) => self.act_act(action),
+            action @ (Action::ActStarted { .. } | Action::ActEnded { .. } | Action::ActKept { .. }) => {
+                self.act_act(action)
+            }
             // Only the instance that runs routines (it holds their folder) pauses them.
             Action::RoutinesPause { on, now } => {
                 if self.routines.on() && self.routines.pause(on, now.max(self.now)) {
@@ -13215,8 +13237,8 @@ impl Model {
         if let Some(making) = self.making.iter().find(|making| Subject::Task(making.task) == *subject) {
             return Some(format!("making its worktree {}…", making.branch));
         }
-        // Being read: nothing to say yet.
-        if self.awaiting.contains(subject) {
+        // Being read, or a done task's look, whose Resume says it: nothing to say.
+        if self.awaiting.contains(subject) || self.looked_task(subject).is_some() {
             return None;
         }
         let found = |runner: &str, id: &str| self.facts(runner, id).flatten();
@@ -17314,6 +17336,7 @@ impl Model {
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
             self.vim = started.editor.vim;
             self.relative_numbers = started.editor.relative_numbers;
+            self.wrap = started.editor.wrap;
             self.ignore_whitespace = started.editor.ignore_whitespace;
             self.set_reach(started.workers.clone().unwrap_or_default());
         }
@@ -17356,6 +17379,7 @@ impl Model {
         self.set_reach(settings.workers.clone().unwrap_or_default());
         self.vim = settings.editor.vim;
         self.relative_numbers = settings.editor.relative_numbers;
+        self.wrap = settings.editor.wrap;
         self.whitespace_set(settings.editor.ignore_whitespace, effects);
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
@@ -18848,6 +18872,7 @@ mod tests {
         Action::WorkBack { .. },
         Action::ActStarted { .. },
         Action::ActEnded { .. },
+        Action::ActKept { .. },
         Action::RoutineArmsChanged,
         Action::RoutineVerdict { .. },
         Action::SetCalendar { .. },
@@ -19386,7 +19411,7 @@ mod tests {
             Action::ViewerRested { pane: 1 },
             Action::DiffChange { pane: 1, n: 0 },
             Action::ViewerInsets { pane: 1, insets: Vec::new() },
-            Action::ViewerWraps { wraps: Vec::new(), most: 0, page: 0, edited: false },
+            Action::ViewerWraps { pane: 1, wraps: Vec::new(), size: None, edited: false },
             Action::ViewerOutline { pane: 1, of: Default::default() },
             Action::DiffFold { pane: 1, at: None },
             Action::DiffMoved { pane: 1, at: 0 },
@@ -19625,10 +19650,14 @@ mod tests {
                 act: 1,
                 task: 1,
                 what: crate::agent_mode::AppUse::Click,
+                right: false,
                 target: None,
+                typed: None,
+                status: None,
                 at: 0,
             },
             Action::ActEnded { pane: 1, act: 1, ok: true, at: 0 },
+            Action::ActKept { pane: 1, task: 1, status: None, at: 0 },
             Action::RoutineArmsChanged,
             Action::RoutineVerdict { task: 1, text: None, report: None },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
@@ -19890,7 +19919,9 @@ mod tests {
             {
                 Some(crate::agent_mode::SHELLS_ALONE)
             }
-            Action::ActStarted { .. } | Action::ActEnded { .. } if origin == Origin::Socket => {
+            Action::ActStarted { .. } | Action::ActEnded { .. } | Action::ActKept { .. }
+                if origin == Origin::Socket =>
+            {
                 Some(crate::act::SHELLS_ALONE)
             }
             Action::AxFacts { .. } | Action::AxModeChecked { .. } | Action::AxModeFilled { .. }
@@ -20253,6 +20284,7 @@ mod tests {
             assert_eq!(m.looked_task(&shown), Some(was.id));
             // Read where its agent ran.
             assert_eq!(m.watch_target().map(|(of, _, _, cwd)| (of, cwd)), Some((shown, "/trees/amber-fox".into())));
+            assert_eq!(m.talk_note(), None);
             // The task's name, whatever its session's title.
             let listed =
                 sessions::Found { title: Some("Other".into()), ..m.past_session(was.id).expect("its session") };

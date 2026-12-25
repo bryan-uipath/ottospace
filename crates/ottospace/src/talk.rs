@@ -1285,6 +1285,10 @@ impl Workspace {
             .gap_2()
             .when(lights.is_none(), |row| row.child(badge))
             .children(self.dial_marker(subject, cx))
+            // Its number, as its ghost cursor says it.
+            .children(subject.task().map(|id| {
+                div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(ottospace_core::tasks::number(id))
+            }))
             .child(
                 div()
                     .id("talk-title")
@@ -1450,6 +1454,11 @@ impl Workspace {
             return docked(div().relative().flex_1().min_h_0().child(record).child(wait));
         }
         let Some(agent) = self.drawer.agents.get(subject) else {
+            // A done task's look with nothing read (its file gone): its Resume.
+            if self.model.looked_task(subject).is_some() {
+                let banner = self.watch_banner(subject, cx);
+                return docked(div().relative().flex_1().min_h_0().child(record).child(banner));
+            }
             // The note, if there is one, is the line under the header (`render_talk`): once.
             // Nothing either while its session is read for a resume.
             let none = self.model.talk_note().is_none() && !self.model.talk_live(subject);

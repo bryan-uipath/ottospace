@@ -1078,6 +1078,7 @@ impl Workspace {
         Some(chat_page::Head {
             readout: chat_page::readout(t, now, self.model.watched_ended(subject)),
             badge,
+            number: subject.task().map(ottospace_core::tasks::number),
             title,
             prompt,
             tip,

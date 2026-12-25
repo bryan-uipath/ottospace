@@ -1434,10 +1434,7 @@ impl Workspace {
     pub(crate) fn chat_body(&self, subject: &Subject, cx: &mut Context<Self>) -> AnyElement {
         let Some(chat) = self.model.chat(subject) else {
             let dock = self.asks_dock(subject, cx);
-            // A done task's look with nothing read (its file gone): its Resume.
-            let look = self.model.looked_task(subject).map(|_| self.watch_banner(subject, cx));
-            let rest = div().flex_1().min_h_0().flex().flex_col().justify_end().children(dock);
-            return div().flex_1().min_h_0().w_full().flex().flex_col().children(look).child(rest).into_any_element();
+            return div().flex_1().min_h_0().flex().flex_col().justify_end().children(dock).into_any_element();
         };
         let t = &chat.transcript;
         let key = crate::talk::key(subject);
@@ -1540,7 +1537,7 @@ impl Workspace {
 
     /// Over a watched transcript: it is read-only, and Take over goes on with the session here
     /// once it is idle (the user's click: the same as on its row).
-    fn watch_banner(&self, subject: &Subject, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn watch_banner(&self, subject: &Subject, cx: &mut Context<Self>) -> Div {
         let banner = div()
             .px_3()
             .py_1()

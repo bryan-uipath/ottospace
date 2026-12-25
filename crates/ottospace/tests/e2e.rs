@@ -25344,7 +25344,8 @@ fn page_server_seen(body: impl Into<String>) -> (u16, std::sync::Arc<std::sync::
 
 /// The ghost cursor (`ghost_cursor`; in Chromium): a
 /// task's click on a page glides from the robot to the button's box, as the page drew it, and
-/// rings it; then goes back and is gone, with frames only while it moves. Typing into a field
+/// rings it, its task's number and status beside it; it waits there and fades, with frames only
+/// while it moves. A second click goes on from the first. Typing into a field
 /// that removes itself ends at the header with the act's words. Under Reduce Motion the ring is
 /// there at once and no frame is asked for.
 #[test]
@@ -25359,7 +25360,7 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         let name = if calm { "ghost-calm" } else { "ghost" };
         let (root, record, env) = native_setup(name, &[], &[("FAKE_SAY_PASS", "1")]);
         let mut env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        env.extend([("OTTOSPACE_FEATURES", "ghost_cursor")]);
+        env.extend([("OTTOSPACE_FEATURES", "ghost_cursor,web_devtools")]);
         if calm {
             env.push(("OTTOSPACE_REDUCE_MOTION", "1"));
         }
@@ -25411,15 +25412,16 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         let ghost = |o: &Otto| o.call(json!({"cmd": "state"}))["act_rects"][page.to_string()].clone();
         let frames = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["ghost_frames"].as_u64().unwrap();
         let use_rows = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"]["rows"]["uses"].as_u64();
+        // Those reads were of the whole page: the cursor came in at its corner, aimed at nothing.
+        let reads = otto.wait_for("the read's cursor", |o| Some(ghost(o)).filter(|g| !g.is_null()));
+        assert_eq!((&reads["to"], &reads["target"]), (&json!("corner"), &Value::Null), "{reads}");
         let read = otto.wait_for("the reads' rows", |o| use_rows(o).filter(|n| *n > 0).map(Some));
         // The click: the cursor ends on the button's middle, ringing the box the page drew.
-        let clicked = otto.raw(&json!({"cmd": "web_click", "pane": page, "ref": button, "pass": pass}).to_string());
+        let clicked = otto.raw(
+            &json!({"cmd": "web_click", "pane": page, "ref": button, "status": "Pressing it", "pass": pass})
+                .to_string(),
+        );
         assert_eq!(clicked["ok"], true, "{clicked}");
-        // Its events follow the reply: the first ghost drawn, whenever it comes.
-        let first = otto.wait_for("the ghost", |o| Some(ghost(o)).filter(|g| !g.is_null()));
-        if calm {
-            assert_eq!(first["mark"], "ring", "at once: {first}");
-        }
         let ringed = otto.wait_for("the ring", |o| Some(ghost(o)).filter(|g| g["mark"] == "ring"));
         let body = rect(&otto.call(json!({"cmd": "state"}))["bounds"][page.to_string()]);
         let target = rect(&ringed["target"]);
@@ -25427,8 +25429,14 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         assert!(target.iter().zip(want).all(|(a, b)| (a - b).abs() < 1.5), "{target:?} is not {want:?}");
         let tip = (ringed["cursor"][0].as_f64().unwrap(), ringed["cursor"][1].as_f64().unwrap());
         assert!((tip.0 - (want[0] + 100.)).abs() < 1.5 && (tip.1 - (want[1] + 30.)).abs() < 1.5, "{ringed}");
-        assert_eq!(ringed["to"], "target");
-        // Then gone, back to the robot; at rest no frame is asked for.
+        assert_eq!(
+            (&ringed["to"], &ringed["number"], &ringed["status"]),
+            (&json!("target"), &json!("T1"), &json!(true))
+        );
+        // Its mark gone, it waits where it was.
+        let waits = otto.wait_for("the wait", |o| Some(ghost(o)).filter(|g| g["mark"].is_null() && g["alpha"] == 1.));
+        assert_eq!(waits["cursor"], ringed["cursor"], "{waits}");
+        // Then gone; at rest no frame is asked for.
         otto.wait_for("the cursor gone", |o| ghost(o).is_null().then_some(()));
         let rested = frames(&otto);
         std::thread::sleep(Duration::from_millis(300));
@@ -25439,6 +25447,7 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
             otto.raw(&json!({"cmd": "web_type", "pane": page, "ref": field, "text": "x", "pass": pass}).to_string());
         assert_eq!(typed["ok"], true, "{typed}");
         let words = otto.wait_for("the words", |o| Some(ghost(o)).filter(|g| g["mark"] == "words"));
+        assert_eq!((&words["typed"], &words["float"]), (&json!(true), &Value::Null), "shown; hello is over: {words}");
         assert_eq!((&words["to"], &words["target"]), (&json!("header"), &Value::Null), "{words}");
         let header = rect(&otto.call(json!({"cmd": "state"}))["headers"][page.to_string()]);
         assert!((words["cursor"][1].as_f64().unwrap() - (header[1] + header[3] / 2.)).abs() < 1.5, "{words}");
@@ -25454,9 +25463,59 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
             entries.iter().any(|entry| entry["kind"] == "notice" && entry["images_read"] == 1).then_some(())
         });
         assert_eq!(use_rows(&otto), read, "the look joined it");
+        // A list's status is said with a step of the whole page too.
+        otto.wait_for("the cursor gone", |o| ghost(o).is_null().then_some(()));
+        let steps = json!([{"do": "read"}]);
+        let list = json!({"cmd": "web_steps", "pane": page, "steps": steps, "status": "Checking it", "pass": pass});
+        let listed = otto.raw(&list.to_string());
+        assert_eq!(listed["ok"], true, "{listed}");
+        let said = otto.wait_for("the list's cursor", |o| Some(ghost(o)).filter(|g| !g.is_null()));
+        assert_eq!(said["status"], true, "{said}");
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+/// The ghost cursor on an app pane (`act_fixture`: a test run hosts no window) as on a page: from
+/// the robot, a ring, its number and status; the next act goes on from there, never by the header.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn agent_mode_ghost_cursor_shows_acts_on_an_app() {
+    let (root, record, env) = native_setup("ghost-app", &[], &[("FAKE_SAY_PASS", "1")]);
+    let mut env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    env.push(("OTTOSPACE_FEATURES", "ghost_cursor"));
+    let otto = Otto::launch_with("ghost-app", &env);
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let file = record.join("pass");
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let state = otto.call(json!({"cmd": "app_fixture", "name": "Calendar", "user": true}));
+    let panes = state["state"]["panes"].as_array().unwrap();
+    let pane = panes.iter().find(|p| p["kind"]["type"] == "app").and_then(|p| p["id"].as_u64()).expect("its pane");
+    let ghost = |o: &Otto| o.call(json!({"cmd": "state"}))["act_rects"][pane.to_string()].clone();
+    let act = |line: Value| otto.call(line);
+    act(json!({"cmd": "act_fixture", "pane": pane, "target": [20, 40, 80, 30], "status": "Adding it", "pass": pass}));
+    let ringed = otto.wait_for("the ring", |o| Some(ghost(o)).filter(|g| g["mark"] == "ring"));
+    assert_eq!((&ringed["number"], &ringed["status"]), (&json!("T1"), &json!(true)), "{ringed}");
+    let body = rect(&otto.call(json!({"cmd": "state"}))["bounds"][pane.to_string()]);
+    let y = |g: &Value| g["cursor"][1].as_f64().unwrap() - body[1];
+    assert!((y(&ringed) - 55.).abs() < 1.5, "{ringed}");
+    otto.wait_for("its hello", |o| Some(ghost(o)).filter(|g| g["float"] == "👋"));
+    // Past its mark, waiting: the next act's glide stays between the two.
+    otto.wait_for("the wait", |o| Some(ghost(o)).filter(|g| g["mark"].is_null()));
+    act(json!({"cmd": "act_fixture", "pane": pane, "target": [20, 140, 80, 30], "text": "Lisbon", "pass": pass}));
+    let there = otto.wait_for("the second", |o| {
+        let g = ghost(o);
+        assert!((54. ..=156.).contains(&y(&g)), "off its path: {g}");
+        Some(g).filter(|g| !g["mark"].is_null())
+    });
+    assert!((y(&there) - 155.).abs() < 1.5, "{there}");
+    assert_eq!((&there["mark"], &there["typed"]), (&json!("wash"), &json!(true)), "{there}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// Agent mode over a restart: only a level the user picked is kept in `layout.json`, and read
@@ -26242,7 +26301,7 @@ fn ctrl_g_edits_the_new_task_line_in_the_editor() {
     otto.user_key(&long);
     let view = |o: &Otto| state(o)["viewers"][DRAFT].clone();
     let caret = otto.wait_for("the wrapped line's end", |o| {
-        let (rows, view) = (state(o)["state"]["viewers"][DRAFT]["insets"][0]["rows"].as_u64()?, view(o));
+        let (rows, view) = (state(o)["state"]["viewers"][DRAFT]["wraps"].as_u64()?, view(o));
         let (caret, lines) = (rect_opt(&view["caret_rect"])?, rect_opt(&view["lines_rect"])?);
         (rows >= 2 && caret[0] < lines[0] + lines[2] && caret[1] >= lines[1] + 18. * (rows as f64 + 1.))
             .then_some(caret)
@@ -29039,7 +29098,8 @@ fn a_viewers_caret_glides_and_the_view_follows_it_down_and_sideways() {
         .collect();
     std::fs::write(&file, &text).unwrap();
     for calm in [false, true] {
-        let mut env = vec![];
+        let home = unwrapped(if calm { "viewer-glide-calm" } else { "viewer-glide" });
+        let mut env = vec![("OTTOSPACE_HOME", home.to_str().unwrap())];
         env.extend(calm.then_some(("OTTOSPACE_REDUCE_MOTION", "1")));
         let otto = Otto::launch_with(if calm { "viewer-glide-calm" } else { "viewer-glide" }, &env);
         otto.call(json!({"cmd": "split"}));
@@ -29090,6 +29150,11 @@ fn a_viewers_caret_glides_and_the_view_follows_it_down_and_sideways() {
 /// its lines are drawn.
 fn editor_viewer(name: &str, file: &Path, lines: u64, calm: bool) -> (Otto, [f64; 4]) {
     editor_viewer_with(name, file, lines, if calm { &[("OTTOSPACE_REDUCE_MOTION", "1")] } else { &[] })
+}
+
+/// A home whose settings keep a long line on one row (`editor.wrap`), scrolled sideways.
+fn unwrapped(name: &str) -> PathBuf {
+    user_folder(name, r#"{"restore_layout": false, "editor": {"wrap": false}}"#)
 }
 
 /// `editor_viewer` with more of the instance's environment (`OTTOSPACE_HOME`).
@@ -29872,7 +29937,8 @@ fn long_eof_reveals_both_axes() {
     let file = dir.join("long.rs");
     let text = format!("{}{}END_OF_FILE", numbered(5999, true), "tide ".repeat(157));
     std::fs::write(&file, &text).unwrap();
-    let (otto, _) = editor_viewer("editor-long-eof", &file, 6000, false);
+    let home = unwrapped("editor-long-eof");
+    let (otto, _) = editor_viewer_with("editor-long-eof", &file, 6000, &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     for (key, cursor) in [("cmd-down", text.len()), ("cmd-left", text.len() - 796), ("cmd-right", text.len())] {
         assert_eq!(view(&otto.user_key(key), 2)["cursor"], cursor, "{key}");
         caret_shows(&otto, key);
@@ -29889,7 +29955,9 @@ fn same_goal_restores_follow() {
     let file = dir.join("long.rs");
     let text = format!("{}{}END_OF_FILE", numbered(5999, true), "tide ".repeat(157));
     std::fs::write(&file, &text).unwrap();
-    let (otto, lines) = editor_viewer("editor-same-goal", &file, 6000, false);
+    let home = unwrapped("editor-same-goal");
+    let (otto, lines) =
+        editor_viewer_with("editor-same-goal", &file, 6000, &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     otto.user_key("cmd-down");
     caret_shows(&otto, "cmd-down");
     let middle = [lines[0] + lines[2] / 2., lines[1] + lines[3] / 2.];
@@ -30057,7 +30125,9 @@ fn reduce_motion_has_no_editor_frames() {
     let file = dir.join("long.rs");
     let text = format!("{}{}END_OF_FILE", numbered(5999, true), "tide ".repeat(157));
     std::fs::write(&file, &text).unwrap();
-    let (otto, lines) = editor_viewer("editor-calm", &file, 6000, true);
+    let home = unwrapped("editor-calm");
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_REDUCE_MOTION", "1")];
+    let (otto, lines) = editor_viewer_with("editor-calm", &file, 6000, &env);
     for key in ["cmd-down", "cmd-left", "cmd-right", "cmd-up", "pagedown", "pageup", "alt-right", "shift-cmd-down"] {
         let reply = otto.user_key(key);
         let v = &reply["viewers"]["2"];
@@ -30182,6 +30252,93 @@ fn a_viewers_vim_keys_move_select_search_and_type() {
     caret_shows(&otto, "a search's match");
 }
 
+/// A long line goes on in the next rows, under its indent: ↓ and a click go by them, what is typed at
+/// its end shows, a comment opens under them all, a narrower pane has more; `editor.wrap` off, one row.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_files_long_line_wraps_and_keys_clicks_and_comments_go_by_its_rows() {
+    let dir = support::temp(&format!("ottospace-e2e-editor-wrap-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("long.rs");
+    let long = format!("    let made_up = \"{}\";", "tide 潮 ".repeat(60));
+    let text = format!("// made-up\n{long}\n{}", numbered(300, true));
+    std::fs::write(&file, &text).unwrap();
+    let home = user_folder("editor-wrap", r#"{"restore_layout": false}"#);
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap())];
+    let (otto, [x, y, w, _]) = editor_viewer_with("editor-wrap", &file, text.lines().count() as u64, &env);
+    let wraps = |o: &Value| view(o, 2)["wraps"].as_u64().unwrap_or(0);
+    let caret = |o: &Value| rect(&o["viewers"]["2"]["caret_rect"]);
+    let cursor = |o: &Value| view(o, 2)["cursor"].as_u64().unwrap() as usize;
+    let rows = otto.wait_for("the line wrapped", |o| Some(wraps(&o.drawn())).filter(|rows| *rows >= 2));
+    // ↓ to it, ↓ to its next row: still in it, a row lower, in by its indent.
+    let first = caret(&otto.user_key("down"));
+    let reply = otto.user_key("down");
+    let second = caret(&reply);
+    let start = 11;
+    assert!((start + 1..start + long.len()).contains(&cursor(&reply)), "{}", cursor(&reply));
+    assert!((second[1] - first[1] - 18.).abs() < 1. && second[0] > first[0] + 15., "{first:?} to {second:?}");
+    let settled = caret(&otto.drawn());
+    assert!((settled[0] - second[0]).abs() < 1., "as painted: {second:?} to {settled:?}");
+    // A click on that row lands on it.
+    otto.user_click([x + w / 2., y + 2.5 * 18.]);
+    let clicked = otto.drawn();
+    assert!((caret(&clicked)[1] - second[1]).abs() < 1. && cursor(&clicked) > cursor(&reply));
+    // Its end, on its last row; typed there, the caret still shows.
+    let end = otto.user_key("cmd-right");
+    assert_eq!(cursor(&end), start + long.len());
+    assert!((caret(&end)[1] - first[1] - rows as f64 * 18.).abs() < 1., "{:?}", caret(&end));
+    let typed = otto.user_key(&"space w a v e ".repeat(40));
+    assert!(wraps(&typed) > rows, "typed: {} rows past {rows}", wraps(&typed));
+    caret_shows(&otto, "typed past the edge");
+    // A comment opens under the whole line.
+    let plus = centre(&otto.user_key("cmd-left")["viewers"]["2"]["plus_rect"]);
+    otto.user_click(plus);
+    otto.user_key("w h y enter");
+    let under = y + (wraps(&otto.drawn()) as f64 + 2.) * 18.;
+    let reply = otto.wait_for("the comment's box", |o| {
+        let drawn = o.drawn();
+        drawn["viewers"]["2"]["threads"]["reply"].is_array().then_some(drawn)
+    });
+    let shown = rect(&reply["viewers"]["2"]["threads"]["reply"]);
+    assert!((0. ..60.).contains(&(shown[1] - under)), "{shown:?} under {under}");
+    // To the end and back: the view's end is the text's.
+    let reply = otto.user_key("cmd-down");
+    assert_eq!(view(&reply, 2)["top"], view(&reply, 2)["most"]);
+    caret_shows(&otto, "the file's end");
+    otto.user_key("cmd-up down cmd-right");
+    let wide = wraps(&otto.drawn());
+    otto.call(json!({"cmd": "split", "axis": "right"}));
+    otto.call(json!({"cmd": "focus", "pane": 2}));
+    otto.wait_for("more rows in less room", |o| (wraps(&o.drawn()) > wide).then_some(()));
+    caret_shows(&otto, "narrowed");
+    std::fs::write(home.join("settings.json"), r#"{"restore_layout": false, "editor": {"wrap": false}}"#).unwrap();
+    otto.wait_for("a line on one row", |o| (wraps(&o.drawn()) == 0).then_some(()));
+    otto.user_key("cmd-left cmd-right");
+    caret_shows(&otto, "scrolled sideways to it");
+}
+
+/// A clean file written again on disk with a long line in from the edge by tabs: broken anew, its next rows
+/// drawn in as far.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_file_read_again_wraps_its_new_lines_in_by_their_tabs() {
+    let dir = support::temp(&format!("ottospace-e2e-editor-wrap-tabs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("long.go");
+    std::fs::write(&file, "one\ntwo\n").unwrap();
+    let home = user_folder("editor-wrap-tabs", r#"{"restore_layout": false}"#);
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap())];
+    let (otto, _) = editor_viewer_with("editor-wrap-tabs", &file, 2, &env);
+    std::fs::write(&file, format!("one\n\t\ttide({})\n", "\"tide\", ".repeat(60))).unwrap();
+    otto.wait_for("the line wrapped", |o| (view(&o.drawn(), 2)["wraps"].as_u64() >= Some(2)).then_some(()));
+    let caret = |o: &Value| rect(&o["viewers"]["2"]["caret_rect"]);
+    let first = caret(&otto.user_key("down right right"));
+    otto.user_key("cmd-left down");
+    let second = caret(&otto.drawn());
+    assert!((second[1] - first[1] - 18.).abs() < 1., "{first:?} to {second:?}");
+    assert!((second[0] - first[0]).abs() < 5., "in by its tabs: {first:?} to {second:?}");
+}
+
 /// The caret at a long line's end, then its pane narrowed by a split: the view follows
 /// it sideways again, the caret whole in the narrower lines.
 #[test]
@@ -30192,7 +30349,8 @@ fn resize_refollows_long_line() {
     let file = dir.join("long.rs");
     let text = format!("// made-up\nlet made_up = \"{}\";\nok\n", "tide ".repeat(100));
     std::fs::write(&file, &text).unwrap();
-    let (otto, wide) = editor_viewer("editor-resize", &file, 3, false);
+    let home = unwrapped("editor-resize");
+    let (otto, wide) = editor_viewer_with("editor-resize", &file, 3, &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     otto.user_key("down cmd-right");
     caret_shows(&otto, "at the long line's end");
     otto.call(json!({"cmd": "split", "axis": "right"}));
