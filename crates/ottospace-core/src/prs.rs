@@ -494,6 +494,11 @@ pub fn push_slug(name: &str, config: &str) -> (Option<String>, bool) {
 
 /// Whether the repository whose `.git/config` this is has its `origin` on github.com.
 pub fn on_github(config: &str) -> bool {
+    origin(config).is_some()
+}
+
+/// The github.com URL of `origin` in this `.git/config`, as written.
+pub fn origin(config: &str) -> Option<&str> {
     let mut origin = false;
     for line in config.lines().map(str::trim) {
         if line.starts_with('[') {
@@ -504,10 +509,10 @@ pub fn on_github(config: &str) -> bool {
             continue;
         };
         if origin && slug(url).is_some() {
-            return true;
+            return Some(url.trim());
         }
     }
-    false
+    None
 }
 
 #[cfg(test)]

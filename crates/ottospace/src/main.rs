@@ -3557,6 +3557,7 @@ impl Workspace {
                         self.workers.hosts.clone_on(host.clone(), remote.slug(), provider.clone());
                     }
                 }
+                Effect::HostOffers => self.cloner.offer(),
                 Effect::HostSignCheck { host, ask } => {
                     if let Some(provider) = self.model.workers_reach.providers.get(&host.provider) {
                         self.workers.hosts.signed(host.clone(), *ask, provider.clone());
@@ -13292,7 +13293,7 @@ impl Render for Workspace {
         }
         // Where the robots, headers and pages were is last frame's: read before it is cleared.
         self.render_ghosts(window, cx);
-        self.controls.begin();
+        self.controls.begin(window);
         self.chip_line.set(None);
         // Before anything is drawn this frame: where the drawer and the rail were is last frame's.
         let seal = self.render_seal(window);

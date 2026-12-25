@@ -2413,8 +2413,13 @@ fn review_lists_a_checkouts_change_from_its_pull_requests_base_and_opens_each_di
         ],
     );
     otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
-    let with_pr = |o: &Otto| Some(o.drawn()).filter(|s| !s["repos_bar"][0]["rows"][0]["pr"].is_null());
-    let state = otto.wait_for("the pull request", with_pr);
+    // The bar at rest too: a row that slides on closes the menu opened on it.
+    let with_pr = |o: &Otto| {
+        let s = o.drawn();
+        let rests = s["overlays"]["sidebar"][0].as_f64().is_some_and(|x| (x - 56.).abs() < 0.01);
+        (rests && !s["repos_bar"][0]["rows"][0]["pr"].is_null()).then_some(s)
+    };
+    let state = otto.wait_for("the pull request, the bar at rest", with_pr);
     // The user's right click on the row: Review changes.
     let p = at(rect(&state["repos_bar"][0]["rows"][0]["row"]), 0.5, 0.5);
     for action in ["down", "up"] {
@@ -18100,13 +18105,14 @@ fn a_tasks_web_steps_run_in_order_in_chromium() {
          at('bar').onclick = () => log('bar');\
          at('note').onkeydown = e => { if (e.metaKey && e.key === 'a') at('note').title = 'made-up all'; };\
          at('load').onclick = () => { const c = document.createElement('div'); c.style = 'position:fixed;inset:0;z-index:3';\
-         document.body.append(c); setTimeout(() => c.remove(), 900); };\
+         document.body.append(c); setTimeout(() => c.remove(), 900);\
+         document.querySelector('input').oninput = () => { if (c.isConnected) log('too-soon'); }; };\
          at('run').onclick = () => { log('run'); setTimeout(() => { at('menu').innerHTML =\
          '<div role=menu aria-label=Run><button role=menuitem disabled id=i>Debug</button><button role=menuitem>Debug step</button></div>';\
          setTimeout(() => { at('i').disabled = false; }, 400);\
          at('i').onclick = () => { log('item'); at('menu').innerHTML = ''; setTimeout(() => {\
          document.body.insertAdjacentHTML('beforeend', '<div role=dialog aria-label=Confirm style=\"position:fixed;top:200px;left:20px;z-index:1\"><button id=c>Cancel</button></div>');\
-         at('cover').style.cssText += 'display:block;z-index:2'; setTimeout(() => at('cover').remove(), 600);\
+         at('cover').style.cssText += 'display:block;z-index:2'; setTimeout(() => { at('cover').remove(); log('uncovered'); }, 600);\
          at('c').onclick = () => { log('cancel'); at('c').parentNode.remove(); }; }, 300); }; }, 300); };</script>",
     );
     // One call right after another: the list has no second to wait out.
@@ -18132,8 +18138,8 @@ fn a_tasks_web_steps_run_in_order_in_chromium() {
     let words: Vec<&str> = steps.iter().filter_map(|step| step["do"].as_str()).collect();
     assert_eq!(words, ["click", "click", "wait", "click", "wait", "read", "snapshot", "requests"]);
     assert_eq!(steps[1]["role"], "menuitem", "{ran}");
-    assert!(steps[3]["ms"].as_u64().is_some_and(|ms| ms >= 300), "it waited for the cover to go: {ran}");
-    assert!(steps[5]["tree"].to_string().contains("log: run item cancel"), "each once, in order: {ran}");
+    // By the page's own order, not the step's time: a slow step before it uses the cover's up.
+    assert!(steps[5]["tree"].to_string().contains("log: run item uncovered cancel"), "each once, in order: {ran}");
     assert!(steps[6]["path"].as_str().is_some_and(|path| Path::new(path).exists()), "{ran}");
     assert_eq!(ran["captured"]["untrusted"], true);
     // In place of what each field holds; an empty text clears it.
@@ -18150,8 +18156,7 @@ fn a_tasks_web_steps_run_in_order_in_chromium() {
     assert!(read.contains("newer words") && read.contains("new rich"), "{typed}");
     assert!(!read.contains("old") && !read.contains("hunter2"), "{typed}");
     assert!(read.contains("made-up all"), "an editor hears the select all: {typed}");
-    let ms = typed["captured"]["steps"][4]["ms"].as_u64();
-    assert!(ms.is_some_and(|ms| ms >= 500), "a covered field waits for its cover to go: {typed}");
+    assert!(!read.contains("too-soon"), "a covered field waits for its cover to go: {typed}");
     // A failure: which step, why, what is there; the steps after it never run.
     let failed = |steps: Value, at: u64, why: &str| {
         let reply = run(steps, 20000);
@@ -18169,7 +18174,7 @@ fn a_tasks_web_steps_run_in_order_in_chromium() {
     let secret = failed(json!([into("textbox", "Made-up secret", "x")]), 1, "never a password");
     assert!(!secret.to_string().contains("hunter2"), "{secret}");
     let still = run(json!([log]), 20000);
-    assert!(still["captured"]["steps"][0]["tree"].to_string().contains("log: run item cancel\""), "{still}");
+    assert!(still["captured"]["steps"][0]["tree"].to_string().contains("log: run item uncovered cancel\""), "{still}");
     // Refused whole before any step runs.
     let refused = run(json!([after, {"do": "key", "key": "q"}]), 20000);
     assert!(refused["error"].as_str().is_some_and(|why| why.starts_with("step 2 (key): no key")), "{refused}");
@@ -20434,15 +20439,18 @@ fn the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc() {
         request.as_object_mut().unwrap().extend(args.as_object().unwrap().clone());
         let reply = otto.call(request);
         assert_eq!(reply["ok"], true, "{reply}");
-        rect(&reply["candidate"])
+        // None while the page draws no caret: `control_opt`'s sneak mode took the field's keys.
+        reply["candidate"].is_array().then(|| rect(&reply["candidate"]))
     };
     let compose = |mark: &str| {
         let n = mark.encode_utf16().count();
         let args = json!({"mark": mark, "selected": [n, n]});
         ime(args.clone());
-        otto.wait_for("the composition drawn, the candidate after it", |o| {
-            let marked = o.control_opt("talk:marked").filter(|_| page_foot(o)["marked"] == n)?;
-            let c = ime(args.clone());
+        let marked = otto.wait_for("the composition drawn", |o| {
+            (page_foot(o)["marked"] == n).then(|| o.control_opt("talk:marked")).flatten()
+        });
+        otto.wait_for("the candidate after it", |_| {
+            let c = ime(args.clone())?;
             let after = (c[0] - (marked[0] + marked[2])).abs() <= 2.;
             let level = c[1] >= marked[1] - 4. && c[1] + c[3] <= marked[1] + marked[3] + 4.;
             (after && level).then_some(marked)
@@ -24307,8 +24315,17 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     review("the map again", &|r| r["page"] == "map");
     press("side-rail:city-expand");
     review("the city alone", &|r| r["page"] == "city" && r["open"].is_null());
+    // Its layers, over it: the last but one takes the commits away, for every city.
+    press("city:layers:rail");
+    let items = |o: &Otto| o.call(json!({"cmd": "state"}))["row_menu"]["items"].as_array().map(Vec::len);
+    otto.wait_for("the layers", |o| (items(o) == Some(5)).then_some(()));
+    press("row-menu:3");
+    otto.wait_for("the menu closed, no commits", |o| {
+        (items(o).is_none() && o.call(json!({"cmd": "state"}))["city"]["ranges"].is_null()).then_some(())
+    });
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
     assert_eq!((&saved["rail_tree"], &saved["rail_city"]), (&json!(true), &json!(true)));
+    assert_eq!(saved["city_commits"], false);
     git(&web, &["add", "-A"]);
     git(&web, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "two"]);
     otto.call(json!({"cmd": "open_repo", "path": web}));
@@ -28562,7 +28579,7 @@ fn a_replys_seq_and_frame_rise_the_same_whether_someone_speaks_or_not() {
     otto.call(json!({"cmd": "split"}));
     otto.user_key("cmd-ctrl-t");
     otto.listen_finals(1);
-    // How far `seq` and `frame.number` move in 2 seconds, and the lines heard meanwhile.
+    // `seq` before and after 2 seconds, how far `frame.number` moves, and the lines heard meanwhile.
     let rise = || {
         let at = |o: &Otto| {
             let state = o.call(json!({"cmd": "state"}));
@@ -28572,7 +28589,7 @@ fn a_replys_seq_and_frame_rise_the_same_whether_someone_speaks_or_not() {
         let before = at(&otto);
         std::thread::sleep(Duration::from_secs(2));
         let after = at(&otto);
-        (after.0 - before.0, after.1 - before.1, after.2 - before.2)
+        ((before.0, after.0), after.1 - before.1, after.2 - before.2)
     };
     // While lines come: about 20 of them.
     let speaking = rise();
@@ -28580,11 +28597,32 @@ fn a_replys_seq_and_frame_rise_the_same_whether_someone_speaks_or_not() {
     assert_eq!(heard, 30);
     let silent = rise();
     assert!(speaking.2 >= 15, "too few lines to tell a redraw for each: {speaking:?}");
-    // One dispatch per line would add 20; a batch per tick adds none. A tick's jitter is the slack.
-    assert!(speaking.0.abs_diff(silent.0) <= 2, "seq rose {} speaking, {} silent", speaking.0, silent.0);
+    // The batches by the app's clock: 250 ms or more apart, as a stall only spreads them. One per line: 100 ms.
+    let trace = otto.call(json!({"cmd": "trace"}))["trace"].as_str().unwrap().to_string();
+    let moments = trace.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+    let batches: Vec<(u64, u64)> = moments
+        .filter(|m| m["name"] == "ListenHeard")
+        .map(|m| (m["ms"].as_u64().unwrap(), m["seq"].as_u64().unwrap()))
+        .collect();
+    assert!(batches.windows(2).all(|two| two[1].0 - two[0].0 >= 200), "a batch off its tick: {batches:?}");
+    // As often either way, even empty: by the median gap, which one stall does not move.
+    let during = |(from, to): (u64, u64)| -> Vec<u64> {
+        batches.iter().filter(|b| from < b.1 && b.1 <= to).map(|b| b.0).collect()
+    };
+    let gap = |at: &[u64]| {
+        let mut gaps: Vec<u64> = at.windows(2).map(|two| two[1] - two[0]).collect();
+        gaps.sort_unstable();
+        gaps[(gaps.len() - 1) / 2]
+    };
+    let (spoken, still) = (during(speaking.0), during(silent.0));
+    assert!(spoken.len() >= 3 && still.len() >= 3, "a batch every tick, even empty: {spoken:?} {still:?}");
+    assert!(gap(&spoken).abs_diff(gap(&still)) <= 100, "batches at {spoken:?} speaking, {still:?} silent");
+    // What else was dispatched: as much either way. The clock's tick is the slack.
+    let others = |(from, to): (u64, u64), batches: &[u64]| to - from - batches.len() as u64;
+    let (spoken, still) = (others(speaking.0, &spoken), others(silent.0, &still));
+    assert!(spoken.abs_diff(still) <= 2, "{spoken} other dispatches speaking, {still} silent");
     // A new line may draw a frame between two ticks: on CI's runner a few, never one a line.
     assert!(speaking.1.abs_diff(silent.1) <= 8, "frames rose {} speaking, {} silent", speaking.1, silent.1);
-    assert!(silent.0 >= 6, "a batch every tick, even empty: {silent:?}");
 }
 
 impl Otto {
@@ -37458,7 +37496,13 @@ fn the_machines_pane_sets_a_providers_machine_up_as_a_worker_over_ssh() {
             "ssh": [vms, "ssh", "{id}", "{options}", "{command}"],
             "create": [vms, "create"], "delete": [vms, "delete", "{id}"]},
     });
-    let settings = json!({"features": {"workers": true}, "workers": {"port": port, "providers": providers}});
+    // This Mac's: one from GitHub, offered for the machine, and one with no remote, never.
+    let (hello, local) = (vm.join("mac/hello"), vm.join("mac/local"));
+    fake_repo(&hello);
+    fake_repo(&local);
+    std::fs::write(hello.join(".git/config"), "[remote \"origin\"]\n\turl = git@github.com:octo/hello.git\n").unwrap();
+    let settings = json!({"features": {"workers": true}, "repos": [hello, local],
+        "workers": {"port": port, "providers": providers}});
     let home = user_folder("machines-hosts", &settings.to_string());
     std::fs::create_dir_all(vm.join("bin")).unwrap();
     fake_repo(&vm.join("vm/workspace/app"));
@@ -37618,29 +37662,30 @@ echo $! > "$D/run"
     let hosts = |o: &Otto| o.drawn()["machines"]["hosts"].clone();
     otto.click(at(otto.control("host-clone:0"), 0.5, 0.5), 1);
     assert_eq!(otto.drawn()["clone"]["dialog"], Value::Null, "a client's click opens none");
-    let clone = |keys: &str| {
-        press("host-clone:0");
-        otto.user_key(keys);
-        assert_eq!(otto.drawn()["clone"]["dialog"]["destination"], Value::Null, "not on this Mac");
-        otto.user_key("enter");
-        assert_eq!(otto.drawn()["clone"], json!({"dialog": null, "job": null}));
-    };
-    clone("m i s s i n g / x");
-    let why = otto.wait_for("why not", |o| hosts(o)["failed"].as_str().map(String::from));
-    assert_eq!(why, "Not cloned: Not found on GitHub, or not yours to read: missing/x");
-    clone("o c t o / h e l l o");
+    // One named, one picked from this Mac's while it goes: one after another, the list open.
+    press("host-more:0");
+    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    let rows = |o: &Otto| o.drawn()["clone"]["dialog"]["rows"].clone();
+    otto.wait_for("this Mac's repositories", |o| (rows(o) == json!(["octo/hello"])).then_some(()));
+    otto.user_key("m i s s i n g / x");
+    assert_eq!(otto.drawn()["clone"]["dialog"]["destination"], Value::Null, "not on this Mac");
+    otto.user_key("enter cmd-a backspace o c t o enter");
+    let why = otto.wait_for("why not", |o| hosts(o)["unclonable"].as_str().map(String::from));
+    assert_eq!(why, "x not cloned: Not found on GitHub, or not yours to read: missing/x");
     otto.wait_for("the repository shared", |o| {
         let machines = o.call(json!({"cmd": "machines"}));
         (machines["machines"][1]["folders"] == json!(["app", "hello"])).then_some(())
     });
     otto.wait_for("the clone's end", |o| hosts(o)["cloning"].is_null().then_some(()));
-    assert_eq!(hosts(&otto)["failed"], Value::Null);
+    otto.wait_for("there", |o| (o.drawn()["clone"]["dialog"]["standing"] == json!(["there"])).then_some(()));
+    otto.user_key("escape");
+    assert_eq!(otto.drawn()["clone"], json!({"dialog": null, "job": null}));
     let ran = std::fs::read_to_string(vm.0.join("gh")).unwrap();
     assert_eq!(ran, "repo clone missing/x\nrepo clone octo/hello\n");
     assert!(vm.0.join("vm/workspace/hello/.git").is_dir());
     // All of it given to its agents: the user's menu asks, then its worker says so itself.
     press("host-more:0");
-    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
     let yes = otto.control("host-access:0");
     otto.click(at(yes, 0.5, 0.5), 1);
     assert_eq!(hosts(&otto)["asked"], "access", "a client's click gives nothing");
@@ -37688,9 +37733,9 @@ echo $! > "$D/run"
     otto.user_click(at(otto.control("host-ask:0"), 0.5, 0.5));
     otto.user_click(at(otto.control("host-connect:0"), 0.5, 0.5));
     otto.wait_for("online once more", online);
-    // Its menu: ask first again, then Delete….
+    // Its menu: Add repo…, ask first again, then Delete….
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
     otto.click(at(otto.control("host-delete:0"), 0.5, 0.5), 1);
     assert_eq!(acts(), "create\n", "a client's click deletes none");
     otto.user_click(at(otto.control("host-delete:0"), 0.5, 0.5));

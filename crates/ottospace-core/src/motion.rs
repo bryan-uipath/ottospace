@@ -34,7 +34,7 @@ pub enum Anim {
     DrawerWidth,
     /// The side rail on another display, out from its edge or back.
     SideRail,
-    /// The rail's city, from its whole display into the map over the files, or back; a file's diff there
+    /// The rail's city, from beside the files into the map over them, or back; a file's diff there
     /// waited for, and coming on.
     RailMap,
     RailWait,

@@ -2220,6 +2220,11 @@ const MAKERS: &[Make] = &[
         login: g.rng.pick(&[crate::hosts::Login::Claude, crate::hosts::Login::GitHub]),
     },
     |g| Action::HostClone { host: g.host_id() },
+    |g| Action::HostOffers {
+        remotes: (0..g.rng.below(4))
+            .filter_map(|_| crate::clone::Remote::new("octo", g.rng.pick(&["app", "api", "App"])))
+            .collect(),
+    },
     |g| Action::HostCloned { host: g.host_id(), result: if g.rng.coin() { Ok(()) } else { Err(g.line()) } },
     |g| Action::HostSigned {
         host: g.host_id(),
@@ -8650,9 +8655,17 @@ impl Run {
                     ensure!(asked && opened && m.host_worker(host).is_some(), "{origin:?}'s {action:?} signed in")
                 }
                 Effect::HostClone { host, .. } => {
-                    let asked = user && matches!(action, Action::CloneChoose { .. });
+                    // The user's choice, or the next they queued once one ended.
+                    let next = origin == Origin::System && matches!(action, Action::HostCloned { .. });
+                    let asked = next || user && matches!(action, Action::CloneChoose { .. });
                     let there = m.hosts.cloning.as_ref() == Some(host) && m.host_worker(host).is_some();
                     ensure!(asked && there, "{origin:?}'s {action:?} cloned on {host:?}")
+                }
+                Effect::HostOffers => {
+                    ensure!(
+                        user && m.clone.as_ref().is_some_and(|d| d.on.is_some()),
+                        "{origin:?}'s {action:?} read them"
+                    )
                 }
                 Effect::HostSignCheck { host, .. } => {
                     ensure!(m.workers_reach.providers.contains_key(&host.provider), "asked {host:?}, no provider's")
@@ -10768,6 +10781,7 @@ fn code(sent: &Envelope) -> String {
         "RepoDir",
         "RepoDirs",
         "RepoFacts",
+        "Remote",
         "Call",
         "Member",
         "Worktree",

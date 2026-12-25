@@ -17,7 +17,7 @@ each slice here must earn the next.
 |---|---|
 | Sliver | 5 pt, on a display ottospace's window is not on. Lets clicks through. The pointer resting 150 ms at the edge slides the rail out; 400 ms after it leaves, back |
 | Rail | Code, pinned apps, app grid, Comment, New task; pin at the foot |
-| Code backdrop | City, files, changes of the front workspace, the whole display, under every app; its button brings it over them. Hold stops following |
+| Code backdrop | City, files, changes of the front workspace, the whole display (behind the menu bar and Dock too), under every app; its button brings it over them. Hold stops following |
 | Apps | Click: open if needed, front, to its place. Right click: choose the place |
 | Layout | Several windows of an app, each with a place. Zoom's is built in |
 
@@ -222,17 +222,24 @@ Built with it: the city rises as the backdrop opens and glides into the map and 
 file's old diff fades while the new one is read, code rains if that takes over 280 ms, and the next file and the one under the
 pointer are read ahead; the mountain line behind the city; square edges and a deeper shadow beside the rail.
 
+Then (Bryan, 2026-12-25: "make the diff tree/list full height", "it should just fully fill up the screen", "i don't see the
+layers UI", "the reset vs expand icon is confusing"): the files are a full-height column with the city beside it, never
+under it; the backdrop reaches the display's edges, its page clear of the menu bar and Dock; the city there has its Layers
+button; Reset view is a turning arrow, not a frame. "Still improve the transition from the main to mini mode": one picture, the whole
+city's, both ways, then a fade into the map's own; the list makes room under it.
+
 Next, each a pull request, in this order:
 
-1. **Faster and steadier.** The rail's city is a picture copied each frame: put it on the live layer the main window's has. The
-   mountain line's foot follows the whole city's fit, which changes with each turn: hold it still.
+1. **Faster and steadier.** Built: the rail's city draws straight to a live layer under its window, as the main window's; for its
+   glide it is an image. The mountain line stays where it is in the picture as the city turns, also about a point panned to.
 2. **Another base** (stacked pull requests): the Changes section's `vs … ▾` menu in the files' head: this one alone, with each
    parent, the whole stack, the last commit. The diffs, ticks and lit buildings follow it.
-3. **Everything at once, on main**: the city of a repository's main checkout with every agent's icon on it, whatever worktree it
-   works in, and any open pull request laid over it.
-4. **What the change touches**: arcs from a changed file to those that use it. By files changed together (one `git log`, any
+3. **What the change touches**: arcs from a changed file to those that use it. By files changed together (one `git log`, any
    language) or by who names its symbols (truer, a parser a language): to be chosen.
-5. **Colours that tell files apart.** Hot spots mark a file from 10 commits on, a fixed count: in a busy repository most of the
+4. **Colours that tell files apart.** Hot spots mark a file from 10 commits on, a fixed count: in a busy repository most of the
    big ones. Mark the top tenth of the repository's files instead.
+
+Everything at once, on main, is built: every worktree's agents (#1592) and the open pull requests (#1604) on a repository's own
+city.
 
 Two cities, one in each window, stay: nothing better to show in the empty tab was found.

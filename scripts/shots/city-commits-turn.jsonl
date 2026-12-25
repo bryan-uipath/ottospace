@@ -1,0 +1,24 @@
+# The commits behind the city hold still as it turns about a point panned to: zoomed in and panned, then
+# turned twice.
+{"tree":"repos/app","files":400}
+{"history":"repos/app","commits":300}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"open_repo","path":"{ROOT}/repos/app"}
+{"cmd":"close"}
+{"until":"city.ranges"}
+{"settle":1400}
+{"wheel":{"rect":"city.bounds"},"at":[0.5,0.6],"dy":2}
+{"settle":600}
+{"cmd":"mouse","action":"wheel","x":860,"y":560,"dx":-150,"dy":-110,"precise":true,"as":"user"}
+{"settle":900}
+{"print":"city.view"}
+{"shot":"panned"}
+{"drag":{"rect":"city.bounds"},"at":[0.3,0.8],"by":[300,0]}
+{"settle":900}
+{"print":"city.view"}
+{"shot":"turned"}
+{"drag":{"rect":"city.bounds"},"at":[0.3,0.8],"by":[300,0]}
+{"settle":900}
+{"print":"city.view"}
+{"shot":"turned-more"}
