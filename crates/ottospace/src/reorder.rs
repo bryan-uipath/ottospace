@@ -87,14 +87,20 @@ impl Workspace {
     pub(crate) fn project_place(&self, path: &str, y: f32) -> usize {
         let marks = self.marks.borrow();
         let bounds = |at: usize| marks.get(&crate::Mark::Project(at)).copied();
-        let ordered = self.model.projects.ordered();
-        let from = ordered.iter().position(|p| p.path == path).unwrap_or(ordered.len());
-        let shift = closes_up(bounds(from), (from + 1..ordered.len()).find_map(bounds), |b| b.origin.y);
+        // Among its own kind: the projects (active, then quiet), or the areas; the ideas after them take no place.
+        let mut headings = self.model.project_headings();
+        headings.retain(|(group, _)| *group != ottospace_core::projects::Group::Ideas);
+        let rows: Vec<&str> = headings.iter().flat_map(|(_, rows)| rows).map(|p| p.path.as_str()).collect();
+        let from = rows.iter().position(|at| *at == path).unwrap_or(rows.len());
+        let areas = rows.len() - self.model.projects.areas.len();
+        let kin = if from < areas { 0..areas } else { areas..rows.len() };
+        let after = (from + 1..kin.end).find_map(bounds);
+        let shift = closes_up(bounds(from), after, |b| b.origin.y);
         let middle = |at: usize| bounds(at).map(|b| f32::from(b.center().y) - if at > from { shift } else { 0. });
-        let others: Vec<Option<f32>> = (0..ordered.len()).filter(|at| *at != from).map(middle).collect();
+        let others: Vec<Option<f32>> = kin.clone().filter(|at| *at != from).map(middle).collect();
         // None of the others drawn (scrolled out): where it is, not the top.
         match others.iter().all(Option::is_none) {
-            true => from,
+            true => from - kin.start,
             false => place_among(&others, y),
         }
     }

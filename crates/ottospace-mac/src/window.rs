@@ -14,7 +14,7 @@ use objc2_app_kit::{
 };
 use objc2_core_foundation::CGPoint;
 use objc2_core_graphics::{CGEvent, CGEventField, CGEventFlags, CGEventType, CGMouseButton, CGScrollEventUnit};
-use objc2_foundation::{NSPoint, NSRect, NSSize};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSUserDefaults, ns_string};
 use ottospace_core::ax::Frame;
 
 /// One pointer event for `send_mouse`. `x`, `y`: points from the top-left of the view.
@@ -63,6 +63,12 @@ pub fn appearance(light: bool) {
     // SAFETY: a constant of AppKit's; none while it has no such name.
     let look = light.then(|| NSAppearance::appearanceNamed(unsafe { NSAppearanceNameAqua })).flatten();
     NSApplication::sharedApplication(mtm).setAppearance(look.as_deref());
+}
+
+/// Whether macOS is light now. Its own setting, as `appearance` sets what AppKit says of the app.
+pub fn system_light() -> bool {
+    let style = NSUserDefaults::standardUserDefaults().stringForKey(ns_string!("AppleInterfaceStyle"));
+    style.is_none_or(|style| style.to_string() != "Dark")
 }
 
 /// Set GPUI's backing layer only. Return the actual setting if it changed.

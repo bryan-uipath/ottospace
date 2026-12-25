@@ -1,4 +1,4 @@
-# The light theme (`themes` flag): a workspace, the new-task box, the palette, home, and the components.
+# The light theme (`themes` flag): a workspace, the new-task box, the palette, home, and the components; then GitHub Light.
 # Its fixtures are chat-page's.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"themes"}}
 {"cmd":"task_new","line":"record the task fill >app"}
@@ -31,3 +31,8 @@
 {"cmd":"ui_gallery","on":true,"page":"dialogs"}
 {"settle":400}
 {"shot":"dialogs"}
+{"cmd":"ui_gallery","on":false}
+{"write": "home/settings.json", "text": "{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"restore_layout\": false, \"theme\": \"GitHub Light\"}"}
+{"until": "theme.name", "is": "GitHub Light"}
+{"settle":1200}
+{"shot":"github-light"}

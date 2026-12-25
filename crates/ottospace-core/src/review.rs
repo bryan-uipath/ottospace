@@ -528,7 +528,7 @@ pub const BRIEF_NAME: &str = "The brief";
 
 /// Where a diff view's change starts: a checkout's merge base with `base`, to its `HEAD`; or
 /// `STAGED`, `UNSTAGED`, `CONFLICTED`, `ARMED`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Base {
     pub root: String,
     pub base: String,
