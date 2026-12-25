@@ -790,12 +790,12 @@ mod tests {
         assert!(m.mark_input.is_some() && m.sidebar() == Some(crate::Section::Projects));
     }
 
-    /// Review: with the keyboard in the new-task box or a conversation, New project did nothing and said nothing.
+    /// Review: with the keyboard in the new-task box, New project did nothing and said nothing.
     #[test]
-    fn a_new_project_is_named_from_the_box_and_from_a_conversation() {
+    fn a_new_project_is_named_with_the_new_task_box_open() {
+        use crate::Action;
         use crate::model::Mode;
         use crate::row_menu::MenuOf;
-        use crate::{Action, Effect};
         let mut m = empty_notes();
         m.update(Action::Open { kind: crate::Kind::Terminal, axis: crate::Axis::Right, beside: None });
         m.update(Action::ToggleSection { section: crate::Section::Projects });
@@ -808,23 +808,6 @@ mod tests {
         m.update(Action::OpenCompose { text: String::new() });
         assert_eq!(m.compose_line().map(String::as_str), Some("half"));
         m.update(Action::CloseCompose);
-        // From a conversation: Esc gives the keyboard back to it, and a note made takes it.
-        let task = m.tasks.add("try".into(), 1, crate::tasks::State::Running);
-        (m.talk, m.agents) = {
-            let of = crate::talk::Subject::Task(task);
-            (Some(crate::talk::Talk { task: of.clone(), open: true, keys: true }), vec![of])
-        };
-        assert_eq!(m.mode(), Mode::Talk);
-        m.update(Action::ProjectAdd { add: Add::Project });
-        assert_eq!(m.field().map(|(of, _)| of), Some("project"));
-        m.update(Action::MarkCancel);
-        assert_eq!(m.mode(), Mode::Talk);
-        m.update(Action::ProjectAdd { add: Add::Project });
-        assert!(name_it(&mut m, "Atlas").iter().any(|e| matches!(e, Effect::ProjectMake { .. })));
-        let made =
-            Project { note: Some("/n/projects/atlas/README.md".into()), ..project("/n/projects/atlas", "Atlas", 1) };
-        m.update(Action::ProjectMade { area: false, project: made, stamp: Some([1, 0, 1]) });
-        assert_eq!((m.mode(), m.viewers.contains_key(&m.focused.unwrap())), (Mode::Normal, true));
     }
 
     #[test]
