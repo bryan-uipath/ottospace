@@ -45,7 +45,7 @@ terminals do not keep running. What is designed but not built: the
 | Sneak mode (⌘; or ⌘⌃G): a letter label on each of ottospace's own controls, and on the buttons and text fields of the focused app pane; typing it clicks the control, presses the app's button, or focuses its text field | Works today |
 | Scrolling over an app pane you are not in enters it (`APP`), as a click does, and that first scroll reaches the app | Verified on CI (`e2e-apps`): the wheel enters, the window comes up under the pointer and the canary receives the first scroll |
 | [Command palette](#command-palette) (⌘⇧P): every command of the menu bar by name, with its key; a Developer group | Works today |
-| [Go to](#go-to) (⌘P): a task by its name, number, prompt, repository, worktree, state or what its panes show; a workspace or a listed checkout; ⌘P again for the files of the checkout on show | Works today |
+| [Go to](#go-to) (⌘P): a task, done ones too, by its name, number, prompt, repository, worktree, state or what its panes show; a workspace or a listed checkout; ⌘P again for the files of the checkout on show | Works today |
 | [Accessibility inspector](#accessibility-inspector): a hosted app's accessibility tree in the right drawer's place, read-only | Works today |
 | [Zoom out](#zoom-out) (⌘⇧\\): every tab of the workspace on show as a tile on a grid, each a live miniature; arrows select, ↵ goes in, Esc goes back | Works today |
 | Marks (Mark Pane, Mark Tab, ⌘' and a letter): named ways back to a pane or a tab, kept in `~/.ottospace/marks.json` | Works today |
@@ -585,10 +585,16 @@ it: the agent gets no key while it is open, and when it closes the keyboard goes
 
 ## Go to
 
-⌘P, or View ▸ Go to Place or File…, opens on your tasks (those not done) and open workspaces, the
-one used last first and the one on show left out: ⌘P ↵ goes back to the one before. ↵ or a click
+⌘P, or View ▸ Go to Place or File…, opens on your tasks and open workspaces, the
+one used last first and the one on show left out: ⌘P ↵ goes back to the one before. The tasks done
+or dismissed follow, the last first. ↵ or a click
 goes there as the place's own row does: a task's conversation opens, a workspace opens, a
 checkout's Repos row is clicked.
+
+**Tasks done or dismissed.** ↵ reads the conversation, over what you have on show: the task stays
+done, its worktree gone, its agent stopped. ⌘↵, or Resume over the conversation, takes the task up
+again, as ↵ on its row in Tasks does: it needs you, its worktree is put back, its session goes on.
+One with no session here has nothing to read: ↵ reopens it.
 
 Type to find one. Each word is looked for everywhere, and every word must be found, in any order
 (`app login`), best first:
@@ -601,7 +607,7 @@ Type to find one. Each word is looked for everywhere, and every word must be fou
 5. its prompt, from the start of a word;
 6. the word's letters, in order but apart, in its name (`fxl`: fix-login).
 
-Among equals the one used last comes first; tasks that share the space on show, right after the space
+Among equals a task not done comes before one done, then the one used last; tasks that share the space on show, right after the space
 before it. Workspaces are found by name, folder and panes, and the
 checkouts the Repos section lists, once something is typed, by name, folder and branch.
 

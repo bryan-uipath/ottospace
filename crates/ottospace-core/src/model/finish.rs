@@ -363,11 +363,14 @@ impl Model {
         }
     }
 
-    /// The user's ↵ or click on a task put away, or done: it is a task like any other again.
-    /// True if it was done: its session is gone on with.
+    /// The user's ↵ or click on a task put away, dismissed or done: it is a task like any other
+    /// again. True if it was done: its session is gone on with.
     pub(super) fn revive(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> bool {
         let away = self.put_away(id);
         self.finish.away.retain(|task| *task != id);
+        if self.tasks.get(id).is_some_and(|task| task.dismissed) {
+            self.tasks.show(id);
+        }
         let Some(state) = self.tasks.live(id).map(|t| t.state) else { return false };
         let done = state == State::Done;
         if done || (away && state == State::Parked) {
@@ -769,6 +772,12 @@ impl Model {
         true
     }
 
+    /// A made worktree gone: its repository listed, it is not among that one's.
+    pub(super) fn unlisted_tree(&self, made: &crate::tasks::Made) -> bool {
+        let repo = self.repos.iter().find(|repo| repo.path == made.repo);
+        repo.is_some_and(|repo| repo.worktrees.iter().all(|tree| tree.path != made.path))
+    }
+
     /// The user's Resume of a task whose own worktree went outside ottospace (a lander's
     /// `git worktree remove`): git adds it back where it was, and its session goes on there
     /// (`readded`). True if one is asked for.
@@ -776,9 +785,8 @@ impl Model {
         // A session to go on with: a new one starts as asked, in a folder that is there or not.
         let task = self.tasks.get(id).filter(|t| t.session.is_some());
         let Some(made) = task.and_then(|t| t.made.clone()) else { return false };
-        // Its repository listed, the worktree not among its own: gone. Also after a failed add back.
-        let repo = self.repos.iter().find(|repo| repo.path == made.repo);
-        if !repo.is_some_and(|repo| repo.worktrees.iter().all(|tree| tree.path != made.path)) {
+        // Also after a failed add back.
+        if !self.unlisted_tree(&made) {
             return false;
         }
         let set = |m: &mut Self, made: crate::tasks::Made| {
@@ -824,7 +832,7 @@ impl Model {
         let start = start.filter(|(start, _)| matches!(start, crate::agents::Start::Resume { .. }));
         if let Some(start) = start {
             // Its session not listed: read first, as any resume; `SessionRead` goes on with it if idle.
-            self.read_before_resume(&subject, effects);
+            self.read_before_resume(&subject, true, effects);
             if !self.awaiting.contains(&subject) {
                 self.launch(subject, start, None, effects);
             }

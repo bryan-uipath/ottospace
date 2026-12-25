@@ -314,7 +314,7 @@ pub struct PaneAgent {
 }
 
 /// A session as the shell read it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Found {
     pub runner: String,
     pub id: String,

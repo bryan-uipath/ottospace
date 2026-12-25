@@ -50,6 +50,7 @@ ottospace            # opens on the Repos list
 | Review a checkout's change | Review changes in a Repos row's right click (or the palette): its change from the PR's base (else the default branch), in reading order, the PR's description first (`pr_threads`); ↵ a file's diff, Space or its box marks it done (again clears it); in the diff, Space marks it done and turns to the next not done, the header's marks light as you see each change, and the bar over the list says how far you are; `]f` / `[f` next and previous file; `gt` asks the agent for a tour of what matters most, then takes it (`]t` / `[t` stops, `r` asks, Esc ends). Its city lights the change (added green, modified blue, the rest glass); a click on a lit building opens its diff |
 | Find a file in the workspace | ⌘P ⌘P, or ⌘P `/`: the checkout on show's files; type part of the name, ↵ opens it, ⌘↵ below |
 | Go to a task, workspace or checkout | ⌘P: type words of its name, number, prompt, repository, worktree, state or a page it has open, ↵ goes there. Tab lists its files. `>` for commands |
+| Read a task done | ⌘P, words of it, ↵ reads its conversation; ⌘↵ takes it up again |
 | Go back to the task before | ⌘P ↵ |
 | Edit the settings | ⌘, (Open Settings): `settings.json` in the editor, in a tab of its own; ⌘S saves and applies |
 | See what an app exposes to accessibility | Focus its pane, ⌘⇧P, "inspector": its tree in a panel on the right, counted by role. Click a row to outline it |

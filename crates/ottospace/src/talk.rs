@@ -562,7 +562,7 @@ impl Workspace {
             return true;
         }
         let action = match (kind, name, task) {
-            ("talk", "talk-start", _) => Action::TalkStart,
+            ("talk", "talk-start" | "chat-task-resume", _) => Action::TalkStart,
             ("talk", "talk-refile", _) => match shown.as_ref().and_then(|subject| self.refile_line(subject)) {
                 Some(text) => Action::OpenCompose { text },
                 None => return true,
@@ -1454,6 +1454,11 @@ impl Workspace {
             return docked(div().relative().flex_1().min_h_0().child(record).child(wait));
         }
         let Some(agent) = self.drawer.agents.get(subject) else {
+            // A done task's look with nothing read (its file gone): its Resume.
+            if self.model.looked_task(subject).is_some() {
+                let banner = self.watch_banner(subject, cx);
+                return docked(div().relative().flex_1().min_h_0().child(record).child(banner));
+            }
             // The note, if there is one, is the line under the header (`render_talk`): once.
             // Nothing either while its session is read for a resume.
             let none = self.model.talk_note().is_none() && !self.model.talk_live(subject);

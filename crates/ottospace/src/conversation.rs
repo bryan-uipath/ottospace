@@ -28,7 +28,7 @@ use ottospace_core::model::chat::{self, Key};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::summary::{self, Row};
 use ottospace_core::talk::Subject;
-use ottospace_core::tasks::{Pasted, TaskId};
+use ottospace_core::tasks::{Pasted, State, TaskId};
 use ottospace_core::transcript::{By, Entry, Event, MAX_CARDS, Notice, Text, View, clean};
 use ottospace_core::{Action, Origin, compose, theme, working};
 
@@ -1438,7 +1438,10 @@ impl Workspace {
         };
         let t = &chat.transcript;
         let key = crate::talk::key(subject);
-        let watching = |cx: &mut Context<Self>| (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
+        // A done task's look has its Resume before its file is read, too.
+        let looked = self.model.looked_task(subject).is_some();
+        let watching =
+            |cx: &mut Context<Self>| (looked || t.watched && !t.live).then(|| self.watch_banner(subject, cx));
         // Nothing to draw it in: why, in its place. Its agent runs on, and a request waits (`chat_key`).
         let held = self.chat_page_held().as_ref() == Some(subject);
         let notice = match (self.page_stop_at(None).filter(|_| held), self.web.off()) {
@@ -1534,7 +1537,7 @@ impl Workspace {
 
     /// Over a watched transcript: it is read-only, and Take over goes on with the session here
     /// once it is idle (the user's click: the same as on its row).
-    fn watch_banner(&self, subject: &Subject, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn watch_banner(&self, subject: &Subject, cx: &mut Context<Self>) -> Div {
         let banner = div()
             .px_3()
             .py_1()
@@ -1545,6 +1548,19 @@ impl Workspace {
             .border_color(rgb(theme::BORDER))
             .text_xs()
             .text_color(rgb(theme::MUTED));
+        // A done task's: the task is taken up again from here.
+        if let Some(id) = self.model.looked_task(subject) {
+            let resume = self.talk_button("chat-task-resume", "Resume", "Take the task up again: its agent goes on");
+            let resume = resume.on_click(cx.listener(move |this, _, window, cx| {
+                this.dispatch(Action::TalkStart, this.input, window, cx);
+            }));
+            let state = self.model.tasks.get(id).map(|task| task.state);
+            let done = if state == Some(State::Done) { "done" } else { "dismissed" };
+            let line = format!("Read-only: this task is {done}.");
+            let line = div().w_full().flex().items_center().gap_2().child(div().flex_1().min_w_0().child(line));
+            let usage = self.history_usage_strip(subject);
+            return banner.flex_col().items_start().gap_1().child(line.child(resume)).children(usage);
+        }
         // History's look: nothing to take over.
         if self.model.history_inspects(subject) {
             let line = div().w_full().min_w_0().child("Read-only: from History.");

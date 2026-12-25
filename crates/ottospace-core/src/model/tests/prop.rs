@@ -11441,6 +11441,17 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// A dismissed task's card clicked: its session was resumed, as only Resume and ⌘↵ may (seed 14).
+#[test]
+fn a_dismissed_tasks_card_starts_nothing() {
+    let tasks = r#"[{"id":1,"title":"zoom","state":"captured","priority":3,"dismissed":true,"project":null,"agent":null,"paths":[],"skills":[],"created":null,"session":{"runner":"codex","id":"s1"},"title_generated":false,"materials":[],"refs":[]}]"#;
+    replay(&[
+        restore_tasks(tasks, 1).sent_by(Origin::System),
+        Action::TaskCard { id: 1, ticket: None }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// A new worktree's name was taken and its repository gone from the list by then: another was asked for there
 /// (seed 231, with the ghost cursor's makers).
 #[test]
