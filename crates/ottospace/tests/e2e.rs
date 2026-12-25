@@ -23483,7 +23483,7 @@ fn a_session_send_waits_in_a_working_agents_queue() {
 
 /// A message to a session no task has, which runs in the user's own terminal: its row offers
 /// Copy alone. It puts the fenced words on the clipboard, and nothing is ever written to
-/// that terminal. A session of another repository is refused.
+/// that terminal. An unknown session is refused.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_session_send_to_a_terminal_session_is_copied_never_typed() {

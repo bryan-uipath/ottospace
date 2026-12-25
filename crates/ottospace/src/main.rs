@@ -5053,19 +5053,15 @@ impl Workspace {
                         let _ = reply.send(control::error(Feature::SessionSend.off()));
                         continue;
                     }
-                    const NONE: &str = "to: no such session (session_search lists your repository's)";
-                    let Some(config) = config::session_dirs() else {
-                        let _ = reply.send(control::error(NONE));
-                        continue;
-                    };
-                    // One at a time, off the UI thread: it lists every session.
+                    let config = config::session_dirs();
+                    // One at a time, off the UI thread: it looks through every folder of sessions.
                     static LOOKING: AtomicBool = AtomicBool::new(false);
                     if LOOKING.swap(true, Relaxed) {
                         let _ = reply.send(control::error("session_send: another is being looked up; ask again"));
                         continue;
                     }
                     let look = cx.background_executor().spawn(async move {
-                        let found = session_titled(&config, &runner, &id);
+                        let found = config.and_then(|config| session_titled(&config, &runner, &id));
                         LOOKING.store(false, Relaxed);
                         found
                     });
@@ -5080,7 +5076,7 @@ impl Workspace {
                                         ..given
                                     };
                                     if found.is_none() && given.to.task().is_none() {
-                                        control::error(NONE)
+                                        control::error("to: no such session (session_search lists your repository's)")
                                     } else {
                                         this.session_send(from, given, found.flatten(), window, cx)
                                     }
@@ -13641,7 +13637,7 @@ fn session_search(
 fn session_titled(config: &ottospace_sessions::ConfigDirs, runner: &str, id: &str) -> Option<Option<String>> {
     let reader =
         ottospace_core::runner::RunnerId::named(runner).and_then(|id| ottospace_sessions::reader(id, config))?;
-    ottospace_sessions::search::session_titled(reader.as_ref(), id).ok()?
+    reader.titled(id)
 }
 
 /// `ottospace sessions [dir]`: the agent sessions of the directory's repository, worktrees included,

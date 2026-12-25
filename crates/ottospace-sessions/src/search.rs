@@ -287,20 +287,13 @@ pub fn dirs_of(dir: &Path, home: Option<&Path>) -> io::Result<Vec<PathBuf>> {
     Ok(dirs.into_iter().filter(|d| d == root || (common.is_some() && crate::git::common_dir(d) == common)).collect())
 }
 
-/// `reader`'s session `id`, in any folder: its title, if it has one. `None`: no such session.
-pub fn session_titled(reader: &dyn SessionReader, id: &str) -> io::Result<Option<Option<String>>> {
-    let found = reader.sessions(&[PathBuf::from("/")])?.into_iter().find(|s| s.id == id);
-    Ok(found.map(|session| reader.title(&session)))
-}
-
 /// One repository holds both folders: their nearest `.git` leads to one shared folder, so a
-/// worktree counts as its repository and a repository inside another does not. The same folder
-/// outside a repository is one too.
+/// worktree counts as its repository and a repository inside another does not.
 fn same_repository(a: &Path, b: &Path) -> bool {
     let of = |dir: &Path| {
         let dir = dir.canonicalize().ok()?;
-        let root = dir.ancestors().find(|d| d.join(".git").exists()).map(Path::to_path_buf);
-        Some(root.map_or(dir, |root| crate::git::common_dir(&root).unwrap_or(root)))
+        let root = dir.ancestors().find(|d| d.join(".git").exists())?;
+        Some(crate::git::common_dir(root).unwrap_or_else(|| root.to_path_buf()))
     };
     of(a).zip(of(b)).is_some_and(|(a, b)| a == b)
 }
@@ -508,14 +501,20 @@ mod tests {
     /// For `session_send`: a session of any repository, by its own runner alone.
     #[test]
     fn a_session_is_found_in_any_folder() {
-        let w = world("titled");
-        let found = |reader: &dyn SessionReader, id| session_titled(reader, id).unwrap().is_some();
+        let mut w = world("titled");
+        // Past the newest rollouts a listing looks at, too.
+        w.codex.max_files = 0;
+        let found = |reader: &dyn SessionReader, id| reader.titled(id).is_some();
         for id in [C2, C3, C4] {
             assert!(found(&w.claude, id), "{id}");
         }
         assert!(found(&w.codex, X1) && found(&w.codex, X2));
-        for id in [X1, "", "../x"] {
+        // Another runner's, none, a path, the end of one's name.
+        for id in [X1, "", "../x", &C2[1..]] {
             assert!(!found(&w.claude, id), "{id}");
+        }
+        for id in [C1, "", &X1[9..]] {
+            assert!(!found(&w.codex, id), "{id}");
         }
     }
 

@@ -488,7 +488,6 @@ mod tests {
         let (mut m, host, to) = two();
         let member = m.tasks.add("bob".into(), 3, State::NeedsYou);
         let mut tasks: Vec<_> = m.tasks.all().cloned().collect();
-        tasks.iter_mut().for_each(|task| task.repo = Some("/code/app".into()));
         tasks[0].routine = Some("nightly".into());
         tasks[2].member_of = Some(host);
         m.tasks.restore(tasks, 0);
