@@ -2513,7 +2513,11 @@ const MAKERS: &[Make] = &[
         let places = g.m.empty_places();
         let at = g.one_of(&places, |g| crate::model::city::At::Pane(g.pane()));
         let [x, y] = g.point().map(|v| v as f32 * 90.);
-        let step = match g.rng.below(13) {
+        let step = match g.rng.below(15) {
+            13 => CameraStep::Card(crate::scene::View { yaw: x, ..Default::default() }.clamped()),
+            12 => CameraStep::Stop {
+                view: g.rng.coin().then(|| crate::scene::View { yaw: x, ..Default::default() }.clamped()),
+            },
             9 => CameraStep::Tour,
             10 => CameraStep::Ask {
                 caller: g.rng.pick(&[Caller::Anyone, Caller::Unknown, Caller::Task(1)]),
@@ -8915,6 +8919,13 @@ impl Run {
                 // Only for the user's own answer of the card a city showed.
                 Effect::CityGlow { task, .. } => {
                     ensure!(user, "{origin:?}'s {action:?} lit task {task}'s building");
+                }
+                // Back from where it was to another view, and no tour of a review left on it.
+                Effect::CityBack { at, from } => {
+                    ensure!(
+                        m.city_view(*at) != *from && m.city_stop(*at).is_none(),
+                        "{at:?} went back to no other view"
+                    );
                 }
                 // Glides only into a city pane this step opened, new beside a task's conversation.
                 Effect::CityGlide(pane) => {
