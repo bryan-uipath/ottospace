@@ -159,7 +159,6 @@ impl Feature {
             | Feature::NativeEditing
             | Feature::WebDevtools
             | Feature::Workers
-            | Feature::GhostCursor
             | Feature::ChangeDots
             | Feature::WarmTarget
             | Feature::SessionSend
@@ -170,6 +169,7 @@ impl Feature {
             | Feature::Themes
             | Feature::Calls
             | Feature::Apps => Stage::Experimental,
+            Feature::GhostCursor => Stage::Preview,
         }
     }
 
@@ -413,7 +413,6 @@ mod tests {
             Feature::NativeEditing,
             Feature::WebDevtools,
             Feature::Workers,
-            Feature::GhostCursor,
             Feature::ChangeDots,
             Feature::WarmTarget,
             Feature::SessionSend,
@@ -435,6 +434,9 @@ mod tests {
             Features::from_settings(&set(&[("whisper", true)])),
             Features::default().with(Feature::Whisper, true)
         );
+        // A preview flag: on unnamed, off when the settings say so.
+        assert!(Features::from_settings(&set(&[])).on(Feature::GhostCursor));
+        assert!(!Features::from_settings(&set(&[("ghost_cursor", false)])).on(Feature::GhostCursor));
         assert_eq!(
             Features::all().with(Feature::Whisper, false),
             Features(vec![
@@ -464,7 +466,6 @@ mod tests {
                 .with(Feature::NativeEditing, true)
                 .with(Feature::WebDevtools, true)
                 .with(Feature::Workers, true)
-                .with(Feature::GhostCursor, true)
                 .with(Feature::ChangeDots, true)
                 .with(Feature::WarmTarget, true)
                 .with(Feature::SessionSend, true)
@@ -521,7 +522,7 @@ mod tests {
                     ("native_editing", false),
                     ("web_devtools", false),
                     ("workers", false),
-                    ("ghost_cursor", false),
+                    ("ghost_cursor", true),
                     ("change_dots", false),
                     ("warm_target", false),
                     ("session_send", false),

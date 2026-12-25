@@ -18,7 +18,7 @@ is live for both of you.
 
 ![A conversation beside a web page and a terminal. The agent fixed the bug, checked it in the page and ran the tests; it asks to push the branch.](site/shots/bug.jpg)
 
-<sub>Experimental: the amber cursor that shows where an agent clicks. Off until you turn it on.</sub>
+<sub>The amber cursor shows where the agent clicks.</sub>
 
 ## One key to the agent that needs you
 
