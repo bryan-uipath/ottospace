@@ -231,7 +231,7 @@ Design note: `docs/ai/attention/plan.md`.
 - `.github/workflows/reliability.yml`, by hand: `cargo e2e` and `cargo e2e-apps` five
   times each, tallied; each `cargo e2e` run a job on its own runner (a VM loses its GPU about 2 h
   in), their folders tallied together; `cargo e2e-apps`' runs on one. macOS runners are scarce: use it to
-  repeat one suspect test (`test`); main's CI lists the flaky tests of every full run. Never on pull requests.
+  repeat one suspect test (`test`). Main's CI lists `cargo e2e`'s flaky tests; it runs `cargo e2e-apps` once, with no retry. Never on pull requests.
 - A change that touches only `docs/`, `site/`, `site-src/`, `.ottospace/`, `README.md`, `AGENTS.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md` or `LICENSE` runs no
   workflow on the pull request but `pr-title.yml`. Such a pull request has no other checks to wait
   for (the merge queue still runs `ci.yml` and `duped.yml`), and after such a push `main-latest`

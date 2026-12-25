@@ -3,7 +3,7 @@ name: Reliability
 # Runs `cargo e2e` and `cargo e2e-apps` several times over and tallies, test by test, how often
 # each failed: a flaky test fails in some runs and passes in others. Each `cargo e2e` run is a job
 # of its own, on its own VM. By hand only: macOS runners are scarce, and main's CI (macos.yml) already
-# lists the flaky tests of every full run. Use it to repeat one suspect test (`test`).
+# lists `cargo e2e`'s flaky tests. It runs `cargo e2e-apps` once, no retry: repeat a suspect one here (`test`).
 on:
   workflow_dispatch:
     inputs:
@@ -133,14 +133,13 @@ jobs:
           # A pass that uploaded nothing (its runner lost, its build failed) is an empty run:
           # the report lists it as "no test ran".
           for i in $(seq 1 "$COUNT"); do mkdir -p "$IN/run-$i"; done
-          python3 -I scripts/e2e-report "$IN" --markdown "$IN/summary.md" --flaky "$IN/flaky.md" || true
+          python3 -I scripts/e2e-report "$IN" --markdown "$IN/summary.md" || true
           { echo "## e2e"; cat "$IN/summary.md"; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reliability-e2e
           path: |
             ${{ runner.temp }}/in/summary.md
-            ${{ runner.temp }}/in/flaky.md
             ${{ runner.temp }}/in/timings.json
           if-no-files-found: ignore
           retention-days: 14
@@ -182,7 +181,7 @@ jobs:
         env:
           OUT: ${{ runner.temp }}/out
         run: |
-          python3 -I scripts/e2e-report "$OUT" --markdown "$OUT/summary.md" --flaky "$OUT/flaky.md" || true
+          python3 -I scripts/e2e-report "$OUT" --markdown "$OUT/summary.md" || true
           { echo "## e2e-apps"; cat "$OUT/summary.md"; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
@@ -191,7 +190,6 @@ jobs:
           # The tally, the timings and every failed test's folder; not the logs' terminal text.
           path: |
             ${{ runner.temp }}/out/summary.md
-            ${{ runner.temp }}/out/flaky.md
             ${{ runner.temp }}/out/timings.json
             ${{ runner.temp }}/out/run-*/failures
           if-no-files-found: ignore
