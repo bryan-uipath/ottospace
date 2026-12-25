@@ -572,9 +572,7 @@ impl Workspace {
                     if news == DesignNews::Kept {
                         shown.kept = shown.draft.clone();
                         // Its title may be another: the app's name, where `app.json` gives none.
-                        if let Some(dir) = config::applets_dir() {
-                            let _ = self.applets.asks.send(dir);
-                        }
+                        self.applets_read();
                     }
                     news
                 }

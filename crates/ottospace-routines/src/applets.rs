@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use ottospace_core::applets::{App, MAX_APPS, is_id, title};
+use ottospace_core::applets::{App, HEAD, MAX_APPS, is_id, title};
 use serde::Deserialize;
 
 use crate::{opened, plain};
@@ -40,11 +40,11 @@ fn app(dir: &Path, id: String) -> Option<App> {
     Some(App { name, id, why })
 }
 
-/// The page's first 8 KB: its title is there.
+/// The page's first bytes, where `title` looks.
 fn head(page: &Path) -> Option<String> {
     use std::io::Read;
     let mut bytes = Vec::new();
-    opened(page).ok()?.0.take(8 << 10).read_to_end(&mut bytes).ok()?;
+    opened(page).ok()?.0.take(HEAD as u64).read_to_end(&mut bytes).ok()?;
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 

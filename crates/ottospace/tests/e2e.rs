@@ -35634,8 +35634,8 @@ done
     assert!(page("tea-timer").contains("once you keep it"), "the starter, until Keep");
     otto.user_key("cmd-enter");
     otto.wait_for("the app kept, and called as its page is", |o| {
-        let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].to_string();
-        (page("tea-timer").contains("3:00") && panes.contains("Tea timer")).then_some(())
+        let titles = o.drawn()["titles"].to_string();
+        (page("tea-timer").contains("3:00") && titles.contains("Tea timer")).then_some(())
     });
 
     let file = temp.join("wheel.html");

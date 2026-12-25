@@ -349,7 +349,7 @@ Design note: `docs/ai/attention/plan.md`.
     added up. Null outside a test run, as all of `counts`.
   - State field `clone`: the clone dialog (From GitHub… of the Repos section's +) while open, its `rows`
     (`owner/name`), `selected`, `destination` (in full) and `said`; and the clone on its way (`repo`,
-    `dest`, gh's last `line`, `cancelled`). `counts.folder_picks` counts Local folder…'s folder pickers
+    `dest`, gh's last `line`, `cancelled`). `counts.folder_picks` counts Local folder…'s folder pickers and From an HTML file…'s
     (a test run shows none). Null outside a test run: a repository's name is the user's data (the
     dialog's line is a hidden field, `field_hidden`; a clone's toasts name no repository). Tests
     drive the dialog with the user's keys and clicks, `clone_dir` from their own `OTTOSPACE_HOME`,

@@ -5693,7 +5693,7 @@ fn check(m: &Model) -> Result<(), String> {
             ensure!(text.text().chars().count() <= super::design::MAX_WORDS, "a typed change is too long");
         }
         Some(MarkInput::Applet { text }) => {
-            ensure!(m.applets.on, "a new app is typed with its flag off");
+            ensure!(m.sidebar() == Some(Section::Apps), "a new app is typed, its section closed");
             ensure!(text.text().chars().count() <= super::design::MAX_WORDS, "a new app's words are too long");
         }
         Some(MarkInput::Jump) | None => {}
@@ -8264,8 +8264,9 @@ impl Run {
                 || matches!(&mark_input, Some(MarkInput::Address { pane, .. }) if !m.panes.iter().any(|p| p.id == *pane));
             // A change being typed goes with its Design (`settle_design`).
             let gone = gone || matches!(&mark_input, Some(MarkInput::Design { .. })) && m.design.is_none();
-            // A new app's words go with the flag.
-            let gone = gone || matches!(&mark_input, Some(MarkInput::Applet { .. })) && !m.applets.on;
+            // A new app's words go with their section.
+            let gone =
+                gone || matches!(&mark_input, Some(MarkInput::Applet { .. })) && m.sidebar() != Some(Section::Apps);
             // An action of a feature off ends none.
             let kept =
                 if user && gated.is_none() { m.mark_input.is_none() } else { m.mark_input == mark_input || gone };

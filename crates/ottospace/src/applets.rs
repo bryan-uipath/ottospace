@@ -120,8 +120,8 @@ fn script(ask: &Ask, answer: Result<String, Refused>) -> String {
 /// A folder of its own in `apps` for a new app from `start`, its page in it. The user's file is copied, never
 /// changed. `taken`: whether an id is an app's of before, whose data or draft is still there.
 fn make(apps: &Path, start: &Start, taken: impl Fn(&str) -> bool) -> Result<App, String> {
-    let (name, page) = match start {
-        Start::Words { words } => (words.clone(), applets::starter(STARTER, words)),
+    let (page, called) = match start {
+        Start::Words { words } => (applets::starter(STARTER, words), words.clone()),
         Start::File { path } => {
             let path = Path::new(path);
             if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm")) {
@@ -130,10 +130,13 @@ fn make(apps: &Path, start: &Start, taken: impl Fn(&str) -> bool) -> Result<App,
             let real = path.canonicalize().map_err(|_| "the file is not there")?;
             let bytes = crate::collect::read_plain(&real, web::MAX_PAGE).ok_or("the file can't be read")?;
             let page = String::from_utf8(bytes).map_err(|_| "the file is not UTF-8 text")?;
-            let name = applets::title(&page).or_else(|| Some(path.file_stem()?.to_str()?.to_string()));
-            (name.unwrap_or_default(), page)
+            (page, path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default().to_string())
         }
     };
+    let title = applets::title(&page);
+    // No name with a title: that is it, also once it is another.
+    let about = serde_json::json!({ "name": title.is_none().then_some(&called) }).to_string();
+    let name = title.unwrap_or(called);
     let base = applets::id_for(&name);
     let failed = |why: std::io::Error| format!("its folder was not made: {why}");
     std::fs::create_dir_all(apps).map_err(failed)?;
@@ -147,15 +150,14 @@ fn make(apps: &Path, start: &Start, taken: impl Fn(&str) -> bool) -> Result<App,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             made => made.map_err(failed)?,
         }
-        // `app.json` last: until then the folder is no app. No name in it: the page's title is its name.
-        let about = serde_json::json!({ "name": applets::title(&page).is_none().then_some(&name) });
+        // `app.json` last: until then the folder is no app.
         let written = config::write_private(&dir, "index.html", page.as_bytes())
-            .and_then(|()| config::write_private(&dir, "app.json", about.to_string().as_bytes()));
+            .and_then(|()| config::write_private(&dir, "app.json", about.as_bytes()));
         if let Err(why) = written {
             let _ = std::fs::remove_dir_all(&dir);
             return Err(failed(why));
         }
-        return Ok(App { id, name: applets::title(&page).unwrap_or(name), why: None });
+        return Ok(App { id, name, why: None });
     }
     Err("there are too many of that name".into())
 }
@@ -165,7 +167,9 @@ impl Workspace {
     pub(crate) fn applet_make(&mut self, start: Start, window: &gpui::Window, cx: &mut Context<Self>) {
         let Some(apps) = config::applets_dir() else { return };
         let made = cx.background_executor().spawn(async move {
-            let there = |dir: Option<PathBuf>| dir.is_some_and(|dir| dir.exists());
+            // A link counts, wherever it goes: its volume may be away.
+            let gone = |dir: PathBuf| dir.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+            let there = |dir: Option<PathBuf>| dir.is_some_and(|dir| !gone(dir));
             let taken = |id: &str| there(config::applet_data(id)) || there(config::applet_draft(id));
             (make(&apps, &start, taken), start)
         });
@@ -175,6 +179,8 @@ impl Workspace {
                 match made {
                     Ok(app) => {
                         this.dispatch(Action::AppletMade { app, start }, Origin::System, window, cx);
+                        // A read begun before it was there may answer after.
+                        this.applets_read();
                     }
                     Err(why) => this.broke(format!("No app was made: {why}")),
                 }
@@ -182,6 +188,13 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// The apps folder is read again now.
+    fn applets_read(&self) {
+        if let Some(dir) = config::applets_dir() {
+            let _ = self.applets.asks.send(dir);
+        }
     }
 
     /// From an HTML file…: the system's file picker. Only for the user; a test run counts it, as `pick_repo`.
@@ -304,7 +317,8 @@ impl Workspace {
         let list = div().id("applets").flex_1().flex().flex_col().p_2().overflow_y_scroll();
         let typing = matches!(self.model.mark_input, Some(MarkInput::Applet { .. })).then(|| {
             let field = self.render_field_of("applet", "What should it do?", cx);
-            let line = div().flex_none().mb_1().px_2().py_0p5().rounded_md().border_1().border_color(rgb(theme::MARK));
+            let line =
+                div().flex_none().mt_2().mx_2().px_2().py_0p5().rounded_md().border_1().border_color(rgb(theme::MARK));
             line.text_size(px(13.)).child(field)
         });
         let bring = sidebar_row("applets-bring", false)
@@ -319,9 +333,11 @@ impl Workspace {
                 this.bring_applet(dropped.paths().first(), this.input, window, cx);
             }),
         );
-        let list = list.track_scroll(&self.list_scroll).children(typing).children(empty).children(well(rows, 0.));
+        let list = list.track_scroll(&self.list_scroll).children(empty).children(well(rows, 0.));
         let list = list.child(bring);
-        self.bars.tracked("applets", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
+        let list = self.bars.tracked("applets", list, &self.list_scroll, theme::RAISED).min_h(px(0.));
+        // The line stays over the rows, however far they are scrolled.
+        div().flex_1().min_h_0().flex().flex_col().children(typing).child(list)
     }
 
     /// The section as the state gives it: never a name, only whether each row is broken and where it

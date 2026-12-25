@@ -9497,6 +9497,7 @@ impl Model {
         self.settle_tab_name();
         self.settle_task_name();
         self.settle_web_address();
+        self.settle_applet();
         self.settle_design(&mut effects);
         self.settle_opened_behind();
         self.settle_pr_threads();
@@ -10194,11 +10195,9 @@ impl Model {
                 }
             }
             Action::PageReload { pane, stop } => self.page_reload(pane, stop, effects),
-            Action::AppletNew => self.applet_new(effects),
-            Action::AppletBring { path } => {
-                effects.push(Effect::AppletMake { start: crate::applets::Start::File { path } })
-            }
-            Action::AppletMade { app, start } => self.applet_made(app, &start, effects),
+            Action::AppletNew => self.applet_new(),
+            Action::AppletBring { path } => self.applet_make(crate::applets::Start::File { path }, effects),
+            Action::AppletMade { app, start } => self.applet_made(app, start, effects),
             Action::Design { pane, design } => self.design_act(pane, design, effects),
             Action::DesignSaid { id, news } => self.design_news(id, news, effects),
             Action::WebAt { pane, url } => self.web_at(pane, &url),
@@ -12585,9 +12584,6 @@ impl Model {
                 self.list_back(kept);
                 if !on {
                     self.section_gone(Section::Apps);
-                    if matches!(self.mark_input, Some(MarkInput::Applet { .. })) {
-                        self.mark_input = None;
-                    }
                 }
             }
             Action::SetSkills { on, dir, listed } => {

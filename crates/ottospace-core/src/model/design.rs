@@ -6,8 +6,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::web::Page;
-use super::{Action, Effect, Kind, Model, PaneId, Section};
-use crate::applets::{App, Spot, Start};
+use super::{Effect, Kind, Model, PaneId, Section};
+use crate::applets::{App, MAX_APPS, Spot, Start};
 use crate::edit::Field;
 use crate::marks::MarkInput;
 
@@ -249,14 +249,25 @@ fn fix(why: &str) -> String {
 
 impl Model {
     /// The Apps section's +: its line, with the keyboard.
-    pub(super) fn applet_new(&mut self, effects: &mut Vec<Effect>) {
-        if !self.applets.on || !self.mark_input_may_start() {
-            return;
+    pub(super) fn applet_new(&mut self) {
+        if self.sidebar() == Some(Section::Apps) && self.mark_input_may_start() {
+            self.mark_input = Some(MarkInput::Applet { text: Field::new("", MAX_WORDS) });
         }
-        if self.sidebar() != Some(Section::Apps) {
-            self.act(Action::ToggleSection { section: Section::Apps }, effects);
+    }
+
+    /// The line goes with its section, whoever closed it: nobody types where they cannot see it.
+    pub(super) fn settle_applet(&mut self) {
+        if matches!(self.mark_input, Some(MarkInput::Applet { .. })) && self.sidebar() != Some(Section::Apps) {
+            self.mark_input = None;
         }
-        self.mark_input = Some(MarkInput::Applet { text: Field::new("", MAX_WORDS) });
+    }
+
+    /// A folder for an app from `start`, unless there are as many as are listed.
+    pub(super) fn applet_make(&mut self, start: Start, effects: &mut Vec<Effect>) {
+        effects.push(match self.applets.listed.len() < MAX_APPS {
+            true => Effect::AppletMake { start },
+            false => Effect::Notice { text: format!("No app was made: there are {MAX_APPS} already") },
+        });
     }
 
     /// ↵ in it: the app is made. No words: the line stays.
@@ -265,32 +276,35 @@ impl Model {
         let words = text.text().trim().to_string();
         if !words.is_empty() {
             self.mark_input = None;
-            effects.push(Effect::AppletMake { start: Start::Words { words } });
+            self.applet_make(Start::Words { words }, effects);
         }
     }
 
-    /// `app` is on disk: listed, open in Design, its first change asked.
-    pub(super) fn applet_made(&mut self, app: App, start: &Start, effects: &mut Vec<Effect>) {
+    /// `app` is on disk: listed, open in Design, its first change asked. Not over what the user types meanwhile or
+    /// another app's change on its way: then it waits in the section.
+    pub(super) fn applet_made(&mut self, app: App, start: Start, effects: &mut Vec<Effect>) {
         if !self.applets.on {
             return;
         }
         let page = Page::App { id: app.id.clone() };
-        let kept = self.list_row();
         let mut listed = std::mem::take(&mut self.applets.listed);
         listed.retain(|of| of.id != app.id);
-        // First, so a full list drops another.
-        listed.insert(0, app);
+        self.applets.first.insert(app.id.clone(), start);
+        listed.push(app);
         self.applets.set(true, listed);
-        self.list_back(kept);
+        let typing = match &self.mark_input {
+            Some(MarkInput::Design { text, .. }) => !text.text().is_empty(),
+            input => input.is_some(),
+        };
+        if typing || self.design.as_ref().is_some_and(|design| !design.rests() || !design.typed.is_empty()) {
+            return effects.push(Effect::Told { text: "The new app is in Apps: 💬 in its header starts it".into() });
+        }
         self.page_open(page.clone(), effects);
         let Some(pane) = self.page_pane(&page) else { return };
         // The section it was made in goes, as at a click on a row: it covers Design's line.
         self.close_overlay_sidebar();
         self.design_close(effects);
         self.design_open(pane, effects);
-        if let Some(design) = self.design.as_mut().filter(|design| design.pane == pane) {
-            design.waiting.push(Waiting::first(start));
-        }
     }
 
     /// The user's `act` on app pane `pane`.
@@ -325,6 +339,7 @@ impl Model {
                 DesignJob::Show { kept: design.before }
             }
             DesignAct::Undo => {
+                self.applets.first.remove(&design.app);
                 design.said = None;
                 if design.waiting.pop().is_some() {
                     return;
@@ -374,7 +389,8 @@ impl Model {
             open: false,
             steps: 0,
             making: None,
-            waiting: Vec::new(),
+            // A new app's, until it is in the draft: asked again after an Esc or a builder that failed.
+            waiting: self.applets.first.get(&app).map(Waiting::first).into_iter().collect(),
             spot: None,
             before: false,
             discards: false,
@@ -545,6 +561,7 @@ impl Model {
                 Some(Some(Ok(()))) => {
                     job(DesignJob::Commit { words: making.words.clone() });
                     (design.steps, design.said) = (design.steps + 1, Some(line_of(said)));
+                    self.applets.first.remove(&design.app);
                     design.making = None;
                 }
                 Some(Some(Err(why))) if making.fixes < FIXES => {
@@ -675,6 +692,7 @@ mod tests {
     #[test]
     fn a_new_app_opens_in_design_with_its_first_change_asked() {
         let (mut m, _) = designing(0);
+        m.update(Action::ToggleSection { section: Section::Apps });
         m.update(Action::AppletNew);
         assert!(m.sidebar() == Some(Section::Apps) && m.open_field().is_some_and(|(of, _)| of == "applet"));
         assert_eq!(m.update(Action::MarkSubmit), [], "no words: the line stays");
@@ -694,6 +712,35 @@ mod tests {
         );
         assert_eq!(m.design.as_ref().unwrap().line(), "Making: a tea timer");
 
+        // Left before it was made, or its builder failed: asked again.
+        for end in [None, Some(DesignNews::Ended { said: Err("made up".into()) })] {
+            match end {
+                None => drop(act(&mut m, pane, DesignAct::Toggle)),
+                Some(end) => {
+                    news(&mut m, end);
+                    act(&mut m, pane, DesignAct::Toggle);
+                }
+            }
+            act(&mut m, pane, DesignAct::Toggle);
+            let asked = news(&mut m, DesignNews::Opened { steps: 0 });
+            assert!(matches!(&asked[..], [DesignJob::Ask { words }] if words.ends_with("a tea timer")), "{asked:?}");
+        }
+
+        // Another made meanwhile takes nothing from it.
+        let made = App { id: "zebra".into(), name: "Zebra".into(), why: None };
+        let start = Start::Words { words: "a zebra".into() };
+        let told = m.update(Action::AppletMade { app: made, start }.sent_by(Origin::System));
+        assert!(matches!(&told[..], [Effect::Told { .. }]), "{told:?}");
+        assert_eq!((m.design.as_ref().unwrap().app.as_str(), m.applets.name("zebra")), ("tea-timer", "Zebra"));
+
+        // Drawn and in the draft: not asked again.
+        news(&mut m, DesignNews::Trying { n: 1 });
+        news(&mut m, DesignNews::Tried { n: 1, broke: None });
+        assert!(matches!(&news(&mut m, ended("Done"))[..], [DesignJob::Commit { .. }]));
+        act(&mut m, pane, DesignAct::Toggle);
+        act(&mut m, pane, DesignAct::Toggle);
+        assert_eq!(news(&mut m, DesignNews::Opened { steps: 1 }), []);
+
         // A file of theirs: the same, from its copy; Design goes from the one before to it.
         let start = Start::File { path: "/made/up/wheel.html".into() };
         let bring = m.update(Action::AppletBring { path: "/made/up/wheel.html".into() });
@@ -701,6 +748,19 @@ mod tests {
         let made = App { id: "wheel-2".into(), name: "Wheel".into(), why: None };
         m.update(Action::AppletMade { app: made, start }.sent_by(Origin::System));
         assert_eq!(m.design.as_ref().map(|d| (d.app.as_str(), d.waits())), Some(("wheel-2", 1)));
+    }
+
+    #[test]
+    fn a_new_apps_line_goes_with_its_section_and_a_full_list_takes_none() {
+        let (mut m, _) = designing(0);
+        m.update(Action::ToggleSection { section: Section::Apps });
+        m.update(Action::AppletNew);
+        m.update(Action::ToggleSection { section: Section::Tasks }.sent_by(Origin::Socket));
+        assert!(m.mark_input.is_none());
+        let app = |n: usize| App { id: format!("a{n}"), name: format!("a{n}"), why: None };
+        m.update(Action::SetApplets { on: true, listed: (0..MAX_APPS).map(app).collect() }.sent_by(Origin::System));
+        let bring = m.update(Action::AppletBring { path: "/made/up/wheel.html".into() });
+        assert!(matches!(&bring[..], [Effect::Notice { .. }]), "{bring:?}");
     }
 
     #[test]

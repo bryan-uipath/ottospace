@@ -16,6 +16,8 @@ use crate::theme::{self, Theme, Token};
 
 /// The most apps listed: a folder is input.
 pub const MAX_APPS: usize = 200;
+/// How much of a page is looked at for its title, in bytes: every app's, at each read of the folder.
+pub const HEAD: usize = 64 << 10;
 /// The longest key, one value's JSON and one app's values together, in bytes.
 const MAX_KEY: usize = 200;
 const MAX_VALUE: usize = 1 << 20;
@@ -30,8 +32,7 @@ pub const USERS_ALONE: &str = "only the user opens an app";
 pub const MAKERS_ALONE: &str = "only the user makes an app";
 
 /// What a new app is made from.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Start {
     /// The user's words for what it should do.
     Words { words: String },
@@ -52,17 +53,20 @@ pub fn id_for(words: &str) -> String {
     if id.is_empty() { "app".into() } else { id.into() }
 }
 
-/// What a page calls itself: its first `<title>`, on one line. The name of an app whose `app.json` gives none.
+/// What a page calls itself: the first `<title>` of its first `HEAD` bytes, on one line. The name of an app whose
+/// `app.json` gives none.
 pub fn title(page: &str) -> Option<String> {
+    let page = &page[..page.floor_char_boundary(HEAD)];
     let lower = page.to_ascii_lowercase();
     let open = lower.find("<title")?;
     let from = open + lower[open..].find('>')? + 1;
     let to = from + lower[from..].find("</title")?;
     let mut text = page[from..to].to_string();
-    for (code, is) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")] {
+    for (code, is) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'"), ("&amp;", "&")]
+    {
         text = text.replace(code, is);
     }
-    let text = crate::spoken::one_line(&text).trim().to_string();
+    let text = crate::spoken::one_line(&text);
     (!text.is_empty()).then_some(text)
 }
 
@@ -89,6 +93,8 @@ pub struct Apps {
     /// There is a home, and the `apps` flag is on: the section shows.
     pub on: bool,
     pub listed: Vec<App>,
+    /// What new apps were made from, by id, until their first change is in the draft.
+    pub(crate) first: BTreeMap<String, Start>,
 }
 
 impl Apps {
@@ -364,6 +370,7 @@ mod tests {
             title("<!doctype html><TITLE lang=en>\n Tea &amp; &lt;b&gt; </Title><title>two").as_deref(),
             Some("Tea & <b>")
         );
+        assert_eq!(title(&format!("{}<title>Late</title>", "é".repeat(HEAD))), None);
         assert_eq!((title("<title> </title>"), title("<title>torn"), title("é<p>")), (None, None, None));
         let page = starter("<title>{name}</title><h1>{name}</h1>", "Tea </title><script> &lt;\nmore");
         assert!(!page.contains("<script>"), "{page}");

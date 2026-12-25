@@ -2184,7 +2184,8 @@ pane's (design: [apps/plan.md](ai/apps/plan.md)).
 
 **Make one.** + in the section's header opens a line: say what it should do, ↵. Or **From an HTML file…** under the
 rows (or drop the file on the section): a copy of it becomes an app, yours stays as it was. Either way the app gets
-a folder of its own and opens in Design (below), your `claude` already on its first version; Keep makes it the app.
+a folder of its own and opens in Design (below), your `claude` already on its first version; Keep makes it the app. Leave before it is made and 💬 asks again (until
+ottospace quits). While you type or another app is being changed, the new one waits in the section instead.
 A file is one page: what it loads from beside it or from the web is left out, and its `localStorage` starts empty.
 Only you make an app, never a client. To remove one, delete its folder (and `~/.ottospace/app-data/<id>`, what it kept).
 

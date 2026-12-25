@@ -1732,9 +1732,10 @@ mod tests {
         for line in ordinary {
             assert_eq!(test_refusal(&parse(line), false), None);
         }
-        // Nor a directory for the Repos list: it is written to the user's settings.
+        // Nor a new app.
         let bring = parse(r#"{"cmd":"app_bring","path":"/tmp/wheel.html"}"#);
         assert!(test_refusal(&bring, false).is_some());
+        // Nor a directory for the Repos list: it is written to the user's settings.
         let add = parse(r#"{"cmd":"repo_add","path":"/tmp/app"}"#);
         assert!(test_refusal(&add, false).expect("refused").contains("only the user"));
         assert_eq!(test_refusal(&add, true), None);

@@ -1641,7 +1641,8 @@ struct Workspace {
     browser_opens: u32,
     /// Each page's file, checked once: a report is written once.
     page_paths: RefCell<HashMap<ottospace_core::model::web::Page, Option<std::path::PathBuf>>>,
-    /// The clones on their way (`clone.rs`), and the folder pickers Local folder… asked for (a test run shows none).
+    /// The clones on their way (`clone.rs`), and the pickers Local folder… and From an HTML file… asked for (a test
+    /// run shows none).
     cloner: clone::Cloner,
     /// Chrome's cookies read for an import (`cookie_import`), and the import's copy.
     cookie_reader: cookie_import::Reader,
@@ -4762,11 +4763,12 @@ impl Workspace {
                         }
                     }
                 }
-                // A test run only (refused above otherwise): the folder the user's picker would give.
+                // A test run only: the HTML file the user's picker would give.
                 Request::AppBring { path } => {
                     self.dispatch(Action::AppletBring { path }, Origin::User, window, cx);
                     None
                 }
+                // A test run only (refused above otherwise): the folder the user's picker would give.
                 Request::RepoAdd { path } => {
                     // All of it the user's, what it says too.
                     self.with_origin(Origin::User, |this| this.add_repo(Path::new(&path), Origin::User, window, cx));
