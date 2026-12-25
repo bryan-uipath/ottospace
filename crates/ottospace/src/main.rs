@@ -1092,7 +1092,7 @@ actions!(
 actions!(ottospace, [Cut, SelectAll, Undo, Redo]);
 actions!(ottospace, [CopySelection, PasteText, VisualMode, ListMode, SneakMode, NewTask, NextTask]);
 // The quick note box.
-actions!(ottospace, [QuickNote]);
+actions!(ottospace, [QuickNote, NewIdea]);
 // Marks: mark the focused pane or the tab on show, and the jump prefix.
 actions!(ottospace, [MarkPane, MarkTab, MarkJump]);
 // The repository of the focused pane's folder, to the Repos list.
@@ -1204,6 +1204,7 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-n", NewTask, None),
         KeyBinding::new("cmd-j", NextTask, None),
         KeyBinding::new("cmd-shift-n", QuickNote, None),
+        KeyBinding::new("cmd-shift-i", NewIdea, None),
         KeyBinding::new("cmd-l", TalkFocus, None),
         KeyBinding::new("cmd-shift-r", TalkToggle, None),
         KeyBinding::new("cmd-alt-r", TalkWide, None),
@@ -2282,7 +2283,12 @@ impl Workspace {
         let links_only = settings.calendar_notify_for == Some(ottospace_core::settings::NotifyFor::Links);
         let (hide_free, colors) = (settings.calendar_hide_free.unwrap_or(false), settings.color_rules());
         model.update(Action::SetCalendar { on, notify, links_only, hide_free, colors }.sent_by(Origin::System));
-        let projects = Action::SetProjects { on: config::notes_dir().is_some(), listed: Vec::new(), areas: Vec::new() };
+        let projects = Action::SetProjects {
+            on: config::notes_dir().is_some(),
+            listed: Vec::new(),
+            areas: Vec::new(),
+            ideas: None,
+        };
         model.update(projects.sent_by(Origin::System));
         let routines = Action::SetRoutines {
             dir: config::routines_dir().map(|dir| dir.to_string_lossy().into_owned()),
@@ -2769,6 +2775,16 @@ impl Workspace {
         // Every quit ends here: ⌘Q, the menu, the close button, `ctl quit`, a signal.
         self.typing_log.borrow_mut().tick(Instant::now(), None, true);
         event_log::event("quit", serde_json::json!({ "hosted": self.hosted.len(), "relaunch": self.reopens }));
+        // Ideas typed since the last save: only their saves are carried out, no window being there.
+        self.save_ideas(|this, action| {
+            for effect in this.model.update(action.sent_by(Origin::System)) {
+                match effect {
+                    Effect::SaveFile { file, text, save, expect } => this.save_file(&file, text, save, expect),
+                    Effect::IdeaDrop { file } => projects::drop_empty(Path::new(&file)),
+                    _ => {}
+                }
+            }
+        });
         // The layout first, while its panes and terminals are all there.
         self.store_layout(true);
         self.unsaved_quit();
@@ -3582,6 +3598,7 @@ impl Workspace {
                     }
                 }
                 Effect::DiffFolded { pane, was, held } => self.diff_folded(*pane, was, *held, cx),
+                Effect::IdeaDrop { file } => projects::drop_empty(Path::new(file)),
                 Effect::SaveFile { file, text, save, expect } => self.save_file(file, text.clone(), *save, *expect),
                 Effect::ChooseFile { axis, new_tab } => self.choose_file(*axis, *new_tab, window, cx),
                 Effect::Clip { text } => self.copy_text(text.clone(), None, Verb::Copied, cx),
@@ -12940,6 +12957,8 @@ impl Workspace {
                 let open = Action::QuickOpen { now: now_ms(), word, transcript };
                 drop(this.dispatch(open, this.input, window, cx))
             }))
+            // ⌘⇧I: a page for an idea.
+            .on_action(cx.listener(|this, _: &NewIdea, window, cx| this.new_idea(window, cx)))
             // Tasks ▸ This Week's Focus… and the palette: its editor.
             .on_action(cx.listener(|this, _: &crate::week_focus::WeekFocus, window, cx| {
                 drop(this.dispatch(Action::FocusEditOpen, this.input, window, cx))

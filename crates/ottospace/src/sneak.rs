@@ -640,7 +640,7 @@ impl Workspace {
             ("projects-row" | "project-note" | "project-new", _) => {
                 let path = name.parse().ok().and_then(|at| self.project_at(at)).map(|project| project.path.clone());
                 match (kind, path) {
-                    ("projects-row", Some(path)) => Some(Action::ProjectUnfold { path }),
+                    ("projects-row", Some(path)) => Some(self.project_click(path, false)),
                     ("project-note", Some(path)) => Some(Action::ProjectOpen { path, axis: Axis::Right }),
                     (_, Some(path)) => {
                         self.project_new_task(path, window, cx);

@@ -382,7 +382,7 @@ mod cef_pages {
         /// Begin frames sent since a change no paint has followed yet: sent on, a refresh apart,
         /// until one does (`WAIT`). Chromium serves one at a time and its display may wait for
         /// the renderer (a resize, a slow raster): a frame begun too soon shows nothing.
-        waiting: Option<u32>,
+        waiting: Option<Waited>,
         /// How often its picture was asked for again after `WAIT` with none of its size (`ASKS`).
         asks: u8,
         /// Its conversation is not drawn yet (`chat_await`): owed a paint, whatever its size.
@@ -1149,7 +1149,7 @@ mod cef_pages {
                     frame.train = frame.train.max(2);
                     // Owed (stale, or shown past `SKIPS`): begin frames go on (`pace`, on show only)
                     // until its whole picture paints.
-                    (frame.waiting, frame.asks) = if frame.owed() { (Some(0), frame.asks) } else { (None, 0) };
+                    (frame.waiting, frame.asks) = if frame.owed() { (Some(Waited::now()), frame.asks) } else { (None, 0) };
                     // The next as soon as this one is done, a refresh after it began at the soonest: a
                     // frame slower than a refresh (a long page scrolled) is not left a refresh idle.
                     let wait = hold(frame.begun, REFRESH);
@@ -1185,7 +1185,7 @@ mod cef_pages {
         }
         crate::freeze::stamp(&crate::freeze::PAGE_PAINT);
         let wait = frame.chat.then(|| {
-            (frame.train, frame.waiting) = (frame.train.max(2), Some(0));
+            (frame.train, frame.waiting) = (frame.train.max(2), Some(Waited::now()));
             hold(frame.begun, REFRESH)
         });
         drop(frame);
@@ -2399,7 +2399,10 @@ mod cef_pages {
                         main.execute_java_script(Some(&format!("window.__shown = {shown}").as_str().into()), None, 0);
                     }
                     if shown {
-                        page.frame.borrow_mut().asks = 0;
+                        // Its time off show is no wait.
+                        let mut frame = page.frame.borrow_mut();
+                        (frame.waiting, frame.asks) = (None, 0);
+                        drop(frame);
                         begin(page);
                     }
                 }
@@ -2612,6 +2615,25 @@ mod cef_pages {
     /// The most begin frames sent after a change while no paint follows (half a second): the
     /// change drew nothing.
     const WAIT: u32 = 30;
+
+    /// A page's wait for a paint: the begin frames sent since it began.
+    #[derive(Clone, Copy)]
+    struct Waited {
+        sent: u32,
+        since: std::time::Instant,
+    }
+
+    impl Waited {
+        fn now() -> Self {
+            Waited { sent: 0, since: std::time::Instant::now() }
+        }
+
+        /// `WAIT` begin frames went, or their time: macOS may slow the timer (`paced`) to a few a second.
+        fn out(self) -> bool {
+            self.sent >= WAIT || self.since.elapsed().as_secs_f64() >= f64::from(WAIT) * REFRESH
+        }
+    }
+
     /// The most times a page on show with no picture of its size is asked for one again, `WAIT`
     /// apart (10 s): a renderer slower than one `WAIT` (a loaded Mac) left it undrawn for good.
     const ASKS: u8 = 20;
@@ -2638,7 +2660,8 @@ mod cef_pages {
         let mut f = frame.borrow_mut();
         f.train = f.train.max(TRAIN);
         // Owed a picture, its count goes on: a pointer moving over it would put off each ask.
-        f.waiting = f.waiting.filter(|sent| f.owed() && *sent < WAIT).or(Some(0));
+        let kept = f.waiting.filter(|waited| f.owed() && waited.sent < WAIT);
+        f.waiting = Some(kept.unwrap_or_else(Waited::now));
         let wait = hold(f.sent, GAP);
         drop(f);
         if wait > 0. {
@@ -2694,8 +2717,8 @@ mod cef_pages {
         let host = page.browser.host()?;
         let mut frame = page.frame.borrow_mut();
         let owed = frame.owed() && !page.hidden && frame.stopped.is_none();
-        if owed && frame.waiting.is_some_and(|sent| sent >= WAIT) && frame.asks < ASKS {
-            (frame.waiting, frame.asks) = (Some(0), frame.asks + 1);
+        if owed && frame.waiting.is_some_and(Waited::out) && frame.asks < ASKS {
+            (frame.waiting, frame.asks) = (Some(Waited::now()), frame.asks + 1);
             if frame.asks == 1 {
                 frame.alive = None;
                 if let Some(main) = page.browser.main_frame() {
@@ -2710,7 +2733,7 @@ mod cef_pages {
             host.invalidate(PaintElementType::default());
             frame = page.frame.borrow_mut();
         }
-        let waits = frame.waiting.is_some_and(|sent| sent < WAIT);
+        let waits = frame.waiting.is_some_and(|waited| waited.sent < WAIT);
         // Off show nothing is painted, but its first paint.
         let off = page.hidden && frame.seq > 0;
         if off || frame.stopped.is_some() || (frame.train == 0 && !waits && !frame.moving) {
@@ -2721,7 +2744,9 @@ mod cef_pages {
             return Some(wait);
         }
         frame.train = frame.train.saturating_sub(1);
-        frame.waiting = frame.waiting.map(|sent| sent + 1);
+        if let Some(waited) = &mut frame.waiting {
+            waited.sent += 1;
+        }
         // A refresh after the last one due, not after the timer's late turn: else each turn's lateness
         // adds up (17-18 ms apart, ~57 Hz). Over a quarter refresh late, from now: none goes sooner
         // than 3/4 of one after the last.
