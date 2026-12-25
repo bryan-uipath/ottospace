@@ -4,6 +4,7 @@
 //! What is listed, under which heading and in which order, is the core's.
 
 use std::fs;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::UNIX_EPOCH;
@@ -31,10 +32,13 @@ struct Ask {
     own: bool,
 }
 
-/// What one read of the folder found: its projects and areas, or why it could not be used.
+/// The projects, areas and ideas of one read.
+type Found = (Vec<Project>, Vec<Project>, Option<projects::Ideas>);
+
+/// What one read of the folder found, or why it could not be used.
 pub struct Read {
     dir: PathBuf,
-    found: Result<(Vec<Project>, Vec<Project>), String>,
+    found: Result<Found, String>,
 }
 
 /// The reader thread, and when the folder was last asked for.
@@ -62,7 +66,8 @@ impl Reader {
                     ask = newer;
                 }
                 let ready = set_up(&ask.dir, ask.own);
-                let found = ready.map(|()| (read(&ask.dir.join("projects")), read(&ask.dir.join("areas"))));
+                let list = |name: &str| read(&ask.dir.join(name));
+                let found = ready.map(|()| (list("projects"), list("areas"), ideas(&ask.dir)));
                 if done.send(Read { dir: ask.dir, found }).is_err() {
                     return;
                 }
@@ -81,7 +86,7 @@ impl Workspace {
         let dir = notes.as_ref().map(|(dir, _)| dir.clone());
         let changed = dir != self.projects.dir || dir.is_some() != self.model.projects.on;
         if changed {
-            let set = Action::SetProjects { on: dir.is_some(), listed: Vec::new(), areas: Vec::new() };
+            let set = Action::SetProjects { on: dir.is_some(), listed: Vec::new(), areas: Vec::new(), ideas: None };
             self.dispatch(set, Origin::System, window, cx);
             (self.projects.last, self.projects.dir, self.projects.trouble) = (None, dir.clone(), None);
         }
@@ -101,13 +106,39 @@ impl Workspace {
         let reads: Vec<Read> = self.projects.reads.try_iter().collect();
         // A read of a folder the settings no longer name is dropped.
         for read in reads.into_iter().filter(|read| Some(&read.dir) == dir.as_ref()) {
-            let ((listed, areas), trouble) = match read.found {
+            let ((listed, areas, ideas), trouble) = match read.found {
                 Ok(found) => (found, None),
                 Err(why) => (Default::default(), Some(why)),
             };
             self.projects.trouble = trouble;
-            self.dispatch(Action::SetProjects { on: true, listed, areas }, Origin::System, window, cx);
+            self.dispatch(Action::SetProjects { on: true, listed, areas, ideas }, Origin::System, window, cx);
             cx.notify();
+        }
+    }
+
+    /// ⌘⇧I: an empty file made in the notes for an idea, and its page. The user's alone.
+    pub(crate) fn new_idea(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some((dir, _)) = config::notes_dir().filter(|_| self.input == Origin::User) else { return };
+        let now = now_ms();
+        match new_page(&dir, now, crate::calendar::zone_offset(now)) {
+            Ok((path, stamp)) => {
+                self.dispatch(Action::IdeaOpen { path: path.clone(), stamp }, self.input, window, cx);
+                // Refused, e.g. under an open box: nothing is left behind.
+                if self.model.file_viewers(&path).is_empty() {
+                    drop_empty(Path::new(&path));
+                }
+            }
+            Err(why) => self.error = Some(format!("No page for an idea: {why}")),
+        }
+        cx.notify();
+    }
+
+    /// What a click on the row at `path` does: an idea opens, a project or area unfolds.
+    pub(crate) fn project_click(&self, path: String, down: bool) -> Action {
+        let axis = if down { ottospace_core::Axis::Down } else { ottospace_core::Axis::Right };
+        match self.model.projects.is_idea(&path) {
+            true => Action::ProjectOpen { path, axis },
+            false => Action::ProjectUnfold { path },
         }
     }
 
@@ -116,7 +147,7 @@ impl Workspace {
         self.model.project_headings().into_iter().flat_map(|(_, rows)| rows).nth(at)
     }
 
-    /// The Projects section: a heading each for the active projects, the quiet ones and the areas;
+    /// The Projects section: a heading each for the active projects, the quiet ones, the areas and the ideas;
     /// under it each one's title and what is open in it, a line under the placed ones. A click unfolds
     /// it to its note and open tasks; a drag places it.
     pub(crate) fn render_projects_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -220,7 +251,7 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// One project or area. `bar`: the row carried lands over it.
+    /// One project, area or idea. `bar`: the row carried lands over it.
     fn project_row(
         &self,
         project: &Project,
@@ -232,6 +263,8 @@ impl Workspace {
     ) -> AnyElement {
         let project = project.clone();
         let (needs, tasks, open) = (counts.needs_you, counts.tasks, counts.open);
+        // An idea has nothing under it, no tasks and no place of its own.
+        let idea = counts.group == Group::Ideas;
         self.virtual_row(Some(listed), Some(Mark::Project(at)), crate::ROW, cx, move |this, cx| {
             let path = project.path.clone();
             let dragged = DraggedItem { item: ReorderItem::Project { path: path.clone() }, place: 0 };
@@ -246,7 +279,7 @@ impl Workspace {
                 }
             };
             let fold = div().flex_none().w(px(10.)).flex().items_center();
-            let fold = fold.child(ui::fold_mark(open).text_color(rgb(theme::MUTED)));
+            let fold = fold.children((!idea).then(|| ui::fold_mark(open).text_color(rgb(theme::MUTED))));
             let selected = this.model.list == Some(listed);
             let add = {
                 let path = path.clone();
@@ -266,15 +299,16 @@ impl Workspace {
                     gpui::MouseButton::Left,
                     cx.listener(|this, e: &gpui::MouseDownEvent, _, _| this.reorder_from = Some(e.position)),
                 )
-                .on_drag(dragged, |_, _, _, cx| cx.new(|_| gpui::EmptyView))
+                .when(!idea, |row| row.on_drag(dragged, |_, _, _, cx| cx.new(|_| gpui::EmptyView)))
                 .child(fold)
                 .child(cut_text(project.title.clone()).flex_1())
-                .child(meta.group_hover("project-row", |s| s.invisible()))
-                .child(hovered)
+                .child(meta.when(!idea, |meta| meta.group_hover("project-row", |s| s.invisible())))
+                .children((!idea).then_some(hovered))
                 .child(this.controls.mark(format!("projects-row:{at}")))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.dispatch(Action::ProjectUnfold { path: path.clone() }, this.input, window, cx);
+                .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                    let act = this.project_click(path.clone(), e.modifiers().shift);
+                    this.dispatch(act, this.input, window, cx);
                 }))
         })
     }
@@ -373,6 +407,53 @@ pub fn read(dir: &Path) -> Vec<Project> {
     projects.take(MAX_PROJECTS).collect()
 }
 
+/// The ideas' folder in the notes folder `dir`, by its real path, as a page's text is kept, and each
+/// plain `.md` file with words in it. None: no folder yet.
+fn ideas(dir: &Path) -> Option<projects::Ideas> {
+    let dir = dir.join(projects::IDEAS).canonicalize().ok()?;
+    let idea = |(name, modified): (String, u64)| {
+        let path = dir.join(name);
+        // Its start alone: a long page keeps its row.
+        let mut text = Vec::new();
+        crate::collect::open_plain(&path)?.0.take(MAX_NOTE_BYTES).read_to_end(&mut text).ok()?;
+        let title = projects::idea_title(&String::from_utf8_lossy(&text))?;
+        let path = path.to_str()?.to_string();
+        Some(Project { note: Some(path.clone()), path, title, modified })
+    };
+    let ideas = markdown_in(&dir, 4 * MAX_PROJECTS).into_iter().filter_map(idea).take(MAX_PROJECTS).collect();
+    Some((dir.to_str()?.to_string(), ideas))
+}
+
+/// An empty file for an idea made at `at` (ms), never over one there: `raw/ideas/2026-12-24-1432.md`,
+/// then `-2`. Its real path, and its stamp.
+fn new_page(dir: &Path, at: u64, offset: i64) -> std::io::Result<(String, ottospace_core::caret::Stamp)> {
+    let dir = dir.join(projects::IDEAS);
+    fs::create_dir_all(&dir)?;
+    let dir = dir.canonicalize()?;
+    for name in ottospace_core::listen::file::dated(at, offset, "").take(100) {
+        let path = dir.join(name);
+        match fs::File::create_new(&path) {
+            Ok(file) => {
+                let path = path.to_str().ok_or(std::io::ErrorKind::InvalidFilename)?.to_string();
+                return Ok((path, crate::editing::stamp_of(&file.metadata()?)));
+            }
+            Err(why) if why.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(why) => return Err(why),
+        }
+    }
+    Err(std::io::ErrorKind::AlreadyExists.into())
+}
+
+/// `file` removed if it has no words. Moved aside first and looked at there, so words another program
+/// just wrote are put back, not lost.
+pub(crate) fn drop_empty(file: &Path) {
+    let blank = |file: &Path| crate::collect::read_plain(file, 1024).is_some_and(|text| text.trim_ascii().is_empty());
+    let aside = file.with_extension(format!("md.ottospace-{}", std::process::id()));
+    if blank(file) && !aside.exists() && fs::rename(file, &aside).is_ok() {
+        let _ = if blank(&aside) { fs::remove_file(&aside) } else { fs::rename(&aside, file) };
+    }
+}
+
 /// One entry of the folder as a project, if it is one.
 fn project(path: &Path) -> Option<Project> {
     let name = path.file_name()?.to_str()?.to_string();
@@ -381,7 +462,7 @@ fn project(path: &Path) -> Option<Project> {
         return None;
     }
     let (note, modified) = if meta.is_dir() {
-        let files = markdown_in(path);
+        let files = markdown_in(path, MAX_ENTRIES);
         let at = projects::note_of(&files);
         let note = at.map(|at| path.join(&files[at].0));
         // Any note in it counts: a log written each day beside an old README.
@@ -402,8 +483,8 @@ fn project(path: &Path) -> Option<Project> {
 }
 
 /// A folder's plain `.md` files (no link, no hidden name), by name and when each changed: of
-/// its first `MAX_ENTRIES` entries.
-fn markdown_in(dir: &Path) -> Vec<(String, u64)> {
+/// its first `most` entries.
+fn markdown_in(dir: &Path, most: usize) -> Vec<(String, u64)> {
     let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
     let file = |entry: fs::DirEntry| {
         let name = entry.file_name().into_string().ok()?;
@@ -411,7 +492,7 @@ fn markdown_in(dir: &Path) -> Vec<(String, u64)> {
         let plain = meta.is_file() && !name.starts_with('.') && projects::md_stem(&name).is_some();
         plain.then(|| (name, ms(&meta)))
     };
-    entries.flatten().take(MAX_ENTRIES).filter_map(file).collect()
+    entries.flatten().take(most).filter_map(file).collect()
 }
 
 /// When it last changed, ms since 1970 (0 if unknown).
@@ -475,5 +556,29 @@ mod tests {
         fs::create_dir(dir.join("odd")).unwrap();
         fs::write(dir.join("odd/areas"), "").unwrap();
         assert!(set_up(&dir.join("odd"), false).is_err_and(|why| why.contains("areas")));
+    }
+
+    #[test]
+    fn an_idea_gets_a_page_of_its_own_and_is_listed_once_it_has_words() {
+        let scratch = Scratch::dir(&format!("ottospace-ideas-{}", std::process::id()));
+        let dir: &Path = scratch.as_ref();
+        assert_eq!(ideas(dir), None, "no folder yet");
+        // 14:32 in a zone 8 h behind.
+        let page = || new_page(dir, 1_798_151_523_000, -8 * 3600).unwrap();
+        let ((first, stamp), (second, _)) = (page(), page());
+        assert!(first.ends_with("/raw/ideas/2026-12-24-1432.md") && second.ends_with("/2026-12-24-1432-2.md"));
+        assert!(stamp.is_some_and(|[_, size, _]| size == 0));
+        let (at, none) = ideas(dir).unwrap();
+        assert!(first.starts_with(&at) && none.is_empty(), "no words yet");
+        fs::write(&first, "\n# A quieter city\nfewer beams").unwrap();
+        let listed = ideas(dir).unwrap().1;
+        assert_eq!((listed.len(), listed[0].title.as_str(), &listed[0].path), (1, "A quieter city", &first));
+        // A long page keeps its row.
+        fs::write(&first, format!("A quieter city\n{}", "x".repeat(MAX_NOTE_BYTES as usize))).unwrap();
+        assert_eq!(ideas(dir).unwrap().1[0].title, "A quieter city");
+        // Only one with no words goes.
+        fs::write(&second, "\n").unwrap();
+        [&first, &second].iter().for_each(|path| drop_empty(Path::new(path)));
+        assert!(Path::new(&first).exists() && !Path::new(&second).exists());
     }
 }

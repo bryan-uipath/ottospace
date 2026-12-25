@@ -53,7 +53,7 @@ placed }`. `ordered()` is the rule: each placed path that is listed, in `placed`
 rest by `modified` (newest first), title, path. `title_of`, `note_of` and `due` are pure and
 tested; the shell's `projects.rs` only lists the folder and reads notes.
 
-`Action::SetProjects { on, listed, areas }` (the shell's): whether there is a notes folder, and a read. With `on`
+`Action::SetProjects { on, listed, areas, ideas }` (the shell's): whether there is a notes folder, and a read. With `on`
 false the section closes, as the Calendar's does without a feed. `Section::Projects` sits under
 Repos; its `ListRow::ProjectEntry(path)`. Neither `layout.json` nor the state keeps it open across
 a build without it.
