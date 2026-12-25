@@ -35634,7 +35634,7 @@ done
     assert!(page("tea-timer").contains("once you keep it"), "the starter, until Keep");
     otto.user_key("cmd-enter");
     otto.wait_for("the app kept, and called as its page is", |o| {
-        let titles = o.drawn()["titles"].to_string();
+        let titles = o.call(json!({"cmd": "state"}))["titles"].to_string();
         (page("tea-timer").contains("3:00") && titles.contains("Tea timer")).then_some(())
     });
 
@@ -35646,6 +35646,8 @@ done
         (page("wheel").as_str(), std::fs::read_to_string(&file).unwrap().as_str()),
         ("<title>Wheel</title><p>hi", "<title>Wheel</title><p>hi")
     );
+    // Out of Design: nothing is typed.
+    otto.user_key("escape");
     otto.call(json!({"cmd": "section", "section": "apps"}));
     let bring = otto.wait_for("the section again, at rest", |o| {
         let drawn = o.drawn();
