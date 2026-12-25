@@ -5328,7 +5328,7 @@ mod tests {
             assert!(git.status().is_ok_and(|s| s.success()), "git {args:?}");
         };
         let write = |name: &str, text: &str| fs::write(top.join(name), text).expect("a file");
-        let block = "fn made_up(seats: u32) -> u32 {\n    let sold = seats / 2;\n    let held = sold / 3;\n    seats - sold - held\n}\n";
+        let block = "fn made_up(seats: u32) -> u32 {\n    let sold = seats / 2;\n    let held_back = sold / 3;\n    seats - sold - held_back\n}\n";
         git(&["init", "-q", "-b", "main"]);
         write("from.rs", &format!("fn one() {{}}\n{block}"));
         write("to.rs", "fn two() {}\n");
