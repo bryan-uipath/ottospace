@@ -191,6 +191,8 @@ impl World {
             let path = format!(r"{};{git}{root}\System32", self.dir.0.join("bin").display());
             c.args(args).env_clear().env("PATH", path).env("SystemRoot", root).env("FAKE_ROLE", "claude");
             c.env("USERPROFILE", self.dir.0.join("nohome")).env("LOCALAPPDATA", self.dir.0.join("nohome"));
+            // As every user has: without it the temp folder is `USERPROFILE`, not made here.
+            c.env("TEMP", &self.dir.0);
         }
         c.env("OTTOSPACE_HOME", self.home()).env("OTTOSPACE_E2E", "1");
         c.env("FAKE_DIR", self.dir.0.join("fake")).env("FAKE_FIXTURES", self.dir.0.join("fixtures"));
