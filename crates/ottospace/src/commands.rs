@@ -474,8 +474,18 @@ impl Workspace {
             None => {
                 let places = goto.place_matches(query);
                 let folder = places.get(selected).is_some_and(|row| row.folder.is_some());
+                // A task done or dismissed: ↵ reads it, ⌘↵ takes it up again.
+                let row = places.get(selected);
+                let reads = row
+                    .is_some_and(|row| matches!(row.place, Place::Task(id) if self.model.past_session(id).is_some()));
+                let enter = match row.is_some_and(|row| row.past()) {
+                    true if reads => "read",
+                    true => "reopen",
+                    false => "open",
+                };
                 let keys = [
-                    (!places.is_empty()).then_some(("↵", "open")),
+                    row.map(|_| ("↵", enter)),
+                    reads.then_some(("⌘↵", "resume")),
                     folder.then_some(("⇥", "its files")),
                     self.model.goto_checkout().map(|_| ("⌘P", "files here")),
                 ];

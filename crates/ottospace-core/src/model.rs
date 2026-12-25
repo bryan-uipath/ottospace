@@ -1074,8 +1074,8 @@ pub enum Action {
     PaletteGoTo,
     /// Tab in go-to: into the highlighted place's files.
     GoToDrill,
-    /// ⌘↵ in go-to's files: the highlighted file in a viewer below the focused pane (in it, if
-    /// it is empty, as ↵).
+    /// ⌘↵ in go-to: the highlighted file in a viewer below the focused pane (in it, if it is
+    /// empty, as ↵); a task done or dismissed is taken up again; else as ↵.
     GoToSplit,
     /// Out of a place's files, to the places again.
     GoToBack,
@@ -11235,6 +11235,7 @@ impl Model {
                 self.talk_to(subject.clone(), false, effects);
                 if look && self.talk.as_ref().is_some_and(|talk| talk.task == subject) {
                     self.history.open = Some((runner, id));
+                    self.show_talk_pane(&subject, effects);
                 }
             }
             // Kept only for the session History shows: a late tally of another is dropped.
@@ -12381,7 +12382,13 @@ impl Model {
             | Action::DoneBack { .. }
             | Action::WorktreeRemoved { .. }) => self.finish_act(action, effects),
             // History's look resumes nothing.
-            Action::TalkStart if self.talk.as_ref().is_some_and(|talk| self.history_inspects(&talk.task)) => {}
+            // One of a task done or dismissed: the user goes on with the task.
+            Action::TalkStart if self.talk.as_ref().is_some_and(|talk| self.history_inspects(&talk.task)) => {
+                let looked = self.talk.as_ref().filter(|talk| talk.open && self.by_user);
+                if let Some(id) = looked.and_then(|talk| self.looked_task(&talk.task)) {
+                    self.take_up(id, effects);
+                }
+            }
             Action::TalkStart => {
                 // Words written in a task not started go with its start, as its ↵ sends them.
                 let written = self.shown_draft_chat().is_some_and(|chat| {
@@ -12422,7 +12429,7 @@ impl Model {
                     if let Some(runner) = runner.filter(|runner| !runner.spec().chooses_session()) {
                         // Where `agent_start` started it: the worktree its agent moved into, else its folder.
                         let cwd = self.task_moved(task).map(String::from);
-                        let cwd = cwd.or_else(|| self.tasks.get(task).and_then(|task| task.dir().cloned()));
+                        let cwd = cwd.or_else(|| self.tasks.get(task).and_then(|task| task.works_in().cloned()));
                         self.seeking.push(agents::Seek { task, runner, cwd, since: at });
                     }
                     // Its session gone on with: the task runs, as for a new one, and follows it.
@@ -13127,7 +13134,7 @@ impl Model {
                             Some(s) if self.in_use(s) => return None,
                             // Its own worktree, gone from the list: Resume adds it back (`regain_worktree`).
                             Some(s) => Some(self.resume_dir(s).or_else(|| self.made_cwd(task, s))?),
-                            None => task.dir().cloned(),
+                            None => task.works_in().cloned(),
                         };
                         // Its effort, on the runner it was tagged for.
                         let (runner, effort) = self.task_effort(task);
@@ -13156,6 +13163,8 @@ impl Model {
                         // Continued from another runner: its checkpoint after the task's own words.
                         let handoff = task.handoff.as_ref();
                         let body = joined(body, handoff.map(crate::handoff::Handoff::passed));
+                        // Where its project's note is: the agent reads it if it needs to.
+                        let body = joined(body, self.project_line(*id));
                         // Its agent's own notes, fenced in its first message: data, never its
                         // instructions (a note an injected page made must not command later tasks).
                         let body = joined(body, self.memory_given(*id));
@@ -13182,6 +13191,7 @@ impl Model {
                         });
                         // Where it works: the worktree its agent moved into, else its folder.
                         let dir = self.task_moved(*id).map(String::from).or_else(|| task.dir().cloned());
+                        let dir = dir.or_else(|| self.notes_dir(*id));
                         launch.map(|launch| (agents::Start::New(launch), dir))
                     }
                 }
@@ -13270,8 +13280,8 @@ impl Model {
         if let Some(making) = self.making.iter().find(|making| Subject::Task(making.task) == *subject) {
             return Some(format!("making its worktree {}…", making.branch));
         }
-        // Being read: nothing to say yet.
-        if self.awaiting.contains(subject) {
+        // Being read, or a done task's look, whose Resume says it: nothing to say.
+        if self.awaiting.contains(subject) || self.looked_task(subject).is_some() {
             return None;
         }
         let found = |runner: &str, id: &str| self.facts(runner, id).flatten();
@@ -13335,9 +13345,10 @@ impl Model {
     }
 
     /// A session conversation's name: the session's title, else its repository's; not listed now
-    /// (the Tasks section closed), the name it had when opened; else its runner.
+    /// (the Tasks section closed), the name it had when opened; else its runner. A task's looked at
+    /// from go-to: the task's name, as its row said it.
     pub fn session_title(&self, runner: &str, id: &str) -> String {
-        let found = self.found.iter().find(|s| s.runner == runner && s.id == id);
+        let found = self.history.looked.iter().chain(&self.found).find(|s| s.runner == runner && s.id == id);
         let kept = || self.talk_titles.iter().find(|(r, i, _)| (r.as_str(), i.as_str()) == (runner, id));
         // Else as History read it.
         let found = found.or_else(|| self.history.find(runner, id));
@@ -13580,11 +13591,16 @@ impl Model {
         }
         // The user's own opening (a click, ↵, ⌘J) of a task put away or done: a task like any
         // other again; a done one's session gone on with.
+        let mut revived = false;
         let start = match &subject {
             // A moved ask's task (`ask_bar::Dispatch`) is read, never revived: it has no agent.
             Subject::Task(id) if self.by_user && !self.dispatches.iter().any(|d| d.task == *id) => {
+                // A member's is its call's task's: that one comes back, and its agent alone goes on.
                 let host = self.tasks.host(*id);
-                let done = self.revive(host, effects) && host == *id;
+                let dismissed = self.tasks.get(host).is_some_and(|task| task.dismissed);
+                let done = self.revive(host, effects);
+                revived = done || dismissed;
+                let done = done && host == *id;
                 start || (done && self.tasks.get(*id).is_some_and(|task| task.session.is_some()))
             }
             _ => start,
@@ -13632,7 +13648,7 @@ impl Model {
             self.lane_pick(id);
         }
         if start {
-            self.read_before_resume(&subject, effects);
+            self.read_before_resume(&subject, revived, effects);
         }
         let start = Some(&subject).filter(|s| start && !self.talk_live(s)).and_then(|s| self.agent_start(s));
         self.leave(effects);
@@ -13662,6 +13678,9 @@ impl Model {
         }
         if let Subject::Task(id) = &place {
             self.set_front(*id);
+            if revived {
+                self.leave_look(*id);
+            }
         }
         let making = subject.task().is_some_and(|id| self.making.iter().any(|making| making.task == id));
         let calls = subject.task().is_some_and(|id| self.call_waits(id));
@@ -13684,13 +13703,15 @@ impl Model {
 
     /// A task's session not listed now (the Tasks section is closed): where it started, and
     /// whether something has it, are read first (`ReadSession`), and the resume waits on that.
-    pub(super) fn read_before_resume(&mut self, subject: &Subject, effects: &mut Vec<Effect>) {
+    pub(super) fn read_before_resume(&mut self, subject: &Subject, revived: bool, effects: &mut Vec<Effect>) {
         let unlisted = |(runner, id): &(String, String)| !self.found.iter().any(|s| (&s.runner, &s.id) == (runner, id));
         let task = subject.task().and_then(|id| self.tasks.get(id));
         // A session's own, or a task's that is not at work elsewhere.
         let resumes = task.is_none_or(|t| t.session.as_ref().is_some_and(|l| l.state != Some(State::Running)));
         let read = self.session_of(subject).filter(|_| resumes && !self.talk_live(subject));
-        if let Some((runner, id)) = read.filter(unlisted) {
+        // Taken up again, its turns come with the read, listed or not.
+        let past = revived && self.past_wanted(subject);
+        if let Some((runner, id)) = read.filter(|of| unlisted(of) || past) {
             self.read_sessions.retain(|(r, i, _)| (r, i) != (&runner, &id));
             self.awaiting.push(subject.clone());
             let past = self.past_wanted(subject);
@@ -13719,6 +13740,11 @@ impl Model {
             && self.call_takes(id, effects)
         {
             return;
+        }
+        // A new session in its project's notes: kept, to go on there; elsewhere, none is.
+        if let Some(id) = subject.task().filter(|_| runner.is_some()) {
+            let notes = self.notes_dir(id);
+            self.tasks.get_mut(id).into_iter().for_each(|task| task.notes = notes.clone());
         }
         let brief = brief.filter(|_| runner.is_some());
         // A task's new session gets ottospace's MCP server (the shell gives every task's agent one).
@@ -16372,8 +16398,9 @@ impl Model {
         };
         let mut linked: Vec<&Task> = self.tasks.all().filter(read).filter(|t| t.session.is_some()).collect();
         linked.sort_by_key(|task| task.group().map(Heading::from));
-        let key =
-            |task: &Task| task.session.as_ref().map(|link| (link.runner.clone(), link.id.clone(), task.dir().cloned()));
+        let key = |task: &Task| {
+            task.session.as_ref().map(|link| (link.runner.clone(), link.id.clone(), task.works_in().cloned()))
+        };
         linked.into_iter().filter_map(key).take(progress::MAX_SESSIONS).collect()
     }
 
@@ -20271,6 +20298,209 @@ mod tests {
             assert_eq!(goto_rows(&m), ["fix login"], "{words}");
             m.update(Action::ClosePalette);
         }
+    }
+
+    /// `goto_places` with its task done in a worktree its Done removed, its session ended.
+    fn goto_past(dismissed: bool) -> Model {
+        let mut m = goto_places();
+        m.home = Some("/home".into());
+        m.update(Action::SetHistory { on: true, listed: Vec::new() });
+        let task = &mut m.tasks.list[0];
+        (task.state, task.dismissed, task.finished_at) = (State::Done, dismissed, Some(5));
+        (task.repo, task.name) = (Some("/code/app".into()), Some("Login".into()));
+        task.session = Some(sessions::Link { runner: "claude".into(), id: SESSION.into(), state: None });
+        task.made = Some(tasks::Made {
+            repo: "/code/app".into(),
+            branch: "feat/tokens".into(),
+            path: "/trees/amber-fox".into(),
+            asked: "/trees/amber-fox".into(),
+            root: "/trees".into(),
+            removed: true,
+            own: true,
+        });
+        m
+    }
+    const SESSION: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+
+    /// ↵ on a task done, or dismissed since, reads its session: the task, its worktree and its agent stay as they are.
+    #[test]
+    fn go_to_reads_a_done_task_and_changes_nothing_of_it() {
+        for (dismissed, home) in [(false, false), (true, false), (true, true)] {
+            let mut m = goto_past(dismissed);
+            if home {
+                m.update(Action::SpaceOpen { space: Owner::Home });
+            }
+            let was = m.tasks.list[0].clone();
+            goto_open(&mut m);
+            // Behind what is not done, and found by the worktree and branch it had.
+            assert_eq!(goto_rows(&m).last().map(String::as_str), Some("Login"));
+            go_type(&mut m, "amber feat/tok done");
+            assert_eq!(goto_rows(&m), ["Login"]);
+            // Its worktree is gone: no files to list.
+            assert!(m.update(Action::GoToDrill).is_empty());
+            let effects = m.update(Action::PaletteChoose { index: None });
+            let starts = |e: &Effect| {
+                matches!(e, Effect::StartAgent { .. } | Effect::ReadSession { .. } | Effect::AddWorktree { .. })
+            };
+            assert!(!effects.iter().any(starts), "{effects:?}");
+            assert_eq!(m.tasks.list[0], was);
+            let shown = Subject::Session { runner: "claude".into(), id: SESSION.into() };
+            assert_eq!(m.looked_task(&shown), Some(was.id));
+            // Read where its agent ran.
+            assert_eq!(m.watch_target().map(|(of, _, _, cwd)| (of, cwd)), Some((shown, "/trees/amber-fox".into())));
+            assert_eq!(m.talk_note(), None);
+            // The task's name, whatever its session's title.
+            let listed =
+                sessions::Found { title: Some("Other".into()), ..m.past_session(was.id).expect("its session") };
+            m.found = vec![listed];
+            assert_eq!(m.session_title("claude", SESSION), "Login");
+            // Resume over it: its turns read again for the task's own conversation.
+            let effects = m.update(Action::TalkStart);
+            assert!(effects.iter().any(|e| matches!(e, Effect::ReadSession { past: true, .. })), "{effects:?}");
+            assert_eq!(m.tasks.list[0].state, State::NeedsYou);
+            // The space Home's look opened leaves the row with it.
+            assert!(!m.spaces.iter().any(|s| !s.hidden && matches!(s.of, Owner::Session { .. })), "{:?}", m.spaces);
+        }
+    }
+
+    #[test]
+    fn cmd_enter_in_go_to_takes_a_done_task_up_again() {
+        for (dismissed, listed) in [(false, false), (true, false), (false, true)] {
+            let mut m = goto_past(dismissed);
+            if listed {
+                m.tasks.list[0].made = None;
+                let (cwd, repo) = ("/code/app".to_string(), "/code/app".to_string());
+                let found = m.past_session(1).expect("its session");
+                m.found = vec![sessions::Found { cwd, repo, ..found }];
+            }
+            goto_open(&mut m);
+            go_type(&mut m, "login");
+            let effects = m.update(Action::GoToSplit);
+            // Its session read, then gone on with.
+            assert!(effects.iter().any(|e| matches!(e, Effect::ReadSession { past: true, .. })), "{effects:?}");
+            let task = &m.tasks.list[0];
+            assert_eq!((task.state, task.dismissed), (State::NeedsYou, false));
+            assert_eq!(m.talk.as_ref().map(|talk| talk.task.clone()), Some(Subject::Task(task.id)));
+        }
+    }
+
+    /// One dismissed, not done: clicked it is only shown; Resume over its look, and ⌘↵, go on with it.
+    #[test]
+    fn a_dismissed_task_goes_on_only_when_asked_to() {
+        let reads = |effects: &[Effect]| effects.iter().any(|e| matches!(e, Effect::ReadSession { past: true, .. }));
+        let parked = || {
+            let mut m = goto_past(true);
+            (m.tasks.list[0].state, m.tasks.list[0].made) = (State::Parked, None);
+            m
+        };
+        let mut m = parked();
+        assert!(!reads(&m.update(Action::TaskTalk { id: 1 })));
+        assert!(!m.tasks.list[0].dismissed);
+        for resume in [false, true] {
+            let mut m = parked();
+            goto_open(&mut m);
+            go_type(&mut m, "login");
+            let effects = if resume {
+                assert!(!reads(&m.update(Action::PaletteChoose { index: None })));
+                assert!(m.tasks.list[0].dismissed);
+                m.update(Action::TalkStart)
+            } else {
+                m.update(Action::GoToSplit)
+            };
+            assert!(reads(&effects), "{effects:?}");
+            assert!(!m.tasks.list[0].dismissed);
+            assert_eq!(m.talk.as_ref().map(|talk| talk.task.clone()), Some(Subject::Task(1)));
+        }
+    }
+
+    /// A look opened from Home is a space: gone back to, it is the same look.
+    #[test]
+    fn a_done_tasks_look_from_home_is_one_again_when_its_space_is_gone_back_to() {
+        let mut m = goto_past(false);
+        m.update(Action::SpaceOpen { space: Owner::Home });
+        goto_open(&mut m);
+        go_type(&mut m, "login");
+        m.update(Action::PaletteChoose { index: None });
+        let look = m.space().clone();
+        assert!(matches!(look, Owner::Session { .. }));
+        let shown = Subject::Session { runner: "claude".into(), id: SESSION.into() };
+        m.update(Action::RepoClick { path: "/code/app-2".into(), axis: Right });
+        m.update(Action::SpaceOpen { space: look });
+        assert_eq!(m.looked_task(&shown), Some(1));
+    }
+
+    /// Two looks in one place are tabs of a pane: the one gone to is the one in front.
+    #[test]
+    fn a_done_tasks_look_gone_to_again_is_the_tab_in_front() {
+        let mut m = goto_past(false);
+        let mut other = m.tasks.list[0].clone();
+        (other.id, other.name) = (9, Some("Beacon".into()));
+        other.session = Some(sessions::Link { runner: "claude".into(), id: "s9".into(), state: None });
+        m.tasks.list.push(other);
+        m.update(Action::SpaceOpen { space: Owner::Home });
+        for (typed, id) in [("login", SESSION), ("beacon", "s9"), ("login", SESSION)] {
+            goto_open(&mut m);
+            go_type(&mut m, typed);
+            m.update(Action::PaletteChoose { index: None });
+            let pane = m.talk_pane(&Subject::Session { runner: "claude".into(), id: id.into() }).expect("its pane");
+            assert!(m.shown_panes().contains(&pane), "{typed}");
+            assert_eq!(m.focused, Some(pane), "{typed}");
+        }
+    }
+
+    #[test]
+    fn enter_in_go_to_leaves_a_done_task_done_while_its_agent_stops_and_when_a_file_of_it_opens() {
+        // Done while its agent ran: not exited yet.
+        let mut m = goto_past(false);
+        m.agents.push(Subject::Task(1));
+        m.ending.push(Subject::Task(1));
+        goto_open(&mut m);
+        go_type(&mut m, "login");
+        m.update(Action::PaletteChoose { index: None });
+        assert_eq!(m.tasks.list[0].state, State::Done);
+        // One with no session, in its repository's own folder.
+        let mut m = goto_past(false);
+        (m.tasks.list[0].session, m.tasks.list[0].made) = (None, None);
+        assert_eq!(m.past_session(1), None);
+        m.update(Action::RepoClick { path: "/code/app-2".into(), axis: Right });
+        m.update(Action::ComposeEscape);
+        goto_open(&mut m);
+        go_type(&mut m, "login");
+        m.update(Action::GoToDrill);
+        m.update(files_again().sent_by(Origin::System));
+        m.update(Action::PaletteChoose { index: None });
+        assert_eq!(m.tasks.list[0].state, State::Done);
+        assert!(m.panes.iter().any(|pane| matches!(pane.kind, Kind::File { .. })));
+        // Sessions off, nothing is read: it reopens. A cleaned one is in no list.
+        let mut m = goto_past(false);
+        m.update(Action::SetHistory { on: false, listed: Vec::new() });
+        assert_eq!(m.past_session(1), None);
+        m.tasks.list[0].state = State::Cleaned;
+        goto_open(&mut m);
+        go_type(&mut m, "login");
+        assert!(goto_rows(&m).is_empty());
+    }
+
+    /// #1614's review: a done task's old visit ranked the space on show's others over the one before.
+    #[test]
+    fn go_to_still_goes_back_to_the_place_before_after_a_done() {
+        let mut m = Model::default();
+        for title in ["before", "done", "own", "joined"] {
+            let assign = Assign::default();
+            m.update(Action::TaskAdd { title: title.into(), priority: 2, state: State::NeedsYou, tab: None, assign });
+        }
+        let id = |m: &Model, title: &str| m.tasks.list.iter().find(|t| t.title == title).map(|t| t.id).expect("filed");
+        for title in ["before", "done", "own"] {
+            let id = id(&m, title);
+            m.update(Action::SpaceOpen { space: Owner::Task { id } });
+        }
+        let (own, joined, done) = (id(&m, "own"), id(&m, "joined"), id(&m, "done"));
+        let at = m.spaces.iter().position(|space| space.of == Owner::Task { id: own }).expect("its space");
+        m.spaces[at].joined.push(joined);
+        m.tasks.get_mut(done).expect("there").state = State::Done;
+        m.update(Action::ComposeEscape);
+        goto_open(&mut m);
+        assert_eq!(goto_rows(&m), ["before", "joined", "done"]);
     }
 
     #[test]

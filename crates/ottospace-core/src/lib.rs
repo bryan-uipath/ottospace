@@ -142,6 +142,7 @@ pub mod vim_change;
 pub mod vim_edit;
 pub mod vim_object;
 pub mod vim_op;
+mod vim_places;
 pub mod web_steps;
 pub mod window_layout;
 pub mod workbook;

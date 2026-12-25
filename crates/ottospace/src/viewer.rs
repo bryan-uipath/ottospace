@@ -1800,11 +1800,12 @@ impl Workspace {
             }
         }
         m.row.set(self.model.viewer(id).map_or(0, |v| v.caret_row(buffer, caret.head)) as f32 * LINE);
-        // The caret's shape by vim's mode: a block, a line under it while an operator waits, else a
-        // bar; the change eases, at once at first.
+        // The caret's shape by vim's mode: a block, a line under it while an operator waits or in
+        // Replace, else a bar; the change eases, at once at first.
         let waits = self.model.viewer(id).and_then(|v| v.vim.as_ref()).is_some_and(|vim| vim.operating());
         let block = match self.model.viewer_mode(id) {
             _ if waits => 2.,
+            Some(Mode::Replace) => 2.,
             Some(mode) if mode != Mode::Insert => 1.,
             _ => 0.,
         };
@@ -2430,7 +2431,7 @@ impl Workspace {
         let pane = div().absolute().size_full().when(opacity == 1., |d| d.bg(rgb(theme::BACKGROUND)));
         // The input method talks to an editable viewer with the keyboard while no field has it.
         // Not in vim's Normal or Visual mode: there letters are commands, never text.
-        let typing = self.model.viewer_mode(id).is_none_or(|mode| mode == Mode::Insert);
+        let typing = self.model.viewer_mode(id).is_none_or(Mode::types);
         let ime = (self.model.keyboard_editor() == Some(id) && self.model.field().is_none() && typing).then(|| {
             let (focus, workspace) = (self.focus.clone(), cx.entity());
             canvas(
@@ -2559,7 +2560,7 @@ impl Workspace {
         let mode = self.model.viewer_mode(id)?;
         let colour = match mode {
             Mode::Normal => theme::MUTED,
-            Mode::Insert => theme::PRIMARY,
+            Mode::Insert | Mode::Replace => theme::PRIMARY,
             Mode::Visual | Mode::VisualLine => theme::VISUAL,
         };
         let search = self.model.viewer_search(id).map(|typed| {

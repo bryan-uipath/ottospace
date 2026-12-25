@@ -14,6 +14,7 @@ use crate::vim::MAX_COUNT;
 use crate::vim_change::Small;
 use crate::vim_object::Object;
 use crate::vim_op::{Op, Over};
+use crate::vim_places::{Place, Places, place};
 
 /// Who has the keys: Normal's commands, typing, or a selection grown by motions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -22,6 +23,8 @@ pub enum Mode {
     #[default]
     Normal,
     Insert,
+    /// `R`: what is typed takes the place of what is there.
+    Replace,
     Visual,
     VisualLine,
 }
@@ -31,11 +34,17 @@ impl Mode {
         matches!(self, Mode::Visual | Mode::VisualLine)
     }
 
+    /// What is typed is text: Insert and Replace.
+    pub fn types(self) -> bool {
+        matches!(self, Mode::Insert | Mode::Replace)
+    }
+
     /// Its word in the pane's foot.
     pub fn word(self) -> &'static str {
         match self {
             Mode::Normal => "NORMAL",
             Mode::Insert => "INSERT",
+            Mode::Replace => "REPLACE",
             Mode::Visual => "VISUAL",
             Mode::VisualLine => "V-LINE",
         }
@@ -93,8 +102,25 @@ pub enum Motion {
     /// `%`: the bracket that pairs with the one at the caret, or the line's next; with a count,
     /// that far into the file (`50%`).
     Pair,
+    /// `'a`, `` `a ``, `''`: a mark's line, or its very place. The view's, which gives it as `At`.
+    Mark {
+        name: char,
+        lines: bool,
+    },
+    At {
+        at: usize,
+        lines: bool,
+    },
     /// `H`, `M`, `L`: a line on show. The view's (`Viewer::seen`), which gives it as `12G`.
     Seen(Spot),
+}
+
+impl Motion {
+    /// ⌃O comes back from it.
+    pub(crate) fn jumps(self) -> bool {
+        use Motion::{At, Bottom, Mark, Pair, Paragraph, Seen, Top};
+        matches!(self, Top | Bottom | Pair | Paragraph { .. } | Seen(_) | Mark { .. } | At { .. })
+    }
 }
 
 /// A place in the view: `H M L` go to it, `zt zz zb` put the caret's line there.
@@ -105,7 +131,7 @@ pub enum Spot {
     Bottom,
 }
 
-/// Where Insert mode starts: `i`, `a`, `I`, `A`, `o`, `O`.
+/// Where Insert mode starts: `i`, `a`, `I`, `A`, `o`, `O`, `gi`; `R`, Replace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Enter {
     Before,
@@ -114,6 +140,10 @@ pub enum Enter {
     LineEnd,
     Below,
     Above,
+    /// Where it last ended.
+    Last,
+    /// `R`: where the caret is, over what is there.
+    Over,
 }
 
 /// What one key did.
@@ -127,7 +157,11 @@ pub enum Command {
         motion: Motion,
         count: Option<u32>,
     },
-    Insert(Enter),
+    /// With a count, what is typed as many times.
+    Insert {
+        enter: Enter,
+        count: Option<u32>,
+    },
     /// `v`, `V`.
     Visual {
         line: bool,
@@ -185,6 +219,13 @@ pub enum Command {
     OtherEnd,
     /// `gv`: Visual's last selection again.
     Reselect,
+    /// `ma`: the caret's place, by name.
+    Mark(char),
+    /// ⌃O, ⌃I: to where the caret jumped from, or on again.
+    Jump {
+        back: bool,
+        count: Option<u32>,
+    },
     /// `gm`: a comment on the caret's line, or Visual's.
     Comment,
     /// `gs`: the file's breadcrumbs, by keys.
@@ -205,7 +246,7 @@ impl Command {
     pub fn changes(&self) -> bool {
         match self {
             Command::Operate { op, .. } => *op != Op::Yank,
-            Command::Insert(_) | Command::Put { .. } | Command::Small { .. } => true,
+            Command::Insert { .. } | Command::Put { .. } | Command::Small { .. } => true,
             _ => false,
         }
     }
@@ -217,8 +258,13 @@ impl Command {
 
     /// `3.`: three in place of the count it had.
     pub fn recount(&mut self, to: Option<u32>) {
-        if let (Command::Operate { count, .. } | Command::Put { count, .. } | Command::Small { count, .. }, Some(_)) =
-            (self, to)
+        if let (
+            Command::Operate { count, .. }
+            | Command::Put { count, .. }
+            | Command::Small { count, .. }
+            | Command::Insert { count, .. },
+            Some(_),
+        ) = (self, to)
         {
             *count = to;
         }
@@ -239,7 +285,8 @@ pub struct Vim {
     bracket: Option<bool>,
     /// `z` typed: `a`, `M` or `R` folds; `t`, `z` or `b` scrolls.
     z: bool,
-    /// `f`, `F`, `t` or `T` typed: the next key is the character it goes to (`r`: that it puts).
+    /// `f`, `F`, `t` or `T` typed: the next key is the character it goes to (`r`: that it puts; `m`, `'`,
+    /// `` ` ``: a mark's name).
     find: Option<char>,
     /// The last of those and its character, for `;` and `,`.
     found: Option<(char, char)>,
@@ -251,6 +298,12 @@ pub struct Vim {
     pub(crate) selected: Option<Selected>,
     /// The undo step an edit moved it from, and as it was there: back there, so is it.
     unmoved: Option<(u64, Selected)>,
+    pub(crate) places: Places,
+    /// Replace: what each character typed took the place of (at a line's end, nothing), and where the
+    /// last of them ends: ⌫ there puts it back.
+    pub(crate) replaced: (usize, Vec<String>),
+    /// What an input method composes began over text (an accent, its letter): it takes no more.
+    pub(crate) composes_over: bool,
 }
 
 /// A selection by the line and byte in it of each end (anchor, head), as vim's marks: an edit moves its
@@ -258,7 +311,7 @@ pub struct Vim {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Selected {
     pub(crate) mode: Mode,
-    pub(crate) ends: [[usize; 2]; 2],
+    pub(crate) ends: [Place; 2],
     pub(crate) goal: Option<usize>,
 }
 
@@ -449,6 +502,15 @@ impl Vim {
             if by == 'r' {
                 return Command::Small { small: Small::Replace(to), count };
             }
+            if matches!(by, 'm' | '\'' | '`') {
+                return match to {
+                    'a'..='z' | '\'' | '`' if by == 'm' => Command::Mark(to),
+                    'a'..='z' | '\'' | '`' => {
+                        Command::Move { motion: Motion::Mark { name: to, lines: by == '\'' }, count: None }
+                    }
+                    _ => Command::Unbound,
+                };
+            }
             self.found = Some((by, to));
             return Command::Move { motion: find_by(by, to, false), count };
         }
@@ -494,7 +556,7 @@ impl Vim {
                 self.bracket = Some(key == "]");
                 return Command::Pending;
             }
-            (_, "f" | "F" | "t" | "T") if !self.g => {
+            (_, "f" | "F" | "t" | "T" | "m" | "'" | "`") if !self.g => {
                 self.find = key.chars().next();
                 return Command::Pending;
             }
@@ -520,6 +582,7 @@ impl Vim {
             "m" if g => return Command::Comment,
             "s" if g => return Command::Crumbs,
             "v" if g => return Command::Reselect,
+            "i" if g => return Command::Insert { enter: Enter::Last, count },
             _ if g => return Command::Unbound,
             "h" | "left" | "backspace" => Motion::Left,
             "l" | "right" | " " | "space" => Motion::Right,
@@ -547,15 +610,17 @@ impl Vim {
             "H" => Motion::Seen(Spot::Top),
             "M" => Motion::Seen(Spot::Middle),
             "L" => Motion::Seen(Spot::Bottom),
+            "ctrl-o" | "ctrl-i" => return Command::Jump { back: key == "ctrl-o", count },
             "*" | "#" => return Command::Star { forward: key == "*", count },
             "G" => Motion::Bottom,
             "%" => Motion::Pair,
-            "i" => return Command::Insert(Enter::Before),
-            "a" => return Command::Insert(Enter::After),
-            "I" => return Command::Insert(Enter::LineFirst),
-            "A" => return Command::Insert(Enter::LineEnd),
-            "o" => return Command::Insert(Enter::Below),
-            "O" => return Command::Insert(Enter::Above),
+            "i" => return Command::Insert { enter: Enter::Before, count },
+            "a" => return Command::Insert { enter: Enter::After, count },
+            "I" => return Command::Insert { enter: Enter::LineFirst, count },
+            "A" => return Command::Insert { enter: Enter::LineEnd, count },
+            "o" => return Command::Insert { enter: Enter::Below, count },
+            "O" => return Command::Insert { enter: Enter::Above, count },
+            "R" => return Command::Insert { enter: Enter::Over, count },
             "v" | "V" => return Command::Visual { line: key == "V" },
             "n" | "N" => {
                 let Some((text, whole, forward)) = self.last.clone() else { return Command::Unbound };
@@ -599,14 +664,14 @@ impl Vim {
 
     /// `caret`'s selection is Visual's last, in the mode it is or was in.
     pub(crate) fn selects(&mut self, buffer: &Buffer, caret: &Caret) {
-        let end = |at: usize| [buffer.line_of(at), at - buffer.line_start(buffer.line_of(at))];
         let mode = Some(self.mode).filter(|mode| mode.visual()).or(self.selected.map(|last| last.mode));
-        let ends = [end(caret.anchor), end(caret.head)];
+        let ends = [caret.anchor, caret.head].map(|at| place(buffer, at));
         self.selected = Some(Selected { mode: mode.unwrap_or(Mode::Visual), ends, goal: caret.goal });
     }
 
     /// Its text's lines moved, from one undo step to another (`steps`): the last selection's with them.
-    pub(crate) fn selection_moved(&mut self, splices: &[Splice], [from, to]: [u64; 2]) {
+    pub(crate) fn lines_moved(&mut self, splices: &[Splice], [from, to]: [u64; 2]) {
+        self.places.moved(splices);
         let Some(was) = self.selected else { return };
         if let Some((_, back)) = self.unmoved.filter(|(step, _)| *step == to && from != to) {
             self.selected = Some(back);
@@ -732,7 +797,9 @@ pub fn moved(
             after.map_or(start + buffer.line(line).len(), |(i, _)| at + i)
         }
         // The view's (`Wraps::stepped`, `Viewer::seen`).
-        Motion::RowDown | Motion::RowUp | Motion::Seen(_) => return (at, goal),
+        Motion::RowDown | Motion::RowUp | Motion::Seen(_) | Motion::Mark { .. } => return (at, goal),
+        Motion::At { at, lines: true } => first_non_blank(buffer, buffer.line_of(at)),
+        Motion::At { at, .. } => at,
         Motion::Down | Motion::Up => {
             let want = goal.unwrap_or(column);
             let to =
@@ -1075,7 +1142,7 @@ mod tests {
         assert_eq!(vim.press("j"), Command::Move { motion: Motion::Down, count: Some(3) });
         assert_eq!(vim.press("0"), Command::Move { motion: Motion::LineStart, count: None }, "0 alone: no count");
         assert_eq!(press(&mut vim, &["5", "G"])[1], Command::Move { motion: Motion::Bottom, count: Some(5) });
-        assert_eq!(vim.press("o"), Command::Insert(Enter::Below));
+        assert_eq!(vim.press("o"), Command::Insert { enter: Enter::Below, count: None });
         assert_eq!(vim.press("V"), Command::Visual { line: true });
         // Esc drops a count; `g` then another key drops both.
         assert_eq!(press(&mut vim, &["4", "escape"]), [Command::Pending, Command::Cleared]);

@@ -45,7 +45,7 @@ terminals do not keep running. What is designed but not built: the
 | Sneak mode (⌘; or ⌘⌃G): a letter label on each of ottospace's own controls, and on the buttons and text fields of the focused app pane; typing it clicks the control, presses the app's button, or focuses its text field | Works today |
 | Scrolling over an app pane you are not in enters it (`APP`), as a click does, and that first scroll reaches the app | Verified on CI (`e2e-apps`): the wheel enters, the window comes up under the pointer and the canary receives the first scroll |
 | [Command palette](#command-palette) (⌘⇧P): every command of the menu bar by name, with its key; a Developer group | Works today |
-| [Go to](#go-to) (⌘P): a task by its name, number, prompt, repository, worktree, state or what its panes show; a workspace or a listed checkout; ⌘P again for the files of the checkout on show | Works today |
+| [Go to](#go-to) (⌘P): a task, done ones too, by its name, number, prompt, repository, worktree, state or what its panes show; a workspace or a listed checkout; ⌘P again for the files of the checkout on show | Works today |
 | [Accessibility inspector](#accessibility-inspector): a hosted app's accessibility tree in the right drawer's place, read-only | Works today |
 | [Zoom out](#zoom-out) (⌘⇧\\): every tab of the workspace on show as a tile on a grid, each a live miniature; arrows select, ↵ goes in, Esc goes back | Works today |
 | Marks (Mark Pane, Mark Tab, ⌘' and a letter): named ways back to a pane or a tab, kept in `~/.ottospace/marks.json` | Works today |
@@ -585,10 +585,16 @@ it: the agent gets no key while it is open, and when it closes the keyboard goes
 
 ## Go to
 
-⌘P, or View ▸ Go to Place or File…, opens on your tasks (those not done) and open workspaces, the
-one used last first and the one on show left out: ⌘P ↵ goes back to the one before. ↵ or a click
+⌘P, or View ▸ Go to Place or File…, opens on your tasks and open workspaces, the
+one used last first and the one on show left out: ⌘P ↵ goes back to the one before. The tasks done
+or dismissed follow, the last first. ↵ or a click
 goes there as the place's own row does: a task's conversation opens, a workspace opens, a
 checkout's Repos row is clicked.
+
+**Tasks done or dismissed.** ↵ reads the conversation, over what you have on show: the task stays
+done, its worktree gone, its agent stopped. ⌘↵, or Resume over the conversation, takes the task up
+again, as ↵ on its row in Tasks does: it needs you, its worktree is put back, its session goes on.
+One with no session here has nothing to read: ↵ reopens it.
 
 Type to find one. Each word is looked for everywhere, and every word must be found, in any order
 (`app login`), best first:
@@ -601,7 +607,7 @@ Type to find one. Each word is looked for everywhere, and every word must be fou
 5. its prompt, from the start of a word;
 6. the word's letters, in order but apart, in its name (`fxl`: fix-login).
 
-Among equals the one used last comes first; tasks that share the space on show, right after the space
+Among equals a task not done comes before one done, then the one used last; tasks that share the space on show, right after the space
 before it. Workspaces are found by name, folder and panes, and the
 checkouts the Repos section lists, once something is typed, by name, folder and branch.
 
@@ -1406,9 +1412,9 @@ else the first pane there showing a file or page. An agent's several summaries s
   `H M L` go to the top, middle and last line on show; `zt zz zb` scroll the caret's line there; ⌃D/⌃U half a page, ⌃F/⌃B a page. `*` and `#` go to
   the next place the word at the caret is, or the one before (then `n`/`N`). `gm`
   comments on the line, or the lines selected (on a comment, goes to it: there `r` answers, and `gm` again writes it again if not sent); `]n` / `[n` go to the next and previous comment (`2]n`: two on), where `r`, `x` and ⇥ are its thread's (below); `za` folds it, `zM` every one, `zR` opens them. `i a I A o O` type (Insert,
-  a bar), Esc back. `v` selects by characters, `V` by lines, both ends in it; Esc ends it. `/` or
+  a bar), Esc back; with a count, that many times (`3o`). `R` types over what is there (Replace, a line under the character), ⌫ putting it back. `v` selects by characters, `V` by lines, both ends in it; Esc ends it. `/` or
   `?` and ↵ search on or back, wrapping; `n`/`N` again. The mode at the pane's bottom right, the
-  search as typed beside it; in the state `vim.mode` (`normal`, `insert`, `visual`, `visual_line`)
+  search as typed beside it; in the state `vim.mode` (`normal`, `insert`, `replace`, `visual`, `visual_line`)
   and `vim.searching`, never its words, and `vim.operating`. ⌘ shortcuts (⌘S, ⌘Z, ⌘C, ⌘V, ⌘X) work in every mode;
   ⇧, a drag or ⌘A selects into Visual. `d`, `c` and `y` take a motion's
   text (`dw`, `c2e`, `y}`, `dt,`), `dd cc yy` lines, each with counts (`2d3w`); the caret is a line under its character
@@ -1418,8 +1424,10 @@ else the first pane there showing a file or page. An agent's several summaries s
   `$` or `l`. After `d c y`, or in Visual, `i` (inside) or `a` (around) and a name take a text object: `w W` (a word), `( [ { <` or `b B`
   (a bracket's text; outside any, the next), `"`, `'`, `` ` `` (a string on the line), `p` (a paragraph): `ciw`, `di(`, `yap`; in Visual again, more (`vipip`).
   `>` and `<` move lines by the file's indent (`>>`, `>ip`, `3>` in Visual); `r` and a character replaces, `~` turns the case, `J` joins lines. `gu`, `gU` and `g~` with a motion, an object or doubled (`gUiw`, `guu`) make text lower case, upper, or turn it (Visual: `u`, `U`); `gv` selects again what Visual last did.
+  ⌃O goes back to where the caret jumped from (`G`, `%`, a search, a comment, the breadcrumbs), ⌃I on again; `''` and ``` `` ``` to and fro. `m` and a letter marks
+  the place; `'a` goes to its line, `` `a `` to the very character, after an operator too (`d'a`). `gi` types where Insert last ended.
   `.` does the last change again, with what was typed in it (`ciw`, a word, Esc, then `.` on the next); a count takes the place of its own, and after an insert types it that many times.
-  All typed from Insert to Esc is one step for `u`, unless the caret moved. Sentences, tags, and counts before `i a o`: not yet.
+  All typed from Insert to Esc is one step for `u`, unless the caret moved. Sentences and tags: not yet.
 - ⌃G or **Edit** in its header, where you cannot type in place: a diff's after, or drawn markdown's
   source, beside it, to type into. A file the viewer cannot take (too large, not text): your editor
   (`$VISUAL`, else `$EDITOR`, else `vi`) on it in a terminal beside. Not on a picture.
@@ -2068,8 +2076,13 @@ Drag a row up to place it: placed ones come first under their heading, in your o
 the rest follow, most recently used first. An area is placed among the areas. Esc puts a drag back. The
 order and the open times are kept in `~/.ottospace/projects.json`, never in your notes.
 
+A task's agent is told where its project's note is, never the note's text; it reads the note when it
+needs it, and asks `workspace` for the project's other open tasks. A task with no repository or folder works in
+its project's folder (a lone `.md`: the top of the notes), which the box says as `its notes folder`: its agent may
+change those notes, under its usual permissions.
+
 ottospace makes the folders the notes lack (`projects`, `areas`, `resources`) and writes nothing else
-there. It reads only while the section, the week's focus editor or the new-task box is open (on opening, then every
+there. It reads once at the start, then only while the section, the week's focus editor or the new-task box is open (on opening, then every
 10 s), and once each time Tasks shows: no link is followed, hidden names
 are skipped, at most 500 projects and 500 areas, 200 entries a folder, and 256 KB of a note. The state's
 `projects_bar` gives each row's heading, kind and times, never a title or path; an opened note's viewer

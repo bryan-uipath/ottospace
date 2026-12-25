@@ -149,7 +149,7 @@ impl Model {
         };
         // Out of Insert a new selection (a drag, a double click) is Visual's, as many characters.
         let fresh = matches!(pointer, Pointer::Drag | Pointer::Down { shift: false, .. });
-        if let Some(vim) = view.vim.as_mut().filter(|vim| vim.mode != crate::vim_edit::Mode::Insert)
+        if let Some(vim) = view.vim.as_mut().filter(|vim| !vim.mode.types())
             && fresh
             && now.anchor != now.head
         {

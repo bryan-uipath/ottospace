@@ -1,5 +1,5 @@
 //! The Projects section in the shell: the notes folder's `projects` and `areas` read on a thread of
-//! its own while their names show (`tick_projects`), and the section's rows drawn. The one thing written is the folders the
+//! its own at the start and while their names show (`tick_projects`), and the section's rows drawn. The one thing written is the folders the
 //! notes must have (`set_up`); no link in `projects` or `areas` is followed, nor more read than the core's limits.
 //! What is listed, under which heading and in which order, is the core's.
 
@@ -24,12 +24,11 @@ use crate::{Mark, Tooltip, Workspace, config, cut_text, now_ms, rect, row_meta, 
 /// Where a row under a project starts: past its chevron.
 const UNDER: f32 = 26.;
 
-/// What the reader is asked: make what `dir` lacks, then read it if `read`.
+/// What the reader is asked: make what `dir` lacks, then read it.
 struct Ask {
     dir: PathBuf,
     /// ottospace's own folder (no `notes_dir`): made if it is not there.
     own: bool,
-    read: bool,
 }
 
 /// What one read of the folder found: its projects and areas, or why it could not be used.
@@ -63,9 +62,6 @@ impl Reader {
                     ask = newer;
                 }
                 let ready = set_up(&ask.dir, ask.own);
-                if !ask.read {
-                    continue;
-                }
                 let found = ready.map(|()| (read(&ask.dir.join("projects")), read(&ask.dir.join("areas"))));
                 if done.send(Read { dir: ask.dir, found }).is_err() {
                     return;
@@ -83,25 +79,24 @@ impl Workspace {
     pub(crate) fn tick_projects(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
         let notes = config::notes_dir();
         let dir = notes.as_ref().map(|(dir, _)| dir.clone());
-        if dir != self.projects.dir || dir.is_some() != self.model.projects.on {
+        let changed = dir != self.projects.dir || dir.is_some() != self.model.projects.on;
+        if changed {
             let set = Action::SetProjects { on: dir.is_some(), listed: Vec::new(), areas: Vec::new() };
             self.dispatch(set, Origin::System, window, cx);
             (self.projects.last, self.projects.dir, self.projects.trouble) = (None, dir.clone(), None);
-            if let Some((dir, own)) = notes.clone() {
-                let _ = self.projects.asks.send(Ask { dir, own, read: false });
-            }
         }
         // The week's focus editor and the new-task box list the projects too.
         let open = self.model.sidebar() == Some(Section::Projects)
             || self.model.focus_edit.is_some()
             || self.model.compose_line().is_some();
         let tasks = self.model.sidebar() == Some(Section::Tasks);
-        let opened = (open && !self.projects.open) || (tasks && !self.projects.tasks);
+        // At the start too: a task that starts before any list shows is told of its project.
+        let opened = changed || (open && !self.projects.open) || (tasks && !self.projects.tasks);
         (self.projects.open, self.projects.tasks) = (open, tasks);
         let now = now_ms();
         if let Some((dir, own)) = notes.filter(|_| projects::due(open || opened, opened, self.projects.last, now)) {
             self.projects.last = Some(now);
-            let _ = self.projects.asks.send(Ask { dir, own, read: true });
+            let _ = self.projects.asks.send(Ask { dir, own });
         }
         let reads: Vec<Read> = self.projects.reads.try_iter().collect();
         // A read of a folder the settings no longer name is dropped.
