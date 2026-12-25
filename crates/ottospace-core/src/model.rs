@@ -9168,7 +9168,9 @@ impl Model {
             // Only the shell's runner reports events (System); a client never does.
             // Only the shell's runner reports an agent's events (a user's is dropped: `chat_act`, `SessionRead`).
             Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
-            Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
+            Action::AgentStarted { .. } | Action::AgentEvents { .. } if origin == Origin::Socket => {
+                Some(chat::RUNNERS_ALONE)
+            }
             Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
             Action::SessionEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
             Action::SessionRead { past, .. } if origin != Origin::System && !past.is_empty() => {
@@ -21095,7 +21097,9 @@ mod tests {
                     }
                     Action::HistoryOpen { .. } => Some(crate::history::USERS_ALONE),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
-                    Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
+                    Action::AgentStarted { .. } | Action::AgentEvents { .. } if origin == Origin::Socket => {
+                        Some(chat::RUNNERS_ALONE)
+                    }
                     Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::SessionEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
                     Action::SessionRead { past, .. } if origin != Origin::System && !past.is_empty() => {
@@ -32275,7 +32279,9 @@ mod tests {
                     }
                     Action::HistoryOpen { .. } => Some(crate::history::USERS_ALONE),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
-                    Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
+                    Action::AgentStarted { .. } | Action::AgentEvents { .. } if origin == Origin::Socket => {
+                        Some(chat::RUNNERS_ALONE)
+                    }
                     Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::SessionEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
                     Action::SessionRead { past, .. } if origin != Origin::System && !past.is_empty() => {

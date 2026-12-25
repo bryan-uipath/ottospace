@@ -11740,6 +11740,19 @@ fn a_marked_tabs_terminal_takes_back_its_level() {
     assert_eq!(run.m.agent.chosen.values().collect::<Vec<_>>(), [&Level::Off]);
 }
 
+/// A client said the settings' agent started, and their line went from the notices. Only the runner
+/// says an agent started now (seed 10942, with the apps' makers).
+#[test]
+fn a_client_starts_no_agent() {
+    let session = Some("8f14e45f-ceea-467f-a8d3-0242ac130003".into());
+    replay(&[
+        Action::SettingsRead { text: "{".into(), written: false }.sent_by(Origin::User),
+        Action::SettingsDispatch { file: "/o/settings.json".into() }.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session, at: 61 }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
 /// A call began: its member's memory, kept by ottospace alone, is not in its task's file. The rule
 /// took that for a task that reads back changed (seed 15036).
 #[test]
@@ -13299,7 +13312,7 @@ fn a_permission_after_its_agent_exited_puts_up_no_card() {
         }
         .into(),
         Action::ComposeEnter.into(),
-        by(Origin::Socket, Action::AgentStarted { task: Subject::Task(1), session: None, at: 49 }),
+        by(Origin::System, Action::AgentStarted { task: Subject::Task(1), session: None, at: 49 }),
         by(
             Origin::System,
             Action::AgentEvents {
