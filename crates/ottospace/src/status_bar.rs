@@ -109,8 +109,8 @@ type Sample = (Usage, Vec<Heavy>, Vec<Heavy>);
 
 /// Samples the Mac's load (not in a test run: `system`) and weighs each agent's and terminal's
 /// processes (`roots`) on a thread of its own, and wakes the loop only when what the bar shows
-/// changed. Dropped, the thread ends at its next sample. It reads the power source too: macOS can
-/// take seconds to answer.
+/// changed, or the power source, read here too: macOS can take seconds to answer. Dropped, the
+/// thread ends at its next sample.
 pub struct UsageReader {
     reads: Receiver<Sample>,
     /// The power source and the battery's charge, sent when either changed; none in a test run.
@@ -137,13 +137,11 @@ impl UsageReader {
                     ottospace_mac::wake::nudge();
                 }
             };
-            // At once: until it comes, Auto holds nothing.
+            let mut sampler = ottospace_mac::usage::Sampler::default();
+            // The power source at once. The CPU's baseline: the first sample sent says it, so the
+            // segment does not widen after.
             if system {
                 read_power();
-            }
-            let mut sampler = ottospace_mac::usage::Sampler::default();
-            // The CPU's baseline: the first sample sent says it, so the segment does not widen after.
-            if system {
                 sampler.sample();
             }
             let mut shares = ottospace_mac::process::Shares::default();
