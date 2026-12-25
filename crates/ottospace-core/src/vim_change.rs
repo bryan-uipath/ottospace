@@ -7,7 +7,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::buffer::Buffer;
 use crate::caret;
 use crate::vim_edit::{blanks, last_line};
-use crate::vim_op::line_end;
+use crate::vim_op::{Op, line_end};
 
 /// `r` and its character, `~`, `J`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,28 +53,51 @@ pub fn small(buffer: &Buffer, at: usize, small: Small, count: u32, selected: Opt
             let (over, _) = ahead(buffer, at, count, true)?;
             Some(Changes { caret: at + to.len_utf8() * (count - 1), edits: vec![(over, to.to_string().repeat(count))] })
         }
-        (Small::Toggle, None) => {
+        // Visual's is an operator (`Op::Swap`).
+        (Small::Toggle, _) => {
             let (over, text) = ahead(buffer, at, count, false)?;
             let text: String = text.chars().map(toggled).collect();
             Some(Changes { caret: at + text.len(), edits: vec![(over, text)] })
         }
         // Line by line, the breaks kept.
-        (small, Some(over)) => {
+        (Small::Replace(to), Some(over)) => {
             let mut edits = Vec::new();
             for line in buffer.line_of(over.start)..=buffer.line_of(over.end) {
                 let part = over.start.max(buffer.line_start(line))..over.end.min(line_end(buffer, line));
                 if part.start < part.end {
                     let was = &buffer.text()[part.clone()];
-                    let text = match small {
-                        Small::Replace(to) => to.to_string().repeat(was.graphemes(true).count()),
-                        _ => was.chars().map(toggled).collect(),
-                    };
+                    let text = to.to_string().repeat(was.graphemes(true).count());
                     edits.push((part, text));
                 }
             }
             (!edits.is_empty()).then_some(Changes { edits, caret: over.start })
         }
     }
+}
+
+/// `over` in `op`'s case, line by line, what has it already left alone; the caret stays with `at`.
+pub fn case(buffer: &Buffer, over: Range<usize>, op: Op, at: usize) -> Changes {
+    let mut changes = Changes { edits: Vec::new(), caret: at };
+    for line in buffer.line_of(over.start)..=buffer.line_of(over.end) {
+        let part = over.start.max(buffer.line_start(line))..over.end.min(line_end(buffer, line));
+        let was = buffer.text().get(part.clone()).unwrap_or_default();
+        let cased = |c: char| match op {
+            Op::Lower => only(c.to_lowercase()).unwrap_or(c),
+            Op::Upper => only(c.to_uppercase()).unwrap_or(c),
+            _ => toggled(c),
+        };
+        let now: String = was.chars().map(cased).collect();
+        if now != was {
+            // A letter's other case may be of more bytes, or fewer.
+            if part.start < at {
+                let before = at.min(part.end) - part.start;
+                let after: usize = was[..before].chars().map(|c| cased(c).len_utf8()).sum();
+                changes.caret = changes.caret + after - before;
+            }
+            changes.edits.push((part, now));
+        }
+    }
+    changes
 }
 
 /// `count` characters from `at` on its line; fewer are left: those, or none if it needs `all`.
@@ -89,9 +112,11 @@ fn ahead(buffer: &Buffer, at: usize, count: usize, all: bool) -> Option<(Range<u
 
 /// `c` in its other case, where that is one character too.
 fn toggled(c: char) -> char {
-    let one = |mut to: Box<dyn Iterator<Item = char>>| to.next().filter(|_| to.next().is_none());
-    let to = if c.is_uppercase() { one(Box::new(c.to_lowercase())) } else { one(Box::new(c.to_uppercase())) };
-    to.unwrap_or(c)
+    if c.is_uppercase() { only(c.to_lowercase()) } else { only(c.to_uppercase()) }.unwrap_or(c)
+}
+
+fn only(mut to: impl Iterator<Item = char>) -> Option<char> {
+    to.next().filter(|_| to.next().is_none())
 }
 
 /// `count` lines from `line` on as one: each break and the indent after it a space, but for none
