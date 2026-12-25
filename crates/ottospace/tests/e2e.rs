@@ -35920,6 +35920,60 @@ fn the_projects_section_lists_a_made_up_folder_newest_first() {
     let _ = std::fs::remove_dir_all(&notes);
 }
 
+/// No notes of their own: the empty section says how to start, a name typed makes a project, and its
+/// note is typed in at once. The + offers the rest.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_projects_section_with_nothing_in_it_makes_a_first_project() {
+    let home =
+        user_folder("first-project", &json!({"repos": [], "restore_layout": false, "sessions": false}).to_string());
+    let otto = Otto::launch_with("first-project", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
+    let first = otto.control("projects-empty:project");
+    otto.control("projects-empty:idea");
+    otto.control("projects-empty:folder");
+    // A client's click types no name.
+    otto.click(at(first, 0.5, 0.5), 1);
+    assert!(otto.drawn()["state"]["mark_input"].is_null());
+    otto.user_click(at(first, 0.5, 0.5));
+    let reply = otto.user_key("O f f l i n e space s y n c");
+    assert_eq!((&reply["field"]["of"], &reply["field"]["text"]), (&json!("project"), &json!("")), "its name is hidden");
+    otto.user_key("enter");
+    let note = home.join("notes/projects/offline-sync/README.md");
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "# Offline sync\n\n");
+    let rows = otto.drawn()["projects_bar"]["rows"].clone();
+    assert_eq!((rows.as_array().unwrap().len(), &rows[0]["open"]), (1, &json!(true)), "{rows}");
+    // The keyboard is in the note, after its title.
+    otto.user_key("w h y");
+    otto.user_key("cmd-s");
+    let saved = || std::fs::read_to_string(&note).unwrap() == "# Offline sync\n\nwhy";
+    otto.wait_for("the note saved", |_| saved().then_some(()));
+    // The +: an area is made the same way; a folder is asked for.
+    // The note's opening closed the section, as a file's does.
+    let plus = |otto: &Otto| {
+        otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
+        // Drawn at one place twice: the section slides in, and the + is small.
+        let last = std::cell::Cell::new(None);
+        let p = otto.wait_for("the + at rest", |o| {
+            let now = o.control_opt("bar:add")?;
+            (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+        });
+        otto.user_click(p);
+        otto.drawn()["row_menu"].clone()
+    };
+    let menu = plus(&otto);
+    let labels: Vec<&Value> = menu["items"].as_array().unwrap().iter().map(|item| &item["label"]).collect();
+    assert_eq!(labels, ["New project", "New area", "New idea", "Notes folder…"]);
+    otto.user_key("down enter");
+    otto.user_key("C I enter");
+    assert!(home.join("notes/areas/ci/README.md").is_file());
+    plus(&otto);
+    otto.user_key("up enter");
+    assert_eq!(otto.drawn()["counts"]["folder_picks"], 1);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// ⌘⇧I: words typed right after it land on a page of the notes, saved with no ⌘S, and listed.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]

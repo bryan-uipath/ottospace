@@ -1,0 +1,18 @@
+# Projects with no notes yet: how to start. Then the +, a name typed, and the note it made.
+{"cmd":"split","kind":"empty"}
+{"section":"projects"}
+{"settle":800}
+{"shot":"empty"}
+{"click":"bar:add"}
+{"settle":300}
+{"shot":"plus"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":200}
+{"cmd":"key","keys":"O f f l i n e space s y n c","as":"user"}
+{"settle":300}
+{"shot":"name"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":500}
+{"cmd":"key","keys":"W h a t space c h a n g e s space f o r space p e o p l e .","as":"user"}
+{"settle":600}
+{"shot":"made"}
