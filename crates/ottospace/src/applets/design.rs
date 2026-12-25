@@ -26,7 +26,7 @@ use ottospace_core::{Action, Kind, Origin, PaneId, theme};
 
 use crate::child::{self, Lined};
 use crate::look::rgb;
-use crate::{Workspace, config, web};
+use crate::{Workspace, config, ui, web};
 
 /// The app's one file.
 const FILE: &str = "index.html";
@@ -35,7 +35,7 @@ const DRAFT: &str = "refs/ottospace/draft";
 /// The builder's model: the fastest of those tried that got each change right (`docs/ai/apps/plan.md`).
 const MODEL: &str = "sonnet";
 /// The bar's controls, each `design-<name>:<pane>`.
-const BAR: [&str; 5] = ["line", "undo", "before", "discard", "keep"];
+const BAR: [&str; 7] = ["comment", "whole", "line", "undo", "before", "discard", "keep"];
 /// How long one git command may take.
 const WITHIN: Duration = Duration::from_secs(20);
 /// How long a version may take to draw (`otto.ready`).
@@ -626,6 +626,23 @@ impl Workspace {
                 cx.notify();
             }
         };
+        // As a composer's: what the comment is about, taken off by a click.
+        let about = design.spot.as_ref().map(|spot| {
+            let tip = "What the comment is about · click: the whole app again";
+            let chip = ui::chip(spot.label.clone(), None).id(("design-whole", pane));
+            let drop = send(DesignAct::Whole);
+            chip.child(self.controls.mark(format!("design-whole:{pane}")))
+                .child(div().px(px(theme::SPACE_1)).text_color(rgb(theme::MUTED)).child("×"))
+                .cursor_pointer()
+                .tooltip(move |_, cx| cx.new(|_| crate::Tooltip(tip.into())).into())
+                .on_click(cx.listener(move |this, _, window, cx| drop(this, window, cx)))
+        });
+        let comment = self.icon_word(
+            format!("design-comment:{pane}"),
+            ("icons/comment.svg", "Comment on a part of the app"),
+            send(DesignAct::Comment),
+            cx,
+        );
         let typing = self.model.open_field().is_some_and(|(of, _)| of == "design");
         let typed = send(DesignAct::Type);
         let line = div()
@@ -659,6 +676,8 @@ impl Workspace {
             .flex_wrap()
             .items_center()
             .gap_1()
+            .child(comment.flex_none())
+            .children(about)
             .child(line)
             .child(word("undo", "Undo", "Take back the last comment · ⌘Z", DesignAct::Undo))
             .child(word(
@@ -699,7 +718,7 @@ impl Workspace {
         Some(serde_json::json!({
             "rects": rects,
             "pane": design.pane, "open": design.open, "steps": design.steps, "making": design.is_making(),
-            "waiting": design.waits(), "before": design.before, "loading": self.applets.designs.loading.contains_key(&design.pane),
+            "waiting": design.waits(), "before": design.before, "about": design.spot.is_some(), "loading": self.applets.designs.loading.contains_key(&design.pane),
         }))
     }
 }

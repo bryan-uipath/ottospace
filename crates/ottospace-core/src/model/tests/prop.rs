@@ -78,7 +78,7 @@ const DICTATE_IDS: &[&str] = &["d1", "d2", ""];
 /// Keys in a viewer: counts, moves, ⌃G, and others.
 const VIEWER_KEYS: &[&str] = &[
     "j", "k", "g", "G", "0", "1", "9", "escape", "ctrl-d", "ctrl-u", "space", "ctrl-g", "x", "]", "[", "c", "f", "V",
-    "d", "n",
+    "d", "n", "z", "a", "M", "alt-z",
 ];
 /// The editor's caret and editing keys in a viewer.
 const CARET_KEYS: &[&str] = &[
@@ -1860,8 +1860,11 @@ const MAKERS: &[Make] = &[
     |g| Action::WebTools { axis: g.axis() },
     |g| Action::WebAddressEdit { pane: g.pane() },
     |g| {
-        use crate::model::design::DesignAct::{Before, Discard, Keep, Toggle, Type, Undo};
-        Action::Design { pane: g.pane(), design: g.rng.pick(&[Toggle, Type, Before, Undo, Keep, Discard]) }
+        use crate::model::design::DesignAct::{Before, Comment, Discard, Keep, Toggle, Type, Undo, Whole};
+        Action::Design {
+            pane: g.pane(),
+            design: g.rng.pick(&[Toggle, Type, Comment, Whole, Before, Undo, Keep, Discard]),
+        }
     },
     |g| {
         use crate::model::design::DesignNews;

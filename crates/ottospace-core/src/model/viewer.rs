@@ -9,7 +9,7 @@ use crate::marks::MarkInput;
 use crate::review::{ARMED, Base};
 use crate::viewer::{self, Lines, Read, RoutineTabs, Shows, Viewer};
 use crate::vim::{self, Press};
-use crate::wraps::{Wrap, Wraps};
+use crate::wraps::Wrap;
 
 /// Why a client's report of what was read or drawn of a file is refused.
 pub(crate) const SHELLS_ALONE: &str = "only ottospace says what it read and drew of a file";
@@ -53,7 +53,7 @@ impl Model {
     /// True if `key` is the focused viewer's: a count, a move, or ⌃G. Else it is a shortcut's.
     pub fn viewer_takes(&self, key: &str) -> bool {
         let view = self.keyboard_viewer().and_then(|id| self.viewer(id));
-        if self.keyboard_viewer().is_some_and(|id| self.thread_takes(id, key)) {
+        if self.keyboard_viewer().is_some_and(|id| self.thread_takes(id, key) || self.wrap_turns(id, key)) {
             return true;
         }
         // Editable: letters are typed (`ViewerInput`); its keys, ⌃ moves, pages and ⌃G are its.
@@ -463,6 +463,9 @@ impl Model {
         if id == super::editor::DRAFT && matches!(key, "ctrl-g" | "cmd-s") {
             return self.editor_open(effects);
         }
+        if self.wrap_turns(id, key) {
+            return self.wrap_turn(id);
+        }
         let Some(view) = self.viewers.get_mut(&id) else { return };
         // Only `]c` again goes past the last change.
         if !matches!(key, "]" | "[" | "c") {
@@ -871,21 +874,11 @@ impl Model {
         let clear = self.viewer_clear(pane);
         // An edit is where the keys are: another view on the file stays where it is.
         let typed = self.keyboard_viewer() == Some(pane);
-        let Some((view, doc)) = self.view_doc(pane) else { return };
+        let Some((view, doc)) = self.view_doc(pane) else { return self.diff_wraps(pane, wraps, effects) };
         let (was, shown) = (view.top, view.top..view.top.saturating_add(view.page));
         let on = view.caret.as_ref().is_some_and(|caret| shown.contains(&view.caret_row(&doc.buffer, caret.head)));
         let follows = if edited { typed } else { on } || (view.page == 0 && size.is_some());
-        // Within a wrapped line, the text at the top stays there, not the row's number.
-        let within = match view.insets.at(view.top) {
-            Shown::Wrap { line, slice } => Some((line, view.wraps.start(line as usize, slice + 1))),
-            _ => None,
-        };
-        view.wraps = Wraps::new(wraps);
-        view.reopen(view.insets.clone().wrapping(view.wraps.rows()));
-        if let Some((line, from)) = within {
-            let top = view.insets.shown(line).saturating_add(view.wraps.row(line as usize, from));
-            view.top = view.most.map_or(top, |most| top.min(most));
-        }
+        view.rewrap(wraps);
         if let Some([most, page]) = size {
             (view.most, view.page, view.top) = (Some(most), page, view.top.min(most));
         }
@@ -895,6 +888,42 @@ impl Model {
         if view.top != was {
             effects.push(Effect::ViewerScroll { pane, top: view.top });
         }
+    }
+
+    /// As `viewer_wraps`, of a diff: the change gone to stays where it shows, else what is at the top.
+    fn diff_wraps(&mut self, pane: PaneId, wraps: Vec<Wrap>, effects: &mut Vec<Effect>) {
+        let diff = |view: &&mut Viewer| matches!(view.read, Read::Diff { .. });
+        let Some(view) = self.viewers.get_mut(&pane).filter(diff) else { return };
+        let (was, before, page) = (view.top, view.insets.clone(), view.page.max(viewer::CONTEXT));
+        // Just opened, its page is not known: it is led by the lines above it.
+        let on_show = |top: u32, row: u32| (top..=top.saturating_add(page)).contains(&row);
+        let change = view.change.filter(|at| on_show(was, before.shown(*at)));
+        view.rewrap(wraps);
+        // The file's first line stays at the top while the change is still on show.
+        if let Some(at) = change.filter(|at| was > 0 || !on_show(0, view.insets.shown(*at))) {
+            let top = before.holding(&view.insets, at, was);
+            view.top = view.most.map_or(top, |most| top.min(most));
+        }
+        if view.top != was {
+            effects.push(Effect::ViewerScroll { pane, top: view.top });
+        }
+    }
+
+    /// ⌥Z: every file and diff with its long lines wrapped, or not, until turned again.
+    fn wrap_turn(&mut self, pane: PaneId) {
+        self.wrap_turned = Some(self.viewer_columns(pane).is_none());
+    }
+
+    /// The setting as read: changed, it is what every view does now.
+    pub(super) fn wrap_set(&mut self, wrap: crate::settings::SoftWrap) {
+        if self.wrap != wrap {
+            (self.wrap, self.wrap_turned) = (wrap, None);
+        }
+    }
+
+    /// ⌥Z is viewer `pane`'s: its lines are drawn as rows, not a message's (those always wrap).
+    fn wrap_turns(&self, pane: PaneId, key: &str) -> bool {
+        key == "alt-z" && pane != super::editor::DRAFT && self.viewer(pane).is_some_and(Viewer::selectable)
     }
 
     /// A comment's field was typed in: on show again, had the view been scrolled off it.
@@ -942,6 +971,11 @@ impl Model {
             }
             // A diff's rows become the file's lines (no line changed now), or back: from the top.
             let (was, fresh) = view.take_read(read);
+            // Of a diff read again they stay until the shell breaks its rows anew, in this update: what is at
+            // the top is found by them.
+            if view.diff && (fresh || !matches!(view.read, Read::Diff { .. })) {
+                view.rewrap(Vec::new());
+            }
             if fresh {
                 view.top = 0;
             }
@@ -1098,7 +1132,7 @@ impl Model {
             }
             let less = view.insets.less();
             view.most = view.most.map(|most| most.saturating_add(less).saturating_sub(next.less()));
-            view.top = view.top.saturating_add(next.shown(held)).saturating_sub(view.insets.shown(held));
+            view.top = view.insets.holding(&next, held, view.top);
             view.top = view.most.map_or(view.top, |most| view.top.min(most));
             let was = std::mem::replace(&mut view.insets, next);
             effects.push(Effect::DiffFolded { pane, was, held });
@@ -1769,6 +1803,117 @@ mod tests {
             moved: vec![],
         };
         m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
+    }
+
+    /// Lines `lines` of `id` over `more` rows past their first each, as the shell says it.
+    fn wrap(m: &mut Model, id: PaneId, lines: &[u32], more: u32) -> Vec<Effect> {
+        let wrap = |line: &u32| Wrap { line: *line, starts: (1..=more).map(|n| n * 10).collect(), indent: 0 };
+        let wraps = lines.iter().map(wrap).collect();
+        m.update(Action::ViewerWraps { pane: id, wraps, size: None, edited: false }.sent_by(Origin::System))
+    }
+
+    /// A diff's long lines wrap: the change gone to stays where it shows, folded or not; read again, they
+    /// are broken again, what is at the top staying.
+    #[test]
+    fn a_diffs_long_lines_wrap_and_what_is_held_stays() {
+        let (mut m, id) = folding();
+        let at = |m: &Model| m.viewer(id).map(|view| (view.top, view.insets.shown(13) - view.top, view.most));
+        assert_eq!(at(&m), Some((10, 3, Some(40))));
+        // Three above the view, one on it before the change, one under it.
+        assert_eq!(wrap(&mut m, id, &[2, 11, 20], 2), [Effect::ViewerScroll { pane: id, top: 14 }]);
+        assert_eq!(at(&m), Some((14, 3, Some(46))));
+        // Lines 17 to 41 as one row: the rows line 20 takes go with them.
+        keys(&mut m, &["z", "a"]);
+        assert_eq!(at(&m), Some((14, 3, Some(20))));
+        keys(&mut m, &["z", "a"]);
+        assert_eq!(at(&m), Some((14, 3, Some(46))));
+        // Within a long line, no change on show: its same text stays at the top.
+        m.update(Action::ViewerScrolled { pane: id, top: 26, most: 46, page: 20 }.sent_by(Origin::System));
+        assert_eq!(m.viewer(id).map(|view| view.insets.at(26)), Some(Shown::Wrap { line: 20, slice: 1 }));
+        wrap(&mut m, id, &[20], 3);
+        assert_eq!(m.viewer(id).map(|view| view.insets.at(view.top)), Some(Shown::Wrap { line: 20, slice: 1 }));
+        // Read again, broken alike: nothing moves; with fewer rows above, the view goes with its text.
+        refold(&mut m, id, vec![]);
+        assert_eq!(wrap(&mut m, id, &[20], 3), []);
+        assert_eq!(m.viewer(id).map(|view| view.insets.at(view.top)), Some(Shown::Wrap { line: 20, slice: 1 }));
+        wrap(&mut m, id, &[2], 4);
+        m.update(Action::ViewerScrolled { pane: id, top: 34, most: 44, page: 10 }.sent_by(Origin::System));
+        refold(&mut m, id, vec![]);
+        assert_eq!(wrap(&mut m, id, &[], 0), [Effect::ViewerScroll { pane: id, top: 30 }]);
+    }
+
+    /// Many lines folded, few wrapped: the view's end moves by those, so the change near it stays.
+    #[test]
+    fn a_wrap_in_a_folded_diff_moves_its_end() {
+        let (mut m, id) = folding();
+        keys(&mut m, &["z", "M"]);
+        m.update(Action::ViewerScrolled { pane: id, top: 6, most: 9, page: 10 }.sent_by(Origin::System));
+        wrap(&mut m, id, &[12], 5);
+        assert_eq!(m.viewer(id).map(|view| (view.top, view.most)), Some((11, Some(14))));
+        // And lines a fold hides, not at all.
+        wrap(&mut m, id, &[20], 5);
+        assert_eq!(m.viewer(id).map(|view| (view.top, view.most)), Some((6, Some(9))));
+    }
+
+    /// Folded from within a long line's rows: the row it folds into is at the top.
+    #[test]
+    fn a_long_line_at_the_top_folds_to_its_fold() {
+        let (mut m, id) = folding();
+        wrap(&mut m, id, &[20], 9);
+        m.update(Action::ViewerScrolled { pane: id, top: 28, most: 59, page: 10 }.sent_by(Origin::System));
+        keys(&mut m, &["z", "a"]);
+        assert_eq!(m.viewer(id).map(|view| view.insets.at(view.top)), Some(Shown::Fold { first: 17, last: 41 }));
+    }
+
+    /// At the file's first line, it stays there unless the change would leave the page.
+    #[test]
+    fn a_change_near_the_first_line_stays_on_show() {
+        let (mut m, id) = folding();
+        m.update(Action::ViewerScrolled { pane: id, top: 0, most: 40, page: 20 }.sent_by(Origin::System));
+        wrap(&mut m, id, &[1], 5);
+        assert_eq!(m.viewer(id).map(|view| view.top), Some(0));
+        wrap(&mut m, id, &[1], 0);
+        wrap(&mut m, id, &[1], 12);
+        assert_eq!(m.viewer(id).map(|view| (view.top, view.insets.shown(13))), Some((12, 25)));
+    }
+
+    /// A diff just opened, not laid out yet: its first change is as far down as its lines' first rows put it.
+    #[test]
+    fn a_diff_opens_at_its_change_with_long_lines_above_it() {
+        let mut m = Model::default();
+        m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
+        let id = m.focused.unwrap_or_default();
+        refold(&mut m, id, vec![]);
+        wrap(&mut m, id, &[5, 11, 12], 4);
+        assert_eq!(m.viewer(id).map(|view| view.insets.shown(13) - view.top), Some(3));
+    }
+
+    /// ⌥Z turns wrapping in every file and diff, over the setting until it changes; a message's lines always
+    /// wrap, and a picture or drawn markdown has none.
+    #[test]
+    fn alt_z_turns_wrapping_everywhere() {
+        let (mut m, id) = folding();
+        let set = |m: &mut Model, text: &str| {
+            m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System))
+        };
+        let edge = Some(u32::MAX);
+        assert_eq!(m.viewer_columns(id), edge);
+        assert!(m.viewer_takes("alt-z"));
+        keys(&mut m, &["alt-z"]);
+        let other = id + 100;
+        assert_eq!([id, other, super::super::editor::DRAFT].map(|id| m.viewer_columns(id)), [None, None, edge]);
+        keys(&mut m, &["alt-z"]);
+        assert_eq!(m.viewer_columns(id), edge);
+        set(&mut m, r#"{"editor": {"wrap": 40}}"#);
+        assert_eq!(m.viewer_columns(id), Some(40), "the setting has the say again");
+        keys(&mut m, &["alt-z", "alt-z"]);
+        assert_eq!(m.viewer_columns(id), Some(40));
+        set(&mut m, r#"{"editor": {"wrap": false}}"#);
+        assert_eq!(m.viewer_columns(id), None);
+        keys(&mut m, &["alt-z"]);
+        assert_eq!(m.viewer_columns(id), edge, "off in the settings, on at the edge");
+        m.update(Action::ViewerRead { pane: id, path: "/r/a.rs".into(), read: Read::NoChange }.sent_by(Origin::System));
+        assert!(!m.viewer_takes("alt-z"), "no lines");
     }
 
     /// `za` folds the unchanged lines there, else the next ones; `zM`, `zR` and the header's button all. The
