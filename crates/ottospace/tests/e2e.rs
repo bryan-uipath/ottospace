@@ -21079,13 +21079,19 @@ fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
         std::fs::write(root.join("bobs-page.html"), "<title>bobs-title</title><p>38 queries").unwrap();
         let file = new(json!({"cmd": "open_file", "path": root.join("bobs-notes.txt")}));
         let page = new(json!({"cmd": "open_file", "path": root.join("bobs-page.html")}));
+        assert_eq!(by(&bob, json!({"cmd": "mark_add", "pane": file, "name": "bobs-mark"}))["ok"], true);
 
-        let state = by(&alice, json!({"cmd": "state"})).to_string();
-        for word in ["found-42", "bobs-notes", "bobs-page", "bobs-title"] {
-            assert_eq!(state.contains(word), shared, "{word} in alice's state");
+        // All that is let through, or missing where it is shared.
+        let mut wrong = Vec::new();
+        for (request, words) in [
+            (json!({"cmd": "state"}), &["found-42", "bobs-notes", "bobs-page", "bobs-mark"][..]),
+            (json!({"cmd": "workspace"}), &["bobs-notes"]),
+            (json!({"cmd": "marks"}), &["bobs-mark"]),
+        ] {
+            let told = by(&alice, request.clone()).to_string();
+            wrong
+                .extend(words.iter().filter(|word| told.contains(**word) != shared).map(|w| format!("{request}: {w}")));
         }
-        let view = by(&alice, json!({"cmd": "workspace"})).to_string();
-        assert_eq!(view.contains("bobs-notes"), shared, "{view}");
         let reads = [
             wait,
             json!({"cmd": "capture", "pane": terminal}),
@@ -21101,7 +21107,21 @@ fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
             assert!(shared || reply["error"].as_str().is_some_and(|why| why.contains("apart")), "{request}: {reply}");
         }
         if !shared {
+            // The last act on a task is another's, on the mediator's.
+            otto.call(json!({"cmd": "task_snooze", "id": 1, "seconds": 3600}));
             for request in [
+                json!({"cmd": "task_undo"}),
+                json!({"cmd": "mark_add", "pane": terminal, "name": "mine"}),
+                json!({"cmd": "mark_go", "name": "bobs-mark"}),
+                json!({"cmd": "mark_rename", "name": "bobs-mark", "to": "mine"}),
+                json!({"cmd": "mark_remove", "name": "bobs-mark"}),
+                json!({"cmd": "mark_add", "name": "on show"}),
+                json!({"cmd": "layout_undo"}),
+                json!({"cmd": "task_open", "id": 2}),
+                json!({"cmd": "task_pop"}),
+                json!({"cmd": "cycle_tab", "delta": 1}),
+                json!({"cmd": "leave"}),
+                json!({"cmd": "equalize"}),
                 json!({"cmd": "terminal_type", "pane": terminal, "text": "exit\n"}),
                 json!({"cmd": "type", "pane": terminal, "text": "exit\n"}),
                 json!({"cmd": "close", "pane": file}),
@@ -21120,13 +21140,18 @@ fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
                 json!({"cmd": "task_dismiss", "id": 1}),
             ] {
                 let reply = by(&alice, request.clone());
-                let why = reply["error"].as_str().unwrap_or_default().to_string();
-                assert!(why.contains("apart"), "{request}: {reply}");
+                if !reply["error"].as_str().is_some_and(|why| why.contains("apart")) {
+                    wrong.push(format!("{request}: {} {}", reply["ok"], reply["error"]));
+                }
             }
+            otto.call(json!({"cmd": "task_undo"}));
         }
+        assert_eq!(wrong, Vec::<String>::new(), "shared: {shared}");
         // The user's terminal is any agent's to read, and bob's are still bob's.
         otto.call(json!({"cmd": "split", "kind": "terminal", "axis": "right"}));
         let users = otto.call(json!({"cmd": "state"}))["state"]["focused"].as_u64().unwrap();
+        otto.call(json!({"cmd": "mark_add", "pane": users, "name": "users-mark"}));
+        assert!(by(&alice, json!({"cmd": "marks"})).to_string().contains("users-mark"));
         for (pass, pane) in [(&alice, users), (&bob, terminal)] {
             let reply = by(pass, json!({"cmd": "capture", "pane": pane}));
             assert_eq!(reply["ok"], true, "{reply}");
