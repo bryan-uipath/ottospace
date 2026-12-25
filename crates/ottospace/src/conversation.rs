@@ -24,11 +24,11 @@ use ottospace_core::activity::Station;
 use ottospace_core::agents::{self, Start};
 use ottospace_core::chat_page::{Picture, captured, pictures};
 use ottospace_core::links::Target;
-use ottospace_core::model::chat::{self, Key};
+use ottospace_core::model::chat::{self, CardId, Key};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::summary::{self, Row};
 use ottospace_core::talk::Subject;
-use ottospace_core::tasks::{Pasted, TaskId};
+use ottospace_core::tasks::{Pasted, State, TaskId};
 use ottospace_core::transcript::{By, Entry, Event, MAX_CARDS, Notice, Text, View, clean};
 use ottospace_core::{Action, Origin, compose, theme, working};
 
@@ -1021,7 +1021,7 @@ impl Workspace {
             self.model.kept_transcript(&subject).into_iter().for_each(|t| picture(&subject, t));
         }
         let subjects: Vec<Subject> = self.drawer.looks.keys().cloned().collect();
-        for subject in subjects.iter().chain(self.model.talk.as_ref().map(|talk| &talk.task)) {
+        for subject in subjects.iter().chain(&self.model.talk_lane()) {
             let Some(chat) = self.model.chat(subject) else { continue };
             let repo = self.repo_of(subject);
             let look = self.drawer.looks.entry(subject.clone()).or_default();
@@ -1151,11 +1151,22 @@ impl Workspace {
         }
     }
 
+    /// The page painted `card`, and shows: the one gate a key, a label and a client's test pass. Not one
+    /// that came since its last paint (as ⌃G's editor closed over it), nor another run's of the same ticket.
+    pub(crate) fn card_drawn(&self, card: &CardId) -> bool {
+        let footed = self.model.talk_lane().is_some_and(|lane| self.chat_page_footed(&lane));
+        footed && self.drawer.page.borrow().drawn_card() == Some(card)
+    }
+
+    /// The card on show the user saw: what a control's label or a client's test presses.
+    pub(crate) fn drawn_card(&self) -> Option<CardId> {
+        self.model.shown_chat()?.card_shown().filter(|card| self.card_drawn(card))
+    }
+
     /// A key while a native conversation has the keyboard. Only the user's: a client's key
     /// reaches nothing here, as in the terminal.
     pub(crate) fn chat_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
         let Some(chat) = self.model.shown_draft_chat() else { return };
-        let subject = chat.subject.clone();
         let (key, mods) = (&event.keystroke.key, crate::mods(event.keystroke.modifiers));
         // ↵ held on a question card: one answer, not the next tab's and Send's too.
         // Nor, on the `@` dropdown or the tag it just finished, the send of a tag alone.
@@ -1172,8 +1183,9 @@ impl Workspace {
         }
         // A shown suggestion's ⇥ or ⌥1–3 first (`suggestion_key`); else the key's own.
         // ↑ edits the last queued only where the page draws the composer (`queue_key`).
-        let footed = self.chat_page_footed(&subject);
-        let drawn = self.chat_page_draws(&subject);
+        let lane = self.model.talk_lane();
+        let footed = lane.as_ref().is_some_and(|lane| self.chat_page_footed(lane));
+        let drawn = lane.as_ref().is_some_and(|lane| self.chat_page_draws(lane));
         let queued = || self.model.queue_key(key, mods).filter(|_| footed);
         // The `@` dropdown's ↑ ↓ ↵ ⇥ Esc before all (`mention.rs`).
         let suggested = || self.model.suggestion_key(key, mods).filter(|_| drawn);
@@ -1183,12 +1195,13 @@ impl Workspace {
         let what = match what {
             Key::Act(action) if self.model.disabled(&action).is_some() => Key::Pass,
             // A card not drawn takes no answer: nobody saw what it asks. Esc still leaves, or stops the turn.
-            Key::Act(Action::TalkAsk { .. }) if key == "escape" && !self.chat_card_drawn(&subject) => {
-                Key::Act(Action::TalkEscape)
+            Key::Act(action) if action.card().is_some_and(|card| !self.card_drawn(card)) => {
+                if key == "escape" {
+                    Key::Act(Action::TalkEscape)
+                } else {
+                    Key::Swallow
+                }
             }
-            Key::Act(
-                Action::TalkAnswer { .. } | Action::TalkAsk { .. } | Action::TalkExpand { .. } | Action::TalkDenyNote,
-            ) if !self.chat_card_drawn(&subject) => Key::Swallow,
             // Nor is a draft with no page to show it written (`draft_unseen`); btw's column is drawn natively.
             Key::Newline | Key::Field if !drawn && !self.model.btw_typing() => Key::Swallow,
             what => what,
@@ -1224,6 +1237,10 @@ impl Workspace {
             _ => false,
         };
         let field = self.model.field().map(|(of, _)| of).filter(|_| writes);
+        // The city's card's words: once its page painted it.
+        if field == Some("card") && !self.city_card_drawn() {
+            return true;
+        }
         if self.box_unseen(action) || (field == Some("compose") && self.box_page_off()) {
             return true;
         }
@@ -1232,7 +1249,9 @@ impl Workspace {
             Action::Brief { does: ottospace_core::summary::Act::Take(_), .. } => true,
             _ => field == Some("talk"),
         };
-        drafts && self.model.shown_draft_chat().is_some_and(|chat| !self.chat_page_draws(&chat.subject))
+        drafts
+            && self.model.shown_draft_chat().is_some()
+            && !self.model.talk_lane().is_some_and(|lane| self.chat_page_draws(&lane))
     }
 
     /// The file call `id` read or wrote, opened beside: any folder, as the call named it. By its click or
@@ -1407,6 +1426,10 @@ impl Workspace {
     /// first is dropped. Closed, its rows are closed too: a row opened keeps a group open.
     pub(crate) fn toggle_group(&mut self, subject: &Subject, id: u64, cx: &mut Context<Self>) {
         crate::chat_trace::mark("toggle", || serde_json::json!({ "id": id }));
+        // A call's board: no transcript's row.
+        if id == ottospace_core::model::lanes::BOARD {
+            return self.toggle_row(subject, id, cx);
+        }
         // A kept Terminal-view one's: the transcript its page draws (`kept_transcript`).
         let Some(transcript) = self.model.kept_transcript(subject) else { return };
         let all = ottospace_core::transcript::drawn(transcript.items().collect());
@@ -1434,7 +1457,10 @@ impl Workspace {
         };
         let t = &chat.transcript;
         let key = crate::talk::key(subject);
-        let watching = |cx: &mut Context<Self>| (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
+        // A done task's look has its Resume before its file is read, too.
+        let looked = self.model.looked_task(subject).is_some();
+        let watching =
+            |cx: &mut Context<Self>| (looked || t.watched && !t.live).then(|| self.watch_banner(subject, cx));
         // Nothing to draw it in: why, in its place. Its agent runs on, and a request waits (`chat_key`).
         let held = self.chat_page_held().as_ref() == Some(subject);
         let notice = match (self.page_stop_at(None).filter(|_| held), self.web.off()) {
@@ -1530,7 +1556,7 @@ impl Workspace {
 
     /// Over a watched transcript: it is read-only, and Take over goes on with the session here
     /// once it is idle (the user's click: the same as on its row).
-    fn watch_banner(&self, subject: &Subject, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn watch_banner(&self, subject: &Subject, cx: &mut Context<Self>) -> Div {
         let banner = div()
             .px_3()
             .py_1()
@@ -1541,6 +1567,19 @@ impl Workspace {
             .border_color(rgb(theme::BORDER))
             .text_xs()
             .text_color(rgb(theme::MUTED));
+        // A done task's: the task is taken up again from here.
+        if let Some(id) = self.model.looked_task(subject) {
+            let resume = self.talk_button("chat-task-resume", "Resume", "Take the task up again: its agent goes on");
+            let resume = resume.on_click(cx.listener(move |this, _, window, cx| {
+                this.dispatch(Action::TalkStart, this.input, window, cx);
+            }));
+            let state = self.model.tasks.get(id).map(|task| task.state);
+            let done = if state == Some(State::Done) { "done" } else { "dismissed" };
+            let line = format!("Read-only: this task is {done}.");
+            let line = div().w_full().flex().items_center().gap_2().child(div().flex_1().min_w_0().child(line));
+            let usage = self.history_usage_strip(subject);
+            return banner.flex_col().items_start().gap_1().child(line.child(resume)).children(usage);
+        }
         // History's look: nothing to take over.
         if self.model.history_inspects(subject) {
             let line = div().w_full().min_w_0().child("Read-only: from History.");
@@ -2225,6 +2264,14 @@ impl Workspace {
             _ if !chat.transcript.live => ("The agent ended", "Read-only here"),
             _ => ("Message", ""),
         };
+        // A call's: who takes it.
+        let calls = (!card && !editing && !ending).then(|| self.model.addressed_words(subject)).flatten();
+        if let Some(to) = calls {
+            let everyone = self.model.everyone(subject);
+            let hint = if everyone.is_some() { "↵ send · @ for one" } else { hint };
+            let who = everyone.unwrap_or_else(|| to.trim_start_matches("to ").to_string());
+            return (format!("Message {who}…").into(), hint, false);
+        }
         // Its last message tagged several agents: sent as typed; a call of them comes later.
         let hint = self.model.mention_hint(subject).filter(|_| !editing && !card).unwrap_or(hint);
         // The brief's suggestion (`suggested_reply`): the free reply as ghost text, or choices as chips.

@@ -203,6 +203,7 @@ impl Model {
                     n,
                     pane: Some(pane),
                     source,
+                    pid: None,
                     marks,
                     content: None,
                     picture: None,
@@ -424,9 +425,9 @@ impl BlockTaken {
         let b = capture::in_picture(&self.block, &shot)?;
         let mut marks = Marks::default();
         marks.shapes.push(Shape::Box { rect: [b.x, b.y, b.w, b.h] });
-        let content = Content::App { root: self.root, shot, truncated: self.truncated };
-        let source = self.under.source;
-        Some(Material { n, pane: None, source, marks, content: Some(content), picture: None, stale: false, at })
+        let content = Some(Content::App { root: self.root, shot, truncated: self.truncated });
+        let (source, pid) = (self.under.source, Some(self.under.pid));
+        Some(Material { n, pane: None, source, pid, marks, content, picture: None, stale: false, at })
     }
 }
 

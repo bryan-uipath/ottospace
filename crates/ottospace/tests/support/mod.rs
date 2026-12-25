@@ -262,7 +262,7 @@ pub fn exiting(pid: u32) {
 }
 
 /// One request with a short wait: the app may be the thing that is stuck.
-fn ask(socket: &Path, request: &str) -> Option<Value> {
+pub fn ask(socket: &Path, request: &str) -> Option<Value> {
     let mut stream = UnixStream::connect(socket).ok()?;
     stream.set_read_timeout(Some(Duration::from_secs(8))).ok()?;
     writeln!(stream, "{request}").ok()?;

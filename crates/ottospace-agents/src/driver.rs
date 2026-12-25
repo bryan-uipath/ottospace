@@ -5,13 +5,17 @@
 use std::io::{self, Read, Write};
 #[cfg(unix)]
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::process::{Child, ChildStdin, Command, Stdio};
+#[cfg(not(target_os = "macos"))]
+use std::process::Child;
+use std::process::{ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
 use crate::lines::{Line, Lines, MAX_LINE};
+#[cfg(target_os = "macos")]
+use crate::session::Child;
 use crate::{Event, Input, Process, Untrusted, Wire};
 
 /// How much of stderr is kept for `Exited`.
@@ -80,8 +84,18 @@ impl Driver {
     }
 
     /// Starts `command` (its program, argv and directory already set) with piped stdio, in a
-    /// process group of its own, and writes the protocol's opening lines.
-    pub fn spawn(mut command: Command, protocol: impl Wire) -> io::Result<Self> {
+    /// process group of its own, and writes the protocol's opening lines. On macOS `command` may have
+    /// no `pre_exec`: `session::spawn` cannot see it.
+    pub fn spawn(command: Command, protocol: impl Wire) -> io::Result<Self> {
+        #[cfg(target_os = "macos")]
+        return Self::drive(crate::session::spawn(&command, true)?, protocol);
+        #[cfg(not(target_os = "macos"))]
+        Self::spawn_std(command, protocol)
+    }
+
+    /// As `spawn`, through std, which keeps `command`'s own `pre_exec` and so forks: never in the app,
+    /// which has Chromium loaded.
+    pub fn spawn_std(mut command: Command, protocol: impl Wire) -> io::Result<Self> {
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         // A session of its own, so its group too, and no controlling terminal: an interactive
         // login shell (`zsh -i`) cannot take the terminal ottospace was started from.
@@ -92,7 +106,13 @@ impl Driver {
         }
         #[cfg(windows)]
         windows::prepare(&mut command);
-        let mut child = command.spawn()?;
+        let child = command.spawn()?;
+        #[cfg(target_os = "macos")]
+        let child = Child::from(child);
+        Self::drive(child, protocol)
+    }
+
+    fn drive(mut child: Child, protocol: impl Wire) -> io::Result<Self> {
         let pid = child.id();
         #[cfg(unix)]
         let group = i32::try_from(child.id()).map_err(|_| io::Error::other("pid out of range"))?;

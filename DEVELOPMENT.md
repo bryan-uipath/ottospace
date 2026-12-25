@@ -157,7 +157,7 @@ pictures with the `pr-image-upload` skill, never commit them.
 - **When.** A state reply waits for the frame that draws its request; each shot waits for that,
   then 150 ms for the window server.
 - **Recordings.** `--record` films the window with ScreenCaptureKit through the test-only
-  `record_start`/`record_stop` requests (AGENTS.md, "Tests"): a frame per change, timed by the
+  `record_start`/`record_stop` requests (`docs/test-runs.md`): a frame per change, timed by the
   app, resampled to a steady 30 fps MP4 and a 15 fps GIF. A debug build draws motion at about
   20 frames a second. While it records, `screencapture -l` sees only the sliver, so a shot then
   comes from the recording's last frame, at one pixel a point. A `measure` step adds each frame's
@@ -347,7 +347,7 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
   already there, or an identical file of 10 lines or more. A deliberate copy is acknowledged in
   `duped.json`, with a `reason` saying why the two stay separate. The
   release binary is pinned by version and checksum. Run it locally with
-  `duped check --base origin/main`.
+  `duped check --exclude 'site/*.js' --base origin/main` (those are built from `site-src/`).
 - The Rust build cache: `macos.yml` saves one, on `main` only; its `pr-e2e` runs, `app-windows.yml`,
   `bench.yml`, `hero.yml` and `reliability.yml` read it (`shared-key: e2e`) and save none. `check`
   (Linux) and `build` keep their own.
@@ -437,5 +437,6 @@ osi 8 and older update from them. Never delete them.
 
 `site/` is the static site at <https://bryan-uipath.github.io/ottospace/>: `index.html` (the
 landing page), `docs.html` (quickstart and reference) and `shots/` (screenshots of a test
-instance with made-up data). Plain HTML, no build step. README is the same pitch in Markdown:
+instance with made-up data). The home page is built, its outputs committed: change `site-src/`, run
+`site-src/build.sh`, then its checks ([site-src/NOTES.md](site-src/NOTES.md)). README is the same pitch in Markdown:
 when a claim changes in one, change the other.

@@ -4,8 +4,8 @@
 
 use objc2_application_services::{AXError, AXUIElement};
 use objc2_core_foundation::CFBoolean;
-use ottospace_core::ax::Limits;
-use ottospace_core::ax_mode::Attribute;
+use ottospace_core::ax::{Limits, Tree};
+use ottospace_core::ax_mode::{Attribute, built};
 
 use crate::ax::{Window, copy_attr, write_attr};
 use crate::ax_tree::{self, Fetch};
@@ -24,27 +24,29 @@ fn read(pid: i32, attribute: Attribute) -> Option<bool> {
     copy_attr(&app, attribute.name()).and_then(|v| v.downcast::<CFBoolean>().ok()).map(|on| on.as_bool())
 }
 
-/// Nodes in the app's main window's tree, within the reader's limits, and whether the walk ended
-/// on its own (not cut short by a busy app). `None`: no window answers.
-pub fn nodes(pid: i32) -> Option<(usize, bool)> {
+/// Nodes in the app's main window's tree, within the reader's limits, and whether its page is in it
+/// (`built`). `None`: no window answers.
+pub fn look(pid: i32) -> Option<(usize, bool)> {
+    tree(pid).map(|tree| (tree.count, built(&tree.root)))
+}
+
+fn tree(pid: i32) -> Option<Tree> {
     let window = Window::main_of(pid).or_else(|| Window::standard_of(pid).into_iter().next())?;
     let limits = Limits { millis: Some(500), ..Limits::default() };
-    let tree = ax_tree::read(&window, limits, Fetch::Batched);
-    Some((tree.count, !tree.truncated.timeout))
+    Some(ax_tree::read(&window, limits, Fetch::Batched))
 }
 
 /// Whether the mode is on already, before ottospace writes: the attribute reads on, or (with
-/// `count`) the tree has `full_nodes` or more. A tree that cannot be read, or whose walk a busy app
-/// cut short below that, counts as on: ottospace then never writes.
-pub fn already(pid: i32, attribute: Attribute, full_nodes: usize, count: bool) -> bool {
+/// `count`) the tree has its page (`built`). A tree that cannot be read, or not all of it (a
+/// busy app, a limit), counts as on: ottospace then never writes over another tool's.
+pub fn already(pid: i32, attribute: Attribute, count: bool) -> bool {
     if read(pid, attribute) == Some(true) {
         return true;
     }
-    match nodes(pid) {
-        None => true,
-        Some((_, false)) => true,
-        Some((nodes, true)) => count && nodes >= full_nodes,
-    }
+    tree(pid).is_none_or(|tree| {
+        let cut = tree.truncated.timeout || tree.truncated.nodes || tree.truncated.depth;
+        cut || (count && built(&tree.root))
+    })
 }
 
 /// Writes the attribute. The app's answer is not trusted (Chrome answers -25208 and fills its

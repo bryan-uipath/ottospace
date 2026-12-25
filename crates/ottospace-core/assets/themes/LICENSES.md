@@ -1,7 +1,8 @@
-Colours of two VS Code themes, trimmed to the keys ottospace reads. Both under the MIT License, below.
+Colours of three VS Code themes, trimmed to the keys ottospace reads. All under the MIT License, below.
 
 - `dark-modern.json`: Dark Modern, from Visual Studio Code 1.151.1. Copyright (c) 2015 - present Microsoft Corporation
 - `dracula.json`: Dracula 2.24.3 (github.com/dracula/visual-studio-code). Copyright (c) 2016 Dracula Theme
+- `github-light.json`: GitHub Light Default 6.8.0 (github.com/primer/github-vscode-theme). Copyright (c) 2020 Primer
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

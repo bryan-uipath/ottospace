@@ -45,7 +45,7 @@ impl Model {
 
     /// Task `id`'s own agent waits on the user: a card, or its session's in a terminal. Its turn
     /// merely over (`WaitsFor::Turn`) asks nothing.
-    fn agent_asks(&self, task: &Task) -> bool {
+    pub(super) fn agent_asks(&self, task: &Task) -> bool {
         let chat = self.chat(&Subject::Task(task.id)).map(|chat| &chat.transcript);
         let card = chat.is_some_and(|t| t.live && !t.cards.is_empty());
         let waits = |link: &crate::sessions::Link| self.waiting(&link.runner, &link.id).map(|(_, waits)| waits);
