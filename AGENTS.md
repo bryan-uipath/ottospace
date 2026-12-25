@@ -10,7 +10,7 @@ macOS agent multiplexer: terminals and real app windows tiled in one workspace. 
 | `ottospace-mac` | macOS calls: AX, ScreenCaptureKit, displays, input; Parakeet's recogniser | system APIs; FluidAudio (Swift, pinned by `Package.resolved`), its local loader only: never its downloader |
 | `ottospace-sessions` | Reads Claude Code and Codex session files: sessions of a directory, events, snapshot. A `SessionReader` per `RunnerId` | std, serde, read-only files, `ottospace-core` (pure: for `runner::RunnerId`, `activity::Station`, `sessions::WaitsFor`), windows-sys on Windows (a file's identity). No network, clock, writes |
 | `ottospace-agents` | Speaks to agent CLIs in their structured modes: starts, sends, reads events. A `Wire` per `RunnerId` | std, serde_json, the two crates above, libc (unix) or windows-sys (Windows: a Job Object); spawns child processes. No network of its own, clock decisions, or reading other apps |
-| `ottospace-routines` | Reads routine files (ottobot's skill format) and their cron triggers: the fires either side of a time it is given, and each file's hash. Reads skills (`skills`): each runner's `SKILL.md` folders and installed plugins'. Reads saved agents (`agents`): each `~/.ottospace/agents/<name>.md`'s runner, model and instructions | std, serde, serde_norway, croner, jiff, libc on unix (to open a file plain), sha2 (the hash arming records), read-only files, `ottospace-core` (pure: for `routines::Routine`). No network, writes, child processes; the clock only as the caller passes it, the time zone the system's |
+| `ottospace-routines` | Reads routine files (ottobot's skill format) and their cron triggers: the fires either side of a time it is given, and each file's hash. Reads skills (`skills`): each runner's `SKILL.md` folders and installed plugins'. Reads saved agents (`agents`): each `~/.ottospace/agents/<name>.md`'s runner, model and instructions. Reads the user's apps (`applets`): each `~/.ottospace/apps/<id>`'s `app.json` | std, serde, serde_json, serde_norway, croner, jiff, libc on unix (to open a file plain), sha2 (the hash arming records), read-only files, `ottospace-core` (pure: for `routines::Routine`). No network, writes, child processes; the clock only as the caller passes it, the time zone the system's |
 | `ottospace-remote` | Remote devices' dev transport (`remote` flag): plain HTTP/1.1 and WebSocket on the addresses the shell gives, its routes (the token in the path), the change feed, a phone's page (static, built in), and a CLI client. Every request is a `Call` the shell answers from the model | std (TCP, threads), serde_json. No TLS, async runtime, model or files |
 | `ottospace-link` | Remote workers' link (`docs/ai/remote-workers/plan.md`): frames and their limits, the Noise handshakes (`XXpsk3` to pair, `IK` after), the pairing rules and code, the wire messages. Not wired into the app yet | std, serde, serde_json, snow (no getrandom). No sockets, clock or randomness of its own: the time and every random byte are passed in |
 | `ottospace-moves` | A moved task's work (`docs/ai/remote-workers/plan.md` §11), the same git on both sides: a checkout taken as one commit and a pack of what the other side lacks, read only (`take`; also evidence's tree), and landed as a branch and worktree of its own (`land`). The user's checkout is read by their own git, their filters kept; an ended job's by a repository of ours over its files (`give`): nothing its config, index or hooks say counts | std, base64, `ottospace-core` and `ottospace-link` (pure), libc (unix) or windows-sys (Windows: the disk's free space); spawns `git`, a fixed argv. No network of its own (a partial clone of the user's may fetch), no app or worker state |
@@ -148,7 +148,7 @@ Design note: `docs/ai/attention/plan.md`.
   of their own. It never runs `cargo e2e-apps`. `scripts/test-e2e-for.sh` tests it;
   `scripts/e2e-for --check` fails on a source file the table does not know.
 - A pull request merges on the smoke set alone, `scripts/e2e-for --smoke --run --wait --ci-size`
-  (five tests; docs alone run none): main's run and the nightly one catch the rest (see "CI"), and
+  (five tests; docs alone run none): main's run catches the rest (see "CI"), and
   a red main is fixed before more lands.
 - A test leaves nothing in `$TMPDIR`, pass or fail. An e2e test makes its paths with
   `support::temp`, removed when it ends; a unit test holds a guard that removes its folder on
@@ -228,11 +228,10 @@ Design note: `docs/ai/attention/plan.md`.
 - Unused code is deleted, or its `cfg`/visibility fixed. A library's `pub` item that no crate uses
   is not caught: make `pub(crate)` what only its own crate uses. `#[allow(dead_code)]` only with a one-line
   reason; a machete false positive goes in `[package.metadata.cargo-machete] ignored`, with one.
-- `.github/workflows/reliability.yml`, nightly and by hand: `cargo e2e` and `cargo e2e-apps` five
+- `.github/workflows/reliability.yml`, by hand: `cargo e2e` and `cargo e2e-apps` five
   times each, tallied; each `cargo e2e` run a job on its own runner (a VM loses its GPU about 2 h
-  in), their folders tallied together; `cargo e2e-apps`' runs on one. The nightly run keeps the issue "Flaky tests", one of its own (never one a
-  person opened; `issues: write` on that job only); a run by hand writes its body to the summary
-  only. Never on pull requests.
+  in), their folders tallied together; `cargo e2e-apps`' runs on one. macOS runners are scarce: use it to
+  repeat one suspect test (`test`). Main's CI lists `cargo e2e`'s flaky tests; it runs `cargo e2e-apps` once, with no retry. Never on pull requests.
 - A change that touches only `docs/`, `site/`, `site-src/`, `.ottospace/`, `README.md`, `AGENTS.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md` or `LICENSE` runs no
   workflow on the pull request but `pr-title.yml`. Such a pull request has no other checks to wait
   for (the merge queue still runs `ci.yml` and `duped.yml`), and after such a push `main-latest`
@@ -469,7 +468,7 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
   of design docs), `docs/install.md` (`osi`, other builds, the app bundle), `DEVELOPMENT.md`
   (building, tests, CI, releasing), `docs/test-runs.md` (what only a test run has) and `ARCHITECTURE.md` (core and shell, crates, trust boundaries). A new key, setting or capability goes in `docs/reference.md`.
 - `site/` is the static site, deployed to GitHub Pages by `.github/workflows/pages.yml`: merging a change to it
-  publishes it. `docs.html` and `shots/` are edited there; the home page and its code city are built by
+  publishes it. `docs.html` is edited there; `shots/` is taken by `site-src/check/readme.mjs`; the home page and its code city are built by
   `site-src/build.sh` from `site-src/` and the app's own sources (`site-src/NOTES.md`): never edit its outputs.
   Keep it in step with README's claims: when one changes, change the
   other, and `site/docs.html` in step with `docs/reference.md`. Neither presents a roadmap item as

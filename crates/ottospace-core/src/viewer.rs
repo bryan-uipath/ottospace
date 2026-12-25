@@ -645,10 +645,26 @@ impl Viewer {
 
     /// `insets` in place of its own: what is at the top stays there.
     pub(crate) fn reopen(&mut self, insets: Insets) {
-        self.most = self.most.map(|most| most.saturating_add(insets.rows()).saturating_sub(self.insets.rows()));
+        let (more, less) = (insets.rows() + self.insets.less(), self.insets.rows() + insets.less());
+        self.most = self.most.map(|most| most.saturating_add(more).saturating_sub(less));
         self.top = self.insets.moved(self.top, &insets);
         self.top = self.most.map_or(self.top, |most| self.top.min(most));
         self.insets = insets;
+    }
+
+    /// `wraps` in place of its own. Within a wrapped line, the text at the top stays there, not the row's
+    /// number.
+    pub(crate) fn rewrap(&mut self, wraps: Vec<crate::wraps::Wrap>) {
+        let within = match self.insets.at(self.top) {
+            crate::insets::Shown::Wrap { line, slice } => Some((line, self.wraps.start(line as usize, slice + 1))),
+            _ => None,
+        };
+        self.wraps = crate::wraps::Wraps::new(wraps);
+        self.reopen(self.insets.clone().wrapping(self.wraps.rows()));
+        if let Some((line, from)) = within {
+            let top = self.insets.shown(line).saturating_add(self.wraps.row(line as usize, from));
+            self.top = self.most.map_or(top, |most| top.min(most));
+        }
     }
 
     /// `H`, `M` or `L`: the line there, `count` lines in from the edge (`3H`), clear of the edges as

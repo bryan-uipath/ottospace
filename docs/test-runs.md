@@ -48,7 +48,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
 - A machine provider in a test run is a stand-in its `settings.json` names by a full path (`workers.providers`):
   one named by a word alone is never found, so none is the user's. `OTTOSPACE_WORKER_LINUX` stands for the Linux
   worker it installs, read only under `OTTOSPACE_E2E`. The state's `machines.hosts` (`providers`: each `name`, its
-  `list` (each `name`, `ready`, its `worker`, `signed_in`: Claude there, `github`: its `gh`, each null not known; no `gh`: null), `reading`, `making`, `unmade`, `why`; `asked`: `connect`, `create`, `delete`, `access` or `remove`; `connecting`, `cloning`, `deleting`, `failed`) is null outside a
+  `list` (each `name`, `ready`, its `worker`, `signed_in`: Claude there, `github`: its `gh`, each null not known; no `gh`: null), `reading`, `making`, `unmade`, `why`; `asked`: `connect`, `create`, `delete`, `access` or `remove`; `connecting`, `cloning`, `deleting`, `failed`, `unclonable`: the clones that failed) is null outside a
   test run: a machine's name is the user's data. No provider's name or commands are in the code: they are settings.
 - `OTTOSPACE_GH` (a program) stands for `gh` in a test run: a stand-in script with fixture JSON. A test run
   that names none runs no gh, and never the user's. The state's `counts.pr_opens` (test runs only) counts
@@ -86,6 +86,11 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
 - `OTTOSPACE_TASK_SUMMARY=<program>` (read only under `OTTOSPACE_E2E`) stands for the summarizer that
   briefs a task (`summarize.task_summaries`): given `<task>…</task>` on its stdin, it prints the brief's one
   line of JSON. A test run that names none briefs nothing: never the user's `claude`.
+- `OTTOSPACE_BUILDER=<program>` (read only under `OTTOSPACE_E2E`) stands for the `claude` that changes an app in
+  Design (`applets/design.rs`): run in the draft's folder, it reads a change a line on its stdin, edits `index.html` and
+  prints a `tool_result` line an edit and a `result` line at its end (`scripts/shots/apps/bin/builder`). A test run
+  that names none changes nothing: never the user's `claude`. The state's `apps_bar.design.rects` (null outside a
+  test run) are where its bar's controls are drawn, as sneak mode waits while its line has the keyboard.
 - `OTTOSPACE_SAY=<program>` (read only under `OTTOSPACE_E2E`) stands for the router of a remote
   device's `POST say`: given the fenced words, context and candidates on its stdin
   (`Model::remote_say_input`), it prints one decision's line of JSON. A test run that names none
@@ -429,7 +434,7 @@ By one gate (`control::test_refusal`).
   tab's panes: each pane that lets it show, `pane` and `opacity`; null in front), `prs` (each open pull request's disc drawn over a repository's own city: `rect`, `look`, `ties` (the lines to its files, while pointed at) and `hovered`; never its number, title or files), `roof` (the open roof's `parts`, how many, and
   how much they show at its size, `shown`, 0 to 1; never a name), `goto` (⌘P's
   matches lit: how many boxes, `lit` (a closed folder stands for its files), each lit building's
-  beam, `beams`, and the highlighted one's, `selected`; null with none lit), `spin` (`running`, and the last
+  beam, `beams`, and the highlighted one's, `selected`; null with none lit), `stop` (the number of the review's tour's stop marked on its building; null with none), `spin` (`running`, and the last
   spin's `result`: `steps`, `done`, `frames`, each frame's time from the one before as `mean`, `p50`,
   `p95`, `p99`, `max`, `over_16`, `over_33` (ms), `repeats` (frames with no new picture since the
   frame before: no new image painted, or no present on the live layer), a

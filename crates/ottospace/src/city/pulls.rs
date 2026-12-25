@@ -10,7 +10,7 @@ use ottospace_core::atlas::Atlas;
 use ottospace_core::prs::{Look, Pr};
 use ottospace_core::theme;
 
-use super::{Lands, Made, axis, box_of, dot, glass, glow, shine, shown_for};
+use super::{Made, axis, box_of, glass, glow, shine, shown_for};
 use crate::look::rgb;
 use crate::rect;
 
@@ -152,9 +152,8 @@ pub(super) fn paint(
         });
         if let Some(ground) = to_window(foot) {
             let pool: Vec<[f32; 2]> = pool.map(|p| [p.x - ground.x, p.y - ground.y].map(f32::from)).collect();
-            shine(window, at, DISC / 2., (ground, &pool), colour.opacity(seen * 0.4), 1., Lands::Ring);
+            shine(window, at, DISC / 2., (ground, &pool), colour.opacity(seen * 0.4), 1., true);
             axis(window, at, DISC / 2., ground, colour.opacity(seen * 0.4), 1.);
-            dot(window, DISC / 2., ground, colour.opacity(seen * 0.4));
         }
         let mut ties = 0;
         if hovered {
@@ -177,7 +176,10 @@ pub(super) fn paint(
             }
             name = Some(pr.card().title);
         }
-        glow(window, rect, colour.opacity(seen));
+        // The pointed one's alone: gpui's shadow shows through a faded disc.
+        if hovered {
+            glow(window, rect, colour);
+        }
         glass(window, rect, colour, seen);
         let letters = shape(&pr.initials(), Hsla::from(rgb(theme::TEXT)).opacity(seen), DISC * 0.4, window);
         let _ = letters.paint(point(at.x - letters.width / 2., at.y - px(7.)), px(14.), window, cx);

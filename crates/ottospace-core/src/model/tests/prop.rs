@@ -78,7 +78,7 @@ const DICTATE_IDS: &[&str] = &["d1", "d2", ""];
 /// Keys in a viewer: counts, moves, ⌃G, and others.
 const VIEWER_KEYS: &[&str] = &[
     "j", "k", "g", "G", "0", "1", "9", "escape", "ctrl-d", "ctrl-u", "space", "ctrl-g", "x", "]", "[", "c", "f", "V",
-    "d", "n",
+    "d", "n", "z", "a", "M", "alt-z",
 ];
 /// The editor's caret and editing keys in a viewer.
 const CARET_KEYS: &[&str] = &[
@@ -1860,6 +1860,27 @@ const MAKERS: &[Make] = &[
     |g| Action::WebTools { axis: g.axis() },
     |g| Action::WebAddressEdit { pane: g.pane() },
     |g| {
+        use crate::model::design::DesignAct::{Before, Comment, Discard, Keep, Toggle, Type, Undo, Whole};
+        Action::Design {
+            pane: g.pane(),
+            design: g.rng.pick(&[Toggle, Type, Comment, Whole, Before, Undo, Keep, Discard]),
+        }
+    },
+    |g| {
+        use crate::model::design::DesignNews;
+        let n = g.rng.below(3) as u64;
+        let news = match g.rng.below(7) {
+            0 => DesignNews::Opened { steps: g.rng.below(3) },
+            1 => DesignNews::Shut { why: g.text() },
+            2 => DesignNews::Trying { n },
+            3 => DesignNews::Tried { n, broke: g.rng.coin().then(|| g.text()) },
+            4 => DesignNews::Ended { said: if g.rng.coin() { Ok(g.text()) } else { Err(g.text()) } },
+            5 => DesignNews::Kept,
+            _ => DesignNews::Failed { steps: g.rng.below(3), why: g.text() },
+        };
+        Action::DesignSaid { id: 1 + g.rng.below(3) as u64, news }
+    },
+    |g| {
         let step = g.rng.pick(&[WebStep::Back, WebStep::Forward, WebStep::Reload]);
         Action::WebStep { pane: g.pane(), step }
     },
@@ -2191,6 +2212,11 @@ const MAKERS: &[Make] = &[
         login: g.rng.pick(&[crate::hosts::Login::Claude, crate::hosts::Login::GitHub]),
     },
     |g| Action::HostClone { host: g.host_id() },
+    |g| Action::HostOffers {
+        remotes: (0..g.rng.below(4))
+            .filter_map(|_| crate::clone::Remote::new("octo", g.rng.pick(&["app", "api", "App"])))
+            .collect(),
+    },
     |g| Action::HostCloned { host: g.host_id(), result: if g.rng.coin() { Ok(()) } else { Err(g.line()) } },
     |g| Action::HostSigned {
         host: g.host_id(),
@@ -2487,7 +2513,11 @@ const MAKERS: &[Make] = &[
         let places = g.m.empty_places();
         let at = g.one_of(&places, |g| crate::model::city::At::Pane(g.pane()));
         let [x, y] = g.point().map(|v| v as f32 * 90.);
-        let step = match g.rng.below(13) {
+        let step = match g.rng.below(15) {
+            13 => CameraStep::Card(crate::scene::View { yaw: x, ..Default::default() }.clamped()),
+            12 => CameraStep::Stop {
+                view: g.rng.coin().then(|| crate::scene::View { yaw: x, ..Default::default() }.clamped()),
+            },
             9 => CameraStep::Tour,
             10 => CameraStep::Ask {
                 caller: g.rng.pick(&[Caller::Anyone, Caller::Unknown, Caller::Task(1)]),
@@ -3711,7 +3741,21 @@ const MAKERS: &[Make] = &[
     |g| Action::SkillGroupFold { scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global } },
     |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(4)] },
     |g| Action::ProjectUnfold { path: g.project_path() },
-    |g| Action::PageOpen { page: crate::model::web::Page::Report { task: g.task() } },
+    |g| Action::PageOpen {
+        page: match g.rng.coin() {
+            true => crate::model::web::Page::Report { task: g.task() },
+            false => crate::model::web::Page::App { id: g.name(&["wheel", "notes", "draw"]) },
+        },
+    },
+    |g| {
+        // A few made-up apps, one sometimes twice or broken.
+        let app = |g: &mut Gen| crate::applets::App {
+            id: g.name(&["wheel", "notes", "draw", "Not One"]),
+            name: g.text(),
+            why: g.rng.coin().then(|| g.text()),
+        };
+        Action::SetApplets { on: g.rng.coin(), listed: (0..g.rng.below(4)).map(|_| app(g)).collect() }
+    },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
     |g| {
         let arm = |g: &mut Gen| crate::routines::Arm {
@@ -4880,6 +4924,14 @@ fn check(m: &Model) -> Result<(), String> {
     if !m.features.on(Feature::Themes) && m.palette.as_ref().is_some_and(|p| p.themes.is_some()) {
         return Err("Color Theme… is open with its flag off".into());
     }
+    // Design is of an app's pane that is there, its flag on.
+    if let Some(d) = &m.design {
+        let app = crate::model::web::Page::App { id: d.app.clone() };
+        let there = matches!(m.pane(d.pane).map(|p| &p.kind), Some(Kind::Page { page }) if *page == app);
+        if !there || !m.applets.on {
+            return Err(format!("app {:?} is in Design, its pane {} gone or the flag off", d.app, d.pane));
+        }
+    }
     // A kept job is its task's worker's: a task on this Mac, or on another worker, has none.
     if let Some(t) = m.tasks.list.iter().find(|t| t.job.as_ref().is_some_and(|j| Some(j.worker) != t.machine)) {
         return Err(format!("task {} keeps a job not its worker's", t.id));
@@ -5697,6 +5749,8 @@ fn check(m: &Model) -> Result<(), String> {
     if let Some(confirm) = &m.confirm {
         let loses = match confirm.dismiss {
             Some(id) => m.call_runs(id),
+            // "Close <title>? It has unsaved changes".
+            None if let Some(pane) = confirm.edited => m.unsaved(pane),
             None if let Some(path) = &confirm.unlist => m.repos.iter().any(|r| r.path == *path),
             // "Delete this worktree?" of a listed linked worktree nothing is in.
             None if let Some(path) = &confirm.delete => m.deletable(path),
@@ -5764,6 +5818,10 @@ fn check(m: &Model) -> Result<(), String> {
             let known = comment.is_none_or(|id| m.diff_comments.iter().any(|c| c.id == id));
             ensure!(known, "comment {comment:?} is written again, and is gone");
             ensure!(text.text().chars().count() <= super::diff_comments::MAX_COMMENT, "a typed comment is too long");
+        }
+        Some(MarkInput::Design { pane, text }) => {
+            ensure!(m.design.as_ref().is_some_and(|d| d.pane == *pane), "a change is typed for {pane}, not in Design");
+            ensure!(text.text().chars().count() <= super::design::MAX_WORDS, "a typed change is too long");
         }
         Some(MarkInput::Jump) | None => {}
     }
@@ -8324,6 +8382,8 @@ impl Run {
                 // And of a web pane's address (⌘B's too).
                 | Action::WebAddressEdit { .. }
                 | Action::WebNew { .. }
+                // And of a change to an app.
+                | Action::Design { .. }
             );
         // A name being typed is a text field: an edit of it is the wait's own, whoever sends it.
         let typing = mark_input.as_ref().is_some_and(|input| input.text().is_some());
@@ -8381,6 +8441,8 @@ impl Run {
             // An address being typed goes with its pane (`settle_web_address`).
             let gone = gone
                 || matches!(&mark_input, Some(MarkInput::Address { pane, .. }) if !m.panes.iter().any(|p| p.id == *pane));
+            // A change being typed goes with its Design (`settle_design`).
+            let gone = gone || matches!(&mark_input, Some(MarkInput::Design { .. })) && m.design.is_none();
             // An action of a feature off ends none.
             let kept =
                 if user && gated.is_none() { m.mark_input.is_none() } else { m.mark_input == mark_input || gone };
@@ -8575,9 +8637,17 @@ impl Run {
                     ensure!(asked && opened && m.host_worker(host).is_some(), "{origin:?}'s {action:?} signed in")
                 }
                 Effect::HostClone { host, .. } => {
-                    let asked = user && matches!(action, Action::CloneChoose { .. });
+                    // The user's choice, or the next they queued once one ended.
+                    let next = origin == Origin::System && matches!(action, Action::HostCloned { .. });
+                    let asked = next || user && matches!(action, Action::CloneChoose { .. });
                     let there = m.hosts.cloning.as_ref() == Some(host) && m.host_worker(host).is_some();
                     ensure!(asked && there, "{origin:?}'s {action:?} cloned on {host:?}")
+                }
+                Effect::HostOffers => {
+                    ensure!(
+                        user && m.clone.as_ref().is_some_and(|d| d.on.is_some()),
+                        "{origin:?}'s {action:?} read them"
+                    )
                 }
                 Effect::HostSignCheck { host, .. } => {
                     ensure!(m.workers_reach.providers.contains_key(&host.provider), "asked {host:?}, no provider's")
@@ -8849,6 +8919,13 @@ impl Run {
                 // Only for the user's own answer of the card a city showed.
                 Effect::CityGlow { task, .. } => {
                     ensure!(user, "{origin:?}'s {action:?} lit task {task}'s building");
+                }
+                // Back from where it was to another view, and no tour of a review left on it.
+                Effect::CityBack { at, from } => {
+                    ensure!(
+                        m.city_view(*at) != *from && m.city_stop(*at).is_none(),
+                        "{at:?} went back to no other view"
+                    );
                 }
                 // Glides only into a city pane this step opened, new beside a task's conversation.
                 Effect::CityGlide(pane) => {
@@ -9998,6 +10075,14 @@ impl Run {
                     let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
                     ensure!(web, "pane {pane}, no web pane, stepped");
                 }
+                // A design's jobs are for an app's pane, there unless Design ends.
+                Effect::Design { job, .. } => {
+                    use crate::model::design::DesignJob;
+                    ensure!(
+                        m.design.is_some() || *job == DesignJob::Close,
+                        "{origin:?}'s {action:?}: {job:?}, not in Design"
+                    );
+                }
                 // A page of ours opens again by the user's Reload alone, never after the WebRTC stop.
                 Effect::PageReload { pane } => {
                     let reloads = matches!(action, Action::PageReload { stop, .. } if stop.reloads());
@@ -10683,6 +10768,7 @@ fn code(sent: &Envelope) -> String {
         "RepoDir",
         "RepoDirs",
         "RepoFacts",
+        "Remote",
         "Call",
         "Member",
         "Worktree",
@@ -10821,7 +10907,11 @@ fn code(sent: &Envelope) -> String {
         ("choice", "crate::caret::Choice"),
         ("report", "Report"),
         ("page", "crate::model::web::Page"),
+        // An app's `applets::App`, a struct whose name a pane's kind also has.
+        ("listed", "crate::applets"),
         ("end", "RendererEnd"),
+        ("design", "crate::model::design::DesignAct"),
+        ("news", "crate::model::design::DesignNews"),
         ("result", "crate::clone::Failure"),
         // A review's files: `review::File`, a struct whose name a pane's kind also has.
         ("files", "crate::review"),
@@ -11549,6 +11639,34 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// Esc in the sidebar, opened over the new-task box, opened the closed conversation behind it with no pane
+/// (seed 140, with the apps' makers).
+#[test]
+fn esc_in_the_sidebar_opens_no_closed_conversation() {
+    let assign = Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] };
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign }.into(),
+        Action::TaskTalk { id: 1 }.into(),
+        Action::TalkStart.into(),
+        Action::TalkToggle.into(),
+        Action::FocusList.into(),
+        Action::LeaveList.into(),
+    ])
+    .unwrap();
+}
+
+/// A viewer's close asks about its unsaved text, which `check` did not know (seed 855, with the apps' makers).
+#[test]
+fn a_recovered_notes_close_asks_about_its_text() {
+    let file = "/raw/ideas/0.md";
+    replay(&[
+        Action::IdeaOpen { path: file.into(), stamp: Some([1, 0, 1]) }.into(),
+        Action::ViewerRecovered { file: file.into(), text: "x".into(), stamp: None }.sent_by(Origin::System),
+        Action::Close { pane: None }.into(),
+    ])
+    .unwrap();
+}
 
 /// A dismissed task's card clicked: its session was resumed, as only Resume and ⌘↵ may (seed 14).
 #[test]

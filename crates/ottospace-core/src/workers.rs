@@ -447,6 +447,7 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::HostDone { .. }
             | Action::HostSigned { .. }
             | Action::HostCloned { .. }
+            | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -459,6 +460,7 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::HostDone { .. }
             | Action::HostSigned { .. }
             | Action::HostCloned { .. }
+            | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }

@@ -135,7 +135,7 @@ impl Motions {
 }
 
 /// `f`'s changes with no animation of Core Animation's own.
-fn at_once(f: impl FnOnce()) {
+pub(crate) fn at_once(f: impl FnOnce()) {
     CATransaction::begin();
     CATransaction::setDisableActions(true);
     f();
