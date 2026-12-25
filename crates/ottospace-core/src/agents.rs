@@ -776,6 +776,14 @@ impl Start {
             Start::Resume { runner, effort, .. } => effort_args(*runner, effort.as_deref()),
         }
     }
+
+    /// The effort level it starts at. `None`: the CLI's own.
+    pub fn effort(&self) -> Option<&str> {
+        match self {
+            Start::New(launch) => launch.effort.as_deref(),
+            Start::Resume { effort, .. } => effort.as_deref(),
+        }
+    }
 }
 
 /// An agent started whose runner names its own session (`SessionId::Found`): its id is looked for.
