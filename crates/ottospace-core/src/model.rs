@@ -6817,6 +6817,7 @@ pub mod zones;
 
 pub mod ask_bar;
 pub mod crumbs;
+mod cursors;
 pub mod desktop;
 pub mod displays;
 pub mod drafts;
@@ -7710,6 +7711,9 @@ pub struct Model {
     /// What vim's `y`, `d` or `c` took last in the editor. Not in the state: a file's text.
     #[serde(skip)]
     pub(crate) register: crate::vim_op::Register,
+    #[serde(skip)]
+    /// What each of several cursors took last, in the text's order: as many put back their own.
+    pub(crate) registers: Vec<crate::vim_op::Register>,
     /// Vim's `.`, one for every viewer. Never in the state.
     #[serde(skip)]
     pub(crate) repeat: Option<vim_repeat::Repeat>,
@@ -8111,6 +8115,7 @@ impl Default for Model {
             review_left: Vec::new(),
             next_comment: 0,
             register: Default::default(),
+            registers: Vec::new(),
             repeat: None,
             comment_quote: None,
             comments_discarded: Vec::new(),

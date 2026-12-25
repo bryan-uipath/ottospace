@@ -50,7 +50,7 @@ pub(super) enum Run {
 #[derive(Clone, Debug)]
 pub(crate) struct Doc {
     pub(crate) buffer: Buffer,
-    run: Run,
+    pub(super) run: Run,
     /// Where the caret was after the last edit; none once a key or the pointer moved it: the
     /// next edit then starts a step.
     pub(super) after: Option<usize>,
@@ -172,7 +172,9 @@ impl Model {
     /// the user's alone.
     pub(super) fn edit_keyed(&self, key: &str) -> bool {
         let Some(id) = self.keyboard_editor() else { return false };
-        caret::edit_key(key).is_some() || self.viewers.get(&id).is_some_and(|view| Self::vim_takes(view, key))
+        caret::edit_key(key).is_some()
+            || super::cursors::adds(key).is_some()
+            || self.viewers.get(&id).is_some_and(|view| Self::vim_takes(view, key))
     }
 
     /// True if closing viewer `pane` loses text: its file's, unsaved or a displaced write
@@ -263,7 +265,13 @@ impl Model {
 
     /// Text into the focused editable viewer, at `at` (ms): typed, composed, or pasted.
     pub(super) fn viewer_input(&mut self, input: Input, at: u64, effects: &mut Vec<Effect>) {
-        let Some(id) = self.keyboard_editor() else { return };
+        if let Some(id) = self.keyboard_editor() {
+            self.cursors_input(id, input, at, effects);
+        }
+    }
+
+    /// `input` at viewer `id`'s main cursor.
+    pub(super) fn viewer_input_one(&mut self, id: PaneId, input: Input, at: u64, effects: &mut Vec<Effect>) {
         let Some((caret, doc)) = self.viewers.get(&id).and_then(|v| v.caret.clone()).zip(self.doc(id)) else {
             return;
         };
@@ -317,6 +325,14 @@ impl Model {
 
     /// An editing key in viewer `id`: deletes, ↵, Tab, cut, undo, redo, ⌘S.
     pub(super) fn viewer_edit_key(&mut self, id: PaneId, key: EditKey, effects: &mut Vec<Effect>) {
+        match key {
+            EditKey::Undo | EditKey::Redo | EditKey::Save => self.viewer_edit_key_one(id, key, effects),
+            _ => self.at_each(id, effects, |m, _, effects| m.viewer_edit_key_one(id, key, effects)),
+        }
+    }
+
+    /// `key` at viewer `id`'s main cursor.
+    pub(super) fn viewer_edit_key_one(&mut self, id: PaneId, key: EditKey, effects: &mut Vec<Effect>) {
         let selection = self.viewer_selection(id).unwrap_or_default();
         match key {
             // A selection's: not what the key does again.
@@ -369,7 +385,7 @@ impl Model {
     }
 
     /// The file's last step undone in viewer `id`, or done again (`redo`): the caret at the end
-    /// of what changed, or its `start` (vim's). False: none left.
+    /// of what changed, or its `start` (vim's); several, where they were. False: none left.
     pub(super) fn viewer_history(&mut self, id: PaneId, redo: bool, start: bool, effects: &mut Vec<Effect>) -> bool {
         let Some((_, doc)) = self.view_doc(id) else { return false };
         let Some(back) = (if redo { doc.buffer.redo() } else { doc.buffer.undo() }) else { return false };
@@ -380,7 +396,11 @@ impl Model {
             doc.buffer.saved_as(revision);
             (doc.base, doc.theirs, doc.conflict) = (doc.disk, None, None);
         }
-        self.caret_after(id, Caret::at(if start { back.start } else { back.end }), effects);
+        let heads = doc.buffer.cursors(redo).to_vec();
+        let at = heads.last().copied().unwrap_or(if start { back.start } else { back.end });
+        let at = doc.buffer.snap(at);
+        self.caret_after(id, Caret::at(at), effects);
+        self.cursors_back(id, &heads);
         true
     }
 
@@ -470,6 +490,7 @@ impl Model {
                 vim.lines_moved(&splices, steps);
             }
             view.dirty = buffer.dirty();
+            view.cursors.shifted(&splices, buffer);
             if *pane != id {
                 // What was being typed there is not what comes next to it now.
                 if let Some(repeat) = self.repeat.as_mut() {

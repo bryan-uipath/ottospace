@@ -30443,6 +30443,46 @@ fn tuned_springs_reach_the_glide() {
     caret_shows(&otto, "landed");
 }
 
+/// Several cursors: ⌥ click and ⌥⇧↓ make one, keys type at each, one `u` takes it back, Esc leaves one.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn several_cursors_type_together_and_are_undone_together() {
+    let dir = support::temp(&format!("ottospace-e2e-cursors-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("tides.rs");
+    std::fs::write(&file, "ebb\nflow\nneap\nspring\n").unwrap();
+    let settings = json!({"restore_layout": false, "editor": {"vim": true}});
+    std::fs::write(dir.join("settings.json"), settings.to_string()).unwrap();
+    let (otto, _) = editor_viewer_with("cursors", &file, 4, &[("OTTOSPACE_HOME", dir.to_str().unwrap())]);
+    let [x, y, width, line] = rect(&caret_shows(&otto, "at rest")["viewers"]["2"]["caret_rect"]);
+    let click = |row: f64, modifiers: &[&str]| {
+        let at = |action: &str| {
+            otto.call(json!({"cmd": "mouse", "action": action, "x": x + width / 2., "y": y + line * (row + 0.5),
+                "modifiers": modifiers, "as": "user"}))
+        };
+        at("down");
+        at("up")
+    };
+    let others = |reply: &Value| view(reply, 2)["cursors"].clone();
+    let reply = click(2., &["alt"]);
+    assert_eq!((others(&reply), view(&reply, 2)["cursor"].clone()), (json!([0]), json!(9)));
+    let reply = otto.user_key("alt-shift-down");
+    assert_eq!((others(&reply), view(&reply, 2)["cursor"].clone()), (json!([0, 9]), json!(14)));
+    // Only the user makes one.
+    assert_eq!(otto.raw(&json!({"cmd": "key", "keys": "alt-shift-up"}).to_string())["ok"], false);
+    let reply = otto.user_key("i / / escape");
+    assert_eq!((others(&reply), view(&reply, 2)["cursor"].clone()), (json!([1, 12]), json!(19)));
+    let reply = otto.user_key("u");
+    assert_eq!((others(&reply), view(&reply, 2)["cursor"].clone()), (json!([0, 9]), json!(14)));
+    assert_eq!(view(&reply, 2)["dirty"], Value::Null, "one step for all");
+    let reply = otto.user_key("d d");
+    assert_eq!(view(&reply, 2)["read"]["lines"], 1);
+    let reply = otto.user_key("u escape");
+    assert_eq!((others(&reply), view(&reply, 2)["read"]["lines"].clone()), (Value::Null, json!(4)));
+    click(0., &["alt"]);
+    assert_eq!(others(&click(1., &[])), Value::Null, "a plain click: one");
+}
+
 /// Vim's keys in the editor (`editor.vim`): a file opens in Normal, a block caret; motions with
 /// counts land in sight; `i` types behind a bar, Esc back; `v` selects both ends; `/` searches. A
 /// client's letter moves nothing.

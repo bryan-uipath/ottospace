@@ -324,6 +324,9 @@ pub struct Viewer {
     /// diff): in the state `cursor` and `selection`, bytes.
     #[serde(flatten)]
     pub caret: Option<crate::caret::Caret>,
+    /// Its cursors beside that one.
+    #[serde(skip_serializing_if = "crate::cursors::Cursors::is_empty")]
+    pub cursors: crate::cursors::Cursors,
     /// Vim's keys in it (`editor.vim`, with a caret): its mode, in the state `vim.mode`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vim: Option<crate::vim_edit::Vim>,
@@ -682,7 +685,7 @@ impl Viewer {
     /// `follow_to_end`, of the caret.
     pub(crate) fn follow_caret(&mut self, buffer: &crate::buffer::Buffer, clear: [u32; 2]) -> Option<u32> {
         // Its rows are measured again at once, and it is followed then (`viewer_wraps`).
-        if self.wraps.stale() {
+        if self.wraps.stale() || self.cursors.aside {
             return None;
         }
         let head = self.caret.as_ref()?.head;

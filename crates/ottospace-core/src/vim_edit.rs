@@ -251,6 +251,22 @@ impl Command {
         }
     }
 
+    /// Each of several cursors does it, not the main one alone.
+    pub(crate) fn at_each(&self) -> bool {
+        self.changes()
+            || self.takes_visual()
+            || matches!(
+                self,
+                Command::Move { .. }
+                    | Command::Search { .. }
+                    | Command::Star { .. }
+                    | Command::Visual { .. }
+                    | Command::Select { .. }
+                    | Command::OtherEnd
+                    | Command::Repeat { .. }
+            )
+    }
+
     /// It takes Visual's selection, and ends it.
     pub fn takes_visual(&self) -> bool {
         matches!(self, Command::Operate { .. } | Command::Put { .. } | Command::Small { .. })

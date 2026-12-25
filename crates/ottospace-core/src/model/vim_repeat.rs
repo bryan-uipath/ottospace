@@ -13,7 +13,7 @@ use unicode_segmentation::UnicodeSegmentation;
 pub(crate) struct Repeat {
     command: Command,
     /// Where what it typed starts, for its count (`3i`).
-    from: usize,
+    pub(super) from: usize,
     /// Visual's selection it was over, by its size.
     extent: Option<Extent>,
     /// What was typed after it, until Esc.
@@ -45,8 +45,16 @@ impl Repeat {
 }
 
 impl Model {
-    /// `command` in viewer `id`, kept for `.` if it changed the text or began typing.
-    pub(super) fn vim_run(&mut self, id: PaneId, command: Command, effects: &mut Vec<Effect>) {
+    /// What `.` does, `count` in place of its own, and whether over as much text as Visual's was.
+    pub(super) fn vim_repeats(&self, count: Option<u32>) -> (Command, bool) {
+        let Some(repeat) = &self.repeat else { return (Command::Unbound, false) };
+        let mut command = repeat.command.clone();
+        command.recount(count);
+        (command, repeat.extent.is_some())
+    }
+
+    /// `command` at viewer `id`'s main cursor, kept for `.` if it changed the text or began typing.
+    pub(super) fn vim_run_one(&mut self, id: PaneId, command: Command, effects: &mut Vec<Effect>) {
         if let Command::Repeat { count } = command {
             return self.vim_again(id, count, effects);
         }
