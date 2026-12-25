@@ -156,8 +156,8 @@ pub(crate) struct Sent {
     /// Its header as a kept pane drew it, until swapped in heard a header press: a first click on
     /// Done is read against it (the shown one's may have none: over a sub-agent).
     kept_head: Option<chat_page::Head>,
-    /// The card a kept pane's page had painted, as it looked, when the user's last press went down on it:
-    /// that press answers it, though it also made the page the shown one's, not painted as that yet.
+    /// The card drawn on a kept pane, as it looked, when the user's last press went down on it: that
+    /// press answers it, though it also made the page the shown one's, not painted as that yet.
     pressed_card: Option<(CardId, bool)>,
     /// What the view was made from last (`signature`): the same, and nothing is made or sent.
     signature: Option<u64>,
@@ -300,12 +300,7 @@ impl Sent {
         self.carded.1.as_ref().filter(|_| self.painted >= self.carded.0)
     }
 
-    /// The user's press went down on this page; `kept`: a kept pane's, on show. Any other press ends the last.
-    fn press(&mut self, kept: bool) {
-        self.pressed_card = self.drawn_card().filter(|_| kept).cloned();
-    }
-
-    /// The last press was on `look`, a card a kept pane's page had painted. Once: a press answers once.
+    /// The last press was on `look`, a card drawn on a kept pane. Once: a press answers once.
     pub(crate) fn take_press(&mut self, look: &(CardId, bool)) -> bool {
         self.pressed_card.take().as_ref() == Some(look)
     }
@@ -1900,6 +1895,9 @@ impl Workspace {
             send(this, e.position, Pointer::Release { button: e.button, clicks: e.click_count }, e.modifiers)
         };
         let left = MouseButton::Left;
+        // The card this frame draws on a kept pane: a press answers what the user saw, not one painted since.
+        let kept = matches!(host, ChatHost::Pane(_)) && self.page_shown(host);
+        let card = if kept { self.sent_at(host).and_then(|sent| sent.drawn_card().cloned()) } else { None };
         body.relative()
             .flex_1()
             .min_h_0()
@@ -1909,9 +1907,8 @@ impl Workspace {
                 left,
                 cx.listener(move |this, e: &MouseDownEvent, _, _| {
                     // Before the press focuses its pane, which swaps the page.
-                    let kept = matches!(host, ChatHost::Pane(_)) && this.page_shown(host);
                     if let Some(mut sent) = this.sent_at(host).filter(|_| this.input == Origin::User) {
-                        sent.press(kept);
+                        sent.pressed_card = card.clone();
                     }
                     send(this, e.position, Pointer::Press { button: e.button, clicks: e.click_count }, e.modifiers)
                 }),
@@ -2744,30 +2741,22 @@ mod tests {
 
     use super::*;
 
-    /// A press on a kept pane's page answers the card painted there as it went down, once: not one it had
-    /// not painted, another's, one opened whole since, nor by a press elsewhere after.
+    /// A press on a kept pane's page answers the card drawn there as it went down, once: not one not
+    /// painted yet, another's, one opened whole since, nor after a press elsewhere.
     #[test]
     fn a_press_answers_the_card_a_kept_page_had_painted() {
         let look = |task, run, ticket, whole| (CardId { of: Subject::Task(task), run, ticket }, whole);
         let card = look(1, 1, 1, false);
-        let kept = || Sent { serial: 2, painted: 2, carded: (2, Some(card.clone())), ..Default::default() };
-        let mut sent = kept();
-        sent.press(true);
+        let kept = |painted| Sent { serial: 2, painted, carded: (2, Some(card.clone())), ..Default::default() };
+        assert_eq!((kept(1).drawn_card(), kept(2).drawn_card()), (None, Some(&card)));
         // Its pane focused: the shown one's page, not painted as that yet.
-        sent.began = 3;
+        let pressed = |card| Sent { began: 3, pressed_card: card, ..kept(2) };
+        let mut sent = pressed(Some(card.clone()));
         assert!(sent.take_press(&card) && !sent.take_press(&card), "once");
         for other in [look(2, 1, 1, false), look(1, 2, 1, false), look(1, 1, 2, false), look(1, 1, 1, true)] {
-            sent = kept();
-            sent.press(true);
-            assert!(!sent.take_press(&other), "{other:?}");
+            assert!(!pressed(Some(card.clone())).take_press(&other), "{other:?}");
         }
-        sent = Sent { painted: 1, ..kept() };
-        sent.press(true);
-        assert!(!sent.take_press(&card), "not painted");
-        sent = kept();
-        sent.press(true);
-        sent.press(false);
-        assert!(!sent.take_press(&card), "pressed again under the cover");
+        assert!(!pressed(None).take_press(&card), "a press on no card");
     }
 
     #[test]
