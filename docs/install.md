@@ -2,7 +2,7 @@
 
 If `osi install` output looks different from this page, run `osi self-update` once.
 
-Short version: [README](../README.md#install).
+Short version: [README](../README.md#get-started).
 
 Apple Silicon, macOS 15 or later (`osi` refuses to install on an older macOS):
 

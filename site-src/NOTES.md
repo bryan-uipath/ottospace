@@ -13,7 +13,7 @@ Needs Node, Python 3, the `wasm32-unknown-unknown` target and wasm-bindgen 0.2.1
 | `src/chat.css` | The only changes to the app's conversation page |
 | `city.js` | Shows a still, then swaps in `city-wasm.js`; goes back to the still if WebGL is lost |
 | `city-wasm/` | The app's renderer for WebGL2: `build.rs` copies `city_gpu.rs` and `city_text.rs` and stops if a line it swaps has changed; `data.py` writes this repository's paths, line counts and commit times and types (no subject or author) |
-| `check/` | `shot.mjs` (pictures, errors, overflow), `poke.mjs` (clicks every button), `type.mjs` (types in each demo; the call's tabs), `scroll.mjs` (the city's largest step) |
+| `check/` | `shot.mjs` (pictures, errors, overflow), `poke.mjs` (clicks every button), `type.mjs` (types in each demo; the call's tabs), `scroll.mjs` (the city's largest step), `readme.mjs` (takes README's pictures) |
 | `../site/city-*.jpg`, `share.jpg` | The still under the city, and the link preview: pictures of the live city, taken by hand |
 
 - Conversations are the app's own `page.html`, `page.js` and CSS, in an iframe, fed made-up events. Reports use the app's report CSS.
