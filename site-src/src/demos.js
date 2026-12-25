@@ -34,16 +34,16 @@ class Chat {
   state() { return this.card || this.ask ? 'need' : this.working ? 'run' : this.over ? 'done' : 'idle'; }
   head() {
     const st = this.state(), need = st === 'need', on = this.line.icon;
-    return { badge: this.badge, state: st, title: this.title, prompt: null, tip: this.title, place: { repo: this.repo, path: null, pr: this.pr ?? null, pr_merged: false, branch: this.branch ?? null, full: '~/code/' + this.repo }, drawer: false, pulled: false, view: !this.working, strip: true, collapsed: false, faces: this.faces ?? null, lanes: [], spent: null,
-      controls: [{ id: 'talk-snooze', label: 'Snooze ▾', kbd: null, tip: 'Snooze', look: 'plain' }, ...(this.working ? [{ id: 'talk-stop', label: 'Stop', kbd: 'esc', tip: 'Stop', look: 'stop' }] : []), { id: 'talk-done', label: '✓ Done', kbd: '⌘↵', tip: 'Done', look: 'done' }],
+    return { badge: this.badge, state: st, title: this.title, prompt: null, tip: this.title, place: { repo: this.repo, path: null, pr: this.pr ?? null, pr_merged: false, branch: this.branch ?? null, full: '~/code/' + this.repo }, drawer: false, pulled: false, view: !this.working, strip: true, collapsed: !!this.lanes, faces: this.faces ?? null, lanes: this.lanes ?? [], spent: null,
+      controls: [...(this.lanes && phone.matches ? [] : [{ id: 'talk-snooze', label: 'Snooze ▾', kbd: null, tip: 'Snooze', look: 'plain' }]), ...(this.working ? [{ id: 'talk-stop', label: 'Stop', kbd: 'esc', tip: 'Stop', look: 'stop' }] : []), { id: 'talk-done', label: '✓ Done', kbd: this.lanes && phone.matches ? null : '⌘↵', tip: 'Done', look: 'done' }],
       status: need ? { key: 'need', tone: 'wait', icon: this.card ? 'shell' : 'you', act: this.ask ? 'ask' : null, text: this.card ? 'Waits for you' : 'Asks you', time: null } : { key: st + on + this.line.text, tone: st === 'run' ? 'run' : 'idle', icon: on, act: null, text: st === 'run' ? this.line.text : 'Your turn', time: st === 'run' ? this.line.time : null },
       dots: STATIONS.map(s => ({ station: s, tip: s, lit: need && s === (this.card ? 'shell' : 'you') ? 'wait' : st === 'run' && s === on ? 'on' : this.used.includes(s) ? 'used' : 'none' })),
       context: { used: this.context, level: 'calm', tip: 'Context' } };
   }
   foot() {
     const run = !!this.working;
-    return { draft: this.focused && !this.card && !this.ask ? { text: this.draft?.text ?? '', caret: this.draft?.caret ?? 0, sel: null, marked: null, keys: true } : null, placeholder: this.placeholder, ghost: false, editing: null, chips: [], images: [], comments: [], picks: [], start: null, offer: null, unread: null, unread_open: false, task: null, mention: null, brief: this.brief ?? null, handoff: null,
-      queue: this.queue.length ? { when: null, now: 'Send now', rows: this.queue } : null, model: this.model, switch: true, effort: 'effort', mode: null, mode_switch: false, bypass: false, mic: false, comment: true, hint: run ? '↵ queues · ⌘↵ sends now · esc stops' : '↵ sends' };
+    return { draft: this.focused && !this.card && !this.ask ? { text: this.draft?.text ?? '', caret: this.draft?.caret ?? 0, sel: null, marked: null, keys: true } : null, placeholder: this.placeholder, ghost: false, editing: null, chips: [], images: [], comments: [], picks: [], start: null, offer: null, unread: null, unread_open: false, task: null, mention: null, brief: this.brief ?? null, handoff: null, to: this.to ?? null,
+      queue: this.queue.length ? { when: null, now: 'Send now', rows: this.queue } : null, model: this.model, switch: true, effort: this.model && 'effort', mode: null, mode_switch: false, bypass: false, mic: false, comment: true, hint: run ? '↵ queues · ⌘↵ sends now · esc stops' : '↵ sends' };
   }
   // Only what changed goes over, as the app does.
   push() {
@@ -74,6 +74,7 @@ class Chat {
     else if (m.t === 'row') { for (const r of this.rows) for (const c of r.calls ?? [r]) if (c.id === m.id && c.kind === 'call' && (c.output || c.diff)) { c.open = !c.open; this.push(); } }
     else if (m.t === 'card' && this.card) { if (m.do === 'allow') this.answer('allowed'); else if (m.do === 'deny') this.answer('denied'); else if (m.do === 'note') { this.card.note = { text: '', caret: 0, keys: true }; this.push(); this.w.focus(); } else if (m.do === 'send') this.answer('denied', null, this.card.note?.text); }
     else if (m.t === 'ask' && this.ask) { if (m.do === 'row') this.pick(m.row); else if (m.do === 'submit') this.submit(); else if (m.do === 'decline') this.answer('declined'); }
+    else if (m.t === 'head' && m.id.startsWith('lane:')) this.onlane?.(+m.id.slice(5));
     else if (m.t === 'keys' || m.t === 'press') { this.w.focus(); }
     else if (m.t === 'queue') { this.queue = this.queue.filter(q => q.id !== m.id); this.push(); }
   }
@@ -339,6 +340,39 @@ DEMOS.personas = el => {
   $('.lb', win.app).addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b?.dataset.a) { pick(b.dataset.a, true); $(`[data-a="${b.dataset.a}"]`, win.app).focus(); } });
   pick('ada');
   return { chat, play: () => { win.picked = false; pick('ada'); win.show('chat'); }, once: true };
+};
+
+// ---- 4b. A call: several agents on one task (`calls`), its tabs and board as the app sends them (`model/lanes.rs`) ----
+DEMOS.call = el => {
+  el.innerHTML = frame;
+  const title = 'where should saved loops live? decide, then do it';
+  const M = [
+    { n: 'ada', c: ID.purple, other: 'max', model: '@ada · gpt-6-astra', doing: 'src/store.ts', time: '0:48', did: call('read', 'Read', 'src/store.ts', { file: true }), said: 'One file each. People copy, back up and send loops, and a file does all three.' },
+    { n: 'max', c: ID.tan, other: 'ada', model: '@max · opus-5.5', doing: 'Pull the plug halfway through a save', time: '1:10', did: call('shell', 'Bash', 'Pull the plug halfway through a save', { code: 'npm run save & sleep 1; kill %1', time: '2s' }), said: 'Whichever you pick, write beside the old copy and swap the two. Killed halfway through a save, today’s code leaves half a loop.' },
+  ];
+  const yours = you(title), id = ids++;
+  const answer = [say('Both hold. I took ada’s files and max’s swap.'), call('edit', 'Edit', 'src/store.ts', { file: true, added: 21, removed: 9 }), say(P(B('One file per loop'), ', written beside the old one, then swapped. A save killed halfway now keeps the old loop.'))];
+  // Steps: both work; ada is through; both are, the worker works; it has answered.
+  let step = 0, tab = 1;
+  const chat = new Chat($('iframe', el), { badge: 'WL', title, repo: 'echo' });
+  const draw = () => {
+    const given = step > 1, over = step > 2, through = i => step > i, me = M[tab - 2], mine = me && through(tab - 2);
+    const board = { kind: 'board', id, open: !over, what: [['Call with ', null], ['ada', M[0].c], [' and ', null], ['max', M[1].c]], meta: given ? '2 posts' : `${step} of 2 answered`, time: ['0:31', '0:48', '1:14', '2:05'][step],
+      steps: [{ name: 'Apart', state: given ? 'done' : 'on' }, { name: 'worker answers', state: over ? 'done' : given ? 'on' : 'todo' }],
+      posts: M.map((m, i) => ({ n: through(i) ? i + 1 : null, who: m.n, to: null, colour: m.c, status: !through(i) ? 'no answer yet' : given ? 'for worker' : 'hidden from ' + m.other, blocks: [P(through(i) ? m.said : m.doing)], long: false })),
+      note: given ? null : 'None sees another’s answer. worker reads them once both are in.' };
+    const lane = (task, name, colour, state, line, tip) => ({ task, name, colour, state, line, on: task === tab, tip });
+    const lanes = [lane(1, 'worker', ID.red, over ? 'done' : given ? 'run' : 'idle', over ? 'answered' : given ? 'working 0:04' : 'waiting', 'The task: the call’s posts, then the answer'),
+      ...M.map((m, i) => lane(i + 2, m.n, m.c, through(i) ? 'done' : 'run', through(i) ? 'answered ' + m.time : 'working ' + ['0:31', '0:48'][step], m.n + '’s own conversation'))];
+    const works = me ? !mine : given && !over;
+    chat.fresh({ lanes, to: me ? 'to ' + me.n : given ? null : 'to everyone', over: !works && (over || !!me), working: works ? { label: 'Working', elapsed_ms: me ? 31000 : 4000, tokens: '' } : null,
+      model: me ? me.model : given ? 'worker · opus-5.5' : null,
+      rows: me ? [yours, me.did, ...(mine ? [say(me.said)] : [])] : [yours, board, ...(over ? answer : [])] });
+    $('[data-act=call]').textContent = over ? 'Start over' : 'Next step';
+  };
+  chat.onlane = n => { tab = n; draw(); };
+  draw();
+  return { chat, once: true, play() {}, act: () => { step = (step + 1) % 4; tab = 1; draw(); } };
 };
 
 // ---- 5. Review ----
