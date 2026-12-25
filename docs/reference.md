@@ -2235,9 +2235,28 @@ A refusal rejects with a `code`: `bad_input`, `too_big` or `unavailable`. The th
 variables (`--otto-ground`, `raised`, `well`, `selected`, `border`, `border-strong`, `text`, `muted`,
 `accent`, `ok`, `warn`, `error`), changed in place with it. What an app keeps is in
 `~/.ottospace/app-data/<id>`, apart from its folder. The file is read as the pane opens: close and open
-it to see a change. An app's pane is not restored after a restart yet. The state's `apps_bar` gives
+it to see a change made elsewhere. An app's pane is not restored after a restart yet. The state's `apps_bar` gives
 `on`, each row's `broken` and rect, and `ready`, never a name; an open app's pane has its title and id there, as any
 pane's (design: [apps/plan.md](ai/apps/plan.md)).
+
+**Design** changes an app in its own pane. 💬 in its header (yours alone, never a client's) opens a line at the
+pane's foot: say what to change, ↵, and the draft shows there a few seconds later, what you had scrolled,
+typed and opened as it was. The next change can be sent meanwhile: it waits its turn.
+
+| | |
+|---|---|
+| ⌘Z, Undo | Takes back the last comment, one still waiting or being made first |
+| Before | The kept version; again (Draft), the draft |
+| ⌘↵, Keep | The draft becomes the app: one commit in its folder's git repository (made if it has none), named by your comments |
+| Discard, twice | The draft goes |
+| Esc, 💬 | Leaves; the draft waits for next time |
+
+A click in the app uses it as ever, to try the change. A draft that errs, asks for something refused or does not
+call `otto.ready()` in 2 s is never shown: it goes back to be put right once, then is taken back. The app's own file
+changes only at Keep, which refuses if you changed it elsewhere meanwhile. The changes are made by your
+`claude` (Sonnet), with file tools alone, in a folder that holds only the draft (`~/.ottospace/app-drafts/<id>`).
+**A draft uses the app's real data:** Undo and Discard take back its page, not what it stored. The state's
+`apps_bar.design` gives counts and yes or no alone, never your words.
 
 ### Skills
 
