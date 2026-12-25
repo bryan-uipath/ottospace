@@ -1865,7 +1865,12 @@ impl Workspace {
     /// Viewer `pane`'s save wrote its file, `written` its stamp: no change to read again. A later
     /// write's stamp differs, and is read.
     pub(crate) fn viewer_written(&mut self, pane: PaneId, written: ottospace_core::caret::Stamp) {
+        let shows = self.model.viewer(pane).map(|view| view.shows);
         if let Some(view) = self.viewers.get_mut(&pane) {
+            // A read on its way may be of the text before it: read again.
+            if let Some(shows) = shows.filter(|_| view.reading.is_some()) {
+                view.read(shows);
+            }
             let at = |[ns, len, ino]: [u64; 3]| (std::time::UNIX_EPOCH + std::time::Duration::from_nanos(ns), len, ino);
             (view.stamp, view.seen) = (written.map(at), None);
         }

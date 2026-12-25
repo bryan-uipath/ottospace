@@ -35088,6 +35088,10 @@ fn an_idea_is_typed_at_once_saves_itself_and_is_listed() {
     });
     otto.user_key("a space");
     otto.wait_for("typed on", |_| (files() == ["a city\nbigs"]).then_some(()));
+    // A quit right after a letter saves it first.
+    otto.user_key("b");
+    otto.raw(&json!({"cmd": "quit"}).to_string());
+    otto.wait_for("the quit", |_| (files() == ["a bcity\nbigs"]).then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
 }

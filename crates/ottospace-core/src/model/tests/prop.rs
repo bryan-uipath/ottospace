@@ -3546,7 +3546,12 @@ const MAKERS: &[Make] = &[
             modified: g.time(),
         };
         let some = |g: &mut Gen| (0..g.rng.below(5)).map(|_| project(g)).collect();
-        Action::SetProjects { on: g.rng.coin(), listed: some(g), areas: some(g), ideas: some(g) }
+        Action::SetProjects {
+            on: g.rng.coin(),
+            listed: some(g),
+            areas: some(g),
+            ideas: g.rng.coin().then(|| ("/raw/ideas".into(), some(g))),
+        }
     },
     |g| {
         // A few made-up routines, a name sometimes twice, and files that did not read.
@@ -3740,6 +3745,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ProjectOpen { path: g.project_path(), axis: g.axis() },
     |g| Action::IdeaOpen { path: format!("/raw/ideas/{}.md", g.rng.below(3)), stamp: Some([1, 0, 1]) },
+    |_| Action::IdeasSave,
     |g| {
         let colors = g.rng.coin().then(|| ColorRule { text: g.text().to_lowercase(), color: 1 });
         let (on, notify, links_only, hide_free) = (g.rng.coin(), g.rng.coin(), g.rng.coin(), g.rng.coin());
@@ -8840,11 +8846,11 @@ impl Run {
                     let drawn = m.viewers.get(pane).is_some_and(crate::viewer::Viewer::selectable);
                     ensure!(drawn && !m.viewer_comments(*pane).is_empty(), "{action:?} anchors comments in {pane}");
                 }
-                // A file is written by the user's ⌘S or Keep mine alone, its viewer's, of its text as it is.
-                // An idea, at any step.
                 Effect::IdeaDrop { file } => {
                     ensure!(m.file_viewers(file).is_empty(), "an idea open is dropped");
                 }
+                // A file is written by the user's ⌘S or Keep mine alone, its viewer's, of its text as it is.
+                // An idea, at any step.
                 Effect::SaveFile { file, text, .. } => {
                     let asked = matches!(&action, Action::ViewerKey { key } if key == "cmd-s")
                         || matches!(&action, Action::ViewerConflict { choice: crate::caret::Choice::Mine, .. });

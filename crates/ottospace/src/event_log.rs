@@ -357,7 +357,7 @@ impl Streak {
 }
 
 /// `2026-11-16T17:51:03-08:00`.
-pub(crate) fn local_time(now: i64, offset: i64) -> String {
+fn local_time(now: i64, offset: i64) -> String {
     rfc3339(u64::try_from(now).unwrap_or(0) * 1000, &Table::fixed(offset))
 }
 

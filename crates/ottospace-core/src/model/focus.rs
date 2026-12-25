@@ -235,9 +235,7 @@ mod tests {
                 modified: 0,
             })
             .collect();
-        m.update(
-            Action::SetProjects { on: true, listed, areas: Vec::new(), ideas: Vec::new() }.sent_by(Origin::System),
-        );
+        m.update(Action::SetProjects { on: true, listed, areas: Vec::new(), ideas: None }.sent_by(Origin::System));
     }
 
     #[test]
@@ -286,7 +284,7 @@ mod tests {
         m.update(Action::FocusEditSave { at: 1 });
         // Opened again before the folder is read: the area kept as is, ticked; read, it is its entry.
         m.update(
-            Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new(), ideas: Vec::new() }
+            Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new(), ideas: None }
                 .sent_by(Origin::System),
         );
         m.update(Action::FocusEditOpen);

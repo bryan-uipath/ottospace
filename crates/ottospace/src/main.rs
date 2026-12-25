@@ -2287,7 +2287,7 @@ impl Workspace {
             on: config::notes_dir().is_some(),
             listed: Vec::new(),
             areas: Vec::new(),
-            ideas: Vec::new(),
+            ideas: None,
         };
         model.update(projects.sent_by(Origin::System));
         let routines = Action::SetRoutines {
@@ -2775,6 +2775,16 @@ impl Workspace {
         // Every quit ends here: ⌘Q, the menu, the close button, `ctl quit`, a signal.
         self.typing_log.borrow_mut().tick(Instant::now(), None, true);
         event_log::event("quit", serde_json::json!({ "hosted": self.hosted.len(), "relaunch": self.reopens }));
+        // Ideas typed since the last save: only their saves are carried out, no window being there.
+        self.save_ideas(|this, action| {
+            for effect in this.model.update(action.sent_by(Origin::System)) {
+                match effect {
+                    Effect::SaveFile { file, text, save, expect } => this.save_file(&file, text, save, expect),
+                    Effect::IdeaDrop { file } => projects::drop_empty(Path::new(&file)),
+                    _ => {}
+                }
+            }
+        });
         // The layout first, while its panes and terminals are all there.
         self.store_layout(true);
         self.unsaved_quit();
