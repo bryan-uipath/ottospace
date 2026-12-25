@@ -1,0 +1,8 @@
+#!/bin/sh
+# Made-up pull requests: the list's own read, then the one of their files.
+case "$*" in
+auth*) exit 0 ;;
+*--head*) echo '[]' ;;
+*number,files,author) cat "$(dirname "$0")/files.json" ;;
+*) cat "$(dirname "$0")/open.json" ;;
+esac

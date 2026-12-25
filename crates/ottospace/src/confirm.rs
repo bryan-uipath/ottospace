@@ -14,6 +14,7 @@ impl Workspace {
     /// runs something.
     /// Whether it quits at once.
     pub fn ask_quit(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        self.save_ideas(|this, action| drop(this.dispatch(action, Origin::System, window, cx)));
         // Written first: what it does not keep is asked about.
         self.store_layout(true);
         let running = self.running();

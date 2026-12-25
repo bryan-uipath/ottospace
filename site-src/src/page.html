@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ottospace: the command center for your software factory</title>
+<meta name="description" content="ottospace puts your coding agents, terminals, browser and Mac apps in one workspace, and shows you which agent needs you next.">
+<meta property="og:title" content="ottospace: the command center for your software factory">
+<meta property="og:description" content="ottospace puts your coding agents, terminals, browser and Mac apps in one workspace, and shows you which agent needs you next.">
+<meta property="og:image" content="https://bryan-uipath.github.io/ottospace/share.jpg">
+<meta property="og:url" content="https://bryan-uipath.github.io/ottospace/">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230c0c0f'/%3E%3Cpath d='M6 8h20v16H6zM14.5 8v16M14.5 16H26' fill='none' stroke='%2300b8db' stroke-width='2'/%3E%3Ccircle cx='14.5' cy='16' r='3.5' fill='%23ffb900'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+:root{ {{VARS}} }
+{{CSS}}
+</style>
+<script src="city.js" defer></script><script src="site.js" defer></script>
+<noscript><style>.win,.strip,.js,.callwords button,.board,[data-copy],#next{display:none}.words{min-height:0}</style></noscript>
+</head>
+<body data-at="hero">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>{{SPRITE}}</defs></svg>
+<a class="skip" href="#bug">Skip to the demos</a>
+
+<div id="stage" aria-hidden="true">
+  <div id="city"><picture><source media="(max-width:900px)" srcset="city-760.jpg"><img src="city-1600.jpg" width="2590" height="1604" alt="" fetchpriority="high"></picture></div>
+  <div id="agents"></div><div id="wave"></div>
+</div>
+<div id="shade" aria-hidden="true"></div>
+
+<header class="top">
+  <a class="brand" href="#top"><svg viewBox="100 100 824 824" aria-hidden="true">{{ICON}}</svg>ottospace</a>
+  <nav><a href="docs.html">Docs</a><a href="https://github.com/bryan-uipath/ottospace">GitHub</a><a class="get" href="#install">Install</a></nav>
+</header>
+
+<main id="top">
+  <section class="hero" data-stop="hero">
+    <div class="intro">
+      <h1>The command center for your software factory</h1>
+      <p>Your coding agents, terminals, browser and Mac apps in one workspace. It shows you which agent needs you next.</p>
+      <div class="acts"><a class="btn main" href="#install">Install for Mac</a><a class="btn" href="#bug">See the demos</a></div>
+    </div>
+  </section>
+
+  <section class="leg" id="bug" data-stop="bug">
+    <div class="words"><h2>Reproduce a bug side by side</h2>
+      <p>The agent works in your terminal and your browser, in panes next to its conversation. The page is live for both of you<span class="js">: change the tempo and save a loop yourself</span>.</p></div>
+    <div class="win" data-demo="bug"></div>
+    <div class="strip"><p><b>Experimental:</b> the amber cursor that shows where an agent clicks. Off until you turn it on.</p><button data-play="bug">Play it again</button></div>
+  </section>
+
+  <section class="leg" id="fleet" data-stop="fleet">
+    <div class="words"><h2>One key to the agent that needs you</h2>
+      <p>Tasks sort themselves by who is waiting. <kbd class="k">⌘J</kbd><b class="tap">Next</b> opens the next question with everything you need to answer it.<span class="js"> Three wait below.</span></p></div>
+    <div class="win" data-demo="fleet"></div>
+    <div class="strip"><p><span class="keys">Press <kbd>a</kbd> to allow, a number to pick an option. </span><b>Experimental:</b> run a task on another machine you paired, and move it back.</p><button data-play="fleet">Start over</button><button class="nextb" data-next="fleet">Next question <kbd>⌘J</kbd></button></div>
+  </section>
+
+  <section class="leg" id="routines" data-stop="routines">
+    <div class="words"><h2>Routines that report, not just run</h2>
+      <p>Put Claude Code or Codex on a schedule. Each run ends in one line and a report, and only the run that matters turns amber.</p></div>
+    <div class="win" data-demo="routines"></div>
+    <div class="strip"><p>Open any run. The report is a page the agent wrote.</p><button data-play="routines">Start over</button><button data-act="routines">Run nightly-ci now</button></div>
+  </section>
+
+  <section class="leg" id="personas" data-stop="personas">
+    <div class="words"><h2>Give an agent a name and a job</h2>
+      <p>A persona is a short file: what it runs on, and how it should think. Type <kbd>@ada</kbd> on a new task and she works it.</p></div>
+    <div class="win" data-demo="personas"></div>
+    <div class="strip"><p>Pick an agent to read its file and its task.</p></div>
+    <div class="call">
+      <div class="callwords"><h3>Put several agents on one question <span class="tag">Experimental</span></h3>
+        <p>Tag two to four on a new task in one of your repositories. Each answers alone, in a worktree of its own, and none sees another’s. Then the agent you picked reads them all, makes the change and answers you. Off until you turn on <code>calls</code>.</p>
+        <button data-act="call">Next step</button></div>
+      <div class="board" data-demo="call"></div>
+    </div>
+  </section>
+
+  <section class="leg" id="review" data-stop="review">
+    <div class="words"><h2>Review the change where it lives</h2>
+      <p>Ask for a tour and the agent takes you to the few places worth reading. The code city lights the change beside it: every building is a file, taller the more often it changes.</p></div>
+    <div class="win" data-demo="review"></div>
+    <div class="strip"><p><b>Coming soon:</b> the city flies to each stop of the tour. <span class="drag">Drag it to turn it. </span><span class="keys"><kbd>]t</kbd> next stop, <kbd>r</kbd> ask the agent, <kbd>esc</kbd> end.</span></p><button data-play="review">Start over</button><button data-act="review">Next stop <kbd>]t</kbd></button></div>
+  </section>
+
+  <section class="more" data-stop="more">
+    <div class="panel"><h2>Also in the box</h2>
+      <dl>
+        <div><dt>Say it from any app</dt><dd>Tap <kbd>⌘</kbd> twice, say what you want. New work waits for your OK.</dd></div>
+        <div><dt>The Curtain</dt><dd>Cover the screen while agents work. A face peeks out, squints at a key press and winks when Touch ID lifts it.</dd></div>
+        <div><dt>Circle the bug</dt><dd>Freeze a window, draw on it, and the picture and its text become a task’s brief.</dd></div>
+        <div><dt>Real Mac windows</dt><dd>Tile Slack, Xcode or Figma beside your terminals and web pages.</dd></div>
+        <div><dt>Hand it over</dt><dd>Move a task between Claude Code and Codex from where it stopped.</dd></div>
+        <div><dt>A letter on every control</dt><dd>Sneak mode labels each button on screen. Type the letters to press it.</dd></div>
+        <div><dt>Start it tonight</dt><dd>File a task for later. Stay awake keeps the Mac up until the agents finish.</dd></div>
+        <div><dt>Meetings, on this Mac</dt><dd>Your Mac turns speech into text itself. The audio stays on it.</dd></div>
+      </dl></div>
+  </section>
+
+  <section class="install" id="install" data-stop="install">
+    <div class="panel"><h2>Grab the keys to the control room</h2>
+      <p>For macOS 15 or later on Apple silicon. Bring your own Claude Code or Codex.</p>
+      <div class="cmd"><code>curl -fsSL https://raw.githubusercontent.com/<wbr>bryan-uipath/ottospace/<wbr>main/install.sh | sh</code><button data-copy>Copy</button></div>
+      <div class="seal" aria-hidden="true"></div>
+      <p class="links"><a href="docs.html">Read the docs</a><a href="https://github.com/bryan-uipath/ottospace">Source on GitHub</a></p></div>
+  </section>
+</main>
+
+<aside id="ask" hidden aria-label="A question from an agent"></aside>
+
+<footer class="line">
+  <span class="spot"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m10 2.5 6.5 3.75v7.5L10 17.5l-6.5-3.75v-7.5zM3.500 6.250 10 10l6.500-3.750M10 10v7.500" fill="none" stroke="currentColor" stroke-width="1.300" stroke-linejoin="round"/></svg><b>ottospace</b><i>/</i><span id="spot">code city</span></span>
+  <button id="next"><span class="run"><i></i><b id="nrun">2</b> working</span><span class="need"><i></i><b id="nneed">2</b> waiting</span><span class="clear" hidden>✓ all clear</span><kbd><span class="k">⌘J</span><span class="tap">Next</span></kbd></button>
+</footer>
+</body>
+</html>

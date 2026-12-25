@@ -514,7 +514,7 @@ impl Workspace {
 
     /// True while the open conversation's lights show a station lit: its timer needs a tick.
     pub(crate) fn lights_lit(&self) -> bool {
-        let Some(subject) = self.model.talk.as_ref().filter(|talk| talk.open).map(|talk| &talk.task) else {
+        let Some(subject) = &self.model.talk_lane() else {
             return false;
         };
         self.dial_of(subject).filter(|_| !self.model.dial_collapsed(subject)).is_some_and(|dial| dial.lit)

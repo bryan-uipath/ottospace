@@ -437,7 +437,7 @@ impl Workspace {
     /// The box centred over the dimmed panes (`Model::compose_centred`), or at an empty place's foot, `width` wide.
     /// Its bounds are where ↵'s grow starts (`fly.rs`).
     pub(crate) fn render_new_task_centred(&self, width: gpui::Length, cx: &mut Context<Self>) -> Div {
-        // The page draws it (`chat_page::task_box`); while ⌃G has its line, the user's editor.
+        // The page draws it (`chat_page::task_box`); while ⌃G has its line, the editor.
         let lifted = if self.model.edits_compose() {
             let frame = ui::lifted(div()).id("new-task-centred").w_full().h(px(360.)).flex().flex_col().occlude();
             let frame = frame.child(self.editor_body(cx)).child(self.controls.mark("new-task-centred"));
@@ -462,6 +462,10 @@ fn snapshot_text(material: &ottospace_core::capture::Material) -> String {
 }
 
 /// The new-task box's button: Start, or Later once the clock has a time (`when`, its words).
-pub(crate) fn start_label(when: Option<&str>) -> &'static str {
-    if when.is_some_and(|when| when != "now") { "Later ↵" } else { "Start ↵" }
+pub(crate) fn start_label(when: Option<&str>, call: bool) -> &'static str {
+    match when.is_some_and(|when| when != "now") {
+        true => "Later ↵",
+        false if call => "Start call ↵",
+        false => "Start ↵",
+    }
 }

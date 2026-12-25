@@ -550,11 +550,11 @@ ottospace gives no legal advice and does not decide for the user. Its stance:
 | Text | **No request in v1.** Later, a read-only `transcript` request like `calendar` (its own reply, never the state): finals of one transcript, fenced and marked `"untrusted": true` with the constant `warning`, by id or `"current"`, at most 200 KB. Behind its own setting, off by default (`transcripts_to_agents`), because speech of people in a call is a step beyond a meeting title. The owner decides (open question) |
 | Files | `transcripts_dir` is readable by any process of the user, as `~/notes` is. Not a socket matter; the guide does not point agents at it |
 
-Test-only, under `OTTOSPACE_E2E` (`control::test_refusal`, documented in CLAUDE.md and on
+Test-only, under `OTTOSPACE_E2E` (`control::test_refusal`, documented in `docs/test-runs.md` and on
 `Request`, never in `skill/guide.md`):
 
 - `OTTOSPACE_LISTEN_FIXTURE=<file.jsonl>`, read only under `OTTOSPACE_E2E` (as `OTTOSPACE_FEATURES`
-  is) and added to CLAUDE.md's list of test-only switches: in a test run the shell's source is this file, never
+  is) and added to `docs/test-runs.md`: in a test run the shell's source is this file, never
   SCK or the mic: timed lines (`{"after_ms":300,"from":"them","text":"made-up words","final":true}`)
   replayed as `ListenHeard`, with volatile lines before finals, and levels for the meter
   (`{"after_ms":100,"level":0.3}`, §6a). With none named, a test run's Start

@@ -9,10 +9,10 @@ on:
     # Only with the label (osi adds it): runners are scarce.
     types: [opened, synchronize, reopened, labeled]
     # Text nobody compiles: no macOS runner for it. (`crates/**/*.md` is compiled in: not listed.)
-    paths-ignore: ['docs/**', 'site/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'DEVELOPMENT.md', 'ARCHITECTURE.md', 'LICENSE']
+    paths-ignore: ['docs/**', 'site/**', 'site-src/**', '.ottospace/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'DEVELOPMENT.md', 'ARCHITECTURE.md', 'LICENSE']
   push:
     branches: [main]
-    paths-ignore: ['docs/**', 'site/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'DEVELOPMENT.md', 'ARCHITECTURE.md', 'LICENSE']
+    paths-ignore: ['docs/**', 'site/**', 'site-src/**', '.ottospace/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'DEVELOPMENT.md', 'ARCHITECTURE.md', 'LICENSE']
 
 # pull_request, never pull_request_target: a fork's run gets a read-only token and no secrets.
 permissions: {}

@@ -4,7 +4,7 @@
 //! `OTTOSPACE_MODELS` answers in the CLI's place, or none is asked.
 
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
@@ -66,16 +66,11 @@ fn read(runner: RunnerId, command: Option<&str>) -> Option<Vec<ottospace_core::a
         }
         shell
     };
-    use std::os::unix::process::CommandExt;
     // From an empty folder: no repository's settings load.
     let empty = crate::dictate_card::Fresh::new("ottospace-models").ok()?;
-    run.current_dir(&empty.0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    run.current_dir(&empty.0);
     // A session of its own, as `Driver::spawn`: no `zsh -i` stops on the terminal ottospace started from.
-    // SAFETY: `setsid` is async-signal-safe and touches no memory of ours.
-    unsafe {
-        run.pre_exec(|| if libc::setsid() == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
-    }
-    let mut child = run.spawn().ok()?;
+    let mut child = ottospace_agents::session::spawn(&run, false).ok()?;
     let group = child.id() as libc::pid_t;
     let (mut stdin, stdout) = (child.stdin.take()?, child.stdout.take()?);
     // A stand-in that answers and ends at once: a write it never reads is no failure.

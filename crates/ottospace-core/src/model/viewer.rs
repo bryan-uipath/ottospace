@@ -3,12 +3,13 @@
 //! read (`ViewerRead`) and drew (`ViewerScrolled`); never its text. See `docs/ai/file-viewer.md`.
 
 use super::{Effect, Kind, Mode, Model, PaneId};
-use crate::insets::{Inset, Insets};
+use crate::insets::{Inset, Shown};
 use crate::layout::Axis;
 use crate::marks::MarkInput;
 use crate::review::{ARMED, Base};
 use crate::viewer::{self, Lines, Read, RoutineTabs, Shows, Viewer};
 use crate::vim::{self, Press};
+use crate::wraps::{Wrap, Wraps};
 
 /// Why a client's report of what was read or drawn of a file is refused.
 pub(crate) const SHELLS_ALONE: &str = "only ottospace says what it read and drew of a file";
@@ -19,13 +20,6 @@ fn scrolls(key: &str) -> bool {
 
 /// Why an `open_file` does nothing.
 pub(crate) const NOT_SOUND: &str = "open_file: the path must be absolute and one line";
-
-/// `n` in `folded`, or no more.
-fn turn(folded: &mut std::collections::BTreeSet<usize>, n: usize) {
-    if !folded.remove(&n) {
-        folded.insert(n);
-    }
-}
 
 impl Model {
     /// The view of file viewer `pane`, if it is one.
@@ -46,8 +40,12 @@ impl Model {
         self.viewer_editable(pane) && !self.viewer(pane).is_some_and(super::caret::typed_in_place)
     }
 
-    /// The focused viewer, while ottospace has the keyboard: its keys move it.
+    /// The viewer whose keys move it: the focused one, while ottospace has the keyboard.
     pub fn keyboard_viewer(&self) -> Option<PaneId> {
+        // The editor on a message is one, of no pane.
+        if self.editor_keys() {
+            return Some(super::editor::DRAFT);
+        }
         let id = self.focused.filter(|_| self.mode() == Mode::Normal && !self.keys)?;
         matches!(self.pane(id)?.kind, Kind::File { .. }).then_some(id)
     }
@@ -61,6 +59,7 @@ impl Model {
         // Editable: letters are typed (`ViewerInput`); its keys, ⌃ moves, pages and ⌃G are its.
         if let Some(view) = view.filter(|view| view.caret.is_some()) {
             return key == "ctrl-g"
+                || self.keyboard_viewer().is_some_and(|id| self.next_takes(id, key))
                 || Self::vim_takes(view, key)
                 || crate::caret::edit_key(key).is_some()
                 || Self::caret_takes(view, key)
@@ -118,7 +117,7 @@ impl Model {
 
     /// A viewer of `path` in `from`'s tab: `from` itself first. Never a diff view: its rows are
     /// no file's lines.
-    fn viewer_of(&self, path: &str, from: PaneId) -> Option<PaneId> {
+    pub(super) fn viewer_of(&self, path: &str, from: PaneId) -> Option<PaneId> {
         let tab = self.tab_of(from)?;
         let shows = |id: &PaneId| {
             self.pane(*id).is_some_and(|pane| matches!(&pane.kind, Kind::File { path: p } if p == path))
@@ -204,6 +203,7 @@ impl Model {
                 }
                 // A mark of the file it showed stands for it no more.
                 self.marks.forget_pane(id);
+                self.settings_pane = self.settings_pane.filter(|settings| *settings != id);
                 let opener = if named == Some(id) { self.viewers.get(&id).and_then(|view| view.opener) } else { from };
                 self.viewers.insert(id, Viewer::at(&path, at, opener));
                 effects.push(Effect::ViewFile { pane: id });
@@ -459,6 +459,10 @@ impl Model {
     /// A key in the focused viewer: a count, a move (`10j`, `3G`), a diff's `]c` or `[c`, or ⌃G.
     pub(super) fn viewer_key(&mut self, key: &str, effects: &mut Vec<Effect>) {
         let Some(id) = self.keyboard_viewer() else { return };
+        // A message's: ⌃G and ⌘S put it back, whatever vim waits for.
+        if id == super::editor::DRAFT && matches!(key, "ctrl-g" | "cmd-s") {
+            return self.editor_open(effects);
+        }
         let Some(view) = self.viewers.get_mut(&id) else { return };
         // Only `]c` again goes past the last change.
         if !matches!(key, "]" | "[" | "c") {
@@ -487,11 +491,22 @@ impl Model {
         view.delete &= key == "c";
         // Editable: its editing keys and the caret's; of the rest only ⌃ moves, pages and Esc.
         if view.caret.is_some() {
-            if self.vim_key(id, key, effects) || self.viewers.get(&id).is_some_and(|v| Self::vim_blocks(v, key)) {
+            if self.cursor_next(id, key, effects)
+                || self.vim_key(id, key, effects)
+                || self.viewers.get(&id).is_some_and(|v| Self::vim_blocks(v, key))
+            {
                 return;
             }
             if let Some(edit) = crate::caret::edit_key(key) {
                 return self.viewer_edit_key(id, edit, effects);
+            }
+            // A move of the arrows, or a page: the block's corner.
+            if (scrolls(key) || crate::caret::key_move(key).is_some())
+                && super::cursors::adds(key).is_none()
+                && let Some(was) = self.block_alone(id)
+            {
+                self.viewer_key(key, effects);
+                return self.block_spread(id, Some(was), false, effects);
             }
             if self.caret_key(id, key, effects) || !(scrolls(key) || key == "escape" || key == "ctrl-g") {
                 return;
@@ -590,17 +605,66 @@ impl Model {
                     view.top = top;
                     effects.push(Effect::ViewerScroll { pane: id, top });
                 }
-                // The editor's caret goes as far as the view, and stays on show.
+                // The editor's caret goes as far as the view, and stays on show; vim's all of a page's
+                // rows, though the view had fewer left to go.
+                let (vim, far) = (view.vim.is_some(), 1 << 30);
+                let by = match vim {
+                    true => vim::moved(motion, count, far, u32::MAX, page) as i64 - far as i64,
+                    false => top as i64 - was as i64,
+                };
                 if let Some((view, doc)) = self.view_doc(id)
                     && let Some(caret) = &view.caret
                 {
+                    // In vim not to the empty line after a final break, unless on it.
+                    let on = doc.buffer.line_of(caret.head);
+                    let lowest =
+                        if vim { crate::vim_edit::last_line(&doc.buffer).max(on) } else { doc.buffer.lines() - 1 };
+                    // Wrapped, by its lines' rows.
+                    if !view.wraps.is_empty() {
+                        let buffer = &doc.buffer;
+                        let at = view.caret_row(buffer, caret.head) as i64;
+                        let row = view.wraps.row(on, caret.head - buffer.line_start(on));
+                        let end = view.caret_row(buffer, crate::vim_op::line_end(buffer, lowest));
+                        let last = top.saturating_add(page.max(1) - 1).min(end).max(top);
+                        let to = (at + by).clamp(top as i64, last as i64) as u32;
+                        let mut follows = true;
+                        let to = match view.insets.at(to) {
+                            Shown::Line(line) | Shown::Fold { first: line, .. } => (line, 0),
+                            Shown::Wrap { line, slice } => (line, slice + 1),
+                            // In an inset, the nearest line on show the way it goes: over it, that one's last row.
+                            Shown::Inset { .. } => {
+                                let over = view.insets.row(to);
+                                let foot = (over, view.wraps.more(over as usize));
+                                let near = view.insets.line_near(to, [top, last], lowest as u32, by >= 0);
+                                let on_show = view.insets.shown(over).saturating_add(foot.1) >= top;
+                                match near.filter(|line| *line != over && (by >= 0 || !on_show)) {
+                                    Some(line) => (line, 0),
+                                    // Only an inset's words show: the caret waits over them.
+                                    None => {
+                                        follows = on_show;
+                                        foot
+                                    }
+                                }
+                            }
+                        };
+                        if (to.0 as usize, to.1) != (on, row) {
+                            let goal = view.wraps.column(buffer, caret.head, caret.goal);
+                            let head = view.wraps.at_column(buffer, to.0 as usize, to.1, goal);
+                            let visual = view.vim.as_ref().is_some_and(|vim| vim.mode.visual());
+                            let anchor = if visual { caret.anchor } else { head };
+                            view.caret = Some(crate::caret::Caret::span(anchor, head, Some(goal)));
+                        }
+                        let to = follows.then(|| view.follow_caret(buffer, [0, 0])).flatten();
+                        effects.extend(to.map(|top| Effect::ViewerScroll { pane: id, top }));
+                        return self.cursors_paged(id, on);
+                    }
                     // By rows on show; in an inset, the nearest line on show the way it goes.
-                    let end = doc.buffer.lines() as u32 - 1;
+                    let end = lowest as u32;
                     let rows = [top, (top + page.max(1) - 1).min(end.saturating_add(view.insets.rows()).max(top))];
                     let was_at = view.insets.shown(doc.buffer.line_of(caret.head) as u32);
-                    let at = was_at as i64 + top as i64 - was as i64;
+                    let at = was_at as i64 + by;
                     let at = at.clamp(rows[0] as i64, rows[1] as i64) as u32;
-                    let near = view.insets.line_near(at, rows, end, top >= was);
+                    let near = view.insets.line_near(at, rows, end, by >= 0);
                     // Only an inset's words show: the caret waits at the line over them.
                     let line = near.unwrap_or(view.insets.row(at)) as usize;
                     if line != doc.buffer.line_of(caret.head) {
@@ -617,6 +681,7 @@ impl Model {
                     {
                         effects.push(Effect::ViewerScroll { pane: id, top });
                     }
+                    self.cursors_paged(id, on);
                 }
             }
             Press::Unbound if key == "ctrl-g" => self.viewer_edit(Some(id), effects),
@@ -784,15 +849,51 @@ impl Model {
     pub(super) fn viewer_insets(&mut self, pane: PaneId, insets: Vec<Inset>) {
         let typed = self.typed_comment(pane).map(|typed| typed.id);
         let Some(view) = self.viewers.get_mut(&pane) else { return };
-        let insets = Insets::new(insets, view.rows()).folding(view.insets.folds().to_vec());
         let was = view.insets.rows();
-        view.most = view.most.map(|most| most.saturating_add(insets.rows()).saturating_sub(was));
-        view.top = view.insets.moved(view.top, &insets);
-        view.top = view.most.map_or(view.top, |most| view.top.min(most));
-        view.insets = insets;
+        view.reopen(view.opened(insets));
         // Typed in, its field grew: still on show.
         if view.insets.rows() > was && typed.is_some_and(|id| view.insets.span(id).is_some()) {
             view.reveal = typed;
+        }
+    }
+
+    /// The lines too long for viewer `pane`, as the shell broke them; `size`: the editor on a message's
+    /// `most` and `page` with them. The caret stays on show where it was, or comes there: its text was
+    /// edited, or a message just opened.
+    pub(super) fn viewer_wraps(
+        &mut self,
+        pane: PaneId,
+        wraps: Vec<Wrap>,
+        size: Option<[u32; 2]>,
+        edited: bool,
+        effects: &mut Vec<Effect>,
+    ) {
+        let clear = self.viewer_clear(pane);
+        // An edit is where the keys are: another view on the file stays where it is.
+        let typed = self.keyboard_viewer() == Some(pane);
+        let Some((view, doc)) = self.view_doc(pane) else { return };
+        let (was, shown) = (view.top, view.top..view.top.saturating_add(view.page));
+        let on = view.caret.as_ref().is_some_and(|caret| shown.contains(&view.caret_row(&doc.buffer, caret.head)));
+        let follows = if edited { typed } else { on } || (view.page == 0 && size.is_some());
+        // Within a wrapped line, the text at the top stays there, not the row's number.
+        let within = match view.insets.at(view.top) {
+            Shown::Wrap { line, slice } => Some((line, view.wraps.start(line as usize, slice + 1))),
+            _ => None,
+        };
+        view.wraps = Wraps::new(wraps);
+        view.reopen(view.insets.clone().wrapping(view.wraps.rows()));
+        if let Some((line, from)) = within {
+            let top = view.insets.shown(line).saturating_add(view.wraps.row(line as usize, from));
+            view.top = view.most.map_or(top, |most| top.min(most));
+        }
+        if let Some([most, page]) = size {
+            (view.most, view.page, view.top) = (Some(most), page, view.top.min(most));
+        }
+        if follows {
+            view.follow_caret(&doc.buffer, clear);
+        }
+        if view.top != was {
+            effects.push(Effect::ViewerScroll { pane, top: view.top });
         }
     }
 
@@ -840,19 +941,9 @@ impl Model {
                 (view.zoom, view.pan) = (None, [0., 0.]);
             }
             // A diff's rows become the file's lines (no line changed now), or back: from the top.
-            let fresh = matches!(view.read, Read::Diff { .. }) != matches!(read, Read::Diff { .. });
+            let (was, fresh) = view.take_read(read);
             if fresh {
                 view.top = 0;
-            }
-            // Its stretches by place, as many as before; else all folded still, or none. Its moved blocks
-            // too, else as at first.
-            let (all, stretches, blocks) = (view.only_changes(), view.stretches().len(), view.moved().len());
-            let was = std::mem::replace(&mut view.read, read);
-            if fresh || view.stretches().len() != stretches {
-                view.folded = (0..view.stretches().len()).filter(|_| all && !fresh).collect();
-            }
-            if fresh || view.moved().len() != blocks {
-                view.moved_folded = view.moved_at_first();
             }
             // Just opened, it folds at once: nothing moves.
             if fresh {
@@ -954,27 +1045,21 @@ impl Model {
             let all = !view.only_changes();
             return self.diff_folds(pane, all);
         };
-        let holds = |&[first, last]: &[u32; 2]| first <= at && at <= last;
-        if let Some(n) = view.stretches().iter().position(holds) {
-            turn(&mut view.folded, n);
-        } else if let Some(n) = view.moved().iter().position(|half| holds(&half.rows)) {
-            turn(&mut view.moved_folded, n);
-        } else {
-            return;
+        if view.fold_at(at) {
+            view.hold = Some(at);
         }
-        view.hold = Some(at);
     }
 
     /// `za` with no thread there: the moved block at `at`, else the unchanged stretch there or the next.
     pub(super) fn diff_fold_near(&mut self, pane: PaneId, at: u32) {
         let Some(view) = self.viewers.get_mut(&pane) else { return };
         if let Some(n) = view.moved_at(at) {
-            turn(&mut view.moved_folded, n);
+            viewer::turn(&mut view.moved_folded, n);
             view.hold = Some(view.moved()[n].rows[0]);
             return;
         }
         let Some(n) = view.stretches().iter().position(|[_, last]| at <= *last) else { return };
-        turn(&mut view.folded, n);
+        viewer::turn(&mut view.folded, n);
         // Maybe off show: what is on show stays instead.
         view.hold = None;
     }
@@ -1099,7 +1184,9 @@ impl Model {
                 _ => None,
             })
             .collect();
-        self.viewers.retain(|id, _| files.iter().any(|(file, _)| file == id));
+        let editing = self.editing.is_some();
+        let kept = |id: PaneId| (editing && id == super::editor::DRAFT) || files.iter().any(|(file, _)| *file == id);
+        self.viewers.retain(|id, _| kept(*id));
         for (id, path) in &files {
             if !self.viewers.contains_key(id) {
                 self.viewers.insert(*id, Viewer::new(path, 0, None));
@@ -1113,8 +1200,10 @@ impl Model {
                 view.drop_typed();
             }
         }
+        self.settle_ideas(effects);
         self.settle_carets();
         self.settle_vim();
+        self.settle_cursors();
     }
 
     /// A restored viewer: its file, at its line, read again; `source`: markdown's, not drawn.
@@ -1142,6 +1231,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::insets::Insets;
     use crate::model::{Action, Origin};
     use crate::viewer::Shows;
     use crate::viewer::ZoomStep;

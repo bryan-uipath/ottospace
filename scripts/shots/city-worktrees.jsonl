@@ -1,0 +1,56 @@
+# The city of a repository's own folder: four tasks, each at work in a worktree of its own, over their files here
+# (`all`), and one hovered, named with its worktree (`named`).
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
+{"tree":"repos/app","files":60}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"section","section":"repos"}
+{"until":"repos_bar.0"}
+{"click":"repo:{ROOT}/repos/app"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"t i d y space t h e space p a r s e r","as":"user"}
+{"until":"compose_worktree.branch"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":1500}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"section","section":"repos"}
+{"until":"repos_bar.0"}
+{"click":"repo:{ROOT}/repos/app"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"f a s t e r space s y n c","as":"user"}
+{"until":"compose_worktree.branch"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":1500}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"section","section":"repos"}
+{"until":"repos_bar.0"}
+{"click":"repo:{ROOT}/repos/app"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"n e w space l o g i n","as":"user"}
+{"until":"compose_worktree.branch"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":1500}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"section","section":"repos"}
+{"until":"repos_bar.0"}
+{"click":"repo:{ROOT}/repos/app"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"f l a k y space t e s t","as":"user"}
+{"until":"compose_worktree.branch"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":1500}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"section","section":"repos"}
+{"until":"repos_bar.0"}
+{"click":"repo:{ROOT}/repos/app"}
+{"settle":800}
+{"cmd":"close"}
+{"cmd":"section","section":"repos"}
+{"cmd":"key","keys":"cmd-e c i t y","as":"user"}
+{"settle":800}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"city.picture","exists":true}
+{"settle":3000}
+{"shot":"all"}
+{"hover":{"rect":"city.agents.0.rect"},"at":[0.5,0.5]}
+{"settle":600}
+{"shot":"named"}

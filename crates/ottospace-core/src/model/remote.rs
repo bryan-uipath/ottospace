@@ -695,7 +695,7 @@ impl Model {
         if self.talk_live(&subject) || self.is_ending(&subject) {
             return;
         }
-        self.read_before_resume(&subject, effects);
+        self.read_before_resume(&subject, false, effects);
         if self.talk_live(&subject) {
             return;
         }
@@ -740,7 +740,7 @@ impl Model {
                 }
                 let subject = Subject::Task(task);
                 let before: Vec<u64> = self.queue_of(&subject).iter().map(|queued| queued.id).collect();
-                self.send_or_queue(&subject, text, effects);
+                self.send_or_queue(&subject, text.clone(), effects);
                 // Queued without `control`: marked, so it is not sent once its agent asks nothing.
                 if !grants.control
                     && let Some(queue) = self.queue_mut(&subject)
@@ -749,6 +749,9 @@ impl Model {
                         .iter_mut()
                         .filter(|queued| !before.contains(&queued.id))
                         .for_each(|queued| queued.device = true);
+                }
+                if !grants.control {
+                    self.device_sent(&subject, &text);
                 }
                 self.remote_start(task, grants, effects);
             }
@@ -918,7 +921,10 @@ mod tests {
         // Nothing else, whatever its grants: not a split, not the user's own answer.
         assert_eq!(refusal(&Action::FocusEditOpen, Origin::Remote(ALL)), Some(REFUSED));
         assert_eq!(
-            refusal(&Action::TalkAsk { ticket: 7, act: crate::ask::Act::Submit }, Origin::Remote(ALL)),
+            refusal(
+                &Action::TalkAsk { card: Model::default().card_id(&Subject::Task(1), 7), act: crate::ask::Act::Submit },
+                Origin::Remote(ALL)
+            ),
             Some(REFUSED)
         );
         // A remote action is a device's alone.
@@ -1415,6 +1421,40 @@ mod tests {
         let done = Event::TurnFinished { outcome: crate::transcript::Outcome::Completed };
         let effects = turn(&mut m, vec![mode, done]);
         assert!(effects.contains(&Effect::AgentSend { task: subject.clone(), text: "push it".into() }), "{effects:?}");
+    }
+
+    /// Sent at once to an idle agent, its write failed: queued again as the device's, so a message after
+    /// it does not let it go to an agent that asks nothing.
+    #[test]
+    fn a_devices_message_not_written_is_queued_again_as_its_own() {
+        for control in [false, true] {
+            let mut m = Model::default();
+            task(&mut m);
+            let subject = Subject::Task(1);
+            crate::model::tests::started(&mut m, Action::TaskTalk { id: 1 });
+            m.update(Action::AgentStarted { task: subject.clone(), session: None, at: 1 }.sent_by(Origin::System));
+            let done = Event::TurnFinished { outcome: crate::transcript::Outcome::Completed };
+            let events = |m: &mut Model, events: Vec<Event>| {
+                m.update(Action::AgentEvents { task: subject.clone(), events, at: 2 }.sent_by(Origin::System))
+            };
+            events(&mut m, vec![done.clone()]);
+            assert!(m.chat(&subject).unwrap().unheard.is_none());
+            let from = Origin::Remote(Grants { control, ..ALL });
+            let sent = Effect::AgentSend { task: subject.clone(), text: "push it".into() };
+            assert_eq!(m.update(message(1, "push it").sent_by(from)), vec![sent.clone()]);
+            let failed = Action::AgentSendFailed { task: subject.clone(), text: "push it".into(), images: vec![] };
+            m.update(failed.sent_by(Origin::System));
+            assert_eq!(m.queue_of(&subject)[0].device, !control);
+            // The user's own, not written either, stays theirs.
+            let own = Action::AgentSendFailed { task: subject.clone(), text: "mine".into(), images: vec![] };
+            m.update(own.sent_by(Origin::System));
+            assert!(!m.queue_mut(&subject).unwrap().remove(0).device);
+            let mode = Event::Started { session: None, model: None, mode: Some(crate::routines::BYPASS.into()) };
+            events(&mut m, vec![mode, done]);
+            let mut effects = Vec::new();
+            m.call_send(&subject, "and the docs".into(), Vec::new(), &mut effects);
+            assert_eq!(effects.contains(&sent), control, "{effects:?}");
+        }
     }
 
     /// By its place, not its value: a theme may make white dark.

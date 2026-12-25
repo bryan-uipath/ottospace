@@ -67,6 +67,21 @@ pub(crate) enum ChatHost {
     Compose,
     /// Ask's card (`chat_page::ask_slip`).
     Ask,
+    /// A waiting agent's card in a code city (`chat_page::city_card`).
+    City,
+}
+
+impl ChatHost {
+    /// Its name in the event log: never a pane's number.
+    pub(crate) fn kind(self) -> &'static str {
+        match self {
+            ChatHost::Talk => "talk",
+            ChatHost::Pane(_) => "pane",
+            ChatHost::Compose => "box",
+            ChatHost::Ask => "ask",
+            ChatHost::City => "city",
+        }
+    }
 }
 
 /// Rung as a page paints, from Chromium's work: the workspace draws again.
@@ -401,9 +416,17 @@ mod cef_pages {
         /// Begin frames sent since a change no paint has followed yet: sent on, a refresh apart,
         /// until one does (`WAIT`). Chromium serves one at a time and its display may wait for
         /// the renderer (a resize, a slow raster): a frame begun too soon shows nothing.
-        waiting: Option<u32>,
+        waiting: Option<Waited>,
         /// How often its picture was asked for again after `WAIT` with none of its size (`ASKS`).
         asks: u8,
+        /// Its conversation is not drawn yet (`chat_await`): owed a paint, whatever its size.
+        awaited: bool,
+        /// How many asks in its script answered the first (`ALIVE`).
+        alive: Option<u8>,
+        /// Opened in a lost page's place, no whole picture yet: not opened again (a slow Mac).
+        again: bool,
+        /// A test run's lost page (`frames_lost`).
+        mute: bool,
         /// `size` is its place's, laid out: not the size it opened at.
         laid: bool,
         /// A page of ours whose renderer ended (`Local`): shown no more, but its stop.
@@ -651,9 +674,22 @@ mod cef_pages {
             near(surface.get_width(), self.size.0) && near(surface.get_height(), self.size.1)
         }
 
+        /// Asked `LOST` times since its script answered (`HUNG` in all), its conversation still not
+        /// drawn: opened again, once. Never one drawn already: its scroll and selection are its own.
+        fn lost(&self) -> bool {
+            let limit = self.alive.map_or(HUNG, |at| (at + LOST).min(HUNG));
+            self.awaited && !self.again && self.asks >= limit
+        }
+
+        /// No begin frame reaches it and no paint of it counts: once laid out, or from its start if opened
+        /// again.
+        fn muted(&self) -> bool {
+            self.mute && (self.laid || self.again)
+        }
+
         /// Laid out, and its newest paint is not its whole picture (`fits`; `skip`): one is to come.
         fn owed(&self) -> bool {
-            self.laid && (self.skipped > 0 || !self.fits())
+            self.laid && (self.awaited || self.skipped > 0 || !self.fits())
         }
     }
 
@@ -1112,8 +1148,8 @@ mod cef_pages {
                 // A popup (a <select>'s list) is a second frame, drawn over the page.
                 let Some(info) = info.filter(|info| !info.shared_texture_io_surface.is_null()) else { return };
                 let popup = type_ != PaintElementType::default();
-                // Another version loads: the last picture stays (`applet_show`).
-                if self.painter.frame.borrow().held {
+                // Or another version loads: the last picture stays (`applet_show`).
+                if self.painter.frame.borrow().muted() || self.painter.frame.borrow().held {
                     return;
                 }
                 if !popup && skip(&self.painter.frame, browser.as_deref(), info) {
@@ -1169,7 +1205,7 @@ mod cef_pages {
                     frame.train = frame.train.max(2);
                     // Owed (stale, or shown past `SKIPS`): begin frames go on (`pace`, on show only)
                     // until its whole picture paints.
-                    (frame.waiting, frame.asks) = if frame.owed() { (Some(0), frame.asks) } else { (None, 0) };
+                    (frame.waiting, frame.asks) = if frame.owed() { (Some(Waited::now()), frame.asks) } else { (None, 0) };
                     // The next as soon as this one is done, a refresh after it began at the soonest: a
                     // frame slower than a refresh (a long page scrolled) is not left a refresh idle.
                     let wait = hold(frame.begun, REFRESH);
@@ -1205,7 +1241,7 @@ mod cef_pages {
         }
         crate::freeze::stamp(&crate::freeze::PAGE_PAINT);
         let wait = frame.chat.then(|| {
-            (frame.train, frame.waiting) = (frame.train.max(2), Some(0));
+            (frame.train, frame.waiting) = (frame.train.max(2), Some(Waited::now()));
             hold(frame.begun, REFRESH)
         });
         drop(frame);
@@ -1467,6 +1503,11 @@ mod cef_pages {
                 }
                 if let Some(traced) = message.strip_prefix("ottospace-trace:") {
                     crate::chat_trace::page(traced);
+                    return 1;
+                }
+                if message == ALIVE {
+                    let mut frame = self.painter.frame.borrow_mut();
+                    frame.alive = Some(frame.asks);
                     return 1;
                 }
                 let Some(message) = message.strip_prefix(POSTED) else { return 0 };
@@ -2410,6 +2451,10 @@ mod cef_pages {
                 if !chat.contains_key(&host) && open {
                     crate::chat_trace::mark("page_open", || serde_json::json!({}));
                     if let Some(page) = open_ours(crate::chat_page::url(), true) {
+                        let again = AGAIN.with_borrow_mut(|again| again.remove(&host));
+                        let mut frame = page.frame.borrow_mut();
+                        (frame.again, frame.mute) = (again, frames_lost(again));
+                        drop(frame);
                         chat.insert(host, page);
                     }
                     crate::chat_trace::mark("page_opened", || serde_json::json!({}));
@@ -2434,7 +2479,10 @@ mod cef_pages {
                     crate::chat_trace::mark("was_hidden", || serde_json::json!({ "hidden": !shown }));
                     page.run(&format!("window.__shown = {shown}"));
                     if shown {
-                        page.frame.borrow_mut().asks = 0;
+                        // Its time off show is no wait.
+                        let mut frame = page.frame.borrow_mut();
+                        (frame.waiting, frame.asks) = (None, 0);
+                        drop(frame);
                         begin(page);
                     }
                 }
@@ -2447,6 +2495,38 @@ mod cef_pages {
             if let Some(browser) = page.as_ref().and_then(|page| page.browser.host()) {
                 browser.close_browser(1);
             }
+        }
+
+        /// Whether the page at `host` drew its conversation: `None` while it has none to draw yet.
+        pub(crate) fn chat_await(&self, host: ChatHost, shown: Option<bool>) {
+            CHAT.with_borrow(|chat| {
+                let Some(page) = chat.get(&host) else { return };
+                let mut frame = page.frame.borrow_mut();
+                frame.again &= shown != Some(true);
+                let awaited = shown == Some(false);
+                if awaited != frame.awaited {
+                    (frame.awaited, frame.asks) = (awaited, 0);
+                    drop(frame);
+                    if awaited {
+                        begin(page);
+                    }
+                }
+            });
+        }
+
+        /// The conversation pages Chromium paints no more (`Frame::lost`): the workspace opens them
+        /// again (`chat_again`).
+        pub(crate) fn chat_lost(&self) -> Vec<ChatHost> {
+            let lost = |page: &Page| {
+                let frame = page.frame.borrow();
+                frame.lost() && frame.stopped.is_none() && !page.hidden
+            };
+            CHAT.with_borrow(|chat| chat.iter().filter(|(_, page)| lost(page)).map(|(host, _)| *host).collect())
+        }
+
+        /// The next page opened at `host` stands for a lost one.
+        pub(crate) fn chat_again(&self, host: ChatHost) {
+            AGAIN.with_borrow_mut(|again| again.insert(host));
         }
 
         /// The pages at `a` and `b` change places (one may be none: the other moves): a
@@ -2679,9 +2759,35 @@ mod cef_pages {
     /// The most begin frames sent after a change while no paint follows (half a second): the
     /// change drew nothing.
     const WAIT: u32 = 30;
+
+    /// A page's wait for a paint: the begin frames sent since it began.
+    #[derive(Clone, Copy)]
+    struct Waited {
+        sent: u32,
+        since: std::time::Instant,
+    }
+
+    impl Waited {
+        fn now() -> Self {
+            Waited { sent: 0, since: std::time::Instant::now() }
+        }
+
+        /// `WAIT` begin frames went, or their time: macOS may slow the timer (`paced`) to a few a second.
+        fn out(self) -> bool {
+            self.sent >= WAIT || self.since.elapsed().as_secs_f64() >= f64::from(WAIT) * REFRESH
+        }
+    }
+
     /// The most times a page on show with no picture of its size is asked for one again, `WAIT`
     /// apart (10 s): a renderer slower than one `WAIT` (a loaded Mac) left it undrawn for good.
     const ASKS: u8 = 20;
+    /// Asks after its script answered before a page is lost (2 s in all): Chromium sometimes paints a browser no
+    /// more after its first resize, however often asked (likely a begin frame it never answers).
+    const LOST: u8 = 3;
+    /// And at most, its script not answering (5 s): it may only be slow (a long conversation).
+    const HUNG: u8 = 10;
+    /// What a page's script logs when asked whether it runs.
+    const ALIVE: &str = "ottospace-alive";
     /// The least time between a change's begin frame and the last, in seconds: a burst is one.
     const GAP: f64 = 0.004;
 
@@ -2698,7 +2804,8 @@ mod cef_pages {
         let mut f = frame.borrow_mut();
         f.train = f.train.max(TRAIN);
         // Owed a picture, its count goes on: a pointer moving over it would put off each ask.
-        f.waiting = f.waiting.filter(|sent| f.owed() && *sent < WAIT).or(Some(0));
+        let kept = f.waiting.filter(|waited| f.owed() && waited.sent < WAIT);
+        f.waiting = Some(kept.unwrap_or_else(Waited::now));
         let wait = hold(f.sent, GAP);
         drop(f);
         if wait > 0. {
@@ -2722,7 +2829,17 @@ mod cef_pages {
         drop(f);
         crate::chat_trace::mark("bf", || serde_json::json!({}));
         crate::freeze::stamp(&crate::freeze::PAGE_BEGIN);
+        if frame.borrow().muted() {
+            return;
+        }
         host.send_external_begin_frame();
+    }
+
+    /// A test run's conversation pages stop painting once laid out, as Chromium's may
+    /// (`OTTOSPACE_E2E_FRAMES_LOST`): `once`, but those opened `again`; `always`, those too.
+    fn frames_lost(again: bool) -> bool {
+        std::env::var_os("OTTOSPACE_E2E").is_some()
+            && std::env::var("OTTOSPACE_E2E_FRAMES_LOST").is_ok_and(|when| !again || when == "always")
     }
 
     /// The conversation page's frame timer (`pace_at`), made at its first ask.
@@ -2744,14 +2861,23 @@ mod cef_pages {
         let host = page.browser.host()?;
         let mut frame = page.frame.borrow_mut();
         let owed = frame.owed() && !page.hidden && frame.stopped.is_none();
-        if owed && frame.waiting.is_some_and(|sent| sent >= WAIT) && frame.asks < ASKS {
-            (frame.waiting, frame.asks) = (Some(0), frame.asks + 1);
+        if owed && frame.waiting.is_some_and(Waited::out) && frame.asks < ASKS {
+            (frame.waiting, frame.asks) = (Some(Waited::now()), frame.asks + 1);
+            if frame.asks == 1 {
+                frame.alive = None;
+                if let Some(main) = page.browser.main_frame() {
+                    main.execute_java_script(Some(&format!("console.log('{ALIVE}')").as_str().into()), None, 0);
+                }
+            }
+            if frame.lost() {
+                super::PAINTED.ring();
+            }
             drop(frame);
             resync(&host);
             host.invalidate(PaintElementType::default());
             frame = page.frame.borrow_mut();
         }
-        let waits = frame.waiting.is_some_and(|sent| sent < WAIT);
+        let waits = frame.waiting.is_some_and(|waited| waited.sent < WAIT);
         // Off show nothing is painted, but its first paint.
         let off = page.hidden && frame.seq > 0;
         if off || frame.stopped.is_some() || (frame.train == 0 && !waits && !frame.moving) {
@@ -2762,7 +2888,9 @@ mod cef_pages {
             return Some(wait);
         }
         frame.train = frame.train.saturating_sub(1);
-        frame.waiting = frame.waiting.map(|sent| sent + 1);
+        if let Some(waited) = &mut frame.waiting {
+            waited.sent += 1;
+        }
         // A refresh after the last one due, not after the timer's late turn: else each turn's lateness
         // adds up (17-18 ms apart, ~57 Hz). Over a quarter refresh late, from now: none goes sooner
         // than 3/4 of one after the last.
@@ -3748,6 +3876,8 @@ mod cef_pages {
         /// The conversation pages (`chat_page`), by where each is drawn: the shown conversation's,
         /// opened warm with the flag on, and one for each other conversation pane on show.
         static CHAT: RefCell<HashMap<ChatHost, Page>> = RefCell::new(HashMap::new());
+        /// Where the next conversation page opened stands for a lost one (`chat_again`).
+        static AGAIN: RefCell<std::collections::HashSet<ChatHost>> = RefCell::new(Default::default());
     }
 
     /// One import's writes on their way (`Pages::write_cookies`), on the main thread.
@@ -4008,6 +4138,10 @@ mod cef_pages {
             sent: None,
             waiting: None,
             asks: 0,
+            awaited: false,
+            alive: None,
+            again: false,
+            mute: false,
             laid: false,
             stopped: None,
             held: false,
