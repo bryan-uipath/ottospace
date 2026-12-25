@@ -188,6 +188,25 @@ mod tests {
         assert!(!m.draft_knowing("@bob @alice +shared fix it", &m.known, false).shared);
     }
 
+    /// A saved agent named `ana@high` is not ana; `bob@high` is bob.
+    #[test]
+    fn shared_counts_the_agents_the_call_does() {
+        for (line, agents) in [("@ana @ana@high +shared >app fix it", 2), ("@ana @ana@low +shared >app fix it", 1)] {
+            let mut m = boxed(line);
+            let saved = ["ana", "ana@high"].map(|name| Saved::new(name.into(), Some("claude"), None, "x"));
+            system(&mut m, Action::SetSavedAgents { saved: saved.to_vec(), dir: None });
+            let agents_known = vec!["ana".to_string(), "ana@high".into(), "claude".into()];
+            let names = Some(crate::compose::Names { agents: agents_known, skills: Vec::new() });
+            let line = line.to_string();
+            system(&mut m, Action::SetKnown { line, typing: None, names, paths: Vec::new(), entries: Vec::new() });
+            let draft = m.compose_draft().unwrap();
+            assert_eq!((draft.agents.len(), draft.shared), (agents, agents == 2));
+            enter(&mut m);
+            let call = m.tasks.get(1).and_then(|task| task.board.as_ref());
+            assert_eq!(call.map(|call| call.shared), (agents == 2).then_some(true));
+        }
+    }
+
     #[test]
     fn a_shared_call_filed_for_later_stays_shared_and_is_consented_to() {
         let mut m = boxed("@bob @alice +shared >app fix it");

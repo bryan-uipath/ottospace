@@ -260,7 +260,7 @@ fn tag(word: &str, known: &impl Fn(char, &str) -> bool) -> Option<(char, String)
 const SHARED: &str = "+shared";
 
 /// Where `+shared` counts in `line`: before its first word that is no tag, once, in a line that tags two
-/// agents or more. Anywhere else (in a sentence, quoted, pasted after the first word) it is text.
+/// agents or more (`known('=', name)`: an agent of that whole name). Anywhere else (in a sentence, quoted, pasted after the first word) it is text.
 fn shared_at(line: &str, known: &impl Fn(char, &str) -> bool) -> Option<std::ops::Range<usize>> {
     let at = spaced(line).into_iter().find(|at| matches!(tag(&line[at.clone()], known), None | Some(('/', _))))?;
     if !line[at.clone()].eq_ignore_ascii_case(SHARED) || !known('+', &SHARED[1..]) {
@@ -268,7 +268,9 @@ fn shared_at(line: &str, known: &impl Fn(char, &str) -> bool) -> Option<std::ops
     }
     let head = body_from(line, Some(&at), known).unwrap_or(line.len());
     let tags = words(&line[..head]).into_iter().filter_map(|word| tag(word, known)).filter(|tag| tag.0 == '@');
-    let agents: BTreeSet<String> = tags.map(|(_, name)| crate::agents::split(&name).0.to_lowercase()).collect();
+    // As the call counts them (`read`): `bob@high` is bob, a saved agent named `ana@high` is not ana.
+    let whole = |name: &str| if known('=', name) { name } else { crate::agents::split(name).0 }.to_lowercase();
+    let agents: BTreeSet<String> = tags.map(|(_, name)| whole(&name)).collect();
     (agents.len() > 1).then_some(at)
 }
 
@@ -397,6 +399,7 @@ pub fn parts(line: &str, task: &crate::tasks::Task) -> Vec<Part> {
         '$' => task.skills.iter().any(|skill| same(skill, name)),
         '^' => !task.refs.is_empty(),
         '+' => task.board.as_ref().is_some_and(|call| call.shared),
+        '=' => task.board.iter().flat_map(|call| &call.members).any(|member| same(&member.name, name)),
         _ => false,
     };
     let (mut parts, mut at) = (Vec::new(), 0);
@@ -446,6 +449,7 @@ fn knows<'a>(
             && match mark {
                 '>' | '%' | '+' => listed(mark, name),
                 '@' => agent(&known.names, name).is_some(),
+                '=' => spelled(&known.names.agents, name).is_some(),
                 '$' => known.names.skill(name).is_some(),
                 '^' => pointed(name),
                 _ => known.paths.iter().any(|path| path.typed == name),

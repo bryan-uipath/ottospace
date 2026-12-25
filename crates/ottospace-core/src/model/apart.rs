@@ -128,8 +128,7 @@ impl Model {
         if let Some(task) = self.session_task(runner, id) {
             self.apart_task(task, caller)?;
         }
-        let listed = || self.unadopted().find(|session| session.runner == runner && session.id == id);
-        let pane = self.runs_in(runner, id).or_else(|| self.found_pane(listed()?));
+        let pane = self.runs_in(runner, id).or_else(|| self.found_pane(self.session(runner, id)?));
         pane.map_or(Ok(()), |pane| self.apart(pane, caller))
     }
 
