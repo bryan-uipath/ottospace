@@ -24250,7 +24250,8 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     };
     let (app, web) = (repo("app"), repo("web"));
     std::fs::write(web.join("src/new.rs"), "made-up\n".repeat(25)).unwrap();
-    let home = user_folder("side-rail-code", &json!({"repos": [app, web], "restore_layout": false}).to_string());
+    let settings = json!({"repos": [app, web], "restore_layout": false, "opacity": 0.85}).to_string();
+    let home = user_folder("side-rail-code", &settings);
     let env = [
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
@@ -24305,6 +24306,14 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     // Hidden, the city gives the files its room; shown again, over the whole display.
     press("side-rail:city-hide");
     review("the city hidden", &|r| r["page"] == "files" && r["open"] == "src/a.rs");
+    // One city on screen: ottospace's own is behind its terminal only now, none being there.
+    let behind = |what: &str| {
+        otto.wait_for(what, |o| {
+            let city = o.call(json!({"cmd": "state"}))["city"].clone();
+            city["behind"].as_array().is_some_and(|panes| !panes.is_empty()).then_some(())
+        })
+    };
+    behind("the city behind the terminal, the rail's hidden");
     press("side-rail:list");
     review("a list", &|r| r["tree"] == false && r["lines"] == 1);
     press("side-rail:done-0");
@@ -24335,6 +24344,7 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     otto.wait_for("the backdrop closed", |o| {
         (o.call(json!({"cmd": "state"}))["side_rail"]["code"] == false).then_some(())
     });
+    behind("the city behind the terminal, the backdrop closed");
 }
 
 /// A pinned app's icon on the rail fills the rail's display with the app's front window, by its bundle
@@ -30214,7 +30224,8 @@ fn a_tasks_agent_answers_a_comment_in_its_thread() {
 }
 
 /// A review's tour: `gt` asks the task's agent once, its `review_tour` waits until `gt` starts it,
-/// each stop's words open under its line across files (`]t`), one answered stays, Esc ends it.
+/// each stop's words open under its line across files (`]t`), one answered stays, Esc ends it. A city
+/// beside goes to each stop's building.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_reviews_tour_goes_stop_by_stop_through_the_agents_words() {
@@ -30309,11 +30320,44 @@ fn a_reviews_tour_goes_stop_by_stop_through_the_agents_words() {
     assert_eq!(ended["reviews"][&list]["tour"]["at"], Value::Null);
     assert_eq!(ended["state"]["diff_comments"].as_array().map(Vec::len), Some(1));
     // The list's button starts it again.
+    // A city of its checkout beside (the task's own) is as the user has it.
+    let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
+    let zoom = |city: &Value| city["view"]["zoom"].as_f64();
+    let whole = otto.wait_for("the city beside", |o| Some(city(o)).filter(|c| !c["first_ms"].is_null()));
+    assert_eq!((zoom(&whole), &whole["stop"]), (Some(1.), &Value::Null));
     let button = otto.control(&format!("review-tour:{list}"));
     otto.user_click([button[0] + button[2] / 2., button[1] + button[3] / 2.]);
     otto.wait_for("the tour, by its button", |o| {
         (o.call(json!({"cmd": "state"}))["reviews"][&list]["tour"]["at"] == 1).then_some(())
     });
+    // The city goes along, a number on each stop's building, and back once the tour ends.
+    let stopped = |n: u32| {
+        otto.wait_for(&format!("the city at stop {n}"), |o| {
+            let city = city(o);
+            (city["stop"] == n && zoom(&city)? < 0.95).then(|| city["view"].clone())
+        })
+    };
+    let first = stopped(1);
+    otto.wait_for("the diff's keyboard", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["focused"] == pane).then_some(())
+    });
+    otto.user_key("] t");
+    assert_ne!(stopped(2), first, "another building");
+    otto.user_key("] t");
+    let back = otto.wait_for("the city given back", |o| Some(city(o)).filter(|c| c["stop"].is_null()));
+    assert_eq!(back["view"], whole["view"]);
+    // The user's wheel over it takes it from the tour. Out: in, it would turn to face the roof it stopped over.
+    otto.user_key("g t");
+    stopped(1);
+    let [x, y] = centre(&city(&otto)["bounds"]);
+    let wheel = json!({"cmd": "mouse", "action": "wheel", "x": x, "y": y, "dy": -2, "as": "user"});
+    otto.call(wheel);
+    let theirs = otto.wait_for("the user's own view", |o| Some(city(o)).filter(|c| c["stop"].is_null()));
+    otto.user_key("] t");
+    assert!(at(2, 39));
+    let left = city(&otto);
+    assert_eq!((&left["view"], &left["stop"]), (&theirs["view"], &Value::Null), "it follows no more");
+    assert_eq!(state()["counts"]["city_frames"], 0, "at once under Reduce Motion");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
