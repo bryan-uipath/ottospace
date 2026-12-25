@@ -469,7 +469,7 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
   of design docs), `docs/install.md` (`osi`, other builds, the app bundle), `DEVELOPMENT.md`
   (building, tests, CI, releasing), `docs/test-runs.md` (what only a test run has) and `ARCHITECTURE.md` (core and shell, crates, trust boundaries). A new key, setting or capability goes in `docs/reference.md`.
 - `site/` is the static site, deployed to GitHub Pages by `.github/workflows/pages.yml`: merging a change to it
-  publishes it. `docs.html` and `shots/` are edited there; the home page and its code city are built by
+  publishes it. `docs.html` is edited there; `shots/` is taken by `site-src/check/readme.mjs`; the home page and its code city are built by
   `site-src/build.sh` from `site-src/` and the app's own sources (`site-src/NOTES.md`): never edit its outputs.
   Keep it in step with README's claims: when one changes, change the
   other, and `site/docs.html` in step with `docs/reference.md`. Neither presents a roadmap item as

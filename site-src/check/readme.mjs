@@ -3,6 +3,7 @@
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 const root = execFileSync('npm', ['root', '-g']).toString().trim();
 const { chromium } = createRequire(join(root, 'x.js'))('playwright');
 const site = resolve(import.meta.dirname, '../../site');
@@ -10,7 +11,7 @@ const browser = await chromium.launch({ channel: 'chrome' });
 const shoot = async (name, sel, act, height = 900) => {
   const page = await browser.newPage({ viewport: { width: 1280, height }, deviceScaleFactor: 1.5 });
   page.on('pageerror', e => console.log(`${name}: ${e.message}`));
-  await page.goto('file://' + join(site, 'index.html'));
+  await page.goto(pathToFileURL(join(site, 'index.html')).href);
   await page.waitForTimeout(3500);
   const o = { path: join(site, 'shots', name + '.jpg'), type: 'jpeg', quality: 86 };
   if (sel) {

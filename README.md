@@ -63,14 +63,14 @@ change beside it: every building is a file, taller the more often it changes.
 
 | | |
 |---|---|
-| **Say it from any app** | Tap ⌘ twice, say what you want. New work waits for your OK. |
+| **Say it from any app** | Tap ⌘ twice, say what you want. New work waits for your OK. Needs macOS 26. |
 | **The Curtain** | Cover the screen while agents work. A face peeks out, squints at a key press and winks when Touch ID lifts it. |
 | **Circle the bug** | Freeze a window, draw on it, and the picture and its text become a task's brief. |
 | **Real Mac windows** | Tile Slack, Xcode or Figma beside your terminals and web pages. |
 | **Hand it over** | Move a task between Claude Code and Codex from where it stopped. |
 | **A letter on every control** | Sneak mode labels each button on screen. Type the letters to press it. |
-| **Start it tonight** | File a task for later. Stay awake keeps the Mac up until the agents finish. |
-| **Meetings, on this Mac** | Your Mac turns speech into text itself. The audio stays on it. |
+| **Start it tonight** | File a task for later. Stay awake keeps a plugged-in Mac up until the agents finish. |
+| **Meetings, on this Mac** | Your Mac turns speech into text itself. The audio stays on it. Needs macOS 26. |
 
 ## Get started
 
@@ -82,8 +82,11 @@ For macOS 15 or later on Apple silicon. Bring your own Claude Code or Codex.
 curl -fsSL https://raw.githubusercontent.com/bryan-uipath/ottospace/main/install.sh | sh
 ```
 
-No `sudo`. `osi update` gets the newest build, `osi rollback` goes back one. Builds are self-signed,
-not notarized: [what that means, and other ways to install](docs/install.md).
+No `sudo`: it goes into `~/Applications` and `~/.local/bin`. If your terminal then says `command not
+found`, add the second to your `PATH`; the installer prints the line.
+
+`osi update` gets the newest build, `osi rollback` goes back one. Builds are self-signed, not notarized:
+[what that means, and other ways to install](docs/install.md).
 
 **2. Run `ottospace` in a terminal**
 
@@ -93,8 +96,9 @@ panes. ottospace does not start without the first: grant it, then run it again.
 
 **3. Give an agent something to do**
 
-Add a repository with **+** in Repos. Press **⌘N**, type a task in one line, and press **↵**: its agent
-starts beside your workspace.
+Add a repository with **+** in Repos, then click **→** at its name. Type a task in one line and press
+**↵**: its agent starts beside your workspace. Claude Code is the default; for Codex, add `@codex` to
+the line.
 
 | Key | |
 |---|---|
