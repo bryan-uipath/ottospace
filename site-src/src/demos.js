@@ -34,7 +34,7 @@ class Chat {
   state() { return this.card || this.ask ? 'need' : this.working ? 'run' : this.over ? 'done' : 'idle'; }
   head() {
     const st = this.state(), need = st === 'need', on = this.line.icon;
-    return { badge: this.badge, state: st, title: this.title, prompt: null, tip: this.title, place: { repo: this.repo, path: null, pr: this.pr ?? null, pr_merged: false, branch: this.branch ?? null, full: '~/code/' + this.repo }, drawer: false, pulled: false, view: !this.working, strip: true, collapsed: false, faces: this.faces ?? null, spent: null,
+    return { badge: this.badge, state: st, title: this.title, prompt: null, tip: this.title, place: { repo: this.repo, path: null, pr: this.pr ?? null, pr_merged: false, branch: this.branch ?? null, full: '~/code/' + this.repo }, drawer: false, pulled: false, view: !this.working, strip: true, collapsed: false, faces: this.faces ?? null, lanes: [], spent: null,
       controls: [{ id: 'talk-snooze', label: 'Snooze ▾', kbd: null, tip: 'Snooze', look: 'plain' }, ...(this.working ? [{ id: 'talk-stop', label: 'Stop', kbd: 'esc', tip: 'Stop', look: 'stop' }] : []), { id: 'talk-done', label: '✓ Done', kbd: '⌘↵', tip: 'Done', look: 'done' }],
       status: need ? { key: 'need', tone: 'wait', icon: this.card ? 'shell' : 'you', act: this.ask ? 'ask' : null, text: this.card ? 'Waits for you' : 'Asks you', time: null } : { key: st + on + this.line.text, tone: st === 'run' ? 'run' : 'idle', icon: on, act: null, text: st === 'run' ? this.line.text : 'Your turn', time: st === 'run' ? this.line.time : null },
       dots: STATIONS.map(s => ({ station: s, tip: s, lit: need && s === (this.card ? 'shell' : 'you') ? 'wait' : st === 'run' && s === on ? 'on' : this.used.includes(s) ? 'used' : 'none' })),
