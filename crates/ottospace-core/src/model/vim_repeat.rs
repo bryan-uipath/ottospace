@@ -53,6 +53,8 @@ impl Model {
             return;
         }
         let typing = self.viewer_mode(id) == Some(Mode::Insert);
+        // `gi` again is `i`, where the caret is.
+        let command = if command == Command::Insert(Enter::Last) { Command::Insert(Enter::Before) } else { command };
         if typing || cases || self.doc(id).map(|doc| doc.buffer.top()) != was {
             self.repeat =
                 Some(Repeat { command, times: None, extent, typed: Vec::new(), typing: typing.then_some(id) });

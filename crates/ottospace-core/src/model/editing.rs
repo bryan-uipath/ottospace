@@ -417,7 +417,7 @@ impl Model {
                 view.wraps.edited();
             }
             if let Some(vim) = view.vim.as_mut() {
-                vim.selection_moved(&splices, steps);
+                vim.lines_moved(&splices, steps);
             }
             view.dirty = buffer.dirty();
             if *pane != id {
@@ -497,8 +497,9 @@ impl Model {
                 let Some((view, doc)) = self.view_doc(pane) else { return };
                 let Some(theirs) = doc.theirs.take() else { return };
                 doc.buffer.seal();
-                let len = doc.buffer.text().len();
-                doc.buffer.replace(0..len, &theirs);
+                // Only what differs: comments and marks elsewhere stay on their lines.
+                let (range, now) = doc.buffer.turned_into(&theirs);
+                doc.buffer.replace(range, now);
                 // The disk has theirs: clean, and undo brings ours back, unsaved.
                 if conflict == Conflict::Changed {
                     let revision = doc.buffer.revision();
