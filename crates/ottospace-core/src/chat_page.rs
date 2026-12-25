@@ -2096,8 +2096,8 @@ fn queue_when(chat: &crate::model::chat::Chat) -> Option<&'static str> {
 /// What the queue's Send now does: stop the turn first (`stops`), or go into it.
 fn send_now_tip(stops: bool) -> &'static str {
     match stops {
-        true => "Stop this turn, then send them as one message (⌘↵)",
-        false => "Send them into the turn now, as one message (⌘↵)",
+        true => "Stop this turn, then send them as one message · ⌘↵",
+        false => "Send them into the turn now, as one message · ⌘↵",
     }
 }
 

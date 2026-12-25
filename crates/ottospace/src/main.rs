@@ -11352,15 +11352,8 @@ impl Workspace {
             let title = self.model.space_title(&of);
             // The header of a workspace whose conversation is closed: its click opens it (`space_click`).
             let reopens = on && header_reopens;
-            let tip: SharedString = if reopens {
-                format!(
-                    "{title}
-Open the conversation · ⌘⇧R"
-                )
-            } else {
-                title.clone()
-            }
-            .into();
+            let tip: SharedString =
+                if reopens { format!("{title}\nOpen the conversation · ⌘⇧R") } else { title.clone() }.into();
             let colour = self.space_colour(&of);
             let count = self.model.space_tabs(&of).len();
             // A task's badge, a lone app's icon, a workbook's glyph; a session's chat

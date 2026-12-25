@@ -1070,7 +1070,7 @@ impl Workspace {
             .child(step("forward", "›", "The day after · →", calendar::DayStep::Forward))
             .children(
                 (calendar.day != 0)
-                    .then(|| step("today", "Today", "Back to today (t)", calendar::DayStep::Today).px_2()),
+                    .then(|| step("today", "Today", "Back to today · t", calendar::DayStep::Today).px_2()),
             )
     }
 

@@ -23075,7 +23075,7 @@ fn done_removes_its_clean_worktree_keeps_a_dirty_one_and_its_workspace_leaves_th
     // Done's tip says what it will do with the worktree.
     let branch = Path::new(&made).file_name().unwrap_or_default().to_string_lossy().into_owned();
     let tip = format!(
-        "I'm done: stop the agent, finish the task (⌘↵) · Closes its workspace · Removes worktree {branch}, unless it has changes"
+        "I'm done: stop the agent, finish the task · Closes its workspace · Removes worktree {branch}, unless it has changes · ⌘↵"
     );
     assert_eq!(finish(&otto)["tip"], tip);
     // Dirty: kept, said, and "Remove this worktree?" asked. A client's answer is refused; Esc keeps it.
