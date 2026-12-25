@@ -54,6 +54,16 @@ fn step(m: &mut Model, step: CardStep) -> Vec<Effect> {
     m.update(Action::CityCard { step })
 }
 
+/// The task's card `ticket`, in the run its agent is in.
+fn card(m: &Model, ticket: u64) -> CardId {
+    m.card_id(&Subject::Task(1), ticket)
+}
+
+fn answer(m: &mut Model, ticket: u64, allow: bool) -> Vec<Effect> {
+    let card = card(m, ticket);
+    step(m, CardStep::Answer { card, allow })
+}
+
 fn press(m: &mut Model, key: &str) -> Vec<Effect> {
     match m.city_card_key(key, mods()) {
         Key::Act(action) => m.update(action),
@@ -165,7 +175,7 @@ fn the_card_closes_with_what_it_shows() {
     let (mut m, at) = opened(permission(1));
     m.update(Action::TalkKeys { on: true });
     assert_eq!((m.city_card(), m.mode()), (Some(CityCard { at, task: 1, keys: false }), Mode::Talk));
-    let effects = m.update(Action::TalkAnswer { allow: true, ticket: 1 });
+    let effects = m.update(Action::TalkAnswer { card: card(&m, 1), allow: true });
     assert!(effects.contains(&Effect::CityGlow { at, task: 1 }));
     assert_eq!(m.city_card(), None);
 
@@ -189,11 +199,26 @@ fn the_card_closes_with_what_it_shows() {
 fn the_agents_next_request_shows_after_the_first() {
     let (mut m, at) = opened(permission(1));
     events(&mut m, vec![permission(2)]);
-    assert_eq!(answered(&step(&mut m, CardStep::Answer { allow: true, ticket: 2 })), []);
-    assert_eq!(answered(&step(&mut m, CardStep::Answer { allow: true, ticket: 1 })), [(1, true, None)]);
+    assert_eq!(answered(&answer(&mut m, 2, true)), []);
+    assert_eq!(answered(&answer(&mut m, 1, true)), [(1, true, None)]);
     assert_eq!(m.city_card(), Some(CityCard { at, task: 1, keys: true }));
-    assert_eq!(answered(&step(&mut m, CardStep::Answer { allow: true, ticket: 1 })), []);
-    assert_eq!(answered(&step(&mut m, CardStep::Answer { allow: false, ticket: 2 })), [(2, false, None)]);
+    assert_eq!(answered(&answer(&mut m, 1, true)), []);
+    assert_eq!(answered(&answer(&mut m, 2, false)), [(2, false, None)]);
+}
+
+/// A press on a card of the agent's run before, or of another agent, answers nothing: tickets start again at
+/// each start, so the number may be the same.
+#[test]
+fn a_press_on_another_runs_or_agents_card_answers_nothing() {
+    let (mut m, _) = opened(permission(1));
+    let now = card(&m, 1);
+    for card in [CardId { run: now.run + 1, ..now.clone() }, CardId { of: Subject::Task(2), ..now.clone() }] {
+        for step in [CardStep::Answer { card: card.clone(), allow: true }, CardStep::Note { card }] {
+            assert_eq!(m.update(Action::CityCard { step }), []);
+        }
+    }
+    assert!(!m.chat(&Subject::Task(1)).unwrap().deny);
+    assert_eq!(answered(&answer(&mut m, 1, true)), [(1, true, None)]);
 }
 
 /// A client, or the system, opens, answers and closes nothing, and takes no keys from it.
@@ -208,7 +233,12 @@ fn only_the_user_opens_or_answers_the_card() {
         assert_eq!(m.city_card(), None);
     }
     let (mut m, at) = opened(permission(1));
-    let steps = [CardStep::Answer { allow: true, ticket: 1 }, CardStep::Note, CardStep::Esc, CardStep::Close];
+    let steps = [
+        CardStep::Answer { card: card(&m, 1), allow: true },
+        CardStep::Note { card: card(&m, 1) },
+        CardStep::Esc,
+        CardStep::Close,
+    ];
     for step in steps {
         assert_eq!(answered(&m.update(Action::CityCard { step }.sent_by(Origin::Socket))), []);
     }
@@ -224,16 +254,17 @@ fn next_needs_you_shows_the_card_in_the_city_too() {
     let (mut m, at) = beside_talk();
     events(&mut m, vec![Event::TurnStarted, permission(1)]);
     m.update(m.next_needs_you());
-    let card = CityCard { at, task: 1, keys: false };
-    assert_eq!((m.city_card(), m.mode()), (Some(card), Mode::Talk));
-    let theirs = answered(&step(&mut m, CardStep::Answer { allow: true, ticket: 1 })).len();
+    let open = CityCard { at, task: 1, keys: false };
+    assert_eq!((m.city_card(), m.mode()), (Some(open), Mode::Talk));
+    let theirs = answered(&answer(&mut m, 1, true)).len();
     assert_eq!((theirs, m.city_card()), (1, None), "a click there answers it");
 
     // Its Deny's words are typed where the user pressed: never in both.
     let (mut m, _) = beside_talk();
     events(&mut m, vec![Event::TurnStarted, permission(1)]);
     m.update(m.next_needs_you());
-    step(&mut m, CardStep::Note);
+    let card = card(&m, 1);
+    step(&mut m, CardStep::Note { card });
     assert_eq!((m.mode(), m.field().map(|(of, _)| of)), (Mode::Card, Some("card")));
     assert!(!m.talk_typing());
 

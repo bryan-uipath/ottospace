@@ -92,7 +92,7 @@ impl Model {
             Target::Chat(_) if self.compose.is_some() || self.welcome() => false,
             Target::Chat(subject) => {
                 let open = self.talk.as_ref().filter(|talk| talk.open);
-                open.is_some_and(|talk| talk.task == *subject || !self.keeps_draft(subject))
+                open.is_some_and(|talk| self.lane(&talk.task) == *subject || !self.keeps_draft(subject))
             }
         }
     }
@@ -330,7 +330,10 @@ mod tests {
             questions: vec![crate::ask::tests::question(1, false)],
         };
         events(&mut m, &Subject::Task(two), vec![Event::TurnStarted, ask]);
-        m.update(Action::TalkAsk { ticket: 1, act: crate::ask::Act::Move { down: true } });
+        m.update(Action::TalkAsk {
+            card: m.card_id(&Subject::Task(two), 1),
+            act: crate::ask::Act::Move { down: true },
+        });
         assert!(m.chat(&Subject::Task(two)).is_some_and(|chat| chat.answers_other()));
         assert!(m.editor_keys() && m.field().is_none(), "{:?}", m.field().map(|(of, _)| of));
     }
@@ -571,7 +574,7 @@ mod tests {
             claim: Text::default(),
             questions: vec![crate::ask::tests::question(0, false)],
         };
-        m.update(Action::TalkAnswer { allow: false, ticket: 1 });
+        m.update(Action::TalkAnswer { card: m.card_id(&one, 1), allow: false });
         events(&mut m, &one, vec![question]);
         assert!(m.editor_keys() && m.field().is_none());
         let draft = m.chat(&one).map(|chat| chat.draft.text().to_string());

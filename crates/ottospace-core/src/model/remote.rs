@@ -918,7 +918,10 @@ mod tests {
         // Nothing else, whatever its grants: not a split, not the user's own answer.
         assert_eq!(refusal(&Action::FocusEditOpen, Origin::Remote(ALL)), Some(REFUSED));
         assert_eq!(
-            refusal(&Action::TalkAsk { ticket: 7, act: crate::ask::Act::Submit }, Origin::Remote(ALL)),
+            refusal(
+                &Action::TalkAsk { card: Model::default().card_id(&Subject::Task(1), 7), act: crate::ask::Act::Submit },
+                Origin::Remote(ALL)
+            ),
             Some(REFUSED)
         );
         // A remote action is a device's alone.

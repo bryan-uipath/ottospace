@@ -21,6 +21,8 @@ own (`ChatHost::City`, `chat_page/city_card.rs`): the conversation page's card, 
   words, Esc leaves the words first.
 - It closes once its agent waits no more in that city: answered in either place, withdrawn, the agent
   ended, the city closed or off show. The agent's next request, already waiting, shows in its place.
+- A press or key names the request it is for, its agent, run and ticket (`CardId`): another's, or its last run's
+  of the same number, answers nothing.
 - A key answers only a request the page painted, in full if it was cut (the shell's check). A held key
   answers once: never the next request too.
 - The user's answer lights the building once (`Effect::CityGlow`).

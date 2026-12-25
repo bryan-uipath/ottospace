@@ -440,6 +440,13 @@ mod tests {
             assert_eq!(on_show(&m), own(id));
             assert_eq!(m.watch_target().map(|(watched, ..)| watched), own(id), "{id}");
         }
+        // History stays newest first, one at work or not (seed 93).
+        let at = |id: &str, active, at| crate::model::tests::session("claude", id, "/code/app", active, at);
+        let listed = vec![at("s-new", false, 9), at("s-old-active", true, 2)];
+        m.update(Action::SetHistory { on: true, listed }.sent_by(Origin::System));
+        m.update(to("s-mid", Some(at("s-mid", false, 5))));
+        let listed: Vec<_> = m.history.listed.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(listed, ["s-new", "s-mid", "s-old-active"]);
         // A session its task ran before is the task's; a dismissed task's is no task's.
         let work = crate::progress::Work { runner: "claude".into(), session: "s-old".into(), ..Default::default() };
         m.tasks.get_mut(sender).expect("the task").work.push(work);

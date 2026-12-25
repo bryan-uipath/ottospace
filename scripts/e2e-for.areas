@@ -152,7 +152,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(themes|theme_vscode)(\.rs|/)                                    the_theme_follows|color_theme
 /src/(.*/)?(ghost|act)(\.rs|/)                                            ghost_cursor
 /src/(.*/)?mcp(\.rs|/)|^crates/ottospace/tests/fixtures/mcp-tools\.json$   mcp_server|a_task_agents_pass
-^crates/ottospace-core/src/(call|model/(calls|rounds))\.rs$                       a_native_conversation|done_on_an_idle_task
+^crates/ottospace-core/src/(call|board|model/(calls|rounds|lanes))\.rs$                 a_native_conversation|done_on_an_idle_task|^a_calls_|a_members_card_|a_click_on_an_ended
 ^crates/ottospace-core/src/model/start_picks\.rs$                           deferred_task|start_failed
 ^crates/ottospace-core/src/handoff\.rs$                                     a_handoff
 ^crates/ottospace-core/src/model/(sending|returning)\.rs$                      machines|a_handoff|paired_worker

@@ -11,6 +11,8 @@ use crate::transcript::{Transcript, View};
 impl Model {
     /// The pane of the tab on show holding `subject`'s conversation, kept behind or not.
     pub fn talk_pane(&self, subject: &Subject) -> Option<PaneId> {
+        // A call's tab is in its task's.
+        let subject = &self.hosted(subject);
         let holds = |id: &PaneId| matches!(self.pane(*id).map(|p| &p.kind), Some(Kind::Conversation { subject: s }) if s == subject);
         self.with_stacked(self.leaves_of(self.active)).into_iter().find(holds)
     }

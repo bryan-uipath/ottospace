@@ -9,6 +9,8 @@ use serde_json::Value;
 
 use crate::activity::{FileAct, Station};
 use crate::gist::{self, Gist, Kind};
+use crate::model::chat::CardId;
+use crate::talk::Subject;
 use crate::transcript::{self, Call, Entry, Item, NoteKind, Notice, Status, Transcript, clean};
 
 /// What the page shows of one conversation, top to bottom.
@@ -253,6 +255,18 @@ pub enum Row {
         refused: Option<String>,
         /// Its looks' pictures; the shell adds each one's `pics` (never its name).
         looks: Vec<transcript::LookPicture>,
+    },
+    /// The steps and posts of a call, a `<details>` as a group's (`Model::lane_rows`).
+    Board {
+        id: u64,
+        open: bool,
+        #[serde(flatten)]
+        board: crate::board::Board,
+    },
+    /// A muted line across: whose worktree this is.
+    Rule {
+        id: u64,
+        text: String,
     },
     /// A call denied without asking.
     Denied {
@@ -741,6 +755,10 @@ fn card_what(tool: &str, request: &str) -> String {
 /// A question card is not one (`None`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct CardView {
+    /// Whose card it is, in which run of its agent (tickets start again at each): the page's answer
+    /// names both back with its ticket.
+    pub by: Subject,
+    pub run: u64,
     pub ticket: u64,
     pub icon: Icon,
     pub what: String,
@@ -758,6 +776,15 @@ pub struct CardView {
     pub can_note: bool,
     /// The Deny's words while the user writes them (`m`), drawn in the card.
     pub note: Option<Draft>,
+    /// The call's member that asks and its colour (`Model::asker`); none: the conversation's own agent.
+    pub who: Option<(String, String)>,
+}
+
+impl CardView {
+    /// The card it draws.
+    pub fn id(&self) -> CardId {
+        CardId { of: self.by.clone(), run: self.run, ticket: self.ticket }
+    }
 }
 
 /// `chat`'s first card as the page draws it, `full` its whole request once shown in full (the
@@ -787,6 +814,8 @@ pub fn card(
     let change = input.and_then(|input| crate::diff::claude(&card.tool, &input)).filter(diff_whole);
     let diff = change.map(|diff| diff_card(&diff, repo));
     Some(CardView {
+        by: chat.subject.clone(),
+        run: chat.run,
         ticket: card.ticket,
         icon: tool_icon(&card.tool),
         what: card_what(&card.tool, &request),
@@ -801,6 +830,7 @@ pub fn card(
         allowable: card.allowable(),
         can_note,
         note: note.filter(|_| chat.deny),
+        who: None,
     })
 }
 
@@ -809,6 +839,8 @@ pub fn card(
 /// and the user's: drawn, never in the state.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct AskView {
+    pub by: Subject,
+    pub run: u64,
     pub ticket: u64,
     /// Each question's name and whether it has an answer; Review is after them.
     pub tabs: Vec<(String, bool)>,
@@ -830,6 +862,15 @@ pub struct AskView {
     pub more: usize,
     /// A task decision's proof, drawn above its options (`card_shelf`; the shell adds it).
     pub proof: Option<BriefShelf>,
+    /// As a permission card's (`CardView::who`).
+    pub who: Option<(String, String)>,
+}
+
+impl AskView {
+    /// The card it draws.
+    pub fn id(&self) -> CardId {
+        CardId { of: self.by.clone(), run: self.run, ticket: self.ticket }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1001,6 +1042,8 @@ pub fn ask_view(
         _ => "1–9 pick · ↵ next · ⇥ between · esc decline",
     };
     Some(AskView {
+        by: chat.subject.clone(),
+        run: chat.run,
         ticket: card.ticket,
         tabs,
         tab,
@@ -1016,6 +1059,7 @@ pub fn ask_view(
         answers: form.answers(),
         more: t.cards.len() - 1,
         proof: None,
+        who: None,
     })
 }
 
@@ -1324,7 +1368,7 @@ pub fn css(token: crate::theme::Token) -> String {
 }
 
 /// A row's colour: a token here, for the app's own cards too, its variable to the page.
-fn as_css<S: serde::Serializer>(token: &crate::theme::Token, s: S) -> Result<S::Ok, S::Error> {
+pub(crate) fn as_css<S: serde::Serializer>(token: &crate::theme::Token, s: S) -> Result<S::Ok, S::Error> {
     s.serialize_str(&css(*token))
 }
 
@@ -1338,7 +1382,24 @@ fn task_colour(m: &crate::model::Model, task: Option<crate::tasks::TaskId>) -> c
 /// (under the terminal in Terminal view), so never scrolled away. None in a sub-agent's view
 /// (`Model::foot_drawn`).
 pub fn foot_rows(m: &crate::model::Model, subject: &crate::talk::Subject) -> Vec<FootRow> {
-    let Some(task) = subject.task().filter(|_| m.foot_drawn(subject)) else { return Vec::new() };
+    if subject.task().is_none() || !m.foot_drawn(subject) {
+        return Vec::new();
+    }
+    // A call's agents ask on every tab, each named.
+    let mut rows = Vec::new();
+    for agent in &m.call_agents(subject) {
+        let of = m.asker(agent).filter(|_| agent != subject);
+        rows.extend(agent_rows(m, agent).into_iter().map(|row| match &of {
+            Some((name, _)) => FootRow { who: format!("{name} · {}", row.who), ..row },
+            None => row,
+        }));
+    }
+    rows
+}
+
+/// What task conversation `subject`'s own agent waits on the user for.
+pub(crate) fn agent_rows(m: &crate::model::Model, subject: &crate::talk::Subject) -> Vec<FootRow> {
+    let Some(task) = subject.task() else { return Vec::new() };
     let drafts = m.drafts_pending().into_iter().filter(|draft| draft.from == task);
     let mut rows: Vec<FootRow> = drafts
         .filter_map(|draft| {
@@ -1616,6 +1677,8 @@ pub struct Foot {
     pub handoff: Option<HandoffCard>,
     /// The pasted images' ids, each a chip with ×.
     pub images: Vec<String>,
+    /// Who the message goes to in a call: `to everyone`, `to bob` (`Model::addressed_words`).
+    pub to: Option<String>,
     /// The model's chip; `switch`: a click opens its picker (`talk_models`).
     pub model: Option<String>,
     pub switch: bool,
@@ -2118,6 +2181,8 @@ pub struct Head {
     pub collapsed: bool,
     /// The sub-agents' faces under the readout (`faces`).
     pub faces: Option<Faces>,
+    /// A tab per agent of its call, under the rest (`Model::lanes`).
+    pub lanes: Vec<crate::board::Lane>,
 }
 
 /// The faces row, as the native one (`talk:face:N`): the first `FACES` of `Transcript::faces`,
@@ -2202,7 +2267,7 @@ pub struct Readout {
     pub context: Option<ContextBar>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HeadState {
     Run,
@@ -2341,6 +2406,7 @@ fn head_control(head: &Head, name: &str) -> bool {
         "view-chat" | "view-terminal" => head.view.is_some(),
         "talk-wide" | "talk-close" => head.drawer,
         "talk-pr" => head.place.as_ref().is_some_and(|place| place.pr.is_some()),
+        _ if let Some(task) = name.strip_prefix("lane:") => head.lanes.iter().any(|lane| task.parse() == Ok(lane.task)),
         "faces-more" => head.faces.as_ref().is_some_and(|faces| faces.more > 0),
         _ if name.starts_with("face:") || name.starts_with("switch:") => head_face(head, name).is_some(),
         _ => head.controls.iter().any(|control| control.id == name),
@@ -2474,22 +2540,22 @@ pub enum Ask {
     Pr {
         browser: bool,
     },
-    /// A button of permission card `ticket`, the card drawn: the shell sends its action, which
+    /// A button of the permission card drawn: the shell sends its action, which
     /// the core refuses if another card is first by then.
     Card {
-        ticket: u64,
+        card: CardId,
         act: CardAct,
     },
-    /// A control of question card `ticket`, the card drawn: a row, a tab, Next or Submit, Decline
+    /// A control of the question card drawn: a row, a tab, Next or Submit, Decline
     /// all. The core refuses it if another card is first by then.
     Question {
-        ticket: u64,
+        card: CardId,
         act: crate::ask::Act,
     },
-    /// Link `n` of question card `ticket`'s question `tab`, the one on show, in its markdown's order;
+    /// Link `n` of question card `card`'s question `tab`, the one on show, in its markdown's order;
     /// `menu`: a right press on it.
     QuestionLink {
-        ticket: u64,
+        card: CardId,
         tab: usize,
         n: usize,
         cmd: bool,
@@ -2684,10 +2750,16 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         return Err("another conversation's".into());
     }
     let id = || value["id"].as_u64().ok_or_else(|| "no id".to_string());
+    // The card the page drew: its agent and run too, as two agents' tickets may be the same number.
+    let names = |card: CardId| {
+        let at = (value["run"].as_u64(), value["ticket"].as_u64()) == (Some(card.run), Some(card.ticket));
+        at && serde_json::to_value(card.of).is_ok_and(|by| value["by"] == by)
+    };
     // Each clickable row by id, with its revision.
     let groups = || {
         view.rows.iter().filter_map(|row| match row {
             Row::Group { id, born, .. } => Some((*id, *born)),
+            Row::Board { id, .. } => Some((*id, 0)),
             _ => None,
         })
     };
@@ -2719,6 +2791,8 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
     let says = || {
         view.rows.iter().filter_map(|row| match row {
             Row::Say { id, born, .. } => Some((*id, *born)),
+            // Its posts' links.
+            Row::Board { id, .. } => Some((*id, 0)),
             _ => None,
         })
     };
@@ -2882,15 +2956,15 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("ask_link") => {
             let ask = view.ask.as_ref().filter(|ask| !ask.review).ok_or("no question")?;
             let n = value["n"].as_u64().ok_or("no link")? as usize;
-            if value["ticket"].as_u64() != Some(ask.ticket) || value["tab"].as_u64() != Some(ask.tab as u64) {
+            if !names(ask.id()) || value["tab"].as_u64() != Some(ask.tab as u64) {
                 return Err("not the question on show".into());
             }
             let (cmd, menu) = (value["cmd"] == true, value["menu"] == true);
-            Ok(Ask::QuestionLink { ticket: ask.ticket, tab: ask.tab, n, cmd, menu })
+            Ok(Ask::QuestionLink { card: ask.id(), tab: ask.tab, n, cmd, menu })
         }
         Some("ask") => {
             let ask = view.ask.as_ref().ok_or("no question")?;
-            if value["ticket"].as_u64() != Some(ask.ticket) {
+            if !names(ask.id()) {
                 return Err("not the card on show".into());
             }
             let n = |key: &str| value[key].as_u64().map(|n| n as usize).ok_or("no number");
@@ -2909,11 +2983,11 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 Some("decline") => crate::ask::Act::Decline,
                 _ => return Err("not a control on show".into()),
             };
-            Ok(Ask::Question { ticket: ask.ticket, act })
+            Ok(Ask::Question { card: ask.id(), act })
         }
         Some("card") => {
             let card = view.card.as_ref().ok_or("no card")?;
-            if value["ticket"].as_u64() != Some(card.ticket) {
+            if !names(card.id()) {
                 return Err("not the card on show".into());
             }
             // Only a button the card shows: Allow once allowable, Show all while cut, ↵ while writing.
@@ -2925,14 +2999,16 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 Some("send") if card.note.is_some() => CardAct::Send,
                 _ => return Err("not a button on show".into()),
             };
-            Ok(Ask::Card { ticket: card.ticket, act })
+            Ok(Ask::Card { card: card.id(), act })
         }
         Some("head") => {
             let name = value["id"].as_str().ok_or("no control")?;
             let head = view.head.as_ref().ok_or("no header")?;
             // Collapsed, only its ⌄, Snooze and Done show; Terminal greyed (`view` false) is not pressed.
             let pressable = !matches!(name, "head" | "matrix" | "strip" | "spent")
-                && (!head.collapsed || matches!(name, "dial" | "talk-snooze" | "talk-done"))
+                && (!head.collapsed
+                    || matches!(name, "dial" | "talk-snooze" | "talk-done")
+                    || name.starts_with("lane:"))
                 && !(name == "view-terminal" && head.view == Some(false));
             // A face or list row names its sub-agent too: one that moved since it was drawn is refused.
             let face = head_face(head, name);
@@ -3325,7 +3401,13 @@ mod tests {
             assert_eq!(reach(told.clone()), Reach::Told, "{told:?}");
         }
         let link = Ask::Link { id: 1, n: 0, rev: 2, cmd: false, menu: false };
-        let asked = Ask::QuestionLink { ticket: 1, tab: 0, n: 0, cmd: false, menu: true };
+        let asked = Ask::QuestionLink {
+            card: CardId { of: Subject::Task(1), run: 0, ticket: 1 },
+            tab: 0,
+            n: 0,
+            cmd: false,
+            menu: true,
+        };
         for read in [Ask::Group(1), Ask::Row(2), link, asked, Ask::DiffPath { id: 1, file: 0, cmd: true }] {
             assert_eq!(reach(read.clone()), Reach::Read, "{read:?}");
         }
@@ -3382,6 +3464,8 @@ mod tests {
                 Row::Uses { .. } => "uses",
                 Row::Denied { .. } => "denied",
                 Row::Answer { .. } => "answer",
+                Row::Board { .. } => "board",
+                Row::Rule { .. } => "rule",
             })
             .collect()
     }
@@ -4477,6 +4561,7 @@ mod tests {
             strip: false,
             collapsed: false,
             faces: None,
+            lanes: Vec::new(),
         });
         let asked = |m: Value| ask(&m.to_string(), &view, "k");
         assert_eq!(asked(json!({"t": "head", "key": "k", "id": "talk-done"})), Ok(Ask::Head("talk-done".into())));
@@ -4561,6 +4646,7 @@ mod tests {
             strip: false,
             collapsed: false,
             faces: faces(&t, false, false, 9000),
+            lanes: Vec::new(),
         });
         let named = |view: &View, id: &str, face: &str| {
             ask(&json!({"t": "head", "key": "k", "id": id, "face": face}).to_string(), view, "k")
@@ -4601,7 +4687,10 @@ mod tests {
 
     fn card_view(ticket: u64, cut: bool, note: bool) -> CardView {
         CardView {
+            by: Subject::Task(1),
+            run: 1,
             ticket,
+            who: None,
             icon: Icon::Shell,
             what: "Run a shell command".into(),
             tool: "Bash".into(),
@@ -4820,14 +4909,25 @@ mod tests {
         let none = |_| false;
         let mut shown = view(&Transcript::default(), &look(&none, &none));
         let asked = |shown: &View, ticket: u64, act: &str| {
-            ask(&json!({"t": "card", "key": "1", "ticket": ticket, "do": act}).to_string(), shown, "1")
+            ask(
+                &json!({"t": "card", "key": "1", "by": 1, "run": 1, "ticket": ticket, "do": act}).to_string(),
+                shown,
+                "1",
+            )
         };
         assert!(asked(&shown, 1, "deny").is_err(), "no card");
         shown.card = Some(card_view(1, true, false));
         assert!(asked(&shown, 2, "deny").is_err(), "another card");
+        for (by, run) in [(2, 1), (1, 2)] {
+            let other = json!({"t": "card", "key": "1", "by": by, "run": run, "ticket": 1, "do": "deny"});
+            assert!(ask(&other.to_string(), &shown, "1").is_err(), "another agent's, or another run's");
+        }
         assert!(asked(&shown, 1, "allow").is_err(), "cut: Allow waits for Show all");
         assert!(asked(&shown, 1, "send").is_err(), "no words open");
-        assert!(matches!(asked(&shown, 1, "all"), Ok(Ask::Card { ticket: 1, act: CardAct::All })));
+        assert!(matches!(
+            asked(&shown, 1, "all"),
+            Ok(Ask::Card { card: CardId { ticket: 1, of: Subject::Task(1), run: 1 }, act: CardAct::All })
+        ));
         assert!(matches!(asked(&shown, 1, "note"), Ok(Ask::Card { act: CardAct::Note, .. })));
         shown.card = Some(card_view(1, false, true));
         assert!(asked(&shown, 1, "all").is_err() && asked(&shown, 1, "note").is_err());
@@ -4911,24 +5011,30 @@ mod tests {
         let none = |_| false;
         let mut shown = view(&Transcript::default(), &look(&none, &none));
         let asked = |shown: &View, msg: Value| ask(&msg.to_string(), shown, "1");
-        let row = |ticket: u64, tab: u64, row: u64| json!({"t": "ask", "key": "1", "ticket": ticket, "do": "row", "tab": tab, "row": row});
+        let row = |ticket: u64, tab: u64, row: u64| json!({"t": "ask", "key": "1", "by": 1, "run": 0, "ticket": ticket, "do": "row", "tab": tab, "row": row});
         assert!(asked(&shown, row(1, 0, 0)).is_err(), "no card");
         shown.ask = ask_view(&asking(&[("Which?", &["Redis"], false), ("Checks?", &["Unit", "Smoke"], true)]), &draft);
         assert!(asked(&shown, row(2, 0, 0)).is_err(), "another card");
         assert!(asked(&shown, row(1, 1, 0)).is_err(), "a row of a tab not on show");
         assert!(asked(&shown, row(1, 0, 2)).is_err(), "no such row");
         let picked = asked(&shown, row(1, 0, 1));
-        assert!(matches!(picked, Ok(Ask::Question { ticket: 1, act: Act::Row { question: 0, row: 1 } })));
+        assert!(matches!(
+            picked,
+            Ok(Ask::Question {
+                card: CardId { ticket: 1, of: Subject::Task(1), run: 0 },
+                act: Act::Row { question: 0, row: 1 }
+            })
+        ));
         assert!(picked.is_ok_and(|ask| ask.reach() == Reach::Act));
-        let tab = |n: u64| json!({"t": "ask", "key": "1", "ticket": 1, "do": "tab", "tab": n});
+        let tab = |n: u64| json!({"t": "ask", "key": "1", "by": 1, "run": 0, "ticket": 1, "do": "tab", "tab": n});
         assert!(matches!(asked(&shown, tab(2)), Ok(Ask::Question { act: Act::Show { tab: 2 }, .. })), "Review");
         assert!(asked(&shown, tab(3)).is_err());
         for (act, want) in [("submit", Act::Submit), ("decline", Act::Decline)] {
-            let msg = json!({"t": "ask", "key": "1", "ticket": 1, "do": act, "tab": 0});
+            let msg = json!({"t": "ask", "key": "1", "by": 1, "run": 0, "ticket": 1, "do": act, "tab": 0});
             assert!(matches!(asked(&shown, msg), Ok(Ask::Question { act, .. }) if act == want));
         }
         // Next clicked twice: the second was drawn on a tab no longer on show.
-        let stale = json!({"t": "ask", "key": "1", "ticket": 1, "do": "submit", "tab": 1});
+        let stale = json!({"t": "ask", "key": "1", "by": 1, "run": 0, "ticket": 1, "do": "submit", "tab": 1});
         assert!(asked(&shown, stale).is_err(), "Next twice never sends from Review");
         // "Other…" while its words are typed: a click in them is not a pick.
         if let Some(card) = shown.ask.as_mut() {
@@ -4941,9 +5047,15 @@ mod tests {
         assert!(asked(&shown, rects("talk:chat-ask-tab:2")).is_ok());
         assert!(asked(&shown, rects("talk:chat-ask:1:0")).is_err());
         // A link of the question on show, by number; never another's.
-        let link = |ticket: u64, tab: usize| json!({"t": "ask_link", "key": "1", "ticket": ticket, "tab": tab, "n": 0});
-        assert!(matches!(asked(&shown, link(1, 0)), Ok(Ask::QuestionLink { ticket: 1, tab: 0, n: 0, .. })));
+        let link = |ticket: u64, tab: usize| json!({"t": "ask_link", "key": "1", "by": 1, "run": 0, "ticket": ticket, "tab": tab, "n": 0});
+        assert!(matches!(
+            asked(&shown, link(1, 0)),
+            Ok(Ask::QuestionLink { card: CardId { ticket: 1, .. }, tab: 0, n: 0, .. })
+        ));
         assert!(asked(&shown, link(1, 1)).is_err() && asked(&shown, link(2, 0)).is_err());
+        let mut anothers = link(1, 0);
+        anothers["by"] = json!(2);
+        assert!(asked(&shown, anothers).is_err(), "another agent's card of the same ticket");
         assert!(asked(&shown, rects("talk:ask-other")).is_err());
     }
 }

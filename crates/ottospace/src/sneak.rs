@@ -215,6 +215,7 @@ impl Workspace {
     /// ⌘; or ⌘⌃G: labels on the controls of the last painted frame, or out of the mode if it is on.
     pub(crate) fn toggle_sneak(&mut self, window: &Window, cx: &mut Context<Self>) {
         let targets = self.controls.targets();
+        self.drawer.labelled = self.drawn_card();
         self.dispatch(Action::Sneak { targets }, self.input, window, cx);
     }
 
@@ -258,6 +259,9 @@ impl Workspace {
                 // Enter only: if ⌘; / ⌘⌃G or another caller got here first, the mode stays on.
                 let enter = Action::SneakEnter { targets: this.controls.targets() };
                 let refused = this.model.refusal(&enter, Origin::Socket);
+                if this.model.sneak.is_none() {
+                    this.drawer.labelled = this.drawn_card();
+                }
                 this.dispatch(enter, Origin::Socket, window, cx);
                 this.sync_sneak(window, cx);
                 match this.model.sneak {

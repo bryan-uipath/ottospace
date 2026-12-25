@@ -1,0 +1,31 @@
+# A call (docs/ai/agents-call.md): bob and alice answer apart in worktrees of their own, then the
+# task's agent makes the change. `apart`: bob asks to run a bench, alice's answer is in; `bob`: his tab;
+# `answered`: the mediator's reply, the board folded; `board`: opened. The task file is the call as the box files it.
+{"env": {"OTTOSPACE_AGENTS_DIR": "{ROOT}/bin", "OTTOSPACE_E2E_WEB": "1", "OTTOSPACE_E2E_WINDOW": "560x820"}}
+{"write": "home/agents/bob.md", "text": "---\nrunner: claude\nmodel: opus\n---\n\nYou are bob. Measure first.\n", "first": true}
+{"write": "home/agents/alice.md", "text": "---\nrunner: claude\nmodel: opus\n---\n\nYou are alice. Doubt the obvious.\n", "first": true}
+{"write": "home/tasks/1.json", "text": "{\"id\": 1, \"title\": \"why is login slow? fix it\", \"state\": \"captured\", \"priority\": 3, \"repo\": \"{ROOT}/repos/app\", \"created\": 1794800000000, \"colour\": 0, \"board\": {\"phase\": \"filed\", \"members\": [{\"name\": \"bob\", \"seat\": \"making\"}, {\"name\": \"alice\", \"seat\": \"making\"}]}}", "first": true}
+{"commit": "repos/app"}
+{"cmd": "split", "kind": "empty"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:1", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"until": "drawer.page.card.task", "is": 2}
+{"until": "drawer.page.rows.board.posts", "is": 1}
+{"settle": 1200}
+{"shot": "apart"}
+{"click": "talk:lane:2"}
+{"settle": 800}
+{"shot": "bob"}
+{"click": "talk:lane:3"}
+{"settle": 800}
+{"shot": "alice"}
+{"click": "talk:lane:1"}
+{"settle": 400}
+{"cmd": "key", "keys": "a", "as": "user"}
+{"until": "drawer.page.rows.board.open", "is": false}
+{"settle": 1500}
+{"shot": "answered"}
+{"click": "chat-group:1:4503599627370496"}
+{"settle": 800}
+{"shot": "board"}

@@ -88,7 +88,7 @@ impl Workspace {
         let card_json = serde_json::to_value(&view.card).unwrap_or(Value::Null);
         let mut ask_json = serde_json::to_value(&view.ask).unwrap_or(Value::Null);
         if let Some(ask) = &view.ask {
-            if let Some(((context, asked), _)) = self.asked(&subject, ask.ticket, ask.tab) {
+            if let Some(((context, asked), _)) = self.asked(&ask.id(), ask.tab) {
                 (ask_json["context"], ask_json["asked"]) = (context, asked);
             }
             // Esc closes this card; in the conversation, whose keys ⌘J leaves on, it declines.
@@ -110,12 +110,12 @@ impl Workspace {
             sent.rects.clear();
             (sent.began, sent.fitted) = (sent.serial, false);
         }
-        let ticket = chat.transcript.cards.front().map(|card| card.ticket);
+        let shown = chat.card_shown();
         // Shown in full, it is another picture: Allow waits for that one's paint (`city_card_drawn`).
         let whole = |view: Option<&View>| view.and_then(|view| view.card.as_ref()).map(|card| card.expanded);
         let fuller = whole(sent.view.as_ref()) != whole(Some(&view));
-        if reset || fuller || sent.asked.map(|(ticket, _)| ticket) != ticket {
-            sent.asked = ticket.map(|ticket| (ticket, sent.serial));
+        if reset || fuller || sent.carded.1 != shown {
+            sent.carded = (sent.serial, shown);
         }
         let calm = crate::dial::calm();
         let mut patch = json!({
@@ -126,8 +126,8 @@ impl Workspace {
         let screenshot = ottospace_core::evidence::Kind::Screenshot;
         let tiles = view.ask.iter().filter_map(|ask| ask.proof.as_ref()).flat_map(|shelf| &shelf.tiles);
         let shots = tiles.filter(|tile| tile.kind == screenshot);
-        let pictures = shots.flat_map(|tile| tile.before.into_iter().chain([tile.n])).collect();
-        if let Some(thumbs) = new_proof_thumbs(&mut sent.proof_thumbs, &self.model, card.task, pictures) {
+        let pictures = shots.flat_map(|tile| tile.before.into_iter().chain([tile.n])).map(|n| (card.task, n)).collect();
+        if let Some(thumbs) = new_proof_thumbs(&mut sent.proof_thumbs, &self.model, pictures) {
             patch["proof_thumbs"] = thumbs;
         }
         (sent.card, sent.key, sent.view) = (text, KEY.into(), Some(view));
@@ -146,17 +146,16 @@ impl Workspace {
 
     /// The page painted the request waiting first: a key may answer it.
     pub(crate) fn city_card_drawn(&self) -> bool {
-        let front = self.model.city_card_chat().and_then(|chat| chat.transcript.cards.front());
-        let Some((card, front)) = self.model.city_card().zip(front) else { return false };
+        let Some((card, chat)) = self.model.city_card().zip(self.model.city_card_chat()) else { return false };
+        let Some((front, shown)) = chat.transcript.cards.front().zip(chat.card_shown()) else { return false };
         let sent = self.city_card.page.borrow();
-        // Tickets are each agent's own: another task's may be the same number.
         let told = self.city_card.of.get() == Some((card.at, card.task))
             && sent
                 .view
                 .as_ref()
                 .and_then(|view| view.card.as_ref())
                 .is_none_or(|told| told.expanded == front.expanded);
-        told && sent.asked_painted(Some(front.ticket)) && {
+        told && sent.drawn_card() == Some(&shown) && {
             drop(sent);
             self.city_card_box().is_some()
         }
@@ -320,10 +319,10 @@ impl Workspace {
                     None
                 }
                 // On the card painted alone: a click on one gone is for nothing.
-                Ok(Ask::Card { ticket, act }) if self.city_card_drawn() => {
-                    CardStep::of(&card_action(ticket, act), ticket)
+                Ok(Ask::Card { card, act }) if self.city_card_drawn() => {
+                    CardStep::of(&card_action(card.clone(), act), &card)
                 }
-                Ok(Ask::Question { ticket, act }) if self.city_card_drawn() => Some(CardStep::Ask { ticket, act }),
+                Ok(Ask::Question { card, act }) if self.city_card_drawn() => Some(CardStep::Ask { card, act }),
                 // A piece of proof, a link in the question: as the conversation's page.
                 Ok(ask @ (Ask::Proof(_) | Ask::QuestionLink { .. })) => {
                     let subject = Subject::Task(task);

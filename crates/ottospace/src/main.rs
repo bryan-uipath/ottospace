@@ -5024,16 +5024,11 @@ impl Workspace {
                         let _ = reply.send(control::error("no repository or no session reading: nothing to search"));
                         continue;
                     };
-                    // Its own sessions (adopted, and each its agents ran): never a hit of its own words.
-                    let own = task.into_iter().flat_map(|t| {
-                        let work = t.work.iter().map(|w| (w.runner.as_str(), w.session.as_str()));
-                        t.session.iter().map(|link| (link.runner.as_str(), link.id.as_str())).chain(work)
-                    });
-                    let skip: Vec<_> = own
-                        .filter_map(|(runner, id)| {
-                            Some((ottospace_core::runner::RunnerId::named(runner)?, id.to_string()))
-                        })
+                    let skip = self.model.sessions_unsearched(id).into_iter();
+                    let skip: Vec<_> = skip
+                        .filter_map(|(runner, id)| Some((ottospace_core::runner::RunnerId::named(&runner)?, id)))
                         .collect();
+                    let apart = self.model.folders_unsearched(id);
                     // One at a time, off the UI thread: a search may read hundreds of megabytes.
                     static SEARCHING: AtomicBool = AtomicBool::new(false);
                     if SEARCHING.swap(true, Relaxed) {
@@ -5041,7 +5036,7 @@ impl Workspace {
                         continue;
                     }
                     std::thread::spawn(move || {
-                        let _ = reply.send(session_search(&dir, &dirs, &query, limit, &skip));
+                        let _ = reply.send(session_search(&dir, &dirs, &query, limit, &skip, &apart));
                         SEARCHING.store(false, Relaxed);
                     });
                     continue;
@@ -5816,7 +5811,7 @@ impl Workspace {
             cx.notify();
         }
         // A watched conversation on show: is its holder an agent an earlier ottospace left?
-        let watched = self.model.talk.as_ref().filter(|talk| talk.open).and_then(|talk| self.model.chat(&talk.task));
+        let watched = self.model.talk_lane().and_then(|lane| self.model.chat(&lane));
         let watched = watched.is_some_and(|chat| chat.transcript.watched && !chat.transcript.live);
         self.strays.note(self.drawer.native.values().filter_map(|native| native.pid()));
         if let Some(strays) = self.strays.poll(watched) {
@@ -9248,7 +9243,7 @@ impl Workspace {
         }
         let checkouts = |repo: &Repo| repo.checkouts().into_iter().map(|c| (c.path, c.branch)).collect();
         let listed = self.model.sidebar() == Some(Section::Repos);
-        let talk = self.model.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone());
+        let talk = self.model.talk_lane();
         // Tabs in panes: else the header's checkout (`header_where`), its mark.
         // The Changes section open: its checkout's, for its pull request's stack.
         let changes = self.model.changes_root().filter(|_| self.model.sidebar() == Some(Section::Changes));
@@ -12887,7 +12882,7 @@ impl Workspace {
             }))
             // The drawer's Stop, for the conversation it shows.
             .on_action(cx.listener(|this, _: &StopAgent, window, cx| {
-                if let Some(id) = this.model.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone()) {
+                if let Some(id) = this.model.talk_lane() {
                     this.dispatch(Action::TaskStop { id }, this.input, window, cx);
                 }
             }))
@@ -13586,20 +13581,26 @@ fn ctl(args: &[String]) -> ! {
     std::process::exit(if ok { 0 } else { 1 });
 }
 
-/// `session_search`'s reply: the repository of `dir`'s sessions searched, its excerpts untrusted.
+/// `session_search`'s reply: the repository of `dir`'s sessions searched, but those in the folders
+/// `apart`; its excerpts untrusted.
 fn session_search(
     dir: &str,
     dirs: &ottospace_sessions::ConfigDirs,
     query: &str,
     limit: Option<usize>,
     skip: &[(ottospace_core::runner::RunnerId, String)],
+    apart: &[String],
 ) -> String {
     use ottospace_sessions::search;
     let readers = ottospace_sessions::readers(dirs);
     let readers: Vec<_> = readers.iter().map(|reader| reader.as_ref()).collect();
     let home = PathBuf::from(config::user_home());
-    let found = search::dirs_of(Path::new(dir), Some(&home))
-        .and_then(|checkouts| search::search(&readers, &checkouts, query, limit.unwrap_or(search::DEFAULT_HITS), skip));
+    let real = |dir: &Path| dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let apart: Vec<PathBuf> = apart.iter().map(|dir| real(Path::new(dir))).collect();
+    let found = search::dirs_of(Path::new(dir), Some(&home)).and_then(|mut checkouts| {
+        checkouts.retain(|dir| !apart.contains(&real(dir)));
+        search::search(&readers, &checkouts, query, limit.unwrap_or(search::DEFAULT_HITS), skip)
+    });
     let found = match found {
         Ok(found) => found,
         Err(err) => return control::error(&format!("session_search: {err}")),

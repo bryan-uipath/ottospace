@@ -2,7 +2,7 @@
 //! the card its conversation shows. It names a task, never a request: what it draws and answers is the
 //! front card of that task's chat, so an answer in either place resolves both.
 
-use super::chat::{self, Key};
+use super::chat::{self, CardId, Key};
 use super::city::{At, Who};
 use super::{Action, Effect, Model};
 use crate::ask::Act;
@@ -18,7 +18,7 @@ pub struct CityCard {
     pub keys: bool,
 }
 
-/// What the user does to the card. `ticket`: the request they saw, as in `TalkAnswer`.
+/// What the user does to the card. `card`: the request they saw, as in `TalkAnswer`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CardStep {
     Open {
@@ -28,16 +28,18 @@ pub enum CardStep {
     /// A press on it: it takes the keyboard.
     Keys,
     Answer {
+        card: CardId,
         allow: bool,
-        ticket: u64,
     },
     Expand {
-        ticket: u64,
+        card: CardId,
     },
     /// Words for a Deny.
-    Note,
+    Note {
+        card: CardId,
+    },
     Ask {
-        ticket: u64,
+        card: CardId,
         act: Act,
     },
     /// Out of a Deny's words, else the card closes. It answers nothing, on a question too.
@@ -47,16 +49,26 @@ pub enum CardStep {
 
 impl CardStep {
     /// What the conversation's card asks for, as this card's. None: not a card's.
-    pub fn of(action: &Action, front: u64) -> Option<Self> {
+    pub fn of(action: &Action, front: &CardId) -> Option<Self> {
         Some(match action {
-            Action::TalkAnswer { allow, ticket } => Self::Answer { allow: *allow, ticket: *ticket },
-            Action::TalkExpand { ticket } => Self::Expand { ticket: *ticket },
-            Action::TalkDenyNote => Self::Note,
-            Action::TalkAsk { ticket, act } => Self::Ask { ticket: *ticket, act: *act },
+            Action::TalkAnswer { card, allow } => Self::Answer { card: card.clone(), allow: *allow },
+            Action::TalkExpand { card } => Self::Expand { card: card.clone() },
+            Action::TalkDenyNote { card } => Self::Note { card: card.clone() },
+            Action::TalkAsk { card, act } => Self::Ask { card: card.clone(), act: *act },
             // ↵ under a Deny's words.
-            Action::TalkSend => Self::Answer { allow: false, ticket: front },
+            Action::TalkSend => Self::Answer { card: front.clone(), allow: false },
             _ => return None,
         })
+    }
+
+    /// The request it is for, if one.
+    pub fn card(&self) -> Option<&CardId> {
+        match self {
+            Self::Answer { card, .. } | Self::Expand { card } | Self::Note { card } | Self::Ask { card, .. } => {
+                Some(card)
+            }
+            Self::Open { .. } | Self::Keys | Self::Esc | Self::Close => None,
+        }
     }
 }
 
@@ -134,8 +146,9 @@ impl Model {
             }
             return;
         }
-        let Some(CityCard { task, .. }) = self.city_card else { return };
-        let subject = Subject::Task(task);
+        if self.city_card.is_none() {
+            return;
+        }
         match step {
             CardStep::Close => return self.city_card = None,
             CardStep::Esc => {
@@ -147,15 +160,20 @@ impl Model {
             // Before the answer: one that focuses a pane (`ask_act`) keeps the keyboard there.
             _ => self.city_card_take(effects),
         }
+        // Another agent's, its run before's, or one answered since: nothing.
+        if step.card().is_some_and(|card| self.city_card_chat().and_then(chat::Chat::card_shown).as_ref() != Some(card))
+        {
+            return;
+        }
         match step {
-            CardStep::Answer { allow, ticket } => self.answer_act(&subject, allow, ticket, effects),
-            CardStep::Ask { ticket, act } => self.ask_act(&subject, ticket, act, effects),
-            CardStep::Expand { ticket } => {
-                if let Some(chat) = self.city_card_chat_mut().filter(|chat| chat.front_is(ticket)) {
+            CardStep::Answer { card, allow } => self.answer_act(&card, allow, effects),
+            CardStep::Ask { card, act } => self.ask_act(&card.of, card.ticket, act, effects),
+            CardStep::Expand { card } => {
+                if let Some(chat) = self.card_chat_mut(&card) {
                     chat.transcript.expand();
                 }
             }
-            CardStep::Note => self.deny_note(&subject),
+            CardStep::Note { card } => self.deny_note(&card),
             CardStep::Open { .. } | CardStep::Keys | CardStep::Esc | CardStep::Close => {}
         }
     }
@@ -176,16 +194,18 @@ impl Model {
     /// What `key` does while the card has the keyboard: the conversation's card's keys, but Esc closes it.
     pub fn city_card_key(&self, key: &str, mods: crate::keys::Mods) -> Key {
         let Some(chat) = self.city_card_chat() else { return Key::Swallow };
-        let Some(front) = chat.transcript.cards.front().map(|card| card.ticket) else { return Key::Swallow };
+        let Some(front) = chat.card_shown() else { return Key::Swallow };
         if key == "escape" && !mods.cmd {
             return Key::Act(Action::CityCard { step: CardStep::Esc });
         }
         let key = match chat.form() {
-            Some(form) => chat::ask_key(key, mods, front, form.on_other()),
-            None => chat::key(key, mods, (!chat.deny).then_some(front)),
+            Some(form) => chat::ask_key(key, mods, &front, form.on_other()),
+            None => chat::key(key, mods, (!chat.deny).then_some(&front)),
         };
         match key {
-            Key::Act(act) => CardStep::of(&act, front).map_or(Key::Swallow, |step| Key::Act(Action::CityCard { step })),
+            Key::Act(act) => {
+                CardStep::of(&act, &front).map_or(Key::Swallow, |step| Key::Act(Action::CityCard { step }))
+            }
             key => key,
         }
     }

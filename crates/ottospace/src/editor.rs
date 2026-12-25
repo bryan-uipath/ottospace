@@ -54,7 +54,7 @@ impl Workspace {
             .child(div().flex_1().min_w_0().truncate().child(format!("{what} · not sent")))
             .child(done);
         // A request of the conversation edited: said, answered in the conversation once the editor closes.
-        let waits = chat.is_some_and(|chat| !chat.transcript.cards.is_empty()).then(|| {
+        let waits = chat.and_then(|chat| self.model.waiting_agents(&chat.subject)).map(|who| {
             div()
                 .relative()
                 .flex_none()
@@ -63,7 +63,7 @@ impl Workspace {
                 .text_xs()
                 .text_color(rgb(theme::WARNING))
                 .child(self.controls.mark("talk:editor-waits".to_string()))
-                .child("Its agent waits for your answer: close the editor to see the request")
+                .child(format!("{who} for your answer: close the editor to see the request"))
         });
         let text = div()
             .id("editor-text")

@@ -192,7 +192,9 @@ impl Model {
     pub fn done_key(&self) -> Option<Action> {
         let talk = self.talk.as_ref().filter(|talk| talk.open && talk.keys)?;
         let id = talk.task.task()?;
-        let idle = !self.works(&talk.task) && !self.call(id).any(|task| self.works(&Subject::Task(task.id)));
+        let idle = !self.call_waits(id)
+            && !self.works(&talk.task)
+            && !self.call(id).any(|task| self.works(&Subject::Task(task.id)));
         (idle && self.finish(&talk.task)?.done).then_some(Action::TaskDone { id })
     }
 
@@ -970,7 +972,7 @@ mod tests {
         let mut m = idle();
         events(&mut m, vec![Event::TurnStarted]);
         assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: true }));
-        assert_eq!(m.composer_button(), Some(Primary::Stop));
+        assert!(m.turn_stops(&ONE));
         assert_eq!(m.done_key(), None, "⌘↵ mid-turn sends now: a second press stops nothing");
         let effects = m.update(Action::TaskDone { id: 1 });
         assert!(effects.contains(&Effect::StopAgent { task: ONE }), "{effects:?}");

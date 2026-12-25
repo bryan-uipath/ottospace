@@ -1,0 +1,8 @@
+#!/bin/sh
+# The agents crate's stand-in, each agent of the call with its own fixtures: a member's by its
+# worktree's name (`brisk-otter-bob`), else the task's own. One with a `hold` waits for `go-<who>`.
+case "$PWD" in *-bob) who=bob ;; *-alice) who=alice ;; *-carol) who=carol ;; *-dave) who=dave ;; *) who=host ;; esac
+export FAKE_DIR="{ROOT}/agent-record/$who" FAKE_FIXTURES="{ROOT}/fixtures/$who"
+mkdir -p "$FAKE_DIR"
+if [ -f "$FAKE_FIXTURES/hold" ]; then while [ ! -f "{ROOT}/go-$who" ]; do sleep 0.1; done; fi
+exec "{REPO}/crates/ottospace-agents/tests/fakes/claude" "$@"
