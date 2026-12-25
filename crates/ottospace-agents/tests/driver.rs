@@ -467,3 +467,84 @@ fn permission(event: &Event) -> Option<String> {
         _ => None,
     }
 }
+
+/// Everything the driver sends until `Exited`, whose code and signal it gives.
+#[cfg(unix)]
+fn exit_of(command: Command) -> (Option<i32>, Option<i32>) {
+    let driver = Driver::spawn(command, Echo).unwrap();
+    match until(&driver, |event| matches!(event, Event::Exited { .. })).last() {
+        Some(Event::Exited { code, signal, .. }) => (*code, *signal),
+        _ => unreachable!(),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_cli_leads_its_session_and_group() {
+    let driver = Driver::spawn(Command::new("/bin/cat"), Echo).unwrap();
+    let pid = driver.pid() as i32;
+    // SAFETY: plain integers.
+    assert_eq!(unsafe { (libc::getsid(pid), libc::getpgid(pid)) }, (pid, pid));
+}
+
+/// SIGPIPE too, which Rust ignores in this process: the CLI has the default.
+#[cfg(unix)]
+#[test]
+fn a_cli_a_signal_ended_says_which() {
+    for (name, signal) in [("TERM", libc::SIGTERM), ("PIPE", libc::SIGPIPE)] {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", &format!("kill -{name} $$; exit 3")]);
+        assert_eq!(exit_of(command), (None, Some(signal)));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_missing_folder_or_a_program_that_cannot_run_is_an_error() {
+    let mut command = Command::new("/bin/cat");
+    command.current_dir("/nonexistent");
+    let kind = |command| Driver::spawn(command, Echo).err().map(|error| error.kind());
+    assert_eq!(kind(command), Some(std::io::ErrorKind::NotFound));
+    assert_eq!(kind(Command::new("/etc/hosts")), Some(std::io::ErrorKind::PermissionDenied));
+}
+
+/// Its arguments as given, its folder, its variables over this process's, one of them removed.
+#[cfg(unix)]
+#[test]
+fn the_cli_gets_its_arguments_folder_and_variables() {
+    let dir = Scratch(std::mem::ManuallyDrop::new(record_dir("given")).canonicalize().unwrap());
+    let mut command = Command::new("/bin/sh");
+    let script = r#"printf '%s|' "$1" "$2" "$PWD" "$GIVEN" "${CARGO_MANIFEST_DIR-none}" "${PATH:+path}" >out"#;
+    command.args(["-c", script, "sh", "a b", ""]).current_dir(&*dir);
+    command.env("GIVEN", "x=y").env_remove("CARGO_MANIFEST_DIR");
+    assert_eq!(exit_of(command), (Some(0), None));
+    let out = std::fs::read_to_string(dir.join("out")).unwrap();
+    assert_eq!(out, format!("a b||{}|x=y|none|path|", dir.display()));
+}
+
+/// One CLI does not hold another's pipes: closing the first's stdin ends it while the second runs.
+#[cfg(unix)]
+#[test]
+fn a_cli_holds_no_pipe_of_another() {
+    let mut first = Driver::spawn(Command::new("/bin/cat"), Echo).unwrap();
+    let _second = Driver::spawn(Command::new("/bin/cat"), Echo).unwrap();
+    first.stop();
+    until(&first, |event| matches!(event, Event::Exited { .. }));
+}
+
+/// The app starts agents without `fork`: with Chromium loaded, the fork handlers can crash the child.
+/// `pthread_atfork`'s first handler runs on the thread that forks, so other tests' forks count nothing here.
+#[cfg(target_os = "macos")]
+#[test]
+fn starting_a_cli_does_not_fork() {
+    thread_local!(static FORKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+    extern "C" fn forking() {
+        FORKS.with(|forks| forks.set(forks.get() + 1));
+    }
+    // SAFETY: the handler only counts, in a thread-local with no destructor.
+    assert_eq!(unsafe { libc::pthread_atfork(Some(forking), None, None) }, 0);
+    drop(Driver::spawn_std(Command::new("/bin/cat"), Echo).unwrap());
+    assert_eq!(FORKS.get(), 1, "the count sees std's fork");
+    drop(Driver::spawn(Command::new("/bin/cat"), Echo).unwrap());
+    assert_eq!(FORKS.get(), 1);
+}
