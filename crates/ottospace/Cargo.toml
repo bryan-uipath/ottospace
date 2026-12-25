@@ -105,7 +105,7 @@ unicode-width = "0.2"
 # Unlicense; the models MIT. Needs CMake to build.
 whisper-rs = { version = "=0.16.0", features = ["metal"] }
 # A downloaded model's checksum (`whisper.rs`). In the lock already.
-sha2 = "0.10"
+sha2 = "0.11"
 # Reads a copy of Chrome's cookie file for an import (`cookie_import.rs`), read-only. MIT; links
 # the system's libsqlite3 (no `bundled`).
 rusqlite = { version = "0.44.0", default-features = false }
