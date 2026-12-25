@@ -2221,8 +2221,12 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        // Its composer, card and what docks on them: whom it writes to (a call's member that asks).
-        let to = self.model.addressed(&self.model.hosted(subject));
+        // Its composer, card and what docks on them: whom it writes to (a call's member that asks). A city's
+        // card is its own task's, whoever the conversation writes to.
+        let to = match host {
+            ChatHost::City => subject.clone(),
+            _ => self.model.addressed(&self.model.hosted(subject)),
+        };
         let task = to.task();
         let byte = |this: &Self, at: usize| this.model.chat(&to).map_or(0, |chat| chat.draft.byte(at));
         match ask {
