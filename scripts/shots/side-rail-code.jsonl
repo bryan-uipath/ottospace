@@ -22,11 +22,6 @@
 {"until":"city.picture"}
 {"settle":2500}
 {"shot":"code"}
-{"click":"city:layers:rail"}
-{"settle":600}
-{"shot":"layers"}
-{"click":"city:layers:rail"}
-{"settle":300}
 {"click":"side-rail:file-5"}
 {"until":"rail_review.drawn","is":true}
 {"settle":2500}

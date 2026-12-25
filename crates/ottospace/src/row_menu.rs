@@ -428,28 +428,21 @@ impl Workspace {
         Some(panel.child(self.bars.rounded("row-menu", list, fade)))
     }
 
-    /// The side rail's city's layers, over its own page, above their button; a press beside them closes them.
-    pub(crate) fn rail_layers_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The side rail's city's layers, over its own page above their button, `off` from its right; a press
+    /// beside them closes them.
+    pub(crate) fn rail_layers_view(&self, off: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (menu, items) = self.model.row_menu().filter(|(menu, _)| menu.row == MenuOf::CityLayers(At::Rail))?;
         let rows = items.iter().enumerate().map(|(index, item)| {
-            // In the main window in a test run alone: elsewhere it is no control of that one.
-            let mark = crate::ask_panel::test_run().then(|| self.controls.mark(item_control(index)));
             let row = div().id(("rail-layer", index)).relative().h(px(ITEM)).px_2().flex().items_center().rounded_sm();
             row.cursor_pointer()
                 .when(menu.selected == Some(index), |d| d.bg(rgb(theme::SELECTED)))
                 .hover(|s| s.bg(rgb(theme::SELECTED)))
                 .child(self.model.menu_label(*item))
-                .children(mark)
+                .child(self.controls.mark(item_control(index)))
                 .on_click(cx.listener(move |this, _, window, cx| this.row_menu_choose(Some(index), window, cx)))
         });
-        let list = dialog::floating(WIDTH)
-            .absolute()
-            .right(px(self.rail_tools_off()))
-            .bottom(px(42.))
-            .p_1()
-            .text_sm()
-            .occlude();
-        let list = list.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).children(rows);
+        let list = dialog::floating(WIDTH).absolute().right(px(off)).bottom(px(42.)).p_1().text_sm().occlude();
+        let list = list.children(rows);
         let close = cx.listener(|this: &mut Self, _: &MouseDownEvent, window, cx| {
             this.row_menu_act(Action::RowMenuClose, window, cx);
         });

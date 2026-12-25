@@ -27,7 +27,7 @@ use crate::viewer::{self, Drawn, LINE, RailRead};
 use crate::{Workspace, cut_text};
 
 /// The files' column, beside the city or a diff; the map over it there.
-const COLUMN: f32 = 360.;
+pub(super) const COLUMN: f32 = 360.;
 const MAP: f32 = 250.;
 const HEAD: f32 = 34.;
 const ROW: f32 = 26.;
@@ -310,7 +310,7 @@ impl Workspace {
             let city = self.render_city(crate::home::Floor::Rail, At::Rail, div().into_any_element(), cx);
             // On its way it takes no click, nor what is under it: neither is where it will be.
             let still = moves.then(|| div().absolute().inset_0().occlude());
-            div().absolute().inset_0().child(city).children(self.city_ghost(window)).children(still)
+            div().absolute().inset_0().child(city).children(still)
         });
         let line = |d: gpui::Div| d.border_color(rgb(theme::BORDER));
         let map = map.map(|city| {

@@ -949,10 +949,10 @@ struct Place {
     glimmer: Glimmer,
     /// Behind its tab's panes (`city_behind`): no names, no hints, no pointer.
     behind: bool,
-    /// The size it is on its way to: its picture is made at that, once, not at each size between.
+    /// While it glides, the whole city's size: its one picture is made at that, not at each size between.
     goal: Option<gpui::Size<Pixels>>,
-    /// Its picture on that way, over the next one: whole until that shows, then it fades (`city_ghost`).
-    ghost: Option<(Arc<gpui::RenderImage>, Clock, bool)>,
+    /// Its picture on that way, over the next one: whole until that shows, then it fades (`Drawn::ghost`).
+    ghost: Option<(Arc<gpui::RenderImage>, String, Clock)>,
     /// The size of the picture its live layer holds: the rail's, whose size changes at a click.
     layer: Option<(u32, u32)>,
     /// A glide's hold (`city_glide_start`): never a picture at its end shows, to jump back from.
@@ -1847,6 +1847,31 @@ impl Drawn {
         made.filter(|_| !place.small && self.failure(place).is_none())
     }
 
+    /// The picture the rail's city glided with, and its opacity, over the next one until that is on show and
+    /// has come through. Asked once that is asked for.
+    fn ghost(&mut self, floor: Floor, window: &Window) -> Option<(Arc<gpui::RenderImage>, f32)> {
+        let place = self.places.get(&floor).filter(|place| place.ghost.is_some())?;
+        let (size, dir) = place.asked.as_ref().map(|key| (key.size, key.dir.clone()))?;
+        let on = |made: &Made| made.key.size == size && (!made.live || self.live_shown.contains_key(&floor));
+        let shown = self.picture(place).is_some_and(on);
+        let place = self.places.get_mut(&floor)?;
+        let (image, _, clock) = place.ghost.as_mut().filter(|(_, of, _)| *of == dir)?;
+        if shown && clock.anim() != Anim::CityFade {
+            clock.end();
+            *clock = Clock::new(Anim::CityFade, None, FADE_IN);
+            clock.begin(Instant::now());
+        }
+        let fades = clock.anim() == Anim::CityFade;
+        match clock.frame(window) {
+            Some(share) => Some((image.clone(), if fades { 1. - share } else { 1. })),
+            // Its wait over, the next never made: gone, as if there had been none.
+            None => {
+                place.ghost = None;
+                None
+            }
+        }
+    }
+
     /// `picture`, but not the grid alone (its folder not read yet): no city's.
     fn city_picture(&self, place: &Place) -> Option<&Made> {
         self.picture(place).filter(|made| !made.key.grid())
@@ -2520,7 +2545,7 @@ impl Workspace {
         // A city pane has no hints over it: its city in the middle, not low under them.
         let centred = at == At::Rail || self.model.dedicated_city(at);
         let picture = canvas(
-            move |floor_bounds, window, _| {
+            move |floor_bounds, window, cx| {
                 if easing || glows {
                     window.request_animation_frame();
                 }
@@ -2697,11 +2722,20 @@ impl Workspace {
                         held.sent.clear();
                     }
                 }
+                let ghost = held.ghost(floor, window);
                 drop(held);
-                drawn
+                let ghost = ghost.map(|(image, opacity)| {
+                    let image = gpui::img(image).size_full().object_fit(gpui::ObjectFit::Cover);
+                    let mut ghost =
+                        div().size_full().overflow_hidden().opacity(opacity).child(image).into_any_element();
+                    let room = bounds.size.map(gpui::AvailableSpace::Definite);
+                    ghost.prepaint_as_root(bounds.origin, room, window, cx);
+                    ghost
+                });
+                (drawn, ghost)
             },
             // The hints as this frame laid them out.
-            move |_, drawn: Shared, window, cx| {
+            move |_, (drawn, ghost): (Shared, Option<AnyElement>), window, cx| {
                 let hints = if behind { Bounds::default() } else { home.borrow().hints_at(floor) };
                 let cursor = cursor.as_deref();
                 let goto = (&goto[..], goto_selected.as_deref());
@@ -2717,6 +2751,7 @@ impl Workspace {
                         (cursor, &reviewed),
                         goto,
                         &markers,
+                        ghost,
                         window,
                         cx,
                     )
@@ -3819,7 +3854,7 @@ impl Workspace {
         places
     }
 
-    /// The rail's city is drawn on its way to `goal`'s size; at its own.
+    /// The rail's city glides, its picture made at `goal`; or it is at rest, at its own size.
     pub(crate) fn city_goal(&self, goal: Option<gpui::Size<Pixels>>) {
         let mut drawn = self.city_drawn.borrow_mut();
         let there = goal.is_none() && drawn.places.get(&Floor::Rail).is_some_and(|place| place.goal.is_some());
@@ -3827,38 +3862,13 @@ impl Workspace {
         let last = last.filter(|made| !made.live).map(|made| {
             let mut wait = Clock::new(Anim::RailMap, None, GHOST);
             wait.begin(Instant::now());
-            (made.image.clone(), wait, false)
+            (made.image.clone(), made.key.dir.clone(), wait)
         });
         let place = drawn.places.entry(Floor::Rail).or_default();
         place.goal = goal;
         if there || goal.is_some() {
             place.ghost = last;
         }
-    }
-
-    /// The picture the rail's city came with, until the one of its new size is on show under it.
-    pub(crate) fn city_ghost(&self, window: &Window) -> Option<AnyElement> {
-        let (mut drawn, floor) = (self.city_drawn.borrow_mut(), Floor::Rail);
-        let drawn = &mut *drawn;
-        let place = drawn.places.get(&floor).filter(|place| place.ghost.is_some())?;
-        let size = place.asked.as_ref()?.size;
-        let live = |made: &Made| !made.live || drawn.live_shown.contains_key(&floor) && place.layer == Some(size);
-        let shown = drawn.picture(place).is_some_and(|made| made.key.size == size && made.painted && live(made));
-        let place = drawn.places.get_mut(&floor)?;
-        let (image, clock, fades) = place.ghost.as_mut()?;
-        if shown && !*fades {
-            clock.end();
-            (*clock, *fades) = (Clock::new(Anim::CityFade, None, FADE_IN), true);
-            clock.begin(Instant::now());
-        }
-        // Its wait over, the next never made: gone, as if there had been no ghost.
-        let share = clock.frame(window).map(|share| if *fades { share } else { 0. });
-        let Some(share) = share else {
-            place.ghost = None;
-            return None;
-        };
-        let image = gpui::img(image.clone()).size_full().object_fit(gpui::ObjectFit::Cover);
-        Some(div().absolute().inset_0().overflow_hidden().opacity(1. - share).child(image).into_any_element())
     }
 
     /// Whether the city at `at` has a layers menu, and commits behind it: not one behind panes, nor the side
@@ -3931,9 +3941,13 @@ impl Workspace {
         (window.window_handle() != self.main_window).then(|| background_around(self.city_drawn.clone()))
     }
 
-    /// The rail's city is hidden: nothing on its layer moves.
+    /// The rail's city is hidden: nothing on its layer moves, and no glide of it is left.
     pub(crate) fn rail_city_still(&self, window: &Window) {
-        if let Some((layer, ..)) = self.city_drawn.borrow().live_views.get(&Floor::Rail) {
+        let mut drawn = self.city_drawn.borrow_mut();
+        if let Some(place) = drawn.places.get_mut(&Floor::Rail) {
+            (place.goal, place.ghost) = (None, None);
+        }
+        if let Some((layer, ..)) = drawn.live_views.get(&Floor::Rail) {
             layer.show(&[], f64::from(window.scale_factor()));
         }
     }
@@ -4037,6 +4051,7 @@ fn paint(
     (cursor, reviewed): (Option<&str>, &Reviewed),
     goto: (&[String], Option<&str>),
     markers: &[(String, usize)],
+    mut ghost: Option<AnyElement>,
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
@@ -4070,6 +4085,9 @@ fn paint(
             // No icons: the last folder's are not to be clicked on this one's empty rectangle.
             (place.glimmer, place.fade) = (glimmer, fade);
         }
+        if let Some(mut ghost) = ghost {
+            ghost.paint(window, cx);
+        }
         return;
     }
     let Some(made) = made.filter(|_| !slow) else {
@@ -4100,6 +4118,10 @@ fn paint(
     // A live layer's picture is under the window, seen through its transparent rectangle.
     if !made.live {
         let _ = window.paint_image(bounds, Corners::default(), made.image.clone(), 0, false);
+    }
+    // Under the names and icons: those stay as the city comes to rest.
+    if let Some(ghost) = &mut ghost {
+        ghost.paint(window, cx);
     }
     let us = painted.elapsed().as_micros() as u64;
     crate::trace::record("city_paint", serde_json::json!({ "us": us, "new": new, "wait_us": (wait * 1e3) as u64 }));

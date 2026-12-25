@@ -431,13 +431,14 @@ mod tests {
         };
         let mut m = reading();
         assert!(menu(&mut m));
-        // A file open, the city is a map; an app over it, or it closed: no menu keeps the user's keys.
+        // A file open, the city is a map. An app comes over it: no menu keeps the user's keys unseen.
         open(&mut m, "z.md");
         assert!(m.row_menu().is_none() && !menu(&mut m));
         step(&mut m, Step::Expand);
         assert!(menu(&mut m));
         m.update(Action::SideRail(Act::Covered).sent_by(Origin::System));
-        assert!(m.row_menu().is_none() && !menu(&mut m));
+        assert!(m.row_menu().is_none());
+        assert!(menu(&mut m), "a part of it still shows");
     }
 
     fn diff(rows: u32) -> Read {

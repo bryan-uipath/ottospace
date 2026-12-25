@@ -679,7 +679,9 @@ impl Workspace {
         };
         let page = self.rail_page_view(rail.side, room.size, &dir, files, window, cx);
         let at = div().absolute().left(room.origin.x).top(room.origin.y).w(room.size.width).h(room.size.height);
-        let layers = self.rail_layers_view(cx);
+        // The files are between a city and a rail on its left.
+        let beside = if rail.side == Side::Left { review::COLUMN } else { 0. };
+        let layers = self.rail_layers_view(beside + self.rail_tools_off(), cx);
         Some(panel.child(at.child(page).children(layers)).into_any_element())
     }
 

@@ -6,10 +6,11 @@
 use serde::{Deserialize, Serialize};
 
 use super::displays::Display;
-use super::rail_review::{Page, Reading, Reads, Step};
+use super::rail_review::{Reading, Reads, Step};
 use super::{Action, Effect, Kind, Model, Origin};
 use crate::ax::Frame;
 use crate::features::Feature;
+use crate::row_menu::MenuOf;
 use crate::settings::Installed;
 use crate::slot::{Look, Seen};
 use crate::window_layout::{self, Change, Layout, Layouts, Plan};
@@ -481,11 +482,6 @@ impl Model {
         Some(Frame { x: room.x - all.x, y: room.y - all.y, ..room })
     }
 
-    /// The backdrop's city is over its whole display, and in sight: it has its layers menu.
-    pub fn side_rail_city_whole(&self) -> bool {
-        self.side_rail().is_some_and(|rail| rail.code_front) && self.rail_page() == Some(Page::City)
-    }
-
     /// The window the user is in, and whether it is on the rail's display.
     pub(super) fn side_rail_user_in(&self) -> Option<(u32, bool)> {
         let front = self.desktop.windows.iter().find(|w| w.front)?;
@@ -497,8 +493,15 @@ impl Model {
     pub(super) fn side_rail_fronted(&mut self, was: Option<(u32, bool)>) {
         let now = self.side_rail_user_in();
         if now != was && now.is_some_and(|(_, here)| here) {
-            self.side_rail.code_front = false;
+            self.side_rail_under();
         }
+    }
+
+    /// An app is over the code backdrop. Its layers menu closes: out of sight it would keep the user's keys.
+    fn side_rail_under(&mut self) {
+        self.side_rail.code_front = false;
+        let layers = MenuOf::CityLayers(super::city::At::Rail);
+        self.row_menu = self.row_menu.take().filter(|menu| menu.row != layers);
     }
 
     fn side_rail_has(&self, frame: Frame) -> bool {
@@ -604,7 +607,7 @@ impl Model {
                     (self.side_rail.out, self.side_rail.since) = (true, None);
                 }
             }
-            Act::Covered => self.side_rail.code_front = false,
+            Act::Covered => self.side_rail_under(),
             Act::Review(step) => self.rail_step(step, effects),
             Act::Read { of, read } => self.rail_read(of, read, effects),
             Act::Seen { look } => {
