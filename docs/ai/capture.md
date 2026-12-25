@@ -101,7 +101,7 @@ followed as a path. A folder that exists is never written into or removed for a 
 | `draft-<pid>-<time>/<n>.png` | A capture's picture while its draft is open |
 | `<task>-<word>/<n>.png` | The picture as taken |
 | `<task>-<word>/<n>.annotated.png` | The same with the annotations drawn on it |
-| `<task>-<word>/<n>.json` | The capture: annotations (kind, geometry 0..1, note text), the pane's identity (terminal: directory and program in front; app: name, bundle id, window title), and the text under each annotation |
+| `<task>-<word>/<n>.json` | The capture: annotations (kind, geometry 0..1, note text), the pane's identity (terminal: directory and program in front; app: name, bundle id, window title, and a comment's process id), and the text under each annotation |
 | `<task>-<word>/brief.md`, `brief.json` | The brief, for an agent to read, and its structured form |
 
 Under each annotation of an app pane: each node's role, its words (200 characters at most), its

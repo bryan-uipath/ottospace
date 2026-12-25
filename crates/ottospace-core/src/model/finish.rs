@@ -192,7 +192,9 @@ impl Model {
     pub fn done_key(&self) -> Option<Action> {
         let talk = self.talk.as_ref().filter(|talk| talk.open && talk.keys)?;
         let id = talk.task.task()?;
-        let idle = !self.works(&talk.task) && !self.call(id).any(|task| self.works(&Subject::Task(task.id)));
+        let idle = !self.call_waits(id)
+            && !self.works(&talk.task)
+            && !self.call(id).any(|task| self.works(&Subject::Task(task.id)));
         (idle && self.finish(&talk.task)?.done).then_some(Action::TaskDone { id })
     }
 
@@ -363,11 +365,14 @@ impl Model {
         }
     }
 
-    /// The user's ↵ or click on a task put away, or done: it is a task like any other again.
-    /// True if it was done: its session is gone on with.
+    /// The user's ↵ or click on a task put away, dismissed or done: it is a task like any other
+    /// again. True if it was done: its session is gone on with.
     pub(super) fn revive(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> bool {
         let away = self.put_away(id);
         self.finish.away.retain(|task| *task != id);
+        if self.tasks.get(id).is_some_and(|task| task.dismissed) {
+            self.tasks.show(id);
+        }
         let Some(state) = self.tasks.live(id).map(|t| t.state) else { return false };
         let done = state == State::Done;
         if done || (away && state == State::Parked) {
@@ -769,6 +774,12 @@ impl Model {
         true
     }
 
+    /// A made worktree gone: its repository listed, it is not among that one's.
+    pub(super) fn unlisted_tree(&self, made: &crate::tasks::Made) -> bool {
+        let repo = self.repos.iter().find(|repo| repo.path == made.repo);
+        repo.is_some_and(|repo| repo.worktrees.iter().all(|tree| tree.path != made.path))
+    }
+
     /// The user's Resume of a task whose own worktree went outside ottospace (a lander's
     /// `git worktree remove`): git adds it back where it was, and its session goes on there
     /// (`readded`). True if one is asked for.
@@ -776,9 +787,8 @@ impl Model {
         // A session to go on with: a new one starts as asked, in a folder that is there or not.
         let task = self.tasks.get(id).filter(|t| t.session.is_some());
         let Some(made) = task.and_then(|t| t.made.clone()) else { return false };
-        // Its repository listed, the worktree not among its own: gone. Also after a failed add back.
-        let repo = self.repos.iter().find(|repo| repo.path == made.repo);
-        if !repo.is_some_and(|repo| repo.worktrees.iter().all(|tree| tree.path != made.path)) {
+        // Also after a failed add back.
+        if !self.unlisted_tree(&made) {
             return false;
         }
         let set = |m: &mut Self, made: crate::tasks::Made| {
@@ -824,7 +834,7 @@ impl Model {
         let start = start.filter(|(start, _)| matches!(start, crate::agents::Start::Resume { .. }));
         if let Some(start) = start {
             // Its session not listed: read first, as any resume; `SessionRead` goes on with it if idle.
-            self.read_before_resume(&subject, effects);
+            self.read_before_resume(&subject, true, effects);
             if !self.awaiting.contains(&subject) {
                 self.launch(subject, start, None, effects);
             }
@@ -962,7 +972,7 @@ mod tests {
         let mut m = idle();
         events(&mut m, vec![Event::TurnStarted]);
         assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: true }));
-        assert_eq!(m.composer_button(), Some(Primary::Stop));
+        assert!(m.turn_stops(&ONE));
         assert_eq!(m.done_key(), None, "⌘↵ mid-turn sends now: a second press stops nothing");
         let effects = m.update(Action::TaskDone { id: 1 });
         assert!(effects.contains(&Effect::StopAgent { task: ONE }), "{effects:?}");
@@ -2346,11 +2356,11 @@ mod tests {
         let m = worktree_menu(WORKTREE);
         assert_eq!(
             m.row_menu().map(|(_, items)| items.to_vec()),
-            Some(vec![Item::DeleteWorktree, Item::LockWorktree, Item::ExplorerHere, Item::Review])
+            Some(vec![Item::ExplorerHere, Item::Review, Item::LockWorktree, Item::DeleteWorktree])
         );
         assert_eq!(Item::DeleteWorktree.label(), "Delete worktree…");
-        assert_eq!(m.row_menu_action(Some(0)), Some(Action::WorktreeDelete { path: WORKTREE.into() }));
-        assert_eq!(m.row_menu_why(0), None);
+        assert_eq!(m.row_menu_action(Some(3)), Some(Action::WorktreeDelete { path: WORKTREE.into() }));
+        assert_eq!(m.row_menu_why(3), None);
         // The `default` row: `git worktree remove` cannot remove it, so its explorer and review alone.
         let own = worktree_menu("/code/app");
         assert_eq!(own.row_menu().map(|(_, items)| items.to_vec()), Some(vec![Item::ExplorerHere, Item::Review]));
@@ -2361,7 +2371,7 @@ mod tests {
     fn delete_asks_first_no_is_the_default_and_yes_asks_git_without_touching_the_branch() {
         use crate::keys::Mods;
         let mut m = worktree_menu(WORKTREE);
-        m.update(Action::RowMenuChoose { index: Some(0) });
+        m.update(Action::RowMenuChoose { index: Some(3) });
         let confirm = m.confirm.clone().unwrap_or_default();
         assert_eq!(
             (confirm.delete.as_deref(), confirm.title(), confirm.quits()),
@@ -2390,7 +2400,7 @@ mod tests {
             assert_eq!(Confirm::answer_delete("escape", Mods::default(), origin), None);
         }
         let mut no = worktree_menu(WORKTREE);
-        no.update(Action::RowMenuChoose { index: Some(0) });
+        no.update(Action::RowMenuChoose { index: Some(3) });
         assert!(no.update(Action::QuitCancel).is_empty() && no.confirm.is_none());
         // Yes: git removes the linked worktree, with no `--force` (`RemoveWorktree`); no branch is deleted.
         let effects = m.update(Action::QuitConfirm);
@@ -2416,7 +2426,7 @@ mod tests {
     #[test]
     fn a_dirty_worktree_stays_and_the_notice_gives_gits_reason() {
         let mut m = worktree_menu(WORKTREE);
-        m.update(Action::RowMenuChoose { index: Some(0) });
+        m.update(Action::RowMenuChoose { index: Some(3) });
         m.update(Action::QuitConfirm);
         let why = "Kept the worktree: 3 uncommitted changes";
         let kept = Action::WorktreeRemoved { task: None, path: WORKTREE.into(), kept: Some(why.into()), changes: 0 };
@@ -2433,8 +2443,8 @@ mod tests {
             m.update(Action::ToggleSection { section: crate::model::Section::Repos });
         }
         m.update(Action::RowMenu { row: crate::list::ListRow::Repo(WORKTREE.into()).into(), dots: None, keys: true });
-        assert_eq!(m.row_menu_why(0).as_deref(), Some(crate::repos::TASK_IN));
-        let effects = m.update(Action::RowMenuChoose { index: None });
+        assert_eq!(m.row_menu_why(3).as_deref(), Some(crate::repos::TASK_IN));
+        let effects = m.update(Action::RowMenuChoose { index: Some(3) });
         assert_eq!((effects, m.confirm.is_none()), (vec![Effect::Notice { text: crate::repos::TASK_IN.into() }], true));
         // A terminal is in it.
         let mut m = worktree_menu(WORKTREE);
@@ -2466,8 +2476,8 @@ mod tests {
     #[test]
     fn a_locked_worktree_is_not_asked_about_and_the_item_says_why() {
         let mut m = locked_menu(true);
-        assert_eq!(m.row_menu_why(0).as_deref(), Some(crate::repos::LOCKED));
-        let effects = m.update(Action::RowMenuChoose { index: Some(0) });
+        assert_eq!(m.row_menu_why(3).as_deref(), Some(crate::repos::LOCKED));
+        let effects = m.update(Action::RowMenuChoose { index: Some(3) });
         assert_eq!((effects, m.confirm.is_none()), (vec![Effect::Notice { text: crate::repos::LOCKED.into() }], true));
     }
 
@@ -2475,13 +2485,13 @@ mod tests {
     fn lock_and_unlock_ask_git_and_only_the_user_does() {
         use crate::row_menu::Item;
         let mut m = locked_menu(false);
-        assert_eq!(m.row_menu().map(|(_, items)| items[1]), Some(Item::LockWorktree));
+        assert_eq!(m.row_menu().map(|(_, items)| items[2]), Some(Item::LockWorktree));
         let lock = Effect::LockWorktree { repo: "/code/app".into(), path: WORKTREE.into(), lock: true };
-        assert_eq!(m.update(Action::RowMenuChoose { index: Some(1) }), vec![lock]);
+        assert_eq!(m.update(Action::RowMenuChoose { index: Some(2) }), vec![lock]);
         let mut m = locked_menu(true);
-        assert_eq!(m.row_menu().map(|(_, items)| items[1]), Some(Item::UnlockWorktree));
+        assert_eq!(m.row_menu().map(|(_, items)| items[2]), Some(Item::UnlockWorktree));
         let unlock = Effect::LockWorktree { repo: "/code/app".into(), path: WORKTREE.into(), lock: false };
-        assert_eq!(m.update(Action::RowMenuChoose { index: Some(1) }), vec![unlock]);
+        assert_eq!(m.update(Action::RowMenuChoose { index: Some(2) }), vec![unlock]);
         // Already so, or a client's: nothing.
         assert!(m.update(Action::WorktreeLock { path: WORKTREE.into(), lock: true }).is_empty());
         let theirs = Action::WorktreeLock { path: WORKTREE.into(), lock: false };
@@ -2492,7 +2502,7 @@ mod tests {
     fn the_question_goes_when_its_worktree_does_or_something_starts_in_it() {
         let asked = || {
             let mut m = worktree_menu(WORKTREE);
-            m.update(Action::RowMenuChoose { index: Some(0) });
+            m.update(Action::RowMenuChoose { index: Some(3) });
             assert!(m.confirm.as_ref().is_some_and(|c| c.delete.is_some()));
             m
         };
@@ -2518,7 +2528,7 @@ mod tests {
         for action in [
             right_click,
             Action::RowMenuMove { delta: 1 },
-            Action::RowMenuChoose { index: Some(0) },
+            Action::RowMenuChoose { index: Some(3) },
             Action::RowMenuClose,
         ] {
             assert_eq!(m.refusal(&action, Origin::Socket), Some(crate::repos::DELETE_USERS), "{action:?}");
@@ -2528,7 +2538,7 @@ mod tests {
             assert_eq!(m.refusal(&theirs, origin), Some(crate::repos::DELETE_USERS));
             assert!(m.update(theirs.sent_by(origin)).is_empty() && m.confirm.is_none());
         }
-        m.update(Action::RowMenuChoose { index: Some(0) });
+        m.update(Action::RowMenuChoose { index: Some(3) });
         for origin in [Origin::Socket, Origin::System] {
             for answer in [Action::QuitConfirm, Action::QuitCancel] {
                 assert_eq!(m.refusal(&answer, origin), Some(crate::repos::DELETE_USERS));
@@ -2572,7 +2582,7 @@ mod tests {
         m.update(Action::TaskUndo);
         assert!(removes(&m.update(Action::TaskDone { id: 1 })));
         let mut m = worktree_menu(WORKTREE);
-        m.update(Action::RowMenuChoose { index: Some(0) });
+        m.update(Action::RowMenuChoose { index: Some(3) });
         m.update(Action::QuitConfirm);
         m.update(Action::TaskUndo);
         assert!(!removes(&m.update(Action::TaskDone { id: 1 })));

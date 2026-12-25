@@ -247,6 +247,10 @@
           },
           "ref": {
             "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "description": "what you're doing, on your cursor if shown, max 60 chars"
           }
         },
         "required": [
@@ -274,6 +278,10 @@
           "value": {
             "type": "string",
             "description": "max 4000 chars"
+          },
+          "status": {
+            "type": "string",
+            "description": "what you're doing, on your cursor if shown, max 60 chars"
           }
         },
         "required": [
@@ -419,6 +427,10 @@
           "button": {
             "type": "string",
             "description": "left, or right: the page's own menu"
+          },
+          "status": {
+            "type": "string",
+            "description": "what you're doing, on your cursor if shown, max 60 chars"
           }
         },
         "required": [
@@ -450,6 +462,10 @@
           "replace": {
             "type": "boolean",
             "description": "in place of what it holds"
+          },
+          "status": {
+            "type": "string",
+            "description": "what you're doing, on your cursor if shown, max 60 chars"
           }
         },
         "required": [
@@ -465,7 +481,7 @@
     },
     {
       "name": "web_steps",
-      "description": "Run up to 20 steps in a page, each once its target is ready. Stops at a failure: which, why, the page. Untrusted.",
+      "description": "Up to 20 page steps, each once its target is ready; stops at a failure. Untrusted.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -524,6 +540,9 @@
           },
           "timeout_ms": {
             "type": "integer"
+          },
+          "status": {
+            "type": "string"
           }
         },
         "required": [
@@ -548,6 +567,10 @@
           "key": {
             "type": "string",
             "description": "enter, tab, escape, backspace, delete, space, up, down, left, right, home, end, pageup, pagedown"
+          },
+          "status": {
+            "type": "string",
+            "description": "what you're doing, on your cursor if shown, max 60 chars"
           }
         },
         "required": [
@@ -572,6 +595,10 @@
           "dy": {
             "type": "integer",
             "description": "points, + is down, max 5000"
+          },
+          "status": {
+            "type": "string",
+            "description": "what you're doing, on your cursor if shown, max 60 chars"
           }
         },
         "required": [
@@ -596,6 +623,10 @@
           "url": {
             "type": "string",
             "description": "http or https"
+          },
+          "status": {
+            "type": "string",
+            "description": "what you're doing, on your cursor if shown, max 60 chars"
           }
         },
         "required": [
@@ -938,7 +969,7 @@
     },
     {
       "name": "session_send",
-      "description": "Draft a message to a task's agent or session, same repo. Only the user sends it, on its row: no other tool. Don't wait.",
+      "description": "Draft a message to a task's agent or session, any repo. Only the user sends it, on its row: no other tool. Don't wait.",
       "inputSchema": {
         "type": "object",
         "properties": {

@@ -55,10 +55,10 @@ impl Model {
             }
         }
         for (pid, (app, mode, reasons)) in wanted {
-            let Mode { attribute, full_nodes, .. } = mode;
+            let attribute = mode.attribute;
             self.ax_mode.checks += 1;
             let (check, count) = (self.ax_mode.checks, !self.ax_mode.wrote_off.contains(&pid));
-            effects.push(Effect::AxModeCheck { pid, check, attribute, full_nodes, count });
+            effects.push(Effect::AxModeCheck { pid, check, attribute, count });
             apps.push(App { pid, app, by: By::Checking, filled: false, reasons, mode, check, settling: false });
         }
         self.ax_mode.apps = apps;
@@ -182,13 +182,8 @@ mod tests {
     fn the_users_sneak_turns_the_mode_on_and_its_end_turns_it_off() {
         let (mut m, pane) = slack();
         let effects = sneak(&mut m, Origin::User);
-        let check = Effect::AxModeCheck {
-            pid: SLACK,
-            check: 1,
-            attribute: Attribute::ManualAccessibility,
-            full_nodes: 60,
-            count: true,
-        };
+        let check =
+            Effect::AxModeCheck { pid: SLACK, check: 1, attribute: Attribute::ManualAccessibility, count: true };
         assert!(effects.contains(&check), "{effects:?}");
         assert_eq!(m.ax_mode.of_pane(pane).map(|app| app.by), Some(By::Checking));
         let effects = checked(&mut m, SLACK, false);
@@ -389,7 +384,7 @@ mod tests {
             pid: 77,
             attribute: Attribute::EnhancedUserInterface,
             on: true,
-            settle_ms: 2300,
+            settle_ms: 6000,
             animates_moves: true,
         };
         assert_eq!(effects.iter().filter(|e| **e == write).count(), 1);

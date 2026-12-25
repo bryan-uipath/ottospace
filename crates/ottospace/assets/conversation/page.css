@@ -230,6 +230,7 @@ body.calm .flip .it.enter { opacity: 1; }
 body.calm * { transition: none !important; }
 
 /* The place line: the place cuts, the pull request after it stays whole. */
+.hdr .num, .compact .num { margin-right: 6px; font: 11px var(--mono); color: var(--muted); } /* the task's number */
 .hdr .ttl > span.place { display: flex; min-width: 0; }
 .hdr .ttl > span.prompt { font: 12px var(--sans); color: var(--muted); } /* a named task's prompt, as natively */
 .hdr .ttl > span.place .where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -245,7 +246,7 @@ body.calm * { transition: none !important; }
 .hdr .faces > .fmark, .hdr .faces .more, .fswitch .frow { cursor: pointer; }
 .hdr .faces .more { font: 11px var(--mono); color: var(--muted); padding: 0 4px; border-radius: 3px; }
 .hdr .faces .more:hover, .fswitch .frow:hover { background: var(--overlay); }
-.fswitch { position: absolute; top: 100%; left: 0; margin-top: 4px; width: 300px; max-width: calc(100vw - 28px); z-index: 4; background: var(--raised); border: 1px solid var(--border-2); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+.fswitch { position: absolute; top: 100%; left: 0; margin-top: 4px; width: 300px; max-width: calc(100vw - 28px); z-index: 4; background: var(--raised); border: 1px solid var(--border-2); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / calc(.5 * var(--shade))); }
 .fswitch .rows { max-height: 260px; overflow-y: auto; padding: 4px 0; }
 .fswitch .frow { display: flex; align-items: center; gap: 8px; padding: 4px 8px; font: 12px var(--sans); }
 .fswitch .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
@@ -295,6 +296,12 @@ body.box .drawer::after, body.box .head, body.box .scroll, body.box #asks, body.
 body.box .foot { padding: 0; }
 body.box .composer { margin: 0; box-shadow: 0 0 0 1px color-mix(in srgb, var(--brand-hi) 8%, transparent), 0 0 32px -12px color-mix(in srgb, var(--brand-hi) 55%, transparent); }
 body.box .composer:not(:has(.collapsed)) { padding: 12px; border-radius: 12px; }
+/* A waiting agent's card in a code city (`chat_page::city_card`): the card alone, its frame the app's. */
+html.city, html.city body { height: auto; overflow: hidden; background: transparent; }
+body.city .drawer { position: static; background: transparent; }
+body.city .drawer::after, body.city .head, body.city .scroll, body.city #asks, body.city .latest { display: none; }
+body.city .foot { padding: 0; max-height: 100vh; }
+body.city .foot > .c8-card { margin: 0; max-height: 100vh; overflow-y: auto; border: 0; border-radius: 0; box-shadow: none; }
 .boxline { padding: 0 2px 8px; font: 12px var(--sans); color: var(--brand-hi); }
 .boxline .to { color: var(--fg); cursor: pointer; }
 .boxline .to:hover { text-decoration: underline; }
@@ -363,7 +370,8 @@ body.box .composer:not(:has(.collapsed)) { padding: 12px; border-radius: 12px; }
 .c8-proof { padding: 0 12px 6px; }
 .shelf .label { font-size: 11px; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .shelf .snippet { margin: 0; padding: 6px 8px; border-radius: 6px; background: var(--overlay); font: 11px var(--mono); white-space: pre-wrap; color: var(--fg-2); }
-.shelf .stale { font-size: 11px; color: var(--muted); }
+.shelf .stale { align-self: flex-start; font-size: 11px; color: var(--muted); cursor: pointer; }
+.shelf .stale:hover { color: var(--fg-2); }
 .shelf .olds { display: flex; flex-wrap: wrap; gap: 6px; }
 .shelf .old { display: inline-flex; align-items: center; gap: 6px; max-width: 360px; padding: 2px 7px; border: 1px solid var(--border-2); border-radius: 5px; cursor: pointer; }
 .shelf .old:hover { background: var(--overlay); }
@@ -400,6 +408,8 @@ body.still .seal.in { animation: none; }
 /* Your last answer's mark: neon, each in a run brighter than the last; one ring out as it lands. */
 .win { --w: #22e6ff; --g: 5px; display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%;
   font: 700 9px/1 var(--mono); color: #eafcff; border: 1.5px solid var(--w); box-shadow: 0 0 var(--g) var(--w); }
+/* Light: its glyph is not read in neon. */
+@container style(--sheen: black) { .win { color: var(--fg); } }
 .win.l2 { --w: #a45cff; --g: 8px; }
 .win.l3 { --w: #ff2e97; --g: 12px; }
 .win.in { animation: win .42s cubic-bezier(.2,1.3,.4,1); }
@@ -438,3 +448,37 @@ body.ask #slip { display: flex; justify-content: center; }
 .slip-pill .dmark { width: 20px; height: 20px; font-size: 11px; border-radius: 50%; }
 .slip-pill .line { flex: none; font-size: 13px; }
 .slip-pill .ib { flex: none; cursor: pointer; }
+
+/* A call. `--who` is an agent's colour, set where it is drawn. Its tabs, one per agent. */
+.lane, .post { --who: var(--fg); }
+.bot { color: var(--who); }
+.lanes { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); background: var(--surface); border-bottom: 1px solid var(--border); }
+.lane { display: grid; grid-template-columns: 16px minmax(0, 1fr) 6px; column-gap: 8px; align-items: center; padding: 6px 12px 5px; border-bottom: 2px solid transparent; font: 13px/16px var(--sans); cursor: pointer; }
+.lane + .lane { border-left: 1px solid var(--border); }
+.lane:hover, .lane.on { background: var(--raised); }
+.lane.on { border-bottom-color: var(--who); }
+.lane .bot { width: 16px; height: 16px; }
+.lane .who { min-width: 0; color: var(--who); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lane small { display: block; font: 11px/14px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.lane small.need { color: var(--warn); }
+.lanes.tight small { height: 0; visibility: hidden; }
+@media (max-width: 440px) { .lane { grid-template-columns: minmax(0, 1fr) 6px; padding-left: 8px; padding-right: 8px; } .lane .bot { display: none; } }
+/* A board: its steps (done, on, to come), its posts, each with its writer's edge. */
+.rounds { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; padding: 2px 12px 10px; }
+.rounds > span { border-top: 3px solid var(--border-2); padding-top: 5px; font: 11px/14px var(--mono); color: var(--muted); }
+.rounds > .done { border-color: var(--ok); }
+.rounds > .on { border-color: var(--brand-hi); color: var(--fg); }
+.rounds small { display: block; margin-top: 2px; font: 12px/16px var(--sans); }
+.composer > .cost { padding: 6px 8px 0; font-size: 12px; color: var(--fg-2); }
+.posts { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--border); }
+.posts .post { border: 0 solid var(--who); border-left-width: 2px; border-radius: 0; padding: 0 0 0 10px; white-space: normal; }
+.post b { font-weight: 500; color: var(--who); }
+.post .no { font: 11px var(--mono); color: var(--muted); margin-right: 6px; }
+.post .amsg-s { color: var(--muted); }
+.post .say { font-size: 13px; line-height: 19px; }
+.post .say.clip { max-height: 228px; overflow: hidden; mask-image: linear-gradient(var(--fg) 80%, transparent); }
+.post .more { display: inline-block; margin-top: 4px; }
+.posts .note { white-space: normal; }
+.posts .post.pend { border-left-color: var(--border-2); }
+.post.pend .say { color: var(--muted); }
+.c8-who { display: flex; align-items: center; gap: 8px; padding: 8px 12px 0; font: 12px var(--sans); color: var(--fg-2); }

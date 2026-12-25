@@ -1,4 +1,4 @@
-# Comment threads in an editable file (`editor.vim`), each in an inset: one by the bubble, one typed, who sees it under its field;
+# Comment threads in an editable file (`editor.vim`), each in an inset: one by the bubble, one typed, who sees it under its field, then its editor (⌃G);
 # one of the user's alone; one sent and answered, in focus; then one folded to its chip; then lines typed above them all. Made-up code.
 {"cmd":"split"}
 {"cmd":"open_file","path":"{ROOT}/code/tides.rs"}
@@ -13,6 +13,10 @@
 {"keys_typed":"Two equal heights in a row read as a fall here: skip level hours first, or say in the doc comment that callers must, since the made-up gauge repeats a reading when it stalls."}
 {"settle":500}
 {"shot":"typed"}
+{"cmd":"key","keys":"ctrl-g","as":"user"}
+{"settle":600}
+{"shot":"bigger"}
+{"cmd":"key","keys":"ctrl-g","as":"user"}
 {"cmd":"key","keys":"enter","as":"user"}
 {"cmd":"key","keys":"6 j g m","as":"user"}
 {"cmd":"key","keys":"tab","as":"user"}

@@ -5,6 +5,7 @@
 use super::{Effect, Model, Space};
 use crate::layout::Axis;
 use crate::model::spaces::Owner;
+use crate::repos::Repo;
 use crate::runner::RunnerId;
 use crate::sessions;
 use crate::tasks::TaskId;
@@ -145,6 +146,14 @@ impl Model {
             false => sessions::below(dir, path),
         };
         self.repos.iter().flat_map(paths).filter(inside).max_by_key(|path| path.len())
+    }
+
+    /// The listed checkout at `path` as Repos names it: its branch, else its folder's name.
+    pub fn checkout_label(&self, path: &str) -> Option<&str> {
+        self.repos.iter().find_map(|repo| match repo.path == path {
+            true => Some(repo.branch.as_deref().unwrap_or(&repo.name)),
+            false => repo.worktrees.iter().find(|tree| tree.path == path).map(|tree| tree.label()),
+        })
     }
 
     /// Where `dir` is, as the drawer says it (`talk::where_of`): the listed repository it is in,
@@ -363,20 +372,21 @@ impl Model {
     }
 
     /// A refused branch for the worktree at `asked` is asked again on another (`retry_worktree`):
-    /// the shell says nothing of it.
-    pub fn retries_worktree(&self, asked: &str) -> bool {
-        self.making.iter().any(|m| Self::retries(m, asked))
+    /// the shell says nothing of it. `repos`: as read since, its repository still among them.
+    pub fn retries_worktree(&self, asked: &str, repos: &[Repo]) -> bool {
+        self.making.iter().any(|m| Self::retries(m, asked, repos))
     }
 
-    fn retries(making: &Making, asked: &str) -> bool {
-        making.asked == asked && !making.bug && making.refused.len() < RETRIES
+    fn retries(making: &Making, asked: &str, repos: &[Repo]) -> bool {
+        let listed = repos.iter().any(|repo| repo.path == making.repo);
+        making.asked == asked && !making.bug && making.refused.len() < RETRIES && listed
     }
 
     /// Git refused a new task's worktree at `asked` for a branch it has (one Done kept, a
     /// remote's): the next free pair is asked for. False: not
-    /// the box's, or refused `RETRIES` times; the task waits in its checkout.
+    /// the box's, its repository no longer listed, or refused `RETRIES` times; the task waits in its checkout.
     pub(crate) fn retry_worktree(&mut self, asked: &str, effects: &mut Vec<Effect>) -> bool {
-        let Some(at) = self.making.iter().position(|m| Self::retries(m, asked)) else { return false };
+        let Some(at) = self.making.iter().position(|m| Self::retries(m, asked, &self.repos)) else { return false };
         let mut making = self.making.remove(at);
         making.refused.push(making.branch.clone());
         let branch = self.free_pair(&making.repo, &making.root, making.seed, &making.refused, &making.tail);

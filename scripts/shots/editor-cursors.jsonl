@@ -1,0 +1,15 @@
+# Several cursors: ⌥⇧↓ down a struct's fields, the same typed at each; then a word selected at each. Made-up code.
+{"write": "home/settings.json", "text": "{\"editor\":{\"vim\":true},\"restore_layout\":false}", "first": true}
+{"write": "code/tides.rs", "text": "//! Made-up tide tables.\n\npub struct Tide {\n    at: u32,\n    metres: f32,\n    harbour: u16,\n    spring: bool,\n}\n\n/// The next high tide after `now`.\npub fn next(tides: &[Tide], now: u32) -> Option<&Tide> {\n    tides.iter().find(|tide| tide.at > now)\n}\n", "first": true}
+{"cmd": "open_file", "path": "{ROOT}/code/tides.rs"}
+{"until": "viewers.1.lines_rect", "exists": true}
+{"settle": 600}
+{"cmd": "key", "keys": "4 G alt-shift-down alt-shift-down alt-shift-down", "as": "user"}
+{"settle": 800}
+{"shot": "normal"}
+{"cmd": "key", "keys": "i p u b space", "as": "user"}
+{"settle": 2500}
+{"shot": "typed"}
+{"cmd": "key", "keys": "escape l v e", "as": "user"}
+{"settle": 800}
+{"shot": "visual"}

@@ -818,7 +818,21 @@ impl Camera {
     }
 }
 
+/// From how near a camera shows an agent's building for its card: the city round it still seen.
+const BESIDE_ZOOM: f32 = 0.5;
+
 impl Scene {
+    /// `view` moved so box `i` stands at `at` (shares of the picture), near enough to tell it from its
+    /// neighbours: room beside it for its agent's card.
+    pub fn beside_view(&self, i: usize, view: View, at: [f32; 2]) -> Option<View> {
+        let (fit, [x, _, z]) = (self.fit?, self.blocks.get(i)?.top());
+        let pan = [x - fit.target[0], z - fit.target[2]];
+        let to = View { elevation: 0., pan, zoom: view.zoom.min(BESIDE_ZOOM), ..view }.clamped();
+        // The camera moves with the ground under it: what is at `at` now is as far off after.
+        let [gx, gz] = fit.camera(&to, self.camera?.aspect).ground(at[0], at[1])?;
+        Some(View { pan: [pan[0] + x - gx, pan[1] + z - gz], ..to }.clamped())
+    }
+
     /// Fit a folder in the existing plan, including folders with no plinth.
     pub fn folder_view(&self, plan: &Atlas, folder: &str, view: View) -> Option<View> {
         if folder.is_empty() {
@@ -1066,10 +1080,88 @@ impl Scene {
         Some(if p.0 <= q.0 { [p, q] } else { [q, p] })
     }
 
+    /// How high the boxes' tops reach in the picture (a share of its height from its top, 0 for one
+    /// running past it): what an agent at no file floats over. None with no top in it.
+    pub fn roofline(&self) -> Option<f32> {
+        let camera = self.camera?;
+        let matrix = camera.matrix();
+        let tops = self.blocks.iter().enumerate().filter(|(i, b)| b.kind != Kind::Ground && self.is_shown(*i));
+        let seen = tops.filter_map(|(_, b)| {
+            let ([x0, _, z0], [x1, y, z1]) = (b.min, b.max);
+            // No list a box: a large city has tens of thousands, each paint.
+            let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+            for p in [[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]] {
+                let (x, y) = camera.project_by(&matrix, p)?;
+                b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+            }
+            (b[0] < 1. && b[2] > 0. && b[1] < 1. && b[3] > 0.).then_some(b[1].max(0.))
+        });
+        seen.min_by(f32::total_cmp)
+    }
+
+    /// Where each pull request stands, by the boxes of the files it changes: over their middle, above the
+    /// highest roof (`tall`, `beam_height`; lower where that is off the picture). Pushed apart to
+    /// `apart` of the ground's longer side, in the city itself, so a turning camera never shuffles them. None for one with no box here.
+    pub fn over_files(&self, files: &[Vec<usize>], apart: f32, tall: f32) -> Vec<Option<[f32; 3]>> {
+        let (Some(camera), Some(ground)) = (self.camera, self.blocks.first()) else { return vec![None; files.len()] };
+        let middle = |of: &Vec<usize>| {
+            let boxes = of.iter().filter_map(|i| self.blocks.get(*i));
+            let (n, x, z) = boxes.fold((0., 0., 0.), |(n, x, z), b| {
+                (n + 1., x + (b.min[0] + b.max[0]) / 2., z + (b.min[2] + b.max[2]) / 2.)
+            });
+            (n > 0.).then(|| [x / n, z / n])
+        };
+        let middles: Vec<Option<[f32; 2]>> = files.iter().map(middle).collect();
+        let (low, high) = ([ground.min[0], ground.min[2]], [ground.max[0], ground.max[2]]);
+        let longer = (high[0] - low[0]).max(high[1] - low[1]);
+        let mut spots = spread(middles.iter().copied().flatten().collect(), longer * apart, low, high).into_iter();
+        let height = tall + longer * PULL_LIFT;
+        let matrix = camera.matrix();
+        let stand = |[x, z]: [f32; 2]| {
+            let inside = |h: f32| camera.project_by(&matrix, [x, h, z]).is_some_and(|(_, y)| y >= PULL_MARGIN);
+            [x, highest_inside(&inside, height), z]
+        };
+        middles.iter().map(|at| at.and_then(|_| spots.next()).map(stand)).collect()
+    }
+
     /// How high a beam rises: the city's highest top, at least `BEAM`.
     pub fn beam_height(&self) -> f32 {
         self.blocks.iter().map(|b| b.max[1]).fold(BEAM, f32::max)
     }
+}
+
+/// How far over the highest roof pull requests stand (a share of the ground's longer side), how near the
+/// picture's top, and the most passes that push them apart.
+const PULL_LIFT: f32 = 0.05;
+const PULL_MARGIN: f32 = 0.06;
+const SPREADS: usize = 60;
+
+/// `points` pushed `least` apart, two by two, as far as they fit between `low` and `high`: the same each time.
+fn spread(mut points: Vec<[f32; 2]>, least: f32, low: [f32; 2], high: [f32; 2]) -> Vec<[f32; 2]> {
+    for _ in 0..SPREADS {
+        let mut moved = false;
+        for i in 0..points.len() {
+            for j in i + 1..points.len() {
+                let (dx, dz) = (points[j][0] - points[i][0], points[j][1] - points[i][1]);
+                let far = dx.hypot(dz);
+                if far >= least * 0.999 {
+                    continue;
+                }
+                // Two at one place part in a direction of their own.
+                let (ux, uz) = if far > least * 1e-3 { (dx / far, dz / far) } else { (j as f32 * 2.4).sin_cos() };
+                let push = (least - far) / 2.;
+                for (at, way) in [(i, -push), (j, push)] {
+                    points[at][0] = (points[at][0] + ux * way).clamp(low[0], high[0]);
+                    points[at][1] = (points[at][1] + uz * way).clamp(low[1], high[1]);
+                }
+                moved = true;
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+    points
 }
 
 /// `h` if `inside(h)`, else the highest rise below it still inside (none: 0).
@@ -1183,6 +1275,32 @@ fn clear_sight(blocks: &mut [Block], eye: [f32; 3], lit_floor: f32) {
 mod tests {
     use super::*;
     use crate::atlas::{atlas, repo_with};
+
+    /// Pull requests stand over their files, apart from each other and in the picture; two of the same files
+    /// too. One with no file here stands nowhere.
+    #[test]
+    fn pull_requests_stand_over_their_files_apart() {
+        let plan = city(&[("a/x.rs", 900), ("a/y.rs", 4000), ("b/z.rs", 2000), ("c/w.rs", 7000)]);
+        let scene = layout(&plan, &[], 1.5, LOWER).scene(&View::default());
+        let leaves: Vec<usize> = (0..scene.blocks.len())
+            .filter(|i| !matches!(scene.blocks[*i].kind, Kind::Ground | Kind::Plate(_)))
+            .collect();
+        let same = vec![leaves[0], leaves[1]];
+        let at =
+            scene.over_files(&[same.clone(), vec![], same.clone(), same, vec![leaves[3]]], 0.15, scene.beam_height());
+        assert_eq!(at.iter().map(Option::is_some).collect::<Vec<_>>(), [true, false, true, true, true]);
+        let stood: Vec<_> = at.into_iter().flatten().collect();
+        let g = scene.blocks[0];
+        let least = 0.15 * (g.max[0] - g.min[0]).max(g.max[2] - g.min[2]);
+        for (i, top) in stood.iter().enumerate() {
+            assert!((g.min[0]..=g.max[0]).contains(&top[0]) && (g.min[2]..=g.max[2]).contains(&top[2]));
+            let (_, y) = scene.camera.unwrap().project(*top).unwrap();
+            assert!(y >= PULL_MARGIN - 1e-3, "in the picture: {y}");
+            for other in &stood[..i] {
+                assert!((top[0] - other[0]).hypot(top[2] - other[2]) >= least * 0.95, "{top:?} {other:?}");
+            }
+        }
+    }
 
     fn city(files: &[(&str, u64)]) -> Atlas {
         let files: Vec<(String, u64)> = files.iter().map(|(p, b)| (p.to_string(), *b)).collect();
@@ -1570,6 +1688,24 @@ mod tests {
         assert_eq!(s.folder_view(&atlas, "unknown", view), None);
     }
 
+    /// An agent's building goes to the place asked for, its card's room beside it, nearer but never past it.
+    #[test]
+    fn a_building_goes_where_its_card_has_room() {
+        let atlas = crate::atlas::atlas(&crate::atlas::repo(&[("a/x.rs".into(), 900), ("b/y.rs".into(), 500)]));
+        let turned = View { yaw: 30., ..View::default() };
+        let s = scene(&atlas, &[], 1.6, &turned);
+        let i = s.blocks.iter().position(|b| b.place.is_some_and(|i| atlas.places[i].id == "b/y.rs")).unwrap();
+        for at in [[0.5, 0.5], [0.3, 0.5]] {
+            let to = s.beside_view(i, turned, at).unwrap();
+            assert_eq!((to.yaw, to.pitch, to.zoom), (turned.yaw, turned.pitch, BESIDE_ZOOM));
+            let [x, _, z] = s.blocks[i].top();
+            let (px, py) = s.fit.unwrap().camera(&to, 1.6).project([x, 0., z]).unwrap();
+            assert!((px - at[0]).abs() < 0.01 && (py - at[1]).abs() < 0.01, "{px} {py}, not {at:?}");
+        }
+        let near = View { zoom: 0.2, ..turned };
+        assert_eq!(s.beside_view(i, near, [0.5, 0.5]).unwrap().zoom, 0.2);
+    }
+
     #[test]
     fn focus_fits_a_tall_roof_and_can_be_redirected_mid_turn() {
         let atlas = crate::atlas::atlas(&crate::atlas::repo(&[("a.rs".into(), 1), ("z.rs".into(), 100)]));
@@ -1655,6 +1791,31 @@ mod tests {
                 assert!(((u - x) * camera.aspect).hypot(v - y) <= reach + 0.001);
             }
         }
+    }
+
+    /// The roofline is the highest edge of a top in the picture: a tower's at the back, not one's off
+    /// the picture's side; none with the city out of it.
+    #[test]
+    fn the_roofline_is_the_highest_top_in_the_picture() {
+        let mut s = scene(&many(), &[], 1.6, &View::default());
+        let flat = s.roofline().unwrap();
+        let camera = s.camera.unwrap();
+        let shown = |b: &Block| camera.project(b.top()).unwrap().1;
+        assert!(s.blocks.iter().filter(|b| b.kind != Kind::Ground).all(|b| flat < shown(b)), "{flat}");
+        let tops = s.blocks.iter_mut().filter(|b| b.kind != Kind::Ground);
+        let back = tops.min_by(|a, b| shown(a).total_cmp(&shown(b))).unwrap();
+        back.max[1] += 0.3;
+        let height = back.max[1];
+        let top = shown(back);
+        let tall = s.roofline().unwrap();
+        assert!(tall < flat && (top - 0.05..top).contains(&tall), "{tall} {top} {flat}");
+        // The same tower moved off the picture's side.
+        let mut aside = s.clone();
+        let tower = aside.blocks.iter_mut().find(|b| b.max[1] == height).unwrap();
+        (tower.min[0], tower.max[0]) = (tower.min[0] + 9., tower.max[0] + 9.);
+        assert!((aside.roofline().unwrap() - flat).abs() < 0.02);
+        s.blocks.retain(|b| b.kind == Kind::Ground);
+        assert_eq!(s.roofline(), None);
     }
 
     #[test]

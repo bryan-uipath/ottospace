@@ -43,6 +43,11 @@ impl Model {
         }
     }
 
+    /// The task whose card the user answered in this step.
+    pub(super) fn answered_task(&self) -> Option<crate::tasks::TaskId> {
+        self.wins.answered.as_ref().and_then(|(subject, ..)| subject.task())
+    }
+
     /// After every step, once each task's call is settled: what the answer cleared. Nothing waits on
     /// the user, however that came: the next answer starts a run.
     pub(super) fn settle_wins(&mut self) {

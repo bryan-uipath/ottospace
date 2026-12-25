@@ -1,0 +1,15 @@
+# The site's hero, from the real app: this checkout's own code city, fitted, turned and close.
+{"cmd":"repo_add","path":"{REPO}"}
+{"until":"repos_bar.0"}
+{"cmd":"open_repo","path":"{REPO}"}
+{"cmd":"close"}
+{"until":"city.picture","timeout_ms":60000}
+{"settle":2500}
+{"shot":"fitted"}
+{"wheel":{"rect":"city.bounds"},"at":[0.5,0.6],"dy":5}
+{"settle":1500}
+{"shot":"near"}
+{"wheel":{"rect":"city.bounds"},"at":[0.5,0.6],"dy":8}
+{"settle":1500}
+{"shot":"closer"}
+{"print":"city.view"}

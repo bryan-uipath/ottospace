@@ -162,8 +162,9 @@ const INKS: [(&str, Token); 12] = [
 /// Values are numbers printed: no text of a theme's file.
 pub fn css(theme: &Theme) -> String {
     let inks: String = INKS.iter().map(|(name, token)| format!("--otto-{name}:#{:06x};", theme.hex(*token))).collect();
+    let kind = if theme.is_light() { "light" } else { "dark" };
     format!(
-        ":root{{color-scheme:dark;{inks}}}body{{margin:0;background:var(--otto-ground);color:var(--otto-text);\
+        ":root{{color-scheme:{kind};{inks}}}body{{margin:0;background:var(--otto-ground);color:var(--otto-text);\
          font:14px/1.5 -apple-system,system-ui,sans-serif}}"
     )
 }
@@ -280,6 +281,7 @@ mod tests {
         let css = css(&Theme::DARK);
         assert!(css.starts_with(":root{color-scheme:dark;--otto-ground:#09090b;"), "{css}");
         assert!(css.contains("--otto-error:#ff8484;}body{margin:0;"), "{css}");
+        assert!(super::css(&Theme::LIGHT).starts_with(":root{color-scheme:light;"));
     }
 
     #[test]

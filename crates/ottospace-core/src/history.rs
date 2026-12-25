@@ -19,6 +19,8 @@ pub struct History {
     pub on: bool,
     /// Cleaned as the poller's (`sessions::kept`), newest first.
     pub listed: Vec<Found>,
+    /// A done task's session as go-to last looked at it: no list may have it.
+    pub looked: Option<Found>,
     /// The session the drawer shows read-only (`Action::HistoryOpen`), by runner and id.
     pub open: Option<(String, String)>,
     /// A session's tokens as last tallied (`Action::HistoryUsage`), by runner and id.
@@ -192,9 +194,9 @@ impl History {
         self.usage.as_ref().filter(|(key, _)| Some(key) == self.open.as_ref()).map(|(_, usage)| usage)
     }
 
-    /// A listed session, by runner and id.
+    /// A listed session, or the one go-to looks at, by runner and id.
     pub fn find(&self, runner: &str, id: &str) -> Option<&Found> {
-        self.listed.iter().find(|s| s.runner == runner && s.id == id)
+        self.listed.iter().chain(&self.looked).find(|s| s.runner == runner && s.id == id)
     }
 }
 
