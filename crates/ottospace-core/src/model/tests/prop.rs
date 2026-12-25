@@ -7321,8 +7321,9 @@ impl Run {
         }
         // Pinned, no client or timer moves the panes by opening or closing the sidebar, a section or
         // the transcript (swapping one for another moves none); a restore may, and a section gone
-        // (its flag off, no feed) closes it.
+        // (its flag off, no feed) closes it, as does a transcript with nothing left to hear (seed 49842).
         let gone = section_was.is_some_and(|section| !m.sections().contains(&section));
+        let gone = gone || (transcript_was && !m.listen_item());
         let open_was = sidebar_was || transcript_was;
         if origin != Origin::User && !m.restores_pinned(&action) && pinned_was && m.sidebar_pinned && !gone {
             ensure!(open_was == m.on_left.is_some(), "{action:?} from {origin:?} opened or closed the pinned sidebar");
@@ -11776,6 +11777,19 @@ fn a_comment_started_ends_the_typing_of_a_name() {
             .sent_by(Origin::User),
         Action::WorkbookEdit { workbook: 1 }.sent_by(Origin::User),
         Action::ViewerComment { pane: 1, line: 1 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// The recogniser went while the pinned sidebar showed the transcript, which closed. The rule let
+/// only a section's going close it (seed 49842).
+#[test]
+fn a_transcript_with_no_recogniser_closes_the_sidebar() {
+    replay(&[
+        Action::SidebarPin.sent_by(Origin::User),
+        Action::ListenAvailable { on: true }.sent_by(Origin::System),
+        Action::RailSelect { item: RailItem::Transcript }.sent_by(Origin::User),
+        Action::ListenAvailable { on: false }.sent_by(Origin::System),
     ])
     .unwrap();
 }
