@@ -45,10 +45,11 @@ pub enum Feature {
     UsageLimits,
     Themes,
     Calls,
+    Apps,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 16] = [
+pub const ALL: [Feature; 17] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
@@ -65,6 +66,7 @@ pub const ALL: [Feature; 16] = [
     Feature::UsageLimits,
     Feature::Themes,
     Feature::Calls,
+    Feature::Apps,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -145,6 +147,7 @@ impl Feature {
             Feature::UsageLimits => "usage_limits",
             Feature::Themes => "themes",
             Feature::Calls => "calls",
+            Feature::Apps => "apps",
         }
     }
 
@@ -164,7 +167,8 @@ impl Feature {
             | Feature::SideRail
             | Feature::UsageLimits
             | Feature::Themes
-            | Feature::Calls => Stage::Experimental,
+            | Feature::Calls
+            | Feature::Apps => Stage::Experimental,
             Feature::GhostCursor => Stage::Preview,
         }
     }
@@ -193,6 +197,7 @@ impl Feature {
             Feature::UsageLimits => "Usage limits in the status bar",
             Feature::Themes => "Colour themes",
             Feature::Calls => "Several agents on one task",
+            Feature::Apps => "Apps",
         }
     }
 
@@ -252,6 +257,9 @@ impl Feature {
             Feature::Calls => {
                 "Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md)"
             }
+            Feature::Apps => {
+                "Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Unfinished: made and changed by hand so far (design: docs/ai/apps/plan.md)"
+            }
         }
     }
 
@@ -278,6 +286,7 @@ impl Feature {
             Feature::UsageLimits => "feature off: usage_limits",
             Feature::Themes => "feature off: themes",
             Feature::Calls => "feature off: calls",
+            Feature::Apps => "feature off: apps",
         }
     }
 }
@@ -413,6 +422,7 @@ mod tests {
             Feature::UsageLimits,
             Feature::Themes,
             Feature::Calls,
+            Feature::Apps,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -445,6 +455,7 @@ mod tests {
                 Feature::UsageLimits,
                 Feature::Themes,
                 Feature::Calls,
+                Feature::Apps,
             ])
         );
         assert_eq!(
@@ -463,10 +474,11 @@ mod tests {
                 .with(Feature::SideRail, true)
                 .with(Feature::UsageLimits, true)
                 .with(Feature::Themes, true)
-                .with(Feature::Calls, true),
+                .with(Feature::Calls, true)
+                .with(Feature::Apps, true),
             Features::all()
         );
-        let list = " calls,themes,usage_limits,side_rail,pr_post,pr_threads,session_send,warm_target,change_dots,ghost_cursor,workers,web_devtools,native_editing,remote,whisper,side_questions ";
+        let list = " apps,calls,themes,usage_limits,side_rail,pr_post,pr_threads,session_send,warm_target,change_dots,ghost_cursor,workers,web_devtools,native_editing,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -519,7 +531,8 @@ mod tests {
                     ("side_rail", false),
                     ("usage_limits", false),
                     ("themes", false),
-                    ("calls", false)
+                    ("calls", false),
+                    ("apps", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -554,7 +567,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits, themes, calls"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits, themes, calls, apps"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

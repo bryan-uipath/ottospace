@@ -1160,11 +1160,11 @@ impl Workspace {
         footed && look.is_some_and(|look| look.0 == *card && self.drawer.page.borrow().drawn_card() == Some(&look))
     }
 
-    /// The user's press in the shown conversation's page was on `card` as they saw it: painted there, or
-    /// drawn on the kept pane that press focused when it went down.
+    /// The user's press in the shown conversation's page was on `card` as they saw it: drawn, and as it
+    /// looks now, in the app's frame when it went down. Painted since is not enough.
     pub(crate) fn card_pressed(&self, card: &CardId) -> bool {
         let look = self.model.chat(&card.of).and_then(|chat| chat.card_look()).filter(|look| look.0 == *card);
-        look.is_some_and(|look| self.drawer.page.borrow_mut().take_press(&look)) || self.card_drawn(card)
+        look.is_some_and(|look| self.drawer.page.borrow().pressed_on(&look))
     }
 
     /// The card on show the user saw: what a control's label or a client's test presses.

@@ -132,7 +132,7 @@ body.covered #agents *,.away *,.away::after{animation-play-state:paused!importan
 .ph{flex:none;height:29px;display:flex;align-items:center;gap:11px;padding:0 10px 0 9px;background:var(--raised);border-bottom:1px solid var(--border);font-size:12.5px;white-space:nowrap}.ph b{font-weight:400;overflow:hidden;text-overflow:ellipsis;margin-right:auto}.ph .x{font-size:14px;color:var(--fg-2)}.ph .r{color:var(--muted)}
 .pane.focus>.ph,.pane.focus>.lh{border-bottom-color:var(--run)}
 .pb{position:relative;flex:1;min-height:0}
-.app iframe{display:block;width:100%;height:100%;border:0;background:var(--surface);color-scheme:dark}
+.app iframe,.board iframe{display:block;width:100%;height:100%;border:0;background:var(--surface);color-scheme:dark}
 .app iframe:focus{outline:none}
 .sbar{display:flex;align-items:center;gap:14px;padding:0 12px 0 15px;border-top:1px solid var(--border);font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden}.sbar .ic{width:14px;height:14px}.sbar .hot{color:var(--app)}.sbar .path{display:flex;gap:6px;align-items:center}.sbar .say{margin-left:auto;color:var(--fg)}.counts{display:flex;gap:7px}.counts em{font-style:normal;color:#8d8d98}.counts i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}.counts .run{color:var(--run)}.counts .run i{background:var(--run)}.counts .need{color:var(--warn)}.counts .need i{background:var(--warn)}.counts .clear{color:#53eafd}
 .app::after{content:"";position:absolute;left:0;right:0;bottom:0;height:24px;pointer-events:none;opacity:0;background:linear-gradient(90deg,#0000 20%,#00b8db70 45%,#c8f7ff 50%,#00b8db70 55%,#0000 80%)}
@@ -173,11 +173,10 @@ button.run{position:relative;display:flex;align-items:center;gap:10px;width:100%
 .cp{height:100%;overflow:hidden;background:#000;position:relative;touch-action:pan-y;cursor:grab}.cp:active{cursor:grabbing}.cp #city img{width:min(130%,900px)}.cp #city,.over{position:absolute;inset:-44% 0 0}.over{pointer-events:none;z-index:1}.pin{position:absolute;left:0;top:0}.pin i{position:absolute;left:-1px;top:-34px;width:2px;height:34px;background:#00b8db}.pin b{position:absolute;left:0;top:-53px;transform:translateX(-50%);background:#09090bee;border-radius:4px;padding:0 6px;font:500 12px/18px -apple-system,sans-serif;white-space:nowrap}.pin.on i{top:-72px;height:72px;width:3px;box-shadow:0 0 12px #00b8db}.pin.on i::before{content:"";position:absolute;left:-4px;top:-6px;width:11px;height:11px;border-radius:50%;background:#53eafd;box-shadow:0 0 14px #00b8db}.pin.on b{top:-98px;background:#00b8db;color:#001318}
 .ctl{position:absolute;z-index:2;right:10px;bottom:10px;display:flex;gap:10px;background:#18181be6;border:1px solid var(--border);border-radius:6px;padding:6px 8px}.ctl .ic{display:block;width:14px;height:14px}
 
-/* The group, as designed */
+/* Several agents on one task */
 .call{display:grid;grid-template-columns:5fr 7fr;gap:44px;margin-top:64px;background:#07080d;border:1px dashed #ffffff50;border-radius:14px;padding:36px}
 .call h3{font-size:27px;line-height:1.2}.tag{display:inline-block;vertical-align:3px;font:500 13px/1 "Hanken Grotesk","Hanken Fallback",sans-serif;letter-spacing:0;border:1px solid #ffb90090;color:#ffc93d;border-radius:6px;padding:5px 8px;margin-left:6px;white-space:nowrap}.callwords p{margin:14px 0 22px;color:var(--soft)}
-.board{font:14px/1.5 -apple-system,system-ui,sans-serif;min-height:372px}.steps{display:flex;gap:6px;margin-bottom:16px;font-size:13px;color:#a9a9b3}.steps span{flex:1;border-top:3px solid #27272a;padding-top:7px}.steps .on{border-color:#00b8db;color:#fff}.steps .was{border-color:#71717a}
-.post{display:grid;grid-template-columns:30px 1fr;padding:9px 0;border-top:1px solid #1f1f24;animation:in .4s}.post>i{font:12px/1.8 var(--mono);color:#9f9fa9;font-style:normal}.post b{font-weight:600;color:var(--c)}.post small{color:#a9a9b3;margin-left:8px;font-size:12.5px}.post p{color:#d4d4d8}@keyframes in{from{opacity:0;transform:translateY(6px)}}
+.board{height:540px;border:1px solid #ffffff24;border-radius:10px;overflow:hidden}
 
 /* Done's seal, over what you just did */
 .seal{position:absolute;right:40px;top:30px;width:104px;height:104px;pointer-events:none}.seal svg{width:100%;overflow:visible;animation:fade .5s 2.4s forwards}.seal circle{fill:none;stroke:url(#sun);stroke-width:5}.seal svg>*{transform-origin:50px 50px;animation:pop .45s cubic-bezier(.2,1.5,.4,1) both}.seal path.k{fill:none;stroke:#22e3ff;stroke-width:7;stroke-linecap:round;stroke-linejoin:round;animation-delay:.15s}.seal g *{fill:none;stroke-width:2.5;animation:bit 1.1s cubic-bezier(.1,.7,.3,1) both;transform-origin:50px 50px}@keyframes pop{from{transform:scale(.3);opacity:0}}@keyframes bit{0%{transform:scale(.2);opacity:1}100%{transform:translate(var(--x),var(--y)) rotate(var(--r));opacity:0}}@keyframes fade{to{opacity:0}}
@@ -288,10 +287,10 @@ button.run{position:relative;display:flex;align-items:center;gap:10px;width:100%
     <div class="win" data-demo="personas"></div>
     <div class="strip"><p>Pick an agent to read its file and its task.</p></div>
     <div class="call">
-      <div class="callwords"><h3>Next: put a group on one question <span class="tag">Coming soon</span></h3>
-        <p>Name several and each works apart first, unseen by the others. Then they read each other, agree or argue, and one of them answers you. This is the design. It is not in the app yet.</p>
-        <button data-call>Step through it</button></div>
-      <div class="board" aria-live="polite"></div>
+      <div class="callwords"><h3>Put several agents on one question <span class="tag">Experimental</span></h3>
+        <p>Tag two to four on a new task in one of your repositories. Each answers alone, in a worktree of its own, and none sees another’s. Then the agent you picked reads them all, makes the change and answers you. Off until you turn on <code>calls</code>.</p>
+        <button data-act="call">Next step</button></div>
+      <div class="board" data-demo="call"></div>
     </div>
   </section>
 
@@ -305,14 +304,14 @@ button.run{position:relative;display:flex;align-items:center;gap:10px;width:100%
   <section class="more" data-stop="more">
     <div class="panel"><h2>Also in the box</h2>
       <dl>
-        <div><dt>Say it from any app</dt><dd>Tap <kbd>⌘</kbd> twice, say what you want. New work waits for your OK.</dd></div>
+        <div><dt>Say it from any app</dt><dd>Tap <kbd>⌘</kbd> twice, say what you want. New work waits for your OK. Needs macOS 26.</dd></div>
         <div><dt>The Curtain</dt><dd>Cover the screen while agents work. A face peeks out, squints at a key press and winks when Touch ID lifts it.</dd></div>
         <div><dt>Circle the bug</dt><dd>Freeze a window, draw on it, and the picture and its text become a task’s brief.</dd></div>
         <div><dt>Real Mac windows</dt><dd>Tile Slack, Xcode or Figma beside your terminals and web pages.</dd></div>
         <div><dt>Hand it over</dt><dd>Move a task between Claude Code and Codex from where it stopped.</dd></div>
         <div><dt>A letter on every control</dt><dd>Sneak mode labels each button on screen. Type the letters to press it.</dd></div>
-        <div><dt>Start it tonight</dt><dd>File a task for later. Stay awake keeps the Mac up until the agents finish.</dd></div>
-        <div><dt>Meetings, on this Mac</dt><dd>Your Mac turns speech into text itself. The audio stays on it.</dd></div>
+        <div><dt>Start it tonight</dt><dd>File a task for later. Stay awake keeps a plugged-in Mac up until the agents finish.</dd></div>
+        <div><dt>Meetings, on this Mac</dt><dd>Your Mac turns speech into text itself. The audio stays on it. Needs macOS 26.</dd></div>
       </dl></div>
   </section>
 

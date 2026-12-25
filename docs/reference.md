@@ -2000,6 +2000,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `usage_limits` | Experimental | off | Usage limits in the status bar: The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md) |
 | `themes` | Experimental | off | Colour themes: The `theme` setting changes the app's colours: ottospace light, Dark Modern, Dracula, GitHub Light, an installed VS Code theme or a theme's file, dark or light, switched as the settings are saved. What a colour means stays the same (design: docs/ai/theming.md) |
 | `calls` | Experimental | off | Several agents on one task: Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md) |
+| `apps` | Experimental | off | Apps: Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Unfinished: made and changed by hand so far (design: docs/ai/apps/plan.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the
@@ -2214,6 +2215,29 @@ names, `node_modules` and `target` are skipped, at most 4 folders deep, 200 rout
 file. Nothing in it is written. The state's `routines_bar` gives each row's kind, next fire,
 `bypass`, `armed` (`off`, `on`, `changed`) and `missed`, never a name, file or model (design:
 [routines.md](ai/routines.md)).
+
+### Apps
+
+Apps (the `apps` flag) lists your own small web pages: each folder of `~/.ottospace/apps` with an
+`app.json` (`{"name": "Wheel"}`) and an `index.html`. The folder's name is the app's id: lower case
+letters, digits and `-`. A click or ↵ opens it in a pane beside; one that cannot open says why in its hover.
+Only you open an app. It is one file: scripts and styles inline, pictures as `data:`. It reaches no
+network and no file but one you pick or drop in it, and its links open nothing. It asks ottospace through `otto`:
+
+| Call | Does |
+|---|---|
+| `await otto.ready()` | Says it has drawn |
+| `await otto.store.get(key)` | What it kept at `key`, else `null` |
+| `await otto.store.set(key, value)` | Keeps a JSON value (at most 1 MB, 16 MB an app), on disk once it answers; `null` takes it out |
+| `otto.theme.kind`, `otto.on("theme", fn)` | `dark`; `fn` runs when the theme changes |
+
+A refusal rejects with a `code`: `bad_input`, `too_big` or `unavailable`. The theme's colours are CSS
+variables (`--otto-ground`, `raised`, `well`, `selected`, `border`, `border-strong`, `text`, `muted`,
+`accent`, `ok`, `warn`, `error`), changed in place with it. What an app keeps is in
+`~/.ottospace/app-data/<id>`, apart from its folder. The file is read as the pane opens: close and open
+it to see a change. An app's pane is not restored after a restart yet. The state's `apps_bar` gives
+`on`, each row's `broken` and rect, and `ready`, never a name; an open app's pane has its title and id there, as any
+pane's (design: [apps/plan.md](ai/apps/plan.md)).
 
 ### Skills
 
@@ -2954,6 +2978,7 @@ first brainstorm:
 
 [attention/decision-sources.md](ai/attention/decision-sources.md): decisions from any source (agents, terminal sessions, Slack, Jira, PR review, calendar, routines) in one queue: the record, filing over the socket, triage as a decision (sorted in one key each), priority from the week's four focus areas and progress against them, the acts an answer takes, trust. Design note, not built.
 
+[apps/plan.md](ai/apps/plan.md): your own apps, made and changed in ottospace: the pane and `otto.store` built, behind `apps`; Design, versions and the rest of [the API](ai/apps/api.md) not.
 [theming.md](ai/theming.md): colour themes, from VS Code's: names in the core, values in a loaded theme; the mapping tried on three themes; what stays ours. Not built.
 
 [`docs/ai/backlog.md`](ai/backlog.md) is an older backlog. `docs/ideas/` holds the owner's own
