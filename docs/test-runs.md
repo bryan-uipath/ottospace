@@ -429,7 +429,7 @@ By one gate (`control::test_refusal`).
   tab's panes: each pane that lets it show, `pane` and `opacity`; null in front), `prs` (each open pull request's disc drawn over a repository's own city: `rect`, `look`, `ties` (the lines to its files, while pointed at) and `hovered`; never its number, title or files), `roof` (the open roof's `parts`, how many, and
   how much they show at its size, `shown`, 0 to 1; never a name), `goto` (⌘P's
   matches lit: how many boxes, `lit` (a closed folder stands for its files), each lit building's
-  beam, `beams`, and the highlighted one's, `selected`; null with none lit), `stop` (a review's tour's stop marked on its building: its number, `n`, and that number's `rect`; null with none), `spin` (`running`, and the last
+  beam, `beams`, and the highlighted one's, `selected`; null with none lit), `stop` (the number of the review's tour's stop marked on its building; null with none), `spin` (`running`, and the last
   spin's `result`: `steps`, `done`, `frames`, each frame's time from the one before as `mean`, `p50`,
   `p95`, `p99`, `max`, `over_16`, `over_33` (ms), `repeats` (frames with no new picture since the
   frame before: no new image painted, or no present on the live layer), a

@@ -2487,7 +2487,8 @@ const MAKERS: &[Make] = &[
         let places = g.m.empty_places();
         let at = g.one_of(&places, |g| crate::model::city::At::Pane(g.pane()));
         let [x, y] = g.point().map(|v| v as f32 * 90.);
-        let step = match g.rng.below(14) {
+        let step = match g.rng.below(15) {
+            13 => CameraStep::Card(crate::scene::View { yaw: x, ..Default::default() }.clamped()),
             12 => CameraStep::Stop {
                 view: g.rng.coin().then(|| crate::scene::View { yaw: x, ..Default::default() }.clamped()),
             },

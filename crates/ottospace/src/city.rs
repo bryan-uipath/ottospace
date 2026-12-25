@@ -902,8 +902,8 @@ struct Place {
     lit_beams: Vec<[f32; 4]>,
     /// A review list's cursor's beam as drawn (foot and end), if any.
     cursor_beam: Option<[f32; 4]>,
-    /// The number of a review's stop as drawn: which, and where.
-    stop: Option<(usize, Bounds<Pixels>)>,
+    /// The number of a review's stop, if drawn.
+    stop: Option<usize>,
     /// The changes layer's dots the last paint drew (`lod::Tree::change_dots`), window points.
     change_dots: Vec<(lod::Dot, [f32; 2])>,
     /// Of `pins`: how many of files read, and how many comments they say.
@@ -1947,10 +1947,7 @@ impl Drawn {
             "goto": place.filter(|place| place.goto_lit > 0).map(|place| {
                 serde_json::json!({ "lit": place.goto_lit, "beams": place.goto_beams, "selected": place.goto_selected })
             }),
-            "stop": place.and_then(|place| place.stop).map(|(n, b)| {
-                let rect = [b.origin.x, b.origin.y, b.size.width, b.size.height].map(f32::from);
-                serde_json::json!({ "n": n, "rect": rect })
-            }),
+            "stop": place.and_then(|place| place.stop),
             "changes": made.filter(|made| !made.key.changes.is_empty()).map(|made| {
                 let painted = place.map_or(&[][..], |place| &place.change_dots[..]);
                 let pins = place.map_or((0, [0, 0]), |place| (place.pins, place.pin_marks));
@@ -3006,8 +3003,7 @@ impl Workspace {
             else {
                 return;
             };
-            let i = box_of(made, file).or_else(|| box_of(made, &format!("{file}/")));
-            i.and_then(|i| made.scene.beside_view(i, was, [0.5, 0.6]))
+            building_of(made, file).and_then(|i| made.scene.beside_view(i, was, [0.5, 0.6]))
         };
         let from = self.eased_view(at, was);
         self.dispatch(Action::CityCamera { at, step: CameraStep::Stop { view } }, Origin::System, window, cx);
@@ -3432,7 +3428,8 @@ impl Workspace {
         };
         if let Some(view) = view {
             let from = self.eased_view(at, self.model.city_view(at));
-            self.with_origin(Origin::User, |this| this.frame_city(at, from, view, window, cx));
+            self.dispatch(Action::CityCamera { at, step: CameraStep::Card(view) }, Origin::User, window, cx);
+            self.city_ease_from(at, from);
         }
         true
     }
@@ -4359,9 +4356,9 @@ fn paint(
         }
     }
     // A review's stop: its number at its building's foot, clear of its name and of an agent's icon, both up its
-    // beam (a file named as a folder is has `/` after).
+    // beam.
     let stopped = stop.and_then(|(n, file)| {
-        let i = block_of(made, file).or_else(|| block_of(made, &format!("{file}/")))?;
+        let i = shown_for(made, building_of(made, file)?)?;
         let colour = Hsla::from(rgb(theme::PRIMARY));
         let b = made.scene.blocks[i];
         let foot = to_window([(b.min[0] + b.max[0]) / 2., b.min[1], (b.min[2] + b.max[2]) / 2.])?;
@@ -4373,7 +4370,7 @@ fn paint(
         }
         window.paint_quad(fill(label, colour).corner_radii(px(10.)));
         let _ = line.paint(point(label.center().x - line.width / 2., label.top() + px(2.)), px(16.), window, cx);
-        Some((n, label))
+        Some(n)
     });
     let (goto_lit, goto_beams, goto_selected) = goto_lights(made, goto, bounds, window);
     let glimmering = glance(&mut glimmer, made, glimpses, bounds, window);
@@ -4485,6 +4482,13 @@ fn box_of(made: &Made, id: &str) -> Option<usize> {
     let split = blocks.partition_point(|block| block.place.is_none_or(folder));
     let (from, half) = if folder(at) { (0, &blocks[..split]) } else { (split, &blocks[split..]) };
     half.binary_search_by_key(&Some(at), |block| block.place).ok().map(|i| from + i)
+}
+
+/// The box of the file `file`, never of a folder that stands where it was: one that shares a folder's name has
+/// `/` after its id (`atlas::repo`).
+fn building_of(made: &Made, file: &str) -> Option<usize> {
+    let is_file = |i: &usize| made.scene.blocks[*i].place.is_some_and(|at| !made.plan.places[at].group);
+    [file, &format!("{file}/")].into_iter().find_map(|id| box_of(made, id).filter(is_file))
 }
 
 /// The agents' reads and searches (`Glimpse`), each played once, on the picture as it is (no

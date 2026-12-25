@@ -12268,7 +12268,7 @@ impl Model {
             Action::BugStart { word, size, controls, panes, picture, motion, at } => {
                 self.bug_start(word, size, (controls, panes), picture, (motion, at), effects)
             }
-            Action::CityCamera { at, step } => self.camera(at, step),
+            Action::CityCamera { at, step } => self.camera(at, step, effects),
             Action::CityCard { step } => self.city_card_act(step, effects),
             Action::CityOpen { at, id, folder, lines } => self.city_open(at, &id, folder, lines, effects),
             Action::CityDiff { at, id, hunk } => self.city_diff(at, &id, hunk, effects),
