@@ -34,7 +34,7 @@ Chrome, local server, 2026-12-24, before the scroll and overlay were reworked. P
 ## Still differs from the app
 
 - Window chrome, lists, terminal, diff and the bug's web page are HTML rebuilds; only conversations and reports are the app's code.
-- The hero's question card is the site's own, simplified. The app cannot answer from the city yet: the card says so.
+- The hero's question card is the site's own, simplified.
 - The review's city flies to each stop of the tour; the app's stays (task 653): the page says so.
 - The agent's cursor and the agents over the city are drawn by hand.
 - The review's city lights files and draws beams. The app's glass boxes on a cyan footprint and its commit bars are missing.

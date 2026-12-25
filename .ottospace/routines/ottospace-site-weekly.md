@@ -57,7 +57,6 @@ A clip is worth proposing for a release note or a post when a moment needs motio
 Look at it the other way round too: where does a demo fall flat because of the app, not the page? A moment that is too quiet, takes too many steps, needs explaining, or that the page had to simplify. Propose at most 2 changes to ottospace, small tweaks before new features. For each: the demo it lifts, what the visitor would see, a rough size (from the code, `file:line`), and why it helps someone using the app every day. **If it only helps the demo, drop it.** It must also pass `CLAUDE.md` "Principles": nothing moves, celebrates or interrupts by itself.
 
 Check open tasks, issues and pull requests first, and do not repeat one. The owner picks; file nothing yourself. Ideas from building the site, to start from:
-- answer a waiting agent from the city (task 647, filed);
 - the review tour moves the city to each stop (task 653, filed);
 - the agent's cursor on by default (task 654, filed);
 - a second page read waits instead of showing "Refused" (task 655, filed);
