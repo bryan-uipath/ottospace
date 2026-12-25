@@ -2075,10 +2075,10 @@ impl Workspace {
                         cx.notify();
                     }
                     this.with_origin(Origin::System, |this| {
+                        this.read_power(window, cx);
                         // About every 2 s: slots' looks and Away's clock.
                         if ticks.every(120, 0) {
                             this.look_at_slots(window, cx);
-                            this.read_power(window, cx);
                             this.keep_awake();
                         }
                         if ticks.every(30, 0) {
@@ -2268,8 +2268,8 @@ impl Workspace {
         // The Tasks section as the user last grouped it.
         let view = config::get().settings.tasks_view.unwrap_or_default();
         model.update(Action::TasksView { view }.sent_by(Origin::System));
-        // Stay awake as the user last picked, and the power source as it is.
-        let (power, battery) = awake::power_now();
+        // Stay awake as the user last picked; the power source is read off the main thread.
+        let (power, battery) = awake::launch_power();
         model.update(Action::SetPower { power, battery }.sent_by(Origin::System));
         for action in awake::from_settings(&config::get().settings, &model.awake) {
             model.update(action.sent_by(Origin::System));
