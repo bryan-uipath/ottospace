@@ -105,7 +105,7 @@ impl Workspace {
                     // On the press, as the page's: the page may take the card's place before the release.
                     .on_mouse_down(
                         gpui::MouseButton::Left,
-                        cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
+                        cx.listener(|this, _, window, cx| {
                             cx.stop_propagation();
                             this.dispatch(Action::AskBarClose, Origin::User, window, cx);
                             cx.notify();

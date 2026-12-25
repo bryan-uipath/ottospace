@@ -88,9 +88,7 @@ pub struct Drawer {
     pub details: HashMap<Subject, String>,
     /// What the conversation's page was sent and reported (`chat_page`).
     pub page: std::cell::RefCell<crate::chat_page::Sent>,
-    /// The left button is down on the page's cover: it stays until the release (`chat_cover`).
-    pub cover_pressed: std::cell::Cell<bool>,
-    /// The same as `page` for each other conversation pane on show, by pane (`chat_kept_sync`).
+    /// The same for each other conversation pane on show, by pane (`chat_kept_sync`).
     pub kept: std::cell::RefCell<HashMap<ottospace_core::model::PaneId, crate::chat_page::Sent>>,
     /// The same for the new-task box's page (`chat_page::task_box`).
     pub task_box: std::cell::RefCell<crate::chat_page::Sent>,

@@ -13241,7 +13241,6 @@ impl Render for Workspace {
         // Not while it slides closed, its cover still drawn.
         if !chat_shown && self.slides.ghost != Some(overlays::Kept::Talk) {
             self.drawer.page.borrow_mut().uncovered();
-            self.drawer.cover_pressed.set(false);
         }
         // The warm page's size until laid out: its host's, the drawer's body (`docs/ai/web-conversation.md`).
         let body = self.drawer.body.get().size;
@@ -13284,7 +13283,7 @@ impl Render for Workspace {
         }
         // Where the robots, headers and pages were is last frame's: read before it is cleared.
         self.render_ghosts(window, cx);
-        self.controls.begin();
+        self.controls.begin(window);
         self.chip_line.set(None);
         // Before anything is drawn this frame: where the drawer and the rail were is last frame's.
         let seal = self.render_seal(window);

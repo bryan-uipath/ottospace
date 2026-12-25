@@ -4875,12 +4875,9 @@ fn the_asks_close_takes_the_press_before_the_page_draws_the_card() {
     env.push(("OTTOSPACE_E2E_PAGE_HOLD".into(), hold.to_str().unwrap().into()));
     let otto = launch_env("ask-press", &env);
     let first = otto.call(json!({"cmd": "ask_bar", "text": "what waits on me?"}));
-    let close = rect(&first["ask_rects"]["close"]);
-    let p = at(close, 0.5, 0.5);
-    let mouse = |action: &str| otto.call(json!({"cmd": "mouse", "action": action, "x": p[0], "y": p[1], "as": "user"}));
-    let pressed = mouse("down");
+    let p = at(rect(&first["ask_rects"]["close"]), 0.5, 0.5);
+    let pressed = otto.call(json!({"cmd": "mouse", "action": "down", "x": p[0], "y": p[1], "as": "user"}));
     assert!(pressed["ask_bar"].is_null(), "{}", pressed["ask_bar"]);
-    mouse("up");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -21275,12 +21272,12 @@ fn a_page_chromium_stops_painting_opens_again_by_itself_once_in_chromium() {
     }
 }
 
-/// A press on Done in the header over a page still loading, let go once the page drew itself there: the cover
-/// stayed under it, so the click is Done's.
+/// Done in the header over a page still loading takes the press: the page may draw itself there before the
+/// release, which would lose the click.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_click_on_done_as_the_page_appears_is_not_lost_in_chromium() {
-    // Its page, opened again, is held back until the press.
+fn done_takes_the_press_while_the_page_loads_in_chromium() {
+    // Its page, opened again, is held back.
     let hold = support::temp(&format!("ottospace-e2e-done-swap-hold-{}", std::process::id()));
     let extra = [("OTTOSPACE_E2E_PAGE_HOLD".to_string(), hold.to_str().unwrap().to_string())];
     let (otto, root, _) = web_chat("done-swap", &[("turn1.jsonl", said("Done."))], "", &extra);
@@ -21294,18 +21291,11 @@ fn a_click_on_done_as_the_page_appears_is_not_lost_in_chromium() {
         covered.then(|| o.control_opt("talk:talk-done")).flatten()
     });
     let p = at(done, 0.5, 0.5);
-    let mouse = |action: &str| otto.call(json!({"cmd": "mouse", "action": action, "x": p[0], "y": p[1], "as": "user"}));
-    let down = mouse("down");
-    assert_eq!(down["drawer"]["page"]["loading"], true, "pressed before the page showed: {}", down["drawer"]["page"]);
-    std::fs::remove_file(&hold).unwrap();
-    otto.wait_for("the page shown", |o| (state(o)["drawer"]["page"]["loading"] == false).then_some(()));
-    mouse("up");
-    otto.wait_for("the task done", |o| {
-        let list = state(o)["state"]["tasks"]["list"].as_array().cloned()?;
-        list.iter().any(|t| t["id"] == 1 && t["state"] == "done").then_some(())
-    });
+    let pressed = otto.call(json!({"cmd": "mouse", "action": "down", "x": p[0], "y": p[1], "as": "user"}));
+    assert_eq!(pressed["state"]["tasks"]["list"][0]["state"], "done", "{}", pressed["drawer"]["page"]["loading"]);
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_file(&hold);
 }
 
 /// A second conversation, kept in its pane, whose page never paints: it says so and offers Reload, which opens it

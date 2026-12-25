@@ -263,7 +263,7 @@ impl Sent {
     }
 
     /// Its cover says it is loading.
-    fn loading(&self) -> bool {
+    pub(crate) fn loading(&self) -> bool {
         self.unshown.as_ref().is_some_and(|(_, since)| since.elapsed() >= COVER_WAIT)
     }
 
@@ -793,10 +793,10 @@ impl Workspace {
         // A paint since the last render may have drawn it.
         self.pages_await();
         for host in self.web.chat_lost() {
-            if self.sent_at(host).is_some_and(|sent| sent.waited_out()) {
+            let unshown = self.sent_at(host).and_then(|sent| sent.unshown.clone());
+            if unshown.as_ref().is_some_and(|(_, since)| since.elapsed() >= SILENT_WAIT) {
                 continue;
             }
-            let unshown = self.sent_at(host).and_then(|sent| sent.unshown.clone());
             self.page_reopens += 1;
             crate::event_log::event("page_lost", json!({ "page": host.kind() }));
             crate::chat_trace::mark("page_lost", || json!({ "page": host.kind() }));
@@ -1838,30 +1838,19 @@ impl Workspace {
 
     /// Over `subject`'s page until it painted the conversation at its size: the ground, then
     /// (`COVER_WAIT`) its header, whose Terminal is the way out, and that it is loading. Never a
-    /// stretched frame. Pressed, it stays until the release: a click on its Done is not lost to the page.
+    /// stretched frame.
     pub(crate) fn chat_cover(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let shown = self.chat_page_shown();
         let (loading, begins) = self.drawer.page.borrow_mut().cover(&crate::talk::key(subject), shown);
         if begins {
             self.cover_waits(cx);
         }
-        let pressed = self.drawer.cover_pressed.get();
-        let ground = (!shown || pressed).then(|| div().absolute().inset_0().bg(rgb(theme::BACKGROUND)))?;
-        if !loading && !pressed {
+        let ground = (!shown).then(|| div().absolute().inset_0().bg(rgb(theme::BACKGROUND)))?;
+        if !loading {
             return Some(ground);
         }
         let header = self.chat_page_heads(subject).then(|| self.talk_header(subject, cx)).flatten();
         let line = div().p_4().text_sm().text_color(rgb(theme::MUTED)).child("Loading the conversation…");
-        let release = |this: &mut Self, _: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>| {
-            this.drawer.cover_pressed.set(false);
-            cx.notify();
-        };
-        let ground = ground
-            .capture_any_mouse_down(cx.listener(|this, e: &MouseDownEvent, _, _| {
-                this.drawer.cover_pressed.set(e.button == MouseButton::Left);
-            }))
-            .capture_any_mouse_up(cx.listener(release))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(release));
         Some(ground.flex().flex_col().children(header).child(line))
     }
 
@@ -1985,7 +1974,10 @@ impl Workspace {
         // Loading: the pane's ground.
         let ready = self.sent_at(host)?.ready;
         let shown = self.page_shown(host);
-        if self.sent_at(host)?.cover(&crate::talk::key(subject), shown).1 {
+        // Waited for once there is something to draw: a session's file may not be read, or written, yet.
+        if self.page_transcript(subject).is_none() {
+            self.sent_at(host)?.uncovered();
+        } else if self.sent_at(host)?.cover(&crate::talk::key(subject), shown).1 {
             self.cover_waits(cx);
         }
         // Its renderer ended, or it never draws: says why, never a blank pane.
