@@ -2943,6 +2943,9 @@ impl Workspace {
         if matches!(action, Action::ViewerText { .. }) {
             self.reread();
         }
+        if let Action::ViewerRead { pane, .. } = action {
+            self.diff_reread(pane);
+        }
         let mut effects = self.model.update(action.sent_by(origin));
         self.sync_draft();
         // Long lines broken again as they are typed, before they are drawn.

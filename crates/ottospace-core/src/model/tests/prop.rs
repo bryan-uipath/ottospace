@@ -78,7 +78,7 @@ const DICTATE_IDS: &[&str] = &["d1", "d2", ""];
 /// Keys in a viewer: counts, moves, ⌃G, and others.
 const VIEWER_KEYS: &[&str] = &[
     "j", "k", "g", "G", "0", "1", "9", "escape", "ctrl-d", "ctrl-u", "space", "ctrl-g", "x", "]", "[", "c", "f", "V",
-    "d", "n",
+    "d", "n", "z", "a", "M", "alt-z",
 ];
 /// The editor's caret and editing keys in a viewer.
 const CARET_KEYS: &[&str] = &[

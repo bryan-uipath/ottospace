@@ -27,7 +27,14 @@ impl Model {
     /// The most columns in a row of viewer `pane`'s, `u32::MAX` as many as fit; `None`: its lines do not
     /// wrap. A message's always do.
     pub fn viewer_columns(&self, pane: PaneId) -> Option<u32> {
-        if pane == super::editor::DRAFT { Some(u32::MAX) } else { self.wrap.columns() }
+        let edge = Some(u32::MAX);
+        match self.wrap_turned {
+            _ if pane == super::editor::DRAFT => edge,
+            Some(false) => None,
+            // On, though the setting is off: at the edge.
+            Some(true) => self.wrap.columns().or(edge),
+            None => self.wrap.columns(),
+        }
     }
 
     /// The line viewer `pane`'s numbers count from (`editor.relative_numbers`): its caret's, from 0.

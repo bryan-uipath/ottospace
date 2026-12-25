@@ -2285,7 +2285,8 @@ fn d_in_the_explorer_opens_a_changed_files_diff_and_c_steps_its_hunks() {
     changed[49] = "made-up SECRET-TWO".into();
     std::fs::write(app.join("src/lib.rs"), changed.join("\n") + "\n").unwrap();
     let app = app.canonicalize().unwrap();
-    let settings = json!({"repos": [&app], "restore_layout": false}).to_string();
+    // A row a line, in a pane too narrow for them.
+    let settings = json!({"repos": [&app], "restore_layout": false, "editor": {"wrap": false}}).to_string();
     let home = user_folder("review-diff", &settings);
     let otto = Otto::launch_with(
         "review-diff",
@@ -29248,6 +29249,78 @@ fn a_diffs_unchanged_lines_fold_by_keys_the_button_and_a_click() {
     assert_eq!(before(&otto.user_key("g b")), (json!(true), json!(0)));
     let after = otto.control(&format!("diff-after:{pane}"));
     assert_eq!(before(&otto.user_click(at(after, 0.5, 0.5))), (Value::Null, json!(0)));
+}
+
+/// A diff's long lines go on in the next rows, folded and opened with them; the change on show stays where
+/// it is, and ⌥Z turns it for a file too.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_diffs_long_lines_wrap_fold_and_alt_z_turns_it() {
+    let dir = support::temp(&format!("ottospace-e2e-diff-wrap-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("lib.rs");
+    let mut lines: Vec<String> = (1..=300).map(|n| format!("made-up line {n}")).collect();
+    // Each a few rows at any width: above the change, on it, and among the lines `za` folds.
+    let long = |words: &str| format!("    {}", format!("{words} ").repeat(60));
+    (lines[90], lines[150]) = (long("made-up"), long("folded"));
+    std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "."]);
+    git(&dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one"]);
+    (lines[99], lines[199]) = (long("changed"), "changed".into());
+    std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let home = user_folder("diff-wrap", &json!({"repos": [&dir], "restore_layout": false}).to_string());
+    let env = [("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")];
+    let otto = Otto::launch_with("diff-wrap", &[&[("OTTOSPACE_HOME", home.to_str().unwrap())], &env[..]].concat());
+    let checkout = dir.to_str().unwrap();
+    otto.wait_for("the checkout listed", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["repos"][0]["path"] == checkout).then_some(())
+    });
+    otto.call(json!({"cmd": "open_repo", "path": checkout}));
+    otto.call(json!({"cmd": "close"}));
+    otto.user_key("cmd-o");
+    otto.wait_for("git's marks", |o| (o.call(json!({"cmd": "state"}))["explorers"]["2"]["marked"] == 1).then_some(()));
+    otto.user_key("shift-d");
+    let (pane, more, most) = otto.wait_for("the diff read and wrapped", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        let (id, v) = s["state"]["viewers"].as_object()?.iter().next()?;
+        let more = v["wraps"].as_u64().filter(|more| *more >= 6 && v["change"] == 99)?;
+        Some((id.parse::<u64>().unwrap(), more, v["most"].as_u64().filter(|most| *most > 0)?))
+    });
+    let is = |what: &str, wraps: Value, most: &dyn Fn(u64) -> bool, top: u64| {
+        otto.wait_for(what, |o| {
+            let s = o.call(json!({"cmd": "state"}));
+            let v = view(&s, pane);
+            let wrapped = v.get("wraps").cloned().unwrap_or_default();
+            (wrapped == wraps && most(v["most"].as_u64()?) && v["top"] == top).then_some(())
+        })
+    };
+    // Three rows above the change, under line 91's rows.
+    let above = view(&otto.call(json!({"cmd": "state"})), pane)["top"].as_u64().unwrap();
+    assert!(above > 96, "line 91's next rows are above it: {above}");
+    is("wrapped", json!(more), &|now| now == most, above);
+    otto.user_key("z a");
+    is("folded, line 151's next rows too", json!(more), &|now| now < most - 92, above);
+    otto.user_key("z a");
+    is("open again", json!(more), &|now| now == most, above);
+    otto.user_key("alt-z");
+    is("each line one row", Value::Null, &|now| now == most - more, 96);
+    otto.user_key("alt-z");
+    is("wrapped again", json!(more), &|now| now == most, above);
+    // The file opens beside with none, once turned.
+    otto.user_key("alt-z");
+    otto.call(json!({"cmd": "open_file", "path": file}));
+    let wraps = |want: bool| {
+        otto.wait_for(&format!("the file wrapped: {want}"), |o| {
+            let s = o.call(json!({"cmd": "state"}));
+            let of = s["state"]["viewers"].as_object()?.iter().find(|(id, _)| **id != pane.to_string())?.1;
+            (of["read"]["status"] == "shown" && of["most"].is_u64() && of["wraps"].is_u64() == want).then_some(())
+        })
+    };
+    wraps(false);
+    otto.user_key("alt-z");
+    wraps(true);
 }
 
 /// Moved code in a diff: one row where it left, open where it came to; `go` and its label's click go to the
