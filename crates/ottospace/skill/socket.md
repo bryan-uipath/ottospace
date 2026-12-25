@@ -453,7 +453,7 @@ States: `captured` (default), `triaged`, `running`, `needs_you`, `review`, `stal
   task's repository's, fenced in `<memory>`; the user may edit or delete any note.
 - `session_send` (`session_send` flag; a task's agent alone, its pass) drafts a message to another
   task's agent (`to`: `{"task":7}`) or to a session as `session_search` names it
-  (`{"runner":"claude","session":"<id>"}`; one a task has is that task's), of the same repository:
+  (`{"runner":"claude","session":"<id>"}`; one a task has is that task's), of any repository:
   `text` (up to 4000 characters), `why` (one line for the user, up to 280). It replies `pending` at
   once and sends nothing: only the user sends or declines it, on its row in your conversation. Told in chat to
   send it, say where its Send is: never send it by another tool (`SendMessage`), it would arrive twice. An agent ottospace does

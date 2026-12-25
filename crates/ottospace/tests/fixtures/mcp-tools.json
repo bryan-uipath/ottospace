@@ -969,7 +969,7 @@
     },
     {
       "name": "session_send",
-      "description": "Draft a message to a task's agent or session, same repo. Only the user sends it, on its row: no other tool. Don't wait.",
+      "description": "Draft a message to a task's agent or session, any repo. Only the user sends it, on its row: no other tool. Don't wait.",
       "inputSchema": {
         "type": "object",
         "properties": {

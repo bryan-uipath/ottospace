@@ -23255,15 +23255,20 @@ fn a_tasks_session_search_finds_both_runners_in_its_repository_alone() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Two tasks of one repository, their agents (the fake `claude`) idle after a first turn: its
+/// Two tasks, each of its own repository, their agents (the fake `claude`) idle after a first turn: the
 /// folders, the app, and task 1's pass.
 fn two_agents(name: &str, fixtures: &[(&str, String)]) -> (PathBuf, PathBuf, Otto, String) {
     let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "session_send")];
     let (root, record, env) = native_setup(name, fixtures, &extra);
+    fake_repo(&root.join("repos/lib"));
+    let settings = root.join("home/settings.json");
+    let mut kept: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    kept["repos"] = json!(repos_in(&root.join("repos")));
+    std::fs::write(&settings, kept.to_string()).unwrap();
     let otto = launch_env(name, &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "fix the login >app"}));
-    otto.call(json!({"cmd": "task_new", "line": "retry policy >app"}));
+    otto.call(json!({"cmd": "task_new", "line": "retry policy >lib"}));
     let file = record.join("pass");
     let idle = |n: u64| {
         otto.wait_for("its first turn over", |o| {
@@ -23497,6 +23502,7 @@ fn a_session_send_to_a_terminal_session_is_copied_never_typed() {
     let (here, there) = ("aaaaaaaa-0000-4000-8000-000000000001", "aaaaaaaa-0000-4000-8000-000000000002");
     kept(&app, here);
     kept(&other.canonicalize().unwrap(), there);
+    let none = "aaaaaaaa-0000-4000-8000-000000000003";
     let ask = |mut line: Value| {
         line["pass"] = json!(pass);
         otto.raw(&line.to_string())
@@ -23505,7 +23511,7 @@ fn a_session_send_to_a_terminal_session_is_copied_never_typed() {
         let to = json!({"runner": "claude", "session": id});
         ask(json!({"cmd": "session_send", "to": to, "text": "the made-up cause", "why": "it asked"}))
     };
-    assert!(send(there)["error"].as_str().is_some_and(|e| e.contains("no such session")));
+    assert!(send(none)["error"].as_str().is_some_and(|e| e.contains("no such session")));
     // The user's terminal, where that session would run: whatever is typed there shows.
     otto.call(json!({"cmd": "split", "kind": "terminal"}));
     // The chat's composer keeps the keyboard: the new pane is the one terminal.
@@ -23531,6 +23537,8 @@ fn a_session_send_to_a_terminal_session_is_copied_never_typed() {
         let text = shown();
         (text.contains("from-agent") && text.contains("made-up cause")).then_some(())
     });
+    // One in a folder of no repository.
+    assert_eq!(send(there), json!({"ok": true, "status": "pending", "draft": 2}));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -2960,8 +2960,6 @@ pub enum Action {
     SessionSendDraft {
         from: TaskId,
         given: Box<crate::drafts::Given>,
-        /// The sender's folder and the recipient's, if the shell found one repository holds both.
-        dirs: Option<[String; 2]>,
         /// A session's title, as the shell read it.
         title: Option<String>,
         at: u64,
@@ -19809,7 +19807,6 @@ mod tests {
             Action::SessionSendDraft {
                 from: 1,
                 given: Box::new(crate::drafts::Given { to: talk::Subject::Task(2), text: text(), why: text() }),
-                dirs: None,
                 title: None,
                 at: 0,
             },

@@ -128,7 +128,8 @@ impl SessionReader for Claude {
 
     fn sessions(&self, dirs: &[PathBuf]) -> io::Result<Vec<SessionRef>> {
         crate::absolute(dirs)?;
-        let slugs: Vec<String> = dirs.iter().map(|d| slug(d)).collect();
+        // `/` is `-`: with its last dashes off, each folder below still starts with one.
+        let slugs: Vec<String> = dirs.iter().map(|d| slug(d).trim_end_matches('-').to_string()).collect();
         let mut sessions = Vec::new();
         for config in &self.config_dirs {
             let live = live(config);
