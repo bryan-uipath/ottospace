@@ -892,12 +892,25 @@ impl Model {
         (task.effort.clone(), self.effort_at(task, None).1)
     }
 
+    /// The level `subject`'s agent here was started at (`Some(None)`: the CLI's own). None: none runs.
+    fn effort_run(&self, subject: &Subject) -> Option<Option<&str>> {
+        self.efforts_run.iter().find(|(of, _)| of == subject).map(|(_, level)| level.as_deref())
+    }
+
     /// The effort chip beside the model's: the level task `subject`'s agent runs at (`effort`: the
-    /// CLI's own). None: it takes none.
+    /// CLI's own), and another its next start takes: `low → high`. None: it takes none.
     pub fn effort_chip(&self, subject: &Subject) -> Option<String> {
         let task =
             subject.task().and_then(|id| self.tasks.get(id)).filter(|_| !self.talk_efforts(subject).is_empty())?;
-        Some(self.task_effort(task).1.unwrap_or_else(|| "effort".into()))
+        // On the model waiting for the turn's end, if any: it may not take the level picked.
+        let model = self.chat(subject).and_then(|chat| chat.model_next.as_deref()).zip(self.runner_of(subject));
+        let ahead =
+            model.map(|(model, runner)| crate::tasks::Task { agent: Some(agents::tag(runner, model)), ..task.clone() });
+        let next = self.task_effort(ahead.as_ref().unwrap_or(task)).1;
+        match self.effort_run(subject).filter(|on| *on != next.as_deref()) {
+            Some(on) => Some(format!("{} → {}", on.unwrap_or("default"), next.as_deref().unwrap_or("default"))),
+            None => Some(next.unwrap_or_else(|| "effort".into())),
+        }
     }
 
     /// Whether an effort picked now takes effect at once (`TalkEffort`): its agent idle here, on
@@ -2402,13 +2415,16 @@ impl Model {
                 let Some(subject) = self.talk_lane().filter(|subject| subject.task().is_some()) else { return };
                 let levels = self.talk_efforts(&subject);
                 let Some(task) = subject.task().and_then(|id| self.tasks.get(id)) else { return };
+                // Held against the level it runs at: one picked mid-turn, picked again, is not in effect yet.
+                let next = self.effort_at(task, effort.as_deref()).1;
+                let runs = self.effort_run(&subject).is_none_or(|on| on == next.as_deref());
                 if levels.is_empty()
                     || effort.as_ref().is_some_and(|level| !levels.contains(level))
-                    || task.effort == effort
+                    || (runs && task.effort == effort)
                 {
                     return;
                 }
-                let (id, now) = (task.id, self.effort_now(&subject));
+                let (id, now) = (task.id, self.effort_now(&subject) && !runs);
                 self.tasks.set_effort(id, effort);
                 // Idle, on its session: it goes on at the new level now, as `TalkRestart` does; a
                 // message written meanwhile goes to the new process.
@@ -4959,7 +4975,7 @@ pub(in crate::model) mod tests {
         assert_eq!(m.update(Action::RowMenuChoose { index: Some(2) }), []);
         assert_eq!(
             (m.tasks.get(id).and_then(|t| t.effort.clone()), m.effort_chip(&one)),
-            (Some("medium".into()), Some("medium".into()))
+            (Some("medium".into()), Some("default → medium".into()))
         );
         // A client's, or a level its model does not take: nothing.
         let high = Action::TalkEffort { effort: Some("high".into()) };
@@ -4975,10 +4991,7 @@ pub(in crate::model) mod tests {
         live(&mut m, true);
         assert_eq!(m.update(high), [Effect::StopAgent { task: one.clone() }]);
         let resumed = m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
-        let effort = |start: &crate::agents::Start| match start {
-            crate::agents::Start::Resume { effort, .. } => effort.clone(),
-            crate::agents::Start::New(launch) => launch.effort.clone(),
-        };
+        let effort = |start: &crate::agents::Start| start.effort().map(String::from);
         let started: Vec<_> = resumed
             .iter()
             .filter_map(|e| match e {
@@ -4997,6 +5010,59 @@ pub(in crate::model) mod tests {
         });
         m.update(Action::TalkEffort { effort: None });
         assert_eq!(m.agent_start(&one).map(|(start, _)| effort(&start)), Some(Some("max".into())));
+    }
+
+    /// #1340: a level picked mid-turn, picked again once idle, is gone on at; one that already runs
+    /// restarts nothing. The chip says the level that runs, then the one its next start takes.
+    #[test]
+    fn an_effort_pick_is_held_against_the_level_the_agent_runs_at() {
+        let mut m = two_live();
+        let one = first(&m);
+        let id = m.tasks.list[0].id;
+        let session = "8f14e45f-ceea-467f-a8d3-0242ac130003".to_string();
+        m.tasks.link(id, crate::sessions::Link { runner: "claude".into(), id: session, state: None });
+        let pick = |level: Option<&str>| Action::TalkEffort { effort: level.map(String::from) };
+        let turn = |m: &mut Model, on: bool| {
+            let over = Event::TurnFinished { outcome: Outcome::Completed };
+            events(m, &one, vec![if on { Event::TurnStarted } else { over }]);
+        };
+        let chip = |m: &Model| m.effort_chip(&one).unwrap_or_default();
+        let stop = [Effect::StopAgent { task: one.clone() }];
+        assert_eq!(chip(&m), "effort");
+        turn(&mut m, true);
+        assert_eq!((m.update(pick(Some("high"))), chip(&m)), (vec![], "default → high".into()));
+        // The same level again, now idle: it goes on at it.
+        turn(&mut m, false);
+        assert_eq!(m.update(pick(Some("high"))), stop);
+        m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
+        m.update(Action::AgentStarted { task: one.clone(), session: None, at: 2 }.sent_by(Origin::System));
+        assert_eq!(chip(&m), "high");
+        assert_eq!(m.update(pick(Some("high"))), [], "it runs at it");
+        // Another mid-turn, then the one that runs: taken back, nothing stopped.
+        turn(&mut m, true);
+        m.update(pick(None));
+        assert_eq!(chip(&m), "high → default");
+        turn(&mut m, false);
+        assert_eq!((m.update(pick(Some("high"))), chip(&m)), (vec![], "high".into()));
+        // A model waiting for the turn's end that does not take the level picked: the chip says what
+        // its next start is given.
+        turn(&mut m, true);
+        m.update(pick(Some("max")));
+        let found = |id: &str, efforts: &[&str]| crate::agents::Found {
+            id: id.into(),
+            efforts: efforts.iter().map(|level| level.to_string()).collect(),
+        };
+        let claude =
+            vec![found("claude-opus-5-6", &["low", "high", "max"]), found("claude-sonnet-5-6", &["low", "high"])];
+        let read =
+            Action::ModelsRead { asked: m.models_asked, models: vec![(crate::runner::RunnerId::Claude, claude)] };
+        m.update(read.sent_by(Origin::System));
+        assert_eq!(chip(&m), "high → max");
+        m.update(Action::TalkModel { model: "claude-sonnet-5-6".into() });
+        assert_eq!(chip(&m), "high → default");
+        let exited = m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
+        assert_eq!(exited, []);
+        assert_eq!(m.agent_start(&one).and_then(|(start, _)| start.effort().map(String::from)), None);
     }
 
     /// A model picked for a saved agent's task rewrites its tag; its persona keeps its row and

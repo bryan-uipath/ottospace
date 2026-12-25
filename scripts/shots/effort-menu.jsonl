@@ -1,6 +1,7 @@
 {"env":{"OTTOSPACE_MODELS":"{ROOT}/models"}}
 # The drawer foot's effort menu: the default (the worker's `default_effort`), then the levels the
-# CLI lists for Opus 5.6 (its stand-in's), and when a pick takes effect.
+# CLI lists for Opus 5.6 (its stand-in's), and when a pick takes effect. Its turn never ends, so
+# `low`, picked then, waits: the chip says the level the agent runs at and its next start's.
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"add a cache >app"}
 {"cmd":"section","section":"tasks"}
@@ -10,3 +11,6 @@
 {"click":"talk:talk-effort"}
 {"settle":300}
 {"shot":"menu"}
+{"click":"row-menu:1"}
+{"settle":300}
+{"shot":"foot"}

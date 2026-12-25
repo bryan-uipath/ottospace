@@ -7456,6 +7456,9 @@ pub struct Model {
     /// Those asked for and not yet started, each with the runner of a new session.
     #[serde(skip)]
     starting: Vec<(Subject, Option<RunnerId>)>,
+    /// The effort level each agent here was started at (`None`: the CLI's own), until it exits.
+    #[serde(skip)]
+    efforts_run: Vec<(Subject, Option<String>)>,
     /// What each new start added beside the user's words, as it was sent: the conversation's
     /// context dot takes it once its agent started (`chat_started`).
     #[serde(skip)]
@@ -8007,6 +8010,7 @@ impl Default for Model {
             opened: Vec::new(),
             seeking: Vec::new(),
             starting: Vec::new(),
+            efforts_run: Vec::new(),
             adding: Vec::new(),
             awaiting: Vec::new(),
             read_sessions: Vec::new(),
@@ -12528,6 +12532,7 @@ impl Model {
                 }
                 self.agents.retain(|id| *id != subject);
                 self.starting.retain(|(id, _)| *id != subject);
+                self.efforts_run.retain(|(id, _)| *id != subject);
                 self.awaiting.retain(|id| *id != subject);
                 self.ending.retain(|id| *id != subject);
                 // Its worker's conversation ended for *Run here*: it starts on this Mac now.
@@ -13793,15 +13798,17 @@ impl Model {
     }
 
     /// `StartAgent`, with what the user's shell runs for its runner: `account_switch` before its
-    /// `agent_commands` or program (`ja` + `claude`: `ja claude`).
+    /// `agent_commands` or program (`ja` + `claude`: `ja claude`). Its effort is kept as the one it runs at.
     pub(crate) fn start_effect(
-        &self,
+        &mut self,
         task: Subject,
         start: agents::Start,
         cwd: Option<String>,
         brief: Option<String>,
     ) -> Effect {
         let command = self.runner_command(start.runner());
+        self.efforts_run.retain(|(of, _)| *of != task);
+        self.efforts_run.push((task.clone(), start.effort().map(String::from)));
         Effect::StartAgent { task, start, cwd, brief, command }
     }
 
@@ -13863,6 +13870,7 @@ impl Model {
         self.ending.iter_mut().for_each(rename);
         self.opened.iter_mut().for_each(rename);
         self.starting.iter_mut().for_each(|(subject, _)| rename(subject));
+        self.efforts_run.iter_mut().for_each(|(subject, _)| rename(subject));
         self.talk.iter_mut().for_each(|talk| rename(&mut talk.task));
         // Its pane goes with it: else the task's would be a second.
         for pane in &mut self.panes {
@@ -13971,6 +13979,7 @@ impl Model {
         self.opened.retain(|id| !gone(id));
         self.seeking.retain(|seek| tasks.get(seek.task).is_some_and(|task| task.session.is_none()));
         self.starting.retain(|(id, _)| !gone(id));
+        self.efforts_run.retain(|(id, _)| !gone(id));
         self.awaiting.retain(|id| !gone(id));
         self.ending.retain(|id| !gone(id));
         self.talk = self.talk.take().filter(|talk| !gone(&talk.task));
