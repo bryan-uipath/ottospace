@@ -26,14 +26,11 @@ use crate::ui::{self, dialog};
 use crate::viewer::{self, Drawn, LINE, RailRead};
 use crate::{Workspace, cut_text};
 
-/// The files' card over the city, and their column beside a diff; the map over that.
-const CARD: f32 = 380.;
-const COLUMN: f32 = 360.;
+/// The files' column, beside the city or a diff; the map over it there.
+pub(super) const COLUMN: f32 = 360.;
 const MAP: f32 = 250.;
 const HEAD: f32 = 34.;
 const ROW: f32 = 26.;
-/// The most of the card its files take.
-const LIST: f32 = 416.;
 
 /// The diff drawn there.
 #[derive(Default)]
@@ -69,9 +66,8 @@ struct Ahead {
 
 type Reading = Receiver<(Read, Option<RailRead>)>;
 
-/// The city's way between the display and the map: the card's fade, then the city's own.
-const MAP_MS: f32 = 360.;
-const CARD_SHARE: f32 = 0.25;
+/// The city's way between the display and the map.
+const MAP_MS: f32 = 420.;
 /// The longest it waits for its image.
 const HELD: Duration = Duration::from_millis(250);
 /// The file before fades over this long; past `RAIN_MS` the wait shows. Its clock's length: no read's.
@@ -143,7 +139,13 @@ fn rain(s: f32, window: &Window) -> gpui::Div {
         });
         div().h(px(LINE)).whitespace_nowrap().child(StyledText::new(text).with_highlights(styles))
     };
-    let rain = div().size_full().overflow_hidden().font_family(crate::terminal::font_family()).text_xs();
+    // GPUI mixes a run's light with its line's own colour: the pane's, so an unlit letter is not seen.
+    let rain = div()
+        .size_full()
+        .overflow_hidden()
+        .text_color(rgb(theme::BACKGROUND))
+        .font_family(crate::terminal::font_family())
+        .text_xs();
     rain.opacity((s / 0.25).min(1.)).children((0..rows).map(line))
 }
 
@@ -258,7 +260,8 @@ impl Workspace {
         test_run().then(|| self.controls.mark(format!("side-rail:{id}")))
     }
 
-    /// The city alone with the files' card over it, far from the rail; or the files' column, a diff beside it.
+    /// The files' column, far from the rail, and beside it the city; or a file's diff, the city a map over the
+    /// column.
     pub(super) fn rail_page_view(
         &mut self,
         side: Side,
@@ -270,7 +273,7 @@ impl Workspace {
     ) -> AnyElement {
         let page = self.model.rail_page().unwrap_or(Page::City);
         let lines: Rc<[Line]> = self.model.rail_lines().into();
-        // How far the city is into the map (0: the whole display), once the card over it has faded.
+        // How far the city is into the map (0: beside the column).
         let calm = crate::dial::calm().then_some(Why::ReduceMotion);
         let files_shown = page != Page::City;
         let hidden = page == Page::Files { map: false };
@@ -298,10 +301,11 @@ impl Workspace {
             let (share, moves) = map.frame(Anim::RailMap, files_shown != waits, at_once, MAP_MS, window);
             (share, moves || waits)
         };
-        let into = ((share - CARD_SHARE) / (1. - CARD_SHARE)).max(0.);
-        let whole = share < CARD_SHARE;
-        let map_size = gpui::size(px(COLUMN - 1.), px(MAP - 1.));
-        self.city_goal(moves.then_some(if files_shown { map_size } else { area }));
+        let whole = share == 0.;
+        // Whole, beside the files' column; as a map, over it.
+        let whole_size = gpui::size(area.width - px(COLUMN), area.height);
+        // One picture both ways, the whole city's: scaled, never framed anew on its way.
+        self.city_goal(moves.then_some(whole_size));
         let map = (!hidden).then(|| {
             let city = self.render_city(crate::home::Floor::Rail, At::Rail, div().into_any_element(), cx);
             // On its way it takes no click, nor what is under it: neither is where it will be.
@@ -309,17 +313,6 @@ impl Workspace {
             div().absolute().inset_0().child(city).children(still)
         });
         let line = |d: gpui::Div| d.border_color(rgb(theme::BORDER));
-        if whole {
-            let tall = (lines.len() as f32 * ROW).min(LIST);
-            let list = (!lines.is_empty())
-                .then(|| div().flex_none().h(px(tall)).child(self.rail_files(files.clone(), lines.clone(), cx)));
-            let card = div().absolute().top_4().w(px(CARD)).flex().flex_col().occlude().overflow_hidden();
-            let card = if side == Side::Left { card.right_4() } else { card.left_4() };
-            let card = line(card.rounded(px(9.)).border_1()).bg(rgb(theme::RAISED));
-            let card = card.child(self.rail_head(dir, page, cx)).child(self.rail_counts(&files)).children(list);
-            let card = card.opacity(1. - share / CARD_SHARE);
-            return div().absolute().inset_0().children(map).child(card).into_any();
-        }
         let map = map.map(|city| {
             let button = |id: &'static str, icon, tip: &'static str, step: Step| {
                 let click =
@@ -340,11 +333,16 @@ impl Workspace {
             let buttons = buttons
                 .child(button("city-expand", "icons/fill-expand.svg", "The city over the whole display", Step::Expand))
                 .child(button("city-hide", "icons/dismiss.svg", "Hide the city", Step::City { on: false }));
-            // Over the page while it grows or shrinks; at rest, on its room at the column's top.
-            let between = |from: Pixels, to: Pixels| from + (to - from) * into;
-            let map = line(div().absolute().top_0().overflow_hidden().border_b_1());
-            let map = if side == Side::Left { map.right_0().border_l_1() } else { map.left_0().border_r_1() };
-            let map = map.w(between(area.width, px(COLUMN))).h(between(area.height, px(MAP)));
+            // From its place beside the column to the room at the column's top.
+            let between = |from: Pixels, to: Pixels| from + (to - from) * share;
+            let (off, map) = (between(px(COLUMN), px(0.)), div().absolute().top_0().overflow_hidden());
+            let map = if side == Side::Left { map.right(off) } else { map.left(off) };
+            let map = map.w(between(whole_size.width, px(COLUMN))).h(between(area.height, px(MAP)));
+            if whole {
+                return map.child(city);
+            }
+            let map = line(map.border_b_1());
+            let map = if side == Side::Left { map.border_l_1() } else { map.border_r_1() };
             map.child(city).child(buttons)
         });
         let column = line(div().flex_none().w(px(COLUMN)).h_full().flex().flex_col());
@@ -353,11 +351,19 @@ impl Workspace {
         // The map's room stays open: a live layer shows through it.
         let below = div().flex_1().min_h_0().flex().flex_col().bg(rgb(theme::RAISED));
         let below = below.child(self.rail_head(dir, page, cx)).child(self.rail_counts(&files)).child(list);
-        let column = column.children(map.is_some().then(|| div().flex_none().h(px(MAP)))).child(below);
+        let column = column.children(map.is_some().then(|| div().flex_none().h(px(MAP * share)))).child(below);
         let page = div().absolute().inset_0().flex();
         let page = if side == Side::Left { page.flex_row_reverse() } else { page };
-        let page = page.child(column).child(self.rail_diff_view(side, &files, window, cx));
+        // The whole city's place stays open for its live layer.
+        let diff = (!whole).then(|| self.rail_diff_view(side, &files, window, cx));
+        let page = page.child(column).children(diff);
         page.children(map).into_any_element()
+    }
+
+    /// How far from its right edge the city has its tools: clear of a rail that comes out over the whole one.
+    pub(crate) fn rail_tools_off(&self) -> f32 {
+        let over = self.model.side_rail().is_some_and(|rail| rail.side == Side::Right && !rail.pinned);
+        if over && self.model.rail_page() == Some(Page::City) { 8. + WIDTH as f32 } else { 8. }
     }
 
     /// The checkout, a tree or a list, and the city while it is hidden.

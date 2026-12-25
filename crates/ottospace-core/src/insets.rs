@@ -60,8 +60,7 @@ impl Insets {
         Insets { all: insets, ..Insets::default() }
     }
 
-    /// With `wraps` in place of its own: each line, in order, and the rows it takes past its first. Only a
-    /// file's lines wrap, only a diff's fold.
+    /// With `wraps` in place of its own: each line, in order, and the rows it takes past its first.
     pub fn wrapping(mut self, wraps: impl Iterator<Item = (u32, u32)>) -> Self {
         let mut sum = 0u32;
         let summed = wraps.filter(|(_, rows)| *rows > 0).map(|(line, rows)| {
@@ -79,9 +78,24 @@ impl Insets {
         self.wraps[..above].last().map_or(0, |[.., sum]| *sum)
     }
 
-    /// The rows `row` takes past its first.
+    /// Where the file's `row` is among the lines alone, no inset or fold between them.
+    fn unfolded(&self, row: u32) -> u32 {
+        row.saturating_add(self.wrapped_above(row))
+    }
+
+    /// The rows `row` takes past its first: none, folded.
     pub fn wrapped(&self, row: u32) -> u32 {
-        self.wrapped_above(row.saturating_add(1)) - self.wrapped_above(row)
+        if self.fold_of(row).is_some() { 0 } else { self.within([row, row]) }
+    }
+
+    /// The rows under the first of the file's rows `first` to `last`, as they are with no fold.
+    pub fn within(&self, [first, last]: [u32; 2]) -> u32 {
+        self.unfolded(last.saturating_add(1)).saturating_sub(self.unfolded(first).saturating_add(1))
+    }
+
+    /// What row `n`, from 0, of those is.
+    pub fn within_at(&self, first: u32, n: u32) -> Shown {
+        self.in_lines(self.unfolded(first).saturating_add(1).saturating_add(n))
     }
 
     /// What is at row `at` of the lines alone, no inset or fold between them.
@@ -113,7 +127,7 @@ impl Insets {
 
     /// The rows its folds hide.
     pub fn less(&self) -> u32 {
-        self.folds.iter().map(|[first, last]| last - first).sum()
+        self.folds.iter().map(|fold| self.within(*fold)).sum()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -132,11 +146,10 @@ impl Insets {
 
     /// Where the file's `row` shows: folded, where its fold does.
     pub fn shown(&self, row: u32) -> u32 {
-        let hidden: u32 =
-            self.folds.iter().take_while(|fold| fold[0] < row).map(|fold| row.min(fold[1]) - fold[0]).sum();
+        let row = self.fold_of(row).map_or(row, |[first, _]| first);
+        let hidden: u32 = self.folds.iter().take_while(|fold| fold[0] < row).map(|fold| self.within(*fold)).sum();
         let above = self.all.iter().take_while(|inset| inset.after < row);
-        let row_in_lines = (row - hidden).saturating_add(self.wrapped_above(row));
-        above.fold(row_in_lines, |at, inset| at.saturating_add(inset.rows))
+        above.fold(self.unfolded(row) - hidden, |at, inset| at.saturating_add(inset.rows))
     }
 
     /// What shows at row `at`.
@@ -146,15 +159,15 @@ impl Insets {
         for index in 0..=self.all.len() {
             let inset = self.all.get(index);
             while let Some(&[first, last]) = folds.next_if(|fold| inset.is_none_or(|inset| fold[0] <= inset.after)) {
-                match (first - hidden).saturating_add(added) {
-                    start if at < start => return Shown::Line(at - added + hidden),
+                match (self.unfolded(first) - hidden).saturating_add(added) {
+                    start if at < start => return self.in_lines(at - added + hidden),
                     start if at == start => return Shown::Fold { first, last },
-                    _ => hidden += last - first,
+                    _ => hidden += self.within([first, last]),
                 }
             }
             let Some(inset) = inset else { break };
             let under = inset.after.saturating_add(1);
-            let start = (under - hidden).saturating_add(self.wrapped_above(under)).saturating_add(added);
+            let start = (self.unfolded(under) - hidden).saturating_add(added);
             if at < start {
                 break;
             }
@@ -187,6 +200,16 @@ impl Insets {
             Some([first, last]) => (first + slice).min(last),
             None => next.shown(was.after).saturating_add(next.wrapped(was.after)),
         }
+    }
+
+    /// The view's top in `next`, of `top` here, for the file's row `held` to stay where it shows. A top within
+    /// the rows of `held`, now folded: the fold's.
+    pub fn holding(&self, next: &Insets, held: u32, top: u32) -> u32 {
+        let (was, now) = (self.shown(held), next.shown(held));
+        if top > was && top - was <= self.wrapped(held) && next.fold_of(held).is_some() {
+            return now;
+        }
+        top.saturating_add(now).saturating_sub(was)
     }
 
     /// The first and last row inset `id` takes on show.
@@ -303,26 +326,39 @@ mod tests {
             let pick = |n: u32, of: u32| (seed.wrapping_mul(2_654_435_761).wrapping_add(n * 40_503) >> 7) % of;
             let of: Vec<_> = (0..pick(9, 6)).map(|n| (pick(n, 20), pick(n + 50, 5))).collect();
             let folds = [[pick(70, 5), 5 + pick(71, 3)], [9, 9 + pick(72, 4)], [14 + pick(73, 3), 18]];
-            let all = insets(&of).folding(folds.to_vec());
-            let (mut line, mut slices) = (0, 0);
+            let wraps = (0..20).map(|line| (line, pick(line + 80, 4).saturating_sub(1)));
+            let all = insets(&of).folding(folds.to_vec()).wrapping(wraps.clone());
+            let (mut line, mut slices, mut hidden) = (0, 0, 0);
             for at in 0..20 + all.rows() - all.less() {
                 match all.at(at) {
                     Shown::Fold { first, last } => {
                         assert_eq!((first, all.shown(first), all.shown(last)), (line, at, at), "{of:?}");
-                        line = last + 1;
+                        // The rows it hides, found one by one.
+                        let rows = (first..=last).flat_map(|line| {
+                            let more = wraps.clone().nth(line as usize).map_or(0, |(_, rows)| rows);
+                            let next = (0..more).map(move |slice| Shown::Wrap { line, slice });
+                            [Shown::Line(line)].into_iter().chain(next)
+                        });
+                        let under: Vec<_> = rows.skip(1).collect();
+                        let within = all.within([first, last]);
+                        assert_eq!((0..within).map(|n| all.within_at(first, n)).collect::<Vec<_>>(), under);
+                        (line, hidden) = (last + 1, hidden + within - (last - first));
                     }
                     Shown::Line(row) => {
                         assert_eq!((row, all.shown(row)), (line, at), "{of:?}");
                         line += 1;
                     }
-                    Shown::Wrap { .. } => panic!("no line wraps"),
+                    Shown::Wrap { line: of, slice } => {
+                        assert!(of + 1 == line && slice < all.wrapped(of), "{of:?}");
+                        slices += 1;
+                    }
                     Shown::Inset { index, slice } => {
                         assert!(all.get(index).is_some_and(|i| slice < i.rows && i.after + 1 == line), "{of:?}");
                         slices += 1;
                     }
                 }
             }
-            assert_eq!((line, slices), (20, all.rows()), "{of:?}");
+            assert_eq!((line, slices + hidden), (20, all.rows()), "{of:?}");
         }
     }
 }
