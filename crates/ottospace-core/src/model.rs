@@ -11201,6 +11201,7 @@ impl Model {
                 self.talk_to(subject.clone(), false, effects);
                 if look && self.talk.as_ref().is_some_and(|talk| talk.task == subject) {
                     self.history.open = Some((runner, id));
+                    self.show_talk_pane(&subject, effects);
                 }
             }
             // Kept only for the session History shows: a late tally of another is dropped.
@@ -20363,6 +20364,25 @@ mod tests {
         m.update(Action::RepoClick { path: "/code/app-2".into(), axis: Right });
         m.update(Action::SpaceOpen { space: look });
         assert_eq!(m.looked_task(&shown), Some(1));
+    }
+
+    /// Two looks in one place are tabs of a pane: the one gone to is the one in front.
+    #[test]
+    fn a_done_tasks_look_gone_to_again_is_the_tab_in_front() {
+        let mut m = goto_past(false);
+        let mut other = m.tasks.list[0].clone();
+        (other.id, other.name) = (9, Some("Beacon".into()));
+        other.session = Some(sessions::Link { runner: "claude".into(), id: "s9".into(), state: None });
+        m.tasks.list.push(other);
+        m.update(Action::SpaceOpen { space: Owner::Home });
+        for (typed, id) in [("login", SESSION), ("beacon", "s9"), ("login", SESSION)] {
+            goto_open(&mut m);
+            go_type(&mut m, typed);
+            m.update(Action::PaletteChoose { index: None });
+            let pane = m.talk_pane(&Subject::Session { runner: "claude".into(), id: id.into() }).expect("its pane");
+            assert!(m.shown_panes().contains(&pane), "{typed}");
+            assert_eq!(m.focused, Some(pane), "{typed}");
+        }
     }
 
     #[test]
