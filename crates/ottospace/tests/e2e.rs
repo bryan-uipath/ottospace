@@ -36921,10 +36921,11 @@ fn apps_section_design_changes_an_app_in_its_pane_and_keeps_or_undoes_it() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("app.json"), r#"{"name": "Made-up page"}"#).unwrap();
     // Says what it shows: its heading, its field, and its button's label.
-    let page = r##"<!doctype html><title>Made up</title><h1>Small</h1><input id=v style="position:fixed;inset:80px auto auto 0;width:300px;height:60px"><input type=button id=b value=Small><script type=module>
+    let page = r##"<!doctype html><title>Made up</title><h1>Small</h1><input id=v style="position:fixed;inset:80px auto auto 0;width:300px;height:60px"><p id=p><input type=button id=b value=Small style="position:fixed;inset:150px auto auto 0;width:300px;height:40px"><button disabled style="position:fixed;inset:200px auto auto 0;width:300px;height:40px">Off</button></p><script type=module>
         const [v, b] = [document.querySelector("#v"), document.querySelector("#b")];
         const say = () => otto.store.set("shows", [document.querySelector("h1").textContent, v.value, b.value]);
         v.oninput = say;
+        b.onclick = () => { b.value = "Pressed"; say(); };
         await otto.ready();
         await say();
     </script>"##;
@@ -36933,6 +36934,7 @@ fn apps_section_design_changes_an_app_in_its_pane_and_keeps_or_undoes_it() {
     let builder = temp.join("builder");
     let script = r##"#!/bin/sh
 while read -r line; do
+  printf '%s\n' "$line" >> "${0%/*}/asked"
   case "$line" in
     *bigger*) sed -i "" "s/<h1>Small/<h1>Big/; s/value=Small/value=Big/" index.html ;;
     *broken*) sed -i "" "s/<h1>Big/<h1>Broken/; s/await otto.ready/await nothing.here/" index.html ;;
@@ -37019,6 +37021,34 @@ done
     typed.set("");
     shows("the draft, what was typed gone with the page that hung", "Big");
 
+    // The line's 💬, then a click on the button: the comment is about it, and the button is not pressed.
+    let button = [head[0] + 100., head[1] + head[3] + 170.];
+    let input = |input: Value| otto.call(json!({"cmd": "comment_input", "input": input}));
+    let outlined = |what: &str, role: &str| {
+        otto.wait_for(what, |o| {
+            let state = o.call(json!({"cmd": "state"}));
+            (state["state"]["comment"]["outline"]["role"] == role).then_some(())
+        })
+    };
+    press("comment");
+    input(json!({"at": button}));
+    outlined("the button in the page", "AXTextField");
+    input(json!({"at": [button[0], button[1] + 50.]}));
+    outlined("a disabled one", "AXButton");
+    let state = input(json!({"click": "left"}));
+    assert_eq!((&state["state"]["comment"], &state["mode"]), (&Value::Null, &json!("mark")), "back in the line");
+    assert_eq!(design(&otto)["about"], true);
+    say("nothing");
+    settled("a comment about the button", 1);
+    assert_eq!(design(&otto)["about"], false);
+    let asked = std::fs::read_to_string(temp.join("asked")).unwrap();
+    let last = asked.lines().last().unwrap();
+    assert!(last.contains("nothing") && last.contains("p#p > button") && last.contains("clicked"), "{last}");
+    press("comment");
+    input(json!({"key": "escape"}));
+    assert_eq!(design(&otto)["open"], true, "Esc ends the pointing alone");
+    shows("the button was not pressed", "Big");
+
     press("before");
     shows("the app as kept", "Small");
     press("before");
@@ -37053,6 +37083,19 @@ done
     otto.user_key("escape");
     otto.wait_for("Design closed", |o| design(o).is_null().then_some(()));
     assert_eq!(commits().len(), 2, "nothing more kept");
+
+    // The top bar's 💬, as on any window: the new-task box's pill, the app's file and the part in its brief.
+    otto.user_click(at(otto.control("top:comment"), 0.5, 0.5));
+    input(json!({"at": button}));
+    outlined("the button in the page, Design off", "AXTextField");
+    assert_eq!(input(json!({"click": "left"}))["mode"], "compose");
+    otto.user_key("f i x");
+    otto.user_key("enter");
+    let brief = otto.wait_for("the brief", |o| {
+        let reply = o.call(json!({"cmd": "task_brief", "id": 1}));
+        reply["brief"].is_object().then_some(reply["brief"]["materials"][0]["captured"].to_string())
+    });
+    assert!(brief.contains("apps/made-up-page/index.html: input#b"), "{brief}");
 }
 
 /// The Machines section (`workers` flag): a tool at the left rail's foot, its two headings; off,

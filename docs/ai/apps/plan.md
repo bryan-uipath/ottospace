@@ -1,7 +1,7 @@
 # Apps: small tools you build and change inside ottospace
 
 A proposal, 2026-12-24. Built so far, behind `apps`: the section, the pane, `ready`, `store`, the theme, and
-Design without pointing (`docs/reference.md`, "Apps"; "Design as built", below). Merged from three brainstorms, three rounds each
+Design with pointing (`docs/reference.md`, "Apps"; "Design as built", below). Merged from three brainstorms, three rounds each
 ([opus](brainstorm-opus.md), [fable](brainstorm-fable.md), [astra](brainstorm-astra.md)).
 
 Bryan: "bespoke, standalone apps that you can build and access in ottospace". Then the test that
@@ -216,7 +216,11 @@ Pointing is built so that web panes can have it later; it does not wait for them
 
 What differs from the above, 2026-12-24:
 
-- One line at the pane's foot; no pointing yet, nor a voice gesture.
+- One line at the pane's foot, not a box at the part; no voice gesture.
+- **Pointing is comment mode, the one there is** (Bryan, 2026-12-24: "the same comment experience as everywhere else"),
+  started by the line's 💬 as by a composer's. Over an app it sees the page's elements (`__ottoAt`: those under the
+  pointer), so any 💬 does: the new-task box and a conversation get the app's file and the element's selector.
+  A page's words are quoted as content.
 - **No copy of the data as you enter:** a draft writes the app's real store, and Discard does not put it back.
   It comes with slice 8.
 - Only what you changed yourself is held over a change: typed text, opened details, scroll. A tick is held by its
@@ -228,6 +232,8 @@ What differs from the above, 2026-12-24:
 - Tried on the spinner, two runs of three comments, ↵ to the first draft that drew: 1.4 to 3.9 s, median 2.9 s
   (about 1.5 s where one edit did and the file was read before). "Add a list of who already went" took four edits:
   its last drew at 7.4 and 7.9 s.
+- Pointed at, with words that name nothing ("make this square", "put a thin white ring round this"), one run of three:
+  each changed the part meant, the first draft 1.9 to 2.9 s after ↵.
 
 ## Where the three disagreed
 
