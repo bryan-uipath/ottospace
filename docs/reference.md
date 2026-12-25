@@ -1412,9 +1412,9 @@ else the first pane there showing a file or page. An agent's several summaries s
   `H M L` go to the top, middle and last line on show; `zt zz zb` scroll the caret's line there; ⌃D/⌃U half a page, ⌃F/⌃B a page. `*` and `#` go to
   the next place the word at the caret is, or the one before (then `n`/`N`). `gm`
   comments on the line, or the lines selected (on a comment, goes to it: there `r` answers, and `gm` again writes it again if not sent); `]n` / `[n` go to the next and previous comment (`2]n`: two on), where `r`, `x` and ⇥ are its thread's (below); `za` folds it, `zM` every one, `zR` opens them. `i a I A o O` type (Insert,
-  a bar), Esc back. `v` selects by characters, `V` by lines, both ends in it; Esc ends it. `/` or
+  a bar), Esc back; with a count, that many times (`3o`). `R` types over what is there (Replace, a line under the character), ⌫ putting it back. `v` selects by characters, `V` by lines, both ends in it; Esc ends it. `/` or
   `?` and ↵ search on or back, wrapping; `n`/`N` again. The mode at the pane's bottom right, the
-  search as typed beside it; in the state `vim.mode` (`normal`, `insert`, `visual`, `visual_line`)
+  search as typed beside it; in the state `vim.mode` (`normal`, `insert`, `replace`, `visual`, `visual_line`)
   and `vim.searching`, never its words, and `vim.operating`. ⌘ shortcuts (⌘S, ⌘Z, ⌘C, ⌘V, ⌘X) work in every mode;
   ⇧, a drag or ⌘A selects into Visual. `d`, `c` and `y` take a motion's
   text (`dw`, `c2e`, `y}`, `dt,`), `dd cc yy` lines, each with counts (`2d3w`); the caret is a line under its character
@@ -1427,7 +1427,7 @@ else the first pane there showing a file or page. An agent's several summaries s
   ⌃O goes back to where the caret jumped from (`G`, `%`, a search, a comment, the breadcrumbs), ⌃I on again; `''` and ``` `` ``` to and fro. `m` and a letter marks
   the place; `'a` goes to its line, `` `a `` to the very character, after an operator too (`d'a`). `gi` types where Insert last ended.
   `.` does the last change again, with what was typed in it (`ciw`, a word, Esc, then `.` on the next); a count takes the place of its own, and after an insert types it that many times.
-  All typed from Insert to Esc is one step for `u`, unless the caret moved. Sentences, tags, and counts before `i a o`: not yet.
+  All typed from Insert to Esc is one step for `u`, unless the caret moved. Sentences and tags: not yet.
 - ⌃G or **Edit** in its header, where you cannot type in place: a diff's after, or drawn markdown's
   source, beside it, to type into. A file the viewer cannot take (too large, not text): your editor
   (`$VISUAL`, else `$EDITOR`, else `vi`) on it in a terminal beside. Not on a picture.

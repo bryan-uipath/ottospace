@@ -23,6 +23,8 @@ pub enum Mode {
     #[default]
     Normal,
     Insert,
+    /// `R`: what is typed takes the place of what is there.
+    Replace,
     Visual,
     VisualLine,
 }
@@ -32,11 +34,17 @@ impl Mode {
         matches!(self, Mode::Visual | Mode::VisualLine)
     }
 
+    /// What is typed is text: Insert and Replace.
+    pub fn types(self) -> bool {
+        matches!(self, Mode::Insert | Mode::Replace)
+    }
+
     /// Its word in the pane's foot.
     pub fn word(self) -> &'static str {
         match self {
             Mode::Normal => "NORMAL",
             Mode::Insert => "INSERT",
+            Mode::Replace => "REPLACE",
             Mode::Visual => "VISUAL",
             Mode::VisualLine => "V-LINE",
         }
@@ -123,7 +131,7 @@ pub enum Spot {
     Bottom,
 }
 
-/// Where Insert mode starts: `i`, `a`, `I`, `A`, `o`, `O`, `gi`.
+/// Where Insert mode starts: `i`, `a`, `I`, `A`, `o`, `O`, `gi`; `R`, Replace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Enter {
     Before,
@@ -134,6 +142,8 @@ pub enum Enter {
     Above,
     /// Where it last ended.
     Last,
+    /// `R`: where the caret is, over what is there.
+    Over,
 }
 
 /// What one key did.
@@ -147,7 +157,11 @@ pub enum Command {
         motion: Motion,
         count: Option<u32>,
     },
-    Insert(Enter),
+    /// With a count, what is typed as many times.
+    Insert {
+        enter: Enter,
+        count: Option<u32>,
+    },
     /// `v`, `V`.
     Visual {
         line: bool,
@@ -232,7 +246,7 @@ impl Command {
     pub fn changes(&self) -> bool {
         match self {
             Command::Operate { op, .. } => *op != Op::Yank,
-            Command::Insert(_) | Command::Put { .. } | Command::Small { .. } => true,
+            Command::Insert { .. } | Command::Put { .. } | Command::Small { .. } => true,
             _ => false,
         }
     }
@@ -244,8 +258,13 @@ impl Command {
 
     /// `3.`: three in place of the count it had.
     pub fn recount(&mut self, to: Option<u32>) {
-        if let (Command::Operate { count, .. } | Command::Put { count, .. } | Command::Small { count, .. }, Some(_)) =
-            (self, to)
+        if let (
+            Command::Operate { count, .. }
+            | Command::Put { count, .. }
+            | Command::Small { count, .. }
+            | Command::Insert { count, .. },
+            Some(_),
+        ) = (self, to)
         {
             *count = to;
         }
@@ -280,6 +299,11 @@ pub struct Vim {
     /// The undo step an edit moved it from, and as it was there: back there, so is it.
     unmoved: Option<(u64, Selected)>,
     pub(crate) places: Places,
+    /// Replace: what each character typed took the place of (at a line's end, nothing), and where the
+    /// last of them ends: ⌫ there puts it back.
+    pub(crate) replaced: (usize, Vec<String>),
+    /// What an input method composes began over text (an accent, its letter): it takes no more.
+    pub(crate) composes_over: bool,
 }
 
 /// A selection by the line and byte in it of each end (anchor, head), as vim's marks: an edit moves its
@@ -558,7 +582,7 @@ impl Vim {
             "m" if g => return Command::Comment,
             "s" if g => return Command::Crumbs,
             "v" if g => return Command::Reselect,
-            "i" if g => return Command::Insert(Enter::Last),
+            "i" if g => return Command::Insert { enter: Enter::Last, count },
             _ if g => return Command::Unbound,
             "h" | "left" | "backspace" => Motion::Left,
             "l" | "right" | " " | "space" => Motion::Right,
@@ -590,12 +614,13 @@ impl Vim {
             "*" | "#" => return Command::Star { forward: key == "*", count },
             "G" => Motion::Bottom,
             "%" => Motion::Pair,
-            "i" => return Command::Insert(Enter::Before),
-            "a" => return Command::Insert(Enter::After),
-            "I" => return Command::Insert(Enter::LineFirst),
-            "A" => return Command::Insert(Enter::LineEnd),
-            "o" => return Command::Insert(Enter::Below),
-            "O" => return Command::Insert(Enter::Above),
+            "i" => return Command::Insert { enter: Enter::Before, count },
+            "a" => return Command::Insert { enter: Enter::After, count },
+            "I" => return Command::Insert { enter: Enter::LineFirst, count },
+            "A" => return Command::Insert { enter: Enter::LineEnd, count },
+            "o" => return Command::Insert { enter: Enter::Below, count },
+            "O" => return Command::Insert { enter: Enter::Above, count },
+            "R" => return Command::Insert { enter: Enter::Over, count },
             "v" | "V" => return Command::Visual { line: key == "V" },
             "n" | "N" => {
                 let Some((text, whole, forward)) = self.last.clone() else { return Command::Unbound };
@@ -1117,7 +1142,7 @@ mod tests {
         assert_eq!(vim.press("j"), Command::Move { motion: Motion::Down, count: Some(3) });
         assert_eq!(vim.press("0"), Command::Move { motion: Motion::LineStart, count: None }, "0 alone: no count");
         assert_eq!(press(&mut vim, &["5", "G"])[1], Command::Move { motion: Motion::Bottom, count: Some(5) });
-        assert_eq!(vim.press("o"), Command::Insert(Enter::Below));
+        assert_eq!(vim.press("o"), Command::Insert { enter: Enter::Below, count: None });
         assert_eq!(vim.press("V"), Command::Visual { line: true });
         // Esc drops a count; `g` then another key drops both.
         assert_eq!(press(&mut vim, &["4", "escape"]), [Command::Pending, Command::Cleared]);
