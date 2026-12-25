@@ -413,6 +413,9 @@ impl Model {
         let buffer = &doc.buffer;
         for (pane, view) in self.viewers.iter_mut().filter(|(_, view)| view.file.as_ref() == Some(&file)) {
             recounted(view, buffer);
+            if !splices.is_empty() {
+                view.wraps.edited();
+            }
             view.dirty = buffer.dirty();
             if *pane != id {
                 view.caret = view.caret.as_ref().map(|c| c.shifted(&splices, buffer));

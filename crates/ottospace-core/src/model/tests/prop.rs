@@ -2641,10 +2641,15 @@ const MAKERS: &[Make] = &[
         Action::ViewerInsets { pane: g.file_pane(), insets }
     },
     |g| {
-        let mut one = |line| crate::wraps::Wrap { line, starts: (0..3).map(|_| g.rng.below(12) as u32).collect() };
+        let mut one = |line| crate::wraps::Wrap {
+            line,
+            starts: (0..3).map(|_| g.rng.below(12) as u32).collect(),
+            indent: g.rng.below(5) as u32,
+        };
         let wraps = (0..3).map(&mut one).collect();
-        let [most, page] = [g.rng.below(9), g.rng.below(6)].map(|n| n as u32);
-        Action::ViewerWraps { wraps, most, page, edited: g.rng.coin() }
+        let size = [g.rng.below(9), g.rng.below(6)].map(|n| n as u32);
+        let (pane, size) = if g.rng.coin() { (g.file_pane(), None) } else { (super::super::editor::DRAFT, Some(size)) };
+        Action::ViewerWraps { pane, wraps, size, edited: g.rng.coin() }
     },
     |g| {
         let mut one = crate::outline::Outline::default();
@@ -7171,7 +7176,7 @@ impl Run {
             && before != after
             && let (Some(view), Some(buffer)) = (m.viewer(after.0), m.viewer_buffer(after.0))
         {
-            let line = view.insets.shown(buffer.line_of(after.1) as u32);
+            let line = view.caret_row(buffer, after.1);
             // Or an inset's words fill the view.
             let end = view.top.saturating_add(view.page.max(1) - 1);
             let inset = |at: u32| match view.insets.at(at) {

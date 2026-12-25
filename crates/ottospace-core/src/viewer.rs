@@ -342,8 +342,9 @@ pub struct Viewer {
     /// their rows too.
     #[serde(skip_serializing_if = "Insets::is_empty")]
     pub insets: Insets,
-    /// Its lines too long for it, as the shell measured them (the editor on a message); in `insets` too.
-    #[serde(skip)]
+    /// Its lines too long for it, as the shell measured them; `insets` counts their rows. In the state: how
+    /// many rows they take past their first.
+    #[serde(skip_serializing_if = "crate::wraps::Wraps::is_empty")]
     pub wraps: crate::wraps::Wraps,
     /// Which of a diff's unchanged stretches are folded, by place. A comment's rows show all the same.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
@@ -634,6 +635,19 @@ impl Viewer {
         self.insets.shown(line as u32).saturating_add(self.wraps.row(line, head - buffer.line_start(line)))
     }
 
+    /// `insets` opening between its lines, those wrapped and folded as they are.
+    pub fn opened(&self, insets: Vec<crate::insets::Inset>) -> Insets {
+        Insets::new(insets, self.rows()).folding(self.insets.folds().to_vec()).wrapping(self.wraps.rows())
+    }
+
+    /// `insets` in place of its own: what is at the top stays there.
+    pub(crate) fn reopen(&mut self, insets: Insets) {
+        self.most = self.most.map(|most| most.saturating_add(insets.rows()).saturating_sub(self.insets.rows()));
+        self.top = self.insets.moved(self.top, &insets);
+        self.top = self.most.map_or(self.top, |most| self.top.min(most));
+        self.insets = insets;
+    }
+
     /// `H`, `M` or `L`: the line there, `count` lines in from the edge (`3H`), clear of the edges as
     /// the caret keeps.
     pub(crate) fn seen(&self, spot: Spot, count: Option<u32>, last: u32, [above, below]: [u32; 2]) -> u32 {
@@ -667,6 +681,10 @@ impl Viewer {
 
     /// `follow_to_end`, of the caret.
     pub(crate) fn follow_caret(&mut self, buffer: &crate::buffer::Buffer, clear: [u32; 2]) -> Option<u32> {
+        // Its rows are measured again at once, and it is followed then (`viewer_wraps`).
+        if self.wraps.stale() {
+            return None;
+        }
         let head = self.caret.as_ref()?.head;
         self.follow_shown(self.caret_row(buffer, head), buffer.line_of(head) + 1 == buffer.lines(), clear)
     }

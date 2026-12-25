@@ -1,5 +1,6 @@
 # A long last line, no newline: ⌘↓ shows its end, the view down and across;
 # ⌘← its start, ⌘→ its end, ⌘↑ the top.
+{"write":"home/settings.json","text":"{\"editor\": {\"wrap\": false}}\n","first":true}
 {"write": "code/long.rs", "text": "let made_up_{N} = {N};\n", "repeat": 5999, "tail": "let tide = \"tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide \"; // END_OF_FILE", "first": true}
 {"cmd": "open_file", "path": "{ROOT}/code/long.rs"}
 {"until": "state.viewers.1.most", "exists": true}

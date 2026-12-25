@@ -430,8 +430,8 @@ mod tests {
         m.update(Action::EditorOpen);
         written(&mut m, "one two three four\nab");
         let wraps = |m: &mut Model, starts: Vec<u32>, edited| {
-            let (most, wraps) = (starts.len() as u32, vec![crate::wraps::Wrap { line: 0, starts }]);
-            m.update(Action::ViewerWraps { wraps, most, page: 2, edited }.sent_by(Origin::System))
+            let (size, wraps) = ([starts.len() as u32, 2], vec![crate::wraps::Wrap { line: 0, starts, indent: 0 }]);
+            m.update(Action::ViewerWraps { pane: DRAFT, wraps, size: Some(size), edited }.sent_by(Origin::System))
         };
         let top = |m: &Model| m.viewer(DRAFT).map(|v| v.top);
         // Just opened, its caret at the end: there, though it was never on show.
