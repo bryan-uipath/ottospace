@@ -8373,7 +8373,9 @@ impl Model {
             // The editor on a message: what ↵ will send is the user's words.
             Action::ViewerKey { .. } | Action::ViewerInput { .. } if self.editor_keys() => Some(editor::TYPES_ALONE),
             Action::ViewerPoint { pane, .. } if *pane == editor::DRAFT => Some(editor::TYPES_ALONE),
-            Action::ViewerPoint { pointer: crate::caret::Pointer::Another, .. } => Some(editing::USERS_ALONE),
+            Action::ViewerPoint { pointer: crate::caret::Pointer::Another | crate::caret::Pointer::Column, .. } => {
+                Some(editing::USERS_ALONE)
+            }
             Action::ViewerKey { key } if self.viewer_reads(key) => Some(crate::changes::DONE_USERS),
             // What the user's keys are used for is theirs: no client adds to it or clears it.
             Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
@@ -12171,7 +12173,9 @@ impl Model {
             Action::ViewerRecovered { file, text, stamp } => self.viewer_recovered(&file, &text, stamp, effects),
             Action::ViewerConflict { pane, choice } => self.viewer_conflict(pane, choice, effects),
             Action::ViewerComment { pane, line } => self.viewer_comment(pane, line, effects),
-            Action::ViewerPoint { pane, line, column, pointer } => self.viewer_point(pane, line, column, pointer),
+            Action::ViewerPoint { pane, line, column, pointer } => {
+                self.viewer_point(pane, line, column, pointer, effects)
+            }
             Action::ViewerRead { pane, path, read } => {
                 self.viewer_read(pane, &path, read);
                 // Read again: its comments found again by what they quote; none left, outdated.

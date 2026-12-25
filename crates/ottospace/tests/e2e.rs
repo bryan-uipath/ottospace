@@ -30648,6 +30648,23 @@ fn several_cursors_type_together_and_are_undone_together() {
     assert_eq!(others(&otto.user_key("ctrl-n ctrl-x")), json!([0]));
     let reply = otto.user_key("ctrl-n c o escape");
     assert_eq!((others(&reply), view(&reply, 2)["cursor"].clone()), (json!([0, 6]), json!(4)));
+    // An ⌥-drag is a column; ⌃V a block.
+    otto.user_key("escape g g d G i e b b enter f l o w enter n e a p escape g g");
+    let drag = |action: &str, column: f64, row: f64| {
+        otto.call(json!({"cmd": "mouse", "action": action, "x": x + width * column, "y": y + line * (row + 0.5),
+            "modifiers": ["alt"], "as": "user"}))
+    };
+    drag("down", 1., 0.);
+    drag("move", 1., 1.);
+    let reply = drag("move", 1., 2.);
+    assert_eq!((others(&reply), view(&reply, 2)["cursor"].clone()), (json!([1, 5]), json!(10)));
+    drag("up", 1., 2.);
+    // Let go: a move is no drag.
+    assert_eq!(others(&drag("move", 1., 0.)), json!([1, 5]));
+    let reply = otto.user_key("escape g g ctrl-v j j l");
+    assert_eq!((others(&reply), view(&reply, 2)["vim"]["mode"].clone()), (json!([1, 5]), json!("visual_block")));
+    let reply = otto.user_key("A - escape");
+    assert_eq!((others(&reply), view(&reply, 2)["cursor"].clone()), (json!([2, 7]), json!(13)));
 }
 
 /// Vim's keys in the editor (`editor.vim`): a file opens in Normal, a block caret; motions with

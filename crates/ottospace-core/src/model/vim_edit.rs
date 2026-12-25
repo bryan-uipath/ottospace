@@ -44,7 +44,7 @@ impl Model {
             Mode::Normal if key == "escape" => typed,
             // ⌘ shortcuts and pages stay the viewer's, mid-count or mid-search too.
             Mode::Normal if key == "ctrl-r" => true,
-            _ if matches!(key, "ctrl-o" | "ctrl-i") => true,
+            _ if matches!(key, "ctrl-o" | "ctrl-i" | "ctrl-v") => true,
             _ => !modified && !matches!(key, "pageup" | "pagedown"),
         }
     }
@@ -93,6 +93,7 @@ impl Model {
             (true, "up" | "down") => vim.press_row(key),
             _ => vim.press(key),
         };
+        let command = self.block_lines(id, key, command, effects);
         self.vim_run(id, command, effects);
         true
     }
@@ -259,8 +260,7 @@ impl Model {
                 effects.extend(view.place(row, spot, clear).map(|top| Effect::ViewerScroll { pane: id, top }));
                 now
             }
-            Command::Visual { line } => {
-                let mode = if line { Mode::VisualLine } else { Mode::Visual };
+            Command::Visual(mode) => {
                 // The same key again ends it; the other switches, its anchor kept.
                 vim.mode = if vim.mode == mode { Mode::Normal } else { mode };
                 match vim.mode {
@@ -342,7 +342,7 @@ impl Model {
                 }
                 return;
             }
-            // `I`, `A`, `O` in Visual: not yet.
+            // `O` in Visual: not yet. `I`, `A`: `vim_visual_types`.
             Command::Insert { .. } if visual => return,
             Command::Insert { enter, .. } => {
                 vim.mode = if enter == Enter::Over { Mode::Replace } else { Mode::Insert };
@@ -638,7 +638,7 @@ impl Model {
                 caret.anchor = caret.head;
                 continue;
             }
-            vim.selects(buffer, caret);
+            vim.selects(buffer, view.cursors.block.as_ref().unwrap_or(caret));
         }
     }
 }

@@ -37,6 +37,9 @@ pub enum Pointer {
     Up,
     /// ⌥ click: one more cursor there, or one fewer.
     Another,
+    /// A drag from it: a cursor on each line, from its column to this one's. Bytes past the line's end are
+    /// columns past it.
+    Column,
 }
 
 /// Text into the focused editable viewer, the user's: typed or the input method's,
@@ -223,14 +226,11 @@ impl Caret {
     /// stays, one after it moves with it, one inside a span replaced stays within what took its
     /// place. Snapped to whole graphemes; its column for ↑↓ kept.
     pub fn shifted(&self, splices: &[Splice], buffer: &Buffer) -> Caret {
-        let shift = |p: usize| {
-            let p = splices.iter().fold(p, |p, s| match p {
-                p if p <= s.at => p,
-                p if p >= s.at + s.removed => p + s.inserted - s.removed,
-                p => p.min(s.at + s.inserted),
-            });
-            buffer.snap(p)
-        };
+        self.shifted_by(&shift(splices, buffer))
+    }
+
+    /// As `shifted`, by a `shift` made once for many.
+    pub(crate) fn shifted_by(&self, shift: &impl Fn(usize) -> usize) -> Caret {
         let marked = self.marked.as_ref().map(|r| shift(r.start)..shift(r.end)).filter(|r| !r.is_empty());
         Caret { anchor: shift(self.anchor), head: shift(self.head), goal: self.goal, pressed: None, marked }
     }
@@ -349,8 +349,29 @@ impl Caret {
     }
 }
 
+/// Where a byte is after `splices`, which made `buffer`'s text.
+pub(crate) fn shift<'a>(splices: &'a [Splice], buffer: &'a Buffer) -> impl Fn(usize) -> usize + 'a {
+    // After one change only its own lines' characters can have joined: the rest need no look, which counts with
+    // a thousand cursors.
+    let joined = match splices {
+        [one] => {
+            let last = buffer.line_of(one.at + one.inserted);
+            buffer.line_start(buffer.line_of(one.at))..=buffer.line_start(last) + buffer.line(last).len()
+        }
+        _ => 0..=usize::MAX,
+    };
+    move |p| {
+        let p = splices.iter().fold(p, |p, s| match p {
+            p if p <= s.at => p,
+            p if p >= s.at + s.removed => p + s.inserted - s.removed,
+            p => p.min(s.at + s.inserted),
+        });
+        if joined.contains(&p) { buffer.snap(p) } else { p }
+    }
+}
+
 /// Line `line`'s byte at grapheme column `want`, or its end.
-fn at_column(buffer: &Buffer, line: usize, want: usize) -> usize {
+pub(crate) fn at_column(buffer: &Buffer, line: usize, want: usize) -> usize {
     let text = buffer.line(line);
     buffer.line_start(line) + text.grapheme_indices(true).nth(want).map_or(text.len(), |(i, _)| i)
 }

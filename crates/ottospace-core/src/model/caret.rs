@@ -7,6 +7,7 @@ use crate::buffer::Buffer;
 use crate::caret::{self, Caret, Pointer};
 use crate::viewer::{Read, Shows, Viewer};
 use std::borrow::Cow;
+use unicode_segmentation::UnicodeSegmentation;
 
 /// A view the caret goes in: code or text read as lines, not a diff, not markdown drawn.
 pub(super) fn takes_caret(view: &Viewer) -> bool {
@@ -154,7 +155,14 @@ impl Model {
     }
 
     /// The pointer over viewer `pane`'s `line` at byte `column` of it.
-    pub(super) fn viewer_point(&mut self, pane: PaneId, line: u32, column: u32, pointer: Pointer) {
+    pub(super) fn viewer_point(
+        &mut self,
+        pane: PaneId,
+        line: u32,
+        column: u32,
+        pointer: Pointer,
+        effects: &mut Vec<Effect>,
+    ) {
         let Some((view, doc)) = self.view_doc(pane) else { return };
         doc.after = None;
         let (Some(was), buffer) = (&view.caret, &doc.buffer) else { return };
@@ -174,11 +182,18 @@ impl Model {
         if matches!(pointer, Pointer::Down { shift: false, .. }) {
             view.cursors.others.clear();
         }
+        // Past the line's end, as many columns past it.
+        let past = (column as usize).saturating_sub(buffer.line(line).len());
+        let on = [line, buffer.text()[buffer.line_start(line)..buffer.snap(at)].graphemes(true).count() + past];
         let mut now = match pointer {
             Pointer::Down { clicks, shift } => was.click(buffer, at, clicks, shift),
             Pointer::Drag => was.dragged(buffer, at),
             Pointer::Up => was.released(),
-            Pointer::Another => return self.cursor_turn(pane, at),
+            Pointer::Another => {
+                view.cursors.pressed = Some(on);
+                return self.cursor_turn(pane, at);
+            }
+            Pointer::Column => return self.cursor_column(pane, on, effects),
         };
         // Out of Insert a new selection (a drag, a double click) is Visual's, as many characters.
         let fresh = matches!(pointer, Pointer::Drag | Pointer::Down { shift: false, .. });
