@@ -11885,6 +11885,20 @@ fn a_client_files_the_users_line_without_its_untold_project() {
     .unwrap();
 }
 
+/// An ask's task was filed as the user wrote a new one: its conversation went over to it and took
+/// their box (seed 1400).
+#[test]
+fn an_asks_filed_task_leaves_the_users_box() {
+    replay(&[
+        Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
+        Action::AskBarSubmit { text: "tile slack and zoom".into() }.sent_by(Origin::User),
+        Action::SayToggle { id: "x".into(), at: 0 }.sent_by(Origin::User),
+        Action::SpaceOpen { space: Owner::Task { id: 1 } }.sent_by(Origin::User),
+        Action::AskTaskFiled { ask: 1, task: 1 }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
 /// A call began: its member's memory, kept by ottospace alone, is not in its task's file. The rule
 /// took that for a task that reads back changed (seed 15036).
 #[test]
