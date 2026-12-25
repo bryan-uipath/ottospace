@@ -1,110 +1,114 @@
-# ottospace
+<img src="crates/ottospace/assets/icon.svg" width="80" alt="">
 
-<img src="crates/ottospace/assets/icon.svg" width="96" alt="ottospace icon">
+# ottospace
 
 **The command center for your software factory**
 
-**[See it live: the site and its demos](https://bryan-uipath.github.io/ottospace/)** · [Docs](https://bryan-uipath.github.io/ottospace/docs.html) · [Install](#install)
+Your coding agents, terminals, browser and Mac apps in one workspace. It shows you which agent needs
+you next.
 
-ottospace puts your terminals and your Mac apps in one tiled workspace. Your agents work in the
-same workspace and tell you when they need you.
+**[Try the live demos](https://bryan-uipath.github.io/ottospace/)** · [Install](#get-started) · [Docs](https://bryan-uipath.github.io/ottospace/docs.html)
 
-Human attention is the scarcest resource. ottospace interrupts only for what needs the person,
-brings the context with the question, batches the rest, and never makes the person hunt for
-what's next.
+[![A city of code where every building is a file. Agents float over the files they work on; one waits, and its question is open beside it: allow git push, or deny.](site/shots/hero.jpg)](https://bryan-uipath.github.io/ottospace/)
 
-ottospace stays out of your way. Nothing moves, covers what you are working in, or takes the
-keyboard unless you asked for it; every mode has an obvious way out; and nothing decorative ever
-makes the fast path slower.
+## Reproduce a bug side by side
 
-![The ottospace window: a Tasks inbox grouped Needs you, Running, Captured and On hold, beside three terminal panes. The status bar reads 2 tasks need you.](site/shots/tasks.png)
+The agent works in your terminal and your browser, in panes next to its conversation. The page
+is live for both of you.
 
-## All your apps, not just the terminal
+![A conversation beside a web page and a terminal. The agent fixed the bug, checked it in the page and ran the tests; it asks to push the branch.](site/shots/bug.jpg)
 
-Keep a shell next to the browser it serves and the chat where the bug was reported. ottospace
-tiles terminals and your real Mac app windows side by side, in tabs and splits. Click an app and
-use it as you always do.
+<sub>Experimental: the amber cursor that shows where an agent clicks. Off until you turn it on.</sub>
 
-## Stay organized and on top of your tasks
+## One key to the agent that needs you
 
-The inbox puts what needs you first, then what is running and what you saved for later. Press ⌘N
-and say a task in one line; pickers set its project, repository and agent (or type `#project`, `>repo`, `@agent`): ↵ starts its agent in a
-drawer beside your workspace, and you see it work at once. Your repositories and their worktrees
-are one click away.
+Tasks sort themselves by who is waiting. **⌘J** opens the next question with everything you need to
+answer it: **a** allows, a number picks an option. In the code city, click a waiting agent and answer
+it there.
 
-![The new-task box over the workspace, as it looked before tags changed: the typed line names its repository with an @ (it is > now, and @ names an agent). The Repos list is open on the left.](site/shots/newtask.png)
+![The Tasks list: three need you, two run, one is for later, two are done today. The first one's question is open beside it.](site/shots/needs-you.jpg)
 
-## Agents are always ready to help
+<sub>Experimental: run a task on another machine you paired, and move it back.</sub>
 
-Your agents work in the workspace you see. An agent can open a pane, run a command and check its
-own result, and flag a task when it needs you. It can read an app or web pane, press an app's
-controls and set its text fields, or click and type in a web page, as far as that pane's level
-allows (Off, See, See and act; the robot in its header).
+## Routines that report, not just run
 
-Agents do this with the built-in `ottospace ctl` command:
+Put Claude Code or Codex on a schedule. Each run ends in one line and a report, and only the run that
+matters turns amber.
 
-```sh
-ottospace ctl '{"cmd":"split","axis":"down"}'
-ottospace ctl '{"cmd":"task_set_state","id":1,"state":"needs_you"}'
-```
+![The Routines list with each run's one-line result, and last night's report: what to do first, then its findings.](site/shots/routines.jpg)
 
-## Install
+## Give an agent a name and a job
 
-macOS 15 or later, on Apple silicon:
+A persona is a short file: what it runs on, and how it should think. Type `@ada` on a new task and she
+works it.
+
+![The Agents list, built in and yours, ada's answer to a design question, and the file that says who she is.](site/shots/agents.jpg)
+
+### Put several agents on one question (experimental)
+
+Tag two to four on a new task in one of your repositories. Each answers alone, in a worktree of its
+own, and none sees another's. Then the agent you picked reads them all, makes the change and answers
+you. Off until you turn on `calls`.
+
+<img src="site/shots/several.jpg" width="640" alt="A call with ada and max: both have answered apart, and the worker is making the change.">
+
+## Review the change where it lives
+
+Ask for a tour and the agent takes you to the few places worth reading. The code city lights the
+change beside it: every building is a file, taller the more often it changes.
+
+![A review: the changed files, the diff at the tour's first stop with the agent's note, and the city with the changed files lit.](site/shots/review.jpg)
+
+## Also in the box
+
+| | |
+|---|---|
+| **Say it from any app** | Tap ⌘ twice, say what you want. New work waits for your OK. |
+| **The Curtain** | Cover the screen while agents work. A face peeks out, squints at a key press and winks when Touch ID lifts it. |
+| **Circle the bug** | Freeze a window, draw on it, and the picture and its text become a task's brief. |
+| **Real Mac windows** | Tile Slack, Xcode or Figma beside your terminals and web pages. |
+| **Hand it over** | Move a task between Claude Code and Codex from where it stopped. |
+| **A letter on every control** | Sneak mode labels each button on screen. Type the letters to press it. |
+| **Start it tonight** | File a task for later. Stay awake keeps the Mac up until the agents finish. |
+| **Meetings, on this Mac** | Your Mac turns speech into text itself. The audio stays on it. |
+
+## Get started
+
+For macOS 15 or later on Apple silicon. Bring your own Claude Code or Codex.
+
+**1. Install**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/bryan-uipath/ottospace/main/install.sh | sh
 ```
 
-This installs two commands into `~/.local/bin`, with no `sudo`: `ottospace` (the latest build of
-`main`; there is no tagged release yet) and `osi`, its installer.
+No `sudo`. `osi update` gets the newest build, `osi rollback` goes back one. Builds are self-signed,
+not notarized: [what that means, and other ways to install](docs/install.md).
 
-```sh
-osi update      # install the newer build, if there is one
-osi rollback    # put the previous build back
-osi uninstall   # remove ottospace and osi; settings and tasks are kept
-```
+**2. Run `ottospace` in a terminal**
 
-Before you run it, know this:
+macOS asks for two permissions, once, for that terminal (System Settings › Privacy & Security):
+**Accessibility**, to move app windows, and **Screen & System Audio Recording**, to show them in
+panes. ottospace does not start without the first: grant it, then run it again.
 
-- You trust this repository and GitHub, as with any `curl | sh`. Downloads are checked against a
-  SHA-256, which catches a damaged download, not a compromised release.
-- Builds are signed with a self-signed certificate (pull request builds ad hoc) and are not notarized.
+**3. Give an agent something to do**
 
-Other builds, the app bundle, and what the checksum does and does not cover:
-[docs/install.md](docs/install.md).
+Add a repository with **+** in Repos. Press **⌘N**, type a task in one line, and press **↵**: its agent
+starts beside your workspace.
 
-## Setup
-
-Run `ottospace` from a terminal. It uses that terminal's permissions, so grant the terminal two,
-once, in System Settings > Privacy & Security:
-
-- **Accessibility**, to move app windows. ottospace exits at start without it.
-- **Screen & System Audio Recording**, to show app windows in panes. macOS asks for it at launch.
-
-A window opens on your repositories. Press ⌘D to split with a new terminal, and ⌘/ to see every key.
-
-Click an app pane and the app has the keyboard. Click ottospace itself, or press F18, to give it
-back: [the return key](docs/reference.md#the-return-key). Tap ⌘ twice to say anything (Ask).
+| Key | |
+|---|---|
+| **⌘N** | New task |
+| **⌘J** | The next agent that needs you |
+| **⌘D** | Split, with a new terminal |
+| **F18** | Take the keyboard back from a Mac app's pane (or click ottospace) |
+| **⌘/** | Every key |
 
 ## Learn more
 
-- [The site](https://bryan-uipath.github.io/ottospace/): the tour, and a quickstart.
-- [Cheat sheet](docs/cheat-sheet.md): one page for daily use.
-- [Reference](docs/reference.md): every key, terminals and app panes, settings, `ottospace ctl`,
-  how app windows are hosted, the roadmap.
-- [Install and update](docs/install.md): `osi`, other builds, the app bundle.
-- [Architecture](ARCHITECTURE.md): the functional core, the crates, the trust boundaries.
-- [Development](DEVELOPMENT.md): build from source, tests, screenshots, benchmarks, CI, releasing.
-- [Agent guide](crates/ottospace/skill/guide.md): what `ottospace skill` prints for coding
-  agents. [Socket reference](crates/ottospace/skill/socket.md): every `ottospace ctl` request. [AGENTS.md](AGENTS.md) holds the rules for working on this repository.
-- [Design notes](docs/reference.md#design-docs): the plan and the research behind it.
+- **Use it:** [docs](https://bryan-uipath.github.io/ottospace/docs.html) · [cheat sheet](docs/cheat-sheet.md) · [full reference](docs/reference.md) · [what is built and what is planned](docs/reference.md#roadmap-designed-not-built)
+- **Work on it:** [development](DEVELOPMENT.md) · [architecture](ARCHITECTURE.md)
 
-## Status
+Early software, built in the open. The pictures are the site's demos, with made-up data.
 
-Early software, macOS only, built in the open. What works today and what is designed but not
-built: [the status tables and roadmap](docs/reference.md#roadmap-designed-not-built).
-
-## License
-
-[MIT](LICENSE).
+[MIT](LICENSE)
