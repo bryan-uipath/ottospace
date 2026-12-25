@@ -30225,11 +30225,11 @@ fn a_reviews_tour_goes_stop_by_stop_through_the_agents_words() {
     otto.user_key("] t");
     let back = otto.wait_for("the city given back", |o| Some(city(o)).filter(|c| c["stop"].is_null()));
     assert_eq!(back["view"], whole["view"]);
-    // The user's wheel over it takes it from the tour.
+    // The user's wheel over it takes it from the tour. Out: in, it would turn to face the roof it stopped over.
     otto.user_key("g t");
     stopped(1);
     let [x, y] = centre(&city(&otto)["bounds"]);
-    let wheel = json!({"cmd": "mouse", "action": "wheel", "x": x, "y": y, "dy": 2, "as": "user"});
+    let wheel = json!({"cmd": "mouse", "action": "wheel", "x": x, "y": y, "dy": -2, "as": "user"});
     otto.call(wheel);
     let theirs = otto.wait_for("the user's own view", |o| Some(city(o)).filter(|c| c["stop"].is_null()));
     otto.user_key("] t");
