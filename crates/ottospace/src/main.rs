@@ -13241,6 +13241,7 @@ impl Render for Workspace {
         // Not while it slides closed, its cover still drawn.
         if !chat_shown && self.slides.ghost != Some(overlays::Kept::Talk) {
             self.drawer.page.borrow_mut().uncovered();
+            self.drawer.cover_pressed.set(false);
         }
         // The warm page's size until laid out: its host's, the drawer's body (`docs/ai/web-conversation.md`).
         let body = self.drawer.body.get().size;

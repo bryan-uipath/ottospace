@@ -138,7 +138,7 @@ const COVER_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 /// And before it counts as stopped (`RendererEnd::Silent`): Reload.
 const SILENT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// A test run holds the conversation's page unopened while this file exists (`OTTOSPACE_E2E_PAGE_HOLD`).
+/// A test run holds the conversation's page, and Ask's, unopened while this file exists (`OTTOSPACE_E2E_PAGE_HOLD`).
 pub(crate) fn page_held() -> bool {
     static HOLD: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
     let hold = HOLD.get_or_init(|| {
@@ -269,7 +269,12 @@ impl Sent {
 
     /// It has not shown conversation `key` for so long that it counts as stopped.
     fn silent(&self, key: &str) -> bool {
-        self.unshown.as_ref().is_some_and(|(of, since)| of == key && since.elapsed() >= SILENT_WAIT)
+        self.unshown.as_ref().is_some_and(|(of, _)| of == key) && self.waited_out()
+    }
+
+    /// What it was to show is waited for no longer (`SILENT_WAIT`).
+    fn waited_out(&self) -> bool {
+        self.unshown.as_ref().is_some_and(|(_, since)| since.elapsed() >= SILENT_WAIT)
     }
 
     /// The page loaded (again): all is sent anew, the wait for it going on; a silent one's begins anew.
@@ -703,9 +708,17 @@ impl Workspace {
     pub(crate) fn page_stop_at(&self, pane: Option<PaneId>) -> Option<PageStop> {
         match pane {
             None => self.web.chat_stopped(ChatHost::Talk).or_else(|| self.chat_page_silent()),
-            Some(pane) if self.drawer.kept.borrow().contains_key(&pane) => self.web.chat_stopped(ChatHost::Pane(pane)),
+            Some(pane) if self.drawer.kept.borrow().contains_key(&pane) => self.kept_page_stop(pane),
             Some(pane) => self.web.stopped(pane),
         }
+    }
+
+    /// Why kept conversation pane `pane`'s page is not shown: its renderer ended, or it has not
+    /// drawn in `SILENT_WAIT`.
+    fn kept_page_stop(&self, pane: PaneId) -> Option<PageStop> {
+        let host = ChatHost::Pane(pane);
+        let silent = self.sent_at(host).is_some_and(|sent| sent.waited_out()) && !self.page_shown(host);
+        self.web.chat_stopped(host).or(silent.then_some(PageStop { end: RendererEnd::Silent }))
     }
 
     /// The user's Reload (its click, its sneak label `page-reload:<pane|talk>`): of the stop there now.
@@ -734,7 +747,7 @@ impl Workspace {
             .find(|p| matches!(&p.kind, Kind::Conversation { subject } if Some(subject) == talk.as_ref()));
         let talk = self.page_stop_at(None).map(|stop| (shown.map(|p| p.id), stop));
         let kept = self.drawer.kept.borrow().keys().copied().collect::<Vec<_>>();
-        let kept = kept.into_iter().filter_map(|pane| Some((Some(pane), self.web.chat_stopped(ChatHost::Pane(pane))?)));
+        let kept = kept.into_iter().filter_map(|pane| Some((Some(pane), self.kept_page_stop(pane)?)));
         let pages = self.model.panes.iter().filter_map(|p| Some((Some(p.id), self.web.stopped(p.id)?)));
         let stop = |(pane, stop): (Option<PaneId>, PageStop)| json!({ "pane": pane, "stop": stop.kind(), "reload": stop.reloads(), "end": stop.end });
         let mut stops: Vec<Value> = talk.into_iter().chain(kept).chain(pages).map(stop).collect();
@@ -780,10 +793,10 @@ impl Workspace {
         // A paint since the last render may have drawn it.
         self.pages_await();
         for host in self.web.chat_lost() {
-            let unshown = self.sent_at(host).and_then(|sent| sent.unshown.clone());
-            if unshown.as_ref().is_some_and(|(_, since)| since.elapsed() >= SILENT_WAIT) {
+            if self.sent_at(host).is_some_and(|sent| sent.waited_out()) {
                 continue;
             }
+            let unshown = self.sent_at(host).and_then(|sent| sent.unshown.clone());
             self.page_reopens += 1;
             crate::event_log::event("page_lost", json!({ "page": host.kind() }));
             crate::chat_trace::mark("page_lost", || json!({ "page": host.kind() }));
@@ -1825,19 +1838,30 @@ impl Workspace {
 
     /// Over `subject`'s page until it painted the conversation at its size: the ground, then
     /// (`COVER_WAIT`) its header, whose Terminal is the way out, and that it is loading. Never a
-    /// stretched frame.
+    /// stretched frame. Pressed, it stays until the release: a click on its Done is not lost to the page.
     pub(crate) fn chat_cover(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let shown = self.chat_page_shown();
         let (loading, begins) = self.drawer.page.borrow_mut().cover(&crate::talk::key(subject), shown);
         if begins {
             self.cover_waits(cx);
         }
-        let ground = (!shown).then(|| div().absolute().inset_0().bg(rgb(theme::BACKGROUND)))?;
-        if !loading {
+        let pressed = self.drawer.cover_pressed.get();
+        let ground = (!shown || pressed).then(|| div().absolute().inset_0().bg(rgb(theme::BACKGROUND)))?;
+        if !loading && !pressed {
             return Some(ground);
         }
         let header = self.chat_page_heads(subject).then(|| self.talk_header(subject, cx)).flatten();
         let line = div().p_4().text_sm().text_color(rgb(theme::MUTED)).child("Loading the conversation…");
+        let release = |this: &mut Self, _: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>| {
+            this.drawer.cover_pressed.set(false);
+            cx.notify();
+        };
+        let ground = ground
+            .capture_any_mouse_down(cx.listener(|this, e: &MouseDownEvent, _, _| {
+                this.drawer.cover_pressed.set(e.button == MouseButton::Left);
+            }))
+            .capture_any_mouse_up(cx.listener(release))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(release));
         Some(ground.flex().flex_col().children(header).child(line))
     }
 
@@ -1960,15 +1984,19 @@ impl Workspace {
         let ground = div().size_full().when(self.model.pane_opacity(pane) == 1., |d| d.bg(rgb(theme::BACKGROUND)));
         // Loading: the pane's ground.
         let ready = self.sent_at(host)?.ready;
-        // Its renderer ended: says why, never a blank pane.
-        if let Some(stop) = self.web.chat_stopped(host) {
+        let shown = self.page_shown(host);
+        if self.sent_at(host)?.cover(&crate::talk::key(subject), shown).1 {
+            self.cover_waits(cx);
+        }
+        // Its renderer ended, or it never draws: says why, never a blank pane.
+        if let Some(stop) = self.kept_page_stop(pane) {
             return Some(self.page_stop_body(Some(pane), Some(subject), stop, cx));
         }
         let Some(page) = self.web.chat_body(host, true).filter(|_| ready) else {
             return Some(ground.into_any_element());
         };
         // Until it painted: the pane's press (`click_pane`) still lands, the stale page gets none.
-        let cover = (!self.page_shown(host)).then(|| {
+        let cover = (!shown).then(|| {
             div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND)).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, e: &MouseDownEvent, window, cx| this.click_pane(pane, e, window, cx)),

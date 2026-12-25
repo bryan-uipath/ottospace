@@ -102,10 +102,15 @@ impl Workspace {
                     .text_color(rgb(theme::MUTED))
                     .child("×")
                     .child(mark(marks, Mark::AskPillClose))
-                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                        this.dispatch(Action::AskBarClose, Origin::User, window, cx);
-                        cx.notify();
-                    }));
+                    // On the press, as the page's: the page may take the card's place before the release.
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.dispatch(Action::AskBarClose, Origin::User, window, cx);
+                            cx.notify();
+                        }),
+                    );
                 let row = div().size_full().flex().items_center().gap_2().child(line).children(secs);
                 let card = card.border_1().border_color(rgb(theme::BORDER_STRONG)).child(mark(marks, Mark::AskPanel));
                 return Some(card.child(row.child(quoted).child(close)));
