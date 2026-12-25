@@ -11677,6 +11677,21 @@ fn esc_in_the_sidebar_opens_no_closed_conversation() {
     .unwrap();
 }
 
+/// Esc in the sidebar, opened from the empty place a new tab left the conversation over, gave the keyboard to a
+/// pane that was not on show (seed 229, with New project's maker).
+#[test]
+fn esc_in_the_sidebar_over_a_new_empty_tab_keeps_the_keyboard_on_show() {
+    let assign = Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] };
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign }.into(),
+        Action::TaskTalk { id: 1 }.into(),
+        Action::NewEmptyTab.into(),
+        Action::FocusList.into(),
+        Action::LeaveList.into(),
+    ])
+    .unwrap();
+}
+
 /// A viewer's close asks about its unsaved text, which `check` did not know (seed 855, with the apps' makers).
 #[test]
 fn a_recovered_notes_close_asks_about_its_text() {
