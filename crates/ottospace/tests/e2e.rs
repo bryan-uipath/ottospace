@@ -30642,6 +30642,12 @@ fn several_cursors_type_together_and_are_undone_together() {
     assert_eq!((others(&reply), view(&reply, 2)["read"]["lines"].clone()), (Value::Null, json!(4)));
     click(0., &["alt"]);
     assert_eq!(others(&click(1., &[])), Value::Null, "a plain click: one");
+    // ⌃N: the word, then its next places, past the end from the start; ⌃X skips one.
+    let reply = otto.user_key("g g d G i a space b space a enter a escape g g ctrl-n");
+    assert_eq!((others(&reply), view(&reply, 2)["vim"]["mode"].clone()), (Value::Null, json!("visual")));
+    assert_eq!(others(&otto.user_key("ctrl-n ctrl-x")), json!([0]));
+    let reply = otto.user_key("ctrl-n c o escape");
+    assert_eq!((others(&reply), view(&reply, 2)["cursor"].clone()), (json!([0, 6]), json!(4)));
 }
 
 /// Vim's keys in the editor (`editor.vim`): a file opens in Normal, a block caret; motions with

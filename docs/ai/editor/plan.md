@@ -64,7 +64,7 @@ read and posted, with back-and-forth navigation.
   an empty line. Lines deleted: a line goes once, however many cursors are on it; each cursor lands on the line that takes its
   place; those that land on one place are one; `u` brings back the lines and the cursors.
   Done: ⌥ click, ⌥⇧↓ ⌥⇧↑ and every key at each (`cursors.rs`, `model/cursors.rs`: each takes a turn as the main one, its text for `p`
-  its own). Next: ⌃N and ⌃X, ticks at the edge; then ⌥ drag, ⌃V, `V` with `I` `A`.
+  its own); ⌃N and ⌃X, ticks at the edge. Next: ⌥ drag, ⌃V, `V` with `I` `A`.
 - **The owner, 2026-12-23:** wants the editor and diffs in other places. Proposed, after breadcrumbs: first an
   editor with no pane and no file behind it, laid over what asks for it (⌃G in the message box, then the
   new-task box and comments); then a diff of any two texts in a pane, first a routine against the one last

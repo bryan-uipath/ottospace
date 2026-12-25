@@ -105,6 +105,9 @@ const CARET_KEYS: &[&str] = &[
 const VIM_KEYS: &[&str] = &[
     "alt-shift-down",
     "alt-shift-up",
+    "ctrl-n",
+    "ctrl-n",
+    "ctrl-x",
     "R",
     "d",
     "c",

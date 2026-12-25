@@ -1435,6 +1435,8 @@ else the first pane there showing a file or page. An agent's several summaries s
   a deletion, ⌘C, ⌘X and ⌘V are at each, vim's keys too (`cw`, `dd`, `v`, `.`); one ⌘Z (`u`) takes it all back, the cursors as they were. The newest is the white one: the view
   follows it. Each copies and puts back its own text; as many lines pasted as there are cursors are a line each. A line two of them are on is
   deleted once, and cursors that meet are one. The foot counts them; Esc (in vim's Normal) or a plain click leaves one.
+  ⌃N selects the word at each (not while vim's Insert types; one on no word goes); again, its next place too, past the end from the start: underlined, where it can go. ⌃X
+  skips one: the next in its place. On a selection, ⌃N goes by its text, within words too. A tick at the right edge says where each is, off the view too.
 - ⌃G or **Edit** in its header, where you cannot type in place: a diff's after, or drawn markdown's
   source, beside it, to type into. A file the viewer cannot take (too large, not text): your editor
   (`$VISUAL`, else `$EDITOR`, else `vi`) on it in a terminal beside. Not on a picture.

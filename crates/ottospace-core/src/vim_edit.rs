@@ -6,7 +6,7 @@
 use std::ops::Range;
 
 use serde::{Serialize, Serializer};
-use unicode_segmentation::UnicodeSegmentation;
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 use crate::buffer::{Buffer, Splice, moved_rows};
 use crate::caret::Caret;
@@ -1090,6 +1090,34 @@ pub(crate) fn word_end(text: &str, at: usize, kind: Kinds) -> usize {
     end
 }
 
+/// True if a caret can stand at `at`: between characters as shown. By what is next to it, not its whole line.
+fn stands(text: &str, at: usize) -> bool {
+    GraphemeCursor::new(at, text.len(), true).is_boundary(text, 0).unwrap_or(false)
+}
+
+/// True if `at` is no part of a longer word. By whole characters: an accent typed after its letter is the
+/// word's too.
+fn stands_alone(text: &str, at: Range<usize>) -> bool {
+    let word = |g: Option<&str>| g.is_some_and(|g| kind(g) == 2);
+    stands(text, at.start)
+        && stands(text, at.end)
+        && !word(text[..at.start].graphemes(true).next_back())
+        && !word(text[at.end..].graphemes(true).next())
+}
+
+/// Every place of `word` in `text`, those over one another too: of whole characters; `whole`: no part of
+/// a longer word.
+pub(crate) fn places(text: &str, word: &str, whole: bool) -> Vec<usize> {
+    let step = word.chars().next().map_or(1, char::len_utf8);
+    let next = |from: usize| text[from..].find(word).map(|i| from + i);
+    let all = std::iter::successors(next(0).filter(|_| !word.is_empty()), |at| next(at + step));
+    let alone = |at: &usize| {
+        let at = *at..*at + word.len();
+        if whole { stands_alone(text, at) } else { stands(text, at.start) && stands(text, at.end) }
+    };
+    all.filter(alone).collect()
+}
+
 /// Where the `count`th match of `text` is from `at` on (`forward`) or back, wrapping past the
 /// text's end: a match's first byte, on a boundary. `whole`: no part of a longer word.
 pub fn find(buffer: &Buffer, at: usize, text: &str, whole: bool, forward: bool, count: Option<u32>) -> Option<usize> {
@@ -1097,16 +1125,7 @@ pub fn find(buffer: &Buffer, at: usize, text: &str, whole: bool, forward: bool, 
     if text.is_empty() {
         return None;
     }
-    // By whole characters: an accent typed after its letter is the word's too.
-    let word = |g: Option<&str>| g.is_some_and(|g| kind(g) == 2);
-    let alone = |i: &usize| {
-        let to = *i + text.len();
-        !whole
-            || buffer.snap(*i) == *i
-                && buffer.snap(to) == to
-                && !word(hay[..*i].graphemes(true).next_back())
-                && !word(hay[to..].graphemes(true).next())
-    };
+    let alone = |i: &usize| !whole || stands_alone(hay, *i..*i + text.len());
     let first = |from: usize| hay[from..].match_indices(text).map(|(i, _)| from + i).find(alone);
     let last = |end: usize| hay[..end].rmatch_indices(text).map(|(i, _)| i).find(alone);
     let one = |at: usize| -> Option<usize> {

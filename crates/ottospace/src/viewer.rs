@@ -2287,6 +2287,7 @@ impl Workspace {
                                 false => line.len(),
                             };
                             let in_line = move |column: u32| (from_line + (column as usize).min(most)) as u32;
+                            let drawn = line.len();
                             let text = source_line(line, runs);
                             let layout = text.layout().clone();
                             let painted = (lit.as_ref()).map(|(lit, _)| {
@@ -2301,6 +2302,9 @@ impl Workspace {
                             });
                             let beside = (!others.is_empty())
                                 .then(|| others_canvas(others, layout.clone(), focused, motion.clone()));
+                            // Where ⌃N can go.
+                            let nexts = this.model.viewer_nexts(id, row.start..row.start + drawn);
+                            let under = (!nexts.is_empty()).then(|| under_canvas(nexts, row.start, layout.clone()));
                             let on = marked.as_ref().is_some_and(|marked| marked.contains(&at));
                             let row = div()
                                 .h(px(LINE))
@@ -2384,6 +2388,7 @@ impl Workspace {
                                         .overflow_hidden()
                                         .children(painted)
                                         .children(beside)
+                                        .children(under)
                                         .child(
                                             div()
                                                 .relative()
@@ -2478,11 +2483,19 @@ impl Workspace {
         // The main one of several is told apart: the others have its colour.
         let several = self.model.viewer(id).is_some_and(|v| !v.cursors.is_empty());
         let main = if several { theme::TEXT } else { theme::PRIMARY };
+        let ticks = if several { self.model.cursor_ticks(id) } else { Vec::new() };
         let shift = self.insets_drawn(id).shift(view.motion.line.get());
         let list = view.handle();
         let foot = if self.model.viewer_foot(id) { FOOT_TOP } else { 0. };
         let paint = move |_: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
             let now = m.now.get();
+            // A tick at the right edge for each of several cursors, by its place in the text; the main one's over them.
+            let area = list.bounds();
+            for (n, at) in ticks.iter().enumerate() {
+                let y = (f32::from(area.size.height) - foot - 2.).max(0.) * at;
+                let tick = Bounds::new(point(area.right() - px(7.), area.top() + px(y)), gpui::size(px(5.), px(2.)));
+                window.paint_quad(gpui::fill(tick, rgb(if n + 1 == ticks.len() { main } else { theme::PRIMARY })));
+            }
             if let Some(noted) = &noted {
                 let mut noted = noted.borrow_mut();
                 noted.remove(&crate::Mark::ViewerDrawn(id));
@@ -2587,7 +2600,9 @@ impl Workspace {
             let esc = if mode.is_none_or(|mode| mode == Mode::Normal) { "  esc one cursor" } else { "" };
             div().text_color(rgb(theme::MUTED)).child(format!("{count} cursors{esc}"))
         });
-        if mode.is_none() && several.is_none() {
+        let nexts = self.model.viewer_goes_next(id);
+        let nexts = nexts.then(|| div().text_color(rgb(theme::MUTED)).child("⌃N next  ⌃X skip"));
+        if mode.is_none() && several.is_none() && nexts.is_none() {
             return None;
         }
         let search = self.model.viewer_search(id).map(|typed| {
@@ -2596,7 +2611,7 @@ impl Workspace {
         let foot =
             div().absolute().bottom(px(if over { 44. } else { 4. })).right_3().flex().items_center().gap_2().text_xs();
         let pill = mode.map(|mode| crate::ui::pill(mode.word(), crate::ui::Pill::Mode(colour(mode))));
-        Some(foot.children(search).children(several).children(pill))
+        Some(foot.children(search).children(several).children(nexts).children(pill))
     }
 
     /// A sideways wheel or swipe over viewer `id`'s text: it follows at once, no further
@@ -3467,6 +3482,18 @@ fn others_canvas(others: Vec<Lit>, layout: gpui::TextLayout, focused: bool, m: R
             let drawn = caret_box(row.origin, at, shape, block.map_or(BLOCK_W, |to| f32::from(to - left)));
             let ink = gpui::Hsla::from(rgb(theme::PRIMARY)).opacity(if shape == 1. { 0.55 } else { 1. });
             window.paint_quad(gpui::fill(drawn, ink));
+        }
+    };
+    canvas(|_, _, _| {}, paint).absolute().top_0().left_0().size_full()
+}
+
+/// Over a row's text, from byte `start`: a line under each of `nexts`, where ⌃N can put a cursor.
+fn under_canvas(nexts: Vec<std::ops::Range<usize>>, start: usize, layout: gpui::TextLayout) -> impl IntoElement {
+    let paint = move |row: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
+        let x = |at: usize| layout.position_for_index(at - start).map(|p| p.x);
+        for (from, to) in nexts.iter().filter_map(|at| x(at.start).zip(x(at.end))) {
+            let line = Bounds::from_corners(point(from, row.bottom() - px(3.)), point(to, row.bottom() - px(1.5)));
+            window.paint_quad(gpui::fill(line, gpui::Hsla::from(rgb(theme::PRIMARY)).opacity(0.7)));
         }
     };
     canvas(|_, _, _| {}, paint).absolute().top_0().left_0().size_full()
