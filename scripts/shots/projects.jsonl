@@ -36,3 +36,11 @@
 {"click":"row-menu:1"}
 {"settle":300}
 {"shot":"set-project"}
+# Its row's +: ⌘N with the project picked. With no repository, the task works in its notes folder.
+{"section":"projects"}
+{"settle":500}
+{"click":"projects-row:1"}
+{"settle":300}
+{"click":"project-new:1"}
+{"settle":800}
+{"shot":"notes-folder"}

@@ -2076,8 +2076,13 @@ Drag a row up to place it: placed ones come first under their heading, in your o
 the rest follow, most recently used first. An area is placed among the areas. Esc puts a drag back. The
 order and the open times are kept in `~/.ottospace/projects.json`, never in your notes.
 
+A task's agent is told where its project's note is, never the note's text; it reads the note when it
+needs it, and asks `workspace` for the project's other open tasks. A task with no repository or folder works in
+its project's folder (a lone `.md`: the top of the notes), which the box says as `its notes folder`: its agent may
+change those notes, under its usual permissions.
+
 ottospace makes the folders the notes lack (`projects`, `areas`, `resources`) and writes nothing else
-there. It reads only while the section, the week's focus editor or the new-task box is open (on opening, then every
+there. It reads once at the start, then only while the section, the week's focus editor or the new-task box is open (on opening, then every
 10 s), and once each time Tasks shows: no link is followed, hidden names
 are skipped, at most 500 projects and 500 areas, 200 entries a folder, and 256 KB of a note. The state's
 `projects_bar` gives each row's heading, kind and times, never a title or path; an opened note's viewer

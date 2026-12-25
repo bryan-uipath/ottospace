@@ -12394,7 +12394,7 @@ impl Model {
                     if let Some(runner) = runner.filter(|runner| !runner.spec().chooses_session()) {
                         // Where `agent_start` started it: the worktree its agent moved into, else its folder.
                         let cwd = self.task_moved(task).map(String::from);
-                        let cwd = cwd.or_else(|| self.tasks.get(task).and_then(|task| task.dir().cloned()));
+                        let cwd = cwd.or_else(|| self.tasks.get(task).and_then(|task| task.works_in().cloned()));
                         self.seeking.push(agents::Seek { task, runner, cwd, since: at });
                     }
                     // Its session gone on with: the task runs, as for a new one, and follows it.
@@ -13099,7 +13099,7 @@ impl Model {
                             Some(s) if self.in_use(s) => return None,
                             // Its own worktree, gone from the list: Resume adds it back (`regain_worktree`).
                             Some(s) => Some(self.resume_dir(s).or_else(|| self.made_cwd(task, s))?),
-                            None => task.dir().cloned(),
+                            None => task.works_in().cloned(),
                         };
                         // Its effort, on the runner it was tagged for.
                         let (runner, effort) = self.task_effort(task);
@@ -13128,6 +13128,8 @@ impl Model {
                         // Continued from another runner: its checkpoint after the task's own words.
                         let handoff = task.handoff.as_ref();
                         let body = joined(body, handoff.map(crate::handoff::Handoff::passed));
+                        // Where its project's note is: the agent reads it if it needs to.
+                        let body = joined(body, self.project_line(*id));
                         // Its agent's own notes, fenced in its first message: data, never its
                         // instructions (a note an injected page made must not command later tasks).
                         let body = joined(body, self.memory_given(*id));
@@ -13154,6 +13156,7 @@ impl Model {
                         });
                         // Where it works: the worktree its agent moved into, else its folder.
                         let dir = self.task_moved(*id).map(String::from).or_else(|| task.dir().cloned());
+                        let dir = dir.or_else(|| self.notes_dir(*id));
                         launch.map(|launch| (agents::Start::New(launch), dir))
                     }
                 }
@@ -13689,6 +13692,11 @@ impl Model {
             && self.call_takes(id, effects)
         {
             return;
+        }
+        // A new session in its project's notes: kept, to go on there; elsewhere, none is.
+        if let Some(id) = subject.task().filter(|_| runner.is_some()) {
+            let notes = self.notes_dir(id);
+            self.tasks.get_mut(id).into_iter().for_each(|task| task.notes = notes.clone());
         }
         let brief = brief.filter(|_| runner.is_some());
         // A task's new session gets ottospace's MCP server (the shell gives every task's agent one).
@@ -16342,8 +16350,9 @@ impl Model {
         };
         let mut linked: Vec<&Task> = self.tasks.all().filter(read).filter(|t| t.session.is_some()).collect();
         linked.sort_by_key(|task| task.group().map(Heading::from));
-        let key =
-            |task: &Task| task.session.as_ref().map(|link| (link.runner.clone(), link.id.clone(), task.dir().cloned()));
+        let key = |task: &Task| {
+            task.session.as_ref().map(|link| (link.runner.clone(), link.id.clone(), task.works_in().cloned()))
+        };
         linked.into_iter().filter_map(key).take(progress::MAX_SESSIONS).collect()
     }
 
