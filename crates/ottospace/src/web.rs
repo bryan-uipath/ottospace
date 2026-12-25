@@ -2399,7 +2399,10 @@ mod cef_pages {
                         main.execute_java_script(Some(&format!("window.__shown = {shown}").as_str().into()), None, 0);
                     }
                     if shown {
-                        page.frame.borrow_mut().asks = 0;
+                        // Its time off show is no wait.
+                        let mut frame = page.frame.borrow_mut();
+                        (frame.waiting, frame.asks) = (None, 0);
+                        drop(frame);
                         begin(page);
                     }
                 }
@@ -2657,7 +2660,8 @@ mod cef_pages {
         let mut f = frame.borrow_mut();
         f.train = f.train.max(TRAIN);
         // Owed a picture, its count goes on: a pointer moving over it would put off each ask.
-        f.waiting = f.waiting.filter(|waited| f.owed() && waited.sent < WAIT).or_else(|| Some(Waited::now()));
+        let kept = f.waiting.filter(|waited| f.owed() && waited.sent < WAIT);
+        f.waiting = Some(kept.unwrap_or_else(Waited::now));
         let wait = hold(f.sent, GAP);
         drop(f);
         if wait > 0. {
