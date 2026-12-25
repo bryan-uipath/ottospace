@@ -35043,6 +35043,59 @@ fn the_projects_section_lists_a_made_up_folder_newest_first() {
     let _ = std::fs::remove_dir_all(&notes);
 }
 
+/// ⌘⇧I: words typed right after it land on a page of the notes, saved with no ⌘S, and listed.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_idea_is_typed_at_once_saves_itself_and_is_listed() {
+    let notes = support::temp(&format!("ottospace-e2e-ideas-{}", std::process::id()));
+    std::fs::create_dir_all(&notes).unwrap();
+    let settings = json!({"notes_dir": notes, "repos": [], "restore_layout": false, "sessions": false});
+    let home = user_folder("ideas", &settings.to_string());
+    let otto = Otto::launch_with("ideas", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    otto.call(json!({"cmd": "split"}));
+    let files = || -> Vec<String> {
+        let entries = std::fs::read_dir(notes.join("raw/ideas")).into_iter().flatten().flatten();
+        entries.map(|entry| std::fs::read_to_string(entry.path()).unwrap_or_default()).collect()
+    };
+    let panes = |reply: &Value| reply["state"]["panes"].as_array().unwrap().len();
+    // A client makes none.
+    otto.raw(&json!({"cmd": "key", "keys": "cmd-shift-i"}).to_string());
+    assert!(files().is_empty(), "a client's ⌘⇧I");
+    // The first letter comes a frame after the key, before the file is read or not: it lands on the page.
+    otto.user_key("cmd-shift-i");
+    let reply = otto.user_key("c i t y");
+    assert_eq!(panes(&reply), 2, "{}", reply["state"]);
+    otto.wait_for("the idea saved", |_| (files() == ["city"]).then_some(()));
+    otto.user_key("enter b i g");
+    otto.wait_for("saved again", |_| (files() == ["city\nbig"]).then_some(()));
+    // ⌘W right after a letter: nothing asked, the letter kept, the keyboard back in the terminal.
+    otto.user_key("s");
+    let reply = otto.user_key("cmd-w");
+    assert_eq!((panes(&reply), &reply["state"]["confirm"]), (1, &Value::Null));
+    otto.wait_for("the last letter saved", |_| (files() == ["city\nbigs"]).then_some(()));
+    // One with no words is not kept.
+    otto.user_key("cmd-shift-i");
+    assert_eq!(panes(&otto.user_key("cmd-w")), 1);
+    otto.wait_for("the empty one gone", |_| (files().len() == 1).then_some(()));
+    // Listed under Ideas; a click opens it to write on.
+    let reply = otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
+    assert_eq!(reply["projects_bar"]["rows"][0]["group"], "ideas", "{}", reply["projects_bar"]);
+    otto.user_click(at(otto.control("projects-row:0"), 0.5, 0.5));
+    otto.wait_for("its page read", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let id = state["state"]["focused"].as_u64()?;
+        view(&state, id)["cursor"].is_u64().then_some(())
+    });
+    otto.user_key("a space");
+    otto.wait_for("typed on", |_| (files() == ["a city\nbigs"]).then_some(()));
+    // A quit right after a letter saves it first.
+    otto.user_key("b");
+    otto.raw(&json!({"cmd": "quit"}).to_string());
+    otto.wait_for("the quit", |_| (files() == ["a bcity\nbigs"]).then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_project_dragged_up_stays_placed_and_a_click_unfolds_it_to_its_note_and_tasks() {

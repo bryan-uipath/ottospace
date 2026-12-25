@@ -116,7 +116,7 @@ impl Model {
 
     /// A viewer of `path` in `from`'s tab: `from` itself first. Never a diff view: its rows are
     /// no file's lines.
-    fn viewer_of(&self, path: &str, from: PaneId) -> Option<PaneId> {
+    pub(super) fn viewer_of(&self, path: &str, from: PaneId) -> Option<PaneId> {
         let tab = self.tab_of(from)?;
         let shows = |id: &PaneId| {
             self.pane(*id).is_some_and(|pane| matches!(&pane.kind, Kind::File { path: p } if p == path))
@@ -1187,6 +1187,7 @@ impl Model {
                 view.drop_typed();
             }
         }
+        self.settle_ideas(effects);
         self.settle_carets();
         self.settle_vim();
     }

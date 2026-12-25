@@ -159,15 +159,16 @@ nail" it. The test: from anywhere in ottospace to the first word typed, one key 
 and becomes nothing else.
 
 1. **Start: ⌘⇧I.** A blank page opens beside what you are in, the cursor in it. No title, place or project is asked.
-   It is saved as you type; Esc leaves it and gives the keyboard back. An empty one is never kept.
-2. **It is a file**: `raw/<date>-<first words>.md` in the notes, so a terminal, a phone's sync or an agent can read it.
-   Its first line is its title. Images pasted in are kept beside it. `raw/` is made at the first idea.
-3. **Find it again**: an **Ideas** heading in the Projects section, the newest first, those untouched for 30 days
-   folded. ⌘P finds them. No reminder, ever: an idea may just sit.
+   It is saved as you type; ⌘W closes it and gives the keyboard back. An empty one is never kept. **Built.**
+2. **It is a file**: `raw/ideas/<date>-<time>.md` in the notes, so a terminal, a phone's sync or an agent can read it.
+   A folder of its own: `raw/` holds others' files. No words in the name: it would change as you type. **Built.**
+   Its first line is its title. Later: images pasted in are kept beside it.
+3. **Find it again**: an **Ideas** heading in the Projects section, the newest first. **Built.** Later: those
+   untouched for 30 days folded; ⌘P finds them. No reminder, ever: an idea may just sit.
 4. **Think with an agent** (⌘↵ on the page): a conversation beside it, told the idea's path. It runs in a
    scratch folder. It changes the page only if asked, under its normal permissions.
 5. **Make it a project** (the page's header, the row's ⋯, ⌘P): one act, nothing asked.
-   - `raw/<it>.md` becomes `projects/<title>/README.md`, its images with it.
+   - `raw/ideas/<it>.md` becomes `projects/<title>/README.md`, its images with it.
    - Its conversations and tasks get the project. Their sessions stay where they are.
    - The project is at the top of Active, unfolded, its + ready for the first task. The page stays open, the
      cursor where it was: you go on writing.

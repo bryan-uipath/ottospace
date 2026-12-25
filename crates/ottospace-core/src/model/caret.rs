@@ -172,8 +172,9 @@ impl Model {
             }
         }
         let viewers = &self.viewers;
-        self.buffers
-            .retain(|file, _| viewers.values().any(|view| view.file.as_ref() == Some(file) && view.caret.is_some()));
+        self.buffers.retain(|file, doc| {
+            doc.owed() || viewers.values().any(|view| view.file.as_ref() == Some(file) && view.caret.is_some())
+        });
         for view in self.viewers.values_mut() {
             let doc = view.file.as_ref().and_then(|file| self.buffers.get(file));
             if doc.is_none() {
