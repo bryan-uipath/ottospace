@@ -30095,7 +30095,8 @@ fn a_tasks_agent_answers_a_comment_in_its_thread() {
 }
 
 /// A review's tour: `gt` asks the task's agent once, its `review_tour` waits until `gt` starts it,
-/// each stop's words open under its line across files (`]t`), one answered stays, Esc ends it.
+/// each stop's words open under its line across files (`]t`), one answered stays, Esc ends it. A city
+/// beside goes to each stop's building.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_reviews_tour_goes_stop_by_stop_through_the_agents_words() {
@@ -30195,6 +30196,39 @@ fn a_reviews_tour_goes_stop_by_stop_through_the_agents_words() {
     otto.wait_for("the tour, by its button", |o| {
         (o.call(json!({"cmd": "state"}))["reviews"][&list]["tour"]["at"] == 1).then_some(())
     });
+    // A city of its checkout beside: opened mid-tour it stays, then goes along from the user's next start, a
+    // number on each stop's building, and back once the tour ends.
+    let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
+    let zoom = |city: &Value| city["view"]["zoom"].as_f64();
+    let whole = otto.wait_for("the city beside", |o| Some(city(o)).filter(|c| !c["first_ms"].is_null()));
+    assert_eq!((zoom(&whole), &whole["stop"]), (Some(1.), &Value::Null), "nothing moves by itself");
+    otto.call(json!({"cmd": "focus", "pane": pane}));
+    let stopped = |n: u32| {
+        otto.wait_for(&format!("the city at stop {n}"), |o| {
+            let city = city(o);
+            (city["stop"]["n"] == n && zoom(&city)? < 0.95).then(|| city["view"].clone())
+        })
+    };
+    otto.user_key("escape g t");
+    let first = stopped(1);
+    otto.user_key("] t");
+    assert_ne!(stopped(2), first, "another building");
+    otto.user_key("] t");
+    let back = otto.wait_for("the city given back", |o| Some(city(o)).filter(|c| c["stop"].is_null()));
+    assert_eq!(back["view"], whole["view"]);
+    // The user's wheel over it takes it from the tour.
+    otto.user_key("g t");
+    stopped(1);
+    let b = city(&otto)["bounds"].clone();
+    let [x, y, w, h] = [0, 1, 2, 3].map(|i| b[i].as_f64().unwrap());
+    let wheel = json!({"cmd": "mouse", "action": "wheel", "x": x + w / 2., "y": y + h / 2., "dy": 2, "as": "user"});
+    otto.call(wheel);
+    let theirs = otto.wait_for("the user's own view", |o| Some(city(o)).filter(|c| c["stop"].is_null()));
+    otto.user_key("] t");
+    assert!(at(2, 39));
+    let left = city(&otto);
+    assert_eq!((&left["view"], &left["stop"]), (&theirs["view"], &Value::Null), "it follows no more");
+    assert_eq!(state()["counts"]["city_frames"], 0, "at once under Reduce Motion");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
