@@ -10,6 +10,7 @@ use ottospace_core::commands::{Command, FeatureChoice, Palette, TaskChoice, Them
 use ottospace_core::features::Stage;
 use ottospace_core::goto::{FileRow, Files, GoTo, Place, PlaceRow, file_heading};
 use ottospace_core::keys::FilterKey;
+use ottospace_core::tasks::{Group, age};
 use ottospace_core::{Action, theme};
 
 use crate::look::rgb;
@@ -105,6 +106,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::ZoomOut => Box::new(crate::zoom::ZoomToggle),
         Command::NewTask => Box::new(NewTask),
         Command::QuickNote => Box::new(QuickNote),
+        Command::NewIdea => Box::new(NewIdea),
         Command::NextNeedsYou => Box::new(NextTask),
         Command::WeekFocus => Box::new(crate::week_focus::WeekFocus),
         Command::CapturePane => Box::new(CapturePane),
@@ -206,7 +208,9 @@ impl Workspace {
     pub fn command_actions<E: InteractiveElement>(&self, root: E, cx: &mut Context<Self>) -> E {
         root.on_action(cx.listener(|this, _: &CommandPalette, window, cx| this.toggle_palette(window, cx)))
             .on_action(cx.listener(|this, _: &GoToPlace, window, cx| {
-                let action = if this.model.palette.is_some() { Action::ClosePalette } else { Action::PaletteGoTo };
+                // Over go-to: its files, else closed (`Model::goto_again`). Over another list: closed.
+                let other = this.model.palette.as_ref().is_some_and(|palette| palette.goto.is_none());
+                let action = if other { Action::ClosePalette } else { Action::PaletteGoTo };
                 this.dispatch(action, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &CopyState, window, cx| {
@@ -296,12 +300,17 @@ impl Workspace {
         // Go to: Tab goes into a place's files; Esc, or ⌫ with nothing typed, comes back out.
         let view = self.model.palette.as_ref().map(|palette| (palette.view(), palette.query.text().is_empty()));
         let plain = !event.keystroke.modifiers.modified();
-        // Opened on the checkout on show: Esc closes, as the palette's does.
-        let here = self.model.palette.as_ref().and_then(|p| p.goto.as_ref()?.drill.as_ref()).is_some_and(|d| d.here);
+        // Features… stays open: a held key turns a flag once.
+        let turns = matches!(event.keystroke.key.as_str(), "space" | "enter");
+        if event.is_held && turns && matches!(view, Some((View::Features, _))) {
+            return cx.stop_propagation();
+        }
         let goto = match (view, event.keystroke.key.as_str()) {
             (Some((View::Places, _)), "tab") if plain => Some(Action::GoToDrill),
-            (Some((View::Files, _)), "escape") if !here => Some(Action::GoToBack),
+            (Some((View::Files, _)), "escape") => Some(Action::GoToBack),
             (Some((View::Files, true)), "backspace") if plain => Some(Action::GoToBack),
+            // Features…: turned as a box is ticked. The filter needs no space: matching skips them.
+            (Some((View::Features, _)), "space") if plain => Some(Action::PaletteChoose { index: None }),
             _ => None,
         };
         if let Some(action) = goto {
@@ -323,9 +332,9 @@ impl Workspace {
 
     /// The rows as drawn, for the state snapshot: each command's id, name, group and key. While
     /// it lists spaces: Move Tab to…'s id, the space's title, "Move to" and no key. A flag's row
-    /// adds its description, stage and whether it is on. `rect`, `group_rect` (null: no group
-    /// column), `stage_rect` (null: no stage icon) and `text_rect` (a flag's title over its
-    /// description; null otherwise): where they were drawn. Null while it lists places or files, and
+    /// adds its stage and whether it is on; it and a command's, a description. `rect`, `group_rect` (null: no group
+    /// column), `stage_rect` (null: no stage icon) and `text_rect` (a command's or flag's title over
+    /// its description; null otherwise): where they were drawn. Null while it lists places or files, and
     /// outside a test run themes: one may be a file of the user's.
     pub fn palette_rows(&self, cx: &App) -> Option<serde_json::Value> {
         let palette = self.model.palette.as_ref()?;
@@ -337,6 +346,7 @@ impl Workspace {
         let keymap = cx.key_bindings();
         let drawn =
             |part: &str, at: usize| DRAWN.with_borrow(|drawn| drawn.get(&format!("{part}:{at}")).map(|b| rect(*b)));
+        let commands = palette.view() == View::Commands;
         let row = |(at, item): (usize, Item)| {
             let flag = item.flag.as_ref();
             serde_json::json!({
@@ -344,7 +354,7 @@ impl Workspace {
                 "name": item.name,
                 "group": item.group,
                 "key": item.key,
-                "description": flag.map(|choice| choice.feature.description()),
+                "description": flag.map(|choice| choice.feature.description()).or(commands.then(|| item.command.description())),
                 "stage": flag.map(|choice| choice.feature.stage().label()),
                 "on": flag.map(|choice| choice.on),
                 "rect": drawn("row", at),
@@ -368,13 +378,18 @@ impl Workspace {
                 let row = |(at, file): (usize, &FileRow)| {
                     let kind = ottospace_core::city_kinds::kind(&file.path).map(|kind| kind.name());
                     let (heading, hits) = (file_heading(&goto.rows, at, query), &file.hits);
-                    serde_json::json!({ "place": null, "name": null, "detail": null, "file": file.path, "hits": hits, "kind": kind, "heading": heading })
+                    serde_json::json!({ "place": null, "name": null, "detail": null, "file": file.path, "hits": hits, "kind": kind, "heading": heading, "why": null })
                 };
                 goto.rows.iter().enumerate().map(row).collect()
             }
             None => {
-                let row = |row: &PlaceRow| serde_json::json!({ "place": kind(&row.place).0, "name": row.name, "detail": row.detail, "file": null, "hits": null, "kind": null, "heading": null });
-                goto.place_matches(palette.query.text()).into_iter().map(|(_, r)| row(r)).collect()
+                let query = palette.query.text();
+                let row = |row: &PlaceRow| {
+                    let lit = row.lit(query);
+                    let why = lit.why.map(|why| serde_json::json!({ "label": why.label, "text": why.text }));
+                    serde_json::json!({ "place": kind(&row.place).0, "name": row.name, "detail": row.detail, "file": null, "hits": lit.name, "kind": null, "heading": null, "why": why })
+                };
+                goto.place_matches(query).into_iter().map(row).collect()
             }
         };
         Some(rows.into())
@@ -396,20 +411,25 @@ impl Workspace {
         if let (View::Places | View::Files, Some(goto)) = (palette.view(), &palette.goto) {
             return self.render_goto(palette, goto, cx).into_any_element();
         }
-        // The group column only where rows may differ in it: the commands, not tasks or flags.
-        let groups = palette.view() == View::Commands;
+        let commands = palette.view() == View::Commands;
         let items = palette_items(palette, &cx.key_bindings().borrow());
         let rows = items.into_iter().enumerate().map(|(i, item)| {
-            let row = dialog::filter_row(("command", i), i == palette.selected).relative().child(note("row", i));
-            let row = row.when(groups, |row| {
-                let group = div().relative().w(px(72.)).flex_none().text_xs().text_color(rgb(theme::MUTED));
-                row.child(group.child(item.group).child(note("group", i)))
-            });
+            let row = finder_row(("command", i), i == palette.selected).relative().child(note("row", i));
+            let small = || div().flex_none().text_xs().text_color(rgb(theme::MUTED));
             let row = match &item.flag {
                 Some(choice) => flag_row(row, i, choice),
-                None => row
-                    .child(crate::cut_text(item.name).flex_1())
-                    .children(item.key.map(|key| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(key))),
+                // A command: what it does under its name, its group and its key each in a column.
+                None if commands => {
+                    let text = ui::two_lines(crate::cut_text(item.name), item.command.description()).flex_1();
+                    let group = small().relative().w(px(64.)).child(item.group).child(note("group", i));
+                    let key = small().w(px(56.)).text_right().children(item.key);
+                    row.h_auto()
+                        .py(px(theme::SPACE_1_5))
+                        .child(text.relative().child(note("text", i)))
+                        .child(group)
+                        .child(key)
+                }
+                None => row.child(crate::cut_text(item.name).flex_1()).children(item.key.map(|key| small().child(key))),
             };
             row.on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(Action::PaletteChoose { index: Some(i) }, this.input, window, cx);
@@ -418,26 +438,30 @@ impl Workspace {
         });
         let rows = rows.collect();
         let view = palette.view();
-        let (title, hint, empty) = match view {
-            View::Tasks => ("Move to", "type a task", "No task matches"),
-            View::Features => ("Turn", "type a feature", "No feature matches"),
-            View::Themes => ("Theme", "↑↓ shows one, ↵ keeps it", "No theme matches"),
-            _ if palette.goto.is_some() => ("Run", "type a command, or delete > for places", "No command matches"),
-            _ => ("Run", "type a command", "No command matches"),
+        let (scope, hint, empty, does) = match view {
+            View::Tasks => (Some("Move tab to"), "Find a task", "No task matches", "move"),
+            View::Features => (Some("Features"), "Find a feature", "No feature matches", "turn on or off"),
+            View::Themes => (Some("Color theme"), "Find a theme", "No theme matches", "keep"),
+            _ => (None, "Find a command", "No command matches", "run"),
         };
-        let header = div()
-            .h(px(40.))
-            .child(div().text_xs().text_color(rgb(theme::COMMAND)).child(title))
-            .child(self.render_field(hint, cx));
-        let panel = dialog::floating(560.).max_w_full().max_h(px(440.));
-        let panel = self.list_panel(panel, header, "palette", rows, empty);
+        let back = palette.goto.is_some().then_some(("⌫", "tasks"));
+        let show = (view == View::Themes).then_some(("↑↓", "show"));
+        // Features… stays open, for more than one: space turns each (↵ too), Esc is the way out.
+        let features = view == View::Features;
+        let done = features.then_some(("esc", "done"));
+        let foot = finder_foot(
+            [show, Some((if features { "space" } else { "↵" }, does)), done, back].into_iter().flatten(),
+            None,
+        );
+        let field = self.finder_field(scope.map(Into::into), hint, cx);
+        let panel = self.finder(field, rows, empty, foot);
         // A theme is shown on the workspace: not dimmed.
         let dim = if view == View::Themes { 0. } else { crate::ui::dialog::DIM };
         palette_box(panel, dim, cx).into_any_element()
     }
 
-    /// Go to: the places (each with its kind's icon, its name and a muted detail), or the files
-    /// of the place gone into, under its name.
+    /// Go to: the places (each with its state's mark or its kind's icon, its name, where it is,
+    /// a task's number and age), or the files of the place gone into.
     fn render_goto(&self, palette: &Palette, goto: &GoTo, cx: &mut Context<Self>) -> impl IntoElement {
         let listen: &Context<Self> = cx;
         let choose = move |i: usize| {
@@ -445,58 +469,193 @@ impl Workspace {
                 this.dispatch(Action::PaletteChoose { index: Some(i) }, this.input, window, cx);
             })
         };
-        let selected = palette.selected;
-        let (title, hint, empty, rows): (String, _, _, Vec<gpui::AnyElement>) = match &goto.drill {
+        let (query, selected) = (palette.query.text(), palette.selected);
+        let (scope, hint, empty, rows, foot): (Option<SharedString>, _, _, Vec<gpui::AnyElement>, _) = match &goto.drill
+        {
             None => {
-                let places = goto.place_matches(palette.query.text()).into_iter().enumerate();
-                let rows = places.map(|(i, (_, row))| {
-                    let icon = gpui::svg().path(kind(&row.place).1).size(px(14.)).flex_none();
-                    dialog::filter_row(("place", i), i == selected)
-                        .child(icon.text_color(rgb(theme::MUTED)))
-                        .child(crate::cut_text(row.name.clone()).flex_1())
-                        .child(
-                            crate::cut_text(row.detail.clone()).max_w(px(240.)).text_xs().text_color(rgb(theme::MUTED)),
-                        )
-                        .on_click(choose(i))
-                        .into_any_element()
+                let places = goto.place_matches(query);
+                let folder = places.get(selected).is_some_and(|row| row.folder.is_some());
+                // A task done or dismissed: ↵ reads it, ⌘↵ takes it up again.
+                let row = places.get(selected);
+                let reads = row
+                    .is_some_and(|row| matches!(row.place, Place::Task(id) if self.model.past_session(id).is_some()));
+                let enter = match row.is_some_and(|row| row.past()) {
+                    true if reads => "read",
+                    true => "reopen",
+                    false => "open",
+                };
+                let keys = [
+                    row.map(|_| ("↵", enter)),
+                    reads.then_some(("⌘↵", "resume")),
+                    folder.then_some(("⇥", "its files")),
+                    self.model.goto_checkout().map(|_| ("⌘P", "files here")),
+                ];
+                let now = self.model.now();
+                let rows = places.into_iter().enumerate().map(|(i, row)| {
+                    let row = place_row(finder_row(("place", i), i == selected), row, query, now).on_click(choose(i));
+                    match i == 0 && query.trim().is_empty() {
+                        true => div().child(goto_heading("Recent")).child(row).into_any_element(),
+                        false => row.into_any_element(),
+                    }
                 });
+                let empty = if query.trim().is_empty() {
+                    "Type to find a task, workspace or checkout"
+                } else {
+                    "Nothing matches"
+                };
+                let rows = rows.collect();
                 (
-                    "Go to".into(),
-                    "type a place, Tab or / for its files, > for commands",
-                    "No place matches",
-                    rows.collect(),
+                    None,
+                    "Find a task, prompt, repo, open page…",
+                    empty,
+                    rows,
+                    finder_foot(keys.into_iter().flatten(), Some((">", "commands".into()))),
                 )
             }
             Some(drill) => {
                 let files = drill.row.folder.as_deref().and_then(|folder| goto.files_of(folder));
-                let (empty, title) = match files {
-                    Some(Files::Read { paths, cut: true }) => {
-                        ("No file matches", format!("{} · first {} files", drill.row.name, paths.len()))
+                let (empty, cut) = match files {
+                    Some(Files::Read { paths, cut }) => {
+                        ("No file matches", cut.then(|| ("", format!("first {} files", paths.len()))))
                     }
-                    Some(Files::Read { .. }) => ("No file matches", drill.row.name.clone()),
-                    Some(Files::Unread(why)) => (*why, drill.row.name.clone()),
-                    _ => ("reading files…", drill.row.name.clone()),
+                    Some(Files::Unread(why)) => (*why, None),
+                    _ => ("reading files…", None),
                 };
-                let query = palette.query.text();
                 let rows = goto.rows.iter().enumerate().map(|(i, file)| {
-                    let row = file_row(dialog::filter_row(("file", i), i == selected), file).on_click(choose(i));
+                    let row = file_row(finder_row(("file", i), i == selected), file).on_click(choose(i));
                     match file_heading(&goto.rows, i, query) {
-                        Some(heading) => div().child(goto_heading(heading)).child(row).into_any_element(),
+                        Some(heading) => {
+                            let words = if heading == "recent" { "Recently opened" } else { "Files" };
+                            div().child(goto_heading(words)).child(row).into_any_element()
+                        }
                         None => row.into_any_element(),
                     }
                 });
-                (title, "type a file · ↵ opens · ⌘↵ below · ⌫ places", empty, rows.collect())
+                let foot = finder_foot([("↵", "open"), ("⌘↵", "open below"), ("⌫", "tasks")], cut);
+                (Some(drill.row.name.clone().into()), "Find a file", empty, rows.collect(), foot)
             }
         };
-        let header = div()
-            .h(px(40.))
-            .child(div().text_xs().text_color(rgb(theme::COMMAND)).child(title))
-            .child(self.render_field(hint, cx));
-        let panel = dialog::floating(560.).max_w_full().max_h(px(440.));
+        let field = self.finder_field(scope, hint, cx);
         // Over a city it lights (`city_goto`): no dim, so its matches show.
         let dim = if self.model.goto_over_city() { 0. } else { crate::ui::dialog::DIM };
-        palette_box(self.list_panel(panel, header, "palette", rows, empty), dim, cx)
+        palette_box(self.finder(field, rows, empty, foot), dim, cx)
     }
+
+    /// The palette's field: a magnifier, what it is in (`scope`), the words typed.
+    fn finder_field(&self, scope: Option<SharedString>, hint: &'static str, cx: &mut Context<Self>) -> gpui::Div {
+        let icon = gpui::svg().path("icons/search.svg").size(px(16.)).flex_none().text_color(rgb(theme::MUTED));
+        let scope = scope.map(|scope| {
+            let chip = div().flex_none().max_w(px(220.)).px(px(theme::SPACE_2)).py(px(theme::SPACE_0_5));
+            chip.rounded(px(theme::RADIUS_SM)).bg(rgb(theme::SELECTED)).text_xs().child(crate::cut_text(scope))
+        });
+        let field = div().flex_1().min_w_0().flex().text_size(px(16.)).child(self.render_field(hint, cx));
+        let line = div().h(px(48.)).flex_none().px(px(theme::SPACE_4)).flex().items_center().gap(px(theme::SPACE_3));
+        line.border_b_1().border_color(rgb(theme::BORDER)).child(icon).children(scope).child(field)
+    }
+
+    /// The palette's panel: its field, its rows scrolling, its keys.
+    fn finder(&self, field: gpui::Div, rows: Vec<gpui::AnyElement>, empty: &'static str, foot: gpui::Div) -> gpui::Div {
+        let none = rows.is_empty().then(|| {
+            div().px(px(theme::SPACE_4)).py(px(theme::SPACE_4)).text_xs().text_color(rgb(theme::MUTED)).child(empty)
+        });
+        let list = div().id("palette-rows").flex_1().min_h_0().overflow_y_scroll().p(px(theme::SPACE_1_5));
+        let list = self.bars.area("palette", list.children(rows), theme::RAISED);
+        let panel = dialog::floating(720.).max_w_full().max_h(px(520.)).overflow_hidden().child(field);
+        panel.children(none.is_none().then_some(list)).children(none).child(foot)
+    }
+}
+
+/// A row of the palette: a fill inset in the list while `selected` or under the pointer.
+fn finder_row(id: impl Into<gpui::ElementId>, selected: bool) -> gpui::Stateful<gpui::Div> {
+    dialog::filter_row(id, selected).h(px(34.)).px(px(10.)).gap(px(10.)).rounded(px(theme::RADIUS_MD))
+}
+
+/// The palette's foot: what each key does now, and a note or a last key at its right end.
+fn finder_foot(
+    keys: impl IntoIterator<Item = (&'static str, &'static str)>,
+    end: Option<(&'static str, String)>,
+) -> gpui::Div {
+    let key = |key: &'static str, does: SharedString| {
+        let cap = (!key.is_empty()).then(|| div().text_color(rgb(theme::TEXT)).child(key));
+        div().flex_none().flex().gap(px(5.)).children(cap).child(does)
+    };
+    let foot = div().h(px(32.)).flex_none().px(px(theme::SPACE_4)).flex().items_center().gap(px(theme::SPACE_4));
+    foot.border_t_1()
+        .border_color(rgb(theme::BORDER))
+        .text_xs()
+        .text_color(rgb(theme::MUTED))
+        .children(keys.into_iter().map(|(cap, does)| key(cap, does.into())))
+        .child(div().flex_1())
+        .children(end.map(|(cap, does)| key(cap, does.into())))
+}
+
+/// A place's row: its mark, its name, where it is, a task's number and age, each in its column;
+/// under them the words it was found by, if the row does not show them.
+fn place_row(row: gpui::Stateful<gpui::Div>, place: &PlaceRow, query: &str, now: u64) -> gpui::Stateful<gpui::Div> {
+    let lit = place.lit(query);
+    let small = || div().flex_none().w(px(34.)).text_xs().text_color(rgb(theme::MUTED)).text_right();
+    // A workspace or a checkout has neither: its folder takes the room.
+    let task = if let Place::Task(id) = place.place { Some(id.to_string()) } else { None };
+    let when = task.is_some().then(|| place.at.map(|at| age(at, now)).unwrap_or_default());
+    let line = div()
+        .h(px(34.))
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .child(div().w(px(theme::ICON_SM)).flex_none().flex().justify_center().child(place_mark(place)))
+        .child(lit_text(&place.name, &lit.name, None).flex_1())
+        .child(
+            lit_text(&place.detail, &lit.detail, Some(theme::TEXT))
+                .max_w(px(280.))
+                .text_xs()
+                .text_color(rgb(theme::MUTED)),
+        )
+        .children([task, when].into_iter().flatten().map(|words| small().child(words)));
+    let why = lit.why.map(|why| {
+        let words = lit_text(&why.text, &why.hits, Some(theme::TEXT)).flex_1();
+        let line = div().pl(px(theme::ICON_SM + 10.)).pb(px(theme::SPACE_2)).mt(px(-4.)).w_full().flex();
+        line.gap(px(theme::SPACE_2)).text_xs().text_color(rgb(theme::MUTED)).child(why.label).child(words)
+    });
+    row.h_auto().flex_col().gap_0().child(line).children(why)
+}
+
+/// A task's state as a mark: a dot in its colour, a ring while nothing is under way. Another
+/// place's kind.
+fn place_mark(place: &PlaceRow) -> gpui::AnyElement {
+    match place.state {
+        Some(state @ (Group::Captured | Group::OnHold)) => {
+            let ring = div().size(px(8.)).rounded_full().border_1();
+            ring.border_color(rgb(theme::task(state))).into_any_element()
+        }
+        Some(state) => crate::home::dot(theme::task(state)).into_any_element(),
+        None => {
+            let icon = gpui::svg().path(kind(&place.place).1).size(px(theme::ICON_SM));
+            icon.text_color(rgb(theme::MUTED)).into_any_element()
+        }
+    }
+}
+
+/// `text` on one line, cut to its room, its chars at `hits` bold (and in `colour`).
+fn lit_text(text: &str, hits: &[usize], colour: Option<theme::Token>) -> gpui::Div {
+    // Drawn bold, the unlit runs set back to normal: `cut_text`'s room measures it bold, never short.
+    let style = HighlightStyle {
+        font_weight: Some(FontWeight::BOLD),
+        color: colour.map(|c| rgb(c).into()),
+        ..Default::default()
+    };
+    let plain = HighlightStyle { font_weight: Some(FontWeight::NORMAL), ..Default::default() };
+    let mut runs = Vec::new();
+    let mut end = 0;
+    for range in lit_ranges(text, hits.iter().copied()) {
+        runs.extend((end < range.start).then(|| (end..range.start, plain)));
+        end = range.end;
+        runs.push((range, style));
+    }
+    runs.extend((end < text.len()).then(|| (end..text.len(), plain)));
+    // One line, as `cut_text`: a newline is one byte, as the space, so the runs stay put.
+    let text = SharedString::from(text.replace('\n', " "));
+    crate::cut_over(text.clone(), StyledText::new(text).with_highlights(runs)).font_weight(FontWeight::BOLD)
 }
 
 /// A file's row, as VS Code's quick open: its kind's swatch (`city_kinds`' colours), its name,
@@ -507,28 +666,12 @@ fn file_row(row: gpui::Stateful<gpui::Div>, file: &FileRow) -> gpui::Stateful<gp
         .size(px(8.))
         .flex_none()
         .rounded(px(2.))
-        .bg(rgb(kind.map_or(crate::look::hex(theme::BORDER_STRONG), |k| k.colour())));
+        .bg(rgb(kind.map_or(crate::look::hex(theme::BORDER_STRONG), |k| crate::look::by_day(k.colour()))));
     let (folder, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
     let skip = file.path.chars().count() - name.chars().count();
-    // Drawn bold, the unlit runs set back to normal: `cut_text`'s room measures it bold, never short.
     let lit = |text: &str, from: usize, colour: Option<theme::Token>| {
-        let style = HighlightStyle {
-            font_weight: Some(FontWeight::BOLD),
-            color: colour.map(|c| rgb(c).into()),
-            ..Default::default()
-        };
-        let plain = HighlightStyle { font_weight: Some(FontWeight::NORMAL), ..Default::default() };
-        let mut runs = Vec::new();
-        let mut end = 0;
-        for range in lit_ranges(text, file.hits.iter().filter_map(|at| at.checked_sub(from))) {
-            runs.extend((end < range.start).then(|| (end..range.start, plain)));
-            end = range.end;
-            runs.push((range, style));
-        }
-        runs.extend((end < text.len()).then(|| (end..text.len(), plain)));
-        // One line, as `cut_text`: a newline is one byte, as the space, so the runs stay put.
-        let text = SharedString::from(text.replace('\n', " "));
-        crate::cut_over(text.clone(), StyledText::new(text).with_highlights(runs)).font_weight(FontWeight::BOLD)
+        let hits: Vec<usize> = file.hits.iter().filter_map(|at| at.checked_sub(from)).collect();
+        lit_text(text, &hits, colour)
     };
     let name = lit(name, skip, None).flex_shrink_0().max_w_full();
     let folder = (!folder.is_empty())
@@ -550,10 +693,9 @@ fn lit_ranges(text: &str, hits: impl Iterator<Item = usize>) -> Vec<std::ops::Ra
     ranges
 }
 
-/// A heading over go-to's files with nothing typed: `recent` (VS Code's "recently opened"), `files`.
-fn goto_heading(heading: &'static str) -> gpui::Div {
-    let words = if heading == "recent" { "recently opened" } else { "files" };
-    div().h(px(24.)).px_3().flex().items_end().pb_1().text_xs().text_color(rgb(theme::MUTED)).child(words)
+/// A heading over go-to's rows.
+fn goto_heading(words: &'static str) -> gpui::Div {
+    div().h(px(24.)).px(px(10.)).flex().items_center().text_xs().text_color(rgb(theme::MUTED)).child(words)
 }
 
 /// The palette's box near the top, over the workspace dimmed by `dim`. A click outside closes it.

@@ -1,0 +1,34 @@
+# The app's own code city renderer, built for a web page (WebGL2). Not part of the app's workspace.
+[package]
+name = "city-wasm"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ottospace-core = { path = "../../crates/ottospace-core" }
+wgpu = { version = "=31.0.1", default-features = false, features = ["std", "wgsl", "webgl"] }
+rustybuzz = "=0.20.1"
+bytemuck = "1"
+pollster = "1.0"
+wasm-bindgen = "=0.2.130"
+web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
+web-time = "1"
+console_error_panic_hook = "0.1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[workspace]
+
+# Used by the renderer's copy (`build.rs`), which machete does not see.
+[package.metadata.cargo-machete]
+ignored = ["bytemuck", "pollster", "rustybuzz", "web-time"]

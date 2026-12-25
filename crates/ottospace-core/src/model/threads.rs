@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::diff_comments::{DiffComment, MAX_COMMENT, overlaps};
+use super::editor::Target;
 use super::{Action, Effect, Model, PaneId};
 use crate::caret::Caret;
 use crate::edit::Field;
@@ -43,7 +44,7 @@ pub enum ThreadAct {
     Resolve,
     /// Who sees it, or the comment being typed in it.
     To(Audience),
-    /// The field being typed in bigger, or back.
+    /// The comment being typed in the editor, bigger, or back in its field.
     Tall,
     /// The agent's answer, or the user's note, as a new comment for the pull request, to edit.
     WriteUp,
@@ -204,10 +205,16 @@ impl Model {
             return;
         }
         if act == ThreadAct::Tall {
-            if let Some(MarkInput::Comment { tall, .. }) =
+            if self.edits_comment() {
+                self.editor_done(effects);
+            } else if let Some(MarkInput::Comment { tall, .. }) =
                 self.mark_input.as_mut().filter(|_| typed.is_some_and(|typed| typed.id == id))
             {
                 *tall = !*tall;
+                // The editor open on a message: the field alone, bigger.
+                if *tall && self.editing.is_none() {
+                    self.editor_start(Target::Comment, effects);
+                }
             }
             return;
         }
@@ -295,6 +302,7 @@ impl Model {
     pub(super) fn thread_kept(&mut self, pane: PaneId, id: u32) {
         let was = self.viewers.get(&pane).and_then(|view| view.caret.as_ref()).map(|caret| caret.head);
         let on = self.viewer_on(pane).filter(|_| was.is_some());
+        let places = self.viewers.get(&pane).and_then(|view| view.vim.as_ref()).map(|vim| vim.places.clone());
         self.thread_focus(pane, id);
         let rows = self.focused_thread(pane).map(|c| c.rows);
         if let (Some(head), Some(row), Some([a, b])) = (was, on, rows)
@@ -302,6 +310,11 @@ impl Model {
             && let Some(view) = self.viewers.get_mut(&pane)
         {
             (view.caret, view.thread) = (Some(Caret::at(head)), Some((id, head)));
+            // It went nowhere: no jump.
+            if let (Some(vim), Some(mut places)) = (view.vim.as_mut(), places) {
+                places.typed = vim.places.typed;
+                vim.places = places;
+            }
         }
     }
 
@@ -311,6 +324,7 @@ impl Model {
         c.folded = false;
         let rows = c.rows;
         let head = self.viewer_buffer(pane).map(|b| vim_edit::first_non_blank(b, rows[0] as usize));
+        self.vim_goes(pane, head);
         let Some(view) = self.viewers.get_mut(&pane) else { return };
         // What was typed of another command is not its first key.
         view.drop_typed();
@@ -318,9 +332,6 @@ impl Model {
             (Some(caret), Some(head)) => {
                 *caret = Caret::at(head);
                 view.select = None;
-                if let Some(vim) = view.vim.as_mut() {
-                    vim.mode = Mode::Normal;
-                }
             }
             _ => view.select = Some(rows),
         }
@@ -678,6 +689,14 @@ mod tests {
             let view = &m.viewers[&pane];
             assert!(view.top <= 35 && 35 < view.top + 10, "from {away}: {}", view.top);
         }
+        // The same in the editor.
+        act(&mut m, pane, 1, ThreadAct::Tall);
+        for key in ["x", "h"] {
+            m.update(scrolled(0));
+            keys(&mut m, key);
+            let view = &m.viewers[&pane];
+            assert!(view.top <= 35 && 35 < view.top + 10, "by {key}: {}", view.top);
+        }
     }
 
     #[test]
@@ -689,6 +708,61 @@ mod tests {
             m.update(close);
             assert_eq!((m.viewers[&pane].select, m.space_discarded().map(|gone| gone.count)), (None, Some(1)));
         }
+    }
+
+    /// ⌃G on a comment: its words in the editor, back in its field by ⌃G or ⌘S, where ↵ keeps them.
+    #[test]
+    fn a_comment_is_typed_in_the_editor_and_kept_from_its_field() {
+        use crate::caret::Input;
+        use crate::model::editor::DRAFT;
+        let (mut m, pane) = diff(&[[2, 2]]);
+        let typed = |m: &mut Model, text: &str| {
+            m.update(Action::ViewerInput { input: Input::Paste { text: text.into() }, at: 1 })
+        };
+        let field = |m: &Model| m.field().map(|(_, field)| field.text().to_string());
+        keys(&mut m, "] n r");
+        m.update(Action::FieldEdit { edit: Edit::Insert("one".into()) });
+        for back in ["ctrl-g", "cmd-s"] {
+            act(&mut m, pane, 1, ThreadAct::Tall);
+            assert_eq!((m.keyboard_editor(), field(&m), m.editor_shown()), (Some(DRAFT), None, false));
+            // A click in it, and who sees it: it stays open.
+            act(&mut m, pane, 1, ThreadAct::To(Audience::Me));
+            typed(&mut m, "\ntwo");
+            assert!(m.edits_comment());
+            keys(&mut m, back);
+            assert!(m.editing.is_none() && m.viewer(DRAFT).is_none());
+            assert_eq!(m.typed_comment(pane).map(|typed| typed.tall), Some(false));
+        }
+        assert_eq!(field(&m).as_deref(), Some("one\ntwo\ntwo"));
+        // Never kept, nor the others sent, from the editor.
+        act(&mut m, pane, 1, ThreadAct::Tall);
+        assert!(!m.comments_send_takes());
+        m.update(Action::MarkSubmit);
+        assert_eq!((m.diff_comments[0].said.len(), m.edits_comment()), (1, false));
+        m.update(Action::MarkSubmit);
+        assert_eq!(m.diff_comments[0].said[1], "one\ntwo\ntwo");
+
+        // Left while typed there: its words go to the clipboard, and that is said.
+        keys(&mut m, "r");
+        act(&mut m, pane, 1, ThreadAct::Tall);
+        typed(&mut m, "kept");
+        let effects = m.update(Action::Thread { pane, thread: 1, act: ThreadAct::Focus });
+        assert!(effects.contains(&Effect::Clip { text: "kept".into() }), "{effects:?}");
+        assert!(m.editing.is_none() && m.editor_note().is_some_and(|note| note.contains("clipboard")));
+        assert_eq!(m.diff_comments[0].said.len(), 2);
+
+        // Its file closed under it: the same.
+        keys(&mut m, "r");
+        act(&mut m, pane, 1, ThreadAct::Tall);
+        typed(&mut m, "kept too");
+        // No client closes it.
+        let close = Action::Close { pane: Some(pane) };
+        assert!(m.update(close.sent_by(Origin::Socket)).is_empty() && m.edits_comment());
+        assert!(m.update(Action::CloseTab { index: None }.sent_by(Origin::Socket)).is_empty());
+        assert!(m.edits_comment());
+        let effects = m.update(Action::Close { pane: Some(pane) }.sent_by(Origin::System));
+        assert!(effects.contains(&Effect::Clip { text: "kept too".into() }), "{effects:?}");
+        assert!(m.editing.is_none() && m.viewer(DRAFT).is_none());
     }
 
     #[test]

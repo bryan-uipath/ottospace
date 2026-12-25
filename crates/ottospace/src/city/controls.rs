@@ -1,6 +1,8 @@
 //! What a city pane shows over its picture: its tools (follow, reset) in one corner, and a tour's
 //! offer, then its stops, in another.
 use super::*;
+// Controls, not the picture: the theme's, as their buttons are.
+use crate::look::rgb;
 use gpui::{ClickEvent, svg};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::tasks::Caller;

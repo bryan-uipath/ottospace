@@ -1,0 +1,18 @@
+# Several agents in the new-task box (`calls` flag, docs/ai/agents-call.md): `one`: a line of one tag;
+# `call`: two, the steps under the field and the cost under the row.
+{"env": {"OTTOSPACE_E2E_WEB": "1", "OTTOSPACE_FEATURES": "calls"}}
+{"write": "home/agents/bob.md", "text": "---\nrunner: claude\nmodel: opus\n---\n\nYou are bob. Measure first.\n", "first": true}
+{"write": "home/agents/alice.md", "text": "---\nrunner: claude\nmodel: opus\n---\n\nYou are alice. Doubt the obvious.\n", "first": true}
+{"write": "repos/app/README.md", "text": "app\n"}
+{"commit": "repos/app"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"until": "repos_bar.0"}
+{"cmd": "split", "kind": "empty"}
+{"cmd": "key", "keys": "cmd-n", "as": "user"}
+{"settle": 1500}
+{"cmd": "key", "keys": "@ b o b space w h y space i s space l o g i n space s l o w ? space f i x space i t space > a p p space", "as": "user"}
+{"settle": 1000}
+{"shot": "one"}
+{"cmd": "key", "keys": "@ a l i c e space", "as": "user"}
+{"settle": 1000}
+{"shot": "call"}

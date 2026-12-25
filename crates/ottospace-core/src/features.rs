@@ -44,11 +44,12 @@ pub enum Feature {
     SideRail,
     UsageLimits,
     Themes,
+    Calls,
     Apps,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 16] = [
+pub const ALL: [Feature; 17] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
@@ -64,6 +65,7 @@ pub const ALL: [Feature; 16] = [
     Feature::SideRail,
     Feature::UsageLimits,
     Feature::Themes,
+    Feature::Calls,
     Feature::Apps,
 ];
 
@@ -144,6 +146,7 @@ impl Feature {
             Feature::SideRail => "side_rail",
             Feature::UsageLimits => "usage_limits",
             Feature::Themes => "themes",
+            Feature::Calls => "calls",
             Feature::Apps => "apps",
         }
     }
@@ -156,7 +159,6 @@ impl Feature {
             | Feature::NativeEditing
             | Feature::WebDevtools
             | Feature::Workers
-            | Feature::GhostCursor
             | Feature::ChangeDots
             | Feature::WarmTarget
             | Feature::SessionSend
@@ -165,7 +167,9 @@ impl Feature {
             | Feature::SideRail
             | Feature::UsageLimits
             | Feature::Themes
+            | Feature::Calls
             | Feature::Apps => Stage::Experimental,
+            Feature::GhostCursor => Stage::Preview,
         }
     }
 
@@ -192,6 +196,7 @@ impl Feature {
             Feature::SideRail => "Side rail on a second display",
             Feature::UsageLimits => "Usage limits in the status bar",
             Feature::Themes => "Colour themes",
+            Feature::Calls => "Several agents on one task",
             Feature::Apps => "Apps",
         }
     }
@@ -223,7 +228,7 @@ impl Feature {
                 "Other machines paired with this Mac run its tasks; a %name tag picks one. Machines pairs a worker by its code and shows it online; a task tagged for it runs there, its approvals answered here. Unfinished: no Run here yet (design: docs/ai/remote-workers/plan.md)"
             }
             Feature::GhostCursor => {
-                "A cursor with the task's badge glides from the robot to what an agent clicked, typed into, keyed or scrolled on a web page, and marks it. A replay: never your pointer or keyboard (design: docs/ai/remote-workers/plan.md)"
+                "A cursor in the task's colour glides to what an agent clicked, typed into, keyed, scrolled, pressed or set in a web or app pane, and marks it, tagged with the agent's icon, the task's number and what it is doing. It waits there for the next act and fades after 4 s. A replay: never your pointer or keyboard (design: docs/ai/ghost-cursor.md)"
             }
             Feature::ChangeDots => {
                 "In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it"
@@ -232,7 +237,7 @@ impl Feature {
                 "A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md)"
             }
             Feature::SessionSend => {
-                "A task's agent drafts a message to another task's agent, or to a session, in the same repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md)"
+                "A task's agent drafts a message to another task's agent, or to a session, in any repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md)"
             }
             Feature::PrThreads => {
                 "A pull request's review threads on GitHub shown in its diffs, between the lines they are on, and its description as the first page of Review: read with gh while such a diff or its Review is open, every minute; a settled thread folded. Answering them is `pr_post` (design: docs/ai/editor/plan.md)"
@@ -241,13 +246,16 @@ impl Feature {
                 "With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md)"
             }
             Feature::SideRail => {
-                "With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps), your pinned apps (`rail_apps`; right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md)"
+                "With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map), your pinned apps (`rail_apps`; right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md)"
             }
             Feature::UsageLimits => {
                 "The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md)"
             }
             Feature::Themes => {
-                "The `theme` setting changes the app's colours: Dark Modern, Dracula, an installed VS Code theme or a theme's file, dark ones only, switched as the settings are saved. What a colour means stays the same (design: docs/ai/theming.md)"
+                "The `theme` setting changes the app's colours: ottospace light, Dark Modern, Dracula, GitHub Light, an installed VS Code theme or a theme's file, dark or light, switched as the settings are saved. What a colour means stays the same (design: docs/ai/theming.md)"
+            }
+            Feature::Calls => {
+                "Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md)"
             }
             Feature::Apps => {
                 "Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Made there from a sentence or an HTML file, and changed in the pane (design: docs/ai/apps/plan.md)"
@@ -277,6 +285,7 @@ impl Feature {
             Feature::SideRail => "feature off: side_rail",
             Feature::UsageLimits => "feature off: usage_limits",
             Feature::Themes => "feature off: themes",
+            Feature::Calls => "feature off: calls",
             Feature::Apps => "feature off: apps",
         }
     }
@@ -404,7 +413,6 @@ mod tests {
             Feature::NativeEditing,
             Feature::WebDevtools,
             Feature::Workers,
-            Feature::GhostCursor,
             Feature::ChangeDots,
             Feature::WarmTarget,
             Feature::SessionSend,
@@ -413,6 +421,7 @@ mod tests {
             Feature::SideRail,
             Feature::UsageLimits,
             Feature::Themes,
+            Feature::Calls,
             Feature::Apps,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
@@ -425,6 +434,9 @@ mod tests {
             Features::from_settings(&set(&[("whisper", true)])),
             Features::default().with(Feature::Whisper, true)
         );
+        // A preview flag: on unnamed, off when the settings say so.
+        assert!(Features::from_settings(&set(&[])).on(Feature::GhostCursor));
+        assert!(!Features::from_settings(&set(&[("ghost_cursor", false)])).on(Feature::GhostCursor));
         assert_eq!(
             Features::all().with(Feature::Whisper, false),
             Features(vec![
@@ -442,7 +454,8 @@ mod tests {
                 Feature::SideRail,
                 Feature::UsageLimits,
                 Feature::Themes,
-                Feature::Apps
+                Feature::Calls,
+                Feature::Apps,
             ])
         );
         assert_eq!(
@@ -453,7 +466,6 @@ mod tests {
                 .with(Feature::NativeEditing, true)
                 .with(Feature::WebDevtools, true)
                 .with(Feature::Workers, true)
-                .with(Feature::GhostCursor, true)
                 .with(Feature::ChangeDots, true)
                 .with(Feature::WarmTarget, true)
                 .with(Feature::SessionSend, true)
@@ -462,10 +474,11 @@ mod tests {
                 .with(Feature::SideRail, true)
                 .with(Feature::UsageLimits, true)
                 .with(Feature::Themes, true)
+                .with(Feature::Calls, true)
                 .with(Feature::Apps, true),
             Features::all()
         );
-        let list = " apps,themes,usage_limits,side_rail,pr_post,pr_threads,session_send,warm_target,change_dots,ghost_cursor,workers,web_devtools,native_editing,remote,whisper,side_questions ";
+        let list = " apps,calls,themes,usage_limits,side_rail,pr_post,pr_threads,session_send,warm_target,change_dots,ghost_cursor,workers,web_devtools,native_editing,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -509,7 +522,7 @@ mod tests {
                     ("native_editing", false),
                     ("web_devtools", false),
                     ("workers", false),
-                    ("ghost_cursor", false),
+                    ("ghost_cursor", true),
                     ("change_dots", false),
                     ("warm_target", false),
                     ("session_send", false),
@@ -518,6 +531,7 @@ mod tests {
                     ("side_rail", false),
                     ("usage_limits", false),
                     ("themes", false),
+                    ("calls", false),
                     ("apps", false)
                 ]
             );
@@ -533,7 +547,17 @@ mod tests {
             m.update(crate::model::Action::FieldEdit { edit: crate::edit::Edit::Insert("whisper".into()) });
             let effects = m.update(Action::PaletteChoose { index: None });
             assert_eq!(effects, [Effect::SaveFeature { feature: Feature::Whisper, on: true }]);
-            assert!(m.palette.is_none());
+            // It stays open on its row, which says On once the shell has written it; again: off.
+            m.update(set(Features::default().with(Feature::Whisper, true)));
+            let row = |m: &Model| m.palette.as_ref().and_then(|p| Some(p.feature_matches().get(p.selected)?.on));
+            assert_eq!(row(&m), Some(true));
+            let effects = m.update(Action::PaletteChoose { index: None });
+            assert_eq!(effects, [Effect::SaveFeature { feature: Feature::Whisper, on: false }]);
+            // A click highlights the row it turns: space after it turns that one again.
+            m.update(Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
+            m.update(Action::FieldEdit { edit: crate::edit::Edit::Delete { to: crate::edit::Motion::Start } });
+            let clicked = m.update(Action::PaletteChoose { index: Some(3) });
+            assert_eq!(clicked, m.update(Action::PaletteChoose { index: None }));
         }
     }
 
@@ -543,7 +567,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits, themes, apps"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits, themes, calls, apps"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

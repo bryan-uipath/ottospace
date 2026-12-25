@@ -169,8 +169,70 @@ concept too". Yes to both, once nothing stands on them:
 - Stays: accessibility reads and presses, capture, displays, selectors, `ottospace rescue` while any
   window parked by an older build may exist.
 
+## Review on the second display
+
+Bryan, 2026-12-24: "using that second-screen real estate to review code changes". The mock:
+[review.html](review.html). One design: the code backdrop's city becomes a map over the file list, the
+diff beside them, in one column as ottospace's own diffs.
+
+| PR | What | State |
+|---|---|---|
+| 1. Reading | A changed file or lit building opens its diff there. The map has ✕ (hide) and Expand; hidden, a City button beside Tree and List brings it back. Tree first. Both remembered | Building |
+| 2. Keys and the beam | `j`/`k`, Space (read, next), `t`, Esc; "changed since you read it"; held when the workspace changes, with Switch or Stay; the beam from the building to its diff | Next |
+| 3. Comments and threads | A line's comment to its agent or the pull request; replies; resolve | |
+| 4. Sign off | Submit from there: Comment, Approve or Request changes, with a note on the whole change | |
+
+- **The camera follows the file** (PR 2): the city turns and moves, eased, so the file's building stands
+  clear and near the diff's edge, and the beam crosses nothing. At once under Reduce Motion. The user's own
+  turn of the city wins until the next file.
+- **The diff is the rail's own** (`model/rail_review.rs`), no pane's: ottospace's window is as it was. It reads,
+  folds and draws as a pane's does. White space is always shown (`gw` is for panes).
+- **The rail's change is the branch's committed one**, from its base: uncommitted work is not in it yet.
+- **Sign off needs new core rules**: `pr_post` submits as `COMMENT` alone, with no words of its own. A verdict
+  and a note join `Submission`; the question before it says both. On the user's own pull request only Comment
+  (GitHub refuses the rest). New commits since it was read: refused, as today. Never an agent's act.
+
+### Its moments
+
+By [small-wins](../small-wins/plan.md)'s rules: each marks something the user just did, under a second, over a
+screen already live; the commoner, the smaller. Each comes with the PR that brings its act.
+
+| The user | What plays | PR |
+|---|---|---|
+| Marks a file read | Its tick draws; its building turns from its change's colour to lit cyan | 2 |
+| Reads a folder's last file | The folder's row folds with a ✓, its district's edge glows once | 2 |
+| Reads the last file | A sweep of light across the city from that building; the foot offers Sign off | 2 |
+| Comments on a line | The comment lands on its line, and a spark runs up the beam: a pin stands on the building | 3 |
+| Resolves a thread | It folds into a ✓, its pin goes out | 3 |
+| Signs off, once GitHub has it | Done's ✓ and confetti, the city lit in the verdict's colour; an approval the brightest | 4 |
+
+The map is the progress: how much is read is how much of it is lit, so there is no score or streak.
+
 ## Decided
 
 1. Up to four pinned icons, then the grid.
 2. On a swap, apps the rail placed stay.
 3. A city pane can still be opened by hand.
+
+### After trying the first slice (Bryan, 2026-12-24)
+
+"the overall ia for the diff though is great, i love the experience for when i have a worktree and want to look at results".
+
+Built with it: the city rises as the backdrop opens and glides into the map and back (its picture never stretched); a clicked
+file's old diff fades while the new one is read, code rains if that takes over 280 ms, and the next file and the one under the
+pointer are read ahead; the mountain line behind the city; square edges and a deeper shadow beside the rail.
+
+Next, each a pull request, in this order:
+
+1. **Faster and steadier.** The rail's city is a picture copied each frame: put it on the live layer the main window's has. The
+   mountain line's foot follows the whole city's fit, which changes with each turn: hold it still.
+2. **Another base** (stacked pull requests): the Changes section's `vs … ▾` menu in the files' head: this one alone, with each
+   parent, the whole stack, the last commit. The diffs, ticks and lit buildings follow it.
+3. **Everything at once, on main**: the city of a repository's main checkout with every agent's icon on it, whatever worktree it
+   works in, and any open pull request laid over it.
+4. **What the change touches**: arcs from a changed file to those that use it. By files changed together (one `git log`, any
+   language) or by who names its symbols (truer, a parser a language): to be chosen.
+5. **Colours that tell files apart.** Hot spots mark a file from 10 commits on, a fixed count: in a busy repository most of the
+   big ones. Mark the top tenth of the repository's files instead.
+
+Two cities, one in each window, stay: nothing better to show in the empty tab was found.

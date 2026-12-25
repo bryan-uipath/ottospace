@@ -6,6 +6,7 @@ use super::{Effect, Model, PaneId};
 use crate::buffer::Buffer;
 use crate::caret::{self, Caret, Pointer};
 use crate::viewer::{Read, Shows, Viewer};
+use std::borrow::Cow;
 
 /// A view the caret goes in: code or text read as lines, not a diff, not markdown drawn.
 pub(super) fn takes_caret(view: &Viewer) -> bool {
@@ -23,6 +24,12 @@ impl Model {
         self.doc(pane).map(|doc| &doc.buffer)
     }
 
+    /// The most columns in a row of viewer `pane`'s, `u32::MAX` as many as fit; `None`: its lines do not
+    /// wrap. A message's always do.
+    pub fn viewer_columns(&self, pane: PaneId) -> Option<u32> {
+        if pane == super::editor::DRAFT { Some(u32::MAX) } else { self.wrap.columns() }
+    }
+
     /// The line viewer `pane`'s numbers count from (`editor.relative_numbers`): its caret's, from 0.
     pub fn viewer_counts_from(&self, pane: PaneId) -> Option<usize> {
         let caret = self.viewer(pane).filter(|_| self.relative_numbers)?.caret.as_ref()?;
@@ -30,11 +37,27 @@ impl Model {
     }
 
     /// What ⌘C copies: the focused viewer's selection, while not empty.
-    pub fn viewer_copy(&self) -> Option<(PaneId, &str)> {
+    /// Of several cursors', a line each.
+    pub fn viewer_copy(&self) -> Option<(PaneId, Cow<'_, str>)> {
         let id = self.keyboard_viewer()?;
-        let range = self.viewer_selection(id)?;
-        let text = self.doc(id)?.buffer.text().get(range)?;
-        (!text.is_empty()).then_some((id, text))
+        let buffer = &self.doc(id)?.buffer;
+        let lines = self.viewer_mode(id) == Some(crate::vim_edit::Mode::VisualLine);
+        let mut ranges: Vec<_> = (self.viewer_others(id).into_iter())
+            .map(|(caret, visual)| visual.map_or_else(|| caret.selection(), |(range, _)| range))
+            .chain([self.viewer_selection(id)?])
+            .filter(|range| !range.is_empty())
+            .collect();
+        ranges.sort_by_key(|range| range.start);
+        if let [range] = &ranges[..] {
+            return Some((id, buffer.text().get(range.clone())?.into()));
+        }
+        let took = |range: std::ops::Range<usize>| {
+            // Lines whole have their breaks.
+            let lines = lines || buffer.text()[range.clone()].ends_with('\n');
+            crate::vim_op::taken(buffer, &crate::vim_op::Region { range, lines })
+        };
+        let took: Vec<_> = ranges.into_iter().map(took).collect();
+        Some((id, super::cursors::joined(&took).text.into())).filter(|(_, text): &(_, Cow<str>)| !text.is_empty())
     }
 
     /// The comment foot shows in viewer `id`: a selection or a comment where its keys work (not
@@ -43,7 +66,9 @@ impl Model {
         let typing = matches!(&self.mark_input, Some(crate::marks::MarkInput::Comment { pane, .. }) if *pane == id);
         let review = self.posting.is_some() || self.review_drafts().is_some();
         let tray = review || !self.space_comments().is_empty() || self.space_discarded().is_some();
+        // A message takes no comment.
         !typing
+            && id != super::editor::DRAFT
             && self
                 .viewer(id)
                 .is_some_and(|view| view.selectable() && ((view.select.is_some() && view.thread.is_none()) || tray))
@@ -63,31 +88,62 @@ impl Model {
     /// True if `key` is the caret's in `view`: an arrow's move, ⌘A, Esc over a selection.
     pub(super) fn caret_takes(view: &Viewer, key: &str) -> bool {
         view.caret.as_ref().is_some_and(|c| {
-            caret::key_move(key).is_some() || key == "cmd-a" || (key == "escape" && c.anchor != c.head)
+            caret::key_move(key).is_some()
+                || key == "cmd-a"
+                || (key == "escape" && (c.anchor != c.head || !view.cursors.is_empty()))
         })
     }
 
-    /// The caret's key in viewer `id`, if it is one: moved, and the view follows it.
+    /// The caret's key in viewer `id`, if it is one: at each cursor; ⌥⇧↓ ⌥⇧↑ make one more, Esc
+    /// leaves one.
     pub(super) fn caret_key(&mut self, id: PaneId, key: &str, effects: &mut Vec<Effect>) -> bool {
+        let Some(view) = self.viewers.get_mut(&id).filter(|view| Self::caret_takes(view, key)) else { return false };
+        if let Some(below) = super::cursors::adds(key) {
+            self.cursor_beside(id, below, effects);
+        } else if key == "escape" && !view.cursors.is_empty() {
+            view.cursors.others.clear();
+            self.caret_key_one(id, key, effects);
+        } else {
+            self.at_each(id, effects, |m, _, effects| m.caret_key_one(id, key, effects));
+        }
+        true
+    }
+
+    fn caret_key_one(&mut self, id: PaneId, key: &str, effects: &mut Vec<Effect>) {
         let clear = self.viewer_clear(id);
-        let Some((view, doc)) = self.view_doc(id) else { return false };
+        let Some((view, doc)) = self.view_doc(id) else { return };
         doc.after = None;
         let buffer = &doc.buffer;
-        if !Self::caret_takes(view, key) {
-            return false;
-        }
-        let Some(was) = view.caret.clone() else { return false };
+        let Some(was) = view.caret.clone() else { return };
         if let Some(vim) = view.vim.as_mut() {
             vim.clear();
         }
         let visual = view.vim.as_ref().is_some_and(|vim| vim.mode.visual());
         let mut now = match caret::key_move(key) {
             // In Visual every move grows the selection.
+            // A wrapped line's rows are gone through one by one.
+            Some((to @ (caret::Move::Up | caret::Move::Down), extend))
+                if let Some((head, goal)) = view.wraps.stepped(
+                    buffer,
+                    was.head,
+                    was.goal,
+                    if to == caret::Move::Down { 1 } else { -1 },
+                    buffer.lines() - 1,
+                ) =>
+            {
+                Caret::span(if extend || visual { was.anchor } else { head }, head, Some(goal))
+            }
             Some((to, extend)) => was.moved(buffer, to, extend || visual),
             None if key == "cmd-a" => Caret::all(buffer),
             // Esc: the selection collapses to the caret.
             None => Caret::at(was.head),
         };
+        // A block is no more: every line.
+        if let Some(vim) = view.vim.as_mut().filter(|vim| vim.mode == crate::vim_edit::Mode::VisualBlock)
+            && key == "cmd-a"
+        {
+            vim.mode = crate::vim_edit::Mode::VisualLine;
+        }
         // ⇧→ from Normal: Visual, as many characters (⇧→ on `f`: `f` alone); ⌘A: every line.
         if let Some(vim) = view.vim.as_mut().filter(|vim| vim.mode == crate::vim_edit::Mode::Normal)
             && now.anchor != now.head
@@ -95,18 +151,30 @@ impl Model {
             now = crate::vim_edit::inclusive(buffer, &now);
             vim.mode = if key == "cmd-a" { crate::vim_edit::Mode::VisualLine } else { crate::vim_edit::Mode::Visual };
         }
-        let line = buffer.line_of(now.head) as u32;
         // A count typed before it is dropped, as another key would.
         (view.caret, view.pending) = (Some(now), Default::default());
         // The caret's line on show.
-        if let Some(top) = view.follow_to_end(line, buffer.lines() as u32 - 1, clear) {
+        if let Some(top) = view.follow_caret(buffer, clear) {
             effects.push(Effect::ViewerScroll { pane: id, top });
         }
-        true
     }
 
     /// The pointer over viewer `pane`'s `line` at byte `column` of it.
-    pub(super) fn viewer_point(&mut self, pane: PaneId, line: u32, column: u32, pointer: Pointer) {
+    pub(super) fn viewer_point(
+        &mut self,
+        pane: PaneId,
+        line: u32,
+        column: u32,
+        pointer: Pointer,
+        effects: &mut Vec<Effect>,
+    ) {
+        // ⇧-click, and a drag from it: a block's corner.
+        if matches!(pointer, Pointer::Down { shift: true, .. } | Pointer::Drag | Pointer::Up)
+            && let Some(was) = self.block_alone(pane)
+        {
+            self.viewer_point(pane, line, column, pointer, effects);
+            return self.block_spread(pane, Some(was), false, effects);
+        }
         let Some((view, doc)) = self.view_doc(pane) else { return };
         doc.after = None;
         let (Some(was), buffer) = (&view.caret, &doc.buffer) else { return };
@@ -123,14 +191,28 @@ impl Model {
         // Past the line's end: its end; past the last line: the last.
         let line = (line as usize).min(buffer.lines() - 1);
         let at = buffer.line_start(line) + (column as usize).min(buffer.line(line).len());
+        if matches!(pointer, Pointer::Down { shift: false, .. }) {
+            view.cursors.others.clear();
+        }
+        // Past the line's end, as many columns past it.
+        let past = (column as usize).saturating_sub(buffer.line(line).len());
+        let on = || [line, caret::column(buffer, buffer.snap(at)) + past];
         let mut now = match pointer {
             Pointer::Down { clicks, shift } => was.click(buffer, at, clicks, shift),
             Pointer::Drag => was.dragged(buffer, at),
             Pointer::Up => was.released(),
+            Pointer::Another => {
+                (view.cursors.pressed, view.cursors.dragged) = (Some(on()), false);
+                return self.cursor_turn(pane, at);
+            }
+            Pointer::Column => {
+                let on = on();
+                return self.cursor_column(pane, on, effects);
+            }
         };
         // Out of Insert a new selection (a drag, a double click) is Visual's, as many characters.
         let fresh = matches!(pointer, Pointer::Drag | Pointer::Down { shift: false, .. });
-        if let Some(vim) = view.vim.as_mut().filter(|vim| vim.mode != crate::vim_edit::Mode::Insert)
+        if let Some(vim) = view.vim.as_mut().filter(|vim| !vim.mode.types())
             && fresh
             && now.anchor != now.head
         {
@@ -150,11 +232,13 @@ impl Model {
                 view.caret.get_or_insert_default();
             } else {
                 view.caret = None;
+                view.cursors.others.clear();
             }
         }
         let viewers = &self.viewers;
-        self.buffers
-            .retain(|file, _| viewers.values().any(|view| view.file.as_ref() == Some(file) && view.caret.is_some()));
+        self.buffers.retain(|file, doc| {
+            doc.owed() || viewers.values().any(|view| view.file.as_ref() == Some(file) && view.caret.is_some())
+        });
         for view in self.viewers.values_mut() {
             let doc = view.file.as_ref().and_then(|file| self.buffers.get(file));
             if doc.is_none() {
@@ -218,13 +302,13 @@ mod tests {
         assert!(m.viewer_takes("shift-right") && m.viewer_takes("cmd-a") && !m.viewer_takes("escape"));
         keys(&mut m, &["alt-right", "shift-alt-right"]);
         assert_eq!(at(&m, id), Some((2, 7)));
-        assert_eq!(m.viewer_copy(), Some((id, " main")));
+        assert_eq!(m.viewer_copy(), Some((id, " main".into())));
         // Esc collapses it; ⌃D scrolls, the caret with it at its column; `j` is a letter, typed.
         assert!(m.viewer_takes("escape") && !m.viewer_takes("j"));
         keys(&mut m, &["escape", "ctrl-d"]);
         assert_eq!((at(&m, id), m.viewer(id).map(|v| v.top)), (Some((19, 19)), Some(1)));
         keys(&mut m, &["cmd-a"]);
-        assert_eq!((at(&m, id), m.viewer_copy()), (Some((0, TEXT.len())), Some((id, TEXT))));
+        assert_eq!((at(&m, id), m.viewer_copy()), (Some((0, TEXT.len())), Some((id, TEXT.into()))));
         // Only text and code, never a diff or markdown drawn; a client may not hand the text.
         let refused =
             Action::ViewerText { pane: id, path: PATH.into(), file: PATH.into(), text: Arc::from(""), stamp: None };
@@ -485,7 +569,103 @@ mod tests {
         point(&mut m, 9, 0, Pointer::Down { clicks: 1, shift: false });
         assert_eq!(at(&m, id), Some((TEXT.len(), TEXT.len())));
         point(&mut m, 0, 4, Pointer::Down { clicks: 2, shift: false });
-        assert_eq!(m.viewer_copy(), Some((id, "main")));
+        assert_eq!(m.viewer_copy(), Some((id, "main".into())));
+    }
+
+    /// Lines of three rows with comments between them: every row move and page ends with the caret on show,
+    /// and a page of 20 rows takes it 20, whatever is among them.
+    #[test]
+    fn the_caret_goes_by_rows_past_wrapped_lines_and_insets() {
+        let long = "one two three four\n".repeat(60);
+        let (mut m, id) = opened(60);
+        text(&mut m, id, &long);
+        m.update(Action::ViewerScrolled { pane: id, top: 0, most: 41, page: 20 }.sent_by(Origin::System));
+        let wrap = |line| crate::wraps::Wrap { line, starts: vec![8, 14], indent: 2 };
+        let wraps = (0..60).step_by(2).map(wrap).collect();
+        let sent = m.update(Action::ViewerWraps { pane: id, wraps, size: None, edited: false }.sent_by(Origin::System));
+        assert_eq!((sent, m.viewer(id).and_then(|v| v.most)), (vec![], Some(41 + 60)));
+        let insets = [4, 11].map(|after| crate::insets::Inset { id: after, after, rows: 4 }).to_vec();
+        m.update(Action::ViewerInsets { pane: id, insets }.sent_by(Origin::System));
+        let row = |m: &Model| {
+            let (view, buffer) = (m.viewer(id).unwrap(), m.viewer_buffer(id).unwrap());
+            let at = view.caret_row(buffer, view.caret.as_ref().unwrap().head);
+            assert!(view.top <= at && at < view.top + view.page, "row {at}, top {}", view.top);
+            at
+        };
+        let steps = ["down"; 40].into_iter().chain(["pageup", "pagedown", "ctrl-d", "ctrl-u"]).chain(["up"; 45]);
+        for key in steps {
+            let was = row(&m);
+            keys(&mut m, &[key]);
+            assert!(if key.contains("up") || key == "ctrl-u" { row(&m) <= was } else { row(&m) > was }, "{key}");
+        }
+        assert_eq!(row(&m), 0);
+        // From row 0: 20 is in the first comment's rows or a line's, near enough either way.
+        keys(&mut m, &["pagedown"]);
+        assert!((16..=24).contains(&row(&m)), "{}", row(&m));
+    }
+
+    #[test]
+    fn a_wrapped_view_moves_only_for_its_own_keys_and_keeps_its_text() {
+        let long = format!("{}\n", "abcdefgh".repeat(10)).repeat(40);
+        let (mut m, id) = opened(40);
+        text(&mut m, id, &long);
+        let wraps = |m: &mut Model, by: usize, edited| {
+            let starts: Vec<u32> = (by..80).step_by(by).map(|at| at as u32).collect();
+            let wraps = (0..40).map(|line| crate::wraps::Wrap { line, starts: starts.clone(), indent: 0 }).collect();
+            m.update(Action::ViewerWraps { pane: id, wraps, size: None, edited }.sent_by(Origin::System))
+        };
+        let scrolled = |m: &mut Model, top| {
+            let most = m.viewer(id).and_then(|v| v.most).unwrap_or(400);
+            m.update(Action::ViewerScrolled { pane: id, top, most, page: 20 }.sent_by(Origin::System));
+        };
+        let top = |m: &Model| m.viewer(id).map(|v| v.top);
+        scrolled(&mut m, 0);
+        wraps(&mut m, 8, false);
+        // ↵ at its first line's start: that line's rows are under the caret, so the view stays.
+        assert_eq!((keys(&mut m, &["enter"]), top(&m)), (vec![], Some(0)));
+        assert_eq!((wraps(&mut m, 8, true), top(&m)), (vec![], Some(0)));
+        // The byte at the top stays there, twice as wide: row 6 of line 5, byte 48, is on row 3.
+        scrolled(&mut m, 56);
+        wraps(&mut m, 16, false);
+        assert_eq!(top(&m), Some(5 * 5 + 3));
+        // Its caret on the last row, and typed in elsewhere: no move.
+        scrolled(&mut m, 0);
+        keys(&mut m, &["cmd-up"]);
+        (0..17).for_each(|_| drop(keys(&mut m, &["down"])));
+        let was = top(&m);
+        m.update(Action::Split { axis: crate::layout::Axis::Right, kind: crate::Kind::Terminal });
+        assert_eq!(m.keyboard_viewer(), None);
+        assert_eq!((wraps(&mut m, 8, true), top(&m).map(|top| top / 10)), (vec![], was.map(|top| top / 10)));
+    }
+
+    #[test]
+    fn pages_go_through_a_comment_taller_than_the_view() {
+        let (mut m, id) = opened(60);
+        text(&mut m, id, &"one two three\n".repeat(60));
+        m.update(Action::ViewerScrolled { pane: id, top: 0, most: 40, page: 20 }.sent_by(Origin::System));
+        let wraps = vec![crate::wraps::Wrap { line: 50, starts: vec![4], indent: 0 }];
+        m.update(Action::ViewerWraps { pane: id, wraps, size: None, edited: false }.sent_by(Origin::System));
+        let insets = vec![crate::insets::Inset { id: 1, after: 19, rows: 60 }];
+        m.update(Action::ViewerInsets { pane: id, insets }.sent_by(Origin::System));
+        let mut last = 0;
+        for _ in 0..4 {
+            keys(&mut m, &["pagedown"]);
+            let top = m.viewer(id).unwrap().top;
+            assert!(top > last, "stuck at {top}");
+            last = top;
+        }
+    }
+
+    #[test]
+    fn lines_wrap_at_the_edge_at_a_column_or_not_by_the_setting() {
+        let (mut m, id) = opened(3);
+        assert_eq!(m.viewer_columns(id), Some(u32::MAX));
+        for (set, columns) in [("false", None), ("100", Some(100)), ("3", Some(20)), ("true", Some(u32::MAX))] {
+            let text = format!(r#"{{"editor": {{"wrap": {set}}}}}"#);
+            m.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
+            assert_eq!(m.viewer_columns(id), columns, "{set}");
+            assert_eq!(m.viewer_columns(crate::model::editor::DRAFT), Some(u32::MAX), "a message always");
+        }
     }
 
     #[test]

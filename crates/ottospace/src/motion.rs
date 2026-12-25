@@ -164,6 +164,11 @@ pub(crate) struct Slide {
 }
 
 impl Slide {
+    /// In already, at rest.
+    pub(crate) fn rested(ms: f32) -> Self {
+        Self { from: ms, since: None, opening: true }
+    }
+
     /// Whether it is in, or on its way in.
     pub(crate) fn open(&self) -> bool {
         self.opening

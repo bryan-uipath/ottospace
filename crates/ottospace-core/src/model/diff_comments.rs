@@ -740,9 +740,9 @@ impl Model {
         to.task().is_some() && !self.on_worker(to)
     }
 
-    /// ⌘↵ is Send's: a viewer has the keyboard, and the workspace has comments.
+    /// ⌘↵ is Send's: a viewer has the keyboard, and the workspace has comments. Not while one is typed.
     pub fn comments_send_takes(&self) -> bool {
-        self.keyboard_viewer().is_some() && !self.space_comments().is_empty()
+        self.keyboard_viewer().is_some() && !self.edits_comment() && !self.space_comments().is_empty()
     }
 
     /// Send goes to an agent (else the new-task box): what the tray's button says.
@@ -950,7 +950,7 @@ impl Model {
     }
 
     /// A gone workspace's comments go with it; a comment's field with its pane's selection.
-    pub(super) fn settle_diff_comments(&mut self) {
+    pub(super) fn settle_diff_comments(&mut self, effects: &mut Vec<Effect>) {
         for view in self.viewers.values_mut() {
             let rows = view.rows();
             if !view.selectable() || view.select.is_some_and(|[a, b]| a.max(b) >= rows) {
@@ -962,6 +962,7 @@ impl Model {
         {
             self.mark_input = None;
         }
+        self.settle_editor(effects);
         // An editor's lines are picked for the comment being typed alone.
         let typing = self.mark_input.as_ref().and_then(|input| match input {
             MarkInput::Comment { pane, .. } => Some(*pane),

@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, Bounds, Context, Pixels, Window, div, hsla, prelude::*, px};
+use gpui::{AnyElement, Bounds, Context, Pixels, Window, div, prelude::*, px};
 use ottospace_core::motion::{Anim, Why};
 use ottospace_core::{fly, theme};
 
@@ -90,7 +90,7 @@ impl Workspace {
         if self.model.compose_centred() {
             self.fly.now = None;
             let width = WIDTH.min(w - crate::RAIL - self.drawer_rail_width() - 2. * MARGIN).max(200.);
-            let dim = div().absolute().size_full().bg(hsla(0., 0., 0., DIM));
+            let dim = div().absolute().size_full().bg(crate::look::veil().opacity(DIM));
             // Centred over the panes, a little below the middle's top: near where the eye rests.
             let place = div().absolute().top(px(crate::TOP_BAR)).bottom_0().flex().justify_center().items_start();
             let place = place.left(px(crate::RAIL)).right(px(self.drawer_rail_width()));
@@ -191,7 +191,7 @@ impl Workspace {
             .text_size(px(14.))
             .text_color(rgb(theme::TEXT))
             .child(flying.line.clone());
-        let dim = div().absolute().size_full().bg(hsla(0., 0., 0., DIM * frame.dim));
+        let dim = div().absolute().size_full().bg(crate::look::veil().opacity(DIM * frame.dim));
         Some(div().absolute().size_full().child(dim).child(ghost).into_any_element())
     }
 }

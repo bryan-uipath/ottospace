@@ -1230,7 +1230,8 @@ impl Worker<'_> {
                 Ok(())
             });
         }
-        let driver = Driver::spawn(command, wire);
+        // Not `spawn`: it would lose the `pre_exec` above on macOS. No Chromium here, so a fork is safe.
+        let driver = Driver::spawn_std(command, wire);
         drop(mark);
         driver
     }

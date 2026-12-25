@@ -66,7 +66,8 @@ pub struct Unsaved {
 
 fn name(file: &str) -> String {
     use sha2::Digest;
-    format!("{:x}.json", sha2::Sha256::digest(file.as_bytes()))
+    let hex: String = sha2::Sha256::digest(file.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+    format!("{hex}.json")
 }
 
 impl Unsaved {
@@ -296,6 +297,12 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         Vec::new()
+    }
+
+    /// `printf /w/a.rs | shasum -a 256`: another name, and text already on disk is not found.
+    #[test]
+    fn a_files_name_there_never_changes() {
+        assert_eq!(name("/w/a.rs"), "776b148d54585b33043d162ee501dacc23df904f6d083ce696bde95d61a4acbf.json");
     }
 
     #[test]

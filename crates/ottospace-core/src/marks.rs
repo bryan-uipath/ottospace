@@ -1553,6 +1553,10 @@ impl Model {
 
     /// ↵: keeps the typed name.
     pub(crate) fn mark_submit(&mut self, effects: &mut Vec<Effect>) {
+        // A comment's words only come back from the editor: the next ↵ keeps them.
+        if self.edits_comment() {
+            return self.editor_done(effects);
+        }
         match &self.mark_input {
             Some(MarkInput::Rename { mark, text }) => {
                 let (mark, text) = (*mark, text.text().to_string());

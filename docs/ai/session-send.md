@@ -53,8 +53,8 @@ session_drafts {}
   for the person (unlike `task_decision`): A goes on working.
 - `session_drafts` (read-only, its pass alone): A's own drafts, each `draft`, `to`, `status`, time.
   Never another task's, never the words.
-- Refused: no live task pass; the target is A's own task; a target in another repository (either
-  form); more than 3 drafts pending from A, or 12 pending and queued.
+- Refused: no live task pass; the target is A's own task; no such task or session; more than 3
+  drafts pending from A, or 12 pending and queued.
 
 Statuses: `pending` (waiting for the person), `declined`, `expired`, `queued` (approved, in B's
 queue), `delivered` (written to B's agent), `failed` (approved, but its write failed or the person
@@ -162,7 +162,9 @@ Neither gate stands for the other: a call's tags approve no `session_send`, and 
    `session_send`, its own card. Every delivered message, a reply too, is wrapped in the
    `<from-agent>` fence naming the sending task; a reply also says which draft it answers
    (`in reply to task 12's message`), inside the fence.
-3. **Same repository only**, as `session_search`, for both target forms.
+3. **Any repository** (owner, 2026-12-25; was the same one only): a routine's run works in no
+   repository, yet has things to tell a task. The user's Send is the gate. `session_search` still reads
+   its own repository's sessions alone.
 4. **Expiry:** a pending draft expires when A's task ends or after 24 hours, its card gone; A
    sees it in `session_drafts`.
 
@@ -176,8 +178,8 @@ Not in this design: a standing "always send from A to B". It would be a separate
   `check` holds that no draft leaves `pending` for `queued` or `delivered` without a user decision.
 - Core: delivery by B's state, one test per row of the table; a held queue stays held; a full
   queue leaves the draft pending; a failed write marks it `failed`.
-- Core: a task target that follows a terminal session is Copy only; a task in another repository
-  is refused.
+- Core: a task target that follows a terminal session is Copy only; a task in another repository,
+  or none, is sent to as any.
 - E2E: two native tasks with the fake `claude`; ⌘J lands on A's draft's row; the user's Send makes B's
   next prompt carry the fence; Decline leaves B's transcript unchanged; a draft to a
   terminal session offers Copy and never writes to its pty.
