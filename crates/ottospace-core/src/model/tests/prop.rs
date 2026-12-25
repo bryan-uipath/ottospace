@@ -3711,7 +3711,21 @@ const MAKERS: &[Make] = &[
     |g| Action::SkillGroupFold { scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global } },
     |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(4)] },
     |g| Action::ProjectUnfold { path: g.project_path() },
-    |g| Action::PageOpen { page: crate::model::web::Page::Report { task: g.task() } },
+    |g| Action::PageOpen {
+        page: match g.rng.coin() {
+            true => crate::model::web::Page::Report { task: g.task() },
+            false => crate::model::web::Page::App { id: g.name(&["wheel", "notes", "draw"]) },
+        },
+    },
+    |g| {
+        // A few made-up apps, one sometimes twice or broken.
+        let app = |g: &mut Gen| crate::applets::App {
+            id: g.name(&["wheel", "notes", "draw", "Not One"]),
+            name: g.text(),
+            why: g.rng.coin().then(|| g.text()),
+        };
+        Action::SetApplets { on: g.rng.coin(), listed: (0..g.rng.below(4)).map(|_| app(g)).collect() }
+    },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
     |g| {
         let arm = |g: &mut Gen| crate::routines::Arm {
@@ -5699,7 +5713,7 @@ fn check(m: &Model) -> Result<(), String> {
     if let Some(confirm) = &m.confirm {
         let loses = match confirm.dismiss {
             Some(id) => m.call_runs(id),
-            // "Close <title>?" of a pane whose window or text is unsaved.
+            // "Close <title>? It has unsaved changes".
             None if let Some(pane) = confirm.edited => m.unsaved(pane),
             None if let Some(path) = &confirm.unlist => m.repos.iter().any(|r| r.path == *path),
             // "Delete this worktree?" of a listed linked worktree nothing is in.
@@ -10852,6 +10866,8 @@ fn code(sent: &Envelope) -> String {
         ("choice", "crate::caret::Choice"),
         ("report", "Report"),
         ("page", "crate::model::web::Page"),
+        // An app's `applets::App`, a struct whose name a pane's kind also has.
+        ("listed", "crate::applets"),
         ("end", "RendererEnd"),
         ("result", "crate::clone::Failure"),
         // A review's files: `review::File`, a struct whose name a pane's kind also has.
@@ -11814,6 +11830,34 @@ fn a_client_restores_no_tasks() {
         Action::TaskDismiss { id: 1 }.sent_by(Origin::User),
         Action::SpaceHideAsked { index: None, running: vec![running(2), running(4)] }.sent_by(Origin::User),
         restore_tasks("[]", 5).sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// Esc in the sidebar, opened over the new-task box, opened the closed conversation behind it with no pane
+/// (seed 140, with the apps' makers).
+#[test]
+fn esc_in_the_sidebar_opens_no_closed_conversation() {
+    let assign = Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] };
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign }.into(),
+        Action::TaskTalk { id: 1 }.into(),
+        Action::TalkStart.into(),
+        Action::TalkToggle.into(),
+        Action::FocusList.into(),
+        Action::LeaveList.into(),
+    ])
+    .unwrap();
+}
+
+/// A viewer's close asks about its unsaved text, which `check` did not know (seed 855, with the apps' makers).
+#[test]
+fn a_recovered_notes_close_asks_about_its_text() {
+    let file = "/raw/ideas/0.md";
+    replay(&[
+        Action::IdeaOpen { path: file.into(), stamp: Some([1, 0, 1]) }.into(),
+        Action::ViewerRecovered { file: file.into(), text: "x".into(), stamp: None }.sent_by(Origin::System),
+        Action::Close { pane: None }.into(),
     ])
     .unwrap();
 }

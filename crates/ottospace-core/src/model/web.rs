@@ -25,6 +25,8 @@ pub enum Page {
     Report { task: crate::tasks::TaskId },
     /// An HTML file an agent opened (`OpenPage`): its absolute path.
     File { path: String },
+    /// An app of the user's (`applets`), by its id: its folder's `index.html`.
+    App { id: String },
 }
 
 /// How large a page's picture (`picture`, pixels, painted at `scale`) is drawn in its place (points): it
@@ -484,10 +486,16 @@ impl Model {
     }
 
     /// `page` beside the focused pane, or the pane showing it focused. A report only while its run
-    /// has an HTML one.
+    /// has an HTML one; an app only while it is listed and opens.
     pub(crate) fn page_open(&mut self, page: Page, effects: &mut Vec<Effect>) {
-        let Page::Report { task } = &page else { return };
-        if self.tasks.get(*task).and_then(|t| t.report) != Some(crate::routines::Report::Html) {
+        let there = match &page {
+            Page::Report { task } => {
+                self.tasks.get(*task).and_then(|t| t.report) == Some(crate::routines::Report::Html)
+            }
+            Page::File { .. } => false,
+            Page::App { id } => self.applets.listed.iter().any(|app| app.id == *id && app.why.is_none()),
+        };
+        if !there {
             return;
         }
         // A pane takes the keyboard: the list and the rail give it up.
@@ -581,6 +589,7 @@ impl Model {
         let task = match page {
             Page::Report { task } => task,
             Page::File { path } => return path.rsplit('/').next().unwrap_or_default().to_string(),
+            Page::App { id } => return self.applets.name(id).to_string(),
         };
         let run = self.tasks.get(*task);
         let name = run.map(|t| t.routine.as_deref().map_or_else(|| t.title.clone(), crate::routines::shown));

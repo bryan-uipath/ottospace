@@ -436,7 +436,7 @@ osi 8 and older update from them. Never delete them.
 ## The site
 
 `site/` is the static site at <https://bryan-uipath.github.io/ottospace/>: `index.html` (the
-landing page), `docs.html` (quickstart and reference) and `shots/` (screenshots of a test
-instance with made-up data). The home page is built, its outputs committed: change `site-src/`, run
-`site-src/build.sh`, then its checks ([site-src/NOTES.md](site-src/NOTES.md)). README is the same pitch in Markdown:
+landing page), `docs.html` (quickstart and reference) and `shots/` (README's pictures of the
+site's demos, taken by `node site-src/check/readme.mjs`). The home page is built, its outputs committed: change `site-src/`, run
+`site-src/build.sh`, then its checks ([site-src/NOTES.md](site-src/NOTES.md)). README is the same page in Markdown, section by section:
 when a claim changes in one, change the other.

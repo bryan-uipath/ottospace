@@ -78,4 +78,7 @@ name. Speaking each CLI's protocol is `ottospace-agents`' job, one `Wire` per ru
 - `cargo e2e-apps`: real windows of a test app (`ottospace-canary`) hosted, moved and restored.
 
 Building, running the loops, screenshots, benchmarks and CI: [DEVELOPMENT.md](DEVELOPMENT.md).
+What agents and scripts can ask of it: the [agent guide](crates/ottospace/skill/guide.md) (`ottospace skill`) and the
+[socket reference](crates/ottospace/skill/socket.md) (`ottospace ctl`).
+
 Design notes, one per feature: [docs/reference.md](docs/reference.md#design-docs) and `docs/ai/`.

@@ -77,6 +77,7 @@ mod agent_mode;
 mod agents_section;
 mod all_clear;
 mod app_wheel;
+mod applets;
 mod apps;
 mod ask_panel;
 mod awake;
@@ -864,12 +865,13 @@ pub(crate) fn rail_id(label: &str) -> String {
 }
 
 /// Rail sections in order, with their icon and label.
-const SECTIONS: [(Section, &str, &str); 11] = [
+const SECTIONS: [(Section, &str, &str); 12] = [
     (Section::Repos, "icons/repos.svg", "Repos"),
     (Section::Projects, "icons/projects.svg", "Projects"),
     (Section::Tasks, "icons/tasks.svg", "Tasks"),
     (Section::Agents, "icons/agents.svg", "Agents"),
     (Section::Routines, "icons/routines.svg", "Routines"),
+    (Section::Apps, "icons/apps.svg", "Apps"),
     (Section::Skills, "icons/skills.svg", "Skills"),
     (Section::Calendar, "icons/calendar.svg", "Calendar"),
     (Section::Marks, "icons/marks.svg", "Marks"),
@@ -926,6 +928,8 @@ enum Mark {
     Project(usize),
     /// A row of the Routines section, by its place in the list.
     Routine(usize),
+    /// A row of the Apps section, by its place in the list.
+    Applet(usize),
     /// A row of the Skills section, by its place in the list.
     Skill(usize),
     /// A row of the History section, by its place in the list.
@@ -1559,6 +1563,8 @@ struct Workspace {
     projects: projects::Reader,
     /// Reads `<home>/routines` while the Routines section is open.
     routines: routines::Reader,
+    /// Reads `<home>/apps` while the Apps section is open, and answers apps' pages.
+    applets: applets::Reader,
     /// Reads the skills folders while the Skills section is open.
     skills: skills::Reader,
     /// Remote workers' listener and links (`workers` flag).
@@ -2212,6 +2218,7 @@ impl Workspace {
                         this.tick_pr_threads(window, cx);
                         this.tick_projects(window, cx);
                         this.tick_routines(window, cx);
+                        this.tick_applets(window, cx);
                         this.tick_skills(window, cx);
                         this.tick_workers(window, cx);
                         this.tick_history(window, cx);
@@ -2504,6 +2511,7 @@ impl Workspace {
             pr_threads: pr_threads::Reader::new(),
             projects: projects::Reader::new(),
             routines: routines::Reader::new(),
+            applets: applets::Reader::new(),
             skills: skills::Reader::new(),
             workers: workers::Link::default(),
             history: history::Reader::new(),
@@ -2657,6 +2665,7 @@ impl Workspace {
                             this.dispatch(Action::WebAt { pane, url }, Origin::System, window, cx);
                         }
                         this.local_heard(window, cx);
+                        this.applets_heard();
                         this.chat_page_heard(window, cx);
                         this.box_page_heard(window, cx);
                         this.ask_page_heard(window, cx);
@@ -6540,6 +6549,9 @@ impl Workspace {
             // The Routines section (`routines`): `on` while there is a routines folder, and each row
             // in its order: `kind`, `next_fire`, `bypass` and where it was drawn. Never a name or file.
             "routines_bar": self.routines_bar(),
+            // The Apps section (`applets`): `on` with the flag, whether each row is `broken`, and the
+            // panes whose app said it drew (`ready`). Never a name.
+            "apps_bar": self.apps_bar(),
             // The Skills section (`skills`): `on` while there is a home, `workspace` while the
             // workspace has a folder, and each row's runner, scope, `linked`, `broken` and rect.
             "skills_bar": self.skills_bar(),
@@ -9403,6 +9415,7 @@ impl Workspace {
             Section::Calendar => self.render_calendar(cx).into_any_element(),
             Section::Projects => self.render_projects_section(cx).into_any_element(),
             Section::Routines => self.render_routines_section(cx).into_any_element(),
+            Section::Apps => self.render_applets_section(cx).into_any_element(),
             Section::Skills => self.render_skills_section(cx).into_any_element(),
             Section::History => self.render_history_section(cx).into_any_element(),
             Section::Agents => self.render_agents_section(cx).into_any_element(),
@@ -9478,13 +9491,23 @@ impl Workspace {
         if let ottospace_core::model::web::Page::File { path } = page {
             return viewer::open_refusal(path).is_none().then(|| std::path::PathBuf::from(path));
         }
+        // Its flag off, an app closes.
+        if matches!(page, ottospace_core::model::web::Page::App { .. }) && !self.model.applets.on {
+            return None;
+        }
         if let Some(found) = self.page_paths.borrow().get(page) {
             return found.clone();
         }
-        let ottospace_core::model::web::Page::Report { task } = page else { return None };
-        let run = self.model.tasks.get(*task);
-        let path = run.and_then(|run| routines::report_path(run, ottospace_core::routines::Report::Html));
-        // Only a file found is kept: one written later is found then.
+        let path = match page {
+            ottospace_core::model::web::Page::Report { task } => {
+                let run = self.model.tasks.get(*task);
+                run.and_then(|run| routines::report_path(run, ottospace_core::routines::Report::Html))
+            }
+            ottospace_core::model::web::Page::App { id } => self.applet_page(id),
+            ottospace_core::model::web::Page::File { .. } => None,
+        };
+        // Only a file found is kept: one written later is found then. Kept, it stays its page's while an
+        // editor puts a new one in its place.
         if path.is_some() {
             self.page_paths.borrow_mut().insert(page.clone(), path.clone());
         }
@@ -13171,11 +13194,9 @@ impl Render for Workspace {
                 _ => None,
             })
             .collect();
-        let local = pages.iter().map(|(id, page)| {
-            // An agent's `open_file` page loads images beside it; a routine's report its file alone.
-            let images = matches!(page, ottospace_core::model::web::Page::File { .. });
-            (*id, self.page_path(page), shown.contains(id), keyboard == Some(*id), images)
-        });
+        let local = pages
+            .iter()
+            .map(|(id, page)| (*id, self.page_path(page), shown.contains(id), keyboard == Some(*id), page.clone()));
         let local = local.collect();
         self.web.sync(webs.collect(), tools.collect(), local);
         for pane in self.model.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })) {
@@ -13254,6 +13275,7 @@ impl Render for Workspace {
                 Mark::Repo(_)
                     | Mark::Checkout(_)
                     | Mark::Routine(_)
+                    | Mark::Applet(_)
                     | Mark::Skill(_)
                     | Mark::Project(_)
                     | Mark::Past(_)
