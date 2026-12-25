@@ -444,8 +444,33 @@ mod tests {
         assert_eq!(behind(&m), (true, 0.85));
         m.update(Action::SideRail(Act::Code).sent_by(Origin::User));
         assert_eq!(behind(&m), (false, 1.));
+        let frame = crate::ax::Frame::new(-1900., 40., 800., 600.);
+        let (app, title) = ("/Applications/Slack.app".into(), String::new());
+        let slack =
+            crate::model::desktop::Window { id: 9, pid: 7, app, name: "Slack".into(), frame, title, front: false };
+        m.update(Action::DesktopWindows { windows: vec![slack] }.sent_by(Origin::System));
         m.update(Action::SideRail(Act::Covered).sent_by(Origin::System));
         assert_eq!(behind(&m), (true, 0.85));
+        // The app gone, the backdrop is in sight again, no click needed.
+        m.update(Action::DesktopWindows { windows: vec![] }.sent_by(Origin::System));
+        assert_eq!(behind(&m), (false, 1.));
+    }
+
+    /// The rail's city turned while it is the one on screen: the one behind the panes comes back as it was.
+    #[test]
+    fn turning_the_backdrops_city_leaves_the_hidden_ones_camera() {
+        use crate::model::city::CameraStep;
+        let mut m = reading();
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::Kind::Terminal });
+        let clear = Action::SettingsRead { text: r#"{"opacity": 0.85}"#.into(), written: true };
+        m.update(clear.sent_by(Origin::System));
+        let tab = At::Tab(m.tabs[m.active].id);
+        let was = m.city_view(tab);
+        let turn = CameraStep::Orbit { yaw: 40., pitch: 0. };
+        m.update(Action::CityCamera { at: At::Rail, step: turn }.sent_by(Origin::User));
+        assert_ne!(m.city_view(At::Rail), was);
+        step(&mut m, Step::City { on: false });
+        assert_eq!(m.city_behind().map(|(at, city)| (at, city.view)), Some((tab, was)));
     }
 
     #[test]

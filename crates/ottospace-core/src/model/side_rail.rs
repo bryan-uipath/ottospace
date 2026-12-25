@@ -504,6 +504,13 @@ impl Model {
         self.row_menu = self.row_menu.take().filter(|menu| menu.row != layers);
     }
 
+    /// The code backdrop is what the user sees there: over the apps' windows, or none is on its display.
+    /// `code_front` alone stays false once the app over it is gone.
+    pub(super) fn side_rail_code_seen(&self) -> bool {
+        let bare = || !self.desktop.windows.iter().any(|w| self.side_rail_has(w.frame));
+        self.side_rail().is_some_and(|rail| rail.code && (rail.code_front || bare()))
+    }
+
     fn side_rail_has(&self, frame: Frame) -> bool {
         self.side_rail_display().is_some_and(|at| self.display_under(frame) == Some(at))
     }

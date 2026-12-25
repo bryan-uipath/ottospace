@@ -24298,11 +24298,10 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     press("side-rail:city-hide");
     review("the city hidden", &|r| r["page"] == "files" && r["open"] == "src/a.rs");
     // One city on screen: ottospace's own is behind its terminal only now, none being there.
-    assert!(city["behind"].is_null(), "{city}");
     let behind = |what: &str| {
         otto.wait_for(what, |o| {
             let city = o.call(json!({"cmd": "state"}))["city"].clone();
-            (city["on"] == "tab" && city["behind"].as_array().is_some_and(|panes| !panes.is_empty())).then_some(())
+            city["behind"].as_array().is_some_and(|panes| !panes.is_empty()).then_some(())
         })
     };
     behind("the city behind the terminal, the rail's hidden");
