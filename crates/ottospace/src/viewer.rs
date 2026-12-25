@@ -716,7 +716,7 @@ fn read_diff(path: &str, roots: &[String], space: bool) -> (Read, Option<Loaded>
     let Some(rel) = real.strip_prefix(&top).ok().map(|rel| rel.to_string_lossy().into_owned()) else {
         return (Read::Unreadable, None);
     };
-    match git_diff(&top, &["HEAD"], &[&rel], path, Show { space, whole: true }) {
+    match git_diff(&top, &["HEAD"], &[&rel], path, Show { space, whole: true }, None) {
         (Read::NoChange, None) if gone => (Read::Missing, None),
         (Read::NoChange, None) => (Read::NoChange, worktree_lines(path)),
         read => read,
@@ -758,21 +758,52 @@ pub(super) fn revision_text(top: &str, base: &review::Base, rel: &str) -> Option
 /// The change to the file at `path` from the merge base of a review list's base to `HEAD` (`git
 /// diff --merge-base`): by its path in the list's checkout, so a removed file has one too.
 fn read_base_diff(path: &str, base: &review::Base, roots: &[String], space: bool) -> (Read, Option<Loaded>) {
-    read_base(path, base, roots, Show { space, whole: true })
+    read_base(path, base, roots, Show { space, whole: true }, None)
 }
 
 /// A diff's rows, and each one's coloured runs.
 pub(crate) type Drawn = (Rc<review::Patch>, Rc<Vec<Vec<Mark>>>);
 
-/// `path`'s diff from `base` for the side rail, its white space shown: read off the main thread.
-pub(crate) fn read_rail(path: &str, base: &review::Base, roots: &[String]) -> (Read, Option<RailRead>) {
-    let (read, loaded) = read_base_diff(path, base, roots, true);
+/// `path`'s diff from `base` for the side rail, its white space shown: read off the main thread. `whole`: the
+/// change's, shared by its files.
+pub(crate) fn read_rail(path: &str, base: &review::Base, roots: &[String], whole: &Whole) -> (Read, Option<RailRead>) {
+    let (read, loaded) = read_base(path, base, roots, Show { space: true, whole: true }, Some(whole));
     let read_as = |loaded| if let Loaded::Diff(patch, marks) = loaded { Some((patch, marks)) } else { None };
     (read, loaded.and_then(read_as))
 }
 pub(crate) type RailRead = (review::Patch, Vec<Vec<Mark>>);
 
-fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show) -> (Read, Option<Loaded>) {
+/// A whole change and the code that moved in it, kept for every file of it: read by the first, the others
+/// wait for that one read.
+#[derive(Clone, Default)]
+pub(crate) struct Whole(Arc<std::sync::Mutex<Option<(WholeOf, Moves)>>>);
+/// The checkout, the revisions, its white space shown.
+type WholeOf = (String, Vec<String>, bool);
+/// None: too large, or git failed.
+type Moves = Option<Arc<(Vec<(String, review::Patch)>, Vec<moves::Move>)>>;
+
+impl Whole {
+    fn moves(&self, top: &str, revs: &[&str], space: bool) -> Moves {
+        let of = (top.to_string(), revs.iter().map(|rev| rev.to_string()).collect(), space);
+        let mut kept = self.0.lock().unwrap_or_else(|held| held.into_inner());
+        match &*kept {
+            Some((was, moves)) if *was == of => moves.clone(),
+            _ => {
+                let moves = moves_of(top, revs, space);
+                *kept = Some((of, moves.clone()));
+                moves
+            }
+        }
+    }
+}
+
+fn read_base(
+    path: &str,
+    base: &review::Base,
+    roots: &[String],
+    show: Show,
+    whole: Option<&Whole>,
+) -> (Read, Option<Loaded>) {
     let top = crate::explorer_pane::listed_top(&base.root, roots).and_then(|top| top.to_str().map(str::to_string));
     let Some(top) = top else { return (Read::Unreadable, None) };
     let rel = path.strip_prefix(base.root.trim_end_matches('/')).and_then(|rel| rel.strip_prefix('/'));
@@ -806,7 +837,7 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show) -> (
     match (rel.filter(plain), moved.as_deref().or(revs)) {
         (Some(rel), Some(revs)) => {
             let rels: Vec<&str> = from.into_iter().chain([rel]).collect();
-            match git_diff(&top, revs, &rels, path, show) {
+            match git_diff(&top, revs, &rels, path, show, whole) {
                 (Read::NoChange, None) => (Read::NoChange, right_side(&top, base, rel, path)),
                 (read, Some(Loaded::Diff(patch, marks))) => {
                     (read, Some(Loaded::Diff(review::Patch { head, ..patch }, marks)))
@@ -835,7 +866,7 @@ fn read_armed_diff(
         Some((dir.to_str()?.to_string(), copy.to_str()?.to_string()))
     });
     let Some((dir, copy)) = copy else { return (Read::Missing, None) };
-    match git_diff(&dir, &[NO_INDEX], &[&copy, path], path, Show { space, whole: true }) {
+    match git_diff(&dir, &[NO_INDEX], &[&copy, path], path, Show { space, whole: true }, None) {
         (Read::NoChange, None) => (Read::NoChange, worktree_lines(path)),
         read => read,
     }
@@ -852,7 +883,7 @@ fn head_commit(top: &str) -> Option<String> {
 /// One file's patch from a review base, for a remote device: `None` binary or no line changed;
 /// `Err` what kept it unread (`TooLarge`, `Unreadable`).
 pub(crate) fn base_patch(path: &str, base: &review::Base, roots: &[String]) -> Result<Option<review::Patch>, Read> {
-    match read_base(path, base, roots, Show { space: true, whole: false }) {
+    match read_base(path, base, roots, Show { space: true, whole: false }, None) {
         (_, Some(Loaded::Diff(patch, _))) => Ok(Some(patch)),
         (Read::Binary | Read::NoChange, _) => Ok(None),
         (read, _) => Err(read),
@@ -905,7 +936,14 @@ pub(super) fn patch_by(
 
 /// `git diff` of `rels` in checkout `top` between `revs`, hardened (`child::git_read`), local
 /// objects only, parsed, its lines coloured as `path`'s kind.
-fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str, show: Show) -> (Read, Option<Loaded>) {
+fn git_diff(
+    top: &str,
+    revs: &[&str],
+    rels: &[&str],
+    path: &str,
+    show: Show,
+    whole: Option<&Whole>,
+) -> (Read, Option<Loaded>) {
     let patch = match git_patch(top, revs, rels, show) {
         // Too long to show whole: around its changes.
         Err(Read::TooLarge { .. }) if show.whole => git_patch(top, revs, rels, Show { whole: false, ..show }),
@@ -914,7 +952,10 @@ fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str, show: Show) -> 
         read => read,
     };
     let patch = match (patch, rels.last()) {
-        (Ok(patch), Some(rel)) if show.whole => with_moves(top, revs, path, rel, patch, show.space),
+        (Ok(patch), Some(rel)) if show.whole => {
+            let moves = whole.map_or_else(|| moves_of(top, revs, show.space), |kept| kept.moves(top, revs, show.space));
+            with_moves(top, path, rel, patch, moves)
+        }
         (Ok(patch), _) => patch,
         (Err(read), _) => return (read, None),
     };
@@ -943,12 +984,11 @@ fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str, show: Show) -> 
     (read, Some(Loaded::Diff(patch, marks)))
 }
 
-/// `patch`, the diff of `path` between `revs`, with the code in it that only moved, found over their
-/// whole change, its white space hidden too unless `space`; renames only where `revs` ask for them, as the
+/// The whole change between `revs` and the code that only moved in it, its white space hidden too unless `space`; renames only where `revs` ask for them, as the
 /// pane's own read. `-U1`: with none git trims the files' shared end first, and may place a block otherwise. A change too large, or git too slow: as it is. It reads files
 /// nobody opened: by no filter the repository names (`git_unfiltered`), and into no submodule.
-fn with_moves(top: &str, revs: &[&str], path: &str, rel: &str, patch: review::Patch, space: bool) -> review::Patch {
-    let Some(mut diff) = crate::child::git_unfiltered(Path::new(top)) else { return patch };
+fn moves_of(top: &str, revs: &[&str], space: bool) -> Moves {
+    let mut diff = crate::child::git_unfiltered(Path::new(top))?;
     // Paths as they are, whatever the user's git says of them.
     diff.env("GIT_NO_LAZY_FETCH", "1").args(["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff"]);
     diff.args(["--no-textconv", "--ignore-submodules=all"]);
@@ -957,12 +997,19 @@ fn with_moves(top: &str, revs: &[&str], path: &str, rel: &str, patch: review::Pa
         .args(revs)
         .arg("--");
     let said = crate::child::run(diff, DIFF_TIME, DIFF_BYTES);
-    let Some(said) = said.ok().filter(|said| said.ok && (said.out.len() as u64) < DIFF_BYTES) else { return patch };
+    let said = said.ok().filter(|said| said.ok && (said.out.len() as u64) < DIFF_BYTES)?;
     let files = review::parse_all(&said.out);
+    let found = moves::find(&files);
+    Some(Arc::new((files, found)))
+}
+
+/// `patch`, the diff of `path`, with its change's moved code on its rows.
+fn with_moves(top: &str, path: &str, rel: &str, patch: review::Patch, moves: Moves) -> review::Patch {
+    let Some((files, found)) = moves.as_deref() else { return patch };
     let Some(file) = files.iter().position(|(path, _)| path == rel) else { return patch };
     // The other files as this pane's path names them: a list's folder, or git's own.
     let root = path.strip_suffix(rel).map_or(top, |root| root.trim_end_matches('/'));
-    moves::mark(patch, file, &files, &moves::find(&files), root)
+    moves::mark(patch, file, files, found, root)
 }
 
 /// The function or type that starts in each moved block, the outermost first in it.
@@ -5267,6 +5314,47 @@ mod tests {
         fs::write(kept.join(format!("{hash}.md")), armed).expect("a copy");
         fs::remove_file(&file).expect("gone");
         assert_eq!(read(), Read::Unreadable);
+    }
+
+    /// The files of a change share one read of it whole; another commit is another change.
+    #[test]
+    fn a_changes_files_share_its_moved_code() {
+        let dir = dir();
+        let top = dir.0.canonicalize().expect("its path");
+        let git = |args: &[&str]| {
+            let mut git = std::process::Command::new("git");
+            git.args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).current_dir(&top);
+            git.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+            assert!(git.status().is_ok_and(|s| s.success()), "git {args:?}");
+        };
+        let write = |name: &str, text: &str| fs::write(top.join(name), text).expect("a file");
+        let block = "fn made_up(seats: u32) -> u32 {\n    let sold = seats / 2;\n    let held = sold / 3;\n    seats - sold - held\n}\n";
+        git(&["init", "-q", "-b", "main"]);
+        write("from.rs", &format!("fn one() {{}}\n{block}"));
+        write("to.rs", "fn two() {}\n");
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "one"]);
+        git(&["checkout", "-q", "-b", "feature"]);
+        write("from.rs", "fn one() {}\n");
+        write("to.rs", &format!("fn two() {{}}\n{block}"));
+        git(&["commit", "-q", "-a", "-m", "moved"]);
+        let root = top.to_string_lossy().into_owned();
+        let base = review::Base { root: root.clone(), base: "main".into(), from: None, head: None };
+        let whole = Whole::default();
+        let moved = |name: &str| match read_rail(&format!("{root}/{name}"), &base, std::slice::from_ref(&root), &whole)
+        {
+            (Read::Diff { moved, .. }, _) => moved.iter().map(|half| (half.away, half.lines)).collect::<Vec<_>>(),
+            (read, _) => panic!("{read:?}"),
+        };
+        let kept = || whole.0.lock().unwrap().as_ref().and_then(|(_, moves)| moves.clone()).expect("the change");
+        assert_eq!(moved("to.rs"), [(false, 5)]);
+        let first = kept();
+        assert_eq!(moved("from.rs"), [(true, 5)]);
+        assert!(Arc::ptr_eq(&first, &kept()), "read once");
+        write("from.rs", &format!("fn one() {{}}\n{block}"));
+        git(&["commit", "-q", "-a", "-m", "back"]);
+        assert_eq!(moved("to.rs"), []);
+        assert!(!Arc::ptr_eq(&first, &kept()));
     }
 
     #[test]

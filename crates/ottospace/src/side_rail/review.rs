@@ -23,7 +23,7 @@ use crate::look::rgb;
 use crate::motion::{Clock, Slide};
 use crate::scrollbar::{Bars, Fade};
 use crate::ui::{self, dialog};
-use crate::viewer::{self, Drawn, LINE, RailRead};
+use crate::viewer::{self, Drawn, LINE, RailRead, Whole};
 use crate::{Workspace, cut_text};
 
 /// The files' column, beside the city or a diff; the map over it there.
@@ -46,6 +46,8 @@ pub(super) struct Diff {
     /// The last one asked for that has to wait its turn; whether the open one was read ahead.
     due: Option<String>,
     early: bool,
+    /// The whole change `Model::rail_change_id` names, one read for every file's moved code.
+    whole: (u64, Whole),
     /// Held by each read ahead on its way: a pointer over many files starts few.
     busy: Arc<()>,
     /// The file before, as drawn: it fades while the next is read.
@@ -53,7 +55,7 @@ pub(super) struct Diff {
     /// As last drawn.
     view: Option<Viewer>,
     /// Since the file was clicked, until it is read; then its rows come on.
-    wait: Option<Clock>,
+    wait: Option<(Clock, Instant)>,
     come: Option<Clock>,
 }
 
@@ -64,7 +66,8 @@ struct Ahead {
     read: Reading,
 }
 
-type Reading = Receiver<(Read, Option<RailRead>)>;
+/// With how long it took.
+type Reading = Receiver<((Read, Option<RailRead>), Duration)>;
 
 /// The city's way between the display and the map.
 const MAP_MS: f32 = 420.;
@@ -91,10 +94,12 @@ fn counts(added: u32, removed: u32) -> gpui::Div {
 }
 
 /// `of`'s diff, read off the main thread.
-fn read_of(of: Reads, roots: Vec<String>, busy: Arc<()>) -> Reading {
+fn read_of(of: Reads, roots: Vec<String>, whole: Whole, busy: Arc<()>) -> Reading {
     let (send, read) = channel();
     std::thread::spawn(move || {
-        let _ = send.send(viewer::read_rail(&of.path, &of.base, &roots));
+        let start = Instant::now();
+        let read = viewer::read_rail(&of.path, &of.base, &roots, &whole);
+        let _ = send.send((read, start.elapsed()));
         drop(busy);
         ottospace_mac::wake::post();
     });
@@ -153,6 +158,14 @@ impl Workspace {
     /// Each tick: the open file's diff read, again once its change moved.
     pub(super) fn rail_diff_tick(&mut self, window: &Window, cx: &mut Context<Self>) {
         // Out of sight, it stays as it is: back again, the user is where they were.
+        let id = self.model.rail_change_id();
+        if self.model.rail_page().is_some() && self.side_rail.diff.whole.0 != id {
+            self.side_rail.diff.whole = (id, Whole::default());
+            // Listed: its first file, and with it the change's moved code, ready for the first click.
+            if let Some(first) = self.model.rail_next().map(String::from) {
+                self.rail_ahead(first);
+            }
+        }
         let Some(of) = self.model.rail_reads() else { return };
         let unread = self.model.rail_diff().is_some_and(|(_, view)| view.read == Read::Reading);
         let diff = &mut self.side_rail.diff;
@@ -164,14 +177,16 @@ impl Workspace {
                 }
                 (diff.list, diff.bars) = Default::default();
                 let mut wait = Clock::new(Anim::RailWait, None, WAIT);
-                wait.begin(Instant::now());
-                (diff.wait, diff.come) = (Some(wait), None);
+                let asked = Instant::now();
+                wait.begin(asked);
+                (diff.wait, diff.come) = (Some((wait, asked)), None);
             }
-            let id = self.model.rail_change_id();
             diff.ahead.retain(|ahead| ahead.change == id);
             let ahead = diff.ahead.iter().position(|ahead| ahead.of == of).map(|at| diff.ahead.remove(at).read);
             diff.early = ahead.is_some();
-            let read = ahead.unwrap_or_else(|| read_of(of.clone(), self.model.checkout_roots(), Default::default()));
+            let read = ahead.unwrap_or_else(|| {
+                read_of(of.clone(), self.model.checkout_roots(), diff.whole.1.clone(), Default::default())
+            });
             (diff.reading, diff.of) = (Some(read), Some(of.clone()));
             cx.notify();
         }
@@ -181,15 +196,21 @@ impl Workspace {
             self.rail_ahead(due);
         }
         let diff = &mut self.side_rail.diff;
-        let Some(Ok((read, rows))) = diff.reading.as_ref().map(Receiver::try_recv) else { return };
+        let Some(Ok(((read, rows), took))) = diff.reading.as_ref().map(Receiver::try_recv) else { return };
         // git failed ahead of the click: asked again now.
-        if std::mem::take(&mut diff.early) && read == Read::Unreadable {
-            diff.reading = Some(read_of(of, self.model.checkout_roots(), Default::default()));
+        let early = std::mem::take(&mut diff.early);
+        if early && read == Read::Unreadable {
+            diff.reading = Some(read_of(of, self.model.checkout_roots(), diff.whole.1.clone(), Default::default()));
             return;
         }
         diff.reading = None;
         diff.rows = rows.map(|(patch, marks)| (Rc::new(patch), Rc::new(marks)));
-        if let Some(mut wait) = diff.wait.take() {
+        if let Some((mut wait, asked)) = diff.wait.take() {
+            let rows = diff.rows.as_ref().map_or(0, |(patch, _)| patch.rows.len());
+            let ms = |time: Duration| time.as_millis() as u64;
+            let fields =
+                serde_json::json!({ "ms": ms(asked.elapsed()), "read_ms": ms(took), "ahead": early, "rows": rows });
+            crate::event_log::event("rail_diff", fields);
             wait.end();
             let mut come = Clock::new(Anim::RailDiff, None, COME);
             come.begin(Instant::now());
@@ -214,7 +235,7 @@ impl Workspace {
             diff.due = Some(path);
             return;
         }
-        let read = read_of(of.clone(), self.model.checkout_roots(), diff.busy.clone());
+        let read = read_of(of.clone(), self.model.checkout_roots(), diff.whole.1.clone(), diff.busy.clone());
         diff.ahead.push(Ahead { of, change, read });
         if diff.ahead.len() > AHEAD {
             diff.ahead.remove(0);
@@ -556,7 +577,7 @@ impl Workspace {
             (Read::Reading | Read::Diff { .. }, _) => {
                 let diff = &mut self.side_rail.diff;
                 // Clicked, the next tick asks for it: the file before stays until then.
-                let ms = match diff.wait.as_mut() {
+                let ms = match diff.wait.as_mut().map(|(wait, _)| wait) {
                     None => Some(0.),
                     Some(wait) => wait.frame(window).map(|share| share * WAIT.as_millis() as f32),
                 };
