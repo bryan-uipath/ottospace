@@ -34,6 +34,8 @@ pub const NO_WORKSPACE: &str =
     "no workspace: ask from the agent ottospace started for a task (its pass), or name a pane (`$OTTOSPACE_PANE`)";
 /// The least time between two reads (or two looks) of one pane.
 pub const EVERY_MS: u64 = 1_000;
+/// Most reads (or looks) of one pane that wait their turn, a second each: one more is refused.
+pub(crate) const LINE_MOST: usize = 3;
 /// The least time between two acts of one kind on one pane (two clicks): a form's field, its
 /// text and its Enter are three kinds.
 pub const ACT_EVERY_MS: u64 = 300;
@@ -53,6 +55,14 @@ pub const MAX_SET: usize = 4000;
 const WINDOW_BUTTONS: &[&str] = &["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"];
 /// `web_wait` on an app pane.
 pub const WAITS_ON_PAGES: &str = "web_wait waits on a web pane's page; read an app pane with app_read";
+
+/// When a read or look that is let through runs (`Model::app_turn`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Turn {
+    Now(TaskId),
+    /// In this many ms, asked again then.
+    Wait(u64),
+}
 
 /// How much the task of a pane's workspace may do in it. Ordered: `Act` grants all `See` does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -145,6 +155,12 @@ impl AppUse {
             AppUse::Network => "listed the requests of",
             AppUse::Eval => "ran script in",
         }
+    }
+
+    /// Whether it is of the pane as a whole, at no place in it: its ghost cursor stays where it is.
+    pub fn whole(self) -> bool {
+        use AppUse::*;
+        matches!(self, Read | Look | Console | Wait | Network | Eval | Open | Scroll)
     }
 
     /// Whether it acts on the pane: only at See and act.
@@ -328,6 +344,9 @@ pub struct WorkspaceView {
     pub space: Owner,
     /// The space's name on the top row: a task's title is the user's words, data only.
     pub name: String,
+    /// The caller's task's project; none for another's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<crate::projects::ProjectView>,
     pub tabs: Vec<TabView>,
     /// The app and web panes of every other workspace: every task may read them too.
     pub elsewhere: Vec<PaneView>,

@@ -7,7 +7,7 @@ name: E2E
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
-    paths-ignore: ['docs/**', 'site/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'DEVELOPMENT.md', 'ARCHITECTURE.md', 'LICENSE']
+    paths-ignore: ['docs/**', 'site/**', 'site-src/**', '.ottospace/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'DEVELOPMENT.md', 'ARCHITECTURE.md', 'LICENSE']
 
 # pull_request, never pull_request_target: a fork's run gets a read-only token and no secrets.
 permissions: {}

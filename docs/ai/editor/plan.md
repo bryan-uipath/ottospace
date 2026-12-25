@@ -68,7 +68,20 @@ read and posted, with back-and-forth navigation.
   way, and takes a lock file's lines for a move.
 - **The owner, 2026-12-22:** relative line numbers, a setting (done: `editor.relative_numbers`, the caret's line its own number). ⌃G opens this editor in
   place of `$EDITOR`, and the `editor` flag goes, after vim's operators and crash recovery. Files: done, the flag
-  retired (`$EDITOR` only for a file no viewer takes). Messages and the new-task line: next.
+  retired (`$EDITOR` only for a file no viewer takes). Messages and the new-task line: done (`model::editor::DRAFT`, a view of no pane
+  and no file), their long lines wrapped (`wraps.rs`: a line's next rows are held as an inset). Later: `dgj`, `⌘←` by row.
+
+- **The owner, 2026-12-24:** soft wrap in files, at the edge or at a fixed column (done: `editor.wrap`, on by default). A
+  wrapped line's next rows are `Insets::wrapping`'s, before any comment under it. Later: diffs; a key that turns it; `0` `$` by row.
+- **Vim audit, 2026-12-24** (the owner's ask): each key, and 4000 made-up runs of the keys we have, through vim 9.1
+  and through the model. Of the runs 3899 end with the same text and caret.
+  - Added since: `*` `#`, `zz` `zt` `zb`, `H M L`, `ge` `gE`, `_` `-` `g_`, ⌃D / ⌃U / ⌃F / ⌃B where the view cannot go; `gu` `gU` `g~`,
+    Visual's `u` `U`, `gv`; ⌃O ⌃I `''`, marks, `gi`; a count before `i a I A o O`, and `R`. `d*`: not yet. A case operator over nothing (`gU0` at a line's start) does nothing; vim's takes a letter.
+  - Missing, most used first: `( )`, `[{` `]}`, ⌃E / ⌃Y, ⌃A / ⌃X,
+    `gJ`, Visual's `I` `A`; ⌃V (with several cursors), named registers, macros, `:` (`:w`, `:s`), `is` `it`, `=` `gq`.
+  - Not as vim: ⌃F keeps the caret's row; after `o`, Esc, `u` the caret is at
+    the line's end; `di(` in `()` leaves the caret before it; `>` guesses the indent from the text (one odd line can change it); a
+    change that did nothing (`X` at a line's start) still becomes `.`'s. `v$` never takes the break: ours by choice.
 
 - **PR threads, 2026-12-22** (`pr_threads`): a thread is a `DiffComment` from GitHub, so steps, folds and
   insets are the same. Placed by side and line at the head read, only where the line still has the text it

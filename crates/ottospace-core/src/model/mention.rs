@@ -55,7 +55,7 @@ fn mark(to: &Handover) -> char {
 
 /// The agents `text` tags, in order, each once: `@bob, see @ana.` tags bob and ana. A word is a
 /// tag only at a word's start and only if it names one of `agents`, whatever its case.
-fn tagged<'a>(text: &str, agents: &'a [Handover]) -> Vec<&'a Handover> {
+pub(super) fn tagged<'a>(text: &str, agents: &'a [Handover]) -> Vec<&'a Handover> {
     let mut found: Vec<&Handover> = Vec::new();
     for raw in text.split_whitespace() {
         let Some(sign) = raw.chars().next().filter(|c| matches!(c, '@' | '%')) else { continue };
@@ -88,7 +88,9 @@ impl Model {
     /// The shown composer while `@` may finish there: a running task's, with the keyboard, no card
     /// or side question taking its keys, nothing selected or being composed by an input method.
     fn mention_chat(&self) -> Option<&Chat> {
-        let chat = self.shown_draft_chat().filter(|chat| chat.transcript.live && !chat.transcript.preview)?;
+        let waits = |chat: &&Chat| chat.subject.task().is_some_and(|id| self.call_waits(id));
+        let runs = |chat: &&Chat| chat.transcript.live && !chat.transcript.preview;
+        let chat = self.shown_draft_chat().filter(|chat| runs(chat) || waits(chat))?;
         chat.subject.task()?;
         let field = &chat.draft;
         let plain = field.selection().is_empty() && field.marked().is_none();
@@ -103,6 +105,15 @@ impl Model {
         Some((compose::completion(before, "").0.start, mark, typed))
     }
 
+    /// Whom `@` may name in `subject`'s composer: the call's members while they work, else whom the
+    /// model menu hands the task to.
+    fn mention_agents(&self, subject: &Subject) -> Vec<Handover> {
+        match self.everyone(subject) {
+            Some(_) => self.call_tags(subject),
+            None => self.talk_targets(subject),
+        }
+    }
+
     /// The composer's `@` dropdown while its cursor is in a tag and Esc has not closed it: the
     /// agents of the model menu, the likelier first. Only names a tag reads back as itself.
     pub(crate) fn mention_menu(&self) -> Option<Dropdown> {
@@ -112,7 +123,7 @@ impl Model {
         if mine && self.mention.key.as_ref() == Some(&key) && self.mention.dismissed {
             return None;
         }
-        let candidates = self.talk_targets(&subject).into_iter();
+        let candidates = self.mention_agents(&subject).into_iter();
         let candidates = candidates.filter(|to| mark(to) == key.1 && compose::taggable(key.1, word(to)));
         let candidates = candidates.map(|to| {
             let name = word(&to).to_string();
@@ -145,7 +156,7 @@ impl Model {
     /// A row's colour, as the model menu draws it: an agent's own (`theme::IDENTITY`), none for a model.
     pub(crate) fn mention_colour(&self, name: &str) -> Option<u8> {
         let subject = self.mention_chat()?.subject.clone();
-        self.talk_agents(&subject).into_iter().find(|to| word(to) == name).and_then(|to| to.colour)
+        self.mention_agents(&subject).into_iter().find(|to| word(to) == name).and_then(|to| to.colour)
     }
 
     /// The draft's word under the cursor and what row `index` puts there, if that changes it.
@@ -179,7 +190,7 @@ impl Model {
         let Some(chat) = self.mention_chat() else { return false };
         let before = &chat.draft.text()[..chat.draft.cursor()];
         let last = before.ends_with(' ').then(|| before.split_whitespace().last()).flatten();
-        let agents = self.talk_targets(&chat.subject);
+        let agents = self.mention_agents(&chat.subject);
         let finished = last.is_some_and(|last| tagged(last, &agents).len() == 1);
         finished || self.mention_menu().is_some()
     }

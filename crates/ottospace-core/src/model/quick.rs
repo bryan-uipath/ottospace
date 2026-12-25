@@ -143,7 +143,9 @@ impl Model {
         let Some(id) = self.file_titled(&line, None, named, false) else { return };
         // Its project, unless the line names one: the line is filed as typed.
         let task = self.tasks.get(id).filter(|task| task.project.is_none()).map(|task| task.repo.clone());
-        if let (Some(repo), Some(project)) = (task, quick.project.clone()) {
+        if let (Some(repo), Some(project)) =
+            (task, quick.project.clone().filter(|_| self.by_user).or_else(|| self.project_told(quick.project.clone())))
+        {
             self.tasks.tag(id, Some(project), repo);
         }
         self.tasks.set_permission(id, permission);
