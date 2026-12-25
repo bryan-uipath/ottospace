@@ -21859,6 +21859,37 @@ fn a_kept_panes_card_is_allowed_by_the_first_click() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// As `a_kept_panes_card_is_allowed_by_the_first_click`, a question card: the first click on an
+/// option focuses the pane and picks it; Submit then sends it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_kept_panes_question_card_is_picked_by_the_first_click() {
+    let questions = json!([{"question": "Which colour?", "header": "Colour", "multiSelect": false,
+        "options": [{"label": "Red", "description": "warm"}, {"label": "Blue", "description": "cool"}]}]);
+    let (otto, root, record) = web_started("page-kept-ask", &ask_fixtures(questions), "", &[]);
+    otto.wait_for("the question", |o| o.control_opt("talk:chat-ask:0:0"));
+    let task_pane = otto.call(json!({"cmd": "state"}))["state"]["focused"].as_u64().unwrap();
+    session_beside(&otto, &root);
+    let card = otto.wait_for("the kept page's question", |o| {
+        let page = kept_page(o, task_pane)?;
+        page["ask"]["rect"].is_array().then(|| rect(&page["ask"]["rect"]))
+    });
+    otto.wait_for("the sidebar gone", |o| {
+        o.call(json!({"cmd": "state"}))["overlays"]["sidebar"].is_null().then_some(())
+    });
+    // Its first option, under the question.
+    otto.user_click(at(card, 0.5, 0.25));
+    otto.wait_for("the pick", |o| {
+        (o.call(json!({"cmd": "state"}))["drawer"]["page"]["ask"]["picked"] == json!([0])).then_some(())
+    });
+    otto.card_drawn();
+    otto.user_click(at(otto.control("talk:chat-ask-send"), 0.5, 0.5));
+    let reply = otto.wait_for("the answer", |_| ask_reply(&record));
+    assert_eq!(reply["updatedInput"]["answers"], json!({"Which colour?": "Red"}), "{reply}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A kept conversation pane mid-turn (task 495): the user's first click on its Done
 /// marks the task done, though focusing it adds Stop to its header before the button is let go.
 #[test]
