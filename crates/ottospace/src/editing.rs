@@ -529,7 +529,7 @@ mod tests {
     fn a_file_a_program_waits_for_is_the_same_file_after_a_save() {
         use std::os::unix::fs::MetadataExt;
         let d = dir("program");
-        let file = d.join("COMMIT_EDITMSG");
+        let file = d.0.join("COMMIT_EDITMSG");
         fs::write(&file, "a longer text than the new one").unwrap();
         let (path, inode) = (file.to_str().unwrap(), fs::metadata(&file).unwrap().ino());
         assert!(matches!(write_in_place(path, "new", stamp_now(&file)), Saved::Written { .. }));
