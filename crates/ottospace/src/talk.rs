@@ -955,6 +955,19 @@ impl Workspace {
     /// What the drawer says of `subject`'s agent (`talk::agent_line`): the model the CLI
     /// reported, else the one it was started with; its mode; how long it has run; where.
     pub(crate) fn agent_line(&self, subject: &Subject) -> talk::AgentLine {
+        self.agent_line_in(subject, self.agent_dir(subject))
+    }
+
+    /// `agent_line` as the socket's state gives it: no folder of the user's notes its agent works in for want
+    /// of another (`Task::notes`).
+    fn agent_line_told(&self, subject: &Subject) -> talk::AgentLine {
+        let own = subject.task().and_then(|id| self.model.tasks.get(id)).and_then(|task| task.dir());
+        let notes = crate::config::notes_dir().map(|(dir, _)| dir).filter(|_| own.is_none());
+        let hidden = |dir: &String| notes.as_ref().is_some_and(|notes| Path::new(dir).starts_with(notes));
+        self.agent_line_in(subject, self.agent_dir(subject).filter(|dir| !hidden(dir)))
+    }
+
+    fn agent_line_in(&self, subject: &Subject, dir: Option<String>) -> talk::AgentLine {
         let native = self.drawer.native.get(subject).map(|native| (native.model.clone(), native.since));
         let agent = self.drawer.agents.get(subject).map(|agent| (agent.model.clone(), agent.since)).or(native);
         let transcript = self.model.chat(subject).map(|chat| &chat.transcript);
@@ -962,7 +975,6 @@ impl Workspace {
         let mode = transcript.and_then(|t| t.mode.clone());
         let secs = agent.filter(|_| self.model.agent_runs(subject)).map(|(_, since)| since.elapsed().as_secs());
         let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
-        let dir = self.agent_dir(subject);
         // Its task's own: its repository, else home.
         let default = self.repo_of(subject).or_else(|| home.clone());
         let worktree = dir.as_deref().and_then(|dir| self.model.worktree_at(dir));
@@ -1730,7 +1742,7 @@ impl Workspace {
             // The new-task box's page (`chat_page::task_box`), and whether it shows.
             "task_box_page": self.box_page_snapshot(),
             // The shown conversation's foot, header folder and title hover (`talk::agent_line`).
-            "line": self.model.talk.as_ref().map(|talk| self.agent_line(&talk.task)),
+            "line": self.model.talk.as_ref().map(|talk| self.agent_line_told(&talk.task)),
             "note": self.model.talk_note(),
             // The drawer's rail (`drawer_rail`): its items, in order.
             "rail": self.rail_json(),

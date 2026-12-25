@@ -34960,6 +34960,12 @@ fn a_projects_task_starts_in_its_notes_folder_told_of_its_note_and_resumes_there
     otto.call(json!({"cmd": "task_new", "line": "plan it #atlas"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+    // Shown, then started: the state gives neither the notes' path nor the title.
+    let hidden = |o: &Otto| {
+        let state = o.call(json!({"cmd": "state"})).to_string();
+        assert!(!state.contains("projects/atlas") && !state.contains("Atlas launch"), "{state}");
+    };
+    hidden(&otto);
     otto.user_start();
     let argv = otto.wait_for("the argv", |_| agent_argv(&bin, "claude"));
     let real = |dir: &str| Path::new(dir).canonicalize().unwrap();
@@ -34972,8 +34978,7 @@ fn a_projects_task_starts_in_its_notes_folder_told_of_its_note_and_resumes_there
         note.display()
     );
     assert_eq!(argv.last(), Some(&ottospace_core::agents::prompt("plan it", Some(&told), None, &[])));
-    let state = otto.call(json!({"cmd": "state"})).to_string();
-    assert!(!state.contains(notes.to_str().unwrap()) && !state.contains("Atlas launch"), "{state}");
+    hidden(&otto);
     // Another client's view of its space names no project.
     let pane = otto.call(json!({"cmd": "split"}))["state"]["focused"].clone();
     let view = otto.call(json!({"cmd": "workspace", "pane": pane}));
