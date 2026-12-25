@@ -109,8 +109,13 @@ fn slug(app: &str) -> String {
 /// The file's names to try, in order: `2026-11-16-1000-zoom.md`, then `-2`, `-3`… on a clash.
 /// `offset` is the zone at the start.
 pub fn names(head: &Head, offset: i64) -> impl Iterator<Item = String> {
-    let (y, m, d, h, min, _) = local(head.started, offset);
-    let stem = format!("{y:04}-{m:02}-{d:02}-{h:02}{min:02}-{}", slug(&head.app));
+    dated(head.started, offset, &format!("-{}", slug(&head.app)))
+}
+
+/// A dated file's names to try: `2026-11-16-1000<tail>.md`, then `-2`, `-3`…
+pub fn dated(at: u64, offset: i64, tail: &str) -> impl Iterator<Item = String> + use<> {
+    let (y, m, d, h, min, _) = local(at, offset);
+    let stem = format!("{y:04}-{m:02}-{d:02}-{h:02}{min:02}{tail}");
     (1..).map(move |n| if n == 1 { format!("{stem}.md") } else { format!("{stem}-{n}.md") })
 }
 

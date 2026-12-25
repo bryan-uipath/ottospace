@@ -12,7 +12,7 @@ use ottospace_core::web_steps::{FAILED_NODES, NAMED_MOST, READ_NODES, Step, TIME
 use ottospace_core::{Action, Origin, PaneId};
 use serde_json::{Value, json};
 
-use super::{NO_PAGE, STEPPING, WebAct, ghost, web_act, web_read};
+use super::{NO_PAGE, STEPPING, Tells, WebAct, ghost, keep_ghost, web_act, web_read};
 use crate::pass::Pass;
 use crate::{Workspace, control, now_ms};
 
@@ -24,13 +24,15 @@ const FAILED_READ: Duration = Duration::from_secs(3);
 /// A page read whole, to find a target anywhere in it; what is given back is cut (`READ_NODES`).
 const WHOLE: Limits = Limits { depth: 200, nodes: 20_000, millis: None };
 
-/// Who runs the list, on which pane; `stops`: how often the user had stopped its agent as it began.
+/// Who runs the list, on which pane; `stops`: how often the user had stopped its agent as it began;
+/// `status`: what the agent says it is doing, on its ghost cursor.
 #[derive(Clone)]
 struct Run {
     pane: PaneId,
     task: TaskId,
     pass: Option<Pass>,
     stops: u64,
+    status: Option<String>,
 }
 
 /// The page as a step looks at it.
@@ -81,6 +83,7 @@ impl Workspace {
         pane: PaneId,
         steps: Vec<Step>,
         timeout_ms: Option<u64>,
+        status: Option<String>,
         pass: Option<Pass>,
         reply: Sender<String>,
         window: &Window,
@@ -103,7 +106,7 @@ impl Workspace {
             }
         };
         let limit = timeout_ms.unwrap_or(TIME_MS).min(TIME_MOST_MS);
-        let run = Run { pane, task, pass, stops: self.model.stops(task) };
+        let run = Run { pane, task, pass, stops: self.model.stops(task), status };
         cx.spawn_in(window, async move |this, cx| {
             let until = Instant::now() + Duration::from_millis(limit);
             let answer = run.all(&this, cx, &steps, (until, limit)).await;
@@ -205,6 +208,11 @@ impl Run {
             this.dispatch(used, Origin::System, window, cx);
             may?;
             this.page_used(self.pane, self.task, window, cx);
+            // A click's own act says the status; a use of the whole page has none.
+            if what.whole() && self.status.is_some() {
+                let kept = Action::ActKept { pane: self.pane, task: self.task, status: self.status.clone(), at };
+                this.dispatch(kept, Origin::System, window, cx);
+            }
             Ok::<_, String>(())
         });
         closing(begun)?.map_err(Miss::never)?;
@@ -243,6 +251,7 @@ impl Run {
                 return Err(Miss { why, ..miss });
             }
             seen = Some(miss);
+            keep_ghost(this, cx, self.pane, self.task);
             cx.background_executor().timer(LOOK_EVERY).await;
             closing(this.update(cx, |this, _| this.step_may(self, what)))?.map_err(Miss::never)?;
         }
@@ -329,15 +338,16 @@ impl Run {
         until: Instant,
     ) -> Result<Option<&'static str>, Miss> {
         let mut sent = None;
+        let tells = Tells { what, right: act.right(), typed: act.text(), status: self.status.clone() };
         let may = |this: &Workspace| {
             this.step_may(self, what)?;
             (Instant::now() < until).then_some(()).ok_or_else(|| "its time was up before it was sent".to_string())
         };
         let acted = web_act(this, cx, self.pane, (self.task, self.pass.as_ref()), act, &may, &mut sent).await;
         // Beside the list, never in its way: the next step may be on a menu soon gone.
-        let (run, of, ok, ended) = (self.clone(), this.clone(), acted.is_ok(), now_ms());
+        let (run, of, ok) = (self.clone(), this.clone(), acted.is_ok());
         cx.spawn(async move |cx| {
-            ghost(&of, cx, run.pane, (run.task, run.pass.as_ref()), what, sent, (ok, ended)).await;
+            ghost(&of, cx, run.pane, (run.task, run.pass.as_ref()), tells, sent, ok).await;
         })
         .detach();
         let note = acted.map_err(|undone| Miss { again: undone.early, ..Miss::again(undone.why) })?;

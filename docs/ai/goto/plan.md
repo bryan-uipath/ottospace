@@ -1,11 +1,11 @@
 # ⌘P: back to a task
 
-Status: decided 2026-12-24; slice 1 built. Conversation search and page history: later, by the owner. Brainstormed apart by Opus 5.6, Fable 5.2 and GPT 6.3
+Status: decided 2026-12-24; slices 1 and 2 built. Conversation search and page history: later, by the owner. Brainstormed apart by Opus 5.6, Fable 5.2 and GPT 6.3
 astra from one brief, then checked against the code. Mock: `mock.html` beside this (made-up data).
 
 ## Why it was not useful
 
-- Done tasks were never listed (`model/goto.rs`, `goto_places`; still so until slice 2): 575 of the owner's 633.
+- Done tasks were never listed (`model/goto.rs`, `goto_places`; still so before slice 2): 575 of the owner's 633.
 - Only a task's title and heading were matched: not its short name (what Tasks draws), id, prompt,
   repository or worktree.
 - It opened on files, so a task was ⌫ away, mixed with workspaces and checkouts.
@@ -79,7 +79,7 @@ path, when. Never a query or fragment (they carry tokens). It knows only pages o
 Later: pages kept per task; the conversation index, behind a flag; conversations in ⌘P.
 
 Before 2: some 20 remembered queries against the real store; the right task in the first three, or
-the ranking is fixed first.
+the ranking is fixed first. (Done 2026-12-24: 28 queries over 655 tasks, each task in the first three, 24 first.)
 
 ## Risks
 

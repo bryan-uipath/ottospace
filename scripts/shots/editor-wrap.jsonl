@@ -1,0 +1,21 @@
+# Long lines go on in the next row, under their own indent (`editor.wrap`), a comment opening under all of them. Made-up code.
+{"write":"home/settings.json","text":"{\"editor\": {\"vim\": true}}\n","first":true}
+{"cmd":"open_file","path":"{ROOT}/code/orbit.rs"}
+{"cmd":"split","axis":"right"}
+{"cmd":"split","axis":"right"}
+{"cmd":"focus","pane":1}
+{"until":"state.viewers.1.most","exists":true}
+{"settle":300}
+{"cmd":"key","keys":"9 G w w","as":"user"}
+{"settle":400}
+{"shot":"edge"}
+{"cmd":"key","keys":"g m T u r n s space f i r s t ? enter","as":"user"}
+{"settle":600}
+{"shot":"comment"}
+# At a column: a build without the setting keeps its lines whole.
+{"write":"home/settings.json","text":"{\"editor\": {\"vim\": true, \"wrap\": 60}}\n"}
+{"settle":1500}
+{"shot":"column"}
+{"write":"home/settings.json","text":"{\"editor\": {\"vim\": true, \"wrap\": false}}\n"}
+{"settle":1500}
+{"shot":"off"}

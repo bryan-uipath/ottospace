@@ -202,9 +202,9 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "main_stalled" | "main_resumed" => &["ms", "n"],
         "stall_sampled" => &["ok", "kept"],
         "main_waits" => &["pings", "over_50", "over_100", "over_250", "over_750", "max_ms"],
-        // What writing the tasks cost the main thread (`task_times`): each hour, and a slow one.
+        // What keeping the tasks cost the main thread (`task_times`): each hour, and a slow one.
         "tasks_stored" => &["calls", "tasks", "ms", "max_ms", "over_100", "saves", "save_ms", "save_max_ms"],
-        "tasks_store_slow" => &["ms", "tasks", "saves", "save_ms", "save_max_ms"],
+        "tasks_store_slow" => &["ms", "tasks"],
         "host_failed" | "give_back_failed" => &["window"],
         // Desktop tools: an agent's move the app refused (`why`: the AX error), an app `open` failed to start.
         "window_move_failed" => &["window", "why"],
@@ -230,6 +230,8 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "listen_quiet" => &["bundle", "pids", "buffers"],
         // A page of ours whose renderer ended (`web::PageStop`): its kind and why; never its address.
         "page_stopped" => &["page", "stop", "end"],
+        // A page Chromium stopped painting, opened again (`Workspace::pages_lost`): which kind.
+        "page_lost" => &["page"],
         "listen_counts" => &["bundle", "buffers", "loud", "lines"],
         "listen_failed" => &["why", "up_min", "ports"],
         // Why the mic stopped (`MicLost`); `listen_mic_failed` has none (it may name a path).
@@ -578,6 +580,7 @@ mod tests {
             ("listen_audio_filter", json!({ "bundle": "us.zoom.xos", "pids": 3 })),
             ("listen_quiet", json!({ "bundle": "us.zoom.xos", "pids": 1, "buffers": 0 })),
             ("page_stopped", json!({ "page": "report", "stop": "webrtc", "end": { "how": "exited", "code": 77 } })),
+            ("page_lost", json!({ "page": "talk" })),
             ("listen_counts", json!({ "bundle": "us.zoom.xos", "buffers": 500, "loud": 0, "lines": 0 })),
             ("listen_failed", json!({ "why": "no_format", "up_min": 130, "ports": 1504 })),
             ("whisper_failed", json!({ "model": "base.en" })),

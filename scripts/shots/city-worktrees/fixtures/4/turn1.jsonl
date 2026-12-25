@@ -1,0 +1,6 @@
+{"type": "system", "subtype": "init", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130004", "model": "claude-opus-5-5", "permissionMode": "default"}
+{"type": "assistant", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130004", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_use", "id": "t0", "name": "Read", "input": {"file_path": "/made/up/m0/part0/f36.rs"}}]}}
+{"_sleep": 0.3}
+{"type": "user", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130004", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_result", "tool_use_id": "t0", "content": "ok", "is_error": false}]}}
+{"type": "assistant", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130004", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "cargo test"}}]}}
+{"_sleep": 120}
