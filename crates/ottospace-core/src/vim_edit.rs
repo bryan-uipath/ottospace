@@ -302,6 +302,8 @@ pub struct Vim {
     /// Replace: what each character typed took the place of (at a line's end, nothing), and where the
     /// last of them ends: ⌫ there puts it back.
     pub(crate) replaced: (usize, Vec<String>),
+    /// What an input method composes began over text (an accent, its letter): it takes no more.
+    pub(crate) composes_over: bool,
 }
 
 /// A selection by the line and byte in it of each end (anchor, head), as vim's marks: an edit moves its

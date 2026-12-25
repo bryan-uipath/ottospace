@@ -37,11 +37,10 @@ pub(super) enum Typed {
     Key(EditKey),
 }
 
-/// How many times `command` types what is typed after it.
-fn times(command: &Command) -> usize {
-    match command {
-        Command::Insert { count, .. } => count.unwrap_or(1).max(1) as usize,
-        _ => 1,
+impl Repeat {
+    /// Its text was changed from another pane than `pane`: typed there no more.
+    pub(super) fn elsewhere(&mut self, pane: PaneId) {
+        self.typing = self.typing.filter(|typing| *typing != pane);
     }
 }
 
@@ -92,13 +91,16 @@ impl Model {
     /// what `.` types, and one step for `u`, as in vim.
     pub(super) fn vim_typing(&mut self, id: PaneId) {
         let Some(mode) = self.viewer_mode(id).filter(|mode| mode.types()) else { return };
-        let head = self.viewer(id).and_then(|view| view.caret.as_ref()).map(|c| c.head);
-        let on = self.doc(id).is_some_and(|doc| doc.after.is_some() && doc.after == head);
+        let head = self.vim_head(id);
+        let on = self.doc(id).is_some_and(|doc| doc.after == Some(head));
         if !on || self.repeat.as_ref().is_none_or(|repeat| repeat.typing != Some(id)) {
             let enter = if mode == Mode::Replace { Enter::Over } else { Enter::Before };
             let command = Command::Insert { enter, count: None };
-            self.repeat =
-                Some(Repeat { command, from: head.unwrap_or(0), extent: None, typed: Vec::new(), typing: Some(id) });
+            self.repeat = Some(Repeat { command, from: head, extent: None, typed: Vec::new(), typing: Some(id) });
+            // Nor does ⌫ put back what was replaced before.
+            if let Some(vim) = self.viewers.get_mut(&id).and_then(|view| view.vim.as_mut()) {
+                vim.replaced.1.clear();
+            }
             self.change_starts(id);
         }
     }
@@ -209,35 +211,30 @@ impl Model {
     /// What `repeat` typed, from `from` to the caret, as many times in all as its count says. False: the text
     /// is past what the viewer opens.
     fn vim_times(&mut self, id: PaneId, repeat: &Repeat, from: usize, effects: &mut Vec<Effect>) -> bool {
-        let more = times(&repeat.command) - 1;
-        // Where ⌫ took text before it, at once is not the same: key by key.
-        if !repeat.typed.iter().any(|typed| matches!(typed, Typed::Key(EditKey::Delete { .. }))) {
-            return self.vim_more(id, &repeat.command, from, effects);
+        let Command::Insert { enter, count: Some(count @ 2..) } = repeat.command else { return true };
+        let more = count as usize - 1;
+        // Where ⌫ took text before it, or Tab is one of Replace's, at once is not the same: key by key.
+        let over = self.viewer_mode(id) == Some(Mode::Replace);
+        if repeat.typed.iter().any(|typed| match typed {
+            Typed::Key(key) => over || matches!(key, EditKey::Delete { .. }),
+            Typed::Text(_) => false,
+        }) {
+            return (0..more.min(1000)).all(|_| {
+                // `O`'s next lines too are under its first.
+                if matches!(enter, Enter::Below | Enter::Above) {
+                    self.vim_do(id, Command::Insert { enter: Enter::Below, count: None }, effects);
+                }
+                self.vim_retype(id, repeat, effects)
+            });
         }
-        let opens = matches!(repeat.command, Command::Insert { enter: Enter::Below | Enter::Above, .. });
-        (0..more.min(1000)).all(|_| {
-            // `O`'s next lines too are under its first.
-            if opens {
-                self.vim_do(id, Command::Insert { enter: Enter::Below, count: None }, effects);
-            }
-            self.vim_retype(id, repeat, effects)
-        })
-    }
-
-    /// The text from `from` to the caret, as many times more at once as `command`'s count says. False: more
-    /// than a file the viewer opens, and nothing done.
-    fn vim_more(&mut self, id: PaneId, command: &Command, from: usize, effects: &mut Vec<Effect>) -> bool {
-        let (more, to) = (times(command) - 1, self.vim_head(id));
+        let to = self.vim_head(id);
         let Some(buffer) = self.doc(id).map(|doc| &doc.buffer) else { return true };
-        let ending = match command {
-            Command::Insert { enter: Enter::Above, .. } => caret::line_ending(buffer),
-            _ => "",
-        };
+        let ending = if enter == Enter::Above { caret::line_ending(buffer) } else { "" };
         let Some(came) = buffer.text().get(from..to).map(|came| format!("{ending}{came}")) else { return true };
         if came.len().saturating_mul(more) > (MAX_BYTES as usize).saturating_sub(buffer.text().len()) {
             return false;
         }
-        if more > 0 && !came.is_empty() {
+        if !came.is_empty() {
             self.vim_type(id, &came.repeat(more), effects);
         }
         true
@@ -255,19 +252,54 @@ impl Model {
         let Some((view, doc)) = self.view_doc(id) else { return over };
         let Some(vim) = view.vim.as_mut().filter(|vim| vim.mode == Mode::Replace) else { return over };
         let buffer = &doc.buffer;
-        let came = text.graphemes(true).count();
-        let takes = takes.unwrap_or_else(|| text.graphemes(true).filter(|c| !c.contains('\n')).count());
+        let over = buffer.snap(over.start)..buffer.snap_up(over.end);
         let rest = &buffer.text()[over.end..line_end(buffer, buffer.line_of(over.end)).max(over.end)];
-        let was: Vec<String> = rest.graphemes(true).take(takes).map(String::from).collect();
-        let end = over.end + was.iter().map(String::len).sum::<usize>();
         let (at, replaced) = &mut vim.replaced;
         if *at != over.start {
             replaced.clear();
         }
-        let none = came.saturating_sub(was.len());
-        replaced.extend(was.into_iter().chain(std::iter::repeat_n(String::new(), none)));
+        // One for each character typed, a line break's empty: ⌫ takes them back in turn.
+        let (mut rest, mut end) = (rest.graphemes(true).take(takes.unwrap_or(usize::MAX)), over.end);
+        for typed in text.graphemes(true) {
+            let was = if typed.contains('\n') { "" } else { rest.next().unwrap_or("") };
+            end += was.len();
+            replaced.push(was.into());
+        }
         *at = over.start + text.len();
         over.start..end
+    }
+
+    /// `over`, where an input method puts `text` in viewer `id` (`mark`: still composing; `marked`: it was): in
+    /// Replace, once it is done, with as many characters after it, unless it began over text.
+    pub(super) fn vim_composed(
+        &mut self,
+        id: PaneId,
+        over: Range<usize>,
+        text: &str,
+        mark: bool,
+        marked: bool,
+    ) -> Range<usize> {
+        let Some(vim) = self.viewers.get_mut(&id).and_then(|view| view.vim.as_mut()) else { return over };
+        if !marked {
+            vim.composes_over = !over.is_empty();
+        }
+        match (mark, vim.composes_over) {
+            (true, _) => over,
+            (false, false) => self.vim_over(id, over, text, None),
+            (false, true) => {
+                self.vim_typed_again(id, &over, text);
+                over
+            }
+        }
+    }
+
+    /// `text` put over `over`, typed already in viewer `id` (an accent picked for its letter): ⌫ still puts
+    /// back what that took the place of.
+    pub(super) fn vim_typed_again(&mut self, id: PaneId, over: &Range<usize>, text: &str) {
+        let Some(vim) = self.viewers.get_mut(&id).and_then(|view| view.vim.as_mut()) else { return };
+        if over.start < vim.replaced.0 && vim.replaced.0 <= over.end {
+            vim.replaced.0 = over.start + text.len();
+        }
     }
 
     /// ⌫ over `gone` in Replace: what was there put back; before what was typed, the caret alone moves.

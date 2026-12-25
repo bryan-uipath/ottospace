@@ -257,17 +257,23 @@ impl Model {
                 self.vim_typed_over(id, &over, if mark { "" } else { &text });
                 // A line break typed is a step of its own, as ↵ is.
                 let run = if text.contains('\n') { Run::Alone } else { Run::Typing { at } };
-                let fresh = !mark && (over.is_empty() || caret.marked.is_some());
-                let over = if fresh { self.vim_over(id, over, &text, None) } else { over };
+                let over = self.vim_composed(id, over, &text, mark, caret.marked.is_some());
                 self.change(id, over, &text, run, mark, effects);
             }
             Input::Unmark => {
-                let kept = caret.marked.and_then(|marked| doc.buffer.text().get(marked)).map(String::from);
-                if let Some(text) = kept.filter(|text| !text.is_empty()) {
+                let kept = caret.marked.clone().and_then(|marked| doc.buffer.text().get(marked)).map(String::from);
+                if let Some(text) = kept.clone().filter(|text| !text.is_empty()) {
                     self.vim_typed(id, Typed::Text(text));
                 }
                 if let Some(view) = self.viewers.get_mut(&id).and_then(|v| v.caret.as_mut()) {
                     view.marked = None;
+                }
+                // Kept as it is: in Replace, over what is after it.
+                if let Some((marked, text)) = caret.marked.zip(kept) {
+                    let over = self.vim_composed(id, marked.clone(), &text, false, true);
+                    if over != marked {
+                        self.change(id, over, &text, Run::Typing { at }, false, effects);
+                    }
                 }
             }
             Input::Paste { text } => {
@@ -290,9 +296,10 @@ impl Model {
         let selection = self.viewer_selection(id).unwrap_or_default();
         match key {
             // A selection's: not what the key does again.
-            EditKey::Delete { .. } if !selection.is_empty() => self.vim_typing(id),
-            // Nothing there to take: nor does `.`.
-            EditKey::Delete { back, by } if self.viewer_deletes(id, back, by).is_none_or(|gone| gone.is_empty()) => {
+            // Nor one with nothing to take.
+            EditKey::Delete { back, by }
+                if !selection.is_empty() || self.viewer_deletes(id, back, by).is_none_or(|gone| gone.is_empty()) =>
+            {
                 self.vim_typing(id)
             }
             EditKey::Delete { .. } | EditKey::Newline | EditKey::Tab => self.vim_typed(id, Typed::Key(key)),
@@ -320,9 +327,9 @@ impl Model {
                 self.change(id, over, &text, Run::Alone, false, effects);
             }
             EditKey::Tab => {
-                let text = caret::indent(&doc.buffer).to_string();
-                let over = self.vim_over(id, caret.selection(), &text, Some(1));
-                self.change(id, over, &text, Run::Alone, false, effects);
+                let text = caret::indent(&doc.buffer);
+                let over = self.vim_over(id, caret.selection(), text, Some(usize::from(selection.is_empty())));
+                self.change(id, over, text, Run::Alone, false, effects);
             }
             // The shell put the selection on the clipboard first.
             EditKey::Cut if !selection.is_empty() => {
@@ -440,6 +447,10 @@ impl Model {
             }
             view.dirty = buffer.dirty();
             if *pane != id {
+                // What was being typed there is not what comes next to it now.
+                if let Some(repeat) = self.repeat.as_mut() {
+                    repeat.elsewhere(*pane);
+                }
                 view.caret = view.caret.as_ref().map(|c| c.shifted(&splices, buffer));
                 continue;
             }

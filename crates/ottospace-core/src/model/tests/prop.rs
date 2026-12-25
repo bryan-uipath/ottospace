@@ -103,6 +103,7 @@ const CARET_KEYS: &[&str] = &[
 ];
 /// Vim's keys in an editable viewer (`editor.vim`): modes, motions, counts, a search typed.
 const VIM_KEYS: &[&str] = &[
+    "R",
     "d",
     "c",
     "y",
@@ -6203,9 +6204,7 @@ fn check_viewers(m: &Model) -> Result<(), String> {
             // Vim's keys while `editor.vim` is on; out of Insert the caret is on a character, and
             // only Visual mode selects.
             ensure!(view.vim.is_some() == m.vim, "viewer {id}: vim {:?} with the setting {}", view.vim, m.vim);
-            if let Some(mode) =
-                view.vim.as_ref().map(|vim| vim.mode).filter(|mode| *mode != crate::vim_edit::Mode::Insert)
-            {
+            if let Some(mode) = view.vim.as_ref().map(|vim| vim.mode).filter(|mode| !mode.types()) {
                 ensure!(
                     crate::vim_edit::normal_at(b, c.head) == c.head,
                     "viewer {id} in {mode:?} at {} of {:?}",

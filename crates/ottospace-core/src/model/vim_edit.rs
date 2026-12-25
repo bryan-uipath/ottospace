@@ -870,16 +870,11 @@ mod tests {
 
     /// `text` with the caret where `|` is, `keys` pressed (`Z` typed in Insert): the text again,
     /// `|` at the caret.
-    fn after(text_: &str, pressed: &str) -> (String, Model) {
+    fn after(text_: &str, press: &str) -> (String, Model) {
         let start = text_.find('|').unwrap();
         let (mut m, id) = opened(&text_.replacen('|', "", 1), true);
         m.viewers.get_mut(&id).unwrap().caret = Some(Caret::at(start));
-        for key in pressed.split(' ') {
-            match m.viewer_mode(id) {
-                Some(Mode::Insert) if key != "escape" => typed(&mut m, key),
-                _ => drop(keys(&mut m, &[key])),
-            }
-        }
+        press.split(' ').for_each(|key| pressed(&mut m, id, key));
         let mut now = text(&m, id);
         now.insert(at(&m, id).1, '|');
         (now, m)
@@ -1502,12 +1497,88 @@ mod tests {
             let is = (text(&m, id), at(&m, id).1);
             assert_eq!(is, (format!("{now}\n"), to.unwrap_or(is.1)), "{press}");
         }
-        // An accent picked for a letter takes that letter alone.
-        let (mut m, id) = opened("12345\n", true);
-        ["R", "e"].into_iter().for_each(|key| pressed(&mut m, id, key));
-        let input = caret::Input::Type { text: "é".into(), over: Some([0, 1]), mark: false };
-        m.update(Action::ViewerInput { input, at: 0 });
-        assert_eq!((text(&m, id).as_str(), m.viewer_mode(id)), ("é2345\n", Some(Mode::Replace)));
+        // By the file's indent, of four spaces.
+        for (was, press, now) in [
+            ("123456789", "3 R tab escape", "            456789"),
+            ("    123456", "^ 2 R a enter escape", "    a\n    a\n    3456"),
+        ] {
+            let (mut m, id) = opened(&format!("{was}\nif\n    z\n"), true);
+            press.split(' ').for_each(|key| pressed(&mut m, id, key));
+            assert_eq!(text(&m, id), format!("{now}\nif\n    z\n"), "{press}");
+        }
+        // The other pane on it changes what was typed: Esc types that no more times.
+        let (mut m, id) = opened("123\n", true);
+        ["3", "i", "X"].into_iter().for_each(|key| pressed(&mut m, id, key));
+        let open = Action::OpenFile {
+            path: PATH.into(),
+            axis: Axis::Right,
+            beside: None,
+            reuse: false,
+            at: None,
+            owner: None,
+            tab: false,
+        };
+        m.update(open);
+        let other = m.focused.unwrap();
+        assert_ne!(other, id);
+        for act in [
+            Action::ViewerRead { pane: other, path: PATH.into(), read: Read::Shown { lines: 1 } },
+            Action::ViewerText { pane: other, path: PATH.into(), file: PATH.into(), text: "123\n".into(), stamp: None },
+        ] {
+            m.update(act.sent_by(Origin::System));
+        }
+        assert_eq!(text(&m, other), "X123\n");
+        keys(&mut m, &["v"]);
+        m.update(Action::ViewerInput { input: caret::Input::Paste { text: "Y".into() }, at: 0 });
+        m.update(Action::Focus { pane: id });
+        keys(&mut m, &["escape"]);
+        assert_eq!((text(&m, id).as_str(), m.viewer_mode(id)), ("Y123\n", Some(Mode::Normal)));
+    }
+
+    /// ⌫ in Replace puts back what was there, whatever typed it.
+    #[test]
+    fn replace_takes_what_an_input_method_and_a_paste_type() {
+        let put = |m: &mut Model, text: &str, over: Option<[usize; 2]>, mark: bool| {
+            m.update(Action::ViewerInput { input: caret::Input::Type { text: text.into(), over, mark }, at: 0 });
+        };
+        let replacing = |keys: &str| {
+            let (mut m, id) = opened("12345\n", true);
+            keys.split(' ').for_each(|key| pressed(&mut m, id, key));
+            (m, id)
+        };
+        // An accent picked for a letter, at once or composed over it: that letter alone.
+        for composed in [false, true] {
+            let (mut m, id) = replacing("R e");
+            put(&mut m, "é", Some([0, 1]), composed);
+            if composed {
+                put(&mut m, "é", None, false);
+            }
+            assert_eq!((text(&m, id).as_str(), m.viewer_mode(id)), ("é2345\n", Some(Mode::Replace)));
+            keys(&mut m, &["backspace"]);
+            assert_eq!((text(&m, id).as_str(), at(&m, id).1), ("12345\n", 0));
+        }
+        // Composed: once committed, or kept as it is.
+        for kept in [false, true] {
+            let (mut m, id) = replacing("R");
+            put(&mut m, "ni", None, true);
+            put(&mut m, "你", None, true);
+            match kept {
+                true => drop(m.update(Action::ViewerInput { input: caret::Input::Unmark, at: 0 })),
+                false => put(&mut m, "你", None, false),
+            }
+            assert_eq!((text(&m, id).as_str(), at(&m, id).1), ("你2345\n", 3));
+            keys(&mut m, &["backspace"]);
+            assert_eq!(text(&m, id), "12345\n");
+        }
+        // Pasted: a line break takes none.
+        let (mut m, id) = replacing("R");
+        m.update(Action::ViewerInput { input: caret::Input::Paste { text: "a\nb".into() }, at: 0 });
+        assert_eq!(text(&m, id), "a\nb345\n");
+        keys(&mut m, &["backspace"]);
+        assert_eq!(text(&m, id), "a\n2345\n");
+        // The caret moved away and back: ⌫ only moves it.
+        let (m, id) = replacing("R a b left right backspace");
+        assert_eq!((text(&m, id).as_str(), at(&m, id).1), ("ab345\n", 1));
     }
 
     /// A comment written on Visual's lines, the caret still on them, is no jump.
