@@ -1550,7 +1550,10 @@ says so.
   asks the workspace's agent for a tour: the few changes that matter most, each a stop with its words under its
   line; none is there: the new-task box holds the ask, its task to join this workspace. It waits until you start it (`gt` again); `]t` and `[t`
   go between stops, across files, `r` asks about one (⌘↵ sends it), Esc or `]t` past the last ends it. A stop
-  you answered stays as a comment; the rest go. Local objects only: a partial clone fetches nothing. Read when opened, again once
+  you answered stays as a comment; the rest go. A [code city](#code-city) of that checkout on show (a pane, or
+  the side rail's) goes along as you step: its camera glides to the stop's building, the stop's number on it, and
+  back to your view when the tour ends. Drag or zoom it and it stays where you put it until you start the tour again; a file with no
+  building moves nothing, and no city is opened for it. Local objects only: a partial clone fetches nothing. Read when opened, again once
   the pull request's base is known, and again when Review is chosen with the list on show. The state has its rows' kinds and counts, never a
   path or the base's name.
 - A city of a checkout lights its change from that base: added
@@ -2417,6 +2420,7 @@ rect, the base's `picked`, `gone`, `choices` and `button` rect, the stack's `pla
 An agent that asks to frame a file or folder puts an offer on a dedicated city. **Show** lets it
 guide the city and plays what it asked; × makes no new offer there for 10 minutes. A task agent can only guide a city in its workspace. **End tour** restores the prior view.
 Manual navigation ends access. Only one pane can be enabled at a time.
+Your own tour of a review (`gt`, `]t`, `[t`) moves the city too, and takes it from an agent's.
 
 The MCP tool and control command `city_focus` take a pane ID, a checkout-relative path
 (empty for an overview) and an optional `trail` of up to 8 newline-separated file paths.

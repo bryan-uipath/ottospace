@@ -56,6 +56,8 @@ pub struct Tour {
     comments: Vec<Option<u32>>,
     /// Its comment is not on show yet: its file is being read.
     going: bool,
+    /// The user moved the city's camera on this tour: it follows no more (`city_stop_at`).
+    pub(super) city_left: bool,
 }
 
 /// Where the tour of a diff's review list is.
@@ -288,7 +290,13 @@ impl Model {
             return;
         };
         let (stop, by, had) = (review.tour.stops[n].clone(), review.tour.by, review.tour.comments[n]);
+        // Started again, the city goes along again.
+        review.tour.city_left &= review.tour.at.is_some();
+        let along = self.by_user && !review.tour.city_left;
         (review.tour.at, review.tour.going) = (Some(n), true);
+        if along && let Some(Kind::Review { root }) = self.pane(list).map(|p| p.kind.clone()) {
+            self.city_stop_at(list, &root, n, &stop.file, effects);
+        }
         // Its file on show already: the view goes there, never read again.
         let pick = Pick::File(stop.file.clone());
         let shows = |id: &&PaneId| {
@@ -617,5 +625,135 @@ mod tests {
         offer(&mut m, task, vec![stop("src/a.rs", 7, "The wait")]);
         keys(&mut m, "gt");
         assert_eq!((touring(&m), m.viewer(pane).map(|view| view.before)), (Touring::At(1, 1), Some(true)));
+    }
+
+    use crate::model::city::{At, CameraStep};
+    use crate::scene::View;
+
+    /// `reviewed`, its tour of two stops offered, and a city pane of its checkout beside, turned by the
+    /// user; the diff has the keyboard. The city, and that view.
+    fn beside_a_city() -> (Model, At, View) {
+        let (mut m, _, task) = reviewed();
+        let diff = m.focused;
+        // Its tab was opened in the checkout.
+        let tab = m.active;
+        m.tabs[tab].folder = Some(ROOT.into());
+        m.update(Action::CityPane { axis: crate::layout::Axis::Right });
+        let at = At::Pane(m.focused.unwrap_or_default());
+        assert!(m.dedicated_city(at) && m.empty_folder(at) == Some(ROOT));
+        moved(&mut m, at, CameraStep::Orbit { yaw: 30., pitch: 0. });
+        let own = m.city_view(at);
+        m.update(Action::Focus { pane: diff.unwrap_or_default() });
+        offer(&mut m, task, two());
+        (m, at, own)
+    }
+
+    fn moved(m: &mut Model, at: At, step: CameraStep) -> Vec<Effect> {
+        m.update(Action::CityCamera { at, step }.sent_by(Origin::User))
+    }
+
+    /// The shell's answer: the stop's building seen from `zoom`; none: it has no building.
+    fn framed(m: &mut Model, at: At, zoom: Option<f32>) {
+        let view = zoom.map(|zoom| View { zoom, ..View::default() });
+        m.update(Action::CityCamera { at, step: CameraStep::Stop { view } }.sent_by(Origin::System));
+    }
+
+    #[test]
+    fn the_city_goes_to_each_stop_and_back_once_the_tour_ends() {
+        let (mut m, at, own) = beside_a_city();
+        assert_eq!((m.city_stop_due(), m.city_view(at)), (None, own), "an offer moves nothing");
+        keys(&mut m, "gt");
+        assert_eq!((m.city_stop_due(), m.city_stop(at)), (Some((at, "src/b.rs")), Some((1, "src/b.rs"))));
+        assert!(m.tour(at).is_none() && !m.can_visit(at, crate::tasks::Caller::Anyone), "no agent's to guide");
+        let step = CameraStep::Stop { view: Some(View { zoom: 0.2, ..View::default() }) };
+        m.update(Action::CityCamera { at, step }.sent_by(Origin::Socket));
+        assert_eq!(m.city_view(at), own, "a client answers for no shell");
+        framed(&mut m, at, Some(0.4));
+        assert_eq!((m.city_stop_due(), m.city_view(at).zoom), (None, 0.4));
+        keys(&mut m, "]t");
+        assert_eq!(m.city_stop_due(), Some((at, "src/a.rs")));
+        framed(&mut m, at, None);
+        assert_eq!((m.city_stop_due(), m.city_view(at).zoom), (None, 0.4), "no building: it stays");
+        let from = m.city_view(at);
+        let effects = keys(&mut m, "]t");
+        assert_eq!((touring(&m), m.city_view(at), m.city_stop(at)), (Touring::Ready(2), own, None));
+        assert!(effects.contains(&Effect::CityBack { at, from }), "{effects:?}");
+        assert!(!keys(&mut m, "]t").iter().any(|e| matches!(e, Effect::CityBack { .. })));
+    }
+
+    #[test]
+    fn a_city_the_user_moves_leaves_the_tour_until_it_starts_again() {
+        let (mut m, at, _) = beside_a_city();
+        keys(&mut m, "gt");
+        framed(&mut m, at, Some(0.4));
+        moved(&mut m, at, CameraStep::Grab);
+        moved(&mut m, at, CameraStep::Let);
+        assert!(m.city_stop(at).is_some(), "a click moves nothing");
+        moved(&mut m, at, CameraStep::Zoom { factor: 0.5, about: [0.; 3] });
+        let theirs = m.city_view(at);
+        assert_eq!(m.city_stop(at), None);
+        keys(&mut m, "]t");
+        assert_eq!((touring(&m), m.city_stop_due(), m.city_view(at)), (Touring::At(2, 2), None, theirs));
+        keys(&mut m, "]t");
+        assert_eq!((touring(&m), m.city_view(at)), (Touring::Ready(2), theirs), "where the user has it");
+        keys(&mut m, "gt");
+        assert_eq!(m.city_stop_due(), Some((at, "src/b.rs")));
+    }
+
+    #[test]
+    fn only_the_users_step_moves_a_city_and_none_is_opened() {
+        let (mut m, at, own) = beside_a_city();
+        for key in ["]", "t"] {
+            m.update(Action::ViewerKey { key: key.into() }.sent_by(Origin::Socket));
+        }
+        assert_eq!((touring(&m), m.city_stop_due(), m.city_view(at)), (Touring::At(1, 2), None, own));
+        // One too small to draw is not on show.
+        let At::Pane(small) = at else { return };
+        m.update(Action::CitySmall { panes: vec![small] }.sent_by(Origin::System));
+        keys(&mut m, "]t");
+        assert_eq!((touring(&m), m.city_stop_due()), (Touring::At(2, 2), None));
+        let (mut m, _, task) = reviewed();
+        offer(&mut m, task, two());
+        let panes = m.panes.len();
+        keys(&mut m, "gt");
+        assert_eq!((m.city_stop_due(), m.panes.len()), (None, panes));
+    }
+
+    /// However it ends: its list closed. Its city closed first: nothing to go back.
+    #[test]
+    fn a_closed_list_gives_the_city_back_and_a_closed_city_is_let_go() {
+        let (mut m, at, own) = beside_a_city();
+        let list = m.focused.and_then(|id| m.diff_tour(id)).map(|(list, _)| list);
+        keys(&mut m, "gt");
+        framed(&mut m, at, Some(0.4));
+        m.update(Action::Close { pane: list });
+        assert_eq!((m.city_view(at), m.city_stop(at)), (own, None));
+        let (mut m, at, _) = beside_a_city();
+        keys(&mut m, "gt");
+        framed(&mut m, at, Some(0.4));
+        let At::Pane(pane) = at else { return };
+        let effects = m.update(Action::Close { pane: Some(pane) });
+        assert!(!effects.iter().any(|e| matches!(e, Effect::CityBack { .. })), "{effects:?}");
+        keys(&mut m, "]t");
+        assert_eq!((touring(&m), m.city_stop_due()), (Touring::At(2, 2), None));
+    }
+
+    /// An agent's tour of that city gives way, its view before still the one to go back to; a follow of
+    /// the terminal waits.
+    #[test]
+    fn a_reviews_tour_takes_the_city_from_an_agents_and_holds_a_follow() {
+        let (mut m, at, own) = beside_a_city();
+        moved(&mut m, at, CameraStep::Tour);
+        let view = View { zoom: 0.3, ..View::default() };
+        let visit = CameraStep::Visit { caller: crate::tasks::Caller::Anyone, view, trail: vec![] };
+        m.update(Action::CityCamera { at, step: visit }.sent_by(Origin::Socket));
+        assert_eq!(m.city_view(at), view);
+        keys(&mut m, "gt");
+        framed(&mut m, at, Some(0.4));
+        keys(&mut m, "]t]t");
+        assert_eq!((m.city_view(at), m.tour(at)), (own, None));
+        moved(&mut m, at, CameraStep::Follow);
+        keys(&mut m, "gt");
+        assert_eq!((m.following_city(), m.city_terminal()), (Some(at), None));
     }
 }

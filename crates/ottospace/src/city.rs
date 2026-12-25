@@ -902,6 +902,8 @@ struct Place {
     lit_beams: Vec<[f32; 4]>,
     /// A review list's cursor's beam as drawn (foot and end), if any.
     cursor_beam: Option<[f32; 4]>,
+    /// The number of a review's stop as drawn: which, and where.
+    stop: Option<(usize, Bounds<Pixels>)>,
     /// The changes layer's dots the last paint drew (`lod::Tree::change_dots`), window points.
     change_dots: Vec<(lod::Dot, [f32; 2])>,
     /// Of `pins`: how many of files read, and how many comments they say.
@@ -1945,6 +1947,10 @@ impl Drawn {
             "goto": place.filter(|place| place.goto_lit > 0).map(|place| {
                 serde_json::json!({ "lit": place.goto_lit, "beams": place.goto_beams, "selected": place.goto_selected })
             }),
+            "stop": place.and_then(|place| place.stop).map(|(n, b)| {
+                let rect = [b.origin.x, b.origin.y, b.size.width, b.size.height].map(f32::from);
+                serde_json::json!({ "n": n, "rect": rect })
+            }),
             "changes": made.filter(|made| !made.key.changes.is_empty()).map(|made| {
                 let painted = place.map_or(&[][..], |place| &place.change_dots[..]);
                 let pins = place.map_or((0, [0, 0]), |place| (place.pins, place.pin_marks));
@@ -2252,6 +2258,7 @@ impl Workspace {
             .collect();
         let trail = self.model.tour(at);
         let markers = trail.unwrap_or_default().to_vec();
+        let stop = self.model.city_stop(at).map(|(n, file)| (n, file.to_string()));
         let changes = {
             let mut kept = self.city_changes.borrow_mut();
             let changes = Changes::of(city.changes, kept.get(city.dir));
@@ -2683,7 +2690,7 @@ impl Workspace {
                         &glimpses,
                         (cursor, &reviewed),
                         goto,
-                        &markers,
+                        (&markers, stop.as_ref().map(|(n, file)| (*n, file.as_str()))),
                         window,
                         cx,
                     )
@@ -2984,6 +2991,35 @@ impl Workspace {
             self.city_ease_from(at, from);
             cx.notify();
         }
+    }
+
+    /// The city goes to the stop of a review's tour the user went to, once its picture is there: its building in
+    /// the middle, the city round it still seen. A file with none: the camera stays.
+    pub(crate) fn city_stop_go(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some((at, file)) = self.model.city_stop_due() else { return };
+        let was = self.model.city_view(at);
+        let view = {
+            let drawn = self.city_drawn.borrow();
+            let made = drawn.places.get(&self.floor_of(at)).and_then(|place| drawn.city_picture(place));
+            let Some(made) =
+                made.filter(|made| made.key.rise == 1000 && Some(made.key.dir.as_str()) == self.model.empty_folder(at))
+            else {
+                return;
+            };
+            let i = box_of(made, file).or_else(|| box_of(made, &format!("{file}/")));
+            i.and_then(|i| made.scene.beside_view(i, was, [0.5, 0.6]))
+        };
+        let from = self.eased_view(at, was);
+        self.dispatch(Action::CityCamera { at, step: CameraStep::Stop { view } }, Origin::System, window, cx);
+        if self.model.city_view(at) != was {
+            self.city_ease_from(at, from);
+        }
+        cx.notify();
+    }
+
+    /// A review's tour gave the camera back: from where it is drawn now, on its way to `from` or there.
+    pub(crate) fn city_back(&self, at: At, from: View) {
+        self.city_ease_from(at, self.eased_view(at, from));
     }
 
     fn city_step(&mut self, at: At, step: CameraStep, window: &Window, cx: &mut Context<Self>) {
@@ -3936,7 +3972,7 @@ fn paint(
     glimpses: &[Glimpse],
     (cursor, reviewed): (Option<&str>, &Reviewed),
     goto: (&[String], Option<&str>),
-    markers: &[(String, usize)],
+    (markers, stop): (&[(String, usize)], Option<(usize, &str)>),
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
@@ -4322,6 +4358,23 @@ fn paint(
             paint_beam(window, foot, end, colour, 1.5, 3., true);
         }
     }
+    // A review's stop: its number at its building's foot, clear of its name and of an agent's icon, both up its
+    // beam (a file named as a folder is has `/` after).
+    let stopped = stop.and_then(|(n, file)| {
+        let i = block_of(made, file).or_else(|| block_of(made, &format!("{file}/")))?;
+        let colour = Hsla::from(rgb(theme::PRIMARY));
+        let b = made.scene.blocks[i];
+        let foot = to_window([(b.min[0] + b.max[0]) / 2., b.min[1], (b.min[2] + b.max[2]) / 2.])?;
+        let line = shape(&n.to_string(), Hsla::from(rgb(theme::BACKGROUND)), theme::TEXT_SM, window);
+        let size = gpui::size((line.width + px(10.)).max(px(20.)), px(20.));
+        let label = Bounds { origin: foot - point(size.width / 2., size.height / 2.), size };
+        if !bounds.contains(&label.origin) || !bounds.contains(&label.bottom_right()) || label.intersects(&clear) {
+            return None;
+        }
+        window.paint_quad(fill(label, colour).corner_radii(px(10.)));
+        let _ = line.paint(point(label.center().x - line.width / 2., label.top() + px(2.)), px(16.), window, cx);
+        Some((n, label))
+    });
     let (goto_lit, goto_beams, goto_selected) = goto_lights(made, goto, bounds, window);
     let glimmering = glance(&mut glimmer, made, glimpses, bounds, window);
     // The last painted is on top; under the hints, the hints are (an icon there is behind them).
@@ -4400,6 +4453,7 @@ fn paint(
         (place.tiles, place.bar) = (tiles, bar);
         (place.names, place.beacon, place.shown) = (names, beacon, Some(shown));
         (place.fading, place.lit_beams, place.cursor_beam) = (since, lit_beams, cursor_beam);
+        place.stop = stopped;
         (place.change_dots, place.pins, place.pin_keys, place.pin_marks) = (change_dots, pins, named_pins, pin_marks);
         (place.goto_lit, place.goto_beams, place.goto_selected) = (goto_lit, goto_beams, goto_selected);
         (place.fade, place.first_ms, place.fell_back) = (fade, first_ms, false);

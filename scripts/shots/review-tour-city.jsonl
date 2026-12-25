@@ -1,0 +1,42 @@
+# A review's tour with a city of its checkout beside: its camera goes to each stop's building, its number on it, and
+# back once the tour ends. Made-up files. With --record: the glides.
+{"env": {"FAKE_SAY_PASS": "1"}}
+{"tree": "repos/app", "files": 400}
+{"write": "repos/app/m0/part0/f0.rs", "text": "// made up, before\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\n"}
+{"write": "repos/app/m2/part2/f2.rs", "text": "// made up, before\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\n"}
+{"write": "repos/app/m3/part1/f13.rs", "text": "// made up, before\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\n"}
+{"commit": "repos/app"}
+{"write": "repos/app/m0/part0/f0.rs", "text": "// made up, before\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\n"}
+{"write": "repos/app/m2/part2/f2.rs", "text": "// made up, before\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\n"}
+{"write": "repos/app/m3/part1/f13.rs", "text": "// made up, before\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn y() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\n"}
+{"commit": "repos/app", "branch": "feature"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"cmd": "split", "kind": "empty"}
+{"cmd": "task_new", "line": "rename x to y >app"}
+{"section": "tasks"}
+{"click": "task:1", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"keep_file": "agent-record/pass", "as": "PASS"}
+{"cmd": "key", "keys": "cmd-shift-p r e v i e w space c h a n g e s enter", "as": "user"}
+{"settle": 2500}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"settle": 1500}
+{"until": "city.picture"}
+{"settle": 1500}
+{"cmd": "key", "keys": "g t", "as": "user"}
+{"settle": 900}
+{"cmd": "review_tour", "checkout": "{ROOT}/repos/app", "stops": [{"file": "m0/part0/f0.rs", "line": 3, "title": "The rename starts here", "text": "Every caller of x moves to y. The old name is gone, so a caller missed no longer compiles."}, {"file": "m2/part2/f2.rs", "line": 4, "title": "The same in the store", "text": "Nothing else changes in this file."}, {"file": "m3/part1/f13.rs", "line": 5, "title": "And in its tests", "text": "They call y alone: no test covers the old name."}], "pass": "{PASS}"}
+{"settle": 900}
+{"shot": "ready"}
+{"cmd": "key", "keys": "g t", "as": "user"}
+{"settle": 1800}
+{"shot": "first"}
+{"cmd": "key", "keys": "] t", "as": "user"}
+{"settle": 1800}
+{"shot": "second"}
+{"cmd": "key", "keys": "] t", "as": "user"}
+{"settle": 1800}
+{"shot": "third"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"settle": 1800}
+{"shot": "ended"}

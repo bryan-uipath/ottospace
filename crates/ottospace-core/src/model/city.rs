@@ -278,6 +278,10 @@ pub enum CameraStep {
         stamp: u64,
         view: Option<View>,
     },
+    /// The shell's answer to `city_stop_due`: where its building is seen from; none: it has none, the camera stays.
+    Stop {
+        view: Option<View>,
+    },
     /// Turned, in degrees (`View::orbited`).
     Orbit {
         yaw: f32,
@@ -370,6 +374,18 @@ struct Tour {
     dir: String,
     from: View,
     trail: Vec<(String, usize)>,
+    /// The user's tour of a review (`model/tour.rs`), not an agent's: none guides the city then.
+    stop: Option<Stop>,
+}
+
+/// The stop of review list `list`'s tour the user went to, `n` from 0.
+#[derive(Clone, Debug, PartialEq)]
+struct Stop {
+    list: PaneId,
+    n: usize,
+    file: String,
+    /// The shell answered (`CameraStep::Stop`).
+    framed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1081,8 +1097,85 @@ impl Model {
     }
 
     pub fn tour(&self, at: At) -> Option<&[(String, usize)]> {
+        self.tour_on(at).filter(|tour| tour.stop.is_none()).map(|tour| &tour.trail[..])
+    }
+
+    /// The tour that has the camera at `at`: an agent's, or a review's.
+    fn tour_on(&self, at: At) -> Option<&Tour> {
         let tour = self.cameras.tour.as_ref()?;
-        (tour.at == at && self.tab_at(at)? == tour.tab && self.empty_folder(at)? == tour.dir).then_some(&tour.trail)
+        (tour.at == at && self.tab_at(at)? == tour.tab && self.empty_folder(at)? == tour.dir).then_some(tour)
+    }
+
+    /// The stop of a review's tour marked in the city at `at`: its number, from 1, and its file.
+    pub fn city_stop(&self, at: At) -> Option<(usize, &str)> {
+        let stop = self.tour_on(at)?.stop.as_ref()?;
+        // A client's step moves no camera: its stop is not the one marked.
+        let on = self.reviews.get(&stop.list)?.tour.at == Some(stop.n);
+        on.then_some((stop.n + 1, &stop.file))
+    }
+
+    /// The city on show whose camera is to go to a stop's file: until the shell says from where (`CameraStep::Stop`).
+    pub fn city_stop_due(&self) -> Option<(At, &str)> {
+        let at = self.cameras.tour.as_ref().filter(|tour| tour.stop.as_ref().is_some_and(|s| !s.framed))?.at;
+        let (_, file) = self.city_stop(at).filter(|_| self.empty_places().contains(&at))?;
+        Some((at, file))
+    }
+
+    /// The user went to stop `n` of review `list`'s tour of the checkout at `root`: the city of it on show goes
+    /// along. The one it is in already, else a city pane, else the first.
+    pub(super) fn city_stop_at(&mut self, list: PaneId, root: &str, n: usize, file: &str, effects: &mut Vec<Effect>) {
+        let of = |at: &At| {
+            // A pane too small draws none, a city pane neither.
+            let draws = !matches!(at, At::Pane(id) if !self.pane_draws_city(*id) || self.city_small.contains(id));
+            draws && self.empty_folder(*at).is_some_and(|dir| dir.trim_end_matches('/') == root)
+        };
+        let places: Vec<At> = self.empty_places().into_iter().filter(of).collect();
+        let now = self.cameras.tour.as_ref().map(|tour| tour.at).filter(|at| places.contains(at));
+        let own = || places.iter().find(|at| self.dedicated_city(**at)).or(places.first()).copied();
+        let Some(at) = now.or_else(own) else { return };
+        // An agent's tour there gives way: the view before it is still the one to go back to.
+        let from = self.tour_on(at).map_or_else(|| self.city_view(at), |tour| tour.from);
+        if self.tour_on(at).is_none() {
+            self.city_tour_back(effects);
+        }
+        let Some((tab, dir)) = self.tab_at(at).zip(self.camera_of(at)) else { return };
+        let stop = Some(Stop { list, n, file: file.into(), framed: false });
+        self.cameras.tour = Some(Tour { at, tab, dir, from, trail: Vec::new(), stop });
+    }
+
+    /// The tour that has a city's camera ends: the camera goes back to where the user had it.
+    fn city_tour_back(&mut self, effects: &mut Vec<Effect>) {
+        let Some(tour) = self.cameras.tour.take() else { return };
+        let (at, key) = (tour.at, (tour.at, tour.dir));
+        if self.cameras.places.get(&key).is_none_or(|was| *was == tour.from) {
+            return;
+        }
+        let shown = self.empty_places().contains(&at) && self.empty_folder(at) == Some(key.1.as_str());
+        if let Some(from) = self.cameras.places.insert(key, tour.from).filter(|_| shown) {
+            effects.push(Effect::CityBack { at, from });
+        }
+    }
+
+    /// After every step: a review's tour that ended, however it did, gives the camera back.
+    pub(super) fn settle_city_stop(&mut self, effects: &mut Vec<Effect>) {
+        let Some(Tour { at, tab, stop: Some(stop), .. }) = &self.cameras.tour else { return };
+        let on = self.reviews.get(&stop.list).is_some_and(|review| review.tour.at.is_some());
+        // The rail's place is every tab's: another on show is no end.
+        let there = *at == At::Rail || self.tab_at(*at) == Some(*tab);
+        if !on || !there {
+            self.city_tour_back(effects);
+        }
+    }
+
+    /// The user took the camera at `at` from a tour. A review's follows no more until started again.
+    fn city_tour_left(&mut self, at: At) {
+        if self.tour_on(at).is_none() {
+            return;
+        }
+        let stop = self.cameras.tour.take().and_then(|tour| tour.stop);
+        if let Some(review) = stop.and_then(|stop| self.reviews.get_mut(&stop.list)) {
+            review.tour.city_left = true;
+        }
     }
 
     pub fn can_visit(&self, at: At, caller: Caller) -> bool {
@@ -1111,7 +1204,9 @@ impl Model {
 
     /// The terminal a visible, opted-in city follows: the focused one, else the last it followed.
     pub fn city_terminal(&self) -> Option<(At, PaneId, Option<u64>)> {
-        let Follow { at, terminal, stamp } = self.cameras.follow?;
+        // Not while a review's tour has its camera: it goes on after.
+        let Follow { at, terminal, stamp } =
+            self.cameras.follow.filter(|on| self.tour_on(on.at).is_none_or(|tour| tour.stop.is_none()))?;
         let is = |id: &PaneId| self.pane(*id).is_some_and(|pane| pane.kind == crate::Kind::Terminal);
         let terminal = self.focused.filter(is).or(terminal.filter(is))?;
         self.empty_places().contains(&at).then_some((at, terminal, stamp))
@@ -1199,13 +1294,29 @@ impl Model {
                 }
             } else if self.dedicated_city(at) {
                 self.cameras.follow = None;
-                self.cameras.tour =
-                    self.tab_at(at).map(|tab| Tour { at, tab, dir: key, from: self.city_view(at), trail: Vec::new() });
+                // Over a review's: back to the view before that one.
+                let from = self.tour_on(at).map_or_else(|| self.city_view(at), |tour| tour.from);
+                self.city_tour_left(at);
+                let trail = Vec::new();
+                self.cameras.tour = self.tab_at(at).map(|tab| Tour { at, tab, dir: key, from, trail, stop: None });
             }
             return;
         }
-        if !matches!(step, CameraStep::Tracked { .. }) && self.tour(at).is_some() {
-            self.cameras.tour = None;
+        if let CameraStep::Stop { view } = step {
+            if self.city_stop_due().is_some_and(|(due, _)| due == at)
+                && let Some(stop) = self.cameras.tour.as_mut().and_then(|tour| tour.stop.as_mut())
+            {
+                stop.framed = true;
+                if let Some(view) = view.filter(View::sound) {
+                    self.cameras.places.insert((at, key), view);
+                }
+            }
+            return;
+        }
+        // A press that moves nothing takes no camera from a review's tour (a click gives the pane the keyboard).
+        let still = step == CameraStep::Grab && self.tour(at).is_none();
+        if !matches!(step, CameraStep::Tracked { .. }) && !still {
+            self.city_tour_left(at);
         }
         match step {
             CameraStep::Follow => {
@@ -1249,6 +1360,7 @@ impl Model {
             | CameraStep::Let
             | CameraStep::Cancel
             | CameraStep::Follow
+            | CameraStep::Stop { .. }
             | CameraStep::Tracked { .. } => return,
             CameraStep::Reset => View::default(),
         };
