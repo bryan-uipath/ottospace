@@ -5014,6 +5014,12 @@ impl Action {
         )
     }
 
+    /// A step in a card that a key held down goes on taking: the question's cursor and tabs.
+    pub fn repeats(&self) -> bool {
+        use crate::ask::Act;
+        matches!(self, Action::TalkAsk { act: Act::Move { .. } | Act::Tab { .. }, .. })
+    }
+
     /// The card an answer, or a step to one, is for.
     pub fn card(&self) -> Option<&chat::CardId> {
         match self {

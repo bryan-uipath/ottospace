@@ -15752,6 +15752,7 @@ fn a_native_conversation_streams_asks_and_switches_to_the_terminal_and_back() {
     assert!(!stdin().contains(r#""behavior":"allow""#), "a cut request is not allowed unseen");
     otto.user_key("s");
     assert_eq!(chat(&otto)["transcript"]["cards"][0]["expanded"], true);
+    otto.card_drawn();
     otto.user_key("a");
     let allowed = otto.wait_for("the allowed turn to end", |o| {
         let chat = chat(o);
@@ -19382,6 +19383,7 @@ fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
     assert!(!stdin().contains(r#""behavior":"allow""#), "a cut request is not allowed unseen");
     otto.user_click(at(otto.control("talk:chat-show-all"), 0.5, 0.5));
     otto.wait_for("shown whole", |o| card(o).filter(|c| c["expanded"] == true && c["allowable"] == true));
+    otto.card_drawn();
     otto.user_key("a");
     otto.wait_for("allowed", |o| (page(o)["rows"]["allowed"] == 1 && card(o).is_none()).then_some(()));
     assert!(stdin().contains(r#""behavior":"allow""#), "{}", stdin());
@@ -19416,6 +19418,52 @@ fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
     assert!(!said.contains("use zed"), "no Deny's words in the state");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `s` then `a` before the page draws the whole request (its renderer held): nobody saw it, nothing is allowed.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_request_opened_whole_takes_no_key_until_it_is_drawn_whole_in_chromium() {
+    let fixtures = [("turn1.jsonl", asks_to_run(&"x".repeat(6000))), ("turn1-allowed.jsonl", said("Done."))];
+    let (otto, home, record) = web_started("card-whole", &fixtures, "", &[]);
+    let card = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"]["card"].clone();
+    otto.wait_for("the cut card", page_card_of);
+    signal_renderers(&otto, "-STOP");
+    otto.user_key("s a");
+    signal_renderers(&otto, "-CONT");
+    assert_eq!(card(&otto)["expanded"], true, "still waiting: answered unseen");
+    otto.card_drawn();
+    otto.user_key("a");
+    otto.wait_for("allowed", |_| {
+        std::fs::read_to_string(record.join("stdin")).ok().filter(|said| said.contains(r#""behavior":"allow""#))
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// `a` held down answers neither the request on show nor the next one; pressed, one each.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_held_key_answers_no_card_in_chromium() {
+    let next = asks_to_run("git push").replace(r#""request_id":"1""#, r#""request_id":"2""#);
+    let fixtures = [("turn1.jsonl", asks_to_run("git fetch")), ("turn1-allowed.jsonl", next)];
+    let (otto, home, _) = web_started("card-held", &fixtures, "", &[]);
+    let holds = |ticket: u64| {
+        otto.card_drawn();
+        otto.user_holds("a a");
+        assert_eq!(page_card_of(&otto).map(|(_, ticket, _)| ticket), Some(ticket), "a held key answered it");
+        otto.user_key("a");
+    };
+    let (_, first, _) = otto.wait_for("a card", page_card_of);
+    holds(first);
+    let (_, second, _) = otto.wait_for("the next", |o| page_card_of(o).filter(|(_, ticket, _)| *ticket != first));
+    holds(second);
+    // The fake asks again after each Allow: a third is on show.
+    let third = otto.wait_for("the third", |o| page_card_of(o).filter(|(_, ticket, _)| *ticket > second));
+    let rows = otto.call(json!({"cmd": "state"}))["drawer"]["page"]["rows"].clone();
+    assert_eq!((third.1, &rows["allowed"]), (second + 1, &json!(2)), "one answer a press");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// The question card in the page (mockup §8.2), docked over the page's composer. The cursor starts
