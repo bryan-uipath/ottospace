@@ -10,3 +10,4 @@ body:focus{outline:none}
 .phone .c8-btn kbd,.phone .hint,.phone .acts kbd,.phone .seg2{display:none!important}
 .phone .c8-opt{min-height:40px}
 .phone #foot:has(.c8-card.wait) .composer{display:none}
+.phone .compact kbd,.phone .compact [data-head=talk-snooze]{display:none}
