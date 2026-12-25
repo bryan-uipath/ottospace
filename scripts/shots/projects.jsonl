@@ -7,7 +7,7 @@
 {"cmd":"task_set_state","id":1,"state":"needs_you"}
 {"cmd":"task_set_state","id":2,"state":"running"}
 {"cmd":"section","section":"projects"}
-{"until":"projects_bar.rows","len":7}
+{"until":"projects_bar.rows","len":9}
 {"settle":300}
 {"shot":"list"}
 # The last row dragged to the top: placed, above a thin line. Then a click unfolds one with open
@@ -44,3 +44,13 @@
 {"click":"project-new:1"}
 {"settle":800}
 {"shot":"notes-folder"}
+# ⌘⇧I: a page for an idea beside the terminal, typed into at once; the Ideas heading lists it.
+{"cmd":"key","keys":"escape","as":"user"}
+{"settle":300}
+{"cmd":"key","keys":"cmd-shift-i","as":"user"}
+{"settle":300}
+{"cmd":"key","keys":"S t a n d - u p s space f r o m space t h e space c i t y enter enter W h a t space c h a n g e d , space w h o space i s space s t u c k .","as":"user"}
+{"settle":1200}
+{"section":"projects"}
+{"settle":500}
+{"shot":"idea"}

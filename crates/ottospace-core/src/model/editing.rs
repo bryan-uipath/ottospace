@@ -12,8 +12,10 @@ use super::vim_repeat::Typed;
 use super::{Effect, Kind, Model, PaneId};
 use crate::buffer::Buffer;
 use crate::caret::{self, Caret, Choice, Conflict, EditKey, Input, Saved, Stamp};
-use crate::viewer::{Read, Viewer};
+use crate::layout::Axis;
+use crate::viewer::{Read, Shows, Viewer};
 use crate::vim_change::Changes;
+use crate::vim_edit::{Mode, Vim};
 
 /// Why a client may not type in, save or answer for a file the user edits.
 pub(crate) const USERS_ALONE: &str = "only the user edits and saves a file in a viewer";
@@ -26,6 +28,8 @@ pub(crate) const CLOSES_ALONE: &str = "only the user closes a file with unsaved 
 
 /// Typing this long after the last key starts another undo step.
 pub(crate) const PAUSE_MS: u64 = 1000;
+/// How long an idea's typed text waits to be saved.
+pub(crate) const SAVE_MS: u64 = 500;
 
 /// What a run of edits is, for undo's steps: typing joins typing (without a pause), deleting
 /// joins deleting; anything else is a step of its own.
@@ -60,6 +64,12 @@ pub(crate) struct Doc {
     saving: Option<(u64, u64)>,
     /// Why every pane on it asks: the file and its unsaved text disagree.
     pub(super) conflict: Option<Conflict>,
+    /// An idea's (`idea_open`): saved as it is typed, so nothing asks to save it.
+    pub(super) idea: bool,
+    /// When an idea's unsaved text is saved next.
+    due: Option<u64>,
+    /// The version a save could not write: not tried again until the text changes.
+    failed: Option<u64>,
     /// The undo step its text is at, and where each comment an edit changed was at the step before
     /// (its rows, `outdated`), by step and comment: undo and redo put it back there.
     pub(super) step: u64,
@@ -80,12 +90,26 @@ impl Doc {
             theirs: None,
             saving: None,
             conflict: None,
+            idea: false,
+            due: None,
+            failed: None,
         }
     }
 
     /// Its text is the file's as last read or saved, with nothing asked or on its way.
     fn settled(&self) -> bool {
         !self.unsaved() && self.saving.is_none() && self.conflict.is_none()
+    }
+
+    /// An idea's text that saves by itself, its panes closed or not.
+    fn saves_itself(&self) -> bool {
+        let stuck = self.conflict.is_some() || self.theirs.is_some() || self.failed == Some(self.buffer.version());
+        self.idea && !stuck
+    }
+
+    /// Kept with no pane on it: an idea's, until it is written.
+    pub(super) fn owed(&self) -> bool {
+        self.idea && (self.saving.is_some() || self.unsaved())
     }
 
     /// Closing every pane on it loses text: unsaved, or a write its save displaced, unanswered.
@@ -173,7 +197,8 @@ impl Model {
         let closing = self.undoable_panes();
         for pane in panes {
             let Some(file) = self.viewers.get(pane).and_then(|view| view.file.as_deref()) else { continue };
-            if files.contains(&file) || !self.buffers.get(file).is_some_and(Doc::unsaved) {
+            let lost_of = |doc: &Doc| doc.unsaved() && !doc.saves_itself();
+            if files.contains(&file) || !self.buffers.get(file).is_some_and(lost_of) {
                 continue;
             }
             files.push(file);
@@ -471,13 +496,17 @@ impl Model {
     /// read or saved (Keep mine: as last seen). Not while a conflict asks, a save is on its way,
     /// or nothing changed.
     fn save(&mut self, id: PaneId, anyway: bool, effects: &mut Vec<Effect>) {
+        // Written to the file's real path, never a link the pane was opened by (it may be gone).
+        let file = self.viewers.get(&id).and_then(|view| view.file.clone());
+        file.into_iter().for_each(|file| self.save_text(file, anyway, effects));
+    }
+
+    fn save_text(&mut self, file: String, anyway: bool, effects: &mut Vec<Effect>) {
         let save = self.saves + 1;
-        let Some((view, doc)) = self.view_doc(id) else { return };
+        let Some(doc) = self.buffers.get_mut(&file) else { return };
         if doc.saving.is_some() || (!anyway && (doc.conflict.is_some() || !doc.buffer.dirty())) {
             return;
         }
-        // Written to the file's real path, never a link the pane was opened by (it may be gone).
-        let file = view.file.clone().unwrap_or_default();
         let revision = doc.buffer.revision();
         doc.saving = Some((save, revision));
         let expect = if anyway { doc.disk } else { doc.base };
@@ -495,6 +524,10 @@ impl Model {
             Saved::Written { stamp } => {
                 doc.buffer.saved_as(revision);
                 (doc.base, doc.disk) = (stamp, stamp);
+                if doc.idea {
+                    let title = crate::projects::idea_title(doc.buffer.text());
+                    self.projects.idea_saved(file, title, self.now);
+                }
             }
             Saved::Changed { stamp } => {
                 doc.disk = stamp;
@@ -505,8 +538,65 @@ impl Model {
                 (doc.base, doc.disk, doc.theirs) = (stamp, stamp, Some(theirs));
                 doc.conflict = Some(Conflict::Displaced);
             }
-            Saved::Failed { why } => effects.push(Effect::Notice { text: format!("Not saved: {why}") }),
+            Saved::Failed { why } => {
+                doc.failed = Some(doc.buffer.version());
+                effects.push(Effect::Notice { text: format!("Not saved: {why}") })
+            }
         }
+    }
+
+    /// ⌘⇧I: a page on the empty file `path`, typed into before the shell has read it.
+    pub(super) fn idea_open(&mut self, path: String, stamp: Stamp, effects: &mut Vec<Effect>) {
+        self.idea_view(path.clone(), Axis::Right, effects);
+        let on = |id: &PaneId| self.pane(*id).is_some_and(|pane| pane.kind == Kind::File { path: path.clone() });
+        let Some(id) = self.focused.filter(on) else { return };
+        let mut vim = self.vim.then(Vim::default);
+        vim.iter_mut().for_each(|vim| vim.mode = Mode::Insert);
+        let Some(view) = self.viewers.get_mut(&id) else { return };
+        (view.read, view.file, view.caret, view.vim) =
+            (Read::Shown { lines: 0 }, Some(path.clone()), Some(Caret::default()), vim);
+        self.buffers.insert(path, Doc { idea: true, ..Doc::new("", stamp) });
+    }
+
+    /// An idea's page, its text to type in, not drawn: the one open in this tab, else a new one.
+    pub(super) fn idea_view(&mut self, path: String, axis: Axis, effects: &mut Vec<Effect>) {
+        if let Some(id) = self.focused.and_then(|from| self.viewer_of(&path, from)) {
+            return self.focus(id, effects);
+        }
+        self.open_file(path.clone(), axis, None, false, None, false, effects);
+        let opened = self.focused.filter(|id| self.pane(*id).is_some_and(|pane| pane.kind == Kind::File { path }));
+        if let Some(view) = opened.and_then(|id| self.viewers.get_mut(&id)) {
+            view.shows = Shows::Code;
+        }
+    }
+
+    /// After every step: each idea's unsaved text saved `SAVE_MS` after it changed, or at once with
+    /// no pane on it. One left with no text is no idea: its file goes.
+    pub(super) fn settle_ideas(&mut self, effects: &mut Vec<Effect>) {
+        let (now, mut saves) = (self.now, Vec::new());
+        for (file, doc) in &mut self.buffers {
+            doc.idea |= self.projects.ideas.iter().any(|p| p.path == *file);
+            if !doc.idea {
+                continue;
+            }
+            let gone = !self.viewers.values().any(|view| view.file.as_deref() == Some(file));
+            if gone && doc.settled() && doc.buffer.text().is_empty() {
+                effects.push(Effect::IdeaDrop { file: file.clone() });
+            }
+            if !(doc.buffer.dirty() && doc.saving.is_none() && doc.saves_itself()) {
+                doc.due = None;
+                continue;
+            }
+            if gone || *doc.due.get_or_insert(now + SAVE_MS) <= now {
+                saves.push(file.clone());
+            }
+        }
+        saves.into_iter().for_each(|file| self.save_text(file, false, effects));
+    }
+
+    /// When the next idea is saved (`settle_ideas`).
+    pub(super) fn ideas_due(&self) -> Option<u64> {
+        self.buffers.values().filter_map(|doc| doc.due).min()
     }
 
     /// The user's answer to viewer `pane`'s conflict: write theirs over (Keep mine), take their
@@ -1304,5 +1394,119 @@ mod tests {
         m.update(Action::SpaceOpen { space: Owner::Workbook { id: 1 } });
         m.update(Action::SpaceHideAsked { index: None, running: Vec::new() });
         assert!(m.confirm.as_ref().is_some_and(|c| c.close == Some(1)), "{:?}", m.confirm);
+    }
+
+    const IDEA: &str = "/n/raw/ideas/2026-12-24-1432.md";
+    const MADE: Stamp = Some([1, 0, 7]);
+
+    fn idea(m: &mut Model) -> PaneId {
+        m.update(Action::Tick { now: 1_000 }.sent_by(Origin::System));
+        m.update(Action::IdeaOpen { path: IDEA.into(), stamp: MADE });
+        m.focused.unwrap()
+    }
+
+    fn tick(m: &mut Model, now: u64) -> Option<(u64, Stamp, String)> {
+        written(m.update(Action::Tick { now }.sent_by(Origin::System)))
+    }
+
+    fn written(effects: Vec<Effect>) -> Option<(u64, Stamp, String)> {
+        effects.into_iter().find_map(|effect| match effect {
+            Effect::SaveFile { save, expect, text, .. } => Some((save, expect, text.to_string())),
+            _ => None,
+        })
+    }
+
+    fn wrote(m: &mut Model, save: u64, stamp: Stamp) -> Vec<Effect> {
+        let saved = Action::ViewerSaved { file: IDEA.into(), save, saved: Saved::Written { stamp } };
+        m.update(saved.sent_by(Origin::System))
+    }
+
+    #[test]
+    fn an_idea_takes_words_at_once_and_saves_itself() {
+        let mut m = Model::default();
+        m.vim = true;
+        let id = idea(&mut m);
+        assert_eq!(
+            (m.keyboard_editor(), m.viewer_mode(id)),
+            (Some(id), Some(Mode::Insert)),
+            "typed into before its read"
+        );
+        typed(&mut m, "A quieter city", 1_000);
+        // The shell's read of the empty file, late, changes nothing.
+        read_as(&mut m, id, "", MADE);
+        assert_eq!((text(&m, id), m.viewer_unsaved(id)), ("A quieter city".into(), false), "nothing asks to save it");
+        assert_eq!((m.next_due(), tick(&mut m, 1_400)), (Some(1_500), None));
+        assert_eq!((m.due(1_499), m.due(1_500)), (false, true), "an app at rest wakes to save it");
+        let (save, expect, words) = tick(&mut m, 1_500).expect("saved");
+        assert_eq!((expect, words.as_str()), (MADE, "A quieter city"));
+        // Typed on while it is written: saved after it, over what it wrote.
+        typed(&mut m, "!", 1_600);
+        assert_eq!(tick(&mut m, 9_000), None, "one save at a time");
+        wrote(&mut m, save, Some([2, 14, 8]));
+        assert_eq!(m.projects.ideas[0].title, "A quieter city!");
+        let (save, expect, _) = tick(&mut m, 10_000).expect("saved again");
+        assert_eq!(expect, Some([2, 14, 8]));
+        wrote(&mut m, save, Some([3, 15, 9]));
+        assert!(!m.viewer_dirty(id) && m.next_due().is_none());
+    }
+
+    #[test]
+    fn an_idea_closed_at_once_is_still_written_and_an_empty_one_goes() {
+        let mut m = Model::default();
+        let id = idea(&mut m);
+        typed(&mut m, "Late", 1_000);
+        let (save, ..) = written(m.update(Action::Close { pane: Some(id) })).expect("saved as it closes");
+        assert!(m.confirm.is_none() && m.pane(id).is_none());
+        wrote(&mut m, save, Some([2, 4, 8]));
+        assert!(m.buffers.is_empty() && m.projects.ideas.len() == 1);
+        // With no words: its file goes, and it is not listed.
+        let mut m = Model::default();
+        let id = idea(&mut m);
+        let effects = m.update(Action::Close { pane: Some(id) });
+        assert!(effects.contains(&Effect::IdeaDrop { file: IDEA.into() }), "{effects:?}");
+        assert!(m.buffers.is_empty() && m.projects.ideas.is_empty());
+    }
+
+    #[test]
+    fn an_idea_that_cannot_be_saved_says_so_once_and_then_asks() {
+        let mut m = Model::default();
+        let id = idea(&mut m);
+        typed(&mut m, "Words", 1_000);
+        let (save, ..) = tick(&mut m, 2_000).expect("saved");
+        let failed = Saved::Failed { why: "disk full".into() };
+        let effects = m.update(Action::ViewerSaved { file: IDEA.into(), save, saved: failed }.sent_by(Origin::System));
+        assert!(effects.iter().any(|e| matches!(e, Effect::Notice { .. })), "{effects:?}");
+        assert_eq!(tick(&mut m, 9_000), None, "not tried each tick");
+        assert!(m.viewer_unsaved(id), "closing it would lose the words: it asks");
+        typed(&mut m, "!", 9_000);
+        assert!(!m.viewer_unsaved(id) && tick(&mut m, 9_500).is_some(), "tried again once it changes");
+    }
+
+    #[test]
+    fn a_listed_idea_opens_as_text_once_a_tab_and_only_by_the_user() {
+        let mut m = Model::default();
+        let page = crate::projects::Project { path: IDEA.into(), title: "City".into(), note: None, modified: 1 };
+        let set = Action::SetProjects { on: true, listed: vec![], areas: vec![], ideas: vec![page] };
+        m.update(set.sent_by(Origin::System));
+        let open = Action::ProjectOpen { path: IDEA.into(), axis: Axis::Right };
+        m.update(open.clone());
+        let id = m.focused.unwrap();
+        assert_eq!(m.viewers[&id].shows, Shows::Code);
+        read_as(&mut m, id, "City", MADE);
+        m.update(open);
+        assert_eq!((m.focused, m.panes.iter().filter(|p| matches!(p.kind, Kind::File { .. })).count()), (Some(id), 1));
+        typed(&mut m, "Big ", 1_000);
+        assert!(!m.viewer_unsaved(id) && tick(&mut m, 9_000).is_some(), "it saves itself too");
+        let count = m.panes.len();
+        m.update(Action::IdeaOpen { path: "/n/raw/ideas/b.md".into(), stamp: MADE }.sent_by(Origin::Socket));
+        assert_eq!(m.panes.len(), count);
+    }
+
+    fn read_as(m: &mut Model, pane: PaneId, text: &str, stamp: Stamp) {
+        let (path, lines) = (IDEA.to_string(), text.lines().count() as u32);
+        let read = Action::ViewerRead { pane, path: path.clone(), read: Read::Shown { lines } };
+        m.update(read.sent_by(Origin::System));
+        let words = Action::ViewerText { pane, path: path.clone(), file: path, text: text.into(), stamp };
+        m.update(words.sent_by(Origin::System));
     }
 }

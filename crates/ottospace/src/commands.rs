@@ -106,6 +106,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::ZoomOut => Box::new(crate::zoom::ZoomToggle),
         Command::NewTask => Box::new(NewTask),
         Command::QuickNote => Box::new(QuickNote),
+        Command::NewIdea => Box::new(NewIdea),
         Command::NextNeedsYou => Box::new(NextTask),
         Command::WeekFocus => Box::new(crate::week_focus::WeekFocus),
         Command::CapturePane => Box::new(CapturePane),

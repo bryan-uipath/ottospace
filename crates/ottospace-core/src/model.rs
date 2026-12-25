@@ -3403,12 +3403,13 @@ pub enum Action {
     /// session (Start agent), Take over, ↵ in an ended composer. Selecting a conversation (its
     /// row, its rail cell, its tab) never starts one. Only the user's.
     TalkStart,
-    /// There is a notes folder (`on`), and its projects and areas as last read (none until a
+    /// There is a notes folder (`on`), and its projects, areas and ideas as last read (none until a
     /// read). The shell's alone.
     SetProjects {
         on: bool,
         listed: Vec<crate::projects::Project>,
         areas: Vec<crate::projects::Project>,
+        ideas: Vec<crate::projects::Project>,
     },
     /// The routines folder (`dir`, as an absolute path; none: no section), and its files as last
     /// read (none until a read): those that read, and those that did not. The shell's alone.
@@ -3607,6 +3608,12 @@ pub enum Action {
     ProjectOpen {
         path: String,
         axis: Axis,
+    },
+    /// ⌘⇧I: a page beside the focused pane on `path`, the empty file just made for an idea (its real
+    /// path, its `stamp`): typed into at once, and saved as it is typed. Only the user's.
+    IdeaOpen {
+        path: String,
+        stamp: crate::caret::Stamp,
     },
     /// The settings name a calendar feed (`on`), and whether a meeting that starts alerts.
     SetCalendar {
@@ -4235,6 +4242,7 @@ impl Action {
                 | Action::OpenDiff { .. }
                 | Action::ChangesOpen { .. }
                 | Action::ProjectOpen { .. }
+                | Action::IdeaOpen { .. }
                 | Action::RoutineRun { .. }
                 | Action::RoutineRunOpen { .. }
                 | Action::RoutineDiscuss { .. }
@@ -4864,6 +4872,7 @@ impl Action {
             | Action::OpenFile { .. }
             | Action::OpenDiff { .. }
             | Action::ProjectOpen { .. }
+            | Action::IdeaOpen { .. }
             | Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
             | Action::RoutineDiscuss { .. }
@@ -5175,6 +5184,7 @@ impl Action {
             | Action::ChangesBase { .. }
             | Action::ChangesPr { .. }
             | Action::ProjectOpen { .. }
+            | Action::IdeaOpen { .. }
             | Action::CityCamera { .. }
             | Action::CityCard { .. }
             | Action::CityOpen { .. }
@@ -6208,6 +6218,10 @@ pub enum Effect {
         text: std::sync::Arc<str>,
         save: u64,
         expect: crate::caret::Stamp,
+    },
+    /// The idea `file` was left with no words: remove it, only if it is empty still.
+    IdeaDrop {
+        file: String,
     },
     /// Open `row`'s menu by keys, as its control's label does: only the shell knows where that is.
     MenuOpen {
@@ -8515,7 +8529,9 @@ impl Model {
             }
             // A project's note opens only by the user's hand: a client's open would put its path
             // in the state, which never gives one.
-            Action::ProjectOpen { .. } | Action::ProjectUnfold { .. } => Some(crate::projects::USERS_ALONE),
+            Action::ProjectOpen { .. } | Action::ProjectUnfold { .. } | Action::IdeaOpen { .. } => {
+                Some(crate::projects::USERS_ALONE)
+            }
             // A run starts an agent: the user's alone, as is arming one to fire by itself. ↵ on a row opens its run.
             Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
@@ -12645,13 +12661,13 @@ impl Model {
             | Action::AskPreFold { .. }
             | Action::AskUndo { .. }
             | Action::AskTaskFiled { .. }) => self.ask_bar_act(action, effects),
-            Action::SetProjects { on, listed, areas } => {
+            Action::SetProjects { on, listed, areas, ideas } => {
                 // Open on an empty list, list mode starts past the first read's heading, as on opening.
                 let was_empty = self.sidebar() == Some(Section::Projects) && self.list_rows().is_empty();
                 // A read reorders rows: list mode stays on its own, as SetHistory's.
                 let kept = self.list_row();
                 self.projects.on = on;
-                self.projects.set(listed, areas);
+                self.projects.set(listed, areas, ideas);
                 self.list_back(kept);
                 if was_empty && self.list.is_some() {
                     self.list = Some(self.first_row());
@@ -12694,6 +12710,7 @@ impl Model {
             Action::SetAgentMemories { memories } => self.agent_memories = memories,
             Action::RestoreProjects { placed, used } => self.projects.restore(placed, used),
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
+            Action::IdeaOpen { path, stamp } => self.idea_open(path, stamp, effects),
             Action::RoutineRun { name } => self.routine_run(&name, effects),
             Action::RoutineView { name, notes, memory } => self.routine_view(&name, notes, memory, effects),
             Action::RoutineDiff { name } => self.routine_diff(&name, effects),
@@ -15344,7 +15361,8 @@ impl Model {
 
     /// A listed project's note, read-only in a viewer; opening it is a use (`Projects::recent`).
     fn project_open(&mut self, path: &str, axis: Axis, effects: &mut Vec<Effect>) {
-        let note = self.projects.entry(path).and_then(|p| p.note.clone());
+        let idea = self.projects.ideas.iter().any(|p| p.path == path);
+        let note = if idea { Some(path.to_string()) } else { self.projects.entry(path).and_then(|p| p.note.clone()) };
         // One the viewer would refuse is no use either.
         let Some(note) = note.filter(|note| crate::viewer::sound(note)) else { return };
         // The row selected stays selected where its use moves it.
@@ -15352,6 +15370,9 @@ impl Model {
         self.projects.use_at(path, self.now);
         self.list = selected.and_then(|row| self.list_rows().iter().position(|r| *r == row)).or(self.list);
         effects.push(Effect::SaveProjects { kept: self.projects.kept() });
+        if idea {
+            return self.idea_view(note, axis, effects);
+        }
         self.open_file(note, axis, None, false, None, false, effects);
     }
 
@@ -15411,6 +15432,7 @@ impl Model {
             || self.local_ends().is_some_and(|at| at <= now)
             || self.page_use_ends().is_some_and(|at| at <= now)
             || self.call_ends().is_some_and(|at| at <= now)
+            || self.ideas_due().is_some_and(|at| at <= now)
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -15464,6 +15486,7 @@ impl Model {
             self.resume_next(),
             self.wake_due(),
             self.call_ends(),
+            self.ideas_due(),
         ]
         .into_iter()
         .flatten()
@@ -18817,6 +18840,7 @@ mod tests {
         Action::SetAgentMemories { .. },
         Action::RestoreProjects { .. },
         Action::ProjectOpen { .. },
+        Action::IdeaOpen { .. },
         Action::RoutineRun { .. },
         Action::RoutineRunOpen { .. },
         Action::RoutineDiscuss { .. },
@@ -19569,7 +19593,7 @@ mod tests {
             Action::AskUndo { ask: 1, redo: false },
             Action::AskTaskFiled { ask: 1, task: 2 },
             Action::TalkStart,
-            Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new() },
+            Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new(), ideas: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
             Action::SetSkills { on: true, dir: None, listed: Vec::new() },
             Action::SetHistory { on: true, listed: Vec::new() },
@@ -19672,6 +19696,7 @@ mod tests {
             Action::RoutineVerdict { task: 1, text: None, report: None },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
             Action::ProjectOpen { path: "/p/a".into(), axis: Axis::Right },
+            Action::IdeaOpen { path: "/p/raw/ideas/a.md".into(), stamp: None },
             Action::SetCalendar { on: true, notify: true, links_only: false, hide_free: false, colors: Vec::new() },
             Action::CalendarRead { events: None, days: [0; calendar::DAYS], at: 0, held_from: 0 },
             Action::CallSeen { in_call: Some(false), at: 0 },
@@ -20850,7 +20875,9 @@ mod tests {
                         Some(rail::RAIL_USERS)
                     }
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
-                    Action::ProjectOpen { .. } | Action::ProjectUnfold { .. } => Some(crate::projects::USERS_ALONE),
+                    Action::ProjectOpen { .. } | Action::ProjectUnfold { .. } | Action::IdeaOpen { .. } => {
+                        Some(crate::projects::USERS_ALONE)
+                    }
                     Action::RoutineRun { .. }
                     | Action::RoutineRunOpen { .. }
                     | Action::RoutineDiscuss { .. }
@@ -31974,7 +32001,9 @@ mod tests {
                         Some(rail::RAIL_USERS)
                     }
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
-                    Action::ProjectOpen { .. } | Action::ProjectUnfold { .. } => Some(crate::projects::USERS_ALONE),
+                    Action::ProjectOpen { .. } | Action::ProjectUnfold { .. } | Action::IdeaOpen { .. } => {
+                        Some(crate::projects::USERS_ALONE)
+                    }
                     Action::RoutineRun { .. }
                     | Action::RoutineRunOpen { .. }
                     | Action::RoutineDiscuss { .. }

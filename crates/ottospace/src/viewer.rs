@@ -2039,12 +2039,31 @@ impl Workspace {
 
     /// A read on its way: nothing for `SPIN_DELAY` (most reads are done by then), then a spinner
     /// fading in over `SPIN_FADE`; at once under Reduce Motion.
-    fn viewer_loading(&self, view: Option<&FileView>) -> AnyElement {
+    fn viewer_loading(&self, id: PaneId, view: Option<&FileView>, cx: &mut Context<Self>) -> AnyElement {
         let calm = crate::dial::calm();
         let age = view.map_or(SPIN_DELAY, |view| view.asked.elapsed()).saturating_sub(SPIN_DELAY);
         let shown = if calm { 1. } else { (age.as_secs_f32() / SPIN_FADE.as_secs_f32()).min(1.) };
         let line = div().opacity(shown).text_lg().child(self.spinner_glyph(calm));
-        div().size_full().flex().items_center().justify_center().child(line).into_any_element()
+        // An idea's page is typed in before its file is read.
+        let ime = self.viewer_ime_canvas(id, cx);
+        div().relative().size_full().flex().items_center().justify_center().children(ime).child(line).into_any_element()
+    }
+
+    /// The input method talks to an editable viewer with the keyboard while no field has it. Not in
+    /// vim's Normal or Visual mode: there letters are commands, never text.
+    fn viewer_ime_canvas(&self, id: PaneId, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let typing = self.model.viewer_mode(id).is_none_or(Mode::types);
+        (self.model.keyboard_editor() == Some(id) && self.model.field().is_none() && typing).then(|| {
+            let (focus, workspace) = (self.focus.clone(), cx.entity());
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, cx| {
+                    window.handle_input(&focus, gpui::ElementInputHandler::new(bounds, workspace), cx)
+                },
+            )
+            .absolute()
+            .size_full()
+        })
     }
 
     /// A viewer pane's body: what the file is, else why it is not shown.
@@ -2084,7 +2103,7 @@ impl Workspace {
         }
         let from = self.model.viewer(id).and_then(|v| v.base.as_ref()).map(|b| b.base.as_str());
         let shown = match read {
-            Read::Reading => return self.viewer_loading(view),
+            Read::Reading => return self.viewer_loading(id, view, cx),
             // Armed before its text was kept, or not kept yet (`routines::keep_armed`).
             Read::Missing if from == Some(review::ARMED) => {
                 return said("No copy of it as you armed it: arm it again, and its next change shows here".into());
@@ -2133,7 +2152,7 @@ impl Workspace {
             Read::Shown { .. } | Read::Diff { .. } => view.map(|view| &view.body),
             Read::Picture { .. } => match view {
                 Some(view) => return self.picture_body(id, view, cx),
-                None => return self.viewer_loading(view),
+                None => return self.viewer_loading(id, view, cx),
             },
         };
         let (_, dir) = name_and_dir(path);
@@ -2423,26 +2442,13 @@ impl Workspace {
                 .text_xs();
                 list.into_any_element()
             }
-            _ => return self.viewer_loading(view),
+            _ => return self.viewer_loading(id, view, cx),
         };
         let handle = view.map(FileView::handle).unwrap_or_default();
         let fade = crate::scrollbar::Fade { through: 1. - opacity, ..crate::scrollbar::Fade::to(theme::BACKGROUND) };
         let body = self.bars.tracked_fade(&format!("viewer:{id}"), body, &handle, fade).size_full();
         let pane = div().absolute().size_full().when(opacity == 1., |d| d.bg(rgb(theme::BACKGROUND)));
-        // The input method talks to an editable viewer with the keyboard while no field has it.
-        // Not in vim's Normal or Visual mode: there letters are commands, never text.
-        let typing = self.model.viewer_mode(id).is_none_or(Mode::types);
-        let ime = (self.model.keyboard_editor() == Some(id) && self.model.field().is_none() && typing).then(|| {
-            let (focus, workspace) = (self.focus.clone(), cx.entity());
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window, cx| {
-                    window.handle_input(&focus, gpui::ElementInputHandler::new(bounds, workspace), cx)
-                },
-            )
-            .absolute()
-            .size_full()
-        });
+        let ime = self.viewer_ime_canvas(id, cx);
         // A conflict asks over the comment foot.
         let foot = self.conflict_foot(id, cx).or_else(|| self.comment_foot(id, cx));
         let motion = view.map(|view| self.motion_canvas(id, view));

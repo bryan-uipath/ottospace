@@ -3546,7 +3546,7 @@ const MAKERS: &[Make] = &[
             modified: g.time(),
         };
         let some = |g: &mut Gen| (0..g.rng.below(5)).map(|_| project(g)).collect();
-        Action::SetProjects { on: g.rng.coin(), listed: some(g), areas: some(g) }
+        Action::SetProjects { on: g.rng.coin(), listed: some(g), areas: some(g), ideas: some(g) }
     },
     |g| {
         // A few made-up routines, a name sometimes twice, and files that did not read.
@@ -3684,7 +3684,7 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
     |g| Action::RoutineGroupFold { repo: g.rng.coin().then(|| g.repo_path()) },
     |g| Action::SkillGroupFold { scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global } },
-    |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(3)] },
+    |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(4)] },
     |g| Action::ProjectUnfold { path: g.project_path() },
     |g| Action::PageOpen { page: crate::model::web::Page::Report { task: g.task() } },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
@@ -3739,6 +3739,7 @@ const MAKERS: &[Make] = &[
         Action::RestoreProjects { placed, used }
     },
     |g| Action::ProjectOpen { path: g.project_path(), axis: g.axis() },
+    |g| Action::IdeaOpen { path: format!("/raw/ideas/{}.md", g.rng.below(3)), stamp: Some([1, 0, 1]) },
     |g| {
         let colors = g.rng.coin().then(|| ColorRule { text: g.text().to_lowercase(), color: 1 });
         let (on, notify, links_only, hide_free) = (g.rng.coin(), g.rng.coin(), g.rng.coin(), g.rng.coin());
@@ -6149,9 +6150,9 @@ fn check_explorers(m: &Model) -> Result<(), String> {
 }
 
 fn check_viewers(m: &Model) -> Result<(), String> {
-    // A file's text is kept only while a viewer is on it.
-    for file in m.buffers.keys() {
-        ensure!(!m.file_viewers(file).is_empty(), "the text of {file} kept with no viewer on it");
+    // A file's text is kept only while a viewer is on it, or it is an idea's still to write.
+    for (file, doc) in &m.buffers {
+        ensure!(!m.file_viewers(file).is_empty() || doc.owed(), "the text of {file} kept with no viewer on it");
     }
     ensure!(
         m.editing.is_some() == m.viewers.contains_key(&editor::DRAFT),
@@ -8840,12 +8841,17 @@ impl Run {
                     ensure!(drawn && !m.viewer_comments(*pane).is_empty(), "{action:?} anchors comments in {pane}");
                 }
                 // A file is written by the user's ⌘S or Keep mine alone, its viewer's, of its text as it is.
+                // An idea, at any step.
+                Effect::IdeaDrop { file } => {
+                    ensure!(m.file_viewers(file).is_empty(), "an idea open is dropped");
+                }
                 Effect::SaveFile { file, text, .. } => {
                     let asked = matches!(&action, Action::ViewerKey { key } if key == "cmd-s")
                         || matches!(&action, Action::ViewerConflict { choice: crate::caret::Choice::Mine, .. });
                     let shows = !m.file_viewers(file).is_empty();
                     let same = m.buffers.get(file).is_some_and(|doc| doc.buffer.text() == &**text);
-                    ensure!(user && asked && shows && same, "{origin:?}'s {action:?} wrote {file:?}");
+                    let idea = m.buffers.get(file).is_some_and(|doc| doc.idea);
+                    ensure!(same && (idea || user && asked && shows), "{origin:?}'s {action:?} wrote {file:?}");
                 }
                 Effect::DiffAgain { pane } => {
                     ensure!(m.viewer(*pane).is_some_and(|v| v.diff), "{action:?} reads {pane} again, no diff");
