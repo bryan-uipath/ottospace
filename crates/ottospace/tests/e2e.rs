@@ -35725,7 +35725,9 @@ fn the_projects_section_with_nothing_in_it_makes_a_first_project() {
     let saved = || std::fs::read_to_string(&note).unwrap() == "# Offline sync\n\nwhy";
     otto.wait_for("the note saved", |_| saved().then_some(()));
     // The +: an area is made the same way; a folder is asked for.
+    // The note's opening closed the section, as a file's does.
     let plus = |otto: &Otto| {
+        otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
         otto.user_click(at(otto.control("bar:add"), 0.5, 0.5));
         otto.drawn()["row_menu"].clone()
     };
