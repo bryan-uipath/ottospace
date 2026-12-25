@@ -572,8 +572,6 @@ impl Model {
         }
         // With a caret, the view's top stays on a line: the spare rows under the last never fill it.
         let last = self.view_doc(id).filter(|(view, _)| view.caret.is_some()).map(|(_, doc)| doc.buffer.lines() - 1);
-        let on_line =
-            self.viewer(id).and_then(|v| v.caret.as_ref()).zip(self.doc(id)).map(|(c, d)| d.buffer.line_of(c.head));
         let Some(view) = self.viewers.get_mut(&id) else { return };
         match view.pending.press(key) {
             Press::Move { motion, count } => {
@@ -646,7 +644,7 @@ impl Model {
                         }
                         let to = follows.then(|| view.follow_caret(buffer, [0, 0])).flatten();
                         effects.extend(to.map(|top| Effect::ViewerScroll { pane: id, top }));
-                        return self.cursors_paged(id, on_line);
+                        return self.cursors_paged(id, on);
                     }
                     // By rows on show; in an inset, the nearest line on show the way it goes.
                     let end = lowest as u32;
@@ -671,7 +669,7 @@ impl Model {
                     {
                         effects.push(Effect::ViewerScroll { pane: id, top });
                     }
-                    self.cursors_paged(id, on_line);
+                    self.cursors_paged(id, on);
                 }
             }
             Press::Unbound if key == "ctrl-g" => self.viewer_edit(Some(id), effects),

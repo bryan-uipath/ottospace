@@ -3,6 +3,7 @@
 //! this runs. The keys' grammar and motions: `crate::vim_edit`. Design: `docs/ai/editor/plan.md`.
 
 use super::editing::Run;
+use super::vim_repeat::Extent;
 use super::{Effect, Model, PaneId};
 use crate::caret::{self, Caret};
 use crate::viewer::Viewer;
@@ -11,6 +12,7 @@ use crate::vim_edit::{self, Command, Enter, Mode};
 use crate::vim_object;
 use crate::vim_op::{self, Op, Over, Region};
 use crate::vim_places::{byte, place};
+use unicode_segmentation::UnicodeSegmentation;
 
 impl Model {
     /// Viewer `pane`'s vim mode, while vim has its keys.
@@ -75,10 +77,14 @@ impl Model {
         let Some(vim) = view.vim.as_mut() else { return false };
         // Esc: Insert to Normal, back onto the character typed last; Visual to Normal.
         if key == "escape" && vim.search().is_none() && vim.pending().is_none() && vim.mode != Mode::Normal {
+            let typed = self.typed_here(id);
             self.at_each(id, effects, |m, _, effects| {
                 m.vim_typed_times(id, effects);
                 m.vim_escape(id);
             });
+            if typed {
+                self.cursors_kept(id);
+            }
             self.vim_typed_ends();
             return true;
         }
@@ -161,7 +167,16 @@ impl Model {
 
     /// What vim's `command` does in viewer `id`.
     pub(super) fn vim_do(&mut self, id: PaneId, command: Command, effects: &mut Vec<Effect>) {
-        let (command, clear) = (self.vim_seen(id, command), self.viewer_clear(id));
+        let clear = self.viewer_clear(id);
+        let command = match (self.vim_seen(id, command.clone()), command) {
+            // Its mark went with what another cursor took: what this one takes was found before.
+            (Command::Unbound, Command::Operate { op, over, count })
+                if self.viewer(id).is_some_and(|view| view.cursors.taken.is_some()) =>
+            {
+                return self.vim_operate(id, op, &over, count, effects);
+            }
+            (seen, _) => seen,
+        };
         let Some((view, doc)) = self.view_doc(id) else { return };
         let aside = view.cursors.aside;
         let (Some(was), Some(vim)) = (view.caret.clone(), view.vim.as_mut()) else { return };
@@ -373,9 +388,23 @@ impl Model {
 
     /// `r`, `~` or `J` in viewer `id`.
     fn vim_small(&mut self, id: PaneId, small: Small, count: Option<u32>, effects: &mut Vec<Effect>) {
-        let selected = self.vim_selected(id, false).map(|region| region.range);
+        let mut selected = self.vim_selected(id, false).map(|region| region.range);
+        let taken = self.viewers.get_mut(&id).and_then(|view| view.cursors.taken.take());
         let Some((caret, doc)) = self.viewer(id).and_then(|v| v.caret.as_ref()).zip(self.doc(id)) else { return };
-        if let Some(changes) = vim_change::small(&doc.buffer, caret.head, small, count.unwrap_or(1), selected) {
+        let (mut at, mut count) = (caret.head, count.unwrap_or(1));
+        // With several cursors, found before any of them changed the text.
+        match taken {
+            Some(None) => return,
+            Some(Some((span, _))) if selected.is_some() => selected = Some(span.selection()),
+            Some(Some((span, lines))) => {
+                let [first, last] = span.lines(&doc.buffer);
+                let text = doc.buffer.text().get(span.selection()).unwrap_or_default();
+                count = if lines { last - first + 1 } else { text.graphemes(true).count() as u32 };
+                at = span.anchor;
+            }
+            None => {}
+        }
+        if let Some(changes) = vim_change::small(&doc.buffer, at, small, count, selected) {
             self.viewer_changes(id, changes, effects);
         }
     }
@@ -393,11 +422,39 @@ impl Model {
         })
     }
 
-    /// The line viewer `id`'s caret is on, whole.
-    pub(super) fn vim_line(&self, id: PaneId) -> Option<Region> {
-        let (caret, buffer) = (self.viewer(id)?.caret.as_ref()?, &self.doc(id)?.buffer);
-        let line = buffer.line_of(caret.head);
-        Some(vim_op::lines(buffer, line, line))
+    /// What `command` takes at viewer `id`'s caret, nothing changed: an operator, `~` or `J`; with
+    /// `extent`, over as much text as Visual's was.
+    pub(super) fn vim_takes_at(&mut self, id: PaneId, command: &Command, extent: Option<Extent>) -> Option<Region> {
+        if let Some(extent) = extent {
+            let was = (self.viewer(id)?.caret.clone(), self.viewer_mode(id)?);
+            self.vim_select(id, extent);
+            let region = self.vim_takes_at(id, command, None);
+            let view = self.viewers.get_mut(&id)?;
+            view.caret = was.0;
+            view.vim.as_mut()?.mode = was.1;
+            return region;
+        }
+        match command {
+            Command::Operate { op, over, count } => self.vim_region(id, *op, over, *count),
+            Command::Small { small, count } => {
+                let selected = self.vim_selected(id, *small == Small::Join);
+                let (caret, buffer) = (self.viewer(id)?.caret.as_ref()?, &self.doc(id)?.buffer);
+                let count = count.unwrap_or(1);
+                selected.or_else(|| match small {
+                    Small::Join => {
+                        let line = buffer.line_of(caret.head);
+                        let last = line.saturating_add(count.max(2) as usize - 1).min(vim_edit::last_line(buffer));
+                        Some(vim_op::lines(buffer, line, last.max(line)))
+                    }
+                    _ => {
+                        let changes = vim_change::small(buffer, caret.head, *small, count, None)?;
+                        let range = changes.edits.first()?.0.start..changes.edits.last()?.0.end;
+                        Some(Region { range, lines: false })
+                    }
+                })
+            }
+            _ => None,
+        }
     }
 
     /// What `op` takes in viewer `id`, widened as the text's edit widens it: `p` puts back all that went.

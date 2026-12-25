@@ -25,7 +25,7 @@ pub(crate) struct Repeat {
 /// As much text again: `rows` lines on; of characters, `chars` on one line, else up to that
 /// column of the last (`$`: its end).
 #[derive(Clone, Copy, Debug)]
-struct Extent {
+pub(super) struct Extent {
     lines: bool,
     rows: usize,
     chars: usize,
@@ -45,12 +45,12 @@ impl Repeat {
 }
 
 impl Model {
-    /// What `.` does, `count` in place of its own, and whether over as much text as Visual's was.
-    pub(super) fn vim_repeats(&self, count: Option<u32>) -> (Command, bool) {
-        let Some(repeat) = &self.repeat else { return (Command::Unbound, false) };
+    /// What `.` does, `count` in place of its own, and over how much text where that was Visual's.
+    pub(super) fn vim_repeats(&self, count: Option<u32>) -> (Command, Option<Extent>) {
+        let Some(repeat) = &self.repeat else { return (Command::Unbound, None) };
         let mut command = repeat.command.clone();
         command.recount(count);
-        (command, repeat.extent.is_some())
+        (command, repeat.extent)
     }
 
     /// `command` at viewer `id`'s main cursor, kept for `.` if it changed the text or began typing.
@@ -337,7 +337,7 @@ impl Model {
         repeat.typed.iter().all(|typed| {
             match typed {
                 Typed::Text(text) => self.vim_type(id, text, effects),
-                Typed::Key(key) => self.viewer_edit_key(id, *key, effects),
+                Typed::Key(key) => self.viewer_edit_key_one(id, *key, effects),
             }
             len(self) <= most
         })
@@ -354,7 +354,7 @@ impl Model {
         self.viewer(id).and_then(|view| view.caret.as_ref()).map_or(0, |c| c.head)
     }
     /// Visual over as much text as `extent`, from the caret of viewer `id` on.
-    fn vim_select(&mut self, id: PaneId, extent: Extent) {
+    pub(super) fn vim_select(&mut self, id: PaneId, extent: Extent) {
         let Some((view, doc)) = self.view_doc(id) else { return };
         let (Some(at), Some(vim), buffer) = (view.caret.as_ref().map(|c| c.head), view.vim.as_mut(), &doc.buffer)
         else {

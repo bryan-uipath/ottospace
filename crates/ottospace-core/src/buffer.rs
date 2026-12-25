@@ -33,6 +33,8 @@ struct Step {
     changes: Vec<Batch>,
     /// Where several cursors were before it and after it, the main one's last; of one, none.
     cursors: [Vec<usize>; 2],
+    /// The pane they are in.
+    by: u32,
 }
 
 impl Step {
@@ -285,7 +287,7 @@ impl Buffer {
         if !self.open || self.undo.is_empty() {
             let id = self.next_id;
             self.next_id += 1;
-            self.undo.push(Step { id, changes: Vec::new(), cursors: Default::default() });
+            self.undo.push(Step { id, changes: Vec::new(), cursors: Default::default(), by: 0 });
             self.open = true;
         }
         if let Some(step) = self.undo.last_mut() {
@@ -305,16 +307,11 @@ impl Buffer {
         self.open = false;
     }
 
-    /// The id the next undo step has.
-    pub(crate) fn next_step(&self) -> u64 {
-        self.next_id
-    }
-
-    /// The steps made from `since` on are one, made by cursors at `before`, now at `after`; with none
-    /// made, the last is theirs, begun where it was.
-    pub(crate) fn join(&mut self, since: u64, [before, after]: [Vec<usize>; 2]) {
+    /// The steps made after `since` are one, made by pane `by`'s cursors at `before`, now at `after`; with
+    /// none made, the last is theirs, begun where it was.
+    pub(crate) fn join(&mut self, since: u64, by: u32, [before, after]: [Vec<usize>; 2]) {
         while let [.., was, last] = &mut self.undo[..]
-            && was.id >= since
+            && was.id > since
         {
             was.changes.append(&mut last.changes);
             // The last's: what was kept of this text knows it by that.
@@ -323,16 +320,24 @@ impl Buffer {
         }
         if let Some(step) = self.undo.last_mut() {
             if step.cursors[0].is_empty() {
-                step.cursors[0] = before;
+                (step.cursors[0], step.by) = (before, by);
             }
             step.cursors[1] = after;
         }
     }
 
-    /// Where the cursors go now that the last step was undone, or done again (`redo`).
-    pub(crate) fn cursors(&self, redo: bool) -> &[usize] {
+    /// The last step's cursors, if several made it, are at `after` now.
+    pub(crate) fn ended(&mut self, after: Vec<usize>) {
+        if let Some(step) = self.undo.last_mut().filter(|step| !step.cursors[0].is_empty()) {
+            step.cursors[1] = after;
+        }
+    }
+
+    /// Where pane `by`'s cursors go now that the last step was undone, or done again (`redo`); none if
+    /// another's made it.
+    pub(crate) fn cursors(&self, redo: bool, by: u32) -> &[usize] {
         let step = if redo { self.undo.last() } else { self.redo.last() };
-        step.map_or(&[], |step| &step.cursors[usize::from(redo)])
+        step.filter(|step| step.by == by).map_or(&[], |step| &step.cursors[usize::from(redo)])
     }
 
     /// Takes back the last step; returns where its first change's old text is back, for the

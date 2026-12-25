@@ -28,6 +28,8 @@ pub struct Cursors {
     pub(crate) aside: bool,
     /// The main one's (`Cursor::taken`).
     pub(crate) taken: Option<Taken>,
+    /// Where they all were before those that take the same text were made one.
+    pub(crate) before: Vec<usize>,
 }
 
 impl Serialize for Cursors {
@@ -63,9 +65,6 @@ impl Cursors {
     /// Those that meet are one, as are those whose selections do (`selected`): `main` where it is one of
     /// them, over all they took.
     pub(crate) fn meet(&mut self, main: &mut Caret, selected: impl Fn(&Caret) -> Range<usize>) {
-        if self.others.is_empty() {
-            return;
-        }
         let last = self.others.len();
         let mut all: Vec<(usize, Cursor)> = std::mem::take(&mut self.others).into_iter().enumerate().collect();
         all.push((last, Cursor { caret: main.clone(), ..Cursor::default() }));
@@ -98,10 +97,7 @@ impl Cursors {
         }
         kept.sort_by_key(|(made, _)| *made);
         if let Some((_, cursor)) = kept.pop() {
-            // As it was, its press too, unless it grew.
-            if cursor.caret != *main {
-                *main = cursor.caret;
-            }
+            *main = cursor.caret;
         }
         self.others = kept.into_iter().map(|(_, cursor)| cursor).collect();
     }

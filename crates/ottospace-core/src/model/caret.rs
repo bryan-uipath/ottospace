@@ -40,22 +40,24 @@ impl Model {
     /// Of several cursors', a line each.
     pub fn viewer_copy(&self) -> Option<(PaneId, Cow<'_, str>)> {
         let id = self.keyboard_viewer()?;
-        let range = self.viewer_selection(id)?;
-        let all = self.doc(id)?.buffer.text();
-        let mut others: Vec<_> = (self.viewer_others(id).into_iter())
+        let buffer = &self.doc(id)?.buffer;
+        let lines = self.viewer_mode(id) == Some(crate::vim_edit::Mode::VisualLine);
+        let mut ranges: Vec<_> = (self.viewer_others(id).into_iter())
             .map(|(caret, visual)| visual.map_or_else(|| caret.selection(), |(range, _)| range))
-            .chain([range.clone()])
+            .chain([self.viewer_selection(id)?])
             .filter(|range| !range.is_empty())
             .collect();
-        if others.len() > 1 {
-            others.sort_by_key(|range| range.start);
-            // Lines whole have their breaks.
-            let each = others.iter().filter_map(|range| all.get(range.clone()));
-            let lines = each.clone().all(|text| text.ends_with('\n'));
-            return Some((id, each.collect::<Vec<_>>().join(if lines { "" } else { "\n" }).into()));
+        ranges.sort_by_key(|range| range.start);
+        if let [range] = &ranges[..] {
+            return Some((id, buffer.text().get(range.clone())?.into()));
         }
-        let text = all.get(others.pop()?)?;
-        (!text.is_empty()).then_some((id, text.into()))
+        let took = |range: std::ops::Range<usize>| {
+            // Lines whole have their breaks.
+            let lines = lines || buffer.text()[range.clone()].ends_with('\n');
+            crate::vim_op::taken(buffer, &crate::vim_op::Region { range, lines })
+        };
+        let took: Vec<_> = ranges.into_iter().map(took).collect();
+        Some((id, super::cursors::joined(&took).text.into())).filter(|(_, text): &(_, Cow<str>)| !text.is_empty())
     }
 
     /// The comment foot shows in viewer `id`: a selection or a comment where its keys work (not
@@ -100,6 +102,7 @@ impl Model {
             self.cursor_beside(id, below, effects);
         } else if key == "escape" && !view.cursors.is_empty() {
             view.cursors.others.clear();
+            self.caret_key_one(id, key, effects);
         } else {
             self.at_each(id, effects, |m, _, effects| m.caret_key_one(id, key, effects));
         }
@@ -199,6 +202,7 @@ impl Model {
                 view.caret.get_or_insert_default();
             } else {
                 view.caret = None;
+                view.cursors.others.clear();
             }
         }
         let viewers = &self.viewers;

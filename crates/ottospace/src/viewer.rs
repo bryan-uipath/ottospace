@@ -344,10 +344,6 @@ impl Motion {
         top || opens || self.left.get().moving(now) || self.ride.get().moving(now) || self.shape.get().moving(now)
     }
 
-    fn caret_box(&self, origin: Point<Pixels>, at: [f32; 2], s: f32) -> Bounds<Pixels> {
-        caret_box(origin, at, s, self.block.get())
-    }
-
     /// The caret drawn this frame, from the text area's top-left corner.
     fn head(&self) -> [f32; 2] {
         self.ride.get().head(self.now.get(), self.area.get(), [CARET_W, LINE])
@@ -2500,7 +2496,7 @@ impl Workspace {
                     Bounds::new(origin + point(px(x - CARET_W / 2.), px(y)), gpui::size(px(CARET_W), px(LINE)))
                 };
                 // It rides with its line while an inset over it opens or closes.
-                let along = |[x, y]: [f32; 2], s: f32| m.caret_box(origin, [x, y + shift], s);
+                let along = |[x, y]: [f32; 2], s: f32| caret_box(origin, [x, y + shift], s, m.block.get());
                 // A block lets its character show through.
                 let s = m.shape.get().at(now);
                 let drawn = along(m.head(), s);
@@ -2551,7 +2547,7 @@ impl Workspace {
                     }
                 }
                 // Where it lands: its ride's end, over the view as it will rest, in its shape; once its row shows.
-                let landed = m.caret_box(origin, m.ride.get().to(), m.shape.get().to());
+                let landed = caret_box(origin, m.ride.get().to(), m.shape.get().to(), m.block.get());
                 if m.head.get() {
                     caret_at.set(Some(landed));
                 }

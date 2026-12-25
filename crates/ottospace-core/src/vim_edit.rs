@@ -253,6 +253,10 @@ impl Command {
 
     /// Each of several cursors does it, not the main one alone.
     pub(crate) fn at_each(&self) -> bool {
+        // To a mark, or where Insert was: one place.
+        if let Command::Move { motion: Motion::Mark { .. }, .. } | Command::Insert { enter: Enter::Last, .. } = self {
+            return false;
+        }
         self.changes()
             || self.takes_visual()
             || matches!(
@@ -313,7 +317,7 @@ pub struct Vim {
     /// Visual's last selection, for `gv`.
     pub(crate) selected: Option<Selected>,
     /// The undo step an edit moved it from, and as it was there: back there, so is it.
-    unmoved: Option<(u64, Selected)>,
+    pub(crate) unmoved: Option<(u64, Selected)>,
     pub(crate) places: Places,
     /// Replace: what each character typed took the place of (at a line's end, nothing), and where the
     /// last of them ends: ⌫ there puts it back.

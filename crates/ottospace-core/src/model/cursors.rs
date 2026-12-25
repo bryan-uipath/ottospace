@@ -3,11 +3,13 @@
 //! and `.`; Esc leaves it alone. Where they are, and which meet: `crate::cursors`.
 
 use super::{Effect, Model, PaneId};
+use crate::buffer::Buffer;
 use crate::caret::{Caret, Input, Move};
 use crate::cursors::{Cursor, taken};
+use crate::viewer::Viewer;
 use crate::vim_change::Small;
 use crate::vim_edit::{self, Command, Mode};
-use crate::vim_op::{self, Op, Register};
+use crate::vim_op::{Op, Region, Register};
 
 /// The way `key` makes one more cursor: on the line below (true) or above.
 pub(super) fn adds(key: &str) -> Option<bool> {
@@ -18,12 +20,23 @@ pub(super) fn adds(key: &str) -> Option<bool> {
     }
 }
 
+/// `Model::cursor_places`.
+struct Places {
+    comments: Vec<(u32, ([u32; 2], bool))>,
+    selected: Vec<(PaneId, vim_edit::Selected)>,
+}
+
 /// What several cursors took, in the text's order, as one: lines whole, else a line each.
-fn joined(took: &[Register]) -> Register {
+pub(super) fn joined(took: &[Register]) -> Register {
     let took: Vec<&Register> = took.iter().filter(|r| !r.text.is_empty()).collect();
     let lines = took.iter().all(|r| r.lines);
     let text: Vec<&str> = took.iter().map(|r| r.text.as_str()).collect();
     Register { text: text.join(if lines { "" } else { "\n" }), lines }
+}
+
+/// The last line a cursor goes to.
+fn last_line(view: &Viewer, buffer: &Buffer) -> usize {
+    if view.vim.is_some() { vim_edit::last_line(buffer) } else { buffer.lines() - 1 }
 }
 
 impl Model {
@@ -60,12 +73,9 @@ impl Model {
         if let Some(vim) = view.vim.as_mut() {
             std::mem::swap(&mut vim.replaced, &mut cursor.replaced);
         }
-    }
-
-    /// `from` kept for the `n`th other of viewer `id`'s cursors; what it had.
-    fn cursor_from(&mut self, id: PaneId, n: usize, from: usize) -> Option<usize> {
-        let cursor = self.viewers.get_mut(&id)?.cursors.others.get_mut(n)?;
-        Some(std::mem::replace(&mut cursor.from, from))
+        if let Some(repeat) = self.repeat.as_mut() {
+            std::mem::swap(&mut repeat.from, &mut cursor.from);
+        }
     }
 
     /// `turn` run at each of viewer `id`'s cursors, given its number, the main one's last; what they change
@@ -76,22 +86,28 @@ impl Model {
         effects: &mut Vec<Effect>,
         mut turn: impl FnMut(&mut Self, usize, &mut Vec<Effect>),
     ) {
-        let heads = self.cursor_heads(id);
-        let count = heads.len().saturating_sub(1);
-        let Some((view, doc)) = self.view_doc(id).filter(|_| count > 0) else { return turn(self, 0, effects) };
+        let now = self.cursor_heads(id);
+        let count = now.len().saturating_sub(1);
+        let Some((view, doc)) = self.view_doc(id) else { return };
+        let heads = Some(std::mem::take(&mut view.cursors.before)).filter(|heads| !heads.is_empty()).unwrap_or(now);
+        let version = doc.buffer.version();
+        if heads.len() <= 1 {
+            turn(self, 0, effects);
+            // Going on in a step several began: where it ends is where this one is.
+            if self.doc(id).is_some_and(|doc| doc.buffer.version() != version) {
+                self.cursors_kept(id);
+            }
+            return;
+        }
         let mode = view.vim.as_ref().map(|vim| vim.mode);
         // Each goes on from the step open at the main one, or none does.
         let (run, goes_on) = (doc.run, doc.after == view.caret.as_ref().map(|c| c.head));
-        let (since, version) = (doc.buffer.next_step(), doc.buffer.version());
-        let repeat = self.repeat.clone();
-        // Where what the main one types starts: the main one waits in the place of the one whose turn it is.
-        let mut from = repeat.as_ref().map_or(0, |repeat| repeat.from);
+        let since = doc.buffer.top();
+        let places = self.cursor_places(id);
+        let mut repeat = self.repeat.clone();
+        let mut types = None;
         for n in 0..=count {
-            let own = self.cursor_from(id, n, from).unwrap_or(from);
             self.repeat = repeat.clone();
-            if let Some(repeat) = &mut self.repeat {
-                repeat.from = own;
-            }
             self.cursor_swap(id, n);
             if let Some((view, doc)) = self.view_doc(id) {
                 view.cursors.aside = n < count;
@@ -100,22 +116,80 @@ impl Model {
                 }
                 (doc.run, doc.after) = (run, view.caret.as_ref().map(|c| c.head).filter(|_| goes_on));
             }
-            if n == count {
-                turn(self, n, effects);
-                break;
-            }
             // The main one says what they all did.
-            turn(self, n, &mut Vec::new());
-            let own = self.repeat.as_ref().map_or(0, |repeat| repeat.from);
-            from = self.cursor_from(id, n, own).unwrap_or(from);
+            if n < count {
+                turn(self, n, &mut Vec::new())
+            } else {
+                turn(self, n, effects)
+            }
+            types = self.viewer_mode(id).filter(|mode| mode.types()).or(types);
+            if let Some(view) = self.viewers.get_mut(&id) {
+                view.cursors.taken = None;
+            }
             self.cursor_swap(id, n);
+            // Where what the main one types starts moved with what this one did.
+            if n < count
+                && let Some((kept, now)) = repeat.as_mut().zip(self.repeat.as_ref())
+            {
+                kept.from = now.from;
+            }
+        }
+        // One began to type (`ct,` where the main one's line has no comma): they all do.
+        if let Some(types) = types.filter(|_| mode.is_some_and(|mode| !mode.types()))
+            && let Some(vim) = self.viewers.get_mut(&id).and_then(|view| view.vim.as_mut())
+            && !vim.mode.types()
+        {
+            vim.mode = types;
+            self.change_goes_on(id);
         }
         self.cursors_meet(id);
         let now = self.cursor_heads(id);
         if let Some((_, doc)) = self.view_doc(id)
             && doc.buffer.version() != version
         {
-            doc.buffer.join(since, [heads, now]);
+            doc.buffer.join(since, id, [heads, now]);
+            self.cursor_places_back(id, since, places);
+        }
+    }
+
+    /// The last undo step of viewer `id`'s file, if several cursors made it: they are where they are now.
+    pub(super) fn cursors_kept(&mut self, id: PaneId) {
+        let now = self.cursor_heads(id);
+        if let Some((_, doc)) = self.view_doc(id) {
+            doc.buffer.ended(now);
+        }
+    }
+
+    /// What an edit of viewer `id`'s file moves and undo puts back by its step: comments' rows, and vim's
+    /// last selection in each pane.
+    fn cursor_places(&self, id: PaneId) -> Places {
+        let file = self.viewer(id).and_then(|view| view.file.as_deref()).unwrap_or_default();
+        let selected = |pane: PaneId| Some((pane, self.viewer(pane)?.vim.as_ref()?.selected?));
+        Places {
+            comments: self.diff_comments.iter().map(|c| (c.id, (c.rows, c.outdated))).collect(),
+            selected: self.file_viewers(file).into_iter().filter_map(selected).collect(),
+        }
+    }
+
+    /// The steps each cursor made since `since` are one: undo from it goes back to `places`.
+    fn cursor_places_back(&mut self, id: PaneId, since: u64, places: Places) {
+        let Some((_, doc)) = self.view_doc(id) else { return };
+        let top = doc.buffer.top();
+        if top == since {
+            return;
+        }
+        for (comment, was) in places.comments {
+            if doc.marks.range((since, 0)..(top, 0)).any(|((_, id), _)| *id == comment) {
+                doc.marks.insert((since, comment), was);
+            }
+        }
+        doc.marks.retain(|(step, _), _| *step <= since || *step >= top);
+        for (pane, was) in places.selected {
+            if let Some(vim) = self.viewers.get_mut(&pane).and_then(|view| view.vim.as_mut())
+                && vim.selected != Some(was)
+            {
+                vim.unmoved = Some((since, was));
+            }
         }
     }
 
@@ -123,12 +197,12 @@ impl Model {
     fn cursors_meet(&mut self, id: PaneId) {
         let Some((view, doc)) = self.view_doc(id) else { return };
         let (Some(main), vim, buffer) = (view.caret.as_mut(), view.vim.as_ref(), &doc.buffer) else { return };
-        let mode = vim.map(|vim| vim.mode).filter(|mode| *mode != Mode::Normal && !mode.types());
+        let mode = vim.map(|vim| vim.mode).filter(|mode| mode.visual());
         // Out of Insert none is past its line's last character: two may be on it.
         if vim.is_some_and(|vim| !vim.mode.types()) {
             for caret in view.cursors.others.iter_mut().map(|cursor| &mut cursor.caret).chain([&mut *main]) {
                 caret.head = vim_edit::normal_at(buffer, caret.head);
-                if mode.is_none() && vim.is_some_and(|vim| vim.mode == Mode::Normal) {
+                if mode.is_none() {
                     caret.anchor = caret.head;
                 }
             }
@@ -144,10 +218,7 @@ impl Model {
         let several: Vec<PaneId> =
             self.viewers.iter().filter(|(_, view)| !view.cursors.is_empty()).map(|(id, _)| *id).collect();
         for id in several {
-            let Some((view, doc)) = self.view_doc(id).filter(|(view, _)| view.caret.is_some()) else {
-                self.viewers.entry(id).and_modify(|view| view.cursors.others.clear());
-                continue;
-            };
+            let Some((view, doc)) = self.view_doc(id) else { continue };
             for cursor in &mut view.cursors.others {
                 let caret = &mut cursor.caret;
                 (caret.anchor, caret.head) = (doc.buffer.snap(caret.anchor), doc.buffer.snap(caret.head));
@@ -159,21 +230,23 @@ impl Model {
     /// Viewer `id`'s cursors as an undo step left them (`heads`, the main one's last); one with none.
     pub(super) fn cursors_back(&mut self, id: PaneId, heads: &[usize]) {
         let Some((view, doc)) = self.view_doc(id) else { return };
-        let others = heads.split_last().map_or(&[][..], |(_, others)| others);
+        let others = &heads[..heads.len().saturating_sub(1)];
         let at = |at: &usize| Cursor { caret: Caret::at(doc.buffer.snap(*at)), ..Cursor::default() };
         view.cursors.others = others.iter().map(at).collect();
     }
 
-    /// Viewer `id`'s other cursors moved as many lines as a page moved its main one, on `was` before.
-    pub(super) fn cursors_paged(&mut self, id: PaneId, was: Option<usize>) {
+    /// Viewer `id`'s other cursors moved as many lines as a page moved its main one, on line `was` before.
+    pub(super) fn cursors_paged(&mut self, id: PaneId, was: usize) {
         let Some((view, doc)) = self.view_doc(id) else { return };
-        let (Some(was), Some(now), buffer) = (was, view.caret.as_ref(), &doc.buffer) else { return };
+        let (Some(now), buffer) = (view.caret.as_ref(), &doc.buffer) else { return };
         let by = buffer.line_of(now.head) as i64 - was as i64;
         let visual = view.vim.as_ref().is_some_and(|vim| vim.mode.visual());
-        let last = if view.vim.is_some() { vim_edit::last_line(buffer) } else { buffer.lines() - 1 };
+        let last = last_line(view, buffer);
         for cursor in view.cursors.others.iter_mut().filter(|_| by != 0) {
             let caret = &cursor.caret;
-            let line = (buffer.line_of(caret.head) as i64 + by).clamp(0, last as i64);
+            // One on the empty line after the last break stays there, as the main one does.
+            let on = buffer.line_of(caret.head);
+            let line = (on as i64 + by).clamp(0, last.max(on) as i64);
             let paged = caret.paged(buffer, line as usize);
             cursor.caret = if visual { Caret::span(caret.anchor, paged.head, paged.goal) } else { paged };
         }
@@ -203,9 +276,10 @@ impl Model {
 
     /// One more cursor in viewer `id`, the main one now.
     fn cursor_made(&mut self, id: PaneId, now: Caret) {
-        let Some((view, doc)) = self.view_doc(id) else { return };
-        doc.after = None;
-        let Some(caret) = view.caret.replace(now) else { return };
+        let Some(view) = self.viewers.get_mut(&id) else { return };
+        let Some(mut caret) = view.caret.replace(now) else { return };
+        // What an input method composed there stays, as after a plain click.
+        caret.marked = None;
         let mut made = Cursor { caret, ..Cursor::default() };
         if let Some(vim) = view.vim.as_mut() {
             made.replaced = std::mem::take(&mut vim.replaced);
@@ -223,7 +297,7 @@ impl Model {
         let buffer = &doc.buffer;
         let all = view.cursors.others.iter().map(|cursor| &cursor.caret).chain(&view.caret);
         let Some(from) = (if below { all.max_by_key(|c| c.head) } else { all.min_by_key(|c| c.head) }) else { return };
-        let last = if view.vim.is_some() { vim_edit::last_line(buffer) } else { buffer.lines() - 1 };
+        let last = last_line(view, buffer);
         let line = buffer.line_of(from.head);
         if if below { line >= last } else { line == 0 } {
             return;
@@ -233,26 +307,24 @@ impl Model {
         self.vim_put(id, now, effects);
     }
 
-    /// Before `command` changes viewer `id`'s text: what it takes at each cursor, once however many take it.
-    /// Those whose texts are over one another are one.
-    fn cursors_take(&mut self, id: PaneId, command: &Command) {
-        let count = self.viewer(id).map_or(0, |view| view.cursors.others.len());
-        let command = self.vim_seen(id, command.clone());
-        let mut all: Vec<(usize, vim_op::Region)> = Vec::new();
+    /// Before a key changes viewer `id`'s text: what it takes at each cursor (`find`, at the main one's place), once
+    /// however many take it. Those whose texts are over one another are one; `stay`: the last has it all.
+    pub(super) fn cursors_take(&mut self, id: PaneId, stay: bool, find: impl Fn(&mut Self) -> Option<Region>) {
+        let heads = self.cursor_heads(id);
+        let count = heads.len().saturating_sub(1);
+        if count == 0 {
+            return;
+        }
+        let mut all: Vec<(usize, Region)> = Vec::new();
         for n in 0..=count {
             self.cursor_swap(id, n);
-            let region = match &command {
-                Command::Operate { op, over, count } => self.vim_region(id, *op, over, *count),
-                // `J` on one line twice is once.
-                Command::Small { small: Small::Join, .. } => self.vim_line(id),
-                _ => None,
-            };
+            let region = find(self);
             self.cursor_swap(id, n);
             all.extend(region.map(|region| (n, region)));
         }
         all.sort_by_key(|(n, region)| (region.range.start, *n));
         let mut gone = Vec::new();
-        let mut kept: Vec<(usize, vim_op::Region)> = Vec::new();
+        let mut kept: Vec<(usize, Region)> = Vec::new();
         for (n, region) in all {
             match kept.last_mut().filter(|(_, was)| region.range.start < was.range.end) {
                 Some((was, over)) => {
@@ -264,13 +336,14 @@ impl Model {
             }
         }
         let Some(view) = self.viewers.get_mut(&id) else { return };
-        if matches!(command, Command::Operate { .. }) {
-            let of = |n: usize| Some(kept.iter().find(|(at, _)| *at == n).map(|(_, region)| taken(region)));
-            view.cursors.taken = of(count);
-            view.cursors.others.iter_mut().enumerate().for_each(|(n, cursor)| cursor.taken = of(n));
+        let of = |n: usize| Some(kept.iter().find(|(at, _)| *at == n).map(|(_, region)| taken(region)));
+        view.cursors.taken = of(count);
+        view.cursors.others.iter_mut().enumerate().for_each(|(n, cursor)| cursor.taken = of(n));
+        view.cursors.before = heads;
+        if !stay {
+            let mut n = 0..;
+            view.cursors.others.retain(|_| n.next().is_some_and(|n| !gone.contains(&n)));
         }
-        let mut n = 0..;
-        view.cursors.others.retain(|_| n.next().is_some_and(|n| !gone.contains(&n)));
     }
 
     /// Vim's `command` at each of viewer `id`'s cursors. Each takes and puts text of its own; it is one
@@ -280,16 +353,18 @@ impl Model {
             return self.vim_run_one(id, command, effects);
         }
         let visual = self.viewer_mode(id).is_some_and(Mode::visual);
-        // `.`: what it does again; over as much text as Visual's, each one its own.
+        // `.`: what it does again.
         let (does, extent) = match &command {
             Command::Repeat { count } => self.vim_repeats(*count),
-            command => (command.clone(), false),
+            command => (command.clone(), None),
         };
-        if !extent && !matches!(does, Command::Operate { op: Op::Yank, .. }) {
-            self.cursors_take(id, &does);
+        let yanks = matches!(does, Command::Operate { op: Op::Yank, .. });
+        if matches!(does, Command::Operate { .. } | Command::Small { small: Small::Join | Small::Toggle, .. }) {
+            let seen = self.vim_seen(id, does.clone());
+            self.cursors_take(id, yanks, |m| m.vim_takes_at(id, &seen, extent));
         }
         let takes = matches!(does, Command::Operate { .. });
-        let swaps = visual && matches!(does, Command::Put { .. });
+        let swaps = visual && matches!(does, Command::Put { before: false, .. });
         let ranks = self.cursor_ranks(id);
         let had = (self.register.clone(), std::mem::take(&mut self.registers));
         let mut took = vec![Register::default(); ranks.len()];
@@ -315,12 +390,10 @@ impl Model {
             true => (joined(&took), took),
             false => had,
         };
-        for effect in effects.iter_mut() {
-            if let Effect::Yanked { pane, text } = effect
-                && *pane == id
-            {
-                *text = self.register.text.clone();
-            }
+        // The clipboard has all of it, whichever took it.
+        effects.retain(|effect| !matches!(effect, Effect::Yanked { pane, .. } if *pane == id));
+        if yanks && !self.registers.is_empty() {
+            effects.push(Effect::Yanked { pane: id, text: self.register.text.clone() });
         }
     }
 
@@ -331,8 +404,8 @@ impl Model {
         let kept = main.marked.clone().and_then(|marked| doc.buffer.text().get(marked)).map(String::from);
         let ranks = self.cursor_ranks(id);
         // As many lines as cursors: a line each.
-        let lines: Vec<String> = match &input {
-            Input::Paste { text } => text.lines().map(String::from).collect(),
+        let lines: Vec<&str> = match &input {
+            Input::Paste { text } => text.lines().collect(),
             _ => Vec::new(),
         };
         let each = ranks.len() > 1 && lines.len() == ranks.len();
@@ -340,7 +413,7 @@ impl Model {
             let head = m.viewer(id).and_then(|view| view.caret.as_ref()).map_or(0, |c| c.head);
             let here = |to: usize| (head + to).saturating_sub(main.head);
             let input = match &input {
-                Input::Paste { .. } if each => Input::Paste { text: lines[ranks[n]].clone() },
+                Input::Paste { .. } if each => Input::Paste { text: lines[ranks[n]].into() },
                 // Its place moved by what the others typed before it.
                 Input::Type { text, over, mark } if n + 1 >= ranks.len() => {
                     Input::Type { text: text.clone(), over: over.map(|over| over.map(here)), mark: *mark }
@@ -559,6 +632,9 @@ mod tests {
             ("word next\n", [[0, 0], [0, 2]], "d w", "|next\n"),
             ("ab\nc\n", [[0, 0], [0, 1]], "> >", "\t|ab\nc\n"),
             ("ab\nc\nd\n", [[0, 0], [0, 1]], "J", "ab| c\nd\n"),
+            ("a\nb\nc\nd\ne\n", [[0, 0], [1, 0]], "3 J", "a b c| d\ne\n"),
+            ("abcde\n", [[0, 0], [0, 1]], "2 ~", "ABC|de\n"),
+            ("one\ntwo\nsix\n", [[0, 0], [0, 2]], "d d", "|two\nsix\n"),
             ("ab\nc\n", [[0, 0], [0, 1]], "g ~ ~", "|AB\nc\n"),
         ] {
             let (mut m, id) = at(from, &places);
@@ -674,5 +750,198 @@ mod tests {
         assert_eq!(shown(&m, id), "¦bc\n|def\n");
         keys(&mut m, "u");
         assert_eq!(shown(&m, id), "|abc\ndef\n");
+    }
+
+    fn cursors(m: &Model, id: PaneId) -> usize {
+        m.viewer(id).map_or(0, |view| view.cursors.others.len() + 1)
+    }
+
+    #[test]
+    fn what_two_cursors_delete_goes_once_modeless_too() {
+        for (key, to) in [
+            ("cmd-backspace", "first\n|"),
+            ("alt-backspace", "first\n|"),
+            ("cmd-delete", "first\nab|"),
+            ("backspace", "first\na¦c|"),
+        ] {
+            let (mut m, id) = opened("first\nabcd", false);
+            let forward = key == "cmd-delete";
+            click(&mut m, id, [1, 4 - u32::from(forward)], Pointer::Down { clicks: 1, shift: false });
+            click(&mut m, id, [1, 2], Pointer::Another);
+            keys(&mut m, key);
+            let now = shown(&m, id).replace('¦', "|");
+            assert_eq!(now, to.replace('¦', "|"), "{key}");
+            keys(&mut m, "cmd-z");
+            assert_eq!((cursors(&m, id), shown(&m, id).replace(['|', '¦'], "")), (2, "first\nabcd".into()), "{key}");
+        }
+    }
+
+    #[test]
+    fn dot_types_its_keys_once_at_each_and_takes_visuals_text_once() {
+        let (mut m, id) = at("a\nb\n", &[[0, 0], [1, 0]]);
+        keys(&mut m, "2 i x enter y backspace escape");
+        assert_eq!(shown(&m, id).replace(['|', '¦'], ""), "x\nx\na\nx\nx\nb\n");
+        keys(&mut m, "u i x enter escape .");
+        assert_eq!(shown(&m, id).replace(['|', '¦'], ""), "x\nx\na\nx\nx\nb\n");
+        // `Vjd` again on two lines together: three lines go.
+        let (mut m, id) = at("1\n2\na\nb\nc\nd\ne\n", &[[0, 0]]);
+        keys(&mut m, "V j d alt-shift-down .");
+        assert_eq!(shown(&m, id), "|d\ne\n");
+        let (mut m, id) = at("xyz\nabcdef\n", &[[0, 0]]);
+        keys(&mut m, "v l d j");
+        click(&mut m, id, [1, 1], Pointer::Another);
+        keys(&mut m, ".");
+        assert_eq!(shown(&m, id), "z\n|def\n");
+    }
+
+    #[test]
+    fn one_that_begins_to_type_makes_them_all() {
+        let (mut m, id) = at("abx\nqrs\n", &[[0, 0], [1, 0]]);
+        keys(&mut m, "c f x");
+        assert_eq!(m.viewer_mode(id), Some(Mode::Insert));
+        keys(&mut m, "n escape");
+        assert_eq!(shown(&m, id), "¦n\n|nqrs\n");
+        keys(&mut m, "u");
+        assert_eq!(shown(&m, id), "¦abx\n|qrs\n", "one step");
+    }
+
+    #[test]
+    fn a_yank_is_on_the_clipboard_whichever_took_it_and_once() {
+        let yanked = |effects: Vec<Effect>| -> Vec<String> {
+            effects
+                .into_iter()
+                .filter_map(|e| if let Effect::Yanked { text, .. } = e { Some(text) } else { None })
+                .collect()
+        };
+        let (mut m, id) = at("ab\n\n", &[[0, 0], [1, 0]]);
+        assert_eq!(yanked(keys(&mut m, "y l")), ["a"]);
+        assert_eq!(cursors(&m, id), 2);
+        let (mut m, id) = at("one\ntwo\n", &[[0, 0], [0, 2]]);
+        assert_eq!(yanked(keys(&mut m, "y y")), ["one\n"]);
+        assert_eq!(cursors(&m, id), 2);
+        // `P` over a selection keeps what there is to put.
+        let (mut m, id) = at("foo\na\nb\n", &[[0, 0]]);
+        keys(&mut m, "y w j alt-shift-down v P escape G o escape p");
+        assert_eq!(shown(&m, id), "foo\nfoo\nfoo\nfo|o\n");
+        // Lines copied without a last break are lines all the same.
+        let (mut m, _) = at("a\nb\nc", &[[0, 0], [2, 0]]);
+        keys(&mut m, "V");
+        assert_eq!(m.viewer_copy().map(|(_, text)| text.to_string()), Some("a\nc\n".into()));
+    }
+
+    #[test]
+    fn undo_brings_back_the_cursors_that_became_one_and_redo_where_they_ended() {
+        let (mut m, id) = at("word next\n", &[[0, 0], [0, 2]]);
+        keys(&mut m, "c w x escape u");
+        assert_eq!(shown(&m, id), "¦wo|rd next\n");
+        let (mut m, id) = at("a\nb\n", &[[0, 0], [1, 0]]);
+        keys(&mut m, "i x y escape");
+        let done = shown(&m, id);
+        keys(&mut m, "u ctrl-r");
+        assert_eq!(shown(&m, id), done);
+        // One now, that went on in the step two began.
+        let (mut m, id) = opened("abcdefghij", false);
+        click(&mut m, id, [0, 5], Pointer::Down { clicks: 1, shift: false });
+        click(&mut m, id, [0, 6], Pointer::Another);
+        keys(&mut m, "backspace backspace backspace");
+        let done = shown(&m, id);
+        keys(&mut m, "cmd-z cmd-shift-z");
+        assert_eq!(shown(&m, id), done);
+    }
+
+    #[test]
+    fn esc_modeless_leaves_one_with_nothing_selected() {
+        let (mut m, id) = opened("ab\ncd", false);
+        keys(&mut m, "alt-shift-down shift-right escape x");
+        assert_eq!(shown(&m, id), "ab\ncx|d");
+    }
+
+    #[test]
+    fn a_jump_to_a_mark_is_the_main_ones_and_d_to_one_each_ones() {
+        let (mut m, id) = at("a\nb\nc\nd\n", &[[0, 0]]);
+        keys(&mut m, "m a j j alt-shift-down ' a");
+        assert_eq!(shown(&m, id), "|a\nb\n¦c\nd\n");
+        // The mark's line goes with the first's: the other takes what it was to take.
+        let (mut m, id) = at("1\n2\nm\n4\n5\n6\n", &[[2, 0]]);
+        keys(&mut m, "m a");
+        click(&mut m, id, [4, 0], Pointer::Down { clicks: 1, shift: false });
+        click(&mut m, id, [0, 0], Pointer::Another);
+        keys(&mut m, "d ' a");
+        assert_eq!(shown(&m, id), "|6\n");
+    }
+
+    #[test]
+    fn a_comment_comes_back_with_its_line() {
+        let (mut m, id) = at("a\nb\nc\nd\n", &[[2, 0]]);
+        m.update(Action::ViewerComment { pane: id, line: 2 });
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
+        m.update(Action::MarkSubmit);
+        let kept = |m: &Model| m.diff_comments.iter().map(|c| (c.rows, c.outdated)).collect::<Vec<_>>();
+        assert_eq!(kept(&m), [([2, 2], false)]);
+        click(&mut m, id, [0, 0], Pointer::Down { clicks: 1, shift: false });
+        click(&mut m, id, [2, 0], Pointer::Another);
+        keys(&mut m, "d d");
+        assert_eq!(kept(&m).iter().map(|c| c.1).collect::<Vec<_>>(), [true]);
+        keys(&mut m, "u");
+        assert_eq!(kept(&m), [([2, 2], false)]);
+    }
+
+    #[test]
+    fn a_client_makes_no_cursor() {
+        let (mut m, id) = at("a\nb\n", &[[0, 0]]);
+        let click = Action::ViewerPoint { pane: id, line: 1, column: 0, pointer: Pointer::Another };
+        m.update(click.sent_by(Origin::Socket));
+        assert_eq!(shown(&m, id), "|a\nb\n");
+    }
+
+    /// Cursors a line apart do to each line what one alone does to it, whatever is pressed.
+    /// Not in `KEYS`: what reads other lines (`>`'s indent, `2ciw`) or takes a line's break.
+    #[test]
+    fn each_line_is_as_one_cursor_alone_leaves_it() {
+        const LINES: [&str; 4] = ["let to = foo(one);", "  so", "", "\tfn to_do(x, y) // o"];
+        const KEYS: &[&str] = &[
+            "h",
+            "l",
+            "0",
+            "$",
+            "^",
+            "x",
+            "X",
+            "3 x",
+            "D",
+            "~",
+            "3 ~",
+            "r z",
+            "f o",
+            ";",
+            "d f o",
+            "c l",
+            "v l ~",
+            "i a b escape",
+            "3 i a escape",
+            "A c backspace d escape",
+            "I n escape",
+            "R q r backspace escape",
+            "2 R w escape",
+            "A c escape .",
+            "I n escape 2 .",
+            "g U l",
+            "C k escape",
+        ];
+        for seed in 0..200 {
+            let mut rng = crate::fuzz::Rng::new(seed);
+            let run: Vec<&str> = (0..12).map(|_| KEYS[rng.below(KEYS.len())]).collect();
+            let (mut m, id) = at(&(LINES.join("\n") + "\nend"), &[[0, 0], [1, 0], [2, 0], [3, 0]]);
+            let mut alone: Vec<_> = LINES.iter().map(|line| at(line, &[[0, 0]])).collect();
+            for (n, press) in run.iter().enumerate() {
+                keys(&mut m, press);
+                let each = alone.iter_mut().map(|(m, id)| {
+                    keys(m, press);
+                    shown(m, *id).replace('|', "¦")
+                });
+                let each: Vec<String> = each.collect();
+                assert_eq!(shown(&m, id).replace('|', "¦"), each.join("\n") + "\nend", "seed {seed}: {:?}", &run[..=n]);
+            }
+        }
     }
 }

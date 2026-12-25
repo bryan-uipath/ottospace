@@ -16,6 +16,7 @@ use crate::layout::Axis;
 use crate::viewer::{Read, Shows, Viewer};
 use crate::vim_change::Changes;
 use crate::vim_edit::Mode;
+use crate::vim_op::Region;
 
 /// Why a client may not type in, save or answer for a file the user edits.
 pub(crate) const USERS_ALONE: &str = "only the user edits and saves a file in a viewer";
@@ -326,9 +327,18 @@ impl Model {
     /// An editing key in viewer `id`: deletes, ↵, Tab, cut, undo, redo, ⌘S.
     pub(super) fn viewer_edit_key(&mut self, id: PaneId, key: EditKey, effects: &mut Vec<Effect>) {
         match key {
-            EditKey::Undo | EditKey::Redo | EditKey::Save => self.viewer_edit_key_one(id, key, effects),
-            _ => self.at_each(id, effects, |m, _, effects| m.viewer_edit_key_one(id, key, effects)),
+            EditKey::Undo | EditKey::Redo | EditKey::Save => return self.viewer_edit_key_one(id, key, effects),
+            // Replace's ⌫ puts back, a character of its own each.
+            EditKey::Delete { back, by } if !back || !self.viewer(id).is_some_and(Viewer::replaces) => {
+                self.cursors_take(id, false, |m| {
+                    let selection = m.viewer_selection(id).filter(|range| !range.is_empty());
+                    let range = selection.or_else(|| m.viewer_deletes(id, back, by))?;
+                    Some(Region { range, lines: false })
+                });
+            }
+            _ => {}
         }
+        self.at_each(id, effects, |m, _, effects| m.viewer_edit_key_one(id, key, effects));
     }
 
     /// `key` at viewer `id`'s main cursor.
@@ -358,7 +368,11 @@ impl Model {
                 self.vim_put_back(id, gone, effects);
             }
             EditKey::Delete { back, by } => {
-                let gone = caret.deletion(&doc.buffer, back, by);
+                // With several cursors, found before any of them changed the text.
+                let gone = match view.cursors.taken.take() {
+                    Some(taken) => taken.map_or(caret.head..caret.head, |(span, _)| span.selection()),
+                    None => caret.deletion(&doc.buffer, back, by),
+                };
                 self.change(id, gone, "", Run::Deleting, false, effects);
             }
             EditKey::Newline => {
@@ -396,7 +410,7 @@ impl Model {
             doc.buffer.saved_as(revision);
             (doc.base, doc.theirs, doc.conflict) = (doc.disk, None, None);
         }
-        let heads = doc.buffer.cursors(redo).to_vec();
+        let heads = doc.buffer.cursors(redo, id).to_vec();
         let at = heads.last().copied().unwrap_or(if start { back.start } else { back.end });
         let at = doc.buffer.snap(at);
         self.caret_after(id, Caret::at(at), effects);
@@ -463,6 +477,12 @@ impl Model {
             doc.buffer.seal();
         }
         self.change_goes_on(id);
+    }
+
+    /// The last undo step is what was typed up to viewer `id`'s caret.
+    pub(super) fn typed_here(&self, id: PaneId) -> bool {
+        let head = self.viewer(id).and_then(|view| view.caret.as_ref()).map(|c| c.head);
+        self.doc(id).is_some_and(|doc| doc.after.is_some() && doc.after == head)
     }
 
     /// The step open in viewer `id` goes on from where its caret is now.
