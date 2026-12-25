@@ -156,7 +156,6 @@ impl Feature {
             | Feature::NativeEditing
             | Feature::WebDevtools
             | Feature::Workers
-            | Feature::GhostCursor
             | Feature::ChangeDots
             | Feature::WarmTarget
             | Feature::SessionSend
@@ -166,6 +165,7 @@ impl Feature {
             | Feature::UsageLimits
             | Feature::Themes
             | Feature::Calls => Stage::Experimental,
+            Feature::GhostCursor => Stage::Preview,
         }
     }
 
@@ -404,7 +404,6 @@ mod tests {
             Feature::NativeEditing,
             Feature::WebDevtools,
             Feature::Workers,
-            Feature::GhostCursor,
             Feature::ChangeDots,
             Feature::WarmTarget,
             Feature::SessionSend,
@@ -416,6 +415,16 @@ mod tests {
             Feature::Calls,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
+    }
+
+    #[test]
+    fn the_ghost_cursor_is_on_until_the_settings_turn_it_off() {
+        let on = |set: &[(&str, bool)]| {
+            let set = set.iter().map(|(name, on)| (name.to_string(), *on)).collect();
+            Features::from_settings(&set).on(Feature::GhostCursor)
+        };
+        assert!(on(&[]) && on(&[("whisper", true)]));
+        assert!(!on(&[("ghost_cursor", false)]));
     }
 
     #[test]
@@ -509,7 +518,7 @@ mod tests {
                     ("native_editing", false),
                     ("web_devtools", false),
                     ("workers", false),
-                    ("ghost_cursor", false),
+                    ("ghost_cursor", true),
                     ("change_dots", false),
                     ("warm_target", false),
                     ("session_send", false),
