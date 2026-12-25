@@ -10486,6 +10486,7 @@ fn comment_mode_takes_a_block_of_any_window_as_the_boxs_pill() {
     let fence = brief["fence"].as_str().expect("the fence word");
     let text = brief["materials"][0]["captured"].to_string();
     assert!(text.contains("made-up message two") && !text.contains("made-up message one"), "{text}");
+    assert_eq!(brief["materials"][0]["captured"]["pid"], 1, "the window's process: {text}");
     assert!(brief.to_string().contains(fence));
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
