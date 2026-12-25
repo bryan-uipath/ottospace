@@ -4,11 +4,15 @@
 use std::collections::BTreeMap;
 
 use super::{Action, Kind, Model, PaneId};
+use crate::marks::{Mark, MarkOf};
 use crate::tasks::{Caller, TaskId};
 
-/// Why a member's key, label or unowned pane is refused: it lands wherever the user is, another member's tab too.
-pub const HANDS: &str = "your call's agents work apart: open panes with open_file, web_open, terminal_open or split, \
-                         and press no key, label or picker";
+/// Why a member's key, label or act on what is on show is refused: it lands wherever the user is, another
+/// member's pane too.
+pub const HANDS: &str = "your call's agents work apart: name a pane of yours, or open one with open_file, web_open, \
+                         terminal_open or split; nothing here acts on what is on show";
+/// Why one may not use a mark whose pane or tab is not open: whose it was is not known.
+const MARK_CLOSED: &str = "that mark's pane is not open: your call's agents work apart, and it may be another's";
 
 impl Action {
     /// The task whose agent asked for a pane by it.
@@ -66,6 +70,46 @@ impl Model {
             }
             _ => Ok(()),
         }
+    }
+
+    /// Whether `caller` reaches the tab at `index` (none: the one on show): every pane in it.
+    pub fn apart_tab(&self, index: Option<usize>, caller: Caller) -> Result<(), String> {
+        let panes = self.tab_panes().into_iter().nth(index.unwrap_or(self.active)).unwrap_or_default();
+        panes.into_iter().try_for_each(|pane| self.apart(pane, caller))
+    }
+
+    /// Whether `caller` may know of `mark` and use it: by the pane or tab it stands for.
+    pub fn apart_mark(&self, mark: &Mark, caller: Caller) -> Result<(), String> {
+        if self.sealed(caller).is_none() {
+            return Ok(());
+        }
+        match (self.mark_pane(mark), self.mark_tab(mark)) {
+            (Some(pane), _) => self.apart(pane, caller),
+            (_, Some(tab)) => self.apart_tab(Some(tab), caller),
+            _ => Err(MARK_CLOSED.into()),
+        }
+    }
+
+    /// Whether `caller` may mark `of`, or change its mark.
+    pub fn apart_mark_of(&self, of: MarkOf, caller: Caller) -> Result<(), String> {
+        match of {
+            MarkOf::Pane(Some(pane)) => self.apart(pane, caller),
+            MarkOf::Tab(Some(id)) => {
+                let index = self.tabs.iter().position(|tab| tab.id == id);
+                index.map_or(Ok(()), |index| self.apart_tab(Some(index), caller))
+            }
+            MarkOf::Pane(None) | MarkOf::Tab(None) => self.apart_hands(caller),
+        }
+    }
+
+    /// Whether `caller` may take back the last snooze, hold or dismiss (`TaskUndo`): not of another agent's task.
+    pub fn apart_undo(&self, caller: Caller) -> Result<(), String> {
+        self.tasks.undoes().map_or(Ok(()), |id| self.apart_task(id, caller))
+    }
+
+    /// Whether `caller` may act on session `id` of `runner`: not one of another agent of its call.
+    pub fn apart_session(&self, runner: &str, id: &str, caller: Caller) -> Result<(), String> {
+        self.session_task(runner, id).map_or(Ok(()), |task| self.apart_task(task, caller))
     }
 
     /// Each pane there and what it shows, before a step a task's agent asked for.
@@ -215,6 +259,39 @@ mod tests {
         assert!(m.apart(alices, BOB).is_err());
         let page = |owner| Action::OpenPage { path: "/w/a.html".into(), beside: None, owner: Some(owner), tab: false };
         assert_ne!(socket(&mut m, page(2)), socket(&mut m, page(3)));
+    }
+
+    #[test]
+    fn a_member_knows_no_mark_of_anothers_pane() {
+        let (mut m, users) = at_work();
+        let bobs = socket(&mut m, Action::TerminalOpen { task: 2 });
+        let marked = |m: &mut Model, pane, uid: &str| {
+            let (of, uid) = (MarkOf::Pane(Some(pane)), uid.to_string());
+            m.update(Action::MarkAdd { of, name: None, key: None, uid, cwds: Vec::new() });
+            m.marks.get(m.mark_of(of).unwrap()).unwrap().clone()
+        };
+        let (theirs, own) = (marked(&mut m, bobs, "a"), marked(&mut m, users, "b"));
+        assert!(m.apart_mark(&theirs, ALICE).is_err() && m.apart_mark(&theirs, BOB).is_ok());
+        assert!(m.apart_mark(&own, ALICE).is_ok() && m.apart_mark(&theirs, Caller::Task(1)).is_ok());
+        let of = |pane| MarkOf::Pane(pane);
+        assert!(m.apart_mark_of(of(Some(bobs)), ALICE).is_err() && m.apart_mark_of(of(Some(bobs)), BOB).is_ok());
+        assert!(m.apart_mark_of(of(None), ALICE).is_err() && m.apart_mark_of(MarkOf::Tab(None), ALICE).is_err());
+        let tab = m.tab_of(bobs).unwrap();
+        assert!(m.apart_mark_of(MarkOf::Tab(Some(tab)), ALICE).is_err());
+        // Closed, whose it was is not known: no member's.
+        m.update(Action::Close { pane: Some(bobs) });
+        assert!(m.apart_mark(&theirs, ALICE).is_err() && m.apart_mark(&theirs, Caller::Anyone).is_ok());
+    }
+
+    #[test]
+    fn a_member_takes_back_no_act_on_another_agents_task() {
+        let (mut m, _) = at_work();
+        assert!(m.apart_undo(ALICE).is_ok(), "nothing to take back");
+        for (id, may) in [(1, false), (2, false), (3, true)] {
+            m.tasks.hold(id);
+            assert_eq!((m.tasks.undoes(), m.apart_undo(ALICE).is_ok()), (Some(id), may));
+        }
+        assert!(m.apart_undo(Caller::Anyone).is_ok());
     }
 
     #[test]

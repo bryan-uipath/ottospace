@@ -1690,6 +1690,12 @@ impl Tasks {
         self.undo.is_some()
     }
 
+    /// The task `undo` would change.
+    pub fn undoes(&self) -> Option<TaskId> {
+        let (Undo::Snooze { id, .. } | Undo::Hold { id, .. } | Undo::Dismiss { id }) = self.undo.as_ref()?;
+        Some(*id)
+    }
+
     /// Takes back the last snooze, hold or dismiss. One step only. The task it changed back.
     pub fn undo(&mut self) -> Option<TaskId> {
         let undo = self.undo.take()?;

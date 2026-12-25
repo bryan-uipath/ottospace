@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use gpui::{AnyView, ClickEvent, Context, Div, KeyDownEvent, Stateful, Window, div, prelude::*, px};
 use ottospace_core::marks::{self, Field, MarkId, MarkInput, MarkOf, MarkRef, MarkRow, Need, Pick};
 use ottospace_core::settings::Installed;
-use ottospace_core::tasks::Moved;
+use ottospace_core::tasks::{Caller, Moved};
 use ottospace_core::{Action, Axis, Kind, Origin, PaneId, theme};
 use ottospace_mac::{ax, capture, icon};
 
@@ -216,7 +216,11 @@ impl Workspace {
     }
 
     /// The marks as the state lists them: each row, and where it and its buttons were drawn.
-    pub(crate) fn marks_json(&self) -> Vec<serde_json::Value> {
+    /// Without those `caller` may not know of (`Model::apart_mark`).
+    pub(crate) fn marks_json(&self, caller: Caller) -> Vec<serde_json::Value> {
+        let known = |row: &MarkRow| {
+            self.model.marks.get(row.id).is_some_and(|mark| self.model.apart_mark(mark, caller).is_ok())
+        };
         let drawn = |id: String| self.controls.bounds(&id).map(rect);
         let row = |row: MarkRow| {
             let id = row.id;
@@ -229,7 +233,7 @@ impl Workspace {
             });
             value
         };
-        self.model.mark_rows().into_iter().map(row).collect()
+        self.model.mark_rows().into_iter().filter(known).map(row).collect()
     }
 
     /// Mark Pane and Mark Tab (the menu, the palette): marks the focused pane or the tab on show, or takes its mark off.

@@ -49,9 +49,13 @@ the reply says why (`Model::apart`, `model/apart.rs`):
 - listed: `workspace` leaves them out, the state gives their id and `withheld`;
 - a file or page another member has open opens again in a pane of the asker's own.
 
-A member sends no `key`, `sneak`, picker or unowned `new_tab`: they land wherever the user is. Nor does it name,
-hold, snooze or dismiss another agent of its call. The mediator's access is any task's, and once it starts the
-members' panes are open to all, as their posts are.
+Nor does a member act on what is on show (`key`, `sneak`, the picker, `new_tab`, `cycle_tab`, `equalize`, a request that
+names no pane) or on the last act of someone else (`layout_undo`; `task_undo` of another's task): they land wherever
+the user or another member is. A mark is its pane's: one of another member's pane, or of a pane not open now, is
+neither listed nor used. It names, holds, snoozes, opens or dismisses no other agent of its call, the mediator
+included. Every request is in one of the groups of `control::apart`, which has no catch-all: a new one does not
+compile until it is put in one. The mediator's access is any task's, and once it starts the members' panes are open to
+all, as their posts are.
 
 **`+shared`** lifts it: `@bob @alice +shared why is login slow?`. It counts only in the user's own line in the
 new-task box, only on a line that calls agents, and only among the tags before the first word: in a sentence, in
@@ -63,7 +67,8 @@ What this does not stop, as members run as the same user:
 - a shell command that reads another's worktree, its commits, its session file or its dev server;
 - an agent that drops its pass: it is then any client of the socket (a guard against slips, no boundary);
 - `open_file` of a path in another's worktree;
-- the desktop: windows `app_open` opened, `windows`' titles;
+- the desktop: windows `app_open` opened, moving them, `windows`' titles;
+- which workspace or sidebar section is on show;
 - a viewer of the user's that two members send to different lines.
 
 ## A member is a task

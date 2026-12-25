@@ -4204,7 +4204,11 @@ impl Workspace {
             // Its header names the program it runs, arguments and all.
             state["titles"].get_mut(id.to_string()).map(serde_json::Value::take);
         }
-        // Another member's panes, while its call works apart: that they are there, and no more.
+        // Another member's panes and their marks, while its call works apart: that the panes are there, no more.
+        if self.model.apart_hands(caller).is_err() {
+            state["marks"] = self.marks_json(caller).into();
+            state["mark_removed"] = serde_json::Value::Null;
+        }
         for id in self.model.apart_panes(caller) {
             let key = id.to_string();
             state["titles"].get_mut(&key).map(serde_json::Value::take);
@@ -5347,7 +5351,7 @@ impl Workspace {
                     None
                 }
                 Request::Marks => {
-                    let _ = reply.send(serde_json::json!({ "ok": true, "marks": self.marks_json() }).to_string());
+                    let _ = reply.send(serde_json::json!({ "ok": true, "marks": self.marks_json(caller) }).to_string());
                     continue;
                 }
                 Request::Calendar { day, days } => {
@@ -5666,7 +5670,7 @@ impl Workspace {
                         self.add_mark(of, (name, key), window, cx);
                         // The mark, so the caller has its name.
                         let id = serde_json::json!(self.model.mark_of(of));
-                        let mark = self.marks_json().into_iter().find(|row| row["id"] == id);
+                        let mark = self.marks_json(caller).into_iter().find(|row| row["id"] == id);
                         let _ = reply.send(serde_json::json!({ "ok": true, "mark": mark }).to_string());
                         continue;
                     }
@@ -6847,7 +6851,7 @@ impl Workspace {
             // The marks in the user's order: name, key, kind, whether its pane or tab is open
             // now, and whether it can be opened. `row` and `buttons`: where the Marks section
             // drew it, or null.
-            "marks": self.marks_json(),
+            "marks": self.marks_json(Caller::Anyone),
             // The name of the mark just taken off, while the Marks section offers to put it back.
             "mark_removed": self.mark_offered(),
             // The workbooks by name: `id`, `name`, `open` (on the top row) and `task` (bound to). No directory.
