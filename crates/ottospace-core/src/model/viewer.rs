@@ -894,14 +894,14 @@ impl Model {
     fn diff_wraps(&mut self, pane: PaneId, wraps: Vec<Wrap>, effects: &mut Vec<Effect>) {
         let diff = |view: &&mut Viewer| matches!(view.read, Read::Diff { .. });
         let Some(view) = self.viewers.get_mut(&pane).filter(diff) else { return };
-        let was = view.top;
+        let (was, before, page) = (view.top, view.insets.clone(), view.page.max(viewer::CONTEXT));
         // Just opened, its page is not known: it is led by the lines above it.
-        let on = was..=was.saturating_add(view.page.max(viewer::CONTEXT));
-        let change = view.change.map(|at| (at, view.insets.shown(at)));
-        let change = change.filter(|(_, row)| was > 0 && on.contains(row));
+        let on_show = |top: u32, row: u32| (top..=top.saturating_add(page)).contains(&row);
+        let change = view.change.filter(|at| on_show(was, before.shown(*at)));
         view.rewrap(wraps);
-        if let Some((at, row)) = change {
-            let top = view.insets.shown(at).saturating_sub(row - was);
+        // The file's first line stays at the top while the change is still on show.
+        if let Some(at) = change.filter(|at| was > 0 || !on_show(0, view.insets.shown(*at))) {
+            let top = before.holding(&view.insets, at, was);
             view.top = view.most.map_or(top, |most| top.min(most));
         }
         if view.top != was {
@@ -923,10 +923,7 @@ impl Model {
 
     /// ⌥Z is viewer `pane`'s: its lines are drawn as rows, not a message's (those always wrap).
     fn wrap_turns(&self, pane: PaneId, key: &str) -> bool {
-        let lines = |view: &Viewer| matches!(view.read, Read::Shown { .. } | Read::Diff { .. });
-        key == "alt-z"
-            && pane != super::editor::DRAFT
-            && self.viewer(pane).is_some_and(|view| lines(view) && view.shows != Shows::Markdown)
+        key == "alt-z" && pane != super::editor::DRAFT && self.viewer(pane).is_some_and(Viewer::selectable)
     }
 
     /// A comment's field was typed in: on show again, had the view been scrolled off it.
@@ -973,11 +970,12 @@ impl Model {
                 (view.zoom, view.pan) = (None, [0., 0.]);
             }
             // A diff's rows become the file's lines (no line changed now), or back: from the top.
-            // A diff's rows are others now: the shell breaks them again at once.
-            if view.diff {
+            let (was, fresh) = view.take_read(read);
+            // Of a diff read again they stay until the shell breaks its rows anew, in this update: what is at
+            // the top is found by them.
+            if view.diff && (fresh || !matches!(view.read, Read::Diff { .. })) {
                 view.rewrap(Vec::new());
             }
-            let (was, fresh) = view.take_read(read);
             if fresh {
                 view.top = 0;
             }
@@ -1134,7 +1132,7 @@ impl Model {
             }
             let less = view.insets.less();
             view.most = view.most.map(|most| most.saturating_add(less).saturating_sub(next.less()));
-            view.top = view.top.saturating_add(next.shown(held)).saturating_sub(view.insets.shown(held));
+            view.top = view.insets.holding(&next, held, view.top);
             view.top = view.most.map_or(view.top, |most| view.top.min(most));
             let was = std::mem::replace(&mut view.insets, next);
             effects.push(Effect::DiffFolded { pane, was, held });
@@ -1834,8 +1832,49 @@ mod tests {
         assert_eq!(m.viewer(id).map(|view| view.insets.at(26)), Some(Shown::Wrap { line: 20, slice: 1 }));
         wrap(&mut m, id, &[20], 3);
         assert_eq!(m.viewer(id).map(|view| view.insets.at(view.top)), Some(Shown::Wrap { line: 20, slice: 1 }));
+        // Read again, broken alike: nothing moves; with fewer rows above, the view goes with its text.
         refold(&mut m, id, vec![]);
-        assert!(m.viewer(id).is_some_and(|view| view.wraps.is_empty() && view.insets.at(view.top) == Shown::Line(20)));
+        assert_eq!(wrap(&mut m, id, &[20], 3), []);
+        assert_eq!(m.viewer(id).map(|view| view.insets.at(view.top)), Some(Shown::Wrap { line: 20, slice: 1 }));
+        wrap(&mut m, id, &[2], 4);
+        m.update(Action::ViewerScrolled { pane: id, top: 34, most: 44, page: 10 }.sent_by(Origin::System));
+        refold(&mut m, id, vec![]);
+        assert_eq!(wrap(&mut m, id, &[], 0), [Effect::ViewerScroll { pane: id, top: 30 }]);
+    }
+
+    /// Many lines folded, few wrapped: the view's end moves by those, so the change near it stays.
+    #[test]
+    fn a_wrap_in_a_folded_diff_moves_its_end() {
+        let (mut m, id) = folding();
+        keys(&mut m, &["z", "M"]);
+        m.update(Action::ViewerScrolled { pane: id, top: 6, most: 9, page: 10 }.sent_by(Origin::System));
+        wrap(&mut m, id, &[12], 5);
+        assert_eq!(m.viewer(id).map(|view| (view.top, view.most)), Some((11, Some(14))));
+        // And lines a fold hides, not at all.
+        wrap(&mut m, id, &[20], 5);
+        assert_eq!(m.viewer(id).map(|view| (view.top, view.most)), Some((6, Some(9))));
+    }
+
+    /// Folded from within a long line's rows: the row it folds into is at the top.
+    #[test]
+    fn a_long_line_at_the_top_folds_to_its_fold() {
+        let (mut m, id) = folding();
+        wrap(&mut m, id, &[20], 9);
+        m.update(Action::ViewerScrolled { pane: id, top: 28, most: 59, page: 10 }.sent_by(Origin::System));
+        keys(&mut m, &["z", "a"]);
+        assert_eq!(m.viewer(id).map(|view| view.insets.at(view.top)), Some(Shown::Fold { first: 17, last: 41 }));
+    }
+
+    /// At the file's first line, it stays there unless the change would leave the page.
+    #[test]
+    fn a_change_near_the_first_line_stays_on_show() {
+        let (mut m, id) = folding();
+        m.update(Action::ViewerScrolled { pane: id, top: 0, most: 40, page: 20 }.sent_by(Origin::System));
+        wrap(&mut m, id, &[1], 5);
+        assert_eq!(m.viewer(id).map(|view| view.top), Some(0));
+        wrap(&mut m, id, &[1], 0);
+        wrap(&mut m, id, &[1], 12);
+        assert_eq!(m.viewer(id).map(|view| (view.top, view.insets.shown(13))), Some((12, 25)));
     }
 
     /// A diff just opened, not laid out yet: its first change is as far down as its lines' first rows put it.

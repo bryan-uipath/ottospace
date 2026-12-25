@@ -645,8 +645,8 @@ impl Viewer {
 
     /// `insets` in place of its own: what is at the top stays there.
     pub(crate) fn reopen(&mut self, insets: Insets) {
-        let [next, was] = [&insets, &self.insets].map(|of| of.rows().saturating_sub(of.less()));
-        self.most = self.most.map(|most| most.saturating_add(next).saturating_sub(was));
+        let (more, less) = (insets.rows() + self.insets.less(), self.insets.rows() + insets.less());
+        self.most = self.most.map(|most| most.saturating_add(more).saturating_sub(less));
         self.top = self.insets.moved(self.top, &insets);
         self.top = self.most.map_or(self.top, |most| self.top.min(most));
         self.insets = insets;

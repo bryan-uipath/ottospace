@@ -404,7 +404,8 @@ impl FileView {
     /// where it shows, on a spring, turning mid-way from where it is; the others at once.
     fn ease_folds(&mut self, was: &Insets, now: &Insets, held: u32) {
         let (handle, m, at) = (self.handle(), &self.motion, crate::loop_ms());
-        let by = now.shown(held) as f32 - was.shown(held) as f32;
+        let row = m.top_row(&handle);
+        let by = was.holding(now, held, row) as f32 - row as f32;
         let (top, height) = ((m.top_to(&handle) + by * LINE).max(0.), f32::from(handle.bounds().size.height));
         m.jump(&handle, top);
         self.told = None;
@@ -1267,12 +1268,12 @@ impl Workspace {
     /// out. `None`: no text of lines, nor a diff.
     fn lines_max(&self, id: PaneId) -> Option<f32> {
         let (view, core) = (self.viewers.get(&id)?, self.model.viewer(id)?);
-        let rows = match &view.body {
-            Body::Lines(..) => self.model.viewer_buffer(id)?.lines() + spare_rows(&self.model, id),
-            Body::Diff(patch, _) => patch_rows(patch) + self.diff_spare(id) - core.insets.less() as usize,
+        let (lines, folded) = match &view.body {
+            Body::Lines(..) => (self.model.viewer_buffer(id)?.lines(), 0),
+            Body::Diff(patch, _) => (patch_rows(patch), core.insets.less() as usize),
             _ => return None,
         };
-        let rows = rows + core.insets.rows() as usize;
+        let rows = lines + spare_rows(&self.model, id) + core.insets.rows() as usize - folded;
         Some((rows as f32 * LINE - f32::from(view.handle().bounds().size.height)).max(0.))
     }
 
@@ -1296,16 +1297,11 @@ impl Workspace {
         }
     }
 
-    /// The empty rows under diff `id`'s last.
-    fn diff_spare(&self, id: PaneId) -> usize {
-        if self.model.comment_foot_shows(id) { FOOT_ROWS } else { 0 }
-    }
-
     fn wraps_of(&mut self, id: PaneId, window: &Window, cx: &gpui::App) -> Option<Action> {
         let (view, buffer) = (self.viewers.get_mut(&id)?, self.model.viewer_buffer(id));
-        let version = match (&view.body, buffer) {
-            (Body::Diff(..), _) => 0,
-            (_, buffer) => buffer?.version(),
+        let version = match &view.body {
+            Body::Diff(..) => 0,
+            _ => buffer?.version(),
         };
         let gutter = gutter(&self.model, id, &view.body)?;
         let size = view.handle().bounds().size;
@@ -1340,6 +1336,8 @@ impl Workspace {
         if none && id != DRAFT {
             return None;
         }
+        // Lines on their way into a fold were so many rows: there at once.
+        view.motion.folding.replace(Vec::new());
         view.unlaid.set(true);
         Some(Action::ViewerWraps { pane: id, wraps, size, edited })
     }
@@ -1949,10 +1947,13 @@ impl Workspace {
             let m = event.keystroke.modifiers;
             let scrolls = m.control || matches!(event.keystroke.key.as_str(), "escape" | "pageup" | "pagedown");
             // Vim's Normal and Visual modes (`editor.vim`): every key is named, letters are commands.
-            let commands = self.model.keyboard_viewer().and_then(|id| self.model.viewer_mode(id)).is_some();
+            let mode = self.model.keyboard_viewer().and_then(|id| self.model.viewer_mode(id));
+            let commands = mode.is_some();
+            // Text, or the character a command waits for.
+            let types = mode.is_none_or(|mode| mode.types()) || self.model.viewer_pending().is_some();
             let named = crate::editing::edit_name(event)
                 .or_else(|| arrow_name(event))
-                .or_else(|| wrap_key(event, !commands))
+                .or_else(|| wrap_key(event, types).filter(|key| self.model.viewer_takes(key)))
                 .or_else(|| (scrolls || commands).then(|| key_name(event)).flatten())
                 .or_else(|| commands.then(|| alt_typed(event)).flatten());
             let Some(key) = named.filter(|key| self.model.viewer_takes(key)) else { return false };
@@ -2474,7 +2475,7 @@ impl Workspace {
                 list.into_any_element()
             }
             Some(Body::Diff(patch, marks)) => {
-                let spare = self.diff_spare(id);
+                let spare = spare_rows(&self.model, id);
                 // As a file's: no line shown unwrapped for a frame.
                 let wraps = self.model.viewer_columns(id).is_some();
                 let unwrapped = wraps && view.is_some_and(|view| view.wrapped.is_none());
@@ -3882,7 +3883,7 @@ fn diff_lines(patch: &review::Patch, cell: f32) -> impl Iterator<Item = (u32, &s
     })
 }
 
-/// Where `lines` (each its number, its text, and the room something beside it takes) too long for `width`,
+/// Where `lines` (each its number, its text, and the room something beside its first row takes) too long for `width`,
 /// or for `columns`, break: at a word, each next row drawn in by the line's own indent. `known`: those
 /// broken before at that width.
 fn broken<'a>(
@@ -3894,8 +3895,8 @@ fn broken<'a>(
     cx: &gpui::App,
 ) -> (Vec<Wrap>, Breaks) {
     let cell = cell(cx);
-    let whole = width;
-    let most = |beside: f32| (whole - beside).min(columns as f32 * cell).max(4. * cell);
+    let least = 4. * cell;
+    let most = width.min(columns as f32 * cell).max(least);
     // Its text's size: `text_xs`.
     let mut wrapper = cx.text_system().line_wrapper(gpui::font(crate::terminal::font_family()), px(12.));
     let shaper: Shaper = (window.text_system().clone(), gpui::font(crate::terminal::font_family()), px(12.));
@@ -3903,8 +3904,9 @@ fn broken<'a>(
     let tab = caret_x("\t", 1, Some(&shaper), cx);
     let (mut wraps, mut breaks) = (Vec::new(), Breaks::default());
     for (line, text, beside) in lines {
-        let width = most(beside);
-        let fits = text.len() as f32 * cell <= width && text.is_ascii() && !text.contains('\t');
+        // What its first row lacks of the others' room.
+        let short = most - (width - beside).max(least).min(most);
+        let fits = text.len() as f32 * cell <= most - short && text.is_ascii() && !text.contains('\t');
         if fits || text.len() > MAX_WRAPPED {
             continue;
         }
@@ -3916,7 +3918,7 @@ fn broken<'a>(
                 false => blanks as f32,
             };
             // An indent of most of the room: no row is drawn in, and the wrapper sees none.
-            let deep = drawn * cell > width * 0.6;
+            let deep = drawn * cell > most * 0.6;
             let (from, indent) = if deep { (0, 0) } else { (blanks, drawn as u32) };
             let filled = deep.then(|| ".".repeat(blanks) + &text[blanks..]);
             let shown = filled.as_deref().unwrap_or(&text[from..]).split_inclusive('\t').flat_map(|part| {
@@ -3924,12 +3926,15 @@ fn broken<'a>(
                 let tab = words.map(|_| gpui::LineFragment::element(px(tab), 1));
                 [Some(gpui::LineFragment::text(words.unwrap_or(part))), tab]
             });
-            let shown: Vec<_> = shown.flatten().collect();
-            let breaks = wrapper.wrap_line(&shown, px(width - indent as f32 * cell));
-            (ottospace_core::wraps::whole(text, breaks.map(|at| from + at.ix)), indent)
+            // As a first character that wide.
+            let first = (short > 0.).then(|| gpui::LineFragment::element(px(short), 1));
+            let ahead = usize::from(first.is_some());
+            let shown: Vec<_> = first.into_iter().chain(shown.flatten()).collect();
+            let breaks = wrapper.wrap_line(&shown, px(most - indent as f32 * cell));
+            (ottospace_core::wraps::whole(text, breaks.map(|at| (from + at.ix).saturating_sub(ahead))), indent)
         };
         // Said twice, it breaks alike, in the same room.
-        let (starts, indent) = match beside > 0. {
+        let (starts, indent) = match short > 0. {
             true => measure(text),
             false => (breaks.entry(text.to_string()))
                 .or_insert_with_key(|text| known.remove(text).unwrap_or_else(|| measure(text)))
@@ -4576,9 +4581,8 @@ fn diff_rows(
                                 (_, true) => moves::words(said(at - 1), text)[1].clone(),
                                 _ => 0..0,
                             };
-                            let [start, end] =
-                                [changed.start, changed.end].map(|at| at.saturating_sub(from).min(line.len()));
-                            let changed = start..end;
+                            let within = |at: usize| at.saturating_sub(from).min(line.len());
+                            let changed = within(changed.start)..within(changed.end);
                             let lit = (!changed.is_empty()).then(|| {
                                 let colour = gpui::Hsla::from(rgb(if was { theme::REMOVED } else { theme::ADDED }))
                                     .opacity(0.32);
@@ -4949,6 +4953,18 @@ mod tests {
             assert_eq!(drawn.pieces(9), cut);
             assert_eq!(drawn.insets.shown(10) as f32 * LINE + drawn.shift(10), 9.5 * LINE);
         }
+    }
+
+    /// ⌥Z is wrapping's, but where text is typed it is the letter its layout has there.
+    #[test]
+    fn alt_z_gives_way_to_a_letter_typed() {
+        let press = |typed: &str| {
+            let modifiers = gpui::Modifiers { alt: true, ..Default::default() };
+            let keystroke = gpui::Keystroke { modifiers, key: "z".into(), key_char: Some(typed.into()) };
+            KeyDownEvent { keystroke, is_held: false, native_key_code: None }
+        };
+        let turns = |typed, types| wrap_key(&press(typed), types).is_some();
+        assert_eq!([turns("Ω", true), turns("ż", true), turns("ż", false)], [true, false, true]);
     }
 
     /// A diff's lines are broken, never a hunk's start; one beside a moved block's label in less room.

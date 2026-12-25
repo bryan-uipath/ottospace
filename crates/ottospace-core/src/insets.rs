@@ -146,11 +146,8 @@ impl Insets {
 
     /// Where the file's `row` shows: folded, where its fold does.
     pub fn shown(&self, row: u32) -> u32 {
-        let hides = |&[first, last]: &[u32; 2]| match row <= last {
-            true => self.unfolded(row) - self.unfolded(first),
-            false => self.within([first, last]),
-        };
-        let hidden: u32 = self.folds.iter().take_while(|fold| fold[0] < row).map(hides).sum();
+        let row = self.fold_of(row).map_or(row, |[first, _]| first);
+        let hidden: u32 = self.folds.iter().take_while(|fold| fold[0] < row).map(|fold| self.within(*fold)).sum();
         let above = self.all.iter().take_while(|inset| inset.after < row);
         above.fold(self.unfolded(row) - hidden, |at, inset| at.saturating_add(inset.rows))
     }
@@ -203,6 +200,16 @@ impl Insets {
             Some([first, last]) => (first + slice).min(last),
             None => next.shown(was.after).saturating_add(next.wrapped(was.after)),
         }
+    }
+
+    /// The view's top in `next`, of `top` here, for the file's row `held` to stay where it shows. A top within
+    /// the rows of `held`, now folded: the fold's.
+    pub fn holding(&self, next: &Insets, held: u32, top: u32) -> u32 {
+        let (was, now) = (self.shown(held), next.shown(held));
+        if top > was && top - was <= self.wrapped(held) && next.fold_of(held).is_some() {
+            return now;
+        }
+        top.saturating_add(now).saturating_sub(was)
     }
 
     /// The first and last row inset `id` takes on show.
