@@ -1415,9 +1415,9 @@ else the first pane there showing a file or page. An agent's several summaries s
   `H M L` go to the top, middle and last line on show; `zt zz zb` scroll the caret's line there; ⌃D/⌃U half a page, ⌃F/⌃B a page. `*` and `#` go to
   the next place the word at the caret is, or the one before (then `n`/`N`). `gm`
   comments on the line, or the lines selected (on a comment, goes to it: there `r` answers, and `gm` again writes it again if not sent); `]n` / `[n` go to the next and previous comment (`2]n`: two on), where `r`, `x` and ⇥ are its thread's (below); `za` folds it, `zM` every one, `zR` opens them. `i a I A o O` type (Insert,
-  a bar), Esc back; with a count, that many times (`3o`). `R` types over what is there (Replace, a line under the character), ⌫ putting it back. `v` selects by characters, `V` by lines, both ends in it; Esc ends it. `/` or
+  a bar), Esc back; with a count, that many times (`3o`). `R` types over what is there (Replace, a line under the character), ⌫ putting it back. `v` selects by characters, `V` by lines, ⌃V a block (Several cursors, below), both ends in it; Esc ends it. `/` or
   `?` and ↵ search on or back, wrapping; `n`/`N` again. The mode at the pane's bottom right, the
-  search as typed beside it; in the state `vim.mode` (`normal`, `insert`, `replace`, `visual`, `visual_line`)
+  search as typed beside it; in the state `vim.mode` (`normal`, `insert`, `replace`, `visual`, `visual_line`, `visual_block`)
   and `vim.searching`, never its words, and `vim.operating`. ⌘ shortcuts (⌘S, ⌘Z, ⌘C, ⌘V, ⌘X) work in every mode;
   ⇧, a drag or ⌘A selects into Visual. `d`, `c` and `y` take a motion's
   text (`dw`, `c2e`, `y}`, `dt,`), `dd cc yy` lines, each with counts (`2d3w`); the caret is a line under its character
@@ -1431,12 +1431,16 @@ else the first pane there showing a file or page. An agent's several summaries s
   the place; `'a` goes to its line, `` `a `` to the very character, after an operator too (`d'a`). `gi` types where Insert last ended.
   `.` does the last change again, with what was typed in it (`ciw`, a word, Esc, then `.` on the next); a count takes the place of its own, and after an insert types it that many times.
   All typed from Insert to Esc is one step for `u`, unless the caret moved. Sentences and tags: not yet.
-- **Several cursors**: ⌥-click puts one more there (on one, it goes), ⌥⇧↓ or ⌥⇧↑ one on the next line down or up. What you type, a move,
+- **Several cursors**: ⌥-click puts one more there (on one, it goes), ⌥⇧↓ or ⌥⇧↑ one on the next line down or up. An ⌥-drag makes a column:
+  one on each line from the press to the pointer, what is between selected, the ones before it gone; a line too short has none. What you type, a move,
   a deletion, ⌘C, ⌘X and ⌘V are at each, vim's keys too (`cw`, `dd`, `v`, `.`); one ⌘Z (`u`) takes it all back, the cursors as they were. The newest is the white one: the view
   follows it. Each copies and puts back its own text; as many lines pasted as there are cursors are a line each. A line two of them are on is
   deleted once, and cursors that meet are one. The foot counts them; Esc (in vim's Normal) or a plain click leaves one.
   ⌃N selects the word at each (not while vim's Insert types; one on no word goes); again, its next place too, past the end from the start: underlined, where it can go. ⌃X
   skips one: the next in its place. On a selection, ⌃N goes by its text, within words too. A tick at the right edge says where each is, off the view too.
+  Vim's ⌃V selects a block, a cursor on each of its lines, its corner moved by any motion (`$`: to each line's end; `o`: from the other corner): `I` types before it,
+  `A` after it, `d c y r ~ p` take it, `D` and `C` to the lines' ends, `J X Y > <` its whole lines; Esc leaves a cursor on each, `gv` brings it back. `V` then `I`
+  types at each line's first letter, `A` at its end, not on an empty line; after `v`, at the selection's start or end. A block or a column makes 5,000 cursors at most.
 - ⌃G or **Edit** in its header, where you cannot type in place: a diff's after, or drawn markdown's
   source, beside it, to type into. A file the viewer cannot take (too large, not text): your editor
   (`$VISUAL`, else `$EDITOR`, else `vi`) on it in a terminal beside. Not on a picture.

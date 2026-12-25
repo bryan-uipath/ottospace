@@ -27,11 +27,13 @@ pub enum Mode {
     Replace,
     Visual,
     VisualLine,
+    /// ⌃V: a block, a cursor on each of its lines (`Cursors::block`).
+    VisualBlock,
 }
 
 impl Mode {
     pub fn visual(self) -> bool {
-        matches!(self, Mode::Visual | Mode::VisualLine)
+        matches!(self, Mode::Visual | Mode::VisualLine | Mode::VisualBlock)
     }
 
     /// What is typed is text: Insert and Replace.
@@ -47,6 +49,7 @@ impl Mode {
             Mode::Replace => "REPLACE",
             Mode::Visual => "VISUAL",
             Mode::VisualLine => "V-LINE",
+            Mode::VisualBlock => "V-BLOCK",
         }
     }
 }
@@ -162,10 +165,8 @@ pub enum Command {
         enter: Enter,
         count: Option<u32>,
     },
-    /// `v`, `V`.
-    Visual {
-        line: bool,
-    },
+    /// `v`, `V`, ⌃V.
+    Visual(Mode),
     /// `/text↵`, `?text↵`, `n`, `N`: the `count`th match of `text` on from the caret.
     /// `whole`: as a word alone (`*`'s).
     Search {
@@ -264,11 +265,25 @@ impl Command {
                 Command::Move { .. }
                     | Command::Search { .. }
                     | Command::Star { .. }
-                    | Command::Visual { .. }
+                    | Command::Visual(_)
                     | Command::Select { .. }
                     | Command::OtherEnd
                     | Command::Repeat { .. }
             )
+    }
+
+    /// In a block it moves a corner, or makes it something else: not each line's cursor's.
+    pub(crate) fn shapes_block(&self) -> bool {
+        matches!(
+            self,
+            Command::Move { .. }
+                | Command::Search { .. }
+                | Command::Star { .. }
+                | Command::Place { .. }
+                | Command::Visual(_)
+                | Command::Select { .. }
+                | Command::OtherEnd
+        )
     }
 
     /// It takes Visual's selection, and ends it.
@@ -641,7 +656,9 @@ impl Vim {
             "o" => return Command::Insert { enter: Enter::Below, count },
             "O" => return Command::Insert { enter: Enter::Above, count },
             "R" => return Command::Insert { enter: Enter::Over, count },
-            "v" | "V" => return Command::Visual { line: key == "V" },
+            "v" => return Command::Visual(Mode::Visual),
+            "V" => return Command::Visual(Mode::VisualLine),
+            "ctrl-v" => return Command::Visual(Mode::VisualBlock),
             "n" | "N" => {
                 let Some((text, whole, forward)) = self.last.clone() else { return Command::Unbound };
                 return Command::Search { text, whole, forward: forward == (key == "n"), count };
@@ -768,6 +785,11 @@ pub fn next(buffer: &Buffer, at: usize) -> usize {
 pub fn selected(buffer: &Buffer, anchor: usize, head: usize, mode: Mode) -> Range<usize> {
     let (from, to) = (anchor.min(head), anchor.max(head));
     match mode {
+        // Never a line's break: on an empty line, nothing.
+        Mode::VisualBlock => {
+            let line = buffer.line_of(to);
+            from..next(buffer, to).min(buffer.line_start(line) + buffer.line(line).len()).max(from)
+        }
         Mode::VisualLine => buffer.line_start(buffer.line_of(from))..buffer.line_start(buffer.line_of(to) + 1),
         _ => from..next(buffer, to),
     }
@@ -1182,7 +1204,7 @@ mod tests {
         assert_eq!(vim.press("0"), Command::Move { motion: Motion::LineStart, count: None }, "0 alone: no count");
         assert_eq!(press(&mut vim, &["5", "G"])[1], Command::Move { motion: Motion::Bottom, count: Some(5) });
         assert_eq!(vim.press("o"), Command::Insert { enter: Enter::Below, count: None });
-        assert_eq!(vim.press("V"), Command::Visual { line: true });
+        assert_eq!(vim.press("V"), Command::Visual(Mode::VisualLine));
         // Esc drops a count; `g` then another key drops both.
         assert_eq!(press(&mut vim, &["4", "escape"]), [Command::Pending, Command::Cleared]);
         assert_eq!(press(&mut vim, &["g", "x"]), [Command::Pending, Command::Unbound]);

@@ -174,6 +174,8 @@ pub struct FileView {
     keep: bool,
     /// The pointer was pressed on its lines and not yet let go: its moves drag the selection.
     pressed: bool,
+    /// Pressed with ⌥: its moves make a column.
+    column: bool,
     /// Its text as read, and its colours once edited.
     text: Option<Arc<str>>,
     live: Option<Live>,
@@ -480,6 +482,7 @@ impl FileView {
             asked: Instant::now(),
             keep: false,
             pressed: false,
+            column: false,
             text: None,
             live: None,
             styled: RefCell::default(),
@@ -1951,22 +1954,27 @@ impl Workspace {
         id: PaneId,
         line: usize,
         column: u32,
-        pointer: Pointer,
+        mut pointer: Pointer,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
         let Some(view) = self.viewers.get_mut(&id) else { return };
         // A drag's moves snap, up to the aim after it is let go.
         if pointer != Pointer::Up {
-            view.motion.dragging.set(pointer == Pointer::Drag);
+            view.motion.dragging.set(matches!(pointer, Pointer::Drag | Pointer::Column));
         }
         match pointer {
             Pointer::Down { .. } => view.pressed = true,
-            // No drag from it.
-            Pointer::Another => {}
+            Pointer::Another => view.column = true,
+            Pointer::Drag if view.column => pointer = Pointer::Column,
+            Pointer::Up if view.column => {
+                view.column = false;
+                view.motion.dragging.set(false);
+                return;
+            }
             _ if !view.pressed => return,
             Pointer::Up => view.pressed = false,
-            Pointer::Drag => {}
+            Pointer::Drag | Pointer::Column => {}
         }
         let line = line.min(u32::MAX as usize) as u32;
         self.dispatch(Action::ViewerPoint { pane: id, line, column, pointer }, self.input, window, cx);
@@ -2278,6 +2286,11 @@ impl Workspace {
                             // The other cursors on it.
                             let others: Vec<Lit> = (this.model.viewer_buffer(id).into_iter())
                                 .flat_map(|b| others.iter().map(move |(c, v)| (b, c, v)))
+                                // A block's thousands: only those that reach it are looked at closely.
+                                .filter(|(_, c, v)| {
+                                    let at = v.as_ref().map_or_else(|| c.selection(), |(v, _)| v.clone());
+                                    at.start <= row.end && at.end >= row.start
+                                })
                                 .map(|(b, c, visual)| lit_row(b, c, row.clone(), goes_on, visual.as_ref()))
                                 .filter(Lit::shows)
                                 .collect();
@@ -2333,7 +2346,11 @@ impl Workspace {
                                                 return;
                                             }
                                             let clicks = e.click_count.clamp(1, 3) as u8;
-                                            let column = in_line(column_at(&press, &down, e.position, clicks == 1));
+                                            let mut column = in_line(column_at(&press, &down, e.position, clicks == 1));
+                                            // A column may start over the blank past the line's end.
+                                            if e.modifiers.alt && !goes_on {
+                                                column += columns_past(&press, e.position, cell(cx));
+                                            }
                                             let pointer = match e.modifiers.alt {
                                                 true => Pointer::Another,
                                                 false => Pointer::Down { clicks, shift: e.modifiers.shift },
@@ -2348,7 +2365,11 @@ impl Workspace {
                                                 Some(gpui::MouseButton::Left) => Pointer::Drag,
                                                 _ => Pointer::Up,
                                             };
-                                            let column = in_line(column_at(&layout, &line, e.position, true));
+                                            let mut column = in_line(column_at(&layout, &line, e.position, true));
+                                            // Past the line's end, a column's drag goes on over the blank.
+                                            if this.viewers.get(&id).is_some_and(|view| view.column) && !goes_on {
+                                                column += columns_past(&layout, e.position, cell(cx));
+                                            }
                                             this.viewer_point(id, at, column, pointer, window, cx);
                                         }
                                     }))
@@ -2592,7 +2613,7 @@ impl Workspace {
         let colour = |mode| match mode {
             Mode::Normal => theme::MUTED,
             Mode::Insert | Mode::Replace => theme::PRIMARY,
-            Mode::Visual | Mode::VisualLine => theme::VISUAL,
+            Mode::Visual | Mode::VisualLine | Mode::VisualBlock => theme::VISUAL,
         };
         // How many cursors, and the key that leaves one.
         let count = self.model.viewer(id).map_or(0, |view| view.cursors.others.len()) + 1;
@@ -3515,6 +3536,12 @@ fn column_at(layout: &gpui::TextLayout, line: &str, at: Point<Pixels>, nearest: 
         _ => found,
     };
     column as u32
+}
+
+/// How many columns, each `cell` wide, `at` is past the end of a row's text.
+fn columns_past(layout: &gpui::TextLayout, at: Point<Pixels>, cell: f32) -> u32 {
+    let end = layout.position_for_index(layout.len()).map_or(at.x, |end| end.x);
+    (f32::from(at.x - end) / cell).round().max(0.) as u32
 }
 
 /// An arrow with its ⌘, ⌥ and ⇧, as the editor's caret takes it (`cmd-shift-left`). `None`: not

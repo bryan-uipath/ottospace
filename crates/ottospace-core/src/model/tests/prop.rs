@@ -107,6 +107,10 @@ const VIM_KEYS: &[&str] = &[
     "alt-shift-up",
     "ctrl-n",
     "ctrl-n",
+    "ctrl-v",
+    "ctrl-v",
+    "I",
+    "A",
     "ctrl-x",
     "R",
     "d",
@@ -2775,7 +2779,8 @@ const MAKERS: &[Make] = &[
     |g| Action::ViewerComment { pane: g.file_pane(), line: g.rng.below(6) as u32 },
     |g| {
         use crate::caret::Pointer;
-        let pointer = match g.rng.below(6) {
+        let pointer = match g.rng.below(8) {
+            6 | 7 => Pointer::Column,
             0 => Pointer::Drag,
             1 => Pointer::Up,
             2 | 3 => Pointer::Another,
@@ -6263,6 +6268,8 @@ fn check_viewers(m: &Model) -> Result<(), String> {
         ensure!(heads.len() == count, "viewer {id}: two cursors in one place, {:?} {:?}", view.caret, view.cursors);
         let kept = view.cursors.taken.is_some() || view.cursors.others.iter().any(|cursor| cursor.taken.is_some());
         let kept = kept || !view.cursors.before.is_empty();
+        let block = m.viewer_mode(*id) == Some(crate::vim_edit::Mode::VisualBlock);
+        ensure!(block == view.cursors.block.is_some(), "viewer {id}: a block and its mode part: {:?}", view.cursors);
         ensure!(!view.cursors.aside && !kept, "viewer {id}: a cursor's turn never ended");
         // The dot says unsaved, and a conflict asks only of a text.
         ensure!(view.dirty == m.viewer_dirty(*id), "viewer {id} dirty {}, its text says otherwise", view.dirty);

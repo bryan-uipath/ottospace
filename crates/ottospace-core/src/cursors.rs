@@ -2,7 +2,7 @@
 //! one. Every key runs at each: `model/cursors.rs`. Design: `docs/ai/editor/cursors-mockup.html`.
 
 use crate::buffer::{Buffer, Splice};
-use crate::caret::Caret;
+use crate::caret::{self, Caret};
 use crate::vim_op::Region;
 use serde::{Serialize, Serializer};
 use std::ops::Range;
@@ -32,6 +32,20 @@ pub struct Cursors {
     pub(crate) before: Vec<usize>,
     /// Where ⌃N goes, while the main one selects one of them.
     pub(crate) word: Option<Word>,
+    /// ⌃V's block, from its first corner to the one that moves: they are its lines'.
+    pub(crate) block: Option<Block>,
+    /// Where ⌥ was pressed, its line and column (of characters): a drag from it makes a column.
+    pub(crate) pressed: Option<[usize; 2]>,
+    /// That drag made one.
+    pub(crate) dragged: bool,
+}
+
+/// Vim's block: its two corners, and their columns, which a shorter line's own end may not reach (`usize::MAX`:
+/// each line's end).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Block {
+    pub(crate) caret: Caret,
+    pub(crate) columns: [usize; 2],
 }
 
 /// What ⌃N found: each place it is in the text at `version`, in order; they may be over one another.
@@ -73,15 +87,23 @@ impl Cursors {
 
     /// The text changed under them.
     pub(crate) fn shifted(&mut self, splices: &[Splice], buffer: &Buffer) {
+        let shift = caret::shift(splices, buffer);
         for cursor in &mut self.others {
-            cursor.caret = cursor.caret.shifted(splices, buffer);
+            cursor.caret = cursor.caret.shifted_by(&shift);
             for at in [&mut cursor.replaced.0, &mut cursor.from] {
-                *at = Caret::at(*at).shifted(splices, buffer).head;
+                *at = shift(*at);
+            }
+        }
+        if let Some(block) = &mut self.block {
+            let was = block.caret.anchor;
+            block.caret = block.caret.shifted_by(&shift);
+            if was != block.caret.anchor {
+                block.columns[0] = caret::column(buffer, block.caret.anchor);
             }
         }
         let taken = self.others.iter_mut().map(|cursor| &mut cursor.taken).chain([&mut self.taken]);
         for (span, _) in taken.flatten().flatten() {
-            *span = span.shifted(splices, buffer);
+            *span = span.shifted_by(&shift);
         }
     }
 
