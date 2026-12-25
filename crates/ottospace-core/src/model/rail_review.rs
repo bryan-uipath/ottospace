@@ -422,6 +422,32 @@ mod tests {
         m.update(Action::SideRail(Act::Read { of, read }).sent_by(Origin::System))
     }
 
+    /// One city on screen is enough: ottospace's tab draws none behind its panes while the backdrop shows its own.
+    #[test]
+    fn no_city_is_behind_the_panes_while_the_backdrop_shows_one() {
+        let mut m = reading();
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::Kind::Terminal });
+        let terminal = m.focused.unwrap();
+        let clear = Action::SettingsRead { text: r#"{"opacity": 0.85}"#.into(), written: true };
+        m.update(clear.sent_by(Origin::System));
+        let behind = |m: &Model| (m.city_behind().is_some(), m.pane_opacity(terminal));
+        assert_eq!((m.rail_page(), behind(&m)), (Some(Page::City), (false, 1.)));
+        // A map over the files is a city too; the files alone are not.
+        open(&mut m, "z.md");
+        assert_eq!((m.rail_page(), behind(&m)), (Some(Page::Files { map: true }), (false, 1.)));
+        step(&mut m, Step::City { on: false });
+        assert_eq!((m.rail_page(), behind(&m)), (Some(Page::Files { map: false }), (true, 0.85)));
+        step(&mut m, Step::City { on: true });
+        assert_eq!(behind(&m), (false, 1.));
+        // Closed, there is none; opened, there is again; an app over it hides it.
+        m.update(Action::SideRail(Act::Code).sent_by(Origin::User));
+        assert_eq!(behind(&m), (true, 0.85));
+        m.update(Action::SideRail(Act::Code).sent_by(Origin::User));
+        assert_eq!(behind(&m), (false, 1.));
+        m.update(Action::SideRail(Act::Covered).sent_by(Origin::System));
+        assert_eq!(behind(&m), (true, 0.85));
+    }
+
     #[test]
     fn its_layers_menu_is_open_only_over_the_whole_city_in_sight() {
         let row = crate::row_menu::MenuOf::CityLayers(At::Rail);

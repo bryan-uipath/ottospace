@@ -10,6 +10,7 @@ use crate::city_shell;
 use crate::glance::{Glance, Words};
 use crate::layout::Axis;
 use crate::model::city_card;
+use crate::model::rail_review::Page;
 use crate::model::spaces::Owner;
 use crate::model::{Action, Effect, Model, Origin};
 use crate::runner::{RunnerId, Support};
@@ -518,10 +519,16 @@ impl Model {
         self.empty_folder(At::Tab(tab))?;
         // A city in a pane on show is the tab's city: none a second time behind. Under a light theme the city
         // is still dark: words over it would not be read.
-        if self.city_shown() || self.theme_light() {
+        if self.city_shown() || self.theme_light() || self.rail_city_shown() {
             return None;
         }
         tree.leaves().into_iter().any(|id| self.see_through(id) < 1.).then_some(tab)
+    }
+
+    /// Whether the side rail's display shows its city, whole or as the files' map: one on screen is enough.
+    fn rail_city_shown(&self) -> bool {
+        let front = self.side_rail().is_some_and(|rail| rail.code_front);
+        front && matches!(self.rail_page(), Some(Page::City | Page::Files { map: true }))
     }
 
     /// The opacity a pane's kind asks for over a city: a terminal's, an explorer's, a viewer's and a
