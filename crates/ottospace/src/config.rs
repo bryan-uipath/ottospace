@@ -91,14 +91,20 @@ pub fn settings_dir() -> Option<PathBuf> {
     std::path::absolute(get().home.as_ref()?).ok()
 }
 
-/// Where Open Settings edits: `settings.json` in the user's folder, made `{}` if there is none
-/// yet. `Err`: a test run that named no folder, or the file could not be made.
+/// Where `settings.json` is, there or not: absolute, as a pane's file is. `None` as `settings_dir`.
+pub fn settings_path() -> Option<PathBuf> {
+    Some(settings_dir()?.join("settings.json"))
+}
+
+/// Where Open Settings edits: `settings_path`, made `{}` if there is none yet. `Err`: a test run
+/// that named no folder, or the file could not be made.
 pub fn settings_file() -> Result<PathBuf, String> {
-    let Some(home) = get().home.as_ref() else { return Err("no ottospace folder in this run".into()) };
-    let file = home.join("settings.json");
+    let (Some(home), Some(file)) = (settings_dir(), settings_path()) else {
+        return Err("no ottospace folder in this run".into());
+    };
     // A link, even to nowhere, is the user's: the editor follows it.
     if fs::symlink_metadata(&file).is_err() {
-        fs::create_dir_all(home).map_err(|err| format!("settings.json: {err}"))?;
+        fs::create_dir_all(&home).map_err(|err| format!("settings.json: {err}"))?;
         match fs::OpenOptions::new().write(true).create_new(true).open(&file) {
             Ok(mut made) => io::Write::write_all(&mut made, b"{}\n").map_err(|err| format!("settings.json: {err}"))?,
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
@@ -520,6 +526,11 @@ pub fn save_repos(dirs: &[RepoDir]) -> Result<(), String> {
 /// Sets one key of `settings.json` to `value`, as `save_repos` writes its list.
 pub fn save_value(key: &str, value: &serde_json::Value) -> Result<(), String> {
     save_settings(|text| ottospace_core::settings::with_value(text, key, value))
+}
+
+/// Sets the theme chosen in `settings.json` as the file is now (`settings::with_theme`).
+pub fn save_theme(theme: &ottospace_core::model::themes::Choice, light: bool) -> Result<(), String> {
+    save_settings(|text| ottospace_core::settings::with_theme(text, theme, light))
 }
 
 /// Sets `dictation.translate` in `settings.json` as the file is now: a model set by hand since stays.

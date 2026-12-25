@@ -158,6 +158,13 @@ impl Model {
         !self.losing(&[pane]).is_empty()
     }
 
+    /// Closing `panes` ends what the user types in them: a file's text not saved, or a comment in the editor.
+    pub(super) fn closes_typed(&self, panes: &[PaneId]) -> bool {
+        let comment = matches!(&self.mark_input, Some(crate::marks::MarkInput::Comment { pane, .. })
+            if self.edits_comment() && panes.contains(pane));
+        comment || !self.losing(panes).is_empty()
+    }
+
     /// Of `panes`, one for each file whose unsaved text closing them all loses: every pane on it
     /// is among them.
     pub(super) fn losing(&self, panes: &[PaneId]) -> Vec<PaneId> {
@@ -207,6 +214,12 @@ impl Model {
     pub(super) fn tab_unsaved(&self, index: Option<usize>) -> Option<PaneId> {
         let panes = self.tab_panes().into_iter().nth(index.unwrap_or(self.active))?;
         self.losing(&panes).first().copied()
+    }
+
+    /// `closes_typed` of tab `index`'s panes (default: the active one's).
+    pub(super) fn tab_closes_typed(&self, index: Option<usize>) -> bool {
+        let panes = self.tab_panes().into_iter().nth(index.unwrap_or(self.active));
+        panes.is_some_and(|panes| self.closes_typed(&panes))
     }
 
     /// `panes`' viewers whose unsaved text closing them loses, as rows of a close's question
@@ -400,6 +413,9 @@ impl Model {
         let buffer = &doc.buffer;
         for (pane, view) in self.viewers.iter_mut().filter(|(_, view)| view.file.as_ref() == Some(&file)) {
             recounted(view, buffer);
+            if !splices.is_empty() {
+                view.wraps.edited();
+            }
             view.dirty = buffer.dirty();
             if *pane != id {
                 view.caret = view.caret.as_ref().map(|c| c.shifted(&splices, buffer));
