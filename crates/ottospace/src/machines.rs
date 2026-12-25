@@ -693,6 +693,8 @@ impl Workspace {
             }
             let why = hosts.failed.as_ref().filter(|(id, _)| *id == host.id && under.is_none());
             rows.extend(why.map(|(_, why)| failed(why)));
+            let why = hosts.unclonable.as_ref().filter(|(id, _)| *id == host.id && under.is_none());
+            rows.extend(why.map(|(_, why)| failed(why)));
         }
         children.extend(well(rows, 0.));
     }

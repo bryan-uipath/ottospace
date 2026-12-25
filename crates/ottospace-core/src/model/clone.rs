@@ -36,12 +36,12 @@ impl Model {
     pub(super) fn clone_choose(&mut self, index: Option<usize>, effects: &mut Vec<Effect>) {
         let rows = self.clone_rows();
         let Some(dialog) = &mut self.clone else { return };
-        let Some((remote, _)) = rows.get(index.unwrap_or(dialog.selected)).cloned() else {
+        let Some((remote, standing)) = rows.get(index.unwrap_or(dialog.selected)).cloned() else {
             dialog.said = Some(clone::NOT_A_REPO.into());
             return;
         };
         if let Some(host) = dialog.on.clone() {
-            return self.host_clone(host, remote, effects);
+            return self.host_clone(host, remote, standing, effects);
         }
         if self.cloning.is_some() {
             dialog.said = Some(clone::ONE_AT_A_TIME.into());

@@ -1222,7 +1222,7 @@ impl Model {
             Action::HandoffContinue { id, agent } => self.handoff_continue(id, agent, effects),
             Action::TaskMove { task, to } => drop(self.task_move(task, to, effects)),
             Action::TaskBack { task } => self.task_back(task, effects),
-            action @ Action::HostAsk { .. } => self.worker_act(action, effects),
+            action @ (Action::HostAsk { .. } | Action::HostClone { .. }) => self.worker_act(action, effects),
             // A past notice's words, whole.
             Action::CopyPath { path } => effects.push(crate::model::Effect::Clip { text: path }),
             _ => {}

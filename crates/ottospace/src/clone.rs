@@ -90,7 +90,9 @@ impl Cloner {
         let news = self.news_in.clone();
         std::thread::spawn(move || {
             let origin = |repo: Repo| {
-                let config = std::fs::read_to_string(Path::new(&repo.path).join(".git/config")).ok()?;
+                // A linked worktree's is its main repository's.
+                let main = crate::repos::repository_of(Path::new(&repo.path))?;
+                let config = crate::repos::small_text(&main.join(".git/config"), 64 * 1024)?;
                 ottospace_core::clone::parse(ottospace_core::prs::origin(&config)?)
             };
             let _ = news.send(News::Offers(crate::repos::scan().into_iter().filter_map(origin).collect()));
@@ -338,6 +340,15 @@ impl Workspace {
     /// The dialog: the line, the repository it names, where it goes in full, what it says, and
     /// gh's last line while it clones. A click outside hides it; a clone on its way goes on.
     pub(crate) fn render_clone(&self, dialog: &Dialog, cx: &mut Context<Self>) -> impl IntoElement {
+        // The row the keys are on comes into view when it or the line changes.
+        thread_local!(static SHOWN: std::cell::RefCell<Option<(String, usize)>> = const { std::cell::RefCell::new(None) });
+        let now = Some((dialog.query.text().to_string(), dialog.selected));
+        if SHOWN.replace(now.clone()) != now {
+            match dialog.selected {
+                0 => self.bars.step("clone", ottospace_core::scrollbar::Step::Top),
+                at => self.bars.scroll_to_item("clone", at),
+            }
+        }
         let mut rows = Vec::new();
         for (i, (remote, standing)) in self.model.clone_rows().into_iter().enumerate() {
             let (mark, color) = match standing {
@@ -381,12 +392,8 @@ impl Workspace {
         let said = dialog.said.clone().map(|said| line(said, theme::ERROR));
         // Said before a private one is refused there.
         let signed = on.and_then(|on| self.model.hosts.signed.get(on)).and_then(|signed| signed.github);
-        let private = match signed {
-            Some(Gh::Out) => {
-                Some("Private repositories need GitHub signed in there first: Sign in to GitHub… on its row")
-            }
-            _ => None,
-        };
+        let private = (signed == Some(Gh::Out))
+            .then_some("Private repositories need GitHub signed in there first: Sign in to GitHub… on its row");
         let hint = match (on, job) {
             (Some(_), _) => "↵ clone, several one after another · esc close, clones go on",
             (None, Some(_)) => "esc stops the clone · click outside hides it",
@@ -411,9 +418,8 @@ impl Workspace {
     /// never in an ordinary reply.
     pub(crate) fn clone_json(&self) -> serde_json::Value {
         let dialog = self.model.clone.as_ref().map(|dialog| {
-            let rows = self.model.clone_rows();
-            let standing: Vec<_> = rows.iter().map(|(_, standing)| *standing).collect();
-            let rows: Vec<String> = rows.iter().map(|(remote, _)| remote.slug()).collect();
+            let rows = self.model.clone_rows().into_iter().map(|(remote, standing)| (remote.slug(), standing));
+            let (rows, standing): (Vec<_>, Vec<_>) = rows.unzip();
             serde_json::json!({
                 "rows": rows, "standing": standing, "selected": dialog.selected, "destination": self.model.clone_destination(),
                 "said": dialog.said,

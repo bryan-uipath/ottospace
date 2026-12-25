@@ -37229,13 +37229,14 @@ echo $! > "$D/run"
     otto.click(at(otto.control("host-clone:0"), 0.5, 0.5), 1);
     assert_eq!(otto.drawn()["clone"]["dialog"], Value::Null, "a client's click opens none");
     // One named, one picked from this Mac's while it goes: one after another, the list open.
-    press("host-clone:0");
+    press("host-more:0");
+    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
     let rows = |o: &Otto| o.drawn()["clone"]["dialog"]["rows"].clone();
     otto.wait_for("this Mac's repositories", |o| (rows(o) == json!(["octo/hello"])).then_some(()));
     otto.user_key("m i s s i n g / x");
     assert_eq!(otto.drawn()["clone"]["dialog"]["destination"], Value::Null, "not on this Mac");
     otto.user_key("enter cmd-a backspace o c t o enter");
-    let why = otto.wait_for("why not", |o| hosts(o)["failed"].as_str().map(String::from));
+    let why = otto.wait_for("why not", |o| hosts(o)["unclonable"].as_str().map(String::from));
     assert_eq!(why, "x not cloned: Not found on GitHub, or not yours to read: missing/x");
     otto.wait_for("the repository shared", |o| {
         let machines = o.call(json!({"cmd": "machines"}));
