@@ -487,7 +487,8 @@ What agents get wrong most:
 
 - **Menus**: a new one is a `MenuOf` in `row_menu.rs`; "One menu" in `ui.md` has the order and the words.
 - **Native or web**: the sidebar, headers and dialogs are GPUI. The conversation, its composer with the menus
-  it opens, the new-task box and reports are pages. A change moves none from one to the other unless asked to.
+  it opens, its card in a city and Ask's, the new-task box and reports are pages. A change moves none from one
+  to the other unless asked to.
 - **Tokens**: a colour is a `theme::Token` by its role, a size a name in `theme.rs`.
 
 ## Style
