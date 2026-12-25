@@ -6846,6 +6846,10 @@ impl Run {
         let filing = filing.map(|line| {
             // With the pickers' choices where the line names none.
             let mut draft = m.compose_draft().unwrap_or_else(|| m.draft(line));
+            // Not the user's own ↵: a project only they are shown is left out (seed 53102).
+            if origin != Origin::User {
+                draft.project = m.project_told(draft.project.take());
+            }
             crate::compose::cut_title(&mut draft, MAX_TITLE);
             (line.clone(), draft)
         });
@@ -11790,6 +11794,21 @@ fn a_transcript_with_no_recogniser_closes_the_sidebar() {
         Action::ListenAvailable { on: true }.sent_by(Origin::System),
         Action::RailSelect { item: RailItem::Transcript }.sent_by(Origin::User),
         Action::ListenAvailable { on: false }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// The user picked a project no task names, and a client filed their line: the task does not tell
+/// it. The rule wanted the project on the task (seed 53102).
+#[test]
+fn a_client_files_the_users_line_without_its_untold_project() {
+    let path = "/projects/2";
+    let project = Project { path: path.into(), title: "".into(), note: None, modified: 6000 };
+    replay(&[
+        Action::SetProjects { on: false, listed: vec![project], areas: vec![], ideas: None }.sent_by(Origin::User),
+        Action::ProjectNewTask { path: path.into() }.sent_by(Origin::User),
+        Action::ComposeTag { mark: '^' }.sent_by(Origin::System),
+        Action::ComposeSubmit { open: true }.sent_by(Origin::System),
     ])
     .unwrap();
 }
