@@ -30191,26 +30191,27 @@ fn a_reviews_tour_goes_stop_by_stop_through_the_agents_words() {
     assert_eq!(ended["reviews"][&list]["tour"]["at"], Value::Null);
     assert_eq!(ended["state"]["diff_comments"].as_array().map(Vec::len), Some(1));
     // The list's button starts it again.
+    // A city of its checkout beside (the task's own) is as the user has it.
+    let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
+    let zoom = |city: &Value| city["view"]["zoom"].as_f64();
+    let whole = otto.wait_for("the city beside", |o| Some(city(o)).filter(|c| !c["first_ms"].is_null()));
+    assert_eq!((zoom(&whole), &whole["stop"]), (Some(1.), &Value::Null));
     let button = otto.control(&format!("review-tour:{list}"));
     otto.user_click([button[0] + button[2] / 2., button[1] + button[3] / 2.]);
     otto.wait_for("the tour, by its button", |o| {
         (o.call(json!({"cmd": "state"}))["reviews"][&list]["tour"]["at"] == 1).then_some(())
     });
-    // A city of its checkout beside: opened mid-tour it stays, then goes along from the user's next start, a
-    // number on each stop's building, and back once the tour ends.
-    let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
-    let zoom = |city: &Value| city["view"]["zoom"].as_f64();
-    let whole = otto.wait_for("the city beside", |o| Some(city(o)).filter(|c| !c["first_ms"].is_null()));
-    assert_eq!((zoom(&whole), &whole["stop"]), (Some(1.), &Value::Null), "nothing moves by itself");
-    otto.call(json!({"cmd": "focus", "pane": pane}));
+    // The city goes along, a number on each stop's building, and back once the tour ends.
     let stopped = |n: u32| {
         otto.wait_for(&format!("the city at stop {n}"), |o| {
             let city = city(o);
-            (city["stop"]["n"] == n && zoom(&city)? < 0.95).then(|| city["view"].clone())
+            (city["stop"] == n && zoom(&city)? < 0.95).then(|| city["view"].clone())
         })
     };
-    otto.user_key("escape g t");
     let first = stopped(1);
+    otto.wait_for("the diff's keyboard", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["focused"] == pane).then_some(())
+    });
     otto.user_key("] t");
     assert_ne!(stopped(2), first, "another building");
     otto.user_key("] t");
@@ -30219,9 +30220,8 @@ fn a_reviews_tour_goes_stop_by_stop_through_the_agents_words() {
     // The user's wheel over it takes it from the tour.
     otto.user_key("g t");
     stopped(1);
-    let b = city(&otto)["bounds"].clone();
-    let [x, y, w, h] = [0, 1, 2, 3].map(|i| b[i].as_f64().unwrap());
-    let wheel = json!({"cmd": "mouse", "action": "wheel", "x": x + w / 2., "y": y + h / 2., "dy": 2, "as": "user"});
+    let [x, y] = centre(&city(&otto)["bounds"]);
+    let wheel = json!({"cmd": "mouse", "action": "wheel", "x": x, "y": y, "dy": 2, "as": "user"});
     otto.call(wheel);
     let theirs = otto.wait_for("the user's own view", |o| Some(city(o)).filter(|c| c["stop"].is_null()));
     otto.user_key("] t");
