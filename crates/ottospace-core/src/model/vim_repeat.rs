@@ -44,6 +44,7 @@ impl Model {
         }
         let extent = self.vim_extent(id);
         let was = self.doc(id).map(|doc| doc.buffer.top());
+        let cases = self.vim_cases(id, &command);
         self.vim_do(id, command.clone(), effects);
         if command.takes_visual() {
             self.vim_visual_ends(id);
@@ -52,7 +53,7 @@ impl Model {
             return;
         }
         let typing = self.viewer_mode(id) == Some(Mode::Insert);
-        if typing || self.doc(id).map(|doc| doc.buffer.top()) != was {
+        if typing || cases || self.doc(id).map(|doc| doc.buffer.top()) != was {
             self.repeat =
                 Some(Repeat { command, times: None, extent, typed: Vec::new(), typing: typing.then_some(id) });
         }

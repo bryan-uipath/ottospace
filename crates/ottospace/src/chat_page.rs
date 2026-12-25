@@ -1095,6 +1095,7 @@ impl Workspace {
             readout,
             lanes,
             badge,
+            number: subject.task().map(ottospace_core::tasks::number),
             title,
             prompt,
             tip,

@@ -1612,12 +1612,17 @@
     return a;
   }
 
+  // The task's number before its title, as its ghost cursor says it.
+  function number(h, title) {
+    if (h.number) title.prepend(el("span", "num", h.number));
+  }
+
   // Collapsed (⌘⇧A): one row, the LED, the title, the running station, its time, Snooze and Done
   // (the header is their only place), ⌄ opens it.
   function compact(h) {
     const row = ctl(el("div", "compact"), "talk:head");
     row.appendChild(el("span", LED[h.state]));
-    const t = row.appendChild(el("b", null, h.title)); t.title = h.tip;
+    const t = row.appendChild(el("b", null, h.title)); t.title = h.tip; number(h, t);
     const s = h.status;
     row.appendChild(icon(s.act || STATION_ICON[s.icon] || "tool", "sic" + (s.tone === "wait" ? " wait" : s.tone === "idle" ? " idle" : "")));
     if (s.time) row.appendChild(el("span", null, s.time));
@@ -1637,7 +1642,7 @@
     av.appendChild(el("span", LED[h.state]));
     r1.appendChild(av);
     const ttl = r1.appendChild(el("span", "ttl"));
-    const b = ttl.appendChild(el("b", null, h.title)); b.title = h.tip;
+    const b = ttl.appendChild(el("b", null, h.title)); b.title = h.tip; number(h, b);
     // A named task's prompt, under its name.
     if (h.prompt) ttl.appendChild(el("span", "prompt", h.prompt)).title = h.prompt;
     ttl.appendChild(placeLine(h));

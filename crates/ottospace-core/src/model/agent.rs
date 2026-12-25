@@ -747,6 +747,9 @@ impl Model {
         }
         if refused.is_none() && self.agent.panes.contains_key(&pane) {
             self.agent.last.entry(pane).or_default().insert(what, at);
+            // Its ghost cursor waits on: the task still works here.
+            self.act_act(Action::ActKept { pane, task, status: None, at });
+            self.act_whole(pane, task, what, at);
         }
         let app = match self.pane(pane).map(|pane| &pane.kind) {
             Some(Kind::App { name, .. }) if !name.is_empty() => crate::capture::plain(name, 60),

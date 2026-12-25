@@ -3948,7 +3948,10 @@ const MAKERS: &[Make] = &[
             act: g.rng.pick(&[0, 1, 2, u64::MAX]),
             task: g.task(),
             what: kind,
+            right: g.rng.coin(),
             target,
+            typed: g.rng.coin().then(|| g.name(&["", "Lisbon"])),
+            status: g.rng.coin().then(|| g.name(&["", "Filling the form"])),
             at: g.time(),
         }
     },
@@ -3958,6 +3961,12 @@ const MAKERS: &[Make] = &[
         let id = g.m.acts.get(&pane).map(|act| act.id);
         let act = id.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.rng.pick(&[0, 1, 2]));
         Action::ActEnded { pane, act, ok: g.rng.coin(), at: g.time() }
+    },
+    |g| Action::ActKept {
+        pane: g.app_pane(),
+        task: g.task(),
+        status: g.rng.coin().then(|| g.name(&["", "Checking"])),
+        at: g.time(),
     },
     |g| Action::AppPictured {
         task: g.task(),
@@ -4706,23 +4715,27 @@ fn check_page_uses(m: &Model) -> Result<(), String> {
 }
 
 /// An act shows only on a pane at See and act, with the flag on; its cursor, at any moment and
-/// either way of motion, is somewhere real, and marks only at rest.
+/// either way of motion, is somewhere real, marks only once there, and asks for no frames under Reduce Motion.
 fn check_acts(m: &Model) -> Result<(), String> {
     let spots = crate::act::Spots {
         robot: crate::act::Point { x: 300., y: -12. },
         header: crate::act::Point { x: 40., y: -12. },
+        corner: crate::act::Point { x: 280., y: 20. },
     };
     for (pane, act) in &m.acts {
         let at = m.agent.panes.get(pane).map(|grant| grant.level);
         ensure!(m.features.on(Feature::GhostCursor), "an act on pane {pane} with ghost_cursor off");
         ensure!(at == Some(Level::Act), "an act on pane {pane} at {at:?}");
-        ensure!(act.kind.acts(), "a {:?} replayed on pane {pane}", act.kind);
+        ensure!(act.kind.acts() || act.kind.whole(), "a {:?} replayed on pane {pane}", act.kind);
         ensure!(crate::act::aimable(act.target) == act.target, "pane {pane}'s act aims at {:?}", act.target);
         let times = [0, act.at, act.at.saturating_add(150), act.at.saturating_add(crate::act::GLIDE_MS), u64::MAX];
         for (now, calm) in times.into_iter().flat_map(|now| [(now, false), (now, true)]) {
             let Some(ghost) = crate::act::ghost(act, now, calm, spots) else { continue };
             ensure!(ghost.at.x.is_finite() && ghost.at.y.is_finite(), "pane {pane}'s cursor at {:?}", ghost.at);
-            ensure!(!(ghost.moving && (calm || ghost.mark.is_some())), "pane {pane}'s cursor {ghost:?} (calm {calm})");
+            ensure!((0. ..=1.).contains(&ghost.alpha), "pane {pane}'s cursor shows {}", ghost.alpha);
+            ensure!(!(ghost.moving && calm), "pane {pane}'s cursor moves under Reduce Motion: {ghost:?}");
+            ensure!(ghost.moving || ghost.trail.is_none(), "pane {pane}'s cursor rests with a trail: {ghost:?}");
+            ensure!((0. ..=1.).contains(&ghost.lit), "pane {pane}'s mark shows {}", ghost.lit);
         }
     }
     Ok(())
@@ -11508,6 +11521,40 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// A new worktree's name was taken and its repository gone from the list by then: another was asked for there
+/// (seed 231, with the ghost cursor's makers).
+#[test]
+fn a_taken_worktree_is_not_asked_again_of_a_repository_gone() {
+    let repo = |name: &str| Repo { name: name.into(), path: format!("/code/{name}"), branch: None, worktrees: vec![] };
+    let dirs = RepoDirs { dirs: vec![], fixed: false, worktrees: Some("/w".into()), clone: None };
+    let made = "/w/app/steady-badger-codex";
+    let own = Worktree { name: "app".into(), path: made.into(), branch: None, locked: false };
+    let asked = "/w/app/swift-robin".to_string();
+    replay(&[
+        Action::SetRepoDirs { dirs }.sent_by(Origin::User),
+        Action::WorktreeAdded {
+            repo: "/code/app".into(),
+            path: made.into(),
+            asked: made.into(),
+            fresh: true,
+            repos: vec![Repo { worktrees: vec![own], ..repo("app") }],
+        }
+        .sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::CaptureStart {
+            pane: None,
+            draft: "d1".into(),
+            word: "k3f9a2c41b7d".into(),
+            facts: vec![],
+            images: true,
+        }
+        .sent_by(Origin::User),
+        Action::ComposeEnter.sent_by(Origin::User),
+        Action::WorktreeFailed { asked, fresh: true, taken: true, repos: vec![repo("other")] }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
 
 /// A message's ended session opened: History took it in the order of the sessions at work, not newest
 /// first (seed 93, with `ViewerRested`'s maker).

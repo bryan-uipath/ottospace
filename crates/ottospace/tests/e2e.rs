@@ -25543,7 +25543,8 @@ fn page_server_seen(body: impl Into<String>) -> (u16, std::sync::Arc<std::sync::
 
 /// The ghost cursor (`ghost_cursor`; in Chromium): a
 /// task's click on a page glides from the robot to the button's box, as the page drew it, and
-/// rings it; then goes back and is gone, with frames only while it moves. Typing into a field
+/// rings it, its task's number and status beside it; it waits there and fades, with frames only
+/// while it moves. A second click goes on from the first. Typing into a field
 /// that removes itself ends at the header with the act's words. Under Reduce Motion the ring is
 /// there at once and no frame is asked for.
 #[test]
@@ -25558,7 +25559,7 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         let name = if calm { "ghost-calm" } else { "ghost" };
         let (root, record, env) = native_setup(name, &[], &[("FAKE_SAY_PASS", "1")]);
         let mut env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        env.extend([("OTTOSPACE_FEATURES", "ghost_cursor")]);
+        env.extend([("OTTOSPACE_FEATURES", "ghost_cursor,web_devtools")]);
         if calm {
             env.push(("OTTOSPACE_REDUCE_MOTION", "1"));
         }
@@ -25610,15 +25611,16 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         let ghost = |o: &Otto| o.call(json!({"cmd": "state"}))["act_rects"][page.to_string()].clone();
         let frames = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["ghost_frames"].as_u64().unwrap();
         let use_rows = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"]["rows"]["uses"].as_u64();
+        // Those reads were of the whole page: the cursor came in at its corner, aimed at nothing.
+        let reads = otto.wait_for("the read's cursor", |o| Some(ghost(o)).filter(|g| !g.is_null()));
+        assert_eq!((&reads["to"], &reads["target"]), (&json!("corner"), &Value::Null), "{reads}");
         let read = otto.wait_for("the reads' rows", |o| use_rows(o).filter(|n| *n > 0).map(Some));
         // The click: the cursor ends on the button's middle, ringing the box the page drew.
-        let clicked = otto.raw(&json!({"cmd": "web_click", "pane": page, "ref": button, "pass": pass}).to_string());
+        let clicked = otto.raw(
+            &json!({"cmd": "web_click", "pane": page, "ref": button, "status": "Pressing it", "pass": pass})
+                .to_string(),
+        );
         assert_eq!(clicked["ok"], true, "{clicked}");
-        // Its events follow the reply: the first ghost drawn, whenever it comes.
-        let first = otto.wait_for("the ghost", |o| Some(ghost(o)).filter(|g| !g.is_null()));
-        if calm {
-            assert_eq!(first["mark"], "ring", "at once: {first}");
-        }
         let ringed = otto.wait_for("the ring", |o| Some(ghost(o)).filter(|g| g["mark"] == "ring"));
         let body = rect(&otto.call(json!({"cmd": "state"}))["bounds"][page.to_string()]);
         let target = rect(&ringed["target"]);
@@ -25626,8 +25628,14 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         assert!(target.iter().zip(want).all(|(a, b)| (a - b).abs() < 1.5), "{target:?} is not {want:?}");
         let tip = (ringed["cursor"][0].as_f64().unwrap(), ringed["cursor"][1].as_f64().unwrap());
         assert!((tip.0 - (want[0] + 100.)).abs() < 1.5 && (tip.1 - (want[1] + 30.)).abs() < 1.5, "{ringed}");
-        assert_eq!(ringed["to"], "target");
-        // Then gone, back to the robot; at rest no frame is asked for.
+        assert_eq!(
+            (&ringed["to"], &ringed["number"], &ringed["status"]),
+            (&json!("target"), &json!("T1"), &json!(true))
+        );
+        // Its mark gone, it waits where it was.
+        let waits = otto.wait_for("the wait", |o| Some(ghost(o)).filter(|g| g["mark"].is_null() && g["alpha"] == 1.));
+        assert_eq!(waits["cursor"], ringed["cursor"], "{waits}");
+        // Then gone; at rest no frame is asked for.
         otto.wait_for("the cursor gone", |o| ghost(o).is_null().then_some(()));
         let rested = frames(&otto);
         std::thread::sleep(Duration::from_millis(300));
@@ -25638,6 +25646,7 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
             otto.raw(&json!({"cmd": "web_type", "pane": page, "ref": field, "text": "x", "pass": pass}).to_string());
         assert_eq!(typed["ok"], true, "{typed}");
         let words = otto.wait_for("the words", |o| Some(ghost(o)).filter(|g| g["mark"] == "words"));
+        assert_eq!((&words["typed"], &words["float"]), (&json!(true), &Value::Null), "shown; hello is over: {words}");
         assert_eq!((&words["to"], &words["target"]), (&json!("header"), &Value::Null), "{words}");
         let header = rect(&otto.call(json!({"cmd": "state"}))["headers"][page.to_string()]);
         assert!((words["cursor"][1].as_f64().unwrap() - (header[1] + header[3] / 2.)).abs() < 1.5, "{words}");
@@ -25653,9 +25662,59 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
             entries.iter().any(|entry| entry["kind"] == "notice" && entry["images_read"] == 1).then_some(())
         });
         assert_eq!(use_rows(&otto), read, "the look joined it");
+        // A list's status is said with a step of the whole page too.
+        otto.wait_for("the cursor gone", |o| ghost(o).is_null().then_some(()));
+        let steps = json!([{"do": "read"}]);
+        let list = json!({"cmd": "web_steps", "pane": page, "steps": steps, "status": "Checking it", "pass": pass});
+        let listed = otto.raw(&list.to_string());
+        assert_eq!(listed["ok"], true, "{listed}");
+        let said = otto.wait_for("the list's cursor", |o| Some(ghost(o)).filter(|g| !g.is_null()));
+        assert_eq!(said["status"], true, "{said}");
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+/// The ghost cursor on an app pane (`act_fixture`: a test run hosts no window) as on a page: from
+/// the robot, a ring, its number and status; the next act goes on from there, never by the header.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn agent_mode_ghost_cursor_shows_acts_on_an_app() {
+    let (root, record, env) = native_setup("ghost-app", &[], &[("FAKE_SAY_PASS", "1")]);
+    let mut env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    env.push(("OTTOSPACE_FEATURES", "ghost_cursor"));
+    let otto = Otto::launch_with("ghost-app", &env);
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let file = record.join("pass");
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let state = otto.call(json!({"cmd": "app_fixture", "name": "Calendar", "user": true}));
+    let panes = state["state"]["panes"].as_array().unwrap();
+    let pane = panes.iter().find(|p| p["kind"]["type"] == "app").and_then(|p| p["id"].as_u64()).expect("its pane");
+    let ghost = |o: &Otto| o.call(json!({"cmd": "state"}))["act_rects"][pane.to_string()].clone();
+    let act = |line: Value| otto.call(line);
+    act(json!({"cmd": "act_fixture", "pane": pane, "target": [20, 40, 80, 30], "status": "Adding it", "pass": pass}));
+    let ringed = otto.wait_for("the ring", |o| Some(ghost(o)).filter(|g| g["mark"] == "ring"));
+    assert_eq!((&ringed["number"], &ringed["status"]), (&json!("T1"), &json!(true)), "{ringed}");
+    let body = rect(&otto.call(json!({"cmd": "state"}))["bounds"][pane.to_string()]);
+    let y = |g: &Value| g["cursor"][1].as_f64().unwrap() - body[1];
+    assert!((y(&ringed) - 55.).abs() < 1.5, "{ringed}");
+    otto.wait_for("its hello", |o| Some(ghost(o)).filter(|g| g["float"] == "👋"));
+    // Past its mark, waiting: the next act's glide stays between the two.
+    otto.wait_for("the wait", |o| Some(ghost(o)).filter(|g| g["mark"].is_null()));
+    act(json!({"cmd": "act_fixture", "pane": pane, "target": [20, 140, 80, 30], "text": "Lisbon", "pass": pass}));
+    let there = otto.wait_for("the second", |o| {
+        let g = ghost(o);
+        assert!((54. ..=156.).contains(&y(&g)), "off its path: {g}");
+        Some(g).filter(|g| !g["mark"].is_null())
+    });
+    assert!((y(&there) - 155.).abs() < 1.5, "{there}");
+    assert_eq!((&there["mark"], &there["typed"]), (&json!("wash"), &json!(true)), "{there}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// Agent mode over a restart: only a level the user picked is kept in `layout.json`, and read

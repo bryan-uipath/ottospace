@@ -407,7 +407,7 @@ impl Model {
         let clear = self.viewer_clear(id);
         let Some(file) = self.viewers.get(&id).and_then(|view| view.file.clone()) else { return };
         let Some(doc) = self.buffers.get_mut(&file) else { return };
-        let splices = doc.buffer.take_splices();
+        let (splices, steps) = (doc.buffer.take_splices(), [doc.step, doc.buffer.top()]);
         self.comments_moved(&file, &splices);
         let Some(doc) = self.buffers.get(&file) else { return };
         let buffer = &doc.buffer;
@@ -415,6 +415,9 @@ impl Model {
             recounted(view, buffer);
             if !splices.is_empty() {
                 view.wraps.edited();
+            }
+            if let Some(vim) = view.vim.as_mut() {
+                vim.selection_moved(&splices, steps);
             }
             view.dirty = buffer.dirty();
             if *pane != id {
