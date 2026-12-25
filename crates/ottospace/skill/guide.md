@@ -11,7 +11,8 @@ those tools, see "No MCP?" at the end.
 ## Rules
 
 - **Start with `workspace`.** Pane ids come from it: your task's tabs and panes, each app, web or
-  terminal pane's grant, and other workspaces' app and web panes under `elsewhere`.
+  terminal pane's grant, and other workspaces' app and web panes under `elsewhere`. Your task's
+  `project`, if any: its note's path and its other open tasks. Read the note when you need it.
 - **Take the user to a pane.** When asked, use `workspace` and, for web pages, `app_read`
   to find matches. Call `pane_focus` with one to eight distinct pane IDs. The user picks the
   destination. The reply is the one-based choice, their own words or a decline. Do not send
@@ -197,7 +198,7 @@ app_press {"pane":4,"ref":3}
 app_set {"pane":4,"ref":5,"value":"made-up words"}
 web_open {"url":"https://example.com/","profile":"work"}
 web_go {"pane":4,"url":"https://example.com/"}
-web_click {"pane":4,"ref":12}
+web_click {"pane":4,"ref":12,"status":"Opening the filters"}
 web_type {"pane":4,"ref":13,"text":"made-up words"}
 web_key {"pane":4,"key":"enter"}
 web_scroll {"pane":4,"dy":600}
@@ -213,12 +214,14 @@ web_eval {"pane":4,"expression":"await fetch(\"/api/me\").then(r => r.status)"}
 - **Read** (See or more): `app_read` gives an app's or a page's accessibility tree. Read one panel, not
   all of it: `query` is the subtree of the first node whose `title` has it, `root` a web node's
   `ref`. Any `truncated` flag: the tree is partial. Electron and Chrome apps show little there:
-  `app_look` gives the picture. One read and one look a second per pane. "no page open": a page
+  `app_look` gives the picture. One read and one look a second per pane: a second
+  one waits its turn (up to 3 do), so never sleep between them. "no page open": a page
   opens once its pane is on show; after that your use keeps it live behind, so never ask the user to
   come back to it for that.
 - **Act** (See and act): name a `ref` of your last `app_read` of that pane, and read again after: it may
   have changed. `app_press` and `app_set` are for apps, `web_*` for pages. Never a password field:
-  ask the user to type it. Refused while the user is in an app pane. Every act is a row in your
+  ask the user to type it. `status`: what you are doing, in a few words, beside your cursor on that
+  pane if the user shows it (`ghost_cursor`): never your only word of it; give it when that changes, not on every act. Refused while the user is in an app pane. Every act is a row in your
   conversation.
 - `web_open` opens your own page, in a `profile` of `workspace`'s (its logins); at most five of yours.
   A page goes only as far as its profile's `reach`: past it the page stays and `captured.stopped`

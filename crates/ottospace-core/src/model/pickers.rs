@@ -208,7 +208,10 @@ impl Model {
             // An agent's or routine's own folder is no choice to show.
             _ if self.compose_agent.is_some() || self.compose_routine && draft.repo.is_none() => None,
             _ if draft.machine.is_some() => Some(draft.repo.clone().unwrap_or_else(|| "pick a folder".into())),
-            _ => self.compose_plan().and_then(|plan| plan.dir),
+            // With no place, a project's task works in its notes: said here alone, never in the state's plan.
+            _ => self.compose_plan().and_then(|plan| plan.dir).or_else(|| {
+                draft.project.as_deref().and_then(|name| self.project_home(name)).map(|_| "its notes folder".into())
+            }),
         };
         match (place, self.compose_where()) {
             (Some(place), Some(goes)) => format!("{place}, {goes}"),
@@ -276,7 +279,7 @@ impl Model {
 
     /// The box offers a project dropdown once some task has a project, or this one does.
     pub fn compose_offers_project(&self) -> bool {
-        !self.candidates('#').is_empty() || self.compose_draft().is_some_and(|draft| draft.project.is_some())
+        !self.project_names().is_empty() || self.compose_draft().is_some_and(|draft| draft.project.is_some())
     }
 
     /// The name a picker's list has highlighted at first: the line's own (`""` for its none row).
@@ -307,7 +310,9 @@ impl Model {
         let named = |kind| self.candidates(mark).into_iter().map(move |c| row(kind, c.name, c.detail));
         match mark {
             '#' => {
-                let mut rows: Vec<Row> = std::iter::once(none("no project")).chain(named("project")).collect();
+                let mut rows: Vec<Row> = std::iter::once(none("no project"))
+                    .chain(self.project_names().into_iter().map(|c| row(c.kind, c.name, c.detail)))
+                    .collect();
                 // A project typed that no task has yet: still the one chosen.
                 let typed = self.picker_current('#');
                 if !typed.is_empty() && !rows.iter().any(|row| row.name == typed) {

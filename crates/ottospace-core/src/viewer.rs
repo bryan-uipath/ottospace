@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 
 use crate::model::PaneId;
 use crate::vim::Keys;
+use crate::vim_edit::Spot;
 
 /// The most bytes the viewer reads of a file: past it, "too large".
 pub const MAX_BYTES: u64 = 5 * 1024 * 1024;
@@ -341,6 +342,10 @@ pub struct Viewer {
     /// their rows too.
     #[serde(skip_serializing_if = "Insets::is_empty")]
     pub insets: Insets,
+    /// Its lines too long for it, as the shell measured them; `insets` counts their rows. In the state: how
+    /// many rows they take past their first.
+    #[serde(skip_serializing_if = "crate::wraps::Wraps::is_empty")]
+    pub wraps: crate::wraps::Wraps,
     /// Which of a diff's unchanged stretches are folded, by place. A comment's rows show all the same.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub folded: BTreeSet<usize>,
@@ -621,9 +626,74 @@ impl Viewer {
     /// last line rests clear of the bottom edge. `clear`: as `follow`'s (a key's
     /// move: `Model::viewer_clear`; a page: none, it lands where it lands).
     pub(crate) fn follow_to_end(&mut self, row: u32, last: u32, clear: [u32; 2]) -> Option<u32> {
-        let moved = self.follow(row, clear);
+        self.follow_shown(self.insets.shown(row), row == last, clear)
+    }
+
+    /// Where the caret at byte `head` of `buffer` shows: its line's row, or the one of a wrapped line.
+    pub fn caret_row(&self, buffer: &crate::buffer::Buffer, head: usize) -> u32 {
+        let line = buffer.line_of(head);
+        self.insets.shown(line as u32).saturating_add(self.wraps.row(line, head - buffer.line_start(line)))
+    }
+
+    /// `insets` opening between its lines, those wrapped and folded as they are.
+    pub fn opened(&self, insets: Vec<crate::insets::Inset>) -> Insets {
+        Insets::new(insets, self.rows()).folding(self.insets.folds().to_vec()).wrapping(self.wraps.rows())
+    }
+
+    /// `insets` in place of its own: what is at the top stays there.
+    pub(crate) fn reopen(&mut self, insets: Insets) {
+        self.most = self.most.map(|most| most.saturating_add(insets.rows()).saturating_sub(self.insets.rows()));
+        self.top = self.insets.moved(self.top, &insets);
+        self.top = self.most.map_or(self.top, |most| self.top.min(most));
+        self.insets = insets;
+    }
+
+    /// `H`, `M` or `L`: the line there, `count` lines in from the edge (`3H`), clear of the edges as
+    /// the caret keeps.
+    pub(crate) fn seen(&self, spot: Spot, count: Option<u32>, last: u32, [above, below]: [u32; 2]) -> u32 {
+        let end = self.insets.shown(last).saturating_add(self.wraps.more(last as usize)).max(self.top);
+        let bottom = self.top.saturating_add(self.page.max(1) - 1).min(end);
+        let first = if self.top > 0 { (self.top + above).min(end) } else { 0 };
+        let rows = [first, if bottom < end { bottom.saturating_sub(below).max(first) } else { end }];
+        let line = |at: u32, down: bool| self.insets.line_near(at, rows, last, down).unwrap_or(self.insets.row(at));
+        let (top, by) = (line(rows[0], true), count.unwrap_or(1).max(1) - 1);
+        let foot = line(rows[1], false).max(top);
+        match spot {
+            Spot::Top => line(self.top, true).saturating_add(by).clamp(top, foot),
+            // In a wrapped line's rows: that line.
+            Spot::Middle => line((self.top + bottom) / 2, false),
+            Spot::Bottom => line(bottom, false).saturating_sub(by).clamp(top, foot),
+        }
+    }
+
+    /// `zt`, `zz` or `zb`: scrolled so row `row` shows there, clear of the edges.
+    pub(crate) fn place(&mut self, row: u32, spot: Spot, clear: [u32; 2]) -> Option<u32> {
+        let (page, most) = (self.page.max(1), self.most?);
+        let [above, below] = clear.map(|rows| rows.min((page - 1) / 2));
+        let top = match spot {
+            Spot::Top => row.saturating_sub(above),
+            Spot::Middle => row.saturating_sub((page - 1) / 2),
+            Spot::Bottom => row.saturating_add(1 + below).saturating_sub(page),
+        };
+        let top = top.min(most);
+        (top != std::mem::replace(&mut self.top, top)).then_some(top)
+    }
+
+    /// `follow_to_end`, of the caret.
+    pub(crate) fn follow_caret(&mut self, buffer: &crate::buffer::Buffer, clear: [u32; 2]) -> Option<u32> {
+        // Its rows are measured again at once, and it is followed then (`viewer_wraps`).
+        if self.wraps.stale() {
+            return None;
+        }
+        let head = self.caret.as_ref()?.head;
+        self.follow_shown(self.caret_row(buffer, head), buffer.line_of(head) + 1 == buffer.lines(), clear)
+    }
+
+    /// `follow` to row `shown`; `last`: of the text's last line.
+    fn follow_shown(&mut self, shown: u32, last: bool, clear: [u32; 2]) -> Option<u32> {
+        let moved = self.follow_row(shown, clear);
         match self.most {
-            Some(most) if row == last && most > self.top && most <= self.insets.shown(row) => {
+            Some(most) if last && most > self.top && most <= shown => {
                 self.top = most;
                 Some(most)
             }
@@ -650,6 +720,11 @@ impl Viewer {
         (std::mem::replace(&mut self.top, top) != top).then_some(top)
     }
 
+    /// Vim's Replace has the keys.
+    pub(crate) fn replaces(&self) -> bool {
+        self.vim.as_ref().is_some_and(|vim| vim.mode == crate::vim_edit::Mode::Replace)
+    }
+
     /// Drops what is typed of a command.
     pub(crate) fn drop_typed(&mut self) {
         (self.pending, self.bracket, self.delete, self.fold) = (Default::default(), None, false, false);
@@ -659,7 +734,12 @@ impl Viewer {
     /// The file's `row` put on show, the view moving as little as it can, `clear` rows in from its
     /// top and its bottom edge. `Some`: its new top.
     pub(crate) fn follow(&mut self, row: u32, clear: [u32; 2]) -> Option<u32> {
-        let (row, page) = (self.insets.shown(row), self.page.max(1));
+        self.follow_row(self.insets.shown(row), clear)
+    }
+
+    /// `follow`, of a row on show.
+    fn follow_row(&mut self, row: u32, clear: [u32; 2]) -> Option<u32> {
+        let page = self.page.max(1);
         let [above, below] = clear.map(|rows| rows.min((page - 1) / 2));
         let top = if row < self.top.saturating_add(above) {
             row.saturating_sub(above)

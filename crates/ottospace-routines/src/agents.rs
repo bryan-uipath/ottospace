@@ -1,5 +1,5 @@
 //! Reads saved agents: each `<name>.md` in a folder (`~/.ottospace/agents`), its frontmatter's
-//! `runner:`, `model:` and `effort:`, and its body, the agent's instructions (`docs/ai/routines.md` §2).
+//! `runner:`, `model:`, `effort:` and `icon:`, and its body, the agent's instructions (`docs/ai/routines.md` §2).
 
 use std::path::{Path, PathBuf};
 
@@ -16,6 +16,8 @@ struct Front {
     runner: Option<String>,
     model: Option<crate::Model>,
     effort: Option<String>,
+    /// Any value: one that is no text is no icon, and costs the file nothing else.
+    icon: Option<serde_norway::Value>,
 }
 
 /// Each `<name>.md` in `dir`, by name, past hidden names; a link read as the file it points to. A
@@ -73,7 +75,12 @@ fn saved(name: String, text: &str) -> Saved {
     let saved = Saved::new(name, front.runner.as_deref(), model.as_deref(), body);
     // `effort:` over the model's `@effort`; a word no level is, none.
     let effort = front.effort.map(|level| level.trim().to_string());
-    Saved { effort: effort.filter(|level| ottospace_core::agents::is_effort(level)).or(saved.effort), ..saved }
+    let effort = effort.filter(|level| ottospace_core::agents::is_effort(level)).or(saved.effort);
+    Saved {
+        effort,
+        icon: front.icon.as_ref().and_then(|icon| icon.as_str()).and_then(ottospace_core::agents::icon),
+        ..saved
+    }
 }
 
 #[cfg(test)]
@@ -97,6 +104,18 @@ mod tests {
                 read.iter().any(|agent| agent.name == builtin && agent.runner == Some(RunnerId::Codex)),
                 "{builtin}"
             );
+        }
+    }
+
+    #[test]
+    fn an_agents_icon_is_one_character() {
+        let icon = |text: &str| saved("ana".into(), &format!("---\nrunner: claude\nicon: {text}\n---\n")).icon;
+        assert_eq!(icon("🦊").as_deref(), Some("🦊"));
+        assert_eq!(icon("👩‍💻").as_deref(), Some("👩‍💻"));
+        assert_eq!((icon("fox"), icon("''"), icon("[1]")), (None, None, None));
+        for text in ["[fox]", "{emoji: 🦊}", "7"] {
+            let ana = saved("ana".into(), &format!("---\nrunner: claude\nicon: {text}\n---\n"));
+            assert_eq!((ana.icon, ana.runner), (None, Some(RunnerId::Claude)), "{text}: it still starts");
         }
     }
 

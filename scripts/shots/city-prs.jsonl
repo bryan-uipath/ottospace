@@ -1,0 +1,41 @@
+# A repository's own city: its open pull requests over the files they change (`prs`), two agents at work in its
+# worktrees among them, and one pointed at, named and tied to its files (`named`).
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_GH":"{ROOT}/gh"}}
+{"tree":"repos/app","files":150}
+{"commit":"repos/app","remote":"git@github.com:o/app.git"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"section","section":"repos"}
+{"until":"repos_bar.0"}
+{"click":"repo:{ROOT}/repos/app"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"t i d y space t h e space p a r s e r","as":"user"}
+{"until":"compose_worktree.branch"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":1500}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"section","section":"repos"}
+{"until":"repos_bar.0"}
+{"click":"repo:{ROOT}/repos/app"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"f a s t e r space s y n c","as":"user"}
+{"until":"compose_worktree.branch"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":1500}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"section","section":"repos"}
+{"until":"repos_bar.0"}
+{"click":"repo:{ROOT}/repos/app"}
+{"settle":800}
+{"cmd":"close"}
+{"cmd":"section","section":"repos"}
+{"cmd":"key","keys":"cmd-e c i t y","as":"user"}
+{"settle":800}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"city.picture","exists":true}
+{"settle":3000}
+{"until":"city.prs.0.rect"}
+{"settle":1500}
+{"shot":"prs"}
+{"hover":{"rect":"city.prs.7.rect"},"at":[0.5,0.5]}
+{"settle":600}
+{"shot":"named"}

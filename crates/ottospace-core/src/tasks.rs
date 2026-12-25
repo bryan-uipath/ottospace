@@ -7,6 +7,11 @@ use crate::later::{Later, Then};
 
 pub type TaskId = u32;
 
+/// A task's number as the user reads it: `T12`, apart from a pull request's `#12`.
+pub fn number(id: TaskId) -> String {
+    format!("T{id}")
+}
+
 /// The highest id a kept task may have. A file that claims more is not a task of ours, and
 /// counting on from it would run out of numbers.
 pub const MAX_ID: TaskId = 1_000_000_000;
@@ -609,6 +614,10 @@ pub struct Task {
     /// (`returning.rs`). Only its file has it (`file_json`).
     #[serde(default, skip_serializing)]
     pub said: Option<String>,
+    /// The folder of the user's notes it works in, having no other (`project_home`): its session goes on
+    /// there. Only its file has it (`file_json`): the state gives no path of the notes.
+    #[serde(default, skip_serializing)]
+    pub notes: Option<String>,
     /// Its identity colour: an index into the shell's palette of `COLOURS`, given when it is
     /// filed (`colour_for`) and kept, so its badge and tabs look the same after a restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -728,6 +737,9 @@ impl Task {
         if let Some((fields, said)) = value.as_object_mut().zip(self.said.as_ref()) {
             fields.insert("said".into(), said.as_str().into());
         }
+        if let Some((fields, notes)) = value.as_object_mut().zip(self.notes.as_ref()) {
+            fields.insert("notes".into(), notes.as_str().into());
+        }
         if let Some((fields, board)) = value.as_object_mut().zip(self.board.as_ref()) {
             fields.insert("board".into(), serde_json::to_value(board).unwrap_or_default());
         }
@@ -753,6 +765,11 @@ impl Task {
     /// home folder.
     pub fn dir(&self) -> Option<&String> {
         self.folder.as_ref().or(self.repo.as_ref())
+    }
+
+    /// `dir`, else the folder of the notes its session was started in. Never for the state.
+    pub fn works_in(&self) -> Option<&String> {
+        self.dir().or(self.notes.as_ref())
     }
 }
 
@@ -1199,6 +1216,13 @@ impl Tasks {
         self.undo = None;
     }
 
+    /// The project task `id` serves, or none.
+    pub fn set_project(&mut self, id: TaskId, project: Option<String>) {
+        if let Some(task) = self.get_mut(id) {
+            task.project = project;
+        }
+    }
+
     /// Task `id`'s priority, kept in 1 to 9.
     pub fn set_priority(&mut self, id: TaskId, priority: u8) {
         if let Some(task) = self.get_mut(id) {
@@ -1269,6 +1293,7 @@ impl Tasks {
             verdict: None,
             report: None,
             handoff: None,
+            notes: None,
             loads: false,
             said: None,
             extra: Default::default(),
@@ -2001,6 +2026,7 @@ mod tests {
             verdict: None,
             report: None,
             handoff: None,
+            notes: None,
             loads: false,
             said: None,
             extra: Default::default(),

@@ -13,6 +13,7 @@ pub mod ax;
 pub mod ax_mode;
 pub mod ax_web;
 pub mod block;
+pub mod board;
 pub mod buffer;
 pub mod bug;
 pub mod cadence;
@@ -141,11 +142,13 @@ pub mod vim_change;
 pub mod vim_edit;
 pub mod vim_object;
 pub mod vim_op;
+mod vim_places;
 pub mod web_steps;
 pub mod window_layout;
 pub mod workbook;
 pub mod workers;
 pub mod working;
+pub mod wraps;
 
 pub use layout::{Axis, Dir, Node, Rect, Zone};
 
