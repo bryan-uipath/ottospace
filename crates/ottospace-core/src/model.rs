@@ -1418,6 +1418,16 @@ pub enum Action {
         pane: Option<PaneId>,
         stop: web::PageStop,
     },
+    /// The user's move (`design`) on app pane `pane` in Design, or to start it (`design`).
+    Design {
+        pane: PaneId,
+        design: design::DesignAct,
+    },
+    /// How Design `id`'s draft goes, as the shell saw it (`Effect::Design`).
+    DesignSaid {
+        id: u64,
+        news: design::DesignNews,
+    },
     /// Web pane `pane`'s page asks to load from this Mac or the local network (`local_access`), as
     /// Chromium's prompt `id`, at `now`. `users`: the user took the page where it is.
     LocalAsk {
@@ -1718,7 +1728,7 @@ pub enum Action {
         host: crate::hosts::HostId,
         login: crate::hosts::Login,
     },
-    /// The user's Clone…: the clone dialog, for that machine.
+    /// The user's Add repo…: the clone dialog, for that machine.
     HostClone {
         host: crate::hosts::HostId,
     },
@@ -1726,6 +1736,10 @@ pub enum Action {
     HostCloned {
         host: crate::hosts::HostId,
         result: Result<(), String>,
+    },
+    /// This Mac's repositories on GitHub, for that dialog's list. The shell's alone.
+    HostOffers {
+        remotes: Vec<crate::clone::Remote>,
     },
     /// Whether Claude, and its `gh`, are signed in there; `None`: it could not be asked. The shell's alone.
     HostSigned {
@@ -4367,6 +4381,7 @@ impl Action {
             | Action::WorktreeEdit { .. }
             | Action::WebNew { .. }
             | Action::WebAddressEdit { .. }
+            | Action::Design { .. }
             // And the clone dialog's line.
             | Action::CloneOpen
             | Action::CloneMove { .. }
@@ -4501,6 +4516,7 @@ impl Action {
             | Action::WebPopOut { .. }
             | Action::WebStep { .. }
             | Action::PageReload { .. }
+            | Action::DesignSaid { .. }
             | Action::WebAt { .. }
             | Action::LocalAsk { .. }
             | Action::LocalAnswer { .. }
@@ -4704,6 +4720,7 @@ impl Action {
             | Action::HostDone { .. }
             | Action::HostSigned { .. }
             | Action::HostCloned { .. }
+            | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -5050,7 +5067,7 @@ impl Action {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::PaletteThemes => Some(Feature::Themes),
-            Action::PageOpen { page: web::Page::App { .. } } => Some(Feature::Apps),
+            Action::PageOpen { page: web::Page::App { .. } } | Action::Design { .. } => Some(Feature::Apps),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
             Action::CityLayers { .. } => None,
             Action::LimitsAsk { .. } => Some(Feature::UsageLimits),
@@ -5074,6 +5091,7 @@ impl Action {
             | Action::HostDo { .. }
             | Action::HostSigned { .. }
             | Action::HostCloned { .. }
+            | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -5295,6 +5313,7 @@ impl Action {
             | Action::WebAddressEdit { .. }
             | Action::WebStep { .. }
             | Action::PageReload { .. }
+            | Action::DesignSaid { .. }
             | Action::WebAt { .. }
             | Action::LocalAsk { .. }
             | Action::LocalAnswer { .. }
@@ -5852,6 +5871,8 @@ pub enum Effect {
         host: crate::hosts::HostId,
         login: crate::hosts::Login,
     },
+    /// Read where this Mac's listed repositories come from (`Action::HostOffers`).
+    HostOffers,
     /// The user's choice in the clone dialog, cloned on that machine (`Action::HostCloned`).
     HostClone {
         host: crate::hosts::HostId,
@@ -5902,6 +5923,11 @@ pub enum Effect {
     /// City pane `0` just opened beside a new task's conversation (`city_beside_task`): its camera
     /// glides in from where the city stood across the workspace. Draw-only; none under Reduce Motion.
     CityGlide(PaneId),
+    /// A review's tour gave the camera of the city at `at` back (`model::city`): it eases there from `from`.
+    CityBack {
+        at: city::At,
+        from: crate::scene::View,
+    },
     /// The user answered `task`'s card while the city at `at` showed it: its building glows once.
     CityGlow {
         at: city::At,
@@ -6192,6 +6218,11 @@ pub enum Effect {
     WebLoad {
         pane: PaneId,
         url: String,
+    },
+    /// A step of Design `id` (`design`): on the draft's file, in git, or for its builder.
+    Design {
+        id: u64,
+        job: design::DesignJob,
     },
     /// The page of ours in pane `pane` (None: the drawer's conversation) opens again, its file read
     /// again: after a crash.
@@ -6880,6 +6911,7 @@ pub mod city_card;
 mod clone;
 pub mod comment;
 mod cookie_import;
+pub mod design;
 mod dictate;
 pub mod diff_comments;
 pub mod editing;
@@ -7395,6 +7427,12 @@ pub struct Model {
     /// The cookie import dialog (`cookie_import`), while open. Never in the state: its sites are the user's.
     #[serde(skip)]
     pub cookie_import: Option<crate::cookie_import::Dialog>,
+    /// The app in Design, if one is. Never in the state: its comments are the user's.
+    #[serde(skip)]
+    pub design: Option<design::Design>,
+    /// How many times one was: each its own id.
+    #[serde(skip)]
+    designs: u64,
     /// The Agent Permissions… dialog, while open. Never in the state: a profile's name is the user's.
     #[serde(skip)]
     pub profile_rules: Option<crate::profile_rules::Dialog>,
@@ -7716,9 +7754,12 @@ pub struct Model {
     /// Lines numbered from the caret's (`editor.relative_numbers`).
     #[serde(skip)]
     pub(crate) relative_numbers: bool,
-    /// Where a file's long lines wrap (`editor.wrap`).
+    /// Where a file's or a diff's long lines wrap (`editor.wrap`).
     #[serde(skip)]
     pub(crate) wrap: crate::settings::SoftWrap,
+    /// As ⌥Z turned it since.
+    #[serde(skip)]
+    pub(crate) wrap_turned: Option<bool>,
     /// Diffs leave out changes of white space only (`editor.ignore_whitespace`), and as `gw` turned it since.
     #[serde(skip)]
     pub(crate) ignore_whitespace: bool,
@@ -8005,6 +8046,8 @@ impl Default for Model {
             swept: None,
             clone: None,
             cookie_import: None,
+            design: None,
+            designs: 0,
             profile_rules: None,
             workers: Vec::new(),
             pairing: None,
@@ -8131,6 +8174,7 @@ impl Default for Model {
             wrap: Default::default(),
             ignore_whitespace: false,
             whitespace_turned: None,
+            wrap_turned: None,
             saves: 0,
             diff_comments: Vec::new(),
             pr_threads: Vec::new(),
@@ -8860,6 +8904,8 @@ impl Model {
             | Action::WebAddressEdit { .. }
             | Action::WebStep { .. }
             | Action::PageReload { .. } => Some(web::USERS_ALONE),
+            Action::Design { .. } => Some(design::USERS_ALONE),
+            Action::DesignSaid { .. } if origin == Origin::Socket => Some(design::SHELLS_ALONE),
             Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
             // A site let onto this Mac's servers: the user's word alone, never a client's or a timer's.
             Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
@@ -8912,6 +8958,17 @@ impl Model {
                 if matches!(self.mark_input, Some(MarkInput::Comment { .. })) =>
             {
                 Some(diff_comments::USERS_ALONE)
+            }
+            Action::FieldEdit { .. }
+            | Action::MarkSubmit
+            | Action::MarkType { .. }
+            | Action::MarkBackspace
+            | Action::MarkCancel
+            | Action::MarkPrefix
+            | Action::MarkEdit { .. }
+                if matches!(self.mark_input, Some(MarkInput::Design { .. })) =>
+            {
+                Some(design::USERS_ALONE)
             }
             Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
             Action::SetPrThreads { .. } | Action::PrThreadsPlaced { .. } if origin == Origin::Socket => {
@@ -9147,7 +9204,11 @@ impl Model {
             {
                 None
             }
-            Action::CityCamera { step: city::CameraStep::Tracked { .. }, .. } if origin == Origin::System => None,
+            Action::CityCamera { step: city::CameraStep::Tracked { .. } | city::CameraStep::Stop { .. }, .. }
+                if origin == Origin::System =>
+            {
+                None
+            }
             Action::CityCamera { .. } => Some(city::USERS_ALONE),
             Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
             // Only the shell's display watcher says what the displays are.
@@ -9647,6 +9708,7 @@ impl Model {
             self.rename_over_talk = None;
         }
         self.settle_web_address();
+        self.settle_design(&mut effects);
         self.settle_opened_behind();
         self.settle_pr_threads();
         self.settle_pr_replies();
@@ -9666,6 +9728,8 @@ impl Model {
         self.settle_rail();
         self.settle_explorers(&mut effects);
         self.settle_reviews();
+        // After the lists: one closed this step ended its tour.
+        self.settle_city_stop(&mut effects);
         self.settle_briefs();
         // Something shows in the drawer's place, or nothing is left to reopen: nothing to keep from a client.
         if !self.drawer_collapsed() || !self.drawer_opens() {
@@ -9789,6 +9853,9 @@ impl Model {
         let renaming = self.mark_input.as_ref().is_some_and(|input| input.text().is_some());
         // So is a copy from it (⌘C, ⌘X): the name typed so far stays.
         let own_mark = own_mark || (renaming && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
+        // Design's buttons leave its line the keyboard: the next change is typed at once.
+        let own_mark = own_mark
+            || (matches!(self.mark_input, Some(MarkInput::Design { .. })) && matches!(action, Action::Design { .. }));
         // And who sees the comment being typed.
         let own_mark = own_mark
             || (matches!(self.mark_input, Some(MarkInput::Comment { .. }))
@@ -9796,6 +9863,7 @@ impl Model {
         // Or it is typed in the editor.
         let own_mark = own_mark || (self.editor_keys() && action.edits_comment());
         if user && !own_mark {
+            self.design_untype();
             self.mark_input = None;
             self.settle_editor(&mut effects);
         }
@@ -10360,6 +10428,8 @@ impl Model {
                 }
             }
             Action::PageReload { pane, stop } => self.page_reload(pane, stop, effects),
+            Action::Design { pane, design } => self.design_act(pane, design, effects),
+            Action::DesignSaid { id, news } => self.design_news(id, news, effects),
             Action::WebAt { pane, url } => self.web_at(pane, &url),
             Action::LocalAsk { pane, id, site, target, users, now } => {
                 let until = now.saturating_add(local_access::ASK_MS);
@@ -10838,7 +10908,7 @@ impl Model {
             // To the field that has the keyboard: more than one can be open (the box's line
             // beside a note, a filter or a mark's name).
             Action::FieldEdit { edit } => match self.field().map(|(of, _)| of) {
-                Some("mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment") => {
+                Some("mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment" | "design") => {
                     if let Some(text) = self.mark_input.as_mut().and_then(MarkInput::text_mut) {
                         text.apply(edit);
                     }
@@ -12154,10 +12224,14 @@ impl Model {
                 self.rename_closed(effects);
             }
             Action::MarkCancel => {
+                self.design_escape(effects);
                 self.mark_input = None;
                 self.rename_closed(effects);
             }
-            Action::MarkLeave => self.mark_input = None,
+            Action::MarkLeave => {
+                self.design_untype();
+                self.mark_input = None;
+            }
             Action::ListMarkEdit { field } => {
                 if let Some(id) = self.selected_mark() {
                     self.mark_edit(id, field);
@@ -12292,7 +12366,7 @@ impl Model {
             Action::BugStart { word, size, controls, panes, picture, motion, at } => {
                 self.bug_start(word, size, (controls, panes), picture, (motion, at), effects)
             }
-            Action::CityCamera { at, step } => self.camera(at, step),
+            Action::CityCamera { at, step } => self.camera(at, step, effects),
             Action::CityCard { step } => self.city_card_act(step, effects),
             Action::CityOpen { at, id, folder, lines } => self.city_open(at, &id, folder, lines, effects),
             Action::CityDiff { at, id, hunk } => self.city_diff(at, &id, hunk, effects),
@@ -12911,6 +12985,7 @@ impl Model {
             | Action::HostDone { .. }
             | Action::HostSigned { .. }
             | Action::HostCloned { .. }
+            | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -13117,6 +13192,8 @@ impl Model {
             // An open sign-in's terminal stays: its text is still in no file.
             (self.hosts.signing, self.hosts.sign_asks) = (was.signing, was.sign_asks);
             self.hosts.cloning = was.cloning;
+            // The one on its way goes on; none after it.
+            self.hosts.clones = was.clones.into_iter().take(1).collect();
             self.clone = self.clone.take().filter(|dialog| dialog.on.is_none());
         }
         let sections = self.sections();
@@ -16961,6 +17038,7 @@ impl Model {
             Some(MarkInput::Worktree { text, .. }) => return Some(("worktree", text)),
             Some(MarkInput::Address { text, .. }) => return Some(("address", text)),
             Some(MarkInput::Comment { text, .. }) => return Some(("comment", text)),
+            Some(MarkInput::Design { text, .. }) => return Some(("design", text)),
             _ => {}
         }
         let picker = self.picker.as_ref().map(|picker| ("picker", &picker.query));
@@ -17012,6 +17090,10 @@ impl Model {
                 Some(MarkInput::Address { text, .. }) => Some(text),
                 _ => None,
             },
+            "design" => match &self.mark_input {
+                Some(MarkInput::Design { text, .. }) => Some(text),
+                _ => None,
+            },
             "comment" => match &self.mark_input {
                 Some(MarkInput::Comment { text, .. }) => Some(text),
                 _ => None,
@@ -17038,6 +17120,7 @@ impl Model {
             // The editor has its words.
             Mode::Mark if self.edits_comment() => return None,
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Comment { .. })) => "comment",
+            Mode::Mark if matches!(self.mark_input, Some(MarkInput::Design { .. })) => "design",
             Mode::Mark => "mark",
             Mode::Pick => "picker",
             Mode::Palette => "palette",
@@ -17573,7 +17656,7 @@ impl Model {
         self.set_reach(settings.workers.clone().unwrap_or_default());
         self.vim = settings.editor.vim;
         self.relative_numbers = settings.editor.relative_numbers;
-        self.wrap = settings.editor.wrap;
+        self.wrap_set(settings.editor.wrap);
         self.whitespace_set(settings.editor.ignore_whitespace, effects);
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
@@ -18695,6 +18778,8 @@ mod tests {
         Action::WebAddressEdit { .. },
         Action::WebStep { .. },
         Action::PageReload { .. },
+        Action::Design { .. },
+        Action::DesignSaid { .. },
         Action::WebAt { .. },
         Action::LocalAsk { .. },
         Action::LocalAnswer { .. },
@@ -19059,6 +19144,7 @@ mod tests {
         Action::HostDone { .. },
         Action::HostSigned { .. },
         Action::HostCloned { .. },
+        Action::HostOffers { .. },
         Action::HostStepped { .. },
         Action::WorkersRestore { .. },
         Action::TaskJob { .. },
@@ -19400,6 +19486,8 @@ mod tests {
             Action::WebAddressEdit { pane: 1 },
             Action::WebStep { pane: 1, step: web::WebStep::Back },
             Action::PageReload { pane: None, stop: web::PageStop { end: web::RendererEnd::Crashed(11) } },
+            Action::Design { pane: 1, design: design::DesignAct::Undo },
+            Action::DesignSaid { id: 1, news: design::DesignNews::Kept },
             Action::WebAt { pane: 1, url: text() },
             Action::LocalAsk {
                 pane: 1,
@@ -19838,6 +19926,7 @@ mod tests {
             Action::HostSignIn { host: host.clone(), login: crate::hosts::Login::GitHub },
             Action::HostClone { host: host.clone() },
             Action::HostCloned { host: host.clone(), result: Err(text()) },
+            Action::HostOffers { remotes: Vec::new() },
             Action::HostSigned { host: host.clone(), ask: 1, claude: Some(true), github: None },
             Action::HostDone { ask: crate::hosts::Ask::Create("p".into()), result: Err(text()) },
             Action::HostStepped { host, step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
@@ -21001,6 +21090,7 @@ mod tests {
                     | Action::HostDone { .. }
                     | Action::HostSigned { .. }
                     | Action::HostCloned { .. }
+                    | Action::HostOffers { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
                     | Action::TaskJob { .. }
@@ -21215,6 +21305,8 @@ mod tests {
                     | Action::WebAddressEdit { .. }
                     | Action::WebStep { .. }
                     | Action::PageReload { .. } => Some(web::USERS_ALONE),
+                    Action::Design { .. } => Some(design::USERS_ALONE),
+                    Action::DesignSaid { .. } if origin == Origin::Socket => Some(design::SHELLS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
                     Action::LocalAsk { .. } | Action::LocalGone { .. } | Action::LocalKept { .. }
@@ -32183,6 +32275,7 @@ mod tests {
                     | Action::HostDone { .. }
                     | Action::HostSigned { .. }
                     | Action::HostCloned { .. }
+                    | Action::HostOffers { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
                     | Action::TaskJob { .. }
@@ -32397,6 +32490,8 @@ mod tests {
                     | Action::WebAddressEdit { .. }
                     | Action::WebStep { .. }
                     | Action::PageReload { .. } => Some(web::USERS_ALONE),
+                    Action::Design { .. } => Some(design::USERS_ALONE),
+                    Action::DesignSaid { .. } if origin == Origin::Socket => Some(design::SHELLS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
                     Action::LocalAsk { .. } | Action::LocalGone { .. } | Action::LocalKept { .. }

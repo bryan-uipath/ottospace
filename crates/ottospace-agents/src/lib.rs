@@ -6,6 +6,7 @@
 //! panic. `driver::Driver` runs the process. Everything a model or a tool wrote is `Untrusted`:
 //! shown in the drawer, never in the control socket's state. Design: `docs/ai/agent-runners.md`.
 
+pub mod build;
 pub mod claude;
 pub mod codex;
 pub mod driver;

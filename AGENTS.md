@@ -148,7 +148,7 @@ Design note: `docs/ai/attention/plan.md`.
   of their own. It never runs `cargo e2e-apps`. `scripts/test-e2e-for.sh` tests it;
   `scripts/e2e-for --check` fails on a source file the table does not know.
 - A pull request merges on the smoke set alone, `scripts/e2e-for --smoke --run --wait --ci-size`
-  (five tests; docs alone run none): main's run and the nightly one catch the rest (see "CI"), and
+  (five tests; docs alone run none): main's run catches the rest (see "CI"), and
   a red main is fixed before more lands.
 - A test leaves nothing in `$TMPDIR`, pass or fail. An e2e test makes its paths with
   `support::temp`, removed when it ends; a unit test holds a guard that removes its folder on
@@ -228,11 +228,10 @@ Design note: `docs/ai/attention/plan.md`.
 - Unused code is deleted, or its `cfg`/visibility fixed. A library's `pub` item that no crate uses
   is not caught: make `pub(crate)` what only its own crate uses. `#[allow(dead_code)]` only with a one-line
   reason; a machete false positive goes in `[package.metadata.cargo-machete] ignored`, with one.
-- `.github/workflows/reliability.yml`, nightly and by hand: `cargo e2e` and `cargo e2e-apps` five
+- `.github/workflows/reliability.yml`, by hand: `cargo e2e` and `cargo e2e-apps` five
   times each, tallied; each `cargo e2e` run a job on its own runner (a VM loses its GPU about 2 h
-  in), their folders tallied together; `cargo e2e-apps`' runs on one. The nightly run keeps the issue "Flaky tests", one of its own (never one a
-  person opened; `issues: write` on that job only); a run by hand writes its body to the summary
-  only. Never on pull requests.
+  in), their folders tallied together; `cargo e2e-apps`' runs on one. macOS runners are scarce: use it to
+  repeat one suspect test (`test`). Main's CI lists `cargo e2e`'s flaky tests; it runs `cargo e2e-apps` once, with no retry. Never on pull requests.
 - A change that touches only `docs/`, `site/`, `site-src/`, `.ottospace/`, `README.md`, `AGENTS.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md` or `LICENSE` runs no
   workflow on the pull request but `pr-title.yml`. Such a pull request has no other checks to wait
   for (the merge queue still runs `ci.yml` and `duped.yml`), and after such a push `main-latest`

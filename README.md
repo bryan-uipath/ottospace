@@ -18,7 +18,7 @@ is live for both of you.
 
 ![A conversation beside a web page and a terminal. The agent fixed the bug, checked it in the page and ran the tests; it asks to push the branch.](site/shots/bug.jpg)
 
-<sub>Experimental: the amber cursor that shows where an agent clicks. Off until you turn it on.</sub>
+<sub>The amber cursor shows where the agent clicks.</sub>
 
 ## One key to the agent that needs you
 
@@ -32,8 +32,8 @@ it there.
 
 ## Routines that report, not just run
 
-Put Claude Code or Codex on a schedule. Each run ends in one line and a report, and only the run that
-matters turns amber.
+Put Claude Code or Codex on a schedule. Each run ends in one line and a short report, or a full
+page if you ask for one, and only the run that matters turns amber.
 
 ![The Routines list with each run's one-line result, and last night's report: what to do first, then its findings.](site/shots/routines.jpg)
 

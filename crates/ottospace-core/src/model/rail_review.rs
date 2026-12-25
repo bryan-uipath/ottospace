@@ -3,6 +3,7 @@
 //! nothing in ottospace's window moves for it. Design: `docs/ai/side-rail/plan.md`.
 
 use std::collections::{BTreeSet, HashMap};
+use std::hash::{Hash, Hasher};
 
 use serde::{Deserialize, Serialize};
 
@@ -150,6 +151,38 @@ impl Model {
         Some(Reads { path: joined(&open.root, &open.path), base: now.or(open.view.base.clone())?, seen })
     }
 
+    /// What `rail_reads` would be with file `path` opened: read ahead of the click.
+    pub fn rail_reads_of(&self, path: &str) -> Option<Reads> {
+        let base = self.city_diff_base(At::Rail, path)?;
+        Some(Reads { path: joined(&base.root, path), base, seen: self.rail_seen(path) })
+    }
+
+    /// The whole change as listed, as a number: a diff's moved code is found over all of it.
+    pub fn rail_change_id(&self) -> u64 {
+        let mut hasher = std::hash::DefaultHasher::new();
+        for file in self.rail_change().into_iter().flat_map(|(_, files)| files) {
+            (&file.path, &file.seen).hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    /// The change's files as listed there, whatever is closed.
+    fn rail_order(&self, files: &[File]) -> Vec<usize> {
+        if !self.side_rail.reading.tree {
+            return (0..files.len()).collect();
+        }
+        let at = |line| if let Tree::File { at, .. } = line { Some(at) } else { None };
+        tree_of(files).filter_map(at).collect()
+    }
+
+    /// The file after the open one not read yet: most likely the next.
+    pub fn rail_next(&self) -> Option<&str> {
+        let (open, (root, files)) = (self.rail_open()?, self.rail_change()?);
+        let order = self.rail_order(files).into_iter().map(|at| &files[at]);
+        let mut after = order.skip_while(|file| file.path != open.path).skip(1);
+        after.find(|file| !self.done.contains(&Self::rail_tick(root, file))).map(|file| file.path.as_str())
+    }
+
     fn rail_shown_tick(&self) -> Option<Done> {
         let open = self.rail_open()?;
         Some((open.root.clone(), Area::Branch, open.path.clone(), open.seen.clone()?))
@@ -231,11 +264,7 @@ impl Model {
             return;
         }
         let Some((root, files)) = self.rail_change() else { return };
-        let mut order: Vec<usize> = (0..files.len()).collect();
-        if self.side_rail.reading.tree {
-            let at = |line| if let Tree::File { at, .. } = line { Some(at) } else { None };
-            order = tree_of(files).filter_map(at).collect();
-        }
+        let order = self.rail_order(files);
         let unread = |at: &&usize| !self.done.contains(&Self::rail_tick(root, &files[**at]));
         let path = order.iter().find(unread).or(order.first()).map(|at| files[*at].path.clone());
         if let Some((path, base)) = path.and_then(|path| Some((path.clone(), self.city_diff_base(At::Rail, &path)?))) {
@@ -391,6 +420,76 @@ mod tests {
 
     fn read(m: &mut Model, of: Reads, read: Read) -> Vec<Effect> {
         m.update(Action::SideRail(Act::Read { of, read }).sent_by(Origin::System))
+    }
+
+    /// One city on screen is enough: ottospace's tab draws none behind its panes while the backdrop shows its own.
+    #[test]
+    fn no_city_is_behind_the_panes_while_the_backdrop_shows_one() {
+        let mut m = reading();
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::Kind::Terminal });
+        let terminal = m.focused.unwrap();
+        let clear = Action::SettingsRead { text: r#"{"opacity": 0.85}"#.into(), written: true };
+        m.update(clear.sent_by(Origin::System));
+        let behind = |m: &Model| (m.city_behind().is_some(), m.pane_opacity(terminal));
+        assert_eq!((m.rail_page(), behind(&m)), (Some(Page::City), (false, 1.)));
+        // A map over the files is a city too; the files alone are not.
+        open(&mut m, "z.md");
+        assert_eq!((m.rail_page(), behind(&m)), (Some(Page::Files { map: true }), (false, 1.)));
+        step(&mut m, Step::City { on: false });
+        assert_eq!((m.rail_page(), behind(&m)), (Some(Page::Files { map: false }), (true, 0.85)));
+        step(&mut m, Step::City { on: true });
+        assert_eq!(behind(&m), (false, 1.));
+        // Closed, there is none; opened, there is again; an app over it hides it.
+        m.update(Action::SideRail(Act::Code).sent_by(Origin::User));
+        assert_eq!(behind(&m), (true, 0.85));
+        m.update(Action::SideRail(Act::Code).sent_by(Origin::User));
+        assert_eq!(behind(&m), (false, 1.));
+        let frame = crate::ax::Frame::new(-1900., 40., 800., 600.);
+        let (app, title) = ("/Applications/Slack.app".into(), String::new());
+        let slack =
+            crate::model::desktop::Window { id: 9, pid: 7, app, name: "Slack".into(), frame, title, front: false };
+        m.update(Action::DesktopWindows { windows: vec![slack] }.sent_by(Origin::System));
+        m.update(Action::SideRail(Act::Covered).sent_by(Origin::System));
+        assert_eq!(behind(&m), (true, 0.85));
+        // The app gone, the backdrop is in sight again, no click needed.
+        m.update(Action::DesktopWindows { windows: vec![] }.sent_by(Origin::System));
+        assert_eq!(behind(&m), (false, 1.));
+    }
+
+    /// The rail's city turned while it is the one on screen: the one behind the panes comes back as it was.
+    #[test]
+    fn turning_the_backdrops_city_leaves_the_hidden_ones_camera() {
+        use crate::model::city::CameraStep;
+        let mut m = reading();
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::Kind::Terminal });
+        let clear = Action::SettingsRead { text: r#"{"opacity": 0.85}"#.into(), written: true };
+        m.update(clear.sent_by(Origin::System));
+        let tab = At::Tab(m.tabs[m.active].id);
+        let was = m.city_view(tab);
+        let turn = CameraStep::Orbit { yaw: 40., pitch: 0. };
+        m.update(Action::CityCamera { at: At::Rail, step: turn }.sent_by(Origin::User));
+        assert_ne!(m.city_view(At::Rail), was);
+        step(&mut m, Step::City { on: false });
+        assert_eq!(m.city_behind().map(|(at, city)| (at, city.view)), Some((tab, was)));
+    }
+
+    #[test]
+    fn its_layers_menu_is_open_only_over_the_whole_city_in_sight() {
+        let row = crate::row_menu::MenuOf::CityLayers(At::Rail);
+        let menu = |m: &mut Model| {
+            m.update(Action::RowMenu { row: row.clone(), dots: None, keys: false }.sent_by(Origin::User));
+            m.row_menu().is_some()
+        };
+        let mut m = reading();
+        assert!(menu(&mut m));
+        // A file open, the city is a map. An app comes over it: no menu keeps the user's keys unseen.
+        open(&mut m, "z.md");
+        assert!(m.row_menu().is_none() && !menu(&mut m));
+        step(&mut m, Step::Expand);
+        assert!(menu(&mut m));
+        m.update(Action::SideRail(Act::Covered).sent_by(Origin::System));
+        assert!(m.row_menu().is_none());
+        assert!(menu(&mut m), "a part of it still shows");
     }
 
     fn diff(rows: u32) -> Read {
@@ -582,6 +681,26 @@ mod tests {
         listed(&mut m, vec![File { seen: "2".into(), ..file("crates/app/src/a.rs") }]);
         let of = m.rail_reads().unwrap();
         assert_eq!((of.base.base.as_str(), of.base.head), ("main", None));
+    }
+
+    /// The next file not read is read ahead: as its click then asks for it.
+    #[test]
+    fn the_next_file_is_read_ahead_as_its_click_asks() {
+        let mut m = reading();
+        assert_eq!(m.rail_next(), None);
+        let paths: Vec<String> = m.rail_change().unwrap().1.iter().map(|file| file.path.clone()).collect();
+        let order: Vec<String> = m.rail_order(m.rail_change().unwrap().1).iter().map(|at| paths[*at].clone()).collect();
+        open(&mut m, &order[0]);
+        assert_eq!(m.rail_next(), Some(order[1].as_str()));
+        step(&mut m, Step::Done { path: order[1].clone(), folder: false });
+        assert_eq!(m.rail_next(), order.get(2).map(String::as_str));
+        let ahead = m.rail_reads_of(&order[1]);
+        open(&mut m, &order[1]);
+        assert_eq!(m.rail_reads(), ahead);
+        // Another file changed again: moved code may be elsewhere now.
+        let was = m.rail_change_id();
+        listed(&mut m, vec![File { seen: "2".into(), ..file("z.md") }]);
+        assert_ne!(m.rail_change_id(), was);
     }
 
     #[test]
