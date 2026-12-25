@@ -101,7 +101,6 @@ const TASKS=[
  {l:'UT',n:'User teams',c:'#86c8ff',e:[[0,'read','api/teams.rs'],[12,'wait','','Can a user be in two teams?'],[34,'edit','api/users.rs','',17,6]]},
  {l:'FX',n:'Shared fixtures',c:'#74e0c4',e:[[0,'search','tests/','fixture'],[7,'edit','tests/fixtures.rs','',60,22],[26,'done']]}];
 for(const a of TASKS){let p='';a.ev=a.e.map(([t,v,pl,w,add,del,subs])=>({t,v,place:byId[p=pl||p],w:w||'',add,del,subs}))}
-const VERB={read:'reads',edit:'edits',search:'searches',shell:'$',net:'fetches',think:'thinks',talk:'says',wait:'needs you',done:'done'};
 function words(e){return e.v==='read'?'reads '+e.place.name:e.v==='edit'?'edits '+e.place.name:e.v==='search'?`searches ${e.place.name}/ for “${e.w}”`:e.v==='shell'?'$ '+e.w:e.v==='net'?'fetches '+e.w:e.v==='think'?(e.subs?'3 sub-agents':'thinking'):e.v==='talk'?'“'+e.w+'”':e.v==='wait'?e.w:'done'}
 
 // ---------- state of the page ----------

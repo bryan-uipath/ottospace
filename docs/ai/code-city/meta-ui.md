@@ -22,7 +22,8 @@ Done:
 - A shell line's beam and a network call's arcs blinked more than they said; a halo pulsed under them too. One motion
   at a time: a call's effect replaces the halo (#1480).
 - The radar jumped twice every 4 s. One ping every 4.5 s, then a still ring (#1480).
-- A write has green and red rows on its roof (#1504). A task's agent whose turn is over stays, dimmed (#1566).
+- A write has green and red rows on its roof (#1504). The 4 newest tasks whose turn is over stay, dimmed, each over
+  its last file unless another works there (#1566).
 
 To do:
 
@@ -72,13 +73,16 @@ To do:
 Built (#1540, #1604): the icon in the city's corner and its menu, with commit colours, hot spots or fixes, the commit
 skyline and pull requests. Not as layers: kinds (roof caps, always on), agents, changes, a call trail, errors.
 
-One icon in the city's corner opens the list. A layer is one of two sorts:
+A layer is one of two sorts:
 
 - **Ground**, one at a time: what colours the buildings. Kinds, recent commits, hot spots, fixes.
 - **Overlays**, any number: what stands on them. Agents, changes, pull requests, a call trail, errors.
 
 A ground layer is a number per file; an overlay is a list of paths, a state and a words line. Whatever gives one of
-those is a layer. Heat is slate to violet to coral: amber stays for what needs you.
+those is a layer.
+
+To do: heat from slate to violet to coral, as amber is for what needs you. Today a hot spot is amber, a file of many
+fixes red, the rest slate.
 
 ## The repository's own checkout
 
@@ -111,10 +115,9 @@ Reading lines changed (`git log --numstat`) for the commit ranges, CPU time in t
 | 400, with lines | 2.8 s |
 | 160, with lines | 1.5 s |
 
-Built (#1540) so: the newest 400 commits are read off the UI thread once the city's files are, their lines 50 commits
-at a time. A commit never changes: its counts are kept by hash (in memory), and only new ones are read.
-Frame times were not measured for this plan: the machine was too loaded (load 319 on 14 cores).
-Each step below runs `scripts/bench --compare` on a quiet one, or in CI (`pr-bench`).
+Built (#1540) so: the past year's newest 400 commits, no merges, are read off the UI thread once the city's files are,
+their lines 50 commits at a time (none in a partial clone). A commit never changes: its counts are kept by hash, in
+memory, and only new ones are read.
 
 ## How agents look
 
@@ -145,8 +148,9 @@ The city lights a change (added, edited, removed) and opens a file's diff on a c
 list and the viewer know ([mockup](agents/tenants.html), Diff):
 
 - **Commits behind it** (the owner's idea): those that touched the change's files stay bright, the rest dim. In
-  (#1568): where none did, those that touched its folders are lit; a bar pointed at says how many of its commits touch
-  the change. To do: point at a file for its commits, at a bar for its files.
+  (#1568): where none did, those that touched its folders are lit; a commit of over 100 paths counts for none; a bar
+  pointed at says how many of its commits touch the change. To do: point at a file for its commits, at a bar for its
+  files.
 - **Read or not**: a file ticked in the review list has a tick and a faint name. In (#1570), with `change_dots` on.
 - **Comments**: how many are open, on the file. In (#1570), with `change_dots` on.
 - **Also changed elsewhere**: a red cage when another pull request changes the file too, from the first code city.

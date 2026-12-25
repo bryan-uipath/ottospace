@@ -7,7 +7,7 @@ ottospace is a macOS app where one person runs several coding agents (Claude Cod
 city is its map: folders are plinths, files are buildings (wider: more lines; taller: more commits), on a dark
 grid, seen from above a corner. The person glances at it to know where their agents are and which needs them.
 
-Today (`today.png`): an agent is a small square badge with its task's two letters, outlined in its task's
+Today (the mockups' Today tab): an agent is a small square badge with its task's two letters, outlined in its task's
 colour, a small round glyph at its corner for what it runs (shell, network, files), and its command under it.
 Over a file it hovers above that building on a thin beam. At no file it sits at the picture's top edge. The
 owner finds it dull: a floating UI chip, not something that lives in the city.
@@ -18,7 +18,7 @@ Two designers answer this alone, without seeing the other. Have a point of view.
 
 One self-contained HTML file, no network and nothing from elsewhere, with **three distinct ideas** (tabs or keys
 1 to 3), not three skins of one. Each plays on the same made-up city (a simple isometric city of about 60 files
-in 6 folders, drawn by you, close in look to `today.png`) with the same script of made-up events, looped:
+in 6 folders, drawn by you, close in look to today's) with the same script of made-up events, looped:
 
 - 4 agents, each with a task's name, two letters and a colour, and what each does: reads, edits (+ and − lines),
   searches a folder, runs a shell command (no file), fetches from the network, thinks, talks, waits on the

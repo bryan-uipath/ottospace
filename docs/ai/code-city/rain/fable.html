@@ -436,6 +436,10 @@ function emit(ev, instant) {
     if (still) a.shell = ev.cmd; else fall('shell', null, a.i, ev.cmd, 70, now, { str: ev.cmd });
   } else if (ev.kind === 'commit') {
     let first = null;
+    drops = drops.filter(d => { // its edits still falling are in the commit too
+      if (d.kind !== 'edit' || d.agent !== a.i || d.landed) return true;
+      D.clearRect(d.x, d.fallTop, cw, fallRows * ch); pushCell(d.c, d.cell); return false;
+    });
     for (const c of columns) {
       const mine = []; let i = 0;
       c.cells = c.cells.filter(k => { const row = fallRows - 1 - i++; if (k.agent !== a.i) return true; mine.push({ code: k.code, row }); return false; });
@@ -538,17 +542,6 @@ layout();
 for (let i = 0; i < 420; i++) emit(makeEvent(pick(AGENTS), false), true);
 emit({ kind: 'needs', agent: 2, on: true }, true); answerLater(AGENTS[2]);
 kick(); schedule();
-
-// for a test: numbers, never drawn
-window.__rain = {
-  setRate, setReduce,
-  stats() {
-    const now = performance.now(), c = costs.filter(k => now - k[0] < 1000).map(k => k[1]).sort((p, q) => p - q);
-    return { asked: asked.filter(t => now - t < 1000).length, frames: c.length,
-      mean: c.length ? c.reduce((s, v) => s + v, 0) / c.length : 0, p95: c.length ? c[c.length * .95 | 0] : 0, max: c.length ? c[c.length - 1] : 0,
-      drops: drops.length, glyphs: drops.reduce((n, d) => n + (d.text ? d.text.length : d.cells.length), 0), cw, ch, fallRows };
-  },
-};
 </script>
 </body>
 </html>

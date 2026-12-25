@@ -101,7 +101,6 @@ const TASKS=[
  {l:'UT',n:'User teams',c:'#86c8ff',e:[[0,'read','api/teams.rs'],[12,'wait','','Can a user be in two teams?'],[34,'edit','api/users.rs','',17,6]]},
  {l:'FX',n:'Shared fixtures',c:'#74e0c4',e:[[0,'search','tests/','fixture'],[7,'edit','tests/fixtures.rs','',60,22],[26,'done']]}];
 for(const a of TASKS){let p='';a.ev=a.e.map(([t,v,pl,w,add,del,subs])=>({t,v,place:byId[p=pl||p],w:w||'',add,del,subs}))}
-const VERB={read:'reads',edit:'edits',search:'searches',shell:'$',net:'fetches',think:'thinks',talk:'says',wait:'needs you',done:'done'};
 function words(e){return e.v==='read'?'reads '+e.place.name:e.v==='edit'?'edits '+e.place.name:e.v==='search'?`searches ${e.place.name}/ for “${e.w}”`:e.v==='shell'?'$ '+e.w:e.v==='net'?'fetches '+e.w:e.v==='think'?(e.subs?'3 sub-agents':'thinking'):e.v==='talk'?'“'+e.w+'”':e.v==='wait'?e.w:'done'}
 
 // ---------- state of the page ----------
@@ -205,7 +204,6 @@ function caption(s,r,A){const e=s.e,fs=S.pane?10:11.5;if(s.going||(s.done&&(S.pa
   while(g.measureText(t).width>max)t=t.slice(0,-2)+'…';
   const w=g.measureText(t).width,diff=e.v==='edit',h=diff?fs*2.5:fs*1.45,pad=s.wait?6:0,bw=w+pad*2,bh=h+(s.wait?5:0);
   const cy=r[1]+r[3]/2-bh/2;let spots=[[r[0]+r[2]+6,cy],[r[0]-bw-6,cy],[r[0]+r[2]/2-bw/2,r[1]-bh-3],[r[0]+r[2]+6,cy-18],[r[0]-bw-6,cy-18],[r[0]+r[2]+6,cy+18]];
-  if(S.tab===2&&!s.wait&&s.m&&!s.place.folder&&s.m[1]<=(s.place.y0+s.place.y1)/2)spots=[spots[1],spots[4],spots[0],...spots.slice(2)];
   if(s.wait)for(const k of[36,54])spots.push([r[0]+r[2]/2-bw/2,r[1]-bh-k]);
   let p=spots.find(p=>p[0]>4&&p[0]+bw<W-4&&p[1]>4&&!hits([p[0],p[1],bw,bh])&&!A.some(o=>o!==s&&o.keep&&hits([p[0],p[1],bw,bh],[o.keep])));
   if(!p){if(!s.wait)return;p=[Math.max(4,Math.min(W-bw-4,spots[2][0])),spots[2][1]]}taken.push([p[0],p[1],bw,bh]);
@@ -361,6 +359,6 @@ cv.onmousemove=e=>{const b=cv.getBoundingClientRect(),x=e.clientX-b.left,y=e.cli
 $('list').onmousemove=e=>{const o=e.target.closest('.row');point(o?+o.dataset.ix:-1)};$('list').onmouseleave=cv.onmouseleave=()=>point(-1);
 function draw(){g.setTransform(1,0,0,1,0,0);g.drawImage(base,0,0);g.setTransform(dpr,0,0,dpr,0,0);g.textAlign='left';taken=folderBoxes();const A=agents();now=A;prRects=[];({1:tenants,2:beacons,4:today,5:tenants,6:change})[S.tab](A);
   const html=A.map(s=>`<div data-ix="${s.ix}" class="row${s.wait?' wait':''}${s.ix===focus?' on':''}"><span class="l" style="color:${s.col}">${s.a.l}</span><span class="n">${s.a.n}</span><span class="d">${s.wait?'needs you':words(s.e)}</span></div>`).join('');const pr=S.prs&&(S.tab===2||S.tab===5)?PRS.map((p,i)=>`<div data-ix="${100+i}" class="row${focus===100+i?' on':''}"><span class="l" style="color:${STATE[p.st]}">${p.l}</span><span class="n">${p.n}</span><span class="d">${p.st==='running'?'checks running':p.st}</span></div>`).join(''):'';const all=S.tab===6?listDiff():html+pr;if(all!==lastList)$('list').innerHTML=lastList=all}
-let last=0;function tick(n){const d=Math.min(.1,(n-last)/1000);last=n;if(!S.paused){S.t=(S.t+d)%LOOP;draw()}requestAnimationFrame(tick)}
+let last=0;function tick(n){const d=Math.min(.1,(n-last)/1000);last=n;if(!S.paused&&S.tab!==6){S.t=(S.t+d)%LOOP;draw()}requestAnimationFrame(tick)}
 addEventListener('resize',resize);sync();requestAnimationFrame(tick);
 </script></body></html>
