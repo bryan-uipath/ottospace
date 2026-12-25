@@ -121,7 +121,9 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?marks(\.rs|/)                                                     mark
 /src/(.*/)?projects(\.rs|/)                                                  projects_section|a_project_dragged
 /src/(.*/)?routines(\.rs|/)                                                  routines_section|routines_run
-^crates/ottospace-routines/                                                   routines_section|routines_run|skills_section
+^crates/ottospace-routines/                                                   routines_section|routines_run|skills_section|apps_section
+/src/(.*/)?applets(\.rs|/)                                                   apps_section
+/assets/applet/                                                              apps_section
 /src/(.*/)?skills(\.rs|/)                                                    skills_section
 /src/(.*/)?(agents_section|model/personas)\.rs                               agents_section|saved_agent
 /src/(.*/)?model/mention\.rs                                                  agent_tagged_in_the_composer|agent_picked_in_the_model_menu|composer

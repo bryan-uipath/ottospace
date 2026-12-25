@@ -1,0 +1,17 @@
+# The Apps section (`apps` flag) and an app in its pane, in ours and in Dracula, switched live: a
+# made-up stand-up wheel that keeps its names (`otto.store`), and one with no page yet, which says so.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps,themes"}}
+{"cmd":"split","kind":"empty"}
+{"section":"apps"}
+{"until":"apps_bar.rows","len":2}
+{"settle":300}
+{"shot":"section"}
+{"cmd":"key","keys":"down","as":"user"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"apps_bar.ready","len":1}
+{"settle":1500}
+{"shot":"ours"}
+{"write": "home/settings.json", "text": "{\"restore_layout\": false, \"theme\": \"Dracula\"}"}
+{"until": "theme.name", "is": "Dracula"}
+{"settle":1200}
+{"shot":"dracula"}
