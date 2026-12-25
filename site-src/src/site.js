@@ -106,7 +106,7 @@ function lend(d) {
   framed = () => { left.width = live.width; left.height = live.height; left.getContext('2d').drawImage(live, 0, 0); host.after(left); move(); };
   city.render();
 }
-$$('.win').forEach(w => soon.observe(w));
+$$('[data-demo]').forEach(w => soon.observe(w));
 addEventListener('click', e => { const b = e.target.closest('[data-play],[data-next],[data-act]'); if (!b) return; const { play, next: n, act } = b.dataset; demos[play]?.play(); demos[n]?.next(); demos[act]?.act(); });
 
 const spots = new IntersectionObserver(list => { for (const { isIntersecting, target } of list) if (isIntersecting) go(target.dataset.stop); }, { rootMargin: '-49% 0px -49% 0px' });
@@ -117,12 +117,6 @@ let wide = innerWidth; addEventListener('resize', () => { if (phone.matches && i
 const net = navigator.connection, thin = net?.saveData || /2g/.test(net?.effectiveType ?? '');
 const idle = window.requestIdleCallback ?? (f => setTimeout(f, 400));
 if (!thin) addEventListener('load', () => setTimeout(() => idle(() => { city.start('city-wasm.js').then(turn).catch(e => { console.warn('The city stays a picture:', e?.message ?? e); }); }, { timeout: 4000 }), 300));
-
-// The group, as designed: apart, then cross-talk, then one answers.
-const CALL = [['@ada', '#c084fc', 'apart', 'One file each. People copy, back up and send loops, and a file does all three.'], ['@max', '#d6a77a', 'apart', 'One database. A crash halfway through a save cannot leave half a loop.'], ['@ada', '#c084fc', 'agrees with #2, in part', 'Then write beside the old file and swap the two. No half loops, still files.'], ['@max', '#d6a77a', 'agrees with #3', 'That closes it. I tried to break the swap and could not.'], ['@bob answers you', '#5eead4', 'read all four', 'One file each, written beside the old one and swapped. An index speeds up the list.']];
-const STEP = [0, 0, 1, 1, 2], board = $('.board'), callB = $('[data-call]'); let shown = 2;
-const drawCall = fresh => { const now = STEP[shown - 1]; board.innerHTML = `<div class="steps">${['Apart', 'Cross-talk', '@bob answers'].map((s, i) => `<span class="${i === now ? 'on' : i < now ? 'was' : ''}">${s}</span>`).join('')}</div>` + CALL.slice(0, shown).map(([w, c, s, t], i) => `<div class="post" style="--c:${c}${i < fresh ? ';animation:none' : ''}"><i>#${i + 1}</i><div><b>${w}</b><small>${s}</small><p>${t}</p></div></div>`).join(''); callB.textContent = shown === CALL.length ? 'Start over' : 'Next post'; };
-callB.addEventListener('click', () => { const was = shown; shown = was === CALL.length ? 2 : was + 1; drawCall(was); }); drawCall(9);
 
 // Copy, and the app's own seal for a thing done.
 $('[data-copy]').addEventListener('click', async e => {

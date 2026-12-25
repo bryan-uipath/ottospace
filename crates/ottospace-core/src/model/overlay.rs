@@ -199,7 +199,8 @@ impl Model {
         if !before.sidebar && self.sidebar().is_some() && free {
             // Opened by the user: its list takes the keyboard, from the conversation too. Not from
             // a box, a mode or an app that has it.
-            self.overlay_back = before.target == Target::Drawer;
+            // Not a closed one behind the new-task box: Esc would open it with no pane.
+            self.overlay_back = before.target == Target::Drawer && self.talk.as_ref().is_some_and(|talk| talk.open);
             self.talk_keys(false, effects);
             if self.list.is_none() {
                 (self.list, self.rail_focus) = (Some(self.first_row()), None);
