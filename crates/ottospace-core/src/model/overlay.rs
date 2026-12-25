@@ -141,7 +141,7 @@ impl Model {
 
     /// What is open from the left rail closes, a section or the transcript. Pinned, it stays open:
     /// only the keyboard leaves it.
-    fn close_overlay_sidebar(&mut self) {
+    pub(super) fn close_overlay_sidebar(&mut self) {
         let left = matches!(self.focus_target(), Target::List(_) | Target::Rail(_) | Target::RailMore);
         if !self.sidebar_pinned {
             self.on_left = None;

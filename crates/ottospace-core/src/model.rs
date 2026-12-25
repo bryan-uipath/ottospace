@@ -1405,6 +1405,17 @@ pub enum Action {
         pane: Option<PaneId>,
         stop: web::PageStop,
     },
+    /// The Apps section's +: a line for what a new app should do.
+    AppletNew,
+    /// The user's HTML file `path`, copied to be an app.
+    AppletBring {
+        path: String,
+    },
+    /// The shell made `app` for `start` (`Effect::AppletMake`): it opens in Design, its first change asked.
+    AppletMade {
+        app: crate::applets::App,
+        start: crate::applets::Start,
+    },
     /// The user's move (`design`) on app pane `pane` in Design, or to start it (`design`).
     Design {
         pane: PaneId,
@@ -4302,6 +4313,7 @@ impl Action {
             | Action::WebNew { .. }
             | Action::WebAddressEdit { .. }
             | Action::Design { .. }
+            | Action::AppletNew
             // And the clone dialog's line.
             | Action::CloneOpen
             | Action::CloneMove { .. }
@@ -4435,6 +4447,8 @@ impl Action {
             | Action::WebStep { .. }
             | Action::PageReload { .. }
             | Action::DesignSaid { .. }
+            | Action::AppletBring { .. }
+            | Action::AppletMade { .. }
             | Action::WebAt { .. }
             | Action::LocalAsk { .. }
             | Action::LocalAnswer { .. }
@@ -4957,7 +4971,11 @@ impl Action {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::PaletteThemes => Some(Feature::Themes),
-            Action::PageOpen { page: web::Page::App { .. } } | Action::Design { .. } => Some(Feature::Apps),
+            Action::PageOpen { page: web::Page::App { .. } }
+            | Action::Design { .. }
+            | Action::AppletNew
+            | Action::AppletBring { .. }
+            | Action::AppletMade { .. } => Some(Feature::Apps),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
             Action::CityLayers { .. } => None,
             Action::LimitsAsk { .. } => Some(Feature::UsageLimits),
@@ -6066,6 +6084,10 @@ pub enum Effect {
     WebLoad {
         pane: PaneId,
         url: String,
+    },
+    /// A folder for a new app from `start`; then `AppletMade`.
+    AppletMake {
+        start: crate::applets::Start,
     },
     /// A step of Design `id` (`design`): on the draft's file, in git, or for its builder.
     Design {
@@ -8686,6 +8708,8 @@ impl Model {
             | Action::PageReload { .. } => Some(web::USERS_ALONE),
             Action::Design { .. } => Some(design::USERS_ALONE),
             Action::DesignSaid { .. } if origin == Origin::Socket => Some(design::SHELLS_ALONE),
+            Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
+            Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
             Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
             // A site let onto this Mac's servers: the user's word alone, never a client's or a timer's.
             Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
@@ -8744,7 +8768,7 @@ impl Model {
             | Action::MarkCancel
             | Action::MarkPrefix
             | Action::MarkEdit { .. }
-                if matches!(self.mark_input, Some(MarkInput::Design { .. })) =>
+                if matches!(self.mark_input, Some(MarkInput::Design { .. } | MarkInput::Applet { .. })) =>
             {
                 Some(design::USERS_ALONE)
             }
@@ -9296,6 +9320,7 @@ impl Model {
             | Action::TabEdit { .. }
             | Action::TaskRename { .. }
             | Action::WorktreeEdit { .. }
+            | Action::AppletNew
             // A click on a pane, an app's among them, or files dropped on one.
             | Action::Focus { .. }
             | Action::DoneBack { .. }
@@ -10169,6 +10194,11 @@ impl Model {
                 }
             }
             Action::PageReload { pane, stop } => self.page_reload(pane, stop, effects),
+            Action::AppletNew => self.applet_new(effects),
+            Action::AppletBring { path } => {
+                effects.push(Effect::AppletMake { start: crate::applets::Start::File { path } })
+            }
+            Action::AppletMade { app, start } => self.applet_made(app, &start, effects),
             Action::Design { pane, design } => self.design_act(pane, design, effects),
             Action::DesignSaid { id, news } => self.design_news(id, news, effects),
             Action::WebAt { pane, url } => self.web_at(pane, &url),
@@ -10646,7 +10676,9 @@ impl Model {
             // To the field that has the keyboard: more than one can be open (the box's line
             // beside a note, a filter or a mark's name).
             Action::FieldEdit { edit } => match self.field().map(|(of, _)| of) {
-                Some("mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment" | "design") => {
+                Some(
+                    "mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment" | "design" | "applet",
+                ) => {
                     if let Some(text) = self.mark_input.as_mut().and_then(MarkInput::text_mut) {
                         text.apply(edit);
                     }
@@ -12553,6 +12585,9 @@ impl Model {
                 self.list_back(kept);
                 if !on {
                     self.section_gone(Section::Apps);
+                    if matches!(self.mark_input, Some(MarkInput::Applet { .. })) {
+                        self.mark_input = None;
+                    }
                 }
             }
             Action::SetSkills { on, dir, listed } => {
@@ -16576,6 +16611,7 @@ impl Model {
             Some(MarkInput::Address { text, .. }) => return Some(("address", text)),
             Some(MarkInput::Comment { text, .. }) => return Some(("comment", text)),
             Some(MarkInput::Design { text, .. }) => return Some(("design", text)),
+            Some(MarkInput::Applet { text }) => return Some(("applet", text)),
             _ => {}
         }
         let picker = self.picker.as_ref().map(|picker| ("picker", &picker.query));
@@ -16630,6 +16666,10 @@ impl Model {
                 Some(MarkInput::Design { text, .. }) => Some(text),
                 _ => None,
             },
+            "applet" => match &self.mark_input {
+                Some(MarkInput::Applet { text }) => Some(text),
+                _ => None,
+            },
             "comment" => match &self.mark_input {
                 Some(MarkInput::Comment { text, .. }) => Some(text),
                 _ => None,
@@ -16655,6 +16695,7 @@ impl Model {
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Address { .. })) => "address",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Comment { .. })) => "comment",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Design { .. })) => "design",
+            Mode::Mark if matches!(self.mark_input, Some(MarkInput::Applet { .. })) => "applet",
             Mode::Mark => "mark",
             Mode::Pick => "picker",
             Mode::Palette => "palette",
@@ -18302,6 +18343,9 @@ mod tests {
         Action::PageReload { .. },
         Action::Design { .. },
         Action::DesignSaid { .. },
+        Action::AppletNew,
+        Action::AppletBring { .. },
+        Action::AppletMade { .. },
         Action::WebAt { .. },
         Action::LocalAsk { .. },
         Action::LocalAnswer { .. },
@@ -18994,6 +19038,12 @@ mod tests {
             Action::PageReload { pane: None, stop: web::PageStop { end: web::RendererEnd::Crashed(11) } },
             Action::Design { pane: 1, design: design::DesignAct::Undo },
             Action::DesignSaid { id: 1, news: design::DesignNews::Kept },
+            Action::AppletNew,
+            Action::AppletBring { path: text() },
+            Action::AppletMade {
+                app: crate::applets::App { id: "wheel".into(), name: text(), why: None },
+                start: crate::applets::Start::Words { words: text() },
+            },
             Action::WebAt { pane: 1, url: text() },
             Action::LocalAsk {
                 pane: 1,
@@ -20495,6 +20545,8 @@ mod tests {
                     | Action::PageReload { .. } => Some(web::USERS_ALONE),
                     Action::Design { .. } => Some(design::USERS_ALONE),
                     Action::DesignSaid { .. } if origin == Origin::Socket => Some(design::SHELLS_ALONE),
+                    Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
+                    Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
                     Action::LocalAsk { .. } | Action::LocalGone { .. } | Action::LocalKept { .. }
@@ -31611,6 +31663,8 @@ mod tests {
                     | Action::PageReload { .. } => Some(web::USERS_ALONE),
                     Action::Design { .. } => Some(design::USERS_ALONE),
                     Action::DesignSaid { .. } if origin == Origin::Socket => Some(design::SHELLS_ALONE),
+                    Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
+                    Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
                     Action::LocalAsk { .. } | Action::LocalGone { .. } | Action::LocalKept { .. }

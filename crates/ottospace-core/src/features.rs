@@ -250,7 +250,7 @@ impl Feature {
                 "The `theme` setting changes the app's colours: Dark Modern, Dracula, an installed VS Code theme or a theme's file, dark ones only, switched as the settings are saved. What a colour means stays the same (design: docs/ai/theming.md)"
             }
             Feature::Apps => {
-                "Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Unfinished: made and changed by hand so far (design: docs/ai/apps/plan.md)"
+                "Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Made there from a sentence or an HTML file, and changed in the pane (design: docs/ai/apps/plan.md)"
             }
         }
     }

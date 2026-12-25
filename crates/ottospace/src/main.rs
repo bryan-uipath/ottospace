@@ -3334,6 +3334,7 @@ impl Workspace {
                 Effect::WebLoad { pane, url } => self.web.load(*pane, url),
                 Effect::WebGo { pane, step, user } => self.web.go(*pane, *step, *user),
                 Effect::PageReload { pane } => self.page_reload(*pane),
+                Effect::AppletMake { start } => self.applet_make(start.clone(), window, cx),
                 Effect::Design { id, job } => self.design_job(*id, job, window, cx),
                 Effect::WorkerPairConfirm => self.pair_confirm(window, cx),
                 Effect::WorkerPairCancel => self.pair_cancel(),
@@ -4762,6 +4763,10 @@ impl Workspace {
                     }
                 }
                 // A test run only (refused above otherwise): the folder the user's picker would give.
+                Request::AppBring { path } => {
+                    self.dispatch(Action::AppletBring { path }, Origin::User, window, cx);
+                    None
+                }
                 Request::RepoAdd { path } => {
                     // All of it the user's, what it says too.
                     self.with_origin(Origin::User, |this| this.add_repo(Path::new(&path), Origin::User, window, cx));
@@ -8997,12 +9002,13 @@ impl Workspace {
     /// something, and its pin. Its rail icon or ⌘⇧L collapses it.
     fn bar_header(&self, section: Section, looks: &Looks, cx: &mut Context<Self>) -> Stateful<Div> {
         let title = SECTIONS.iter().find(|(s, ..)| *s == section).map_or("", |(_, _, label)| label);
-        // What + adds, and its sneak id. Apps and Marks have nothing to add from here.
+        // What + adds, and its sneak id. Marks have nothing to add from here.
         let add = match section {
             Section::Tasks => Some(("New task (⌘N)", "bar:add")),
             Section::Repos => Some(("Add a repository…", "bar:add")),
             Section::Routines => self.model.routines.dir.is_some().then_some(("New routine", "bar:add")),
             Section::Agents => self.model.agents_dir().is_some().then_some(("New agent", "bar:add")),
+            Section::Apps => Some(("New app", "bar:add")),
             _ => None,
         };
         let header = ui::panel_header(title)
@@ -9073,6 +9079,7 @@ impl Workspace {
                 drop(self.dispatch(Action::RoutineNew, self.input, window, cx))
             }
             Section::Agents => self.agent_draft(Action::AgentDraft { name: None }, window, cx),
+            Section::Apps => drop(self.dispatch(Action::AppletNew, self.input, window, cx)),
             _ => {}
         }
     }
@@ -12020,6 +12027,7 @@ Open the conversation (⌘⇧R)"
                 ) => ("", ""),
                 Some(MarkInput::SetKey { .. }) => ("LETTER", "a letter for the mark · ⌫ for none · esc cancels"),
                 Some(MarkInput::Worktree { .. }) => ("", "↵ add · esc cancels"),
+                Some(MarkInput::Applet { .. }) => ("", "↵ make · esc cancels"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
                 Some(MarkInput::Comment { .. }) => ("COMMENT", "↵ keep · ⇥ who sees it · esc cancels"),
                 Some(MarkInput::Design { .. }) => {
@@ -13959,7 +13967,7 @@ mod tests {
     /// them (see `AGENTS.md`).
     #[test]
     fn the_socket_reference_covers_every_request() {
-        const TESTS_ONLY: [&str; 37] = [
+        const TESTS_ONLY: [&str; 38] = [
             "desktop_fixture",
             "capture_start",
             "bug_start",
@@ -13968,6 +13976,7 @@ mod tests {
             "typing_time",
             "city_under",
             "repo_add",
+            "app_bring",
             "inspector_fixture",
             "sneak_app_tree",
             "comment_fixture",

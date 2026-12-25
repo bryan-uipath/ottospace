@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
-use ottospace_core::applets::{self, App, Ask, Call, MAX_STORE, Refused, Store};
+use ottospace_core::applets::{self, App, Ask, Call, MAX_STORE, Refused, Start, Store};
 use ottospace_core::features::Feature;
+use ottospace_core::marks::MarkInput;
 use ottospace_core::model::web::Page;
 use ottospace_core::{Action, Kind, Origin, PaneId, Section, projects, theme};
 
@@ -19,6 +20,8 @@ mod design;
 
 /// What an app keeps, in its data folder.
 const STORE: &str = "store.json";
+/// A new app's page, until its first change drew.
+const STARTER: &str = include_str!("../assets/applet/starter.html");
 
 /// The reader thread, the one that answers pages, and which pages said they drew.
 pub struct Reader {
@@ -114,7 +117,100 @@ fn script(ask: &Ask, answer: Result<String, Refused>) -> String {
     )
 }
 
+/// A folder of its own in `apps` for a new app from `start`, its page in it. The user's file is copied, never
+/// changed. `taken`: whether an id is an app's of before, whose data or draft is still there.
+fn make(apps: &Path, start: &Start, taken: impl Fn(&str) -> bool) -> Result<App, String> {
+    let (name, page) = match start {
+        Start::Words { words } => (words.clone(), applets::starter(STARTER, words)),
+        Start::File { path } => {
+            let path = Path::new(path);
+            if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm")) {
+                return Err("only an HTML file can be one".into());
+            }
+            let real = path.canonicalize().map_err(|_| "the file is not there")?;
+            let bytes = crate::collect::read_plain(&real, web::MAX_PAGE).ok_or("the file can't be read")?;
+            let page = String::from_utf8(bytes).map_err(|_| "the file is not UTF-8 text")?;
+            let name = applets::title(&page).or_else(|| Some(path.file_stem()?.to_str()?.to_string()));
+            (name.unwrap_or_default(), page)
+        }
+    };
+    let base = applets::id_for(&name);
+    let failed = |why: std::io::Error| format!("its folder was not made: {why}");
+    std::fs::create_dir_all(apps).map_err(failed)?;
+    for n in 1..1000 {
+        let id = if n == 1 { base.clone() } else { format!("{base}-{n}") };
+        let dir = apps.join(&id);
+        if taken(&id) {
+            continue;
+        }
+        match std::fs::create_dir(&dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            made => made.map_err(failed)?,
+        }
+        // `app.json` last: until then the folder is no app. No name in it: the page's title is its name.
+        let about = serde_json::json!({ "name": applets::title(&page).is_none().then_some(&name) });
+        let written = config::write_private(&dir, "index.html", page.as_bytes())
+            .and_then(|()| config::write_private(&dir, "app.json", about.to_string().as_bytes()));
+        if let Err(why) = written {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(failed(why));
+        }
+        return Ok(App { id, name: applets::title(&page).unwrap_or(name), why: None });
+    }
+    Err("there are too many of that name".into())
+}
+
 impl Workspace {
+    /// `Effect::AppletMake`: off the main thread, a disk may be slow.
+    pub(crate) fn applet_make(&mut self, start: Start, window: &gpui::Window, cx: &mut Context<Self>) {
+        let Some(apps) = config::applets_dir() else { return };
+        let made = cx.background_executor().spawn(async move {
+            let there = |dir: Option<PathBuf>| dir.is_some_and(|dir| dir.exists());
+            let taken = |id: &str| there(config::applet_data(id)) || there(config::applet_draft(id));
+            (make(&apps, &start, taken), start)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let (made, start) = made.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match made {
+                    Ok(app) => {
+                        this.dispatch(Action::AppletMade { app, start }, Origin::System, window, cx);
+                    }
+                    Err(why) => this.broke(format!("No app was made: {why}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// From an HTML file…: the system's file picker. Only for the user; a test run counts it, as `pick_repo`.
+    pub(crate) fn pick_applet(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
+        if self.input != Origin::User {
+            self.error = Some(applets::MAKERS_ALONE.into());
+            return;
+        }
+        if std::env::var_os("OTTOSPACE_E2E").is_some() {
+            self.folder_picks += 1;
+            return;
+        }
+        let options =
+            gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Copy".into()) };
+        let chosen = cx.prompt_for_paths(options);
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else { return };
+            let _ = this.update_in(cx, |this, window, cx| this.bring_applet(paths.first(), Origin::User, window, cx));
+        })
+        .detach();
+    }
+
+    fn bring_applet(&mut self, path: Option<&PathBuf>, by: Origin, window: &gpui::Window, cx: &mut Context<Self>) {
+        if let Some(path) = path.and_then(|path| path.to_str()) {
+            self.dispatch(Action::AppletBring { path: path.into() }, by, window, cx);
+            cx.notify();
+        }
+    }
+
     /// The apps folder to the core, read while the section is open: on its opening, then every 10 s
     /// (`projects::due`).
     pub(crate) fn tick_applets(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
@@ -184,7 +280,7 @@ impl Workspace {
     pub(crate) fn render_applets_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let apps = &self.model.applets.listed;
         let empty = apps.is_empty().then(|| {
-            let hint = "No apps yet: each folder of ~/.ottospace/apps with an app.json and an index.html is one.";
+            let hint = "No apps yet. + makes one from a sentence.";
             div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(hint)
         });
         let row = |at: usize| {
@@ -206,7 +302,25 @@ impl Workspace {
         };
         let rows = (0..apps.len()).map(row).collect();
         let list = div().id("applets").flex_1().flex().flex_col().p_2().overflow_y_scroll();
-        let list = list.track_scroll(&self.list_scroll).children(empty).children(well(rows, 0.));
+        let typing = matches!(self.model.mark_input, Some(MarkInput::Applet { .. })).then(|| {
+            let field = self.render_field_of("applet", "What should it do?", cx);
+            let line = div().flex_none().mb_1().px_2().py_0p5().rounded_md().border_1().border_color(rgb(theme::MARK));
+            line.text_size(px(13.)).child(field)
+        });
+        let bring = sidebar_row("applets-bring", false)
+            .mt_1()
+            .text_color(rgb(theme::MUTED))
+            .child("From an HTML file…")
+            .child(self.controls.mark("applets:bring"))
+            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("A copy of it becomes an app · or drop it here".into()))))
+            .on_click(cx.listener(|this, _, window, cx| this.pick_applet(window, cx)));
+        let list = list.drag_over::<gpui::ExternalPaths>(|style, _, _, _| style.bg(rgb(theme::SELECTED))).on_drop(
+            cx.listener(|this, dropped: &gpui::ExternalPaths, window, cx| {
+                this.bring_applet(dropped.paths().first(), this.input, window, cx);
+            }),
+        );
+        let list = list.track_scroll(&self.list_scroll).children(typing).children(empty).children(well(rows, 0.));
+        let list = list.child(bring);
         self.bars.tracked("applets", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
     }
 
@@ -248,6 +362,27 @@ mod tests {
         std::fs::write(temp.0.join(STORE), "not ours").unwrap();
         assert_eq!((get(), set("1")), (Err(Refused::Unavailable), Err(Refused::Unavailable)));
         assert_eq!(std::fs::read_to_string(temp.0.join(STORE)).unwrap(), "not ours");
+    }
+
+    #[test]
+    fn a_new_app_has_a_folder_of_its_own_and_a_brought_file_stays_as_it_was() {
+        let temp = Temp(std::env::temp_dir().join(format!("ottospace-applets-new-{}", std::process::id())));
+        let apps = temp.0.join("apps");
+        let make = |start: &Start| make(&apps, start, |id| id == "tea-timer-2");
+        let words = Start::Words { words: "a tea timer".into() };
+        assert_eq!(make(&words).unwrap(), App { id: "tea-timer".into(), name: "a tea timer".into(), why: None });
+        assert_eq!(make(&words).unwrap().id, "tea-timer-3", "one is there, the next one's data is another's");
+        let file = temp.0.join("My wheel.html");
+        std::fs::write(&file, "<p>hi").unwrap();
+        let bring = |file: &Path| make(&Start::File { path: file.to_str().unwrap().into() });
+        assert_eq!(bring(&file).unwrap(), App { id: "my-wheel".into(), name: "My wheel".into(), why: None });
+        assert_eq!(std::fs::read_to_string(apps.join("my-wheel/index.html")).unwrap(), "<p>hi");
+        let listed = ottospace_routines::applets::read(&apps);
+        let names: Vec<_> = listed.iter().map(|app| (app.name.as_str(), app.why.is_none())).collect();
+        assert_eq!(names, [("My wheel", true), ("a tea timer", true), ("a tea timer", true)]);
+        std::fs::write(temp.0.join("notes.txt"), "hi").unwrap();
+        assert!(bring(&temp.0.join("notes.txt")).is_err() && bring(&temp.0.join("none.html")).is_err());
+        assert_eq!(std::fs::read_dir(&apps).unwrap().count(), 3);
     }
 
     #[test]

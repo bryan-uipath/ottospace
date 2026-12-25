@@ -250,6 +250,9 @@ Design note: `docs/ai/attention/plan.md`.
   - `repo_add` (`"path"`): the folder the user's picker would give the Repos section's +, as the
     user's own act. Outside a test run only the user adds a directory to their settings, and a
     test run that names no `OTTOSPACE_HOME` writes none.
+  - `app_bring` (`"path"`): the HTML file the user's picker (From an HTML file…) would give the Apps section, as
+    the user's own act. Outside a test run only the user makes an app; a test run shows no picker
+    (`counts.folder_picks`).
   - `capture_start`: the user's capture key, pressed by the test (`"pane"` optional). Outside a
     test run only the user starts a capture; the core also refuses a `CaptureStart` of any other
     origin, so a client's key, click or sneak label starts none in a test run either.

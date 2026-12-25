@@ -249,6 +249,12 @@ pub enum MarkInput {
         #[serde(skip)]
         text: crate::edit::Field,
     },
+    /// What a new app should do is being typed in the Apps section (`applets`). The user's alone; its words
+    /// are never in the state.
+    Applet {
+        #[serde(skip)]
+        text: crate::edit::Field,
+    },
 }
 
 impl MarkInput {
@@ -262,7 +268,8 @@ impl MarkInput {
             | MarkInput::Worktree { text, .. }
             | MarkInput::Address { text, .. }
             | MarkInput::Comment { text, .. }
-            | MarkInput::Design { text, .. } => Some(text),
+            | MarkInput::Design { text, .. }
+            | MarkInput::Applet { text } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
         }
     }
@@ -276,7 +283,8 @@ impl MarkInput {
             | MarkInput::Worktree { text, .. }
             | MarkInput::Address { text, .. }
             | MarkInput::Comment { text, .. }
-            | MarkInput::Design { text, .. } => Some(text),
+            | MarkInput::Design { text, .. }
+            | MarkInput::Applet { text } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
         }
     }
@@ -1512,7 +1520,8 @@ impl Model {
                 | MarkInput::Worktree { .. }
                 | MarkInput::Address { .. }
                 | MarkInput::Comment { .. }
-                | MarkInput::Design { .. },
+                | MarkInput::Design { .. }
+                | MarkInput::Applet { .. },
             ) => self.mark_input = renaming,
             None => {}
         }
@@ -1530,7 +1539,8 @@ impl Model {
                 | MarkInput::Worktree { .. }
                 | MarkInput::Address { .. }
                 | MarkInput::Comment { .. }
-                | MarkInput::Design { .. },
+                | MarkInput::Design { .. }
+                | MarkInput::Applet { .. },
             ) => {}
             Some(MarkInput::SetKey { mark }) => {
                 let mark = *mark;
@@ -1579,6 +1589,7 @@ impl Model {
                 self.comments_anchor_all(effects);
             }
             Some(MarkInput::Design { .. }) => self.design_submit(effects),
+            Some(MarkInput::Applet { .. }) => self.applet_submit(effects),
             _ => {}
         }
     }

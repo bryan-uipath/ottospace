@@ -1840,6 +1840,14 @@ const MAKERS: &[Make] = &[
     |g| Action::WebNew { axis: g.axis() },
     |g| Action::WebTools { axis: g.axis() },
     |g| Action::WebAddressEdit { pane: g.pane() },
+    |_| Action::AppletNew,
+    |g| Action::AppletBring { path: g.text() },
+    |g| {
+        use crate::applets::{App, Start};
+        let app = App { id: g.rng.pick(&["wheel", "stand-up", "Not An Id"]).into(), name: g.text(), why: None };
+        let start = if g.rng.coin() { Start::Words { words: g.text() } } else { Start::File { path: g.text() } };
+        Action::AppletMade { app, start }
+    },
     |g| {
         use crate::model::design::DesignAct::{Before, Comment, Discard, Keep, Toggle, Type, Undo, Whole};
         Action::Design {
@@ -5410,9 +5418,14 @@ fn check(m: &Model) -> Result<(), String> {
     let whose = match (m.open_field(), renaming, &m.picker, note, &m.compose) {
         // The slot dialog's title words: over every other field while its rule is by title.
         (Some(("slot", field)), ..) => m.slot_words().is_some_and(|words| std::ptr::eq(field, words)),
-        (Some(("mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment", field)), Some(name), ..) => {
-            std::ptr::eq(field, name)
-        }
+        (
+            Some((
+                "mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment" | "design" | "applet",
+                field,
+            )),
+            Some(name),
+            ..,
+        ) => std::ptr::eq(field, name),
         (Some(("picker", field)), None, Some(picker), ..) => std::ptr::eq(field, &picker.query),
         (Some(("palette", field)), None, None, ..) => m.palette.as_ref().is_some_and(|p| std::ptr::eq(field, &p.query)),
         (Some(("clone", field)), None, None, ..) => {
@@ -5678,6 +5691,10 @@ fn check(m: &Model) -> Result<(), String> {
         Some(MarkInput::Design { pane, text }) => {
             ensure!(m.design.as_ref().is_some_and(|d| d.pane == *pane), "a change is typed for {pane}, not in Design");
             ensure!(text.text().chars().count() <= super::design::MAX_WORDS, "a typed change is too long");
+        }
+        Some(MarkInput::Applet { text }) => {
+            ensure!(m.applets.on, "a new app is typed with its flag off");
+            ensure!(text.text().chars().count() <= super::design::MAX_WORDS, "a new app's words are too long");
         }
         Some(MarkInput::Jump) | None => {}
     }
@@ -7394,6 +7411,7 @@ impl Run {
                     | Action::TabEdit { .. }
                     | Action::TaskRename { .. }
                     | Action::WorktreeEdit { .. }
+                    | Action::AppletNew
                     | Action::Focus { .. }
                     | Action::Enter { .. }
                     | Action::SelectTab { .. }
@@ -8188,6 +8206,7 @@ impl Run {
                 | Action::WebNew { .. }
                 // And of a change to an app.
                 | Action::Design { .. }
+                | Action::AppletNew
             );
         // A name being typed is a text field: an edit of it is the wait's own, whoever sends it.
         let typing = mark_input.as_ref().is_some_and(|input| input.text().is_some());
@@ -8245,6 +8264,8 @@ impl Run {
                 || matches!(&mark_input, Some(MarkInput::Address { pane, .. }) if !m.panes.iter().any(|p| p.id == *pane));
             // A change being typed goes with its Design (`settle_design`).
             let gone = gone || matches!(&mark_input, Some(MarkInput::Design { .. })) && m.design.is_none();
+            // A new app's words go with the flag.
+            let gone = gone || matches!(&mark_input, Some(MarkInput::Applet { .. })) && !m.applets.on;
             // An action of a feature off ends none.
             let kept =
                 if user && gated.is_none() { m.mark_input.is_none() } else { m.mark_input == mark_input || gone };
@@ -9838,6 +9859,8 @@ impl Run {
                     let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
                     ensure!(web, "pane {pane}, no web pane, stepped");
                 }
+                // An app is made by the user's words or file alone.
+                Effect::AppletMake { .. } => ensure!(user, "{origin:?}'s {action:?} makes an app"),
                 // A design's jobs are for an app's pane, there unless Design ends.
                 Effect::Design { job, .. } => {
                     use crate::model::design::DesignJob;
@@ -10668,6 +10691,8 @@ fn code(sent: &Envelope) -> String {
         ("page", "crate::model::web::Page"),
         // An app's `applets::App`, a struct whose name a pane's kind also has.
         ("listed", "crate::applets"),
+        ("app", "crate::applets"),
+        ("start", "crate::applets::Start"),
         ("end", "RendererEnd"),
         ("design", "crate::model::design::DesignAct"),
         ("news", "crate::model::design::DesignNews"),

@@ -495,6 +495,10 @@ impl Workspace {
                 }
                 None
             }
+            ("applets", "bring") => {
+                self.pick_applet(window, cx);
+                None
+            }
             ("routines-empty", "add") => {
                 self.bar_add(ottospace_core::Section::Routines, window, cx);
                 None
