@@ -8425,9 +8425,21 @@ impl Run {
             // An address being typed goes with its pane (`settle_web_address`).
             let gone = gone
                 || matches!(&mark_input, Some(MarkInput::Address { pane, .. }) if !m.panes.iter().any(|p| p.id == *pane));
+            // The user's + (or `c`, `r`) ends it too, and starts the typing of a comment (seed 35268).
+            let starts = matches!(
+                action,
+                Action::ViewerComment { .. }
+                    | Action::ViewerKey { .. }
+                    | Action::ViewerInput { .. }
+                    | Action::Thread { .. }
+            );
+            let commenting = starts && matches!(m.mark_input, Some(MarkInput::Comment { .. }));
             // An action of a feature off ends none.
-            let kept =
-                if user && gated.is_none() { m.mark_input.is_none() } else { m.mark_input == mark_input || gone };
+            let kept = if user && gated.is_none() {
+                m.mark_input.is_none() || commenting
+            } else {
+                m.mark_input == mark_input || gone
+            };
             ensure!(kept, "a mark's wait: {mark_input:?} before, {:?} after", m.mark_input);
         }
 
@@ -11749,6 +11761,21 @@ fn a_client_starts_no_agent() {
         Action::SettingsRead { text: "{".into(), written: false }.sent_by(Origin::User),
         Action::SettingsDispatch { file: "/o/settings.json".into() }.sent_by(Origin::User),
         Action::AgentStarted { task: Subject::Task(1), session, at: 61 }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// The user's + on a file's line while a workspace's name was typed: the name's typing ended and a
+/// comment's began. The rule wanted no typing after (seed 35268).
+#[test]
+fn a_comment_started_ends_the_typing_of_a_name() {
+    let path = "/raw/ideas/0.md";
+    replay(&[
+        Action::IdeaOpen { path: path.into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        Action::ViewerText { pane: 1, path: path.into(), file: path.into(), text: "a\nb\n".into(), stamp: None }
+            .sent_by(Origin::User),
+        Action::WorkbookEdit { workbook: 1 }.sent_by(Origin::User),
+        Action::ViewerComment { pane: 1, line: 1 }.sent_by(Origin::User),
     ])
     .unwrap();
 }
