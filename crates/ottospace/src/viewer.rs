@@ -2287,6 +2287,7 @@ impl Workspace {
                                 false => line.len(),
                             };
                             let in_line = move |column: u32| (from_line + (column as usize).min(most)) as u32;
+                            let drawn = line.len();
                             let text = source_line(line, runs);
                             let layout = text.layout().clone();
                             let painted = (lit.as_ref()).map(|(lit, _)| {
@@ -2302,11 +2303,8 @@ impl Workspace {
                             let beside = (!others.is_empty())
                                 .then(|| others_canvas(others, layout.clone(), focused, motion.clone()));
                             // Where ⌃N can go.
-                            let nexts = this.model.viewer_nexts(id, row.clone());
-                            let under = (!nexts.is_empty()).then(|| {
-                                let nexts = nexts.iter().map(|at| at.start - row.start..at.end - row.start).collect();
-                                under_canvas(nexts, layout.clone())
-                            });
+                            let nexts = this.model.viewer_nexts(id, row.start..row.start + drawn);
+                            let under = (!nexts.is_empty()).then(|| under_canvas(nexts, row.start, layout.clone()));
                             let on = marked.as_ref().is_some_and(|marked| marked.contains(&at));
                             let row = div()
                                 .h(px(LINE))
@@ -3489,11 +3487,10 @@ fn others_canvas(others: Vec<Lit>, layout: gpui::TextLayout, focused: bool, m: R
     canvas(|_, _, _| {}, paint).absolute().top_0().left_0().size_full()
 }
 
-/// Over a row's text: a line under each of `nexts`, where ⌃N can put a cursor.
-fn under_canvas(nexts: Vec<std::ops::Range<usize>>, layout: gpui::TextLayout) -> impl IntoElement {
+/// Over a row's text, from byte `start`: a line under each of `nexts`, where ⌃N can put a cursor.
+fn under_canvas(nexts: Vec<std::ops::Range<usize>>, start: usize, layout: gpui::TextLayout) -> impl IntoElement {
     let paint = move |row: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
-        let len = layout.len();
-        let x = |at: usize| layout.position_for_index(at).filter(|_| at <= len).map(|p| p.x);
+        let x = |at: usize| layout.position_for_index(at - start).map(|p| p.x);
         for (from, to) in nexts.iter().filter_map(|at| x(at.start).zip(x(at.end))) {
             let line = Bounds::from_corners(point(from, row.bottom() - px(3.)), point(to, row.bottom() - px(1.5)));
             window.paint_quad(gpui::fill(line, gpui::Hsla::from(rgb(theme::PRIMARY)).opacity(0.7)));

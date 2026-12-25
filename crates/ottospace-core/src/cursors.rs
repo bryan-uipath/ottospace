@@ -30,10 +30,29 @@ pub struct Cursors {
     pub(crate) taken: Option<Taken>,
     /// Where they all were before those that take the same text were made one.
     pub(crate) before: Vec<usize>,
-    /// What ⌃N looks for, and whether whole words alone: while the main one has it selected.
-    pub(crate) word: Option<(String, bool)>,
-    /// It had a place left for ⌃N to go when last pressed.
-    pub(crate) more: bool,
+    /// Where ⌃N goes, while the main one selects one of them.
+    pub(crate) word: Option<Word>,
+}
+
+/// What ⌃N found: each place it is in the text at `version`, in order; they may be over one another.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Word {
+    pub len: usize,
+    pub places: Vec<usize>,
+    pub version: u64,
+}
+
+impl Word {
+    /// Its places over none of `spans`, from byte `from` on.
+    pub(crate) fn free<'a>(
+        &'a self,
+        from: usize,
+        spans: &'a [Range<usize>],
+    ) -> impl Iterator<Item = Range<usize>> + 'a {
+        let on = self.places.partition_point(|at| *at < from);
+        let at = self.places[on..].iter().map(|at| *at..*at + self.len);
+        at.filter(|at| spans.iter().all(|span| at.end <= span.start || span.end <= at.start))
+    }
 }
 
 impl Serialize for Cursors {
