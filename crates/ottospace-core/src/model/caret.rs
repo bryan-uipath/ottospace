@@ -7,7 +7,6 @@ use crate::buffer::Buffer;
 use crate::caret::{self, Caret, Pointer};
 use crate::viewer::{Read, Shows, Viewer};
 use std::borrow::Cow;
-use unicode_segmentation::UnicodeSegmentation;
 
 /// A view the caret goes in: code or text read as lines, not a diff, not markdown drawn.
 pub(super) fn takes_caret(view: &Viewer) -> bool {
@@ -139,6 +138,12 @@ impl Model {
             // Esc: the selection collapses to the caret.
             None => Caret::at(was.head),
         };
+        // A block is no more: every line.
+        if let Some(vim) = view.vim.as_mut().filter(|vim| vim.mode == crate::vim_edit::Mode::VisualBlock)
+            && key == "cmd-a"
+        {
+            vim.mode = crate::vim_edit::Mode::VisualLine;
+        }
         // ⇧→ from Normal: Visual, as many characters (⇧→ on `f`: `f` alone); ⌘A: every line.
         if let Some(vim) = view.vim.as_mut().filter(|vim| vim.mode == crate::vim_edit::Mode::Normal)
             && now.anchor != now.head
@@ -163,6 +168,13 @@ impl Model {
         pointer: Pointer,
         effects: &mut Vec<Effect>,
     ) {
+        // ⇧-click, and a drag from it: a block's corner.
+        if matches!(pointer, Pointer::Down { shift: true, .. } | Pointer::Drag | Pointer::Up)
+            && let Some(was) = self.block_alone(pane)
+        {
+            self.viewer_point(pane, line, column, pointer, effects);
+            return self.block_spread(pane, Some(was), false, effects);
+        }
         let Some((view, doc)) = self.view_doc(pane) else { return };
         doc.after = None;
         let (Some(was), buffer) = (&view.caret, &doc.buffer) else { return };
@@ -184,16 +196,19 @@ impl Model {
         }
         // Past the line's end, as many columns past it.
         let past = (column as usize).saturating_sub(buffer.line(line).len());
-        let on = [line, buffer.text()[buffer.line_start(line)..buffer.snap(at)].graphemes(true).count() + past];
+        let on = || [line, caret::column(buffer, buffer.snap(at)) + past];
         let mut now = match pointer {
             Pointer::Down { clicks, shift } => was.click(buffer, at, clicks, shift),
             Pointer::Drag => was.dragged(buffer, at),
             Pointer::Up => was.released(),
             Pointer::Another => {
-                view.cursors.pressed = Some(on);
+                (view.cursors.pressed, view.cursors.dragged) = (Some(on()), false);
                 return self.cursor_turn(pane, at);
             }
-            Pointer::Column => return self.cursor_column(pane, on, effects),
+            Pointer::Column => {
+                let on = on();
+                return self.cursor_column(pane, on, effects);
+            }
         };
         // Out of Insert a new selection (a drag, a double click) is Visual's, as many characters.
         let fresh = matches!(pointer, Pointer::Drag | Pointer::Down { shift: false, .. });

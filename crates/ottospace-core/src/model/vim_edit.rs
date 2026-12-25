@@ -301,7 +301,11 @@ impl Model {
                 let pair = matches!(object, vim_object::Object::Pair(..));
                 let lines =
                     lines || pair && taken.exclusive && buffer.line_start(buffer.line_of(range.start)) == range.start;
-                vim.mode = if lines { Mode::VisualLine } else { Mode::Visual };
+                vim.mode = match vim.mode {
+                    _ if lines => Mode::VisualLine,
+                    Mode::VisualBlock => Mode::VisualBlock,
+                    _ => Mode::Visual,
+                };
                 vim_edit::inclusive(buffer, &Caret::span(range.start, range.end, None))
             }
             Command::OtherEnd => Caret::span(was.head, was.anchor, None),
@@ -638,7 +642,7 @@ impl Model {
                 caret.anchor = caret.head;
                 continue;
             }
-            vim.selects(buffer, view.cursors.block.as_ref().unwrap_or(caret));
+            vim.selects(buffer, view.cursors.block.as_ref().map_or(caret, |block| &block.caret));
         }
     }
 }

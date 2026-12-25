@@ -245,14 +245,13 @@ impl Caret {
     pub fn moved(&self, buffer: &Buffer, to: Move, extend: bool) -> Caret {
         let selection = self.selection();
         let line = buffer.line_of(self.head);
-        let column = |at: usize| buffer.text()[buffer.line_start(buffer.line_of(at))..at].graphemes(true).count();
         let mut goal = None;
         let head = match to {
             Move::Left if !extend && !selection.is_empty() => selection.start,
             Move::Right if !extend && !selection.is_empty() => selection.end,
             Move::Left | Move::Right | Move::WordLeft | Move::WordRight => step(buffer, self.head, to),
             Move::Up | Move::Down => {
-                let want = self.goal.unwrap_or_else(|| column(self.head));
+                let want = self.goal.unwrap_or_else(|| column(buffer, self.head));
                 goal = Some(want);
                 match to {
                     Move::Up if line == 0 => 0,
@@ -272,8 +271,7 @@ impl Caret {
     /// Moved to `line` (a page's move: the view moved, the caret with it), its column kept as ↑↓
     /// keep it, the selection gone.
     pub fn paged(&self, buffer: &Buffer, line: usize) -> Caret {
-        let start = buffer.line_start(buffer.line_of(self.head));
-        let want = self.goal.unwrap_or_else(|| buffer.text()[start..self.head].graphemes(true).count());
+        let want = self.goal.unwrap_or_else(|| column(buffer, self.head));
         let head = at_column(buffer, line.min(buffer.lines() - 1), want);
         Caret { goal: Some(want), ..Caret::at(head) }
     }
@@ -349,6 +347,11 @@ impl Caret {
     }
 }
 
+/// How many characters are before byte `at` on its line.
+pub(crate) fn column(buffer: &Buffer, at: usize) -> usize {
+    buffer.text()[buffer.line_start(buffer.line_of(at))..at].graphemes(true).count()
+}
+
 /// Where a byte is after `splices`, which made `buffer`'s text.
 pub(crate) fn shift<'a>(splices: &'a [Splice], buffer: &'a Buffer) -> impl Fn(usize) -> usize + 'a {
     // After one change only its own lines' characters can have joined: the rest need no look, which counts with
@@ -356,7 +359,8 @@ pub(crate) fn shift<'a>(splices: &'a [Splice], buffer: &'a Buffer) -> impl Fn(us
     let joined = match splices {
         [one] => {
             let last = buffer.line_of(one.at + one.inserted);
-            buffer.line_start(buffer.line_of(one.at))..=buffer.line_start(last) + buffer.line(last).len()
+            // Its break too: a `\r` joins the `\n` after it.
+            buffer.line_start(buffer.line_of(one.at))..=buffer.line_start(last + 1)
         }
         _ => 0..=usize::MAX,
     };
@@ -633,5 +637,9 @@ mod tests {
         let c = sel(5, 5);
         b.undo();
         assert_eq!(c.shifted(&b.take_splices(), &b).head, 2);
+        // `\r` and `\n` joined into one break by what went between.
+        let mut b = Buffer::new("a\rX\nb");
+        b.replace(2..3, "");
+        assert_eq!(sel(2, 2).shifted(&b.take_splices(), &b).head, 1);
     }
 }

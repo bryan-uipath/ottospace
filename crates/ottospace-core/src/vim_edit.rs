@@ -283,7 +283,6 @@ impl Command {
                 | Command::Visual(_)
                 | Command::Select { .. }
                 | Command::OtherEnd
-                | Command::Reselect
         )
     }
 
@@ -786,6 +785,11 @@ pub fn next(buffer: &Buffer, at: usize) -> usize {
 pub fn selected(buffer: &Buffer, anchor: usize, head: usize, mode: Mode) -> Range<usize> {
     let (from, to) = (anchor.min(head), anchor.max(head));
     match mode {
+        // Never a line's break: on an empty line, nothing.
+        Mode::VisualBlock => {
+            let line = buffer.line_of(to);
+            from..next(buffer, to).min(buffer.line_start(line) + buffer.line(line).len()).max(from)
+        }
         Mode::VisualLine => buffer.line_start(buffer.line_of(from))..buffer.line_start(buffer.line_of(to) + 1),
         _ => from..next(buffer, to),
     }

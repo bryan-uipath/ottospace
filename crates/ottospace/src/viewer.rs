@@ -2288,9 +2288,8 @@ impl Workspace {
                                 .flat_map(|b| others.iter().map(move |(c, v)| (b, c, v)))
                                 // A block's thousands: only those that reach it are looked at closely.
                                 .filter(|(_, c, v)| {
-                                    let (from, to) = v.as_ref().map_or((c.head, c.head), |(v, _)| (v.start, v.end));
-                                    c.anchor.min(c.head).min(from) <= row.end
-                                        && c.anchor.max(c.head).max(to) >= row.start
+                                    let at = v.as_ref().map_or_else(|| c.selection(), |(v, _)| v.clone());
+                                    at.start <= row.end && at.end >= row.start
                                 })
                                 .map(|(b, c, visual)| lit_row(b, c, row.clone(), goes_on, visual.as_ref()))
                                 .filter(Lit::shows)
@@ -2347,7 +2346,11 @@ impl Workspace {
                                                 return;
                                             }
                                             let clicks = e.click_count.clamp(1, 3) as u8;
-                                            let column = in_line(column_at(&press, &down, e.position, clicks == 1));
+                                            let mut column = in_line(column_at(&press, &down, e.position, clicks == 1));
+                                            // A column may start over the blank past the line's end.
+                                            if e.modifiers.alt && !goes_on {
+                                                column += columns_past(&press, e.position, cell(cx));
+                                            }
                                             let pointer = match e.modifiers.alt {
                                                 true => Pointer::Another,
                                                 false => Pointer::Down { clicks, shift: e.modifiers.shift },
@@ -2365,7 +2368,7 @@ impl Workspace {
                                             let mut column = in_line(column_at(&layout, &line, e.position, true));
                                             // Past the line's end, a column's drag goes on over the blank.
                                             if this.viewers.get(&id).is_some_and(|view| view.column) && !goes_on {
-                                                column += columns_past(&layout, e.position);
+                                                column += columns_past(&layout, e.position, cell(cx));
                                             }
                                             this.viewer_point(id, at, column, pointer, window, cx);
                                         }
@@ -3535,10 +3538,10 @@ fn column_at(layout: &gpui::TextLayout, line: &str, at: Point<Pixels>, nearest: 
     column as u32
 }
 
-/// How many columns `at` is past the end of a row's text.
-fn columns_past(layout: &gpui::TextLayout, at: Point<Pixels>) -> u32 {
+/// How many columns, each `cell` wide, `at` is past the end of a row's text.
+fn columns_past(layout: &gpui::TextLayout, at: Point<Pixels>, cell: f32) -> u32 {
     let end = layout.position_for_index(layout.len()).map_or(at.x, |end| end.x);
-    (f32::from(at.x - end) / BLOCK_W).round().max(0.) as u32
+    (f32::from(at.x - end) / cell).round().max(0.) as u32
 }
 
 /// An arrow with its ⌘, ⌥ and ⇧, as the editor's caret takes it (`cmd-shift-left`). `None`: not

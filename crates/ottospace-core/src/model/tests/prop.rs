@@ -6268,7 +6268,7 @@ fn check_viewers(m: &Model) -> Result<(), String> {
         ensure!(heads.len() == count, "viewer {id}: two cursors in one place, {:?} {:?}", view.caret, view.cursors);
         let kept = view.cursors.taken.is_some() || view.cursors.others.iter().any(|cursor| cursor.taken.is_some());
         let kept = kept || !view.cursors.before.is_empty();
-        let block = view.vim.as_ref().is_some_and(|vim| vim.mode == crate::vim_edit::Mode::VisualBlock);
+        let block = m.viewer_mode(*id) == Some(crate::vim_edit::Mode::VisualBlock);
         ensure!(block == view.cursors.block.is_some(), "viewer {id}: a block and its mode part: {:?}", view.cursors);
         ensure!(!view.cursors.aside && !kept, "viewer {id}: a cursor's turn never ended");
         // The dot says unsaved, and a conflict asks only of a text.

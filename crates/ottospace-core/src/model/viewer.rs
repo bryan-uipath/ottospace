@@ -502,10 +502,11 @@ impl Model {
             }
             // A move of the arrows, or a page: the block's corner.
             if (scrolls(key) || crate::caret::key_move(key).is_some())
+                && super::cursors::adds(key).is_none()
                 && let Some(was) = self.block_alone(id)
             {
                 self.viewer_key(key, effects);
-                return self.block_spread(id, Some(was), effects);
+                return self.block_spread(id, Some(was), false, effects);
             }
             if self.caret_key(id, key, effects) || !(scrolls(key) || key == "escape" || key == "ctrl-g") {
                 return;

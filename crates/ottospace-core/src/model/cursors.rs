@@ -4,8 +4,8 @@
 
 use super::{Effect, Model, PaneId};
 use crate::buffer::Buffer;
-use crate::caret::{Caret, Input, Move, at_column};
-use crate::cursors::{Cursor, Word, taken};
+use crate::caret::{self, Caret, Input, Move, at_column};
+use crate::cursors::{Block, Cursor, Word, taken};
 use crate::viewer::Viewer;
 use crate::vim_change::Small;
 use crate::vim_edit::{self, Command, Enter, Mode};
@@ -46,9 +46,28 @@ fn word_at(buffer: &Buffer, at: usize, vim: bool) -> Option<(Range<usize>, bool)
 const MOST: usize = 5_000;
 const TOO_MANY: &str = "Too many lines: 5,000 cursors at most";
 
+fn too_many(cursors: usize, effects: &mut Vec<Effect>) -> bool {
+    if cursors > MOST {
+        effects.push(Effect::Notice { text: TOO_MANY.into() });
+    }
+    cursors > MOST
+}
+
 /// The lines from `from` to `to`, in the order gone.
-fn spanned(from: usize, to: usize) -> Box<dyn Iterator<Item = usize>> {
-    if from <= to { Box::new(from..=to) } else { Box::new((to..=from).rev()) }
+fn spanned(from: usize, to: usize) -> impl Iterator<Item = usize> {
+    (0..=from.abs_diff(to)).map(move |n| if from <= to { from + n } else { from - n })
+}
+
+/// The column of a block's `caret`: the one `j` keeps where its line is too short for it, else where it is (a
+/// wrapped line's row has a column of its own).
+fn reach(buffer: &Buffer, caret: &Caret) -> usize {
+    let column = caret::column(buffer, caret.head);
+    let long = buffer.line(buffer.line_of(caret.head)).graphemes(true).count();
+    match caret.goal {
+        Some(usize::MAX) => usize::MAX,
+        Some(goal) if goal > column && column + 1 >= long => goal,
+        _ => column,
+    }
 }
 
 /// `Model::cursor_places`.
@@ -256,9 +275,20 @@ impl Model {
             }
             self.cursors_meet(id);
         }
-        for view in self.viewers.values_mut().filter(|view| view.cursors.block.is_some()) {
+        for view in self.viewers.values_mut() {
             if view.vim.as_ref().is_none_or(|vim| vim.mode != Mode::VisualBlock) {
                 view.cursors.block = None;
+            }
+        }
+        let blocks: Vec<PaneId> =
+            self.viewers.iter().filter(|(_, view)| view.cursors.block.is_some()).map(|(id, _)| *id).collect();
+        for id in blocks {
+            // Its file read again, shorter.
+            if let Some((view, doc)) = self.view_doc(id)
+                && let Some(block) = &mut view.cursors.block
+            {
+                let caret = &mut block.caret;
+                (caret.anchor, caret.head) = (doc.buffer.snap(caret.anchor), doc.buffer.snap(caret.head));
             }
         }
         // What ⌃N found, until the main one selects something else.
@@ -497,25 +527,26 @@ impl Model {
         }
     }
 
-    /// Viewer `id`'s cursors made one a line of `lines`, the last the main one: each as `make` has it. False:
-    /// none was, or they were too many.
+    /// Viewer `id`'s cursors made one a line of `lines`, the last the main one: each as `make` has it. How many;
+    /// none: they stay as they were, as when there would be too many (`None`).
     fn cursor_lines(
         &mut self,
         id: PaneId,
         lines: impl Iterator<Item = usize>,
         make: impl Fn(&Buffer, usize) -> Option<Caret>,
         effects: &mut Vec<Effect>,
-    ) -> bool {
-        let Some((view, doc)) = self.view_doc(id) else { return false };
+    ) -> Option<usize> {
+        let (view, doc) = self.view_doc(id)?;
         let mut all: Vec<Caret> = lines.filter_map(|line| make(&doc.buffer, line)).take(MOST + 1).collect();
-        if all.len() > MOST {
-            effects.push(Effect::Notice { text: TOO_MANY.into() });
-            return false;
+        if too_many(all.len(), effects) {
+            return None;
         }
-        let Some(main) = all.pop() else { return false };
-        view.cursors.others = all.into_iter().map(|caret| Cursor { caret, ..Cursor::default() }).collect();
-        view.caret = Some(main);
-        true
+        let count = all.len();
+        if let Some(main) = all.pop() {
+            view.cursors.others = all.into_iter().map(|caret| Cursor { caret, ..Cursor::default() }).collect();
+            view.caret = Some(main);
+        }
+        Some(count)
     }
 
     /// ⌥ dragged in viewer `id` to `to`, its line and column: a cursor on each line from where it was pressed,
@@ -524,66 +555,86 @@ impl Model {
         let Some((view, _)) = self.view_doc(id) else { return };
         let Some(from) = view.cursors.pressed else { return };
         // A click's own tremble.
-        if from[0] == to[0] && from[1].abs_diff(to[1]) < 2 {
+        if !view.cursors.dragged && from[0] == to[0] && from[1].abs_diff(to[1]) < 2 {
             return;
         }
+        view.cursors.dragged = true;
         let (least, wide) = (from[1].min(to[1]), from[1] != to[1]);
-        // A block is on a character; a bar may be past the last.
+        // Vim's block is on a character: none is selected from a line's end on.
         let on = view.vim.as_ref().is_some_and(|vim| !vim.mode.types());
         let make = |buffer: &Buffer, line| {
             let long = buffer.line(line).graphemes(true).count();
-            if long < least || on && long == least && long > 0 {
-                return None;
-            }
             let [anchor, head] = [from[1], to[1]].map(|column| at_column(buffer, line, column));
-            let caret = Caret::span(anchor, head, None);
-            Some(if on && anchor != head { vim_edit::inclusive(buffer, &caret) } else { caret })
+            let short = long < least || on && wide && long == least;
+            (!short).then(|| picked(buffer, anchor..head, on && wide))
         };
-        let made = self.cursor_lines(id, spanned(from[0], to[0]), make, effects);
-        if let Some(vim) = self.viewers.get_mut(&id).and_then(|view| view.vim.as_mut()).filter(|_| on && made) {
-            vim.mode = if wide { Mode::Visual } else { Mode::Normal };
+        let Some(made) = self.cursor_lines(id, spanned(from[0], to[0]), make, effects) else { return };
+        let Some((view, doc)) = self.view_doc(id) else { return };
+        if made == 0 {
+            view.cursors.others.clear();
+            view.caret = Some(Caret::at(at_column(&doc.buffer, to[0], to[1])));
+        }
+        if let Some(vim) = view.vim.as_mut().filter(|_| on) {
+            vim.mode = if wide && made > 0 { Mode::Visual } else { Mode::Normal };
         }
     }
 
-    /// Viewer `id`'s block as one caret from corner to corner, for a key that moves it.
-    pub(super) fn block_alone(&mut self, id: PaneId) -> Option<Caret> {
+    /// Viewer `id`'s block as one caret from corner to corner, for what moves it.
+    pub(super) fn block_alone(&mut self, id: PaneId) -> Option<Block> {
         let view = self.viewers.get_mut(&id)?;
         let block = view.cursors.block.take()?;
         view.cursors.others.clear();
-        view.caret = Some(block.clone());
+        view.caret = Some(block.caret.clone());
         Some(block)
     }
 
-    /// The main caret of viewer `id` is its block's, corner to corner, if it is still one: a cursor on each line
-    /// long enough to be in it. Too many: as it `was`.
-    pub(super) fn block_spread(&mut self, id: PaneId, was: Option<Caret>, effects: &mut Vec<Effect>) {
+    /// The main caret of viewer `id` is its block's, corner to corner, if it is still one: its cursors. Its
+    /// corners `turned`: each keeps its column. Too tall: as it `was`.
+    pub(super) fn block_spread(&mut self, id: PaneId, was: Option<Block>, turned: bool, effects: &mut Vec<Effect>) {
         if self.viewer_mode(id) != Some(Mode::VisualBlock) {
             return;
         }
         let Some((view, doc)) = self.view_doc(id) else { return };
-        let (Some(block), buffer) = (view.caret.clone(), &doc.buffer) else { return };
-        let column = |at: usize| {
-            let start = buffer.line_start(buffer.line_of(at));
-            buffer.text()[start..at].graphemes(true).count()
+        let (Some(mut caret), buffer) = (view.caret.clone(), &doc.buffer) else { return };
+        let columns = match &was {
+            Some(Block { columns: [from, to], .. }) if turned => {
+                caret.goal = Some(*from);
+                [*to, *from]
+            }
+            _ => {
+                let kept = was.as_ref().filter(|was| was.caret.anchor == caret.anchor);
+                let from = kept.map_or_else(|| caret::column(buffer, caret.anchor), |was| was.columns[0]);
+                [from, reach(buffer, &caret)]
+            }
         };
-        // `j` keeps its column over a shorter line; `$`, each line's end.
-        let [from, to] = [column(block.anchor), block.goal.unwrap_or_else(|| column(block.head))];
-        let [first, last] = [block.anchor, block.head].map(|at| buffer.line_of(at));
-        let on = Caret::at(block.head);
-        view.cursors.block = Some(block);
+        let on = Block { columns: [caret::column(buffer, caret.head); 2], caret: Caret::at(caret.head) };
+        if !self.block_is(id, Block { caret, columns }, effects) {
+            let back = was.unwrap_or(on);
+            self.vim_put(id, back.caret.clone(), effects);
+            self.block_is(id, back, effects);
+        }
+    }
+
+    /// Viewer `id`'s block is `block`: a cursor on each line long enough to be in it; false: too many.
+    fn block_is(&mut self, id: PaneId, block: Block, effects: &mut Vec<Effect>) -> bool {
+        let Some((_, doc)) = self.view_doc(id) else { return true };
+        let [from, to] = block.columns;
+        let [first, last] = [block.caret.anchor, block.caret.head].map(|at| doc.buffer.line_of(at));
+        // To each line's end: `.` goes to its own too.
+        let goal = (from.max(to) == usize::MAX).then_some(usize::MAX);
         let make = |buffer: &Buffer, line| {
             let last = buffer.line(line).graphemes(true).count().checked_sub(1)?;
             let on = |column: usize| at_column(buffer, line, column.min(last));
-            (from.min(to) <= last).then(|| Caret::span(on(from), on(to), None))
+            (from.min(to) <= last).then(|| Caret::span(on(from), on(to), goal))
         };
-        if !self.cursor_lines(id, spanned(first, last), make, effects) && first.abs_diff(last) >= MOST {
-            let clear = self.viewer_clear(id);
-            let Some((view, doc)) = self.view_doc(id) else { return };
-            view.caret = Some(was.unwrap_or(on));
-            let top = view.follow_caret(&doc.buffer, clear);
-            effects.extend(top.map(|top| Effect::ViewerScroll { pane: id, top }));
-            self.block_spread(id, None, effects);
+        let Some(made) = self.cursor_lines(id, spanned(first, last), make, effects) else { return false };
+        let Some(view) = self.viewers.get_mut(&id) else { return true };
+        if made == 0 {
+            view.cursors.others.clear();
+            view.caret = Some(Caret::at(block.caret.head));
         }
+        view.cursors.block = Some(block);
+        true
     }
 
     /// Vim's `key` in viewer `id`'s block, if it takes more than the block: `D` and `C` to each line's end; `J`,
@@ -600,7 +651,10 @@ impl Model {
         }
         match command {
             Command::Operate { op, over: Over::Selection { lines: true }, count } if matches!(key, "D" | "C") => {
-                self.vim_run(id, Command::Move { motion: vim_edit::Motion::LineEnd, count: None }, effects);
+                if let Some(mut block) = self.block_alone(id) {
+                    block.columns = [block.columns[0].min(block.columns[1]), usize::MAX];
+                    self.block_is(id, block, effects);
+                }
                 Command::Operate { op, over: Over::Selection { lines: false }, count }
             }
             Command::Operate { over: Over::Selection { lines: true }, .. }
@@ -615,42 +669,41 @@ impl Model {
         }
     }
 
-    /// Visual's `I` (`first`) or `A` in viewer `id`: Normal, a cursor at each selection's start or end; of
-    /// lines, at each line's first letter or end, none on an empty one. Then what types there.
+    /// Visual's `I` (`enter`: `LineFirst`) or `A` (`LineEnd`) in viewer `id`: Normal, a cursor at each
+    /// selection's start or end; of lines, at each line's first letter or end, none on an empty one. Then what
+    /// types there; none: too many.
     fn vim_visual_types(
         &mut self,
         id: PaneId,
-        first: bool,
+        enter: Enter,
         count: Option<u32>,
         effects: &mut Vec<Effect>,
     ) -> Option<Command> {
-        let lines = self.viewer_mode(id) == Some(Mode::VisualLine);
         let spans = self.cursor_spans(id);
-        self.vim_escape(id);
-        let enter = |line: Enter, on: Enter| Command::Insert { enter: if lines { line } else { on }, count };
-        let command = if first { enter(Enter::LineFirst, Enter::Before) } else { enter(Enter::LineEnd, Enter::After) };
-        let Some((view, doc)) = self.view_doc(id) else { return Some(command) };
-        let buffer = &doc.buffer;
-        if lines {
-            let all = spans.iter().flat_map(|span| {
-                let last = buffer.line_of(span.end.saturating_sub(1).max(span.start));
-                buffer.line_of(span.start)..=last
-            });
-            let all: std::collections::BTreeSet<usize> = all.collect();
+        if self.viewer_mode(id) == Some(Mode::VisualLine) {
+            let buffer = &self.doc(id)?.buffer;
+            let lines = spans.iter().map(|span| Caret::span(span.start, span.end, None).lines(buffer));
+            let all: std::collections::BTreeSet<usize> =
+                lines.flat_map(|[first, last]| first as usize..=last as usize).collect();
             let typed = |line: &usize| !buffer.line(*line).trim().is_empty();
             let some = all.iter().any(typed);
-            let on = all.into_iter().filter(|line| !some || typed(line)).collect::<Vec<_>>();
-            let make = |buffer: &Buffer, line| Some(Caret::at(buffer.line_start(line)));
-            if !self.cursor_lines(id, on.into_iter(), make, effects) {
+            let on: Vec<usize> = all.into_iter().filter(|line| !some || typed(line)).collect();
+            if too_many(on.len(), effects) {
                 return None;
             }
-        } else {
-            let carets = view.cursors.others.iter_mut().map(|cursor| &mut cursor.caret).chain(&mut view.caret);
-            for (caret, span) in carets.zip(spans) {
-                *caret = if first { Caret::at(span.start) } else { Caret::at(picked(buffer, span, true).head) };
-            }
+            self.vim_escape(id);
+            let make = |buffer: &Buffer, line| Some(Caret::at(buffer.line_start(line)));
+            self.cursor_lines(id, on.into_iter(), make, effects);
+            return Some(Command::Insert { enter, count });
         }
-        Some(command)
+        self.vim_escape(id);
+        let first = enter == Enter::LineFirst;
+        let (view, doc) = self.view_doc(id)?;
+        let carets = view.cursors.others.iter_mut().map(|cursor| &mut cursor.caret).chain(&mut view.caret);
+        for (caret, span) in carets.zip(spans) {
+            *caret = Caret::at(if first { span.start } else { picked(&doc.buffer, span, true).head });
+        }
+        Some(Command::Insert { enter: if first { Enter::Before } else { Enter::After }, count })
     }
 
     /// Vim's `command` at each of viewer `id`'s cursors. Each takes and puts text of its own; it is one
@@ -659,21 +712,19 @@ impl Model {
         let mode = self.viewer_mode(id);
         let blocks = matches!(command, Command::Visual(Mode::VisualBlock) | Command::Reselect);
         if blocks || mode == Some(Mode::VisualBlock) && command.shapes_block() {
-            let was = self.block_alone(id);
+            let (was, turned) = (self.block_alone(id), matches!(command, Command::OtherEnd));
             self.vim_run_one(id, command, effects);
-            return self.block_spread(id, was, effects);
+            return self.block_spread(id, was, turned, effects);
         }
         let command = match command {
             Command::Insert { enter: enter @ (Enter::LineFirst | Enter::LineEnd), count }
                 if mode.is_some_and(Mode::visual) =>
             {
-                let Some(command) = self.vim_visual_types(id, enter == Enter::LineFirst, count, effects) else {
-                    return;
-                };
-                command
+                self.vim_visual_types(id, enter, count, effects)
             }
-            command => command,
+            command => Some(command),
         };
+        let Some(command) = command else { return };
         if self.viewer(id).is_none_or(|view| view.cursors.is_empty()) || !command.at_each() {
             return self.vim_run_one(id, command, effects);
         }
@@ -1463,15 +1514,11 @@ mod tests {
             ("ctrl-v 2 j r #", "¦#ne 1;\n¦#\n|#wo 2;\nsix 6;\n"),
             ("ctrl-v 2 j J", "one 1; x| two 2;\nsix 6;\n"),
             ("3 l ctrl-v 2 j X", "|six 6;\n"),
-            ("ctrl-v 2 j l l y P", "|oneone 1;\n|xx\n|twotwo 2;\nsix 6;\n"),
+            ("ctrl-v 2 j l l y P", "on¦eone 1;\n¦xx\ntw|otwo 2;\nsix 6;\n"),
         ] {
             let (mut m, id) = at(TEXT, &[[0, 0]]);
             keys(&mut m, press);
-            if press.ends_with('P') {
-                assert_eq!(shown(&m, id).replace(['|', '¦'], ""), to.replace('|', ""), "{press}");
-            } else {
-                assert_eq!(shown(&m, id), to, "{press}");
-            }
+            assert_eq!(shown(&m, id), to, "{press}");
             keys(&mut m, "u");
             assert_eq!(shown(&m, id).replace(['|', '¦'], ""), TEXT, "one step: {press}");
         }
@@ -1487,14 +1534,12 @@ mod tests {
         let (mut m, id) = at(TEXT, &[[0, 3]]);
         keys(&mut m, "V 3 j I - escape");
         assert_eq!(shown(&m, id), "  ¦-one\n\n  ¦-two\n|-six\n");
-        keys(&mut m, "u V");
         let (mut m, id) = at(TEXT, &[[3, 0]]);
         keys(&mut m, "V 3 k A ; escape");
         assert_eq!(shown(&m, id), "  one¦;\n\n  two¦;\nsix|;\n");
         // By characters: at the selection's ends.
         let (mut m, id) = at("abcd\n", &[[0, 1]]);
-        keys(&mut m, "v l A ) escape g v");
-        keys(&mut m, "escape 0 l v l I ( escape");
+        keys(&mut m, "v l A ) escape 0 l v l I ( escape");
         assert_eq!(shown(&m, id), "a|(bc)d\n");
         let (mut m, id) = at("\n\n", &[[0, 0]]);
         keys(&mut m, "V j I x escape");
@@ -1533,16 +1578,102 @@ mod tests {
         let (mut m, id) = at(&"tide\n".repeat(MOST + 1), &[[0, 0]]);
         let said = |effects: &[Effect]| effects.contains(&Effect::Notice { text: TOO_MANY.into() });
         keys(&mut m, "ctrl-v j");
-        let effects = m.update(Action::ViewerKey { key: "G".into() }.sent_by(Origin::User));
+        let effects = keys(&mut m, "G");
         assert!(said(&effects), "{effects:?}");
         assert_eq!((spans(&m, id), m.viewer_mode(id)), (vec![(0, 1), (5, 6)], Some(Mode::VisualBlock)), "as it was");
         keys(&mut m, "escape escape g g V G");
-        let effects = m.update(Action::ViewerKey { key: "I".into() }.sent_by(Origin::User));
+        let effects = keys(&mut m, "I");
         assert!(said(&effects), "{effects:?}");
-        assert_eq!((cursors(&m, id), m.viewer_mode(id)), (1, Some(Mode::Normal)));
-        keys(&mut m, "g g j ctrl-v G");
+        assert_eq!((spans(&m, id).len(), m.viewer_mode(id)), (1, Some(Mode::VisualLine)), "as it was");
+        keys(&mut m, "escape g g j ctrl-v G");
         assert_eq!(cursors(&m, id), MOST, "as many as may be");
         keys(&mut m, "escape escape g g V G ctrl-v");
         assert_eq!((cursors(&m, id), m.viewer_mode(id)), (1, Some(Mode::VisualBlock)));
+    }
+
+    #[test]
+    fn a_blocks_edges_hold_whichever_way_it_was_made() {
+        for (text, press, to) in [
+            // From right to left: from its left edge.
+            ("abcdef\nabcdef", "3 l ctrl-v j h h D", "¦a\n|a"),
+            ("abcdef\nabcdef", "4 l ctrl-v j h h C - escape", "ab¦-\nab|-"),
+            // `o` over a line too short for the corner.
+            ("abcd\nx\nabcd", "3 l ctrl-v j o d", "ab|c\nx\nabcd"),
+            ("abcd\nx\nabcd", "3 l ctrl-v j o o j d", "ab¦c\nx\nab|c"),
+            // Text objects move a corner.
+            ("one abc\ntwo def", "ctrl-v i w j d", "¦ abc\n| def"),
+            ("abc def\nxyz", "ctrl-v j i w d", "¦ def\n|"),
+            // Empty lines have nothing of it, their breaks least.
+            ("\n\nabc", "ctrl-v j d", "|\n\nabc"),
+            ("\n\nabc", "ctrl-v j j d", "\n\n|bc"),
+            // `.` after `D` goes to the line's own end.
+            ("aXX\naXX\naYYYY\naYYYY", "l ctrl-v j D escape j j l .", "a\na\naYYYY\n|a"),
+        ] {
+            let (mut m, id) = at(text, &[[0, 0]]);
+            keys(&mut m, press);
+            let now = shown(&m, id);
+            if press.ends_with('.') || text.starts_with('\n') {
+                assert_eq!(now.replace(['|', '¦'], ""), to.replace(['|', '¦'], ""), "{press}");
+            } else {
+                assert_eq!(now, to, "{press}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_block_follows_all_that_moves_its_caret() {
+        const TEXT: &str = "abcd\nabcd\nabcd\nabcd\n";
+        // ⌘A: every line. ⇧-click: its corner.
+        let (mut m, id) = at(TEXT, &[[0, 1]]);
+        keys(&mut m, "ctrl-v j cmd-a");
+        assert_eq!((m.viewer_mode(id), cursors(&m, id)), (Some(Mode::VisualLine), 1));
+        keys(&mut m, "escape g g l ctrl-v j");
+        click(&mut m, id, [2, 3], Pointer::Down { clicks: 1, shift: true });
+        assert_eq!(m.viewer_mode(id), Some(Mode::VisualBlock));
+        assert_eq!(spans(&m, id).len(), 3);
+        keys(&mut m, "j");
+        assert_eq!(spans(&m, id).len(), 4, "from there");
+        // ⌥⇧↓: one more beside them.
+        keys(&mut m, "escape escape g g ctrl-v j alt-shift-down");
+        assert_eq!(cursors(&m, id), 3);
+        // Read again from disk, shorter.
+        keys(&mut m, "escape escape g g 3 l ctrl-v 3 j");
+        let file = m.viewer(id).and_then(|view| view.file.clone()).unwrap_or_default();
+        m.viewer_text(id, &file, &file, "é", Some([9, 9, 9]));
+        assert_eq!(m.doc(id).map(|doc| doc.buffer.text()), Some("é"));
+        m.settle_cursors();
+        for key in ["o", "j", "k", "l", "o", "d"] {
+            keys(&mut m, key);
+        }
+    }
+
+    #[test]
+    fn a_column_goes_back_with_the_pointer_and_takes_no_line_break() {
+        let (mut m, id) = at("abc\n\ndef\n", &[[2, 0]]);
+        click(&mut m, id, [0, 0], Pointer::Another);
+        click(&mut m, id, [2, 2], Pointer::Column);
+        keys(&mut m, "d");
+        assert_eq!(shown(&m, id), "¦c\n\n|f\n");
+        // Pressed past the last character: each line's last.
+        let (mut m, id) = at("abc\nabc\nabc\n", &[[2, 0]]);
+        click(&mut m, id, [0, 3], Pointer::Another);
+        click(&mut m, id, [2, 3], Pointer::Column);
+        assert_eq!(shown(&m, id), "ab¦c\nab¦c\nab|c\n");
+        // Back where it began: one.
+        click(&mut m, id, [0, 3], Pointer::Column);
+        assert_eq!(shown(&m, id), "ab|c\nabc\nabc\n");
+        // Past every line's end: one, where the pointer is.
+        click(&mut m, id, [1, 9], Pointer::Another);
+        click(&mut m, id, [2, 8], Pointer::Column);
+        assert_eq!(shown(&m, id), "abc\nabc\nab|c\n");
+    }
+
+    #[test]
+    fn a_blocks_corner_moved_by_a_wrapped_lines_row_is_where_it_went() {
+        let (mut m, id) = at("one two three four\nx\n", &[[0, 1]]);
+        let wraps = vec![crate::wraps::Wrap { line: 0, starts: vec![8, 14], indent: 0 }];
+        m.update(Action::ViewerWraps { pane: id, wraps, size: None, edited: false }.sent_by(Origin::System));
+        keys(&mut m, "ctrl-v down");
+        assert_eq!(spans(&m, id), [(1, 10)]);
     }
 }

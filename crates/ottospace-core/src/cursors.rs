@@ -33,9 +33,19 @@ pub struct Cursors {
     /// Where ⌃N goes, while the main one selects one of them.
     pub(crate) word: Option<Word>,
     /// ⌃V's block, from its first corner to the one that moves: they are its lines'.
-    pub(crate) block: Option<Caret>,
+    pub(crate) block: Option<Block>,
     /// Where ⌥ was pressed, its line and column (of characters): a drag from it makes a column.
     pub(crate) pressed: Option<[usize; 2]>,
+    /// That drag made one.
+    pub(crate) dragged: bool,
+}
+
+/// Vim's block: its two corners, and their columns, which a shorter line's own end may not reach (`usize::MAX`:
+/// each line's end).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Block {
+    pub(crate) caret: Caret,
+    pub(crate) columns: [usize; 2],
 }
 
 /// What ⌃N found: each place it is in the text at `version`, in order; they may be over one another.
@@ -84,7 +94,13 @@ impl Cursors {
                 *at = shift(*at);
             }
         }
-        self.block = self.block.take().map(|block| block.shifted_by(&shift));
+        if let Some(block) = &mut self.block {
+            let was = block.caret.anchor;
+            block.caret = block.caret.shifted_by(&shift);
+            if was != block.caret.anchor {
+                block.columns[0] = caret::column(buffer, block.caret.anchor);
+            }
+        }
         let taken = self.others.iter_mut().map(|cursor| &mut cursor.taken).chain([&mut self.taken]);
         for (span, _) in taken.flatten().flatten() {
             *span = span.shifted_by(&shift);
