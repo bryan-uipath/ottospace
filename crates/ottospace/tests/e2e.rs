@@ -4864,6 +4864,30 @@ done
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Ask's first card is native until its page painted one: its × closes on the press, so the page taking
+/// its place before the release loses no click.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_asks_close_takes_the_press_before_the_page_draws_the_card() {
+    use std::os::unix::fs::PermissionsExt;
+    let (root, _record, mut env) = native_setup("ask-press", &[], &[]);
+    let router = root.join("router");
+    std::fs::write(&router, "#!/bin/sh\ncat > /dev/null\nsleep 20\n").unwrap();
+    std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.push(("OTTOSPACE_SAY".into(), router.to_str().unwrap().into()));
+    // Its page never opens: the native card.
+    let hold = root.join("hold");
+    std::fs::write(&hold, "").unwrap();
+    env.push(("OTTOSPACE_E2E_PAGE_HOLD".into(), hold.to_str().unwrap().into()));
+    let otto = launch_env("ask-press", &env);
+    let first = otto.call(json!({"cmd": "ask_bar", "text": "what waits on me?"}));
+    let p = at(rect(&first["ask_rects"]["close"]), 0.5, 0.5);
+    let pressed = otto.call(json!({"cmd": "mouse", "action": "down", "x": p[0], "y": p[1], "as": "user"}));
+    assert!(pressed["ask_bar"].is_null(), "{}", pressed["ask_bar"]);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// An ask closed while it waits goes on in a task of its own (Esc, or the pill's ×): a reply lands
 /// there, done, a toast saying it; a proposal makes it need you, ⌘J goes to it, and only the user's
 /// Send there carries it out, the conversation then going over to the task it messaged.
@@ -4910,8 +4934,9 @@ esac
     otto.call(json!({"cmd": "ask_bar", "text": "tell it to hurry"}));
     otto.wait_for("the pill's ×", |o| state(o)["ask_rects"]["close"].as_array().map(|_| ()));
     let rects = state(&otto)["ask_rects"].clone();
-    let closed = otto.user_click(at(rect(&rects["close"]), 0.5, 0.5));
-    assert!(closed["ask_bar"].is_null(), "{}", closed["ask_bar"]);
+    otto.user_click(at(rect(&rects["close"]), 0.5, 0.5));
+    // The page's click comes to the app after the reply.
+    otto.wait_for("the card gone", |o| state(o)["ask_bar"].is_null().then_some(()));
     let hurry =
         otto.wait_for("the proposal waits", |o| task(o, "tell it to hurry").filter(|t| t["state"] == "needs_you"));
     // Its row opens its preamble, with Send (⌘J goes there too: a core test). A client's click sends nothing.
@@ -21254,6 +21279,53 @@ fn a_page_chromium_stops_painting_opens_again_by_itself_once_in_chromium() {
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+/// Done in the header over a page still loading takes the press: the page may draw itself there before the
+/// release, which would lose the click.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn done_takes_the_press_while_the_page_loads_in_chromium() {
+    // Its page, opened again, is held back.
+    let hold = support::temp(&format!("ottospace-e2e-done-swap-hold-{}", std::process::id()));
+    let extra = [("OTTOSPACE_E2E_PAGE_HOLD".to_string(), hold.to_str().unwrap().to_string())];
+    let (otto, root, _) = web_chat("done-swap", &[("turn1.jsonl", said("Done."))], "", &extra);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    page_field(&otto);
+    std::fs::write(&hold, "").unwrap();
+    kill_renderers(&otto);
+    otto.user_click(at(otto.wait_for("Reload", |o| o.control_opt("page-reload:talk")), 0.5, 0.5));
+    let done = otto.wait_for("the cover's Done", |o| {
+        let covered = state(o)["drawer"]["page"]["loading"] == true && talk_stop(o).is_none();
+        covered.then(|| o.control_opt("talk:talk-done")).flatten()
+    });
+    let p = at(done, 0.5, 0.5);
+    let pressed = otto.call(json!({"cmd": "mouse", "action": "down", "x": p[0], "y": p[1], "as": "user"}));
+    assert_eq!(pressed["state"]["tasks"]["list"][0]["state"], "done", "{}", pressed["drawer"]["page"]["loading"]);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_file(&hold);
+}
+
+/// A second conversation, kept in its pane, whose page never paints: it says so and offers Reload, which opens it
+/// again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_kept_conversations_page_that_never_draws_offers_reload_in_chromium() {
+    let extra = [("OTTOSPACE_E2E_FRAMES_LOST".to_string(), "always".to_string())];
+    let (otto, root, _) = web_started("kept-lost", &[("turn1.jsonl", said("Done."))], "", &extra);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let pane = state(&otto)["state"]["focused"].as_u64().unwrap();
+    session_beside(&otto, &root);
+    let stop = |o: &Otto| state(o)["page_stops"].as_array()?.iter().find(|stop| stop["pane"] == pane).cloned();
+    let stopped = otto.wait_for("the kept page stopped", stop);
+    assert_eq!((&stopped["stop"], &stopped["reload"]), (&json!("silent"), &json!(true)), "{stopped}");
+    let reload = otto.wait_for("its Reload", |o| o.control_opt(&format!("page-reload:{pane}")));
+    assert_ne!(state(&otto)["state"]["focused"], pane, "kept, not the shown one");
+    otto.user_click(at(reload, 0.5, 0.5));
+    otto.wait_for("opened again", |o| stop(o).is_none().then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// Each key typed one at a time into the page's composer, its echo's time (key to the frame that

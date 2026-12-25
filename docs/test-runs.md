@@ -130,8 +130,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   (`bin/web_helper.rs`). It also proves the mark (`web_scheme::OURS`) still reaches the renderer: an
   unmarked page would draw. The state's `page_stops` lists each page of ours whose renderer ended
   (`pane`, null the drawer's; `stop`: `webrtc`, `crashed` or `silent`; `reload`; `end`), never its address.
-- `OTTOSPACE_E2E_PAGE_HOLD` (a file, read only under `OTTOSPACE_E2E`): the conversation's page is not opened while
-  it exists, for what stands in its place: `drawer.page.loading` after 1 s, a `silent` stop after 10 s.
+- `OTTOSPACE_E2E_PAGE_HOLD` (a file, read only under `OTTOSPACE_E2E`): the conversation's page, and Ask's, are not opened
+  while it exists, for what stands in its place: `drawer.page.loading` after 1 s, a `silent` stop after 10 s.
 - `OTTOSPACE_E2E_FRAMES_LOST` (`once` or `always`, read only under `OTTOSPACE_E2E`): a conversation's page paints no
   more once laid out, as when Chromium stops painting it; `once`: but one opened again. Such a page opens
   again by itself after 2 s, once (`counts.page_reopens`, test runs only; the event log's `page_lost`), then stops as `silent`.
