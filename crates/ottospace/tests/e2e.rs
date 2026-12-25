@@ -2413,8 +2413,13 @@ fn review_lists_a_checkouts_change_from_its_pull_requests_base_and_opens_each_di
         ],
     );
     otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
-    let with_pr = |o: &Otto| Some(o.drawn()).filter(|s| !s["repos_bar"][0]["rows"][0]["pr"].is_null());
-    let state = otto.wait_for("the pull request", with_pr);
+    // The bar at rest too: a row that slides on closes the menu opened on it.
+    let with_pr = |o: &Otto| {
+        let s = o.drawn();
+        let rests = s["overlays"]["sidebar"][0].as_f64().is_some_and(|x| (x - 56.).abs() < 0.01);
+        (rests && !s["repos_bar"][0]["rows"][0]["pr"].is_null()).then_some(s)
+    };
+    let state = otto.wait_for("the pull request, the bar at rest", with_pr);
     // The user's right click on the row: Review changes.
     let p = at(rect(&state["repos_bar"][0]["rows"][0]["row"]), 0.5, 0.5);
     for action in ["down", "up"] {
@@ -18100,13 +18105,14 @@ fn a_tasks_web_steps_run_in_order_in_chromium() {
          at('bar').onclick = () => log('bar');\
          at('note').onkeydown = e => { if (e.metaKey && e.key === 'a') at('note').title = 'made-up all'; };\
          at('load').onclick = () => { const c = document.createElement('div'); c.style = 'position:fixed;inset:0;z-index:3';\
-         document.body.append(c); setTimeout(() => c.remove(), 900); };\
+         document.body.append(c); setTimeout(() => c.remove(), 900);\
+         document.querySelector('input').oninput = () => { if (c.isConnected) log('too-soon'); }; };\
          at('run').onclick = () => { log('run'); setTimeout(() => { at('menu').innerHTML =\
          '<div role=menu aria-label=Run><button role=menuitem disabled id=i>Debug</button><button role=menuitem>Debug step</button></div>';\
          setTimeout(() => { at('i').disabled = false; }, 400);\
          at('i').onclick = () => { log('item'); at('menu').innerHTML = ''; setTimeout(() => {\
          document.body.insertAdjacentHTML('beforeend', '<div role=dialog aria-label=Confirm style=\"position:fixed;top:200px;left:20px;z-index:1\"><button id=c>Cancel</button></div>');\
-         at('cover').style.cssText += 'display:block;z-index:2'; setTimeout(() => at('cover').remove(), 600);\
+         at('cover').style.cssText += 'display:block;z-index:2'; setTimeout(() => { at('cover').remove(); log('uncovered'); }, 600);\
          at('c').onclick = () => { log('cancel'); at('c').parentNode.remove(); }; }, 300); }; }, 300); };</script>",
     );
     // One call right after another: the list has no second to wait out.
@@ -18132,8 +18138,8 @@ fn a_tasks_web_steps_run_in_order_in_chromium() {
     let words: Vec<&str> = steps.iter().filter_map(|step| step["do"].as_str()).collect();
     assert_eq!(words, ["click", "click", "wait", "click", "wait", "read", "snapshot", "requests"]);
     assert_eq!(steps[1]["role"], "menuitem", "{ran}");
-    assert!(steps[3]["ms"].as_u64().is_some_and(|ms| ms >= 300), "it waited for the cover to go: {ran}");
-    assert!(steps[5]["tree"].to_string().contains("log: run item cancel"), "each once, in order: {ran}");
+    // By the page's own order, not the step's time: a slow step before it uses the cover's up.
+    assert!(steps[5]["tree"].to_string().contains("log: run item uncovered cancel"), "each once, in order: {ran}");
     assert!(steps[6]["path"].as_str().is_some_and(|path| Path::new(path).exists()), "{ran}");
     assert_eq!(ran["captured"]["untrusted"], true);
     // In place of what each field holds; an empty text clears it.
@@ -18150,8 +18156,7 @@ fn a_tasks_web_steps_run_in_order_in_chromium() {
     assert!(read.contains("newer words") && read.contains("new rich"), "{typed}");
     assert!(!read.contains("old") && !read.contains("hunter2"), "{typed}");
     assert!(read.contains("made-up all"), "an editor hears the select all: {typed}");
-    let ms = typed["captured"]["steps"][4]["ms"].as_u64();
-    assert!(ms.is_some_and(|ms| ms >= 500), "a covered field waits for its cover to go: {typed}");
+    assert!(!read.contains("too-soon"), "a covered field waits for its cover to go: {typed}");
     // A failure: which step, why, what is there; the steps after it never run.
     let failed = |steps: Value, at: u64, why: &str| {
         let reply = run(steps, 20000);
@@ -18169,7 +18174,7 @@ fn a_tasks_web_steps_run_in_order_in_chromium() {
     let secret = failed(json!([into("textbox", "Made-up secret", "x")]), 1, "never a password");
     assert!(!secret.to_string().contains("hunter2"), "{secret}");
     let still = run(json!([log]), 20000);
-    assert!(still["captured"]["steps"][0]["tree"].to_string().contains("log: run item cancel\""), "{still}");
+    assert!(still["captured"]["steps"][0]["tree"].to_string().contains("log: run item uncovered cancel\""), "{still}");
     // Refused whole before any step runs.
     let refused = run(json!([after, {"do": "key", "key": "q"}]), 20000);
     assert!(refused["error"].as_str().is_some_and(|why| why.starts_with("step 2 (key): no key")), "{refused}");
@@ -20434,15 +20439,18 @@ fn the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc() {
         request.as_object_mut().unwrap().extend(args.as_object().unwrap().clone());
         let reply = otto.call(request);
         assert_eq!(reply["ok"], true, "{reply}");
-        rect(&reply["candidate"])
+        // None while the page draws no caret: `control_opt`'s sneak mode took the field's keys.
+        reply["candidate"].is_array().then(|| rect(&reply["candidate"]))
     };
     let compose = |mark: &str| {
         let n = mark.encode_utf16().count();
         let args = json!({"mark": mark, "selected": [n, n]});
         ime(args.clone());
-        otto.wait_for("the composition drawn, the candidate after it", |o| {
-            let marked = o.control_opt("talk:marked").filter(|_| page_foot(o)["marked"] == n)?;
-            let c = ime(args.clone());
+        let marked = otto.wait_for("the composition drawn", |o| {
+            (page_foot(o)["marked"] == n).then(|| o.control_opt("talk:marked")).flatten()
+        });
+        otto.wait_for("the candidate after it", |_| {
+            let c = ime(args.clone())?;
             let after = (c[0] - (marked[0] + marked[2])).abs() <= 2.;
             let level = c[1] >= marked[1] - 4. && c[1] + c[3] <= marked[1] + marked[3] + 4.;
             (after && level).then_some(marked)
@@ -28571,7 +28579,7 @@ fn a_replys_seq_and_frame_rise_the_same_whether_someone_speaks_or_not() {
     otto.call(json!({"cmd": "split"}));
     otto.user_key("cmd-ctrl-t");
     otto.listen_finals(1);
-    // How far `seq` and `frame.number` move in 2 seconds, and the lines heard meanwhile.
+    // `seq` before and after 2 seconds, how far `frame.number` moves, and the lines heard meanwhile.
     let rise = || {
         let at = |o: &Otto| {
             let state = o.call(json!({"cmd": "state"}));
@@ -28581,7 +28589,7 @@ fn a_replys_seq_and_frame_rise_the_same_whether_someone_speaks_or_not() {
         let before = at(&otto);
         std::thread::sleep(Duration::from_secs(2));
         let after = at(&otto);
-        (after.0 - before.0, after.1 - before.1, after.2 - before.2)
+        ((before.0, after.0), after.1 - before.1, after.2 - before.2)
     };
     // While lines come: about 20 of them.
     let speaking = rise();
@@ -28589,11 +28597,32 @@ fn a_replys_seq_and_frame_rise_the_same_whether_someone_speaks_or_not() {
     assert_eq!(heard, 30);
     let silent = rise();
     assert!(speaking.2 >= 15, "too few lines to tell a redraw for each: {speaking:?}");
-    // One dispatch per line would add 20; a batch per tick adds none. A tick's jitter is the slack.
-    assert!(speaking.0.abs_diff(silent.0) <= 2, "seq rose {} speaking, {} silent", speaking.0, silent.0);
+    // The batches by the app's clock: 250 ms or more apart, as a stall only spreads them. One per line: 100 ms.
+    let trace = otto.call(json!({"cmd": "trace"}))["trace"].as_str().unwrap().to_string();
+    let moments = trace.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+    let batches: Vec<(u64, u64)> = moments
+        .filter(|m| m["name"] == "ListenHeard")
+        .map(|m| (m["ms"].as_u64().unwrap(), m["seq"].as_u64().unwrap()))
+        .collect();
+    assert!(batches.windows(2).all(|two| two[1].0 - two[0].0 >= 200), "a batch off its tick: {batches:?}");
+    // As often either way, even empty: by the median gap, which one stall does not move.
+    let during = |(from, to): (u64, u64)| -> Vec<u64> {
+        batches.iter().filter(|b| from < b.1 && b.1 <= to).map(|b| b.0).collect()
+    };
+    let gap = |at: &[u64]| {
+        let mut gaps: Vec<u64> = at.windows(2).map(|two| two[1] - two[0]).collect();
+        gaps.sort_unstable();
+        gaps[(gaps.len() - 1) / 2]
+    };
+    let (spoken, still) = (during(speaking.0), during(silent.0));
+    assert!(spoken.len() >= 3 && still.len() >= 3, "a batch every tick, even empty: {spoken:?} {still:?}");
+    assert!(gap(&spoken).abs_diff(gap(&still)) <= 100, "batches at {spoken:?} speaking, {still:?} silent");
+    // What else was dispatched: as much either way. The clock's tick is the slack.
+    let others = |(from, to): (u64, u64), batches: &[u64]| to - from - batches.len() as u64;
+    let (spoken, still) = (others(speaking.0, &spoken), others(silent.0, &still));
+    assert!(spoken.abs_diff(still) <= 2, "{spoken} other dispatches speaking, {still} silent");
     // A new line may draw a frame between two ticks: on CI's runner a few, never one a line.
     assert!(speaking.1.abs_diff(silent.1) <= 8, "frames rose {} speaking, {} silent", speaking.1, silent.1);
-    assert!(silent.0 >= 6, "a batch every tick, even empty: {silent:?}");
 }
 
 impl Otto {
