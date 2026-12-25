@@ -32,8 +32,8 @@ it there.
 
 ## Routines that report, not just run
 
-Put Claude Code or Codex on a schedule. Each run ends in one line, with a full report if you ask
-for one, and only the run that matters turns amber.
+Put Claude Code or Codex on a schedule. Each run ends in one line and a short report, or a full
+page if you ask for one, and only the run that matters turns amber.
 
 ![The Routines list with each run's one-line result, and last night's report: what to do first, then its findings.](site/shots/routines.jpg)
 
