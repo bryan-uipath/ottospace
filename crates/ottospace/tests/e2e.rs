@@ -35161,6 +35161,10 @@ fn a_projects_task_starts_in_its_notes_folder_told_of_its_note_and_resumes_there
     assert!(view["ok"] == true && view["project"].is_null(), "{view}");
     // Ended, then gone on with: in the same folder.
     let session = otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][0]["session"]["id"].clone();
+    // The split closed the list.
+    if otto.call(json!({"cmd": "state"}))["state"]["sidebar"] != "tasks" {
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    }
     otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
     otto.user_key("ctrl-d");
     otto.wait_for("it ended", |o| (o.call(json!({"cmd": "state"}))["state"]["agents"] == json!([])).then_some(()));
