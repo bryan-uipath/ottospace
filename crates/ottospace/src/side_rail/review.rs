@@ -55,7 +55,9 @@ pub(super) struct Diff {
     /// As last drawn.
     view: Option<Viewer>,
     /// Since the file was clicked, until it is read; then its rows come on.
-    wait: Option<(Clock, Instant)>,
+    wait: Option<Clock>,
+    /// The click its wait is logged from; none once the user left it unread.
+    asked: Option<Instant>,
     come: Option<Clock>,
 }
 
@@ -157,7 +159,6 @@ fn rain(s: f32, window: &Window) -> gpui::Div {
 impl Workspace {
     /// Each tick: the open file's diff read, again once its change moved.
     pub(super) fn rail_diff_tick(&mut self, window: &Window, cx: &mut Context<Self>) {
-        // Out of sight, it stays as it is: back again, the user is where they were.
         let id = self.model.rail_change_id();
         if self.model.rail_page().is_some() && self.side_rail.diff.whole.0 != id {
             self.side_rail.diff.whole = (id, Whole::default());
@@ -166,7 +167,17 @@ impl Workspace {
                 self.rail_ahead(first);
             }
         }
-        let Some(of) = self.model.rail_reads() else { return };
+        let diff = &mut self.side_rail.diff;
+        if Arc::strong_count(&diff.busy) <= AT_ONCE
+            && let Some(due) = diff.due.take()
+        {
+            self.rail_ahead(due);
+        }
+        // Out of sight, it stays as it is: back again, the user is where they were.
+        let Some(of) = self.model.rail_reads() else {
+            self.side_rail.diff.asked = None;
+            return;
+        };
         let unread = self.model.rail_diff().is_some_and(|(_, view)| view.read == Read::Reading);
         let diff = &mut self.side_rail.diff;
         if diff.of.as_ref() != Some(&of) || unread && diff.reading.is_none() {
@@ -177,9 +188,9 @@ impl Workspace {
                 }
                 (diff.list, diff.bars) = Default::default();
                 let mut wait = Clock::new(Anim::RailWait, None, WAIT);
-                let asked = Instant::now();
-                wait.begin(asked);
-                (diff.wait, diff.come) = (Some((wait, asked)), None);
+                wait.begin(Instant::now());
+                diff.asked = Some(Instant::now());
+                (diff.wait, diff.come) = (Some(wait), None);
             }
             diff.ahead.retain(|ahead| ahead.change == id);
             let ahead = diff.ahead.iter().position(|ahead| ahead.of == of).map(|at| diff.ahead.remove(at).read);
@@ -189,11 +200,6 @@ impl Workspace {
             });
             (diff.reading, diff.of) = (Some(read), Some(of.clone()));
             cx.notify();
-        }
-        if Arc::strong_count(&diff.busy) <= AT_ONCE
-            && let Some(due) = diff.due.take()
-        {
-            self.rail_ahead(due);
         }
         let diff = &mut self.side_rail.diff;
         let Some(Ok(((read, rows), took))) = diff.reading.as_ref().map(Receiver::try_recv) else { return };
@@ -205,12 +211,13 @@ impl Workspace {
         }
         diff.reading = None;
         diff.rows = rows.map(|(patch, marks)| (Rc::new(patch), Rc::new(marks)));
-        if let Some((mut wait, asked)) = diff.wait.take() {
-            let rows = diff.rows.as_ref().map_or(0, |(patch, _)| patch.rows.len());
-            let ms = |time: Duration| time.as_millis() as u64;
-            let fields =
-                serde_json::json!({ "ms": ms(asked.elapsed()), "read_ms": ms(took), "ahead": early, "rows": rows });
-            crate::event_log::event("rail_diff", fields);
+        if let Some(mut wait) = diff.wait.take() {
+            if let Some(asked) = diff.asked.take() {
+                let rows = diff.rows.as_ref().map_or(0, |(patch, _)| patch.rows.len());
+                let [ms, read_ms] = [asked.elapsed(), took].map(|time| time.as_millis() as u64);
+                let fields = serde_json::json!({ "ms": ms, "read_ms": read_ms, "ahead": early, "rows": rows });
+                crate::event_log::event("rail_diff", fields);
+            }
             wait.end();
             let mut come = Clock::new(Anim::RailDiff, None, COME);
             come.begin(Instant::now());
@@ -226,8 +233,9 @@ impl Workspace {
     /// File `path`'s diff read before its click; with too many on their way, once one is done.
     fn rail_ahead(&mut self, path: String) {
         let (of, change) = (self.model.rail_reads_of(&path), self.model.rail_change_id());
+        let open = self.model.rail_reads();
         let diff = &mut self.side_rail.diff;
-        let Some(of) = of.filter(|of| diff.of.as_ref() != Some(of)) else { return };
+        let Some(of) = of.filter(|of| open.as_ref() != Some(of)) else { return };
         if diff.ahead.iter().any(|ahead| ahead.of == of && ahead.change == change) {
             return;
         }
@@ -577,7 +585,7 @@ impl Workspace {
             (Read::Reading | Read::Diff { .. }, _) => {
                 let diff = &mut self.side_rail.diff;
                 // Clicked, the next tick asks for it: the file before stays until then.
-                let ms = match diff.wait.as_mut().map(|(wait, _)| wait) {
+                let ms = match diff.wait.as_mut() {
                     None => Some(0.),
                     Some(wait) => wait.frame(window).map(|share| share * WAIT.as_millis() as f32),
                 };

@@ -175,13 +175,16 @@ impl Model {
         tree_of(files).filter_map(at).collect()
     }
 
-    /// The file after the open one not read yet, or with none open the first: most likely the next.
+    /// The file after the open one not read yet, or with none open the first with lines: most likely the next.
     pub fn rail_next(&self) -> Option<&str> {
         let (open, (root, files)) = (self.rail_open(), self.rail_change()?);
         let order = self.rail_order(files).into_iter().map(|at| &files[at]);
         let after = order.skip_while(|file| open.is_some_and(|open| file.path != open.path));
         let mut after = after.skip(usize::from(open.is_some()));
-        after.find(|file| !self.done.contains(&Self::rail_tick(root, file))).map(|file| file.path.as_str())
+        let lines = |file: &File| open.is_some() || !file.binary && file.added + file.removed > 0;
+        after
+            .find(|file| lines(file) && !self.done.contains(&Self::rail_tick(root, file)))
+            .map(|file| file.path.as_str())
     }
 
     fn rail_shown_tick(&self) -> Option<Done> {
@@ -691,6 +694,13 @@ mod tests {
         let paths: Vec<String> = m.rail_change().unwrap().1.iter().map(|file| file.path.clone()).collect();
         let order: Vec<String> = m.rail_order(m.rail_change().unwrap().1).iter().map(|at| paths[*at].clone()).collect();
         assert_eq!(m.rail_next(), Some(order[0].as_str()), "none open: the first");
+        // A picture has no moved code to have ready.
+        let mut picture = m.rail_change().unwrap().1.to_vec();
+        picture.iter_mut().find(|file| file.path == order[0]).unwrap().binary = true;
+        let was = m.rail_change().unwrap().1.to_vec();
+        listed(&mut m, picture);
+        assert_eq!(m.rail_next(), Some(order[1].as_str()));
+        listed(&mut m, was);
         open(&mut m, &order[0]);
         assert_eq!(m.rail_next(), Some(order[1].as_str()));
         step(&mut m, Step::Done { path: order[1].clone(), folder: false });
