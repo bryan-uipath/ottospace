@@ -10,6 +10,7 @@ use crate::city_shell;
 use crate::glance::{Glance, Words};
 use crate::layout::Axis;
 use crate::model::city_card;
+use crate::model::rail_review::Page;
 use crate::model::spaces::Owner;
 use crate::model::{Action, Effect, Model, Origin};
 use crate::runner::{RunnerId, Support};
@@ -531,7 +532,12 @@ impl Model {
 
     /// The main window's tab whose city is drawn behind its panes (`city_behind`): one with
     /// panes, a folder, and a pane that lets the city show (`see_through` under 1).
+    /// None while the side rail's display shows its city: one on screen is enough.
     pub fn behind_tab(&self) -> Option<u32> {
+        self.behind_but_for_rail().filter(|_| !self.rail_city_shown())
+    }
+
+    fn behind_but_for_rail(&self) -> Option<u32> {
         let tree = self.layout.as_ref()?;
         let tab = self.tabs.get(self.active)?.id;
         self.empty_folder(At::Tab(tab))?;
@@ -541,6 +547,11 @@ impl Model {
             return None;
         }
         tree.leaves().into_iter().any(|id| self.see_through(id) < 1.).then_some(tab)
+    }
+
+    /// Whether the side rail's display shows its city, whole or as the files' map, no app's window over it.
+    fn rail_city_shown(&self) -> bool {
+        self.side_rail_code_seen() && matches!(self.rail_page(), Some(Page::City | Page::Files { map: true }))
     }
 
     /// The opacity a pane's kind asks for over a city: a terminal's, an explorer's, a viewer's and a
@@ -1414,7 +1425,8 @@ impl Model {
             At::Pane(id) => panes.contains(id),
             At::Rail => true,
         });
-        let behind = self.behind_tab().map(At::Tab);
+        // A city behind panes too, kept from view by the rail's: back, it is as the user left it.
+        let behind = self.behind_but_for_rail().map(At::Tab);
         for other in self.empty_places().into_iter().chain(behind).filter(|other| *other != at) {
             if self.camera_of(other).as_deref() == Some(key.as_str()) {
                 let shown = self.city_view(other);

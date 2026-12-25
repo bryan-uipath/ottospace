@@ -24250,7 +24250,8 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     };
     let (app, web) = (repo("app"), repo("web"));
     std::fs::write(web.join("src/new.rs"), "made-up\n".repeat(25)).unwrap();
-    let home = user_folder("side-rail-code", &json!({"repos": [app, web], "restore_layout": false}).to_string());
+    let settings = json!({"repos": [app, web], "restore_layout": false, "opacity": 0.85}).to_string();
+    let home = user_folder("side-rail-code", &settings);
     let env = [
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
@@ -24305,6 +24306,14 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     // Hidden, the city gives the files its room; shown again, over the whole display.
     press("side-rail:city-hide");
     review("the city hidden", &|r| r["page"] == "files" && r["open"] == "src/a.rs");
+    // One city on screen: ottospace's own is behind its terminal only now, none being there.
+    let behind = |what: &str| {
+        otto.wait_for(what, |o| {
+            let city = o.call(json!({"cmd": "state"}))["city"].clone();
+            city["behind"].as_array().is_some_and(|panes| !panes.is_empty()).then_some(())
+        })
+    };
+    behind("the city behind the terminal, the rail's hidden");
     press("side-rail:list");
     review("a list", &|r| r["tree"] == false && r["lines"] == 1);
     press("side-rail:done-0");
@@ -24335,6 +24344,7 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     otto.wait_for("the backdrop closed", |o| {
         (o.call(json!({"cmd": "state"}))["side_rail"]["code"] == false).then_some(())
     });
+    behind("the city behind the terminal, the backdrop closed");
 }
 
 /// A pinned app's icon on the rail fills the rail's display with the app's front window, by its bundle
