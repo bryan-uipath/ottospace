@@ -2285,7 +2285,8 @@ fn d_in_the_explorer_opens_a_changed_files_diff_and_c_steps_its_hunks() {
     changed[49] = "made-up SECRET-TWO".into();
     std::fs::write(app.join("src/lib.rs"), changed.join("\n") + "\n").unwrap();
     let app = app.canonicalize().unwrap();
-    let settings = json!({"repos": [&app], "restore_layout": false}).to_string();
+    // A row a line, in a pane too narrow for them.
+    let settings = json!({"repos": [&app], "restore_layout": false, "editor": {"wrap": false}}).to_string();
     let home = user_folder("review-diff", &settings);
     let otto = Otto::launch_with(
         "review-diff",
