@@ -6537,7 +6537,10 @@ fn check_views(m: &Model) -> Result<(), String> {
         let text = serde_json::to_string(&task.file_json()).map_err(|e| e.to_string())?;
         let back: Task =
             serde_json::from_str(&text).map_err(|e| format!("task {} does not read back: {e}", task.id))?;
-        ensure!(back == task.for_file(), "task {} reads back changed", task.id);
+        // A call member's memory is ottospace's own, in no file.
+        let mut kept = task.for_file();
+        kept.board.iter_mut().flat_map(|call| &mut call.members).for_each(|member| member.memory = None);
+        ensure!(back == kept, "task {} reads back changed", task.id);
         ensure!(task.work.len() <= progress::MAX_SESSIONS, "task {} keeps {} sessions", task.id, task.work.len());
     }
     Ok(())
@@ -7041,13 +7044,18 @@ impl Run {
         let transcribe_picker = m.picker.as_ref().is_some_and(|picker| picker.transcribe);
         let filled_before = m.fill_display;
         let (chosen_before, restored_before) = (m.agent.chosen.clone(), m.agent.restored.clone());
-        // The levels kept in the marks' tabs, and for the panes of one still empty.
-        let tab_records = m.marks.list.iter().filter_map(|mark| match &mark.target {
-            crate::marks::Target::Tab(record) => Some(record.held()),
-            _ => None,
-        });
-        let records = tab_records.flatten().chain(m.marks.unfilled.iter().map(|empty| &empty.record));
-        let levels_kept: Vec<Level> = records.filter_map(PaneRecord::kept_level).collect();
+        // The level each marked tab's record keeps, by its mark and its pane there; and each empty
+        // pane's that waits to be filled from one.
+        let mut tab_levels: Vec<(u32, u32, Level)> = Vec::new();
+        for mark in &m.marks.list {
+            if let crate::marks::Target::Tab(record) = &mark.target {
+                let levels = record.held().into_iter().filter_map(|pane| Some((mark.id, pane.id, pane.kept_level()?)));
+                tab_levels.extend(levels);
+            }
+        }
+        let unfilled = m.marks.unfilled.iter();
+        let unfilled_levels: Vec<(PaneId, Level)> =
+            unfilled.filter_map(|empty| Some((empty.pane, empty.record.kept_level()?))).collect();
         let last_before = m.agent.last.clone();
         let slots_before = m.slots.clone();
         // A choice the picker takes: refused, none open, the transcript's, or a second "New window" changes nothing.
@@ -7337,9 +7345,12 @@ impl Run {
             let profile = origin == Origin::User && matches!(action, Action::WebProfile { .. }) && *level == Level::Off;
             // A terminal rebuilt from its record has its level at once: no window is waited for.
             let was = kinds_before.iter().find(|(id, _)| id == pane).map(|(_, kind)| kind);
+            let from_mark = m.marks.list.iter().any(|mark| {
+                mark.panes.iter().any(|(old, id)| id == pane && tab_levels.contains(&(mark.id, *old, *level)))
+            });
             let rebuilt = m.pane(*pane).is_some_and(|p| p.kind == Kind::Terminal)
                 && was != Some(&Kind::Terminal)
-                && (levels_kept.contains(level) || matches!(action, Action::RestoreLayout { .. }));
+                && (from_mark || unfilled_levels.contains(&(*pane, *level)));
             ensure!(
                 !new || users_level || kept || profile || rebuilt,
                 "{origin:?}'s {action:?} picked {level:?} for pane {pane}"
@@ -10887,8 +10898,13 @@ fn code(sent: &Envelope) -> String {
     }
     // So are kept tasks, and a session's work: both are read from files.
     if let Action::RestoreTasks { tasks, floor } = &sent.action {
-        // As their files have them: a call's members are in no other form.
-        let tasks: Vec<_> = tasks.iter().map(crate::tasks::Task::file_json).collect();
+        // As their files have them, a call's members in no other form; their references whole.
+        let written = |task: &crate::tasks::Task| {
+            let mut written = task.file_json();
+            written["refs"] = serde_json::json!(task.refs);
+            written
+        };
+        let tasks: Vec<_> = tasks.iter().map(written).collect();
         let tasks = serde_json::to_string(&tasks).unwrap_or_default();
         return format!("restore_tasks({tasks:?}, {floor}).sent_by(Origin::{:?})", sent.origin);
     }
@@ -11708,8 +11724,8 @@ fn a_marked_tabs_terminal_takes_back_its_level() {
     assert_eq!(run.m.agent.chosen.values().collect::<Vec<_>>(), [&Level::Off]);
 }
 
-/// A call began: its member's memory, kept by ottospace alone, was in the task as its file has it,
-/// so it read back changed (seed 15036).
+/// A call began: its member's memory, kept by ottospace alone, is not in its task's file. The rule
+/// took that for a task that reads back changed (seed 15036).
 #[test]
 fn a_members_memory_is_not_in_its_tasks_file() {
     let tasks = r#"[{"id":53,"title":"x","state":"needs_you","priority":3,"board":{"phase":"filed","members":[{"name":"codex","seat":"making"}]}},{"id":54,"title":"y","state":"needs_you","priority":3}]"#;
@@ -11723,12 +11739,14 @@ fn a_members_memory_is_not_in_its_tasks_file() {
     .unwrap();
 }
 
+fn unbundled(window: u32, title: &str, name: &str) -> Kind {
+    Kind::App { window, title: title.into(), bundle: None, name: name.into() }
+}
+
 /// A client's "in a terminal" went to an agent's pane in a closing workspace: the workspace stayed
 /// closing, but the pane came in front of the tab it was behind (seed 11504).
 #[test]
 fn a_client_shows_no_pane_of_a_closing_workspace() {
-    let app =
-        |window, title: &str, name: &str| Kind::App { window, title: title.into(), bundle: None, name: name.into() };
     let notes = "/Users/me/My Notes";
     let repo =
         |name: &str, path: &str, worktrees| Repo { name: name.into(), path: path.into(), branch: None, worktrees };
@@ -11745,10 +11763,10 @@ fn a_client_shows_no_pane_of_a_closing_workspace() {
     };
     let open = |kind, axis, beside| Action::Open { kind, axis, beside }.sent_by(Origin::User);
     replay(&[
-        open(app(1, "w1", "app"), Axis::Right, None),
+        open(unbundled(1, "w1", "app"), Axis::Right, None),
         Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
-        open(app(2, "general", "Slack"), Axis::Down, Some(1)),
-        open(app(3, "w3", "app"), Axis::Right, None),
+        open(unbundled(2, "general", "Slack"), Axis::Down, Some(1)),
+        open(unbundled(3, "w3", "app"), Axis::Right, None),
         Action::SetRepos { repos: vec![repo("~/", notes, vec![])] }.sent_by(Origin::Socket),
         open(Kind::Empty, Axis::Down, Some(2)),
         Action::OpenRepo { path: notes.into(), axis: Axis::Down }.sent_by(Origin::User),
@@ -11776,8 +11794,6 @@ fn a_client_shows_no_pane_of_a_closing_workspace() {
 /// emptied. Only ottospace reads the files now (seed 11875).
 #[test]
 fn a_client_restores_no_tasks() {
-    let app =
-        |window, title: &str, name: &str| Kind::App { window, title: title.into(), bundle: None, name: name.into() };
     let running = |pane| Running { pane, program: None, background: false };
     let task = Action::TaskAdd {
         title: "x".into(),
@@ -11787,9 +11803,10 @@ fn a_client_restores_no_tasks() {
         assign: Assign::default(),
     };
     replay(&[
-        Action::Open { kind: app(1, "w1", "app"), axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::Open { kind: unbundled(1, "w1", "app"), axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
-        Action::Open { kind: app(2, "general", "Slack"), axis: Axis::Down, beside: Some(1) }.sent_by(Origin::User),
+        Action::Open { kind: unbundled(2, "general", "Slack"), axis: Axis::Down, beside: Some(1) }
+            .sent_by(Origin::User),
         Action::NewTab.sent_by(Origin::User),
         task.sent_by(Origin::User),
         Action::TaskGo { id: None }.sent_by(Origin::User),
@@ -12246,7 +12263,7 @@ fn a_report_page_is_not_marked() {
     let task =
         r#"[{"id":1,"title":"r","state":"done","priority":1,"created":1,"routine":"routine-0","report":"html"}]"#;
     replay(&[
-        restore_tasks(task, 1).sent_by(Origin::Socket),
+        restore_tasks(task, 1).sent_by(Origin::System),
         Action::PageOpen { page: crate::model::web::Page::Report { task: 1 } }.into(),
         Action::MarkAdd { of: MarkOf::Pane(None), name: None, key: Some('a'), uid: "u1".into(), cwds: vec![] }.into(),
     ])
@@ -13012,7 +13029,7 @@ fn seed_513_a_waiting_sessions_row_does_not_change_the_tab() {
 #[test]
 fn seed_633_a_restored_worktree_record_is_checked_before_it_is_added_back() {
     replay(&[
-        restore_tasks("[{\"id\":4294967295,\"title\":\"deploy\",\"state\":\"triaged\",\"priority\":1,\"snoozed_until\":200000000,\"dismissed\":true,\"project\":null,\"repo\":\"/code/canvas\",\"folder\":\"$s\",\"agent\":null,\"paths\":[\"............................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................\",\"/Users/me/My Notes\"],\"resolved\":[\"/code/canvas\"],\"skills\":[\"deploy\",\"$s\"],\"created\":null,\"session\":null,\"title_generated\":true,\"materials\":[\"/etc/passwd\",\"1-w0rdw0rdw0rd/2.json\"],\"refs\":[],\"started_at\":0,\"work\":[{\"runner\":\"claude\",\"session\":\"\\\\ \",\"clock\":{\"ms\":0,\"last\":60000,\"day\":6000,\"day_ms\":0},\"tokens\":[{\"model\":\"claude-opus-5-5\",\"sub\":false,\"input\":18446744073709551615,\"output\":7,\"cached\":30000}],\"context\":null,\"window\":null}]},{\"id\":6,\"title\":\"fix\",\"state\":\"done\",\"priority\":9,\"snoozed_until\":null,\"dismissed\":false,\"project\":null,\"repo\":null,\"made\":{\"repo\":\"/Users/me/My Notes\",\"branch\":\"\u{200b}\\tq\",\"path\":\"/code/app-2/src\",\"asked\":\"/code/app-2/src\",\"root\":\"/w\",\"removed\":true},\"agent\":\"Claude Code\",\"paths\":[],\"resolved\":[],\"skills\":[],\"created\":null,\"session\":null,\"title_generated\":false,\"materials\":[],\"refs\":[],\"started_at\":0,\"finished_at\":1,\"work\":[{\"runner\":\"\u{feff}a\",\"session\":\"@z/p\",\"clock\":{\"ms\":0,\"last\":0,\"day\":60000,\"day_ms\":0},\"tokens\":[{\"model\":\"claude-haiku-5\",\"sub\":false,\"input\":40000,\"output\":18446744073709551615,\"cached\":0}],\"context\":6000,\"window\":null}],\"colour\":3,\"tabs\":[1]},{\"id\":1000000001,\"title\":\"\",\"state\":\"parked\",\"priority\":0,\"snoozed_until\":200000000,\"dismissed\":false,\"project\":\"My Project\",\"repo\":\"\",\"folder\":\"/tmp\",\"agent\":null,\"paths\":[\"@\"],\"resolved\":[\"/code/canvas\",\"/code/canvas\"],\"skills\":[],\"created\":null,\"session\":{\"runner\":\"claude\",\"id\":\"s2\",\"state\":null},\"title_generated\":false,\"materials\":[],\"refs\":[],\"work\":[{\"runner\":\"claude\",\"session\":\"\",\"clock\":{\"ms\":0,\"last\":1,\"day\":0,\"day_ms\":0},\"tokens\":[{\"model\":\"#123a\u{300}\u{301}\u{302}\\t@\",\"sub\":true,\"input\":0,\"output\":0,\"cached\":0},{\"model\":\"claude-haiku-5\",\"sub\":true,\"input\":40000,\"output\":0,\"cached\":0}],\"context\":null,\"window\":null},{\"runner\":\"claude\",\"session\":\"s3\",\"clock\":{\"ms\":6000,\"last\":6000,\"day\":1,\"day_ms\":5999},\"tokens\":[{\"model\":\"gpt-6-astra\",\"sub\":true,\"input\":0,\"output\":7,\"cached\":0},{\"model\":\"not a model\",\"sub\":true,\"input\":1,\"output\":7,\"cached\":0},{\"model\":\"not a model\",\"sub\":false,\"input\":40000,\"output\":7,\"cached\":30000}],\"context\":null,\"window\":null}],\"colour\":7}]", 5).sent_by(Origin::Socket),
+        restore_tasks("[{\"id\":4294967295,\"title\":\"deploy\",\"state\":\"triaged\",\"priority\":1,\"snoozed_until\":200000000,\"dismissed\":true,\"project\":null,\"repo\":\"/code/canvas\",\"folder\":\"$s\",\"agent\":null,\"paths\":[\"............................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................\",\"/Users/me/My Notes\"],\"resolved\":[\"/code/canvas\"],\"skills\":[\"deploy\",\"$s\"],\"created\":null,\"session\":null,\"title_generated\":true,\"materials\":[\"/etc/passwd\",\"1-w0rdw0rdw0rd/2.json\"],\"refs\":[],\"started_at\":0,\"work\":[{\"runner\":\"claude\",\"session\":\"\\\\ \",\"clock\":{\"ms\":0,\"last\":60000,\"day\":6000,\"day_ms\":0},\"tokens\":[{\"model\":\"claude-opus-5-5\",\"sub\":false,\"input\":18446744073709551615,\"output\":7,\"cached\":30000}],\"context\":null,\"window\":null}]},{\"id\":6,\"title\":\"fix\",\"state\":\"done\",\"priority\":9,\"snoozed_until\":null,\"dismissed\":false,\"project\":null,\"repo\":null,\"made\":{\"repo\":\"/Users/me/My Notes\",\"branch\":\"\u{200b}\\tq\",\"path\":\"/code/app-2/src\",\"asked\":\"/code/app-2/src\",\"root\":\"/w\",\"removed\":true},\"agent\":\"Claude Code\",\"paths\":[],\"resolved\":[],\"skills\":[],\"created\":null,\"session\":null,\"title_generated\":false,\"materials\":[],\"refs\":[],\"started_at\":0,\"finished_at\":1,\"work\":[{\"runner\":\"\u{feff}a\",\"session\":\"@z/p\",\"clock\":{\"ms\":0,\"last\":0,\"day\":60000,\"day_ms\":0},\"tokens\":[{\"model\":\"claude-haiku-5\",\"sub\":false,\"input\":40000,\"output\":18446744073709551615,\"cached\":0}],\"context\":6000,\"window\":null}],\"colour\":3,\"tabs\":[1]},{\"id\":1000000001,\"title\":\"\",\"state\":\"parked\",\"priority\":0,\"snoozed_until\":200000000,\"dismissed\":false,\"project\":\"My Project\",\"repo\":\"\",\"folder\":\"/tmp\",\"agent\":null,\"paths\":[\"@\"],\"resolved\":[\"/code/canvas\",\"/code/canvas\"],\"skills\":[],\"created\":null,\"session\":{\"runner\":\"claude\",\"id\":\"s2\",\"state\":null},\"title_generated\":false,\"materials\":[],\"refs\":[],\"work\":[{\"runner\":\"claude\",\"session\":\"\",\"clock\":{\"ms\":0,\"last\":1,\"day\":0,\"day_ms\":0},\"tokens\":[{\"model\":\"#123a\u{300}\u{301}\u{302}\\t@\",\"sub\":true,\"input\":0,\"output\":0,\"cached\":0},{\"model\":\"claude-haiku-5\",\"sub\":true,\"input\":40000,\"output\":0,\"cached\":0}],\"context\":null,\"window\":null},{\"runner\":\"claude\",\"session\":\"s3\",\"clock\":{\"ms\":6000,\"last\":6000,\"day\":1,\"day_ms\":5999},\"tokens\":[{\"model\":\"gpt-6-astra\",\"sub\":true,\"input\":0,\"output\":7,\"cached\":0},{\"model\":\"not a model\",\"sub\":true,\"input\":1,\"output\":7,\"cached\":0},{\"model\":\"not a model\",\"sub\":false,\"input\":40000,\"output\":7,\"cached\":30000}],\"context\":null,\"window\":null}],\"colour\":7}]", 5).sent_by(Origin::System),
         Action::TaskCard { id: 6, ticket: None }.sent_by(Origin::User),
     ])
     .unwrap();
@@ -14642,10 +14659,10 @@ fn seed_26930_a_viewers_count_goes_when_the_sidebar_overlay_takes_the_keyboard()
     .unwrap();
 }
 
-/// A client's restore emptied a workspace whose drawer was folded: clearing the fold showed the
+/// A restore emptied a workspace whose drawer was folded: clearing the fold showed the
 /// fresh start's box. It stays folded, for ⌘⇧R.
 #[test]
-fn seed_47738_a_clients_restore_opens_no_fresh_start_box() {
+fn seed_47738_a_restore_opens_no_fresh_start_box() {
     replay(&[
         Action::OpenCompose { text: "$deploy x >>مرحبا\\/".into() }.into(),
         Action::ComposeSubmit { open: true }.into(),
@@ -14659,7 +14676,7 @@ fn seed_47738_a_clients_restore_opens_no_fresh_start_box() {
         .into(),
         set_features(&[]).into(),
         by(Origin::System, Action::NewTab),
-        by(Origin::Socket, restore_tasks("[]", 0)),
+        by(Origin::System, restore_tasks("[]", 0)),
     ])
     .unwrap();
 }
@@ -15630,7 +15647,7 @@ fn seed_124_the_inspector_hidden_behind_a_conversation_gives_the_keys_back() {
 fn a_users_session_read_reports_no_agents_events() {
     let id = "8f14e45f-ceea-467f-a8d3-0242ac130004";
     replay(&[
-        restore_tasks(&format!("[{{\"id\":1,\"title\":\"fix\",\"state\":\"done\",\"priority\":1,\"folder\":\"/tmp\",\"session\":{{\"runner\":\"claude\",\"id\":\"{id}\",\"state\":null}}}}]"), 1).sent_by(Origin::Socket),
+        restore_tasks(&format!("[{{\"id\":1,\"title\":\"fix\",\"state\":\"done\",\"priority\":1,\"folder\":\"/tmp\",\"session\":{{\"runner\":\"claude\",\"id\":\"{id}\",\"state\":null}}}}]"), 1).sent_by(Origin::System),
         Action::TaskCard { id: 1, ticket: None }.into(),
         Action::SessionRead { runner: "claude".into(), id: id.into(), found: None, past: vec![Said::TurnStarted] }.into(),
     ])
@@ -15738,7 +15755,7 @@ fn seed_959_a_workspace_whose_task_a_restore_drops_goes_with_no_tab() {
         .sent_by(Origin::User),
         Action::CloseTabAsked { index: None, running: vec![Running { pane: 1, program: None, background: false }] }
             .sent_by(Origin::User),
-        restore_tasks("[]", 0).sent_by(Origin::Socket),
+        restore_tasks("[]", 0).sent_by(Origin::System),
     ])
     .unwrap();
 }
