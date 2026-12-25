@@ -425,7 +425,7 @@ fn told_apart(theme: &Theme, tokens: &[Token], ground: u32) -> bool {
 
 /// `colour` where it reads at `least`:1 on every one of `grounds`: itself, else the nearest lightness
 /// that does, its hue kept. None: no lightness does.
-fn readable(colour: u32, grounds: &[u32], least: f32) -> Option<u32> {
+pub(crate) fn readable(colour: u32, grounds: &[u32], least: f32) -> Option<u32> {
     let reads = |c: &u32| grounds.iter().all(|ground| contrast(*c, *ground) >= least);
     if reads(&colour) {
         return Some(colour);

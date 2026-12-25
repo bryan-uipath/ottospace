@@ -1285,6 +1285,10 @@ impl Workspace {
             .gap_2()
             .when(lights.is_none(), |row| row.child(badge))
             .children(self.dial_marker(subject, cx))
+            // Its number, as its ghost cursor says it.
+            .children(subject.task().map(|id| {
+                div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(ottospace_core::tasks::number(id))
+            }))
             .child(
                 div()
                     .id("talk-title")

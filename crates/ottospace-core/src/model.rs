@@ -3883,13 +3883,17 @@ pub enum Action {
     },
     /// The shell's (`ghost_cursor`): `task`'s act number `act` on `pane` was sent at `at`, aimed at
     /// `target` in the pane's points (none: nothing to aim at). It replaces an older one
-    /// (`crate::act`).
+    /// (`crate::act`). `right`: a click of the right button. `typed`: the text it typed or set. `status`: what its agent says it is doing;
+    /// empty: no more, none: as it last said.
     ActStarted {
         pane: PaneId,
         act: u64,
         task: TaskId,
         what: crate::agent_mode::AppUse,
+        right: bool,
         target: Option<Rect>,
+        typed: Option<String>,
+        status: Option<String>,
         at: u64,
     },
     /// The shell's: act number `act` on `pane` landed (`ok`) or failed, at `at`.
@@ -3897,6 +3901,13 @@ pub enum Action {
         pane: PaneId,
         act: u64,
         ok: bool,
+        at: u64,
+    },
+    /// The shell's: `task` still uses `pane` (a wait on it): its ghost cursor stays. `status`: as `ActStarted`'s.
+    ActKept {
+        pane: PaneId,
+        task: TaskId,
+        status: Option<String>,
         at: u64,
     },
     /// The shell hosted `pane`'s window: its process and the folder names under its bundle's
@@ -4679,7 +4690,8 @@ impl Action {
             | Action::TaskBack { .. }
             | Action::WorkBack { .. }
             | Action::ActStarted { .. }
-            | Action::ActEnded { .. } => false,
+            | Action::ActEnded { .. }
+            | Action::ActKept { .. } => false,
             | Action::SetAgents { .. }
             | Action::RecheckModels { .. }
             | Action::ModelsRead { .. }
@@ -5024,7 +5036,7 @@ impl Action {
             | Action::WorkSent { .. }
             | Action::TaskBack { .. }
             | Action::WorkBack { .. } => Some(Feature::Workers),
-            Action::ActStarted { .. } | Action::ActEnded { .. } => Some(Feature::GhostCursor),
+            Action::ActStarted { .. } | Action::ActEnded { .. } | Action::ActKept { .. } => Some(Feature::GhostCursor),
             Action::ReviewSubmit | Action::ReviewDiscard => Some(Feature::PrPost),
             Action::SessionSendDraft { .. } | Action::SessionSendDecide { .. } => Some(Feature::SessionSend),
             Action::RemoteAnswer { .. }
@@ -7359,6 +7371,9 @@ pub struct Model {
     /// Each pane's last act, replayed by the ghost cursor (`ghost_cursor`).
     #[serde(skip)]
     pub acts: std::collections::BTreeMap<PaneId, crate::act::Act>,
+    /// Each open pane's tasks whose cursor has been there: it says hello once.
+    #[serde(skip)]
+    pub(crate) acts_met: std::collections::BTreeSet<(PaneId, TaskId)>,
     #[serde(skip)]
     cookie_import_asks: u64,
     /// The clone on its way, the dialog open or not; and the last clone's id.
@@ -7927,6 +7942,7 @@ impl Default for Model {
             workers_reach: Default::default(),
             runs_here: Vec::new(),
             acts: std::collections::BTreeMap::new(),
+            acts_met: std::collections::BTreeSet::new(),
             cookie_import_asks: 0,
             cloning: None,
             clone_asks: 0,
@@ -8263,7 +8279,9 @@ impl Model {
             }
             Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
             Action::TerminalOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_TERMINAL),
-            Action::ActStarted { .. } | Action::ActEnded { .. } if origin == Origin::Socket => {
+            Action::ActStarted { .. } | Action::ActEnded { .. } | Action::ActKept { .. }
+                if origin == Origin::Socket =>
+            {
                 Some(crate::act::SHELLS_ALONE)
             }
             // What an app is and what its tree did are the shell's: a client's would aim a write
@@ -12755,7 +12773,9 @@ impl Model {
             | Action::WorkSent { .. }
             | Action::TaskBack { .. }
             | Action::WorkBack { .. }) => self.worker_act(action, effects),
-            action @ (Action::ActStarted { .. } | Action::ActEnded { .. }) => self.act_act(action),
+            action @ (Action::ActStarted { .. } | Action::ActEnded { .. } | Action::ActKept { .. }) => {
+                self.act_act(action)
+            }
             // Only the instance that runs routines (it holds their folder) pauses them.
             Action::RoutinesPause { on, now } => {
                 if self.routines.on() && self.routines.pause(on, now.max(self.now)) {
@@ -18837,6 +18857,7 @@ mod tests {
         Action::WorkBack { .. },
         Action::ActStarted { .. },
         Action::ActEnded { .. },
+        Action::ActKept { .. },
         Action::RoutineArmsChanged,
         Action::RoutineVerdict { .. },
         Action::SetCalendar { .. },
@@ -19614,10 +19635,14 @@ mod tests {
                 act: 1,
                 task: 1,
                 what: crate::agent_mode::AppUse::Click,
+                right: false,
                 target: None,
+                typed: None,
+                status: None,
                 at: 0,
             },
             Action::ActEnded { pane: 1, act: 1, ok: true, at: 0 },
+            Action::ActKept { pane: 1, task: 1, status: None, at: 0 },
             Action::RoutineArmsChanged,
             Action::RoutineVerdict { task: 1, text: None, report: None },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
@@ -19879,7 +19904,9 @@ mod tests {
             {
                 Some(crate::agent_mode::SHELLS_ALONE)
             }
-            Action::ActStarted { .. } | Action::ActEnded { .. } if origin == Origin::Socket => {
+            Action::ActStarted { .. } | Action::ActEnded { .. } | Action::ActKept { .. }
+                if origin == Origin::Socket =>
+            {
                 Some(crate::act::SHELLS_ALONE)
             }
             Action::AxFacts { .. } | Action::AxModeChecked { .. } | Action::AxModeFilled { .. }

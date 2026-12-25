@@ -740,6 +740,9 @@ pub enum Request {
         pane: PaneId,
         #[serde(rename = "ref")]
         node: u64,
+        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        #[serde(default)]
+        status: Option<String>,
     },
     /// As `app_press`, the text field `ref`'s value set to `value` (at most 4000 characters): no
     /// focus, no key. Never a password field.
@@ -748,6 +751,9 @@ pub enum Request {
         #[serde(rename = "ref")]
         node: u64,
         value: String,
+        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        #[serde(default)]
+        status: Option<String>,
     },
     /// At See and act, on a web pane, for any task's pass (as `app_read`): a click in the middle of the
     /// node `ref` of the page's tree (`app_read`'s `ref`), scrolled into view first. The reply is
@@ -761,6 +767,9 @@ pub enum Request {
         node: u64,
         #[serde(default)]
         button: ottospace_core::web_steps::Button,
+        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        #[serde(default)]
+        status: Option<String>,
     },
     /// Text typed into the field `ref`, focused first: at most 4000 characters; never a password field.
     /// `replace`: in place of what it holds (empty: cleared).
@@ -771,6 +780,9 @@ pub enum Request {
         text: String,
         #[serde(default)]
         replace: bool,
+        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        #[serde(default)]
+        status: Option<String>,
     },
     /// On a web pane (`web_devtools` flag), each step at its single request's grant: `steps`
     /// (`web_steps::Step`, 1 to 20) in order, each once its target is there, enabled and not
@@ -783,22 +795,34 @@ pub enum Request {
         steps: Vec<ottospace_core::web_steps::Step>,
         #[serde(default)]
         timeout_ms: Option<u64>,
+        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        #[serde(default)]
+        status: Option<String>,
     },
     /// A key pressed in the page: `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, `up`,
     /// `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`.
     WebKey {
         pane: PaneId,
         key: String,
+        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        #[serde(default)]
+        status: Option<String>,
     },
     /// The page scrolled by `dy` points (down positive), at most 5000 either way.
     WebScroll {
         pane: PaneId,
         dy: i32,
+        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        #[serde(default)]
+        status: Option<String>,
     },
     /// The page sent to `url` (`http`, `https`, or a host as the address bar takes it).
     WebGo {
         pane: PaneId,
         url: String,
+        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        #[serde(default)]
+        status: Option<String>,
     },
     /// At See and act, on a web pane (`web_devtools` flag): the page's console errors and warnings,
     /// at most 100, oldest first. The reply is `{"ok":true,"pane":1,"task":2,"captured":{"untrusted":
@@ -940,6 +964,18 @@ pub enum Request {
         name: String,
         #[serde(default)]
         user: bool,
+    },
+    /// For tests (`test_refusal`): an act the caller's task did on `pane` (an `app_fixture` pane,
+    /// which has no window to act on), aimed at `target` (`[x, y, w, h]`), as `app_press` or
+    /// (with `text`) `app_set` tells its ghost cursor. Nothing is pressed.
+    ActFixture {
+        pane: PaneId,
+        target: [f32; 4],
+        /// What `app_set` set.
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        status: Option<String>,
     },
     /// For tests (`test_refusal`): `pane` (an `app_fixture` pane) as an Electron app's, of a
     /// made-up process: its accessibility mode `already` on or not, and its tree filling after a
@@ -1358,6 +1394,9 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
         Request::AppFixture { .. } => Some("app_fixture is for tests (OTTOSPACE_E2E): app panes hold real windows"),
         Request::DesktopFixture { .. } => {
             Some("desktop_fixture is for tests (OTTOSPACE_E2E): only ottospace reads the desktop")
+        }
+        Request::ActFixture { .. } => {
+            Some("act_fixture is for tests (OTTOSPACE_E2E): only ottospace shows an agent's act")
         }
         Request::AxModeFixture { .. } => {
             Some("ax_mode_fixture is for tests (OTTOSPACE_E2E): ottospace reads what an app is itself")
