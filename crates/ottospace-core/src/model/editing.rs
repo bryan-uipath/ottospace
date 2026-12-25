@@ -603,9 +603,7 @@ impl Model {
         let end = doc.buffer.text().len();
         let Some(id) = self.idea_view(path, Axis::Right, false, effects) else { return };
         let Some(view) = self.viewers.get_mut(&id) else { return };
-        if view.caret.is_some() {
-            view.caret = Some(Caret::at(end));
-        }
+        view.caret = Some(Caret::at(end));
         if self.vim {
             view.vim.get_or_insert_default().mode = Mode::Insert;
         }

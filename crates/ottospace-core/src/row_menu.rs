@@ -876,6 +876,14 @@ impl Model {
         self.row_menu = (!open && listed).then_some(RowMenu { row, selected, dots, items });
     }
 
+    /// A name about to be typed takes the keyboard from the conversation, until it is (`rename_closed`).
+    pub(crate) fn name_over_talk(&mut self, effects: &mut Vec<crate::model::Effect>) {
+        if self.mode() == crate::model::Mode::Talk {
+            self.rename_over_talk = self.talk.as_ref().map(|talk| talk.task.clone());
+            self.talk_keys(false, effects);
+        }
+    }
+
     /// The … of the open menu as last drawn. Elsewhere than when it opened (a row above came or
     /// went, the window changed), or not drawn: the menu closes, rather than hang under another row.
     pub(crate) fn row_menu_drawn(&mut self, dots: Option<Rect>) {
@@ -1168,16 +1176,15 @@ impl Model {
             effects.push(crate::model::Effect::CopyText { text });
         }
         // A name typed from the menu takes the keyboard from the new task: its line goes aside,
-        // as for the same act by a click (`beside_box`). Renames only: other items stay as they were.
+        // as for the same act by a click (`beside_box`). A project's name and an idea's page too: other items stay as they were.
         let renames =
             matches!(action, Action::TaskRename { .. } | Action::TabEdit { .. } | Action::WorkbookEdit { .. });
-        if renames && self.beside_box(&action) == Some(true) {
+        let makes = matches!(action, Action::ProjectAdd { add: Add::Project | Add::Area | Add::Idea });
+        if (renames || makes) && self.beside_box(&action) == Some(true) {
             self.put_compose_aside();
         }
-        // So does the conversation, until the name is typed (`rename_closed`).
-        if renames && self.mode() == crate::model::Mode::Talk {
-            self.rename_over_talk = self.talk.as_ref().map(|talk| talk.task.clone());
-            self.talk_keys(false, effects);
+        if renames {
+            self.name_over_talk(effects);
         }
         match action {
             Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, effects),

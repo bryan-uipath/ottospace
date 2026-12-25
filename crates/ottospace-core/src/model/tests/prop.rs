@@ -10782,6 +10782,7 @@ fn code(sent: &Envelope) -> String {
         "Rect",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
+        ("add", "projects::Add"),
         ("when", "crate::later::When"),
         ("outcome", "crate::model::pr_post::Outcome"),
         ("permission", "agents::Permission"),

@@ -8622,6 +8622,10 @@ impl Model {
             | Action::MarkLeave
             | Action::MarkPrefix
             | Action::MarkEdit { .. }
+            // The section closed would end the typing: the rest would go to a terminal.
+            | Action::ToggleSection { .. }
+            | Action::CloseSidebar
+            | Action::ListSection { .. }
                 if matches!(self.mark_input, Some(MarkInput::Project { .. })) =>
             {
                 Some(crate::projects::USERS_ALONE)

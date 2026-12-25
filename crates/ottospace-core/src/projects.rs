@@ -22,7 +22,7 @@ const MAX_USED: usize = 2 * MAX_PROJECTS;
 const MAX_PLACED: usize = 2 * MAX_PROJECTS;
 /// `projects.json`'s largest size read: room for every kept path at its longest.
 pub const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
-/// Why a client's open is refused: the note's path would be in the state.
+/// Why a client's open or make is refused: a project's name and path are the user's.
 pub const USERS_ALONE: &str = "only the user opens or makes a project";
 
 /// A project not placed, not in the week's focus and not used for this long is quiet.
@@ -33,6 +33,8 @@ pub const FOLDERS: [&str; 3] = ["projects", "areas", "resources"];
 /// Where ideas are kept in the notes folder: made at the first one.
 pub const IDEAS: &str = "raw/ideas";
 
+/// Why a new project is not made: tasks go by the name, a project's or an area's.
+pub const NAME_TAKEN: &str = "There is a project or area of that name";
 /// The longest name typed for a new project, in characters.
 const MAX_NAME: usize = 80;
 
@@ -506,6 +508,7 @@ impl crate::model::Model {
             Add::Idea => return effects.push(crate::Effect::IdeaNew),
             Add::Folder => return effects.push(crate::Effect::PickNotesFolder),
         };
+        self.name_over_talk(effects);
         if self.mark_input_may_start() {
             if self.sidebar() != Some(crate::Section::Projects) {
                 self.act(crate::Action::ToggleSection { section: crate::Section::Projects }, effects);
@@ -518,19 +521,20 @@ impl crate::model::Model {
     /// ↵ on the name: the shell makes it. One no folder can have, or taken, stays to fix; an empty one ends it.
     pub(crate) fn project_submit(&mut self, area: bool, title: &str, effects: &mut Vec<crate::Effect>) {
         let title = title.trim().to_string();
-        let name = folder_of(&title);
-        let why = match &name {
-            _ if title.is_empty() => None,
-            None => Some("Start the name with a letter: tasks use it as a tag"),
-            // Tasks go by the name: one for both kinds.
-            Some(name) if self.project_named(name).is_some() => Some("There is a project or area of that name"),
-            Some(_) => None,
+        if title.is_empty() {
+            self.mark_input = None;
+            return;
+        }
+        let Some(name) = folder_of(&title) else {
+            let text = "Start the name with a letter: tasks use it as a tag".into();
+            return effects.push(crate::Effect::Notice { text });
         };
-        if let Some(why) = why {
-            return effects.push(crate::Effect::Notice { text: why.into() });
+        // Tasks go by the name: one for both kinds.
+        if self.project_named(&name).is_some() {
+            return effects.push(crate::Effect::Notice { text: NAME_TAKEN.into() });
         }
         self.mark_input = None;
-        effects.extend(name.map(|name| crate::Effect::ProjectMake { area, name, title }));
+        effects.push(crate::Effect::ProjectMake { area, name, title });
     }
 
     /// The shell made a project: listed, unfolded, and its note open to type in.
@@ -548,9 +552,7 @@ impl crate::model::Model {
         list.truncate(MAX_PROJECTS - 1);
         list.push(project);
         self.projects.turned.remove(&if area { Group::Areas } else { Group::Active });
-        self.projects.open.insert(path.clone());
-        self.projects.use_at(&path, self.now);
-        effects.push(crate::Effect::SaveProjects { kept: self.projects.kept() });
+        self.projects.open.insert(path);
         self.text_open(note, &text, stamp, false, effects);
     }
 
@@ -782,6 +784,47 @@ mod tests {
         m.update(Action::RowMenu { row: MenuOf::ProjectsAdd, dots: None, keys: false });
         m.update(Action::RowMenuChoose { index: Some(1) });
         assert!(matches!(m.mark_input, Some(crate::marks::MarkInput::Project { area: true, .. })));
+        // A client's change of section would end the typing: the rest would go to a terminal.
+        m.update(Action::ToggleSection { section: crate::Section::Tasks }.sent_by(crate::Origin::Socket));
+        m.update(Action::CloseSidebar.sent_by(crate::Origin::Socket));
+        assert!(m.mark_input.is_some() && m.sidebar() == Some(crate::Section::Projects));
+    }
+
+    /// Review: with the keyboard in the new-task box or a conversation, New project did nothing and said nothing.
+    #[test]
+    fn a_new_project_is_named_from_the_box_and_from_a_conversation() {
+        use crate::model::Mode;
+        use crate::row_menu::MenuOf;
+        use crate::{Action, Effect};
+        let mut m = empty_notes();
+        m.update(Action::Open { kind: crate::Kind::Terminal, axis: crate::Axis::Right, beside: None });
+        m.update(Action::ToggleSection { section: crate::Section::Projects });
+        m.update(Action::OpenCompose { text: "half".into() });
+        assert_eq!(m.mode(), Mode::Compose);
+        m.update(Action::RowMenu { row: MenuOf::ProjectsAdd, dots: None, keys: false });
+        m.update(Action::RowMenuChoose { index: Some(0) });
+        assert!(m.mark_input.is_some(), "the box in the way");
+        m.update(Action::MarkCancel);
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!(m.compose_line().map(String::as_str), Some("half"));
+        m.update(Action::CloseCompose);
+        // From a conversation: Esc gives the keyboard back to it, and a note made takes it.
+        let task = m.tasks.add("try".into(), 1, crate::tasks::State::Running);
+        (m.talk, m.agents) = {
+            let of = crate::talk::Subject::Task(task);
+            (Some(crate::talk::Talk { task: of.clone(), open: true, keys: true }), vec![of])
+        };
+        assert_eq!(m.mode(), Mode::Talk);
+        m.update(Action::ProjectAdd { add: Add::Project });
+        assert_eq!(m.field().map(|(of, _)| of), Some("project"));
+        m.update(Action::MarkCancel);
+        assert_eq!(m.mode(), Mode::Talk);
+        m.update(Action::ProjectAdd { add: Add::Project });
+        assert!(name_it(&mut m, "Atlas").iter().any(|e| matches!(e, Effect::ProjectMake { .. })));
+        let made =
+            Project { note: Some("/n/projects/atlas/README.md".into()), ..project("/n/projects/atlas", "Atlas", 1) };
+        m.update(Action::ProjectMade { area: false, project: made, stamp: Some([1, 0, 1]) });
+        assert_eq!((m.mode(), m.viewers.contains_key(&m.focused.unwrap())), (Mode::Normal, true));
     }
 
     #[test]

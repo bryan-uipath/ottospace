@@ -9147,20 +9147,32 @@ impl Workspace {
             self.error = Some(ottospace_core::settings::USERS_ALONE.into());
             return;
         }
+        self.pick_folder("Add", window, cx, |this, path, window, cx| {
+            this.add_repo(&path, Origin::User, window, cx);
+            cx.notify();
+        });
+    }
+
+    /// The system's folder picker, its button saying `prompt`; `then` with the one chosen. A test run only
+    /// counts the ask.
+    pub(crate) fn pick_folder(
+        &mut self,
+        prompt: &'static str,
+        window: &Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, PathBuf, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         if std::env::var_os("OTTOSPACE_E2E").is_some() {
             self.folder_picks += 1;
             return;
         }
         let options =
-            gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Add".into()) };
+            gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(prompt.into()) };
         let chosen = cx.prompt_for_paths(options);
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = chosen.await else { return };
-            let Some(path) = paths.first() else { return };
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.add_repo(path, Origin::User, window, cx);
-                cx.notify();
-            });
+            let Some(path) = paths.into_iter().next() else { return };
+            let _ = this.update_in(cx, |this, window, cx| then(this, path, window, cx));
         })
         .detach();
     }
