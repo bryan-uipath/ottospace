@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ottospace · Editor: several cursors (mockup)</title>
+<style>
+  :root { --bg:#111114; --raised:#18181b; --sel:#27272a; --border2:#3f3f46; --text:#fafafa; --muted:#9f9fa9; --dim:#5c5c66;
+    --primary:#00b8db; --pink:#e5488f; --visual:#a78bfa; --mono:"SF Mono",ui-monospace,Menlo,monospace; --ui:-apple-system,"SF Pro Text",system-ui,sans-serif; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#000; color:var(--text); font:13px/20px var(--ui); }
+  .page { max-width:1180px; margin:0 auto; padding:24px; }
+  h1 { font-size:18px; margin:0 0 4px; } p { color:var(--muted); margin:0 0 14px; }
+  kbd { font:11px var(--mono); background:var(--sel); border-radius:3px; padding:1px 5px; }
+  .cols { display:grid; grid-template-columns:minmax(0,1fr) 290px; gap:16px; align-items:start; }
+  .win { border:1px solid var(--border2); border-radius:10px; overflow:hidden; background:var(--bg); outline:none; position:relative; }
+  .bar { height:32px; padding:0 12px; display:flex; align-items:center; gap:12px; background:var(--raised); color:var(--muted); font-size:12px; white-space:nowrap; }
+  .bar b { color:var(--text); font-weight:500; } .sp { flex:1; }
+  .mode { color:#fff; background:var(--dim); border-radius:3px; padding:0 6px; font-size:11px; line-height:16px; font-weight:600; }
+  .doc { height:440px; overflow:auto; padding:6px 0; position:relative; user-select:none; -webkit-user-select:none; cursor:text; }
+  .ln { height:20px; display:flex; font:12.5px/20px var(--mono); white-space:pre; }
+  .no { width:46px; padding-right:8px; margin-right:12px; text-align:right; color:var(--dim); flex:none; border-right:1px solid #26262c; }
+  .ln.on .no { color:var(--text); }
+  .tx { position:relative; flex:1; } .tx i { font-style:normal; }
+  .s { background:#0c3a44; } .c { background:var(--primary); color:#000; } .c.main { background:var(--text); }
+  .bar-c { box-shadow:-2px 0 0 var(--primary); } .bar-c.main { box-shadow:-2px 0 0 var(--text); }
+  .same { box-shadow:inset 0 -2px 0 #00b8db88; }
+  .ticks { position:absolute; right:2px; top:32px; bottom:32px; width:5px; pointer-events:none; }
+  .ticks u { position:absolute; right:0; width:5px; height:2px; background:var(--primary); }
+  .side table { width:100%; border-collapse:collapse; font-size:12px; margin-bottom:16px; }
+  .side td { padding:3px 0; color:var(--muted); vertical-align:top; } .side td:first-child { width:96px; white-space:nowrap; }
+  .side h2 { font-size:12px; margin:0 0 4px; }
+  .try { cursor:pointer; color:var(--primary); margin-right:12px; }
+  @media (max-width:900px) { .cols { grid-template-columns:minmax(0,1fr); } .page { padding:12px; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Several cursors</h1>
+  <p>Click the editor, then use the keys or the mouse. Made-up code.
+    <span class="try" data-k="next">Show: next matches</span><span class="try" data-k="column">Show: a column</span><span class="try" data-k="block">Show: ⌃V block</span></p>
+  <div class="cols">
+    <div class="win" tabindex="0" id="win">
+      <div class="bar"><b>src/tides.rs</b><span class="sp"></span><span id="undo"></span></div>
+      <div class="doc" id="doc"></div>
+      <div class="ticks" id="ticks"></div>
+      <div class="bar"><span id="foot"></span><span class="sp"></span><span id="many"></span><span class="mode" id="mode"></span></div>
+    </div>
+    <div class="side">
+      <h2>Make them</h2>
+      <table>
+        <tr><td>⌥ click</td><td>one more cursor there; on one, it goes</td></tr>
+        <tr><td>⌥ drag</td><td>a column: one a line</td></tr>
+        <tr><td><kbd>⌃N</kbd></td><td>the word here; again, its next place too</td></tr>
+        <tr><td><kbd>⌃X</kbd></td><td>not this one: on to the next</td></tr>
+        <tr><td><kbd>⌥⇧↓</kbd> <kbd>⌥⇧↑</kbd></td><td>one more on the line below, above</td></tr>
+        <tr><td><kbd>⌃V</kbd></td><td>vim's block; <kbd>I</kbd> <kbd>A</kbd> <kbd>c</kbd> <kbd>d</kbd> on it</td></tr>
+      </table>
+      <h2>Use them</h2>
+      <table>
+        <tr><td>every key</td><td>at each: <kbd>w</kbd> <kbd>b</kbd> <kbd>0</kbd> <kbd>$</kbd>, <kbd>i</kbd> <kbd>a</kbd> <kbd>I</kbd> <kbd>A</kbd>, <kbd>x</kbd> <kbd>c</kbd> <kbd>d</kbd>, <kbd>v</kbd></td></tr>
+        <tr><td><kbd>u</kbd></td><td>one step takes back all of them</td></tr>
+        <tr><td><kbd>esc</kbd></td><td>Insert, Normal, then one cursor (the white one)</td></tr>
+        <tr><td>a click</td><td>one cursor again</td></tr>
+      </table>
+      <h2>See them</h2>
+      <table>
+        <tr><td>white, cyan</td><td>the last made, and the rest</td></tr>
+        <tr><td>underlined</td><td>where ⌃N can go next</td></tr>
+        <tr><td>the edge</td><td>a tick for each, off the view too</td></tr>
+        <tr><td>the foot</td><td>how many</td></tr>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+let L = `/// A made-up tide table.
+pub struct Tide {
+    pub at: u32,
+    pub metres: f32,
+    pub harbour: String,
+}
+
+pub fn highest(tides: &[Tide]) -> Option<&Tide> {
+    let mut best = tides.first()?;
+    for tide in tides {
+        if tide.metres > best.metres {
+            best = tide;
+        }
+    }
+    Some(best)
+}
+
+pub fn lowest(tides: &[Tide]) -> Option<&Tide> {
+    let mut best = tides.first()?;
+    for tide in tides {
+        if tide.metres < best.metres {
+            best = tide;
+        }
+    }
+    Some(best)
+}
+
+pub fn named(harbour: &str) -> bool {
+    match harbour {
+        "north" => true,
+        "south" => true,
+        "east" => false,
+        "west" => false,
+        _ => false,
+    }
+}`.split("\n");
+// A cursor: anchor and head, each [line, column]. The last is the main one.
+let C = [{a:[8,12],h:[8,12]}], mode = "NORMAL", undo = [], word = null, wait = "";
+const $ = id => document.getElementById(id), doc = $("doc"), win = $("win");
+const cmp = (p,q) => p[0]-q[0] || p[1]-q[1];
+const ends = c => cmp(c.a,c.h) <= 0 ? [c.a,c.h] : [c.h,c.a];
+const at = (l,k) => ({a:[l,k],h:[l,k]});
+const vis = () => mode === "VISUAL" || mode === "V-BLOCK";
+const clamp = p => [p[0], Math.max(0, Math.min(p[1], L[p[0]].length - (mode === "INSERT" || !L[p[0]].length ? 0 : 1)))];
+function settle() {
+  C = C.map(c => ({...c, a:clamp(vis()||c.keep ? c.a : c.h), h:clamp(c.h)}));
+  // Two that meet are one.
+  C = C.filter((c,i) => !C.slice(i+1).some(d => { const [s,e]=ends(c),[t,f]=ends(d); return cmp(s,f) <= 0 && cmp(t,e) <= 0; }));
+}
+const esc = s => s.replace(/[&<>]/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[m]));
+function draw(follow) {
+  settle();
+  const main = C[C.length-1];
+  doc.innerHTML = L.map((t,l) => {
+    let out = "";
+    for (let k = 0; k <= t.length; k++) {
+      const cls = [];
+      C.forEach(c => {
+        const [s,e] = ends(c);
+        if (vis() && cmp(s,[l,k]) <= 0 && cmp([l,k],e) <= 0 && k < t.length) cls.push("s");
+        if (c.h[0]===l && c.h[1]===k) cls.push(mode==="INSERT" ? "bar-c" : "c", c===main ? "main" : "");
+      });
+      if (word) for (let i = -1; (i = t.indexOf(word,i+1)) >= 0;) if (k>=i && k<i+word.length && whole(t,i)) cls.push("same");
+      if (k < t.length || cls.length) out += `<i class="${cls.join(" ")}">${esc(t[k] || " ")}</i>`;
+    }
+    return `<div class="ln${C.some(c=>c.h[0]===l)?" on":""}"><span class="no">${l+1}</span><span class="tx">${out}</span></div>`;
+  }).join("");
+  $("mode").textContent = mode;
+  $("mode").style.background = {NORMAL:"#5c5c66",INSERT:"#0891b2"}[mode] || "#7c5cd6";
+  $("many").textContent = C.length > 1 ? `${C.length} cursors` : "";
+  $("foot").textContent = C.length > 1 && mode === "NORMAL" ? "esc  one cursor" : "";
+  $("undo").textContent = undo.length ? `${undo.length} to undo` : "";
+  $("ticks").innerHTML = C.length > 1 ? C.map(c => `<u style="top:${c.h[0]/L.length*100}%"></u>`).join("") : "";
+  if (follow) {
+    const y = main.h[0]*20+6;
+    if (y < doc.scrollTop+40 || y > doc.scrollTop+doc.clientHeight-60) doc.scrollTo({top:y-doc.clientHeight/2, behavior:"smooth"});
+  }
+}
+const W = /\w/;
+const whole = (t,i) => !W.test(t[i-1]||" ") && !W.test(t[i+word.length]||" ");
+const save = () => undo.push(JSON.stringify([L,C.map(c=>({a:c.a,h:c.h}))]));
+// Each cursor's edit, the last in the text first; those after it on the line, or below, move.
+function edit(f) {
+  [...C].sort((p,q) => cmp(ends(q)[0],ends(p)[0])).forEach(c => {
+    const [from,to,text] = f(c), rest = text.split("\n");
+    const head = L[from[0]].slice(0,from[1]), tail = L[to[0]].slice(to[1]);
+    const put = (head+text+tail).split("\n"); L.splice(from[0], to[0]-from[0]+1, ...put);
+    const end = rest.length > 1 ? [from[0]+rest.length-1, rest.at(-1).length] : [from[0], from[1]+text.length];
+    const dl = end[0]-to[0], dk = end[1]-to[1];
+    C.forEach(d => { if (d!==c) for (const p of [d.a,d.h]) if (cmp(p,to) >= 0) { if (p[0]===to[0]) p[1]+=dk; p[0]+=dl; } });
+    c.a = [...end]; c.h = [...end];
+  });
+}
+const kind = ch => ch===undefined || /\s/.test(ch) ? 0 : W.test(ch) ? 1 : 2;
+function move(c,k) {
+  let [l,x] = c.h, t = L[l];
+  if (k==="h"||k==="ArrowLeft") x--; else if (k==="l"||k==="ArrowRight") x++;
+  else if (k==="j"||k==="ArrowDown") l=Math.min(l+1,L.length-1); else if (k==="k"||k==="ArrowUp") l=Math.max(l-1,0);
+  else if (k==="0") x=0; else if (k==="$") x=t.length; else if (k==="^") x=t.search(/\S|$/);
+  else if (k==="w") { const w=kind(t[x]); while (x<t.length && w && kind(t[x])===w) x++; while (x<t.length && !kind(t[x])) x++; if (x>=t.length && l<L.length-1) { l++; x=L[l].search(/\S|$/); } }
+  else if (k==="e") { x++; while (x<t.length && !kind(t[x])) x++; while (x+1<t.length && kind(t[x+1])===kind(t[x])) x++; }
+  else if (k==="b") { x--; while (x>0 && !kind(t[x])) x--; while (x>0 && kind(t[x-1])===kind(t[x])) x--; }
+  else return false;
+  c.h=[l,Math.max(0,x)]; if (!vis()) c.a=[...c.h];
+  return true;
+}
+function here(c) { const t=L[c.h[0]]; let x=c.h[1], y=x; if (!W.test(t[x]||"")) return null; while (x>0 && W.test(t[x-1])) x--; while (y+1<t.length && W.test(t[y+1])) y++; return [x,y]; }
+function next(skip) {
+  const m = C.at(-1);
+  if (!word || !vis()) { const w=here(m); if (!w) return; word=L[m.h[0]].slice(w[0],w[1]+1); mode="VISUAL"; C.forEach(c => { const v=here(c); if (v) { c.a=[c.h[0],v[0]]; c.h=[c.h[0],v[1]]; } }); return; }
+  const all=[]; L.forEach((t,l) => { for (let i=-1; (i=t.indexOf(word,i+1))>=0;) if (whole(t,i)) all.push([l,i]); });
+  const s=ends(m)[0], free=p => !C.some(c => cmp(ends(c)[0],p)===0);
+  const to = all.find(p => cmp(p,s)>0 && free(p)) || all.find(free);
+  if (skip) { if (!to) return; C.pop(); }
+  if (to) C.push({a:[...to],h:[to[0],to[1]+word.length-1]});
+}
+let block = null;
+function column(p,q) { const [t,b]=[Math.min(p[0],q[0]),Math.max(p[0],q[0])], out=[]; for (let l=t;l<=b;l++) if (L[l].length>=Math.min(p[1],q[1])) out.push({a:[l,p[1]],h:[l,q[1]]}); return q[0]<p[0] ? out.reverse() : out; }
+function key(e) {
+  const k=e.key, one=C.length===1;
+  if (e.metaKey || ["Shift","Alt","Control","Meta"].includes(k)) return;
+  if (e.altKey && e.shiftKey && /Arrow(Up|Down)/.test(k)) { const d=k==="ArrowDown"?1:-1, m=C.at(-1), l=m.h[0]+d; if (L[l]!==undefined) C.push(at(l,m.h[1])); return done(e); }
+  if (mode==="INSERT") {
+    if (k==="Escape") { mode="NORMAL"; C.forEach(c => { c.h=[c.h[0],Math.max(0,c.h[1]-1)]; }); }
+    else if (k==="Backspace") edit(c => c.h[1] ? [[c.h[0],c.h[1]-1],c.h,""] : [c.h,c.h,""]);
+    else if (k==="Enter") edit(c => [c.h,c.h,"\n"+L[c.h[0]].match(/^\s*/)[0]]);
+    else if (k.startsWith("Arrow")) C.forEach(c => move(c,k));
+    else if (k.length===1 && !e.ctrlKey) edit(c => [c.h,c.h,k]); else return;
+    return done(e);
+  }
+  if (e.ctrlKey) {
+    if (k==="n") next(false); else if (k==="x" && word) next(true);
+    else if (k==="v") { const m=C.at(-1); C=[m]; mode="V-BLOCK"; block=[[...m.h],[...m.h]]; m.a=[...m.h]; word=null; }
+    else return;
+    return done(e);
+  }
+  if (wait==="d" || wait==="c") {
+    const op=wait; wait="";
+    if (k==="w"||k==="e"||k==="b"||k==="$") { save(); C.forEach(c => { c.a=[...c.h]; const was=mode; mode="VISUAL"; move(c, op==="c"&&k==="w"?"e":k); mode=was; if (c.h[0]!==c.a[0]) c.h=[c.a[0],L[c.a[0]].length]; });
+      const inc = k==="e"||(op==="c"&&k==="w"); edit(c => { const [s,t]=ends(c); return [s,[t[0],Math.min(L[t[0]].length,t[1]+(inc?1:0))],""]; }); if (op==="c") mode="INSERT"; }
+    return done(e);
+  }
+  if (k==="Escape") { if (vis()) { mode="NORMAL"; block=null; } else if (word) word=null, C=[C.at(-1)]; else C=[C.at(-1)]; if (mode==="NORMAL" && one) word=null; }
+  else if (k==="u") { const s=undo.pop(); if (s) [L,C]=JSON.parse(s); mode="NORMAL"; word=null; }
+  else if (mode==="V-BLOCK" && block && "hjkl0$web".includes(k)) { const c={a:block[0],h:block[1]}; move(c,k); block[1]=c.h; C=column(block[0],block[1]); }
+  else if (vis() && "cdxIA".includes(k)) {
+    save();
+    if (k==="I"||k==="A") C.forEach(c => { const [s,t]=ends(c); c.h = k==="I" ? [...s] : [t[0],Math.min(L[t[0]].length,t[1]+1)]; c.a=[...c.h]; });
+    else edit(c => { const [s,t]=ends(c); return [s,[t[0],Math.min(L[t[0]].length,t[1]+1)],""]; });
+    mode = k==="d"||k==="x" ? "NORMAL" : "INSERT"; block=null; word=null;
+  }
+  else if ("iaIA".includes(k) && k.length===1) { save(); mode="INSERT"; word=null; C.forEach(c => { const t=L[c.h[0]]; c.h=[c.h[0], k==="i"?c.h[1]:k==="a"?Math.min(t.length,c.h[1]+1):k==="I"?t.search(/\S|$/):t.length]; c.a=[...c.h]; }); }
+  else if (k==="x") { save(); edit(c => [c.h,[c.h[0],Math.min(L[c.h[0]].length,c.h[1]+1)],""]); }
+  else if (k==="d"||k==="c") wait=k;
+  else if (k==="v") { mode = mode==="VISUAL" ? "NORMAL" : "VISUAL"; }
+  else if (!C.map(c => move(c,k)).some(Boolean)) return;
+  done(e);
+}
+function done(e) { e && e.preventDefault && e.preventDefault(); draw(true); }
+win.addEventListener("keydown", key);
+let cw = 0;
+function point(e) {
+  if (!cw) { const p=document.createElement("span"); p.style.cssText="font:12.5px/20px var(--mono);position:absolute;visibility:hidden"; p.textContent="0".repeat(100); doc.append(p); cw=p.getBoundingClientRect().width/100; }
+  const r=doc.getBoundingClientRect();
+  const l=Math.max(0,Math.min(L.length-1,Math.floor((e.clientY-r.top+doc.scrollTop-6)/20)));
+  return [l, Math.max(0,Math.floor((e.clientX-r.left-58)/cw+.2))];
+}
+let from=null, had=null;
+doc.addEventListener("mousedown", e => {
+  const p=point(e), q=[p[0],Math.min(p[1],Math.max(0,L[p[0]].length-(mode==="INSERT"?0:1)))];
+  if (vis()) mode="NORMAL"; word=null; block=null;
+  if (e.altKey) {
+    from=p; had=C.map(c=>({a:[...c.h],h:[...c.h]}));
+    const on=C.findIndex(c => cmp(c.h,q)===0);
+    if (on>=0 && C.length>1) C.splice(on,1); else C.push(at(...q));
+  } else C=[at(...q)];
+  draw(); win.focus({preventScroll:true}); e.preventDefault();
+});
+addEventListener("mousemove", e => {
+  if (!from) return;
+  const p=point(e); if (p[0]===from[0] && p[1]===from[1]) return;
+  if (p[1]!==from[1]) mode="VISUAL"; else if (vis()) mode="NORMAL";
+  C=column(from,p); draw();
+});
+addEventListener("mouseup", () => { from=null; });
+const press = s => s.split(" ").forEach(k => key({key:k.replace(/^\^/,""), ctrlKey:k[0]==="^"&&k.length>1, preventDefault(){}}));
+const first = JSON.stringify(L);
+document.querySelectorAll(".try").forEach(b => b.onclick = () => {
+  L=JSON.parse(first); mode="NORMAL"; word=null; block=null; undo=[]; wait="";
+  if (b.dataset.k==="next") { C=[at(8,12)]; press("^n ^n ^n ^n"); }
+  if (b.dataset.k==="column") { C=column([29,8],[32,8]); draw(); }
+  if (b.dataset.k==="block") { C=[at(2,4)]; press("^v j j l l"); }
+  draw(true); win.focus({preventScroll:true});
+});
+draw();
+</script>
+</body>
+</html>
