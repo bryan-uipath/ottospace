@@ -1,6 +1,8 @@
 //! The colours views draw with: a token's value in the theme, or a colour that has no token
 //! (a terminal cell's, a city roof's). Design: `docs/ai/theming.md`.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 use ottospace_core::review::Status;
@@ -73,8 +75,28 @@ pub(crate) fn change(status: Status) -> u32 {
     }
 }
 
-/// The colours of what stays dark under a light theme, ours then: the code city, whose lights are made
-/// for a dark ground (`docs/ai/theming.md`, slice 10), and the Curtain.
+/// `hex`, picked for the code city on a dark ground, as this theme's city has it: as it is in a dark one,
+/// turned in a light one (`palette::by_day`), where the changes layer's are the theme's (`change`).
+pub(crate) fn by_day(hex: u32) -> u32 {
+    // Kept for the theme in use: a city has 100,000 boxes and few colours.
+    thread_local!(static KEPT: RefCell<(usize, HashMap<u32, u32>)> = Default::default());
+    KEPT.with_borrow_mut(|(of, kept)| {
+        if *of != id() {
+            (*of, *kept) = (id(), HashMap::new());
+        }
+        *kept.entry(hex).or_insert_with(|| {
+            let status = [Status::Added, Status::Modified, Status::Removed].into_iter().find(|s| s.colour() == hex);
+            match status {
+                _ if !theme().is_light() => hex,
+                Some(status) => change(status),
+                None => ottospace_core::palette::by_day(hex, self::hex(theme::BACKGROUND)),
+            }
+        })
+    })
+}
+
+/// The colours of what is made for a dark ground, ours under a light theme: the Curtain, which stays dark,
+/// and the code city's boxes, which `by_day` then turns.
 pub(crate) mod on_dark {
     use super::{Ink, Theme, Token};
 
@@ -103,7 +125,6 @@ mod tests {
         ("calendar.rs", 1),
         ("changes.rs", 1),
         ("city.rs", 3),
-        ("city/roof.rs", 2),
         ("city_gpu.rs", 22),
         ("curtain.rs", 6),
         ("field.rs", 1),

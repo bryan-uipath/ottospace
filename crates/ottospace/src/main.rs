@@ -2332,6 +2332,7 @@ impl Workspace {
                 }
             });
         }
+        model.update(Action::SystemLook { light: themes::system_light() }.sent_by(Origin::System));
         // What `settings.json` says at start: what is wrong in it stays in the toast until mended.
         let settings_read = config::settings_stamp();
         if let Some(text) = config::get().home.as_ref().map(|_| config::settings_text().unwrap_or_default()) {
@@ -2913,13 +2914,16 @@ impl Workspace {
         let loses = if origin == Origin::User { self.model.quit_loses() } else { Vec::new() };
         let agrees = origin == Origin::User && matches!(action, Action::QuitConfirm);
         let rewrapped = matches!(action, Action::ViewerWraps { .. });
+        if matches!(action, Action::ViewerText { .. }) {
+            self.reread();
+        }
         let mut effects = self.model.update(action.sent_by(origin));
         self.sync_draft();
-        // A message's long lines broken again as it is typed, before they are drawn.
-        let again = self.draft_wraps(cx);
-        if again.is_some() || rewrapped {
-            effects.extend(again.map(|wraps| self.model.update(wraps.sent_by(Origin::System))).unwrap_or_default());
-            self.draft_wrapped(&effects);
+        // Long lines broken again as they are typed, before they are drawn.
+        let again = self.wraps_due(window, cx);
+        if !again.is_empty() || rewrapped {
+            effects.extend(again.into_iter().flat_map(|wraps| self.model.update(wraps.sent_by(Origin::System))));
+            self.wrapped(&effects);
         }
         // A yes to the quit question lets go of the unsaved text it named, no other.
         if effects.contains(&Effect::Quit) {
@@ -3272,6 +3276,10 @@ impl Workspace {
                         Err(why) => self.broke(format!("{}{why}", Self::NOT_WRITTEN)),
                     }
                 }
+                Effect::SaveTheme { theme, light } => match config::save_theme(theme, *light) {
+                    Ok(()) => self.read_settings_now(true, window, cx),
+                    Err(why) => self.broke(format!("{}{why}", Self::NOT_WRITTEN)),
+                },
                 Effect::SaveWorkersInterfaces { interfaces } => {
                     if let Err(why) = config::save_workers_interfaces(interfaces) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -3813,8 +3821,12 @@ impl Workspace {
     }
 
     /// Reads `settings.json` again once a change to it has held for one look: a file an editor
-    /// is still writing, or has briefly renamed away, is not read.
+    /// is still writing, or has briefly renamed away, is not read. macOS's light or dark too.
     fn watch_settings(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let light = themes::system_light();
+        if light != self.model.system_light() {
+            self.dispatch(Action::SystemLook { light }, Origin::System, window, cx);
+        }
         let now = config::settings_stamp();
         let held = now == self.settings_looked;
         self.settings_looked = now;
@@ -7620,7 +7632,8 @@ impl Workspace {
             self.sneak_key(event, window, cx);
             return;
         }
-        if self.model.mark_input.is_some() {
+        // A comment typed in the editor: its keys are the editor's, below.
+        if self.model.mark_input.is_some() && !self.model.editor_keys() {
             self.mark_key(event, window, cx);
             return;
         }
@@ -12003,6 +12016,7 @@ Open the conversation (⌘⇧R)"
                 Some(MarkInput::SetKey { .. }) => ("LETTER", "a letter for the mark · ⌫ for none · esc cancels"),
                 Some(MarkInput::Worktree { .. }) => ("", "↵ add · esc cancels"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
+                Some(MarkInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),
                 Some(MarkInput::Comment { .. }) => ("COMMENT", "↵ keep · ⇥ who sees it · esc cancels"),
                 _ => ("GO TO", "a mark's letter · esc cancels"),
             },

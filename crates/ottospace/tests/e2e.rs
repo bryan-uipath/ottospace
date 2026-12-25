@@ -26242,7 +26242,7 @@ fn ctrl_g_edits_the_new_task_line_in_the_editor() {
     otto.user_key(&long);
     let view = |o: &Otto| state(o)["viewers"][DRAFT].clone();
     let caret = otto.wait_for("the wrapped line's end", |o| {
-        let (rows, view) = (state(o)["state"]["viewers"][DRAFT]["insets"][0]["rows"].as_u64()?, view(o));
+        let (rows, view) = (state(o)["state"]["viewers"][DRAFT]["wraps"].as_u64()?, view(o));
         let (caret, lines) = (rect_opt(&view["caret_rect"])?, rect_opt(&view["lines_rect"])?);
         (rows >= 2 && caret[0] < lines[0] + lines[2] && caret[1] >= lines[1] + 18. * (rows as f64 + 1.))
             .then_some(caret)
@@ -29039,7 +29039,8 @@ fn a_viewers_caret_glides_and_the_view_follows_it_down_and_sideways() {
         .collect();
     std::fs::write(&file, &text).unwrap();
     for calm in [false, true] {
-        let mut env = vec![];
+        let home = unwrapped(if calm { "viewer-glide-calm" } else { "viewer-glide" });
+        let mut env = vec![("OTTOSPACE_HOME", home.to_str().unwrap())];
         env.extend(calm.then_some(("OTTOSPACE_REDUCE_MOTION", "1")));
         let otto = Otto::launch_with(if calm { "viewer-glide-calm" } else { "viewer-glide" }, &env);
         otto.call(json!({"cmd": "split"}));
@@ -29090,6 +29091,11 @@ fn a_viewers_caret_glides_and_the_view_follows_it_down_and_sideways() {
 /// its lines are drawn.
 fn editor_viewer(name: &str, file: &Path, lines: u64, calm: bool) -> (Otto, [f64; 4]) {
     editor_viewer_with(name, file, lines, if calm { &[("OTTOSPACE_REDUCE_MOTION", "1")] } else { &[] })
+}
+
+/// A home whose settings keep a long line on one row (`editor.wrap`), scrolled sideways.
+fn unwrapped(name: &str) -> PathBuf {
+    user_folder(name, r#"{"restore_layout": false, "editor": {"wrap": false}}"#)
 }
 
 /// `editor_viewer` with more of the instance's environment (`OTTOSPACE_HOME`).
@@ -29702,7 +29708,25 @@ fn a_viewers_comment_thread_is_answered_folded_and_closed() {
     let small = rows(&otto.user_key("r"));
     otto.user_key("ctrl-g");
     let tall = otto.wait_for("a bigger field", |o| rows(&look(o)).filter(|n| Some(*n) > small.map(|n| n + 5)));
-    otto.user_key("ctrl-g");
+    // Its words typed in the editor there, with vim's keys, and back in the field.
+    let reply = otto.user_key("i w r o n g escape c i w b i g escape");
+    assert_eq!((&reply["editor"]["target"], &reply["editor"]["keys"]), (&json!("comment"), &json!(true)));
+    let [lines, field] = ["2", DRAFT].map(|id| rect(&reply["viewers"][id]["lines_rect"]));
+    assert!(within(field, lines), "in the file's view: {field:?} in {lines:?}");
+    // ⌘↵ sends nothing from it.
+    assert_eq!(otto.user_key("cmd-enter")["editor"]["keys"], true);
+    // The wheel over it scrolls it, not the file under it.
+    let (x, y) = (field[0] + field[2] / 2., field[1] + field[3] / 2.);
+    let top = view(&reply, 2)["top"].clone();
+    let wheel =
+        json!({"cmd": "mouse", "action": "wheel", "x": x, "y": y, "dx": 0, "dy": -90, "precise": true, "as": "user"});
+    otto.call(wheel);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(view(&look(&otto), 2)["top"], top);
+    // A click in it leaves it open.
+    let reply = otto.user_click([x, y]);
+    assert_eq!(reply["editor"]["keys"], true);
+    assert_eq!(otto.user_key("ctrl-g")["editor"], Value::Null);
     otto.wait_for("the field as it was", |o| (rows(&look(o)).is_some_and(|n| n + 5 < tall)).then_some(()));
     otto.user_key("escape");
     // Scrolled off the view while typed in, its field still takes the keys, and comes back.
@@ -29854,7 +29878,8 @@ fn long_eof_reveals_both_axes() {
     let file = dir.join("long.rs");
     let text = format!("{}{}END_OF_FILE", numbered(5999, true), "tide ".repeat(157));
     std::fs::write(&file, &text).unwrap();
-    let (otto, _) = editor_viewer("editor-long-eof", &file, 6000, false);
+    let home = unwrapped("editor-long-eof");
+    let (otto, _) = editor_viewer_with("editor-long-eof", &file, 6000, &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     for (key, cursor) in [("cmd-down", text.len()), ("cmd-left", text.len() - 796), ("cmd-right", text.len())] {
         assert_eq!(view(&otto.user_key(key), 2)["cursor"], cursor, "{key}");
         caret_shows(&otto, key);
@@ -29871,7 +29896,9 @@ fn same_goal_restores_follow() {
     let file = dir.join("long.rs");
     let text = format!("{}{}END_OF_FILE", numbered(5999, true), "tide ".repeat(157));
     std::fs::write(&file, &text).unwrap();
-    let (otto, lines) = editor_viewer("editor-same-goal", &file, 6000, false);
+    let home = unwrapped("editor-same-goal");
+    let (otto, lines) =
+        editor_viewer_with("editor-same-goal", &file, 6000, &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     otto.user_key("cmd-down");
     caret_shows(&otto, "cmd-down");
     let middle = [lines[0] + lines[2] / 2., lines[1] + lines[3] / 2.];
@@ -30039,7 +30066,9 @@ fn reduce_motion_has_no_editor_frames() {
     let file = dir.join("long.rs");
     let text = format!("{}{}END_OF_FILE", numbered(5999, true), "tide ".repeat(157));
     std::fs::write(&file, &text).unwrap();
-    let (otto, lines) = editor_viewer("editor-calm", &file, 6000, true);
+    let home = unwrapped("editor-calm");
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_REDUCE_MOTION", "1")];
+    let (otto, lines) = editor_viewer_with("editor-calm", &file, 6000, &env);
     for key in ["cmd-down", "cmd-left", "cmd-right", "cmd-up", "pagedown", "pageup", "alt-right", "shift-cmd-down"] {
         let reply = otto.user_key(key);
         let v = &reply["viewers"]["2"];
@@ -30164,6 +30193,93 @@ fn a_viewers_vim_keys_move_select_search_and_type() {
     caret_shows(&otto, "a search's match");
 }
 
+/// A long line goes on in the next rows, under its indent: ↓ and a click go by them, what is typed at
+/// its end shows, a comment opens under them all, a narrower pane has more; `editor.wrap` off, one row.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_files_long_line_wraps_and_keys_clicks_and_comments_go_by_its_rows() {
+    let dir = support::temp(&format!("ottospace-e2e-editor-wrap-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("long.rs");
+    let long = format!("    let made_up = \"{}\";", "tide 潮 ".repeat(60));
+    let text = format!("// made-up\n{long}\n{}", numbered(300, true));
+    std::fs::write(&file, &text).unwrap();
+    let home = user_folder("editor-wrap", r#"{"restore_layout": false}"#);
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap())];
+    let (otto, [x, y, w, _]) = editor_viewer_with("editor-wrap", &file, text.lines().count() as u64, &env);
+    let wraps = |o: &Value| view(o, 2)["wraps"].as_u64().unwrap_or(0);
+    let caret = |o: &Value| rect(&o["viewers"]["2"]["caret_rect"]);
+    let cursor = |o: &Value| view(o, 2)["cursor"].as_u64().unwrap() as usize;
+    let rows = otto.wait_for("the line wrapped", |o| Some(wraps(&o.drawn())).filter(|rows| *rows >= 2));
+    // ↓ to it, ↓ to its next row: still in it, a row lower, in by its indent.
+    let first = caret(&otto.user_key("down"));
+    let reply = otto.user_key("down");
+    let second = caret(&reply);
+    let start = 11;
+    assert!((start + 1..start + long.len()).contains(&cursor(&reply)), "{}", cursor(&reply));
+    assert!((second[1] - first[1] - 18.).abs() < 1. && second[0] > first[0] + 15., "{first:?} to {second:?}");
+    let settled = caret(&otto.drawn());
+    assert!((settled[0] - second[0]).abs() < 1., "as painted: {second:?} to {settled:?}");
+    // A click on that row lands on it.
+    otto.user_click([x + w / 2., y + 2.5 * 18.]);
+    let clicked = otto.drawn();
+    assert!((caret(&clicked)[1] - second[1]).abs() < 1. && cursor(&clicked) > cursor(&reply));
+    // Its end, on its last row; typed there, the caret still shows.
+    let end = otto.user_key("cmd-right");
+    assert_eq!(cursor(&end), start + long.len());
+    assert!((caret(&end)[1] - first[1] - rows as f64 * 18.).abs() < 1., "{:?}", caret(&end));
+    let typed = otto.user_key(&"space w a v e ".repeat(40));
+    assert!(wraps(&typed) > rows, "typed: {} rows past {rows}", wraps(&typed));
+    caret_shows(&otto, "typed past the edge");
+    // A comment opens under the whole line.
+    let plus = centre(&otto.user_key("cmd-left")["viewers"]["2"]["plus_rect"]);
+    otto.user_click(plus);
+    otto.user_key("w h y enter");
+    let under = y + (wraps(&otto.drawn()) as f64 + 2.) * 18.;
+    let reply = otto.wait_for("the comment's box", |o| {
+        let drawn = o.drawn();
+        drawn["viewers"]["2"]["threads"]["reply"].is_array().then_some(drawn)
+    });
+    let shown = rect(&reply["viewers"]["2"]["threads"]["reply"]);
+    assert!((0. ..60.).contains(&(shown[1] - under)), "{shown:?} under {under}");
+    // To the end and back: the view's end is the text's.
+    let reply = otto.user_key("cmd-down");
+    assert_eq!(view(&reply, 2)["top"], view(&reply, 2)["most"]);
+    caret_shows(&otto, "the file's end");
+    otto.user_key("cmd-up down cmd-right");
+    let wide = wraps(&otto.drawn());
+    otto.call(json!({"cmd": "split", "axis": "right"}));
+    otto.call(json!({"cmd": "focus", "pane": 2}));
+    otto.wait_for("more rows in less room", |o| (wraps(&o.drawn()) > wide).then_some(()));
+    caret_shows(&otto, "narrowed");
+    std::fs::write(home.join("settings.json"), r#"{"restore_layout": false, "editor": {"wrap": false}}"#).unwrap();
+    otto.wait_for("a line on one row", |o| (wraps(&o.drawn()) == 0).then_some(()));
+    otto.user_key("cmd-left cmd-right");
+    caret_shows(&otto, "scrolled sideways to it");
+}
+
+/// A clean file written again on disk with a long line in from the edge by tabs: broken anew, its next rows
+/// drawn in as far.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_file_read_again_wraps_its_new_lines_in_by_their_tabs() {
+    let dir = support::temp(&format!("ottospace-e2e-editor-wrap-tabs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("long.go");
+    std::fs::write(&file, "one\ntwo\n").unwrap();
+    let home = user_folder("editor-wrap-tabs", r#"{"restore_layout": false}"#);
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap())];
+    let (otto, _) = editor_viewer_with("editor-wrap-tabs", &file, 2, &env);
+    std::fs::write(&file, format!("one\n\t\ttide({})\n", "\"tide\", ".repeat(60))).unwrap();
+    otto.wait_for("the line wrapped", |o| (view(&o.drawn(), 2)["wraps"].as_u64() >= Some(2)).then_some(()));
+    let caret = |o: &Value| rect(&o["viewers"]["2"]["caret_rect"]);
+    let first = caret(&otto.user_key("down right right"));
+    otto.user_key("cmd-left down");
+    let second = caret(&otto.drawn());
+    assert!((second[1] - first[1] - 18.).abs() < 1., "{first:?} to {second:?}");
+    assert!((second[0] - first[0]).abs() < 5., "in by its tabs: {first:?} to {second:?}");
+}
+
 /// The caret at a long line's end, then its pane narrowed by a split: the view follows
 /// it sideways again, the caret whole in the narrower lines.
 #[test]
@@ -30174,7 +30290,8 @@ fn resize_refollows_long_line() {
     let file = dir.join("long.rs");
     let text = format!("// made-up\nlet made_up = \"{}\";\nok\n", "tide ".repeat(100));
     std::fs::write(&file, &text).unwrap();
-    let (otto, wide) = editor_viewer("editor-resize", &file, 3, false);
+    let home = unwrapped("editor-resize");
+    let (otto, wide) = editor_viewer_with("editor-resize", &file, 3, &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     otto.user_key("down cmd-right");
     caret_shows(&otto, "at the long line's end");
     otto.call(json!({"cmd": "split", "axis": "right"}));
@@ -38405,6 +38522,23 @@ fn the_theme_follows_the_settings_as_they_are_saved() {
             let reply = o.drawn();
             (reply["theme"] == json!({"name": name, "background": ground}) && top_card(&reply).is_null()).then_some(())
         });
+    }
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn two_themes_follow_macos_light_and_dark() {
+    let settings = r#"{"features": {"themes": true}, "theme": {"dark": "Dracula", "light": "GitHub Light"}}"#;
+    let home = user_folder("theme-system", settings);
+    let look = home.join("look");
+    std::fs::write(&look, "light").unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_SYSTEM_LOOK", look.to_str().unwrap())];
+    let otto = Otto::launch_with("theme-system", &env);
+    let theme = |name: &str, ground: &str| json!({"name": name, "background": ground});
+    assert_eq!(otto.call(json!({"cmd": "state"}))["theme"], theme("GitHub Light", "ffffff"), "at start");
+    for (now, used) in [("dark", theme("Dracula", "282a36")), ("light", theme("GitHub Light", "ffffff"))] {
+        std::fs::write(&look, now).unwrap();
+        otto.wait_for(now, |o| (o.call(json!({"cmd": "state"}))["theme"] == used).then_some(()));
     }
 }
 

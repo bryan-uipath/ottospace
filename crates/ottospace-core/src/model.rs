@@ -2483,12 +2483,12 @@ pub enum Action {
         pane: PaneId,
         insets: Vec<crate::insets::Inset>,
     },
-    /// Where the lines too long for the editor on a message break, at its size: then `most` and `page` as
-    /// `ViewerScrolled`'s. `edited`: its text is another than when last broken. The shell's alone.
+    /// Where a viewer's lines too long for it break. `size`, the editor on a message's: then `most` and
+    /// `page` as `ViewerScrolled`'s. `edited`: its text is another than when last broken. The shell's alone.
     ViewerWraps {
+        pane: PaneId,
         wraps: Vec<crate::wraps::Wrap>,
-        most: u32,
-        page: u32,
+        size: Option<[u32; 2]>,
         edited: bool,
     },
     /// What the shell read of the file a viewer shows, never its text. The shell's alone.
@@ -2732,6 +2732,10 @@ pub enum Action {
     /// The themes of the installed VS Code extensions, as asked (`Effect::ListThemes`).
     ThemesListed {
         themes: Vec<crate::theme_vscode::Installed>,
+    },
+    /// macOS is light or dark: at start, then as it turns. For a `theme` setting that follows it.
+    SystemLook {
+        light: bool,
     },
     /// `settings.json` as the shell read it: at start, then each time it changed. The shell's
     /// alone: what is right applies, what is wrong is said in the status bar.
@@ -4273,6 +4277,17 @@ impl Action {
         )
     }
 
+    /// The user's keys, text and clicks in the editor on a comment: they leave it open.
+    pub(crate) fn edits_comment(&self) -> bool {
+        matches!(
+            self,
+            Action::ViewerKey { .. }
+                | Action::ViewerInput { .. }
+                | Action::EditorOpen
+                | Action::ViewerPoint { pane: editor::DRAFT, .. }
+        )
+    }
+
     /// Whether the action takes the keyboard for a box, an app or another mode. Sneak mode lets
     /// only the user do that under its labels, and the quit question under itself
     /// (`Model::refusal`). Every action is named, with no
@@ -4606,6 +4621,7 @@ impl Action {
             | Action::SettingsRead { .. }
             | Action::ThemeRead { .. }
             | Action::ThemesListed { .. }
+            | Action::SystemLook { .. }
             | Action::UnfilledOpen { .. }
             | Action::WorkbookNew { .. }
             | Action::RowMenu { .. }
@@ -5571,6 +5587,7 @@ impl Action {
             | Action::SettingsRead { .. }
             | Action::ThemeRead { .. }
             | Action::ThemesListed { .. }
+            | Action::SystemLook { .. }
             | Action::Copied { .. }
             | Action::Paste { .. }
             | Action::CopyAsked { .. }
@@ -5992,6 +6009,12 @@ pub enum Effect {
         pane: PaneId,
         task: TaskId,
         why: pane_record::Stopped,
+    },
+    /// The user chose `theme` in Color Theme…: `theme` in `settings.json`, or of two that follow macOS the
+    /// one for `light` or dark (`settings::with_theme`).
+    SaveTheme {
+        theme: themes::Choice,
+        light: bool,
     },
     /// The user took an agent's proposal: `key` set to `value` (JSON text) in `settings.json`.
     WriteSetting {
@@ -7607,6 +7630,9 @@ pub struct Model {
     /// Lines numbered from the caret's (`editor.relative_numbers`).
     #[serde(skip)]
     pub(crate) relative_numbers: bool,
+    /// Where a file's long lines wrap (`editor.wrap`).
+    #[serde(skip)]
+    pub(crate) wrap: crate::settings::SoftWrap,
     /// Diffs leave out changes of white space only (`editor.ignore_whitespace`), and as `gw` turned it since.
     #[serde(skip)]
     pub(crate) ignore_whitespace: bool,
@@ -8008,6 +8034,7 @@ impl Default for Model {
             buffers: Default::default(),
             vim: false,
             relative_numbers: false,
+            wrap: Default::default(),
             ignore_whitespace: false,
             whitespace_turned: None,
             saves: 0,
@@ -8333,11 +8360,11 @@ impl Model {
             }
             // Nor closes text the user has not saved: the user's own close asks.
             Action::Close { pane }
-                if origin == Origin::Socket && pane.or(self.focused).is_some_and(|id| self.viewer_unsaved(id)) =>
+                if origin == Origin::Socket && pane.or(self.focused).is_some_and(|id| self.closes_typed(&[id])) =>
             {
                 Some(editing::CLOSES_ALONE)
             }
-            Action::CloseTab { index } if origin == Origin::Socket && self.tab_unsaved(*index).is_some() => {
+            Action::CloseTab { index } if origin == Origin::Socket && self.tab_closes_typed(*index) => {
                 Some(editing::CLOSES_ALONE)
             }
             // Nor puts the transcript the user has in the drawer away, or the keys over it.
@@ -8544,6 +8571,7 @@ impl Model {
             Action::SettingsRead { .. }
             | Action::ThemeRead { .. }
             | Action::ThemesListed { .. }
+            | Action::SystemLook { .. }
             | Action::SetFeatures { .. }
                 if origin == Origin::Socket =>
             {
@@ -9509,7 +9537,7 @@ impl Model {
         self.settle_opened_behind();
         self.settle_pr_threads();
         self.settle_pr_replies();
-        self.settle_diff_comments();
+        self.settle_diff_comments(&mut effects);
         self.settle_tours(&mut effects);
         self.settle_threads();
         self.settle_reorder();
@@ -9651,8 +9679,11 @@ impl Model {
         let own_mark = own_mark
             || (matches!(self.mark_input, Some(MarkInput::Comment { .. }))
                 && matches!(action, Action::Thread { act: threads::ThreadAct::To(_) | threads::ThreadAct::Tall, .. }));
+        // Or it is typed in the editor.
+        let own_mark = own_mark || (self.editor_keys() && action.edits_comment());
         if user && !own_mark {
             self.mark_input = None;
+            self.settle_editor(&mut effects);
         }
         // A row's menu closes on the user's other moves; sneak mode's labels reach its items.
         let own_menu = matches!(
@@ -12010,12 +12041,13 @@ impl Model {
             }
             Action::OpenDiff { path, beside } => self.open_diff(path, beside, None, effects),
             Action::OpenPage { path, beside, owner, tab } => self.page_file_open(path, beside, owner, tab, effects),
-            Action::ViewerKey { key } => self.viewer_key(&key, effects),
+            Action::ViewerKey { key } => {
+                self.viewer_key(&key, effects);
+                self.editor_typed(effects);
+            }
             Action::ViewerOutline { pane, of } => self.viewer_outline(pane, of),
             Action::ViewerInsets { pane, insets } => self.viewer_insets(pane, insets),
-            Action::ViewerWraps { wraps, most, page, edited } => {
-                self.viewer_wraps(wraps, [most, page], edited, effects)
-            }
+            Action::ViewerWraps { pane, wraps, size, edited } => self.viewer_wraps(pane, wraps, size, edited, effects),
             Action::ViewerRested { pane } => self.viewer_rested(pane),
             Action::DiffChange { pane, n } => self.diff_change(pane, n, effects),
             Action::DiffFold { pane, at } => self.diff_fold(pane, at),
@@ -12029,7 +12061,10 @@ impl Model {
                     effects.push(Effect::CommentsAnchor { pane });
                 }
             }
-            Action::ViewerInput { input, at } => self.viewer_input(input, at, effects),
+            Action::ViewerInput { input, at } => {
+                self.viewer_input(input, at, effects);
+                self.editor_typed(effects);
+            }
             Action::ViewerSaved { file, save, saved } => self.viewer_saved(&file, save, saved, effects),
             Action::ViewerRecovered { file, text, stamp } => self.viewer_recovered(&file, &text, stamp, effects),
             Action::ViewerConflict { pane, choice } => self.viewer_conflict(pane, choice, effects),
@@ -12090,6 +12125,7 @@ impl Model {
             Action::SettingsRead { text, written } => self.settings_read(&text, written, effects),
             Action::ThemeRead { of, theme } => self.theme_read(of, theme, effects),
             Action::ThemesListed { themes } => self.themes_listed(themes),
+            Action::SystemLook { light } => self.system_look(light, effects),
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
             Action::WorkbookNew { uid } => self.workbook_make(uid, effects),
             Action::WorkbookEdit { workbook } => self.workbook_edit(workbook),
@@ -16780,6 +16816,8 @@ impl Model {
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Task { .. })) => "task",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Worktree { .. })) => "worktree",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Address { .. })) => "address",
+            // The editor has its words.
+            Mode::Mark if self.edits_comment() => return None,
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Comment { .. })) => "comment",
             Mode::Mark => "mark",
             Mode::Pick => "picker",
@@ -17272,6 +17310,7 @@ impl Model {
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
             self.vim = started.editor.vim;
             self.relative_numbers = started.editor.relative_numbers;
+            self.wrap = started.editor.wrap;
             self.ignore_whitespace = started.editor.ignore_whitespace;
             self.set_reach(started.workers.clone().unwrap_or_default());
         }
@@ -17314,6 +17353,7 @@ impl Model {
         self.set_reach(settings.workers.clone().unwrap_or_default());
         self.vim = settings.editor.vim;
         self.relative_numbers = settings.editor.relative_numbers;
+        self.wrap = settings.editor.wrap;
         self.whitespace_set(settings.editor.ignore_whitespace, effects);
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
@@ -18666,6 +18706,7 @@ mod tests {
         Action::SettingsRead { .. },
         Action::ThemeRead { .. },
         Action::ThemesListed { .. },
+        Action::SystemLook { .. },
         Action::UnfilledOpen { .. },
         Action::WorkbookNew { .. },
         Action::WorkbookEdit { .. },
@@ -19343,7 +19384,7 @@ mod tests {
             Action::ViewerRested { pane: 1 },
             Action::DiffChange { pane: 1, n: 0 },
             Action::ViewerInsets { pane: 1, insets: Vec::new() },
-            Action::ViewerWraps { wraps: Vec::new(), most: 0, page: 0, edited: false },
+            Action::ViewerWraps { pane: 1, wraps: Vec::new(), size: None, edited: false },
             Action::ViewerOutline { pane: 1, of: Default::default() },
             Action::DiffFold { pane: 1, at: None },
             Action::DiffMoved { pane: 1, at: 0 },
@@ -19413,6 +19454,7 @@ mod tests {
             Action::SettingsRead { text: "{}".into(), written: false },
             Action::ThemeRead { of: themes::Choice::File("a.json".into()), theme: Err("gone".into()) },
             Action::ThemesListed { themes: Vec::new() },
+            Action::SystemLook { light: true },
             Action::UnfilledOpen { pane: 1 },
             Action::WorkbookNew { uid: text() },
             Action::WorkbookEdit { workbook: 1 },
@@ -20652,6 +20694,7 @@ mod tests {
                     Action::SettingsRead { .. }
                     | Action::ThemeRead { .. }
                     | Action::ThemesListed { .. }
+                    | Action::SystemLook { .. }
                     | Action::SetFeatures { .. }
                         if origin == Origin::Socket =>
                     {
@@ -31775,6 +31818,7 @@ mod tests {
                     Action::SettingsRead { .. }
                     | Action::ThemeRead { .. }
                     | Action::ThemesListed { .. }
+                    | Action::SystemLook { .. }
                     | Action::SetFeatures { .. }
                         if origin == Origin::Socket =>
                     {

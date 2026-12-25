@@ -1,6 +1,7 @@
 # The editor's motion, for `--record`: the caret glides on
 # arrows and word moves, a long line's end scrolls the view sideways to the caret, ⌘↓ and ⌘↑ ease
 # the whole way, page down eases, ⇧↓ selects with the caret. Made-up code.
+{"write":"home/settings.json","text":"{\"editor\": {\"wrap\": false}}\n","first":true}
 {"cmd": "open_file", "path": "{ROOT}/code/seabirds.rs"}
 {"until": "state.viewers.1.most", "exists": true}
 {"settle": 400}
