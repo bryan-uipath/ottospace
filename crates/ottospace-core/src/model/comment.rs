@@ -271,7 +271,7 @@ impl Model {
         // A box can be drawn before the tree is read or whole: its text is then said to be cut.
         let (root, truncated) = comment.tree.unwrap_or((Node::default(), true));
         let truncated = truncated || comment.refining;
-        let (window, pid, size) = (under.id, under.pid, [under.frame.w, under.frame.h]);
+        let (window, size) = (under.id, [under.frame.w, under.frame.h]);
         let guess = match &under.source {
             Source::App { title, .. } => self.repo_in_title(title),
             Source::Terminal { .. } => None,
@@ -292,7 +292,7 @@ impl Model {
         };
         let Some(material) = taken.material(1, self.now) else { return };
         let Some(&Shape::Box { rect }) = material.marks.shapes.first() else { return };
-        let note = crate::capture::comment_note(&material, pid, &outline.role, &comment.word);
+        let note = crate::capture::comment_note(&material, &outline.role, &comment.word);
         // Its draft waits for the picture: ↵ meanwhile would send the message without it.
         if let Some(chat) = self.chat_mut(&chat) {
             chat.commenting += 1;

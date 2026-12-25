@@ -2960,8 +2960,6 @@ pub enum Action {
     SessionSendDraft {
         from: TaskId,
         given: Box<crate::drafts::Given>,
-        /// The sender's folder and the recipient's, if the shell found one repository holds both.
-        dirs: Option<[String; 2]>,
         /// A session's title, as the shell read it.
         title: Option<String>,
         at: u64,
@@ -5016,6 +5014,12 @@ impl Action {
         )
     }
 
+    /// A step in a card that a key held down goes on taking: the question's cursor and tabs.
+    pub fn repeats(&self) -> bool {
+        use crate::ask::Act;
+        matches!(self, Action::TalkAsk { act: Act::Move { .. } | Act::Tab { .. }, .. })
+    }
+
     /// The card an answer, or a step to one, is for.
     pub fn card(&self) -> Option<&chat::CardId> {
         match self {
@@ -6816,6 +6820,7 @@ pub enum TabAt {
 pub mod zones;
 
 pub mod ask_bar;
+pub mod call_box;
 pub mod crumbs;
 mod cursors;
 pub mod desktop;
@@ -7457,6 +7462,9 @@ pub struct Model {
     /// Those asked for and not yet started, each with the runner of a new session.
     #[serde(skip)]
     starting: Vec<(Subject, Option<RunnerId>)>,
+    /// The effort level each agent here was started at (`None`: the CLI's own), until it exits.
+    #[serde(skip)]
+    efforts_run: Vec<(Subject, Option<String>)>,
     /// What each new start added beside the user's words, as it was sent: the conversation's
     /// context dot takes it once its agent started (`chat_started`).
     #[serde(skip)]
@@ -8011,6 +8019,7 @@ impl Default for Model {
             opened: Vec::new(),
             seeking: Vec::new(),
             starting: Vec::new(),
+            efforts_run: Vec::new(),
             adding: Vec::new(),
             awaiting: Vec::new(),
             read_sessions: Vec::new(),
@@ -10929,6 +10938,13 @@ impl Model {
                     self.compose_note = Some(why);
                     return;
                 }
+                let called = match self.box_called() {
+                    Ok(called) => called,
+                    Err(why) => {
+                        self.compose_note = Some(why.into());
+                        return;
+                    }
+                };
                 let line = self.compose_line().cloned().unwrap_or_default();
                 // Images only where the agent the line now names takes them (another `@agent` since
                 // the paste): else said, and dropped.
@@ -10967,6 +10983,13 @@ impl Model {
                     }
                     if let Some(name) = agent {
                         self.agent_draft(id, name);
+                    }
+                    if !called.is_empty() {
+                        // Never too many (`box_called`). Its place also when filed for later: its agents need it.
+                        let _ = self.call_file(id, called);
+                        if shares {
+                            self.share_place(id);
+                        }
                     }
                     self.tasks.set_permission(id, permission);
                     self.compose = None;
@@ -12534,6 +12557,7 @@ impl Model {
                 }
                 self.agents.retain(|id| *id != subject);
                 self.starting.retain(|(id, _)| *id != subject);
+                self.efforts_run.retain(|(id, _)| *id != subject);
                 self.awaiting.retain(|id| *id != subject);
                 self.ending.retain(|id| *id != subject);
                 // Its worker's conversation ended for *Run here*: it starts on this Mac now.
@@ -12551,6 +12575,12 @@ impl Model {
                 };
                 // No longer looked for: a later agent's session must not be taken for its.
                 self.seeking.retain(|seek| seek.task != task);
+                // A mediator gone with no word: its session may lack the posts, so its next start is a new one,
+                // sent again what this one was.
+                if self.chat(&subject).is_some_and(|chat| chat.unheard.is_some()) {
+                    self.tasks.unlink(task);
+                    self.requeue_unheard(&subject, effects);
+                }
                 // Its program is gone: the session is no longer at work there.
                 if ran && self.tasks.get(task).is_some_and(|task| task.session.is_some()) {
                     self.tasks.followed(task, State::NeedsYou);
@@ -13799,15 +13829,17 @@ impl Model {
     }
 
     /// `StartAgent`, with what the user's shell runs for its runner: `account_switch` before its
-    /// `agent_commands` or program (`ja` + `claude`: `ja claude`).
+    /// `agent_commands` or program (`ja` + `claude`: `ja claude`). Its effort is kept as the one it runs at.
     pub(crate) fn start_effect(
-        &self,
+        &mut self,
         task: Subject,
         start: agents::Start,
         cwd: Option<String>,
         brief: Option<String>,
     ) -> Effect {
         let command = self.runner_command(start.runner());
+        self.efforts_run.retain(|(of, _)| *of != task);
+        self.efforts_run.push((task.clone(), start.effort().map(String::from)));
         Effect::StartAgent { task, start, cwd, brief, command }
     }
 
@@ -13869,6 +13901,7 @@ impl Model {
         self.ending.iter_mut().for_each(rename);
         self.opened.iter_mut().for_each(rename);
         self.starting.iter_mut().for_each(|(subject, _)| rename(subject));
+        self.efforts_run.iter_mut().for_each(|(subject, _)| rename(subject));
         self.talk.iter_mut().for_each(|talk| rename(&mut talk.task));
         // Its pane goes with it: else the task's would be a second.
         for pane in &mut self.panes {
@@ -13977,6 +14010,7 @@ impl Model {
         self.opened.retain(|id| !gone(id));
         self.seeking.retain(|seek| tasks.get(seek.task).is_some_and(|task| task.session.is_none()));
         self.starting.retain(|(id, _)| !gone(id));
+        self.efforts_run.retain(|(id, _)| !gone(id));
         self.awaiting.retain(|id| !gone(id));
         self.ending.retain(|id| !gone(id));
         self.talk = self.talk.take().filter(|talk| !gone(&talk.task));
@@ -14008,6 +14042,12 @@ impl Model {
         let Picked { project, repo, machine, agent, effort, .. } = &self.compose_picked;
         draft.project = draft.project.take().or_else(|| project.clone());
         draft.repo = draft.repo.take().or_else(|| repo.clone());
+        // A call's tags are its members: the picker's agent is the mediator.
+        if self.box_calls(draft) {
+            // Kept by name: the default may change while the members work.
+            draft.agent = Some(agent.as_deref().unwrap_or(self.default_agent()).to_string());
+            draft.effort = None;
+        }
         draft.agent = draft.agent.take().or_else(|| agent.clone());
         draft.effort = draft.effort.take().or_else(|| effort.clone());
         // A routine's or an agent's file is written here.
@@ -14034,7 +14074,8 @@ impl Model {
     fn loaded(&self, line: &str, known: &compose::Known, captures: bool) -> compose::Known {
         let (listed, pointed) =
             (|mark: char, name: &str| self.tag_listed(mark, name), |name: &str| self.pointed(name, captures).is_some());
-        let typed = compose::read(line, listed, pointed, known).agent;
+        let read = compose::read(line, listed, pointed, known);
+        let typed = read.agent.clone().filter(|_| !(captures && self.box_calls(&read)));
         let agent = typed.or_else(|| self.compose_picked.agent.clone().filter(|_| captures));
         let names = known.names.loaded(self.agent_runner(agent.as_deref()));
         compose::Known { names, paths: known.paths.clone(), entries: Vec::new() }
@@ -14368,6 +14409,10 @@ impl Model {
                 self.compose_picked.machine = name;
             }
             _ => self.compose_picked.agent = name,
+        }
+        // The mediator's: a call's tags are its members, and stay.
+        if matches!(mark, '@' | '!') && self.compose_draft().is_some_and(|draft| self.box_calls(&draft)) {
+            return;
         }
         // The choice is the picker's: a tag of its mark typed in the line goes, or it would win.
         let Some(text) = self.compose_untagged(mark) else { return };
@@ -19815,7 +19860,6 @@ mod tests {
             Action::SessionSendDraft {
                 from: 1,
                 given: Box::new(crate::drafts::Given { to: talk::Subject::Task(2), text: text(), why: text() }),
-                dirs: None,
                 title: None,
                 at: 0,
             },
@@ -25975,6 +26019,8 @@ mod tests {
     #[test]
     fn the_agent_dropdown_offers_each_runner_and_its_models() {
         let mut m = composing();
+        // Two tags in the line are no call: the last counts.
+        m.features = m.features.with(Feature::Calls, false);
         let agents = crate::agents::names(&Default::default(), vec!["ana".into()]);
         let names = compose::Names { agents, skills: Vec::new() };
         m.update(Action::SetKnown {

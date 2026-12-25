@@ -772,7 +772,9 @@ review the export PR >canvas-app @codex $code-review /src/export
   row, a drop or ⌥-click writes them for you. The task keeps the name without them. A name
   with a line break or a tab in it cannot be in the line: it is left out, and the box says so.
 - **How many.** One `#project`, one `>repo`, one `@agent`, one priority: of two, the last one
-  counts. Every `/path` and `$skill` is kept, each once (at most 20 of each). `@agent` and
+  counts. Every `/path` and `$skill` is kept, each once (at most 20 of each). With `calls` on, two
+  `@agent`s or more call each of them, at most 4: they answer apart, each in a worktree of its own, then
+  the agent in the picker makes the change and answers (`docs/ai/agents-call.md`). `@agent` and
   `$skill` are kept as their file or folder spells them, whatever the case typed.
 - **A runner and a model.** `@claude-opus-5-5` is Claude Code with the model `claude-opus-5-5`
   (Claude's ids start with `claude-`, so the tag is the id); `@codex-gpt-6-astra` is Codex with
@@ -793,7 +795,7 @@ review the export PR >canvas-app @codex $code-review /src/export
   those its CLI lists for it (else Claude's `low` to `max`, Codex's `low` to `high`). Else a saved
   agent's `effort:`, else `default_effort` (only on the worker's runner), else none: the CLI's own.
   In a conversation the chip beside the model's changes it: an idle agent on its session goes on at
-  it at once, a running one from its next start.
+  it at once, a running one from its next start (`low → high` until then; picked again once idle, at once).
 - **A permission mode.** Claude Code's `manual`, `accept edits`, `plan` or `auto`, from the picker after
   the effort's (`mode`: your own Claude Code default); never `bypass`. In a conversation the mode's chip
   changes it at once, also mid-turn, and a resume keeps it. Yours alone to pick: no client can. Codex and a worker's task (`%`) have none.
@@ -1985,12 +1987,13 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `ghost_cursor` | Experimental | off | Ghost cursor: A cursor in the task's colour glides to what an agent clicked, typed into, keyed, scrolled, pressed or set in a web or app pane, and marks it, tagged with the agent's icon, the task's number and what it is doing. It waits there for the next act and fades after 4 s. A replay: never your pointer or keyboard (design: docs/ai/ghost-cursor.md) |
 | `change_dots` | Experimental | off | Change dots in the city: In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it |
 | `warm_target` | Experimental | off | Warm Cargo target in new worktrees: A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md) |
-| `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent, or to a session, in the same repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md) |
+| `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent, or to a session, in any repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md) |
 | `pr_threads` | Experimental | off | Pull request threads in diffs: A pull request's review threads on GitHub shown in its diffs, between the lines they are on, and its description as the first page of Review: read with gh while such a diff or its Review is open, every minute; a settled thread folded. Answering them is `pr_post` (design: docs/ai/editor/plan.md) |
 | `pr_post` | Experimental | off | Pull request reviews from diffs: With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md) |
 | `side_rail` | Experimental | off | Side rail on a second display: With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map), your pinned apps (`rail_apps`; right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md) |
 | `usage_limits` | Experimental | off | Usage limits in the status bar: The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md) |
 | `themes` | Experimental | off | Colour themes: The `theme` setting changes the app's colours: ottospace light, Dark Modern, Dracula, GitHub Light, an installed VS Code theme or a theme's file, dark or light, switched as the settings are saved. What a colour means stays the same (design: docs/ai/theming.md) |
+| `calls` | Experimental | off | Several agents on one task: Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the

@@ -174,8 +174,8 @@ pub(crate) struct Sent {
     head: String,
     /// The permission card's JSON as sent (`CardView`).
     card: String,
-    /// The first push of the card on show, and the card: drawn once that push is.
-    carded: (u64, Option<CardId>),
+    /// The first push of the card on show as it looks now (`Chat::card_look`): drawn once that push is.
+    carded: (u64, Option<(CardId, bool)>),
     /// The dispatcher's ask's JSON as sent (`Dispatched`, `DispatchNote`).
     pre: String,
     /// What waits for the user, its JSON as sent (`FootRow`).
@@ -285,8 +285,15 @@ impl Sent {
         self.ready && self.painted >= self.began && self.painted > 0
     }
 
-    /// The card on show, once a paint showed it: a key answers only a card the user can see.
-    pub(crate) fn drawn_card(&self) -> Option<&CardId> {
+    /// The push `serial` shows `card`, as it looks now. `again`: the page draws all anew.
+    fn show_card(&mut self, again: bool, card: Option<(CardId, bool)>) {
+        if again || self.carded.1 != card {
+            self.carded = (self.serial, card);
+        }
+    }
+
+    /// The card on show as it looks now, once a paint showed it: a key answers only what the user can see.
+    pub(crate) fn drawn_card(&self) -> Option<&(CardId, bool)> {
         self.carded.1.as_ref().filter(|_| self.painted >= self.carded.0)
     }
 
@@ -1350,6 +1357,7 @@ impl Workspace {
         let head_text = head_json.to_string();
         let talk = host == ChatHost::Talk;
         let card = self.chat_page_card(to, foot.is_some(), talk);
+        let card_look = self.model.chat(to).filter(|_| foot.is_some()).and_then(|chat| chat.card_look());
         let card_json = serde_json::to_value(&card).unwrap_or(Value::Null);
         let ask = self
             .model
@@ -1562,10 +1570,7 @@ impl Workspace {
             patch["asks"] = asks_json;
             sent.asks = asks_text;
         }
-        let card = view.card.as_ref().map(|card| card.id()).or_else(|| view.ask.as_ref().map(|ask| ask.id()));
-        if reset || sent.carded.1 != card {
-            sent.carded = (sent.serial, card);
-        }
+        sent.show_card(reset, card_look);
         if sent.card != card_text {
             patch["card"] = card_json;
             patch["ask"] = ask_json;
@@ -2619,9 +2624,8 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
     // The permission card over the composer: its state, where it is; never its words.
     let card = sent.view.as_ref().and_then(|view| view.card.as_ref()).map(|card| {
         json!({
-            // Whose it is, and that the page said it drew it.
+            // Whose it is.
             "task": card.by.task(),
-            "drawn": sent.drawn_card().is_some(),
             "ticket": card.ticket,
             "icon": card.icon,
             "allowable": card.allowable,
