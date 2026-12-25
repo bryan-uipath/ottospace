@@ -978,6 +978,45 @@ mod tests {
         assert_eq!((m.call_phase(1), m.lanes(&HOST)[0].line.as_str()), (Some(Phase::Over), "answered"));
     }
 
+    /// A done call whose own worktree went: a member's tab opened brings the task and its worktree back,
+    /// never the mediator's agent; the user's own opening of the task does.
+    #[test]
+    fn a_done_calls_member_opened_starts_no_mediator() {
+        for (opened, starts) in [(vec![2], false), (vec![1], true), (vec![1, 2], true)] {
+            let (mut m, _) = working();
+            for member in [BOB, ALICE] {
+                gone(&mut m, member);
+            }
+            let path = crate::repos::worktree_dir("/w", "/code/app", &m.repos, "login");
+            let link = crate::sessions::Link {
+                runner: "claude".into(),
+                id: "5f3b2c1a-0000-4000-8000-000000000001".into(),
+                state: None,
+            };
+            let task = m.tasks.get_mut(1).unwrap();
+            (task.state, task.session) = (crate::tasks::State::Done, Some(link));
+            task.made = Some(crate::tasks::Made {
+                repo: "/code/app".into(),
+                branch: "login".into(),
+                path: path.clone(),
+                asked: path.clone(),
+                root: "/w".into(),
+                removed: true,
+                own: true,
+            });
+            let asked: Vec<Effect> = opened.iter().flat_map(|id| m.update(Action::TaskTalk { id: *id })).collect();
+            assert!(asked.iter().any(|e| matches!(e, Effect::AddWorktree { restore: true, .. })), "{opened:?}");
+            assert!(m.tasks.get(1).is_some_and(|task| task.undone()));
+            let (repo, mut repos) = ("/code/app".into(), m.repos.clone());
+            let (name, branch) = ("login".to_string(), Some("login".into()));
+            repos[0].worktrees.push(crate::repos::Worktree { name, path: path.clone(), branch, locked: false });
+            let back = Action::WorktreeAdded { repo, path: path.clone(), asked: path, fresh: false, repos };
+            let effects = system(&mut m, back);
+            let goes = |e: &Effect| matches!(e, Effect::ReadSession { .. } | Effect::StartAgent { .. });
+            assert_eq!(effects.iter().any(goes), starts, "{opened:?}: {effects:?}");
+        }
+    }
+
     /// A member's tab says where it works; the state never waits on a chat that is not there.
     #[test]
     fn a_members_tab_names_its_worktree() {

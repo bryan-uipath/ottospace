@@ -13616,10 +13616,13 @@ impl Model {
         let start = match &subject {
             // A moved ask's task (`ask_bar::Dispatch`) is read, never revived: it has no agent.
             Subject::Task(id) if self.by_user && !self.dispatches.iter().any(|d| d.task == *id) => {
-                // A member's is its call's task's: that one comes back, and its agent alone goes on.
+                // A member's is its call's task's: that one comes back, its agent not started, also once its
+                // worktree is back, unless the user had opened it already.
                 let host = self.tasks.host(*id);
                 let dismissed = self.tasks.get(host).is_some_and(|task| task.dismissed);
+                let resumes = host == *id || self.finish.resume.contains(&host);
                 let done = self.revive(host, effects);
+                self.finish.resume.retain(|task| resumes || *task != host);
                 revived = done || dismissed;
                 let done = done && host == *id;
                 start || (done && self.tasks.get(*id).is_some_and(|task| task.session.is_some()))
