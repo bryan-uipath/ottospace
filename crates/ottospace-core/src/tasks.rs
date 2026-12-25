@@ -751,8 +751,12 @@ impl Task {
     /// where an app is installed, or its job. The tasks folder may be shared; those stay in memory.
     pub fn for_file(&self) -> Task {
         let kept = |r: &Ref| Ref { title: None, cwd: None, program: None, bundle: None, ..r.clone() };
+        // A member's memory too: its agent's own file has it.
+        let mut board = self.board.clone();
+        board.iter_mut().flat_map(|call| &mut call.members).for_each(|member| member.memory = None);
         Task {
             refs: self.refs.iter().map(kept).collect(),
+            board,
             job: None,
             asks: false,
             call: None,

@@ -8646,6 +8646,8 @@ impl Model {
             Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
             Action::CalendarRetry => Some(calendar::USERS_RETRY),
             Action::CopyPath { .. } => Some(crate::status_bar::USERS_COPY),
+            // A client's tasks would replace the user's, and empty the panes of those gone.
+            Action::RestoreTasks { .. } if origin == Origin::Socket => Some(crate::routines::SHELLS_ALONE),
             // The layout file is read by the shell at start, and its app panes start the user's apps.
             Action::RestoreLayout { .. } if origin == Origin::Socket => Some(crate::layout_file::USERS_ALONE),
             Action::StartFresh | Action::UnfilledOpen { .. } if origin != Origin::User => {
@@ -18138,7 +18140,8 @@ impl Model {
 
     /// Focusing any pane but the live one takes the keyboard back.
     pub(crate) fn focus(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
-        if self.pane(id).is_none() {
+        // Only the user's step goes to a closing workspace: its Undo brings it back as it was.
+        if self.pane(id).is_none() || (!self.by_user && self.in_closing(id)) {
             return;
         }
         self.show_tab_of(id, effects);
@@ -21264,6 +21267,7 @@ mod tests {
                     Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
                     Action::EvidenceChecked { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
+                    Action::RestoreTasks { .. } if origin == Origin::Socket => Some(crate::routines::SHELLS_ALONE),
                     Action::EvidenceOpen { .. } => Some(crate::evidence::USERS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::DiskLow { .. } | Action::CallWorktree { .. } if origin == Origin::Socket => {
@@ -32443,6 +32447,7 @@ mod tests {
                     Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
                     Action::EvidenceChecked { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
+                    Action::RestoreTasks { .. } if origin == Origin::Socket => Some(crate::routines::SHELLS_ALONE),
                     Action::EvidenceOpen { .. } => Some(crate::evidence::USERS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::DiskLow { .. } | Action::CallWorktree { .. } if origin == Origin::Socket => {

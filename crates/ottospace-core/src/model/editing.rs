@@ -658,7 +658,9 @@ impl Model {
                 doc.due = None;
                 continue;
             }
-            if gone || *doc.due.get_or_insert(now + SAVE_MS) <= now {
+            if gone || *doc.due.get_or_insert(now.saturating_add(SAVE_MS)) <= now {
+                // Asked now: due no more, or the next step, even a refused one, would change it.
+                doc.due = None;
                 saves.push(file.clone());
             }
         }
