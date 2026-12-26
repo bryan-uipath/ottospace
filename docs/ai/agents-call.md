@@ -47,7 +47,7 @@ the reply says why (`Model::apart`, `model/apart.rs`):
 - read or filmed: `capture`, `wait`, `pane_snapshot`, `pane_record_start`, `app_read`, `app_look`, every `web_*`;
 - typed into, closed, moved, split beside, focused; offered to the user by `pane_focus`;
 - listed: `workspace` leaves them out, the state gives their id and `withheld`;
-- told: `session_search` finds nothing of a session run in one, the state's heavy and busy programs are left out;
+- told: `session_search` finds nothing of a session run in one, the state leaves out heavy and busy programs and the toast;
 - a file or page another member has open opens again in a pane of the asker's own.
 
 Nor does a member act on what is on show (`key`, `sneak`, the picker, `new_tab`, `cycle_tab`, `equalize`, a request that
@@ -68,7 +68,8 @@ What this does not stop, as members run as the same user:
 - a shell command that reads another's worktree, its commits, its session file or its dev server;
 - an agent that drops its pass: it is then any client of the socket (a guard against slips, no boundary);
 - `open_file` of a path in another's worktree;
-- `session_search` of a session another ran by hand in its terminal, once it has ended there;
+- `session_search` of a session another ran by hand in its terminal: skipped only once ottospace has read which pane
+  runs it, and while it runs there;
 - the desktop: windows `app_open` opened, moving them, `windows`' titles;
 - which workspace or sidebar section is on show;
 - a viewer of the user's that two members send to different lines.

@@ -114,6 +114,8 @@ impl Model {
                 if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == at) {
                     pane.kind = kind;
                 }
+                // The user's, whoever made the empty one (`apart`).
+                self.agent.made.remove(&at);
                 at
             }
             (Some(at), None) => {

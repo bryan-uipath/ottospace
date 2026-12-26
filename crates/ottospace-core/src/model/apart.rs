@@ -2,7 +2,6 @@
 //! member's, unless the user's line said `+shared`. What a request may do is asked here (`docs/ai/agents-call.md`).
 
 use super::{Action, Effect, Model, PaneId};
-use crate::features::Feature;
 use crate::marks::{Mark, MarkInput, MarkOf, MarkRef};
 use crate::tasks::{Caller, TaskId};
 
@@ -147,13 +146,12 @@ impl Model {
     }
 
     /// Task `id`'s line for the new-task box, to be the user's own there (Edit as new task). A `+shared` that
-    /// would count there and its call was not given was maybe an agent's: it goes. With calls off it is text.
+    /// would count there and its call was not given was maybe an agent's: it goes.
     pub fn refiled(&self, id: TaskId) -> Option<String> {
         let task = self.tasks.get(id)?;
         let line = task.line.clone().unwrap_or_else(|| task.title.clone());
         let given = task.board.as_ref().is_some_and(|call| call.shared);
-        let kept = given || !self.features.on(Feature::Calls);
-        Some(if kept { line } else { crate::compose::unshared(line) })
+        Some(if given { line } else { crate::compose::unshared(line) })
     }
 
     /// The panes `effects` say this step opened or filled are its asker's, until they close; an empty one of an
@@ -178,6 +176,7 @@ mod tests {
     use super::super::{Kind, Origin};
     use super::*;
     use crate::agent_mode::AppUse;
+    use crate::features::Feature;
     use crate::layout::Axis::Right;
     use crate::web_steps::Step;
 
@@ -362,7 +361,7 @@ mod tests {
         assert_eq!(m.refiled(1).as_deref(), Some("@bob @alice why? +sharedly"));
         m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().shared = true;
         assert_eq!(m.refiled(1).as_deref(), Some("@bob @alice +Shared why? +sharedly"));
-        // In a sentence it is text, and with calls off anywhere.
+        // In a sentence it is text. With calls off too it goes: they may be on by the time ↵ is pressed.
         let mut refiled = |line: &str, calls| {
             let task = m.tasks.get_mut(1).unwrap();
             (task.line, task.board) = (Some(line.into()), None);
@@ -373,7 +372,8 @@ mod tests {
             assert_eq!(refiled(line, true), line);
         }
         assert_eq!(refiled("+shared @bob +shared @alice why?", true), "@bob @alice why?");
-        assert_eq!(refiled("@bob @alice +shared why?", false), "@bob @alice +shared why?");
+        assert_eq!(refiled("document the +shared flag >app", false), "document the +shared flag >app");
+        assert_eq!(refiled("@bob @alice +shared why?", false), "@bob @alice why?");
     }
 
     /// The user's own terminal in the empty pane a member made is the user's, open to all as ever.
@@ -387,6 +387,18 @@ mod tests {
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         assert_eq!(m.pane(pane).unwrap().kind, Kind::Terminal, "filled in place");
         assert!(m.apart(pane, ALICE).is_ok() && m.pane_reads(pane, ALICE).is_ok());
+    }
+
+    #[test]
+    fn an_empty_pane_a_conversation_the_user_opens_fills_is_the_users() {
+        let (mut m, _) = at_work();
+        let empty = Action::OpenOwned { kind: Kind::Empty, axis: Right, beside: None, cwd: None, owner: 2 };
+        let pane = socket(&mut m, empty);
+        let talk = m.panes.iter().find(|p| matches!(p.kind, Kind::Conversation { .. })).map(|p| p.id);
+        m.update(Action::Close { pane: talk });
+        m.update(Action::TalkToggle);
+        assert!(matches!(m.pane(pane).unwrap().kind, Kind::Conversation { .. }), "{:?}", m.pane(pane));
+        assert!(m.apart(pane, ALICE).is_ok());
     }
 
     /// The file a program in bob's terminal waits for (`ottospace edit --wait`) is his, as the terminal is.

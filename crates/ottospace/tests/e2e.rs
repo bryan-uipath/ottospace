@@ -21079,7 +21079,7 @@ fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
         let fixtures = [("bob/turn1.jsonl", asks_to_run("make bob")), ("alice/turn1.jsonl", asks_to_run("make alice"))];
         let name = if shared { "call-shared" } else { "call-sealed" };
         let extra = [
-            ("OTTOSPACE_FEATURES", "calls,web_devtools"),
+            ("OTTOSPACE_FEATURES", "calls,web_devtools,terminal_editor"),
             ("FAKE_SAY_PASS", "1"),
             ("OTTOSPACE_SYSTEM_USAGE", r#"{"cpu":23,"memory":91}"#),
         ];
@@ -21170,6 +21170,23 @@ fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
             if !place.is_null() {
                 wrong.push(format!("the status bar: {place}"));
             }
+            // The file a program of his waits for: a toast tells the user, no one tells her.
+            let (draft, app) = (root.join("bobs-draft.txt"), support::app());
+            std::fs::write(&draft, "38 queries\n").unwrap();
+            let edit =
+                format!("TMUX= STY= SSH_CONNECTION= SSH_TTY= {} edit --wait {}\n", app.display(), draft.display());
+            by(&bob, json!({"cmd": "terminal_type", "pane": terminal, "text": edit}));
+            let told = otto.wait_for("the toast on his file", |o| {
+                let state = by(&alice, json!({"cmd": "state"}));
+                let notice = o.call(json!({"cmd": "state"}))["notice"].clone();
+                notice.as_str()?.contains("waits for bobs-draft.txt").then_some(state)
+            });
+            for state in [told, by(&alice, json!({"cmd": "state"}))] {
+                if state.to_string().contains("bobs-draft") {
+                    wrong.push(format!("the toast: {} {}", state["notice"], state["toast"]));
+                }
+            }
+            otto.call(json!({"cmd": "type", "pane": terminal, "text": "\u{3}"}));
             // What the terminals of their workspace run is named to no member: 400 MB of it in his.
             let heavy = "perl -e '$x = \"a\" x 400_000_000; sleep 600'\n";
             by(&bob, json!({"cmd": "terminal_type", "pane": terminal, "text": heavy}));

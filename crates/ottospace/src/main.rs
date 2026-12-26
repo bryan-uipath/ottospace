@@ -4306,6 +4306,11 @@ impl Workspace {
         if self.model.status_pane().is_some_and(|pane| hidden.contains(&pane.id)) {
             state["status_bar"]["place"] = Value::Null;
         }
+        // They name what another's program waits for, or a task: only why its own request did nothing is left.
+        state["toast"] = Value::Null;
+        if self.notice_replied().is_some_and(|n| !matches!(n.kind, notice::Kind::Refused | notice::Kind::Failed)) {
+            (state["notice"], state["notice_level"]) = (Value::Null, Value::Null);
+        }
         // Its lines name what runs in each workspace's terminals.
         if let Some(usage) = state.pointer_mut("/status_bar/usage").and_then(Value::as_object_mut) {
             usage.extend(["heaviest", "busiest"].map(|lines| (lines.to_string(), Value::Null)));
