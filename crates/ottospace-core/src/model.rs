@@ -3353,8 +3353,10 @@ pub enum Action {
     },
     /// Put the window over its whole display, the menu bar and the Dock away while ottospace is
     /// in front; again: back as it was (⌃⌘F, the green button). Only the user's. Kept in
-    /// `layout.json`: on at quit, on at start.
+    /// `layout.json`, but one zen made: on at quit, on at start.
     FillDisplay,
+    /// The focused pane alone over the whole display, or every pane back (⌘⇧↵, `zen`). Only the user's.
+    Zen,
     /// The shell saw the window leave the display's frame (dragged, zoomed, a display gone): its
     /// mode is over.
     FillEnded,
@@ -3664,13 +3666,13 @@ pub enum Action {
         placed: Vec<String>,
         used: Vec<(String, u64)>,
     },
-    /// Open the file at `path` the Projects section lists, or a folder's note, in a viewer split along `axis`.
-    /// One with none opens nothing.
+    /// Open the file at `path` the Projects section lists, or a folder's note: `Right`, a tab where files show
+    /// (`open_listed`), else a split; `Down`, a split. One with none opens nothing.
     ProjectOpen {
         path: String,
         axis: Axis,
     },
-    /// Open link `at` of the project at `path` (`note_front`): beside, or below. Only the user's.
+    /// Open link `at` of the project at `path` (`note_front`): beside (a file as `ProjectOpen`'s), or below. Only the user's.
     ProjectLink {
         path: String,
         at: usize,
@@ -4832,6 +4834,7 @@ impl Action {
             | Action::TalkBack
             | Action::TalkFaces { .. }
             | Action::FillDisplay
+            | Action::Zen
             | Action::FillEnded
             | Action::SetDisplays { .. }
             | Action::SideRail(_)
@@ -5721,6 +5724,7 @@ impl Action {
             | Action::TalkBack
             | Action::TalkFaces { .. }
             | Action::FillDisplay
+            | Action::Zen
             | Action::FillEnded
             | Action::SetDisplays { .. }
             | Action::TalkStart
@@ -7076,6 +7080,7 @@ mod vim_repeat;
 pub mod wins;
 mod workers;
 pub mod worktrees;
+pub mod zen;
 pub mod zoom;
 pub(crate) use worktrees::subagent_path;
 #[cfg(test)]
@@ -7106,6 +7111,8 @@ pub struct Model {
     pub live: Option<PaneId>,
     /// The window fills its display, over the menu bar and the Dock (`Action::FillDisplay`).
     pub fill_display: bool,
+    /// The focused pane alone, while zen is on (`Action::Zen`).
+    pub zen: Option<zen::Zen>,
     /// The displays, in screen order (`displays`). Not in the state: uids name hardware.
     #[serde(skip)]
     pub(crate) displays: Vec<displays::Display>,
@@ -7289,6 +7296,9 @@ pub struct Model {
     /// The picker whose list is open (`#`, `>`, `@`), and the row ↑ ↓ went to, by name.
     #[serde(skip)]
     compose_picker: Option<(char, Option<String>)>,
+    /// Where's Existing branch tab lists the repositories, to change which one's checkouts it has.
+    #[serde(skip)]
+    compose_repos: bool,
     /// The pickers its row had no room for, as the page drew it: the rows of "…" (`ComposeMore`).
     #[serde(skip)]
     compose_over: Vec<char>,
@@ -8031,6 +8041,7 @@ impl Default for Model {
             focused: None,
             live: None,
             fill_display: false,
+            zen: None,
             displays: Vec::new(),
             desktop: desktop::Desktop::default(),
             side_rail: side_rail::SideRail::default(),
@@ -8079,6 +8090,7 @@ impl Default for Model {
             compose_agent: None,
             compose_comments: Vec::new(),
             compose_picker: None,
+            compose_repos: false,
             compose_over: Vec::new(),
             compose_picked: Picked::default(),
             compose_pen: false,
@@ -9236,6 +9248,7 @@ impl Model {
             // The overview covers the user's work: only they zoom, and nothing takes the keyboard under it.
             _ if action.zooms() => Some(zoom::USERS_ALONE),
             action if self.zoom.is_some() && action.takes_keyboard() => Some(zoom::ZOOMED_OUT),
+            action if self.zen.is_some() && zen::intrudes(action) => Some(zen::IN_ZEN),
             // Done, Snooze and Done's Undo are the user's.
             Action::TaskDone { .. }
             | Action::TaskDoneAsked { .. }
@@ -9365,6 +9378,7 @@ impl Model {
                 Some(chat::DRILL_USERS)
             }
             Action::FillDisplay => Some(crate::fill::USERS_ALONE),
+            Action::Zen => Some(zen::USERS_ALONE),
             Action::CityCamera { at, step: city::CameraStep::Visit { caller, .. } }
                 if origin == Origin::Socket && self.can_visit(*at, *caller) =>
             {
@@ -9756,6 +9770,7 @@ impl Model {
         }
         let (origin, line) = (sent.origin, self.compose_line().cloned());
         let overlays = self.overlay_before(&sent);
+        let zen = self.zen_before();
         let states: Vec<(TaskId, State)> = self.tasks.all().map(|task| (task.id, task.state)).collect();
         let fronts_were: Vec<TaskId> = self.spaces.iter().filter_map(|space| self.front(&space.of)).collect();
         let task_spaces_held = self.task_spaces_held(origin);
@@ -9907,6 +9922,7 @@ impl Model {
         self.settle_goto();
         self.settle_theme(&mut effects);
         self.settle_overlays(overlays, &mut effects);
+        self.settle_zen(zen, origin, &mut effects);
         // After the overlays: closing one gives the chat back the keyboard, which hides the transcript (seed 1559).
         self.settle_listen();
         self.settle_program_edits(origin, &mut effects);
@@ -11182,6 +11198,11 @@ impl Model {
             Action::ComposeFolderClear => self.compose_folder = None,
             Action::ComposeWorktree { new } if self.composing() && self.compose_where().is_some() => {
                 self.compose_worktree = new.unwrap_or(!self.compose_worktree);
+                // Where's list, if open, is the other tab's now.
+                self.compose_repos = false;
+                if let Some(('>', moved)) = &mut self.compose_picker {
+                    *moved = None;
+                }
             }
             Action::ComposeWorktree { .. } => {}
             Action::ComposeMove { delta } if self.picker_menu().is_some() => self.picker_move(delta),
@@ -13046,6 +13067,7 @@ impl Model {
             Action::TalkWide => self.talk_wide = !self.talk_wide,
             Action::DialToggle => self.dial_toggle(),
             Action::FillDisplay => self.fill_window(effects),
+            Action::Zen => self.zen_toggle(effects),
             Action::FillEnded => self.fill_ended(effects),
             Action::SetDisplays { displays, main } => self.set_displays(displays, main),
             Action::SideRail(act) => self.side_rail_act(act, effects),
@@ -14419,6 +14441,11 @@ impl Model {
         if draft.repo.is_none() && !draft.title.split_whitespace().any(asked) {
             draft.repo = self.box_machine(draft).and_then(|w| self.machine_folder(w));
         }
+        // A checkout picked here is no folder there: its repository.
+        let path = draft.repo.as_deref().filter(|at| draft.machine.is_some() && self.repo_listed(at));
+        if let Some(of) = path.and_then(|path| self.repo_of(path)) {
+            draft.repo = Some(of.to_string());
+        }
     }
 
     /// What `line` would file, given what was read for it. `captures`: the line is the box's
@@ -14712,17 +14739,28 @@ impl Model {
         if !self.by_user && (mark == '%' || self.box_sends()) {
             return;
         }
-        // Only a name its picker lists.
+        // Which checkout an agent works in is the user's too, also while "no repository" hides where's tabs.
+        let existing = !self.compose_worktree && self.repo_dirs.worktrees.is_some();
+        if !self.by_user && mark == '>' && existing {
+            return;
+        }
+        let tab = self.where_tab().filter(|_| mark == '>');
+        // Only a name its picker lists; under where's tabs, a repository's.
         let listed = |name: &String| {
+            if tab.is_some() {
+                return self.repos.iter().any(|repo| repo.name == *name);
+            }
             self.picker_rows(mark).iter().any(|row| {
                 let theirs = !self.by_user && self.notes_alone(row);
                 row.name == *name && !matches!(row.kind, pickers::NONE | pickers::PLACE) && !theirs
             })
         };
-        if name.as_ref().is_some_and(|name| !listed(name)) {
+        // Or a checkout by its path (its row in where's list): a worktree's name may be another's too.
+        let checkout = |name: &str| mark == '>' && self.by_user && self.repo_listed(name);
+        if name.as_ref().is_some_and(|name| !checkout(name) && !listed(name)) {
             return;
         }
-        (self.compose_picker, self.compose_note) = (None, None);
+        (self.compose_picker, self.compose_repos, self.compose_note) = (None, false, None);
         // The clock's choice is no tag: nothing in the line changes.
         if mark == '~' {
             let clock = crate::later::CLOCKS.into_iter().find(|clock| name.as_deref() == Some(clock.name()));
@@ -14904,6 +14942,9 @@ impl Model {
             match menu.mark {
                 pickers::ATTACHED_MENU => return Some("↵ removes it · Esc closes the list".into()),
                 pickers::MORE_MENU => return Some("↵ opens it · Esc closes the list".into()),
+                _ if row.is_some_and(|row| row.kind == pickers::BACK) => {
+                    return Some("↵ lists the repositories · Esc closes the list".into());
+                }
                 pickers::ADD_MENU => return Some("↵ takes it · Esc closes the list".into()),
                 _ => {}
             }
@@ -15843,11 +15884,14 @@ impl Model {
         self.projects.use_at(&used, self.now);
         self.list = selected.and_then(|row| self.list_rows().iter().position(|r| *r == row)).or(self.list);
         effects.push(Effect::SaveProjects { kept: self.projects.kept() });
-        if self.projects.is_idea(path) {
-            self.idea_view(note, axis, false, effects);
-            return;
+        let idea = self.projects.is_idea(path);
+        // An idea below is `idea_view`'s own split.
+        if !idea || axis == Axis::Right {
+            self.open_listed(note.clone(), axis, effects);
         }
-        self.open_file(note, axis, None, false, None, false, effects);
+        if idea {
+            self.idea_view(note, axis, false, effects);
+        }
     }
 
     /// A section no longer shown (its setting went): its list closes, and a rail focus on it
@@ -16193,8 +16237,7 @@ impl Model {
         self.joins().filter(|_| !own && !(self.compose_worktree && self.compose_where().is_some()))
     }
 
-    /// The box's choice of where its task goes, as its toggle names it: a new worktree or this
-    /// checkout; with no worktree to offer, a new workspace or this one. None: nothing to choose
+    /// The box's choice of where its task goes: a new worktree or a checkout there is; with no worktree to offer, a new workspace or this one. None: nothing to choose
     /// (nothing starts now, Home, or an empty workspace, which the task takes).
     pub fn compose_where(&self) -> Option<&'static str> {
         // On a worker it runs in the folder shared there.
@@ -17240,15 +17283,17 @@ impl Model {
     }
 
     /// The path of the listed repository or worktree called `name`, whatever the case of the
-    /// letters. Of two with one name, the first listed.
+    /// letters. Of two with one name, the first listed; one picked by its path is that one.
     fn repo_named(&self, name: &str) -> Option<String> {
-        self.repo_names().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, path)| path.to_string())
+        let named = |(n, path): &(&str, &str)| n.eq_ignore_ascii_case(name) || *path == name;
+        self.repo_names().find(named).map(|(_, path)| path.to_string())
     }
 
     /// The name of the repository a `>name` names: its own, or a worktree's repository's.
     pub(crate) fn repo_of(&self, name: &str) -> Option<&str> {
         let named = |r: &&crate::repos::Repo| {
-            r.name.eq_ignore_ascii_case(name) || r.worktrees.iter().any(|w| w.name.eq_ignore_ascii_case(name))
+            let named = |n: &str, path: &str| n.eq_ignore_ascii_case(name) || path == name;
+            named(&r.name, &r.path) || r.worktrees.iter().any(|w| named(&w.name, &w.path))
         };
         self.repos.iter().find(named).map(|r| r.name.as_str())
     }
@@ -19314,6 +19359,7 @@ mod tests {
         Action::TalkBack,
         Action::TalkFaces { .. },
         Action::FillDisplay,
+        Action::Zen,
         Action::FillEnded,
         Action::SetDisplays { .. },
         Action::SideRail(_),
@@ -20100,6 +20146,7 @@ mod tests {
             Action::TalkBack,
             Action::TalkFaces { open: true },
             Action::FillDisplay,
+            Action::Zen,
             Action::FillEnded,
             Action::SetDisplays { displays: Vec::new(), main: None },
             Action::SideRail(side_rail::Act::Pin),
@@ -21457,6 +21504,7 @@ mod tests {
                     | Action::TalkFaces { .. }
                     | Action::TalkLane { .. } => Some(chat::DRILL_USERS),
                     Action::FillDisplay => Some(crate::fill::USERS_ALONE),
+                    Action::Zen => Some(zen::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),
                     Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
@@ -22819,14 +22867,31 @@ mod tests {
         assert_eq!(m.web_open_check(task, Some("nowhere")), Err(NO_SUCH_PROFILE.into()));
         open(&mut m, Some("personal"));
         assert_eq!(webs(&m).len(), 1);
+        let drawn = |m: &Model| m.layout.as_ref().map_or(0, |l| l.leaves().len());
+        let before = drawn(&m);
         open(&mut m, Some("Work"));
         let work = webs(&m)[1];
+        assert_eq!((drawn(&m), m.shown_of(page), m.focused), (before, work, focused), "a tab of its last page's pane");
         assert_eq!((m.profile_of(work).as_deref(), m.agent.level(work)), (Some("work"), Level::See));
         // The system never opens one; past the most, refused.
         let refused =
             m.refusal(&Action::WebOpen { task, url: "https://example.com/".into(), profile: None }, Origin::System);
         assert_eq!(refused, Some(crate::agent_mode::AGENTS_OPEN));
-        for _ in 2..OPENED_MOST {
+        // Off screen: a tab there too, its row marked again.
+        let elsewhere = add_task(&mut m, "away", State::Triaged);
+        m.update(Action::SpaceOpen { space: task_space(elsewhere) });
+        assert!(!m.opened_behind(task));
+        open(&mut m, None);
+        let behind = *webs(&m).last().unwrap();
+        assert!(m.opened_behind(task) && m.shown_of(work) == behind);
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        m.update(Action::ComposeEscape);
+        let work = behind;
+        // The user in its page: beside it, their keyboard left there, and kept for when they are back.
+        m.update(Action::Focus { pane: work });
+        open(&mut m, None);
+        assert_eq!((drawn(&m), m.focused), (before + 1, Some(work)));
+        for _ in 4..OPENED_MOST {
             open(&mut m, None);
         }
         assert!(m.web_open_check(task, None).is_err_and(|why| why.contains("close one first")));
@@ -27136,7 +27201,7 @@ mod tests {
         m.update(Action::ComposePicker { mark: Some('>') });
         let menu = m.picker_menu().expect("the repository list");
         let names: Vec<&str> = menu.rows.iter().map(|row| row.name.as_str()).collect();
-        assert_eq!((&names[2..], menu.selected), (&["no repository", "app", "app-2"][..], Some(4)));
+        assert_eq!((&names[2..], menu.selected), (&["app", "app-2", "no repository"][..], Some(3)));
     }
 
     /// The pickers show the default agent at once and follow a typed tag; their own choice is kept
@@ -27157,11 +27222,11 @@ mod tests {
         let names: Vec<&str> = menu.rows.iter().map(|row| row.name.as_str()).collect();
         assert_eq!(
             (&names[2..], menu.selected),
-            (&["no repository", "app"][..], Some(3)),
+            (&["app", "no repository"][..], Some(2)),
             "repositories, not worktrees"
         );
         // A row taken is the picker's: the typed tag goes from the line; the list closes.
-        m.update(Action::ComposeAccept { index: 2 });
+        m.update(Action::ComposeAccept { index: 3 });
         assert_eq!((line(&m), m.picker_menu()), ("fix zoom #canvas ", None));
         assert_eq!(choices(&m).place.as_deref(), None);
         // A tag typed again wins over the picker's choice.
@@ -27294,7 +27359,7 @@ mod tests {
             (open(&m), m.compose_status().as_deref()),
             (Some('>'), Some("↵ takes no repository · Esc closes the list"))
         );
-        m.update(Action::ComposeMove { delta: 1 });
+        m.update(Action::ComposeMove { delta: -1 });
         assert_eq!(m.compose_status().as_deref(), Some("↵ takes app · Esc closes the list"));
         m.update(Action::ComposeEnter);
         assert_eq!((line(&m), open(&m), m.tasks.list.len()), ("fix zoom", None, 4), "taken, nothing filed");
@@ -27411,24 +27476,11 @@ mod tests {
         assert!(m.compose_shown().iter().any(|s| s.mark == '@' && s.colour.is_some()));
         assert_eq!((of(&m, '%'), of(&m, '#')), (None, None), "no machine paired, no task with a project");
         assert!(row(&m).iter().all(|(.., set)| !set), "{:?}", row(&m));
-        // Its list: this checkout, then the repositories.
-        m.update(Action::ComposePicker { mark: Some('>') });
-        let rows = m.picker_menu().expect("where").rows;
-        let first: Vec<(&str, &str)> = rows.iter().take(2).map(|r| (r.name.as_str(), r.detail.as_str())).collect();
-        assert_eq!(first, [("new worktree", "✓"), ("this checkout", "⌥⌘N")]);
-        // A client's click on it chooses nothing.
-        m.update(Action::ComposeAccept { index: 1 }.sent_by(Origin::Socket));
+        // A client's switch of its list changes nothing; the user's does, and it is the user's choice.
+        m.update(Action::ComposeWorktree { new: Some(false) }.sent_by(Origin::Socket));
         assert_eq!((of(&m, '>'), place(&m)), (Some(("app".into(), false)), new.clone()));
-        m.update(Action::ComposePicker { mark: None });
-        m.update(Action::ComposePicker { mark: Some('>') });
-        // ↑ from the repository's row goes to it, by its place in the list.
-        let at = |m: &Model| m.picker_menu().and_then(|menu| menu.selected);
-        m.update(Action::ComposeMove { delta: -(at(&m).unwrap_or(0) as i32) });
-        m.update(Action::ComposeMove { delta: 1 - at(&m).unwrap_or(0) as i32 });
-        assert_eq!(at(&m), Some(1));
-        m.update(Action::ComposeEnter);
-        assert_eq!((of(&m, '>'), m.picker_menu()), (Some(("app".into(), true)), None));
-        assert_eq!(place(&m), Some((Some(pickers::Badge::Folder), None)));
+        m.update(Action::ComposeWorktree { new: Some(false) });
+        assert_eq!((of(&m, '>'), place(&m)), (Some(("app".into(), true)), Some((Some(pickers::Badge::Folder), None))));
         // An agent picked is by its own name, no longer the default.
         m.update(Action::ComposePick { mark: '@', name: Some("codex".into()) });
         assert_eq!(of(&m, '@'), Some(("codex".into(), true)));
@@ -27457,6 +27509,184 @@ mod tests {
             let place = home.compose_shown().into_iter().find(|s| s.mark == '>').expect("where");
             assert_eq!((home.compose_where(), (place.label.as_str(), place.badge, place.branch)), (None, said));
         }
+    }
+
+    /// Where's list as (name, kind, detail), and its highlighted row.
+    fn wheres(m: &Model) -> (Vec<(String, &'static str, String)>, Option<usize>) {
+        let menu = m.picker_menu().expect("where's list");
+        (menu.rows.into_iter().map(|r| (r.name, r.kind, r.detail)).collect(), menu.selected)
+    }
+
+    /// In `app`'s workspace, two repositories each with a worktree in a folder `fix`, and where's list open.
+    fn two_repos() -> Model {
+        let mut m = in_app();
+        let tree = |of: &str, branch: &str| repos::Worktree {
+            name: "fix".into(),
+            path: format!("/w/{of}/fix"),
+            branch: Some(branch.into()),
+            locked: false,
+        };
+        let repo = |name: &str, branch: &str, tree| Repo {
+            name: name.into(),
+            path: format!("/code/{name}"),
+            branch: Some(branch.into()),
+            worktrees: vec![tree],
+        };
+        let repos =
+            vec![repo("app", "main", tree("app", "fix/login")), repo("web", "develop", tree("web", "fix/menu"))];
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        m.update(Action::OpenCompose { text: "fix it".into() });
+        m.update(Action::ComposePicker { mark: Some('>') });
+        m
+    }
+
+    /// Where's two tabs. New branch: the repositories, then none. Existing branch: one repository's checkouts by
+    /// branch, the workspace's first; its top row changes the repository, the list still open.
+    #[test]
+    fn wheres_list_has_a_tab_for_a_new_branch_and_one_for_those_there_are() {
+        let mut m = two_repos();
+        let row = |name: &str, kind: &'static str, detail: &str| (name.to_string(), kind, detail.to_string());
+        let repos =
+            vec![row("app", "repo", "✓ /code/app"), row("web", "repo", "/code/web"), row("no repository", "none", "")];
+        assert_eq!((m.where_tab(), wheres(&m)), (Some(pickers::PlaceTab::New), (repos, Some(0))));
+        // ⌥⌘N with the list open: the other tab, on the checkout ↵ uses.
+        m.update(Action::ComposeWorktree { new: None });
+        let mine = vec![
+            row("app", "back", "change repository"),
+            row("main", "checkout", "✓ this checkout"),
+            row("fix/login", "checkout", "has a worktree"),
+        ];
+        assert_eq!(wheres(&m), (mine, Some(1)));
+        // ↑ to the top row, ↵: the repositories; another's checkouts next, its own folder's chosen.
+        m.update(Action::ComposeMove { delta: -1 });
+        assert_eq!(wheres(&m).1, Some(0));
+        m.update(Action::ComposeEnter);
+        assert_eq!((m.where_tab(), wheres(&m).1), (Some(pickers::PlaceTab::Repos), Some(0)));
+        m.update(Action::ComposeAccept { index: 1 });
+        let web = vec![
+            row("web", "back", "change repository"),
+            row("develop", "checkout", "✓ main checkout"),
+            row("fix/menu", "checkout", "has a worktree"),
+        ];
+        assert_eq!(wheres(&m), (web, Some(1)));
+        // Its worktree, though `app` has one of that name: the list closes, and ↵ starts there.
+        m.update(Action::ComposeAccept { index: 2 });
+        let place = m.compose_shown().into_iter().find(|s| s.mark == '>').expect("where");
+        assert_eq!((m.picker_menu(), place.label.as_str(), place.branch.as_deref()), (None, "web", Some("fix/menu")));
+        assert_eq!(started_in(&m.update(Action::ComposeEnter), 1), Some(Some("/w/web/fix".into())));
+    }
+
+    /// Which checkout an agent works in is the user's: a client's click on one, or on the way back, chooses nothing.
+    #[test]
+    fn a_client_picks_no_checkout() {
+        for index in [0, 2] {
+            let mut m = two_repos();
+            m.update(Action::ComposeWorktree { new: Some(false) });
+            m.update(Action::ComposeAccept { index }.sent_by(Origin::Socket));
+            m.update(Action::ComposePick { mark: '>', name: Some("/w/app/fix".into()) }.sent_by(Origin::Socket));
+            assert_eq!((m.compose_repo(), m.where_tab()), (None, Some(pickers::PlaceTab::Checkouts)));
+        }
+        // Nor another repository's, while the user chooses which.
+        let mut m = two_repos();
+        m.update(Action::ComposeWorktree { new: Some(false) });
+        m.update(Action::ComposeAccept { index: 0 });
+        m.update(Action::ComposePick { mark: '>', name: Some("web".into()) }.sent_by(Origin::Socket));
+        m.update(Action::ComposeAccept { index: 1 }.sent_by(Origin::Socket));
+        assert_eq!(m.compose_repo(), None);
+        // Nor with "no repository", which has no tabs.
+        m.update(Action::ComposePick { mark: '>', name: None });
+        m.update(Action::ComposePick { mark: '>', name: Some("web".into()) }.sent_by(Origin::Socket));
+        assert_eq!((m.where_tab(), m.compose_repo()), (None, None));
+    }
+
+    /// Sent to a machine, a checkout picked here is its repository there, never a path of this Mac.
+    #[test]
+    fn a_checkout_picked_goes_to_a_machine_as_its_repository() {
+        let mut m = two_repos();
+        m.update(Action::ComposeWorktree { new: Some(false) });
+        m.update(Action::ComposeAccept { index: 2 });
+        assert_eq!(m.compose_repo().as_deref(), Some("/w/app/fix"));
+        m.update(Action::WorkerPaired { worker: workers::tests::atlas() }.sent_by(Origin::User));
+        // The machine typed, or picked.
+        keys(&mut m, " %atlas ");
+        assert_eq!(m.compose_plan().and_then(|plan| plan.dir).as_deref(), Some("app"));
+        m.update(Action::ComposePick { mark: '%', name: Some("atlas".into()) });
+        assert_eq!(m.compose_plan().and_then(|plan| plan.dir).as_deref(), Some("app"));
+    }
+
+    /// Two checkouts detached at one commit, or two repositories of one name: each row is its own, by path.
+    #[test]
+    fn wheres_rows_of_one_name_are_told_apart() {
+        let mut m = two_repos();
+        let tree = |of: &str| repos::Worktree {
+            name: "app".into(),
+            path: format!("/w/{of}/app"),
+            branch: Some("9c1344b".into()),
+            locked: false,
+        };
+        let mut repos = m.repos.clone();
+        repos[0].worktrees = vec![tree("a"), tree("b")];
+        repos[1].name = "app".into();
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        m.update(Action::ComposeWorktree { new: Some(false) });
+        m.update(Action::ComposeMove { delta: 1 });
+        m.update(Action::ComposeMove { delta: 1 });
+        let rows = wheres(&m);
+        assert_eq!((rows.0[2].0.as_str(), rows.0[3].0.as_str(), rows.1), ("/w/a/app", "/w/b/app", Some(3)));
+        m.update(Action::ComposeEnter);
+        assert_eq!(m.compose_repo().as_deref(), Some("/w/b/app"));
+        // Open again: on that one, the only ✓.
+        m.update(Action::ComposePicker { mark: Some('>') });
+        let (rows, at) = wheres(&m);
+        assert_eq!((rows.iter().filter(|row| row.2.starts_with('✓')).count(), at), (1, Some(3)));
+        // The second `app` of the repositories, in either tab.
+        m.update(Action::ComposeAccept { index: 0 });
+        m.update(Action::ComposeAccept { index: 1 });
+        assert_eq!(m.compose_repo().as_deref(), Some("/code/web"));
+        m.update(Action::ComposeWorktree { new: Some(true) });
+        assert_eq!(wheres(&m).1, Some(1));
+        assert_eq!(m.box_worktree().map(|made| made.repo).as_deref(), Some("/code/web"));
+        // The first, picked and then unlisted: never the other of its name.
+        m.update(Action::ComposeAccept { index: 0 });
+        let repos = m.repos[1..].to_vec();
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        assert_eq!(m.compose_repo(), None);
+    }
+
+    /// A checkout picked, then removed: ↵ says so and starts nothing, never in the workspace's.
+    #[test]
+    fn a_picked_checkout_that_is_gone_starts_nowhere() {
+        let mut m = two_repos();
+        m.update(Action::ComposeWorktree { new: Some(false) });
+        m.update(Action::ComposeAccept { index: 2 });
+        let mut repos = m.repos.clone();
+        repos[0].worktrees.clear();
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        m.update(Action::ComposeEnter);
+        assert_eq!((m.tasks.list.len(), m.compose.is_some()), (0, true));
+        assert_eq!(m.compose_note(), Some("the checkout you picked is gone: pick another"));
+    }
+
+    /// ⌥⌘N changes where's list alone: another picker's stays on the row ↑ ↓ went to.
+    #[test]
+    fn the_worktree_key_leaves_another_list_as_it_is() {
+        let mut m = two_repos();
+        m.update(Action::ComposePicker { mark: Some('@') });
+        m.update(Action::ComposeMove { delta: 1 });
+        let at = m.picker_menu().and_then(|menu| menu.selected);
+        m.update(Action::ComposeWorktree { new: None });
+        assert_eq!((at, m.picker_menu().and_then(|menu| menu.selected)), (Some(1), Some(1)));
+    }
+
+    /// "no repository" has no branch: no tabs; a repository again, and they are back on the same choice.
+    #[test]
+    fn no_repository_has_no_tabs() {
+        let mut m = two_repos();
+        m.update(Action::ComposeAccept { index: 2 });
+        m.update(Action::ComposePicker { mark: Some('>') });
+        assert_eq!(m.where_tab(), None);
+        m.update(Action::ComposePick { mark: '>', name: Some("web".into()) });
+        assert_eq!(m.where_tab(), Some(pickers::PlaceTab::New));
     }
 
     /// "…": the pickers with no room, each with what it says; its row opens that one's list.
@@ -32692,6 +32922,7 @@ mod tests {
                     | Action::TalkFaces { .. }
                     | Action::TalkLane { .. } => Some(chat::DRILL_USERS),
                     Action::FillDisplay => Some(crate::fill::USERS_ALONE),
+                    Action::Zen => Some(zen::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),
                     Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),

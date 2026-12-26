@@ -12128,6 +12128,63 @@ fn a_task_filed_for_later_starts_in_the_new_worktree_its_box_chose() {
     });
 }
 
+/// Where's list in the new-task box: its Existing branch tab, clicked, lists the repository's checkouts by branch,
+/// the list still open; the one taken is where ↵ starts the agent. A client's click changes nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_new_task_box_starts_a_task_on_a_branch_that_has_a_worktree() {
+    let root = support::temp(&format!("ottospace-e2e-box-existing-{}", std::process::id()));
+    let (bin, sessions, app) = (root.join("bin"), root.join("sessions"), root.join("repos/app"));
+    fake_agents(&bin, &sessions);
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
+    let tree = root.join("trees/fix");
+    git(&app, &["worktree", "add", "-q", "-b", "fix/login", tree.to_str().unwrap()]);
+    let (app, tree) = (app.canonicalize().unwrap(), tree.canonicalize().unwrap().to_string_lossy().into_owned());
+    let settings = json!({"repos": repos_in(&root.join("repos")), "session_dirs": {"claude": [sessions.join("claude")]}, "conversation_view": "terminal"});
+    let home = user_folder("box-existing", &settings.to_string());
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("box-existing", &env);
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
+    otto.user_click(at(otto.control(&format!("repo:{}", app.display())), 0.5, 0.5));
+    otto.user_key("cmd-n");
+    otto.user_key("F i x");
+    let drawn = |id: &'static str| {
+        otto.wait_for(id, |o| {
+            o.drawn()["compose_rects"].get(id).filter(|r| r.is_array()).map(|r| at(rect(r), 0.5, 0.5))
+        })
+    };
+    otto.user_click(drawn("picker:>"));
+    let existing = drawn("place-tab:existing");
+    otto.click(existing, 1);
+    assert_eq!(otto.drawn()["compose_worktree"]["new"], true, "a client chose the tab");
+    // A client's click on the list may close it: open again.
+    if otto.drawn()["compose_picker"].is_null() {
+        otto.user_click(drawn("picker:>"));
+    }
+    otto.user_click(drawn("place-tab:existing"));
+    let chosen = otto.drawn();
+    let names = |state: &Value| -> Vec<String> {
+        let rows = state["compose_picker"]["rows"].as_array().cloned().unwrap_or_default();
+        rows.iter().filter_map(|row| row["name"].as_str().map(str::to_string)).collect()
+    };
+    assert_eq!(
+        (names(&chosen), &chosen["compose_worktree"]["new"]),
+        (vec!["app".into(), "main".into(), "fix/login".into()], &json!(false))
+    );
+    otto.user_key("down enter");
+    otto.user_key("enter");
+    otto.wait_for("the agent, in the branch's worktree", |_| {
+        agent_argv(&bin, "claude").filter(|argv| argv.first() == Some(&tree)).map(|_| ())
+    });
+}
+
 /// The owner's canvas: "the new-task box offers a new worktree as the other choice". In a
 /// workspace of a real repository, the user's choice and ↵: git makes a worktree named for the
 /// task, the stand-in agent starts there, and the workspace of one task follows. A branch that is
@@ -20334,7 +20391,7 @@ fn check_task_box(native: bool) {
         otto.wait_for("one native line", |o| height(o).filter(|h| *h == one));
         assert_eq!(otto.drawn()["field"]["text"], "fix it");
     }
-    // Where: its list (no repository, app): app, then no repository. A client's click opens nothing.
+    // Where: its list (app, no repository): app, then no repository. A client's click opens nothing.
     let rects = otto.wait_for("the dropdowns drawn", |o| {
         let state = o.call(json!({"cmd": "state"}));
         state["compose_rects"].get("picker:@").map(|_| state["compose_rects"].clone())
@@ -20348,11 +20405,11 @@ fn check_task_box(native: bool) {
     assert!(list(&otto).is_none(), "a client's click opens no list");
     otto.user_click(place);
     otto.wait_for("where's list", list);
-    otto.user_key("down enter");
+    otto.user_key("up enter");
     otto.wait_for("app", |o| app(o).then_some(()));
     otto.user_click(place);
     otto.wait_for("where's list", list);
-    otto.user_key("up enter");
+    otto.user_key("down enter");
     otto.wait_for("no repository", |o| dir(o).is_null().then_some(()));
     // Start: the task begins, the box gone.
     let start = otto
@@ -24785,9 +24842,11 @@ fn a_pinned_app_on_the_side_rail_fills_the_rails_display() {
     });
     press("side-rail:grid-0");
     grid(false);
-    // One not on this Mac has no cell there: its own icon unpins it.
-    press("side-rail:app-0");
-    otto.wait_for("no pin left", |_| {
+    // One not on this Mac has no cell there: its own icon unpins it, once it is known to be missing.
+    otto.wait_for("no pin left", |o| {
+        if let Some((_, [x, y, w, h])) = o.controls().into_iter().find(|(c, _)| c == "side-rail:app-0") {
+            click_with(o, [x + w / 2., y + h / 2.], &[], true);
+        }
         let text = std::fs::read_to_string(root.join("home/settings.json")).unwrap();
         let settings: Value = serde_json::from_str(&text).ok()?;
         (settings["rail_apps"] == json!([])).then_some(())
@@ -28049,6 +28108,48 @@ fn only_the_users_key_green_button_or_top_button_fills_the_display_and_a_test_ru
     otto.call(json!({"cmd": "key", "keys": "escape"}));
     fills(&otto.user_key("cmd-ctrl-f"), false);
     assert_eq!(otto.control("top:fill"), button, "the button stays where it was");
+}
+
+/// ⌘⇧↵: the focused pane alone over the whole window, and all back where it was by its key or button.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn zen_shows_the_focused_pane_alone_and_puts_every_pane_back() {
+    let home = user_folder("zen", "{}");
+    let otto = Otto::launch_with("zen", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "split"}));
+    let before = otto.drawn();
+    let zen = |reply: &Value| reply["state"]["zen"]["pane"].as_u64();
+    // A client's key does nothing.
+    assert_eq!(zen(&otto.call(json!({"cmd": "key", "keys": "cmd-shift-enter"}))), None);
+    let on = otto.user_key("cmd-shift-enter");
+    assert_eq!((zen(&on), &on["state"]["fill_display"]), (Some(2), &json!(true)), "{on}");
+    let window = rect(&json!([0., 0., on["window"][2], on["window"][3]]));
+    let frame = rect(&on["frames"]["2"]);
+    assert!(frame[2] >= window[2] - 4. && frame[1] + frame[3] >= window[3] - 4., "{frame:?} in {window:?}");
+    let named: Vec<String> = otto.controls().into_iter().map(|(id, _)| id).collect();
+    assert!(!named.iter().any(|id| id == "pane:1" || id.starts_with("rail:") || id.starts_with("top:")), "{named:?}");
+    // Its row is clear of the window's lights.
+    assert!(otto.control("zen:leave")[0] > 80.);
+    // The settings' problem waits: no card over the pane.
+    std::fs::write(home.join("settings.json"), "{").unwrap();
+    otto.wait_for("the problem to be read", |o| {
+        Some(o.drawn()).filter(|s| s["notice"].as_str().is_some_and(|n| n.starts_with("settings.json:")))
+    });
+    assert!(otto.drawn()["toast"].is_null(), "no card in zen");
+    // The other pane, alone; a client's split waits behind it.
+    assert_eq!(zen(&otto.user_key("cmd-]")), Some(1));
+    assert_eq!(zen(&otto.call(json!({"cmd": "split"}))), Some(1));
+    otto.call(json!({"cmd": "close", "pane": 3}));
+    // Its button brings all back, each pane where it was.
+    let off = otto.user_click(at(otto.control("zen:leave"), 0.5, 0.5));
+    assert_eq!((zen(&off), &off["state"]["fill_display"]), (None, &json!(false)));
+    let back = otto.drawn();
+    assert_eq!(back["frames"], before["frames"]);
+    assert_eq!(top_card(&back)["kind"], "settings_problem", "it shows now");
+    // The user's split ends it.
+    otto.user_key("cmd-shift-enter");
+    assert_eq!(zen(&otto.user_key("cmd-d")), None);
 }
 
 /// On at quit, on at the next start: kept in `layout.json` of the run's own `OTTOSPACE_HOME`.
@@ -36517,6 +36618,16 @@ fn a_projects_front_matter_orders_it_and_its_links_open() {
     assert!(files(&otto.click(at(link, 0.5, 0.5), 1)).is_empty(), "a client's click opens nothing");
     let opened = files(&otto.user_click(at(link, 0.5, 0.5)));
     assert!(opened.len() == 1 && opened[0].ends_with("resources/spec.md"), "{opened:?}");
+    // The project's own note is a tab of the pane the link opened, not one more split.
+    let leaves = |state: &Value| state["layout"].to_string().matches("\"leaf\"").count();
+    let before = leaves(&otto.drawn()["state"]);
+    assert!(before > 0);
+    otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
+    let note = otto.control("project-file:4");
+    let reply = otto.user_click(at(note, 0.5, 0.5));
+    let opened = files(&reply);
+    assert!(opened.len() == 2 && opened.iter().any(|path| path.ends_with("first/README.md")), "{opened:?}");
+    assert_eq!(leaves(&reply["state"]), before);
 }
 
 /// A project's right click has Archive, which moves it into the notes' `archives` with Undo, and Delete…, which

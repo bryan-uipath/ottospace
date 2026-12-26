@@ -228,6 +228,7 @@ mod words;
 mod workbook;
 mod workers;
 mod worktree;
+mod zen;
 mod zoom;
 use control::{Call, MouseAction, PaneKind, Request};
 use terminal::Terminal;
@@ -676,6 +677,7 @@ impl AssetSource for Assets {
             "icons/pen.svg" => Some(include_bytes!("../assets/icons/pen.svg")),
             "icons/workbook.svg" => Some(include_bytes!("../assets/icons/workbook.svg")),
             "icons/tasks.svg" => Some(include_bytes!("../assets/icons/tasks.svg")),
+            "icons/branch-new.svg" => Some(include_bytes!("../assets/icons/branch-new.svg")),
             "icons/repos.svg" => Some(include_bytes!("../assets/icons/repos.svg")),
             "icons/pull-request.svg" => Some(include_bytes!("../assets/icons/pull-request.svg")),
             "icons/city-follow.svg" => Some(include_bytes!("../assets/icons/city-follow.svg")),
@@ -1078,6 +1080,7 @@ actions!(
         FocusPrev,
         ZoomWindow,
         FillDisplay,
+        Zen,
         NewTab,
         NextTab,
         PrevTab,
@@ -1170,6 +1173,7 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-ctrl-j", SwapDown, None),
         // The Mac's Enter Full Screen key, free: native full screen is off (`zoom_instead_of_fullscreen`).
         KeyBinding::new("cmd-ctrl-f", FillDisplay, None),
+        KeyBinding::new("cmd-shift-enter", Zen, None),
         // Every tab at once, and back in (`zoom_out`): ⌘⇧\, which GPUI reads as the shifted `|`.
         KeyBinding::new("cmd-|", zoom::ZoomToggle, None),
         // Zoomed out: the canvas nearer, farther, every tile (`zoom::canvas_key`).
@@ -6419,7 +6423,7 @@ impl Workspace {
             [frame.origin.x.into(), frame.origin.y.into(), frame.size.width.into(), frame.size.height.into()];
         // Only panes of the tab on show are drawn; a background pane's last bounds are stale, and
         // so are all while zoomed out (`zoom_out`).
-        let drawn = if self.model.zoom.is_some() { Vec::new() } else { self.model.shown_panes() };
+        let drawn = if self.model.zoom.is_some() { Vec::new() } else { self.model.drawn_panes() };
         let drawn_rects = |cells: &HashMap<PaneId, Rc<Cell<Bounds<Pixels>>>>| -> BTreeMap<PaneId, [f32; 4]> {
             cells
                 .iter()
@@ -6891,6 +6895,8 @@ impl Workspace {
                     "attached-off:0",
                     "attached-off:1",
                     "attached-off:2",
+                    "place-tab:new",
+                    "place-tab:existing",
                 ];
                 let ids = ids.into_iter().map(str::to_string);
                 let mut drawn = ids.filter_map(|id| Some((id.clone(), rect(self.controls.bounds(&id)?)))).collect::<BTreeMap<_, _>>();
@@ -7124,7 +7130,7 @@ impl Workspace {
         if let Some(Effect::Opened(id)) = opened {
             // A pane in a background tab is not drawn, so the layout sync never parks its
             // window. Move it off screen now; it is sized when its tab is first shown.
-            let drawn = self.model.shown_panes().contains(id);
+            let drawn = self.model.drawn_panes().contains(id);
             hosted.ax_moves = self.ax_modes.moves.get(&pid).copied();
             if !drawn {
                 let spot = display::parking_spot(window.scale_factor() as f64);
@@ -7432,7 +7438,7 @@ impl Workspace {
                 }
             }
         }
-        let drawn = self.model.shown_panes();
+        let drawn = self.model.drawn_panes();
         // The id read when it was first seen: read again later it may fail, and it is never seen again.
         for (id, ax_window) in fresh {
             let pid = ax_window.pid();
@@ -7501,7 +7507,7 @@ impl Workspace {
     fn sync_layout(&mut self, window: &Window, cx: &App, check: bool) -> Vec<(PaneId, [f32; 2], [f32; 2], [f32; 2])> {
         let mut measured = Vec::new();
         // Only panes of the tabs on show are drawn; a background pane's bounds are stale.
-        let drawn = self.model.shown_panes();
+        let drawn = self.model.drawn_panes();
         let scale = window.scale_factor() as f64;
         // Only on a check, with windows hosted: it asks each display's mode, and this runs every frame.
         let spot = (check && !self.hosted.is_empty()).then(|| display::parking_spot(scale));
@@ -8340,7 +8346,7 @@ impl Workspace {
             return;
         }
         // Only a pane on show: a hidden tab's keeps the bounds it was last drawn at.
-        let shown = self.model.layout.as_ref().map(Node::leaves).unwrap_or_default();
+        let shown = self.model.drawn_panes();
         let under = |id: &&PaneId| self.cells.get(id).is_some_and(|c| c.get().contains(&event.position));
         let over = shown.iter().find(under).copied();
         let Some((id, at)) = over.and_then(|id| Some((id, self.cell_under(id, event.position)?))) else { return };
@@ -8354,7 +8360,7 @@ impl Workspace {
 
     /// With ⌘ held (`cmd`), the shown terminal cell at `position` if a link is on it: drawn underlined.
     fn link_hover_at(&mut self, position: gpui::Point<Pixels>, cmd: bool, cx: &mut Context<Self>) {
-        let on = cmd.then(|| self.model.layout.as_ref().map(Node::leaves).unwrap_or_default()).and_then(|shown| {
+        let on = cmd.then(|| self.model.drawn_panes()).and_then(|shown| {
             let under = |id: &&PaneId| self.cells.get(id).is_some_and(|c| c.get().contains(&position));
             shown.iter().find(under).and_then(|id| Some((*id, self.cell_under(*id, position)?)))
         });
@@ -8411,7 +8417,7 @@ impl Workspace {
 
     /// The drawn pane under `at`, other than the dragged one, and the zone of it `at` is in.
     fn drop_zone(&self, source: PaneId, at: gpui::Point<Pixels>) -> Option<(PaneId, Zone)> {
-        let drawn = self.model.layout.as_ref().map(Node::leaves).unwrap_or_default();
+        let drawn = self.model.drawn_panes();
         let under = |id: &PaneId| Some((*id, self.frames.get(id)?.get())).filter(|(_, b)| b.contains(&at));
         let (id, bounds) = drawn.iter().filter(|id| **id != source).find_map(under)?;
         let local = at - bounds.origin;
@@ -9745,7 +9751,7 @@ impl Workspace {
     /// Only the drawn panes' are read again; others keep their last, so a tab comes back titled.
     fn read_titles(&mut self, cx: &mut Context<Self>) {
         let home = std::env::var("HOME").ok();
-        let drawn = self.model.shown_panes();
+        let drawn = self.model.drawn_panes();
         let titles: HashMap<PaneId, String> = self
             .terminals
             .iter()
@@ -10949,13 +10955,17 @@ impl Workspace {
             ),
             _ => None,
         };
+        // Zen's one row: its way out, and room for the window's lights.
+        let zen = self.zen_header(id);
+        let leave = zen.then(|| self.zen_button(cx));
         // The header is the pane's handle: a drag of it carries the pane to a drop zone or a tab.
         let header = div()
             .id(("header", id))
             .on_drag(DraggedPane(id), pane_drag(cx.weak_entity(), id, label))
             .flex_none()
-            .h(px(titlebar::header(bar, PANE_HEADER)))
+            .h(px(if zen { TOP_BAR } else { titlebar::header(bar, PANE_HEADER) }))
             .px_2()
+            .when(zen, |d| d.pl(px(TRAFFIC_LIGHTS)))
             .flex()
             .items_center()
             .justify_between()
@@ -11033,6 +11043,7 @@ impl Workspace {
                     .children(self.design_header(id, cx))
                     // ⋯: keep this pane as a slot, or edit the slot it is.
                     .children(self.slot_dots(id, cx))
+                    .children(leave)
                     .child(
                         div()
                             .id(("close", id))
@@ -13205,6 +13216,16 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &FillDisplay, window, cx| {
                 this.dispatch(Action::FillDisplay, this.input, window, cx);
             }))
+            // A box that is open has the key: the new-task box files for later (`compose_key`).
+            .on_action(cx.listener(|this, _: &Zen, window, cx| {
+                if this.model.compose_keys() || this.model.bug.is_some() {
+                    return cx.propagate();
+                }
+                // Held down, it neither flickers nor starts zen once the box closed.
+                if !ottospace_mac::window::key_repeating() {
+                    this.dispatch(Action::Zen, this.input, window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &Quit, window, cx| {
                 this.ask_quit(window, cx);
             }))
@@ -13365,7 +13386,7 @@ impl Render for Workspace {
         let web_start = Instant::now();
         // A web pane closed: its page closes too; one not on show is hidden, unless a task records or
         // uses it (it paints on, off screen); the one with the keyboard, in the window that has it, is focused.
-        let shown = self.model.shown_panes();
+        let shown = self.model.drawn_panes();
         let keyboard = self.model.keyboard_web().filter(|_| window.is_window_active());
         let webs = self.model.panes.iter().filter_map(|p| match &p.kind {
             Kind::Web { url, profile } => {
@@ -13525,6 +13546,10 @@ impl Render for Workspace {
         });
         // Zoomed out at rest the tiles cover the panes area: the tab under them is not drawn.
         let (zoom, covered) = self.render_zoom(window, cx);
+        // Zen draws its one pane in the tab's place.
+        let zen = self.render_zen(cx);
+        let zoned = zen.is_none();
+        let covered = covered || !zoned;
         // The tab on show: the live tree.
         let panes = Instant::now();
         let slide = self.pane_edge(covered, window);
@@ -13647,86 +13672,90 @@ impl Render for Workspace {
                     .min_h_0()
                     .overflow_hidden()
                     .flex()
-                    // Left: the traffic lights' strip over the rail and the section list. While an
-                    // app has the keyboard, ottospace's own chrome fades.
-                    .child(
-                        div()
-                            .h_full()
-                            .flex_none()
-                            .flex()
-                            .flex_col()
-                            .when(self.model.live.is_some(), |d| d.opacity(0.5))
-                            .child(self.render_lights(cx))
-                            .child(div().flex_1().min_h_0().flex().child(self.render_rail(cx))),
-                    )
-                    // The top row of spaces from the section list over the drawer; under it the
-                    // selected space's tabs over the workspace, and the drawer beside them.
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .flex()
-                            .flex_col()
-                            .child(self.render_spaces(left, room, (reserve, whole), cx))
+                    .children(zen)
+                    .when(zoned, |d| {
+                        d
+                            // Left: the traffic lights' strip over the rail and the section list. While an
+                            // app has the keyboard, ottospace's own chrome fades.
+                            .child(
+                                div()
+                                    .h_full()
+                                    .flex_none()
+                                    .flex()
+                                    .flex_col()
+                                    .when(self.model.live.is_some(), |d| d.opacity(0.5))
+                                    .child(self.render_lights(cx))
+                                    .child(div().flex_1().min_h_0().flex().child(self.render_rail(cx))),
+                            )
+                            // The top row of spaces from the section list over the drawer; under it the
+                            // selected space's tabs over the workspace, and the drawer beside them.
                             .child(
                                 div()
                                     .flex_1()
-                                    .min_h_0()
+                                    .min_w_0()
+                                    .h_full()
                                     .flex()
-                                    .children(docked)
+                                    .flex_col()
+                                    .child(self.render_spaces(left, room, (reserve, whole), cx))
                                     .child(
                                         div()
                                             .flex_1()
-                                            .min_w_0()
-                                            .h_full()
+                                            .min_h_0()
                                             .flex()
-                                            .flex_col()
-                                            .children(self.render_space_tabs(cx))
+                                            .children(docked)
                                             .child(
                                                 div()
                                                     .flex_1()
-                                                    // Let the canvas shrink below its content, so a wide
-                                                    // image cannot push it past the window; it scales down.
                                                     .min_w_0()
-                                                    .min_h_0()
-                                                    .w_full()
+                                                    .h_full()
                                                     .flex()
-                                                    .relative()
-                                                    .overflow_hidden()
-                                                    .children(home)
-                                                    .children(behind)
-                                                    .children(tree)
-                                                    .children(slide)
-                                                    .child(self.zoom_area())
-                                                    .children(zoom),
-                                            ),
-                                    )
-                                    // The drawer (the draft being collected, a conversation, or a brief).
-                                    .child(right),
-                            ),
-                    )
-                    // The side zones sit above the workspace: each casts a soft shadow onto it.
-                    // Drawn last, so it lies over the panes. A live app's window is above it all.
-                    .child(zone_shadow(left + self.docked().unwrap_or(0.), true))
-                    .child(zone_shadow(right_width, false))
-                    // The overlays, over the panes and their shadows.
-                    .children(bar_over)
-                    .children(drawer_over)
+                                                    .flex_col()
+                                                    .children(self.render_space_tabs(cx))
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            // Let the canvas shrink below its content, so a wide
+                                                            // image cannot push it past the window; it scales down.
+                                                            .min_w_0()
+                                                            .min_h_0()
+                                                            .w_full()
+                                                            .flex()
+                                                            .relative()
+                                                            .overflow_hidden()
+                                                            .children(home)
+                                                            .children(behind)
+                                                            .children(tree)
+                                                            .children(slide)
+                                                            .child(self.zoom_area())
+                                                            .children(zoom),
+                                                    ),
+                                            )
+                                            // The drawer (the draft being collected, a conversation, or a brief).
+                                            .child(right),
+                                    ),
+                            )
+                            // The side zones sit above the workspace: each casts a soft shadow onto it.
+                            // Drawn last, so it lies over the panes. A live app's window is above it all.
+                            .child(zone_shadow(left + self.docked().unwrap_or(0.), true))
+                            .child(zone_shadow(right_width, false))
+                            // The overlays, over the panes and their shadows.
+                            .children(bar_over)
+                            .children(drawer_over)
+                    })
                     // The centred new-task box over the dimmed panes, or its ghost leaving.
                     .children(fly)
                     // Highest, the title strip: its shadow falls on all three zones.
                     .child(title_shadow()),
             )
             // The meeting timeline, directly above the status bar.
-            .children(self.render_timeline(cx))
-            .child(self.render_status(window, cx))
+            .children(zoned.then(|| self.render_timeline(cx)).flatten())
+            .children(zoned.then(|| self.render_status(window, cx)))
             // Only over a parked, drawn pane: a live window sits above ottospace and would cover it.
             .children(
                 self.ax_overlay
                     .as_ref()
                     .filter(|o| self.model.ax_overlay && self.model.live != Some(o.pane))
-                    .filter(|o| self.model.shown_panes().contains(&o.pane))
+                    .filter(|o| self.model.drawn_panes().contains(&o.pane))
                     .map(ax_debug::Overlay::render),
             )
             .children(self.render_inspector_outline())

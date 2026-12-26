@@ -74,6 +74,7 @@ pub enum Binding {
     /// `zoom` before ⌃⌘F filled the display: its counts are kept.
     #[serde(alias = "zoom")]
     FillDisplay,
+    Zen,
     Palette,
     ShowKeys,
     EditSettings,
@@ -128,6 +129,7 @@ pub const ALL: &[Binding] = &[
     Binding::ListMode,
     Binding::SneakMode,
     Binding::FillDisplay,
+    Binding::Zen,
     Binding::Palette,
     Binding::ShowKeys,
     Binding::EditSettings,
@@ -180,6 +182,7 @@ impl Binding {
             Binding::ListMode => &[C::ListMode],
             Binding::SneakMode => &[C::SneakMode],
             Binding::FillDisplay => &[C::FillDisplay],
+            Binding::Zen => &[C::Zen],
             Binding::ShowKeys => &[C::ShowKeys],
             Binding::EditSettings => &[C::EditSettings],
             Binding::Hide => &[C::Hide],
@@ -251,6 +254,7 @@ impl Binding {
             | B::ShowKeys
             | B::EditSettings
             | B::FillDisplay
+            | B::Zen
             | B::ReturnKey
             | B::SayAnything
             | B::Hide
@@ -308,6 +312,7 @@ impl Binding {
             B::ShowKeys => "This list",
             B::EditSettings => "Settings",
             B::FillDisplay => "Fill the display, over the menu bar and Dock",
+            B::Zen => "Zen: this pane alone, full screen / back",
             B::ReturnKey => "Back here, from any app",
             B::SayAnything => "Say anything, from any app",
             B::Hide => "Hide",
