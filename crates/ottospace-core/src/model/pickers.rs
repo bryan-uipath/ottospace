@@ -42,6 +42,9 @@ pub struct Choices {
 pub(super) const NONE: &str = "none";
 /// The kind of a row of `>`'s that says which workspace, not which repository.
 pub(super) const PLACE: &str = "place";
+/// A checkout's row in where's Existing branch tab, by its branch; and the row over them, back to the repositories.
+pub(super) const CHECKOUT: &str = "checkout";
+pub const BACK: &str = "back";
 
 /// The box's own menus, by their marks: + (`ADD`), the attachments' "+2", and "…" (`ComposeMore`).
 pub const ADD_MENU: char = '+';
@@ -70,6 +73,15 @@ pub enum Badge {
     NewBranch,
     Branch,
     Folder,
+}
+
+/// Where's list, by the box's choice: a new branch's repositories, or the checkouts there are of one, by branch
+/// (`Repos`: choosing which one's).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaceTab {
+    New,
+    Checkouts,
+    Repos,
 }
 
 /// What a box's task will point at, each with × to leave it out.
@@ -322,6 +334,78 @@ impl Model {
         !self.project_names().is_empty() || self.compose_draft().is_some_and(|draft| draft.project.is_some())
     }
 
+    /// The tab of where's list, while a worktree can be made: what the box's choice is. None: no tabs.
+    pub fn where_tab(&self) -> Option<PlaceTab> {
+        Some(match self.compose_worktree()?.new {
+            true => PlaceTab::New,
+            false if self.compose_repos => PlaceTab::Repos,
+            false => PlaceTab::Checkouts,
+        })
+    }
+
+    /// The checkout the box's task works in, or its worktree is made from: the line's or picked, else the workspace's.
+    fn place_checkout(&self) -> Option<String> {
+        self.compose_repo().or_else(|| self.box_shared_place().0)
+    }
+
+    /// The checkouts of the box's repository, `(path, label)`: the workspace's first, then its own folder, then its
+    /// worktrees. By branch; two on one label (detached at one commit), by folder.
+    fn tab_checkouts(&self) -> Vec<(String, String)> {
+        let at = self.place_checkout().unwrap_or_default();
+        let Some(repo) = self.repos.iter().find(|repo| super::worktrees::paths(repo).any(|path| path == at)) else {
+            return Vec::new();
+        };
+        let own = (repo.path.as_str(), repo.branch.as_deref().unwrap_or(&repo.name), repo.name.as_str());
+        let trees = repo.worktrees.iter().map(|tree| (tree.path.as_str(), tree.label(), tree.name.as_str()));
+        let mut all: Vec<_> = std::iter::once(own).chain(trees).collect();
+        let here = self.box_shared_place().0;
+        all.sort_by_key(|(path, ..)| Some(*path) != here.as_deref());
+        let twice = |label: &str| all.iter().filter(|(_, other, _)| *other == label).count() > 1;
+        let named = |&(path, label, name): &(&str, &str, &str)| {
+            (path.to_string(), if twice(label) { name } else { label }.to_string())
+        };
+        all.iter().map(named).collect()
+    }
+
+    /// The row a tab's list opens on, by name: its repository, or its checkout.
+    fn tab_current(&self, tab: PlaceTab) -> Option<String> {
+        if tab != PlaceTab::Checkouts {
+            return self.compose_worktree().map(|choice| choice.repo);
+        }
+        let at = self.place_checkout()?;
+        self.tab_checkouts().into_iter().find(|(path, _)| *path == at).map(|(_, label)| label)
+    }
+
+    /// Where's rows under its tabs: the repositories, then none; or a repository's checkouts, by branch. ✓ on the
+    /// box's own.
+    fn tab_rows(&self) -> Vec<Row> {
+        let row = |kind: &'static str, name: String, detail: String| Row { name, kind, detail, matched: Vec::new() };
+        let Some((tab, choice)) = self.where_tab().zip(self.compose_worktree()) else { return Vec::new() };
+        let current = self.tab_current(tab);
+        let said = |name: &str, detail: &str| match current.as_deref() == Some(name) {
+            true => format!("✓ {detail}"),
+            false => detail.to_string(),
+        };
+        if tab != PlaceTab::Checkouts {
+            let home = self.home.as_deref();
+            let repos =
+                self.repos.iter().map(|r| row("repo", r.name.clone(), said(&r.name, &super::short(home, &r.path))));
+            return repos.chain([row(NONE, "no repository".into(), String::new())]).collect();
+        }
+        let here = self.box_shared_place().0;
+        let own = |path: &str| self.repos.iter().any(|repo| repo.path == path);
+        let checkouts = self.tab_checkouts().into_iter().map(|(path, label)| {
+            let what = match path.as_str() {
+                path if Some(path) == here.as_deref() => "this checkout",
+                path if own(path) => "main checkout",
+                _ => "has a worktree",
+            };
+            let detail = said(&label, what);
+            row(CHECKOUT, label, detail)
+        });
+        std::iter::once(row(BACK, choice.repo, "change repository".into())).chain(checkouts).collect()
+    }
+
     /// The name a picker's list has highlighted at first: the line's own (`""` for its none row).
     fn picker_current(&self, mark: char) -> String {
         let draft = self.compose_draft();
@@ -329,7 +413,10 @@ impl Model {
         match mark {
             '#' if self.quick.is_some() => self.quick_project(),
             '#' => draft.and_then(|draft| draft.project.clone()),
-            '>' => draft.and_then(|draft| draft.repo.clone()),
+            '>' => match self.where_tab() {
+                Some(tab) => self.tab_current(tab),
+                None => draft.and_then(|draft| draft.repo.clone()),
+            },
             '%' => draft.and_then(|draft| draft.machine.clone()),
             // None picked or typed is the none row.
             '!' => draft.and_then(|draft| draft.effort.clone()),
@@ -347,6 +434,7 @@ impl Model {
     pub(super) fn picker_rows(&self, mark: char) -> Vec<Row> {
         let row = |kind: &'static str, name: String, detail: String| Row { name, kind, detail, matched: Vec::new() };
         let none = |name: &str| row(NONE, name.into(), String::new());
+        let home = self.home.as_deref();
         let named = |kind| self.candidates(mark).into_iter().map(move |c| row(kind, c.name, c.detail));
         match mark {
             '#' => {
@@ -365,28 +453,24 @@ impl Model {
             '>' if self.compose_draft().is_some_and(|draft| self.box_machine(&draft).is_some()) => {
                 named("repo").collect()
             }
-            // Repositories, not their worktrees (the box's worktree choice is its own); a worktree
-            // the line names is still the one chosen.
+            '>' if self.where_tab().is_some() => self.tab_rows(),
+            // With no branch to choose: its own workspace or this one, the one it is marked (⌥⌘N goes to the
+            // other), then the repositories, not their worktrees; one the line names is still the one chosen.
             '>' => {
-                let home = self.home.as_deref();
-                // First its own workspace or this one, the one it is marked; ⌥⌘N goes to the other.
-                let goes = self.compose_where().map(|goes| match goes {
-                    "new worktree" | "this checkout" => ["new worktree", "this checkout"],
-                    _ => ["new workspace", "this workspace"],
-                });
                 let mark = |new: bool| if new == self.compose_worktree { "✓" } else { "⌥⌘N" };
-                let goes = goes.into_iter().flat_map(|[new, this]| [(new, mark(true)), (this, mark(false))]);
-                let mut rows: Vec<Row> = goes.map(|(name, mark)| row(PLACE, name.into(), mark.into())).collect();
+                let goes = self.compose_where().map(|_| [("new workspace", true), ("this workspace", false)]);
+                let goes = goes.into_iter().flatten().map(|(name, new)| row(PLACE, name.into(), mark(new).into()));
+                let mut rows: Vec<Row> = goes.collect();
                 if self.compose_agent.is_some() {
                     return rows;
                 }
-                rows.push(none("no repository"));
                 rows.extend(self.repos.iter().map(|r| row("repo", r.name.clone(), super::short(home, &r.path))));
                 let typed = self.picker_current('>');
                 let listed = |row: &Row| row.kind == "repo" && row.name.eq_ignore_ascii_case(&typed);
                 if !typed.is_empty() && !rows.iter().any(listed) {
                     rows.push(row("repo", typed, "worktree".into()));
                 }
+                rows.push(none("no repository"));
                 rows
             }
             // Its own first (the saved agent's or the worker's, or the CLI's), then each level.
@@ -467,11 +551,11 @@ impl Model {
         let current = self.picker_current(*mark);
         // The row moved to by its exact name (`Foo` and `foo` are two projects); the line's own by
         // its name, then whatever its case.
-        let named = |row: &Row| !matches!(row.kind, NONE | PLACE);
+        let named = |row: &Row| !matches!(row.kind, NONE | PLACE | BACK);
         let exact = |name: &str| rows.iter().position(|row| row.name == name && named(row));
         let alike = |name: &str| rows.iter().position(|row| row.name.eq_ignore_ascii_case(name) && named(row));
-        // A workspace's row by a name no repository has (`place_key`).
-        let place = |name: &str| rows.iter().position(|row| row.kind == PLACE && place_key(row) == name);
+        // A workspace's row, or the way back, by a name no repository has (`place_key`).
+        let place = |name: &str| rows.iter().position(|row| !named(row) && row.kind != NONE && place_key(row) == name);
         let none = rows.iter().position(|row| row.kind == NONE);
         let mine = if current.is_empty() { none } else { exact(&current).or_else(|| alike(&current)) };
         let moved =
@@ -500,6 +584,7 @@ impl Model {
     /// A click on a picker: its list opens, or closes if it is the one open. `None` closes any.
     pub(super) fn picker_toggle(&mut self, mark: Option<char>) {
         let open = self.compose_picker.as_ref().map(|(open, _)| *open);
+        self.compose_repos = false;
         self.compose_picker = match mark {
             Some(mark) if self.composing() && self.picker_offered(mark) && open != Some(mark) => Some((mark, None)),
             _ => None,
@@ -518,7 +603,7 @@ impl Model {
         let len = order.len() as i32 + 1;
         let from = at.map_or(len - 1, |at| at as i32);
         let to = (from + delta.signum()).rem_euclid(len) as usize;
-        self.compose_picker = order.get(to).map(|mark| (*mark, None));
+        (self.compose_picker, self.compose_repos) = (order.get(to).map(|mark| (*mark, None)), false);
     }
 
     /// ↑ or ↓ in the open list.
@@ -528,7 +613,7 @@ impl Model {
         // The none row by no name: a project may be called "no project".
         let name = to.and_then(|at| menu.rows.get(at)).map(|row| match row.kind {
             NONE => String::new(),
-            PLACE => place_key(row),
+            PLACE | BACK => place_key(row),
             _ => row.name.clone(),
         });
         if let Some((_, moved)) = &mut self.compose_picker {
@@ -550,6 +635,19 @@ impl Model {
                 }
                 self.act(Action::ComposeWorktree { new: Some(row.name.starts_with("new")) }, effects);
             }
+            // The user's alone too: which checkout an agent works in.
+            (_, CHECKOUT | BACK) if !self.by_user => self.compose_picker = None,
+            (_, BACK) => (self.compose_picker, self.compose_repos) = (Some(('>', None)), true),
+            (_, CHECKOUT) => {
+                let at = menu.rows[..index].iter().filter(|row| row.kind == CHECKOUT).count();
+                let Some(path) = self.tab_checkouts().into_iter().nth(at).map(|(path, _)| path) else { return };
+                self.compose_pick('>', Some(path));
+            }
+            // Another repository in Existing branch: its checkouts next, its own folder's chosen.
+            ('>', "repo") if self.where_tab() == Some(PlaceTab::Repos) => {
+                self.compose_pick('>', Some(row.name.clone()));
+                self.compose_picker = Some(('>', None));
+            }
             (ADD_MENU, _) => {
                 self.compose_picker = None;
                 // Each is the user's alone, as its key is: a file panel, a capture, an editor.
@@ -567,7 +665,7 @@ impl Model {
             }
             (MORE_MENU, _) => {
                 let mark = menu.rows.get(index).and_then(|row| picker_mark(&row.name));
-                self.compose_picker = mark.map(|mark| (mark, None));
+                (self.compose_picker, self.compose_repos) = (mark.map(|mark| (mark, None)), false);
             }
             (mark, kind) => self.compose_pick(mark, (kind != NONE).then(|| row.name.clone())),
         }

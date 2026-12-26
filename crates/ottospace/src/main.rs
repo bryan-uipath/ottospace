@@ -676,6 +676,7 @@ impl AssetSource for Assets {
             "icons/pen.svg" => Some(include_bytes!("../assets/icons/pen.svg")),
             "icons/workbook.svg" => Some(include_bytes!("../assets/icons/workbook.svg")),
             "icons/tasks.svg" => Some(include_bytes!("../assets/icons/tasks.svg")),
+            "icons/branch-new.svg" => Some(include_bytes!("../assets/icons/branch-new.svg")),
             "icons/repos.svg" => Some(include_bytes!("../assets/icons/repos.svg")),
             "icons/pull-request.svg" => Some(include_bytes!("../assets/icons/pull-request.svg")),
             "icons/city-follow.svg" => Some(include_bytes!("../assets/icons/city-follow.svg")),
@@ -6890,6 +6891,8 @@ impl Workspace {
                     "attached-off:0",
                     "attached-off:1",
                     "attached-off:2",
+                    "place-tab:new",
+                    "place-tab:existing",
                 ];
                 let ids = ids.into_iter().map(str::to_string);
                 let mut drawn = ids.filter_map(|id| Some((id.clone(), rect(self.controls.bounds(&id)?)))).collect::<BTreeMap<_, _>>();

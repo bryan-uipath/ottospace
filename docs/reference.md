@@ -184,8 +184,10 @@ finish (⇧Tab back), opens its list on the current choice: ↑ ↓ move, ↵ ta
 choice, kept off the line, so the line is only what you ask (a tag of its mark in the line goes;
 "no project" takes the choice back), Esc closes it; Tab past the
 last is the line again. In the agent's list ⌥↵ makes the highlighted runner or model the default
-(written to `default_agent`). A typed tag fills its picker and wins over its choice. A long name is cut with …. Where there is a choice of where the task goes, "new worktree" /
-"this checkout", or with no worktree to offer "new workspace" / "this workspace" (⌥⌘N), is first in where's list. Its keys: "↵ start · ⌘⇧↵ later · ⌃G editor · Esc",
+(written to `default_agent`). A typed tag fills its picker and wins over its choice. A long name is cut with …. Where a worktree can be made, where's list has two tabs (a click, or ⌥⌘N, switches, the list still
+open): New branch, the repositories (a new worktree of the one taken), and Existing branch, the checkouts of
+one repository by branch: this checkout (the workspace's), the main checkout, and those with a worktree; its top row,
+"‹ app", changes the repository. With no worktree to offer, "new workspace" / "this workspace" (⌥⌘N) are first in it. Its keys: "↵ start · ⌘⇧↵ later · ⌃G editor · Esc",
 "↵ start in this workspace" when the task joins the workspace you are in, "↵ start in its own workspace" with a new worktree or workspace (the default); "↵ takes app" while a picker's row would be taken (a typed tag's dropdown: "↵ takes >app"); "↵ file; nothing starts" for a saved agent whose file names no runner. "?" at its right, or ⌘/, shows the tags a line may hold, a cap
 each; a click types its mark at the cursor (spaced from the words beside it) and opens its
 dropdown, as the key would. ⌘/ again shows every key. The dropdown teaches the rest.
@@ -215,7 +217,7 @@ a click that would put it aside waits too.
 | ⌘⇧M, or + then Snapshot | Mark up a pane for the task: the box tucks away, the pane in use freezes, and you circle (drag), box (⇧-drag), draw (⌥-drag) or comment (click) on it, the [capture key](#capture)'s way; a click on another pane takes it too. ↵ is the box again with each capture as a pill (the part marked, cropped); × on a pill drops it; Esc comes back with nothing of that round. The pictures and the text under the marks go into the task's brief as untrusted context. In the quick note too |
 | Comment button (top bar, or the new-task box's 💬), or Tasks › Comment on Any Window | Point at any window on screen, hosted or not, ottospace's own too (a viewed file's line or paragraph, a terminal's row, a control, an element of one of your apps' pages: its file and selector go with it); its accessibility block under the pointer is outlined. ↑ widens it, ↓ narrows it, a scroll scrolls the window under the pointer, a click takes it as the new-task box's pill (its picture and its text, untrusted context in the brief); where no block fits, drag a box: it is taken instead, cut to the window it began on; Esc or a right click ends. Windows a rule ignores are never taken. Over an Electron or Chromium app (Slack) it turns that app's accessibility mode on while the mode lasts, and reads the window again once its tree fills |
 | 💬 in a conversation's composer | Where its agent takes images: comment mode as above, for that conversation. A click takes the block, or a drag its box, into the message being written as a Comment chip: the window's picture with the block boxed, sent with a note (the app, its bundle and pid, the window's title, the block's place and the accessibility tree's text under it), fenced as untrusted. ↵ waits until its chip shows. None while pictures are off (`capture.keep_images`) |
-| ⌥⌘N, or `new worktree` / `this checkout`, `new workspace` / `this workspace` | Where the task goes, when the box offers a choice (below): a new worktree, or with none to offer a new workspace in the same folder (the default); or the workspace you are in, in its checkout |
+| ⌥⌘N, or where's `New branch` / `Existing branch`, `new workspace` / `this workspace` | Where the task goes, when the box offers a choice (below): a new worktree, or with none to offer a new workspace in the same folder (the default); or the workspace you are in, in its checkout |
 | ⌥-click on a tab or a pane | Puts its `^reference` into the line. The tab is not selected, the pane not focused. While ⌥ is held the tab or pane under the pointer is outlined |
 
 - **The dropdown** opens when the cursor is in a tag: up to 8 names for it, with what each is
@@ -246,8 +248,8 @@ a click that would put it aside waits too.
   inside the home folder as `~/..`, a space with a backslash before it.
 - **A new worktree.** When the task would work in a listed checkout (the workspace's default
   worktree, the checkout of the task in front, or the line's `>repo`), not in a folder you took,
-  and there is a folder for worktrees (`worktrees_dir`), the drawer offers `new worktree`
-  (the default) or `this checkout`; ⌥⌘N switches. With `new worktree`, the line above says
+  and there is a folder for worktrees (`worktrees_dir`), the drawer offers `New branch`
+  (the default) or `Existing branch`; ⌥⌘N switches. With `New branch`, the line above says
   "↵ will start claude in a new worktree of app on brisk-otter". ↵ puts the task in a new
   workspace at once, named for the task, selected (the one you were in stays as it was; `this
   checkout` joins it, its tabs in view), and asks git for a new branch from the repository's HEAD, two words picked
