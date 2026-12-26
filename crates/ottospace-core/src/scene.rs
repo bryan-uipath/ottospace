@@ -153,7 +153,7 @@ pub struct Scene {
     /// The roof whose file's own lines are drawn (`Open`).
     pub open: Option<Open>,
     /// The commits behind the city, and where they stand.
-    pub ranges: Option<(Arc<crate::ranges::Ranges>, crate::ranges::Wall)>,
+    pub ranges: Option<(Arc<crate::ranges::Ranges>, crate::ranges::Ring)>,
 }
 
 /// A roof near enough to read: its block, its file's lines, and the picture's height in points.

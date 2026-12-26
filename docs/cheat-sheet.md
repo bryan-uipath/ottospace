@@ -69,7 +69,7 @@ ottospace            # opens on the Repos list
 | Zoomed out: place a tile, tidy | Drag a tile; T (or Tidy) puts them all back on the grid |
 | See a checkout as a 3D city, the file its agents are at lit | An empty tab or pane of a task, a workspace with a default worktree, or a repository's tab |
 | Highlight busy files or likely fixes in the city | Its layers button (bottom right) ▸ Hot spots or Fixes. `city_layer` in the settings sets the minimum count |
-| See when commits landed, and how much they changed | Behind the city: point at a bar. In a review, those that touched its files are lit. Its layers button ▸ Commit skyline turns it off |
+| See when commits landed, and how much they changed | The ridge round the city, the newest on the right: point at a bar. In a review, those that touched its files are lit. Its layers button ▸ Commit skyline turns it off |
 | Make a change stand out in its city | The city's layers button ▸ Unchanged files: solid, glass, faint or outlines; ▸ Changes turns the change's colours off |
 | See where the open pull requests change a repository | Its own folder's city: a disc each, over its files. Point at one for its title, click to open it. Its layers button ▸ Pull requests turns them off |
 | Name a building or district of the city | Point at it |
