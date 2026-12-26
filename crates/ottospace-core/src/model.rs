@@ -3664,13 +3664,13 @@ pub enum Action {
         placed: Vec<String>,
         used: Vec<(String, u64)>,
     },
-    /// Open the file at `path` the Projects section lists, or a folder's note, in a viewer split along `axis`.
-    /// One with none opens nothing.
+    /// Open the file at `path` the Projects section lists, or a folder's note: `Right`, a tab where files show
+    /// (`open_listed`), else a split; `Down`, a split. One with none opens nothing.
     ProjectOpen {
         path: String,
         axis: Axis,
     },
-    /// Open link `at` of the project at `path` (`note_front`): beside, or below. Only the user's.
+    /// Open link `at` of the project at `path` (`note_front`): beside (a file as `ProjectOpen`'s), or below. Only the user's.
     ProjectLink {
         path: String,
         at: usize,
@@ -15843,11 +15843,14 @@ impl Model {
         self.projects.use_at(&used, self.now);
         self.list = selected.and_then(|row| self.list_rows().iter().position(|r| *r == row)).or(self.list);
         effects.push(Effect::SaveProjects { kept: self.projects.kept() });
-        if self.projects.is_idea(path) {
-            self.idea_view(note, axis, false, effects);
-            return;
+        let idea = self.projects.is_idea(path);
+        // An idea below is `idea_view`'s own split.
+        if !idea || axis == Axis::Right {
+            self.open_listed(note.clone(), axis, effects);
         }
-        self.open_file(note, axis, None, false, None, false, effects);
+        if idea {
+            self.idea_view(note, axis, false, effects);
+        }
     }
 
     /// A section no longer shown (its setting went): its list closes, and a rail focus on it
@@ -22819,14 +22822,31 @@ mod tests {
         assert_eq!(m.web_open_check(task, Some("nowhere")), Err(NO_SUCH_PROFILE.into()));
         open(&mut m, Some("personal"));
         assert_eq!(webs(&m).len(), 1);
+        let drawn = |m: &Model| m.layout.as_ref().map_or(0, |l| l.leaves().len());
+        let before = drawn(&m);
         open(&mut m, Some("Work"));
         let work = webs(&m)[1];
+        assert_eq!((drawn(&m), m.shown_of(page), m.focused), (before, work, focused), "a tab of its last page's pane");
         assert_eq!((m.profile_of(work).as_deref(), m.agent.level(work)), (Some("work"), Level::See));
         // The system never opens one; past the most, refused.
         let refused =
             m.refusal(&Action::WebOpen { task, url: "https://example.com/".into(), profile: None }, Origin::System);
         assert_eq!(refused, Some(crate::agent_mode::AGENTS_OPEN));
-        for _ in 2..OPENED_MOST {
+        // Off screen: a tab there too, its row marked again.
+        let elsewhere = add_task(&mut m, "away", State::Triaged);
+        m.update(Action::SpaceOpen { space: task_space(elsewhere) });
+        assert!(!m.opened_behind(task));
+        open(&mut m, None);
+        let behind = *webs(&m).last().unwrap();
+        assert!(m.opened_behind(task) && m.shown_of(work) == behind);
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        m.update(Action::ComposeEscape);
+        let work = behind;
+        // The user in its page: beside it, their keyboard left there, and kept for when they are back.
+        m.update(Action::Focus { pane: work });
+        open(&mut m, None);
+        assert_eq!((drawn(&m), m.focused), (before + 1, Some(work)));
+        for _ in 4..OPENED_MOST {
             open(&mut m, None);
         }
         assert!(m.web_open_check(task, None).is_err_and(|why| why.contains("close one first")));
