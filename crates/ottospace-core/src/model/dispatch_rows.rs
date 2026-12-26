@@ -403,7 +403,12 @@ impl Model {
         let Some(handoff) = self.tasks.get(id).and_then(|task| task.handoff.as_ref()) else { return };
         let said = Exact::new(&handoff.said(), crate::dispatch::GIVEN_MOST);
         let first = handoff.given.summary.lines().next().unwrap_or_default();
-        let handover = Handover { from, summary: crate::ax::truncate(first, 300), said: Some(said), started: None };
+        let handover = Handover {
+            from,
+            summary: crate::ax::truncate(&crate::dispatch::hidden(first).0, 300),
+            said: Some(said),
+            started: None,
+        };
         let (now, before) = (self.now, self.messages_before(id));
         self.run_keep(id, now, before, What::Handover(handover));
     }
@@ -608,6 +613,25 @@ mod tests {
         let lines = lines(&ask, "claude", Some(1), Vec::new());
         assert!(!lines[1].text.contains(['\u{1b}', '\u{202e}']), "{:?}", lines[1].text);
         assert!(!lines[1].body.as_ref().unwrap().contains('\u{1b}'));
+    }
+
+    #[test]
+    fn a_handovers_first_line_and_an_asks_words_are_hidden_before_they_are_cut() {
+        // Cut at 300, right before the `@` that says it is a password.
+        let line = |most: usize| format!("{}https://bob:hunter2@db.example.com", " ".repeat(most - 19));
+        let mut m = model();
+        let given = crate::handoff::Given { summary: line(300), ..Default::default() };
+        m.tasks.get_mut(1).unwrap().handoff = Some(crate::handoff::Handoff { at: 1, runner: None, replaced: 0, given });
+        m.handover_keep(1, "claude".into());
+        assert!(!format!("{:?}", m.tasks.get(1).unwrap().runs).contains("hunter2"));
+        m.update(
+            Action::AskBarSubmit { text: format!("go{}", line(crate::model::remote_say::MAX_TEXT - 2)) }
+                .sent_by(Origin::User),
+        );
+        let answer = Ok(r#"{"do":"message","task":1,"text":"go on"}"#.into());
+        m.update(Action::AskBarRouted { id: 1, answer, given: Default::default() }.sent_by(Origin::System));
+        let kept = m.ask_bar.as_ref().and_then(|bar| bar.ask.as_ref()).unwrap();
+        assert!(kept.words.starts_with("go ") && !kept.words.contains("hunter2"));
     }
 
     /// Its call at work: neither what a member is told, its rows, nor the state it may read has a word of

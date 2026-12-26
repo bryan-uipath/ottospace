@@ -375,13 +375,15 @@ impl Model {
                 // A tag in the title would outrank the checked field: `>web` after `>app`.
                 // `p1,` and `(p1)` are tags too: what compose reads past the punctuation.
                 let tagged = |word: &str| {
-                    let word = word.trim_matches(|c: char| !c.is_alphanumeric() && !matches!(c, '>' | '@' | '#'));
-                    word.starts_with(['>', '@', '#'])
+                    let word = word.trim_matches(|c: char| !c.is_alphanumeric() && !matches!(c, '>' | '@' | '#' | '%'));
+                    word.starts_with(['>', '@', '#', '%'])
                         || (word.len() == 2
                             && word.starts_with(['p', 'P'])
                             && word.ends_with(|c: char| c.is_ascii_digit()))
                 };
-                if title.split_whitespace().any(tagged) {
+                // Of tags alone (a skill's), the text's first line would be read as the title, its tags too.
+                let bare = title.split_whitespace().all(|word| word.starts_with(['$', '^', '+']));
+                if bare || title.split_whitespace().any(tagged) {
                     return nothing("the title holds a tag");
                 }
                 if title.chars().count() > MAX_TITLE || too_long(&text) {
@@ -845,6 +847,10 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert_eq!((title("Fix\\\u{1b}[0m"), title("Fix a\\b")), ("Fix".into(), "Fix a\\b".into()));
+        // Nor is one of tags alone, once cleaned: the text's own would count.
+        for tags in ["$re\u{1b}[0mview", "fix it %atlas"] {
+            assert_eq!(m.remote_say_check(titled(tags, ">prod go"), ALL), nothing("the title holds a tag"), "{tags}");
+        }
     }
 
     #[test]

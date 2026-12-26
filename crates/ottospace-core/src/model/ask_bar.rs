@@ -571,7 +571,7 @@ impl Model {
     fn ask_record(&self, asked: &Asked, given: &Given, answer: Option<&str>) -> dispatch::Asked {
         let took = self.now.saturating_sub(asked.since);
         dispatch::Asked {
-            words: truncate(&asked.words, remote_say::MAX_TEXT),
+            words: truncate(&dispatch::hidden(&asked.words).0, remote_say::MAX_TEXT),
             voice: asked.voice,
             on: asked.context.task.map(|id| (id, self.named(&Subject::Task(id)))),
             here: asked.here.clone(),
