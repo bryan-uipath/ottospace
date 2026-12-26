@@ -1,9 +1,11 @@
-# git commit in a terminal opens its message in ottospace's editor beside it (terminal_editor); ⌘↵ and git goes on.
-{"env":{"OTTOSPACE_FEATURES":"terminal_editor","EDITOR":"{REPO}/target/web/ottospace.app/Contents/MacOS/ottospace edit --wait","VISUAL":"","TMUX":"","GIT_EDITOR":"","OTTOSPACE_SHELL":"/bin/sh"}}
+# git commit in a zsh whose profile exports vi: its message opens in ottospace's editor beside it (terminal_editor); ⌘↵ and git goes on.
+{"env": {"OTTOSPACE_FEATURES": "terminal_editor", "EDITOR": "", "VISUAL": "", "TMUX": "", "ZDOTDIR": "{ROOT}/user", "OTTOSPACE_SHELL": "/bin/zsh"}}
+{"write": "user/.zshrc", "text": "PS1='$ '\nexport EDITOR=vi\nunset GIT_EDITOR VISUAL\n", "first": true}
 {"cmd":"split"}
-{"cmd":"type","pane":1,"text":"unset GIT_EDITOR VISUAL; PS1='$ '; mkdir -p {ROOT}/tides && cd {ROOT}/tides && git init -q -b main . && git config user.name Made-up && git config user.email made-up@example.com && echo 'high tide 04:12' > tides.txt && git add . ; clear\r"}
+{"settle":1000}
+{"cmd":"type","pane":1,"text":"mkdir -p {ROOT}/tides && cd {ROOT}/tides && git init -q -b main . && git config user.name Made-up && git config user.email made-up@example.com && echo 'high tide 04:12' > tides.txt && git add . ; clear\r"}
 {"settle":1500}
-{"cmd":"type","pane":1,"text":"git commit\r"}
+{"cmd":"type","pane":1,"text":"echo \"profile: $OTTOSPACE_USER_EDITOR\"; git commit\r"}
 {"until":"viewers.2.program_rects","exists":true}
 {"settle":600}
 {"cmd":"key","keys":"a d d space t h e space m o r n i n g space t i d e","as":"user"}
