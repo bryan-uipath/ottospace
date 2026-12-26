@@ -154,10 +154,12 @@ impl Workspace {
         match new_page(&dir, now, crate::calendar::zone_offset(now)) {
             Ok((path, stamp)) => {
                 let open = Action::IdeaOpen { path: path.clone(), stamp, axis, workspace };
+                let why = self.model.refusal(&open, self.input).or(self.model.waits_for(&open, self.input));
                 self.dispatch(open, self.input, window, cx);
                 // Refused, e.g. under an open box: nothing is left behind.
                 if self.model.file_viewers(&path).is_empty() {
                     drop_empty(Path::new(&path));
+                    self.error = why.map(Into::into).or(self.error.take());
                 }
             }
             Err(why) => self.error = Some(format!("No page for an idea: {why}")),

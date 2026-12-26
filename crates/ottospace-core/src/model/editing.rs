@@ -603,8 +603,11 @@ impl Model {
         workspace: Option<String>,
         effects: &mut Vec<Effect>,
     ) {
-        if let Some(uid) = workspace {
-            self.workbook_make(uid, effects);
+        // A path the viewer refuses makes no workspace: `open_file` says why.
+        if let Some(uid) = workspace.filter(|_| crate::viewer::sound(&path))
+            && !self.workbook_make(uid, effects)
+        {
+            return;
         }
         self.projects.ideas_dir = path.rsplit_once('/').map(|(dir, _)| dir.to_string());
         self.text_open(path, "", stamp, axis, true, effects);
@@ -1645,6 +1648,34 @@ mod tests {
         assert!(*m.space() != from && m.keyboard_editor() == m.focused);
         m.update(Action::SpaceOpen { space: from });
         assert_eq!(m.layout, layout);
+        // A workspace there already, or a path no viewer takes: nothing moves.
+        for (file, uid) in [("/n/raw/ideas/c.md", "9f3a61c2d4e5b708"), ("/n\n/c.md", "1b7c0e9a55d2f346")] {
+            m.update(open(file, Axis::Right, Some(uid.into())));
+            assert_eq!((&m.layout, m.spaces().len()), (&layout, 3), "{file:?}");
+        }
+    }
+
+    /// xreview: with the keys on the rail, or in ⌘N's box, the page opened (or not) and the letters went elsewhere.
+    #[test]
+    fn an_ideas_page_takes_the_keyboard_from_the_rail_and_the_new_task_box() {
+        let open = || Action::IdeaOpen {
+            path: IDEA.into(),
+            stamp: MADE,
+            axis: Axis::Right,
+            workspace: Some("9f3a61c2d4e5b708".into()),
+        };
+        let mut m = Model::default();
+        m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
+        m.rail_focus = Some(crate::model::zones::RailFocus::Left(crate::Section::Tasks));
+        m.update(open());
+        assert!(m.keyboard_editor().is_some() && m.rail_focus.is_none());
+        let mut m = Model::default();
+        m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
+        m.update(Action::OpenCompose { text: "half".into() });
+        m.update(open());
+        assert_eq!((m.keyboard_editor(), m.compose.is_none()), (m.focused, true));
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!(m.compose_line().map(String::as_str), Some("half"), "its line is kept");
     }
 
     /// xreview: a page closed before its save went wrong comes back to ask, the keyboard left alone.

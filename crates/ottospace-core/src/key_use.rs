@@ -47,8 +47,8 @@ pub enum Binding {
     NewTask,
     /// ⌘⇧N, the quick note box.
     QuickNote,
-    /// ⌘I, ⌘⇧I, ⌘⌃I: a page for an idea.
-    NewIdea,
+    /// ⌘I, ⌘⇧I, ⌘⌃I: a page for an idea. `new_idea` was ⌘⇧I's alone, to the right: its count is not read.
+    JotIdea,
     /// ⌘J. `next_task` was ⌘⇧N's: its count is of the old key, so it is not read.
     NextNeedsYou,
     TalkFocus,
@@ -110,7 +110,7 @@ pub const ALL: &[Binding] = &[
     Binding::ZoomOut,
     Binding::NewTask,
     Binding::QuickNote,
-    Binding::NewIdea,
+    Binding::JotIdea,
     Binding::NextNeedsYou,
     Binding::TalkFocus,
     Binding::DrawerToggle,
@@ -166,7 +166,7 @@ impl Binding {
             Binding::ZoomOut => &[C::ZoomOut],
             Binding::NewTask => &[C::NewTask],
             Binding::QuickNote => &[C::QuickNote],
-            Binding::NewIdea => &[C::NewIdea, C::NewIdeaBelow, C::NewIdeaWorkspace],
+            Binding::JotIdea => &[C::NewIdea, C::NewIdeaBelow, C::NewIdeaWorkspace],
             Binding::NextNeedsYou => &[C::NextNeedsYou],
             Binding::TalkFocus => &[C::TalkFocus],
             Binding::DrawerToggle => &[C::DrawerToggle],
@@ -239,7 +239,7 @@ impl Binding {
             | B::MarkNumber => Group::Tabs,
             B::NewTask
             | B::QuickNote
-            | B::NewIdea
+            | B::JotIdea
             | B::NextNeedsYou
             | B::TalkFocus
             | B::DrawerToggle
@@ -289,7 +289,7 @@ impl Binding {
             B::MarkNumber => "Go to mark",
             B::NewTask => "New task",
             B::QuickNote => "Quick note: filed for later, its context as pills",
-            B::NewIdea => "New idea, right / below / in a new workspace",
+            B::JotIdea => "New idea, right / below / in a new workspace",
             B::NextNeedsYou => "What needs you next",
             B::TalkFocus => "Type to the agent",
             B::DrawerToggle => "Collapse / open drawer",
