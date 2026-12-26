@@ -104,7 +104,7 @@ impl Render for Card {
         let Self(app) = self;
         let about = &app.about;
         let file = config::applets_dir().unwrap_or_default().join(&app.id).join("index.html");
-        let file = crate::routines::short(&file.to_string_lossy(), &std::env::var("HOME").unwrap_or_default());
+        let file = crate::routines::short(&file.to_string_lossy(), &config::user_home());
         let (color, state) = match (&app.why, about.draft) {
             (Some(why), _) => (theme::ERROR, format!("Can't open: {why}")),
             (None, true) => (theme::WARNING, "A draft you have not kept".into()),
@@ -164,7 +164,7 @@ fn make(apps: &Path, start: &Start, taken: impl Fn(&str) -> bool) -> Result<App,
     let (page, called) = match start {
         Start::Words { words } => (applets::starter(STARTER, words), words.clone()),
         Start::File { path } => {
-            let path = settings::expand_home(path, &std::env::var("HOME").unwrap_or_default());
+            let path = settings::expand_home(path, &config::user_home());
             let path = Path::new(&path);
             if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm")) {
                 return Err("only an HTML file can be one".into());
@@ -236,14 +236,6 @@ impl Workspace {
     fn applets_read(&self) {
         if let Some(dir) = config::applets_dir() {
             let _ = self.applets.asks.send(dir);
-        }
-    }
-
-    /// An HTML file dropped on the section.
-    fn bring_applet(&mut self, path: Option<&PathBuf>, by: Origin, window: &gpui::Window, cx: &mut Context<Self>) {
-        if let Some(path) = path.and_then(|path| path.to_str()) {
-            self.dispatch(Action::AppletBring { path: path.into() }, by, window, cx);
-            cx.notify();
         }
     }
 
@@ -358,7 +350,10 @@ impl Workspace {
         });
         let list = list.drag_over::<gpui::ExternalPaths>(|style, _, _, _| style.bg(rgb(theme::SELECTED))).on_drop(
             cx.listener(|this, dropped: &gpui::ExternalPaths, window, cx| {
-                this.bring_applet(dropped.paths().first(), this.input, window, cx);
+                if let Some(path) = dropped.paths().first().and_then(|path| path.to_str()) {
+                    this.dispatch(Action::AppletBring { path: path.into() }, this.input, window, cx);
+                    cx.notify();
+                }
             }),
         );
         let list = list.track_scroll(&self.list_scroll).children(empty).children(well(rows, 0.));

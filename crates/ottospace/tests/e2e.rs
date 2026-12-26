@@ -38052,7 +38052,7 @@ done
         ((rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.).then(|| o.control("bar:add"))
     });
     otto.user_click(at(add, 0.5, 0.5));
-    otto.user_key(&file.to_str().unwrap().chars().map(String::from).collect::<Vec<_>>().join(" "));
+    otto.user_key(&letters(file.to_str().unwrap()));
     otto.user_key("enter");
     made("the page brought in runs", 2);
     assert_eq!(

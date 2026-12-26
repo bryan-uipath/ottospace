@@ -29,7 +29,7 @@ const MAX_ASK: usize = 2 * MAX_VALUE + 1024;
 pub const USERS_ALONE: &str = "only the user opens an app";
 
 /// Why a client makes no app.
-pub const MAKERS_ALONE: &str = "only the user makes an app";
+pub(crate) const MAKERS_ALONE: &str = "only the user makes an app";
 
 /// What a new app is made from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,7 +43,9 @@ pub enum Start {
 impl Start {
     /// What the + line says: an HTML file by its path alone (`~/wheel.html`, `/tmp/a wheel.htm`), else words.
     pub(crate) fn said(text: String) -> Self {
-        let (path, end) = (text.starts_with('/') || text.starts_with("~/"), text.to_ascii_lowercase());
+        let path = text.starts_with('/') || text.starts_with("~/");
+        // A second one in it: a sentence. e.g. `~/a.html but like ~/b.html`.
+        let (path, end) = (path && !text.contains(" /") && !text.contains(" ~/"), text.to_ascii_lowercase());
         match path && (end.ends_with(".html") || end.ends_with(".htm")) {
             true => Self::File { path: text },
             false => Self::Words { words: text },
@@ -550,7 +552,7 @@ mod tests {
         for file in ["~/tools/wheel.html", "/tmp/My wheel.HTM"] {
             assert_eq!(Start::said(file.into()), Start::File { path: file.into() });
         }
-        for words in ["a tea timer", "/tmp/wheel.txt", "a page like ~/wheel.html", "wheel.html"] {
+        for words in ["a tea timer", "/tmp/wheel.txt", "~/a.html but like ~/b.html", "wheel.html"] {
             assert_eq!(Start::said(words.into()), Start::Words { words: words.into() });
         }
     }

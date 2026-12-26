@@ -166,8 +166,9 @@ impl Workspace {
             return true;
         }
         // One copied in Finder goes into a new app's line, by its path.
-        let file = matches!(self.model.field(), Some(("applet", _))).then(|| self.clipboard.files().into_iter().next());
-        if let Some(file) = file.flatten() {
+        if matches!(self.model.field(), Some(("applet", _)))
+            && let Some(file) = self.clipboard.files().first()
+        {
             self.edit(Edit::Paste(file.to_string_lossy().into_owned()), window, cx);
             return true;
         }
