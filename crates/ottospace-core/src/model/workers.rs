@@ -2171,6 +2171,10 @@ pub(super) mod tests {
         user(&mut m, Action::HostVarsClose);
         shell(&mut m, said(4, Some(Ok(Vec::new()))));
         assert_eq!(m.hosts.vars, None);
+        // As its menu opens them.
+        let menu = Action::RowMenu { row: crate::row_menu::MenuOf::Host(host.clone()), dots: None, keys: false };
+        user(&mut m, menu);
+        assert_eq!(user(&mut m, Action::RowMenuChoose { index: Some(1) }), asks(5, VarsDo::List));
         // It goes with its section.
         user(&mut m, act(VarsDo::List));
         user(&mut m, Action::ToggleSection { section: super::super::Section::Machines });
