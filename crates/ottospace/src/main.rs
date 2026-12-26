@@ -4324,9 +4324,21 @@ impl Workspace {
             }
         }
         let by_pane = ["/titles", "/viewers", "/explorers", "/reviews"];
-        for of in by_pane.into_iter().chain(["/state/viewers", "/state/recordings", "/state/copy_asks"]) {
+        let in_state = ["/state/viewers", "/state/recordings", "/state/copy_asks", "/state/slots"];
+        for of in by_pane.into_iter().chain(in_state) {
             if let Some(of) = state.pointer_mut(of).and_then(Value::as_object_mut) {
                 hidden.iter().for_each(|id| drop(of.remove(&id.to_string())));
+            }
+        }
+        for of in ["/state/copy_always", "/state/edited"] {
+            if let Some(of) = state.pointer_mut(of).and_then(Value::as_array_mut) {
+                of.retain(|id| !hidden.iter().any(|hidden| *id == *hidden));
+            }
+        }
+        // Nor what another films of the user's.
+        for (pane, film) in &self.model.recordings {
+            if self.model.apart_task(film.task, caller).is_err() {
+                state["state"]["recordings"].as_object_mut().map(|of| of.remove(&pane.to_string()));
             }
         }
         state["marks"] = self.marks_json(caller).into();

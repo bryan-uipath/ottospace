@@ -21155,14 +21155,19 @@ fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
             if taken["error"] != "that letter is taken" || bobs["key"] != "b" {
                 wrong.push(format!("the letter: {} {}, bob's now {}", taken["ok"], taken["error"], bobs["key"]));
             }
-            // Nor that his terminal is filmed.
-            assert_eq!(by(&bob, json!({"cmd": "pane_record_start", "pane": terminal}))["ok"], true);
-            let films = |state: Value| !state["state"]["recordings"][terminal.to_string()].is_null();
-            assert!(films(otto.call(json!({"cmd": "state"}))));
-            if films(by(&alice, json!({"cmd": "state"}))) {
-                wrong.push("his recording".into());
+            // Nor that he films a terminal, his or the user's.
+            let users = otto.call(json!({"cmd": "split", "axis": "down"}))["state"]["focused"].as_u64().unwrap();
+            for (pane, whose) in [(terminal, "his"), (users, "the user's")] {
+                let start = by(&bob, json!({"cmd": "pane_record_start", "pane": pane}));
+                assert_eq!(start["ok"], true, "{whose}: {start}");
+                let films = |state: Value| !state["state"]["recordings"][pane.to_string()].is_null();
+                assert!(films(otto.call(json!({"cmd": "state"}))));
+                if films(by(&alice, json!({"cmd": "state"}))) {
+                    wrong.push(format!("his recording of {whose}"));
+                }
+                by(&bob, json!({"cmd": "pane_record_stop", "pane": pane}));
             }
-            by(&bob, json!({"cmd": "pane_record_stop", "pane": terminal}));
+            otto.call(json!({"cmd": "close", "pane": users}));
             // Another's empty pane, focused, is not filled; its file is not covered; its place is not told.
             let empty = new(json!({"cmd": "split", "axis": "right", "kind": "empty"}));
             otto.call(json!({"cmd": "focus", "pane": empty}));
