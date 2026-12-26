@@ -24417,6 +24417,12 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
         (o.call(json!({"cmd": "state"}))["side_rail"]["code"] == false).then_some(())
     });
     behind("the city behind the terminal, the backdrop closed");
+    // Home has no checkout: the last workspace's stays there.
+    press("side-rail:code");
+    review("web's change", &|r| r["last"] == false && r["lines"].as_u64() > Some(0));
+    otto.call(json!({"cmd": "open_space", "space": {"kind": "home"}}));
+    let city = review("web's still, from Home", &|r| r["last"] == true && r["lines"].as_u64() > Some(0));
+    assert_eq!(city["on"], "rail", "{city}");
 }
 
 /// A pinned app's icon on the rail fills the rail's display with the app's front window, by its bundle
@@ -35897,6 +35903,12 @@ fn the_projects_section_lists_a_made_up_folder_newest_first() {
     std::fs::File::options().write(true).open(dir.join("delta.md")).unwrap().set_modified(days_ago(40)).unwrap();
     std::fs::create_dir_all(notes.join("areas")).unwrap();
     std::fs::write(notes.join("areas/ci-health.md"), "# CI health\n").unwrap();
+    // What the folder holds, and a resource.
+    std::fs::create_dir_all(dir.join("beta-hiring/mocks")).unwrap();
+    std::fs::write(dir.join("beta-hiring/mocks/one.md"), "# One\n").unwrap();
+    std::fs::write(dir.join("beta-hiring/plan.md"), "# Plan\n").unwrap();
+    std::fs::create_dir_all(notes.join("resources")).unwrap();
+    std::fs::write(notes.join("resources/style.md"), "# Style\n").unwrap();
     std::fs::write(dir.join("notes.txt"), "not a project").unwrap();
     let settings = json!({"notes_dir": notes, "repos": [], "restore_layout": false, "sessions": false});
     let home = user_folder("projects", &settings.to_string());
@@ -35905,18 +35917,16 @@ fn the_projects_section_lists_a_made_up_folder_newest_first() {
     // Read once at the start, nothing drawn before the section opens.
     otto.wait_for("the first read", |o| {
         let rows = o.call(json!({"cmd": "state"}))["projects_bar"]["rows"].as_array()?.clone();
-        (rows.len() == 5 && rows.iter().all(|row| row["row"].is_null())).then_some(())
+        (rows.len() == 6 && rows.iter().all(|row| row["row"].is_null())).then_some(())
     });
-    // Named, the folder gets the one it lacks.
-    otto.wait_for("resources to be made", |_| notes.join("resources").is_dir().then_some(()));
     otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
     let all = |o: &Otto| Some(o.call(json!({"cmd": "state"}))["projects_bar"]["rows"].as_array()?.clone());
     let rows = otto.wait_for("three projects and an area drawn", |o| {
         all(o).filter(|rows| rows.iter().filter(|row| !row["row"].is_null()).count() == 4)
     });
     let groups: Vec<&str> = rows.iter().map(|r| r["group"].as_str().unwrap()).collect();
-    assert_eq!(groups, ["active", "active", "active", "quiet", "areas"]);
-    assert!(rows[3]["row"].is_null(), "Quiet starts folded");
+    assert_eq!(groups, ["active", "active", "active", "quiet", "areas", "resources"]);
+    assert!(rows[3]["row"].is_null() && rows[5]["row"].is_null(), "Quiet and Resources start folded");
     // A click on its heading shows it.
     otto.click(at(otto.control("project-group:quiet"), 0.5, 0.5), 1);
     otto.wait_for("the quiet one drawn", |o| all(o).filter(|rows| !rows[3]["row"].is_null()));
@@ -35934,6 +35944,18 @@ fn the_projects_section_lists_a_made_up_folder_newest_first() {
     let state = otto.call(json!({"cmd": "state"}));
     assert!(!state.to_string().contains("Beta hiring") && !state.to_string().contains("alpha-launch"));
     assert!(!state.to_string().contains("CI health"));
+    // The folder unfolds to what it holds: its README, its folders, its files; a folder in it in place.
+    otto.user_click(at(otto.control("projects-row:0"), 0.5, 0.5));
+    let row = |n: usize| otto.wait_for("a file's row", |o| o.control_opt(&format!("project-file:{n}")));
+    row(4);
+    otto.user_click(at(row(3), 0.5, 0.5));
+    row(5);
+    let state = otto.call(json!({"cmd": "state"})).to_string();
+    assert!(!state.contains("mocks") && !state.contains("plan.md"), "a file's name in the state");
+    // A file opens in a viewer; a client's click opens none.
+    let shows = |reply: &Value| reply["state"]["panes"].to_string().contains("mocks/one.md");
+    assert!(!shows(&otto.click(at(row(4), 0.5, 0.5), 1)));
+    assert!(shows(&otto.user_click(at(row(4), 0.5, 0.5))));
     drop(otto);
 
     // Nothing named: ottospace's own notes folder, made whole at the start. One named that is not there: said.
@@ -35962,7 +35984,10 @@ fn the_projects_section_lists_a_made_up_folder_newest_first() {
     let otto = Otto::launch("projects-2");
     let reply = otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
     let shown = (&reply["projects_bar"], &reply["state"]["sidebar"]);
-    assert_eq!(shown, (&json!({"on": false, "folded": ["quiet"], "trouble": false, "rows": []}), &json!(null)));
+    assert_eq!(
+        shown,
+        (&json!({"on": false, "folded": ["quiet", "resources"], "trouble": false, "rows": []}), &json!(null))
+    );
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&notes);
@@ -36127,8 +36152,8 @@ fn a_project_dragged_up_stays_placed_and_a_click_unfolds_it_to_its_note_and_task
     assert!(reply.contains("Spike") && !reply.contains("launch") && !reply.contains("hiring"), "{reply}");
     otto.user_key("escape");
     otto.user_key("escape");
-    assert_eq!(panes(&otto.click(at(otto.control("project-note:0"), 0.5, 0.5), 1)), count);
-    let reply = otto.user_click(at(otto.control("project-note:0"), 0.5, 0.5));
+    assert_eq!(panes(&otto.click(at(otto.control("project-file:2"), 0.5, 0.5), 1)), count);
+    let reply = otto.user_click(at(otto.control("project-file:2"), 0.5, 0.5));
     let path = dir.join("spike.md").to_string_lossy().into_owned();
     assert!(
         reply["state"]["panes"].as_array().unwrap().iter().any(|p| p["kind"] == json!({"type": "file", "path": path}))

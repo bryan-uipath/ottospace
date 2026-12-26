@@ -81,7 +81,7 @@ pub fn cell_size(window: &Window) -> Size<Pixels> {
 }
 
 /// `v` on the nearest whole device pixel at `scale`: 12.6 → 13 at 1x, 12.6 → 12.5 at 2x.
-fn on_pixel(v: Pixels, scale: f32) -> Pixels {
+pub(crate) fn on_pixel(v: Pixels, scale: f32) -> Pixels {
     px((f32::from(v) * scale).round() / scale)
 }
 

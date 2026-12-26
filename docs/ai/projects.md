@@ -15,9 +15,12 @@ note") and its "Decided" note.
 - Order: projects the user dragged come first, in that order; the rest by most recently used. No
   switch between the two.
 - ottospace may read the notes. The user's own typed words may later be written into them;
-  agent-written text never: it lives in ottospace's own folder and links to the note.
+  agent-written text only in a folder `ai` (since 2026-12-25:
+  [Yours and the agents'](beyond-repos/plan.md#yours-and-the-agents)).
 - **Since (2026-12-25)**: ottospace makes a project's or area's folder and its `README.md`, when the user names one
   (New project, New area). Only the title they typed is in it.
+- **Since (2026-12-25)**: a folder unfolds to its files and folders, by name (not a "Note" row); a lone file with no
+  open task opens on click. Resources are listed, folded. What a folder holds is read only while it is unfolded.
 - No MCP server: agents reach projects through the control socket, read-only.
 
 ## Assumptions (made here, not by the owner)
@@ -31,9 +34,9 @@ note") and its "Decided" note.
   most. No front matter key is read yet.
 - **Recently used.** The latest of: the folder's own time (an entry added, removed or renamed;
   most editors save by renaming), any note's in it, and the last time ottospace opened it.
-- **Opening** (slice 2; since 2026-12-24 from the Note row of an unfolded project): the note in
+- **Opening** (slice 2; since 2026-12-25 a file's own row): the note in
   a file viewer pane, read-only, beside the focused pane (⇧: below), as ⌘-click on a path opens
-  one. A project with no note opens nothing; its row says "no note". Its viewer pane has the
+  one. Its viewer pane has the
   note's path in the state, as any viewer's does, so only the user opens one
   (`projects::USERS_ALONE`); a drag's state never names its path.
 - **Placing** (slice 2): a drag lands among the placed rows or just after them (the line); a

@@ -975,10 +975,10 @@ fn clip(text: &str, most: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn cron(name: &str, next_fire: Option<u64>) -> Routine {
+    pub(crate) fn cron(name: &str, next_fire: Option<u64>) -> Routine {
         let trigger = Trigger::Cron { pattern: "0 7 * * *".into() };
         let (model, permission, body, hash) = (None, None, "Made up.".into(), "h1".into());
         let file = format!("/r/{name}.md");

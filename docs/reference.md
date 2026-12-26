@@ -2088,12 +2088,14 @@ scroll, and follows the file: changed by hand meanwhile, it shows the new value.
 ### Projects
 
 The left rail has a Projects cell under Repos (design: [projects.md](ai/projects.md)). It lists your notes
-folder (`notes_dir`, by default `~/.ottospace/notes`) under four headings:
+folder (`notes_dir`, by default `~/.ottospace/notes`) under five headings:
 
 - **Active**: the entries of `projects` you placed, in the week's focus, with an open task, or used in the
   last 30 days.
 - **Quiet**: its other entries. Folded until you open it.
 - **Areas**: the entries of `areas`, what you answer for with no end.
+- **Resources**: the entries of `resources`, any kind of file, what may help with any of them. Folded until you open it; no task
+  is of one, and the most recently used come first.
 - **Ideas**: the pages ⌘⇧I made, `.md` files in `raw/ideas`, each titled by its first line. A click opens one
   to write on (⇧ below); it saves itself as you type. No reminder: an idea may just sit.
 
@@ -2108,7 +2110,10 @@ else its only or newest `.md`) or a lone `.md` file. A row shows the title (the 
 else the name) and how long ago it was last used (changed, or opened here); its hover, the whole title.
 With open tasks it says how many instead ("3 open", "1 needs you"). A task is a project's by its `#project`:
 the folder's or file's name, whatever the case of its letters.
-A click (or ↵) unfolds a row to its Note and its open tasks, what needs you first. A click on the note opens it
+Each row has an icon: a folder, or its file's kind; a robot for a project's folder `ai` and what is in it. A click (or ↵) unfolds a folder to what it holds (its
+`README.md`, then its folders, then its files, by name; at most 500, hidden names and links left out), then its
+open tasks, what needs you first; a folder in it unfolds in place. A lone file opens instead: only one with
+open tasks unfolds, to the file and them. A click on a file opens it
 read-only in a file viewer beside the focused pane, ⇧ below; on a task, goes to it. The row's + (while the
 pointer is on it) is ⌘N with that project picked. A task gets another project, or none, from its own row's
 menu in Tasks: Set project…. Only you unfold a row, open a note or use the +: a client's click does nothing.

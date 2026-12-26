@@ -83,11 +83,15 @@ pub(super) struct Reading {
     open: Option<Open>,
     /// The closed folders, each with its checkout.
     shut: BTreeSet<(String, String)>,
+    /// The checkouts of the last workspaces that had one, the newest first.
+    last: Vec<String>,
+    /// The diff that was open of another checkout.
+    before: Option<Open>,
 }
 
 impl Default for Reading {
     fn default() -> Self {
-        Reading { tree: true, city: true, open: None, shut: BTreeSet::new() }
+        Reading { tree: true, city: true, open: None, shut: BTreeSet::new(), last: Vec::new(), before: None }
     }
 }
 
@@ -110,6 +114,66 @@ impl Model {
     fn rail_change(&self) -> Option<(&str, &[File])> {
         let Listing::Read { files, .. } = &self.city_change(At::Rail)?.listing else { return None };
         Some((self.empty_folder(At::Rail)?, files))
+    }
+
+    /// What the rail's display shows while the workspace on show has no checkout: where the run whose report it
+    /// holds worked, or else the last workspace's, its open file and all.
+    pub(super) fn rail_kept(&self) -> Option<&str> {
+        let last = || self.side_rail.reading.last.iter().find(|path| self.repo_listed(path));
+        self.rail_report().or_else(|| last().map(String::as_str))
+    }
+
+    /// The listed checkout of the routine's run whose report the tab on show holds.
+    fn rail_report(&self) -> Option<&str> {
+        let run = |id: crate::PaneId| match &self.pane(id)?.kind {
+            crate::Kind::Page { page: crate::model::web::Page::Report { task } } => Some(*task),
+            crate::Kind::File { path } => {
+                let folder = path.strip_suffix("/report.md")?.rsplit('/').next()?;
+                self.tasks
+                    .list
+                    .iter()
+                    .find(|t| t.report.is_some() && crate::routines::run_folder(t) == folder)
+                    .map(|t| t.id)
+            }
+            _ => None,
+        };
+        self.task_worktree(self.focused.into_iter().chain(self.shown_panes()).find_map(run)?)
+    }
+
+    /// The rail's display shows the last workspace's checkout: the one on show has none.
+    pub fn rail_is_last(&self) -> bool {
+        self.own_folder(At::Rail).is_none() && self.rail_report().is_none()
+    }
+
+    /// After every step: the checkout on show first of the last ones, its repository's own folder after it (a
+    /// worktree goes once its task is done).
+    fn settle_rail_last(&mut self) {
+        const LAST: usize = 8;
+        let Some(own) = self.own_folder(At::Rail) else { return };
+        if self.side_rail.reading.last.first().is_some_and(|last| last == own) {
+            return;
+        }
+        let repo = self.repos.iter().find(|repo| super::worktrees::paths(repo).any(|path| path == own));
+        let mut last = vec![own.to_string()];
+        last.extend(repo.map(|repo| repo.path.clone()).filter(|path| path != own));
+        let before = std::mem::take(&mut self.side_rail.reading.last);
+        let before: Vec<_> = before.into_iter().filter(|path| !last.contains(path)).collect();
+        last.extend(before);
+        last.truncate(LAST);
+        self.side_rail.reading.last = last;
+    }
+
+    /// Another checkout's diff was opened there meanwhile: this one's is open again, read anew.
+    fn settle_rail_open(&mut self) {
+        let Some(root) = self.empty_folder(At::Rail).map(String::from) else { return };
+        let reading = &mut self.side_rail.reading;
+        let of = |open: &Option<Open>| open.as_ref().is_some_and(|open| open.root == root);
+        if !of(&reading.open) && of(&reading.before) {
+            std::mem::swap(&mut reading.open, &mut reading.before);
+            if let Some(open) = reading.open.as_mut() {
+                (open.view.read, open.seen) = (Read::Reading, None);
+            }
+        }
     }
 
     /// The files are drawn as a tree.
@@ -257,13 +321,19 @@ impl Model {
         // Clicked again, it stays where it is.
         let same = |open: &Open| pinned.is_none() && open.pinned.is_none() && open.path == id;
         if !self.rail_open().is_some_and(same) {
-            self.side_rail.reading.open = Some(Open { root, path: id.to_string(), view, pinned, seen: None });
+            let reading = &mut self.side_rail.reading;
+            if reading.open.as_ref().is_some_and(|open| open.root != root) {
+                reading.before = reading.open.take();
+            }
+            reading.open = Some(Open { root, path: id.to_string(), view, pinned, seen: None });
         }
     }
 
     /// After every step: the city hidden and no file open there, the first not read is, else the first; in a
     /// closed folder too.
     pub(super) fn settle_rail(&mut self) {
+        self.settle_rail_last();
+        self.settle_rail_open();
         if self.side_rail.reading.city || self.side_rail_code_frame().is_none() || self.rail_open().is_some() {
             return;
         }
@@ -424,6 +494,75 @@ mod tests {
 
     fn read(m: &mut Model, of: Reads, read: Read) -> Vec<Effect> {
         m.update(Action::SideRail(Act::Read { of, read }).sent_by(Origin::System))
+    }
+
+    /// A workspace with no checkout keeps the last one's city there, its open file too; a routine's run has its
+    /// repository's.
+    #[test]
+    fn a_workspace_with_no_checkout_keeps_the_last_ones_city() {
+        let mut m = reading();
+        assert!(!m.rail_is_last());
+        open(&mut m, "z.md");
+        let (city, home) =
+            (m.tabs[m.active].id, m.tabs.iter().position(|tab| tab.id == crate::model::HOME_TAB).unwrap());
+        m.update(Action::SelectTab { index: home });
+        let dir = |m: &Model| m.city_at(At::Rail).map(|city| city.dir.to_string());
+        assert_eq!((dir(&m).as_deref(), m.rail_is_last()), (Some(APP), true));
+        assert_eq!(m.rail_diff().map(|(path, _)| path), Some("z.md"));
+        assert!(m.city_at(At::Tab(crate::model::HOME_TAB)).is_none(), "ottospace's own window: none, as before");
+        m.update(Action::SelectTab { index: m.tabs.iter().position(|tab| tab.id == city).unwrap() });
+        assert_eq!((dir(&m).as_deref(), m.rail_is_last()), (Some(APP), false));
+        // A repository's routine: its own, whatever was last.
+        let mut repos = m.repos.clone();
+        let web = "/code/web";
+        repos.push(crate::repos::Repo { name: "web".into(), path: web.into(), branch: None, worktrees: vec![] });
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        let ci = crate::routines::Routine { repo: Some(web.into()), ..crate::routines::tests::cron("ci", None) };
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![ci], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::RoutineRun { name: "/code/web/ci".into() });
+        let task = m.routine_last("/code/web/ci").map(|task| task.id).unwrap();
+        // Its report moved out of the run's own workspace, the user last in app's.
+        for id in [city, crate::model::HOME_TAB] {
+            let index = m.tabs.iter().position(|tab| tab.id == id).unwrap();
+            m.update(Action::SelectTab { index });
+        }
+        assert_eq!((dir(&m).as_deref(), m.rail_is_last()), (Some(APP), true));
+        m.update(Action::NewTab);
+        assert!(m.own_folder(At::Rail).is_none(), "a workspace of the user's own, no checkout");
+        m.tasks.set_report(task, Some(crate::routines::Report::Html));
+        m.update(Action::PageOpen { page: crate::model::web::Page::Report { task } });
+        assert_eq!((dir(&m).as_deref(), m.rail_is_last()), (Some(web), false));
+        assert!(m.own_folder(At::Rail).is_none());
+        // A file of it opened there: back on the last workspace's, its own is open as it was.
+        let report = m.focused;
+        let base = Base { root: web.into(), base: "main".into(), from: None, head: None };
+        m.rail_file("w.rs", base, None);
+        assert_eq!(m.rail_diff().map(|(path, _)| path), Some("w.rs"));
+        m.update(Action::Close { pane: report });
+        assert_eq!((dir(&m).as_deref(), m.rail_diff().map(|(path, _)| path)), (Some(APP), Some("z.md")));
+        // None listed any more: nothing to show.
+        m.update(Action::SetRepos { repos: vec![] }.sent_by(Origin::System));
+        assert_eq!(dir(&m), None);
+    }
+
+    /// The last workspace's worktree goes with its task: its repository's own folder is kept.
+    #[test]
+    fn a_worktree_gone_leaves_its_repositorys_city() {
+        let mut m = reading();
+        let fix = "/code/app-fix";
+        let worktree = crate::repos::Worktree { name: "app-fix".into(), path: fix.into(), branch: None, locked: false };
+        let repos =
+            |worktrees| vec![crate::repos::Repo { name: "app".into(), path: APP.into(), branch: None, worktrees }];
+        m.update(Action::SetRepos { repos: repos(vec![worktree]) }.sent_by(Origin::System));
+        m.update(Action::RepoClick { path: fix.into(), axis: crate::Axis::Right });
+        let dir = |m: &Model| m.city_at(At::Rail).map(|city| city.dir.to_string());
+        assert_eq!(dir(&m).as_deref(), Some(fix));
+        let home = m.tabs.iter().position(|tab| tab.id == crate::model::HOME_TAB).unwrap();
+        m.update(Action::SelectTab { index: home });
+        assert_eq!(dir(&m).as_deref(), Some(fix));
+        m.update(Action::SetRepos { repos: repos(vec![]) }.sent_by(Origin::System));
+        assert_eq!((dir(&m).as_deref(), m.rail_is_last()), (Some(APP), true));
     }
 
     /// One city on screen is enough: ottospace's tab draws none behind its panes while the backdrop shows its own.

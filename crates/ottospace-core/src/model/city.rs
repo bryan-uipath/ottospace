@@ -496,8 +496,14 @@ impl Model {
 
     /// The folder an empty place is the map of, the nearest that has one: its pane's (an empty
     /// pane keeps none), its tab's (opened in a checkout, `open_repo`), its space's (a task's
-    /// checkout, a workspace's default). Only a checkout listed in Repos. Home has none.
+    /// checkout, a workspace's default). Only a checkout listed in Repos. Home has none. The side rail's
+    /// display is never left empty for want of one (`rail_kept`).
     pub fn empty_folder(&self, at: At) -> Option<&str> {
+        let own = self.own_folder(at);
+        if at == At::Rail { own.or_else(|| self.rail_kept()) } else { own }
+    }
+
+    pub(super) fn own_folder(&self, at: At) -> Option<&str> {
         let tab_id = self.tab_at(at)?;
         let tab = self.tabs.iter().find(|tab| tab.id == tab_id)?;
         let own = tab.folder.as_deref().filter(|path| self.repo_listed(path));
@@ -591,7 +597,8 @@ impl Model {
     /// The task whose space `at`'s tab is in, if one's.
     fn city_task(&self, at: At) -> Option<TaskId> {
         let tab = self.tab_at(at).and_then(|id| self.tabs.iter().find(|tab| tab.id == id))?;
-        tab.space.task()
+        // A city kept from another workspace is not this one's task's.
+        self.own_folder(at).and(tab.space.task())
     }
 
     /// The checkouts whose agents `at`'s city of `dir` shows: `dir`, and on a repository's own folder each of

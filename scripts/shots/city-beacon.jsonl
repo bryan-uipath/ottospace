@@ -1,0 +1,14 @@
+# An agent at work on the code city with no page of code under it: its disc, cone, line, and the ring and
+# dot on the roof, while a shell line runs over a file it names.
+{"tree": "repos/app", "files": 60}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"until": "repos_bar.0"}
+{"cmd": "task_new", "line": "fix the login loop >app"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:1", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"cmd": "open_space", "space": {"kind": "task", "id": 1}}
+{"until": "city.agents.0.cone", "is": true, "timeout_ms": 30000}
+{"settle": 500}
+{"shot": "working"}
