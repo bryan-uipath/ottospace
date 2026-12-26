@@ -10328,7 +10328,10 @@ impl Run {
                 }
                 Effect::CommentRead { window, .. } => {
                     let under = m.comment.as_ref().and_then(|c| c.under.as_ref());
-                    ensure!(origin == Origin::User, "{origin:?}'s {action:?} read window {window}");
+                    // Or again, once the tree of the app the user points at filled (seed 9497).
+                    let filled = origin == Origin::System
+                        && matches!(action, Action::AxModeFilled { pid, .. } if under.is_some_and(|w| w.pid == pid));
+                    ensure!(origin == Origin::User || filled, "{origin:?}'s {action:?} read window {window}");
                     ensure!(
                         under.is_some_and(|u| u.id == *window && !u.ignored),
                         "{action:?} read {window}, not under"
@@ -12120,6 +12123,22 @@ fn the_side_rail_keeps_a_city_on_home() {
     .unwrap();
 }
 
+/// Comment mode on an Electron app: its tree filled, it is read again. The rule let only the user's own
+/// step read a window (seed 9497).
+#[test]
+fn a_window_pointed_at_is_read_again_once_its_tree_fills() {
+    let window =
+        crate::model::comment::ScreenWindow { family: crate::ax_mode::Family::Electron, ..screen_window(11, false) };
+    replay(&[
+        Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true, chat: false }
+            .sent_by(Origin::User),
+        Action::CommentPoint { at: [700.0, 60.0], window: Some(window) }.sent_by(Origin::User),
+        Action::AxModeChecked { pid: 501, check: 1, already: false }.sent_by(Origin::System),
+        Action::AxModeFilled { pid: 501, filled: true }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
 /// A call began: its member's memory, kept by ottospace alone, is not in its task's file. The rule
 /// took that for a task that reads back changed (seed 15036).
 #[test]
@@ -13805,8 +13824,6 @@ fn an_app_label_drawn_after_the_first_letter_is_not_pressed_by_the_second() {
     };
     let root =
         crate::ax::Node { role: "AXWindow".into(), children: vec![button(10.), button(50.)], ..Default::default() };
-    let window = Frame { x: 0., y: 0., w: 400., h: 300. };
-    let read = sneak_apps::AppRead { window, crop: 0., content: window, root };
     replay(&[
         split(Axis::Right, Kind::Empty),
         Action::Sneak { targets }.into(),
