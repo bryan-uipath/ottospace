@@ -1566,8 +1566,13 @@ mod tests {
     #[test]
     fn a_listed_idea_opens_as_text_once_a_tab_and_only_by_the_user() {
         let mut m = Model::default();
-        let page =
-            crate::projects::Project { path: IDEA.into(), title: "City".into(), note: Some(IDEA.into()), modified: 1 };
+        let page = crate::projects::Project {
+            path: IDEA.into(),
+            title: "City".into(),
+            note: Some(IDEA.into()),
+            modified: 1,
+            front: Default::default(),
+        };
         let ideas = Some(("/n/raw/ideas".to_string(), vec![page]));
         let set = Action::SetProjects { on: true, listed: vec![], areas: vec![], ideas };
         m.update(set.sent_by(Origin::System));

@@ -1,0 +1,217 @@
+//! The front matter of a project's note (`docs/ai/beyond-repos/plan.md`, "Front matter and links"): its icon,
+//! priority, due date and links. Read only; other keys, and values that cannot be read, change nothing.
+
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::ics::{civil, days_from_civil};
+
+/// The most links of a project kept, and the longest one, in characters.
+const MAX_LINKS: usize = 20;
+const MAX_LINK: usize = 500;
+
+/// What a project's note says of it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Front {
+    /// Drawn in the folder's place: one character, as an emoji.
+    pub icon: Option<String>,
+    /// 1 (first) to 3.
+    pub priority: Option<u8>,
+    /// The day it is due, in days since 1970.
+    pub due: Option<i64>,
+    pub links: Vec<NoteLink>,
+    /// The keys there whose value could not be read: `due`.
+    pub unread: Vec<&'static str>,
+}
+
+/// One of `links`, as written, and what is there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NoteLink {
+    pub text: String,
+    pub place: To,
+}
+
+/// Where a link goes: the shell looks (`read` gives every path as `Gone`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum To {
+    /// A web page, by its address.
+    Web(String),
+    /// A folder: a terminal opens there.
+    Folder(String),
+    File(String),
+    /// Nothing is there now.
+    Gone,
+}
+
+/// How near a due date is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Near {
+    Past,
+    /// Today, or in the next 6 days.
+    Week,
+    Later,
+}
+
+/// `text`'s front matter: the lines between a first line `---` and the next one.
+pub fn read(text: &str) -> Front {
+    let mut lines = text.lines().map(str::trim_end);
+    if lines.next() != Some("---") {
+        return Front::default();
+    }
+    let block: Vec<&str> = lines.by_ref().take_while(|line| *line != "---").collect();
+    let mut front = Front::default();
+    for (at, line) in block.iter().enumerate() {
+        let Some((key, value)) = line.split_once(':') else { continue };
+        let value = scalar(value);
+        // A key with no value yet is no mistake.
+        let mut bad = |key, read: bool| (!read && !value.is_empty()).then(|| front.unread.push(key));
+        match key {
+            "icon" => {
+                front.icon = icon(value);
+                bad("icon", front.icon.is_some());
+            }
+            "priority" => {
+                front.priority = value.trim_start_matches(['p', 'P']).parse().ok().filter(|n| (1..=3).contains(n));
+                bad("priority", front.priority.is_some());
+            }
+            "due" => {
+                front.due = date(value);
+                bad("due", front.due.is_some());
+            }
+            "links" => {
+                let own = match value.strip_prefix('[').map(|list| list.strip_suffix(']').unwrap_or(list)) {
+                    Some(list) => list.split(',').collect(),
+                    None => vec![value],
+                };
+                let under = block[at + 1..].iter().map(|line| line.trim_start());
+                let under = under.map_while(|line| line.strip_prefix("- ").or(line.is_empty().then_some("")));
+                front.links = own.into_iter().chain(under).filter_map(link).take(MAX_LINKS).collect();
+            }
+            _ => {}
+        }
+    }
+    front
+}
+
+/// A value without its comment (` # …`) and quotes.
+fn scalar(value: &str) -> &str {
+    let value = value.trim();
+    for quote in ['"', '\''] {
+        if let Some((quoted, _)) = value.strip_prefix(quote).and_then(|rest| rest.split_once(quote)) {
+            return quoted;
+        }
+    }
+    let end = if value.starts_with('#') { Some(0) } else { value.find(" #") };
+    value[..end.unwrap_or(value.len())].trim_end()
+}
+
+fn icon(value: &str) -> Option<String> {
+    let mut all = value.graphemes(true);
+    let one = all.next().filter(|one| !one.chars().any(|c| c.is_control() || c.is_whitespace()))?;
+    all.next().is_none().then(|| one.to_string())
+}
+
+/// `2027-01-15`, a day there is.
+fn date(value: &str) -> Option<i64> {
+    let parts: Vec<&str> = value.split('-').collect();
+    let [y, m, d] = parts[..] else { return None };
+    if [y, m, d].iter().any(|part| !part.chars().all(|c| c.is_ascii_digit()))
+        || (y.len(), m.len(), d.len()) != (4, 2, 2)
+    {
+        return None;
+    }
+    let day = (y.parse().ok()?, m.parse().ok()?, d.parse().ok()?);
+    let days = days_from_civil(day.0, day.1, day.2);
+    (civil(days) == day).then_some(days)
+}
+
+fn link(value: &str) -> Option<NoteLink> {
+    let text: String = scalar(value).chars().filter(|c| !c.is_control()).collect();
+    if text.is_empty() || text.chars().count() > MAX_LINK {
+        return None;
+    }
+    let place = match crate::links::target(&text, None) {
+        Some(crate::links::Target::Web(url)) => To::Web(url),
+        _ => To::Gone,
+    };
+    Some(NoteLink { text, place })
+}
+
+/// What a row says of a project due on day `due`, `today` in days since 1970 too: `due Fri` within the week.
+pub fn due_says(due: i64, today: i64) -> (String, Near) {
+    let (year, _, _) = civil(due);
+    let full = due_day(due);
+    let weekday = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][due.rem_euclid(7) as usize];
+    match due - today {
+        left @ ..0 => (format!("{}d late", -left), Near::Past),
+        0 => ("due today".into(), Near::Week),
+        1..=6 => (format!("due {weekday}"), Near::Week),
+        // Short, beside a title: `15 Jun`, `Jan 2027`.
+        _ if year == civil(today).0 => (full.rsplit_once(' ').map_or(full.clone(), |(day, _)| day.into()), Near::Later),
+        _ => (full.split_once(' ').map_or(full.clone(), |(_, month)| month.into()), Near::Later),
+    }
+}
+
+/// `15 Jan 2027`.
+pub fn due_day(due: i64) -> String {
+    let (year, month, day) = civil(due);
+    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    format!("{day} {} {year}", months[(month - 1).clamp(0, 11) as usize])
+}
+
+impl NoteLink {
+    /// What its row says: a relative path's last part, a page without its scheme, else as written.
+    pub fn label(&self) -> &str {
+        match &self.place {
+            To::Web(_) => self.text.split_once("://").map_or(self.text.as_str(), |(_, rest)| rest),
+            _ if self.text.starts_with("..") => {
+                self.text.trim_end_matches('/').rsplit('/').next().unwrap_or(&self.text)
+            }
+            _ => &self.text,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_notes_front_matter_is_read_and_what_cannot_be_is_said() {
+        let text = "---\ntags: [a]\nicon: 🛰️ # a satellite\npriority: 1\ndue: \"2027-01-15\"\nlinks:\n  - ~/code/app   # first\n\
+                    \x20 - 'https://example.com/spec'\nowner: me\n---\n# App\nlinks:\n- not this\n";
+        let front = read(text);
+        assert_eq!((front.icon.as_deref(), front.priority), (Some("🛰️"), Some(1)));
+        assert_eq!(front.due.map(civil), Some((2027, 1, 15)));
+        let links = [
+            NoteLink { text: "~/code/app".into(), place: To::Gone },
+            NoteLink { text: "https://example.com/spec".into(), place: To::Web("https://example.com/spec".into()) },
+        ];
+        assert_eq!((front.links, front.unread), (links.to_vec(), vec![]));
+        assert_eq!(links.each_ref().map(NoteLink::label), ["~/code/app", "example.com/spec"]);
+        assert_eq!(NoteLink { text: "../../resources/a.md".into(), place: To::Gone }.label(), "a.md");
+        // One link, or a list, on the key's line; a list at the margin.
+        let texts = |text: &str| read(text).links.into_iter().map(|l| l.text).collect::<Vec<_>>();
+        assert_eq!(texts("---\nlinks: ~/a\n---\n"), ["~/a"]);
+        assert_eq!(texts("---\nlinks: [~/a, ../b.md]\n---\n"), ["~/a", "../b.md"]);
+        assert_eq!(texts("---\nlinks:\n- ~/a\n- ~/b\nx: 1\n- c\n---\n"), ["~/a", "~/b"]);
+        // Not read: said. Empty: not set yet.
+        let bad = read("---\nicon: rocket\npriority: 9\ndue: 2027-02-30\n---\n");
+        assert_eq!(bad, Front { unread: vec!["icon", "priority", "due"], ..Front::default() });
+        assert_eq!(read("---\nicon:\ndue: # later\n---\n"), Front::default());
+        assert_eq!(read("# A\n---\npriority: 1\n---\n"), Front::default());
+    }
+
+    #[test]
+    fn a_due_date_is_said_by_how_near_it_is() {
+        // Mon 28 Dec 2026.
+        let today = days_from_civil(2026, 12, 28);
+        let says = |left: i64| due_says(today + left, today);
+        assert_eq!(says(-3), ("3d late".into(), Near::Past));
+        assert_eq!(says(0), ("due today".into(), Near::Week));
+        assert_eq!(says(3), ("due Thu".into(), Near::Week));
+        assert_eq!(says(18), ("Jan 2027".into(), Near::Later));
+        let june = days_from_civil(2026, 6, 1);
+        assert_eq!(due_says(june + 20, june).0, "21 Jun");
+        assert_eq!(due_day(today), "28 Dec 2026");
+    }
+}

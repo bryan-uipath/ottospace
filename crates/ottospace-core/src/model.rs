@@ -3659,6 +3659,12 @@ pub enum Action {
         path: String,
         axis: Axis,
     },
+    /// Open link `at` of the project at `path` (`note_front`): beside, or below. Only the user's.
+    ProjectLink {
+        path: String,
+        at: usize,
+        axis: Axis,
+    },
     /// ⌘⇧I: a page beside the focused pane on `path`, the empty file just made for an idea (its real
     /// path, its `stamp`): typed into at once, and saved as it is typed. Only the user's.
     IdeaOpen {
@@ -4313,6 +4319,7 @@ impl Action {
                 | Action::ChangesOpen { .. }
                 | Action::ProjectOpen { .. }
                 | Action::IdeaOpen { .. }
+                | Action::ProjectLink { .. }
                 | Action::ProjectAdd { .. }
                 | Action::ProjectMade { .. }
                 | Action::RoutineRun { .. }
@@ -4952,7 +4959,7 @@ impl Action {
             | Action::OpenFile { .. }
             | Action::OpenDiff { .. }
             | Action::ProjectOpen { .. }
-            | Action::IdeaOpen { .. }
+            | Action::IdeaOpen { .. } | Action::ProjectLink { .. }
             | Action::NoteArchived { .. }
             | Action::NoteUndo
             | Action::ProjectMade { .. }
@@ -5292,7 +5299,7 @@ impl Action {
             | Action::ChangesBase { .. }
             | Action::ChangesPr { .. }
             | Action::ProjectOpen { .. }
-            | Action::IdeaOpen { .. }
+            | Action::IdeaOpen { .. } | Action::ProjectLink { .. }
             | Action::ProjectAdd { .. }
             | Action::NoteArchived { .. }
             | Action::NoteUndo
@@ -8745,7 +8752,7 @@ impl Model {
             // in the state, which never gives one.
             Action::ProjectOpen { .. }
             | Action::ProjectUnfold { .. }
-            | Action::IdeaOpen { .. }
+            | Action::IdeaOpen { .. } | Action::ProjectLink { .. }
             | Action::ProjectAdd { .. }
             | Action::NoteArchived { .. }
             | Action::NoteUndo
@@ -11684,6 +11691,7 @@ impl Model {
                 Some(ListRow::Meeting(id)) => self.act(Action::CalendarJoin { id }, effects),
                 // The selection stays on the project: the same key folds it again.
                 Some(ListRow::ProjectEntry(path)) => self.act(self.project_act(path, axis), effects),
+                Some(ListRow::ProjectLink(path, at)) => self.act(Action::ProjectLink { path, at, axis }, effects),
                 Some(ListRow::ProjectFile(path)) => self.act(Action::ProjectOpen { path, axis }, effects),
                 // ↵ on a routine folds its runs, as a click does; on a run opens it.
                 Some(ListRow::Routine(name)) => self.act(Action::RoutineRuns { name }, effects),
@@ -13065,6 +13073,7 @@ impl Model {
             Action::RestoreProjects { placed, used } => self.projects.restore(placed, used),
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
             Action::IdeasSave => self.ideas_now(),
+            Action::ProjectLink { path, at, axis } => self.project_link(&path, at, axis, effects),
             Action::IdeaOpen { path, stamp } => self.idea_open(path, stamp, effects),
             Action::ProjectAdd { add } => self.project_add(add, effects),
             Action::ProjectMade { area, project, stamp } => self.project_made(area, project, stamp, effects),
@@ -19258,6 +19267,7 @@ mod tests {
         Action::RestoreProjects { .. },
         Action::ProjectOpen { .. },
         Action::IdeaOpen { .. },
+        Action::ProjectLink { .. },
         Action::ProjectAdd { .. },
         Action::ProjectMade { .. },
         Action::NoteArchived { .. },
@@ -20131,12 +20141,14 @@ mod tests {
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
             Action::ProjectOpen { path: "/p/a".into(), axis: Axis::Right },
             Action::IdeaOpen { path: "/p/raw/ideas/a.md".into(), stamp: None },
+            Action::ProjectLink { path: "/p/a".into(), at: 0, axis: Axis::Right },
             Action::ProjectAdd { add: crate::projects::Add::Project },
             Action::NoteArchived { from: "/p/a".into(), to: "/p/archives/a".into() },
             Action::NoteUndo,
             Action::ProjectMade {
                 area: false,
                 project: crate::projects::Project {
+                    front: Default::default(),
                     path: "/p/a".into(),
                     title: "A".into(),
                     note: Some("/p/a/README.md".into()),
@@ -21326,6 +21338,7 @@ mod tests {
                     Action::ProjectOpen { .. }
                     | Action::ProjectUnfold { .. }
                     | Action::IdeaOpen { .. }
+                    | Action::ProjectLink { .. }
                     | Action::ProjectAdd { .. }
                     | Action::NoteArchived { .. }
                     | Action::NoteUndo
@@ -32513,6 +32526,7 @@ mod tests {
                     Action::ProjectOpen { .. }
                     | Action::ProjectUnfold { .. }
                     | Action::IdeaOpen { .. }
+                    | Action::ProjectLink { .. }
                     | Action::ProjectAdd { .. }
                     | Action::NoteArchived { .. }
                     | Action::NoteUndo

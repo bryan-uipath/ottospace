@@ -673,6 +673,13 @@ impl Workspace {
                     _ => None,
                 }
             }
+            // A link under one, the same way.
+            ("project-link", _) => {
+                match name.parse().ok().and_then(|at: usize| self.model.list_rows().into_iter().nth(at)) {
+                    Some(ListRow::ProjectLink(path, at)) => Some(Action::ProjectLink { path, at, axis: Axis::Right }),
+                    _ => None,
+                }
+            }
             // Its ⋯, by the same: its menu, the keys on Archive.
             ("projects-menu", _) => {
                 let row = name.parse().ok().and_then(|at: usize| self.model.list_rows().into_iter().nth(at));

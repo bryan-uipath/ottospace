@@ -2121,6 +2121,25 @@ Drag a row up to place it: placed ones come first under their heading, in your o
 the rest follow, most recently used first. An area is placed among the areas. Esc puts a drag back. The
 order and the open times are kept in `~/.ottospace/projects.json`, never in your notes.
 
+A project's (or area's) note may say more of it in front matter, lines between `---` at its top:
+
+```yaml
+---
+icon: 🛰️
+priority: 1            # 1 to 3
+due: 2027-01-15
+links:
+  - ~/code/app         # a folder: a terminal opens there (a repository listed in Repos: its workspace)
+  - ../../resources/sync-protocols.md
+  - https://example.com/spec
+---
+```
+
+The icon takes the folder's place, `P1` and the due date are on the row (`due Fri`, amber within the week, `3d late`
+in red). Under those you placed, rows go by priority, then due date, then use; one with either is never Quiet. Links
+are the first rows of the unfolded project (⇧ opens below; dimmed: nothing is there), at most 20. The row's hover says
+which value could not be read; other keys are yours. ottospace only reads them: edit the note to change one.
+
 A right click on a row, or its ⋯ on hover, has **Archive** and **Delete…**, for a project, area, resource or idea and any
 file or folder in one. Archive moves it into your notes' `archives`, at the same place there
 (`projects/offline-sync` → `archives/projects/offline-sync`, `-2` if taken), with Undo for a few seconds. Delete… asks
@@ -2128,7 +2147,7 @@ file or folder in one. Archive moves it into your notes' `archives`, at the same
 project's name. In a git repository both are plain moves: ottospace commits nothing. Yours alone: a client does neither.
 
 A task's agent is told where its project's note is, never the note's text; it reads the note when it
-needs it, and asks `workspace` for the project's other open tasks. A task with no repository or folder works in
+needs it, and asks `workspace` for the project's links and other open tasks. A task with no repository or folder works in
 its project's folder (a lone `.md`: the top of the notes), which the box says as `its notes folder`: its agent may
 change those notes, under its usual permissions.
 

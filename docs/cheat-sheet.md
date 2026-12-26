@@ -223,6 +223,7 @@ Key Counts forgets it.
 | See terminal agents with my tasks | Each live one is a card under Needs you or Running, read-only; Hide until it asks again in a new turn (Show peeks, Unhide brings one back); ended ones stay dim a few minutes |
 | Jot a note for later, with the meeting and transcript | ⌘⇧N, type, ↵ (⌘↵ starts it now, in a new worktree or this checkout: ⌥⌘N). It is filed under the project in front; × on its #project leaves it untagged |
 | Start a project | Projects ▸ + ▸ New project (or ⌘P, New Project): its name, ↵, and its note opens to write in. New area is beside it |
+| Give a project an icon, a priority, a due date or links | At the top of its `README.md`, between `---` lines: `icon: 🛰️`, `priority: 1`, `due: 2027-01-15`, `links:` with `- ~/code/app` under it. Links are rows under the project: click to open |
 | Jot down an idea | ⌘⇧I, type: a page beside you, saved in your notes as you type; ⌘W closes it. Find it under Projects ▸ Ideas |
 | Go through what waits on me | ⌘J: each task whose agent asks first, answered in its conversation (a question: 1–9 pick, ↵ send; a message, a setting or a move: its buttons at the foot), then the rest of Needs you |
 | Set this week's focus | Tasks ▸ This Week's Focus…: tick up to four projects, ↵; what is in them comes first in Needs you and for ⌘J |

@@ -23,6 +23,8 @@ note") and its "Decided" note.
   open task opens on click. Resources are listed, folded. What a folder holds is read only while it is unfolded.
 - **Since (2026-12-25)**: Archive moves a row's file or folder into the notes' `archives`, at the same place, with Undo;
   Delete… moves it to the Trash after a question. The user alone; never one with unsaved text or a running task.
+- **Since (2026-12-25)**: a note's front matter gives its project an `icon`, `priority`, `due` and `links`
+  (`ottospace-core::note_front`), read only. Priority, then due date, orders those not placed; one with either is active.
 - No MCP server: agents reach projects through the control socket, read-only.
 
 ## Assumptions (made here, not by the owner)
@@ -33,7 +35,7 @@ note") and its "Decided" note.
   most recently changed `.md`. A lone `.md` is its own note. A folder with none has no note.
 - **Its title.** The note's first ATX heading (`#` to `######`), past a front matter block and
   outside fenced code; else the name, without `.md`. Control characters dropped, 120 characters at
-  most. No front matter key is read yet.
+  most.
 - **Recently used.** The latest of: the folder's own time (an entry added, removed or renamed;
   most editors save by renaming), any note's in it, and the last time ottospace opened it.
 - **Opening** (slice 2; since 2026-12-25 a file's own row): the note in
