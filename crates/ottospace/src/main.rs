@@ -3336,6 +3336,9 @@ impl Workspace {
                 Effect::PickNotesFolder => self.pick_notes(window, cx),
                 Effect::IdeaNew => self.new_idea(window, cx),
                 Effect::ProjectMake { area, name, title } => self.make_project(*area, name, title, window, cx),
+                Effect::NoteArchive { path } => self.note_archive(path, window, cx),
+                Effect::NoteBack { from, to } => self.note_back(from, to),
+                Effect::NoteTrash { path } => self.note_trash(path),
                 // A test run's made-up file is removed, never put in the user's Trash. Then read again.
                 Effect::TrashRoutine { file } => {
                     let done = match std::env::var_os("OTTOSPACE_E2E") {

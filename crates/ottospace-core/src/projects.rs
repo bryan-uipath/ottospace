@@ -338,6 +338,23 @@ impl Projects {
         self.files = files.into_iter().map(|(dir, files)| (dir, sorted(files))).collect();
     }
 
+    /// The section lists `path`, on show or not: one of its rows, or an entry of an unfolded folder.
+    pub fn lists(&self, path: &str) -> bool {
+        self.tops().chain(&self.ideas).any(|p| p.path == path) || self.file(path).is_some()
+    }
+
+    /// `path` moved away: no row is left of it before the next read.
+    pub fn drop_path(&mut self, path: &str) {
+        for list in [&mut self.listed, &mut self.areas, &mut self.resources, &mut self.ideas] {
+            list.retain(|p| p.path != path);
+        }
+        if let Some((dir, name)) = path.rsplit_once('/')
+            && let Some(files) = self.files.get_mut(dir)
+        {
+            files.retain(|file| file.name != name);
+        }
+    }
+
     /// The project or area at `path`, if listed.
     pub fn entry(&self, path: &str) -> Option<&Project> {
         self.listed.iter().chain(&self.areas).find(|p| p.path == path)

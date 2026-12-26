@@ -3837,6 +3837,11 @@ const MAKERS: &[Make] = &[
         Action::ProjectMade { area: g.rng.coin(), project, stamp: Some([1, 0, 1]) }
     },
     |g| {
+        let from = g.project_path();
+        Action::NoteArchived { to: format!("/n/archives{from}"), from }
+    },
+    |_| Action::NoteUndo,
+    |g| {
         let resources = (0..g.rng.below(3)).map(|i| format!("/n/resources/{i}"));
         let resource = |path: String| crate::projects::Project { note: None, title: "r".into(), modified: 1, path };
         let file =
@@ -9071,6 +9076,16 @@ impl Run {
                     ensure!(user && matches!(action, Action::MarkSubmit), "{origin:?}'s {action:?} makes a project");
                     ensure!(crate::compose::taggable('#', name), "a project no task can name: {name:?}");
                 }
+                // The notes' files move by the user's choice alone, to the Trash only after a question.
+                Effect::NoteArchive { .. } => {
+                    ensure!(user && matches!(action, Action::RowMenuChoose { .. }), "{origin:?}'s {action:?} archives")
+                }
+                Effect::NoteTrash { .. } => {
+                    ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} trashed a note")
+                }
+                Effect::NoteBack { .. } => {
+                    ensure!(user && matches!(action, Action::NoteUndo), "{origin:?}'s {action:?} takes back an archive")
+                }
                 Effect::IdeaDrop { file } => {
                     ensure!(m.file_viewers(file).is_empty(), "an idea open is dropped");
                 }
@@ -11722,6 +11737,18 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// An idea's time to be saved outlived its save: the next action, though refused, cleared it (seed 280).
+#[test]
+fn a_saved_idea_is_due_no_more() {
+    replay(&[
+        Action::IdeaOpen { path: "/raw/ideas/0.md".into(), stamp: Some([1, 0, 1]) }.into(),
+        Action::ViewerInput { input: crate::caret::Input::Paste { text: "é".into() }, at: 2962 }.into(),
+        Action::IdeasSave.sent_by(Origin::System),
+        Action::RoutineArm { name: "routine-1".into(), on: true }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
 
 /// Esc in the sidebar, opened over the new-task box, opened the closed conversation behind it with no pane
 /// (seed 140, with the apps' makers).

@@ -36116,6 +36116,68 @@ fn a_project_dragged_up_stays_placed_and_a_click_unfolds_it_to_its_note_and_task
     let _ = std::fs::remove_dir_all(&notes);
 }
 
+/// A project's right click has Archive, which moves it into the notes' `archives` with Undo, and Delete…, which
+/// asks first; a client gets neither.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_project_is_archived_with_undo_and_deleted_after_a_question() {
+    let notes = support::temp(&format!("ottospace-e2e-notes-away-{}", std::process::id()));
+    std::fs::create_dir_all(notes.join("projects/sync/mocks")).unwrap();
+    std::fs::write(notes.join("projects/sync/README.md"), "# Sync\n").unwrap();
+    let settings = json!({"notes_dir": notes, "repos": [], "restore_layout": false, "sessions": false});
+    let home = user_folder("notes-away", &settings.to_string());
+    // No slide: the row is read where it comes to rest.
+    let otto = Otto::launch_with("notes-away", &[("OTTOSPACE_HOME", home.to_str().unwrap()), OVERLAYS[0]]);
+    otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
+    let (here, away) = (notes.join("projects/sync"), notes.join("archives/projects/sync"));
+    let press = |action: &str, p: [f64; 2], user: bool| {
+        let mut press = json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1]});
+        if user {
+            press["as"] = json!("user");
+        }
+        otto.call(press)
+    };
+    // Its menu, and the item at `index` chosen by the user.
+    let choose = |index: usize| {
+        let row = otto.wait_for("its row", |o| o.control_opt("projects-row:0"));
+        press("down", at(row, 0.3, 0.5), true);
+        let menu = press("up", at(row, 0.3, 0.5), true)["row_menu"].clone();
+        let labels: Vec<&str> =
+            menu["items"].as_array().unwrap().iter().filter_map(|item| item["label"].as_str()).collect();
+        assert_eq!(labels, ["Archive", "Delete…"]);
+        otto.user_click(at(otto.control(&format!("row-menu:{index}")), 0.5, 0.5))
+    };
+    // A client's right click opens nothing.
+    let row = otto.control("projects-row:0");
+    press("down", at(row, 0.3, 0.5), false);
+    assert!(press("up", at(row, 0.3, 0.5), false)["row_menu"].is_null());
+
+    choose(0);
+    assert!(!here.exists() && away.join("mocks").is_dir());
+    let undo = otto.wait_for("Undo offered", |o| {
+        let cards = o.drawn()["toast"]["cards"].as_array()?.clone();
+        let card = cards.iter().find(|card| card["text"] == "Archived")?;
+        card["offer_rect"].is_array().then(|| rect(&card["offer_rect"]))
+    });
+    otto.user_click(at(undo, 0.5, 0.5));
+    assert!(here.join("mocks").is_dir() && !away.exists());
+
+    // Asked first: Esc keeps it, a client's ↵ answers nothing, the user's ⌘↵ deletes it.
+    assert_eq!(choose(1)["state"]["confirm"]["note"], true);
+    otto.user_key("escape");
+    assert!(here.exists() && otto.drawn()["state"]["confirm"].is_null());
+    choose(1);
+    assert!(otto.raw(&json!({"cmd": "key", "keys": "cmd-enter"}).to_string())["error"].is_string());
+    assert!(here.exists());
+    otto.user_key("cmd-enter");
+    otto.wait_for("its row gone", |o| {
+        (!here.exists() && o.drawn()["projects_bar"]["rows"].as_array()?.is_empty()).then_some(())
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&notes);
+}
+
 /// A project's task with no repository works in the project's folder, told where its note is, and goes on
 /// there after it ended; its agent's `workspace` gives the project, a client's does not.
 #[test]

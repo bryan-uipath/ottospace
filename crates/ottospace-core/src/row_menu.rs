@@ -94,6 +94,9 @@ pub enum Item {
     /// A routine's ⋯: its file in the viewer (`OpenDiff` too once changed since armed); or moved to the Trash, after a question.
     RoutineFile,
     DeleteRoutine,
+    /// A Projects row: its file or folder into the notes' archive; or moved to the Trash, after a question.
+    Archive,
+    DeleteNote,
     /// A routine run's ⋯: a new task to talk about it (`Action::RoutineDiscuss`).
     Discuss,
     /// A page an agent opened (its title's menu): its file in the default browser.
@@ -229,6 +232,8 @@ impl Item {
             Item::TranscriptShow => "transcript",
             Item::RoutineFile => "routine_file",
             Item::DeleteRoutine => "delete_routine",
+            Item::Archive => "archive",
+            Item::DeleteNote => "delete_note",
             Item::Discuss => "discuss",
             Item::OpenInBrowser => "open_in_browser",
             Item::Snooze(For::NeedsYou) => "snooze_needs_you",
@@ -306,6 +311,8 @@ impl Item {
             Item::TranscriptShow => "Transcript",
             Item::RoutineFile => "Open file",
             Item::DeleteRoutine => "Delete routine…",
+            Item::Archive => "Archive",
+            Item::DeleteNote => "Delete…",
             Item::Discuss => "Discuss",
             Item::OpenInBrowser => "Open in browser",
             Item::Snooze(For::NeedsYou) => "Until it needs you",
@@ -503,6 +510,7 @@ impl Model {
                     None => &[Item::RoutineFile, Item::DeleteRoutine],
                 }
             }
+            MenuOf::Row(row @ (ListRow::ProjectEntry(_) | ListRow::ProjectFile(_))) => Self::note_items(row),
             MenuOf::Row(ListRow::RoutineRun(task)) if self.routine_of_run(*task).is_some() => &[Item::Discuss],
             MenuOf::Row(ListRow::Task(id)) if let Some(task) = self.tasks.get(*id) => {
                 let own = (task.priority > *PRIORITIES.end()).then_some(task.priority);
@@ -1088,6 +1096,7 @@ impl Model {
             }
             // Open file: the shell opens its viewer as ≡ did (`RoutineView`: it knows the notes' path). Delete:
             // the question is asked as the menu closes (`routine_delete_ask`). Neither waits.
+            (_, Item::Archive | Item::DeleteNote) => return Some(Action::RowMenuClose),
             (MenuOf::Row(ListRow::Routine(_)), Item::RoutineFile | Item::DeleteRoutine) => {
                 return Some(Action::RowMenuClose);
             }
@@ -1144,6 +1153,12 @@ impl Model {
             && let Some(Item::DeleteRoutine) = index.or(*selected).and_then(|at| items.get(at))
         {
             return self.routine_delete_ask(name.clone(), effects);
+        }
+        if let Some(RowMenu { row: MenuOf::Row(row), selected, items, .. }) = &menu
+            && let ListRow::ProjectEntry(path) | ListRow::ProjectFile(path) = row
+            && let Some(item) = index.or(*selected).and_then(|at| items.get(at))
+        {
+            return self.note_put_away(path.clone(), *item, effects);
         }
         if let Some(RowMenu { row: MenuOf::Row(ListRow::Agent(key)), selected, items, .. }) = &menu
             && let Some(Item::AgentColour(colour)) = index.or(*selected).and_then(|at| items.get(at))

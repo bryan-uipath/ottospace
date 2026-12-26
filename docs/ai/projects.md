@@ -21,6 +21,8 @@ note") and its "Decided" note.
   (New project, New area). Only the title they typed is in it.
 - **Since (2026-12-25)**: a folder unfolds to its files and folders, by name (not a "Note" row); a lone file with no
   open task opens on click. Resources are listed, folded. What a folder holds is read only while it is unfolded.
+- **Since (2026-12-25)**: Archive moves a row's file or folder into the notes' `archives`, at the same place, with Undo;
+  Delete… moves it to the Trash after a question. The user alone; never one with unsaved text or a running task.
 - No MCP server: agents reach projects through the control socket, read-only.
 
 ## Assumptions (made here, not by the owner)

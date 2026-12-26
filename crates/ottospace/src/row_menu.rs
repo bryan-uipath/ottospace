@@ -79,6 +79,10 @@ impl Workspace {
                 let at = self.model.hosts.all().position(|h| h.id == *id)?;
                 return Some(format!("host-more:{at}"));
             }
+            MenuOf::Row(row @ (ListRow::ProjectEntry(_) | ListRow::ProjectFile(_))) => {
+                let listed = self.model.list_rows().iter().position(|r| r == row)?;
+                return Some(format!("projects-menu:{listed}"));
+            }
             _ => {}
         }
         let MenuOf::Row(ListRow::Routine(name)) = row else { return dots_control(row) };
@@ -94,6 +98,9 @@ impl Workspace {
 
     /// Where a right click opened `row`'s menu, when its … is not drawn: the item itself.
     fn clicked_control(&self, row: &MenuOf) -> Option<String> {
+        if let MenuOf::Row(row) = row {
+            return self.note_control(row);
+        }
         let MenuOf::Space(id) = row else { return None };
         let of = ottospace_core::model::Owner::Workbook { id: *id };
         let place = self.model.shown_spaces().iter().position(|space| space.of == of)?;
