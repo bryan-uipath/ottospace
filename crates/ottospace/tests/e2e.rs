@@ -24417,6 +24417,12 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
         (o.call(json!({"cmd": "state"}))["side_rail"]["code"] == false).then_some(())
     });
     behind("the city behind the terminal, the backdrop closed");
+    // Home has no checkout: the last workspace's stays there.
+    press("side-rail:code");
+    review("web's change", &|r| r["last"] == false && r["lines"].as_u64() > Some(0));
+    otto.call(json!({"cmd": "open_space", "space": {"kind": "home"}}));
+    let city = review("web's still, from Home", &|r| r["last"] == true && r["lines"].as_u64() > Some(0));
+    assert_eq!(city["on"], "rail", "{city}");
 }
 
 /// A pinned app's icon on the rail fills the rail's display with the app's front window, by its bundle

@@ -83,11 +83,13 @@ pub(super) struct Reading {
     open: Option<Open>,
     /// The closed folders, each with its checkout.
     shut: BTreeSet<(String, String)>,
+    /// The checkout of the last workspace that had one.
+    last: Option<String>,
 }
 
 impl Default for Reading {
     fn default() -> Self {
-        Reading { tree: true, city: true, open: None, shut: BTreeSet::new() }
+        Reading { tree: true, city: true, open: None, shut: BTreeSet::new(), last: None }
     }
 }
 
@@ -110,6 +112,29 @@ impl Model {
     fn rail_change(&self) -> Option<(&str, &[File])> {
         let Listing::Read { files, .. } = &self.city_change(At::Rail)?.listing else { return None };
         Some((self.empty_folder(At::Rail)?, files))
+    }
+
+    /// What the rail's display shows while the workspace on show has no checkout: that of the routine whose run
+    /// it is, or else the last workspace's, its open file and all.
+    pub(super) fn rail_kept(&self) -> Option<&str> {
+        self.rail_routine().or(self.side_rail.reading.last.as_deref()).filter(|path| self.repo_listed(path))
+    }
+
+    /// The repository of the routine whose run the tab on show is of, or whose report it holds.
+    fn rail_routine(&self) -> Option<&str> {
+        let report = |id: crate::PaneId| match self.pane(id)?.kind {
+            crate::Kind::Page { page: crate::model::web::Page::Report { task } } => Some(task),
+            _ => None,
+        };
+        let panes = self.layout.as_ref().map(|tree| tree.leaves()).unwrap_or_default();
+        let task = self.focused.into_iter().chain(panes).find_map(report);
+        let task = task.or_else(|| self.tabs.get(self.active)?.space.task())?;
+        self.routine_of_run(task)?.repo.as_deref()
+    }
+
+    /// The rail's display shows the last workspace's checkout: the one on show has none.
+    pub fn rail_is_last(&self) -> bool {
+        self.own_folder(At::Rail).is_none() && self.rail_routine().is_none_or(|path| !self.repo_listed(path))
     }
 
     /// The files are drawn as a tree.
@@ -264,6 +289,10 @@ impl Model {
     /// After every step: the city hidden and no file open there, the first not read is, else the first; in a
     /// closed folder too.
     pub(super) fn settle_rail(&mut self) {
+        let own = self.own_folder(At::Rail);
+        if own.is_some() && own != self.side_rail.reading.last.as_deref() {
+            self.side_rail.reading.last = own.map(String::from);
+        }
         if self.side_rail.reading.city || self.side_rail_code_frame().is_none() || self.rail_open().is_some() {
             return;
         }
@@ -424,6 +453,40 @@ mod tests {
 
     fn read(m: &mut Model, of: Reads, read: Read) -> Vec<Effect> {
         m.update(Action::SideRail(Act::Read { of, read }).sent_by(Origin::System))
+    }
+
+    /// A workspace with no checkout keeps the last one's city there, its open file too; a routine's run has its
+    /// repository's.
+    #[test]
+    fn a_workspace_with_no_checkout_keeps_the_last_ones_city() {
+        let mut m = reading();
+        assert!(!m.rail_is_last());
+        open(&mut m, "z.md");
+        let (city, home) = (m.active, m.tabs.iter().position(|tab| tab.id == crate::model::HOME_TAB).unwrap());
+        m.update(Action::SelectTab { index: home });
+        let dir = |m: &Model| m.city_at(At::Rail).map(|city| city.dir.to_string());
+        assert_eq!((dir(&m).as_deref(), m.rail_is_last()), (Some(APP), true));
+        assert_eq!(m.rail_diff().map(|(path, _)| path), Some("z.md"));
+        assert!(m.city_at(At::Tab(crate::model::HOME_TAB)).is_none(), "ottospace's own window: none, as before");
+        m.update(Action::SelectTab { index: city });
+        assert_eq!((dir(&m).as_deref(), m.rail_is_last()), (Some(APP), false));
+        // A repository's routine: its own, whatever was last.
+        let mut repos = m.repos.clone();
+        let web = "/code/web";
+        repos.push(crate::repos::Repo { name: "web".into(), path: web.into(), branch: None, worktrees: vec![] });
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        let ci = crate::routines::Routine { repo: Some(web.into()), ..crate::routines::tests::cron("ci", None) };
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![ci], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::RoutineRun { name: "/code/web/ci".into() });
+        let task = m.routine_last("/code/web/ci").map(|task| task.id).unwrap();
+        m.update(Action::SelectTab { index: home });
+        let page = crate::Kind::Page { page: crate::model::web::Page::Report { task } };
+        m.update(Action::Open { kind: page, axis: crate::Axis::Right, beside: None }.sent_by(Origin::System));
+        assert_eq!((dir(&m).as_deref(), m.rail_is_last()), (Some(web), false));
+        // None listed any more: nothing to show.
+        m.update(Action::SetRepos { repos: vec![] }.sent_by(Origin::System));
+        assert_eq!(dir(&m), None);
     }
 
     /// One city on screen is enough: ottospace's tab draws none behind its panes while the backdrop shows its own.

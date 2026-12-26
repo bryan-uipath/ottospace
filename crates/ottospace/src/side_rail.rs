@@ -674,7 +674,7 @@ impl Workspace {
             self.city_for(At::Rail).map(|city| (city.dir.to_string(), Rc::from(city.changes)))
         else {
             let none = div().size_full().flex().items_center().justify_center().p_4();
-            let says = "This workspace has no checkout: its city shows here once you open one from Repos.";
+            let says = "No checkout yet: its city shows here once you open one from Repos.";
             return Some(panel.child(none.child(muted(says.into()))).into_any_element());
         };
         let page = self.rail_page_view(rail.side, room.size, &dir, files, window, cx);
