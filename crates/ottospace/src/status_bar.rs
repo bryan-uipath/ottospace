@@ -102,9 +102,6 @@ fn read(dir: &Path, roots: &[String]) -> Option<Checkout> {
 /// How often the Mac's load is sampled.
 const USAGE_EVERY: Duration = Duration::from_secs(2);
 
-/// The memory a space's total moves by before the Mem hover is sent again: what it says (`0.4 GB`).
-const HEAVY_STEP: u64 = 100_000_000;
-
 /// What a sample says: the Mac's load, and the spaces using the most memory, CPU and network.
 type Sample = (Usage, Vec<Heavy>, Vec<Heavy>, Vec<Heavy>);
 
@@ -188,11 +185,13 @@ impl UsageReader {
                     list.iter().map(|h| (h.space.clone(), said(h.amount), h.programs.clone())).collect::<Vec<_>>()
                 };
                 let lines = (
-                    lines(&heavy, |bytes| (bytes / HEAVY_STEP).to_string()),
+                    lines(&heavy, status_bar::bytes_text),
                     lines(&busy, |share| status_bar::percent(share).to_string()),
                     lines(&moving, status_bar::rate_text),
                 );
-                let shown = Some((usage.parts(), usage.memory, heats(&usage.cores), lines));
+                // The hover's rates are finer than the bar's.
+                let rates = usage.network.map(|(down, up)| [down, up].map(status_bar::rate_text));
+                let shown = Some((usage.parts(), rates, usage.memory, heats(&usage.cores), lines));
                 if sent != shown {
                     sent = shown;
                     if done.send((usage, heavy, busy, moving)).is_err() {
@@ -293,6 +292,11 @@ impl Workspace {
             changed |= self.status_usage != made_up;
             self.status_usage = made_up;
         }
+        // Turned off since that sample: not shown.
+        if !network && (self.status_usage.network.take().is_some() | !self.status_moving.is_empty()) {
+            self.status_moving.clear();
+            changed = true;
+        }
         if changed {
             cx.notify();
         }
@@ -360,7 +364,9 @@ impl Workspace {
         let meeting_width =
             |short: bool| meeting.as_ref().map_or(0., |m| width(window, &Self::meeting_line(m, short)) + ICON);
         // As drawn: each figure, a dot between, 6 points either side of each dot; and its gap.
-        let parts = Usage { network: None, ..self.status_usage.clone() }.parts();
+        // The network, the last of the parts, is measured apart: it may be left out alone.
+        let mut parts = self.status_usage.parts();
+        let network = self.status_usage.network.and_then(|_| parts.pop());
         let usage_width = match parts.len() {
             0 => 0.,
             n => {
@@ -368,9 +374,7 @@ impl Workspace {
                 figures + (n - 1) as f32 * (width(window, "·") + 12.) + GAP
             }
         };
-        // Last of the figures, with the dot before it.
-        let network = Usage { network: self.status_usage.network, ..Usage::default() }.text();
-        let network_width = if network.is_empty() { 0. } else { width(window, &network) + width(window, "·") + 12. };
+        let network_width = network.map_or(0., |(text, _)| width(window, &text) + width(window, "·") + 12.);
         let cores_width = if usage_width > 0. { dots_width(&self.status_usage.cores) } else { 0. };
         // ☕, and a timed On's time left beside it, which may be left out.
         let left = self.awake_left();
