@@ -187,7 +187,7 @@ pub const WARNING_MS: u64 = 30_000;
 /// How often a card's time is looked at while it runs. Its bar moves between two looks (only at one under Reduce Motion).
 pub const BAR_MS: u64 = 250;
 /// The most time one look takes off a card: a loop that slept or stalled ends none unseen.
-const LOOK_MS: u64 = 1_000;
+pub const LOOK_MS: u64 = 1_000;
 
 /// A live notice, and which saying of it this is: the same words said again are a new one.
 pub type Said = (Notice, u64);
@@ -289,9 +289,10 @@ impl Clocks {
         self.left.retain(|(said, ..)| live.contains(said));
         for (said, left, ran) in &mut self.left {
             // What ran since the last look, also if it stops here: the bar has shown it gone. The time
-            // away is not taken off at the return.
-            if std::mem::replace(ran, runs(&said.0)) {
-                *left = left.saturating_sub(passed);
+            // away is not taken off at the return. One that stops here is not over: it was just pointed at.
+            let run = runs(&said.0);
+            if std::mem::replace(ran, run) {
+                *left = left.saturating_sub(passed).max(u64::from(!run));
             }
         }
         for said in live {
@@ -583,6 +584,18 @@ mod tests {
         let again = said(Kind::Told, "Made app-fix", 2);
         assert!(clocks.look(std::slice::from_ref(&again), |_| true, 125_200).is_empty());
         assert_eq!(clocks.left(&again.0), Some(1.));
+    }
+
+    #[test]
+    fn a_card_pointed_at_as_its_time_ends_stays_until_the_pointer_goes() {
+        let live = [(Notice { kind: Kind::Refused, text: "No repository in /tmp".into() }, 1)];
+        let mut clocks = Clocks::default();
+        for at in 0..30 {
+            assert!(clocks.look(&live, |_| true, at * 1_000).is_empty());
+        }
+        assert!(clocks.look(&live, |_| false, 30_000).is_empty());
+        assert!(clocks.look(&live, |_| true, 31_000).is_empty());
+        assert_eq!(clocks.look(&live, |_| true, 31_016), [live[0].0.clone()]);
     }
 
     #[test]

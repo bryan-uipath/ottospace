@@ -27,6 +27,7 @@ use crate::{Mark, STATUS_BAR, Workspace, ax, calendar, float_panel, mark, on_scr
 type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// The toast as it moves: in or gone, and how far it has got.
+#[derive(Default)]
 pub(crate) struct Toast {
     open: bool,
     going: Ease,
@@ -41,15 +42,15 @@ pub(crate) struct Toast {
     /// The card the pointer is over: it shows its whole text.
     hover: Option<Notice>,
     /// The time each card has left; how much was left at the last look, and whether it runs (`Bar`);
-    /// when that look was; and whether any runs.
+    /// and when that look was.
     clocks: notice::Clocks,
     bars: Vec<Bar>,
-    looked: Instant,
-    running: bool,
-    /// The pointer came on a card or left it: its time is looked at now, so its bar stops, or goes on, there.
+    looked: Option<Instant>,
+    /// A card came, or the pointer came on one or left it: their time is looked at now, so a bar
+    /// starts, stops, or goes on, there.
     pub(crate) look_now: bool,
-    /// Frames the bars asked for (the state's `counts.toast_bar_frames`, test runs).
-    pub(crate) bar_frames: Rc<Cell<u64>>,
+    /// Each card's place's.
+    paces: [toast::Pace; notice::CARDS],
     /// What the floating panels last drew (the cards, how many more, the one pointed at), and
     /// where each lies in the window.
     in_panel: ((Vec<Notice>, usize), Option<Notice>, Vec<Bar>),
@@ -86,36 +87,14 @@ impl Toast {
         self.shown != if self.open { 1. } else { 0. }
     }
 
+    /// Frames the bars asked for (the state's `counts.toast_bar_frames`, test runs).
+    pub(crate) fn bar_frames(&self) -> u64 {
+        self.paces.iter().map(|pace| pace.frames.get()).sum()
+    }
+
     /// When a card's time is next looked at. None: none runs.
     pub(crate) fn next_look(&self) -> Option<Instant> {
-        self.running.then(|| Instant::now() + Duration::from_millis(notice::BAR_MS))
-    }
-}
-
-impl Default for Toast {
-    fn default() -> Self {
-        let (at, in_panel, panel_at) = (Cell::new(None), ((Vec::new(), 0), None, Vec::new()), Vec::new());
-        let (last, hover) = ((Vec::new(), 0), None);
-        let (open, going, shown, frames) = (false, Ease::default(), 0., 0);
-        let (clocks, bars, running) = (notice::Clocks::default(), Vec::new(), false);
-        let (looked, look_now, bar_frames) = (Instant::now(), false, Rc::default());
-        Self {
-            open,
-            going,
-            shown,
-            last,
-            frames,
-            at,
-            hover,
-            clocks,
-            bars,
-            looked,
-            running,
-            look_now,
-            bar_frames,
-            in_panel,
-            panel_at,
-        }
+        self.bars.iter().any(|(.., runs)| *runs).then(|| Instant::now() + Duration::from_millis(notice::BAR_MS))
     }
 }
 
@@ -187,21 +166,28 @@ impl Workspace {
         self.log_notices();
         let (said, cards) = (self.notices_said(), self.notice_stack().0);
         let hover = self.toast.hover.clone();
-        let runs = |notice: &Notice| front && hover.as_ref() != Some(notice) && cards.contains(notice);
-        for Notice { kind, text } in self.toast.clocks.look(&said, runs, crate::loop_ms()) {
+        let runs =
+            |notice: &Notice, cards: &[Notice]| front && hover.as_ref() != Some(notice) && cards.contains(notice);
+        let at = crate::loop_ms();
+        let over = self.toast.clocks.look(&said, |notice| runs(notice, &cards), at);
+        let went = !over.is_empty();
+        for Notice { kind, text } in over {
             self.dispatch(Action::NoticeDismiss { notice: kind, text }, Origin::System, window, cx);
         }
         let (cards, now) = (self.notice_stack().0, crate::now_ms());
+        // One that takes a place now runs from now, as its bar does.
+        if went {
+            self.toast.clocks.look(&self.notices_said(), |notice| runs(notice, &cards), at);
+        }
         let left = |card: &Notice| self.toast.clocks.left(card).or_else(|| self.model.undo_left(card, now));
         // An Undo's time runs whatever is in front.
-        let bar = |card: &Notice| Some((card.clone(), left(card)?, card.kind == Kind::Undo || runs(card)));
+        let bar = |card: &Notice| Some((card.clone(), left(card)?, card.kind == Kind::Undo || runs(card, &cards)));
         let mut bars: Vec<Bar> = cards.iter().filter_map(bar).collect();
-        self.toast.running = bars.iter().any(|(.., runs)| *runs);
         // A card on its way out keeps its bar as it is drawn.
         let looked = Instant::now();
         let going = self.toast.last.0.iter().filter(|card| !cards.contains(card));
         bars.extend(going.filter_map(|card| Some((card.clone(), self.bar(card)?.on(looked), false))));
-        self.toast.looked = looked;
+        self.toast.looked = Some(looked);
         if bars != self.toast.bars {
             self.toast.bars = bars;
             cx.notify();
@@ -212,6 +198,7 @@ impl Workspace {
     pub(crate) fn log_notices(&mut self) {
         let said = self.notices_said();
         for notice in self.toast.clocks.came(&said) {
+            self.toast.look_now = true;
             // Said again: its bar is whole again.
             self.toast.bars.retain(|(card, ..)| *card != notice);
             self.model.update(Action::NoticeSaid { notice, at: crate::now_ms() }.sent_by(Origin::System));
@@ -245,7 +232,7 @@ impl Workspace {
         let (share, runs) = seen.map_or((1., false), |(_, left, runs)| (*left, *runs));
         // Under Reduce Motion it moves only at a look.
         let over = (runs && !crate::dial::calm()).then_some(whole);
-        Some(toast::Left { share, at: self.toast.looked, over })
+        Some(toast::Left { share, at: self.toast.looked.unwrap_or_else(Instant::now), over })
     }
 
     /// The toast's top card, if any. Of the last step's line, what the toast holds: a
@@ -478,7 +465,7 @@ impl Workspace {
                 open: self.toast.hover.as_ref().is_some_and(|hover| same(hover, &notice)),
                 on_hover: Rc::new(on_hover),
                 bar: self.bar(&notice),
-                bar_frames: self.toast.bar_frames.clone(),
+                pace: self.toast.paces[at].clone(),
                 over: send.is_some(),
                 actions: offer.into_iter().chain(new_task).chain(send).collect(),
                 close,

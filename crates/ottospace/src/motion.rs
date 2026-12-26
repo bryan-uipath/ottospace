@@ -41,10 +41,15 @@ pub(crate) fn gave_up(anim: Anim, pane: Option<PaneId>, why: Why) {
 }
 
 /// Draws the view being painted again at the first frame `moved` says so: for what creeps for
-/// seconds (a card's bar), which needs fewer frames than the display has. Asked at each paint.
-pub(crate) fn again_once(window: &Window, moved: impl Fn() -> bool + 'static) {
-    fn wait(window: &Window, view: EntityId, moved: impl Fn() -> bool + 'static) {
-        window.on_next_frame(move |window, cx| if moved() { cx.notify(view) } else { wait(window, view, moved) });
+/// seconds (a card's bar), which needs fewer frames than the display has. Asked at each paint;
+/// `None`: painted again since, so a later ask stands for it.
+pub(crate) fn again_once(window: &Window, moved: impl Fn() -> Option<bool> + 'static) {
+    fn wait(window: &Window, view: EntityId, moved: impl Fn() -> Option<bool> + 'static) {
+        window.on_next_frame(move |window, cx| match moved() {
+            Some(true) => cx.notify(view),
+            Some(false) => wait(window, view, moved),
+            None => {}
+        });
     }
     wait(window, window.current_view(), moved);
 }

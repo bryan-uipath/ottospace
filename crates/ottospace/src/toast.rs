@@ -42,7 +42,8 @@ pub(crate) const PIECES: usize = notice::CARDS + 1;
 /// At most this many actions on a card.
 pub(crate) const ACTIONS: usize = 3;
 
-/// The least time between two frames of a bar: 60 a second, also on a faster display.
+/// The least time between two frames of a bar: about 60 a second, also on a faster display (a little
+/// under a 60 Hz frame, so none is missed there).
 const BAR_FRAME: Duration = Duration::from_millis(15);
 
 /// How much of a card's time was left at `at`, 1 to 0, and in how long a whole bar runs out.
@@ -55,27 +56,41 @@ pub(crate) struct Left {
 }
 
 impl Left {
-    /// What is left at `now`.
+    /// What is left at `now`. As the clocks, it takes off a second at most: a stall is no jump back.
     pub(crate) fn on(&self, now: Instant) -> f32 {
-        let gone = |over: Duration| now.saturating_duration_since(self.at).as_secs_f32() / over.as_secs_f32();
+        let passed = now.saturating_duration_since(self.at).min(Duration::from_millis(notice::LOOK_MS));
+        let gone = |over: Duration| passed.as_secs_f32() / over.as_secs_f32();
         (self.share - self.over.map_or(0., gone)).max(0.)
     }
 }
 
+/// What the bars of one place in the stack share, frame to frame.
+#[derive(Clone, Default)]
+pub(crate) struct Pace {
+    /// Its paints: a wait for a frame from an earlier one is off.
+    paints: Rc<Cell<u64>>,
+    /// The frames it asked for.
+    pub(crate) frames: Rc<Cell<u64>>,
+}
+
 /// A card's bar, as wide as what is left when painted. While it runs it is drawn again each time it
 /// is a pixel shorter, so it moves by the clock, evenly, whatever else draws.
-fn bar(left: Left, color: gpui::Hsla, frames: Rc<Cell<u64>>) -> impl IntoElement {
+fn bar(left: Left, color: gpui::Hsla, Pace { paints, frames }: Pace) -> impl IntoElement {
     let paint = move |mut bounds: gpui::Bounds<gpui::Pixels>, _: (), window: &mut Window, _: &mut App| {
         let (whole, scale, painted) = (f32::from(bounds.size.width), window.scale_factor(), Instant::now());
         let pixels = move |now| (whole * scale * left.on(now)).round();
         let drawn = pixels(painted);
         bounds.size.width = px(drawn / scale);
         window.paint_quad(gpui::fill(bounds, color));
+        paints.set(paints.get() + 1);
+        let paint = paints.get();
         if left.over.is_some() && drawn > 0. {
             crate::motion::again_once(window, move || {
                 let moved = painted.elapsed() >= BAR_FRAME && pixels(Instant::now()) != drawn;
-                frames.set(frames.get() + u64::from(moved));
-                moved
+                (paints.get() == paint).then(|| {
+                    frames.set(frames.get() + u64::from(moved));
+                    moved
+                })
             });
         }
     };
@@ -96,8 +111,7 @@ pub(crate) struct Card {
     pub(crate) on_hover: Rc<dyn Fn(&bool, &mut Window, &mut App)>,
     /// Its time left: a bar along its foot. None: it does not go by itself.
     pub(crate) bar: Option<Left>,
-    /// Counts the frames its bar asked for.
-    pub(crate) bar_frames: Rc<Cell<u64>>,
+    pub(crate) pace: Pace,
     /// Up to `ACTIONS` buttons, made with `button`.
     pub(crate) actions: Vec<Stateful<Div>>,
     /// Open, its text lies over its buttons, as wide as the card: two long ones leave no room beside them.
@@ -154,7 +168,7 @@ fn card(card: Card) -> Div {
             spread_radius: px(-4.),
         }])
         .children(card.bar.map(|left| {
-            let bar = bar(left, gpui::Hsla::from(rgb(theme::notice(card.level))).opacity(0.7), card.bar_frames);
+            let bar = bar(left, gpui::Hsla::from(rgb(theme::notice(card.level))).opacity(0.7), card.pace);
             div().absolute().bottom_0().left(px(BAR_IN)).right(px(BAR_IN)).h(px(BAR)).child(bar)
         }));
     // Marked from outside its border: its panel is as tall as its mark, else the border is cut off.
@@ -276,7 +290,10 @@ mod tests {
         let at = Instant::now();
         let runs = Left { share: 0.5, at, over: Some(Duration::from_secs(10)) };
         let on = |ms| runs.on(at + Duration::from_millis(ms));
-        assert_eq!((on(0), on(1_000), on(9_000)), (0.5, 0.4, 0.));
+        assert_eq!((on(0), on(500), on(1_000)), (0.5, 0.45, 0.4));
+        // A stalled loop: no further than the clocks will take off.
+        assert_eq!(on(3_000), 0.4);
+        assert_eq!(Left { share: 0.05, ..runs }.on(at + Duration::from_secs(1)), 0.);
         assert_eq!(Left { over: None, ..runs }.on(at + Duration::from_secs(9)), 0.5);
     }
 
