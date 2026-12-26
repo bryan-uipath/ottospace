@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use ottospace_core::city_layers::Rest;
 use ottospace_core::ranges::{Bar, Tone};
 use ottospace_core::scene::{Block, Camera, Kind, Layer, ROWS, Row, RowOf, Scene};
 use ottospace_core::theme::{self, Token};
@@ -42,6 +43,16 @@ const GLASS: f32 = 0.8;
 /// An unchanged building under the changes layer (`review`): glass this see-through, its colours
 /// most of the way to the ground's, so the changed ones stand out.
 const DIMMED_GLASS: f32 = 0.35;
+/// One the change leaves alone, as the user picked (`city_layers::Rest`). Below `Glass` its edges fade too
+/// (`fs`): whole, a thousand of them hide what changed.
+fn rest_glass(rest: Rest) -> f32 {
+    match rest {
+        Rest::Solid => 1.,
+        Rest::Glass => DIMMED_GLASS,
+        Rest::Faint => 0.1,
+        Rest::Outlines => 0.,
+    }
+}
 /// The ground's grid, drawn in place of the ground: a line each this many plan units (the plan is
 /// 1 deep: 8 cells), in the empty place's lattice's colour, this opaque near the camera.
 const CELL: f32 = 0.125;
@@ -150,8 +161,10 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
     // A roof cap (`city_kinds`): the box's top `cap.w` in its kind's colour.
     let capped = in.cap.w > 0. && in.world.y >= in.hi.y - in.cap.w;
     var colour = mix(select(in.colour, in.cap.rgb, capped), edge, line);
+    // A folder's plinth: solid, its `alpha` how much of itself it keeps (`rest_folder`).
+    let plinth = in.sides < 1. && in.lit == 0.;
     // Light pools around the corners of the dark terraces. File hues still identify their folders.
-    if frame.fog.w > 0. && in.lit == 0. && in.alpha >= 0.75 {
+    if frame.fog.w > 0. && in.lit == 0. && (plinth || in.alpha >= 0.75) {
         let tint = synthwave(in.world.xz - vec2(0.8, 0.5), 0.50);
         let rim = 1. - smoothstep(0., 5., to_edge);
         let roof = in.axis == 1u;
@@ -181,9 +194,11 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
     }
     // Fog: from nothing at `fog.x` from the eye to `fog.z` at `fog.y`.
     let far = clamp((distance(in.world, frame.eye.xyz) - frame.fog.x) / (frame.fog.y - frame.fog.x), 0., 1.);
-    // Glass: the faces see-through, the edges whole.
+    // Glass: the faces see-through, the edges whole; fainter than a change's own glass, its edges too.
+    let edged = select(line, line * (0.22 + 1.6 * in.alpha), in.alpha < 0.3);
     let fogged = mix(colour, frame.background.rgb, far * frame.fog.z * (1. - in.lit));
-    return vec4(mix(frame.background.rgb, fogged, in.appear), max(in.alpha, line));
+    let kept = select(1., in.alpha, plinth);
+    return vec4(mix(frame.background.rgb, fogged, in.appear * kept), select(max(in.alpha, edged), 1., plinth));
 }
 
 // The ground's grid: a square of the ground round the point under the eye (`frame.eye.w`: the
@@ -538,12 +553,12 @@ pub struct Boxes {
 
 impl Boxes {
     pub fn new(scene: &Scene, glass: bool) -> Self {
-        Self::for_city(scene, glass, &Default::default(), &Default::default(), &scene.blocks, false)
+        Self::for_city(scene, (glass, Rest::Glass), &Default::default(), &Default::default(), &scene.blocks, false)
     }
 
     pub fn for_city(
         scene: &Scene,
-        glass: bool,
+        (glass, rest): (bool, Rest),
         plan: &ottospace_core::atlas::Atlas,
         changes: &crate::city::Changes,
         uncut: &[Block],
@@ -585,10 +600,16 @@ impl Boxes {
         };
         // The ground is the grid's (`vs_grid`): no box.
         for (i, b) in scene.blocks.iter().enumerate().filter(|(_, b)| b.kind != Kind::Ground) {
-            let see_through = (glass || review) && b.kind == Kind::Building || changed(i);
+            let clear = if review { rest != Rest::Solid } else { glass };
+            let see_through = clear && b.kind == Kind::Building || changed(i);
             let alpha = match see_through {
-                true if review => DIMMED_GLASS,
+                true if changed(i) => DIMMED_GLASS,
+                true if review => rest_glass(rest),
                 true => GLASS,
+                // A folder's, always solid: how much of itself it keeps (`fs`).
+                false if review && matches!(b.kind, Kind::Plate(_)) => {
+                    b.place.and_then(|at| plan.places.get(at)).map_or(1., |place| changes.kept(&place.id, rest))
+                }
                 false => 1.,
             };
             // One solid inset inside the glass envelope. Picking keeps the full building.
@@ -1186,7 +1207,12 @@ impl Gpu {
             let own = |colour: &u32| !ottospace_core::review::change_colour(*colour);
             let lit =
                 scene.glows(block).filter(own).or(if let Kind::Lit(colour) = b.kind { Some(colour) } else { None });
-            if let Some(colour) = there.get(block).copied().flatten().or(lit) {
+            let tenant = there.get(block).copied().flatten().or(lit);
+            // What someone is at, or a search found, never fades with the rest; a folder is solid.
+            if tenant.is_some() || scene.glows(block).is_some() {
+                one[15] = if matches!(b.kind, Kind::Plate(_)) { 1. } else { one[15].max(DIMMED_GLASS) };
+            }
+            if let Some(colour) = tenant {
                 one = inhabited(b, colour, one);
             } else if let Some(colour) = scene.glows(block) {
                 one = instance(&Block { kind: Kind::Lit(colour), ..*b }, one[13], None, one[15], one[16], None);
@@ -1602,13 +1628,68 @@ pub(crate) mod tests {
         for b in &mut scene.blocks {
             b.max[1] = (b.min[1] + b.max[1]) / 2.;
         }
-        let boxes = Boxes::for_city(&scene, false, &plan, &changes, &uncut, true);
+        let boxes = Boxes::for_city(&scene, (false, Rest::Faint), &plan, &changes, &uncut, true);
         assert_eq!((boxes.glass.len(), boxes.insets.len()), (1, 1));
         let (i, inset) = boxes.insets[0];
         let b = &scene.blocks[i];
         assert!((inset[3] - inset[0] - (b.max[0] - b.min[0]) / 2.).abs() < 1e-5);
         assert_eq!(inset[1], b.min[1]);
         assert_eq!(inset[4], uncut[i].max[1]);
+    }
+
+    /// An agent at what the change leaves alone: its building shows, its folder is no hole in the picture.
+    #[test]
+    fn someone_at_an_unchanged_place_is_seen_though_the_rest_fades() {
+        use ottospace_core::review::{File, Status, block_changes};
+        let plan = atlas::atlas(&atlas::repo(&[
+            ("a/b.rs".into(), 40_000),
+            ("c/d.rs".into(), 40_000),
+            ("c/e.rs".into(), 40_000),
+        ]));
+        let file = |path: &str, from: Option<&str>| File {
+            path: path.into(),
+            from: from.map(Into::into),
+            status: Status::Modified,
+            added: 25,
+            removed: 0,
+            commits: 1,
+            seen: String::new(),
+            binary: false,
+        };
+        let moved = crate::city::Changes::of(&[file("a/b.rs", Some("c/b.rs"))], None);
+        assert_eq!([moved.kept("a/", Rest::Outlines), moved.kept("c/", Rest::Outlines)], [1., 1.], "left, too");
+        let changed = [file("a/b.rs", None)];
+        let changes = crate::city::Changes::of(&changed, None);
+        assert!(changes.kept("c/", Rest::Outlines) < 1.);
+
+        let Ok(gpu) = Gpu::new() else { return eprintln!("no GPU: skipped") };
+        let mut scene = ottospace_core::scene::scene(&plan, &[], 1.6, &View::default());
+        scene.changes = block_changes(&plan, &scene.blocks, &changed);
+        let (w, h) = (320, 200);
+        let draw = |scene: &Scene| {
+            let boxes = Boxes::for_city(scene, (false, Rest::Outlines), &plan, &changes, &scene.blocks, false);
+            gpu.render_boxes(scene, &boxes, w, h, 1., false, &[]).unwrap()
+        };
+        let at = |id: &str| {
+            let place = plan.places.iter().position(|p| p.id.trim_end_matches('/') == id).unwrap();
+            scene.blocks.iter().position(|b| b.place == Some(place)).unwrap()
+        };
+        let (building, folder) = (at("c/d.rs"), at("c"));
+        let b = scene.blocks[building];
+        let wall = [(b.min[0] + b.max[0]) / 2., (b.min[1] + b.max[1]) / 2., b.min[2]];
+        let (x, y) = scene.camera.unwrap().project(wall).unwrap();
+        let mid = (((y * h as f32) as u32 * w + (x * w as f32) as u32) * 4) as usize;
+        let red = |p: &Picture| i32::from(p.bgra[mid + 2]);
+        let empty = draw(&scene);
+        for perched in [building, folder] {
+            let mut scene = scene.clone();
+            scene.perched = vec![(perched, 0xff4040)];
+            let picture = draw(&scene);
+            assert!(picture.bgra.chunks_exact(4).all(|p| p[3] == 255), "see-through at {perched}");
+            if perched == building {
+                assert!(red(&picture) > red(&empty) + 20, "{} by {}", red(&picture), red(&empty));
+            }
+        }
     }
 
     /// A change's inset too small to see grows to `least` a side, within its building.

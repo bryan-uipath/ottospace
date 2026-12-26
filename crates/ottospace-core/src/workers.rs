@@ -241,6 +241,11 @@ pub struct Worker {
 }
 
 impl Worker {
+    /// Up, from an older ottospace: it lacks what Machines and the status bar offer.
+    pub fn older(&self) -> bool {
+        self.link == Link::Up && !self.limits
+    }
+
     pub fn state(&self, now: u64) -> State {
         match self.link {
             Link::Up if self.vitals.as_ref().is_some_and(|v| v.jobs > 0) => State::Busy,

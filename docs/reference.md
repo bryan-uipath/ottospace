@@ -176,7 +176,7 @@ While the quit question is over a field, nothing edits it.
 its question as the placeholder; inside its field one row: + (a file, a snapshot of a pane (⌘⇧M), the editor (⌃G)), the mic, 💬 (point at
 anything in any window: below), what it will point at (a folder taken from a path's dropdown, snapshots,
 the quick note's pills), and Start ↵. Two of those show; "+2" opens the list of all, each with × to
-leave it out. Under the field, the pickers, each saying what ↵ will use: where ("app, new worktree"),
+leave it out. Under the field, the pickers, each saying what ↵ will use: where (a branch with a plus and the repository: a new worktree on a new branch; a branch and "app · main": the checkout on that branch, or at that commit; a folder: no repository),
 who (a dot in its colour; `worker` is the default agent), effort, permission mode (Claude Code only), when, the machine (once a worker is paired:
 "this Mac"), and the project (once a task has one). What you chose is white, a default grey. With no
 room for all, the last go into "…", yours last of all; its rows open their lists. (Where Chromium
@@ -1413,7 +1413,7 @@ else the first pane there showing a file or page. An agent's several summaries s
   is next open, as one change ⌘Z takes back; the foot asks if the file changed meanwhile. The speech bubble in the gutter
   comments on the caret's lines (letters type instead of `V`, `c`).
 - **Vim's keys** (setting `editor.vim`; off by default): a file opens in Normal mode,
-  the caret a block. `h j k l`, `w b e ge`, `W B E gE` (words between blanks), `f F t T` and a character on the line (`;` again, `,` back), `{ }` (paragraphs), `0 ^ $ g_`, ↵ and `-` (the next line, the one before), `_`, `gg`/`G` (with a count, that line: `12gg`,
+  the caret a block; without the keyboard, the caret and the mode are outlined. `h j k l`, `w b e ge`, `W B E gE` (words between blanks), `f F t T` and a character on the line (`;` again, `,` back), `{ }` (paragraphs), `0 ^ $ g_`, ↵ and `-` (the next line, the one before), `_`, `gg`/`G` (with a count, that line: `12gg`,
   `5G`), `%` (the other bracket; `50%`, that far down), a count before any (`3j`); each glides, the view following.
   `H M L` go to the top, middle and last line on show; `zt zz zb` scroll the caret's line there; ⌃D/⌃U half a page, ⌃F/⌃B a page. `*` and `#` go to
   the next place the word at the caret is, or the one before (then `n`/`N`). `gm`
@@ -1913,7 +1913,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `worktrees_dir` | Where + on a repository's name makes worktrees: `<dir>/<repo>/<branch>`, slashes in the branch as `-`; a repository whose folder name another listed one shares gets a short hash of its path after it (`app-1f2e3d`). A relative path is inside `~/.ottospace`. Read each time | `worktrees` in `~/.ottospace` |
 | `transcripts_dir` | Where transcripts are kept: one Markdown file each, `YYYY-MM-DD-HHMM-<app>.md`, written as lines come. With a calendar feed, its header lists the meetings it was possibly of (on at the start, or starting within 5 minutes; else one that ended within 5): `- Possibly, by your calendar:` and each title with its times; never a place, link or attendees. One that starts later while it records is a `*calendar*` line at its start. A transcript of an app keeps one file a meeting: when the meeting's windows (the one picked and those the app opened since) are gone for 10 s, the file ends; the next words heard begin a new one with its own header; 30 minutes with nothing heard after, it stops. A folder ottospace makes is private to you (0700), each file too (0600). A relative path is inside `~/.ottospace`. Read at each start | `transcripts` in `~/.ottospace` |
 | `transcribe_mic` | A transcript also hears your microphone, its lines `me` (the app's are `them`), each by its own recogniser on this Mac. macOS asks for the microphone the first time. With speakers, not headphones, a line may be heard twice. Denied or lost: a toast says why, the file a line, and the app's words go on. Between meetings your words begin no new file. `false`: the app alone. Read at each start | `true` |
-| `notes_dir` | Your notes: a folder, or a git repository, with `projects`, `areas` and `resources` at its top. Those missing are made, empty; beside them only what you type is written: a file you edit, an idea (⌘⇧I, `raw/ideas`), or a new project's or area's folder and `README.md`. **Notes folder…** in the Projects section's + sets it from a folder picker, and asks first when the folder lacks any of the three. The [Projects](#projects) section lists what is in the first two. A folder that is not there is not made, and the section says so. `~` is expanded; a relative path is inside `~/.ottospace`. It replaces `projects_dir`: set it to the folder over that one | `notes` in `~/.ottospace`, made at the first start, a git repository of its own |
+| `notes_dir` | Your notes: a folder, or a git repository, with `projects`, `areas` and `resources` at its top. Those missing are made, empty; beside them only what you type is written: a file you edit, an idea (⌘⇧I, `raw/ideas`), or a new project's or area's folder and `README.md`. **Change notes folder…** in the Projects section's + sets it from a folder picker, and asks first when the folder lacks any of the three. The [Projects](#projects) section lists what is in the first two. A folder that is not there is not made, and the section says so. `~` is expanded; a relative path is inside `~/.ottospace`. It replaces `projects_dir`: set it to the folder over that one | `notes` in `~/.ottospace`, made at the first start, a git repository of its own |
 | `repos_prs` | Each worktree's open pull request, and its closed ones (whether a done task's worktree has merged: its ×; with none open, its merged one's mark), read with your `gh` (`gh pr list`, read-only) while Repos is open, its own city (`city_prs`) or a review list of it is on show, or a chat on a task in it is (its header marks the pull request, else its merged one; your click opens it): every 5 minutes, and on opening at most once a minute. `auto`: when gh is installed and logged in, silently otherwise; `on`: as `auto`, and the pane says why when it cannot; `off`: gh never runs. A pull request is a worktree's only if it is of its branch and from the repository the branch pushes to (a fork's of the same name is not) | `auto` |
 | `sessions` | List agent sessions that are no task's under Elsewhere in the Tasks section. `false`: no session file is ever read | `true` |
 | `session_dirs` | Where the runners keep their sessions: `claude` is a list of Claude Code config directories (one for each account), `codex` is Codex's home. A runner left out keeps its default. An app started from the Dock does not see `CLAUDE_CONFIG_DIR` or `CODEX_HOME`: name other directories here | `~/.claude`, `~/.codex` |
@@ -1977,6 +1977,8 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `done_style` | How ✓ Done celebrates, read at each Done: `neon` (a sunset-coloured ring and a cyan ✓), `sunset` (a striped sun rises over a neon grid, a ✓ on it) or `hybrid` (the neon ring and ✓ on the grid) | `hybrid` |
 | `city_commits` | The checkout's newest 400 commits of the past year stand behind its city, as two rows of bars over equal steps of time, the newest on the right: in front the lines changed (green: mostly added, red: mostly removed, slate: about even), behind the number of commits. Point at a bar for its time, commits and lines. While the city shows a change (a review), the commits that touched its files are lit and the rest dim; where none did, those that touched its folders. A commit of over 100 paths (a renamed file has two) counts for none. The city's layers button turns it off | `true` |
 | `city_prs` | A repository's own city (its folder's, in no task's space) shows its open pull requests, the newest 24: each a disc with its author's initials over the files it changes, green when nothing holds it up, blue while checks run or a review is due, red when failing, a draft grey and fainter. Point at one for its number and title and a line to each file; your click opens it (⌘: in the browser). Their files and authors are read with your `gh` (`gh pr list`, read-only) as `repos_prs` says, only while such a city is on show. Hidden while a review list of it is on that tab. The city's layers button turns it off | `true` |
+| `city_changes` | The city lights its checkout's changed files. `false`: it does not, and shows its own colours; the change's files are still listed, a click on one still opens its diff. The city's layers button turns it off | `true` |
+| `city_unchanged` | How much shows of the files a change leaves alone, while the city shows one: `solid`, `glass`, `faint` or `outlines`, each less than the one before. The city's layers button picks it too | `faint` |
 | `city_layer` | How buildings are coloured; the city's layers button picks it too. Set a minimum count with `{"hotspots": 10}` (amber) or `{"fixes": 3}` (red). Other levels turn slate. Counts use the available past year of Git history. Fixes are estimated from commit subjects. Changes take precedence. Remove the setting to restore commit colours. | unset |
 | `city_folder_colors` | The code city's colours by folder name, over the built-in ones: `{"notes": "teal", "docs": "red"}`. A name is one folder's (case ignored), a colour `red`, `orange`, `yellow`, `green`, `teal`, `cyan`, `blue`, `indigo`, `violet`, `pink`, `brown` or `slate`. At most 64 | `docs`/`doc` green, `tests`/`test`/`__tests__`/`spec` violet, `e2e` pink, `src`/`lib` blue, `crates`/`packages`/`pkg` teal, `apps` cyan, `scripts`/`tools` slate, `assets` brown, `examples` yellow |
 | `theme` | The app's colours, with the `themes` flag on: `"ottospace"`, `"ottospace light"`, `"Dark Modern"`, `"Dracula"`, `"GitHub Light"`, or `{ "file": "~/themes/mine.json" }`, a VS Code colour theme's file (what it includes is read from its folder alone), or a theme of an extension installed in VS Code by its id, `"publisher.extension/theme"` (read from its folder, nothing in it changed or run). `{ "dark": "Dracula", "light": "GitHub Light" }`, each any of those, follows macOS; Color Theme… then changes the one in use now. Light ones too, but no high-contrast ones; under a light one the code city is a pale one, with no `city_synthwave` lights. Palette ▸ Color Theme… (App, also ottospace ▸ Color Theme…) lists them, the installed ones too: ↑↓ shows one, ↵ writes it, Esc puts yours back. Switched when the settings are saved; a file edited since is read again then. Words are made lighter or darker where they would be hard to read; what a colour means (needs you, running, done, an error, whose task) stays the same. | `"ottospace"` |
@@ -2103,14 +2105,15 @@ folder (`notes_dir`, by default `~/.ottospace/notes`) under five headings:
   to write on (⇧ below); it saves itself as you type. No reminder: an idea may just sit.
 
 With nothing listed yet, the section says what a project is, with New project, Jot an idea and Use my notes
-folder…. Its header's + always offers New project, New area, New idea and Notes folder…; New Project is also in
+folder…. Its header's + always offers New project, New area, New idea and Change notes folder…; New Project is also in
 ⌘P and the Tasks menu. Type a name, ↵: its folder is made in `projects` (or `areas`), named for tags
 (`Offline sync` → `offline-sync`), and its `README.md`, titled as you typed, opens to write in (⌘S saves).
 A name starts with a letter, and no project and area share one. Esc makes nothing.
 
 A click (or ↵) on a heading folds it. An entry is a folder (its note is `README.md`, else `index.md`,
-else its only or newest `.md`) or a lone `.md` file. A row shows the title (the note's first heading,
-else the name) and how long ago it was last used (changed, or opened here); its hover, the whole title.
+else its only or newest `.md`) or a lone `.md` file. A row shows the title (the first heading of a
+folder's `README.md` or `index.md`, or of a lone `.md`; else the folder's or file's name) and how long ago it was last
+used (changed, or opened here); its hover, the whole title and the path.
 With open tasks it says how many instead ("3 open", "1 needs you"). A task is a project's by its `#project`:
 the folder's or file's name, whatever the case of its letters.
 Each row has an icon: a folder, or its file's kind; a robot for a project's folder `ai` and what is in it. A click (or ↵) unfolds a folder to what it holds (its
@@ -2409,15 +2412,16 @@ tells it, if connected).
 Each is a program and its arguments, run by no shell; a program with no `/` is looked for on `PATH`, in Homebrew's
 folders, `~/.local/bin` and nvm's. Only your own settings name one, never a repository.
 
-Show machines lists them. A running Linux one has Connect…, then Connect: ottospace installs its worker there over
+Show machines lists those not set up yet; one set up is a single row under Workers, with all it offers, and needs no
+listing. A running Linux one has Connect…, then Connect: ottospace installs its worker there over
 that SSH, pairs it with no code, shares the git repositories in its home folder (and one folder down), and starts it
 at boot. It is then a worker as any other, its link an SSH forward this Mac keeps up and starts again when it drops
-(the row says why while it is down). Set up again… updates the worker and shares new repositories; not while a task
+(the row says why while it is down). Set up again…, in its menu (⋯), updates the worker and shares new repositories; not while a task
 runs there. Tasks there run as you, with the sign-ins the machine holds (see below): the machine
 is the boundary, not the worker's policy. Remove forgets the worker; the machine itself stays.
 
 Claude is signed in once a machine, not once a task. A machine where it is not says so, with Sign in to Claude…: a
-terminal at the sign-in there, which closes once you have signed in. Asked after Connect and at each Refresh; Claude
+terminal at the sign-in there, which closes once you have signed in. Asked after Connect, each time its link comes up and at each Refresh; Claude
 says when a sign-in ends (`claude auth status --text`), and then it is asked for again. A worker an older ottospace
 installed cannot say: Set up again….
 

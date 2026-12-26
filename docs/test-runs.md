@@ -140,6 +140,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   seal and of its confetti (`seal.rs`), and `counts.repo_pulse_frames` for a Repos
   dot's commit pulse; `counts.repo_pulses` counts the pulses (none under Reduce Motion);
   `counts.overlay_frames` for a side overlay's slide out of its rail and back (`overlays.rs`);
+  `counts.toast_bar_frames` for a notice's bar running down (none while it waits, none under Reduce Motion);
   `counts.zoom_frames` for zoom-out's zoom both ways (`zoom.rs`);
   `counts.editor_frames` for the editor's caret glide and eased scrolls (`viewer.rs`, `glide`);
   `counts.shimmer_frames` for a working line's sweep (`ui::shimmer`): none at rest;
@@ -404,7 +405,8 @@ By one gate (`control::test_refusal`).
   `caret_glow_rect`, the glow at the edge past which the caret was scrolled (null while it shows);
   `drawn_caret_rect`, where the caret is drawn this frame (on its way it rides over the view,
   within the lines), and `trail_rect`, its trail's span (null with none: at rest, under Reduce
-  Motion). Null outside a test run.
+  Motion). Without the keyboard only `drawn_caret_rect` is given, and only vim's (its outlined block).
+  Null outside a test run.
 - State field `viewers[n].program_rects` (Done, Cancel): the foot's buttons over a file a program waits for
   (`terminal_editor`), drawn. Null outside a test run.
 - State fields `viewers[n].plus_rect` (the gutter's + on the caret's

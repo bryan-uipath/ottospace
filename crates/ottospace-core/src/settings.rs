@@ -342,6 +342,12 @@ pub struct Settings {
     /// `false`: no open pull requests over a repository's own city. On by default.
     #[serde(default)]
     pub city_prs: Option<bool>,
+    /// `false`: the checkout's changed files are not lit. On by default.
+    #[serde(default)]
+    pub city_changes: Option<bool>,
+    /// How much shows of the files a change leaves alone: `solid`, `glass`, `faint` or `outlines`. Default: faint.
+    #[serde(default)]
+    pub city_unchanged: crate::city_layers::Rest,
     /// `false`: a slate city, not the indigo one with cyan and pink grid lighting. On by default.
     #[serde(default)]
     pub city_synthwave: Option<bool>,
@@ -1390,6 +1396,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         city_layer: _,
         city_commits: _,
         city_prs: _,
+        city_changes: _,
+        city_unchanged: _,
         city_synthwave: _,
         // Read at each Done.
         done_style: _,

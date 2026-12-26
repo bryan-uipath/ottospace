@@ -1,0 +1,18 @@
+# The new-task box's place (the web bundle: `--bin`), with a machine and a project in its row: a new worktree,
+# then this checkout (⌥⌘N), then its list. Made-up names.
+{"env": {"OTTOSPACE_E2E_WEB": "1", "OTTOSPACE_INTERFACES": "[{\"name\":\"en0\",\"ip\":\"192.0.2.10\",\"kind\":\"Wi-Fi\"}]"}}
+{"commit": "repos/lighthouse"}
+{"cmd": "section", "section": "repos"}
+{"until": "repos_bar.0"}
+{"click": "repo:{ROOT}/repos/lighthouse"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"cmd": "task_new", "line": "made-up earlier task #atlas"}
+{"cmd": "key", "keys": "cmd-n", "as": "user"}
+{"sleep_ms": 2500}
+{"shot": "worktree"}
+{"cmd": "key", "keys": "alt-cmd-n", "as": "user"}
+{"settle": 600}
+{"shot": "checkout"}
+{"click": {"rect": "compose_rects.picker:>"}}
+{"settle": 600}
+{"shot": "list"}

@@ -676,9 +676,11 @@ impl Workspace {
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, window, cx| this.city_release(window, cx)))
             .on_mouse_up(MouseButton::Middle, cx.listener(|this, _, window, cx| this.city_release(window, cx)))
             .on_mouse_up_out(MouseButton::Middle, cx.listener(|this, _, window, cx| this.city_release(window, cx)));
-        let Some((dir, files)): Option<(String, Rc<[File]>)> =
-            self.city_for(At::Rail).map(|city| (city.dir.to_string(), Rc::from(city.changes)))
-        else {
+        let Some((dir, files)): Option<(String, Rc<[File]>)> = self.city_for(At::Rail).map(|city| {
+            // The change's own: its city may not light them (`city_layers`).
+            let files = self.model.city_change(At::Rail).map_or(&[][..], |change| change.files());
+            (city.dir.to_string(), Rc::from(files))
+        }) else {
             let list = self.rail_places_view(theme::BACKGROUND, cx).map(|list| {
                 let says = muted("This workspace has no checkout. Pick one to show here.".into());
                 let column = div().w(px(PLACES)).max_w_full().h_full().flex().flex_col().gap_2().py_4();

@@ -187,7 +187,9 @@ impl Workspace {
     pub(crate) fn save_city_layers(&mut self, layers: ottospace_core::city_layers::Layers) {
         let saved = crate::config::save_value("city_layer", &serde_json::json!(layers.ground))
             .and_then(|()| crate::config::save_value("city_commits", &serde_json::json!(layers.commits)))
-            .and_then(|()| crate::config::save_value("city_prs", &serde_json::json!(layers.prs)));
+            .and_then(|()| crate::config::save_value("city_prs", &serde_json::json!(layers.prs)))
+            .and_then(|()| crate::config::save_value("city_changes", &serde_json::json!(layers.changes)))
+            .and_then(|()| crate::config::save_value("city_unchanged", &serde_json::json!(layers.rest)));
         if let Err(why) = saved {
             self.broke(format!("The city's layers were not saved: {why}"));
         }

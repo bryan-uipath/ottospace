@@ -2192,7 +2192,7 @@ const MAKERS: &[Make] = &[
     |g| Action::TasksView { view: g.rng.pick(&[TasksView::State, TasksView::Project]) },
     |g| {
         let layers = (0..g.rng.below(3)).fold(crate::city_layers::Layers::default(), |layers, _| {
-            layers.picked(g.rng.pick(&crate::city_layers::PICKS))
+            layers.picked(g.rng.pick(&layers.picks().collect::<Vec<_>>()))
         });
         Action::CityLayers { layers }
     },

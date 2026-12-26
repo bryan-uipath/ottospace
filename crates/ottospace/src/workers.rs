@@ -1418,7 +1418,7 @@ impl Workspace {
             }),
             "deleting": h.deleting.is_some(),
             "connecting": h.connecting.as_ref().map(|(_, stage)| stage.words()),
-            "cloning": h.cloning.as_ref().and_then(|id| h.find(id)).map(|a| &a.name),
+            "cloning": h.cloning.as_ref().and_then(|id| self.model.host_known(id)).map(|a| a.name),
             "failed": h.failed.as_ref().map(|(_, why)| why),
             "unclonable": h.unclonable.as_ref().map(|(_, why)| why),
         })

@@ -24653,15 +24653,29 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     review("the map again", &|r| r["page"] == "map");
     press("side-rail:city-expand");
     review("the city alone", &|r| r["page"] == "city" && r["open"].is_null());
-    // Its layers, over it: the last but one takes the commits away, for every city.
+    // Its layers, over it: the fourth takes the commits away, for every city.
     press("city:layers:rail");
     let items = |o: &Otto| o.call(json!({"cmd": "state"}))["row_menu"]["items"].as_array().map(Vec::len);
-    otto.wait_for("the layers", |o| (items(o) == Some(5)).then_some(()));
+    otto.wait_for("the layers", |o| (items(o) == Some(10)).then_some(()));
     press("row-menu:3");
     otto.wait_for("the menu closed, no commits", |o| {
         (items(o).is_none() && o.call(json!({"cmd": "state"}))["city"]["ranges"].is_null()).then_some(())
     });
+    // The files the change leaves alone as outlines; then the change itself not shown, its files listed still.
+    let changed = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["changes"]["spots"].as_array().map_or(0, Vec::len);
+    otto.wait_for("the change lit", |o| (changed(o) > 0).then_some(()));
+    for row in ["row-menu:9", "row-menu:5"] {
+        press("city:layers:rail");
+        otto.wait_for("the layers again", |o| (items(o) == Some(10)).then_some(()));
+        press(row);
+    }
+    otto.wait_for("no change over the city", |o| (items(o).is_none() && changed(o) == 0).then_some(()));
+    press("city:layers:rail");
+    otto.wait_for("the changes' own rows gone", |o| (items(o) == Some(6)).then_some(()));
+    press("row-menu:5");
+    otto.wait_for("the change lit again", |o| (changed(o) > 0).then_some(()));
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
+    assert_eq!((&saved["city_changes"], &saved["city_unchanged"]), (&json!(true), &json!("outlines")));
     assert_eq!((&saved["rail_tree"], &saved["rail_city"]), (&json!(true), &json!(true)));
     assert_eq!(saved["city_commits"], false);
     git(&web, &["add", "-A"]);
@@ -27792,15 +27806,22 @@ fn a_cards_bar_runs_down_waits_under_the_pointer_and_then_the_card_goes() {
     };
     std::fs::write(&file, r#"{"repos": [], "terminal": {"font_size": 15}}"#).unwrap();
     until("the bar to run down", &|s| top_card(s)["level"] == "info" && left(s).is_some_and(|l| l < 0.9));
+    // Smoothly: drawn again many times a second (about 50 here at 60 Hz), not at each look (4).
+    let frames = |s: &Value| s["counts"]["toast_bar_frames"].as_u64().unwrap();
+    let from = frames(&otto.call(json!({"cmd": "state"})));
+    std::thread::sleep(Duration::from_millis(1_000));
+    let drawn = frames(&otto.call(json!({"cmd": "state"}))) - from;
+    assert!(drawn >= 10, "{drawn} frames of the bar in a second");
     // Pointed at, it waits: over a second, no further.
     let card = at(rect(&top_card(&otto.drawn())["rect"]), 0.3, 0.5);
     otto.call(json!({"cmd": "mouse", "action": "move", "x": card[0], "y": card[1], "as": "user"}));
     // Not `drawn`: it moves the pointer off the card.
     let state = || otto.call(json!({"cmd": "state"}));
     std::thread::sleep(Duration::from_millis(500));
-    let held = left(&state());
+    let (held, still) = (left(&state()), frames(&state()));
     std::thread::sleep(Duration::from_millis(1_500));
-    assert_eq!((held.is_some(), left(&state())), (true, held));
+    let after = state();
+    assert_eq!((held.is_some(), left(&after), frames(&after)), (true, held, still));
     // The pointer gone, it runs on, and goes by itself.
     otto.call(json!({"cmd": "mouse", "action": "move", "x": 5.0, "y": 5.0, "as": "user"}));
     let end = std::time::Instant::now() + Duration::from_secs(40);
@@ -27856,6 +27877,7 @@ fn notices_stack_three_cards_and_more_and_reduce_motion_moves_none() {
     let card = |n: usize| rect(&four["toast"]["cards"][n]["rect"]);
     assert!(card(1)[1] + card(1)[3] <= card(0)[1] && card(2)[1] + card(2)[3] <= card(1)[1], "{}", four["toast"]);
     assert_eq!((&four["toast"]["shown"], &four["counts"]["toast_frames"]), (&json!(1.0), &json!(0)));
+    assert_eq!(four["counts"]["toast_bar_frames"], json!(0), "its bars move at a look alone");
     // Esc dismisses the top card: the next comes up, and the one past three takes the last place.
     let next = otto.user_key("escape");
     let after = otto.drawn();
@@ -31504,7 +31526,20 @@ fn a_viewers_vim_keys_move_select_search_and_type() {
     assert_eq!(view(&otto.user_key("/ s e c t i o n _ 0 1"), 2)["vim"]["searching"], true);
     let reply = otto.user_key("enter");
     assert_eq!(view(&reply, 2)["cursor"], text.find("section_01").unwrap());
-    caret_shows(&otto, "a search's match");
+    let there = caret_shows(&otto, "a search's match")["viewers"]["2"]["drawn_caret_rect"].clone();
+    // Without the keyboard: its block stays (outlined), Visual's and Insert's too.
+    let away = |o: &Otto| {
+        o.call(json!({"cmd": "focus", "pane": 1}));
+        let v = o.drawn()["viewers"]["2"].clone();
+        o.call(json!({"cmd": "focus", "pane": 2}));
+        assert_eq!(v["caret_rect"], Value::Null, "no caret for the input method");
+        rect(&v["drawn_caret_rect"])
+    };
+    assert_eq!(away(&otto), rect(&there));
+    for keys in ["v", "escape i"] {
+        otto.user_key(keys);
+        assert_eq!(away(&otto)[2..], rect(&there)[2..], "{keys}: a block");
+    }
 }
 
 /// A long line goes on in the next rows, under its indent: ↓ and a click go by them, what is typed at
@@ -33602,7 +33637,7 @@ fn a_citys_commits_stand_behind_it_and_its_layers_menu_hides_them() {
     let (x, y) = (b[0] + b[2] * 0.85, b[1] + b[3] * 0.26);
     otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y, "as": "user"}));
     otto.wait_for("a bar named", |o| Some(city(o)["ranges"]["hovered"].clone()).filter(|h| !h.is_null()));
-    // The menu is the user's; its last row but one turns them off, and is saved.
+    // The menu is the user's; its fourth row turns them off, and is saved.
     let button = otto.control("city:layers:tab");
     let press = |user: bool| {
         for action in ["down", "up"] {
@@ -33616,8 +33651,8 @@ fn a_citys_commits_stand_behind_it_and_its_layers_menu_hides_them() {
         otto.call(json!({"cmd": "state"}))["row_menu"].clone()
     };
     assert_eq!(press(false), Value::Null, "a client's click opens no menu");
-    assert_eq!(press(true)["items"].as_array().map(Vec::len), Some(5));
-    otto.call(json!({"cmd": "key", "keys": "up up", "as": "user"}));
+    assert_eq!(press(true)["items"].as_array().map(Vec::len), Some(10));
+    otto.call(json!({"cmd": "key", "keys": "up up up up up up up", "as": "user"}));
     otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
     otto.wait_for("no commits", |o| Some(city(o)).filter(|c| c["ranges"].is_null() && !c["picture"].is_null()));
     let saved = std::fs::read_to_string(home.join("settings.json")).unwrap();
@@ -36357,7 +36392,7 @@ fn the_projects_section_with_nothing_in_it_makes_a_first_project() {
     };
     let menu = plus(&otto);
     let labels: Vec<&Value> = menu["items"].as_array().unwrap().iter().map(|item| &item["label"]).collect();
-    assert_eq!(labels, ["New project", "New area", "New idea", "Notes folder…"]);
+    assert_eq!(labels, ["New project", "New area", "New idea", "Change notes folder…"]);
     otto.user_key("down enter");
     otto.user_key("C I enter");
     assert!(home.join("notes/areas/ci/README.md").is_file());
@@ -38531,7 +38566,7 @@ echo $! > "$D/run"
     assert!(vm.0.join("vm/workspace/hello/.git").is_dir());
     // All of it given to its agents: the user's menu asks, then its worker says so itself.
     press("host-more:0");
-    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
     let yes = otto.control("host-access:0");
     otto.click(at(yes, 0.5, 0.5), 1);
     assert_eq!(hosts(&otto)["asked"], "access", "a client's click gives nothing");
@@ -38547,15 +38582,16 @@ echo $! > "$D/run"
     assert!(Command::new("/bin/kill").args(["-9", &format!("-{}", first.0)]).status().unwrap().success());
     let second = otto.wait_for("another forward", |_| forwards().get(1).cloned());
     assert_ne!(first.1, second.1, "a port of its own");
-    // Set up again: the same worker.
-    otto.user_click(at(otto.control("host-ask:0"), 0.5, 0.5));
+    // Set up again, in its one row's menu: the same worker.
+    otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
     otto.user_click(at(otto.control("host-connect:0"), 0.5, 0.5));
     let m = otto.wait_for("online again", online);
     assert_eq!(m["workers"].as_array().unwrap().len(), 1, "{m}");
     assert_eq!(std::fs::read_to_string(vm.0.join("installs")).unwrap(), "x\n", "the same build: installed once");
     // Removed: told over its link.
-    otto.user_click(at(otto.control("machine-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:3"), 0.5, 0.5));
     otto.user_click(at(otto.control("machine-remove:0"), 0.5, 0.5));
     otto.wait_for("removed", |o| (o.drawn()["machines"]["listening"] == false).then_some(()));
     otto.wait_for("the worker told", |_| {
@@ -38579,9 +38615,9 @@ echo $! > "$D/run"
     otto.user_click(at(otto.control("host-ask:0"), 0.5, 0.5));
     otto.user_click(at(otto.control("host-connect:0"), 0.5, 0.5));
     otto.wait_for("online once more", online);
-    // Its menu: Add repo…, ask first again, then Delete….
+    // Its menu: Add repo…, Set up again…, ask first again, Remove…, then Delete….
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:4"), 0.5, 0.5));
     otto.click(at(otto.control("host-delete:0"), 0.5, 0.5), 1);
     assert_eq!(acts(), "create\n", "a client's click deletes none");
     otto.user_click(at(otto.control("host-delete:0"), 0.5, 0.5));

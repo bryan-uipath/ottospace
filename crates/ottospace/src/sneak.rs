@@ -431,7 +431,7 @@ impl Workspace {
                 None
             }
             ("host-more", _) => {
-                let host = number.and_then(|at| self.model.hosts.all().nth(at as usize)).map(|h| h.id.clone());
+                let host = number.and_then(|at| self.model.host_rows().into_iter().nth(at as usize));
                 if let Some(id) = host {
                     self.open_row_menu(ottospace_core::row_menu::MenuOf::Host(id), true, window, cx);
                 }
@@ -454,7 +454,7 @@ impl Workspace {
             }
             ("host-cancel" | "host-keep" | "machine-keep", _) => Some(Action::HostAsk { ask: None }),
             ("host-ask" | "host-connect" | "host-delete" | "host-sign-in" | "host-clone" | "host-access", _) => {
-                let host = number.and_then(|at| self.model.hosts.all().nth(at as usize)).map(|h| h.id.clone());
+                let host = number.and_then(|at| self.model.host_rows().into_iter().nth(at as usize));
                 host.and_then(|host| {
                     Some(match kind {
                         "host-ask" => Action::HostAsk { ask: Some(Ask::Connect(host)) },
