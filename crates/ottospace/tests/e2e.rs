@@ -24785,9 +24785,11 @@ fn a_pinned_app_on_the_side_rail_fills_the_rails_display() {
     });
     press("side-rail:grid-0");
     grid(false);
-    // One not on this Mac has no cell there: its own icon unpins it.
-    press("side-rail:app-0");
-    otto.wait_for("no pin left", |_| {
+    // One not on this Mac has no cell there: its own icon unpins it, once it is known to be missing.
+    otto.wait_for("no pin left", |o| {
+        if let Some((_, [x, y, w, h])) = o.controls().into_iter().find(|(c, _)| c == "side-rail:app-0") {
+            click_with(o, [x + w / 2., y + h / 2.], &[], true);
+        }
         let text = std::fs::read_to_string(root.join("home/settings.json")).unwrap();
         let settings: Value = serde_json::from_str(&text).ok()?;
         (settings["rail_apps"] == json!([])).then_some(())
