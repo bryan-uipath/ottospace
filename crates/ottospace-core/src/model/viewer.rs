@@ -1022,7 +1022,8 @@ impl Model {
                 if let Some(at) = start {
                     view.change = Some(at);
                     // How far the rows before went says nothing of these: the next draw does.
-                    (view.top, view.most) = (view.insets.shown(at).saturating_sub(viewer::CONTEXT), None);
+                    view.most = None;
+                    view.lead(at);
                 }
             } else {
                 view.change = None;
