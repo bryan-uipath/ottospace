@@ -9,9 +9,8 @@ on:
       - 'crates/ottospace/src/city_gpu.rs'
       - 'crates/ottospace/src/city_text.rs'
       - 'site-src/city-wasm/**'
-      # ottospace-core's version and lints; the cooldown.
+      # ottospace-core's version and lints.
       - 'Cargo.toml'
-      - '.cargo/config.toml'
       - '.github/workflows/site-city.yml'
   # Two pull requests, each green alone, can break it together; and main saves the cache.
   push:
@@ -21,8 +20,9 @@ on:
 permissions:
   contents: read
 
+# A push is its own group: a re-run of an older one never cancels the newest's.
 concurrency:
-  group: site-city-${{ github.event.pull_request.number || github.ref }}
+  group: site-city-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -43,4 +43,4 @@ jobs:
           save-if: ${{ github.event_name == 'push' }}
       - name: Check
         working-directory: site-src/city-wasm
-        run: cargo check --locked --target wasm32-unknown-unknown
+        run: cargo check --release --locked --target wasm32-unknown-unknown
