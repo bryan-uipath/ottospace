@@ -4392,6 +4392,8 @@ fn selects_tab(action: &Action) -> bool {
             | Action::ViewerConflict { choice: crate::caret::Choice::Diff, .. }
             // A link a web pane already shows focuses that pane, in its tab (#656).
             | Action::LinkOpen { .. }
+            // A page a pane shows already is focused there (seed 19498).
+            | Action::PageOpen { .. }
             | Action::CallGo { .. }
             | Action::TaskGo { .. }
             | Action::DropPane { .. }
@@ -8632,11 +8634,16 @@ impl Run {
             // A new app's words go with their section.
             let gone =
                 gone || matches!(&mark_input, Some(MarkInput::Applet { .. })) && m.sidebar() != Some(Section::Apps);
+            // An app just made opens in Design, its line typed in: after the user's wait their own step ended,
+            // else only over another Design's line with no words (seed 16500).
+            let designing =
+                matches!(action, Action::AppletMade { .. }) && matches!(m.mark_input, Some(MarkInput::Design { .. }));
+            let empty = matches!(&mark_input, Some(MarkInput::Design { text, .. }) if text.text().is_empty());
             // An action of a feature off ends none.
             let kept = if user && gated.is_none() {
-                m.mark_input.is_none() || commenting
+                m.mark_input.is_none() || commenting || designing
             } else {
-                m.mark_input == mark_input || gone
+                m.mark_input == mark_input || gone || (designing && empty)
             };
             ensure!(kept, "a mark's wait: {mark_input:?} before, {:?} after", m.mark_input);
         }
@@ -12256,6 +12263,20 @@ fn a_design_that_cannot_open_says_why() {
     .unwrap();
 }
 
+/// An app made ends the user's wait for a mark's letter, as any step of theirs, and its Design's line
+/// takes the keyboard. The rule wanted nothing typed in after it (seed 16500).
+#[test]
+fn an_app_made_ends_a_marks_wait_and_types_in_design() {
+    let app = crate::applets::App { id: "wheel".into(), name: "x".into(), why: None };
+    let start = crate::applets::Start::Words { words: "a wheel".into() };
+    replay(&[
+        Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::User),
+        Action::MarkPrefix.sent_by(Origin::User),
+        Action::AppletMade { app, start }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// An app made again while another tab is on show goes to the pane that has it, as opening its page
 /// does. The rule did not know the action (seed 3189).
 #[test]
@@ -12281,6 +12302,34 @@ fn an_app_made_shows_the_tab_that_has_it() {
         Action::PageOpen { page: crate::model::web::Page::App { id: "wheel".into() } }.sent_by(Origin::User),
         added.sent_by(Origin::System),
         Action::AppletMade { app: app(), start }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// So does its page opened again: the pane that shows it is focused. The rule did not know that either
+/// (seed 19498).
+#[test]
+fn a_page_opened_again_shows_the_tab_that_has_it() {
+    let app = || crate::applets::App { id: "wheel".into(), name: "x".into(), why: None };
+    let tree = |name: &str, path: &str| Worktree { name: name.into(), path: path.into(), branch: None, locked: false };
+    let repo = Repo {
+        name: "canvas".into(),
+        path: "/code/app".into(),
+        branch: None,
+        worktrees: vec![tree("two", "/code/app-2")],
+    };
+    let added = Action::WorktreeAdded {
+        repo: "/code/app".into(),
+        path: "/code/app-2".into(),
+        asked: "/code/app".into(),
+        fresh: false,
+        repos: vec![repo],
+    };
+    replay(&[
+        Action::SetApplets { on: true, listed: vec![app()] }.sent_by(Origin::System),
+        Action::PageOpen { page: crate::model::web::Page::App { id: "wheel".into() } }.sent_by(Origin::User),
+        added.sent_by(Origin::System),
+        Action::PageOpen { page: crate::model::web::Page::App { id: "wheel".into() } }.sent_by(Origin::User),
     ])
     .unwrap();
 }
