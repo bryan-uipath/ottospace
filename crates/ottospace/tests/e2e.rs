@@ -21170,14 +21170,14 @@ fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
             if !place.is_null() {
                 wrong.push(format!("the status bar: {place}"));
             }
-            // What a terminal of his runs is named to him, not to her: 400 MB of it.
-            by(
-                &bob,
-                json!({"cmd": "terminal_type", "pane": terminal, "text": "perl -e '$x = \"a\" x 400_000_000; sleep 600'\n"}),
-            );
-            let usage = |pass: &str| by(pass, json!({"cmd": "state"}))["status_bar"]["usage"].clone();
-            otto.wait_for("his program named", |_| usage(&bob)["heaviest"].to_string().contains("perl").then_some(()));
-            let told = usage(&alice);
+            // What the terminals of their workspace run is named to no member: 400 MB of it in his.
+            let heavy = "perl -e '$x = \"a\" x 400_000_000; sleep 600'\n";
+            by(&bob, json!({"cmd": "terminal_type", "pane": terminal, "text": heavy}));
+            otto.wait_for("his program named", |o| {
+                let usage = o.call(json!({"cmd": "state"}))["status_bar"]["usage"].clone();
+                usage["heaviest"].to_string().contains("perl").then_some(())
+            });
+            let told = by(&alice, json!({"cmd": "state"}))["status_bar"]["usage"].clone();
             if !(told["heaviest"].is_null() && told["busiest"].is_null() && told["text"].is_string()) {
                 wrong.push(format!("the usage: {told}"));
             }
