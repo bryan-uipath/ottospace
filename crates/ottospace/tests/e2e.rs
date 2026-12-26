@@ -5051,7 +5051,7 @@ esac
     assert!(words.contains("Secretwhy") && words.contains("<words>") && words.contains("tell it to rebase"));
     let otto = Otto::launch_with("ask-block-again", &env);
     let state = otto.call(json!({"cmd": "state"})).to_string();
-    assert!(!state.contains("Secretwhy") && !state.contains("tell it to rebase"));
+    assert!(!state.contains("Secretwhy") && !state.contains("<words>"));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
