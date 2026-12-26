@@ -668,9 +668,8 @@ impl Workspace {
             ("project-file", _) => {
                 let row = name.parse().ok().and_then(|at: usize| self.model.list_rows().into_iter().nth(at));
                 match row {
-                    Some(ListRow::ProjectEntry(path) | ListRow::ProjectFile(path)) => {
-                        Some(self.model.project_act(path, Axis::Right))
-                    }
+                    Some(ListRow::ProjectEntry(path)) => Some(Action::ProjectUnfold { path }),
+                    Some(ListRow::ProjectFile(path)) => Some(Action::ProjectOpen { path, axis: Axis::Right }),
                     _ => None,
                 }
             }

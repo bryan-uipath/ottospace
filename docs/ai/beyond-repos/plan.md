@@ -55,8 +55,6 @@ never commits to it. Switching to an override moves nothing.
   "placed": ["/Users/me/notes/projects/offline-sync"],
   "links": {
     "/Users/me/notes/projects/offline-sync": {
-      "repos": ["/Users/me/code/app", "/Users/me/code/api"],
-      "resources": ["/Users/me/notes/resources/sync-protocols.md"],
       "routines": ["sync-weekly-status"] },
     "/Users/me/notes/areas/ci-health": { "routines": ["ci-watch"] } } }
 ```
@@ -87,7 +85,7 @@ Resources 9 · Archive 14                  ⌘P
 ```
 
 - Listed: placed, in the week's focus, changed in 30 days, or with an open task. The rest fold into "quiet".
-- A click or ↵ unfolds the project (below); its Note row opens the note. ⌘↵ or + opens
+- A click or ↵ unfolds the project (below); a file's row opens it. ⌘↵ or + opens
   the new-task box with that project. ⋯ edits links.
 - `next:` is the first unchecked item under a "Next" heading, if there is one.
 - Nothing here pings. A needs-you task or a routine's alert already reaches ⌘J.
@@ -99,7 +97,7 @@ check-ins associated with the project".
 
 ```
 ▾ Offline sync            ● 1 needs you
-    Note                  next: test the retry
+    README.md             next: test the retry
     TASKS                                  +
       ● Retry drops edits      needs you · 5m
       ◌ Sync on wake           running

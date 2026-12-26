@@ -144,7 +144,7 @@ impl Workspace {
             }
             ReorderItem::Project { path } => {
                 let down = window.modifiers().shift;
-                self.project_click(&path.clone(), down, window, cx);
+                self.project_click(path, down, window, cx);
             }
         }
     }

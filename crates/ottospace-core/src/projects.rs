@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::explorer;
+
 /// The most projects listed, and the most entries looked at in a project's folder: a folder is
 /// input, not trusted to be small.
 pub const MAX_PROJECTS: usize = 500;
@@ -137,12 +139,12 @@ pub struct File {
     pub folder: bool,
 }
 
-/// A folder's entries as listed: its `README.md`, its folders, then its files, by name; at most `MAX_FILES`.
-pub fn sorted(mut files: Vec<File>) -> Vec<File> {
-    files.sort_by_cached_key(|file| {
-        let readme = file.name.eq_ignore_ascii_case("README.md");
-        (!readme, !file.folder, file.name.to_lowercase(), file.name.clone())
-    });
+/// A folder's entries as listed: its `README.md`, its folders, then its files, by name as the explorer's; at
+/// most `MAX_FILES`. Not one a viewer would refuse for its name (Finder's `Icon\r`).
+fn sorted(mut files: Vec<File>) -> Vec<File> {
+    files.retain(|file| explorer::listable(&file.name));
+    let rank = |file: &File| (!file.name.eq_ignore_ascii_case("README.md"), !file.folder);
+    files.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| explorer::natural(&a.name, &b.name)));
     files.truncate(MAX_FILES);
     files
 }
@@ -204,7 +206,7 @@ pub struct Row {
     pub modified: u64,
     /// When ottospace last opened it, if it did.
     pub used: Option<u64>,
-    /// Its note and tasks show under it.
+    /// Its files and tasks show under it.
     pub open: bool,
     /// Its open tasks, and how many of them need the user.
     pub tasks: usize,
@@ -260,14 +262,24 @@ impl Projects {
 
     /// Unfolds the project, area, resource or folder in one at `path`, or folds it.
     pub fn unfold(&mut self, path: &str) {
-        let listed = self.entry(path).is_some() || self.resource(path).is_some() || self.file(path) == Some(true);
+        let listed = self.tops().any(|p| p.path == path) || self.file(path) == Some(true);
         if !self.open.remove(path) && listed {
             self.open.insert(path.to_string());
         }
     }
 
-    fn resource(&self, path: &str) -> Option<&Project> {
-        self.resources.iter().find(|p| p.path == path)
+    /// What may unfold to files: the projects, the areas and the resources.
+    fn tops(&self) -> impl Iterator<Item = &Project> {
+        self.listed.iter().chain(&self.areas).chain(&self.resources)
+    }
+
+    /// Whether an agent wrote the entry at `path`: it is in a project's (an area's) folder `ai`, or is that
+    /// folder. Not a resource's: `ai` there may be what it is about.
+    pub fn by_agent(&self, path: &str, folder: bool) -> bool {
+        let mut own = self.listed.iter().chain(&self.areas);
+        let Some(rest) = own.find_map(|p| path.strip_prefix(p.path.as_str())?.strip_prefix('/')) else { return false };
+        let folders = if folder { rest } else { rest.rsplit_once('/').map_or("", |(dir, _)| dir) };
+        folders.split('/').any(|part| part == "ai")
     }
 
     /// Whether the entry at `path` of an unfolded folder is a folder. None: not one listed.
@@ -276,8 +288,8 @@ impl Projects {
         self.files.get(dir)?.iter().find(|file| file.name == name).map(|file| file.folder)
     }
 
-    /// The rows for what the folder `project` holds, those of an unfolded folder in it after its own.
-    /// Not read yet: its note.
+    /// The rows for what `project` holds, those of an unfolded folder in it after its own. A lone file, or a
+    /// folder not read yet: its note.
     pub fn under(&self, project: &Project) -> Vec<Under> {
         let mut rows = Vec::new();
         self.walk(&project.path, 0, &mut rows);
@@ -297,11 +309,21 @@ impl Projects {
         }
     }
 
-    /// The folders on show unfolded, for the shell to read.
+    /// The folders on show unfolded, for the shell to read: none under a folded heading.
     pub fn folders_open(&self) -> Vec<String> {
-        let tops = self.listed.iter().chain(&self.areas).chain(&self.resources);
+        let shown = |groups: &[Group]| !groups.iter().all(|group| self.is_folded(*group));
+        let lists = [
+            (&self.listed, shown(&[Group::Active, Group::Quiet])),
+            (&self.areas, shown(&[Group::Areas])),
+            (&self.resources, shown(&[Group::Resources])),
+        ];
         let mut open = Vec::new();
-        for top in tops.filter(|p| !p.alone() && self.open.contains(&p.path)) {
+        for top in lists
+            .into_iter()
+            .filter(|(_, shown)| *shown)
+            .flat_map(|(list, _)| list)
+            .filter(|p| !p.alone() && self.open.contains(&p.path))
+        {
             open.push(top.path.clone());
             let inside = self.under(top).into_iter().filter(|(_, path, folder)| *folder && self.open.contains(path));
             open.extend(inside.map(|(_, path, _)| path));
@@ -659,14 +681,6 @@ impl crate::model::Model {
         }
     }
 
-    /// The rows for the files under `project` unfolded: a lone file's own, over its tasks.
-    pub fn project_files(&self, project: &Project) -> Vec<Under> {
-        match project.alone() {
-            true => vec![(0, project.path.clone(), false)],
-            false => self.projects.under(project),
-        }
-    }
-
     /// Whether the row of `project` has anything to unfold: a lone file with no open task is that file.
     pub fn project_unfolds(&self, project: &Project) -> bool {
         !project.alone() || !self.project_tasks(&project.path).is_empty()
@@ -674,7 +688,7 @@ impl crate::model::Model {
 
     /// What a click or ↵ on the row at `path` does: a folder unfolds, a file opens.
     pub fn project_act(&self, path: String, axis: crate::Axis) -> crate::Action {
-        let listed = self.projects.entry(&path).or_else(|| self.projects.resource(&path));
+        let listed = self.projects.tops().find(|p| p.path == path);
         let unfolds = listed.map_or(self.projects.file(&path) == Some(true), |p| self.project_unfolds(p));
         match unfolds {
             true => crate::Action::ProjectUnfold { path },
@@ -685,13 +699,13 @@ impl crate::model::Model {
     /// The file `ProjectOpen` opens for `path`, and what it is of, now used: an idea or a file listed is
     /// itself, a folder its note.
     pub(crate) fn project_file(&self, path: &str) -> Option<(String, String)> {
-        let of = |p: &Project| Some((p.note.clone()?, p.path.clone()));
-        let tops = || self.projects.listed.iter().chain(&self.projects.areas).chain(&self.projects.resources);
-        if let Some(top) = self.projects.ideas.iter().chain(tops()).find(|p| p.path == path) {
-            return of(top);
+        // By its note too: that row shows before the folder is read.
+        let own = |p: &&Project| p.path == path || p.note.as_deref() == Some(path);
+        if let Some(top) = self.projects.ideas.iter().chain(self.projects.tops()).find(own) {
+            return Some((top.note.clone()?, top.path.clone()));
         }
         let inside = |p: &&Project| path.strip_prefix(p.path.as_str()).is_some_and(|rest| rest.starts_with('/'));
-        let top = tops().find(inside).filter(|_| self.projects.file(path) == Some(false))?;
+        let top = self.projects.tops().find(inside).filter(|_| self.projects.file(path) == Some(false))?;
         Some((path.to_string(), top.path.clone()))
     }
 
@@ -738,7 +752,7 @@ impl crate::model::Model {
                 if !self.projects.open.contains(&project.path) || !self.project_unfolds(project) {
                     continue;
                 }
-                rows.extend(self.project_files(project).into_iter().map(|(_, path, folder)| match folder {
+                rows.extend(self.projects.under(project).into_iter().map(|(_, path, folder)| match folder {
                     true => ListRow::ProjectEntry(path),
                     false => ListRow::ProjectFile(path),
                 }));
@@ -1213,6 +1227,35 @@ mod tests {
     }
 
     #[test]
+    fn an_agents_file_is_told_by_the_folder_ai_in_a_project_alone() {
+        let listed = vec![project("/ai/projects/sync", "S", 1), project("/ai/projects/ai", "A", 1)];
+        let resources = vec![project("/ai/resources/reading", "R", 1)];
+        let p = Projects { on: true, listed, resources, ..Projects::default() };
+        assert!(p.by_agent("/ai/projects/sync/ai", true) && p.by_agent("/ai/projects/sync/ai/old/sum.md", false));
+        assert!(!p.by_agent("/ai/projects/sync/plan.md", false) && !p.by_agent("/ai/projects/ai/plan.md", false));
+        // A file of that name; a resource's, by its subject.
+        assert!(!p.by_agent("/ai/projects/sync/ai", false) && !p.by_agent("/ai/resources/reading/ai", true));
+    }
+
+    #[test]
+    fn a_folders_files_are_by_name_as_the_explorers_and_only_what_opens() {
+        let file = |name: &str| File { name: name.into(), folder: false };
+        let names: Vec<String> =
+            sorted(["note-10.md", "Icon\r", "note-2.md"].map(file).to_vec()).into_iter().map(|f| f.name).collect();
+        assert_eq!(names, ["note-2.md", "note-10.md"]);
+    }
+
+    #[test]
+    fn a_folder_is_read_only_while_its_heading_is_open() {
+        let resources = vec![project("/n/resources/guides", "G", 1)];
+        let mut p = Projects { on: true, resources, ..Projects::default() };
+        p.unfold("/n/resources/guides");
+        assert_eq!(p.folders_open(), [""; 0]);
+        p.fold(Group::Resources);
+        assert_eq!(p.folders_open(), ["/n/resources/guides"]);
+    }
+
+    #[test]
     fn a_folder_unfolds_to_its_files_and_a_lone_file_opens() {
         use crate::list::ListRow;
         use crate::{Action, Axis, Effect, Origin, Section};
@@ -1237,6 +1280,10 @@ mod tests {
         assert_eq!(m.project_act(top.into(), Axis::Right), Action::ProjectUnfold { path: top.into() });
         m.update(Action::ProjectUnfold { path: top.into() });
         assert_eq!(m.projects.folders_open(), [top]);
+        // Its note shows before it is read, and opens.
+        let note = format!("{top}/README.md");
+        assert_eq!(m.list_rows()[2], ListRow::ProjectFile(note.clone()));
+        assert_eq!(m.project_file(&note), Some((note.clone(), top.into())));
         read(&mut m, &[holds]);
         m.update(m.project_act(inner.into(), Axis::Right));
         assert_eq!(m.projects.folders_open(), [top, inner]);
@@ -1269,7 +1316,7 @@ mod tests {
         let rows = m.list_rows();
         let at = rows.iter().position(|row| *row == ListRow::ProjectEntry(beacon.into())).unwrap();
         assert_eq!(rows[at + 1..at + 3], [ListRow::ProjectFile(beacon.into()), ListRow::Task(task)]);
-        // Resources start folded, take no task and no place.
+        // Resources start folded, take no task and no place; one unfolded is read only while its heading is open.
         assert_eq!(m.project_rows().last().map(|row| row.group), Some(Group::Resources));
         assert!(m.projects.is_folded(Group::Resources) && m.projects.places("/n/resources/style.md").is_none());
         assert!(!m.project_names().iter().any(|row| row.name == "style"));

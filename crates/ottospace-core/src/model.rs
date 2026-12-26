@@ -3547,7 +3547,7 @@ pub enum Action {
     ProjectGroupFold {
         group: crate::projects::Group,
     },
-    /// Unfold a project or area of the Projects section (its note, its open tasks), or fold it.
+    /// Unfold a project, area or resource of the Projects section (its files, its open tasks), or a folder in one; or fold it.
     ProjectUnfold {
         path: String,
     },
@@ -3642,8 +3642,8 @@ pub enum Action {
         placed: Vec<String>,
         used: Vec<(String, u64)>,
     },
-    /// Open the listed project at `path`: its note in a viewer, split along `axis`. One with no
-    /// note opens nothing.
+    /// Open the file at `path` the Projects section lists, or a folder's note, in a viewer split along `axis`.
+    /// One with none opens nothing.
     ProjectOpen {
         path: String,
         axis: Axis,
@@ -15687,7 +15687,7 @@ impl Model {
         self.routine_last(name).map(run)
     }
 
-    /// A listed project's note, read-only in a viewer; opening it is a use (`Projects::recent`).
+    /// A listed file, or a project's note, read-only in a viewer; opening it is a use (`Projects::recent`).
     fn project_open(&mut self, path: &str, axis: Axis, effects: &mut Vec<Effect>) {
         // One the viewer would refuse is no use either.
         let file = self.project_file(path).filter(|(file, _)| crate::viewer::sound(file));

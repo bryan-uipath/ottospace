@@ -80,12 +80,12 @@ impl Reader {
                     ask = newer;
                 }
                 let ready = set_up(&ask.dir, ask.own);
-                let list = |name: &str| read(&ask.dir.join(name));
+                let list = |name: &str| read(&ask.dir.join(name), false);
                 let found = ready.map(|()| Found {
                     listed: list("projects"),
                     areas: list("areas"),
                     ideas: ideas(&ask.dir),
-                    resources: list("resources"),
+                    resources: read(&ask.dir.join("resources"), true),
                     files: ask.open.into_iter().map(|dir| (dir.clone(), files_in(Path::new(&dir)))).collect(),
                 });
                 if done.send(Read { dir: ask.dir, found }).is_err() {
@@ -259,6 +259,11 @@ impl Workspace {
         self.dispatch(self.model.project_act(path.into(), axis), self.input, window, cx);
     }
 
+    fn project_file_open(&mut self, path: &str, down: bool, window: &Window, cx: &mut Context<Self>) {
+        let axis = if down { ottospace_core::Axis::Down } else { ottospace_core::Axis::Right };
+        self.dispatch(Action::ProjectOpen { path: path.into(), axis }, self.input, window, cx);
+    }
+
     /// The project or area drawn as `Mark::Project(at)`: its place under the headings, folded or not.
     pub(crate) fn project_at(&self, at: usize) -> Option<&Project> {
         self.model.project_headings().into_iter().flat_map(|(_, rows)| rows).nth(at)
@@ -322,10 +327,10 @@ impl Workspace {
                     rows.push(self.project_row(project, &counts[at], at, listed, bar, cx));
                 }
                 (at, listed) = (at + 1, listed + 1);
-                if !counts[at - 1].open || !self.model.project_unfolds(project) {
+                if !counts[at - 1].open || !unfolds(&counts[at - 1]) {
                     continue;
                 }
-                for under in self.model.project_files(project) {
+                for under in self.model.projects.under(project) {
                     rows.push(self.project_file(under, listed, cx));
                     listed += 1;
                 }
@@ -385,7 +390,7 @@ impl Workspace {
         let (needs, tasks, open) = (counts.needs_you, counts.tasks, counts.open);
         // An idea or a resource has no tasks and no place of its own.
         let idea = !counts.group.holds_tasks();
-        let unfolds = counts.group != Group::Ideas && self.model.project_unfolds(&project);
+        let unfolds = unfolds(counts);
         self.virtual_row(Some(listed), Some(Mark::Project(at)), crate::ROW, cx, move |this, cx| {
             let path = project.path.clone();
             let dragged = DraggedItem { item: ReorderItem::Project { path: path.clone() }, place: 0 };
@@ -448,19 +453,21 @@ impl Workspace {
             let fold = div().flex_none().w(px(10.)).flex().items_center();
             let fold = fold.children(folder.then(|| ui::fold_mark(open).text_color(rgb(theme::MUTED))));
             sidebar_row(("project-file", listed), this.model.list == Some(listed))
-                .pl(px(UNDER + 14. * depth as f32))
+                .pl(px(UNDER + 14. * depth.min(8) as f32))
                 .child(fold)
-                .child(match by_agent(&path, depth) {
-                    true => {
-                        gpui::svg().path("icons/robot.svg").size(px(14.)).flex_none().text_color(rgb(theme::AGENT_ACT))
-                    }
+                .child(match this.model.projects.by_agent(&path, folder) {
+                    true => explorer_pane::icon_svg("icons/robot.svg"),
                     false => kind_icon(&path, folder, open),
                 })
                 .child(cut_text(name).text_color(rgb(theme::MUTED)).flex_1())
                 .child(this.controls.mark(format!("project-file:{listed}")))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
                 .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
-                    this.project_click(&path, e.modifiers().shift, window, cx)
+                    // A lone file's row has its project's path: the file, not the fold.
+                    match folder {
+                        true => this.project_click(&path, false, window, cx),
+                        false => this.project_file_open(&path, e.modifiers().shift, window, cx),
+                    }
                 }))
         })
     }
@@ -503,10 +510,9 @@ impl Workspace {
     }
 }
 
-/// Whether an agent wrote it: in a project, a folder named `ai` and all under it. Only the parts within
-/// the project count: notes kept in `~/ai/` are still the person's.
-fn by_agent(path: &str, depth: usize) -> bool {
-    path.rsplit('/').take(depth + 1).any(|part| part == "ai")
+/// Whether a row unfolds, as `Model::project_unfolds`, by its counts: asked for every row each frame.
+fn unfolds(row: &projects::Row) -> bool {
+    !row.file || row.tasks > 0
 }
 
 /// A row's icon: a folder, open or closed, or its file's kind, as the explorer draws them.
@@ -541,13 +547,13 @@ fn set_up(dir: &Path, own: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// The projects in `dir`: each folder (its note `projects::note_of`) and each `.md` file, by
+/// The projects in `dir`: each folder (its note `projects::note_of`) and each `.md` file (`any`: each file), by
 /// name, past hidden names and links. At most `MAX_PROJECTS`, of the first `4 * MAX_PROJECTS`
 /// entries looked at. Nothing could be listed: none.
-pub fn read(dir: &Path) -> Vec<Project> {
+pub fn read(dir: &Path, any: bool) -> Vec<Project> {
     let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
     let entries = entries.flatten().take(4 * MAX_PROJECTS);
-    let projects = entries.filter_map(|entry| project(&entry.path()));
+    let projects = entries.filter_map(|entry| project(&entry.path(), any));
     projects.take(MAX_PROJECTS).collect()
 }
 
@@ -634,8 +640,8 @@ pub(crate) fn drop_empty(file: &Path) {
     }
 }
 
-/// One entry of the folder as a project, if it is one.
-fn project(path: &Path) -> Option<Project> {
+/// One entry of the folder as a project, if it is one: a file only if it is Markdown, or `any`.
+fn project(path: &Path, any: bool) -> Option<Project> {
     let name = path.file_name()?.to_str()?.to_string();
     let meta = fs::symlink_metadata(path).ok()?;
     if name.starts_with('.') || meta.file_type().is_symlink() {
@@ -647,12 +653,15 @@ fn project(path: &Path) -> Option<Project> {
         let note = at.map(|at| path.join(&files[at].0));
         // Any note in it counts: a log written each day beside an old README.
         (note, files.iter().map(|(_, at)| *at).fold(ms(&meta), u64::max))
-    } else if meta.is_file() && projects::md_stem(&name).is_some() {
+    } else if meta.is_file()
+        && (projects::md_stem(&name).is_some() || (any && ottospace_core::explorer::listable(&name)))
+    {
         (Some(path.to_path_buf()), ms(&meta))
     } else {
         return None;
     };
-    let text = note.as_deref().and_then(|note| crate::collect::read_plain(note, MAX_NOTE_BYTES));
+    let page = note.as_deref().filter(|note| note.to_str().and_then(projects::md_stem).is_some());
+    let text = page.and_then(|note| crate::collect::read_plain(note, MAX_NOTE_BYTES));
     let text = text.map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
     Some(Project {
         path: path.to_string_lossy().into_owned(),
@@ -662,7 +671,7 @@ fn project(path: &Path) -> Option<Project> {
     })
 }
 
-/// What the folder `dir` holds, past links and hidden names: of its first `4 * MAX_FILES` entries.
+/// What the folder `dir` holds, past links and hidden names: the first `4 * MAX_FILES` of them.
 fn files_in(dir: &Path) -> Vec<File> {
     let real = fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir());
     let Some(entries) = real.then(|| fs::read_dir(dir).ok()).flatten() else { return Vec::new() };
@@ -671,7 +680,7 @@ fn files_in(dir: &Path) -> Vec<File> {
         let listed = !name.starts_with('.') && (kind.is_dir() || kind.is_file());
         listed.then_some(File { name, folder: kind.is_dir() })
     };
-    entries.flatten().take(4 * projects::MAX_FILES).filter_map(file).collect()
+    entries.flatten().filter_map(file).take(4 * projects::MAX_FILES).collect()
 }
 
 /// A folder's plain `.md` files (no link, no hidden name), by name and when each changed: of
@@ -699,13 +708,6 @@ mod tests {
     use crate::scratch::Scratch;
 
     #[test]
-    fn an_agents_file_is_told_by_its_folder_within_the_project_alone() {
-        assert!(by_agent("/n/projects/sync/ai", 0) && by_agent("/n/projects/sync/ai/old/summary.md", 2));
-        assert!(!by_agent("/ai/projects/sync/plan.md", 0) && !by_agent("/n/projects/ai/plan.md", 0));
-        assert!(!by_agent("/n/projects/sync/ai.md", 0));
-    }
-
-    #[test]
     fn a_folder_lists_its_folders_and_markdown_files_past_links_and_hidden_names() {
         let scratch = Scratch::dir(&format!("ottospace-projects-read-{}", std::process::id()));
         let dir: &Path = scratch.as_ref();
@@ -724,7 +726,7 @@ mod tests {
         fs::write(outside.as_ref().join("secret.md"), "# Elsewhere").unwrap();
         std::os::unix::fs::symlink(outside.as_ref(), dir.join("linked")).unwrap();
         std::os::unix::fs::symlink(outside.as_ref().join("secret.md"), dir.join("hiring-loop/README.md")).unwrap();
-        let mut listed = read(dir);
+        let mut listed = read(dir, false);
         listed.sort_by(|a, b| a.path.cmp(&b.path));
         let titles: Vec<&str> = listed.iter().map(|p| p.title.as_str()).collect();
         assert_eq!(titles, ["hiring-loop", "launch-docs", "Offline sync"]);
@@ -733,7 +735,10 @@ mod tests {
         assert!(listed[2].note.as_deref().is_some_and(|note| note.ends_with("offline-sync/README.md")));
         assert!(listed.iter().all(|p| p.modified > 0));
         assert_eq!(listed[2].modified, 2_208_988_800_000);
-        assert_eq!(read(&dir.join("none")), []);
+        assert_eq!(read(&dir.join("none"), false), []);
+        // A resource may be any file: titled by its name.
+        let any = read(dir, true);
+        assert!(any.iter().any(|p| p.title == "mock.png" && p.alone()) && any.len() == 4);
     }
 
     #[test]
@@ -747,7 +752,7 @@ mod tests {
         let note = dir.join("projects/offline-sync/README.md");
         assert_eq!(fs::read_to_string(&note).unwrap(), "# Offline sync!\n\n");
         // As the next read lists it.
-        let read = read(&dir.join("projects"));
+        let read = read(&dir.join("projects"), false);
         assert_eq!((read.len(), &read[0].path, &read[0].title), (1, &made.path, &made.title));
         assert!(stamp.is_some() && made.note.is_some_and(|note| note.ends_with("offline-sync/README.md")));
         // One there, not listed yet, is refused and left as it is; so is an area of a project's name.

@@ -2091,7 +2091,7 @@ folder (`notes_dir`, by default `~/.ottospace/notes`) under five headings:
   last 30 days.
 - **Quiet**: its other entries. Folded until you open it.
 - **Areas**: the entries of `areas`, what you answer for with no end.
-- **Resources**: the entries of `resources`, what may help with any of them. Folded until you open it; no task
+- **Resources**: the entries of `resources`, any kind of file, what may help with any of them. Folded until you open it; no task
   is of one, and the most recently used come first.
 - **Ideas**: the pages ⌘⇧I made, `.md` files in `raw/ideas`, each titled by its first line. A click opens one
   to write on (⇧ below); it saves itself as you type. No reminder: an idea may just sit.
