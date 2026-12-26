@@ -4282,6 +4282,10 @@ impl Workspace {
         if self.model.status_pane().is_some_and(|pane| hidden.contains(&pane.id)) {
             state["status_bar"]["place"] = Value::Null;
         }
+        // Its lines name what runs in each workspace's terminals.
+        if let Some(usage) = state.pointer_mut("/status_bar/usage").and_then(Value::as_object_mut) {
+            ["heaviest", "busiest"].map(|lines| usage.insert(lines.into(), Value::Null));
+        }
         if self.model.apart_typing(caller) {
             (state["field"], state["state"]["mark_input"]) = (Value::Null, Value::Null);
         }

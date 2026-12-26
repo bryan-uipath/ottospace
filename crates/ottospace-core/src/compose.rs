@@ -274,12 +274,13 @@ fn shared_at(line: &str, known: &impl Fn(char, &str) -> bool) -> Option<std::ops
     (agents.len() > 1).then_some(at)
 }
 
-/// `line` without the word `SHARED` in it.
-pub(crate) fn unshared(line: &str) -> String {
-    let at: Vec<_> = spaced(line).into_iter().filter(|at| line[at.clone()].eq_ignore_ascii_case(SHARED)).collect();
-    at.into_iter().rev().fold(line.to_string(), |line, at| {
-        format!("{}{}", &line[..at.start], line[at.end..].strip_prefix(' ').unwrap_or(&line[at.end..]))
-    })
+/// `line` without the `+shared` that counts in it, whatever its tags name: an agent saved later counts then.
+pub(crate) fn unshared(mut line: String) -> String {
+    while let Some(at) = shared_at(&line, &|_, _| true) {
+        let end = at.end + usize::from(line[at.end..].starts_with(' '));
+        line.replace_range(at.start..end, "");
+    }
+    line
 }
 
 /// Reads a line, or several: the first with words is the title, the rest its body. `known(mark, name)`: see `tag`. Of two `#project`, `>repo`, `@agent`, `%worker` or

@@ -2,6 +2,7 @@
 //! member's, unless the user's line said `+shared`. What a request may do is asked here (`docs/ai/agents-call.md`).
 
 use super::{Action, Effect, Model, PaneId};
+use crate::features::Feature;
 use crate::marks::{Mark, MarkInput, MarkOf, MarkRef};
 use crate::tasks::{Caller, TaskId};
 
@@ -145,25 +146,27 @@ impl Model {
         }
     }
 
-    /// Task `id`'s line for the new-task box, to be the user's own there (Edit as new task). A `+shared` its call
-    /// was not given was text, maybe an agent's: it goes.
+    /// Task `id`'s line for the new-task box, to be the user's own there (Edit as new task). A `+shared` that
+    /// would count there and its call was not given was maybe an agent's: it goes. With calls off it is text.
     pub fn refiled(&self, id: TaskId) -> Option<String> {
         let task = self.tasks.get(id)?;
         let line = task.line.clone().unwrap_or_else(|| task.title.clone());
-        match task.board.as_ref().is_some_and(|call| call.shared) {
-            true => Some(line),
-            false => Some(crate::compose::unshared(&line)),
-        }
+        let given = task.board.as_ref().is_some_and(|call| call.shared);
+        let kept = given || !self.features.on(Feature::Calls);
+        Some(if kept { line } else { crate::compose::unshared(line) })
     }
 
-    /// The panes `effects` say this step opened or filled are its asker's, until they close.
-    pub(super) fn panes_made(&mut self, effects: &[Effect]) {
-        let Some(task) = self.agent.asker else { return };
+    /// The panes `effects` say this step opened or filled are its asker's, until they close; an empty one of an
+    /// agent's that the user filled is the user's.
+    pub(super) fn panes_made(&mut self, effects: &[Effect], by_user: bool) {
         for effect in effects {
-            if let Effect::Opened(pane) = effect {
+            let Effect::Opened(pane) = effect else { continue };
+            if let Some(task) = self.agent.asker {
                 #[cfg(test)]
                 assert!(self.asker_reaches(*pane), "task {task} took pane {pane} of {:?}", self.agent.made.get(pane));
                 self.agent.made.insert(*pane, task);
+            } else if by_user {
+                self.agent.made.remove(pane);
             }
         }
     }
@@ -359,6 +362,54 @@ mod tests {
         assert_eq!(m.refiled(1).as_deref(), Some("@bob @alice why? +sharedly"));
         m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().shared = true;
         assert_eq!(m.refiled(1).as_deref(), Some("@bob @alice +Shared why? +sharedly"));
+        // In a sentence it is text, and with calls off anywhere.
+        let mut refiled = |line: &str, calls| {
+            let task = m.tasks.get_mut(1).unwrap();
+            (task.line, task.board) = (Some(line.into()), None);
+            m.features = m.features.with(Feature::Calls, calls);
+            m.refiled(1).unwrap()
+        };
+        for line in ["@bob @alice why does +shared fail?", "document the +shared flag >app", "@bob +shared why?"] {
+            assert_eq!(refiled(line, true), line);
+        }
+        assert_eq!(refiled("+shared @bob +shared @alice why?", true), "@bob @alice why?");
+        assert_eq!(refiled("@bob @alice +shared why?", false), "@bob @alice +shared why?");
+    }
+
+    /// The user's own terminal in the empty pane a member made is the user's, open to all as ever.
+    #[test]
+    fn a_pane_the_user_fills_is_the_users() {
+        let (mut m, _) = at_work();
+        let empty = Action::OpenOwned { kind: Kind::Empty, axis: Right, beside: None, cwd: None, owner: 2 };
+        let pane = socket(&mut m, empty);
+        m.update(Action::Focus { pane });
+        assert!(m.apart(pane, ALICE).is_err());
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        assert_eq!(m.pane(pane).unwrap().kind, Kind::Terminal, "filled in place");
+        assert!(m.apart(pane, ALICE).is_ok() && m.pane_reads(pane, ALICE).is_ok());
+    }
+
+    /// A `claude` bob runs in his own terminal is no task's, and in the call's checkout: alice searches none of it.
+    #[test]
+    fn a_session_in_anothers_pane_is_not_searched() {
+        let (mut m, users) = at_work();
+        let bobs = socket(&mut m, Action::TerminalOpen { task: 2 });
+        let at = |pane, id: &str| crate::sessions::InPane {
+            pane,
+            runner: "claude".into(),
+            id: id.into(),
+            len: None,
+            last_activity: Some(1),
+            waits_for: None,
+            cwd: None,
+            busy: false,
+        };
+        system(&mut m, Action::SessionsInPanes { found: vec![at(bobs, "bobs"), at(users, "users")] });
+        let skips = |m: &Model, of, id: &str| m.sessions_unsearched(of).contains(&("claude".into(), id.into()));
+        assert!(skips(&m, 3, "bobs"));
+        assert!(!skips(&m, 2, "bobs") && !skips(&m, 1, "bobs") && !skips(&m, 3, "users"));
+        m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().shared = true;
+        assert!(!skips(&m, 3, "bobs"));
     }
 
     #[test]

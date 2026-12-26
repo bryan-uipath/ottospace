@@ -9636,7 +9636,7 @@ impl Model {
         let ended = self.asks_ended();
         self.agent.asker = sent.action.asker().filter(|_| origin != Origin::User);
         let mut effects = self.step(sent);
-        self.panes_made(&effects);
+        self.panes_made(&effects, origin == Origin::User);
         self.agent.asker = None;
         self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
         self.settle_verdicts(&states, &mut effects);

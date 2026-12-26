@@ -21141,6 +21141,17 @@ fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
             if !place.is_null() {
                 wrong.push(format!("the status bar: {place}"));
             }
+            // What a terminal of his runs is named to him, not to her: 400 MB of it.
+            by(
+                &bob,
+                json!({"cmd": "terminal_type", "pane": terminal, "text": "perl -e '$x = \"a\" x 400_000_000; sleep 600'\n"}),
+            );
+            let usage = |pass: &str| by(pass, json!({"cmd": "state"}))["status_bar"]["usage"].clone();
+            otto.wait_for("his program named", |_| usage(&bob)["heaviest"].to_string().contains("perl").then_some(()));
+            let told = usage(&alice);
+            if !(told["heaviest"].is_null() && told["busiest"].is_null() && told["text"].is_string()) {
+                wrong.push(format!("the usage: {told}"));
+            }
             let menu = by(&alice, json!({"cmd": "compose", "text": "^"}))["compose_menu"].clone();
             if !menu.is_null() {
                 wrong.push(format!("the ^ list: {menu}"));

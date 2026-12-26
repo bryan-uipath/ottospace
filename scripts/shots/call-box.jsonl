@@ -16,10 +16,6 @@
 {"cmd": "key", "keys": "@ a l i c e space", "as": "user"}
 {"settle": 1000}
 {"shot": "call"}
-{"cmd": "key", "keys": "escape", "as": "user"}
-{"settle": 500}
-{"cmd": "key", "keys": "cmd-n", "as": "user"}
-{"settle": 1000}
-{"cmd": "key", "keys": "@ b o b space @ a l i c e space + s h a r e d space > a p p space w h y space i s space l o g i n space s l o w ? space f i x space i t", "as": "user"}
+{"cmd": "key", "keys": "cmd-a backspace @ b o b space @ a l i c e space + s h a r e d space > a p p space w h y space i s space l o g i n space s l o w ? space f i x space i t", "as": "user"}
 {"settle": 1000}
 {"shot": "shared"}
