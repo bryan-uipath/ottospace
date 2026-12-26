@@ -81,7 +81,8 @@ impl Model {
                     Err(why) => listing.why = Some(why),
                 }
                 self.host_gone(&provider, effects);
-                self.hosts.prune();
+                let known = self.set_up_hosts();
+                self.hosts.prune(&known);
                 // Asked again at each Refresh: a sign-in ends (Claude's in about four weeks).
                 let listed = self.hosts.of.get(&provider).and_then(|l| l.list.as_ref()).into_iter().flatten();
                 let set_up = listed.filter(|h| h.ready && self.host_worker(&h.id).is_some());
@@ -260,6 +261,10 @@ impl Model {
                         let waiting: Vec<TaskId> = self.tasks.list.iter().filter(waits).map(|t| t.id).collect();
                         for id in waiting.into_iter().filter(|_| full) {
                             self.keep_alias(id);
+                        }
+                        // Its row offers the sign-ins missing there, with no listing.
+                        if let Some(host) = self.workers.iter().find(|w| w.id == worker).and_then(|w| w.host.clone()) {
+                            self.ask_signed(host, effects);
                         }
                     }
                     // A disk of no size is none said; never more free than its size.
@@ -512,16 +517,50 @@ impl Model {
 
     /// `workers` as the settings say it now.
     pub(super) fn set_reach(&mut self, reach: crate::settings::Workers) {
-        self.hosts.retain(&self.workers_reach.providers, &reach.providers);
+        let set_up = self.set_up_hosts();
+        self.hosts.retain(&self.workers_reach.providers, &reach.providers, &set_up);
         self.workers_reach = reach;
     }
 
-    /// The listed machine `id`, if it can be set up now (`hosts::unfit`).
-    fn host_fits(&self, id: &HostId) -> Option<&crate::hosts::Host> {
+    /// The workers' machines, as the settings' providers reach them.
+    fn set_up_hosts(&self) -> Vec<HostId> {
+        let hosts = self.workers.iter().filter_map(|w| w.host.clone());
+        hosts.filter(|h| self.workers_reach.providers.contains_key(&h.provider)).collect()
+    }
+
+    /// The machines as Machines shows them, each once: the workers', then those listed and not set up.
+    /// A row's number is its place here.
+    pub fn host_rows(&self) -> Vec<HostId> {
+        let listed = self.hosts.all().filter(|h| self.host_worker(&h.id).is_none()).map(|h| h.id.clone());
+        self.set_up_hosts().into_iter().chain(listed).collect()
+    }
+
+    /// Machine `id`: as listed, or, set up, as its worker says: nothing asks for a listing first. Its link
+    /// up, it runs, whatever an older listing said.
+    pub fn host_known(&self, id: &HostId) -> Option<crate::hosts::Host> {
+        let listed = self.hosts.find(id).cloned();
+        let provider = self.workers_reach.providers.contains_key(&id.provider);
+        let Some(w) = self.host_worker(id).filter(|_| provider) else { return listed };
+        let up = w.link == Link::Up;
+        let unread = self.hosts.of.get(&id.provider).is_none_or(|l| l.list.is_none());
+        match listed {
+            Some(host) => Some(crate::hosts::Host { ready: host.ready || up, ..host }),
+            None => (up || unread).then(|| crate::hosts::Host {
+                id: id.clone(),
+                name: w.name.clone(),
+                os: w.os,
+                ready: true,
+                status: String::new(),
+            }),
+        }
+    }
+
+    /// The machine `id`, if it can be set up now (`hosts::unfit`).
+    fn host_fits(&self, id: &HostId) -> Option<crate::hosts::Host> {
         if self.hosts.deleting.as_ref().is_some_and(|going| going.id == id.id) {
             return None;
         }
-        self.hosts.find(id).filter(|h| crate::hosts::unfit(h, self.host_worker(id), self.now).is_none())
+        self.host_known(id).filter(|h| crate::hosts::unfit(h, self.host_worker(id), self.now).is_none())
     }
 
     /// Whether `ask` can be done now: one machine set up, and one deleted, at a time; one made at a
@@ -546,7 +585,7 @@ impl Model {
                     || self.hosts.cloning.as_ref().is_some_and(same)
                     || self.hosts.granting.as_ref().is_some_and(same);
                 provider(&id.provider).is_some_and(|p| p.delete.is_some())
-                    && self.hosts.find(id).is_some()
+                    && self.host_known(id).is_some()
                     && !(busy || connecting || self.hosts.deleting.is_some())
             }
             HostAsk::Access(id, full) => {
@@ -562,7 +601,7 @@ impl Model {
         let by = |key: &str| self.workers_reach.providers.get(key).cloned().map(Box::new);
         match ask {
             HostAsk::Connect(id) => {
-                let Some(host) = self.host_fits(&id).cloned() else { return };
+                let Some(host) = self.host_fits(&id) else { return };
                 self.hosts.begin(&id);
                 self.hosts.connecting = Some((id, Stage::Checking));
                 effects.push(Effect::HostConnect { host });
@@ -667,7 +706,7 @@ impl Model {
     fn host_signs_in(&self, host: &HostId) -> bool {
         self.hosts.signing.is_none()
             && self.workers_reach.providers.contains_key(&host.provider)
-            && self.hosts.find(host).is_some_and(|h| h.ready)
+            && self.host_known(host).is_some_and(|h| h.ready)
             && self.host_worker(host).is_some_and(|w| !self.leaving(w.id))
     }
 
@@ -677,7 +716,7 @@ impl Model {
         self.hosts.cloning.is_none()
             && self.hosts.granting.is_none()
             && self.workers_reach.providers.contains_key(&host.provider)
-            && self.hosts.find(host).is_some_and(|h| h.ready)
+            && self.host_known(host).is_some_and(|h| h.ready)
             // By its id alone: two providers may list the same machine.
             && self.hosts.connecting.as_ref().is_none_or(|(at, _)| at.id != host.id)
             && self.host_worker(host).is_some_and(|w| !self.leaving(w.id))
@@ -1891,6 +1930,78 @@ pub(super) mod tests {
         assert!(may(&m, HostAsk::Delete(id.clone())) && m.host_clones(&id));
     }
 
+    /// Set up, a machine is one row with all it offers, its provider's never listed; one whose listing says it
+    /// is down or gone offers less.
+    #[test]
+    fn a_machine_set_up_offers_its_acts_with_no_listing() {
+        let mut m = Model::default();
+        let lab = r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"], "delete": ["vms", "{id}"]}}}}"#;
+        m.update(Action::SettingsRead { text: lab.into(), written: false });
+        let id = |id: &str| HostId { provider: "lab".into(), id: id.into() };
+        let hello = || Said::Hello {
+            os: Os::Linux,
+            arch: "x86_64".into(),
+            runners: vec![RunnerId::Claude],
+            aliases: vec!["app".into()],
+            full: false,
+            policy_rev: 2,
+            offline_limit: 0,
+            moves: true,
+            gives: true,
+            limits: true,
+        };
+        m.workers.push(Worker { host: Some(id("up")), ..atlas() });
+        show_machines(&mut m);
+        // Its link up: what is signed in there is asked, for the sign-in its row offers.
+        let said = Action::WorkerSaid { worker: WorkerId(9), said: hello() };
+        let asked = m.update(said.sent_by(Origin::Worker(WorkerId(9))));
+        assert!(asked.contains(&Effect::HostSignCheck { host: id("up"), ask: 1 }), "{asked:?}");
+        let signed = Action::HostSigned { host: id("up"), ask: 1, claude: Some(true), github: Some(Gh::Out) };
+        m.update(signed.sent_by(Origin::System));
+        assert_eq!(m.host_login(&id("up")), Some(Login::GitHub));
+        let menu = |m: &Model| m.menu_items(&MenuOf::Host(id("up")));
+        let all = [Item::AddRepo, Item::SetUpAgain, Item::FullAccess, Item::RemoveMachine, Item::DeleteMachine];
+        assert_eq!(menu(&m), all);
+        assert_eq!(m.host_rows(), [id("up")]);
+        // Its question outlives settings saved meanwhile, unless they change its provider.
+        for (ask, text, stays) in [
+            (HostAsk::Remove(WorkerId(9)), lab.to_string(), true),
+            (HostAsk::Connect(id("up")), lab.to_string(), true),
+            (HostAsk::Connect(id("up")), lab.replace("\"ssh\", ", "\"other\", "), false),
+        ] {
+            m.update(Action::HostAsk { ask: Some(ask.clone()) }.sent_by(Origin::User));
+            assert!(menu(&m).is_empty(), "its question shows: {ask:?}");
+            m.update(Action::SettingsRead { text, written: false });
+            assert_eq!(m.hosts.asked.is_some(), stays, "{ask:?}");
+            m.hosts.asked = None;
+        }
+        m.update(Action::SettingsRead { text: lab.into(), written: false });
+        // Listed: still one row, before those not set up.
+        let list = |m: &mut Model, ids: &[(&str, bool)]| {
+            let host = |(at, ready): &(&str, bool)| crate::hosts::Host {
+                id: id(at),
+                name: at.to_string(),
+                os: Os::Linux,
+                ready: *ready,
+                status: "x".into(),
+            };
+            let by = Box::new(m.workers_reach.providers["lab"].clone());
+            m.update(Action::HostsRead { provider: "lab".into() }.sent_by(Origin::User));
+            let result = Ok(ids.iter().map(host).collect());
+            m.update(Action::HostsSaid { provider: "lab".into(), by, result }.sent_by(Origin::System));
+        };
+        list(&mut m, &[("new", true), ("up", false)]);
+        assert_eq!(m.host_rows(), [id("up"), id("new")]);
+        assert_eq!(menu(&m), all, "its link is up: it runs");
+        m.workers[0].link = Link::Lost { since: 0 };
+        assert_eq!(menu(&m), [Item::RemoveMachine, Item::DeleteMachine], "down");
+        list(&mut m, &[("new", true)]);
+        assert_eq!(menu(&m), [Item::RemoveMachine], "gone");
+        // Its provider gone from the settings: a worker as any other.
+        m.update(Action::SettingsRead { text: "{}".into(), written: false });
+        assert!(m.host_rows().is_empty() && m.host_known(&id("up")).is_none());
+    }
+
     /// Add repo…'s list: this Mac's repositories, how each stands there, and several asked for at once.
     #[test]
     fn repositories_are_picked_from_a_list_and_cloned_one_after_another() {
@@ -2093,7 +2204,7 @@ pub(super) mod tests {
         m.update(Action::HostsSaid { provider: "lab".into(), by, result: Ok(vec![host]) }.sent_by(Origin::System));
         m.workers.push(Worker { host: Some(id.clone()), ..atlas() });
         let menu = |m: &Model| m.menu_items(&MenuOf::Host(id.clone()));
-        assert_eq!(menu(&m), [Item::AddRepo, Item::FullAccess]);
+        assert_eq!(menu(&m), [Item::AddRepo, Item::SetUpAgain, Item::FullAccess, Item::RemoveMachine]);
         let full = HostAsk::Access(id.clone(), true);
         let yes = Action::HostDo { ask: full.clone() };
         m.update(Action::ToggleSection { section: crate::model::Section::Machines });
@@ -2129,7 +2240,10 @@ pub(super) mod tests {
         m.update(hello(true));
         let w = &m.workers[0];
         assert_eq!((w.full, w.folders, &w.aliases[..]), (true, 1, &["app".to_string()][..]));
-        assert_eq!((unfit(&m), menu(&m)), (Ok(()), vec![Item::AddRepo, Item::AskFirst]));
+        assert_eq!(
+            (unfit(&m), menu(&m)),
+            (Ok(()), vec![Item::AddRepo, Item::SetUpAgain, Item::AskFirst, Item::RemoveMachine])
+        );
         for (line, alias) in [("look around %atlas", "~"), ("fix it %atlas >app", "app")] {
             m.update(Action::OpenCompose { text: line.into() });
             m.update(Action::ComposeSubmit { open: false });

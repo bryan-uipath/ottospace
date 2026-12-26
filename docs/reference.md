@@ -2408,10 +2408,11 @@ tells it, if connected).
 Each is a program and its arguments, run by no shell; a program with no `/` is looked for on `PATH`, in Homebrew's
 folders, `~/.local/bin` and nvm's. Only your own settings name one, never a repository.
 
-Show machines lists them. A running Linux one has Connect…, then Connect: ottospace installs its worker there over
+Show machines lists those not set up yet; one set up is a single row under Workers, with all it offers, and needs no
+listing. A running Linux one has Connect…, then Connect: ottospace installs its worker there over
 that SSH, pairs it with no code, shares the git repositories in its home folder (and one folder down), and starts it
 at boot. It is then a worker as any other, its link an SSH forward this Mac keeps up and starts again when it drops
-(the row says why while it is down). Set up again… updates the worker and shares new repositories; not while a task
+(the row says why while it is down). Set up again…, in its menu (⋯), updates the worker and shares new repositories; not while a task
 runs there. Tasks there run as you, with the sign-ins the machine holds (see below): the machine
 is the boundary, not the worker's policy. Remove forgets the worker; the machine itself stays.
 
