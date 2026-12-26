@@ -2306,10 +2306,11 @@ it to see a change made elsewhere. An app's pane is not restored after a restart
 `on`, each row's `broken` and rect, and `ready`, never a name; an open app's pane has its title and id there, as any
 pane's (design: [apps/plan.md](ai/apps/plan.md)).
 
-**Make one.** + in the section's header opens a line: say what it should do, ↵. Or **From an HTML file…** under the
-rows (or drop the file on the section): a copy of it becomes an app, yours stays as it was. Either way the app gets
-a folder of its own and opens in Design (below), your `claude` already on its first version; Keep makes it the app. Leave before it is made and pointing at it again (below) asks again (until
-ottospace quits). While you type or another app is being changed, the new one waits in the section instead.
+**Make one.** + in the section's header opens a line: say what it should do, ↵. Or name an HTML file there (its path,
+typed, or ⌘V of a file copied in Finder), or drop it on the section: a copy of it becomes an app, yours stays as it
+was. Either way the app gets a folder of its own and opens in Design (below), your `claude` already on its first
+version; Keep makes it the app. Leave before it is made and pointing at it again (below) asks again (until ottospace
+quits). While you type or another app is being changed, the new one waits in the section instead.
 A file is one page: what it loads from beside it or from the web is left out, and its `localStorage` starts empty.
 Only you make an app, never a client. To remove one, delete its folder (and `~/.ottospace/app-data/<id>`, what it kept).
 

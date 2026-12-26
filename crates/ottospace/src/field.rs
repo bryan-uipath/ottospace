@@ -165,6 +165,12 @@ impl Workspace {
         if self.paste_files(window, cx) {
             return true;
         }
+        // One copied in Finder goes into a new app's line, by its path.
+        let file = matches!(self.model.field(), Some(("applet", _))).then(|| self.clipboard.files().into_iter().next());
+        if let Some(file) = file.flatten() {
+            self.edit(Edit::Paste(file.to_string_lossy().into_owned()), window, cx);
+            return true;
+        }
         // An image and no text (a screenshot copied): attached to the message being written.
         let writing = self.model.field().is_some_and(|(of, _)| matches!(of, "compose" | "talk"));
         if writing && self.clipboard.text(cx).is_none() && self.paste_image(window, cx) {

@@ -14,10 +14,10 @@ use ottospace_core::list::ListRow;
 use ottospace_core::marks::MarkInput;
 use ottospace_core::model::web::Page;
 use ottospace_core::row_menu::MenuOf;
-use ottospace_core::{Action, Kind, Origin, PaneId, Section, projects, theme};
+use ottospace_core::{Action, Kind, Origin, PaneId, Section, projects, settings, theme};
 
 use crate::look::rgb;
-use crate::{Mark, Tooltip, Workspace, config, cut_text, now_ms, progress, rect, row_meta, sidebar_row, web, well};
+use crate::{Mark, Workspace, config, cut_text, now_ms, progress, rect, row_meta, sidebar_row, web, well};
 
 mod design;
 
@@ -164,7 +164,8 @@ fn make(apps: &Path, start: &Start, taken: impl Fn(&str) -> bool) -> Result<App,
     let (page, called) = match start {
         Start::Words { words } => (applets::starter(STARTER, words), words.clone()),
         Start::File { path } => {
-            let path = Path::new(path);
+            let path = settings::expand_home(path, &std::env::var("HOME").unwrap_or_default());
+            let path = Path::new(&path);
             if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm")) {
                 return Err("only an HTML file can be one".into());
             }
@@ -238,26 +239,7 @@ impl Workspace {
         }
     }
 
-    /// From an HTML file…: the system's file picker. Only for the user; a test run counts it, as `pick_repo`.
-    pub(crate) fn pick_applet(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
-        if self.input != Origin::User {
-            self.error = Some(applets::MAKERS_ALONE.into());
-            return;
-        }
-        if std::env::var_os("OTTOSPACE_E2E").is_some() {
-            self.folder_picks += 1;
-            return;
-        }
-        let options =
-            gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Copy".into()) };
-        let chosen = cx.prompt_for_paths(options);
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = chosen.await else { return };
-            let _ = this.update_in(cx, |this, window, cx| this.bring_applet(paths.first(), Origin::User, window, cx));
-        })
-        .detach();
-    }
-
+    /// An HTML file dropped on the section.
     fn bring_applet(&mut self, path: Option<&PathBuf>, by: Origin, window: &gpui::Window, cx: &mut Context<Self>) {
         if let Some(path) = path.and_then(|path| path.to_str()) {
             self.dispatch(Action::AppletBring { path: path.into() }, by, window, cx);
@@ -334,7 +316,7 @@ impl Workspace {
     pub(crate) fn render_applets_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let apps = &self.model.applets.listed;
         let empty = apps.is_empty().then(|| {
-            let hint = "No apps yet. + makes one from a sentence.";
+            let hint = "No apps yet. + makes one from a sentence or an HTML file.";
             div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(hint)
         });
         let row = |at: usize| {
@@ -369,25 +351,17 @@ impl Workspace {
         let rows = (0..apps.len()).map(row).collect();
         let list = div().id("applets").flex_1().flex().flex_col().p_2().overflow_y_scroll();
         let typing = matches!(self.model.mark_input, Some(MarkInput::Applet { .. })).then(|| {
-            let field = self.render_field_of("applet", "What should it do?", cx);
+            let field = self.render_field_of("applet", "What should it do? Or an HTML file", cx);
             let line =
                 div().flex_none().mt_2().mx_2().px_2().py_0p5().rounded_md().border_1().border_color(rgb(theme::MARK));
             line.text_size(px(13.)).child(field)
         });
-        let bring = sidebar_row("applets-bring", false)
-            .mt_1()
-            .text_color(rgb(theme::MUTED))
-            .child("From an HTML file…")
-            .child(self.controls.mark("applets:bring"))
-            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("A copy of it becomes an app · or drop it here".into()))))
-            .on_click(cx.listener(|this, _, window, cx| this.pick_applet(window, cx)));
         let list = list.drag_over::<gpui::ExternalPaths>(|style, _, _, _| style.bg(rgb(theme::SELECTED))).on_drop(
             cx.listener(|this, dropped: &gpui::ExternalPaths, window, cx| {
                 this.bring_applet(dropped.paths().first(), this.input, window, cx);
             }),
         );
         let list = list.track_scroll(&self.list_scroll).children(empty).children(well(rows, 0.));
-        let list = list.child(bring);
         let list = self.bars.tracked("applets", list, &self.list_scroll, theme::RAISED).min_h(px(0.));
         // The line stays over the rows, however far they are scrolled.
         div().flex_1().min_h_0().flex().flex_col().children(typing).child(list)

@@ -38043,22 +38043,22 @@ done
 
     let file = temp.join("wheel.html");
     std::fs::write(&file, "<title>Wheel</title><p>hi").unwrap();
-    otto.call(json!({"cmd": "app_bring", "path": file}));
+    // Out of Design, the + line again: the file's path.
+    otto.user_key("escape");
+    otto.call(json!({"cmd": "section", "section": "apps"}));
+    let add = otto.wait_for("the section again, at rest", |o| {
+        let drawn = o.drawn();
+        drawn["overlays"]["sidebar"].as_array()?;
+        ((rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.).then(|| o.control("bar:add"))
+    });
+    otto.user_click(at(add, 0.5, 0.5));
+    otto.user_key(&file.to_str().unwrap().chars().map(String::from).collect::<Vec<_>>().join(" "));
+    otto.user_key("enter");
     made("the page brought in runs", 2);
     assert_eq!(
         (page("wheel").as_str(), std::fs::read_to_string(&file).unwrap().as_str()),
         ("<title>Wheel</title><p>hi", "<title>Wheel</title><p>hi")
     );
-    // Out of Design: nothing is typed.
-    otto.user_key("escape");
-    otto.call(json!({"cmd": "section", "section": "apps"}));
-    let bring = otto.wait_for("the section again, at rest", |o| {
-        let drawn = o.drawn();
-        drawn["overlays"]["sidebar"].as_array()?;
-        ((rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.).then(|| o.control("applets:bring"))
-    });
-    otto.user_click(at(bring, 0.3, 0.5));
-    assert_eq!(otto.call(json!({"cmd": "state"}))["counts"]["folder_picks"], 1);
 }
 
 /// Design (`apps` flag): the user's Comment on an open app, a change said and drawn in its pane with what was

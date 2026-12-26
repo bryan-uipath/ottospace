@@ -277,7 +277,7 @@ impl Model {
         let words = text.text().trim().to_string();
         if !words.is_empty() {
             self.mark_input = None;
-            self.applet_make(Start::Words { words }, effects);
+            self.applet_make(Start::said(words), effects);
         }
     }
 

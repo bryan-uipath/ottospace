@@ -40,6 +40,17 @@ pub enum Start {
     File { path: String },
 }
 
+impl Start {
+    /// What the + line says: an HTML file by its path alone (`~/wheel.html`, `/tmp/a wheel.htm`), else words.
+    pub(crate) fn said(text: String) -> Self {
+        let (path, end) = (text.starts_with('/') || text.starts_with("~/"), text.to_ascii_lowercase());
+        match path && (end.ends_with(".html") || end.ends_with(".htm")) {
+            true => Self::File { path: text },
+            false => Self::Words { words: text },
+        }
+    }
+}
+
 /// A new app's id from its name or words, to be made one of its own (`-2`): its first words that say something.
 /// e.g. "Make me a wheel that picks who starts" → `wheel-that-picks-who`.
 pub fn id_for(words: &str) -> String {
@@ -532,6 +543,16 @@ mod tests {
 
         m.update(Action::SetApplets { on: false, listed: Vec::new() }.sent_by(Origin::System));
         assert!(!m.sections().contains(&Section::Apps) && m.sidebar().is_none());
+    }
+
+    #[test]
+    fn a_path_alone_in_the_line_is_a_file_and_all_else_is_words() {
+        for file in ["~/tools/wheel.html", "/tmp/My wheel.HTM"] {
+            assert_eq!(Start::said(file.into()), Start::File { path: file.into() });
+        }
+        for words in ["a tea timer", "/tmp/wheel.txt", "a page like ~/wheel.html", "wheel.html"] {
+            assert_eq!(Start::said(words.into()), Start::Words { words: words.into() });
+        }
     }
 
     #[test]
