@@ -1021,7 +1021,8 @@ impl Model {
                 let start = half.map(|half| half.rows[0]).or_else(|| hunks.get(start?).copied());
                 if let Some(at) = start {
                     view.change = Some(at);
-                    view.top = view.insets.shown(at).saturating_sub(viewer::CONTEXT);
+                    // How far the rows before went says nothing of these: the next draw does.
+                    (view.top, view.most) = (view.insets.shown(at).saturating_sub(viewer::CONTEXT), None);
                 }
             } else {
                 view.change = None;

@@ -11981,6 +11981,28 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// A diff's first read went to its first change, past how far the empty view had been drawn to go.
+#[test]
+fn a_diff_first_read_is_not_held_to_the_empty_views_end() {
+    let read = crate::viewer::Read::Diff {
+        rows: 80,
+        hunks: vec![18],
+        ends: vec![],
+        added: 3,
+        removed: 1,
+        cut: false,
+        gone: false,
+        folds: vec![],
+        moved: vec![],
+    };
+    replay(&[
+        Action::OpenDiff { path: "/w/notes.txt".into(), beside: None }.sent_by(Origin::User),
+        Action::ViewerScrolled { pane: 1, top: 205, most: 2, page: 47 }.sent_by(Origin::System),
+        Action::ViewerRead { pane: 1, path: "/w/notes.txt".into(), read }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// An idea typed into, `then` sent: its save, once asked, was still due, and a refused step cleared it.
 fn idea_typed(text: &str, then: Envelope, refused: Envelope) {
     let input = crate::caret::Input::Paste { text: text.into() };
