@@ -119,8 +119,8 @@ impl Workspace {
         let muted = |text: String| div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(text);
         let mut children = Vec::new();
         let Some(root) = self.model.changes_root().map(str::to_string) else {
-            let hint = "This workspace has no checkout Repos lists: open one from Repos or ⌘P.";
-            return self.changes_list(vec![muted(hint.into()).into_any_element()]);
+            let open = ("changes-empty:open", "Open a repository", None);
+            return self.changes_list(vec![self.empty_section(ottospace_core::Section::Changes, None, &[open], cx)]);
         };
         let name = self.model.repo_names().find(|(_, path)| *path == root).map(|(name, _)| name.to_string());
         let pr = self.model.changes_pr().map(|pr| pr.number);

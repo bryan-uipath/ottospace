@@ -29,6 +29,8 @@ pub struct Reader {
     reads: Receiver<Vec<App>>,
     last: Option<u64>,
     open: bool,
+    /// Its folder was read: nothing listed before is no empty section.
+    seen: bool,
     calls: Sender<(PaneId, PathBuf, Ask)>,
     answers: Receiver<(PaneId, String)>,
     ready: BTreeSet<PaneId>,
@@ -68,6 +70,7 @@ impl Reader {
             reads,
             last: None,
             open: false,
+            seen: false,
             calls,
             answers,
             ready: BTreeSet::new(),
@@ -242,6 +245,7 @@ impl Workspace {
         // Read before the flag went off: dropped.
         if let Some(listed) = self.applets.reads.try_iter().last().filter(|_| dir.is_some()) {
             self.dispatch(Action::SetApplets { on: true, listed }, Origin::System, window, cx);
+            self.applets.seen = true;
             cx.notify();
         }
     }
@@ -292,10 +296,9 @@ impl Workspace {
     /// The Apps section: a row each in a well, a broken one saying why in its hover.
     pub(crate) fn render_applets_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let apps = &self.model.applets.listed;
-        let empty = apps.is_empty().then(|| {
-            let hint = "No apps yet. + makes one from a sentence.";
-            div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(hint)
-        });
+        let typing = matches!(self.model.mark_input, Some(MarkInput::Applet { .. }));
+        let empty = (apps.is_empty() && self.applets.seen && !typing)
+            .then(|| self.empty_section(Section::Apps, None, &[("applets-empty:add", "New app", None)], cx));
         let row = |at: usize| {
             self.virtual_row(Some(at), Some(Mark::Applet(at)), crate::ROW, cx, move |this, cx| {
                 let app = &this.model.applets.listed[at];
@@ -315,7 +318,7 @@ impl Workspace {
         };
         let rows = (0..apps.len()).map(row).collect();
         let list = div().id("applets").flex_1().flex().flex_col().p_2().overflow_y_scroll();
-        let typing = matches!(self.model.mark_input, Some(MarkInput::Applet { .. })).then(|| {
+        let typing = typing.then(|| {
             let field = self.render_field_of("applet", "What should it do?", cx);
             let line =
                 div().flex_none().mt_2().mx_2().px_2().py_0p5().rounded_md().border_1().border_color(rgb(theme::MARK));

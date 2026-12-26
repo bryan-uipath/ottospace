@@ -142,6 +142,34 @@ pub(crate) fn button(id: impl Into<ElementId>, kind: Button, state: State) -> St
     d.when(state == State::Focus, |d| d.child(ring(0., radius)))
 }
 
+/// A panel with nothing in it: its icon, `says` (a few words, never a sentence), then its adds
+/// (`empty_add`), in the middle of the room it has.
+pub(crate) fn empty(icon: &'static str, says: Option<SharedString>, adds: Vec<AnyElement>) -> Div {
+    let icon = svg().path(icon).size(px(theme::ICON_LG)).text_color(rgb(theme::BORDER_STRONG));
+    div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(theme::SPACE_3))
+        .py(px(theme::SPACE_4))
+        .child(icon)
+        .children(says.map(|says| div().text_size(px(theme::TEXT_ROW)).text_color(rgb(theme::MUTED)).child(says)))
+        .children(adds)
+}
+
+/// An empty panel's add: its `hero`, a large primary button; else a ghost one under it.
+pub(crate) fn empty_add(id: impl Into<ElementId>, label: &'static str, hero: bool, state: State) -> Stateful<Div> {
+    if !hero {
+        return button(id, Button::Ghost(Face::Label(label.into())), state);
+    }
+    button(id, Button::Primary(label.into()), state)
+        .h(px(theme::CONTROL_LG))
+        .px(px(theme::SPACE_3))
+        .text_size(px(theme::TEXT_ROW))
+}
+
 /// A pill's kind: a key cap, lit while held (`small`: beside text of its size), or the status
 /// bar's mode in the mode's accent (`ModeAway`: outlined, its pane without the keyboard).
 pub(crate) enum Pill {

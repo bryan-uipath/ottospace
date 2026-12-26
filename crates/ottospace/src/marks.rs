@@ -488,9 +488,13 @@ impl Workspace {
     pub(crate) fn render_marks(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let input = self.model.mark_input.as_ref();
         let rows = self.model.mark_rows();
-        let empty = rows.is_empty().then(|| {
-            let hint = "No marks. Mark Pane (Pane menu) marks the focused pane, Mark Tab (View menu) the tab on show.";
-            div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(hint)
+        // No pane to mark: words alone.
+        let empty = rows.is_empty().then(|| match self.model.mark_refusal(MarkOf::Pane(None)) {
+            None => {
+                let add = ("marks-empty:add", "Mark this pane", Some("A key goes back to it from anywhere"));
+                self.empty_section(ottospace_core::Section::Marks, None, &[add], cx)
+            }
+            Some(_) => self.empty_section(ottospace_core::Section::Marks, Some("No marks"), &[], cx),
         });
         let hint = (!rows.is_empty()).then(|| {
             let hint = "⌘' then its letter · ⌘⌥1…9";

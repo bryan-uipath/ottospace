@@ -28,6 +28,8 @@ pub struct Reader {
     shown: Arc<AtomicBool>,
     last: Option<u64>,
     open: bool,
+    /// A read came: nothing listed before is no empty section.
+    seen: bool,
     /// The tokens of the session History's look shows, tallied on a thread of its own.
     tally: Option<Tally>,
 }
@@ -113,7 +115,17 @@ impl Reader {
     pub fn new() -> Self {
         let shown = Arc::new(AtomicBool::new(false));
         let dirs = config::session_dirs();
-        Self { on: dirs.is_some(), dirs, asks: None, reads: None, shown, last: None, open: false, tally: None }
+        Self {
+            on: dirs.is_some(),
+            dirs,
+            asks: None,
+            reads: None,
+            shown,
+            last: None,
+            open: false,
+            seen: false,
+            tally: None,
+        }
     }
 
     /// Asks for a read, starting the thread the first time.
@@ -186,6 +198,7 @@ impl Workspace {
         let reads: Vec<Vec<Found>> = self.history.reads.iter().flat_map(|reads| reads.try_iter()).collect();
         if let Some(listed) = reads.into_iter().last() {
             self.dispatch(Action::SetHistory { on, listed }, Origin::System, window, cx);
+            self.history.seen = true;
             cx.notify();
         }
         self.tick_history_tally(window, cx);
@@ -211,10 +224,8 @@ impl Workspace {
     /// (else its repository) and how long ago. The rest is in its hover card, as Elsewhere's.
     pub(crate) fn render_history_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.model.history_rows();
-        let empty = rows.is_empty().then(|| {
-            let hint = "No sessions yet: Claude Code and Codex sessions in your listed repositories show here.";
-            div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(hint)
-        });
+        let empty = (rows.is_empty() && self.history.seen)
+            .then(|| self.empty_section(Section::History, Some("No sessions yet"), &[], cx));
         let drawn = rows.into_iter().enumerate().map(|(at, row)| {
             // As Elsewhere's: amber while it needs you, lit while it works.
             let color = match (row.waits_for, row.active) {

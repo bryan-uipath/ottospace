@@ -36505,7 +36505,6 @@ fn the_projects_section_with_nothing_in_it_makes_a_first_project() {
     otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
     let first = otto.control("projects-empty:project");
     otto.control("projects-empty:idea");
-    otto.control("projects-empty:folder");
     // A client's click types no name.
     otto.click(at(first, 0.5, 0.5), 1);
     assert!(otto.drawn()["state"]["mark_input"].is_null());
@@ -38210,7 +38209,7 @@ done
     assert!(brief.contains("apps/made-up-page/index.html: input#b"), "{brief}");
 }
 
-/// The Machines section (`workers` flag): a tool at the left rail's foot, its two headings; off,
+/// The Machines section (`workers` flag): a tool at the left rail's foot, its one add and the networks; off,
 /// neither its cell nor the section.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -38220,8 +38219,8 @@ fn the_machines_section_shows_with_the_workers_flag_alone() {
     assert!(cell[0] < 56. && cell[1] > tasks[1], "at the left rail's foot: {cell:?}");
     otto.user_click(at(cell, 0.5, 0.5));
     assert_eq!(otto.drawn()["state"]["sidebar"], "machines");
-    for heading in ["machines:workers", "machines:networks"] {
-        assert!(otto.control_opt(heading).is_some(), "{heading} drawn");
+    for control in ["machines:add", "machines:networks"] {
+        assert!(otto.control_opt(control).is_some(), "{control} drawn");
     }
     otto.user_click(at(otto.control("rail:machines"), 0.5, 0.5));
     assert_eq!(otto.drawn()["state"]["sidebar"], Value::Null, "again: hidden");

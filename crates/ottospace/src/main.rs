@@ -119,6 +119,7 @@ mod drawer_rail;
 mod ear;
 mod editing;
 mod editor;
+mod empty_section;
 mod event_log;
 mod evidence;
 mod explorer_pane;
@@ -10088,19 +10089,10 @@ impl Workspace {
             }
             rows.extend(well(group, 4.));
         }
-        // Nothing listed: say so, with the button that files a task.
+        // Nothing listed: the button that files a task.
         let empty = rows.is_empty().then(|| {
-            let title = if self.model.tasks.list.is_empty() { "No tasks yet" } else { "Nothing in the inbox" };
-            let plus = svg().path("icons/plus.svg").size(px(14.)).text_color(rgb(theme::TEXT));
-            let new = list_button("task-new", false)
-                .py_1p5()
-                .child(plus)
-                .child(div().flex_1().child("New task"))
-                .child(div().text_xs().text_color(rgb(theme::MUTED)).child("⌘N"))
-                .relative()
-                .child(self.controls.mark_key("task-new", Some(Shortcut::Drawn)))
-                .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx)));
-            div().flex().flex_col().gap_2().child(div().px_2().pt_1().text_sm().child(title)).child(new)
+            let says = (!self.model.tasks.list.is_empty()).then_some("Nothing in the inbox");
+            self.empty_section(Section::Tasks, says, &[("task-new", "New task", None)], cx)
         });
         let notice = self.task_offer().map(|notice| {
             self.undo_line("task-undo", notice.moved.title())
@@ -10462,37 +10454,12 @@ impl Workspace {
         }
         // Opt-in: none until the user adds one, by the + here or in the header, or by a drop.
         let empty = self.model.repos.is_empty().then(|| match self.model.repo_dirs.fixed {
-            true => div()
-                .px_2()
-                .text_xs()
-                .text_color(rgb(theme::MUTED))
-                .child("No repositories in the folders OTTOSPACE_REPOS names.")
-                .into_any_element(),
-            false => div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                // The +'s two items, each a row: no menu to open first.
-                .children(
-                    [
-                        ("add", "Add a local folder…", Action::RepoPickFolder),
-                        ("clone", "Clone from GitHub…", Action::CloneOpen),
-                    ]
-                    .map(|(id, label, action)| {
-                        list_row(SharedString::from(format!("repos-empty-{id}")), false)
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(svg().path("icons/plus.svg").size(px(12.)).text_color(rgb(theme::PRIMARY)))
-                            .child(label)
-                            .child(self.controls.mark(format!("repos-empty:{id}")))
-                            .on_click(
-                                cx.listener(move |this, _, window, cx| this.row_menu_act(action.clone(), window, cx)),
-                            )
-                    }),
-                )
-                .child(div().px_2().text_xs().text_color(rgb(theme::MUTED)).child("Or drop its folder here."))
-                .into_any_element(),
+            // The folders `OTTOSPACE_REPOS` names: none to add.
+            true => self.empty_section(Section::Repos, Some("No repositories"), &[], cx),
+            false => {
+                let add = ("repos-empty:add", "Add a local folder…", Some("Or drop its folder here"));
+                self.empty_section(Section::Repos, None, &[add, ("repos-empty:clone", "Clone from GitHub…", None)], cx)
+            }
         });
         let list = div()
             .id("repos")

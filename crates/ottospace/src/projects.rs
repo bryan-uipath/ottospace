@@ -18,7 +18,7 @@ use ottospace_core::list::ListRow;
 use ottospace_core::marks::MarkInput;
 use ottospace_core::model::shelve::ARCHIVES;
 use ottospace_core::note_front::{self, Front, Near, To};
-use ottospace_core::projects::{self, Add, FOLDERS, File, Group, MAX_ENTRIES, MAX_NOTE_BYTES, MAX_PROJECTS, Project};
+use ottospace_core::projects::{self, FOLDERS, File, Group, MAX_ENTRIES, MAX_NOTE_BYTES, MAX_PROJECTS, Project};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::tasks::{Group as State, TaskId};
 use ottospace_core::{Action, Origin, Section, theme};
@@ -69,6 +69,8 @@ pub struct Reader {
     tasks: bool,
     /// The folder the list is of: another one empties it.
     dir: Option<PathBuf>,
+    /// That folder was read: nothing listed before is no empty section.
+    seen: bool,
     /// Why the last read found no notes, for the section to say.
     trouble: Option<String>,
 }
@@ -98,7 +100,17 @@ impl Reader {
                 ottospace_mac::wake::post();
             }
         });
-        Self { asks, reads, last: None, open: false, folders: Vec::new(), tasks: false, dir: None, trouble: None }
+        Self {
+            asks,
+            reads,
+            last: None,
+            open: false,
+            folders: Vec::new(),
+            tasks: false,
+            dir: None,
+            seen: false,
+            trouble: None,
+        }
     }
 }
 
@@ -115,6 +127,7 @@ impl Workspace {
             let none = Action::SetNotesFiles { resources: Vec::new(), files: BTreeMap::new() };
             self.dispatch(none, Origin::System, window, cx);
             (self.projects.last, self.projects.dir, self.projects.trouble) = (None, dir.clone(), None);
+            self.projects.seen = false;
         }
         // The week's focus editor and the new-task box list the projects too.
         let open = self.model.sidebar() == Some(Section::Projects)
@@ -139,7 +152,7 @@ impl Workspace {
                 Ok(found) => (found, None),
                 Err(why) => (Found::default(), Some(why)),
             };
-            self.projects.trouble = trouble;
+            (self.projects.trouble, self.projects.seen) = (trouble, true);
             self.dispatch(Action::SetProjects { on: true, listed, areas, ideas }, Origin::System, window, cx);
             self.dispatch(Action::SetNotesFiles { resources, files }, Origin::System, window, cx);
             cx.notify();
@@ -336,32 +349,10 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The section with nothing in it: what it is for, and each way to start.
+    /// The section with nothing in it. A notes folder of the user's own: the header's +.
     fn projects_empty(&self, cx: &mut Context<Self>) -> AnyElement {
-        let say = |text: &'static str| div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(text);
-        let rows = [
-            ("project", "New project", None, Add::Project),
-            ("idea", "Jot an idea", Some("⌘⇧I"), Add::Idea),
-            ("folder", "Use my notes folder…", None, Add::Folder),
-        ];
-        let row = |(id, label, key, add): (&'static str, &'static str, Option<&'static str>, Add)| {
-            sidebar_row(SharedString::from(format!("projects-empty-{id}")), false)
-                .child(gpui::svg().path("icons/plus.svg").size(px(12.)).flex_none().text_color(rgb(theme::PRIMARY)))
-                .child(div().flex_1().child(label))
-                .children(key.map(row_meta))
-                .child(self.controls.mark(format!("projects-empty:{id}")))
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.row_menu_act(Action::ProjectAdd { add }, window, cx)),
-                )
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(say("A project keeps a note and its tasks together. An area is one with no end.").pb_1())
-            .children(rows.map(row))
-            .child(say("Each is a folder of Markdown on this Mac, yours to edit anywhere.").pt_1())
-            .into_any_element()
+        let project = ("projects-empty:project", "New project", Some("A note and its tasks, kept together"));
+        self.empty_section(Section::Projects, None, &[project, ("projects-empty:idea", "Jot an idea", None)], cx)
     }
 
     /// The new project's or area's name as it is typed, over the list.
@@ -400,7 +391,7 @@ impl Workspace {
             Some(why) => {
                 Some(div().px_2().text_xs().text_color(rgb(theme::ERROR)).child(why.clone()).into_any_element())
             }
-            None => (headings.is_empty() && typed.is_none()).then(|| self.projects_empty(cx)),
+            None => (headings.is_empty() && typed.is_none() && self.projects.seen).then(|| self.projects_empty(cx)),
         };
         let carried = self.model.reorder().filter(|_| cx.has_active_drag()).and_then(|reorder| match &reorder.item {
             ReorderItem::Project { path } => Some((path.clone(), reorder.to)),

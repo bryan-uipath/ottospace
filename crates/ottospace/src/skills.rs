@@ -28,6 +28,8 @@ pub struct Reader {
     reads: Receiver<Read>,
     last: Option<u64>,
     open: bool,
+    /// Its folders were read: nothing listed before is no empty section.
+    seen: bool,
     /// What the list is of: another home or workspace empties it.
     of: Option<Ask>,
 }
@@ -49,7 +51,7 @@ impl Reader {
                 ottospace_mac::wake::post();
             }
         });
-        Self { asks, reads, last: None, open: false, of: None }
+        Self { asks, reads, last: None, open: false, seen: false, of: None }
     }
 }
 
@@ -69,7 +71,7 @@ impl Workspace {
             };
             let set = Action::SetSkills { on: of.is_some(), dir, listed: kept };
             self.dispatch(set, Origin::System, window, cx);
-            (self.skills.last, self.skills.of) = (None, of.clone());
+            (self.skills.last, self.skills.of, self.skills.seen) = (None, of.clone(), false);
         }
         let open = self.model.sidebar() == Some(Section::Skills);
         let opened = open && !self.skills.open;
@@ -84,6 +86,7 @@ impl Workspace {
         for read in reads.into_iter().filter(|read| Some(&read.ask) == of.as_ref()) {
             let set = Action::SetSkills { on: true, dir: read.ask.1.as_ref().map(named), listed: read.listed };
             self.dispatch(set, Origin::System, window, cx);
+            self.skills.seen = true;
             cx.notify();
         }
     }
@@ -93,10 +96,8 @@ impl Workspace {
     /// A skill listed through a link is dimmed, a link icon on it; its hover says where it is.
     pub(crate) fn render_skills_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let skills = &self.model.skills.listed;
-        let empty = skills.is_empty().then(|| {
-            let hint = "No skills yet: each folder with a SKILL.md in ~/.claude/skills, ~/.codex/skills or ~/.agents/skills is one.";
-            div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(hint)
-        });
+        let empty = (skills.is_empty() && self.skills.seen)
+            .then(|| self.empty_section(Section::Skills, Some("No skills yet"), &[], cx));
         let home = std::rc::Rc::new(config::user_home());
         let (mut children, mut rows) = (Vec::new(), Vec::new());
         // `listed`: a row's place among list mode's rows, headings and unfolded skills.

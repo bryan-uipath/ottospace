@@ -234,8 +234,12 @@ pub const RADIUS_SM: f32 = 4.;
 pub const RADIUS_MD: f32 = 6.;
 /// A labelled button's height, and icon sizes, in points.
 pub const CONTROL: f32 = 22.;
+/// An empty panel's one add.
+pub const CONTROL_LG: f32 = 28.;
 pub const ICON_SM: f32 = 14.;
 pub const ICON: f32 = 20.;
+/// An empty panel's.
+pub const ICON_LG: f32 = 28.;
 
 /// A notice's level: its toast card's left edge and glyph; the card and its words are neutral. A
 /// meeting's is a warning's amber, told apart by its glyph.

@@ -474,9 +474,9 @@ impl Workspace {
         }
         children.extend(well(rows, 0.));
         let reach = self.workers.reach(&self.model.workers_reach);
-        // Every worker comes over SSH: none needs an address, so none missing is no fault.
+        // No worker, or each comes over SSH: none needs an address, so none missing is no fault (pairing says it).
         let workers = &self.model.workers;
-        if !reach.is_empty() || workers.is_empty() || workers.iter().any(|w| w.host.is_none()) {
+        if !reach.is_empty() || workers.iter().any(|w| w.host.is_none()) {
             children.push(div().px_2().pt_1().child(self.reach_line("machines:copy", &reach, cx)).into_any_element());
         }
         // An address it could not take (another program holds the port) is said, never shown as open.
@@ -847,36 +847,19 @@ impl Workspace {
                 }
             }
         }
-        // None paired: one card says what this is for, with Pair a worker…; else the heading's.
-        let idle = rows.is_empty();
-        let label = if idle { "Pair a worker…" } else { "Pair another…" };
-        let add = match idle {
-            true => ui::Button::Primary(label.into()),
-            false => ui::Button::Ghost(ui::Face::Label(label.into())),
-        };
-        let pair =
-            (self.model.pairing.is_none()).then(|| self.machines_button("machines:add", add, Action::MachinesPair, cx));
+        // None paired: Pair a worker… alone; else the heading's Pair another….
         let mut children = Vec::new();
-        match idle {
+        match rows.is_empty() {
+            true if self.model.pairing.is_some() => children.push(self.pairing_resume(cx)),
             true => {
-                children.push(self.machines_heading("machines:workers", "Workers", 0));
-                let card = div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(theme::SPACE_2))
-                    .p(px(theme::SPACE_3))
-                    .child(div().text_sm().child("Run tasks on another computer"))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(theme::MUTED))
-                            .child("Pair a Windows PC or Mac: its tasks run there, in folders it shares."),
-                    )
-                    .children(pair.map(|b| div().flex().child(b)))
-                    .children(self.model.pairing.is_some().then(|| self.pairing_resume(cx)));
-                children.push(ui::well(card).into_any_element());
+                let tip = "Its tasks run there, in the folders it shares";
+                let pair = [("machines:add", "Pair a worker…", Some(tip))];
+                children.push(self.empty_section(ottospace_core::Section::Machines, None, &pair, cx));
             }
             false => {
+                let another = ui::Button::Ghost(ui::Face::Label("Pair another…".into()));
+                let pair = (self.model.pairing.is_none())
+                    .then(|| self.machines_button("machines:add", another, Action::MachinesPair, cx));
                 let heading = div()
                     .flex()
                     .items_center()

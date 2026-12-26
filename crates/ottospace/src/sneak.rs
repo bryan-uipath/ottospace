@@ -19,7 +19,6 @@ use ottospace_core::hosts::Ask;
 use ottospace_core::list::ListRow;
 use ottospace_core::marks::Field;
 use ottospace_core::model::city_card::CardStep;
-use ottospace_core::projects::Add;
 use ottospace_core::skills::Scope;
 use ottospace_core::sneak::{Sneak, SneakKey, sneak_key};
 use ottospace_core::sneak_place;
@@ -513,25 +512,8 @@ impl Workspace {
                 self.pick_applet(window, cx);
                 None
             }
-            ("routines-empty", "add") => {
-                self.bar_add(ottospace_core::Section::Routines, window, cx);
-                None
-            }
-            ("projects-empty", what) => {
-                let add = match what {
-                    "project" => Add::Project,
-                    "idea" => Add::Idea,
-                    _ => Add::Folder,
-                };
-                self.row_menu_act(Action::ProjectAdd { add }, window, cx);
-                None
-            }
-            ("repos-empty", "add") => {
-                self.row_menu_act(Action::RepoPickFolder, window, cx);
-                None
-            }
-            ("repos-empty", "clone") => {
-                self.row_menu_act(Action::CloneOpen, window, cx);
+            (section, _) if section.ends_with("-empty") => {
+                self.empty_act(id, window, cx);
                 None
             }
             ("repo-remove", _) => {

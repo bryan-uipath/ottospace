@@ -45,6 +45,8 @@ pub struct Reader {
     open: bool,
     /// The folder the list is of: another one empties it.
     dir: Option<PathBuf>,
+    /// That folder was read: nothing listed before is no empty section.
+    seen: bool,
     /// `routines.json` was read and told to the core: once, at start.
     arms_told: bool,
     /// `routines.json` as ottospace last read or wrote it (None: no file). Another content is
@@ -90,6 +92,7 @@ impl Reader {
             last: None,
             open: false,
             dir: None,
+            seen: false,
             arms_told: false,
             written,
             changed,
@@ -116,7 +119,7 @@ impl Workspace {
         if dir != self.routines.dir || dir.is_some() != self.model.routines.on() {
             let set = Action::SetRoutines { dir: dir.as_ref().map(named), listed: Vec::new(), broken: Vec::new() };
             self.dispatch(set, Origin::System, window, cx);
-            (self.routines.last, self.routines.dir) = (None, dir.clone());
+            (self.routines.last, self.routines.dir, self.routines.seen) = (None, dir.clone(), false);
         }
         let shown = self.model.sidebar() == Some(Section::Routines);
         // A device following them reads them as the open section does.
@@ -151,6 +154,7 @@ impl Workspace {
         for read in reads {
             let set = Action::SetRoutines { dir: Some(named(&read.dir)), listed: read.listed, broken: read.broken };
             self.dispatch(set, Origin::System, window, cx);
+            self.routines.seen = true;
             if read.notes != self.model.routines.notes {
                 self.dispatch(Action::SetRoutineNotes { notes: read.notes }, Origin::System, window, cx);
             }
@@ -166,14 +170,8 @@ impl Workspace {
     pub(crate) fn render_routines_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let now = now_ms();
         let ordered = self.model.routines.ordered();
-        // None yet: one row, the header's + by another name.
-        let empty = (ordered.is_empty() && self.model.routines.dir.is_some()).then(|| {
-            let row = sidebar_row("routine-new", false).text_color(rgb(theme::MUTED));
-            row.child(div().flex_none().child("+"))
-                .child(div().flex_1().child("New routine"))
-                .child(self.controls.mark("routines-empty:add"))
-                .on_click(cx.listener(|this, _, window, cx| this.bar_add(Section::Routines, window, cx)))
-        });
+        let empty = (ordered.is_empty() && self.model.routines.dir.is_some() && self.routines.seen)
+            .then(|| self.empty_section(Section::Routines, None, &[("routines-empty:add", "New routine", None)], cx));
         let (mut children, mut rows) = (Vec::new(), Vec::new());
         let drawn = ordered.iter().map(|entry| match entry {
             Entry::Routine(routine) => Some(routine.name.clone()),
@@ -922,8 +920,8 @@ impl Workspace {
         let notes = self.model.routine_notes(&tabs.name);
         let missing = self.model.viewer(id).is_some_and(|view| view.read == ottospace_core::viewer::Read::Missing);
         let body = match (tabs.memory, notes) {
-            (true, None) => self.notes_none(tabs),
-            (true, Some(_)) if missing => self.notes_none(tabs),
+            (true, None) => notes_none(),
+            (true, Some(_)) if missing => notes_none(),
             (true, Some(notes)) => div()
                 .size_full()
                 .flex()
@@ -977,27 +975,12 @@ impl Workspace {
             .child("read-only · written by its runs")
             .into_any_element()
     }
+}
 
-    /// A routine's Memory tab before any run wrote notes: what they are, and where they will be.
-    fn notes_none(&self, tabs: &ottospace_core::viewer::RoutineTabs) -> gpui::AnyElement {
-        let said = format!(
-            "Each run reads $OTTO_MEMORY first and rewrites it at the end. The first run of {} writes them.",
-            tabs.name
-        );
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .px_6()
-            .text_color(rgb(theme::MUTED))
-            .child(div().text_base().text_color(rgb(theme::TEXT)).child("No notes yet"))
-            .child(div().text_sm().max_w(px(380.)).text_center().child(said))
-            .child(div().text_xs().child(tabs.notes.clone()))
-            .into_any_element()
-    }
+/// A routine's Memory tab before any run wrote notes.
+fn notes_none() -> gpui::AnyElement {
+    let none = ui::empty("icons/routines.svg", Some("No notes yet".into()), Vec::new());
+    div().size_full().flex().child(none).into_any_element()
 }
 
 /// A task to talk about routine run `task`: its notes' path, if last read a plain file (`notes_of`),
