@@ -17661,6 +17661,19 @@ fn a_calls_end_takes_back_the_offer_to_undo() {
     assert_eq!(run.m.undo_offer, None);
 }
 
+/// A client's refused ask leaves Zen as it is.
+#[test]
+fn seed_577_a_refused_action_leaves_zen_as_it_is() {
+    replay(&[
+        Action::Adopt { kind: Kind::File { path: "/w/app/src/main.rs".into() }, beside: Some(3), seen: None }
+            .sent_by(Origin::System),
+        Action::Zen.sent_by(Origin::User),
+        Action::NewTab.sent_by(Origin::System),
+        Action::ListenOpenPast { name: None }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
 #[test]
 fn seed_186_a_question_with_no_options_takes_no_keys_from_the_editor() {
     replay(&[
