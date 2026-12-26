@@ -3886,7 +3886,12 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ProjectOpen { path: g.project_path(), axis: g.axis() },
     |g| Action::ProjectLink { path: g.project_path(), at: g.rng.below(3) as usize, axis: g.axis() },
-    |g| Action::IdeaOpen { path: format!("/raw/ideas/{}.md", g.rng.below(3)), stamp: Some([1, 0, 1]) },
+    |g| Action::IdeaOpen {
+        path: format!("/raw/ideas/{}.md", g.rng.below(3)),
+        stamp: Some([1, 0, 1]),
+        axis: g.axis(),
+        workspace: g.rng.one_in(3).then(|| g.rng.pick(BOOK_UIDS).to_string()),
+    },
     |g| {
         use crate::projects::Add;
         Action::ProjectAdd { add: g.rng.pick(&[Add::Project, Add::Area, Add::Idea, Add::Folder]) }
@@ -4358,6 +4363,11 @@ macro_rules! ensure {
     };
 }
 
+/// ⌘I's page on `path`, right of the focused pane.
+fn idea_at(path: &str) -> Action {
+    Action::IdeaOpen { path: path.into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None }
+}
+
 /// The moves that may change the tab on show: selecting, cycling or closing a tab, a new tab,
 /// selecting, opening or hiding a space (a task's by its row, `TaskGo`, a conversation shown or
 /// started), the user's drag of a pane or a click into one, and what goes to a mark, a
@@ -4397,6 +4407,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::DoneUndo
             | Action::DoneBack { .. }
             | Action::WorkbookNew { .. }
+            | Action::IdeaOpen { workspace: Some(_), .. }
             // A moved ask's Send, and the task it filed: its conversation goes over to the target.
             | Action::AskTaskAnswer { .. }
             | Action::AskTaskFiled { .. }
@@ -8212,7 +8223,9 @@ impl Run {
         }
         // + makes at most one workbook, with a new empty tab on show in its space; it changes no
         // other, and no tab there was changes space (above).
-        if let Action::WorkbookNew { .. } = action {
+        // ⌘⌃I's is one too, an idea's page in that tab.
+        let idea = matches!(action, Action::IdeaOpen { workspace: Some(_), .. });
+        if idea || matches!(action, Action::WorkbookNew { .. }) {
             let books: Vec<String> = m.workbooks.list.iter().map(|book| format!("{book:?}")).collect();
             let new: Vec<&Workbook> =
                 m.workbooks.list.iter().filter(|book| !books_before.contains(&format!("{book:?}"))).collect();
@@ -8220,7 +8233,7 @@ impl Run {
             ensure!(kept && new.len() <= 1, "{origin:?}'s + changed a workbook there was, or made {}", new.len());
             for book in new {
                 ensure!(origin == Origin::User, "{origin:?}'s + made workbook {:?}", book.name);
-                let shown = *m.space() == Owner::Workbook { id: book.id } && m.layout.is_none();
+                let shown = *m.space() == Owner::Workbook { id: book.id } && (idea || m.layout.is_none());
                 ensure!(shown && !tabs_before.contains(&m.tabs[m.active].id), "+ did not show a new empty tab");
             }
         }
@@ -11930,10 +11943,10 @@ fn every_action_can_be_written_as_code() {
          PickItem::Terminal] }.sent_by(Origin::User)"
     );
     // A file's stamp and an input's range are arrays, not lists.
-    let idea = Action::IdeaOpen { path: "/a".into(), stamp: Some([1, 0, 1]) };
+    let idea = Action::IdeaOpen { path: "/a".into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None };
     assert_eq!(
         code(&idea.sent_by(Origin::User)),
-        "Action::IdeaOpen { path: \"/a\".into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User)"
+        "Action::IdeaOpen { path: \"/a\".into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None }.sent_by(Origin::User)"
     );
     // A viewer's lines are no `TabAt`, though their field is `at`.
     let lines = crate::viewer::Lines { first: 3, last: 9 };
@@ -12016,7 +12029,7 @@ fn random_actions_keep_the_model_sound_for_long() {
 fn idea_typed(text: &str, then: Envelope, refused: Envelope) {
     let input = crate::caret::Input::Paste { text: text.into() };
     replay(&[
-        Action::IdeaOpen { path: "/raw/ideas/1.md".into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        idea_at("/raw/ideas/1.md").sent_by(Origin::User),
         Action::ViewerInput { input, at: 1546 }.sent_by(Origin::User),
         then,
         refused,
@@ -12042,7 +12055,7 @@ fn an_idea_saved_at_its_time_is_due_no_more() {
 fn an_idea_typed_into_at_the_end_of_time_is_saved_once() {
     let input = crate::caret::Input::Type { text: "\n".into(), over: None, mark: false };
     replay(&[
-        Action::IdeaOpen { path: "/raw/ideas/2.md".into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        idea_at("/raw/ideas/2.md").sent_by(Origin::User),
         Action::Tick { now: u64::MAX }.sent_by(Origin::User),
         Action::ViewerInput { input, at: 1302 }.sent_by(Origin::User),
         Action::AskBarOpen.sent_by(Origin::System),
@@ -12094,7 +12107,7 @@ fn a_conflicts_diff_shows_its_viewers_tab() {
     let file = "/raw/ideas/1.md";
     replay(&[
         Action::Split { axis: Axis::Down, kind: Kind::Terminal }.sent_by(Origin::User),
-        Action::IdeaOpen { path: file.into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        idea_at(file).sent_by(Origin::User),
         Action::SpaceHide { index: None }.sent_by(Origin::User),
         Action::ViewerRecovered { file: file.into(), text: "x".into(), stamp: Some([0, 1, 0]) }.sent_by(Origin::User),
         Action::ViewerConflict { pane: 2, choice: crate::caret::Choice::Diff }.sent_by(Origin::User),
@@ -12107,7 +12120,7 @@ fn a_conflicts_diff_shows_its_viewers_tab() {
 fn an_unsaved_idea_closed_asks_about_its_text() {
     let file = "/raw/ideas/1.md";
     replay(&[
-        Action::IdeaOpen { path: file.into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        idea_at(file).sent_by(Origin::User),
         Action::ViewerRecovered { file: file.into(), text: "x".into(), stamp: Some([2, 1, 0]) }.sent_by(Origin::User),
         Action::Close { pane: None }.sent_by(Origin::User),
     ])
@@ -12154,7 +12167,7 @@ fn a_client_starts_no_agent() {
 fn a_comment_started_ends_the_typing_of_a_name() {
     let path = "/raw/ideas/0.md";
     replay(&[
-        Action::IdeaOpen { path: path.into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        idea_at(path).sent_by(Origin::User),
         Action::ViewerText { pane: 1, path: path.into(), file: path.into(), text: "a\nb\n".into(), stamp: None }
             .sent_by(Origin::User),
         Action::WorkbookEdit { workbook: 1 }.sent_by(Origin::User),
@@ -12258,7 +12271,7 @@ fn a_device_messages_no_cleaned_task() {
 #[test]
 fn a_viewer_of_no_text_leaves_the_text_another_types_in() {
     let path = "/raw/ideas/2.md";
-    let open = || Action::IdeaOpen { path: path.into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User);
+    let open = || idea_at(path).sent_by(Origin::User);
     replay(&[
         Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
         open(),
@@ -12613,7 +12626,7 @@ fn a_client_restores_no_tasks() {
 #[test]
 fn a_saved_idea_is_due_no_more() {
     replay(&[
-        Action::IdeaOpen { path: "/raw/ideas/0.md".into(), stamp: Some([1, 0, 1]) }.into(),
+        idea_at("/raw/ideas/0.md").into(),
         Action::ViewerInput { input: crate::caret::Input::Paste { text: "é".into() }, at: 2962 }.into(),
         Action::IdeasSave.sent_by(Origin::System),
         Action::RoutineArm { name: "routine-1".into(), on: true }.sent_by(Origin::System),
@@ -12657,7 +12670,7 @@ fn esc_in_the_sidebar_over_a_new_empty_tab_keeps_the_keyboard_on_show() {
 fn a_recovered_notes_close_asks_about_its_text() {
     let file = "/raw/ideas/0.md";
     replay(&[
-        Action::IdeaOpen { path: file.into(), stamp: Some([1, 0, 1]) }.into(),
+        idea_at(file).into(),
         Action::ViewerRecovered { file: file.into(), text: "x".into(), stamp: None }.sent_by(Origin::System),
         Action::Close { pane: None }.into(),
     ])

@@ -1103,7 +1103,7 @@ actions!(
 actions!(ottospace, [Cut, SelectAll, Undo, Redo]);
 actions!(ottospace, [CopySelection, PasteText, VisualMode, ListMode, SneakMode, NewTask, NextTask]);
 // The quick note box.
-actions!(ottospace, [QuickNote, NewIdea, NewProject]);
+actions!(ottospace, [QuickNote, NewIdea, NewIdeaBelow, NewIdeaWorkspace, NewProject]);
 // Marks: mark the focused pane or the tab on show, and the jump prefix.
 actions!(ottospace, [MarkPane, MarkTab, MarkJump]);
 // The repository of the focused pane's folder, to the Repos list.
@@ -1216,7 +1216,9 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-n", NewTask, None),
         KeyBinding::new("cmd-j", NextTask, None),
         KeyBinding::new("cmd-shift-n", QuickNote, None),
-        KeyBinding::new("cmd-shift-i", NewIdea, None),
+        KeyBinding::new("cmd-i", NewIdea, None),
+        KeyBinding::new("cmd-shift-i", NewIdeaBelow, None),
+        KeyBinding::new("cmd-ctrl-i", NewIdeaWorkspace, None),
         KeyBinding::new("cmd-l", TalkFocus, None),
         KeyBinding::new("cmd-shift-r", TalkToggle, None),
         KeyBinding::new("cmd-alt-r", TalkWide, None),
@@ -3362,7 +3364,7 @@ impl Workspace {
                 // answered); a file not written leaves them as the settings are.
                 Effect::PickRepoFolder => self.pick_repo(window, cx),
                 Effect::PickNotesFolder => self.pick_notes(window, cx),
-                Effect::IdeaNew => self.new_idea(window, cx),
+                Effect::IdeaNew => self.new_idea(Axis::Right, None, window, cx),
                 Effect::ProjectMake { area, name, title } => self.make_project(*area, name, title, window, cx),
                 Effect::NoteArchive { path } => self.note_archive(path, window, cx),
                 Effect::NoteBack { from, to } => self.note_back(from, to),
@@ -13215,8 +13217,12 @@ impl Workspace {
                 let open = Action::QuickOpen { now: now_ms(), word, transcript };
                 drop(this.dispatch(open, this.input, window, cx))
             }))
-            // ⌘⇧I: a page for an idea.
-            .on_action(cx.listener(|this, _: &NewIdea, window, cx| this.new_idea(window, cx)))
+            // ⌘I, ⌘⇧I, ⌘⌃I: a page for an idea.
+            .on_action(cx.listener(|this, _: &NewIdea, window, cx| this.new_idea(Axis::Right, None, window, cx)))
+            .on_action(cx.listener(|this, _: &NewIdeaBelow, window, cx| this.new_idea(Axis::Down, None, window, cx)))
+            .on_action(cx.listener(|this, _: &NewIdeaWorkspace, window, cx| {
+                this.new_idea(Axis::Right, Some(marks::new_uid()), window, cx)
+            }))
             // Tasks ▸ New Project and the palette.
             .on_action(cx.listener(|this, _: &NewProject, window, cx| {
                 this.row_menu_act(Action::ProjectAdd { add: ottospace_core::projects::Add::Project }, window, cx)

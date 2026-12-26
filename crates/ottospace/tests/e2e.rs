@@ -36652,7 +36652,7 @@ fn the_projects_section_with_nothing_in_it_makes_a_first_project() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// ⌘⇧I: words typed right after it land on a page of the notes, saved with no ⌘S, and listed.
+/// ⌘I: words typed right after it land on a page of the notes, saved with no ⌘S, and listed.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn an_idea_is_typed_at_once_saves_itself_and_is_listed() {
@@ -36668,10 +36668,10 @@ fn an_idea_is_typed_at_once_saves_itself_and_is_listed() {
     };
     let panes = |reply: &Value| reply["state"]["panes"].as_array().unwrap().len();
     // A client makes none.
-    otto.raw(&json!({"cmd": "key", "keys": "cmd-shift-i"}).to_string());
-    assert!(files().is_empty(), "a client's ⌘⇧I");
+    otto.raw(&json!({"cmd": "key", "keys": "cmd-i"}).to_string());
+    assert!(files().is_empty(), "a client's ⌘I");
     // The first letter comes a frame after the key, before the file is read or not: it lands on the page.
-    otto.user_key("cmd-shift-i");
+    otto.user_key("cmd-i");
     let reply = otto.user_key("c i t y");
     assert_eq!(panes(&reply), 2, "{}", reply["state"]);
     otto.wait_for("the idea saved", |_| (files() == ["city"]).then_some(()));
@@ -36683,7 +36683,7 @@ fn an_idea_is_typed_at_once_saves_itself_and_is_listed() {
     assert_eq!((panes(&reply), &reply["state"]["confirm"]), (1, &Value::Null));
     otto.wait_for("the last letter saved", |_| (files() == ["city\nbigs"]).then_some(()));
     // One with no words is not kept.
-    otto.user_key("cmd-shift-i");
+    otto.user_key("cmd-i");
     assert_eq!(panes(&otto.user_key("cmd-w")), 1);
     otto.wait_for("the empty one gone", |_| (files().len() == 1).then_some(()));
     // Listed under Ideas; a click opens it to write on.
@@ -36703,6 +36703,27 @@ fn an_idea_is_typed_at_once_saves_itself_and_is_listed() {
     otto.wait_for("the quit", |_| (files() == ["a bcity\nbigs"]).then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// ⌘⌃I: the page is alone in a new workspace, typed into at once; the workspace it came from keeps its pane.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_idea_opens_alone_in_a_new_workspace() {
+    let notes = support::temp(&format!("ottospace-e2e-idea-space-{}", std::process::id()));
+    std::fs::create_dir_all(&notes).unwrap();
+    let settings = json!({"notes_dir": notes, "repos": [], "restore_layout": false, "sessions": false});
+    let home = user_folder("idea-space", &settings.to_string());
+    let otto = Otto::launch_with("idea-space", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let before = otto.call(json!({"cmd": "split"}))["state"].clone();
+    otto.user_key("cmd-ctrl-i");
+    let state = otto.user_key("f r e s h")["state"].clone();
+    assert_ne!(state["active"], before["active"]);
+    assert_eq!((&state["layout"]["leaf"], state["panes"].as_array().map(Vec::len)), (&state["focused"], Some(2)));
+    otto.wait_for("its words saved", |_| {
+        let entries = std::fs::read_dir(notes.join("raw/ideas")).ok()?.flatten();
+        let texts: Vec<String> = entries.filter_map(|entry| std::fs::read_to_string(entry.path()).ok()).collect();
+        (texts == ["fresh"]).then_some(())
+    });
 }
 
 #[test]

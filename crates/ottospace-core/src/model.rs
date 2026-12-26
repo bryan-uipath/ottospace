@@ -3702,11 +3702,14 @@ pub enum Action {
         at: usize,
         axis: Axis,
     },
-    /// ⌘⇧I: a page beside the focused pane on `path`, the empty file just made for an idea (its real
-    /// path, its `stamp`): typed into at once, and saved as it is typed. Only the user's.
+    /// ⌘I, ⌘⇧I: a page `axis` of the focused pane on `path`, the empty file just made for an idea (its real
+    /// path, its `stamp`): typed into at once, and saved as it is typed. `workspace` (⌘⌃I): alone in a new
+    /// workspace of this uid (`WorkbookNew`). Only the user's.
     IdeaOpen {
         path: String,
         stamp: crate::caret::Stamp,
+        axis: Axis,
+        workspace: Option<String>,
     },
     /// The Projects section's + (`projects::Add`), or New Project. Only the user's.
     ProjectAdd {
@@ -6426,7 +6429,7 @@ pub enum Effect {
     IdeaDrop {
         file: String,
     },
-    /// ⌘⇧I's page, from the section's +.
+    /// ⌘I's page, from the section's +.
     IdeaNew,
     /// The user's choice of another notes folder: the system's picker, then `notes_dir`.
     PickNotesFolder,
@@ -9762,6 +9765,7 @@ impl Model {
             | Action::SpaceHideAsked { .. }
             | Action::SpaceOpen { .. }
             | Action::WorkbookNew { .. }
+            | Action::IdeaOpen { workspace: Some(_), .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::MarkGo { .. }
@@ -10252,6 +10256,7 @@ impl Model {
                 | Action::MovePane { .. }
                 | Action::DropPane { .. }
                 | Action::Enter { .. }
+                | Action::IdeaOpen { .. }
                 | Action::NewTab
                 | Action::NewEmptyTab
                 | Action::EditSettings { .. }
@@ -12645,7 +12650,9 @@ impl Model {
             Action::ThemesListed { themes } => self.themes_listed(themes),
             Action::SystemLook { light } => self.system_look(light, effects),
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
-            Action::WorkbookNew { uid } => self.workbook_make(uid, effects),
+            Action::WorkbookNew { uid } => {
+                self.workbook_make(uid, effects);
+            }
             Action::WorkbookEdit { workbook } => self.workbook_edit(workbook),
             Action::TabEdit { tab } => self.tab_edit(tab),
             Action::TaskRename { id } => self.task_rename_edit(id),
@@ -13221,7 +13228,7 @@ impl Model {
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
             Action::IdeasSave => self.ideas_now(),
             Action::ProjectLink { path, at, axis } => self.project_link(&path, at, axis, effects),
-            Action::IdeaOpen { path, stamp } => self.idea_open(path, stamp, effects),
+            Action::IdeaOpen { path, stamp, axis, workspace } => self.idea_open(path, stamp, axis, workspace, effects),
             Action::ProjectAdd { add } => self.project_add(add, effects),
             Action::ProjectMade { area, project, stamp } => self.project_made(area, project, stamp, effects),
             Action::NoteArchived { from, to } => self.note_archived(from, to),
@@ -20365,7 +20372,7 @@ mod tests {
             Action::RoutineVerdict { task: 1, text: None, report: None },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
             Action::ProjectOpen { path: "/p/a".into(), axis: Axis::Right },
-            Action::IdeaOpen { path: "/p/raw/ideas/a.md".into(), stamp: None },
+            Action::IdeaOpen { path: "/p/raw/ideas/a.md".into(), stamp: None, axis: Axis::Right, workspace: None },
             Action::ProjectLink { path: "/p/a".into(), at: 0, axis: Axis::Right },
             Action::ProjectAdd { add: crate::projects::Add::Project },
             Action::NoteArchived { from: "/p/a".into(), to: "/p/archives/a".into() },
