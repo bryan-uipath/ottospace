@@ -375,7 +375,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    or key on any of them is refused.
 6. **Cancel, Stop.** A task waiting under Later that never started has **Cancel** beside ✓ Done in its
    header, on its row's hover and in its row's right click (Cancel task): off the list, nothing
-   started, a time to start dropped with it; Undo at the top of Tasks for 6 seconds, `u` in list mode after. A
+   started, at its time neither (undone before it, it does); Undo at the top of Tasks for 6 seconds, `u` in list mode after. A
    running task's right click has Stop agent: its agent stops, the task stays.
    **Dismissing.** A dismissed task leaves the top row and the drawer (the drawer shows
    nothing, not another conversation); its tabs go to the workspace selected last. Dismissing a task whose agent
