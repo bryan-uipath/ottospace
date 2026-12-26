@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
 
 use gpui::{
     AnyElement, App, Bounds, Context, MouseButton, SharedString, UniformListScrollHandle, Window, div, img, point,
@@ -120,13 +121,20 @@ struct Pinned {
     app: String,
     path: Option<PathBuf>,
     icon: Option<Arc<gpui::Image>>,
+    /// Looked for: until then no path does not mean it is missing.
+    read: bool,
 }
 
 impl Pinned {
+    fn unread(app: &str) -> Pinned {
+        Pinned { app: app.into(), path: None, icon: None, read: false }
+    }
+
+    /// Slow (macOS's icon service): not for the main thread. Its AppKit calls are safe off it.
     fn read(app: &str) -> Pinned {
         let path = apps::installed(app);
         let png = path.as_ref().and_then(|path| icon::png_of_app(path, 2 * APP_ICON as u8));
-        Pinned { app: app.into(), path, icon: png.map(crate::collect::png_image) }
+        Pinned { app: app.into(), path, icon: png.map(crate::collect::png_image), read: true }
     }
 
     /// `Slack`, also when named by its bundle id.
@@ -136,12 +144,45 @@ impl Pinned {
     }
 
     fn says(&self) -> SharedString {
-        if self.path.is_some() {
+        if !self.read {
+            self.name().into()
+        } else if self.path.is_some() {
             format!("{} · right-click for its layout", self.name()).into()
         } else {
             format!("{}: not found on this Mac. Click to unpin", self.app).into()
         }
     }
+}
+
+/// The last read of the pinned apps, on a thread of its own. A new one drops the one before.
+#[derive(Default)]
+struct PinRead(Option<Receiver<Vec<Pinned>>>);
+
+impl PinRead {
+    fn start(&mut self, named: Vec<String>, read: impl Fn(&str) -> Pinned + Send + 'static) {
+        let (done, reads) = channel();
+        self.0 = Some(reads);
+        std::thread::spawn(move || {
+            if done.send(named.iter().map(|app| read(app)).collect()).is_ok() {
+                ottospace_mac::wake::post();
+            }
+        });
+    }
+
+    /// What it read, once done; dropped if the pins are no longer `named`.
+    fn take(&mut self, named: &[String]) -> Option<Vec<Pinned>> {
+        let apps = self.0.as_ref()?.try_recv().ok()?;
+        self.0 = None;
+        apps.iter().map(|app| &app.app).eq(named).then_some(apps)
+    }
+}
+
+/// The pins to show until they are read: those of `had` that were found, the rest unread (a missing
+/// one may be installed since).
+fn until_read(had: Vec<Pinned>, named: &[String]) -> Vec<Pinned> {
+    let mut had: Vec<_> = had.into_iter().filter(|app| app.path.is_some()).collect();
+    let kept = |app: &String| had.iter().position(|pin| pin.app == *app).map(|at| had.swap_remove(at));
+    named.iter().map(kept).zip(named).map(|(pin, app)| pin.unwrap_or_else(|| Pinned::unread(app))).collect()
 }
 
 /// A click in the grid: an app to open, or to pin or unpin.
@@ -191,6 +232,9 @@ pub(crate) struct SideRail {
     beside: bool,
     /// The pinned apps, read as the rail comes out.
     apps: Vec<Pinned>,
+    pin_read: PinRead,
+    /// A press on one not read yet: carried out once it is.
+    waits: Option<Press>,
     /// It was out at the last tick.
     was_out: bool,
     /// The cell under the pointer.
@@ -248,6 +292,7 @@ impl Workspace {
             let rail = &mut self.side_rail;
             (rail.held, rail.released, rail.moves, rail.hovered, rail.share) = (None, None, false, None, 0.);
             rail.pressed.clear();
+            rail.waits = None;
             rail.chosen.clear();
             rail.surge = None;
         }
@@ -291,21 +336,39 @@ impl Workspace {
     }
 
     /// The pinned apps with their icons: read as the rail comes out (an app may be installed since), or
-    /// as the settings change while it is.
+    /// as the settings change while it is. Shown at once with what is known.
     fn side_rail_apps_seen(&mut self, cx: &mut Context<Self>) {
         let out = self.model.side_rail().is_some_and(|rail| rail.out);
         let came = out && !self.side_rail.was_out;
         self.side_rail.was_out = out;
         let named = self.model.side_rail_apps();
+        if let Some(apps) = self.side_rail.pin_read.take(named) {
+            self.side_rail.apps = apps;
+            let waited = self.side_rail.waits.take();
+            self.side_rail.pressed.extend(waited);
+            self.side_rail.drawn.clear();
+            cx.notify();
+        }
         let other = !self.side_rail.apps.iter().map(|app| &app.app).eq(named);
         if came || out && other {
-            self.side_rail.apps = named.iter().map(|app| Pinned::read(app)).collect();
+            if other {
+                // Its place in the list may be another app's now.
+                self.side_rail.waits = None;
+            }
+            self.side_rail.apps = until_read(std::mem::take(&mut self.side_rail.apps), named);
+            self.side_rail.pin_read.start(named.to_vec(), Pinned::read);
             self.side_rail.drawn.clear();
             cx.notify();
         }
     }
 
     fn side_rail_press(&mut self, press: Press, window: &Window, cx: &mut Context<Self>) {
+        if let Press::App(at) | Press::Menu(at) = press
+            && self.side_rail.apps.get(at).is_some_and(|app| !app.read)
+        {
+            self.side_rail.waits = Some(press);
+            return;
+        }
         match press {
             Press::App(at) => {
                 // As drawn: the settings may name others by now.
@@ -1154,5 +1217,72 @@ impl Workspace {
         if let Some(main) = main {
             self.dispatch(Action::SideRail(Act::Drop { x, y, window: main }), Origin::User, window, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| name.to_string()).collect()
+    }
+
+    fn found(app: &str) -> Pinned {
+        Pinned { path: Some(format!("/Apps/{app}.app").into()), read: true, ..Pinned::unread(app) }
+    }
+
+    /// Asks until the read is done, as the tick does.
+    fn taken(read: &mut PinRead, named: &[String]) -> Option<Vec<Pinned>> {
+        for _ in 0..500 {
+            let apps = read.take(named);
+            if apps.is_some() || read.0.is_none() {
+                return apps;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("never read")
+    }
+
+    #[test]
+    fn a_slow_icon_read_holds_no_caller() {
+        // The read ends only when told to: a caller that waited for it would never get here.
+        let (go, held) = channel::<()>();
+        let (mut read, pins) = (PinRead::default(), names(&["Mail"]));
+        read.start(pins.clone(), move |app| {
+            held.recv().ok();
+            found(app)
+        });
+        assert!(read.take(&pins).is_none(), "not read yet");
+        go.send(()).unwrap();
+        let apps = taken(&mut read, &pins).expect("read");
+        assert_eq!(apps[0].path.as_deref(), Some(Path::new("/Apps/Mail.app")));
+    }
+
+    #[test]
+    fn a_late_read_of_old_pins_is_dropped() {
+        let (mut read, old, new) = (PinRead::default(), names(&["Mail"]), names(&["Notes"]));
+        // The pins changed with no new read (the rail is in).
+        read.start(old.clone(), found);
+        assert!(taken(&mut read, &new).is_none());
+        // And with one: the old one, done last, reaches nobody.
+        let (go, held) = channel::<()>();
+        read.start(old, move |app| {
+            held.recv().ok();
+            found(app)
+        });
+        read.start(new.clone(), found);
+        go.send(()).unwrap();
+        assert_eq!(taken(&mut read, &new).expect("read")[0].app, "Notes");
+    }
+
+    #[test]
+    fn until_read_a_found_app_keeps_its_place_and_a_missing_one_is_not_said_missing() {
+        let missing = Pinned { read: true, ..Pinned::unread("Gone") };
+        assert!(missing.says().contains("not found"));
+        let apps = until_read(vec![found("Mail"), missing], &names(&["Gone", "New", "Mail"]));
+        assert_eq!(apps.iter().map(|app| app.read).collect::<Vec<_>>(), [false, false, true]);
+        assert_eq!((apps[0].says().as_ref(), apps[2].app.as_str()), ("Gone", "Mail"));
     }
 }
