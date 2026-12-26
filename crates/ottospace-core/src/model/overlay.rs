@@ -15,7 +15,6 @@
 
 use super::zones::Target;
 use super::{Action, Effect, Envelope, Left, Mode, Model, Origin, Owner, PaneId, rail};
-use crate::talk::Talk;
 
 /// Why a client's pull of the drawer out over the panes, or back, is refused.
 pub const WIDE_USERS: &str = "only the user pulls the drawer out or back";
@@ -54,6 +53,8 @@ pub(super) struct Before {
     on_left: Option<Left>,
     collapsed: bool,
     target: Target,
+    /// The conversation had the keyboard, not the new-task box over it.
+    talk: bool,
     view: (u32, Owner, Option<PaneId>),
     /// The focused pane was empty.
     empty: bool,
@@ -91,6 +92,7 @@ impl Model {
             on_left: self.on_left,
             collapsed: self.drawer_collapsed(),
             target: self.focus_target(),
+            talk: self.talk.as_ref().is_some_and(|talk| talk.keys),
             view,
             empty: self.focused_empty(),
         }
@@ -200,11 +202,9 @@ impl Model {
         if !before.sidebar && self.sidebar().is_some() && free {
             // Opened by the user: its list takes the keyboard, from the conversation too. Not from
             // a box, a mode or an app that has it.
-            // Not a closed one behind the new-task box: Esc would open it with no pane.
-            // Nor one whose pane is behind another (seed 76378).
-            let behind = |talk: &Talk| self.talk_pane(&talk.task).is_some_and(|id| !self.shown_panes().contains(&id));
+            // Not one behind the new-task box: Esc would open a closed one, or go to a pane not on show.
             self.overlay_back =
-                before.target == Target::Drawer && self.talk.as_ref().is_some_and(|talk| talk.open && !behind(talk));
+                before.target == Target::Drawer && before.talk && self.talk.as_ref().is_some_and(|talk| talk.open);
             self.talk_keys(false, effects);
             if self.list.is_none() {
                 (self.list, self.rail_focus) = (Some(self.first_row()), None);

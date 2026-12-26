@@ -11,6 +11,7 @@ unsafe extern "C" {
     fn proc_listchildpids(parent: c_int, buffer: *mut c_void, size: c_int) -> c_int;
     fn proc_pid_rusage(pid: c_int, flavor: c_int, buffer: *mut c_void) -> c_int;
     fn mach_absolute_time() -> u64;
+    fn getsockopt(socket: c_int, level: c_int, name: c_int, value: *mut c_void, size: *mut u32) -> c_int;
     fn sysctl(
         name: *const c_int,
         len: u32,
@@ -114,6 +115,21 @@ pub fn started(pid: i32) -> Option<u64> {
 /// The parent of process `pid`. `None`: it is gone.
 pub fn parent(pid: i32) -> Option<i32> {
     short_info(pid).map(|info| info.parent as i32)
+}
+
+/// The process group of `pid`. `None`: it is gone.
+pub fn group(pid: i32) -> Option<i32> {
+    short_info(pid).map(|info| info.group as i32)
+}
+
+/// The process at the other end of a Unix socket, as the system says (`LOCAL_PEERPID`).
+pub fn peer(socket: &std::os::unix::net::UnixStream) -> Option<i32> {
+    const SOL_LOCAL: c_int = 0;
+    const LOCAL_PEERPID: c_int = 2;
+    let (mut pid, mut size): (c_int, u32) = (0, size_of::<c_int>() as u32);
+    // SAFETY: a live socket, and an int with its size to write to.
+    let read = unsafe { getsockopt(socket.as_raw_fd(), SOL_LOCAL, LOCAL_PEERPID, (&raw mut pid).cast(), &mut size) };
+    (read == 0 && pid > 0).then_some(pid)
 }
 
 /// The arguments process `pid` was started with, e.g. `["sleep", "300"]`. `None`: it is gone,
@@ -301,6 +317,15 @@ mod tests {
     use std::os::fd::AsFd;
 
     use super::*;
+
+    #[test]
+    fn a_sockets_other_end_is_a_process_and_its_group() {
+        let (ours, _theirs) = std::os::unix::net::UnixStream::pair().expect("a pair");
+        let own = std::process::id() as i32;
+        assert_eq!(peer(&ours), Some(own));
+        assert!(group(own).is_some_and(|group| group > 0));
+        assert_eq!(group(i32::MAX), None);
+    }
 
     #[test]
     fn a_process_has_a_name_and_a_file_is_no_terminal() {

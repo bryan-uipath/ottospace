@@ -21,6 +21,7 @@ use crate::model::city::At;
 use crate::model::rail_review::Page;
 use crate::model::start_picks::StartPick;
 use crate::model::{Action, HOME_TAB, Kind, Model, Owner, Section};
+use crate::projects::Add;
 use crate::workbook::WorkbookId;
 
 /// Why a client's request that takes the keyboard waits: the user's keys are in a row's menu.
@@ -41,6 +42,8 @@ pub enum Item {
     /// The Repos section's +: the folder picker, as before; or a repository cloned from GitHub.
     LocalFolder,
     FromGitHub,
+    /// The Projects section's +.
+    ProjectsAdd(Add),
     /// An app pane's ⋯: the slot dialog, to keep this place for its app's windows.
     SlotKeep,
     /// A slot's ⋯: the dialog on its rule; the windows passed over offered again (while there
@@ -91,6 +94,9 @@ pub enum Item {
     /// A routine's ⋯: its file in the viewer (`OpenDiff` too once changed since armed); or moved to the Trash, after a question.
     RoutineFile,
     DeleteRoutine,
+    /// A Projects row: its file or folder into the notes' archive; or moved to the Trash, after a question.
+    Archive,
+    DeleteNote,
     /// A routine run's ⋯: a new task to talk about it (`Action::RoutineDiscuss`).
     Discuss,
     /// A page an agent opened (its title's menu): its file in the default browser.
@@ -195,6 +201,10 @@ impl Item {
             Item::UnlockWorktree => "unlock_worktree",
             Item::LocalFolder => "local_folder",
             Item::FromGitHub => "from_github",
+            Item::ProjectsAdd(Add::Project) => "new_project",
+            Item::ProjectsAdd(Add::Area) => "new_area",
+            Item::ProjectsAdd(Add::Idea) => "new_idea",
+            Item::ProjectsAdd(Add::Folder) => "notes_folder",
             Item::SlotKeep => "slot_keep",
             Item::SlotEdit => "slot_edit",
             Item::SlotLookAgain => "slot_look_again",
@@ -222,6 +232,8 @@ impl Item {
             Item::TranscriptShow => "transcript",
             Item::RoutineFile => "routine_file",
             Item::DeleteRoutine => "delete_routine",
+            Item::Archive => "archive",
+            Item::DeleteNote => "delete_note",
             Item::Discuss => "discuss",
             Item::OpenInBrowser => "open_in_browser",
             Item::Snooze(For::NeedsYou) => "snooze_needs_you",
@@ -268,6 +280,10 @@ impl Item {
             Item::UnlockWorktree => "Unlock worktree",
             Item::LocalFolder => "Local folder…",
             Item::FromGitHub => "From GitHub…",
+            Item::ProjectsAdd(Add::Project) => "New project",
+            Item::ProjectsAdd(Add::Area) => "New area",
+            Item::ProjectsAdd(Add::Idea) => "New idea",
+            Item::ProjectsAdd(Add::Folder) => "Notes folder…",
             Item::SlotKeep => "Create slot…",
             Item::SlotEdit => "Edit slot…",
             Item::SlotLookAgain => "Offer again",
@@ -295,6 +311,8 @@ impl Item {
             Item::TranscriptShow => "Transcript",
             Item::RoutineFile => "Open file",
             Item::DeleteRoutine => "Delete routine…",
+            Item::Archive => "Archive",
+            Item::DeleteNote => "Delete…",
             Item::Discuss => "Discuss",
             Item::OpenInBrowser => "Open in browser",
             Item::Snooze(For::NeedsYou) => "Until it needs you",
@@ -338,6 +356,8 @@ pub enum MenuOf {
     Space(WorkbookId),
     /// The Repos section's +.
     ReposAdd,
+    /// The Projects section's +.
+    ProjectsAdd,
     /// An app pane's or a slot's ⋯ (`slots` on).
     Pane(crate::model::PaneId),
     /// A tab of the tab row, by its id: a right click on it.
@@ -490,6 +510,7 @@ impl Model {
                     None => &[Item::RoutineFile, Item::DeleteRoutine],
                 }
             }
+            MenuOf::Row(ListRow::ProjectEntry(_) | ListRow::ProjectFile(_)) => &[Item::Archive, Item::DeleteNote],
             MenuOf::Row(ListRow::RoutineRun(task)) if self.routine_of_run(*task).is_some() => &[Item::Discuss],
             MenuOf::Row(ListRow::Task(id)) if let Some(task) = self.tasks.get(*id) => {
                 let own = (task.priority > *PRIORITIES.end()).then_some(task.priority);
@@ -514,6 +535,9 @@ impl Model {
             MenuOf::Space(_) => &[Item::Rename],
             MenuOf::Tab(_) => &[Item::Rename, Item::Close],
             MenuOf::ReposAdd => &[Item::LocalFolder, Item::FromGitHub],
+            MenuOf::ProjectsAdd => {
+                return [Add::Project, Add::Area, Add::Idea, Add::Folder].map(Item::ProjectsAdd).to_vec();
+            }
             // None over a question its row asks: its ⋯ is not drawn then.
             MenuOf::Machine(id) if self.hosts.asked != Some(Ask::Remove(*id)) => &[Item::RemoveMachine],
             MenuOf::Host(id) if !self.hosts.asks_of(id) => {
@@ -823,6 +847,7 @@ impl Model {
             MenuOf::Link(..) => true,
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
             MenuOf::ReposAdd => self.sidebar() == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
+            MenuOf::ProjectsAdd => self.sidebar() == Some(Section::Projects),
             MenuOf::RailTools => self.rail_folded(),
             MenuOf::Machine(_) | MenuOf::Host(_) => {
                 self.sidebar() == Some(Section::Machines) && !self.menu_items(of).is_empty()
@@ -862,10 +887,18 @@ impl Model {
         let selected = match row {
             // On the breadcrumb itself, a click's too: the list says where you are.
             MenuOf::Crumb(pane, at) => self.crumb_on(pane, at).or(keys.then_some(0)),
-            _ => (keys || row == MenuOf::ReposAdd).then_some(0),
+            _ => (keys || matches!(row, MenuOf::ReposAdd | MenuOf::ProjectsAdd)).then_some(0),
         };
         let items = self.menu_items(&row);
         self.row_menu = (!open && listed).then_some(RowMenu { row, selected, dots, items });
+    }
+
+    /// A name about to be typed takes the keyboard from the conversation, until it is (`rename_closed`).
+    pub(crate) fn name_over_talk(&mut self, effects: &mut Vec<crate::model::Effect>) {
+        if self.mode() == crate::model::Mode::Talk {
+            self.rename_over_talk = self.talk.as_ref().map(|talk| talk.task.clone());
+            self.talk_keys(false, effects);
+        }
     }
 
     /// The … of the open menu as last drawn. Elsewhere than when it opened (a row above came or
@@ -945,6 +978,7 @@ impl Model {
         let at = self.now;
         let workbook = match (&menu.row, item) {
             (_, Item::LocalFolder) => return Some(Action::RepoPickFolder),
+            (_, Item::ProjectsAdd(add)) => return Some(Action::ProjectAdd { add: *add }),
             (MenuOf::Model(subject), Item::Model(at)) => {
                 let model = self.talk_models(subject).get(usize::from(*at))?.clone();
                 return Some(Action::TalkModel { model });
@@ -1060,6 +1094,8 @@ impl Model {
                 let index = self.tabs.iter().position(|open| open.id == *tab);
                 return Some(Action::CloseTab { index });
             }
+            // Moved, or asked about, as the menu closes (`note_put_away`).
+            (_, Item::Archive | Item::DeleteNote) => return Some(Action::RowMenuClose),
             // Open file: the shell opens its viewer as ≡ did (`RoutineView`: it knows the notes' path). Delete:
             // the question is asked as the menu closes (`routine_delete_ask`). Neither waits.
             (MenuOf::Row(ListRow::Routine(_)), Item::RoutineFile | Item::DeleteRoutine) => {
@@ -1119,6 +1155,12 @@ impl Model {
         {
             return self.routine_delete_ask(name.clone(), effects);
         }
+        if let Some(RowMenu { row: MenuOf::Row(row), selected, items, .. }) = &menu
+            && let ListRow::ProjectEntry(path) | ListRow::ProjectFile(path) = row
+            && let Some(item) = index.or(*selected).and_then(|at| items.get(at))
+        {
+            return self.note_put_away(path.clone(), *item, effects);
+        }
         if let Some(RowMenu { row: MenuOf::Row(ListRow::Agent(key)), selected, items, .. }) = &menu
             && let Some(Item::AgentColour(colour)) = index.or(*selected).and_then(|at| items.get(at))
         {
@@ -1160,16 +1202,15 @@ impl Model {
             effects.push(crate::model::Effect::CopyText { text });
         }
         // A name typed from the menu takes the keyboard from the new task: its line goes aside,
-        // as for the same act by a click (`beside_box`). Renames only: other items stay as they were.
+        // as for the same act by a click (`beside_box`). A project's name and an idea's page too: other items stay as they were.
         let renames =
             matches!(action, Action::TaskRename { .. } | Action::TabEdit { .. } | Action::WorkbookEdit { .. });
-        if renames && self.beside_box(&action) == Some(true) {
+        let makes = matches!(action, Action::ProjectAdd { add: Add::Project | Add::Area | Add::Idea });
+        if (renames || makes) && self.beside_box(&action) == Some(true) {
             self.put_compose_aside();
         }
-        // So does the conversation, until the name is typed (`rename_closed`).
-        if renames && self.mode() == crate::model::Mode::Talk {
-            self.rename_over_talk = self.talk.as_ref().map(|talk| talk.task.clone());
-            self.talk_keys(false, effects);
+        if renames {
+            self.name_over_talk(effects);
         }
         match action {
             Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, effects),
@@ -1185,6 +1226,7 @@ impl Model {
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
             Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
             Action::RepoPickFolder => effects.push(crate::model::Effect::PickRepoFolder),
+            Action::ProjectAdd { add } => self.project_add(add, effects),
             Action::CloneOpen => self.clone_open(effects),
             Action::ChangesBase { base } => self.changes_base(base),
             Action::ChangesPr { number } => self.changes_pick_pr(number),

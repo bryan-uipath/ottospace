@@ -130,8 +130,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   (`bin/web_helper.rs`). It also proves the mark (`web_scheme::OURS`) still reaches the renderer: an
   unmarked page would draw. The state's `page_stops` lists each page of ours whose renderer ended
   (`pane`, null the drawer's; `stop`: `webrtc`, `crashed` or `silent`; `reload`; `end`), never its address.
-- `OTTOSPACE_E2E_PAGE_HOLD` (a file, read only under `OTTOSPACE_E2E`): the conversation's page is not opened while
-  it exists, for what stands in its place: `drawer.page.loading` after 1 s, a `silent` stop after 10 s.
+- `OTTOSPACE_E2E_PAGE_HOLD` (a file, read only under `OTTOSPACE_E2E`): the conversation's page, and Ask's, are not opened
+  while it exists, for what stands in its place: `drawer.page.loading` after 1 s, a `silent` stop after 10 s.
 - `OTTOSPACE_E2E_FRAMES_LOST` (`once` or `always`, read only under `OTTOSPACE_E2E`): a conversation's page paints no
   more once laid out, as when Chromium stops painting it; `once`: but one opened again. Such a page opens
   again by itself after 2 s, once (`counts.page_reopens`, test runs only; the event log's `page_lost`), then stops as `silent`.
@@ -310,7 +310,9 @@ By one gate (`control::test_refusal`).
   minute, none under `OTTOSPACE_REDUCE_MOTION`). Null outside a test run and while it is down.
 - State field `rail_review`: the change read on the side rail's display, while its code backdrop is over a checkout: `page` (`city`,
   `map`: the city small over the files, `files`: hidden), `tree`, `lines` (rows of the files), `read` (how many files), `open` (the
-  diff's file), `diff` (its read, as a viewer's), `drawn`. Controls: `side-rail:file-<n>` and
+  diff's file), `diff` (its read, as a viewer's), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
+  none picked), `places` (the list of checkouts while shown: `path`, `part`, `lines`, `shown`). Controls: `side-rail:places` (the
+  name), `side-rail:place-<n>`, `side-rail:keep`, `side-rail:file-<n>` and
   `side-rail:done-<n>` by row, `side-rail:tree`, `list`, `city-hide`, `city-expand`, `city-show`, `diff-done`. Null outside a test run: a path is the user's data.
 - State field `curtain_face`: the Curtain's face while it is up or its lift plays: its `phase`
   (`hidden`, `peek`, `prompt` (squinting), `out`, `wink`, `look`: the user's pointer moved, a
@@ -400,6 +402,8 @@ By one gate (`control::test_refusal`).
   `drawn_caret_rect`, where the caret is drawn this frame (on its way it rides over the view,
   within the lines), and `trail_rect`, its trail's span (null with none: at rest, under Reduce
   Motion). Null outside a test run.
+- State field `viewers[n].program_rects` (Done, Cancel): the foot's buttons over a file a program waits for
+  (`terminal_editor`), drawn. Null outside a test run.
 - State fields `viewers[n].plus_rect` (the gutter's + on the caret's
   line) and `conflict_rects` (`mine`, `theirs`, `diff`: the conflict foot's buttons, while it asks)
   (drawn). Null outside a test run.

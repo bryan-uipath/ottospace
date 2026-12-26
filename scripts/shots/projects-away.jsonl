@@ -1,0 +1,22 @@
+# Archive and Delete… on a project's right click: its menu, "Archived" with Undo, then the question before the Trash.
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"Sync again on wake #offline-sync"}
+{"cmd":"task_set_state","id":1,"state":"needs_you"}
+{"settle":1100}
+{"write":"home/notes/projects/offline-sync/index.md","text":"# Offline sync\n\nEdits are kept while offline.\n"}
+{"settle":300}
+{"cmd":"section","section":"projects"}
+{"until":"projects_bar.rows","len":11}
+{"settle":500}
+{"shot":"list"}
+{"click":"projects-row:0","button":"right"}
+{"settle":400}
+{"shot":"menu"}
+{"click":"row-menu:0"}
+{"settle":900}
+{"shot":"archived"}
+{"click":"projects-row:0","button":"right"}
+{"settle":400}
+{"click":"row-menu:1"}
+{"settle":600}
+{"shot":"delete"}

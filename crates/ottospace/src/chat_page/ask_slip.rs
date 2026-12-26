@@ -21,7 +21,8 @@ impl Workspace {
     /// The page warm, painting while Ask is open; told what changed.
     pub(crate) fn ask_page_sync(&mut self) {
         let size = Some((PAGE_WIDTH as i32, PAGE_HEIGHT as i32));
-        self.web.chat_sync(ChatHost::Ask, self.chat_page_on(), self.model.ask_bar().is_some(), size);
+        let open = self.chat_page_on() && !super::page_held();
+        self.web.chat_sync(ChatHost::Ask, open, self.model.ask_bar().is_some(), size);
         self.ask_page_push();
     }
 

@@ -163,6 +163,7 @@ pub fn app_menus() -> Vec<Menu> {
                 .chain([
                     item("Quick Note", QuickNote),
                     item("New Idea", NewIdea),
+                    item("New Project", NewProject),
                     item("This Week's Focus…", crate::week_focus::WeekFocus),
                     item("Capture the Pane", CapturePane),
                     item("Comment on Any Window", crate::comment::CommentAnywhere),

@@ -228,6 +228,14 @@ under it; the backdrop reaches the display's edges, its page clear of the menu b
 button; Reset view is a turning arrow, not a frame. "Still improve the transition from the main to mini mode": one picture, the whole
 city's, both ways, then a fade into the map's own; the list makes room under it.
 
+A workspace with no checkout (Home, a routine's report) keeps the last one's city there, its open file too, and says so by its
+name; a repository's routine shows that repository.
+
+The name opens a list of worktrees and repositories (`rail_places`), by itself where there is nothing to keep: those an agent
+works in or needs you in, those with changes (+/− from their base), the other repositories, then worktrees with nothing
+committed. Its order is set as it opens; one listed later goes last. A pick changes the second display alone; it gives way to the next workspace
+with a checkout of its own, unless pinned.
+
 Next, each a pull request, in this order:
 
 1. **Faster and steadier.** Built: the rail's city draws straight to a live layer under its window, as the main window's; for its

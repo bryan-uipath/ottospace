@@ -1,8 +1,10 @@
-//! The Projects section in the shell: the notes folder's `projects` and `areas` read on a thread of
-//! its own at the start and while their names show (`tick_projects`), and the section's rows drawn. The one thing written is the folders the
-//! notes must have (`set_up`); no link in `projects` or `areas` is followed, nor more read than the core's limits.
+//! The Projects section in the shell: the notes folder's `projects`, `areas` and `resources` read on a thread of
+//! its own at the start and while their names show (`tick_projects`), and the section's rows drawn. What is written: the
+//! folders the notes must have (`set_up`), an idea's empty page and a new project's note; no link in them is
+//! followed, nor more read than the core's limits.
 //! What is listed, under which heading and in which order, is the core's.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -12,7 +14,11 @@ use std::time::UNIX_EPOCH;
 use gpui::{
     AnyElement, AnyView, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*, px,
 };
-use ottospace_core::projects::{self, FOLDERS, Group, MAX_ENTRIES, MAX_NOTE_BYTES, MAX_PROJECTS, Project};
+use ottospace_core::list::ListRow;
+use ottospace_core::marks::MarkInput;
+use ottospace_core::model::shelve::ARCHIVES;
+use ottospace_core::projects::{self, Add, FOLDERS, File, Group, MAX_ENTRIES, MAX_NOTE_BYTES, MAX_PROJECTS, Project};
+use ottospace_core::row_menu::MenuOf;
 use ottospace_core::tasks::{Group as State, TaskId};
 use ottospace_core::{Action, Origin, Section, theme};
 
@@ -20,7 +26,7 @@ use ottospace_core::model::reorder::ReorderItem;
 
 use crate::look::rgb;
 use crate::reorder::DraggedItem;
-use crate::{Mark, Tooltip, Workspace, config, cut_text, now_ms, rect, row_meta, sidebar_row, ui, well};
+use crate::{Mark, Tooltip, Workspace, config, cut_text, explorer_pane, now_ms, rect, row_meta, sidebar_row, ui, well};
 
 /// Where a row under a project starts: past its chevron.
 const UNDER: f32 = 26.;
@@ -30,10 +36,19 @@ struct Ask {
     dir: PathBuf,
     /// ottospace's own folder (no `notes_dir`): made if it is not there.
     own: bool,
+    /// The folders unfolded in the section: what they hold is read too.
+    open: Vec<String>,
 }
 
-/// The projects, areas and ideas of one read.
-type Found = (Vec<Project>, Vec<Project>, Option<projects::Ideas>);
+/// One read: the projects, areas, ideas, resources and what the unfolded folders hold.
+#[derive(Default)]
+struct Found {
+    listed: Vec<Project>,
+    areas: Vec<Project>,
+    ideas: Option<projects::Ideas>,
+    resources: Vec<Project>,
+    files: BTreeMap<String, Vec<File>>,
+}
 
 /// What one read of the folder found, or why it could not be used.
 pub struct Read {
@@ -47,6 +62,8 @@ pub struct Reader {
     reads: Receiver<Read>,
     last: Option<u64>,
     open: bool,
+    /// The folders the last read was asked for: another unfolded is read at once.
+    folders: Vec<String>,
     /// Tasks was on show: its Set project… lists them, read once as it opens.
     tasks: bool,
     /// The folder the list is of: another one empties it.
@@ -66,15 +83,21 @@ impl Reader {
                     ask = newer;
                 }
                 let ready = set_up(&ask.dir, ask.own);
-                let list = |name: &str| read(&ask.dir.join(name));
-                let found = ready.map(|()| (list("projects"), list("areas"), ideas(&ask.dir)));
+                let list = |name: &str| read(&ask.dir.join(name), false);
+                let found = ready.map(|()| Found {
+                    listed: list("projects"),
+                    areas: list("areas"),
+                    ideas: ideas(&ask.dir),
+                    resources: read(&ask.dir.join("resources"), true),
+                    files: ask.open.into_iter().map(|dir| (dir.clone(), files_in(Path::new(&dir)))).collect(),
+                });
                 if done.send(Read { dir: ask.dir, found }).is_err() {
                     return;
                 }
                 ottospace_mac::wake::post();
             }
         });
-        Self { asks, reads, last: None, open: false, tasks: false, dir: None, trouble: None }
+        Self { asks, reads, last: None, open: false, folders: Vec::new(), tasks: false, dir: None, trouble: None }
     }
 }
 
@@ -88,6 +111,8 @@ impl Workspace {
         if changed {
             let set = Action::SetProjects { on: dir.is_some(), listed: Vec::new(), areas: Vec::new(), ideas: None };
             self.dispatch(set, Origin::System, window, cx);
+            let none = Action::SetNotesFiles { resources: Vec::new(), files: BTreeMap::new() };
+            self.dispatch(none, Origin::System, window, cx);
             (self.projects.last, self.projects.dir, self.projects.trouble) = (None, dir.clone(), None);
         }
         // The week's focus editor and the new-task box list the projects too.
@@ -96,22 +121,26 @@ impl Workspace {
             || self.model.compose_line().is_some();
         let tasks = self.model.sidebar() == Some(Section::Tasks);
         // At the start too: a task that starts before any list shows is told of its project.
-        let opened = changed || (open && !self.projects.open) || (tasks && !self.projects.tasks);
+        let folders = self.model.projects.folders_open();
+        let unfolded = folders.iter().any(|dir| !self.projects.folders.contains(dir));
+        let opened = changed || (open && (!self.projects.open || unfolded)) || (tasks && !self.projects.tasks);
         (self.projects.open, self.projects.tasks) = (open, tasks);
         let now = now_ms();
         if let Some((dir, own)) = notes.filter(|_| projects::due(open || opened, opened, self.projects.last, now)) {
             self.projects.last = Some(now);
-            let _ = self.projects.asks.send(Ask { dir, own });
+            let _ = self.projects.asks.send(Ask { dir, own, open: folders.clone() });
+            self.projects.folders = folders;
         }
         let reads: Vec<Read> = self.projects.reads.try_iter().collect();
         // A read of a folder the settings no longer name is dropped.
         for read in reads.into_iter().filter(|read| Some(&read.dir) == dir.as_ref()) {
-            let ((listed, areas, ideas), trouble) = match read.found {
+            let (Found { listed, areas, ideas, resources, files }, trouble) = match read.found {
                 Ok(found) => (found, None),
-                Err(why) => (Default::default(), Some(why)),
+                Err(why) => (Found::default(), Some(why)),
             };
             self.projects.trouble = trouble;
             self.dispatch(Action::SetProjects { on: true, listed, areas, ideas }, Origin::System, window, cx);
+            self.dispatch(Action::SetNotesFiles { resources, files }, Origin::System, window, cx);
             cx.notify();
         }
     }
@@ -133,13 +162,186 @@ impl Workspace {
         cx.notify();
     }
 
-    /// What a click on the row at `path` does: an idea opens, a project or area unfolds.
-    pub(crate) fn project_click(&self, path: String, down: bool) -> Action {
-        let axis = if down { ottospace_core::Axis::Down } else { ottospace_core::Axis::Right };
-        match self.model.projects.is_idea(&path) {
-            true => Action::ProjectOpen { path, axis },
-            false => Action::ProjectUnfold { path },
+    /// The project (an `area`) the user named: its folder and note made in the notes, and the note open.
+    pub(crate) fn make_project(
+        &mut self,
+        area: bool,
+        name: &str,
+        title: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((dir, own)) = config::notes_dir() else { return };
+        match new_project(&dir, own, area, name, title) {
+            Ok((project, stamp)) => {
+                self.dispatch(Action::ProjectMade { area, project, stamp }, self.input, window, cx);
+                // A read begun before it was made does not list it.
+                self.projects.last = None;
+            }
+            Err(why) if why.kind() == std::io::ErrorKind::AlreadyExists => {
+                self.error = Some(projects::NAME_TAKEN.into());
+            }
+            Err(why) => self.error = Some(format!("Not made: {why}")),
         }
+        cx.notify();
+    }
+
+    /// Archive: `path` into the notes' `archives`; the core offers Undo.
+    pub(crate) fn note_archive(&mut self, path: &str, window: &Window, cx: &mut Context<Self>) {
+        let Some((dir, _)) = config::notes_dir() else { return };
+        if self.note_unsaved(path) {
+            return;
+        }
+        match archive(&dir, Path::new(path)) {
+            Ok(to) => {
+                self.dispatch(Action::NoteArchived { from: path.into(), to }, self.input, window, cx);
+            }
+            // No path in the toast: its words reach socket replies.
+            Err(why) => self.broke(format!("Not archived: {}", why.kind())),
+        }
+        self.projects.last = None;
+        cx.notify();
+    }
+
+    /// Text under the real path of `path` (the notes may be past a link) is not saved: said, and it stays.
+    fn note_unsaved(&mut self, path: &str) -> bool {
+        let real = fs::canonicalize(path).ok();
+        let why = real.as_deref().and_then(Path::to_str).and_then(|real| self.model.note_unsaved(real));
+        self.error = why.map(str::to_string).or(self.error.take());
+        why.is_some()
+    }
+
+    /// Undo: `from` the archive back `to` where it was, never over one there now.
+    pub(crate) fn note_back(&mut self, from: &str, to: &str) {
+        if let Err(why) = move_new(Path::new(from), Path::new(to)) {
+            self.broke(format!("Still in the archive: {}", why.kind()));
+        }
+        self.projects.last = None;
+    }
+
+    /// The user's yes to Delete…: to the Trash. A test run's made-up file is removed instead.
+    pub(crate) fn note_trash(&mut self, path: &str) {
+        if self.note_unsaved(path) {
+            return;
+        }
+        let path = Path::new(path);
+        let done = match std::env::var_os("OTTOSPACE_E2E") {
+            Some(_) if path.is_dir() => fs::remove_dir_all(path).map_err(|why| why.to_string()),
+            Some(_) => fs::remove_file(path).map_err(|why| why.to_string()),
+            None => ottospace_mac::trash::trash(path),
+        };
+        if done.is_err() {
+            self.broke("Couldn't move it to the Trash".into());
+        }
+        self.projects.last = None;
+    }
+
+    /// A row's ⋯ (`projects-menu:<listed>`), and whether its menu is open: its words stay then.
+    fn note_dots(&self, row: ListRow, listed: usize, cx: &mut Context<Self>) -> (AnyElement, bool) {
+        let menu = MenuOf::Row(row);
+        let open = self.model.row_menu_of() == Some(&menu);
+        let dots = self.row_dots(("projects-menu", listed), format!("projects-menu:{listed}"), menu, cx);
+        (dots.into_any_element(), open)
+    }
+
+    /// A right click on `row`: its menu at the pointer.
+    fn note_menu(&mut self, row: &ListRow, e: &gpui::MouseDownEvent, window: &Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        self.open_row_menu_at(MenuOf::Row(row.clone()), e.position, window, cx);
+    }
+
+    /// The row drawn for `row`, for a menu whose ⋯ is hidden: a file's by its place in the list, else
+    /// a project's by its place under the headings.
+    pub(crate) fn note_control(&self, row: &ListRow) -> Option<String> {
+        let (ListRow::ProjectEntry(path) | ListRow::ProjectFile(path)) = row else { return None };
+        let listed = self.model.list_rows().iter().position(|r| r == row)?;
+        let file = format!("project-file:{listed}");
+        if self.controls.bounds(&file).is_some() {
+            return Some(file);
+        }
+        let mut tops = self.model.project_headings().into_iter().flat_map(|(_, rows)| rows);
+        tops.position(|p| p.path == *path).map(|at| format!("projects-row:{at}"))
+    }
+
+    /// Notes folder…: the system's folder picker, then a question if the folder lacks any of `FOLDERS`.
+    pub(crate) fn pick_notes(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.pick_folder("Use", window, cx, |this, dir, window, cx| {
+            let lacks: Vec<&str> = FOLDERS.into_iter().filter(|name| !dir.join(name).is_dir()).collect();
+            if lacks.is_empty() {
+                return this.use_notes(&dir, window, cx);
+            }
+            let detail = format!("It gets the folders it lacks: {}. Nothing in it changes.", lacks.join(", "));
+            let answers = ["Use Folder", "Cancel"];
+            let asked = window.prompt(gpui::PromptLevel::Info, "Keep your notes here?", Some(&detail), &answers, cx);
+            cx.spawn_in(window, async move |this, cx| {
+                if asked.await == Ok(0) {
+                    let _ = this.update_in(cx, |this, window, cx| this.use_notes(&dir, window, cx));
+                }
+            })
+            .detach();
+        });
+    }
+
+    /// `notes_dir` in the settings set to `dir`, once it has its `FOLDERS`: one that cannot leaves the notes
+    /// as they were. The section reads it at the next tick.
+    fn use_notes(&mut self, dir: &Path, window: &Window, cx: &mut Context<Self>) {
+        let named = dir.to_str().map(|dir| crate::routines::short(dir, &config::user_home()));
+        match (set_up(dir, false), named) {
+            (Err(why), _) => self.error = Some(why),
+            (_, None) => self.error = Some("notes: the folder's name is not text".into()),
+            (_, Some(named)) => match config::save_value("notes_dir", &named.into()) {
+                Ok(()) => self.read_settings_now(true, window, cx),
+                Err(why) => self.broke(format!("{}{why}", Self::NOT_WRITTEN)),
+            },
+        }
+        cx.notify();
+    }
+
+    /// The section with nothing in it: what it is for, and each way to start.
+    fn projects_empty(&self, cx: &mut Context<Self>) -> AnyElement {
+        let say = |text: &'static str| div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(text);
+        let rows = [
+            ("project", "New project", None, Add::Project),
+            ("idea", "Jot an idea", Some("⌘⇧I"), Add::Idea),
+            ("folder", "Use my notes folder…", None, Add::Folder),
+        ];
+        let row = |(id, label, key, add): (&'static str, &'static str, Option<&'static str>, Add)| {
+            sidebar_row(SharedString::from(format!("projects-empty-{id}")), false)
+                .child(gpui::svg().path("icons/plus.svg").size(px(12.)).flex_none().text_color(rgb(theme::PRIMARY)))
+                .child(div().flex_1().child(label))
+                .children(key.map(row_meta))
+                .child(self.controls.mark(format!("projects-empty:{id}")))
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.row_menu_act(Action::ProjectAdd { add }, window, cx)),
+                )
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(say("A project keeps a note and its tasks together. An area is one with no end.").pb_1())
+            .children(rows.map(row))
+            .child(say("Each is a folder of Markdown on this Mac, yours to edit anywhere.").pt_1())
+            .into_any_element()
+    }
+
+    /// The new project's or area's name as it is typed, over the list.
+    fn project_name_field(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Some(MarkInput::Project { area, .. }) = &self.model.mark_input else { return None };
+        let field = self.render_field(if *area { "Area name" } else { "Project name" }, cx);
+        let line = div().flex_none().mx_2().mt_2().px_2().py_0p5().rounded_md().border_1();
+        Some(line.border_color(rgb(theme::MARK)).text_size(px(13.)).child(field).into_any_element())
+    }
+
+    /// A click on the row at `path`: a folder unfolds; a file opens beside the focused pane, ⇧ below.
+    pub(crate) fn project_click(&mut self, path: &str, down: bool, window: &Window, cx: &mut Context<Self>) {
+        let axis = if down { ottospace_core::Axis::Down } else { ottospace_core::Axis::Right };
+        self.dispatch(self.model.project_act(path.into(), axis), self.input, window, cx);
+    }
+
+    fn project_file_open(&mut self, path: &str, down: bool, window: &Window, cx: &mut Context<Self>) {
+        let axis = if down { ottospace_core::Axis::Down } else { ottospace_core::Axis::Right };
+        self.dispatch(Action::ProjectOpen { path: path.into(), axis }, self.input, window, cx);
     }
 
     /// The project or area drawn as `Mark::Project(at)`: its place under the headings, folded or not.
@@ -147,19 +349,20 @@ impl Workspace {
         self.model.project_headings().into_iter().flat_map(|(_, rows)| rows).nth(at)
     }
 
-    /// The Projects section: a heading each for the active projects, the quiet ones, the areas and the ideas;
+    /// The Projects section: a heading each for the active projects, the quiet ones, the areas, the resources and the ideas;
     /// under it each one's title and what is open in it, a line under the placed ones. A click unfolds
-    /// it to its note and open tasks; a drag places it.
+    /// it to its files and open tasks; a drag places it.
     pub(crate) fn render_projects_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let headings = self.model.project_headings();
         // By place, as `at`.
         let counts = self.model.project_rows();
-        let hint = match (&self.projects.trouble, headings.is_empty()) {
-            (Some(why), _) => Some((why.clone(), theme::ERROR)),
-            (None, true) => Some(("No projects yet".into(), theme::MUTED)),
-            _ => None,
+        let typed = self.project_name_field(cx);
+        let hint = match &self.projects.trouble {
+            Some(why) => {
+                Some(div().px_2().text_xs().text_color(rgb(theme::ERROR)).child(why.clone()).into_any_element())
+            }
+            None => (headings.is_empty() && typed.is_none()).then(|| self.projects_empty(cx)),
         };
-        let hint = hint.map(|(text, color)| div().px_2().text_xs().text_color(rgb(color)).child(text));
         let carried = self.model.reorder().filter(|_| cx.has_active_drag()).and_then(|reorder| match &reorder.item {
             ReorderItem::Project { path } => Some((path.clone(), reorder.to)),
             _ => None,
@@ -204,11 +407,11 @@ impl Workspace {
                     rows.push(self.project_row(project, &counts[at], at, listed, bar, cx));
                 }
                 (at, listed) = (at + 1, listed + 1);
-                if !counts[at - 1].open {
+                if !counts[at - 1].open || !unfolds(&counts[at - 1]) {
                     continue;
                 }
-                if project.note.is_some() {
-                    rows.push(self.project_note(project, at - 1, listed, cx));
+                for under in self.model.projects.under(project) {
+                    rows.push(self.project_file(under, listed, cx));
                     listed += 1;
                 }
                 for (_, task) in self.model.project_tasks(&project.path) {
@@ -233,7 +436,9 @@ impl Workspace {
             _ => this.reorder_cancel(window, cx),
         }));
         let list = list.track_scroll(&self.list_scroll).children(hint).children(children);
-        self.bars.tracked("projects", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
+        let list = self.bars.tracked("projects", list, &self.list_scroll, theme::RAISED).min_h(px(0.));
+        // The name over the list, not in it: the list may be scrolled.
+        div().flex_1().min_h(px(0.)).flex().flex_col().children(typed).child(list)
     }
 
     /// A heading, as Routines' and Skills': a click folds it.
@@ -251,7 +456,7 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// One project, area or idea. `bar`: the row carried lands over it.
+    /// One project, area, resource or idea. `bar`: the row carried lands over it.
     fn project_row(
         &self,
         project: &Project,
@@ -263,23 +468,23 @@ impl Workspace {
     ) -> AnyElement {
         let project = project.clone();
         let (needs, tasks, open) = (counts.needs_you, counts.tasks, counts.open);
-        // An idea has nothing under it, no tasks and no place of its own.
-        let idea = counts.group == Group::Ideas;
+        // An idea or a resource has no tasks and no place of its own.
+        let (idea, page) = (!counts.group.holds_tasks(), counts.group == Group::Ideas);
+        let unfolds = unfolds(counts);
         self.virtual_row(Some(listed), Some(Mark::Project(at)), crate::ROW, cx, move |this, cx| {
             let path = project.path.clone();
             let dragged = DraggedItem { item: ReorderItem::Project { path: path.clone() }, place: 0 };
             // What needs the user, else what is open, else how long ago it was used.
-            let meta = match (needs, tasks, &project.note) {
-                (0, 0, Some(_)) => row_meta(ottospace_core::tasks::age(this.model.projects.recent(&project), now_ms())),
-                (0, 0, None) => row_meta("no note"),
-                (0, open, _) => row_meta(format!("{open} open")),
-                (needs, _, _) => {
+            let meta = match (needs, tasks) {
+                (0, 0) => row_meta(ottospace_core::tasks::age(this.model.projects.recent(&project), now_ms())),
+                (0, open) => row_meta(format!("{open} open")),
+                (needs, _) => {
                     let color = theme::task(State::NeedsYou);
                     row_meta(format!("{needs} need{} you", if needs == 1 { "s" } else { "" })).text_color(rgb(color))
                 }
             };
             let fold = div().flex_none().w(px(10.)).flex().items_center();
-            let fold = fold.children((!idea).then(|| ui::fold_mark(open).text_color(rgb(theme::MUTED))));
+            let fold = fold.children(unfolds.then(|| ui::fold_mark(open).text_color(rgb(theme::MUTED))));
             let selected = this.model.list == Some(listed);
             let add = {
                 let path = path.clone();
@@ -288,8 +493,10 @@ impl Workspace {
                 };
                 this.icon_word(format!("project-new:{at}"), ("icons/plus.svg", "New task in it"), click, cx)
             };
-            let hovered = crate::words::words("project-row", selected || this.model.sneak.is_some());
-            let hovered = hovered.top_0().bottom_0().items_center().child(add);
+            let row = if page { ListRow::ProjectFile(path.clone()) } else { ListRow::ProjectEntry(path.clone()) };
+            let (dots, menu) = this.note_dots(row.clone(), listed, cx);
+            let hovered = crate::words::words("project-row", selected || this.model.sneak.is_some() || menu);
+            let hovered = hovered.top_0().bottom_0().items_center().children((!idea).then_some(add)).child(dots);
             let tip = SharedString::from(project.title.clone());
             sidebar_row(("project", at), selected)
                 .group("project-row")
@@ -301,29 +508,64 @@ impl Workspace {
                 )
                 .when(!idea, |row| row.on_drag(dragged, |_, _, _, cx| cx.new(|_| gpui::EmptyView)))
                 .child(fold)
+                .child(kind_icon(&project.path, !project.alone(), open))
                 .child(cut_text(project.title.clone()).flex_1())
-                .child(meta.when(!idea, |meta| meta.group_hover("project-row", |s| s.invisible())))
-                .children((!idea).then_some(hovered))
+                .child(meta.group_hover("project-row", |s| s.invisible()))
+                .child(hovered)
+                .on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |this, e, window, cx| this.note_menu(&row, e, window, cx)),
+                )
                 .child(this.controls.mark(format!("projects-row:{at}")))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
                 .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
-                    let act = this.project_click(path.clone(), e.modifiers().shift);
-                    this.dispatch(act, this.input, window, cx);
+                    this.project_click(&path, e.modifiers().shift, window, cx)
                 }))
         })
     }
 
-    /// An unfolded project's note: a click opens it.
-    fn project_note(&self, project: &Project, at: usize, listed: usize, cx: &mut Context<Self>) -> AnyElement {
-        let path = project.path.clone();
+    /// A file or a folder under an unfolded one, by its own name, a step in for each folder it is in.
+    fn project_file(
+        &self,
+        (depth, path, folder): projects::Under,
+        listed: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         self.virtual_row(Some(listed), None, crate::ROW, cx, move |this, cx| {
             let path = path.clone();
-            sidebar_row(("project-note", at), this.model.list == Some(listed))
-                .pl(px(UNDER))
-                .child(cut_text("Note").text_color(rgb(theme::MUTED)).flex_1())
-                .child(this.controls.mark(format!("project-note:{at}")))
+            let name = SharedString::from(path.rsplit('/').next().unwrap_or_default().to_string());
+            let open = this.model.projects.open.contains(&path);
+            let tip = name.clone();
+            let fold = div().flex_none().w(px(10.)).flex().items_center();
+            let fold = fold.children(folder.then(|| ui::fold_mark(open).text_color(rgb(theme::MUTED))));
+            let selected = this.model.list == Some(listed);
+            let row = if folder { ListRow::ProjectEntry(path.clone()) } else { ListRow::ProjectFile(path.clone()) };
+            let (dots, menu) = this.note_dots(row.clone(), listed, cx);
+            let hovered = crate::words::words("project-file", selected || this.model.sneak.is_some() || menu);
+            let hovered = hovered.top_0().bottom_0().items_center().child(dots);
+            sidebar_row(("project-file", listed), selected)
+                .group("project-file")
+                .relative()
+                .pl(px(UNDER + 14. * depth.min(8) as f32))
+                .child(fold)
+                .child(match this.model.projects.by_agent(&path, folder) {
+                    true => explorer_pane::icon_svg("icons/robot.svg"),
+                    false => kind_icon(&path, folder, open),
+                })
+                .child(cut_text(name).text_color(rgb(theme::MUTED)).flex_1())
+                .child(hovered)
+                .on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |this, e, window, cx| this.note_menu(&row, e, window, cx)),
+                )
+                .child(this.controls.mark(format!("project-file:{listed}")))
+                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
                 .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
-                    this.open_project(path.clone(), e.modifiers().shift, window, cx)
+                    // A lone file's row has its project's path: the file, not the fold.
+                    match folder {
+                        true => this.project_click(&path, false, window, cx),
+                        false => this.project_file_open(&path, e.modifiers().shift, window, cx),
+                    }
                 }))
         })
     }
@@ -347,12 +589,6 @@ impl Workspace {
             .on_click(crate::open_task(id, cx))
     }
 
-    /// A click on a project's note (or ↵): it opens beside the focused pane; ⇧ below.
-    pub(crate) fn open_project(&mut self, path: String, down: bool, window: &gpui::Window, cx: &mut Context<Self>) {
-        let axis = if down { ottospace_core::Axis::Down } else { ottospace_core::Axis::Right };
-        self.dispatch(Action::ProjectOpen { path, axis }, self.input, window, cx);
-    }
-
     /// The section as the state gives it: no title or path, only what each row is, the heading it is
     /// under, how many tasks are open in it and where it was drawn (`row`; null under a folded one). `trouble`: the notes folder
     /// could not be used.
@@ -370,6 +606,52 @@ impl Workspace {
         let folded: Vec<Group> = folded.collect();
         serde_json::json!({ "on": on, "folded": folded, "trouble": self.projects.trouble.is_some(), "rows": rows })
     }
+}
+
+/// Whether a row unfolds, as `Model::project_unfolds`, by its counts: asked for every row each frame.
+fn unfolds(row: &projects::Row) -> bool {
+    !row.file || row.tasks > 0
+}
+
+/// A row's icon: a folder, open or closed, or its file's kind, as the explorer draws them.
+fn kind_icon(path: &str, folder: bool, open: bool) -> gpui::Svg {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    explorer_pane::icon_svg(explorer_pane::icon(name, folder, open, false))
+}
+
+/// Where `path` is in the notes `dir`: an idea is listed by its real path.
+pub(crate) fn place(dir: &Path, path: &Path) -> Option<PathBuf> {
+    let real = || path.strip_prefix(dir.canonicalize().ok()?).ok();
+    path.strip_prefix(dir).ok().or_else(real).map(Path::to_path_buf)
+}
+
+/// Moves `path` of the notes `dir` into its `archives`, at the same place there (`projects/sync` →
+/// `archives/projects/sync`; taken: `sync-2`). Where it is now.
+fn archive(dir: &Path, path: &Path) -> std::io::Result<String> {
+    use std::io::ErrorKind::{AlreadyExists, InvalidFilename, InvalidInput};
+    let place = place(dir, path).ok_or(InvalidInput)?;
+    let to = dir.join(ARCHIVES).join(&place);
+    let name = place.file_name().and_then(|name| name.to_str()).ok_or(InvalidFilename)?;
+    let (stem, end) = match path.is_dir() {
+        true => (name, ""),
+        false => name.rfind('.').map_or((name, ""), |dot| name.split_at(dot)),
+    };
+    for n in 1..100 {
+        let to = if n == 1 { to.clone() } else { to.with_file_name(format!("{stem}-{n}{end}")) };
+        match move_new(path, &to) {
+            Err(why) if why.kind() == AlreadyExists => continue,
+            moved => return moved.and_then(|()| to.to_str().map(str::to_string).ok_or(InvalidFilename.into())),
+        }
+    }
+    Err(AlreadyExists.into())
+}
+
+/// Moves `from` to `to`, making its folder; never over one there.
+fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    if let Some(folder) = to.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    crate::worktree::rename_new(from, to)
 }
 
 /// Makes what the notes folder lacks: its `FOLDERS`, and itself when it is ottospace's `own`, a git
@@ -391,19 +673,20 @@ fn set_up(dir: &Path, own: bool) -> Result<(), String> {
     for name in FOLDERS {
         let folder = dir.join(name);
         if !folder.is_dir() {
-            fs::create_dir(&folder).map_err(|why| format!("notes, {name}: {why}"))?;
+            // A first project may have made it meanwhile.
+            fs::create_dir_all(&folder).map_err(|why| format!("notes, {name}: {why}"))?;
         }
     }
     Ok(())
 }
 
-/// The projects in `dir`: each folder (its note `projects::note_of`) and each `.md` file, by
+/// The projects in `dir`: each folder (its note `projects::note_of`) and each `.md` file (`any`: each file), by
 /// name, past hidden names and links. At most `MAX_PROJECTS`, of the first `4 * MAX_PROJECTS`
 /// entries looked at. Nothing could be listed: none.
-pub fn read(dir: &Path) -> Vec<Project> {
+pub fn read(dir: &Path, any: bool) -> Vec<Project> {
     let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
     let entries = entries.flatten().take(4 * MAX_PROJECTS);
-    let projects = entries.filter_map(|entry| project(&entry.path()));
+    let projects = entries.filter_map(|entry| project(&entry.path(), any));
     projects.take(MAX_PROJECTS).collect()
 }
 
@@ -444,6 +727,42 @@ fn new_page(dir: &Path, at: u64, offset: i64) -> std::io::Result<(String, ottosp
     Err(std::io::ErrorKind::AlreadyExists.into())
 }
 
+/// A project's (an `area`'s) folder made in the notes `dir`, and its `README.md` titled `title`: as the section
+/// reads it, its note by its real path; and the note's stamp. Never over one of that `name`, a project's or
+/// an area's, listed yet or not. `own`: the notes may not be set up yet.
+fn new_project(
+    dir: &Path,
+    own: bool,
+    area: bool,
+    name: &str,
+    title: &str,
+) -> std::io::Result<(Project, ottospace_core::caret::Stamp)> {
+    let named = |kind: &str| [name.to_string(), format!("{name}.md")].map(|name| dir.join(kind).join(name));
+    if ["projects", "areas"].into_iter().flat_map(named).any(|path| fs::symlink_metadata(path).is_ok()) {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    let kind = dir.join(if area { "areas" } else { "projects" });
+    if own {
+        fs::create_dir_all(&kind)?;
+    }
+    let path = kind.join(name);
+    fs::create_dir(&path)?;
+    let note = path.join("README.md");
+    let made = || {
+        fs::write(&note, projects::first_note(title))?;
+        let meta = fs::metadata(&note)?;
+        let text = |path: &Path| path.to_str().map(str::to_string).ok_or(std::io::ErrorKind::InvalidFilename);
+        let (path, note) = (text(&path)?, text(&note.canonicalize()?)?);
+        let project = Project { path, title: title.to_string(), note: Some(note), modified: ms(&meta) };
+        Ok((project, crate::editing::stamp_of(&meta)))
+    };
+    // Half made (a full disk): nothing left to be in the way of the next try.
+    made().inspect_err(|_| {
+        let _ = fs::remove_file(&note);
+        let _ = fs::remove_dir(&path);
+    })
+}
+
 /// `file` removed if it has no words. Moved aside first and looked at there, so words another program
 /// just wrote are put back, not lost.
 pub(crate) fn drop_empty(file: &Path) {
@@ -454,8 +773,8 @@ pub(crate) fn drop_empty(file: &Path) {
     }
 }
 
-/// One entry of the folder as a project, if it is one.
-fn project(path: &Path) -> Option<Project> {
+/// One entry of the folder as a project, if it is one: a file only if it is Markdown, or `any`.
+fn project(path: &Path, any: bool) -> Option<Project> {
     let name = path.file_name()?.to_str()?.to_string();
     let meta = fs::symlink_metadata(path).ok()?;
     if name.starts_with('.') || meta.file_type().is_symlink() {
@@ -467,12 +786,15 @@ fn project(path: &Path) -> Option<Project> {
         let note = at.map(|at| path.join(&files[at].0));
         // Any note in it counts: a log written each day beside an old README.
         (note, files.iter().map(|(_, at)| *at).fold(ms(&meta), u64::max))
-    } else if meta.is_file() && projects::md_stem(&name).is_some() {
+    } else if meta.is_file()
+        && (projects::md_stem(&name).is_some() || (any && ottospace_core::explorer::listable(&name)))
+    {
         (Some(path.to_path_buf()), ms(&meta))
     } else {
         return None;
     };
-    let text = note.as_deref().and_then(|note| crate::collect::read_plain(note, MAX_NOTE_BYTES));
+    let page = note.as_deref().filter(|note| note.to_str().and_then(projects::md_stem).is_some());
+    let text = page.and_then(|note| crate::collect::read_plain(note, MAX_NOTE_BYTES));
     let text = text.map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
     Some(Project {
         path: path.to_string_lossy().into_owned(),
@@ -480,6 +802,18 @@ fn project(path: &Path) -> Option<Project> {
         note: note.map(|note| note.to_string_lossy().into_owned()),
         modified,
     })
+}
+
+/// What the folder `dir` holds, past links and hidden names: the first `4 * MAX_FILES` of them.
+fn files_in(dir: &Path) -> Vec<File> {
+    let real = fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir());
+    let Some(entries) = real.then(|| fs::read_dir(dir).ok()).flatten() else { return Vec::new() };
+    let file = |entry: fs::DirEntry| {
+        let (name, kind) = (entry.file_name().into_string().ok()?, entry.file_type().ok()?);
+        let listed = !name.starts_with('.') && (kind.is_dir() || kind.is_file());
+        listed.then_some(File { name, folder: kind.is_dir() })
+    };
+    entries.flatten().filter_map(file).take(4 * projects::MAX_FILES).collect()
 }
 
 /// A folder's plain `.md` files (no link, no hidden name), by name and when each changed: of
@@ -525,7 +859,7 @@ mod tests {
         fs::write(outside.as_ref().join("secret.md"), "# Elsewhere").unwrap();
         std::os::unix::fs::symlink(outside.as_ref(), dir.join("linked")).unwrap();
         std::os::unix::fs::symlink(outside.as_ref().join("secret.md"), dir.join("hiring-loop/README.md")).unwrap();
-        let mut listed = read(dir);
+        let mut listed = read(dir, false);
         listed.sort_by(|a, b| a.path.cmp(&b.path));
         let titles: Vec<&str> = listed.iter().map(|p| p.title.as_str()).collect();
         assert_eq!(titles, ["hiring-loop", "launch-docs", "Offline sync"]);
@@ -534,7 +868,33 @@ mod tests {
         assert!(listed[2].note.as_deref().is_some_and(|note| note.ends_with("offline-sync/README.md")));
         assert!(listed.iter().all(|p| p.modified > 0));
         assert_eq!(listed[2].modified, 2_208_988_800_000);
-        assert_eq!(read(&dir.join("none")), []);
+        assert_eq!(read(&dir.join("none"), false), []);
+        // A resource may be any file: titled by its name.
+        let any = read(dir, true);
+        assert!(any.iter().any(|p| p.title == "mock.png" && p.alone()) && any.len() == 4);
+    }
+
+    #[test]
+    fn a_new_project_is_a_folder_with_its_note_and_never_over_one_there() {
+        let scratch = Scratch::dir(&format!("ottospace-new-project-{}", std::process::id()));
+        let dir: &Path = scratch.as_ref();
+        let make = |own, area, name: &str| new_project(dir, own, area, name, "Offline sync!");
+        // A named notes folder with no `projects` is not made up; ottospace's own may not be set up yet.
+        assert!(make(false, false, "offline-sync").is_err());
+        let (made, stamp) = make(true, false, "offline-sync").unwrap();
+        let note = dir.join("projects/offline-sync/README.md");
+        assert_eq!(fs::read_to_string(&note).unwrap(), "# Offline sync!\n\n");
+        // As the next read lists it.
+        let read = read(&dir.join("projects"), false);
+        assert_eq!((read.len(), &read[0].path, &read[0].title), (1, &made.path, &made.title));
+        assert!(stamp.is_some() && made.note.is_some_and(|note| note.ends_with("offline-sync/README.md")));
+        // One there, not listed yet, is refused and left as it is; so is an area of a project's name.
+        fs::write(&note, "mine").unwrap();
+        fs::write(dir.join("projects/lone.md"), "").unwrap();
+        for (area, name) in [(false, "offline-sync"), (true, "offline-sync"), (true, "lone")] {
+            assert_eq!(make(true, area, name).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        }
+        assert_eq!(fs::read_to_string(&note).unwrap(), "mine");
     }
 
     #[test]
@@ -556,6 +916,32 @@ mod tests {
         fs::create_dir(dir.join("odd")).unwrap();
         fs::write(dir.join("odd/areas"), "").unwrap();
         assert!(set_up(&dir.join("odd"), false).is_err_and(|why| why.contains("areas")));
+    }
+
+    #[test]
+    fn an_archived_one_keeps_its_place_and_never_lands_on_another() {
+        let scratch = Scratch::dir(&format!("ottospace-archive-{}", std::process::id()));
+        let dir: &Path = scratch.as_ref();
+        for folder in ["projects/sync/mocks", "archives/projects/sync"] {
+            fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        fs::write(dir.join("projects/sync/plan.md"), "a").unwrap();
+        let file = dir.join("projects/sync/plan.md");
+        assert_eq!(archive(dir, &file).unwrap(), dir.join("archives/projects/sync/plan.md").to_str().unwrap());
+        // Another of its name there: beside it.
+        fs::write(&file, "b").unwrap();
+        let second = archive(dir, &file).unwrap();
+        assert!(second.ends_with("archives/projects/sync/plan-2.md"), "{second}");
+        let folder = archive(dir, &dir.join("projects/sync")).unwrap();
+        assert!(folder.ends_with("archives/projects/sync-2") && Path::new(&folder).join("mocks").is_dir());
+        // Back, but not over a new one; nothing outside the notes moves.
+        let back = dir.join("projects/sync");
+        fs::create_dir(&back).unwrap();
+        assert!(move_new(Path::new(&folder), &back).is_err() && Path::new(&folder).is_dir());
+        fs::remove_dir(&back).unwrap();
+        move_new(Path::new(&folder), &back).unwrap();
+        assert!(back.join("mocks").is_dir());
+        assert!(archive(dir, Path::new("/etc/hosts")).is_err());
     }
 
     #[test]

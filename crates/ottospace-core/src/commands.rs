@@ -109,6 +109,7 @@ commands! {
     NewTask: "New Task", Tasks, "Say what needs doing and start an agent on it";
     QuickNote: "Quick Note", Tasks, "File a thought with what is in front: the meeting, the task";
     NewIdea: "New Idea", Tasks, "A blank page beside this, saved in your notes as you type";
+    NewProject: "New Project", Tasks, "Name it, and its note opens: what the work is for, its tasks beside it";
     // After New Task: a query of a name ranks a later tie lower.
     MoveTabToTask: "Move Tab to…", Tabs, "Send this tab to another task or workspace";
     NextNeedsYou: "Next Task", Tasks, "Open the next task that needs you";
