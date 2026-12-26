@@ -10,6 +10,9 @@ use the a11y tree to select a block to delegate a task". Decided with him:
 | The button | 💬 in the top bar (left of the splits) and a menu-bar item, plus a key |
 | Then | The new-task box opens with the block as a pill (as ✎ does); type the ask, ↵ files the task |
 
+The rule for every surface ("we should have a single unified comment experience", Bryan, 2026-12-26):
+`AGENTS.md`, "One comment experience".
+
 It builds [pick-and-app-profiles.md](pick-and-app-profiles.md) §1–2 (Pick on screen, the box
 rules), unbuilt there, for the whole screen instead of ottospace's panes.
 
