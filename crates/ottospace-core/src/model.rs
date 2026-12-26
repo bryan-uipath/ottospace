@@ -15887,10 +15887,7 @@ impl Model {
         // One the viewer would refuse is no use either.
         let file = self.project_file(path).filter(|(file, _)| crate::viewer::sound(file));
         let Some((note, used)) = file else { return };
-        // The row selected stays selected where its use moves it.
-        let selected = self.list.and_then(|at| self.list_rows().get(at).cloned());
         self.projects.use_at(&used, self.now);
-        self.list = selected.and_then(|row| self.list_rows().iter().position(|r| *r == row)).or(self.list);
         effects.push(Effect::SaveProjects { kept: self.projects.kept() });
         let idea = self.projects.is_idea(path);
         // An idea below is `idea_view`'s own split.

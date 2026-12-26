@@ -5,13 +5,13 @@
 {"until":"projects_bar.rows","len":11}
 {"write":"home/notes/projects/offline-sync/ai/summary.md","text":"# Summary\n\nEdits are kept while offline.\n"}
 {"settle":1500}
-{"click":"projects-row:0"}
+{"click":"projects-row:3"}
 {"settle":1000}
-{"click":"project-file:4"}
+{"click":"project-file:7"}
 {"settle":1000}
 {"cmd":"section","section":"projects"}
 {"settle":500}
-{"click":"project-file:5"}
+{"click":"project-file:8"}
 {"settle":1000}
 {"cmd":"section","section":"projects"}
 {"settle":500}

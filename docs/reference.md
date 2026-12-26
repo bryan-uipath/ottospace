@@ -2097,13 +2097,13 @@ scroll, and follows the file: changed by hand meanwhile, it shows the new value.
 The left rail has a Projects cell under Repos (design: [projects.md](ai/projects.md)). It lists your notes
 folder (`notes_dir`, by default `~/.ottospace/notes`) under five headings:
 
-- **Active**: the entries of `projects` you placed, in the week's focus, with an open task, or used in the
-  last 30 days.
+- **Active**: the entries of `projects` you pinned, in the week's focus, with an open task, with a priority or
+  a due date, or changed in the last 30 days.
 - **Quiet**: its other entries. Folded until you open it.
 - **Areas**: the entries of `areas`, what you answer for with no end.
 - **Resources**: the entries of `resources`, any kind of file, what may help with any of them. Folded until you open it; no task
-  is of one, and the most recently used come first.
-- **Ideas**: the pages ⌘⇧I made, `.md` files in `raw/ideas`, each titled by its first line. A click opens one
+  is of one.
+- **Ideas**: the pages ⌘⇧I made, `.md` files in `raw/ideas`, each titled by its first line, the newest first. A click opens one
   to write on (⇧ below); it saves itself as you type. No reminder: an idea may just sit.
 
 With nothing listed yet, the section says what a project is, with New project, Jot an idea and Use my notes
@@ -2126,8 +2126,9 @@ read-only in a file viewer: a tab of the pane that shows files (the focused one 
 focused pane (an empty one is filled); one open already is gone to; ⇧ splits below. A click on a task goes to it. The row's + (while the
 pointer is on it) is ⌘N with that project picked. A task gets another project, or none, from its own row's
 menu in Tasks: Set project…. Only you unfold a row, open a note or use the +: a client's click does nothing.
-Drag a row up to place it: placed ones come first under their heading, in your order, above a thin line;
-the rest follow by priority, then due date (below), then the most recently used. An area is placed among the areas. Esc puts a drag back. The
+Drag a row up to pin it: pinned ones have a pin and come first under their heading, in your order;
+Unpin is in the row's menu. The rest follow by priority, then due date (below), then title, so a click moves
+no row. An area is pinned among the areas. Esc puts a drag back. The
 order and the open times are kept in `~/.ottospace/projects.json`, never in your notes.
 
 A project's (or area's) note may say more of it in front matter, lines between `---` at its top:
