@@ -34,7 +34,7 @@ use crate::markdown::{self, Block, Span};
 use crate::ui;
 use crate::web::{ChatHost, Pointer};
 
-mod ask_slip;
+pub(crate) mod ask_slip;
 pub(crate) mod city_card;
 mod task_box;
 
@@ -2810,7 +2810,7 @@ mod tests {
             (matches!(word.len(), 3 | 4 | 6 | 8) && word.bytes().all(|b| b.is_ascii_hexdigit())).then_some(word)
         };
         let own: Vec<_> = code.leak().split('#').skip(1).filter_map(hex).collect();
-        assert_eq!(own, ["22e6ff", "eafcff", "a45cff", "ff2e97"], "a colour by value: name it in `theme_vars`");
+        assert_eq!(own, ["22e6ff", "a45cff", "ff2e97", "eafcff"], "a colour by value: name it in `theme_vars`");
         for used in page.split("var(--").skip(1) {
             let name = used.split([')', ',']).next().unwrap();
             assert!(page.contains(&format!("--{name}:")), "--{name} has no value");

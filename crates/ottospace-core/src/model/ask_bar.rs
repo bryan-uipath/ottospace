@@ -110,7 +110,12 @@ pub enum Offer {
 /// What an ask made: a task filed (started or not), or an idea's file.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Went {
-    Task(TaskId),
+    /// `detail`: where it works, as it was filed (`app · new worktree`); `started`: its agent starts.
+    Task {
+        task: TaskId,
+        detail: Option<String>,
+        started: bool,
+    },
     Idea(String),
 }
 
@@ -554,10 +559,10 @@ impl Model {
                 let Some(went) = bar.went else { return };
                 self.ask_bar = None;
                 match went {
-                    Went::Task(task) if self.tasks.live(task).is_some() => {
+                    Went::Task { task, .. } if self.tasks.live(task).is_some() => {
                         self.talk_to(Subject::Task(task), false, effects)
                     }
-                    Went::Task(_) => {}
+                    Went::Task { .. } => {}
                     Went::Idea(path) => self.act(Action::ProjectOpen { path, axis: super::Axis::Right }, effects),
                 }
             }
@@ -784,6 +789,8 @@ impl Model {
         // Its machine removed since the user said yes: filed, never started on this Mac instead.
         let lost = wanted && self.tasks.get(task).is_none_or(|task| task.machine.is_none());
         self.ask_fresh(task);
+        // Read before it starts: its new worktree, once made, is what it is in.
+        let detail = self.ask_where(task);
         let started = !later && !lost && self.ask_start(task, effects);
         let title = self.named(&Subject::Task(task));
         let said = match (started, later) {
@@ -792,7 +799,7 @@ impl Model {
             (false, false) if lost => format!("Filed {title}: its machine is gone"),
             (false, false) => format!("Filed {title}: no agent could start it"),
         };
-        self.ask_went(ask, Went::Task(task), said, effects);
+        self.ask_went(ask, Went::Task { task, detail, started }, said, effects);
     }
 
     /// A task Ask filed is for a new worktree of its repository, now or when it is started later: no two
@@ -1243,6 +1250,9 @@ impl Model {
             replies: None,
             choices: Vec::new(),
             offers: Vec::new(),
+            verb: "",
+            detail: None,
+            cheer: None,
         };
         Some(match self.ask_step()? {
             Step::Listening => {
@@ -1260,8 +1270,22 @@ impl Model {
                 s
             }
             Step::Proposal { words, decision } => {
-                let mut s = slip("held", "Needs you", words);
+                let (status, verb) = match decision {
+                    Decision::NewTask { later: true, .. } => ("File this task for later?", "File task"),
+                    Decision::NewTask { .. } => ("Start this task?", "Start task"),
+                    Decision::Message { .. } => ("Send this message?", "Send message"),
+                    Decision::Snooze { .. } => ("Snooze it?", "Snooze"),
+                    _ => ("Do this?", "Do it"),
+                };
+                let mut s = slip("held", status, words);
+                s.verb = verb;
                 s.wills = self.will_line(decision, true, None).into_iter().collect();
+                // Its head asks to start or file it already.
+                for will in &mut s.wills {
+                    if let Some((_, what)) = will.words.split_once(": ").filter(|_| verb.ends_with(" task")) {
+                        will.words = what.into();
+                    }
+                }
                 s.held = Some(self.remote_say_shown(decision, USER).text);
                 s
             }
@@ -1275,6 +1299,7 @@ impl Model {
                     state: "ok",
                 });
                 s.offers = bar.went.iter().map(|_| "open").collect();
+                (s.detail, s.cheer) = self.ask_made(bar.went.as_ref());
                 s
             }
             Step::Outcome { words, said, here: false } => {
@@ -1288,12 +1313,13 @@ impl Model {
                     Some(Decision::NewTask { .. }) => ("sent", "Starting"),
                     Some(Decision::Idea { .. }) => ("sent", "Keeping"),
                     Some(Decision::Reply { .. }) => ("answer", "Answer"),
-                    Some(Decision::Ask { .. }) => ("answer", "Asks you"),
+                    Some(Decision::Ask { .. }) => ("answer", "Which one?"),
                     Some(Decision::Message { .. } | Decision::Snooze { .. }) => ("done", "Done"),
                 };
                 let mut s = slip(step, status, words);
                 s.wills = decided.and_then(|(d, by)| self.will_line(d, false, Some(*by))).into_iter().collect();
                 s.outcome = Some(said.into());
+                (s.detail, s.cheer) = self.ask_made(bar.went.as_ref());
                 s.choices = self.ask_choices();
                 s.offers = match (bar.answers(), &bar.went) {
                     (true, _) => vec!["reply", "task"],
@@ -1303,6 +1329,30 @@ impl Model {
                 s
             }
         })
+    }
+
+    /// Where what an ask made is, and what its card cheers: a task only once its agent starts.
+    fn ask_made(&self, went: Option<&Went>) -> (Option<String>, Option<&'static str>) {
+        match went {
+            None => (None, None),
+            Some(Went::Idea(_)) => (Some("in your notes".into()), Some("idea")),
+            Some(Went::Task { detail, started, .. }) => (detail.clone(), started.then_some("go")),
+        }
+    }
+
+    /// Where a task just filed is to work, as its card says it: `app · new worktree`.
+    fn ask_where(&self, id: TaskId) -> Option<String> {
+        let task = self.tasks.get(id)?;
+        let repo =
+            task.repo.as_ref().and_then(|p| self.repos.iter().find(|r| super::worktrees::paths(r).any(|q| q == p)));
+        let machine = task.machine.and_then(|m| self.workers.iter().find(|w| w.id == m));
+        let parts = [
+            repo.map(|repo| repo.name.clone()),
+            task.fresh.as_ref().map(|_| "new worktree".to_string()),
+            machine.map(|w| format!("on {}", w.name)),
+        ];
+        let detail = parts.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        (!detail.is_empty()).then_some(detail)
     }
 
     /// The moved asks already ended, before an action: only those can have been shown ended.
@@ -1583,6 +1633,7 @@ mod tests {
         assert!(m.talk.as_ref().is_none_or(|talk| !talk.open), "the user's view stays");
         assert_eq!((said(&m), slip(&m).step), (Some("Started Fix the flaky test"), "done"));
         assert_eq!(slip(&m).offers, ["open"]);
+        assert_eq!((slip(&m).detail.as_deref(), slip(&m).cheer), (Some("app · new worktree"), Some("go")));
         offer(&mut m, Offer::Open);
         assert_eq!((m.ask_bar.is_none(), m.talk.as_ref().map(|t| t.task.task())), (true, Some(Some(2))));
     }
@@ -1596,6 +1647,7 @@ mod tests {
         let filed = routed(&mut m, 1, &filed);
         assert_eq!(file(&mut m, &filed), []);
         assert_eq!(said(&m), Some("Filed for later: Fix the flaky test"));
+        assert_eq!(slip(&m).cheer, None, "nothing started");
         assert_eq!(m.tasks.get(2).and_then(|t| t.fresh.as_ref()).map(|f| f.repo.as_str()), Some("/code/app"));
         let mut m = with_task();
         submit(&mut m, "plan my week");

@@ -4963,7 +4963,7 @@ esac
 }
 
 /// Ask shares the kept router (`OTTOSPACE_SAY_WARM`), started as Ask opens; its
-/// card steps through asking (a narrow pill, its seconds counted) to the outcome. No one-shot router
+/// card steps through asking (its seconds counted) to the outcome. No one-shot router
 /// is named: an ask it answered went to none.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -4993,24 +4993,25 @@ done
     // Opened, nothing asked yet: the kept router is started already.
     otto.call(json!({"cmd": "ask_bar", "text": ""}));
     otto.wait_for("the router warmed as Ask opened", |_| (started() == 1).then_some(()));
-    // Asking: a pill, narrower than the card, Esc its only key; its seconds counted.
+    // Asking: Esc its only key; its seconds counted.
     let asked = otto.call(json!({"cmd": "ask_bar", "text": "a slow question"}));
     assert_eq!(asked["ask_bar"]["step"]["name"], "asking", "{}", asked["ask_bar"]);
     assert_eq!(
         asked["ask_bar"]["keys"],
         json!({"escape": true, "enter": false, "send": false, "dismiss": true, "hold": false})
     );
-    let pill = otto.wait_for("the pill drawn", |o| {
+    let asking = otto.wait_for("the card drawn", |o| {
         let s = state(o);
         let width = s["ask_rects"]["panel"].as_array().and_then(|r| r.get(2)?.as_f64())?;
         (s["ask_bar"]["step"]["secs"].as_u64() >= Some(1)).then_some(width)
     });
-    assert!(pill < 400., "the pill is one narrow line: {pill}");
     let answered = otto.wait_for("the reply", |o| {
         let ask = state(o)["ask_bar"].clone();
         (ask["said"] == "Warm reply 1").then_some(ask)
     });
     assert_eq!(answered["step"], json!({"name": "outcome", "here": false}), "{answered}");
+    let width = state(&otto)["ask_rects"]["panel"][2].as_f64();
+    assert_eq!(width, Some(asking), "one width at every step");
     // The next ask: the same process, its second turn; warmed once.
     otto.call(json!({"cmd": "ask_bar", "text": "a quick one"}));
     otto.wait_for("the second reply", |o| (state(o)["ask_bar"]["said"] == "Warm reply 2").then_some(()));
@@ -5043,7 +5044,7 @@ fn the_asks_close_takes_the_press_before_the_page_draws_the_card() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// An ask put in the background while it waits goes on in a task of its own (the pill's Background;
+/// An ask put in the background while it waits goes on in a task of its own (Finish in background;
 /// Esc or its × cancels it): a reply lands there, done, a toast saying it; a proposal makes it need you, ⌘J goes to it, and only the user's
 /// Send there carries it out, the conversation then going over to the task it messaged.
 #[test]
@@ -5074,21 +5075,21 @@ esac
     let login = otto.wait_for("the task filed", |o| task(o, "fix the login").or_else(|| task(o, "Fix the login")));
 
     // Esc, then ×, while it waits: cancelled, no task of its own.
-    let pill = |o: &Otto, control: &str| {
+    let press = |o: &Otto, control: &str| {
         let drawn =
-            o.wait_for("the pill drawn", |o| Some(state(o)["ask_rects"][control].clone()).filter(Value::is_array));
+            o.wait_for("the card drawn", |o| Some(state(o)["ask_rects"][control].clone()).filter(Value::is_array));
         o.user_click(at(rect(&drawn), 0.5, 0.5))
     };
     otto.call(json!({"cmd": "ask_bar", "text": "never mind this"}));
     let gone = otto.user_key("escape");
     assert!(gone["ask_bar"].is_null(), "{}", gone["ask_bar"]);
     otto.call(json!({"cmd": "ask_bar", "text": "nor this"}));
-    let gone = pill(&otto, "close");
+    let gone = press(&otto, "close");
     assert!(gone["ask_bar"].is_null(), "{}", gone["ask_bar"]);
 
     // Background: the card goes, the ask runs on in a task; its reply lands there, done.
     otto.call(json!({"cmd": "ask_bar", "text": "what waits on me?"}));
-    let gone = pill(&otto, "later");
+    let gone = press(&otto, "later");
     assert!(gone["ask_bar"].is_null(), "{}", gone["ask_bar"]);
     let moved = otto.wait_for("the ask's task", |o| task(o, "what waits on me?"));
     assert_eq!((&moved["state"], &moved["dispatched"]), (&json!("running"), &json!(true)), "{moved}");
@@ -5102,7 +5103,7 @@ esac
 
     // The router's words: a proposal; the task needs you.
     otto.call(json!({"cmd": "ask_bar", "text": "tell it to hurry"}));
-    let closed = pill(&otto, "later");
+    let closed = press(&otto, "later");
     assert!(closed["ask_bar"].is_null(), "{}", closed["ask_bar"]);
     let hurry =
         otto.wait_for("the proposal waits", |o| task(o, "tell it to hurry").filter(|t| t["state"] == "needs_you"));
@@ -5156,8 +5157,8 @@ esac
     // Asked with its conversation open, then put away: it goes on in a task of its own.
     let moved = |o: &Otto, words: &str| {
         o.call(json!({"cmd": "ask_bar", "text": words}));
-        // The pill as the page draws it (`ask_slip`): its Background, the user's click alone.
-        let later = o.wait_for("the pill's Background", |o| {
+        // The card as the page draws it (`ask_slip`): Finish in background, the user's click alone.
+        let later = o.wait_for("Finish in background", |o| {
             let rects = o.call(json!({"cmd": "state"}))["ask_rects"].clone();
             (rects["slip"]["step"] == "asking").then(|| rect(&rects["slip"]["later"]))
         });
@@ -5194,7 +5195,7 @@ esac
 }
 
 /// In Chromium Ask's card is the page's slip,
-/// the task pane's: ⌘⌘ listens (the words heard), asking is a one-line pill, the dispatcher's words
+/// ⌘⌘ listens (the words heard), then asks, one width throughout; the dispatcher's words
 /// are held with Send and Drop, which only the user's click sends, and the outcome has the seal.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -5229,17 +5230,18 @@ fn asks_card_is_the_pages_slip_at_each_step() {
         otto.wait_for("the words heard", |o| Some(at_step(o, "listening")).filter(|s| s["heard"].is_array()));
     assert!(listening["close"].is_array() && listening["send"].is_null(), "{listening}");
     otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
-    // Asking: the pill, one line, narrower than the card.
-    let pill = at_step(&otto, "asking");
-    assert!(rect(&pill["box"])[2] < rect(&listening["box"])[2], "{pill} {listening}");
-    // Held: the dispatcher's words, Will do, Send and Drop; a client's click sends nothing.
+    // Asking, then held: the card's width and top edge stay; a client's click sends nothing.
+    let edge = |slip: &Value| (rect(&slip["box"])[1], rect(&slip["box"])[2]);
+    let asking = at_step(&otto, "asking");
+    assert_eq!(edge(&asking), edge(&listening), "{asking} {listening}");
     let held = at_step(&otto, "held");
+    assert_eq!(edge(&held), edge(&listening), "{held} {listening}");
     for part in ["heard", "will", "held", "send", "drop", "life"] {
         assert!(held[part].is_array(), "{part}: {held}");
     }
     // Armed (`ARM_MS`, the core's clock): a click before it sends nothing, as ↵.
     otto.wait_for("Send armed", |o| (o.call(json!({"cmd": "state"}))["ask_bar"]["keys"]["send"] == true).then_some(()));
-    // Read again: the step's first frame may place its controls by the pill's box.
+    // Read again: the step's first frame may place its controls by the last one's box.
     let held = slip(&otto);
     otto.click(at(rect(&held["send"]), 0.5, 0.5), 1);
     assert_eq!(slip(&otto)["step"], "held");
