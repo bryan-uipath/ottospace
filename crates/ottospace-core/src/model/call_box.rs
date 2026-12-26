@@ -44,10 +44,12 @@ impl Model {
         let sees = if draft.shared { "; they see each other's terminals and pages" } else { "" };
         let shared = if draft.shared { " · shared" } else { "" };
         let builds = if self.low_disk() { " · no builds" } else { "" };
+        let plans = self.compose_picked.permission == Some(Permission::Plan) && self.takes_mode(mediator);
+        let does = if plans { "plans the change for you to approve, then makes it" } else { "makes the change" };
         Some(BoxCall {
             steps: [
                 ("1 Apart", format!("{} each answer alone, in their own worktree{sees}", and(&names))),
-                ("2 Answer", format!("{mediator} makes the change and gives you one answer")),
+                ("2 Answer", format!("{mediator} {does} and gives you one answer")),
             ],
             cost: format!(
                 "{agents} agents · up to {agents} turns, not 1{shared}{builds}{}",
@@ -61,7 +63,9 @@ impl Model {
     fn call_mode(&self, members: &[&str], mediator: &str) -> String {
         let Some(mode) = self.compose_picked.permission else { return String::new() };
         let mut all = members.to_vec();
-        if !all.iter().any(|name| name.eq_ignore_ascii_case(mediator)) {
+        let same =
+            |name: &&str| name.eq_ignore_ascii_case(mediator) && self.takes_mode(name) == self.takes_mode(mediator);
+        if !all.iter().any(same) {
             all.push(mediator);
         }
         let (into, not): (Vec<&str>, Vec<&str>) = all.into_iter().partition(|name| self.takes_mode(name));
@@ -315,6 +319,27 @@ mod tests {
         assert_eq!(modes(&m), [None; 3]);
     }
 
+    /// The mediator picked again on a filed call: in the call's mode too, or said to have none.
+    #[test]
+    fn a_filed_calls_new_mediator_is_in_its_mode() {
+        let mut m = with_codex("@bob @alice >app fix it", "plan");
+        assert!(m.compose_call().unwrap().steps[1].1.contains("plans the change for you to approve"));
+        m.update(Action::ComposeSubmit { open: false });
+        let pick = |m: &mut Model, name: &str| {
+            let agent = crate::model::start_picks::StartPick::Agent;
+            let at = m.start_rows(1, agent).iter().position(|row| row.name == name).unwrap();
+            let mut effects = Vec::new();
+            m.by_user = true;
+            m.start_pick(1, agent, at, &mut effects);
+            m.by_user = false;
+            (m.tasks.get(1).unwrap().permission, effects)
+        };
+        assert_eq!(pick(&mut m, "alice"), (Some(Permission::Plan), vec![]));
+        let (mode, said) = pick(&mut m, "cody");
+        assert!(mode.is_none() && matches!(&said[..], [Effect::Notice { text }] if text.starts_with("cody has no")));
+        assert_eq!(pick(&mut m, "bob").0, Some(Permission::Plan));
+    }
+
     /// Each member is started in the mode, the ones that hold it back too: its task's and its CLI's arguments.
     #[test]
     fn each_member_starts_in_the_picked_mode() {
@@ -363,6 +388,23 @@ mod tests {
         let mut call: call::Call = serde_json::from_str(&file).unwrap();
         call.restored(|_| true);
         assert_eq!(Some(&call), m.tasks.get(1).unwrap().board.as_ref());
+        // bob moved to Codex since, picked `plan`: out, and says why, never at work without it. So the mediator.
+        let mut m = with_codex("@bob @alice >app fix it", "plan");
+        m.update(Action::ComposeSubmit { open: false });
+        let codex = |name: &str| Saved::new(name.into(), Some("codex"), None, "x");
+        let alice = Saved::new("alice".into(), Some("claude"), None, "x");
+        system(&mut m, Action::SetSavedAgents { saved: vec![codex("bob"), alice.clone()], dir: None });
+        m.tasks.get_mut(1).unwrap().agent = Some("bob".into());
+        assert!(m.agent_start(&crate::talk::Subject::Task(1)).is_none());
+        m.tasks.get_mut(1).unwrap().agent = Some("claude".into());
+        m.update(Action::TaskTalk { id: 1 });
+        m.update(Action::TalkStart);
+        let call = m.tasks.get(1).unwrap().board.as_ref().unwrap();
+        assert_eq!(call.members[0].seat, Seat::Out("its runner has no plan mode now".into()));
+        assert_eq!(call.members[1].seat, Seat::Making);
+
+        let mut m = with_codex("@bob @cody >app fix it", "auto");
+        m.update(Action::ComposeSubmit { open: false });
         // cody moved to Claude Code since: it asks, as the box said.
         let saved = ["bob", "cody"].map(|name| Saved::new(name.into(), Some("claude"), None, "x")).to_vec();
         system(&mut m, Action::SetSavedAgents { saved, dir: None });

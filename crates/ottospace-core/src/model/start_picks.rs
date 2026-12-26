@@ -169,7 +169,19 @@ impl Model {
         match row.set {
             Set::Agent(name) => {
                 self.untag(id, '@');
-                self.retag(id, name);
+                let mode = self.tasks.get(id).and_then(|task| {
+                    let call = task.board.as_ref()?;
+                    task.permission.or_else(|| call.members.iter().find_map(|member| member.mode))
+                });
+                self.retag(id, name.clone());
+                // A call's mode is every agent's of it, its new mediator's too.
+                if mode.is_some() && !self.takes_mode(&name) {
+                    effects.push(Effect::Notice {
+                        text: format!("{name} has no permission modes: it keeps its own rules"),
+                    });
+                } else {
+                    self.tasks.set_permission(id, mode);
+                }
             }
             Set::Repo(path) => {
                 self.untag(id, '>');
