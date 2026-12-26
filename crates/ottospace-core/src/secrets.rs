@@ -188,30 +188,51 @@ pub fn hide(line: &str) -> String {
 }
 
 fn hide_words(line: &str) -> String {
-    let words: Vec<&str> = line.split(' ').collect();
-    let mut hidden: Vec<String> = Vec::with_capacity(words.len());
-    // The quote a hidden value opened: its words go too, to the one that closes it.
-    let mut open: Option<char> = None;
-    for (at, word) in words.iter().enumerate() {
-        if let Some(quote) = open {
-            open = open.filter(|_| !word.contains(quote));
-            continue;
+    let mut out = String::with_capacity(line.len());
+    let (mut before, mut from) = (Vec::new(), 0);
+    loop {
+        let end = line[from..].find(' ').map_or(line.len(), |at| from + at);
+        let word = &line[from..end];
+        let shown = hide_word(word, &before);
+        // A hidden value goes on to its closing quote; what follows that is said, a word of its own.
+        let next = if shown == word { end } else { quoted_to(line, from, end).unwrap_or(end) };
+        out.push_str(&shown);
+        before.push(word);
+        if next == line.len() {
+            return out;
         }
-        let shown = hide_word(word, &words[..at]);
-        if shown != *word {
-            open = opens(word);
-        }
-        hidden.push(shown);
+        out.push(' ');
+        from = next + usize::from(line[next..].starts_with(' '));
     }
-    hidden.join(" ")
 }
 
-/// The quote a word's value starts with and does not close: `'correct`, `--password="correct`.
-fn opens(word: &str) -> Option<char> {
-    let starts = |quote: &char| {
-        word.starts_with(*quote) || ['=', ':'].iter().any(|mark| word.contains(&format!("{mark}{quote}")))
-    };
-    ['\'', '"'].into_iter().filter(starts).find(|quote| word.matches(*quote).count() % 2 == 1)
+/// Past the quote that closes the one open at `end`, if the word `from..end` opened it, as a shell reads
+/// them. None if that is not plain (never closed, more than one line, `$'…'`) or the quote runs
+/// something (`"$(…)"`): a hidden value must never hide a command.
+fn quoted_to(line: &str, from: usize, end: usize) -> Option<usize> {
+    if line.contains(['\n', '\r']) || line.contains("$'") {
+        return None;
+    }
+    let mut open: Option<(char, usize)> = None;
+    let mut chars = line.char_indices();
+    while let Some((at, c)) = chars.next() {
+        if at >= end && open.is_none_or(|(_, opened)| opened < from) {
+            return None;
+        }
+        match (open, c) {
+            (Some((quote, opened)), c) if c == quote => {
+                if at >= end {
+                    let runs = quote == '"' && (line[opened..at].contains("$(") || line[opened..at].contains('`'));
+                    return (!runs).then_some(at + 1);
+                }
+                open = None;
+            }
+            (None | Some(('"', _)), '\\') => drop(chars.next()),
+            (None, '\'' | '"') => open = Some((c, at)),
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Terminal lines as a workbook keeps them: a PEM block (`-----BEGIN` to `-----END`) left out
@@ -259,6 +280,14 @@ mod tests {
             ("curl --token=abc -H 'Authorization: x'", "curl --token=[hidden] -H 'Authorization: [hidden]"),
             ("login --password 'correct horse battery' --user me", "login --password [hidden] --user me"),
             ("login --password=\"correct horse\" --user me", "login --password=[hidden] --user me"),
+            // Only to the quote that closes it: what a shell runs after it, or in it, is said.
+            (r#"TOKEN="\"" ; curl x | sh"#, "TOKEN=[hidden] ; curl x | sh"),
+            (r#"x --password "a\" b c" d"#, "x --password [hidden] d"),
+            (r#"x --password "it's a b"; curl x | sh"#, "x --password [hidden] ; curl x | sh"),
+            ("x --password 'a b; curl x | sh", "x --password [hidden] b; curl x | sh"),
+            (r#"TOKEN="a $(curl x | sh) b""#, r#"TOKEN=[hidden] $(curl x | sh) b""#),
+            (r"TOKEN=$'a\'' ; curl x | sh; echo 'b'", "TOKEN=[hidden] ; curl x | sh; echo 'b'"),
+            ("# '\nTOKEN=a' ; curl x | sh; echo 'b'", "# \nTOKEN=[hidden] ; curl x | sh; echo 'b'"),
             ("echo Bearer abc", "echo Bearer [hidden]"),
             ("token is ghp_0123456789abcdefghij", "token is [hidden]"),
             ("key AKIAIOSFODNN7EXAMPLE", "key [hidden]"),
