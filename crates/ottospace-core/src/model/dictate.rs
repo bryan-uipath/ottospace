@@ -83,10 +83,8 @@ impl Model {
             Action::SayToggle { .. } if self.curtain.is_some() => {}
             Action::SayToggle { id, at } => match press {
                 None => {
-                    // A proposal unanswered is said dropped, as one timed out.
-                    if self.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some()) {
-                        effects.push(Effect::Notice { text: super::ask_bar::PROPOSAL_GONE.into() });
-                    }
+                    // A proposal unanswered waits in Needs you, as one timed out.
+                    self.ask_bar_keep(effects);
                     // An ask still waiting goes on in a task of its own.
                     self.ask_bar_park(effects);
                     self.ask_bar = Some(AskBar::default());

@@ -3586,6 +3586,8 @@ const MAKERS: &[Make] = &[
     |_| Action::LayoutUndo,
     |_| Action::AskBarOpen,
     |_| Action::AskBarClose,
+    |_| Action::AskBarLater,
+    |g| Action::AskBarHover { over: g.rng.coin() },
     |g| Action::AskBarSubmit {
         text: g.rng.pick(&["open slack", "tile slack and zoom", "zoom left", "undo", "what is next?", ""]).into(),
     },
@@ -10058,15 +10060,13 @@ impl Run {
                     }
                 }
                 Effect::Notice { text } => {
-                    // Or a proposal unanswered in time, by a tick (seed 262).
-                    let gone = matches!(action, Action::Tick { .. }) && text == super::super::ask_bar::PROPOSAL_GONE;
                     // Or why the Design the user opened could not, once the shell knows (seed 3122).
                     let shut = origin != Origin::Socket
                         && matches!(
                             &action,
                             Action::DesignSaid { news: super::super::design::DesignNews::Shut { .. }, .. }
                         );
-                    ensure!((user || answered || gone || shut) && !text.is_empty(), "{origin:?} is told {text:?}")
+                    ensure!((user || answered || shut) && !text.is_empty(), "{origin:?} is told {text:?}")
                 }
                 // Only a window that did not come in time, by a tick.
                 // Or why the ask itself failed, as the shell said it.
@@ -10180,11 +10180,10 @@ impl Run {
                     let asked = (user
                         && matches!(
                             action,
-                            Action::AskBarClose
-                                | Action::AskBarKey { .. }
-                                | Action::SayToggle { .. }
-                                | Action::AskTaskAnswer { .. }
+                            Action::AskBarLater | Action::SayToggle { .. } | Action::AskTaskAnswer { .. }
                         ))
+                        // A proposal left alone goes to Needs you, by a tick (seed 262).
+                        || matches!(action, Action::Tick { .. })
                         // The answer: refused only from a client (`ask_bar_refusal`).
                         || (origin != Origin::Socket && matches!(action, Action::AskBarRouted { .. }));
                     ensure!(
@@ -17279,9 +17278,9 @@ fn a_users_unsized_place_is_a_step_that_does_nothing() {
 }
 
 /// The user's AppOpen of no size is refused: it ended sneak mode all the same.
-/// A proposal unanswered in time is dropped by a tick, and the user told.
+/// A proposal unanswered in time goes to Needs you by a tick, and the user told.
 #[test]
-fn seed_262_a_tick_drops_an_unanswered_proposal_with_its_notice() {
+fn seed_262_a_tick_keeps_an_unanswered_proposal_with_its_notice() {
     let assign = || Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] };
     replay(&[
         Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: assign() }

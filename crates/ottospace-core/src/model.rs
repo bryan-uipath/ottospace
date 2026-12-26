@@ -3411,8 +3411,14 @@ pub enum Action {
     LayoutUndo,
     /// ⌥Space: the Ask panel opens. Only the user's.
     AskBarOpen,
-    /// Esc or a click outside: it closes. Only the user's.
+    /// Esc, ⌥Esc or its ×: it closes, a wait cancelled. Only the user's.
     AskBarClose,
+    /// Finish in background: the ask waiting goes on in a task of its own. Only the user's.
+    AskBarLater,
+    /// The pointer came over the card or left it: its time stands still. Only the user's.
+    AskBarHover {
+        over: bool,
+    },
     /// ↵ on the user's words: done at once if the local match knows them, else the dispatcher's.
     /// Only the user's.
     AskBarSubmit {
@@ -4857,6 +4863,8 @@ impl Action {
             | Action::AppOpen { .. }
             | Action::LayoutUndo
             | Action::AskBarClose
+            | Action::AskBarLater
+            | Action::AskBarHover { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
@@ -5272,6 +5280,8 @@ impl Action {
             | Action::LayoutUndo
             | Action::AskBarOpen
             | Action::AskBarClose
+            | Action::AskBarLater
+            | Action::AskBarHover { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
@@ -13125,6 +13135,8 @@ impl Model {
             | Action::LayoutUndo => {}
             action @ (Action::AskBarOpen
             | Action::AskBarClose
+            | Action::AskBarLater
+            | Action::AskBarHover { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
@@ -19415,6 +19427,8 @@ mod tests {
         Action::LayoutUndo,
         Action::AskBarOpen,
         Action::AskBarClose,
+        Action::AskBarLater,
+        Action::AskBarHover { .. },
         Action::AskBarSubmit { .. },
         Action::AskBarRouted { .. },
         Action::AskBarConfirm,
@@ -20204,6 +20218,8 @@ mod tests {
             Action::LayoutUndo,
             Action::AskBarOpen,
             Action::AskBarClose,
+            Action::AskBarLater,
+            Action::AskBarHover { over: true },
             Action::AskBarSubmit { text: "open notes".into() },
             Action::AskBarRouted { id: 1, answer: Err(text()) },
             Action::AskBarConfirm,
@@ -21564,6 +21580,8 @@ mod tests {
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
                     Action::AskBarOpen
                     | Action::AskBarClose
+                    | Action::AskBarLater
+                    | Action::AskBarHover { .. }
                     | Action::AskBarSubmit { .. }
                     | Action::AskBarConfirm
                     | Action::AskBarKey { .. }
@@ -32984,6 +33002,8 @@ mod tests {
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
                     Action::AskBarOpen
                     | Action::AskBarClose
+                    | Action::AskBarLater
+                    | Action::AskBarHover { .. }
                     | Action::AskBarSubmit { .. }
                     | Action::AskBarConfirm
                     | Action::AskBarKey { .. }

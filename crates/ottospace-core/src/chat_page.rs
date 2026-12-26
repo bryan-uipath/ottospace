@@ -59,7 +59,7 @@ pub struct AskSlip {
     pub step: &'static str,
     /// The head's word: `Listening`, `Needs you`, `Done here`.
     pub status: String,
-    /// `3 s` waiting; `1.8 s`, how long the dispatcher took.
+    /// `3 s` waiting.
     pub time: String,
     /// The words heard; while it listens, the settled ones, then its guess (`guess`).
     pub heard: String,
@@ -72,14 +72,18 @@ pub struct AskSlip {
     pub outcome: Option<String>,
     /// The pill's line: `Asking the dispatcher…`, or one said meanwhile.
     pub line: Option<String>,
+    /// How long it still shows; none: until the user closes it.
+    pub life: Option<crate::model::ask_bar::Life>,
 }
 
-/// What a click on Ask's slip does: Send or Drop its held words; × puts it away (`AskBarClose`).
+/// What a click on Ask's slip does: Send or Drop its held words; × closes it, a wait cancelled
+/// (`AskBarClose`); Later finishes a wait in the background (`AskBarLater`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SlipAct {
     Send,
     Drop,
     Close,
+    Later,
 }
 
 /// What control `act` of the slip does while drawn; none: it is not. `ask`: a click's id, which
@@ -90,6 +94,7 @@ fn slip_act(view: &View, ask: Option<u64>, act: &str) -> Option<SlipAct> {
         "send" if slip.held.is_some() => Some(SlipAct::Send),
         "drop" if slip.held.is_some() => Some(SlipAct::Drop),
         "close" => Some(SlipAct::Close),
+        "later" if slip.step == "asking" => Some(SlipAct::Later),
         _ => None,
     }
 }
@@ -103,6 +108,7 @@ fn slip_part(slip: &AskSlip, part: &str) -> bool {
         "here" => slip.here.is_some(),
         "will" => !slip.wills.is_empty(),
         "held" => slip.held.is_some(),
+        "life" => slip.life.is_some(),
         "outcome" | "seal" => slip.outcome.is_some(),
         _ => false,
     }
@@ -3880,6 +3886,7 @@ mod tests {
             held: held.map(str::to_string),
             outcome: held.is_none().then(|| "Sent".into()),
             line: None,
+            life: None,
         };
         let asked = |view: &View, id: u64, act: &str| {
             ask(&json!({"t": "slip", "key": "ask", "id": id, "do": act}).to_string(), view, "ask")
@@ -3888,6 +3895,9 @@ mod tests {
         assert_eq!(asked(&view, 4, "send"), Ok(Ask::Slip { ask: 4, act: SlipAct::Send }));
         assert_eq!(asked(&view, 4, "drop"), Ok(Ask::Slip { ask: 4, act: SlipAct::Drop }));
         assert_eq!(asked(&view, 4, "close"), Ok(Ask::Slip { ask: 4, act: SlipAct::Close }));
+        assert!(asked(&view, 4, "later").is_err(), "only a wait finishes in the background");
+        let waits = View { slip: Some(AskSlip { step: "asking", ..slip(None) }), ..View::default() };
+        assert_eq!(asked(&waits, 4, "later"), Ok(Ask::Slip { ask: 4, act: SlipAct::Later }));
         // Another ask's, an unknown act, or Send with no words held: refused.
         assert!(asked(&view, 5, "send").is_err() && asked(&view, 4, "fold").is_err());
         let done = View { slip: Some(slip(None)), ..View::default() };

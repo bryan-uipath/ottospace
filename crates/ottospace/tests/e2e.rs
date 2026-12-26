@@ -4969,7 +4969,10 @@ done
     // Asking: a pill, narrower than the card, Esc its only key; its seconds counted.
     let asked = otto.call(json!({"cmd": "ask_bar", "text": "a slow question"}));
     assert_eq!(asked["ask_bar"]["step"]["name"], "asking", "{}", asked["ask_bar"]);
-    assert_eq!(asked["ask_bar"]["keys"], json!({"escape": true, "enter": false, "send": false, "hold": false}));
+    assert_eq!(
+        asked["ask_bar"]["keys"],
+        json!({"escape": true, "enter": false, "send": false, "dismiss": true, "hold": false})
+    );
     let pill = otto.wait_for("the pill drawn", |o| {
         let s = state(o);
         let width = s["ask_rects"]["panel"].as_array().and_then(|r| r.get(2)?.as_f64())?;
@@ -5013,12 +5016,12 @@ fn the_asks_close_takes_the_press_before_the_page_draws_the_card() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// An ask closed while it waits goes on in a task of its own (Esc, or the pill's ×): a reply lands
-/// there, done, a toast saying it; a proposal makes it need you, ⌘J goes to it, and only the user's
+/// An ask put in the background while it waits goes on in a task of its own (the pill's Background;
+/// Esc or its × cancels it): a reply lands there, done, a toast saying it; a proposal makes it need you, ⌘J goes to it, and only the user's
 /// Send there carries it out, the conversation then going over to the task it messaged.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn an_ask_closed_while_it_waits_goes_on_in_a_task_of_its_own() {
+fn an_ask_put_in_the_background_goes_on_in_a_task_of_its_own() {
     use std::os::unix::fs::PermissionsExt;
     let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
     let (root, _record, mut env) = native_setup("ask-moved", &fixtures, &[]);
@@ -5043,9 +5046,22 @@ esac
     otto.call(json!({"cmd": "ask_bar", "text": "fix the login"}));
     let login = otto.wait_for("the task filed", |o| task(o, "fix the login").or_else(|| task(o, "Fix the login")));
 
-    // Esc while it waits: the card goes, the ask runs on in a task; its reply lands there, done.
-    otto.call(json!({"cmd": "ask_bar", "text": "what waits on me?"}));
+    // Esc, then ×, while it waits: cancelled, no task of its own.
+    let pill = |o: &Otto, control: &str| {
+        let drawn =
+            o.wait_for("the pill drawn", |o| Some(state(o)["ask_rects"][control].clone()).filter(Value::is_array));
+        o.user_click(at(rect(&drawn), 0.5, 0.5))
+    };
+    otto.call(json!({"cmd": "ask_bar", "text": "never mind this"}));
     let gone = otto.user_key("escape");
+    assert!(gone["ask_bar"].is_null(), "{}", gone["ask_bar"]);
+    otto.call(json!({"cmd": "ask_bar", "text": "nor this"}));
+    let gone = pill(&otto, "close");
+    assert!(gone["ask_bar"].is_null(), "{}", gone["ask_bar"]);
+
+    // Background: the card goes, the ask runs on in a task; its reply lands there, done.
+    otto.call(json!({"cmd": "ask_bar", "text": "what waits on me?"}));
+    let gone = pill(&otto, "later");
     assert!(gone["ask_bar"].is_null(), "{}", gone["ask_bar"]);
     let moved = otto.wait_for("the ask's task", |o| task(o, "what waits on me?"));
     assert_eq!((&moved["state"], &moved["dispatched"]), (&json!("running"), &json!(true)), "{moved}");
@@ -5055,13 +5071,12 @@ esac
         cards.iter().any(|card| card["text"] == "Nothing waits on you.").then_some(())
     });
 
-    // The pill's ×: the same. The router's words: a proposal; the task needs you.
+    assert!(task(&otto, "never mind this").is_none() && task(&otto, "nor this").is_none());
+
+    // The router's words: a proposal; the task needs you.
     otto.call(json!({"cmd": "ask_bar", "text": "tell it to hurry"}));
-    otto.wait_for("the pill's ×", |o| state(o)["ask_rects"]["close"].as_array().map(|_| ()));
-    let rects = state(&otto)["ask_rects"].clone();
-    otto.user_click(at(rect(&rects["close"]), 0.5, 0.5));
-    // The page's click comes to the app after the reply.
-    otto.wait_for("the card gone", |o| state(o)["ask_bar"].is_null().then_some(()));
+    let closed = pill(&otto, "later");
+    assert!(closed["ask_bar"].is_null(), "{}", closed["ask_bar"]);
     let hurry =
         otto.wait_for("the proposal waits", |o| task(o, "tell it to hurry").filter(|t| t["state"] == "needs_you"));
     // Its row opens its preamble, with Send (⌘J goes there too: a core test). A client's click sends nothing.
@@ -5114,12 +5129,12 @@ esac
     // Asked with its conversation open, then put away: it goes on in a task of its own.
     let moved = |o: &Otto, words: &str| {
         o.call(json!({"cmd": "ask_bar", "text": words}));
-        // The pill as the page draws it (`ask_slip`): its ×, the user's click alone.
-        let close = o.wait_for("the pill's ×", |o| {
+        // The pill as the page draws it (`ask_slip`): its Background, the user's click alone.
+        let later = o.wait_for("the pill's Background", |o| {
             let rects = o.call(json!({"cmd": "state"}))["ask_rects"].clone();
-            (rects["slip"]["step"] == "asking").then(|| rect(&rects["slip"]["close"]))
+            (rects["slip"]["step"] == "asking").then(|| rect(&rects["slip"]["later"]))
         });
-        o.user_click(at(close, 0.5, 0.5));
+        o.user_click(at(later, 0.5, 0.5));
     };
     moved(&otto, "hurry up");
     let slip =
@@ -5192,7 +5207,7 @@ fn asks_card_is_the_pages_slip_at_each_step() {
     assert!(rect(&pill["box"])[2] < rect(&listening["box"])[2], "{pill} {listening}");
     // Held: the dispatcher's words, Will do, Send and Drop; a client's click sends nothing.
     let held = at_step(&otto, "held");
-    for part in ["heard", "will", "held", "send", "drop"] {
+    for part in ["heard", "will", "held", "send", "drop", "life"] {
         assert!(held[part].is_array(), "{part}: {held}");
     }
     // Armed (`ARM_MS`, the core's clock): a click before it sends nothing, as ↵.
@@ -5206,6 +5221,9 @@ fn asks_card_is_the_pages_slip_at_each_step() {
     assert!(done["seal"].is_array() && done["send"].is_null(), "{done}");
     let said = otto.call(json!({"cmd": "state"}))["ask_bar"]["said"].clone();
     assert!(said.as_str().is_some_and(|said| said.starts_with("Sent to")), "{said}");
+    // A receipt: how long it stays drawn, then it closes by itself.
+    assert!(done["life"].is_array() && done["close"].is_array(), "{done}");
+    otto.wait_for("the receipt closed", |o| o.call(json!({"cmd": "state"}))["ask_bar"].is_null().then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -29373,8 +29391,8 @@ fn a_double_tap_of_cmd_counts_and_a_shortcut_does_not() {
 }
 
 /// ⌘⌘ says anything: Ask's card shows what it hears; a second ⌘⌘ asks the words,
-/// and the dispatcher's line shows, then closes by itself. Its proposal is sent on ↵; Esc while it
-/// listens drops the words and closes it. It never returns, nor brings the window forward.
+/// and the dispatcher's answer stays. Its proposal is sent on ↵, that receipt closing by itself; left
+/// for another ⌘⌘ it waits in Needs you. Esc while it listens drops the words and closes it. It never returns, nor brings the window forward.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_double_tap_of_cmd_says_anything_into_ask() {
@@ -29397,13 +29415,15 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
         otto.call(json!({"cmd": "modifier_flags", "changes": taps}))
     };
     let ask = |o: &Otto| o.call(json!({"cmd": "state"}))["ask_bar"].clone();
+    // A terminal in front keeps Esc while an answer shows.
+    otto.call(json!({"cmd": "split"}));
     let on = double(1000);
     assert_eq!(on["counts"]["double_cmds"], 1);
     let dictation = &on["state"]["dictation"];
     assert_eq!((&dictation["target"], &dictation["press"]), (&json!("ask"), &json!("hands_free")), "{dictation}");
     assert_eq!(
         on["ask_bar"]["keys"],
-        json!({"escape": true, "enter": true, "send": false, "hold": true}),
+        json!({"escape": true, "enter": true, "send": false, "dismiss": false, "hold": true}),
         "{}",
         on["ask_bar"]
     );
@@ -29413,14 +29433,16 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("what is next"), "the words reached the state");
     double(3000);
     let said = otto.wait_for("the dispatcher's reply", |o| Some(ask(o)).filter(|a| a["said"] == "Nothing waits."));
-    // A line alone takes no key, and closes by itself.
+    // An answer stays until closed: ⌥Esc alone, Esc being the terminal's.
     assert_eq!(
-        (&said["waiting"], &said["keys"]),
-        (&json!(false), &json!({"escape": false, "enter": false, "send": false, "hold": false})),
+        (&said["waiting"], &said["life"], &said["keys"]),
+        (
+            &json!(false),
+            &Value::Null,
+            &json!({"escape": false, "enter": false, "send": false, "dismiss": true, "hold": false})
+        ),
         "{said}"
     );
-    otto.wait_for("the line to close", |o| ask(o).is_null().then_some(()));
-    assert!(otto.call(json!({"cmd": "state"}))["ask_rects"].is_null());
 
     // ↵ ends listening and asks; the router's words: proposed, the keyboard no longer held; ⌘↵ from
     // another app armed once it has shown; filed on ↵. (A test run's panel is in the window: that
@@ -29435,7 +29457,12 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     );
     assert_eq!(asked["ask_bar"]["keys"]["hold"], false, "{}", asked["ask_bar"]);
     let proposed = otto.wait_for("the proposal armed", |o| Some(ask(o)).filter(|a| a["keys"]["send"] == true));
-    assert_eq!(proposed["keys"], json!({"escape": true, "enter": true, "send": true, "hold": false}), "{proposed}");
+    assert_eq!(
+        proposed["keys"],
+        json!({"escape": true, "enter": true, "send": true, "dismiss": true, "hold": false}),
+        "{proposed}"
+    );
+    assert_eq!((&proposed["life"]["of"], &proposed["life"]["keeps"]), (&json!(30), &json!(true)), "{proposed}");
     // A client's ↵ sends nothing: it goes on, as to any terminal.
     let client = otto.call(json!({"cmd": "key", "keys": "enter"}));
     assert!(!client["ask_bar"]["proposal"].is_null(), "{}", client["ask_bar"]);
@@ -29443,6 +29470,8 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     assert_eq!(sent["ask_bar"]["said"], "Filing Repair sign-in…", "{}", sent["ask_bar"]);
     let tasks = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().cloned().unwrap();
     otto.wait_for("the task filed", |o| tasks(o).into_iter().find(|t| t["title"] == "Repair sign-in"));
+    otto.wait_for("the receipt to close", |o| ask(o).is_null().then_some(()));
+    assert!(otto.call(json!({"cmd": "state"}))["ask_rects"].is_null());
 
     // Esc while it listens: nothing is asked, and Ask closes.
     double(20_000);
@@ -29452,13 +29481,14 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(std::fs::read_to_string(&count).unwrap().trim(), "2", "a dropped ask reached the router");
 
-    // ⌘⌘ on a proposal listens at once in its place: the proposal dropped.
+    // ⌘⌘ on a proposal listens at once in its place: the proposal waits in Needs you.
     double(30_000);
     double(32_000);
     otto.wait_for("another proposal", |o| Some(ask(o)).filter(|a| !a["proposal"].is_null()));
     let listening = double(40_000);
     assert_eq!(listening["state"]["dictation"]["target"], "ask", "{}", listening["state"]["dictation"]);
     assert!(listening["ask_bar"]["proposal"].is_null(), "{}", listening["ask_bar"]);
+    assert!(tasks(&otto).iter().any(|t| t["title"] == "what is next?" && t["state"] == "needs_you"));
     let closed = otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
     assert!(closed["ask_bar"].is_null(), "{}", closed["ask_bar"]);
     drop(otto);
