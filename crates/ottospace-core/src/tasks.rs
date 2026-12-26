@@ -1488,7 +1488,7 @@ impl Tasks {
 
     /// Its agent's permission mode: `None`, the CLI's own.
     pub fn set_permission(&mut self, id: TaskId, permission: Option<crate::agents::Permission>) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.permission = permission;
         }
     }

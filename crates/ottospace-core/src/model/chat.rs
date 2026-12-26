@@ -3,6 +3,7 @@
 //! the user sends, answers, interrupts or switches, and only in the conversation shown.
 //! Design: `docs/ai/agent-runners.md`.
 
+use super::call_box::freely;
 use super::personas::{Kind, Persona, WORKER};
 use super::{Action, Effect, Model};
 use crate::activity::Pulse;
@@ -778,19 +779,30 @@ impl Model {
     }
 
     /// Task `id` is `tag`'s from its next start.
-    pub(super) fn retag(&mut self, id: crate::tasks::TaskId, tag: String) {
+    pub(super) fn retag(&mut self, id: crate::tasks::TaskId, tag: String, effects: &mut Vec<Effect>) {
         self.tasks.set_persona(id, None);
         self.tasks.set_agent(id, tag.clone());
         // A level picked for the outgoing agent is not the next one's.
         self.tasks.set_effort(id, None);
-        self.tasks.set_permission(id, None);
+        // Nor a permission mode; a call's is every agent's of it, its new mediator's too.
+        let mode = self.tasks.get(id).and_then(|task| task.board.as_ref()?.mode);
+        let takes = mode.filter(|_| self.takes_mode(&tag));
+        self.tasks.set_permission(id, takes);
+        let said = match (mode, takes) {
+            (Some(_), None) => Some(format!("{tag} has no permission modes: it keeps its own rules")),
+            (_, Some(mode)) if !freely(mode).is_empty() => {
+                Some(format!("{tag} starts in {}{}", mode.label(), freely(mode)))
+            }
+            _ => None,
+        };
+        effects.extend(said.map(|text| Effect::Notice { text }));
         self.file_persona(id, tag);
     }
 
     /// Task `id` goes on with `tag` from its handoff: its running agent ends first, one writer at
     /// a time; then `tag` starts, told the checkpoint.
-    fn continue_with(&mut self, id: crate::tasks::TaskId, tag: String, effects: &mut Vec<Effect>) {
-        self.retag(id, tag);
+    pub(super) fn continue_with(&mut self, id: crate::tasks::TaskId, tag: String, effects: &mut Vec<Effect>) {
+        self.retag(id, tag, effects);
         self.continuing.retain(|task| *task != id);
         self.continuing.push(id);
         let subject = Subject::Task(id);
@@ -884,7 +896,7 @@ impl Model {
         }
     }
 
-    fn keep_permission(&mut self, subject: &Subject, mode: agents::Permission) {
+    pub(super) fn keep_permission(&mut self, subject: &Subject, mode: agents::Permission) {
         match subject {
             Subject::Task(id) => self.tasks.set_permission(*id, Some(mode)),
             Subject::Session { .. } => {

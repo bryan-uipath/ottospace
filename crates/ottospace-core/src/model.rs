@@ -11277,7 +11277,7 @@ impl Model {
                     }
                     if !called.is_empty() {
                         // Never too many (`box_called`). Its place also when filed for later: its agents need it.
-                        let _ = self.call_file(id, called, shared);
+                        let _ = self.call_file(id, called, shared, self.compose_picked.permission);
                         if shares {
                             self.share_place(id);
                         }
@@ -13548,6 +13548,9 @@ impl Model {
                             &self.saved_agents,
                             task.title.clone(),
                         );
+                        if self.lost_mode(task).is_some() {
+                            return None;
+                        }
                         // Its `$skill` tags, asked for in its first message; a routine's draft names them
                         // for the routine instead (`routines::authoring`), in its instructions.
                         let (skills, body) = (task.skills.clone(), task.body.clone());
@@ -13696,6 +13699,9 @@ impl Model {
                     return Some(format!(
                         "{named} names no runner: its file in ~/.ottospace/agents needs `runner: claude` or `runner: codex`"
                     ));
+                }
+                if let Some(mode) = self.lost_mode(task) {
+                    return Some(format!("{name}'s runner has no {} mode now: pick another agent", mode.label()));
                 }
                 task.session.as_ref().is_some_and(|link| {
                     let held = found(&link.runner, &link.id).is_some_and(|s| self.in_use(s));

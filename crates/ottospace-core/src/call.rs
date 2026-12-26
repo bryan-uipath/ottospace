@@ -62,6 +62,9 @@ pub struct Member {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// The permission mode the user picked for the call, where its runner takes one: its agent starts in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<crate::agents::Permission>,
     /// Its own task (`Task::member_of`), once the call began.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<TaskId>,
@@ -79,7 +82,7 @@ pub struct Member {
 
 impl Member {
     pub fn new(name: String, effort: Option<String>) -> Self {
-        Self { name, effort, task: None, seat: Seat::Making, spent: 0, left: Vec::new(), memory: None }
+        Self { name, effort, mode: None, task: None, seat: Seat::Making, spent: 0, left: Vec::new(), memory: None }
     }
 
     /// Nothing more is waited for from it.
@@ -113,6 +116,9 @@ pub struct Call {
     /// The user's line said `+shared`: the members reach each other's panes (`Model::apart`).
     #[serde(default)]
     pub shared: bool,
+    /// The permission mode the user picked for it, whoever of it takes one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<crate::agents::Permission>,
     /// When its members were called, and when they were through or stopped (ms since 1970).
     #[serde(default)]
     pub began: u64,
@@ -131,6 +137,7 @@ impl Call {
             posts: Vec::new(),
             no_builds: false,
             shared: false,
+            mode: None,
             began: 0,
             ended: None,
             answered: false,
@@ -186,8 +193,9 @@ impl Call {
             Phase::Paused => self.end(Phase::Paused, "stopped", self.began),
             // Not begun: only who it calls counts.
             Phase::Filed => {
-                let members = self.members.drain(..).map(|m| Member::new(m.name, m.effort)).collect();
-                *self = Self { shared: self.shared, ..Self::new(members) };
+                let kept = |m: Member| Member { mode: m.mode, ..Member::new(m.name, m.effort) };
+                let members = self.members.drain(..).map(kept).collect();
+                *self = Self { shared: self.shared, mode: self.mode, ..Self::new(members) };
             }
         }
     }
