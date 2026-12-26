@@ -11028,8 +11028,6 @@ impl Workspace {
                     .children(folds)
                     .children(edit)
                     .children(strip)
-                    // An app's 💬.
-                    .children(self.design_header(id, cx))
                     // ⋯: keep this pane as a slot, or edit the slot it is.
                     .children(self.slot_dots(id, cx))
                     .child(

@@ -37792,7 +37792,7 @@ done
     assert_eq!(otto.call(json!({"cmd": "state"}))["counts"]["folder_picks"], 1);
 }
 
-/// Design (`apps` flag): the user's 💬 on an open app, a change said and drawn in its pane with what was
+/// Design (`apps` flag): the user's Comment on an open app, a change said and drawn in its pane with what was
 /// typed there, one that does not load or hangs taken back, Keep one commit, Undo, Discard; a client opens none of it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -37880,10 +37880,25 @@ done
     otto.user_key("m i n e");
     typed.set("mine");
     shows("typed in the app", "Small");
-    otto.click(at(otto.control(&format!("design:{pane}")), 0.5, 0.5), 1);
-    assert!(design(&otto).is_null(), "a client opens no Design");
-    otto.user_click(at(otto.control(&format!("design:{pane}")), 0.5, 0.5));
+    // The top bar's 💬 is the way in: then a click on the app.
+    let button = [head[0] + 100., head[1] + head[3] + 170.];
+    let input = |input: Value| otto.call(json!({"cmd": "comment_input", "input": input}));
+    let outlined = |what: &str, role: &str| {
+        otto.wait_for(what, |o| {
+            let state = o.call(json!({"cmd": "state"}));
+            (state["state"]["comment"]["outline"]["role"] == role).then_some(())
+        })
+    };
+    assert!(otto.control_opt(&format!("design:{pane}")).is_none(), "no 💬 of its own in the app's header");
+    otto.click(at(otto.control("top:comment"), 0.5, 0.5), 1);
+    assert!(otto.call(json!({"cmd": "state"}))["state"]["comment"].is_null(), "a client starts no comment");
+    otto.user_click(at(otto.control("top:comment"), 0.5, 0.5));
+    input(json!({"at": button}));
+    outlined("the button, Design not open yet", "AXTextField");
+    input(json!({"click": "left"}));
     settled("Design open", 0);
+    press("whole");
+    assert_eq!(design(&otto)["about"], false);
     say("bigger");
     settled("the change drew", 1);
     shows("the draft in the pane, the field as it was", "Big");
@@ -37904,14 +37919,6 @@ done
     shows("the draft, what was typed gone with the page that hung", "Big");
 
     // The line's 💬, then a click on the button: the comment is about it, and the button is not pressed.
-    let button = [head[0] + 100., head[1] + head[3] + 170.];
-    let input = |input: Value| otto.call(json!({"cmd": "comment_input", "input": input}));
-    let outlined = |what: &str, role: &str| {
-        otto.wait_for(what, |o| {
-            let state = o.call(json!({"cmd": "state"}));
-            (state["state"]["comment"]["outline"]["role"] == role).then_some(())
-        })
-    };
     press("comment");
     input(json!({"at": button}));
     outlined("the button in the page", "AXTextField");

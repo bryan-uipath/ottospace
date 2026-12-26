@@ -2296,14 +2296,14 @@ pane's (design: [apps/plan.md](ai/apps/plan.md)).
 
 **Make one.** + in the section's header opens a line: say what it should do, ↵. Or **From an HTML file…** under the
 rows (or drop the file on the section): a copy of it becomes an app, yours stays as it was. Either way the app gets
-a folder of its own and opens in Design (below), your `claude` already on its first version; Keep makes it the app. Leave before it is made and 💬 asks again (until
+a folder of its own and opens in Design (below), your `claude` already on its first version; Keep makes it the app. Leave before it is made and pointing at it again (below) asks again (until
 ottospace quits). While you type or another app is being changed, the new one waits in the section instead.
 A file is one page: what it loads from beside it or from the web is left out, and its `localStorage` starts empty.
 Only you make an app, never a client. To remove one, delete its folder (and `~/.ottospace/app-data/<id>`, what it kept).
 
-**Design** changes an app in its own pane. 💬 in its header (yours alone, never a client's) opens a line at the
-pane's foot: say what to change, ↵, and the draft shows there a few seconds later, what you had scrolled,
-typed and opened as it was. The next change can be sent meanwhile: it waits its turn.
+**Design** changes an app in its own pane. Comment in the top bar, then a click on the app (yours alone, never a
+client's), opens a line at the pane's foot, about the part you clicked: say what to change, ↵, and the draft shows
+there a few seconds later, what you had scrolled, typed and opened as it was. The next change can be sent meanwhile: it waits its turn.
 
 | | |
 |---|---|
@@ -2312,7 +2312,7 @@ typed and opened as it was. The next change can be sent meanwhile: it waits its 
 | Before | The kept version; again (Draft), the draft |
 | ⌘↵, Keep | The draft becomes the app: one commit in its folder's git repository (made if it has none), named by your comments |
 | Discard, twice | The draft goes |
-| Esc, 💬 | Leaves; the draft waits for next time |
+| Esc | Leaves; the draft waits for next time |
 
 A click in the app uses it as ever, to try the change. A draft that errs, asks for something refused or does not
 call `otto.ready()` in 2 s is never shown: it goes back to be put right once, then is taken back. The app's own file

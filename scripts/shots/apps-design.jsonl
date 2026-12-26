@@ -1,4 +1,4 @@
-# Design (`apps` flag): 💬 on the stand-up wheel, two changes said and drawn in its pane (the builder a
+# Design (`apps` flag): the top bar's Comment on the stand-up wheel, two changes said and drawn in its pane (the builder a
 # stand-in, `apps/bin/builder`), Before, and Keep.
 {"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps","OTTOSPACE_BUILDER":"{ROOT}/bin/builder"}}
 {"section":"apps"}
@@ -8,9 +8,14 @@
 {"until":"apps_bar.ready","len":1}
 {"settle":1000}
 {"shot":"app"}
-{"click":"design:1"}
+{"click":"top:comment"}
+{"cmd":"comment_input","input":{"at":[720,405]}}
+{"settle":500}
+{"cmd":"comment_input","input":{"click":"left"}}
 {"until":"apps_bar.design.open","is":true}
 {"settle":500}
+{"drag":{"rect":"apps_bar.design.rects.whole"},"by":[0,0]}
+{"settle":300}
 {"shot":"open"}
 {"keys_typed":"Make the spin button square"}
 {"cmd":"key","keys":"enter","as":"user"}

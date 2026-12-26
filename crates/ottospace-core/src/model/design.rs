@@ -32,8 +32,6 @@ const MAX_SAID: usize = 200;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DesignAct {
-    /// 💬 in the app's header: in, or out with the draft kept.
-    Toggle,
     /// A click on the bar's line: the keyboard goes there.
     Type,
     /// The line's 💬: comment mode, its take what the next comment is about.
@@ -209,7 +207,7 @@ impl Design {
     /// Whether the bar's button for `act` does something now.
     pub fn may(&self, act: DesignAct) -> bool {
         match act {
-            DesignAct::Toggle | DesignAct::Type | DesignAct::Whole => true,
+            DesignAct::Type | DesignAct::Whole => true,
             DesignAct::Comment => self.open && !self.closing,
             DesignAct::Before | DesignAct::Keep | DesignAct::Discard => self.rests() && self.steps > 0,
             DesignAct::Undo => !self.closing && (!self.rests() || self.steps > 0) && self.open,
@@ -300,7 +298,9 @@ impl Model {
             input => input.is_some(),
         };
         if typing || self.design.as_ref().is_some_and(|design| !design.rests() || !design.typed.is_empty()) {
-            return effects.push(Effect::Told { text: "The new app is in Apps: 💬 in its header starts it".into() });
+            return effects.push(Effect::Told {
+                text: "The new app is in Apps: open it, then Comment in the top bar and a click on it".into(),
+            });
         }
         self.page_open(page.clone(), effects);
         let Some(pane) = self.page_pane(&page) else { return };
@@ -312,21 +312,10 @@ impl Model {
 
     /// The user's `act` on app pane `pane`.
     pub(crate) fn design_act(&mut self, pane: PaneId, act: DesignAct, effects: &mut Vec<Effect>) {
-        if act == DesignAct::Toggle {
-            let again = self.design.as_ref().is_some_and(|d| d.pane == pane);
-            if self.design_leave(effects) {
-                return;
-            }
-            if !again {
-                self.design_open(pane, effects);
-            }
-            return;
-        }
         let Some(design) = self.design.as_mut().filter(|d| d.pane == pane && d.may(act)) else { return };
         // Any other move is a no to Discard's question.
         let sure = std::mem::take(&mut design.discards);
         let job = match act {
-            DesignAct::Toggle => return,
             DesignAct::Type => return self.design_type(effects),
             DesignAct::Comment => {
                 // Of the draft: that is what changes.
@@ -459,24 +448,15 @@ impl Model {
         }
     }
 
-    /// Esc in Design's line: out, the draft kept.
+    /// Esc in Design's line: out, the draft kept; once Keep or Discard is done, if one is on its way to disk.
     pub(crate) fn design_escape(&mut self, effects: &mut Vec<Effect>) {
-        if matches!(self.mark_input, Some(MarkInput::Design { .. })) {
-            self.design_leave(effects);
+        if !matches!(self.mark_input, Some(MarkInput::Design { .. })) {
+            return;
         }
-    }
-
-    /// The user's way out. `true`: Keep or Discard is on its way to disk, and Design ends after it.
-    fn design_leave(&mut self, effects: &mut Vec<Effect>) -> bool {
         match &mut self.design {
-            Some(design) if design.closing => design.leaving = true,
-            _ => {
-                self.design_close(effects);
-                return false;
-            }
+            Some(design) if design.closing => (design.leaving, self.mark_input) = (true, None),
+            _ => self.design_close(effects),
         }
-        self.mark_input = None;
-        true
     }
 
     /// ↵: the comment goes to the builder, or waits its turn. The line is empty for the next.
@@ -633,7 +613,7 @@ mod tests {
         m.update(Action::PageOpen { page: Page::App { id: "wheel".into() } });
         let pane = m.focused.unwrap();
         let open = DesignJob::Open { app: "wheel".into(), pane };
-        assert_eq!(act(&mut m, pane, DesignAct::Toggle), [open]);
+        assert_eq!(enter(&mut m, pane), [open]);
         news(&mut m, DesignNews::Opened { steps });
         (m, pane)
     }
@@ -645,6 +625,19 @@ mod tests {
 
     fn act(m: &mut Model, pane: PaneId, act: DesignAct) -> Vec<DesignJob> {
         jobs(m.update(Action::Design { pane, design: act }))
+    }
+
+    /// In by the top bar's Comment, about the whole app.
+    fn enter(m: &mut Model, pane: PaneId) -> Vec<DesignJob> {
+        let opened = jobs(comment_at(m, pane, [200., 170.]));
+        act(m, pane, DesignAct::Whole);
+        opened
+    }
+
+    /// Out by Esc in its line.
+    fn leave(m: &mut Model, pane: PaneId) -> Vec<DesignJob> {
+        act(m, pane, DesignAct::Type);
+        jobs(m.update(Action::MarkCancel))
     }
 
     fn news(m: &mut Model, news: DesignNews) -> Vec<DesignJob> {
@@ -746,13 +739,13 @@ mod tests {
         // Left before it was made, or its builder failed: asked again.
         for end in [None, Some(DesignNews::Ended { said: Err("made up".into()) })] {
             match end {
-                None => drop(act(&mut m, pane, DesignAct::Toggle)),
+                None => drop(leave(&mut m, pane)),
                 Some(end) => {
                     news(&mut m, end);
-                    act(&mut m, pane, DesignAct::Toggle);
+                    leave(&mut m, pane);
                 }
             }
-            act(&mut m, pane, DesignAct::Toggle);
+            enter(&mut m, pane);
             let asked = news(&mut m, DesignNews::Opened { steps: 0 });
             assert!(matches!(&asked[..], [DesignJob::Ask { words }] if words.ends_with("a tea timer")), "{asked:?}");
         }
@@ -768,8 +761,8 @@ mod tests {
         news(&mut m, DesignNews::Trying { n: 1 });
         news(&mut m, DesignNews::Tried { n: 1, broke: None });
         assert!(matches!(&news(&mut m, ended("Done"))[..], [DesignJob::Commit { .. }]));
-        act(&mut m, pane, DesignAct::Toggle);
-        act(&mut m, pane, DesignAct::Toggle);
+        leave(&mut m, pane);
+        enter(&mut m, pane);
         assert_eq!(news(&mut m, DesignNews::Opened { steps: 1 }), []);
 
         // A file of theirs: the same, from its copy; Design goes from the one before to it.
@@ -850,7 +843,7 @@ mod tests {
         assert_eq!(about(&m).map(|(path, _)| path).as_deref(), Some("body"));
         // Design gone, its comment mode is.
         act(&mut m, pane, DesignAct::Comment);
-        m.update(Action::Design { pane, design: DesignAct::Toggle });
+        m.update(Action::Close { pane: Some(pane) });
         assert!(m.comment.is_none() && m.design.is_none());
     }
 
@@ -1007,7 +1000,7 @@ mod tests {
         // Refused: it stays, to say why.
         let (mut m, pane) = designing(1);
         act(&mut m, pane, DesignAct::Keep);
-        assert_eq!(act(&mut m, pane, DesignAct::Toggle), []);
+        assert_eq!(leave(&mut m, pane), []);
         assert_eq!(news(&mut m, DesignNews::Failed { steps: 1, why: "it changed".into() }), []);
         assert_eq!(line(&m), "it changed");
 
@@ -1022,7 +1015,7 @@ mod tests {
     }
 
     #[test]
-    fn design_ends_by_esc_its_button_or_its_pane_and_words_typed_wait_while_the_app_is_tried() {
+    fn design_ends_by_esc_or_its_pane_and_words_typed_wait_while_the_app_is_tried() {
         let (mut m, pane) = designing(0);
         m.update(Action::FieldEdit { edit: Edit::Insert("half a".into()) });
         m.update(Action::Focus { pane });
@@ -1032,15 +1025,13 @@ mod tests {
         assert_eq!(jobs(m.update(Action::MarkCancel)), [DesignJob::Close]);
         assert!(m.design.is_none() && m.field().is_none());
 
-        act(&mut m, pane, DesignAct::Toggle);
-        assert_eq!(act(&mut m, pane, DesignAct::Toggle), [DesignJob::Close]);
-        act(&mut m, pane, DesignAct::Toggle);
+        enter(&mut m, pane);
         // Word of the last time in Design is not this one's.
         let shut = DesignNews::Shut { why: "late".into() };
         m.update(Action::DesignSaid { id: 1, news: shut.clone() }.sent_by(Origin::System));
         assert!(m.design.is_some());
         assert_eq!(news(&mut m, shut), [DesignJob::Close]);
-        act(&mut m, pane, DesignAct::Toggle);
+        enter(&mut m, pane);
         assert_eq!(jobs(m.update(Action::Close { pane: Some(pane) })), [DesignJob::Close]);
         assert!(m.design.is_none());
     }
