@@ -316,7 +316,11 @@ impl Model {
         // Any other move is a no to Discard's question.
         let sure = std::mem::take(&mut design.discards);
         let job = match act {
-            DesignAct::Type => return self.design_type(effects),
+            // Whatever has the keyboard (a conversation) gives it.
+            DesignAct::Type => {
+                self.focus(pane, effects);
+                return self.design_type(effects);
+            }
             DesignAct::Comment => {
                 // Of the draft: that is what changes.
                 if std::mem::take(&mut design.before) {
@@ -738,13 +742,10 @@ mod tests {
 
         // Left before it was made, or its builder failed: asked again.
         for end in [None, Some(DesignNews::Ended { said: Err("made up".into()) })] {
-            match end {
-                None => drop(leave(&mut m, pane)),
-                Some(end) => {
-                    news(&mut m, end);
-                    leave(&mut m, pane);
-                }
+            if let Some(end) = end {
+                news(&mut m, end);
             }
+            leave(&mut m, pane);
             enter(&mut m, pane);
             let asked = news(&mut m, DesignNews::Opened { steps: 0 });
             assert!(matches!(&asked[..], [DesignJob::Ask { words }] if words.ends_with("a tea timer")), "{asked:?}");
@@ -903,6 +904,29 @@ mod tests {
             m.update(Action::CommentTake);
             assert!(m.design.is_none() && m.capture.is_some(), "case {case}");
         }
+    }
+
+    #[test]
+    fn a_full_task_draft_says_so_at_a_take() {
+        let (mut m, pane) = designing(0);
+        m.update(Action::MarkCancel);
+        m.update(Action::OpenCompose { text: String::new() });
+        let full = crate::capture::MAX_MATERIALS;
+        for n in 1..=full + 1 {
+            let taken = comment_at(&mut m, pane, [200., 170.]);
+            assert_eq!(taken.iter().any(|e| matches!(e, Effect::Notice { .. })), n > full, "{n}: {taken:?}");
+            assert_eq!(m.capture.as_ref().map(|bar| bar.materials.len()), Some(n.min(full)));
+        }
+    }
+
+    #[test]
+    fn a_click_on_the_line_takes_the_keyboard_from_a_live_app_so_esc_leaves() {
+        let (mut m, pane) = designing(0);
+        m.mark_input = None;
+        m.live = Some(pane + 1);
+        act(&mut m, pane, DesignAct::Type);
+        assert_eq!(m.field().map(|(of, _)| of), Some("design"));
+        assert_eq!(jobs(m.update(Action::MarkCancel)), [DesignJob::Close]);
     }
 
     #[test]

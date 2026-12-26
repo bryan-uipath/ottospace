@@ -19,6 +19,8 @@ use crate::talk::Subject;
 /// Why the composer's 💬 starts nothing: its picture is the comment, and pictures are not kept.
 pub const NO_PICTURES: &str = "Pictures are off (\"capture\": {\"keep_images\": false}): a comment needs one";
 
+/// Why a take joins no task.
+const FULL: &str = "The new task has all the captures it takes: send it, or take one out";
 /// Why a client's comment action is refused: it would see or take what is on the user's screen.
 pub const USERS_ALONE: &str = "only the user comments: starts, points, sizes, takes or ends one";
 /// Why a client's tree is refused: only ottospace reads a window's tree.
@@ -183,9 +185,8 @@ impl Model {
             }
             Action::CommentPictured { chat, image } => self.comment_pictured(&chat, image, effects),
             Action::CommentStart { draft, word, images, chat: false } => {
-                // A ✎ round marks the box's draft; a full one takes no more.
-                let full = self.capture.as_ref().is_some_and(|bar| bar.materials.len() >= MAX_MATERIALS);
-                if self.comment.is_some() || self.pen_marking() || full {
+                // A ✎ round marks the box's draft.
+                if self.comment.is_some() || self.pen_marking() {
                     return;
                 }
                 self.comment =
@@ -306,6 +307,11 @@ impl Model {
         // A conversation's: only while its draft still takes one more image (it may have gone or filled).
         if let Some(why) = comment.chat.as_ref().and_then(|chat| self.chat_room(chat).err()) {
             return effects.push(Effect::Notice { text: why.into() });
+        }
+        // A full draft takes no more; an app's comment, above, is none of its.
+        let full = self.capture.as_ref().is_some_and(|bar| bar.materials.len() >= MAX_MATERIALS);
+        if comment.chat.is_none() && full {
+            return effects.push(Effect::Notice { text: FULL.into() });
         }
         // The box comes forward: what lies over the workspace gives way, as for the capture key.
         if comment.chat.is_none() {
