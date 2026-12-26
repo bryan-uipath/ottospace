@@ -87,6 +87,7 @@ pub struct WorktreeChoice {
 
 /// What ↵ asks for with the box's choice on: the worktree of the repository at `repo` on
 /// `branch`, inside `root`.
+#[derive(Clone)]
 pub(crate) struct NewWorktree {
     pub(super) repo: String,
     pub(super) branch: String,
@@ -365,17 +366,23 @@ impl Model {
         Some(NewWorktree { repo: repo.path.clone(), branch, root, seed: self.compose_seed, there })
     }
 
-    /// The branch with no checkout picked in where's Existing branch: its worktree is made. A `>repo` typed since wins.
+    /// The branch with no checkout picked in where's Existing branch: its worktree is made. A `>repo` or a folder in
+    /// the line wins while it is there.
     pub(super) fn box_branch(&self) -> Option<&str> {
         let picked = self.compose_picked.branch.as_deref().filter(|_| !self.compose_worktree)?;
+        let gone = self.compose_picked.repo.as_deref().is_none_or(|repo| !self.repo_listed(repo));
+        if gone || self.compose_folder().is_some() {
+            return None;
+        }
         self.compose_line().is_some_and(|line| self.draft(line).repo.is_none()).then_some(picked)
     }
 
-    /// A checkout of the repository at `repo` is on `branch`.
+    /// A checkout of the repository at `repo` is on `branch`, or is being made on it.
     pub(super) fn checked_out(&self, repo: &str, branch: &str) -> bool {
         let of = self.repos.iter().find(|r| r.path == repo);
         let on = |at: &Option<String>| at.as_deref() == Some(branch);
         of.is_some_and(|r| on(&r.branch) || r.worktrees.iter().any(|tree| on(&tree.branch)))
+            || self.making.iter().any(|making| making.repo == repo && making.branch == branch)
     }
 
     /// ↵ makes a worktree, where the box offers one: on a new branch, or the one picked.
@@ -395,17 +402,18 @@ impl Model {
         }
     }
 
+    /// A listed checkout is at `dir`, or one is being made there.
+    fn dir_taken(&self, dir: &str) -> bool {
+        self.repos.iter().any(|r| paths(r).any(|path| path == dir)) || self.making.iter().any(|m| m.asked == dir)
+    }
+
     /// The pair of `seed` (`branch_pair`) for a new worktree of `repo` that no checkout, folder,
     /// worktree being made, nor `refused` (branches git has) takes; `tail` after it (`-bob`).
     pub(super) fn free_pair(&self, repo: &str, root: &str, seed: u64, refused: &[String], tail: &str) -> String {
-        let listed = self.repos.iter().find(|r| r.path == repo);
         let taken = |pair: &str| {
             let branch = &format!("{pair}{tail}");
             let dir = crate::repos::worktree_dir(root, repo, &self.repos, branch);
-            listed.is_some_and(|r| r.checkouts().into_iter().any(|checkout| checkout.branch == *branch))
-                || self.repos.iter().any(|r| paths(r).any(|path| path == dir))
-                || self.making.iter().any(|making| making.asked == dir)
-                || refused.iter().any(|b| b == branch)
+            self.checked_out(repo, branch) || self.dir_taken(&dir) || refused.iter().any(|b| b == branch)
         };
         crate::repos::branch_pair(seed, taken) + tail
     }
@@ -460,8 +468,7 @@ impl Model {
     pub(crate) fn start_in_worktree(&mut self, id: TaskId, new: NewWorktree, effects: &mut Vec<Effect>) {
         // Kept until git makes it (`worktree_made`): failing, the next Start makes it.
         if let Some(task) = self.tasks.get_mut(id) {
-            let branch = new.there.then(|| new.branch.clone());
-            task.fresh = Some(crate::later::Fresh { repo: new.repo.clone(), seed: new.seed, branch });
+            task.fresh = Some(new.clone().fresh());
         }
         if self.agent_start(&super::Subject::Task(id)).is_none() {
             return self.start(id, true, effects);
@@ -485,6 +492,10 @@ impl Model {
     /// `fresh`'s worktree, on a branch free now. None: it cannot be made (`fresh_ok`).
     pub(crate) fn worktree_of(&self, fresh: &crate::later::Fresh) -> Option<NewWorktree> {
         let root = self.repo_dirs.worktrees.clone().filter(|_| self.fresh_ok(fresh))?;
+        // Checked out since, e.g. by another task: git would refuse a second.
+        if fresh.branch.as_ref().is_some_and(|branch| self.checked_out(&fresh.repo, branch)) {
+            return None;
+        }
         let there = fresh.branch.is_some();
         let branch = fresh.branch.clone().unwrap_or_else(|| self.free_pair(&fresh.repo, &root, fresh.seed, &[], ""));
         Some(NewWorktree { repo: fresh.repo.clone(), branch, root, seed: fresh.seed, there })
@@ -531,7 +542,11 @@ impl Model {
     /// Asks git for a new task's worktree, on a new branch, or the one picked.
     pub(super) fn make_worktree(&mut self, mut making: Making, effects: &mut Vec<Effect>) {
         let Making { repo, root, branch, from, there, .. } = making.clone();
-        let path = crate::repos::worktree_dir(&root, &repo, &self.repos, &branch);
+        let mut path = crate::repos::worktree_dir(&root, &repo, &self.repos, &branch);
+        // Its folder may hold another branch now (an agent's `git switch`): the next, `fix-zoom-2`.
+        if there && self.dir_taken(&path) {
+            path = (2..).map(|n| format!("{path}-{n}")).find(|path| !self.dir_taken(path)).unwrap_or(path);
+        }
         making.asked = path.clone();
         self.making.push(making);
         effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true, there, restore: false, from });

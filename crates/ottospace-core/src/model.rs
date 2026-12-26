@@ -14529,6 +14529,8 @@ impl Model {
             (self.compose_theirs, self.quick, self.compose_images) = (kept.theirs, kept.quick, kept.images);
             (self.compose_picked, self.compose_routine, self.compose_agent) = (kept.picked, kept.routine, kept.agent);
             self.compose_comments = kept.comments;
+            // A branch picked is in Existing branch.
+            self.compose_worktree = self.compose_picked.branch.is_none();
         }
         // The user's box floats centred over the panes; with nothing open it stays the drawer's.
         self.compose_centred = self.by_user && !self.welcome();
@@ -27792,6 +27794,39 @@ mod tests {
         m.update(Action::SetRepos { repos }.sent_by(Origin::System));
         m.update(Action::ComposeEnter);
         assert_eq!((m.tasks.list.len(), m.compose_note()), (0, Some("feat/map has a checkout now: pick it again")));
+
+        // Put aside and taken back: still on the branch.
+        let mut m = boxed();
+        m.update(Action::ComposeAccept { index: 3 });
+        keys(&mut m, "x");
+        m.update(Action::ComposeAside);
+        assert!(m.compose.is_none());
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!(m.compose_worktree().map(|c| (c.branch, c.there)), Some(("feat/map".into(), true)));
+
+        // Its repository unlisted since: said, never the workspace's.
+        let mut repos = m.repos.clone();
+        repos.remove(0);
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        m.update(Action::ComposeEnter);
+        assert_eq!((m.tasks.list.len(), m.compose_note()), (0, Some("the checkout you picked is gone: pick another")));
+
+        // Its folder holds another branch, listed: the next folder, the same branch. While it is made, no second.
+        let mut m = boxed();
+        let mut repos = m.repos.clone();
+        let root = m.repo_dirs.worktrees.clone().expect("worktrees");
+        repos[0].worktrees[0].path = repos::worktree_dir(&root, "/code/app", &repos, "feat/map");
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        m.update(Action::ComposeAccept { index: 3 });
+        let effects = m.update(Action::ComposeEnter);
+        let to = |e: &Effect| match e {
+            Effect::AddWorktree { branch, path, .. } => Some((branch.clone(), path.clone())),
+            _ => None,
+        };
+        assert_eq!(effects.iter().find_map(to), Some(("feat/map".into(), format!("{root}/app/feat-map-2"))));
+        assert!(m.checked_out("/code/app", "feat/map"));
+        let again = crate::later::Fresh { repo: "/code/app".into(), seed: 1, branch: Some("feat/map".into()) };
+        assert!(m.worktree_of(&again).is_none());
     }
 
     /// "no repository" has no branch: no tabs; a repository again, and they are back on the same choice.

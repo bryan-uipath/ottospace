@@ -7069,7 +7069,7 @@ impl Run {
         let box_no_repo = m.compose_picked.no_repo;
         let box_shared = m.box_shared_place().0;
         // The repository of the new worktree the box asks for, while that is chosen.
-        let box_fresh = m.box_worktree().filter(|_| m.compose_worktree).map(|new| new.fresh().repo);
+        let box_fresh = m.box_worktree().filter(|_| m.box_makes()).map(|new| new.fresh().repo);
         // Each pane's kind before: a terminal made now with no folder given starts in its space's default.
         let kinds_before: Vec<(PaneId, Kind)> = m.panes.iter().map(|p| (p.id, p.kind.clone())).collect();
         // The transcript on, while it hears the mic: its id.

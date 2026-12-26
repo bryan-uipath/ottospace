@@ -379,11 +379,10 @@ impl Model {
 
     /// The key (`tab_rows`) of the row a tab's list opens on: the box's repository, or its checkout.
     fn tab_current(&self, tab: PlaceTab) -> Option<String> {
-        match self.box_branch() {
-            Some(branch) if tab == PlaceTab::Checkouts => Some(branch_key(branch)),
-            None if tab == PlaceTab::Checkouts => self.place_checkout(),
-            _ => self.box_worktree().map(|made| made.repo),
+        if tab != PlaceTab::Checkouts {
+            return self.box_worktree().map(|made| made.repo);
         }
+        self.box_branch().map(branch_key).or_else(|| self.place_checkout())
     }
 
     /// Where's rows under its tabs, each with its key, as two may share a name: its path, `""` for none, `BACK`. The
@@ -439,8 +438,9 @@ impl Model {
         let of = self.box_worktree().map(|made| made.repo);
         let branch = (row.kind == BRANCH).then_some(row.name);
         let key = of.filter(|_| branch.is_some()).unwrap_or(key);
-        // A repository by its name, unless another has it too: that one's, should this go.
+        // A repository by its name, unless another has it too: that one's, should this go. A branch's: always its path.
         let own = self.repos.iter().find(|repo| repo.path == key).map(|repo| repo.name.clone());
+        let own = own.filter(|_| branch.is_none());
         let own = own.filter(|name| self.repo_names().filter(|(n, _)| n.eq_ignore_ascii_case(name)).count() == 1);
         self.compose_pick('>', (row.kind != NONE).then(|| own.unwrap_or(key)));
         self.compose_picked.branch = branch;

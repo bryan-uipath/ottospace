@@ -256,7 +256,12 @@ impl Model {
             return false;
         }
         let Some(new) = self.worktree_of(&fresh) else {
-            effects.push(Effect::Notice { text: NO_WORKTREE.into() });
+            let out = fresh.branch.filter(|branch| self.checked_out(&fresh.repo, branch));
+            let text = match out {
+                Some(branch) => format!("Not started: {branch} has a checkout now"),
+                None => NO_WORKTREE.into(),
+            };
+            effects.push(Effect::Notice { text });
             return true;
         };
         // Its time goes with the start; its choice stays until the worktree is made.
