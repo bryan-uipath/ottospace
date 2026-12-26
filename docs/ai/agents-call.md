@@ -47,7 +47,8 @@ the reply says why (`Model::apart`, `model/apart.rs`):
 - read or filmed: `capture`, `wait`, `pane_snapshot`, `pane_record_start`, `app_read`, `app_look`, every `web_*`;
 - typed into, closed, moved, split beside, focused; offered to the user by `pane_focus`;
 - listed: `workspace` leaves them out, the state gives their id and `withheld`;
-- told: `session_search` finds nothing of a session run in one, the state leaves out heavy and busy programs and the toast;
+- told: `session_search` finds nothing of a session run in one, the state leaves out heavy and busy programs, the toast
+  and the last copy, and its `notice` says only what the request it answers did;
 - a file or page another member has open opens again in a pane of the asker's own.
 
 Nor does a member act on what is on show (`key`, `sneak`, the picker, `new_tab`, `cycle_tab`, `equalize`, a request that

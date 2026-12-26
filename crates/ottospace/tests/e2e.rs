@@ -21187,6 +21187,32 @@ fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
                 }
             }
             otto.call(json!({"cmd": "type", "pane": terminal, "text": "\u{3}"}));
+            // A failed act's line is told to who asked, however often: not another's, nor the user's, to her.
+            let bad = |name: &str| json!({"cmd": "repo_add", "path": root.join(name)});
+            let told = |state: Value, name: &str| state["notice"].as_str().is_some_and(|line| line.contains(name));
+            for who in [Some(&bob), None] {
+                let left = who.map_or_else(|| otto.call(bad("bobs-folder")), |pass| by(pass, bad("bobs-folder")));
+                assert!(told(left, "bobs-folder"), "its own");
+                let state = by(&alice, json!({"cmd": "state"}));
+                if state.to_string().contains("bobs-folder") {
+                    wrong.push(format!("a failed act's line, by {who:?}: {}", state["notice"]));
+                }
+            }
+            for _ in 0..2 {
+                assert!(told(by(&alice, bad("alices-folder")), "alices-folder"), "her own, said again");
+            }
+            // Two at once: each reply waits for its frame, and has its own.
+            std::thread::scope(|scope| {
+                for _ in 0..5 {
+                    let his = scope.spawn(|| by(&bob, bad("bobs-folder")));
+                    let (hers, his) = (by(&alice, bad("alices-folder")), his.join().unwrap());
+                    for (state, own) in [(hers, "alices-folder"), (his, "bobs-folder")] {
+                        if !told(state.clone(), own) {
+                            wrong.push(format!("two at once, {own}: {}", state["notice"]));
+                        }
+                    }
+                }
+            });
             // What the terminals of their workspace run is named to no member: 400 MB of it in his.
             let heavy = "perl -e '$x = \"a\" x 400_000_000; sleep 600'\n";
             by(&bob, json!({"cmd": "terminal_type", "pane": terminal, "text": heavy}));
@@ -21197,6 +21223,17 @@ fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
             let told = by(&alice, json!({"cmd": "state"}))["status_bar"]["usage"].clone();
             if !(told["heaviest"].is_null() && told["busiest"].is_null() && told["text"].is_string()) {
                 wrong.push(format!("the usage: {told}"));
+            }
+            // Nor the user's last copy, of his terminal.
+            otto.call(json!({"cmd": "focus", "pane": terminal}));
+            otto.user_key("cmd-shift-c");
+            otto.user_key("k shift-v");
+            otto.user_key("y");
+            let clip = |state: Value| state["state"]["clip"].clone();
+            assert_eq!(clip(otto.call(json!({"cmd": "state"})))["pane"], json!(terminal));
+            let told = clip(by(&alice, json!({"cmd": "state"})));
+            if !told.is_null() {
+                wrong.push(format!("the last copy: {told}"));
             }
             let menu = by(&alice, json!({"cmd": "compose", "text": "^"}))["compose_menu"].clone();
             if !menu.is_null() {
