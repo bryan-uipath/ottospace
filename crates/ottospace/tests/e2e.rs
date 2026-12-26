@@ -36342,7 +36342,7 @@ fn the_projects_section_with_nothing_in_it_makes_a_first_project() {
     };
     let menu = plus(&otto);
     let labels: Vec<&Value> = menu["items"].as_array().unwrap().iter().map(|item| &item["label"]).collect();
-    assert_eq!(labels, ["New project", "New area", "New idea", "Notes folder…"]);
+    assert_eq!(labels, ["New project", "New area", "New idea", "Change notes folder…"]);
     otto.user_key("down enter");
     otto.user_key("C I enter");
     assert!(home.join("notes/areas/ci/README.md").is_file());

@@ -283,7 +283,7 @@ impl Item {
             Item::ProjectsAdd(Add::Project) => "New project",
             Item::ProjectsAdd(Add::Area) => "New area",
             Item::ProjectsAdd(Add::Idea) => "New idea",
-            Item::ProjectsAdd(Add::Folder) => "Notes folder…",
+            Item::ProjectsAdd(Add::Folder) => "Change notes folder…",
             Item::SlotKeep => "Create slot…",
             Item::SlotEdit => "Edit slot…",
             Item::SlotLookAgain => "Offer again",
