@@ -7,7 +7,6 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Effect, Model, Owner, Space};
-use crate::projects::Projects;
 use crate::repos;
 use crate::workbook::WorkbookId;
 
@@ -135,17 +134,10 @@ impl Model {
                 effects.push(Effect::SaveRepos { dirs: self.repo_dirs.dirs.clone() });
             }
             ReorderItem::Project { path } => {
-                self.projects_placed(|projects| projects.place(&path, to), effects);
+                self.projects.place(&path, to);
+                effects.push(Effect::SaveProjects { kept: self.projects.kept() });
             }
         }
-    }
-
-    /// Changes which projects are placed: the row selected stays selected where it now is.
-    pub(crate) fn projects_placed(&mut self, change: impl FnOnce(&mut Projects), effects: &mut Vec<Effect>) {
-        let selected = self.list.and_then(|at| self.list_rows().get(at).cloned());
-        change(&mut self.projects);
-        self.list = selected.and_then(|row| self.list_rows().iter().position(|r| *r == row)).or(self.list);
-        effects.push(Effect::SaveProjects { kept: self.projects.kept() });
     }
 
     /// Workbook `id` to place `to` among those `among` says: the order is the user's from then on.

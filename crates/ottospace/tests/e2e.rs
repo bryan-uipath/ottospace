@@ -36899,10 +36899,8 @@ fn week_focus_is_set_by_hand_from_the_projects_and_kept() {
     let dir = notes.join("projects");
     std::fs::create_dir_all(&dir).unwrap();
     // By title in Projects: atlas, beacon, cobalt.
-    for (days, name) in ["atlas", "beacon", "cobalt"].into_iter().enumerate() {
+    for name in ["atlas", "beacon", "cobalt"] {
         std::fs::write(dir.join(format!("{name}.md")), format!("# The {name} project\n")).unwrap();
-        let file = std::fs::File::options().write(true).open(dir.join(format!("{name}.md"))).unwrap();
-        file.set_modified(std::time::SystemTime::now() - Duration::from_secs(days as u64 * 86_400)).unwrap();
     }
     let settings = json!({"notes_dir": notes, "repos": [], "restore_layout": false, "sessions": false});
     let home = user_folder("week-focus", &settings.to_string());

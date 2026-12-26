@@ -3,13 +3,12 @@
 {"settle":300}
 {"cmd":"section","section":"projects"}
 {"until":"projects_bar.rows","len":11}
-{"write":"home/notes/projects/offline-sync/ai/summary.md","text":"# Summary\n\nEdits are kept while offline.\n"}
-{"settle":1500}
+{"settle":300}
 {"drag":{"rect":"projects_bar.rows.4.row"},"at":[0.5,0.5],"by":[0,-140]}
 {"until":"projects_bar.rows.0.placed","is":true}
 {"settle":500}
 {"shot":"list"}
-{"click":"projects-row:4"}
+{"click":"projects-row:3"}
 {"settle":1000}
 {"cmd":"section","section":"projects"}
 {"settle":800}

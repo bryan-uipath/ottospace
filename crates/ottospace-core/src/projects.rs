@@ -28,7 +28,7 @@ pub const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 /// Why a client's open or make is refused: a project's name and path are the user's.
 pub const USERS_ALONE: &str = "only the user opens or makes a project";
 
-/// A project not placed, not in the week's focus and not used for this long is quiet.
+/// A project not placed, not in the week's focus and not changed for this long is quiet.
 pub const QUIET_AFTER_MS: u64 = 30 * crate::sessions::DAY_MS;
 /// The most entries of an unfolded folder listed.
 pub const MAX_FILES: usize = 500;
@@ -71,7 +71,7 @@ pub fn first_note(title: &str) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
-    /// Projects placed, in the week's focus, used lately, or with a priority or a due date.
+    /// Projects placed, in the week's focus, changed lately, or with a priority or a due date.
     Active,
     /// The other projects: folded until opened.
     Quiet,
@@ -248,13 +248,14 @@ impl Projects {
     pub fn groups(&self, now: u64, focused: impl Fn(&Project) -> bool) -> Vec<(Group, Vec<&Project>)> {
         // Changed, not opened: a click on a quiet one leaves it where it is.
         let lately = |p: &Project| now.saturating_sub(p.modified) < QUIET_AFTER_MS;
-        // One with a priority or a due date is meant to be worked on, used lately or not.
+        // One with a priority or a due date is meant to be worked on, changed lately or not.
         let set = |p: &Project| p.front.priority.is_some() || p.front.due.is_some();
         let active = |p: &&Project| self.placed.contains(&p.path) || focused(p) || lately(p) || set(p);
         let (active, quiet) = self.ordered().into_iter().partition(active);
-        // Newest first by name, which starts with the time it was made: typing in one moves none.
+        // Newest first by name, the time it was made (`…-1432.md`, then `…-1432-2.md`): typing in one moves none.
         let mut ideas: Vec<&Project> = self.ideas.iter().collect();
-        ideas.sort_by(|a, b| b.path.cmp(&a.path));
+        let made = |p: &'_ Project| md_stem(&p.path).unwrap_or(&p.path).to_string();
+        ideas.sort_by(|a, b| crate::explorer::natural(&made(b), &made(a)));
         let groups = [
             (Group::Active, active),
             (Group::Quiet, quiet),
@@ -1057,6 +1058,15 @@ mod tests {
     }
 
     #[test]
+    fn ideas_are_newest_first_by_when_they_were_made() {
+        let idea = |name: &str, modified| project(&format!("/n/raw/ideas/2026-12-{name}.md"), "Same", modified);
+        let ideas = vec![idea("24-1432", 9), idea("24-1432-10", 1), idea("24-1432-2", 5), idea("25-0800", 1)];
+        let projects = Projects { on: true, ideas: ideas.clone(), ..Projects::default() };
+        let listed: Vec<&Project> = projects.groups(0, |_| false).remove(0).1;
+        assert_eq!(listed, [&ideas[3], &ideas[1], &ideas[2], &ideas[0]]);
+    }
+
+    #[test]
     fn projects_json_reads_back_each_place_once_and_the_newest_times() {
         let mut projects = Projects::default();
         let used = (0..MAX_USED as u64 + 3).map(|at| (format!("/p/{at}"), at)).collect();
@@ -1655,7 +1665,7 @@ mod tests {
         assert!(!due(false, false, None, 0));
     }
 
-    /// A priority, then a due date, comes before what was used lately; both keep a project active. What the user
+    /// A priority, then a due date, comes before the title; both keep a project active. What the user
     /// placed is first still.
     #[test]
     fn a_priority_then_a_due_date_orders_projects_and_keeps_them_active() {

@@ -4,7 +4,7 @@
 //! followed, nor more read than the core's limits.
 //! What is listed, under which heading and in which order, is the core's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::UNIX_EPOCH;
 
 use gpui::{
-    AnyElement, AnyView, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*, px,
+    AnyElement, AnyView, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*, px, svg,
 };
 use ottospace_core::list::ListRow;
 use ottospace_core::marks::MarkInput;
@@ -864,8 +864,7 @@ fn project(path: &Path, any: bool) -> Option<Project> {
         let at = projects::note_of(&files);
         let titled = at.is_some_and(|at| projects::titles_folder(&files[at].0));
         let note = at.map(|at| path.join(&files[at].0));
-        // Any note in it counts: a log written each day beside an old README.
-        (note, files.iter().map(|(_, at)| *at).fold(ms(&meta), u64::max), titled)
+        (note, changed_in(path).max(ms(&meta)), titled)
     } else if meta.is_file()
         && (projects::md_stem(&name).is_some() || (any && ottospace_core::explorer::listable(&name)))
     {
@@ -933,6 +932,26 @@ fn markdown_in(dir: &Path, most: usize) -> Vec<(String, u64)> {
     entries.flatten().take(most).filter_map(file).collect()
 }
 
+/// When anything in the folder last changed, e.g. a log beside an old README or an agent's page in `ai/`: of its
+/// first `MAX_ENTRIES` entries, the nearest its top first. Links and hidden names are left out.
+fn changed_in(dir: &Path) -> u64 {
+    let (mut dirs, mut left, mut last) = (VecDeque::from([dir.to_path_buf()]), MAX_ENTRIES, 0);
+    while let Some(dir) = dirs.pop_front() {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten().take(left) {
+            left -= 1;
+            let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue };
+            if meta.is_symlink() || entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            last = last.max(ms(&meta));
+            if meta.is_dir() {
+                dirs.push_back(entry.path());
+            }
+        }
+    }
+    last
+}
+
 /// When it last changed, ms since 1970 (0 if unknown).
 fn ms(meta: &fs::Metadata) -> u64 {
     let since = meta.modified().ok().and_then(|at| at.duration_since(UNIX_EPOCH).ok());
@@ -951,9 +970,11 @@ mod tests {
         fs::create_dir_all(dir.join("offline-sync")).unwrap();
         fs::write(dir.join("offline-sync/README.md"), "---\nk: v\n---\n# Offline sync\n").unwrap();
         fs::write(dir.join("offline-sync/spike.md"), "# Not the note").unwrap();
-        // A note beside it changed last (2040): the project was.
+        // A file in a folder of it changed last (2040): the project was.
         let last = UNIX_EPOCH + std::time::Duration::from_secs(2_208_988_800);
-        fs::File::options().write(true).open(dir.join("offline-sync/spike.md")).unwrap().set_modified(last).unwrap();
+        fs::create_dir_all(dir.join("offline-sync/ai")).unwrap();
+        let summary = fs::File::create(dir.join("offline-sync/ai/summary.txt")).unwrap();
+        summary.set_modified(last).unwrap();
         fs::create_dir_all(dir.join("hiring-loop")).unwrap();
         fs::write(dir.join("launch-docs.md"), "notes, no heading").unwrap();
         fs::write(dir.join("mock.png"), "").unwrap();

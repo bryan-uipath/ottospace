@@ -82,8 +82,7 @@ a build without it.
 1. **The list** (this): flag, setting, model and order rule, the rail cell and the list (title,
    last change), the folder read in the shell. e2e on a made-up folder; a shots scenario.
 2. **Drag and open.** Drag a row to place it (the reorder the Workspaces and Repos rows use; Esc
-   puts it back); placed paths kept in `~/.ottospace/projects.json`, never in the notes. A thin
-   line between placed and the rest. Opening a project (click, ↵): its note in a file viewer pane,
+   puts it back); placed paths kept in `~/.ottospace/projects.json`, never in the notes. Opening a project (click, ↵): its note in a file viewer pane,
    read-only, as ⌘-click on a path opens one; a project with no note opens nothing and says so on
    its row. Opening counts as use for the row's age, not the order.
 3. **Repositories.** Link a listed repository to a project, from either side (a project's ⋯ ›
@@ -111,9 +110,6 @@ From the canvas (C3), what can be shown with no bookkeeping:
 
 ## Open questions
 
-- **"Back to recent"** in a row's menu (unplace a dragged project): left out until decided.
-  Recommendation: add it in slice 2 as the menu's only item; dragging a row below the line does
-  the same.
 - **A read-only `projects` request** giving titles and note paths to agents (as `calendar` gives
   meeting titles), labelled untrusted data. Recommendation: yes in slice 3, once links exist.
 - **Front matter** (`status`, `repos`): read it when present, as C2.2 suggests? Recommendation: not

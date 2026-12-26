@@ -6,10 +6,6 @@
 {"cmd":"task_new","line":"Pick the launch date #launch-docs-site"}
 {"cmd":"task_set_state","id":1,"state":"needs_you"}
 {"cmd":"task_set_state","id":2,"state":"running"}
-# Changed last: what their folders hold is newer than their notes.
-{"settle":1100}
-{"write":"home/notes/projects/hiring-loop/debrief.md","text":"# Latest debrief\n\nWhat we asked, and what we learnt.\n"}
-{"settle":1100}
 {"write":"home/notes/projects/offline-sync/ai/summary.md","text":"# Summary\n\nEdits are kept while offline. Open: the retry drops the last one.\n"}
 {"settle":300}
 {"cmd":"section","section":"projects"}
