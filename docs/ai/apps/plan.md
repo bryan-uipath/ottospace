@@ -219,7 +219,9 @@ What differs from the above, 2026-12-24:
 - One line at the pane's foot, not a box at the part; no voice gesture.
 - **Pointing is comment mode, the one there is** (Bryan, 2026-12-24: "the same comment experience as everywhere else"),
   started by the line's 💬 as by a composer's. Over an app it sees the page's elements (`__ottoAt`: those under the
-  pointer), so any 💬 does: the new-task box and a conversation get the app's file and the element's selector.
+  pointer), so any 💬 does. The top bar's on an app opens its Design about that part, and files no task (Bryan, 2026-12-26: it
+  had filed one against a repository, its agent told nothing of apps); the new-task box and a conversation get the
+  app's file and the element's selector.
   A page's words are quoted as content.
 - **No copy of the data as you enter:** a draft writes the app's real store, and Discard does not put it back.
   It comes with slice 8.

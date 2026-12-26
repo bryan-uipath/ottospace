@@ -16,6 +16,9 @@ pub const USERS_ALONE: &str = "only the user changes an app in Design";
 /// Why a client's word of what the builder did is refused.
 pub(crate) const SHELLS_ALONE: &str = "only ottospace says how a draft went";
 
+/// Why a comment on an app opens no line.
+const BUSY: &str = "A change to an app is not finished: send it, or leave it with Esc, then comment again";
+
 /// The longest comment, in characters.
 pub const MAX_WORDS: usize = 2000;
 /// The most comments waiting behind the one being made.
@@ -424,6 +427,31 @@ impl Model {
         self.design_type(effects);
     }
 
+    /// Comment mode took `spot` of app pane `pane` (none: the app whole): its next change is about it, in Design.
+    pub(super) fn design_from(&mut self, pane: PaneId, spot: Option<Spot>, effects: &mut Vec<Effect>) {
+        // An unfinished change, here Keep or Discard alone, is not cut short; nor words typed for another app.
+        let busy = |d: &Design| if d.pane == pane { d.closing } else { !d.rests() || !d.typed.is_empty() };
+        if self.design.as_ref().is_some_and(busy) {
+            return effects.push(Effect::Notice { text: BUSY.into() });
+        }
+        // Its line needs the keyboard, and no sidebar over it.
+        self.clear_overlays();
+        self.close_overlay_sidebar();
+        self.leave_visual(effects);
+        self.focus(pane, effects);
+        if self.design.as_ref().is_none_or(|design| design.pane != pane) {
+            self.design_close(effects);
+            self.design_open(pane, effects);
+        }
+        let Some(design) = &mut self.design else { return };
+        // Of the draft: that is what changes.
+        if std::mem::take(&mut design.before) {
+            effects.push(Effect::Design { id: design.id, job: DesignJob::Show { kept: false } });
+        }
+        (design.spot, design.discards) = (spot, false);
+        self.design_type(effects);
+    }
+
     /// The keyboard leaves Design's line: its words are kept there.
     pub(crate) fn design_untype(&mut self) {
         if let (Some(MarkInput::Design { text, .. }), Some(design)) = (&self.mark_input, &mut self.design) {
@@ -678,11 +706,14 @@ mod tests {
         let Some(Ok(crate::applets::Call::Parts { parts })) = crate::applets::ask(&line).map(|ask| ask.call) else {
             panic!("{line}")
         };
-        let parts = parts.iter().filter_map(|p| p.node("wheel", pane, &Frame::new(100., 100., 400., 300.))).collect();
+        let page = Frame::new(100., 100., 400., 300.);
+        let mut parts: Vec<Node> = parts.iter().filter_map(|p| p.node("wheel", pane, &page)).collect();
+        let shown = Node { role: "AXGroup".into(), description: Some(format!("pane {pane}")), ..Node::default() };
+        parts.insert(0, Node { frame: Some(page), ..shown });
         let window = Node { role: "AXWindow".into(), frame: Some(own), ..Node::default() };
         let source = crate::capture::Source::App { name: "ottospace".into(), bundle: None, title: String::new() };
         let family = crate::ax_mode::Family::AppKit;
-        let under = ScreenWindow { id: 9, pid: 1, frame: own, source, ignored: false, family, live: true };
+        let under = ScreenWindow { id: 9, pid: 1, frame: own, source, ignored: false, family, live: true, own: true };
         m.update(Action::CommentPoint { at: point, window: Some(under) });
         let read = m.comment.as_ref().unwrap().read;
         let root = crate::block::nest(window, parts);
@@ -794,8 +825,16 @@ mod tests {
         act(&mut m, pane, DesignAct::Comment);
         let source = crate::capture::Source::App { name: "Mail".into(), bundle: None, title: String::new() };
         let (frame, family) = (crate::ax::Frame::new(0., 0., 900., 700.), crate::ax_mode::Family::Electron);
-        let other =
-            crate::model::comment::ScreenWindow { id: 7, pid: 501, frame, source, ignored: false, family, live: false };
+        let other = crate::model::comment::ScreenWindow {
+            id: 7,
+            pid: 501,
+            frame,
+            source,
+            ignored: false,
+            family,
+            live: false,
+            own: false,
+        };
         let over = m.update(Action::CommentPoint { at: [200., 170.], window: Some(other) });
         assert!(over.is_empty() && m.comment.as_ref().unwrap().apps.is_empty(), "another app's is not read: {over:?}");
         assert_eq!(m.update(Action::CommentEnd), [Effect::CommentOverlay { on: false }]);
@@ -813,6 +852,90 @@ mod tests {
         act(&mut m, pane, DesignAct::Comment);
         m.update(Action::Design { pane, design: DesignAct::Toggle });
         assert!(m.comment.is_none() && m.design.is_none());
+    }
+
+    /// The top bar's Comment, a click at `point` of app pane `pane`.
+    fn comment_at(m: &mut Model, pane: PaneId, point: [f64; 2]) -> Vec<Effect> {
+        let word = "k3f9a2c41b7d".to_string();
+        m.update(Action::CommentStart { draft: "d1".into(), word, images: true, chat: false });
+        point_at(m, pane, point);
+        m.update(Action::CommentTake)
+    }
+
+    #[test]
+    fn the_one_comment_mode_on_an_app_opens_its_design_about_the_part_and_files_no_task() {
+        let (mut m, pane) = designing(1);
+        let about = |m: &Model| m.design.as_ref().and_then(|d| d.spot.as_ref()).map(|s| s.path.clone());
+        m.update(Action::MarkCancel);
+        assert!(m.design.is_none());
+        let taken = comment_at(&mut m, pane, [200., 170.]);
+        assert_eq!(jobs(taken), [DesignJob::Open { app: "wheel".into(), pane }]);
+        assert_eq!(about(&m).as_deref(), Some("body > button"));
+        assert_eq!(m.field().map(|(of, _)| of), Some("design"), "the keyboard is in its line");
+        assert!(m.compose.is_none() && m.capture.is_none(), "no task");
+        // In Design already, from Before: the draft again, the words typed kept, the part.
+        news(&mut m, DesignNews::Opened { steps: 1 });
+        m.update(Action::FieldEdit { edit: Edit::Insert("make it ".into()) });
+        act(&mut m, pane, DesignAct::Before);
+        act(&mut m, pane, DesignAct::Whole);
+        assert_eq!(jobs(comment_at(&mut m, pane, [200., 170.])), [DesignJob::Show { kept: false }]);
+        assert_eq!(about(&m).as_deref(), Some("body > button"));
+        assert_eq!(m.field().map(|(_, f)| f.text().to_string()).as_deref(), Some("make it "));
+        // Keep on its way: said, nothing else.
+        act(&mut m, pane, DesignAct::Keep);
+        assert!(comment_at(&mut m, pane, [200., 170.]).contains(&Effect::Notice { text: BUSY.into() }));
+        assert!(m.compose.is_none());
+    }
+
+    #[test]
+    fn a_comment_begun_in_an_open_box_or_on_another_apps_window_stays_a_tasks() {
+        let (mut m, pane) = designing(0);
+        m.update(Action::MarkCancel);
+        m.update(Action::OpenCompose { text: "fix ".into() });
+        comment_at(&mut m, pane, [200., 170.]);
+        assert!(m.design.is_none() && m.capture.as_ref().is_some_and(|bar| bar.materials.len() == 1));
+        // Another app's tree that calls a part "pane N"; a box past the pane's edge; what lies over it; the flag off.
+        for case in 0..4 {
+            let (mut m, pane) = designing(0);
+            m.update(Action::MarkCancel);
+            let word = "k3f9a2c41b7d".to_string();
+            m.update(Action::CommentStart { draft: "d1".into(), word, images: true, chat: false });
+            point_at(&mut m, pane, [200., 170.]);
+            match case {
+                0 => m.comment.as_mut().unwrap().under.as_mut().unwrap().own = false,
+                1 => drop(m.update(Action::CommentDraw { from: [200., 170.], to: [800., 300.] })),
+                2 => m.keys = true,
+                _ => m.applets.on = false,
+            }
+            m.update(Action::CommentTake);
+            assert!(m.design.is_none() && m.capture.is_some(), "case {case}");
+        }
+    }
+
+    #[test]
+    fn words_typed_for_one_app_are_not_lost_to_a_comment_on_another() {
+        let (mut m, wheel) = designing(0);
+        let listed = ["wheel", "tea"].map(|id| App { id: id.into(), name: id.into(), why: None }).to_vec();
+        m.update(Action::SetApplets { on: true, listed }.sent_by(Origin::System));
+        m.update(Action::FieldEdit { edit: Edit::Insert("red".into()) });
+        m.update(Action::PageOpen { page: Page::App { id: "tea".into() } });
+        let tea = m.page_pane(&Page::App { id: "tea".into() }).unwrap();
+        assert!(comment_at(&mut m, tea, [200., 170.]).contains(&Effect::Notice { text: BUSY.into() }));
+        let design = m.design.as_ref().unwrap();
+        assert_eq!((design.pane, design.typed.as_str()), (wheel, "red"));
+    }
+
+    #[test]
+    fn a_page_that_calls_itself_another_pane_is_still_its_own() {
+        let (mut m, pane) = designing(0);
+        m.update(Action::MarkCancel);
+        let word = "k3f9a2c41b7d".to_string();
+        m.update(Action::CommentStart { draft: "d1".into(), word, images: true, chat: false });
+        point_at(&mut m, pane, [200., 170.]);
+        let (root, _) = m.comment.as_mut().unwrap().tree.as_mut().unwrap();
+        root.children[0].children[0].description = Some("pane 999".into());
+        m.update(Action::CommentTake);
+        assert_eq!(m.design.as_ref().map(|d| d.pane), Some(pane));
     }
 
     #[test]

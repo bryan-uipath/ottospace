@@ -12008,7 +12008,7 @@ impl Workspace {
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
         };
         // Comment mode: lit while on.
-        let tip = "Comment on any window: pick a block, file a task";
+        let tip = "Comment on any window: file a task, or change an app of yours";
         let lit = self.model.comment.is_some();
         let comment = button("top-comment".into(), "icons/comment.svg", "comment".into(), tip, None, lit).on_click(
             cx.listener(|this, _, window, cx| {

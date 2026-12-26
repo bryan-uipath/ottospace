@@ -32,7 +32,7 @@ use crate::model::rail::RailItem;
 use crate::model::remote_say::Decision as Routed;
 use crate::model::reorder::{Reorder, ReorderItem};
 use crate::model::threads::ThreadAct;
-use crate::model::web::{PageStop, RendererEnd, WEBRTC_EXIT, WebStep};
+use crate::model::web::{Page, PageStop, RendererEnd, WEBRTC_EXIT, WebStep};
 use crate::note_front::{Front, NoteLink, To};
 use crate::progress;
 use crate::projects::Project;
@@ -4171,13 +4171,21 @@ const MAKERS: &[Make] = &[
     |g| {
         let at = [g.rng.pick(&[5.0, 30.0, 150.0, 700.0, 900.0]), g.rng.pick(&[5.0, 25.0, 60.0, 500.0])];
         let window = g.rng.coin().then(|| screen_window(g.rng.pick(&[11, 12]), g.rng.pick(&[false, false, true])));
-        Action::CommentPoint { at, window }
+        // Or ottospace's own.
+        let own = crate::model::comment::ScreenWindow { live: true, own: true, ..screen_window(14, false) };
+        Action::CommentPoint { at, window: if g.rng.below(4) == 0 { Some(own) } else { window } }
     },
     |g| {
         let window = g.m.comment.as_ref().and_then(|c| c.under.as_ref()).map(|u| u.id).filter(|_| g.rng.coin());
         let asked = g.m.comment.as_ref().map_or(0, |c| c.read);
         let read = if g.rng.coin() { asked } else { g.rng.pick(&[0, 1, asked + 1]) };
-        Action::CommentTree { window: window.unwrap_or(13), read, root: screen_tree(), truncated: g.rng.coin() }
+        let mut root = screen_tree();
+        // In ottospace's own, the list is an app's pane.
+        if window == Some(14) {
+            let app = |p: &&crate::model::Pane| matches!(p.kind, Kind::Page { page: Page::App { .. } });
+            root.children[0].description = g.m.panes.iter().find(app).map(|p| format!("pane {}", p.id));
+        }
+        Action::CommentTree { window: window.unwrap_or(13), read, root, truncated: g.rng.coin() }
     },
     |_| Action::CommentWiden,
     |_| Action::CommentNarrow,
@@ -4518,7 +4526,7 @@ fn screen_window(id: u32, ignored: bool) -> crate::model::comment::ScreenWindow 
     let source = crate::capture::Source::App { name: "Chat".into(), bundle: None, title: "made-up".into() };
     let frame = Frame::new(0.0, 0.0, 800.0, 600.0);
     let family = crate::ax_mode::Family::Electron;
-    crate::model::comment::ScreenWindow { id, pid: 501, frame, source, ignored, family, live: false }
+    crate::model::comment::ScreenWindow { id, pid: 501, frame, source, ignored, family, live: false, own: false }
 }
 
 /// Its tree: a list of two messages and a button.
@@ -8652,8 +8660,9 @@ impl Run {
                 gone || matches!(&mark_input, Some(MarkInput::Applet { .. })) && m.sidebar() != Some(Section::Apps);
             // An app just made opens in Design, its line typed in: after the user's wait their own step ended,
             // else only over another Design's line with no words (seed 16500).
-            let designing =
-                matches!(action, Action::AppletMade { .. }) && matches!(m.mark_input, Some(MarkInput::Design { .. }));
+            // And the user's comment on an app's pane.
+            let designing = matches!(action, Action::AppletMade { .. } | Action::CommentTake)
+                && matches!(m.mark_input, Some(MarkInput::Design { .. }));
             let empty = matches!(&mark_input, Some(MarkInput::Design { text, .. }) if text.text().is_empty());
             // An action of a feature off ends none.
             let kept = if user && gated.is_none() {

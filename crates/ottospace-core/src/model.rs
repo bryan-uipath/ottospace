@@ -4065,7 +4065,7 @@ pub enum Action {
         from: [f64; 2],
         to: [f64; 2],
     },
-    /// The user's click: the block outlined goes into the new-task box.
+    /// The user's click: the block outlined goes into the new-task box, or on an app of theirs opens its Design.
     CommentTake,
     /// Esc: the mode ends, nothing taken.
     CommentEnd,

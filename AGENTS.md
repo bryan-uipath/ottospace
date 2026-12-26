@@ -51,7 +51,7 @@ Goals, which the rules below serve:
   almost as a video game does: a dopamine hit each time an outcome of theirs lands, a moment of
   delight now and then in how the app looks and moves.
 
-Design rules for every feature. Each change answers to all four.
+Design rules for every feature. Each change answers to all five.
 
 ### Human attention
 
@@ -111,6 +111,22 @@ Design note, hits and delights apart, how to add one and which are next: `docs/a
   other side is idle or ended; ottospace never kills or signals the person's process.
 
 Design note: `docs/ai/sessions-seamless.md`.
+
+### One comment experience (wording proposed)
+
+> There is one way to comment in ottospace: point at anything, say it, send it. What you point at
+> decides where your words go; you never choose between comment buttons.
+
+- One comment mode (`model/comment.rs`), started by the top bar's Comment: the same pointer, outline,
+  ↑ ↓, drag and Esc over any window, a file, a terminal or an app of yours.
+- What is pointed at picks who hears it: an app's builder for an app of yours, else a new task. A 💬
+  inside something being written (a message, the new-task box, Design's line) starts the same mode,
+  its take added there.
+- A new thing to comment on joins the mode: it gives its parts and where its words go
+  (`comment::own_tree`, `Model::comment_take`). Never a picker, or a second comment button, of its own.
+- Who hears it is told what it is: the file, the part and how to change it, not a picture alone.
+
+Design note: `docs/ai/comment-anywhere.md`.
 
 When they conflict (wording proposed): ottospace offers and waits. It may show that something
 needs you; it never acts on your screen, focus or keyboard to make you look.
