@@ -145,6 +145,8 @@ pub enum Item {
     Grant(crate::agent_mode::Level),
     /// A paired machine's ⋯: its pairing forgotten, after a question.
     RemoveMachine,
+    /// The worker on a provider's machine updated: its row asks.
+    SetUpAgain,
     /// A provider's machine's ⋯: it is deleted, after a question.
     DeleteMachine,
     /// This Mac's GitHub repositories, or another, cloned there.
@@ -193,6 +195,7 @@ impl Item {
             Item::Rename => "rename",
             Item::DeleteWorktree => "delete_worktree",
             Item::RemoveMachine => "remove_machine",
+            Item::SetUpAgain => "set_up_again",
             Item::DeleteMachine => "delete_machine",
             Item::AddRepo => "add_repo",
             Item::FullAccess => "full_access",
@@ -272,6 +275,7 @@ impl Item {
             Item::Rename => "Rename",
             Item::DeleteWorktree => "Delete worktree…",
             Item::RemoveMachine => "Remove…",
+            Item::SetUpAgain => "Set up again…",
             Item::DeleteMachine => "Delete…",
             Item::AddRepo => "Add repo…",
             Item::FullAccess => "Full access…",
@@ -541,12 +545,18 @@ impl Model {
             // None over a question its row asks: its ⋯ is not drawn then.
             MenuOf::Machine(id) if self.hosts.asked != Some(Ask::Remove(*id)) => &[Item::RemoveMachine],
             MenuOf::Host(id) if !self.hosts.asks_of(id) => {
+                let worker = self.host_worker(id).map(|w| w.id);
+                if worker.is_some_and(|w| self.hosts.asked == Some(Ask::Remove(w))) {
+                    return Vec::new();
+                }
                 let acts = [
-                    (Item::FullAccess, Ask::Access(id.clone(), true)),
-                    (Item::AskFirst, Ask::Access(id.clone(), false)),
-                    (Item::DeleteMachine, Ask::Delete(id.clone())),
+                    worker.map(|_| (Item::SetUpAgain, Ask::Connect(id.clone()))),
+                    Some((Item::FullAccess, Ask::Access(id.clone(), true))),
+                    Some((Item::AskFirst, Ask::Access(id.clone(), false))),
+                    worker.map(|w| (Item::RemoveMachine, Ask::Remove(w))),
+                    Some((Item::DeleteMachine, Ask::Delete(id.clone()))),
                 ];
-                let acts = acts.into_iter().filter(|(_, ask)| self.host_may(ask)).map(|(item, _)| item);
+                let acts = acts.into_iter().flatten().filter(|(_, ask)| self.host_may(ask)).map(|(item, _)| item);
                 return self.host_adds(id).then_some(Item::AddRepo).into_iter().chain(acts).collect();
             }
             MenuOf::Machine(_) | MenuOf::Host(_) => &[],
@@ -1042,11 +1052,15 @@ impl Model {
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
             (MenuOf::Machine(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Remove(*id)) }),
             (MenuOf::Host(id), Item::AddRepo) => return Some(Action::HostClone { host: id.clone() }),
-            (MenuOf::Host(id), Item::FullAccess | Item::AskFirst) => {
-                let ask = Ask::Access(id.clone(), *item == Item::FullAccess);
+            (MenuOf::Host(id), _) => {
+                let ask = match item {
+                    Item::FullAccess | Item::AskFirst => Ask::Access(id.clone(), *item == Item::FullAccess),
+                    Item::SetUpAgain => Ask::Connect(id.clone()),
+                    Item::RemoveMachine => Ask::Remove(self.host_worker(id)?.id),
+                    _ => Ask::Delete(id.clone()),
+                };
                 return Some(Action::HostAsk { ask: Some(ask) });
             }
-            (MenuOf::Host(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Delete(id.clone())) }),
             (_, Item::Tool(section)) => return Some(Action::ToggleSection { section: *section }),
             (_, Item::TranscriptShow) => return Some(Action::ListenShow { on: !self.listen_shown() }),
             (MenuOf::Row(ListRow::Repo(path)), Item::ExplorerHere) => {
