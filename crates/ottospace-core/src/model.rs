@@ -8864,6 +8864,8 @@ impl Model {
             Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
             Action::CalendarRetry => Some(calendar::USERS_RETRY),
             Action::CopyPath { .. } => Some(crate::status_bar::USERS_COPY),
+            // A client's tasks would replace the user's, and empty the panes of those gone.
+            Action::RestoreTasks { .. } if origin == Origin::Socket => Some(crate::routines::SHELLS_ALONE),
             // The layout file is read by the shell at start, and its app panes start the user's apps.
             Action::RestoreLayout { .. } if origin == Origin::Socket => Some(crate::layout_file::USERS_ALONE),
             Action::StartFresh | Action::UnfilledOpen { .. } if origin != Origin::User => {
@@ -9397,7 +9399,9 @@ impl Model {
             // Only the shell's runner reports events (System); a client never does.
             // Only the shell's runner reports an agent's events (a user's is dropped: `chat_act`, `SessionRead`).
             Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
-            Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
+            Action::AgentStarted { .. } | Action::AgentEvents { .. } if origin == Origin::Socket => {
+                Some(chat::RUNNERS_ALONE)
+            }
             Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
             Action::SessionEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
             Action::SessionRead { past, .. } if origin != Origin::System && !past.is_empty() => {
@@ -9808,6 +9812,7 @@ impl Model {
         let ended = self.asks_ended();
         self.agent.asker = sent.action.asker().filter(|_| origin != Origin::User);
         let mut effects = self.step(sent);
+        let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
         self.panes_made(&effects, origin == Origin::User);
         self.agent.asker = None;
         self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
@@ -9832,6 +9837,13 @@ impl Model {
         self.settle_asleep();
         self.settle_rounds(&mut effects);
         self.settle_calls(&mut effects);
+        // What a task asks, or its snooze over, is known only now, and moves it to another heading: the
+        // list's selection follows its row (seed 45550).
+        if let Some(at) = self.list {
+            let rows = self.list_rows();
+            let row = selected.and_then(|row| rows.iter().position(|r| *r == row));
+            self.list = Some(row.unwrap_or(at.min(rows.len().saturating_sub(1))));
+        }
         // A call that ended reports on its task: no move of it is left to offer back (seed 283).
         let undo = self.tasks.can_undo();
         self.undo_offer = self.undo_offer.filter(|offer| undo || offer.moved == Moved::MarkRemoved);
@@ -12930,9 +12942,11 @@ impl Model {
                     self.awaiting.iter().filter(|subject| self.session_of(subject) == key).cloned().collect();
                 self.awaiting.retain(|subject| !answered.contains(subject));
                 // What this read found counts, whatever an older listing since said.
-                let busy = self.read_sessions[0].2.as_ref().is_some_and(|found| self.in_use(found));
+                // A process that holds it is another's: ours ended before the read.
+                let used = self.read_sessions[0].2.as_ref().map(|found| found.held || self.in_use(found));
+                let busy = used == Some(true);
                 // A resume by itself goes on only on proof: the read found the session, and idle.
-                let idle = self.read_sessions[0].2.as_ref().is_some_and(|found| !self.in_use(found));
+                let idle = used == Some(false);
                 let auto: Vec<Subject> = self.resume_reads.iter().map(|task| Subject::Task(*task)).collect();
                 let auto: Vec<Subject> = auto.into_iter().filter(|subject| self.session_of(subject) == key).collect();
                 self.resume_reads.retain(|task| !auto.contains(&Subject::Task(*task)));
@@ -14243,6 +14257,8 @@ impl Model {
         };
         self.agents.iter_mut().for_each(rename);
         self.ending.iter_mut().for_each(rename);
+        // A resume waiting on its session's read goes on as the task's.
+        self.awaiting.iter_mut().for_each(rename);
         self.opened.iter_mut().for_each(rename);
         self.starting.iter_mut().for_each(|(subject, _)| rename(subject));
         self.efforts_run.iter_mut().for_each(|(subject, _)| rename(subject));
@@ -18503,7 +18519,8 @@ impl Model {
 
     /// Focusing any pane but the live one takes the keyboard back.
     pub(crate) fn focus(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
-        if self.pane(id).is_none() {
+        // Only the user's step goes to a closing workspace: its Undo brings it back as it was.
+        if self.pane(id).is_none() || (!self.by_user && self.in_closing(id)) {
             return;
         }
         self.show_tab_of(id, effects);
@@ -21460,7 +21477,9 @@ mod tests {
                     }
                     Action::HistoryOpen { .. } => Some(crate::history::USERS_ALONE),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
-                    Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
+                    Action::AgentStarted { .. } | Action::AgentEvents { .. } if origin == Origin::Socket => {
+                        Some(chat::RUNNERS_ALONE)
+                    }
                     Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::SessionEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
                     Action::SessionRead { past, .. } if origin != Origin::System && !past.is_empty() => {
@@ -21681,6 +21700,7 @@ mod tests {
                     Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
                     Action::EvidenceChecked { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
+                    Action::RestoreTasks { .. } if origin == Origin::Socket => Some(crate::routines::SHELLS_ALONE),
                     Action::EvidenceOpen { .. } => Some(crate::evidence::USERS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::DiskLow { .. } | Action::CallWorktree { .. } if origin == Origin::Socket => {
@@ -28617,6 +28637,20 @@ mod tests {
         system(&mut m, Action::SessionStrays { strays: vec![stray()] });
         assert_eq!(m.update(stop()), [Effect::StopStray { group: 42, started: 7 }, ask(false)]);
         assert_eq!(system(&mut m, read(false)), [resumed(held, "claude", HELD, "/code/app")]);
+        // Listed again, idle, and adopted before the read: what holds it is believed.
+        for adopt in [false, true] {
+            let mut m = conversations();
+            system(&mut m, Action::SessionStrays { strays: vec![stray()] });
+            m.update(Action::SessionOpen { runner: "claude".into(), id: HELD.into() });
+            assert_eq!(m.update(stop()), [Effect::StopStray { group: 42, started: 7 }, ask(false)]);
+            let found =
+                vec![Found { repo: "/code/app".into(), ..session("claude", HELD, "/code/app", false, 9_000_000) }];
+            system(&mut m, Action::SetSessions { found, day: 0 });
+            if adopt {
+                m.update(Action::SessionAdopt { runner: "claude".into(), id: HELD.into() }.sent_by(Origin::Socket));
+            }
+            assert_eq!(starts(system(&mut m, read(true))), [], "adopted: {adopt}");
+        }
     }
 
     /// An adopted session gone on with in the drawer: its task runs at once, as on a new start.
@@ -32650,7 +32684,9 @@ mod tests {
                     }
                     Action::HistoryOpen { .. } => Some(crate::history::USERS_ALONE),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
-                    Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
+                    Action::AgentStarted { .. } | Action::AgentEvents { .. } if origin == Origin::Socket => {
+                        Some(chat::RUNNERS_ALONE)
+                    }
                     Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::SessionEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
                     Action::SessionRead { past, .. } if origin != Origin::System && !past.is_empty() => {
@@ -32871,6 +32907,7 @@ mod tests {
                     Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
                     Action::EvidenceChecked { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
+                    Action::RestoreTasks { .. } if origin == Origin::Socket => Some(crate::routines::SHELLS_ALONE),
                     Action::EvidenceOpen { .. } => Some(crate::evidence::USERS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::DiskLow { .. } | Action::CallWorktree { .. } if origin == Origin::Socket => {

@@ -712,7 +712,9 @@ impl Model {
     /// The conversation shown is the moved ask's: it goes over to `target`, the task it went on in.
     /// Only after the user's Send: an answer that comes by itself moves nothing (Open → does).
     fn ask_task_follow(&mut self, ask: TaskId, target: TaskId, effects: &mut Vec<Effect>) {
-        if self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == Subject::Task(ask)) {
+        // Filed late, as the user writes a new task: the box stays, and Open → goes there.
+        let writing = !self.by_user && self.compose.is_some();
+        if !writing && self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == Subject::Task(ask)) {
             self.talk_to(Subject::Task(target), false, effects);
         }
     }

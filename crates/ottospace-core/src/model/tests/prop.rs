@@ -4389,8 +4389,14 @@ fn selects_tab(action: &Action) -> bool {
             | Action::RoutineDiff { .. }
             | Action::ViewerEdit { .. }
             | Action::ViewerKey { .. }
+            // A conflict's Show diff is an `OpenDiff` beside its viewer.
+            | Action::ViewerConflict { choice: crate::caret::Choice::Diff, .. }
             // A link a web pane already shows focuses that pane, in its tab (#656).
             | Action::LinkOpen { .. }
+            // A project's link, as `LinkOpen` or `RepoClick` (seed 63302).
+            | Action::ProjectLink { .. }
+            // A page a pane shows already is focused there (seed 19498).
+            | Action::PageOpen { .. }
             | Action::CallGo { .. }
             | Action::TaskGo { .. }
             | Action::DropPane { .. }
@@ -4418,6 +4424,8 @@ fn selects_tab(action: &Action) -> bool {
             | Action::TalkToggle
             // The flag off.
             | Action::SetFeatures { .. }
+            // An app just made opens in Design, in its tab if a pane has it (seed 3189).
+            | Action::AppletMade { .. }
             // Into a tile, or back to the tab the overview opened on.
             | Action::ZoomOut
             | Action::ZoomEnter { .. }
@@ -5205,12 +5213,14 @@ fn check(m: &Model) -> Result<(), String> {
     // in the pane's workspace; a pane in no task's is Off.
     // Every city's camera inside its clamps and of numbers.
     m.cameras_sound()?;
-    // A city only on an empty place, only of a listed checkout; never Home's.
+    // A city only on an empty place, only of a listed checkout; never Home's, but the side rail
+    // keeps the last workspace's there (`rail_kept`, seed 2655).
     for at in m.empty_places() {
         let Some(city) = m.city_at(at) else { continue };
         ensure!(m.repo_listed(city.dir), "a city of an unlisted folder: {}", city.dir);
         let tab = m.tab_at(at);
-        ensure!(tab != Some(crate::model::HOME_TAB), "a city on Home");
+        let rail = at == crate::model::city::At::Rail;
+        ensure!(rail || tab != Some(crate::model::HOME_TAB), "a city on Home");
         // Go-to lights a city only while it lists that city's files, its best at most.
         let lit = &city.goto;
         let listing = m.goto_folder() == Some(city.dir);
@@ -6720,7 +6730,10 @@ fn check_views(m: &Model) -> Result<(), String> {
         let text = serde_json::to_string(&task.file_json()).map_err(|e| e.to_string())?;
         let back: Task =
             serde_json::from_str(&text).map_err(|e| format!("task {} does not read back: {e}", task.id))?;
-        ensure!(back == task.for_file(), "task {} reads back changed", task.id);
+        // A call member's memory is ottospace's own, in no file.
+        let mut kept = task.for_file();
+        kept.board.iter_mut().flat_map(|call| &mut call.members).for_each(|member| member.memory = None);
+        ensure!(back == kept, "task {} reads back changed", task.id);
         ensure!(task.work.len() <= progress::MAX_SESSIONS, "task {} keeps {} sessions", task.id, task.work.len());
     }
     Ok(())
@@ -7010,6 +7023,10 @@ impl Run {
         // While the bar asks before discarding, ↵ is the answer: it files nothing.
         let answers = m.capture.as_ref().is_some_and(|draft| draft.asked);
         let submits = matches!(action, Action::ComposeSubmit { .. });
+        // A line for a call or a machine that cannot take it stays, and the box says why (seed 25438).
+        m.by_user = origin == Origin::User;
+        let box_keeps = submits && (m.box_refused().is_some() || m.box_called().is_err());
+        m.by_user = false;
         let filing = m.compose_line().filter(|_| submits && !takes && !answers && refused.is_none());
         // A draft with captures is filed under a name of its own when none was typed.
         let named = m.capture_title();
@@ -7017,6 +7034,10 @@ impl Run {
         let filing = filing.map(|line| {
             // With the pickers' choices where the line names none.
             let mut draft = m.compose_draft().unwrap_or_else(|| m.draft(line));
+            // Not the user's own ↵: a project only they are shown is left out (seed 53102).
+            if origin != Origin::User {
+                draft.project = m.project_told(draft.project.take());
+            }
             crate::compose::cut_title(&mut draft, MAX_TITLE);
             (line.clone(), draft)
         });
@@ -7229,6 +7250,18 @@ impl Run {
         let transcribe_picker = m.picker.as_ref().is_some_and(|picker| picker.transcribe);
         let filled_before = m.fill_display;
         let (chosen_before, restored_before) = (m.agent.chosen.clone(), m.agent.restored.clone());
+        // The level each marked tab's record keeps, by its mark and its pane there; and each empty
+        // pane's that waits to be filled from one.
+        let mut tab_levels: Vec<(u32, u32, Level)> = Vec::new();
+        for mark in &m.marks.list {
+            if let crate::marks::Target::Tab(record) = &mark.target {
+                let levels = record.held().into_iter().filter_map(|pane| Some((mark.id, pane.id, pane.kept_level()?)));
+                tab_levels.extend(levels);
+            }
+        }
+        let unfilled = m.marks.unfilled.iter();
+        let unfilled_levels: Vec<(PaneId, Level)> =
+            unfilled.filter_map(|empty| Some((empty.pane, empty.record.kept_level()?))).collect();
         let last_before = m.agent.last.clone();
         let slots_before = m.slots.clone();
         // A choice the picker takes: refused, none open, the transcript's, or a second "New window" changes nothing.
@@ -7480,8 +7513,9 @@ impl Run {
         }
         // Pinned, no client or timer moves the panes by opening or closing the sidebar, a section or
         // the transcript (swapping one for another moves none); a restore may, and a section gone
-        // (its flag off, no feed) closes it.
+        // (its flag off, no feed) closes it, as does a transcript with nothing left to hear (seed 49842).
         let gone = section_was.is_some_and(|section| !m.sections().contains(&section));
+        let gone = gone || (transcript_was && !m.listen_item());
         let open_was = sidebar_was || transcript_was;
         if origin != Origin::User && !m.restores_pinned(&action) && pinned_was && m.sidebar_pinned && !gone {
             ensure!(open_was == m.on_left.is_some(), "{action:?} from {origin:?} opened or closed the pinned sidebar");
@@ -7516,7 +7550,18 @@ impl Run {
             let kept = restored_before.get(pane).is_some_and(|waiting| waiting.level == *level);
             // The user's other profile is other logins: Off, as their own pick.
             let profile = origin == Origin::User && matches!(action, Action::WebProfile { .. }) && *level == Level::Off;
-            ensure!(!new || users_level || kept || profile, "{origin:?}'s {action:?} picked {level:?} for pane {pane}");
+            // A terminal rebuilt from its record has its level at once: no window is waited for.
+            let was = kinds_before.iter().find(|(id, _)| id == pane).map(|(_, kind)| kind);
+            let from_mark = m.marks.list.iter().any(|mark| {
+                mark.panes.iter().any(|(old, id)| id == pane && tab_levels.contains(&(mark.id, *old, *level)))
+            });
+            let rebuilt = m.pane(*pane).is_some_and(|p| p.kind == Kind::Terminal)
+                && was != Some(&Kind::Terminal)
+                && (from_mark || unfilled_levels.contains(&(*pane, *level)));
+            ensure!(
+                !new || users_level || kept || profile || rebuilt,
+                "{origin:?}'s {action:?} picked {level:?} for pane {pane}"
+            );
         }
         // Only ottospace records a use of an app.
         ensure!(
@@ -7871,9 +7916,12 @@ impl Run {
         if let Some(was) = &typing_to {
             let now = m.talk.as_ref();
             let gone = was.task.task().is_some_and(|id| m.tasks.live(id).is_none());
-            let kept = now.is_some_and(|t| t.task == was.task);
-            ensure!(kept || gone, "{origin:?}'s {action:?} moved the chat typed in: {now:?}");
-            let ended = gone || !m.talk_live(&was.task);
+            // A session made a task is the same chat, now the task's (seed 60727).
+            let adopted = matches!(&action, Action::SessionAdopt { runner, id }
+                if was.task == Subject::Session { runner: runner.clone(), id: id.clone() });
+            let same = now.filter(|t| t.task == was.task || (adopted && t.task.task().is_some()));
+            ensure!(same.is_some() || gone, "{origin:?}'s {action:?} moved the chat typed in: {now:?}");
+            let ended = gone || (!adopted && !m.talk_live(&was.task));
             ensure!(now.is_some_and(|t| t.keys) || ended, "{origin:?}'s {action:?} took the keys from the chat");
         }
         ensure!(
@@ -8277,10 +8325,15 @@ impl Run {
         }
         // A resume waits on a read only when the user asked for it, or a device messaged or
         // started a task (its grant starts that task's agent).
-        let waits_more = m.awaiting.iter().any(|subject| !awaiting.contains(subject));
+        // One the session waited on goes on as its task's, once adopted.
+        let awaited = |s: &Subject| {
+            let session = m.session_of(s).map(|(runner, id)| Subject::Session { runner, id });
+            awaiting.contains(s) || session.is_some_and(|session| awaiting.contains(&session))
+        };
+        let waits_more = m.awaiting.iter().any(|subject| !awaited(subject));
         let devices = matches!(origin, Origin::Remote(_))
             && matches!(action, Action::RemoteMessage { .. } | Action::RemoteTask { .. });
-        let devices = devices || m.awaiting.iter().filter(|s| !awaiting.contains(s)).all(asks);
+        let devices = devices || m.awaiting.iter().filter(|s| !awaited(s)).all(asks);
         ensure!(origin == Origin::User || devices || !waits_more, "{origin:?}'s {action:?} asked for a resume");
         // Every action from a worker that is not its own status changes nothing.
         if let Some(before) = &worker_foreign {
@@ -8583,14 +8636,31 @@ impl Run {
             // An address being typed goes with its pane (`settle_web_address`).
             let gone = gone
                 || matches!(&mark_input, Some(MarkInput::Address { pane, .. }) if !m.panes.iter().any(|p| p.id == *pane));
+            // The user's + (or `c`, `r`) ends it too, and starts the typing of a comment (seed 35268).
+            let starts = matches!(
+                action,
+                Action::ViewerComment { .. }
+                    | Action::ViewerKey { .. }
+                    | Action::ViewerInput { .. }
+                    | Action::Thread { .. }
+            );
+            let commenting = starts && matches!(m.mark_input, Some(MarkInput::Comment { .. }));
             // A change being typed goes with its Design (`settle_design`).
             let gone = gone || matches!(&mark_input, Some(MarkInput::Design { .. })) && m.design.is_none();
             // A new app's words go with their section.
             let gone =
                 gone || matches!(&mark_input, Some(MarkInput::Applet { .. })) && m.sidebar() != Some(Section::Apps);
+            // An app just made opens in Design, its line typed in: after the user's wait their own step ended,
+            // else only over another Design's line with no words (seed 16500).
+            let designing =
+                matches!(action, Action::AppletMade { .. }) && matches!(m.mark_input, Some(MarkInput::Design { .. }));
+            let empty = matches!(&mark_input, Some(MarkInput::Design { text, .. }) if text.text().is_empty());
             // An action of a feature off ends none.
-            let kept =
-                if user && gated.is_none() { m.mark_input.is_none() } else { m.mark_input == mark_input || gone };
+            let kept = if user && gated.is_none() {
+                m.mark_input.is_none() || commenting || designing
+            } else {
+                m.mark_input == mark_input || gone || (designing && empty)
+            };
             ensure!(kept, "a mark's wait: {mark_input:?} before, {:?} after", m.mark_input);
         }
 
@@ -8640,7 +8710,12 @@ impl Run {
         }
         if let Some((line, draft)) = filing {
             let filed: Vec<&Task> = m.tasks.list.iter().filter(|task| !task_ids.contains(&task.id)).collect();
-            if let Some(named) = named.filter(|_| draft.title.is_empty()) {
+            if box_keeps {
+                ensure!(
+                    filed.is_empty() && m.compose_line() == Some(&line) && m.compose_note.is_some(),
+                    "{line:?} cannot start, and filed {filed:?} or left the box unsaid"
+                );
+            } else if let Some(named) = named.filter(|_| draft.title.is_empty()) {
                 // Named by fixed words, and marked as not typed: nothing captured is in a title.
                 let fixed = ["Capture from an app", "Capture from a terminal"].contains(&named.as_str());
                 ensure!(
@@ -9209,7 +9284,13 @@ impl Run {
                 }
                 Effect::ViewerScroll { pane, top } => {
                     let at = m.viewer(*pane).map(|view| view.top);
-                    ensure!(at == Some(*top), "{action:?} scrolled viewer {pane} to {top}, the model says {at:?}");
+                    // A page, then as far as its caret needs: the last is where it stays (seed 21840).
+                    let of = |e: &&Effect| matches!(e, Effect::ViewerScroll { pane: p, .. } if p == pane);
+                    let last = effects.iter().rfind(of) == Some(effect);
+                    ensure!(
+                        !last || at == Some(*top),
+                        "{action:?} scrolled viewer {pane} to {top}, the model says {at:?}"
+                    );
                 }
                 // Only the editor's text goes to the clipboard, when the user ends it,
                 // the folder the user's own click on the status bar copies, and the past notice they chose.
@@ -9475,8 +9556,9 @@ impl Run {
                         ensure!(title == Some(launch.title.as_str()), "task {task} starts with {:?}", launch.title);
                     }
                 }
-                Effect::ReadSession { runner, id, .. } => {
-                    // Read for a resume the user asks for now: a task's session, not listed.
+                Effect::ReadSession { runner, id, past } => {
+                    // Read for a resume the user asks for now: a task's session, not listed, or for its
+                    // turns (`past`: a done task opened again shows none).
                     let waits = m.awaiting.iter().any(|s| m.session_of(s) == Some((runner.clone(), id.clone())));
                     let listed = m.found.iter().any(|s| (&s.runner, &s.id) == (runner, id));
                     // Or at the first tick, for an agent that ran at quit (`resume_agents`).
@@ -9498,7 +9580,7 @@ impl Run {
                                 | Action::AskTaskAnswer { send: true, .. }
                         );
                     ensure!(
-                        (asked && waits && !listed) || ticked,
+                        (asked && waits && (!listed || (user && *past))) || ticked,
                         "{origin:?} read {runner} {id}: no resume waits on it"
                     );
                 }
@@ -9945,7 +10027,13 @@ impl Run {
                 Effect::Notice { text } => {
                     // Or a proposal unanswered in time, by a tick (seed 262).
                     let gone = matches!(action, Action::Tick { .. }) && text == super::super::ask_bar::PROPOSAL_GONE;
-                    ensure!((user || answered || gone) && !text.is_empty(), "{origin:?} is told {text:?}")
+                    // Or why the Design the user opened could not, once the shell knows (seed 3122).
+                    let shut = origin != Origin::Socket
+                        && matches!(
+                            &action,
+                            Action::DesignSaid { news: super::super::design::DesignNews::Shut { .. }, .. }
+                        );
+                    ensure!((user || answered || gone || shut) && !text.is_empty(), "{origin:?} is told {text:?}")
                 }
                 // Only a window that did not come in time, by a tick.
                 // Or why the ask itself failed, as the shell said it.
@@ -10340,7 +10428,10 @@ impl Run {
                 }
                 Effect::CommentRead { window, .. } => {
                     let under = m.comment.as_ref().and_then(|c| c.under.as_ref());
-                    ensure!(origin == Origin::User, "{origin:?}'s {action:?} read window {window}");
+                    // Or again, once the tree of the app the user points at filled (seed 9497).
+                    let filled = origin == Origin::System
+                        && matches!(action, Action::AxModeFilled { pid, .. } if under.is_some_and(|w| w.pid == pid));
+                    ensure!(origin == Origin::User || filled, "{origin:?}'s {action:?} read window {window}");
                     ensure!(
                         under.is_some_and(|u| u.id == *window && !u.ignored),
                         "{action:?} read {window}, not under"
@@ -11151,7 +11242,14 @@ fn code(sent: &Envelope) -> String {
     }
     // So are kept tasks, and a session's work: both are read from files.
     if let Action::RestoreTasks { tasks, floor } = &sent.action {
-        let tasks = serde_json::to_string(tasks).unwrap_or_default();
+        // As their files have them, a call's members in no other form; their references whole.
+        let written = |task: &crate::tasks::Task| {
+            let mut written = task.file_json();
+            written["refs"] = serde_json::json!(task.refs);
+            written
+        };
+        let tasks: Vec<_> = tasks.iter().map(written).collect();
+        let tasks = serde_json::to_string(&tasks).unwrap_or_default();
         return format!("restore_tasks({tasks:?}, {floor}).sent_by(Origin::{:?})", sent.origin);
     }
     // Key counts as keys.json has them.
@@ -11366,7 +11464,10 @@ fn code(sent: &Envelope) -> String {
         match c {
             '"' => out += &format!("{token}.into()"),
             '[' | '{' | '(' => {
-                let sizes = matches!(field.as_deref(), Some("content" | "outer" | "window" | "at" | "to" | "size"));
+                let sizes = matches!(
+                    field.as_deref(),
+                    Some("content" | "outer" | "window" | "at" | "to" | "size" | "stamp" | "over")
+                );
                 out += if c == '[' && !sizes { "vec![" } else { &token };
                 outer.push(field.clone());
             }
@@ -11761,6 +11862,12 @@ fn every_action_can_be_written_as_code() {
         "Action::OpenPicker { axis: Axis::Down, new_tab: true, items: vec![PickItem::App { name: \"a\\\"b\".into() }, \
          PickItem::Terminal] }.sent_by(Origin::User)"
     );
+    // A file's stamp and an input's range are arrays, not lists.
+    let idea = Action::IdeaOpen { path: "/a".into(), stamp: Some([1, 0, 1]) };
+    assert_eq!(
+        code(&idea.sent_by(Origin::User)),
+        "Action::IdeaOpen { path: \"/a\".into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User)"
+    );
     // A viewer's lines are no `TabAt`, though their field is `at`.
     let lines = crate::viewer::Lines { first: 3, last: 9 };
     let file = Action::OpenFile {
@@ -11782,6 +11889,10 @@ fn every_action_can_be_written_as_code() {
     let tasks = Action::RestoreTasks { tasks: vec![], floor: 3 };
     assert_eq!(restore_tasks("[]", 3), tasks);
     assert_eq!(code(&tasks.sent_by(Origin::System)), "restore_tasks(\"[]\", 3).sent_by(Origin::System)");
+    // A task's call too, as its file has it.
+    let called = r#"[{"id":1,"title":"x","state":"parked","priority":3,"board":{"phase":"filed","members":[{"name":"codex","seat":"making"}]}}]"#;
+    let written = code(&restore_tasks(called, 1).sent_by(Origin::System));
+    assert!(written.contains(r#"\"seat\":\"making\",\"spent\":0"#), "{written}");
     assert_eq!(session_work(&work, None), Action::SessionWork { work: progress::Work::default(), cwd: None });
 }
 
@@ -11833,6 +11944,603 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// An idea typed into, `then` sent: its save, once asked, was still due, and a refused step cleared it.
+fn idea_typed(text: &str, then: Envelope, refused: Envelope) {
+    let input = crate::caret::Input::Paste { text: text.into() };
+    replay(&[
+        Action::IdeaOpen { path: "/raw/ideas/1.md".into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        Action::ViewerInput { input, at: 1546 }.sent_by(Origin::User),
+        then,
+        refused,
+    ])
+    .unwrap();
+}
+
+/// Saved as ottospace quits (seed 2832).
+#[test]
+fn an_idea_saved_at_quit_is_due_no_more() {
+    idea_typed("\n", Action::IdeasSave.sent_by(Origin::Socket), Action::ClosePalette.sent_by(Origin::System));
+}
+
+/// Saved at its time (seed 5614).
+#[test]
+fn an_idea_saved_at_its_time_is_due_no_more() {
+    let tick = Action::Tick { now: 400_000_000 }.sent_by(Origin::User);
+    idea_typed("é", tick, Action::QueueRemove { id: 4 }.sent_by(Origin::System));
+}
+
+/// Typed into at the last time there is: when it was due went past it, round to 0 (seed 12077).
+#[test]
+fn an_idea_typed_into_at_the_end_of_time_is_saved_once() {
+    let input = crate::caret::Input::Type { text: "\n".into(), over: None, mark: false };
+    replay(&[
+        Action::IdeaOpen { path: "/raw/ideas/2.md".into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        Action::Tick { now: u64::MAX }.sent_by(Origin::User),
+        Action::ViewerInput { input, at: 1302 }.sent_by(Origin::User),
+        Action::AskBarOpen.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A done task opened again by a message's session, still listed: read for its turns, which the rule
+/// took for a read nobody asked for (seed 6330).
+#[test]
+fn a_done_tasks_listed_session_is_read_for_its_turns() {
+    let found = |id: &str, last, active, held| Found {
+        runner: "claude".into(),
+        id: id.into(),
+        cwd: "/code/app".into(),
+        repo: "/code/app".into(),
+        started: Some(1),
+        last_activity: Some(last),
+        len: None,
+        active,
+        station: None,
+        label: None,
+        title: None,
+        model: None,
+        held,
+        subagents: 0,
+        sub_files: vec![],
+    };
+    let task = r#"[{"id":55,"title":"x","state":"running","priority":3,"session":{"runner":"claude","id":"s2","state":"running"}}]"#;
+    let go = crate::model::call_rows::Go::Session {
+        runner: "claude".into(),
+        id: "s2".into(),
+        found: Some(Box::new(found("s2", 1, false, true))),
+    };
+    replay(&[
+        Action::SetSessions { found: vec![found("s1", 999_000, true, false), found("s2", 5, false, false)], day: 0 }
+            .sent_by(Origin::User),
+        restore_tasks(task, 55).sent_by(Origin::System),
+        Action::TaskDone { id: 55 }.sent_by(Origin::User),
+        Action::CallGo { go }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A closed workspace's idea in conflict: its Show diff opens beside it, so its tab shows. The rule
+/// did not know Show diff for an `OpenDiff` (seed 17593).
+#[test]
+fn a_conflicts_diff_shows_its_viewers_tab() {
+    let file = "/raw/ideas/1.md";
+    replay(&[
+        Action::Split { axis: Axis::Down, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::IdeaOpen { path: file.into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        Action::SpaceHide { index: None }.sent_by(Origin::User),
+        Action::ViewerRecovered { file: file.into(), text: "x".into(), stamp: Some([0, 1, 0]) }.sent_by(Origin::User),
+        Action::ViewerConflict { pane: 2, choice: crate::caret::Choice::Diff }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// An idea with unsaved text closed: the rule did not know its "Close?" (seed 25847).
+#[test]
+fn an_unsaved_idea_closed_asks_about_its_text() {
+    let file = "/raw/ideas/1.md";
+    replay(&[
+        Action::IdeaOpen { path: file.into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        Action::ViewerRecovered { file: file.into(), text: "x".into(), stamp: Some([2, 1, 0]) }.sent_by(Origin::User),
+        Action::Close { pane: None }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A marked tab's terminal, set Off, closed and gone to again: it is Off at once, as its record
+/// says. The rule knew only an app's pane, whose level waits for its window (seed 36836).
+#[test]
+fn a_marked_tabs_terminal_takes_back_its_level() {
+    let mark =
+        Action::MarkAdd { of: MarkOf::Tab(None), name: Some("zoom".into()), key: None, uid: "u4".into(), cwds: vec![] };
+    let mut run = Run::default();
+    for sent in [
+        Action::OpenCompose { text: "a".into() },
+        Action::ComposeEnter,
+        Action::Split { axis: Axis::Down, kind: Kind::Terminal },
+        Action::AgentLevel { pane: None, level: Level::Off },
+        mark,
+        Action::CloseTabAsked { index: None, running: vec![] },
+        Action::MarkGo { mark: MarkRef::Name("zoom".into()), axis: Axis::Right },
+    ] {
+        run.step(sent.into()).unwrap();
+    }
+    assert_eq!(run.m.agent.chosen.values().collect::<Vec<_>>(), [&Level::Off]);
+}
+
+/// A client said the settings' agent started, and their line went from the notices. Only the runner
+/// says an agent started now (seed 10942, with the apps' makers).
+#[test]
+fn a_client_starts_no_agent() {
+    let session = Some("8f14e45f-ceea-467f-a8d3-0242ac130003".into());
+    replay(&[
+        Action::SettingsRead { text: "{".into(), written: false }.sent_by(Origin::User),
+        Action::SettingsDispatch { file: "/o/settings.json".into() }.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session, at: 61 }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// The user's + on a file's line while a workspace's name was typed: the name's typing ended and a
+/// comment's began. The rule wanted no typing after (seed 35268).
+#[test]
+fn a_comment_started_ends_the_typing_of_a_name() {
+    let path = "/raw/ideas/0.md";
+    replay(&[
+        Action::IdeaOpen { path: path.into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        Action::ViewerText { pane: 1, path: path.into(), file: path.into(), text: "a\nb\n".into(), stamp: None }
+            .sent_by(Origin::User),
+        Action::WorkbookEdit { workbook: 1 }.sent_by(Origin::User),
+        Action::ViewerComment { pane: 1, line: 1 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// The recogniser went while the pinned sidebar showed the transcript, which closed. The rule let
+/// only a section's going close it (seed 49842).
+#[test]
+fn a_transcript_with_no_recogniser_closes_the_sidebar() {
+    replay(&[
+        Action::SidebarPin.sent_by(Origin::User),
+        Action::ListenAvailable { on: true }.sent_by(Origin::System),
+        Action::RailSelect { item: RailItem::Transcript }.sent_by(Origin::User),
+        Action::ListenAvailable { on: false }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// The user picked a project no task names, and a client filed their line: the task does not tell
+/// it. The rule wanted the project on the task (seed 53102).
+#[test]
+fn a_client_files_the_users_line_without_its_untold_project() {
+    let path = "/projects/2";
+    let project =
+        Project { path: path.into(), title: "".into(), note: None, modified: 6000, front: Default::default() };
+    replay(&[
+        Action::SetProjects { on: false, listed: vec![project], areas: vec![], ideas: None }.sent_by(Origin::User),
+        Action::ProjectNewTask { path: path.into() }.sent_by(Origin::User),
+        Action::ComposeTag { mark: '^' }.sent_by(Origin::System),
+        Action::ComposeSubmit { open: true }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// An ask's task was filed as the user wrote a new one: its conversation went over to it and took
+/// their box (seed 1400).
+#[test]
+fn an_asks_filed_task_leaves_the_users_box() {
+    replay(&[
+        Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
+        Action::AskBarSubmit { text: "tile slack and zoom".into() }.sent_by(Origin::User),
+        Action::SayToggle { id: "x".into(), at: 0 }.sent_by(Origin::User),
+        Action::SpaceOpen { space: Owner::Task { id: 1 } }.sent_by(Origin::User),
+        Action::AskTaskFiled { ask: 1, task: 1 }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A session being gone on with was made a task: its resume stayed the session's, and the chat
+/// typed in lost the keyboard (seed 60727).
+#[test]
+fn a_session_adopted_as_it_resumes_keeps_the_keyboard() {
+    let found = |cwd: &str| Found {
+        runner: "claude".into(),
+        id: "s1".into(),
+        cwd: cwd.into(),
+        repo: "/code/app".into(),
+        started: Some(1),
+        last_activity: Some(999_000),
+        len: None,
+        active: false,
+        station: None,
+        label: None,
+        title: None,
+        model: None,
+        held: false,
+        subagents: 0,
+        sub_files: vec![],
+    };
+    let (runner, id) = ("claude".to_string(), "s1".to_string());
+    replay(&[
+        Action::SetSessions { found: vec![found("/code/app")], day: 0 }.sent_by(Origin::User),
+        Action::SessionOpen { runner: runner.clone(), id: id.clone() }.sent_by(Origin::User),
+        Action::SetSessions { found: vec![], day: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::SetSessions { found: vec![found("/code/app-2")], day: 1 }.sent_by(Origin::System),
+        Action::SessionAdopt { runner, id }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A device's message to a cleaned task took it up again, and its worktree could not be made: it is
+/// refused, as one to a done task is (seed 60457).
+#[test]
+fn a_device_messages_no_cleaned_task() {
+    let tasks = r#"[{"id":7,"title":"x","state":"cleaned","priority":3,"agent":"claude","later":{"then":"start","when":{"at":1},"worktree":{"repo":"/code/app","seed":3}}}]"#;
+    let grants = crate::model::remote::Grants { read: true, answer: true, start: true, control: true };
+    replay(&[
+        restore_tasks(tasks, 7).sent_by(Origin::System),
+        Action::RowSnooze { id: 7, until: 1 }.sent_by(Origin::Socket),
+        Action::RemoteMessage { task: 7, text: "rebase it".into() }.sent_by(Origin::Remote(grants)),
+    ])
+    .unwrap();
+}
+
+/// An idea open in two workspaces was read as no text in one, which stayed on the other's text
+/// (seed 79656).
+#[test]
+fn a_viewer_of_no_text_leaves_the_text_another_types_in() {
+    let path = "/raw/ideas/2.md";
+    let open = || Action::IdeaOpen { path: path.into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User);
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        open(),
+        Action::SpaceHide { index: None }.sent_by(Origin::User),
+        open(),
+        Action::ViewerRead { pane: 3, path: path.into(), read: crate::viewer::Read::NotFile }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Home on show, the side rail kept the last workspace's city: the rule wanted none (seed 2655).
+#[test]
+fn the_side_rail_keeps_a_city_on_home() {
+    let app = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+    let line = Action::TaskFromLine {
+        line: "fix zoom >app".into(),
+        known: Known::default(),
+        open: false,
+        body: None,
+        by: None,
+    };
+    let display = |uid: &str, x| Display {
+        uid: uid.into(),
+        frame: Frame { x, y: 0.0, w: 1728.0, h: 1117.0 },
+        scale: 2.0,
+        visible: None,
+    };
+    let displays = vec![display("d1", 0.0), display("d2", 1728.0)];
+    replay(&[
+        Action::SetRepos { repos: vec![app] }.sent_by(Origin::User),
+        line.sent_by(Origin::User),
+        Action::SpaceOpen { space: Owner::Task { id: 1 } }.sent_by(Origin::User),
+        Action::TaskDismiss { id: 1 }.sent_by(Origin::User),
+        Action::SetDisplays { displays, main: Some("d1".into()) }.sent_by(Origin::System),
+        Action::SideRail(crate::model::side_rail::Act::Code).sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Comment mode on an Electron app: its tree filled, it is read again. The rule let only the user's own
+/// step read a window (seed 9497).
+#[test]
+fn a_window_pointed_at_is_read_again_once_its_tree_fills() {
+    replay(&[
+        Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true, chat: false }
+            .sent_by(Origin::User),
+        Action::CommentPoint { at: [700.0, 60.0], window: Some(screen_window(11, false)) }.sent_by(Origin::User),
+        Action::AxModeChecked { pid: 501, check: 1, already: false }.sent_by(Origin::System),
+        Action::AxModeFilled { pid: 501, filled: true }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A viewer scrolled down, its text read again far shorter: it is not left past the end (seed 3483).
+#[test]
+fn a_text_read_again_shorter_keeps_its_view_within() {
+    let note = "/projects/3/README.md";
+    let project = Project {
+        path: "/projects/3".into(),
+        title: "x".into(),
+        note: Some(note.into()),
+        modified: 0,
+        front: Default::default(),
+    };
+    let read =
+        Action::ViewerText { pane: 1, path: note.into(), file: note.into(), text: "".into(), stamp: Some([1, 0, 0]) };
+    replay(&[
+        Action::ProjectMade { area: false, project, stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        Action::ViewerScrolled { pane: 1, top: 296, most: 79, page: 18 }.sent_by(Origin::System),
+        read.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// The app just made cannot open in Design: the shell's answer says why. The rule wanted only the
+/// user's own step to say so (seed 3122).
+#[test]
+fn a_design_that_cannot_open_says_why() {
+    let app = |id: &str| crate::applets::App { id: id.into(), name: "x".into(), why: None };
+    let start = crate::applets::Start::Words { words: "a timer".into() };
+    let shut = crate::model::design::DesignNews::Shut { why: "no room".into() };
+    replay(&[
+        Action::SetApplets { on: true, listed: vec![app("one")] }.sent_by(Origin::System),
+        Action::AppletMade { app: app("two"), start }.sent_by(Origin::System),
+        Action::DesignSaid { id: 1, news: shut }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// An app made ends the user's wait for a mark's letter, as any step of theirs, and its Design's line
+/// takes the keyboard. The rule wanted nothing typed in after it (seed 16500).
+#[test]
+fn an_app_made_ends_a_marks_wait_and_types_in_design() {
+    let app = crate::applets::App { id: "wheel".into(), name: "x".into(), why: None };
+    let start = crate::applets::Start::Words { words: "a wheel".into() };
+    replay(&[
+        Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::User),
+        Action::MarkPrefix.sent_by(Origin::User),
+        Action::AppletMade { app, start }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// An app made again while another tab is on show goes to the pane that has it, as opening its page
+/// does. The rule did not know the action (seed 3189).
+#[test]
+fn an_app_made_shows_the_tab_that_has_it() {
+    let app = || crate::applets::App { id: "wheel".into(), name: "x".into(), why: None };
+    let start = crate::applets::Start::Words { words: "a wheel".into() };
+    let tree = |name: &str, path: &str| Worktree { name: name.into(), path: path.into(), branch: None, locked: false };
+    let repo = Repo {
+        name: "canvas".into(),
+        path: "/code/app".into(),
+        branch: None,
+        worktrees: vec![tree("two", "/code/app-2")],
+    };
+    let added = Action::WorktreeAdded {
+        repo: "/code/app".into(),
+        path: "/code/app-2".into(),
+        asked: "/code/app".into(),
+        fresh: false,
+        repos: vec![repo],
+    };
+    replay(&[
+        Action::SetApplets { on: true, listed: vec![app()] }.sent_by(Origin::System),
+        Action::PageOpen { page: crate::model::web::Page::App { id: "wheel".into() } }.sent_by(Origin::User),
+        added.sent_by(Origin::System),
+        Action::AppletMade { app: app(), start }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A project's link to a page a pane of another tab shows goes there. The rule did not know the
+/// action (seed 63302).
+#[test]
+fn a_projects_link_shows_the_tab_that_has_its_page() {
+    let url = || "https://example.com/a".to_string();
+    let links = vec![NoteLink { text: "x".into(), place: To::Web(url()) }];
+    let front = Front { links, ..Default::default() };
+    let project = Project { path: "/projects/0".into(), title: "x".into(), note: None, modified: 1, front };
+    replay(&[
+        Action::SetProjects { on: true, listed: vec![project], areas: vec![], ideas: None }.sent_by(Origin::User),
+        Action::LinkOpen { url: url(), pane: Some(0), browser: false }.sent_by(Origin::User),
+        Action::SpaceHistory { steps: -1 }.sent_by(Origin::System),
+        Action::ProjectLink { path: "/projects/0".into(), at: 0, axis: Axis::Right }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// An app page opened again: the pane that shows it is focused. The rule did not know that either
+/// (seed 19498).
+#[test]
+fn a_page_opened_again_shows_the_tab_that_has_it() {
+    let app = || crate::applets::App { id: "wheel".into(), name: "x".into(), why: None };
+    let tree = |name: &str, path: &str| Worktree { name: name.into(), path: path.into(), branch: None, locked: false };
+    let repo = Repo {
+        name: "canvas".into(),
+        path: "/code/app".into(),
+        branch: None,
+        worktrees: vec![tree("two", "/code/app-2")],
+    };
+    let added = Action::WorktreeAdded {
+        repo: "/code/app".into(),
+        path: "/code/app-2".into(),
+        asked: "/code/app".into(),
+        fresh: false,
+        repos: vec![repo],
+    };
+    replay(&[
+        Action::SetApplets { on: true, listed: vec![app()] }.sent_by(Origin::System),
+        Action::PageOpen { page: crate::model::web::Page::App { id: "wheel".into() } }.sent_by(Origin::User),
+        added.sent_by(Origin::System),
+        Action::PageOpen { page: crate::model::web::Page::App { id: "wheel".into() } }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A project made again, its note open on the file it links to: the caret goes after that text, not
+/// after the new note's (seed 51391).
+#[test]
+fn a_note_made_again_puts_the_caret_in_the_text_its_page_shows() {
+    let made = |title: &str| {
+        let note = Some("/projects/0/README.md".into());
+        let project =
+            Project { path: "/projects/0".into(), title: title.into(), note, modified: 1, front: Default::default() };
+        Action::ProjectMade { area: true, project, stamp: Some([1, 0, 1]) }.sent_by(Origin::User)
+    };
+    let read = Action::ViewerText {
+        pane: 1,
+        path: "/projects/0/README.md".into(),
+        file: "/w/real.rs".into(),
+        text: "e\u{301} 👍🏽 x\n\ny".into(),
+        stamp: None,
+    };
+    replay(&[made("x"), read.sent_by(Origin::User), made("a longer title than its text")]).unwrap();
+}
+
+/// The list's row selected, a task proposes a setting and joins the other under Needs you: its old
+/// heading went after the selection settled, which was left past the last row (seed 45550).
+#[test]
+fn a_task_that_asks_moves_and_the_selection_follows_its_row() {
+    let file = |line: &str| Action::TaskFromLine {
+        line: line.into(),
+        known: Known::default(),
+        open: true,
+        body: None,
+        by: None,
+    };
+    let propose = Action::SettingPropose {
+        task: 2,
+        key: "tasks_view".into(),
+        value: "\"project\"".into(),
+        why: "".into(),
+        current: None,
+        now: 1,
+    };
+    replay(&[
+        Action::ToggleSection { section: Section::Tasks }.sent_by(Origin::User),
+        file("deploy fix").sent_by(Origin::System),
+        file("tile slack").sent_by(Origin::System),
+        Action::FocusList.sent_by(Origin::User),
+        Action::TaskSetState { id: 1, state: State::NeedsYou }.sent_by(Origin::User),
+        // The last row: task 2.
+        Action::ListMove { delta: -2 }.sent_by(Origin::User),
+        propose.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// ↵ on a line that calls two agents, part of it a client's: the box keeps it and says why. The rule
+/// wanted a task filed (seed 25438).
+#[test]
+fn a_call_a_client_wrote_in_stays_in_the_box() {
+    replay(&[
+        Action::OpenCompose { text: "@claude-opus-5-5 @codex-gpt-6-astra P9".into() }.sent_by(Origin::User),
+        Action::FieldEdit { edit: Edit::Insert("\r\n👍🏽👨\u{200d}👩\u{200d}👧".into()) }.sent_by(Origin::Socket),
+        Action::ComposeSubmit { open: false }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// ⌃U far past a short text's end: a page up, then back to the caret's line. The rule wanted the first
+/// scroll to be where it stays (seed 21840).
+#[test]
+fn a_page_past_the_end_ends_at_the_carets_line() {
+    let note = Some("/projects/3/README.md".into());
+    let project =
+        Project { path: "/projects/3".into(), title: "x".into(), note, modified: 60_000, front: Default::default() };
+    replay(&[
+        Action::ProjectMade { area: false, project, stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        Action::ViewerScrolled { pane: 1, top: 127, most: 280, page: 16 }.sent_by(Origin::User),
+        Action::ViewerKey { key: "ctrl-u".into() }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// A call began: its member's memory, kept by ottospace alone, is not in its task's file. The rule
+/// took that for a task that reads back changed (seed 15036).
+#[test]
+fn a_members_memory_is_not_in_its_tasks_file() {
+    let tasks = r#"[{"id":53,"title":"x","state":"needs_you","priority":3,"board":{"phase":"filed","members":[{"name":"codex","seat":"making"}]}},{"id":54,"title":"y","state":"needs_you","priority":3}]"#;
+    let grants = crate::model::remote::Grants { read: true, answer: true, start: true, control: true };
+    replay(&[
+        Action::SetSavedAgents { saved: vec![], dir: Some("/home/agents".into()) }.sent_by(Origin::User),
+        restore_tasks(tasks, 54).sent_by(Origin::System),
+        Action::AgentMemory { id: 54, text: "## General\n- [k] x\n".into() }.sent_by(Origin::Socket),
+        Action::RemoteMessage { task: 53, text: "rebase it".into() }.sent_by(Origin::Remote(grants)),
+    ])
+    .unwrap();
+}
+
+fn unbundled(window: u32, title: &str, name: &str) -> Kind {
+    Kind::App { window, title: title.into(), bundle: None, name: name.into() }
+}
+
+/// A client's "in a terminal" went to an agent's pane in a closing workspace: the workspace stayed
+/// closing, but the pane came in front of the tab it was behind (seed 11504).
+#[test]
+fn a_client_shows_no_pane_of_a_closing_workspace() {
+    let notes = "/Users/me/My Notes";
+    let repo =
+        |name: &str, path: &str, worktrees| Repo { name: name.into(), path: path.into(), branch: None, worktrees };
+    let tree = |name: &str, path: &str| Worktree { name: name.into(), path: path.into(), branch: None, locked: false };
+    let at = |id: &str, waits_for| InPane {
+        pane: 2,
+        runner: "claude".into(),
+        id: id.into(),
+        last_activity: None,
+        len: None,
+        waits_for,
+        cwd: None,
+        busy: false,
+    };
+    let open = |kind, axis, beside| Action::Open { kind, axis, beside }.sent_by(Origin::User);
+    replay(&[
+        open(unbundled(1, "w1", "app"), Axis::Right, None),
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        open(unbundled(2, "general", "Slack"), Axis::Down, Some(1)),
+        open(unbundled(3, "w3", "app"), Axis::Right, None),
+        Action::SetRepos { repos: vec![repo("~/", notes, vec![])] }.sent_by(Origin::Socket),
+        open(Kind::Empty, Axis::Down, Some(2)),
+        Action::OpenRepo { path: notes.into(), axis: Axis::Down }.sent_by(Origin::User),
+        Action::WorktreeAdded {
+            repo: notes.into(),
+            path: notes.into(),
+            asked: "/code/canvas".into(),
+            fresh: false,
+            repos: vec![
+                repo("x", "/x", vec![tree("My Project", "/tmp")]),
+                repo("canvas", "/code/app", vec![tree("", "/y"), tree("2048", notes)]),
+            ],
+        }
+        .sent_by(Origin::User),
+        Action::SpaceHide { index: None }.sent_by(Origin::User),
+        Action::RepoClick { path: "/tmp".into(), axis: Axis::Down }.sent_by(Origin::Socket),
+        Action::SessionsInPanes { found: vec![at("a", None), at("b", Some(WaitsFor::Question))] }.sent_by(Origin::User),
+        Action::SpaceHide { index: None }.sent_by(Origin::User),
+        Action::TerminalAgentGo.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// A client's tasks, none, took the place of the user's: a closing workspace's pane of one gone was
+/// emptied. Only ottospace reads the files now (seed 11875).
+#[test]
+fn a_client_restores_no_tasks() {
+    let running = |pane| Running { pane, program: None, background: false };
+    let task = Action::TaskAdd {
+        title: "x".into(),
+        priority: 9,
+        state: State::NeedsYou,
+        tab: Some(0),
+        assign: Assign::default(),
+    };
+    replay(&[
+        Action::Open { kind: unbundled(1, "w1", "app"), axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open { kind: unbundled(2, "general", "Slack"), axis: Axis::Down, beside: Some(1) }
+            .sent_by(Origin::User),
+        Action::NewTab.sent_by(Origin::User),
+        task.sent_by(Origin::User),
+        Action::TaskGo { id: None }.sent_by(Origin::User),
+        Action::WorkbookNew { uid: "00000000000000a3".into() }.sent_by(Origin::User),
+        Action::TaskDismiss { id: 1 }.sent_by(Origin::User),
+        Action::SpaceHideAsked { index: None, running: vec![running(2), running(4)] }.sent_by(Origin::User),
+        restore_tasks("[]", 5).sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
 
 /// An idea's time to be saved outlived its save: the next action, though refused, cleared it (seed 280).
 #[test]
@@ -12346,7 +13054,7 @@ fn a_report_page_is_not_marked() {
     let task =
         r#"[{"id":1,"title":"r","state":"done","priority":1,"created":1,"routine":"routine-0","report":"html"}]"#;
     replay(&[
-        restore_tasks(task, 1).sent_by(Origin::Socket),
+        restore_tasks(task, 1).sent_by(Origin::System),
         Action::PageOpen { page: crate::model::web::Page::Report { task: 1 } }.into(),
         Action::MarkAdd { of: MarkOf::Pane(None), name: None, key: Some('a'), uid: "u1".into(), cwds: vec![] }.into(),
     ])
@@ -13112,7 +13820,7 @@ fn seed_513_a_waiting_sessions_row_does_not_change_the_tab() {
 #[test]
 fn seed_633_a_restored_worktree_record_is_checked_before_it_is_added_back() {
     replay(&[
-        restore_tasks("[{\"id\":4294967295,\"title\":\"deploy\",\"state\":\"triaged\",\"priority\":1,\"snoozed_until\":200000000,\"dismissed\":true,\"project\":null,\"repo\":\"/code/canvas\",\"folder\":\"$s\",\"agent\":null,\"paths\":[\"............................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................\",\"/Users/me/My Notes\"],\"resolved\":[\"/code/canvas\"],\"skills\":[\"deploy\",\"$s\"],\"created\":null,\"session\":null,\"title_generated\":true,\"materials\":[\"/etc/passwd\",\"1-w0rdw0rdw0rd/2.json\"],\"refs\":[],\"started_at\":0,\"work\":[{\"runner\":\"claude\",\"session\":\"\\\\ \",\"clock\":{\"ms\":0,\"last\":60000,\"day\":6000,\"day_ms\":0},\"tokens\":[{\"model\":\"claude-opus-5-5\",\"sub\":false,\"input\":18446744073709551615,\"output\":7,\"cached\":30000}],\"context\":null,\"window\":null}]},{\"id\":6,\"title\":\"fix\",\"state\":\"done\",\"priority\":9,\"snoozed_until\":null,\"dismissed\":false,\"project\":null,\"repo\":null,\"made\":{\"repo\":\"/Users/me/My Notes\",\"branch\":\"\u{200b}\\tq\",\"path\":\"/code/app-2/src\",\"asked\":\"/code/app-2/src\",\"root\":\"/w\",\"removed\":true},\"agent\":\"Claude Code\",\"paths\":[],\"resolved\":[],\"skills\":[],\"created\":null,\"session\":null,\"title_generated\":false,\"materials\":[],\"refs\":[],\"started_at\":0,\"finished_at\":1,\"work\":[{\"runner\":\"\u{feff}a\",\"session\":\"@z/p\",\"clock\":{\"ms\":0,\"last\":0,\"day\":60000,\"day_ms\":0},\"tokens\":[{\"model\":\"claude-haiku-5\",\"sub\":false,\"input\":40000,\"output\":18446744073709551615,\"cached\":0}],\"context\":6000,\"window\":null}],\"colour\":3,\"tabs\":[1]},{\"id\":1000000001,\"title\":\"\",\"state\":\"parked\",\"priority\":0,\"snoozed_until\":200000000,\"dismissed\":false,\"project\":\"My Project\",\"repo\":\"\",\"folder\":\"/tmp\",\"agent\":null,\"paths\":[\"@\"],\"resolved\":[\"/code/canvas\",\"/code/canvas\"],\"skills\":[],\"created\":null,\"session\":{\"runner\":\"claude\",\"id\":\"s2\",\"state\":null},\"title_generated\":false,\"materials\":[],\"refs\":[],\"work\":[{\"runner\":\"claude\",\"session\":\"\",\"clock\":{\"ms\":0,\"last\":1,\"day\":0,\"day_ms\":0},\"tokens\":[{\"model\":\"#123a\u{300}\u{301}\u{302}\\t@\",\"sub\":true,\"input\":0,\"output\":0,\"cached\":0},{\"model\":\"claude-haiku-5\",\"sub\":true,\"input\":40000,\"output\":0,\"cached\":0}],\"context\":null,\"window\":null},{\"runner\":\"claude\",\"session\":\"s3\",\"clock\":{\"ms\":6000,\"last\":6000,\"day\":1,\"day_ms\":5999},\"tokens\":[{\"model\":\"gpt-6-astra\",\"sub\":true,\"input\":0,\"output\":7,\"cached\":0},{\"model\":\"not a model\",\"sub\":true,\"input\":1,\"output\":7,\"cached\":0},{\"model\":\"not a model\",\"sub\":false,\"input\":40000,\"output\":7,\"cached\":30000}],\"context\":null,\"window\":null}],\"colour\":7}]", 5).sent_by(Origin::Socket),
+        restore_tasks("[{\"id\":4294967295,\"title\":\"deploy\",\"state\":\"triaged\",\"priority\":1,\"snoozed_until\":200000000,\"dismissed\":true,\"project\":null,\"repo\":\"/code/canvas\",\"folder\":\"$s\",\"agent\":null,\"paths\":[\"............................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................\",\"/Users/me/My Notes\"],\"resolved\":[\"/code/canvas\"],\"skills\":[\"deploy\",\"$s\"],\"created\":null,\"session\":null,\"title_generated\":true,\"materials\":[\"/etc/passwd\",\"1-w0rdw0rdw0rd/2.json\"],\"refs\":[],\"started_at\":0,\"work\":[{\"runner\":\"claude\",\"session\":\"\\\\ \",\"clock\":{\"ms\":0,\"last\":60000,\"day\":6000,\"day_ms\":0},\"tokens\":[{\"model\":\"claude-opus-5-5\",\"sub\":false,\"input\":18446744073709551615,\"output\":7,\"cached\":30000}],\"context\":null,\"window\":null}]},{\"id\":6,\"title\":\"fix\",\"state\":\"done\",\"priority\":9,\"snoozed_until\":null,\"dismissed\":false,\"project\":null,\"repo\":null,\"made\":{\"repo\":\"/Users/me/My Notes\",\"branch\":\"\u{200b}\\tq\",\"path\":\"/code/app-2/src\",\"asked\":\"/code/app-2/src\",\"root\":\"/w\",\"removed\":true},\"agent\":\"Claude Code\",\"paths\":[],\"resolved\":[],\"skills\":[],\"created\":null,\"session\":null,\"title_generated\":false,\"materials\":[],\"refs\":[],\"started_at\":0,\"finished_at\":1,\"work\":[{\"runner\":\"\u{feff}a\",\"session\":\"@z/p\",\"clock\":{\"ms\":0,\"last\":0,\"day\":60000,\"day_ms\":0},\"tokens\":[{\"model\":\"claude-haiku-5\",\"sub\":false,\"input\":40000,\"output\":18446744073709551615,\"cached\":0}],\"context\":6000,\"window\":null}],\"colour\":3,\"tabs\":[1]},{\"id\":1000000001,\"title\":\"\",\"state\":\"parked\",\"priority\":0,\"snoozed_until\":200000000,\"dismissed\":false,\"project\":\"My Project\",\"repo\":\"\",\"folder\":\"/tmp\",\"agent\":null,\"paths\":[\"@\"],\"resolved\":[\"/code/canvas\",\"/code/canvas\"],\"skills\":[],\"created\":null,\"session\":{\"runner\":\"claude\",\"id\":\"s2\",\"state\":null},\"title_generated\":false,\"materials\":[],\"refs\":[],\"work\":[{\"runner\":\"claude\",\"session\":\"\",\"clock\":{\"ms\":0,\"last\":1,\"day\":0,\"day_ms\":0},\"tokens\":[{\"model\":\"#123a\u{300}\u{301}\u{302}\\t@\",\"sub\":true,\"input\":0,\"output\":0,\"cached\":0},{\"model\":\"claude-haiku-5\",\"sub\":true,\"input\":40000,\"output\":0,\"cached\":0}],\"context\":null,\"window\":null},{\"runner\":\"claude\",\"session\":\"s3\",\"clock\":{\"ms\":6000,\"last\":6000,\"day\":1,\"day_ms\":5999},\"tokens\":[{\"model\":\"gpt-6-astra\",\"sub\":true,\"input\":0,\"output\":7,\"cached\":0},{\"model\":\"not a model\",\"sub\":true,\"input\":1,\"output\":7,\"cached\":0},{\"model\":\"not a model\",\"sub\":false,\"input\":40000,\"output\":7,\"cached\":30000}],\"context\":null,\"window\":null}],\"colour\":7}]", 5).sent_by(Origin::System),
         Action::TaskCard { id: 6, ticket: None }.sent_by(Origin::User),
     ])
     .unwrap();
@@ -13338,7 +14046,7 @@ fn a_permission_after_its_agent_exited_puts_up_no_card() {
         }
         .into(),
         Action::ComposeEnter.into(),
-        by(Origin::Socket, Action::AgentStarted { task: Subject::Task(1), session: None, at: 49 }),
+        by(Origin::System, Action::AgentStarted { task: Subject::Task(1), session: None, at: 49 }),
         by(
             Origin::System,
             Action::AgentEvents {
@@ -14194,7 +14902,7 @@ fn a_task_in_its_own_workspace_shares_the_folder_it_was_started_from() {
     assert_eq!((task.repo.as_deref(), run.m.workbooks.bound_to(task.id)), (Some("/code/app"), None));
 }
 
-/// Seed 1088: a client's tasks read again without a workspace's own task; a task that had joined
+/// Seed 1088: tasks read again without a workspace's own task; a task that had joined
 /// it is its heir and takes its kept workspace's link, as built ("Several tasks in one
 /// workspace"). The rule took that for a new binding: the rule was wrong.
 #[test]
@@ -14215,7 +14923,7 @@ fn seed_1088_a_workspaces_heir_takes_its_link() {
         m.workbooks.bound_to(task).and_then(|id| m.workbooks.get(id)).map(|book| book.uid.clone())
     };
     let kept = uid(&run.m, 1);
-    run.step(by(Origin::Socket, restore_tasks(r#"[{"id":2,"title":"second","state":"parked","priority":3}]"#, 0)))
+    run.step(by(Origin::System, restore_tasks(r#"[{"id":2,"title":"second","state":"parked","priority":3}]"#, 0)))
         .unwrap();
     // The heir keeps the workspace itself, not a new one.
     assert!(kept.is_some() && uid(&run.m, 2) == kept, "task 2 took {:?}, not {kept:?}", uid(&run.m, 2));
@@ -14742,10 +15450,10 @@ fn seed_26930_a_viewers_count_goes_when_the_sidebar_overlay_takes_the_keyboard()
     .unwrap();
 }
 
-/// A client's restore emptied a workspace whose drawer was folded: clearing the fold showed the
+/// A restore emptied a workspace whose drawer was folded: clearing the fold showed the
 /// fresh start's box. It stays folded, for ⌘⇧R.
 #[test]
-fn seed_47738_a_clients_restore_opens_no_fresh_start_box() {
+fn seed_47738_a_restore_opens_no_fresh_start_box() {
     replay(&[
         Action::OpenCompose { text: "$deploy x >>مرحبا\\/".into() }.into(),
         Action::ComposeSubmit { open: true }.into(),
@@ -14759,7 +15467,7 @@ fn seed_47738_a_clients_restore_opens_no_fresh_start_box() {
         .into(),
         set_features(&[]).into(),
         by(Origin::System, Action::NewTab),
-        by(Origin::Socket, restore_tasks("[]", 0)),
+        by(Origin::System, restore_tasks("[]", 0)),
     ])
     .unwrap();
 }
@@ -15730,7 +16438,7 @@ fn seed_124_the_inspector_hidden_behind_a_conversation_gives_the_keys_back() {
 fn a_users_session_read_reports_no_agents_events() {
     let id = "8f14e45f-ceea-467f-a8d3-0242ac130004";
     replay(&[
-        restore_tasks(&format!("[{{\"id\":1,\"title\":\"fix\",\"state\":\"done\",\"priority\":1,\"folder\":\"/tmp\",\"session\":{{\"runner\":\"claude\",\"id\":\"{id}\",\"state\":null}}}}]"), 1).sent_by(Origin::Socket),
+        restore_tasks(&format!("[{{\"id\":1,\"title\":\"fix\",\"state\":\"done\",\"priority\":1,\"folder\":\"/tmp\",\"session\":{{\"runner\":\"claude\",\"id\":\"{id}\",\"state\":null}}}}]"), 1).sent_by(Origin::System),
         Action::TaskCard { id: 1, ticket: None }.into(),
         Action::SessionRead { runner: "claude".into(), id: id.into(), found: None, past: vec![Said::TurnStarted] }.into(),
     ])
@@ -15838,7 +16546,7 @@ fn seed_959_a_workspace_whose_task_a_restore_drops_goes_with_no_tab() {
         .sent_by(Origin::User),
         Action::CloseTabAsked { index: None, running: vec![Running { pane: 1, program: None, background: false }] }
             .sent_by(Origin::User),
-        restore_tasks("[]", 0).sent_by(Origin::Socket),
+        restore_tasks("[]", 0).sent_by(Origin::System),
     ])
     .unwrap();
 }
