@@ -21,7 +21,7 @@ use ottospace_core::note_front::{self, Front, Near, To};
 use ottospace_core::projects::{self, Add, FOLDERS, File, Group, MAX_ENTRIES, MAX_NOTE_BYTES, MAX_PROJECTS, Project};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::tasks::{Group as State, TaskId};
-use ottospace_core::{Action, Origin, Section, theme};
+use ottospace_core::{Action, Axis, Origin, Section, theme};
 
 use ottospace_core::model::reorder::ReorderItem;
 
@@ -146,13 +146,15 @@ impl Workspace {
         }
     }
 
-    /// ⌘⇧I: an empty file made in the notes for an idea, and its page. The user's alone.
-    pub(crate) fn new_idea(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// ⌘I, ⌘⇧I: an empty file made in the notes for an idea, and its page `axis` of the focused pane, or (⌘⌃I) in
+    /// a new workspace of uid `workspace`. The user's alone.
+    pub(crate) fn new_idea(&mut self, axis: Axis, workspace: Option<String>, window: &Window, cx: &mut Context<Self>) {
         let Some((dir, _)) = config::notes_dir().filter(|_| self.input == Origin::User) else { return };
         let now = now_ms();
         match new_page(&dir, now, crate::calendar::zone_offset(now)) {
             Ok((path, stamp)) => {
-                self.dispatch(Action::IdeaOpen { path: path.clone(), stamp }, self.input, window, cx);
+                let open = Action::IdeaOpen { path: path.clone(), stamp, axis, workspace };
+                self.dispatch(open, self.input, window, cx);
                 // Refused, e.g. under an open box: nothing is left behind.
                 if self.model.file_viewers(&path).is_empty() {
                     drop_empty(Path::new(&path));
@@ -341,7 +343,7 @@ impl Workspace {
         let say = |text: &'static str| div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(text);
         let rows = [
             ("project", "New project", None, Add::Project),
-            ("idea", "Jot an idea", Some("⌘⇧I"), Add::Idea),
+            ("idea", "Jot an idea", Some("⌘I"), Add::Idea),
             ("folder", "Use my notes folder…", None, Add::Folder),
         ];
         let row = |(id, label, key, add): (&'static str, &'static str, Option<&'static str>, Add)| {

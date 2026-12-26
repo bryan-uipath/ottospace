@@ -3867,7 +3867,12 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ProjectOpen { path: g.project_path(), axis: g.axis() },
     |g| Action::ProjectLink { path: g.project_path(), at: g.rng.below(3) as usize, axis: g.axis() },
-    |g| Action::IdeaOpen { path: format!("/raw/ideas/{}.md", g.rng.below(3)), stamp: Some([1, 0, 1]) },
+    |g| Action::IdeaOpen {
+        path: format!("/raw/ideas/{}.md", g.rng.below(3)),
+        stamp: Some([1, 0, 1]),
+        axis: g.axis(),
+        workspace: g.rng.one_in(3).then(|| g.rng.pick(BOOK_UIDS).to_string()),
+    },
     |g| {
         use crate::projects::Add;
         Action::ProjectAdd { add: g.rng.pick(&[Add::Project, Add::Area, Add::Idea, Add::Folder]) }
@@ -4361,6 +4366,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::DoneUndo
             | Action::DoneBack { .. }
             | Action::WorkbookNew { .. }
+            | Action::IdeaOpen { workspace: Some(_), .. }
             // A moved ask's Send, and the task it filed: its conversation goes over to the target.
             | Action::AskTaskAnswer { .. }
             | Action::AskTaskFiled { .. }
@@ -11872,10 +11878,10 @@ fn every_action_can_be_written_as_code() {
          PickItem::Terminal] }.sent_by(Origin::User)"
     );
     // A file's stamp and an input's range are arrays, not lists.
-    let idea = Action::IdeaOpen { path: "/a".into(), stamp: Some([1, 0, 1]) };
+    let idea = Action::IdeaOpen { path: "/a".into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None };
     assert_eq!(
         code(&idea.sent_by(Origin::User)),
-        "Action::IdeaOpen { path: \"/a\".into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User)"
+        "Action::IdeaOpen { path: \"/a\".into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None }.sent_by(Origin::User)"
     );
     // A viewer's lines are no `TabAt`, though their field is `at`.
     let lines = crate::viewer::Lines { first: 3, last: 9 };
@@ -11958,7 +11964,8 @@ fn random_actions_keep_the_model_sound_for_long() {
 fn idea_typed(text: &str, then: Envelope, refused: Envelope) {
     let input = crate::caret::Input::Paste { text: text.into() };
     replay(&[
-        Action::IdeaOpen { path: "/raw/ideas/1.md".into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        Action::IdeaOpen { path: "/raw/ideas/1.md".into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None }
+            .sent_by(Origin::User),
         Action::ViewerInput { input, at: 1546 }.sent_by(Origin::User),
         then,
         refused,
@@ -11984,7 +11991,8 @@ fn an_idea_saved_at_its_time_is_due_no_more() {
 fn an_idea_typed_into_at_the_end_of_time_is_saved_once() {
     let input = crate::caret::Input::Type { text: "\n".into(), over: None, mark: false };
     replay(&[
-        Action::IdeaOpen { path: "/raw/ideas/2.md".into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        Action::IdeaOpen { path: "/raw/ideas/2.md".into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None }
+            .sent_by(Origin::User),
         Action::Tick { now: u64::MAX }.sent_by(Origin::User),
         Action::ViewerInput { input, at: 1302 }.sent_by(Origin::User),
         Action::AskBarOpen.sent_by(Origin::System),
@@ -12036,7 +12044,8 @@ fn a_conflicts_diff_shows_its_viewers_tab() {
     let file = "/raw/ideas/1.md";
     replay(&[
         Action::Split { axis: Axis::Down, kind: Kind::Terminal }.sent_by(Origin::User),
-        Action::IdeaOpen { path: file.into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        Action::IdeaOpen { path: file.into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None }
+            .sent_by(Origin::User),
         Action::SpaceHide { index: None }.sent_by(Origin::User),
         Action::ViewerRecovered { file: file.into(), text: "x".into(), stamp: Some([0, 1, 0]) }.sent_by(Origin::User),
         Action::ViewerConflict { pane: 2, choice: crate::caret::Choice::Diff }.sent_by(Origin::User),
@@ -12049,7 +12058,8 @@ fn a_conflicts_diff_shows_its_viewers_tab() {
 fn an_unsaved_idea_closed_asks_about_its_text() {
     let file = "/raw/ideas/1.md";
     replay(&[
-        Action::IdeaOpen { path: file.into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        Action::IdeaOpen { path: file.into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None }
+            .sent_by(Origin::User),
         Action::ViewerRecovered { file: file.into(), text: "x".into(), stamp: Some([2, 1, 0]) }.sent_by(Origin::User),
         Action::Close { pane: None }.sent_by(Origin::User),
     ])
@@ -12096,7 +12106,8 @@ fn a_client_starts_no_agent() {
 fn a_comment_started_ends_the_typing_of_a_name() {
     let path = "/raw/ideas/0.md";
     replay(&[
-        Action::IdeaOpen { path: path.into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        Action::IdeaOpen { path: path.into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None }
+            .sent_by(Origin::User),
         Action::ViewerText { pane: 1, path: path.into(), file: path.into(), text: "a\nb\n".into(), stamp: None }
             .sent_by(Origin::User),
         Action::WorkbookEdit { workbook: 1 }.sent_by(Origin::User),
@@ -12200,7 +12211,10 @@ fn a_device_messages_no_cleaned_task() {
 #[test]
 fn a_viewer_of_no_text_leaves_the_text_another_types_in() {
     let path = "/raw/ideas/2.md";
-    let open = || Action::IdeaOpen { path: path.into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User);
+    let open = || {
+        Action::IdeaOpen { path: path.into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None }
+            .sent_by(Origin::User)
+    };
     replay(&[
         Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
         open(),
@@ -12555,7 +12569,8 @@ fn a_client_restores_no_tasks() {
 #[test]
 fn a_saved_idea_is_due_no_more() {
     replay(&[
-        Action::IdeaOpen { path: "/raw/ideas/0.md".into(), stamp: Some([1, 0, 1]) }.into(),
+        Action::IdeaOpen { path: "/raw/ideas/0.md".into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None }
+            .into(),
         Action::ViewerInput { input: crate::caret::Input::Paste { text: "é".into() }, at: 2962 }.into(),
         Action::IdeasSave.sent_by(Origin::System),
         Action::RoutineArm { name: "routine-1".into(), on: true }.sent_by(Origin::System),
@@ -12599,7 +12614,7 @@ fn esc_in_the_sidebar_over_a_new_empty_tab_keeps_the_keyboard_on_show() {
 fn a_recovered_notes_close_asks_about_its_text() {
     let file = "/raw/ideas/0.md";
     replay(&[
-        Action::IdeaOpen { path: file.into(), stamp: Some([1, 0, 1]) }.into(),
+        Action::IdeaOpen { path: file.into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None }.into(),
         Action::ViewerRecovered { file: file.into(), text: "x".into(), stamp: None }.sent_by(Origin::System),
         Action::Close { pane: None }.into(),
     ])
