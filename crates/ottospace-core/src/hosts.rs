@@ -131,6 +131,8 @@ pub struct Vars {
     /// `None`: not read yet.
     pub names: Option<Vec<String>>,
     pub busy: bool,
+    /// The user picks a file.
+    pub picks: bool,
     pub why: Option<String>,
 }
 
@@ -220,6 +222,9 @@ pub struct Hosts {
     /// The variables on show, and how many asks of any so far.
     pub vars: Option<Vars>,
     pub var_asks: u64,
+    /// The change on its way to each, by its ask: closed or not, no other starts there before its end, or an
+    /// older value could land last.
+    pub varying: BTreeMap<HostId, u64>,
     /// The one last tried, and what failed of it.
     pub failed: Option<(HostId, String)>,
 }

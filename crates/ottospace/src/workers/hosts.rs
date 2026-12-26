@@ -81,10 +81,16 @@ pub(crate) enum News {
     SetUp(HostId, Vec<String>, SetUp),
 }
 
+/// `why`, unless a program between quoted a value it was given: that is said to nobody.
+fn unquoted(why: String, all: &[variables::Variable]) -> String {
+    let mut parts = all.iter().flat_map(|v| v.value.lines()).map(str::trim).filter(|part| part.len() > 2);
+    if parts.any(|part| why.contains(part)) { "not set: the machine refused them".into() } else { why }
+}
+
 /// What `variables` is asked to do.
 pub(crate) enum Vars {
     List,
-    Set(String),
+    Set(Vec<variables::Variable>),
     Remove(String),
 }
 
@@ -184,18 +190,21 @@ impl Machines {
     pub(crate) fn variables(&self, host: HostId, ask: u64, does: Vars, provider: Provider) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let (script, text) = match does {
-                Vars::List => (VARS.to_string(), String::new()),
-                Vars::Set(text) => (format!("{VARS} set"), text),
+            let (script, all) = match does {
+                Vars::List => (VARS.to_string(), Vec::new()),
+                Vars::Set(all) => (format!("{VARS} set"), all),
                 // A plain name: `refused` checked it.
-                Vars::Remove(name) => (format!("{VARS} remove {name}"), String::new()),
+                Vars::Remove(name) => (format!("{VARS} remove {name}"), Vec::new()),
             };
-            let said = unattended(&provider, &host, &[], &script).and_then(|it| run(it, text.as_bytes(), TIMEOUT));
+            let text = variables::write(&all);
+            // As many names as it keeps, each on its line.
+            let said = unattended(&provider, &host, &[], &script)
+                .and_then(|it| run_most(it, text.as_bytes(), TIMEOUT, LIST_MOST));
             let names = |said: String| {
                 let names = said.lines().filter_map(|l| l.trim().strip_prefix("variable:"));
                 names.filter(|name| variables::refused(name).is_none()).map(String::from).collect()
             };
-            let _ = tx.send(News::Vars(ask, said.map(names).map_err(worker_said)));
+            let _ = tx.send(News::Vars(ask, said.map(names).map_err(|why| unquoted(worker_said(why), &all))));
             ottospace_mac::wake::post();
         });
     }
@@ -629,6 +638,13 @@ mod tests {
         let err = "Warning: no setup yet\nremote port forwarding failed\u{7}\n\n";
         assert_eq!(reason(err).as_deref(), Some("remote port forwarding failed"));
         assert_eq!(reason("Warning: x\n"), None);
+    }
+
+    #[test]
+    fn a_refusal_that_quotes_a_value_is_not_repeated() {
+        let all = variables::parse("KEY='made-up\nsecond line'\nN=1").unwrap();
+        assert_eq!(unquoted("line 1 is refused".into(), &all), "line 1 is refused");
+        assert!(!unquoted("sh: second line: not found".into(), &all).contains("second"));
     }
 
     #[test]

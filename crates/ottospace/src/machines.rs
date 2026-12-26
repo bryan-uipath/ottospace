@@ -759,6 +759,8 @@ impl Workspace {
             rows.push(row.children(remove).into_any_element());
         }
         let said = match (&vars.names, vars.busy) {
+            // The panel hides them by itself.
+            (_, true) if vars.picks => Some("Choose a file (⌘⇧. shows hidden ones, as .env): it is sent at once."),
             (None, true) => Some("Reading them…"),
             (_, true) => Some("Changing them…"),
             (Some(names), false) if names.is_empty() => Some("None yet. Copy NAME=value lines, then paste them here."),

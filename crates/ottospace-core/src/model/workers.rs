@@ -144,16 +144,7 @@ impl Model {
             }
             Action::HostVars { host, does } => self.host_vars(host, does, effects),
             Action::HostVarsClose => self.hosts.vars = None,
-            Action::HostVarsSaid { ask, result } => {
-                if let Some(v) = self.hosts.vars.as_mut().filter(|v| v.ask == ask) {
-                    v.busy = false;
-                    match result {
-                        Some(Ok(names)) => v.names = Some(names),
-                        Some(Err(why)) => v.why = Some(why),
-                        None => {}
-                    }
-                }
-            }
+            Action::HostVarsSaid { ask, result } => self.host_vars_said(ask, result),
             Action::HostSignHelp { copy } => match self.hosts.signing.as_ref().and_then(|s| s.code.clone()) {
                 Some(text) if copy => {
                     effects.push(Effect::CopyText { text });
@@ -605,7 +596,10 @@ impl Model {
             HostAsk::Connect(id) => {
                 let cloning =
                     [&self.hosts.cloning, &self.hosts.granting].into_iter().flatten().any(|at| at.id == id.id);
-                self.hosts.connecting.is_none() && !cloning && self.host_fits(id).is_some()
+                self.hosts.connecting.is_none()
+                    && !cloning
+                    && self.host_varying(id).is_none()
+                    && self.host_fits(id).is_some()
             }
             HostAsk::Create(key) => {
                 let listed = self.hosts.of.get(key).is_some_and(|l| l.list.is_some());
@@ -617,7 +611,8 @@ impl Model {
                 let busy = self.workers.iter().any(|w| w.host.as_ref().is_some_and(same) && self.worker_in_use(w));
                 let connecting = self.hosts.connecting.as_ref().is_some_and(|(at, _)| same(at))
                     || self.hosts.cloning.as_ref().is_some_and(same)
-                    || self.hosts.granting.as_ref().is_some_and(same);
+                    || self.hosts.granting.as_ref().is_some_and(same)
+                    || self.host_varying(id).is_some();
                 provider(&id.provider).is_some_and(|p| p.delete.is_some())
                     // Listed: its id alone may be another machine's since the settings changed.
                     && self.hosts.find(id).is_some()
@@ -669,7 +664,7 @@ impl Model {
             self.hosts.vars = None;
         }
         let Some(ask) = &self.hosts.asked else { return };
-        if !self.host_may(ask) || self.sidebar() != Some(super::Section::Machines) {
+        if !shows || !self.host_may(ask) {
             self.hosts.asked = None;
         }
     }
@@ -739,51 +734,90 @@ impl Model {
         }
     }
 
-    /// Whether the user can sign in on `host` now: set up, running, not being deleted, no other
-    /// sign-in open.
-    fn host_signs_in(&self, host: &HostId) -> bool {
-        self.hosts.signing.is_none()
-            && self.workers_reach.providers.contains_key(&host.provider)
-            && self.host_known(host).is_some_and(|h| h.ready)
-            && self.host_worker(host).is_some_and(|w| !self.leaving(w.id))
-    }
-
-    /// Whether `host`'s variables can be read and changed now: set up, running, not being set up again.
-    pub fn host_varies(&self, host: &HostId) -> bool {
+    /// Whether `host` is set up, running, and not being deleted.
+    fn host_runs(&self, host: &HostId) -> bool {
         self.workers_reach.providers.contains_key(&host.provider)
             && self.host_known(host).is_some_and(|h| h.ready)
             && self.host_worker(host).is_some_and(|w| !self.leaving(w.id))
-            && self.hosts.connecting.as_ref().is_none_or(|(at, _)| at != host)
+    }
+
+    /// Whether it is being set up again. By its id alone: two providers may list the same machine.
+    fn host_connects(&self, host: &HostId) -> bool {
+        self.hosts.connecting.as_ref().is_some_and(|(at, _)| at.id == host.id)
+    }
+
+    /// Whether the user can sign in on `host` now: no other sign-in open.
+    fn host_signs_in(&self, host: &HostId) -> bool {
+        self.hosts.signing.is_none() && self.host_runs(host)
+    }
+
+    /// Whether `host`'s variables can be read and changed now. Its link is up: by its provider's settings as
+    /// they are, this is the worker paired, no other machine a secret would go to.
+    pub fn host_varies(&self, host: &HostId) -> bool {
+        self.host_runs(host) && !self.host_connects(host) && self.host_worker(host).is_some_and(|w| w.link == Link::Up)
+    }
+
+    /// The change on its way to `host`'s variables.
+    fn host_varying(&self, host: &HostId) -> Option<u64> {
+        self.hosts.varying.iter().find(|(at, _)| at.id == host.id).map(|(_, ask)| *ask)
     }
 
     fn host_vars(&mut self, host: HostId, does: VarsDo, effects: &mut Vec<Effect>) {
-        let open = self.hosts.vars.take_if(|v| v.host == host);
-        let names = open.as_ref().and_then(|v| v.names.clone());
+        let open = self.hosts.vars.as_ref().filter(|v| v.host == host);
+        let names = open.and_then(|v| v.names.clone());
+        let varying = self.host_varying(&host);
+        let idle = varying.is_none() && open.is_some_and(|v| !v.busy);
         let may = match &does {
             VarsDo::List => true,
-            VarsDo::Paste | VarsDo::Import => open.as_ref().is_some_and(|v| !v.busy),
-            VarsDo::Remove(name) => open.as_ref().is_some_and(|v| !v.busy) && names.iter().flatten().any(|n| n == name),
+            VarsDo::Paste | VarsDo::Import => idle,
+            VarsDo::Remove(name) => idle && names.iter().flatten().any(|n| n == name),
         };
         if !may || !self.host_varies(&host) {
-            self.hosts.vars = open.or(self.hosts.vars.take());
             return;
         }
-        self.hosts.var_asks += 1;
-        let ask = self.hosts.var_asks;
-        self.hosts.vars = Some(crate::hosts::Vars { host: host.clone(), ask, names, busy: true, why: None });
+        let (ask, picks) = (varying.unwrap_or(self.hosts.var_asks + 1), does == VarsDo::Import);
+        let vars = crate::hosts::Vars { host: host.clone(), ask, names, busy: true, picks, why: None };
+        self.hosts.vars = Some(vars);
+        // Opened again while one goes: its answer has the names.
+        if varying.is_some() {
+            return;
+        }
+        self.hosts.var_asks = ask;
+        if does != VarsDo::List {
+            self.hosts.varying.insert(host.clone(), ask);
+        }
         effects.push(Effect::HostVars { host, ask, does });
     }
 
-    /// Whether a repository can be cloned on `host` now: set up, running, not being set up again or
-    /// deleted, no other clone on a machine.
+    fn host_vars_said(&mut self, ask: u64, result: Option<Result<Vec<String>, String>>) {
+        let changed = self.hosts.varying.iter().find(|(_, at)| **at == ask).map(|(host, _)| host.clone());
+        if let Some(host) = &changed {
+            self.hosts.varying.remove(host);
+        }
+        match (self.hosts.vars.as_mut().filter(|v| v.ask == ask), result) {
+            (Some(v), result) => {
+                (v.busy, v.picks) = (false, false);
+                match result {
+                    Some(Ok(names)) => v.names = Some(names),
+                    Some(Err(why)) => v.why = Some(why),
+                    None => {}
+                }
+            }
+            // Closed meanwhile: its row says it.
+            (None, Some(Err(why))) => {
+                self.hosts.failed =
+                    changed.map(|host| (host, format!("Its variables: {why}"))).or(self.hosts.failed.take());
+            }
+            (None, _) => {}
+        }
+    }
+
+    /// Whether a repository can be cloned on `host` now: not being set up again, no other clone on a machine.
     pub fn host_clones(&self, host: &HostId) -> bool {
         self.hosts.cloning.is_none()
             && self.hosts.granting.is_none()
-            && self.workers_reach.providers.contains_key(&host.provider)
-            && self.host_known(host).is_some_and(|h| h.ready)
-            // By its id alone: two providers may list the same machine.
-            && self.hosts.connecting.as_ref().is_none_or(|(at, _)| at.id != host.id)
-            && self.host_worker(host).is_some_and(|w| !self.leaving(w.id))
+            && !self.host_connects(host)
+            && self.host_runs(host)
     }
 
     /// Whether Add repo… opens for `host`: it can clone now, or does.
@@ -2168,13 +2202,26 @@ pub(super) mod tests {
         shell(&mut m, said(3, Some(Err("no text".into()))));
         assert_eq!(names(&m), Some((token, false, Some("no text".into()))), "what is there stays");
         assert_eq!(user(&mut m, act(VarsDo::Remove("TOKEN".into()))), asks(4, VarsDo::Remove("TOKEN".into())));
+        // Closed while it goes: no other change starts before its end, and opened again it waits for it.
         user(&mut m, Action::HostVarsClose);
+        assert!(!m.host_may(&HostAsk::Connect(host.clone())), "nor is it set up again");
+        assert!(user(&mut m, act(VarsDo::List)).is_empty() && user(&mut m, act(VarsDo::Paste)).is_empty());
         shell(&mut m, said(4, Some(Ok(Vec::new()))));
-        assert_eq!(m.hosts.vars, None);
+        assert_eq!(names(&m), Some((Some(Vec::new()), false, None)));
+        user(&mut m, act(VarsDo::Paste));
+        user(&mut m, Action::HostVarsClose);
+        shell(&mut m, said(5, Some(Err("no answer".into()))));
+        assert_eq!(m.hosts.failed, Some((host.clone(), "Its variables: no answer".into())), "said on its row");
+        assert!(m.hosts.vars.is_none() && m.hosts.varying.is_empty());
         // As its menu opens them.
         let menu = Action::RowMenu { row: crate::row_menu::MenuOf::Host(host.clone()), dots: None, keys: false };
         user(&mut m, menu);
-        assert_eq!(user(&mut m, Action::RowMenuChoose { index: Some(1) }), asks(5, VarsDo::List));
+        assert_eq!(user(&mut m, Action::RowMenuChoose { index: Some(1) }), asks(6, VarsDo::List));
+        // Its link down, another machine may answer in its place.
+        m.workers[0].link = Link::Lost { since: 0 };
+        m.update(Action::HostVarsClose.sent_by(Origin::User));
+        assert!(user(&mut m, act(VarsDo::List)).is_empty() && m.hosts.vars.is_none());
+        m.workers[0].link = Link::Up;
         // It goes with its section.
         user(&mut m, act(VarsDo::List));
         user(&mut m, Action::ToggleSection { section: super::super::Section::Machines });

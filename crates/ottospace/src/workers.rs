@@ -1158,20 +1158,19 @@ impl Workspace {
     /// `Effect::HostVars`: a value goes from the clipboard or the file straight to the machine, once it reads
     /// as `NAME=value` lines: what else was copied never leaves this Mac.
     pub(crate) fn host_vars(&mut self, of: (HostId, u64), does: VarsDo, window: &Window, cx: &mut Context<Self>) {
-        let (host, ask) = of;
-        let text = match does {
+        let does = match does {
             VarsDo::List => Ok(hosts::Vars::List),
             VarsDo::Remove(name) => match variables::refused(&name) {
                 None => Ok(hosts::Vars::Remove(name)),
                 Some(why) => Err(why),
             },
             VarsDo::Paste => match self.clipboard.text(cx) {
-                Some(text) => env_text(text),
+                Some(text) => env_text(&text),
                 None => Err("The clipboard has no text".into()),
             },
-            VarsDo::Import => return self.host_vars_file((host, ask), window, cx),
+            VarsDo::Import => return self.host_vars_file(of, window, cx),
         };
-        self.host_vars_go((host, ask), text, window, cx);
+        self.host_vars_go(of, does, window, cx);
     }
 
     fn host_vars_go(
@@ -1204,9 +1203,7 @@ impl Workspace {
             };
             let _ = this.update_in(cx, |this, window, cx| {
                 // Closed, or the machine changed, while the panel was up: nothing is sent.
-                if this.model.hosts.vars.as_ref().is_none_or(|v| v.ask != of.1) {
-                    return;
-                }
+                let path = path.filter(|_| this.model.hosts.vars.as_ref().is_some_and(|v| v.ask == of.1));
                 match path {
                     Some(path) => this.host_vars_go(of, env_file(&path), window, cx),
                     None => {
@@ -1508,24 +1505,22 @@ impl Workspace {
     }
 }
 
-/// `text` to set, if it is `NAME=value` lines. Why not never quotes it.
-fn env_text(text: String) -> Result<hosts::Vars, String> {
-    match variables::parse(&text) {
+/// What `text` sets, if it is `NAME=value` lines: no comment or replaced value leaves this Mac. Why not never
+/// quotes it.
+fn env_text(text: &str) -> Result<hosts::Vars, String> {
+    match variables::parse(text) {
+        _ if text.len() > variables::TEXT_MOST => Err("Not set: it is too long".into()),
         Ok(found) if found.is_empty() => Err("No NAME=value line in it".into()),
-        Ok(_) => Ok(hosts::Vars::Set(text)),
+        Ok(found) => Ok(hosts::Vars::Set(found)),
         Err(why) => Err(format!("Not set: {why}")),
     }
 }
 
-/// A `.env` file's text: a plain file, no larger than a machine takes.
+/// A `.env` file's, a link to one followed.
 fn env_file(path: &std::path::Path) -> Result<hosts::Vars, String> {
-    use std::io::Read;
-    let most = variables::MOST as u64;
-    let mut text = String::new();
-    let plain = std::fs::metadata(path).is_ok_and(|m| m.is_file());
-    let file = plain.then(|| std::fs::File::open(path).ok()).flatten().ok_or("The file could not be read")?;
-    file.take(most + 1).read_to_string(&mut text).map_err(|_| "The file is not text")?;
-    if text.len() as u64 > most { Err("The file is too large".into()) } else { env_text(text) }
+    let read = |path: std::path::PathBuf| crate::collect::read_plain(&path, variables::TEXT_MOST as u64);
+    let bytes = path.canonicalize().ok().and_then(read).ok_or("Not set: the file is too large, or cannot be read")?;
+    env_text(&String::from_utf8(bytes).map_err(|_| "Not set: the file is not text")?)
 }
 
 /// Where a machine's forward leads.
@@ -1570,6 +1565,27 @@ fn pair_failure(e: ottospace_link::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_is_set_is_sent_of_a_text_or_a_linked_file() {
+        let set = |of| match of {
+            Ok(hosts::Vars::Set(all)) => variables::write(&all),
+            Err(why) => why,
+            Ok(_) => unreachable!(),
+        };
+        assert_eq!(set(env_text("# TOKEN=old\nA=1\nA=2")), "A=\"2\"\n");
+        assert_eq!(set(env_text("# none")), "No NAME=value line in it");
+        assert!(set(env_text(&"#".repeat(variables::TEXT_MOST + 1))).ends_with("too long"));
+        let dir = std::env::temp_dir().join(format!("ottospace-env-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, link) = (dir.join("app.env"), dir.join(".env"));
+        std::fs::write(&file, "B=3\n").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        let found = (set(env_file(&link)), set(env_file(&dir)));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(found.0, "B=\"3\"\n");
+        assert!(found.1.contains("cannot be read"), "a folder");
+    }
 
     #[test]
     fn the_key_is_loaded_once_and_a_refusal_waits_for_the_user_or_the_retry() {
