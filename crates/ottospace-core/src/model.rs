@@ -14024,6 +14024,8 @@ impl Model {
         };
         self.agents.iter_mut().for_each(rename);
         self.ending.iter_mut().for_each(rename);
+        // A resume waiting on its session's read goes on as the task's.
+        self.awaiting.iter_mut().for_each(rename);
         self.opened.iter_mut().for_each(rename);
         self.starting.iter_mut().for_each(|(subject, _)| rename(subject));
         self.efforts_run.iter_mut().for_each(|(subject, _)| rename(subject));

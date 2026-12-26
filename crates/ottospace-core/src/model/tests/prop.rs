@@ -7768,9 +7768,12 @@ impl Run {
         if let Some(was) = &typing_to {
             let now = m.talk.as_ref();
             let gone = was.task.task().is_some_and(|id| m.tasks.live(id).is_none());
-            let kept = now.is_some_and(|t| t.task == was.task);
-            ensure!(kept || gone, "{origin:?}'s {action:?} moved the chat typed in: {now:?}");
-            let ended = gone || !m.talk_live(&was.task);
+            // A session made a task is the same chat, now the task's (seed 60727).
+            let adopted = matches!(&action, Action::SessionAdopt { runner, id }
+                if was.task == Subject::Session { runner: runner.clone(), id: id.clone() });
+            let same = now.filter(|t| t.task == was.task || (adopted && t.task.task().is_some()));
+            ensure!(same.is_some() || gone, "{origin:?}'s {action:?} moved the chat typed in: {now:?}");
+            let ended = gone || (!adopted && !m.talk_live(&was.task));
             ensure!(now.is_some_and(|t| t.keys) || ended, "{origin:?}'s {action:?} took the keys from the chat");
         }
         ensure!(
@@ -8174,10 +8177,15 @@ impl Run {
         }
         // A resume waits on a read only when the user asked for it, or a device messaged or
         // started a task (its grant starts that task's agent).
-        let waits_more = m.awaiting.iter().any(|subject| !awaiting.contains(subject));
+        // One the session waited on goes on as its task's, once adopted.
+        let awaited = |s: &Subject| {
+            let session = m.session_of(s).map(|(runner, id)| Subject::Session { runner, id });
+            awaiting.contains(s) || session.is_some_and(|session| awaiting.contains(&session))
+        };
+        let waits_more = m.awaiting.iter().any(|subject| !awaited(subject));
         let devices = matches!(origin, Origin::Remote(_))
             && matches!(action, Action::RemoteMessage { .. } | Action::RemoteTask { .. });
-        let devices = devices || m.awaiting.iter().filter(|s| !awaiting.contains(s)).all(asks);
+        let devices = devices || m.awaiting.iter().filter(|s| !awaited(s)).all(asks);
         ensure!(origin == Origin::User || devices || !waits_more, "{origin:?}'s {action:?} asked for a resume");
         // Every action from a worker that is not its own status changes nothing.
         if let Some(before) = &worker_foreign {
@@ -11895,6 +11903,53 @@ fn an_asks_filed_task_leaves_the_users_box() {
         Action::SayToggle { id: "x".into(), at: 0 }.sent_by(Origin::User),
         Action::SpaceOpen { space: Owner::Task { id: 1 } }.sent_by(Origin::User),
         Action::AskTaskFiled { ask: 1, task: 1 }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A session being gone on with was made a task: its resume stayed the session's, and the chat
+/// typed in lost the keyboard (seed 60727).
+#[test]
+fn a_session_adopted_as_it_resumes_keeps_the_keyboard() {
+    let found = |cwd: &str| Found {
+        runner: "claude".into(),
+        id: "s1".into(),
+        cwd: cwd.into(),
+        repo: "/code/app".into(),
+        started: Some(1),
+        last_activity: Some(999_000),
+        len: None,
+        active: false,
+        station: None,
+        label: None,
+        title: None,
+        model: None,
+        held: false,
+        subagents: 0,
+        sub_files: vec![],
+    };
+    let (runner, id) = ("claude".to_string(), "s1".to_string());
+    replay(&[
+        Action::SetSessions { found: vec![found("/code/app")], day: 0 }.sent_by(Origin::User),
+        Action::SessionOpen { runner: runner.clone(), id: id.clone() }.sent_by(Origin::User),
+        Action::SetSessions { found: vec![], day: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::SetSessions { found: vec![found("/code/app-2")], day: 1 }.sent_by(Origin::System),
+        Action::SessionAdopt { runner, id }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A device's message to a cleaned task took it up again, and its worktree could not be made: it is
+/// refused, as one to a done task is (seed 60457).
+#[test]
+fn a_device_messages_no_cleaned_task() {
+    let tasks = r#"[{"id":7,"title":"x","state":"cleaned","priority":3,"agent":"claude","later":{"then":"start","when":{"at":1},"worktree":{"repo":"/code/app","seed":3}}}]"#;
+    let grants = crate::model::remote::Grants { read: true, answer: true, start: true, control: true };
+    replay(&[
+        restore_tasks(tasks, 7).sent_by(Origin::System),
+        Action::RowSnooze { id: 7, until: 1 }.sent_by(Origin::Socket),
+        Action::RemoteMessage { task: 7, text: "rebase it".into() }.sent_by(Origin::Remote(grants)),
     ])
     .unwrap();
 }
