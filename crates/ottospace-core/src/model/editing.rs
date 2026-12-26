@@ -132,9 +132,7 @@ fn recounted(view: &mut Viewer, buffer: &Buffer) {
     // Its end as far again as the lines it gained or lost, until the shell tells it: a follow
     // after an undo reaches the lines it brought back.
     if let (Read::Shown { lines: was }, Some(most)) = (&view.read, view.most) {
-        let most = (most + lines).saturating_sub(*was);
-        // Fewer rows: the view is not left past them (seed 3483).
-        (view.most, view.top) = (Some(most), view.top.min(most));
+        view.most = Some((most + lines).saturating_sub(*was));
     }
     view.read = Read::Shown { lines };
     view.marked = view.marked.and_then(|at| at.within(lines));
@@ -736,6 +734,7 @@ impl Model {
             // Its rows are its text's, not the new file's (`ViewerRead` counted those).
             if let Some((view, doc)) = self.view_doc(pane) {
                 recounted(view, &doc.buffer);
+                view.top = view.most.map_or(view.top, |most| view.top.min(most));
             }
             return;
         }
@@ -780,6 +779,8 @@ impl Model {
                 view.caret = view.caret.as_ref().map(|c| c.within(&doc.buffer));
             }
             recounted(view, &doc.buffer);
+            // Fewer rows: not left past them (seed 3483). An edit's view follows its caret instead, and says so.
+            view.top = view.most.map_or(view.top, |most| view.top.min(most));
             view.dirty = doc.buffer.dirty();
         }
         // The pane that read it: a caret, kept within.
@@ -931,6 +932,20 @@ mod tests {
 
     fn keys(m: &mut Model, keys: &[&str]) -> Vec<Effect> {
         keys.iter().flat_map(|key| m.update(Action::ViewerKey { key: key.to_string() })).collect()
+    }
+
+    /// Undo takes back lines the view was scrolled to: the shell is told where the caret is, as its own
+    /// end may be further than the lines say (they wrap).
+    #[test]
+    fn an_undo_far_down_scrolls_the_view_to_its_caret() {
+        let long: String = (0..100).map(|n| format!("line {n}\n")).collect();
+        let (mut m, id) = opened(&long);
+        m.update(Action::ViewerScrolled { pane: id, top: 0, most: 62, page: 40 }.sent_by(Origin::System));
+        keys(&mut m, &["cmd-down"]);
+        m.update(Action::ViewerInput { input: Input::Paste { text: "x\n".repeat(200) }, at: 1 });
+        m.update(Action::ViewerScrolled { pane: id, top: 262, most: 262, page: 40 }.sent_by(Origin::System));
+        let told = keys(&mut m, &["cmd-z"]);
+        assert!(told.iter().any(|e| matches!(e, Effect::ViewerScroll { pane, .. } if *pane == id)), "{told:?}");
     }
 
     fn save(m: &mut Model) -> Option<(u64, Stamp)> {
