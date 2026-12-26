@@ -98,7 +98,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   (`Model::remote_say_input`), it prints one decision's line of JSON. A test run that names none
   routes nothing: never the user's `claude`. `OTTOSPACE_SAY_WARM=<program>` stands for the router
   kept between says: each line it reads (a say, as JSON) it answers with a
-  `{"type":"result","result":"<the decision>"}` line; `OTTOSPACE_BRIEFER_MODEL` names the dispatcher's model. With none, a test run keeps no router.
+  `{"type":"result","result":"<the decision>"}` line; Ask's may first look something up as the CLI does, a
+  `control_request` line (`mcp_message`, `scripts/shots/dispatch-block/kept.sh`) answered by one on its stdin; `OTTOSPACE_BRIEFER_MODEL` names the dispatcher's model. With none, a test run keeps no router.
 - `OTTOSPACE_LISTEN_FIXTURE=<file.jsonl>` (read only under `OTTOSPACE_E2E`) is a transcript's sound:
   timed lines (`{"after_ms":300,"from":"them","text":"made-up words","final":true}`) replayed as
   what was heard, and a terminal pane may then be a source (a test run hosts no app);

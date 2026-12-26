@@ -3658,7 +3658,7 @@ const MAKERS: &[Make] = &[
         };
         Action::AskBarRouted {
             id,
-            given: crate::dispatch::Given { text: g.text(), earlier: 0 },
+            given: crate::dispatch::Given { text: g.text(), ..Default::default() },
             answer: match g.rng.below(7) {
                 0 => Err("it took too long".into()),
                 1 => Ok(r#"{"do":"new_task","title":"What is next","text":"what is next?"}"#.into()),

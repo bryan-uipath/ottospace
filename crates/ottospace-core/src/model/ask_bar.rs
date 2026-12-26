@@ -577,6 +577,7 @@ impl Model {
             why: answer.and_then(remote_say::why),
             given: Some(Exact::new(&given.text, GIVEN_MOST)).filter(|given| !given.text.is_empty()),
             earlier: given.earlier,
+            looks: given.looks.clone(),
             answer: answer.map(|answer| Exact::new(answer, ANSWER_MOST)),
             took,
             done: took,
@@ -1170,7 +1171,7 @@ mod tests {
 
     /// What the shell says the router was sent.
     fn given() -> Given {
-        Given { text: "every open task, and the words".into(), earlier: 1 }
+        Given { text: "every open task, and the words".into(), earlier: 1, ..Given::default() }
     }
 
     /// The blocks of `task`'s conversation while nothing was said in it: each one's name for the

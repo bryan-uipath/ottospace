@@ -232,14 +232,40 @@ come first.
    busy, or failed but for time, it goes to a router started for it; a device's say waits for an
    ask's turn only until its own deadline. Its key is not a device's, so neither hears the other's
    context; a turn from the other side starts it again, and a device's ends with its listener. The
-   kept router and Ask's own one-shot read no settings files (`--setting-sources ""`: no tools, so no
-   rules; the user's hooks and plugins cost seconds a start); one that fails so but for time (a
+   kept router and Ask's own one-shot read no settings files (`--setting-sources ""`: no tool that
+   could need a rule; the user's hooks and plugins cost seconds a start); one that fails so but for time (a
    login or provider set in the user's settings) is asked again under them, and routers start so
    from then on (`BARE_FAILED`). Measured on the owner's Mac, haiku, a
    message decision: one-shot under the user's settings 5.4 to 7.6 s, with none 2.2 to 2.4 s; the
    kept router started 3 s before the words 0.7 to 1.0 s. Its first token comes 0.07 s before the
    whole answer, so the card shows no partial "leaning" step: there is nothing to show in between.
-   Each ask's time and router go to the event log (`ask_routed`), never its words.
+   Each ask's time, router and count of look-ups go to the event log (`ask_routed`), never its words.
+
+   **Its two look-ups.** Ask's kept router, and it alone (never a device's, nor a router started for one
+   ask), may look up `tasks` (every task, open first) and `brief` (what one was asked, its last summary,
+   its handoff) when what it was given is not enough; its prompt says so (`lookups::TOLD`). They are a tool
+   server of the app's own (`ottospace-agents/src/lookups.rs`), not a filtered copy of an agent's: MCP over
+   the pipes the app already holds to the CLI (an `sdk` server in `--mcp-config`, `mcp_message` control
+   lines; checked with Claude Code 2.1.358), so no process, socket or file. What it reads may try to steer
+   it, so they are held to twice: the CLI starts with no built-in tool, no settings, no other server and
+   these two allowed (`--tools ""`, `--strict-mcp-config`, `--allowedTools`), and the server answers any
+   other tool, argument, method or server with a refusal. The answer is the core's (`Model::look_up`), which
+   changes nothing: quoted behind a made-up fence and labelled as data, passes and credentials hidden, 8,000
+   bytes at most, saying what it left out. Never given: a pane, a capture, a call's members, what a call's
+   agents came to while they work apart, or what a quick note's agent wrote (it may name a meeting). Eight
+   an ask at most, inside the ask's own 30 s. A router that failed after looking something up is
+   replaced by a one-shot that saw none of it: its block shows none.
+
+   Each is a line of the block, in its order, with its time, and opens to exactly what it was told: `Listed
+   the tasks`, `Read the brief of <title>`, or `Asked for something it was not given`. A tool the CLI itself
+   refuses (it has no Bash to call) never reaches the server and leaves no line.
+
+   Measured (Claude Code 2.1.358, a stand-in for the model's API, so the CLI's time alone; median, min to
+   max; 20 routers each way): an ask that looks nothing up, its router warmed 3 s before: 11 ms (10 to 19)
+   without the two, 11 ms (10 to 30) with; a later one 4 ms (3 to 14), then 5 ms (3 to 51); the first of a cold
+   router 72 ms (70 to 123), then 78 ms (73 to 96). The model is sent 938 bytes more (2,899 to 3,837).
+   The model's own time with the longer prompt, a real look-up, and what `why` adds are not measured: they
+   need the owner's signed-in CLI.
 
    **Dismissed, it goes on in a task.** Closing the card while it asks (Esc in ottospace, the
    pill's ×, ⌘⌘ to say something else) never drops the ask: `Model::ask_bar_park` files a task of
@@ -281,7 +307,7 @@ come first.
    task's own file, whose folder may be shared, has the facts alone (`Run::facts`): what was done, whose
    words, the times. The words are in a private file, `<home>/runs/<task>.json` (0600, whatever `tasks`
    says): what was heard, the reason, what was sent, and for the last 5 what the dispatcher was given
-   (24,000 bytes at most) and its exact answer (8,000), a line saying what was cut or is gone. They quote
+   (24,000 bytes at most), its exact answer (8,000) and what each look-up gave (9,000 each), a line saying what was cut or is gone. They quote
    other tasks' titles and the end of the conversation looked at: passes are hidden as they are sent
    (`pass::hide`), credential-shaped parts as they are written (`secrets`), and none is in the state,
    so no agent, device or client reads it there. The file goes when the task is dismissed, or 30 days
