@@ -93,7 +93,7 @@ impl Model {
         task.permission.filter(|_| waits && !self.takes_mode(name))
     }
 
-    fn member_settled(&self, host: TaskId, id: TaskId) -> bool {
+    pub(super) fn member_settled(&self, host: TaskId, id: TaskId) -> bool {
         let board = self.tasks.get(host).and_then(|task| task.board.as_ref());
         board.and_then(|call| call.member(id)).is_none_or(Member::settled)
     }
@@ -122,6 +122,7 @@ impl Model {
         let (now, no_builds) = (self.now, self.low_disk);
         let Some(host) = self.tasks.get(id).cloned() else { return };
         let Some(mut call) = host.board.clone() else { return };
+        let fired = self.later.fired.iter().find(|fired| fired.task == id).cloned();
         self.later_drop(id, effects);
         (call.phase, call.began, call.no_builds) = (Phase::Apart, now, no_builds);
         let checkout = self.task_worktree(id).map(String::from);
@@ -154,7 +155,7 @@ impl Model {
             let making = Making { from: Some(from), tail, ..Making::new(task, repo, root, branch, seed) };
             self.make_worktree(making, effects);
         }
-        self.later_called(id, &call.members.iter().filter_map(|member| member.task).collect::<Vec<_>>());
+        self.later_called(fired, &call.members.iter().filter_map(|member| member.task).collect::<Vec<_>>());
         self.views.retain(|(of, _)| *of != Subject::Task(id));
         self.views.push((Subject::Task(id), View::Native));
         if let Some(task) = self.tasks.get_mut(id) {
@@ -199,7 +200,7 @@ impl Model {
         self.members_stop(id, effects);
     }
 
-    fn call_tasks(&self, id: TaskId) -> Vec<TaskId> {
+    pub(super) fn call_tasks(&self, id: TaskId) -> Vec<TaskId> {
         let board = self.tasks.get(id).and_then(|task| task.board.as_ref());
         board.into_iter().flat_map(|call| &call.members).filter_map(|member| member.task).collect()
     }

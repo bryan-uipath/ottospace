@@ -297,6 +297,17 @@ pub struct Arm {
     pub who: Option<Who>,
 }
 
+/// A start its time fired, its agent not started yet: who was armed, looked at again as it starts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fired {
+    pub task: TaskId,
+    /// Its time.
+    pub at: u64,
+    /// The task's own agent first, then its call's until the call begins. None: refused, changed since; it waits for
+    /// the person.
+    pub who: Option<Who>,
+}
+
 /// The arms, and what this run of ottospace started by them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Arms {
@@ -304,9 +315,9 @@ pub struct Arms {
     /// Tasks started by their When since ottospace started, each with its runner: `AT_ONCE` of a
     /// runner at work at most.
     pub started: Vec<(TaskId, RunnerId)>,
-    /// Starts their time fired whose agent waits (for git, or its call's members), each with who was armed: looked
-    /// at again as it starts (`Model::later_holds`). Never on disk: after a restart nothing of them starts.
-    pub fired: Vec<(TaskId, Who)>,
+    /// Starts their time fired whose agent waits, for git or its call's members (`Model::later_holds`). Never on
+    /// disk: after a restart nothing of them starts.
+    pub fired: Vec<Fired>,
     /// The first tick's time: a time before it passed while ottospace was closed (missed).
     pub since: Option<u64>,
     /// `later.json` was read: this instance keeps it (one a home). Unread, no time fires.

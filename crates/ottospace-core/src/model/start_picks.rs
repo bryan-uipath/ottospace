@@ -164,7 +164,7 @@ impl Model {
         let Some(row) = self.start_rows(id, pick).into_iter().nth(at).filter(|row| self.by_user && !row.on) else {
             return;
         };
-        let was = self.tasks.get(id).map_or(Err(None), |task| self.later_armed(task));
+        let was = self.later_was(id, effects);
         match row.set {
             Set::Agent(name) => {
                 self.untag(id, '@');

@@ -8872,6 +8872,19 @@ impl Run {
                 "{action:?} started terminal {pane:?}, its tab's checkout or space's default {default:?}"
             );
         }
+        // A start its time fired is looked at until it starts: no change, the user's pick neither, lets it go.
+        for fired in &fired_before {
+            let id = fired.task;
+            let kept = m.later.fired.iter().any(|f| f.task == id && (fired.who.is_some() || f.who.is_none()));
+            let starts = effects.iter().any(|effect| match effect {
+                Effect::StartAgent { task, .. } => task.task() == Some(id),
+                Effect::AddWorktree { .. } => true,
+                _ => false,
+            });
+            let over = matches!(action, Action::WorktreeFailed { .. }) || m.tasks.get(id).is_none();
+            let picks = matches!(action, Action::TalkEffort { .. });
+            ensure!(kept || starts || over || (origin != Origin::System && !picks), "{action:?} let {fired:?} go");
+        }
         // The effects: each names what is there, and after them the shell holds what the model does.
         for effect in &effects {
             match effect {
@@ -9556,8 +9569,11 @@ impl Run {
                         && origin == Origin::System
                     {
                         let arm = later_before.iter().find(|arm| timed && subject.task() == Some(arm.task));
-                        let fired = fired_before.iter().find(|(id, _)| subject.task() == Some(*id)).map(|(_, who)| who);
-                        let armed = arm.and_then(|arm| arm.who.as_ref()).or(fired).and_then(|who| who.agents.first());
+                        let fired = fired_before.iter().find(|fired| subject.task() == Some(fired.task));
+                        let armed = arm
+                            .and_then(|arm| arm.who.as_ref())
+                            .or(fired.and_then(|fired| fired.who.as_ref()))
+                            .and_then(|who| who.agents.first());
                         let as_armed = armed.is_none_or(|armed| {
                             let effort = m.models.takes(launch.runner, armed.model.as_deref(), &armed.efforts);
                             let said = launch.instructions.as_deref().unwrap_or_default();

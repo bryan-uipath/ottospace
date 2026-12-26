@@ -505,10 +505,10 @@ impl Model {
         let subject = super::Subject::Task(id);
         // Nor one the user marked done or put away while git made it.
         let busy = self.talk_live(&subject) || self.starting.iter().any(|(of, _)| *of == subject) || self.put_away(id);
-        if busy || !self.later_holds(id, effects) {
-            return;
-        }
-        if let Some(start) = self.agent_start(&subject) {
+        if !busy
+            && self.later_holds(id, effects)
+            && let Some(start) = self.agent_start(&subject)
+        {
             self.launch(subject, start, brief, effects);
         }
     }

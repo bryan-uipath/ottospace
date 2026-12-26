@@ -3,8 +3,7 @@
 
 use super::{Effect, Model, Subject};
 use crate::agents;
-use crate::call::Phase;
-use crate::later::{AT_ONCE, Later, Runs, Starts, Then, Who};
+use crate::later::{AT_ONCE, Fired, Later, Runs, Starts, Then, Who};
 use crate::runner::RunnerId;
 use crate::tasks::{Task, TaskId};
 
@@ -52,10 +51,7 @@ impl Model {
         if let Some(task) = self.tasks.get_mut(id) {
             task.later = task.later.take().filter(|later| later.then == Then::Back);
         }
-        // The person's own start is theirs, whatever its files say.
-        if self.by_user {
-            self.later.fired.retain(|(of, _)| *of != id);
-        }
+        self.later.fired.retain(|fired| fired.task != id);
         if self.later.disarm(id) {
             effects.push(self.save_later());
         }
@@ -108,18 +104,30 @@ impl Model {
         self.later.arm(task, Some(self.later_who(task)), self.now);
     }
 
+    /// Before the user's own change of task `id`: as it is armed (`later_armed`), for `later_rearm` after it. A start
+    /// its time fired that changed unseen by now is refused, never taken for the user's change.
+    pub(crate) fn later_was(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> Result<(), Option<String>> {
+        self.later_holds(id, effects);
+        self.tasks.get(id).map_or(Err(None), |task| self.later_armed(task))
+    }
+
     /// After the user's own change of task `id`: armed before it (`was`), it stays so, as it is now. An arm of what
     /// it was before goes, said: a pick back to that is no consent. Snoozed, its arm is its Undo's.
     pub(crate) fn later_rearm(&mut self, id: TaskId, was: Result<(), Option<String>>, effects: &mut Vec<Effect>) {
-        self.later.fired.retain(|(of, _)| *of != id);
         let Some(task) = self.tasks.get(id).cloned() else { return };
-        if was == Err(None) || task.snoozed_until().is_some() {
+        // Its time fired: its own agent as the user has it now, its call's as they were armed.
+        let mut now = self.later_who(&task).agents.into_iter();
+        let fired = self.later.fired.iter_mut().find(|fired| fired.task == id).and_then(|fired| fired.who.as_mut());
+        if let Some((own, now)) = fired.and_then(|who| who.agents.first_mut()).zip(now.next()) {
+            *own = now;
+        }
+        if task.snoozed_until().is_some() {
             return;
         }
         match was {
-            Err(what) => {
+            Err(None) => return,
+            Err(Some(what)) => {
                 self.later.disarm(id);
-                let what = what.unwrap_or_default();
                 let text = format!("{} will not start by itself: {what} changed since you set its time", task.title);
                 effects.push(Effect::Notice { text });
             }
@@ -129,29 +137,39 @@ impl Model {
     }
 
     /// Whether task `id`'s agent may start now: one its time fired only as it was armed, looked at again, as git or
-    /// its call's members came between. Changed since, nothing more of it starts: it waits for the person, said.
+    /// its call's members came between. Changed since, nothing more of it starts: it waits for the person, said once.
     pub(crate) fn later_holds(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> bool {
-        let Some(at) = self.later.fired.iter().position(|(of, _)| *of == id) else { return true };
+        let Some(fired) = self.later.fired.iter().find(|fired| fired.task == id) else { return true };
+        let (Some(who), at) = (&fired.who, fired.at) else { return false };
         let Some(task) = self.tasks.get(id) else { return true };
-        let what = self.who_changed(task, &self.later.fired[at].1);
-        // A call not begun: its own agent's is kept for when its members are through (`later_called`).
-        if what.is_none() && task.board.as_ref().is_some_and(|call| call.phase == Phase::Filed) {
+        let host = self.tasks.host(id);
+        // A member's, its call stopped: nothing starts it, so nothing to say.
+        if host != id && self.member_settled(host, id) {
             return true;
         }
-        self.later.fired.remove(at);
-        let Some(what) = what else { return true };
-        let host = self.tasks.host(id);
+        let Some(what) = self.who_changed(task, who) else { return true };
+        let members = self.call_tasks(host);
+        for fired in self.later.fired.iter_mut().filter(|fired| fired.task == host || members.contains(&fired.task)) {
+            fired.who = None;
+        }
         self.call_stop(host, effects);
-        let title = self.tasks.get(host).map(|task| task.title.clone()).unwrap_or_default();
-        effects.push(Effect::Notice { text: unstarted(&title, &what) });
+        let Some(task) = self.tasks.get_mut(host) else { return false };
+        if task.board.is_none() {
+            let missed = Later { missed: true, ..Later::start_at(at, task.fresh.clone()) };
+            task.later.get_or_insert(missed);
+        }
+        let text = unstarted(&task.title, &what);
+        effects.push(Effect::Notice { text });
         false
     }
 
-    /// Task `id`'s call began, each of `members` a task of its own: each keeps who was armed for it.
-    pub(crate) fn later_called(&mut self, id: TaskId, members: &[TaskId]) {
-        let Some((_, who)) = self.later.fired.iter_mut().find(|(of, _)| *of == id) else { return };
+    /// `fired`'s call began, each of `members` a task of its own: each keeps who was armed for it.
+    pub(crate) fn later_called(&mut self, fired: Option<Fired>, members: &[TaskId]) {
+        let Some(Fired { task, at, who: Some(mut who) }) = fired else { return };
         let armed = who.agents.split_off(1.min(who.agents.len()));
-        self.later.fired.extend(members.iter().zip(armed).map(|(id, who)| (*id, Who { agents: vec![who] })));
+        let one = |task, who| Fired { task, at, who: Some(who) };
+        self.later.fired.push(one(task, who));
+        self.later.fired.extend(members.iter().zip(armed).map(|(id, who)| one(*id, Who { agents: vec![who] })));
     }
 
     pub(crate) fn save_later(&self) -> Effect {
@@ -231,10 +249,10 @@ impl Model {
             return;
         }
         // Consent is spent before any start: a crash after it never starts the task twice.
-        let arms = std::mem::take(&mut self.later.arms);
-        let (armed, kept): (Vec<_>, Vec<_>) =
-            arms.into_iter().partition(|arm| due.iter().any(|(id, _)| *id == arm.task));
-        self.later.arms = kept;
+        let armed = self.later.clone();
+        for (id, _) in &due {
+            self.later.disarm(*id);
+        }
         let mut unsaid = Vec::new();
         effects.push(self.save_later());
         for (id, due) in due {
@@ -248,14 +266,16 @@ impl Model {
                     continue;
                 }
             };
+            let later_at = later.at();
             let fresh = later.worktree.clone().filter(|_| task.machine.is_none());
             task.later = None;
             // Kept until git makes it (`worktree_made`): failing, the next Start makes it.
             task.fresh = fresh.clone();
             // Its agent waits for git, or for its members: who was armed is looked at again then.
             let waits = fresh.is_some() || task.board.is_some();
-            let who = armed.iter().find(|arm| arm.task == id && waits).and_then(|arm| arm.who.clone());
-            self.later.fired.extend(who.map(|who| (id, who)));
+            let arm = armed.of(id).filter(|_| waits).filter(|arm| arm.who.is_some());
+            let at = later_at.unwrap_or(self.now);
+            self.later.fired.extend(arm.map(|arm| Fired { task: id, at, who: arm.who.clone() }));
             self.later.started.push((id, runner));
             match fresh {
                 Some(fresh) => {
@@ -747,12 +767,86 @@ mod tests {
         assert!(made(&mut m, &path).contains(&Effect::Notice { text }));
     }
 
-    /// The user picks another agent for it meanwhile: theirs, not a change unseen.
+    /// The user's effort pick, or another agent, while git makes its worktree or its members work: theirs, and starts;
+    /// a file edited before it or after it is still seen.
     #[test]
-    fn the_users_pick_while_its_worktree_is_made_starts() {
+    fn the_users_change_after_its_time_hides_no_edit() {
+        fn effort(m: &mut Model) -> Vec<Effect> {
+            m.update(Action::TaskTalk { id: 1 });
+            m.update(Action::TalkEffort { effort: Some("high".into()) }.sent_by(Origin::User))
+        }
+        fn rename(m: &mut Model) -> Vec<Effect> {
+            let task = m.tasks.get_mut(1).unwrap();
+            (task.title, task.priority) = ("tidier".into(), 1);
+            Vec::new()
+        }
+        fn retag(m: &mut Model) -> Vec<Effect> {
+            let mut effects = Vec::new();
+            let was = m.later_was(1, &mut effects);
+            m.retag(1, "bob".into(), &mut effects);
+            m.later_rearm(1, was, &mut effects);
+            effects
+        }
+        for change in [effort, rename, retag] {
+            // Edited before the change, after it, or not.
+            for edited in [Some(true), Some(false), None] {
+                let (mut m, path) = timed_fresh();
+                if edited == Some(true) {
+                    agents(&mut m, pushes());
+                }
+                let mut effects = change(&mut m);
+                if edited == Some(false) {
+                    agents(&mut m, pushes());
+                }
+                effects.extend(made(&mut m, &path));
+                assert_eq!(started(&effects), edited.is_none(), "{edited:?}: {effects:?}");
+                let said = |e: &&Effect| matches!(e, Effect::Notice { text } if text.ends_with(EDITED));
+                assert_eq!(effects.iter().filter(said).count(), usize::from(edited.is_some()), "{effects:?}");
+                let missed = m.tasks.get(1).unwrap().later.as_ref().is_some_and(|later| later.missed);
+                assert_eq!(missed, edited.is_some());
+                assert!(!started(&tick(&mut m, 6_000)));
+            }
+        }
+        // The pick itself is what starts.
         let (mut m, path) = timed_fresh();
-        m.retag(1, "alice".into(), &mut Vec::new());
-        assert!(started(&made(&mut m, &path)));
+        effort(&mut m);
+        let effects = made(&mut m, &path);
+        let launch = effects.iter().find_map(|e| match e {
+            Effect::StartAgent { start, .. } => start.effort(),
+            _ => None,
+        });
+        assert_eq!(launch, Some("high"), "{effects:?}");
+    }
+
+    /// A pick for the mediator before its call began: its members are still looked at.
+    #[test]
+    fn a_mediators_pick_keeps_its_members_looked_at() {
+        let mut m = rounds::filed();
+        m.later.read = true;
+        agents(&mut m, bob());
+        m.by_user = true;
+        let fresh = crate::later::Fresh { repo: "/code/app".into(), seed: 1 };
+        m.later_file(1, Later::start_at(5_000, Some(fresh)), &mut Vec::new());
+        m.by_user = false;
+        let host = asked(&tick(&mut m, 5_000)).remove(0);
+        let was = m.later_was(1, &mut Vec::new());
+        m.tasks.set_effort(1, Some("high".into()));
+        m.later_rearm(1, was, &mut Vec::new());
+        let paths = asked(&rounds::made(&mut m, &host, &[&host]));
+        assert_eq!(paths.len(), 2);
+        agents(&mut m, pushes());
+        let effects = made(&mut m, &paths[0]);
+        assert!(!started(&effects) && phase(&m) == crate::call::Phase::Over, "{effects:?}");
+        assert!(m.later.fired.iter().all(|fired| fired.who.is_none()), "{:?}", m.later.fired);
+    }
+
+    /// Git refused its worktree: its time is over. The person's start after it, from a phone too, is theirs.
+    #[test]
+    fn a_start_after_its_worktree_failed_is_the_persons() {
+        let (mut m, asked) = timed_fresh();
+        let repos = m.repos.clone();
+        m.update(Action::WorktreeFailed { asked, fresh: true, taken: false, repos }.sent_by(Origin::System));
+        assert!(m.later.fired.is_empty());
     }
 
     /// Quit while git made it: opened again, nothing of it starts by itself.
@@ -801,6 +895,18 @@ mod tests {
         assert_eq!(effects.iter().filter(|e| said(e)).count(), 1, "{effects:?}");
         assert_eq!(phase(&m), crate::call::Phase::Over);
         assert!(!started(&rounds::gone(&mut m, rounds::ALICE)), "nor its mediator");
+        // Two changed, or the call stopped by the user first: said once, or not at all.
+        for stopped in [false, true] {
+            let (mut m, paths) = timed_call();
+            m.default_effort = Some("high".into());
+            m.update(Action::SetSavedAgents { saved: Vec::new(), dir: None }.sent_by(Origin::System));
+            if stopped {
+                m.call_stop(1, &mut Vec::new());
+            }
+            let effects: Vec<Effect> = paths.iter().flat_map(|path| made(&mut m, path)).collect();
+            let notices = effects.iter().filter(|e| matches!(e, Effect::Notice { .. })).count();
+            assert_eq!((notices, started(&effects)), (usize::from(!stopped), false), "{effects:?}");
+        }
         assert_eq!(m.tasks.get(1).map(|task| task.shown()), Some(State::NeedsYou));
     }
 
