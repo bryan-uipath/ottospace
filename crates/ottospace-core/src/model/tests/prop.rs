@@ -4419,6 +4419,8 @@ fn selects_tab(action: &Action) -> bool {
             | Action::TalkToggle
             // The flag off.
             | Action::SetFeatures { .. }
+            // An app just made opens in Design, in its tab if a pane has it (seed 3189).
+            | Action::AppletMade { .. }
             // Into a tile, or back to the tab the overview opened on.
             | Action::ZoomOut
             | Action::ZoomEnter { .. }
@@ -10002,7 +10004,13 @@ impl Run {
                 Effect::Notice { text } => {
                     // Or a proposal unanswered in time, by a tick (seed 262).
                     let gone = matches!(action, Action::Tick { .. }) && text == super::super::ask_bar::PROPOSAL_GONE;
-                    ensure!((user || answered || gone) && !text.is_empty(), "{origin:?} is told {text:?}")
+                    // Or why the Design the user opened could not, once the shell knows (seed 3122).
+                    let shut = origin != Origin::Socket
+                        && matches!(
+                            &action,
+                            Action::DesignSaid { news: super::super::design::DesignNews::Shut { .. }, .. }
+                        );
+                    ensure!((user || answered || gone || shut) && !text.is_empty(), "{origin:?} is told {text:?}")
                 }
                 // Only a window that did not come in time, by a tick.
                 // Or why the ask itself failed, as the shell said it.
@@ -12208,6 +12216,71 @@ fn a_window_pointed_at_is_read_again_once_its_tree_fills() {
         Action::CommentPoint { at: [700.0, 60.0], window: Some(screen_window(11, false)) }.sent_by(Origin::User),
         Action::AxModeChecked { pid: 501, check: 1, already: false }.sent_by(Origin::System),
         Action::AxModeFilled { pid: 501, filled: true }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A viewer scrolled down, its text read again far shorter: it is not left past the end (seed 3483).
+#[test]
+fn a_text_read_again_shorter_keeps_its_view_within() {
+    let note = "/projects/3/README.md";
+    let project = Project {
+        path: "/projects/3".into(),
+        title: "x".into(),
+        note: Some(note.into()),
+        modified: 0,
+        front: Default::default(),
+    };
+    let read =
+        Action::ViewerText { pane: 1, path: note.into(), file: note.into(), text: "".into(), stamp: Some([1, 0, 0]) };
+    replay(&[
+        Action::ProjectMade { area: false, project, stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        Action::ViewerScrolled { pane: 1, top: 296, most: 79, page: 18 }.sent_by(Origin::System),
+        read.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// The app just made cannot open in Design: the shell's answer says why. The rule wanted only the
+/// user's own step to say so (seed 3122).
+#[test]
+fn a_design_that_cannot_open_says_why() {
+    let app = |id: &str| crate::applets::App { id: id.into(), name: "x".into(), why: None };
+    let start = crate::applets::Start::Words { words: "a timer".into() };
+    let shut = crate::model::design::DesignNews::Shut { why: "no room".into() };
+    replay(&[
+        Action::SetApplets { on: true, listed: vec![app("one")] }.sent_by(Origin::System),
+        Action::AppletMade { app: app("two"), start }.sent_by(Origin::System),
+        Action::DesignSaid { id: 1, news: shut }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// An app made again while another tab is on show goes to the pane that has it, as opening its page
+/// does. The rule did not know the action (seed 3189).
+#[test]
+fn an_app_made_shows_the_tab_that_has_it() {
+    let app = || crate::applets::App { id: "wheel".into(), name: "x".into(), why: None };
+    let start = crate::applets::Start::Words { words: "a wheel".into() };
+    let tree = |name: &str, path: &str| Worktree { name: name.into(), path: path.into(), branch: None, locked: false };
+    let repo = Repo {
+        name: "canvas".into(),
+        path: "/code/app".into(),
+        branch: None,
+        worktrees: vec![tree("two", "/code/app-2")],
+    };
+    let added = Action::WorktreeAdded {
+        repo: "/code/app".into(),
+        path: "/code/app-2".into(),
+        asked: "/code/app".into(),
+        fresh: false,
+        repos: vec![repo],
+    };
+    replay(&[
+        Action::SetApplets { on: true, listed: vec![app()] }.sent_by(Origin::System),
+        Action::PageOpen { page: crate::model::web::Page::App { id: "wheel".into() } }.sent_by(Origin::User),
+        added.sent_by(Origin::System),
+        Action::AppletMade { app: app(), start }.sent_by(Origin::System),
     ])
     .unwrap();
 }

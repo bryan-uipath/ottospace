@@ -132,7 +132,9 @@ fn recounted(view: &mut Viewer, buffer: &Buffer) {
     // Its end as far again as the lines it gained or lost, until the shell tells it: a follow
     // after an undo reaches the lines it brought back.
     if let (Read::Shown { lines: was }, Some(most)) = (&view.read, view.most) {
-        view.most = Some((most + lines).saturating_sub(*was));
+        let most = (most + lines).saturating_sub(*was);
+        // Fewer rows: the view is not left past them (seed 3483).
+        (view.most, view.top) = (Some(most), view.top.min(most));
     }
     view.read = Read::Shown { lines };
     view.marked = view.marked.and_then(|at| at.within(lines));
