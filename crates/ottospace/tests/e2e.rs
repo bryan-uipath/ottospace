@@ -4934,7 +4934,8 @@ esac
     // The user's own words: a task started with no click, in a new worktree of the repository.
     ask(&otto, json!({"cmd": "ask_bar", "text": "fix the login"}));
     said(&otto, "the task started", "Started Fix the login");
-    let trees = root.join("trees");
+    // As git says it: `/private/var` for `/var`.
+    let trees = root.canonicalize().unwrap().join("trees");
     let started = otto.wait_for("it runs in a worktree of its own", |o| {
         let task = tasks(o).into_iter().find(|t| t["title"] == "Fix the login")?;
         let there = task["repo"].as_str().is_some_and(|r| Path::new(r).starts_with(&trees));
@@ -29474,7 +29475,7 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     assert_eq!((&dictation["target"], &dictation["press"]), (&json!("ask"), &json!("hands_free")), "{dictation}");
     assert_eq!(
         on["ask_bar"]["keys"],
-        json!({"escape": true, "enter": true, "send": false, "dismiss": false, "hold": true}),
+        json!({"escape": true, "enter": true, "send": false, "dismiss": true, "hold": true}),
         "{}",
         on["ask_bar"]
     );

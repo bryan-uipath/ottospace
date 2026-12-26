@@ -3474,6 +3474,11 @@ pub enum Action {
         ask: u64,
         offer: ask_bar::Offer,
     },
+    /// Setting `key`, which Ask was writing (`Effect::WriteSetting`), could not be. Only the shell's.
+    SettingUnwritten {
+        key: String,
+        why: String,
+    },
     /// Ask `ask`'s idea was written at `filed` (its real path), or why not (`Effect::AskIdea`). Only
     /// the shell's.
     AskIdeaFiled {
@@ -4899,6 +4904,7 @@ impl Action {
             | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
             | Action::AskIdeaFiled { .. }
+            | Action::SettingUnwritten { .. }
             | Action::SetProjects { .. }
             | Action::SetNotesFiles { .. }
             | Action::SetRoutines { .. }
@@ -5318,6 +5324,7 @@ impl Action {
             | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
             | Action::AskIdeaFiled { .. }
+            | Action::SettingUnwritten { .. }
             // Ask's task starts by it, with a worker or without.
             | Action::AskRouted { .. }
             | Action::SayToggle { .. }
@@ -13200,6 +13207,7 @@ impl Model {
             | Action::AskUndo { .. }
             | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
+            | Action::SettingUnwritten { .. }
             | Action::AskIdeaFiled { .. }) => self.ask_bar_act(action, effects),
             Action::SetNotesFiles { resources, files } => {
                 let selected = self.list_row();
@@ -19497,6 +19505,7 @@ mod tests {
         Action::AskBarOffer { .. },
         Action::AskTaskFiled { .. },
         Action::AskIdeaFiled { .. },
+        Action::SettingUnwritten { .. },
         Action::TalkStart,
         Action::SetProjects { .. },
         Action::SetNotesFiles { .. },
@@ -20291,6 +20300,7 @@ mod tests {
             Action::AskBarOffer { ask: 1, offer: ask_bar::Offer::Open },
             Action::AskTaskFiled { ask: 1, task: 2 },
             Action::AskIdeaFiled { ask: 1, text: text(), filed: Ok(text()) },
+            Action::SettingUnwritten { key: text(), why: text() },
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new(), ideas: None },
             Action::SetNotesFiles { resources: Vec::new(), files: Default::default() },
@@ -21655,6 +21665,7 @@ mod tests {
                     Action::AskBarRouted { .. }
                     | Action::AskTaskFiled { .. }
                     | Action::AskIdeaFiled { .. }
+                    | Action::SettingUnwritten { .. }
                     | Action::HereLoad { .. }
                         if origin == Origin::Socket =>
                     {
@@ -33083,6 +33094,7 @@ mod tests {
                     Action::AskBarRouted { .. }
                     | Action::AskTaskFiled { .. }
                     | Action::AskIdeaFiled { .. }
+                    | Action::SettingUnwritten { .. }
                     | Action::HereLoad { .. }
                         if origin == Origin::Socket =>
                     {

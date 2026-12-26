@@ -3591,6 +3591,7 @@ const MAKERS: &[Make] = &[
         let ask = g.m.ask_bar.as_ref().map_or(0, |bar| bar.id);
         Action::AskBarOffer { ask, offer: g.rng.pick(&[Offer::Open, Offer::Task, Offer::Pick(1)]) }
     },
+    |_| Action::SettingUnwritten { key: "hide_dock".into(), why: "no room".into() },
     |g| Action::AskIdeaFiled {
         text: "a made-up idea".into(),
         ask: g.m.ask_bar.as_ref().map_or(0, |bar| bar.id),
@@ -4401,6 +4402,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::AskTaskAnswer { .. }
             | Action::AskTaskFiled { .. }
             | Action::AskIdeaFiled { .. }
+            | Action::SettingUnwritten { .. }
             | Action::TaskTalk { .. }
             // A routine's run is shown in its task's space, as a task's talk is.
             | Action::RoutineRun { .. }

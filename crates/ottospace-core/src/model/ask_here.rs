@@ -67,6 +67,11 @@ pub(super) fn quick(command: Command) -> bool {
     QUICK.contains(&command)
 }
 
+/// Whether `command` closes what has the focus.
+fn closes(command: Command) -> bool {
+    matches!(command, Command::ClosePane | Command::CloseTab | Command::HideSpace)
+}
+
 /// `command`'s id, as the router names it: `split_right`.
 fn id(command: Command) -> String {
     serde_json::to_value(command).ok().and_then(|id| id.as_str().map(str::to_string)).unwrap_or_default()
@@ -133,7 +138,7 @@ pub(super) fn saving(key: &str) -> String {
 /// A setting Ask is writing, and what its card says once the file has it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Saving {
-    key: String,
+    pub(super) key: String,
     value: String,
     said: String,
 }
@@ -223,7 +228,7 @@ impl Model {
                 none("no such window or app here".into())
             }
             // Asked of what had the focus as they spoke: never of what has it since.
-            Decision::Command { command, at } if !quick(command) && at != self.focused => {
+            Decision::Command { command, at } if at != self.focused && closes(command) => {
                 none("something else has the focus now: say it again".into())
             }
             Decision::Command { command, .. } if self.ends_agent(command) => {
@@ -233,9 +238,9 @@ impl Model {
         }
     }
 
-    /// What to say of a toggle that stands as `whole` asks: "hide the sidebar" never opens it.
-    pub(super) fn ask_here_stands(&self, command: Command, whole: &str) -> Option<&'static str> {
-        let words = super::remote_say::lower_words(whole);
+    /// What to say of a toggle that stands as `words`, those said last, ask: "hide the sidebar" never opens it.
+    pub(super) fn ask_here_stands(&self, command: Command, words: &str) -> Option<&'static str> {
+        let words = super::remote_say::lower_words(words);
         let any = |of: &[&str]| words.iter().any(|word| of.contains(&word.as_ref()));
         let (hide, show) = (any(&["hide", "close", "collapse"]), any(&["show", "open"]));
         match command {
@@ -419,6 +424,38 @@ mod tests {
             assert!(!effects.iter().any(done), "{effects:?}");
             assert!(m.dispatches[0].proposal.is_some(), "{answer}");
         }
+    }
+
+    #[test]
+    fn a_setting_not_written_is_said_and_its_card_stays() {
+        let mut m = with("{}");
+        let mut effects = Vec::new();
+        let said = m.ask_here_carry(Decision::Setting { key: "hide_dock".into(), value: "true".into() }, &mut effects);
+        m.ask_bar = Some(super::super::ask_bar::AskBar { said: Some(said), ..Default::default() });
+        let lost = || Action::SettingUnwritten { key: "hide_dock".into(), why: "no room".into() };
+        m.update(lost().sent_by(Origin::Socket));
+        assert_eq!(m.here_saving.len(), 1, "the shell's alone");
+        m.update(lost().sent_by(Origin::System));
+        let said = m.ask_bar.as_ref().and_then(|bar| bar.said.as_deref());
+        assert_eq!((said, m.ask_life()), (Some("hide_dock not saved: no room"), None));
+    }
+
+    #[test]
+    fn routines_paused_since_are_not_resumed_by_a_late_yes_and_a_follow_up_is_read_alone() {
+        let mut m = with("{}");
+        m.routines.paused = true;
+        let pause = r#"{"do":"command","id":"pause_routines"}"#;
+        assert!(matches!(asked(&m, "pause my routines", pause).0, Decision::Reply { .. }));
+        let before = Some(("pause my routines".into(), "Your routines are paused already.".into()));
+        let context = Context { machines: true, before, ..Context::default() };
+        assert!(matches!(m.remote_say_decide(pause, "resume them then", &context, USER).0, Decision::Command { .. }));
+        m.routines.paused = false;
+        m.update(Action::AskBarSubmit { text: "pause my routines".into() }.sent_by(Origin::User));
+        let id = m.ask_bar.as_ref().and_then(|bar| bar.asked.as_ref()).expect("asked").id;
+        m.update(Action::AskBarRouted { id, answer: Ok(pause.into()) }.sent_by(Origin::System));
+        m.routines.paused = true;
+        let effects = m.update(Action::AskBarConfirm.sent_by(Origin::User));
+        assert!(!effects.iter().any(|e| matches!(e, Effect::RunCommand { .. })), "{effects:?}");
     }
 
     #[test]

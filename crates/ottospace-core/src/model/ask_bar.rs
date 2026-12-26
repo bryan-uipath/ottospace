@@ -194,6 +194,8 @@ pub enum Step<'a> {
 pub struct Dispatch {
     pub(crate) task: TaskId,
     pub(crate) words: String,
+    /// `words` with those they replied to (`Context::whole`).
+    pub(crate) whole: String,
     /// Still waiting for the dispatcher: its answer lands here (`AskBarRouted`).
     pub(crate) asked: Option<Asked>,
     pub(crate) since: u64,
@@ -226,6 +228,7 @@ impl Dispatch {
     fn new(task: TaskId, words: String, id: u64, since: u64) -> Self {
         Dispatch {
             task,
+            whole: words.clone(),
             words,
             asked: None,
             since,
@@ -424,6 +427,7 @@ impl Model {
             Action::AskBarRouted { .. }
             | Action::AskTaskFiled { .. }
             | Action::AskIdeaFiled { .. }
+            | Action::SettingUnwritten { .. }
             | Action::HereLoad { .. }
                 if origin == Origin::Socket =>
             {
@@ -463,6 +467,7 @@ impl Model {
             }
             Action::AskUndo { ask, redo } => self.ask_undo(ask, redo),
             Action::AskBarOffer { ask, offer } => self.ask_bar_offer(ask, offer, effects),
+            Action::SettingUnwritten { key, why } => self.ask_setting_lost(&key, why),
             Action::AskIdeaFiled { ask, text, filed } => self.ask_idea_filed(ask, text, filed, effects),
             Action::AskTaskFiled { ask, task } => {
                 if let Some(at) = self.dispatches.iter().position(|d| d.task == ask && d.target.is_none()) {
@@ -486,11 +491,23 @@ impl Model {
             // Checked again: the model may have moved since it was proposed.
             let bar = self.ask_bar.take().unwrap_or_default();
             let words = bar.context.whole(bar.heard.as_deref().unwrap_or_default());
-            let checked = self.balanced(self.remote_say_check(decision, USER), &words);
+            let checked = self.ask_sent(decision, bar.heard.as_deref().unwrap_or_default(), &words);
             let decided = Some((checked.clone(), By::Sent));
             let (heard, id, took, context) = (bar.heard, bar.id, bar.took, bar.context);
             let said = self.ask_bar_carry(checked, id, None, effects);
             self.ask_bar = Some(AskBar { said: Some(said), heard, id, decided, took, context, ..AskBar::default() });
+        }
+    }
+
+    /// The proposal `decision` as the user's yes finds it, `words` said last and `whole` all of it: checked
+    /// again, as the model may have moved since; a toggle that stands as asked by now left alone.
+    fn ask_sent(&self, decision: Decision, words: &str, whole: &str) -> Decision {
+        match decision {
+            Decision::Command { command, .. } if self.ask_here_stands(command, words).is_some() => {
+                let text = self.ask_here_stands(command, words).unwrap_or_default().into();
+                Decision::Reply { task: None, text }
+            }
+            decision => self.balanced(self.remote_say_check(decision, USER), whole),
         }
     }
 
@@ -914,7 +931,8 @@ impl Model {
         self.tasks.mark_dispatched(task);
         effects.push(Effect::Told { text: format!("Still asking: the answer goes to its task, “{title}”") });
         let (words, since, id) = (asked.words.clone(), asked.since, asked.id);
-        self.dispatches.push(Dispatch { asked: Some(asked), here, ..Dispatch::new(task, words, id, since) });
+        let whole = asked.context.whole(&words);
+        self.dispatches.push(Dispatch { asked: Some(asked), here, whole, ..Dispatch::new(task, words, id, since) });
     }
 
     /// The proposal on the card, unanswered, kept in a task of its own that needs you: sent only by
@@ -923,6 +941,7 @@ impl Model {
         let Some(bar) = self.ask_bar.as_mut() else { return };
         let Some(proposal) = bar.proposal.take() else { return };
         let (words, id, took) = (bar.heard.take().unwrap_or_default(), bar.id, bar.took.unwrap_or_default());
+        let whole = bar.context.whole(&words);
         let title = ask_quote(&words);
         let task = self.file(title.clone(), 3, State::NeedsYou);
         self.tasks.mark_dispatched(task);
@@ -931,6 +950,7 @@ impl Model {
             answered: Some(self.now),
             to: proposal.task(),
             proposal: Some(proposal),
+            whole,
             ..Dispatch::new(task, words, id, self.now.saturating_sub(took))
         });
     }
@@ -978,8 +998,9 @@ impl Model {
         };
         match send {
             true => {
-                let words = self.dispatches.iter().find(|d| d.task == task).map(|d| d.words.clone());
-                let decision = self.balanced(self.remote_say_check(decision, USER), &words.unwrap_or_default());
+                let said = self.dispatches.iter().find(|d| d.task == task).map(|d| (d.words.clone(), d.whole.clone()));
+                let (words, whole) = said.unwrap_or_default();
+                let decision = self.ask_sent(decision, &words, &whole);
                 self.ask_task_carry(task, decision, By::Sent, effects)
             }
             false => {
@@ -1501,6 +1522,19 @@ impl Model {
         }
     }
 
+    /// Setting `key` was not written: Ask's card, or its moved ask, says why and stays.
+    fn ask_setting_lost(&mut self, key: &str, why: String) {
+        self.here_saving.retain(|saving| saving.key != key);
+        let (saving, said) = (super::ask_here::saving(key), format!("{key} not saved: {why}"));
+        if let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.said.as_ref() == Some(&saving)) {
+            (bar.said, bar.decided) = (Some(said.clone()), Some((Decision::Nothing { why }, By::Yours)));
+        }
+        let moved = self.dispatches.iter().filter(|d| d.outcome.as_ref() == Some(&saving)).map(|d| d.task);
+        for task in moved.collect::<Vec<_>>() {
+            self.ask_task_end(task, said.clone(), State::NeedsYou);
+        }
+    }
+
     /// The desktop action an intent is, and what the panel says of it; none when a window it
     /// names is not there.
     pub(super) fn ask_bar_action(&self, intent: Intent) -> Option<(Action, String)> {
@@ -1740,11 +1774,19 @@ mod tests {
         assert_eq!(step("fix the test", r#","later":true"#), "held");
         assert_eq!(step("fix the test now, not later", ""), "sent");
         assert_eq!(step("fix the test tomorrow", ""), "held");
+        assert_eq!(step("fix the test, not now, later", ""), "held");
+        assert_eq!(step("don’t start the migration", ""), "held");
+        for now in ["fix the tomorrow button", "fix the reminder due tomorrow", "add a next week button"] {
+            assert_eq!(step(now, ""), "sent", "{now}");
+        }
         // The repository in view, ruled out.
         let (app, words) =
             (Context { repo: Some("app".into()), machines: true, ..Context::default() }, "fix it, but not in the app");
         let answer = format!(r#"{{"do":"new_task","title":"{words}","text":"{words}","repo":"app"}}"#);
         assert!(!with_repos().remote_say_decide(&answer, words, &app, USER).1);
+        let words = "there are no tests in app for login, add some";
+        let answer = format!(r#"{{"do":"new_task","title":"{words}","text":"{words}","repo":"app"}}"#);
+        assert!(with_repos().remote_say_decide(&answer, words, &app, USER).1, "it rules nothing out");
         // A priority they did not say is left out; a title that drops their no is not used.
         let line = |words: &str, answer: &str| {
             let mut m = with_repos();
@@ -1840,6 +1882,13 @@ mod tests {
         let mut m = over("no, leave it");
         assert_eq!(routed(&mut m, 2, r#"{"do":"message","task":1,"text":"what happens later?"}"#), []);
         assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some()), "it waits for a yes");
+        let mut m = over("no, leave it");
+        let both = r#"{"do":"message","task":1,"text":"what happens later? no, leave it"}"#;
+        assert_eq!(routed(&mut m, 2, both), []);
+        // A short answer goes on with what it answers.
+        let mut m = over("yes, do it");
+        let filed = routed(&mut m, 2, r#"{"do":"new_task","title":"Yes, do it","text":"yes, do it"}"#);
+        assert!(!matches!(&filed[..], [Effect::AskFile { line, .. }] if !line.contains("later")), "{filed:?}");
     }
 
     #[test]

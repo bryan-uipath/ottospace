@@ -684,7 +684,7 @@ impl Model {
         let parsed = Decision::parse(answer);
         // A reply's words are all the user said of it: what they asked before, and now. Not of a new
         // request said over an answer: the router's title and text are then of these words alone.
-        let anew = matches!(&parsed, Decision::NewTask { title, text, .. } if same_words(text, words) && of_words(title, words));
+        let anew = matches!(&parsed, Decision::NewTask { title, text, .. } if stands_alone(words) && same_words(text, words) && of_words(title, words));
         let whole = &if anew { words.to_string() } else { context.whole(words) };
         let theirs = [words, context.before.as_ref().map_or(words, |(said, _)| said), whole];
         let own =
@@ -714,7 +714,7 @@ impl Model {
             Decision::Setting { .. } | Decision::Windows(_) | Decision::Command { .. } if !ask => {
                 nothing("ottospace itself changes only from its own Ask")
             }
-            Decision::Command { command, .. } => match self.ask_here_stands(command, whole) {
+            Decision::Command { command, .. } => match self.ask_here_stands(command, words) {
                 Some(stands) => Decision::Reply { task: None, text: stands.into() },
                 None => Decision::Command { command, at: context.pane },
             },
@@ -730,7 +730,8 @@ impl Model {
         let apply = match &decision {
             Decision::Message { task, text } => {
                 // What they said before, alone, is not what they say now ("no, leave it").
-                context.task == Some(*task) && (text == words || text == whole)
+                context.task == Some(*task)
+                    && (text == words || (text == whole && !lower_words(words).iter().any(|w| is_no(w))))
             }
             // Its title enters the agent's prompt: the user's own words too.
             // A project only when the words name it: one the router chose (a title may steer it) is
@@ -792,7 +793,8 @@ impl Model {
 fn puts_off(words: &str) -> bool {
     let words = lower_words(words);
     let said = |word: &str| words.iter().any(|w| w == word);
-    let asked = ["snooze", "later", "remind", "postpone"].into_iter().any(said) || (said("put") && said("off"));
+    let asked =
+        ["snooze", "remind", "postpone"].into_iter().any(said) || said_later(&words) || (said("put") && said("off"));
     asked && !["don't", "dont", "not", "no", "never"].into_iter().any(said)
 }
 
@@ -806,15 +808,39 @@ fn stays(words: &str) -> bool {
         || words.windows(2).any(|w| w[0] == "this" && ["mac", "machine", "computer"].contains(&w[1].as_str()))
 }
 
+/// `later`, as a time to do it: not "not later", nor how much later something is ("an hour later").
+fn said_later(words: &[String]) -> bool {
+    let much = |w: &str| ["second", "minute", "hour", "day", "week", "month"].contains(&w.trim_end_matches('s'));
+    (0..words.len()).any(|at| words[at] == "later" && !(at > 0 && (words[at - 1] == "not" || much(&words[at - 1]))))
+}
+
+/// The words end or begin with a day to do it: "fix it tomorrow", never "the tomorrow button" or
+/// "the reminder due tomorrow".
+fn said_day(words: &[String]) -> bool {
+    let words: Vec<&str> = words.iter().map(String::as_str).filter(|w| !w.is_empty()).collect();
+    let days: [&[&str]; 4] = [&["tomorrow"], &["tonight"], &["next", "week"], &["next", "month"]];
+    days.iter().any(|day| {
+        let of = |w: &&str| ["due", "for", "from", "until", "the", "not", "by"].contains(w);
+        words.starts_with(day) || words.strip_suffix(*day).is_some_and(|rest| !rest.last().is_some_and(of))
+    })
+}
+
+/// A request of its own, not a short answer to what was said before: "yes, do it", "in web".
+fn stands_alone(words: &str) -> bool {
+    let words: Vec<String> = lower_words(words).into_iter().filter(|w| !w.is_empty()).collect();
+    let answers = ["yes", "yeah", "yep", "no", "ok", "okay", "sure", "please", "in", "the", "that", "it", "do"];
+    words.len() > 3 && !answers.contains(&words[0].as_str())
+}
+
 /// The words ask to start a task another time: `later`, `not yet`, `don't start`, `tomorrow`.
 fn defers(words: &str) -> bool {
     let words = lower_words(words);
     let pair = |a: &str, b: &str| words.windows(2).any(|w| w[0] == a && w[1] == b);
-    let off = ["later", "defer", "postpone", "tomorrow", "tonight"];
-    off.iter().any(|word| words.iter().any(|w| w == word) && !negated(word, &words.join(" ")))
+    said_later(&words)
+        || said_day(&words)
+        || words.iter().any(|w| w == "defer" || w == "postpone")
         || [("not", "yet"), ("don't", "start"), ("dont", "start"), ("not", "start"), ("hold", "off"), ("just", "file")]
             .into_iter()
-            .chain([("next", "week"), ("next", "month")])
             .into_iter()
             .any(|(a, b)| pair(a, b))
 }
@@ -838,7 +864,11 @@ fn kept_out(name: &str, words: &str) -> bool {
         let mut back = before.iter().rev().map(String::as_str).skip_while(|w| *w == "the");
         match back.next() {
             Some("off" | "outside") => true,
-            Some("in" | "into" | "on" | "to" | "touch") => back.take(3).any(is_no),
+            // "there are no tests in app" rules nothing out: a bare no only right before.
+            Some("in" | "into" | "on" | "to" | "touch") => {
+                let near: Vec<&str> = back.take(3).collect();
+                near.first().is_some_and(|w| is_no(w)) || near.iter().any(|w| is_no(w) && *w != "no")
+            }
             _ => false,
         }
     })
@@ -880,7 +910,12 @@ fn adds_tag(title: &str, words: &str) -> bool {
 
 /// The words, lowercase, split at anything but letters, digits and `'`.
 pub(super) fn lower_words(words: &str) -> Vec<String> {
-    words.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '\'').map(str::to_string).collect()
+    words
+        .to_lowercase()
+        .replace('’', "'")
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .map(str::to_string)
+        .collect()
 }
 
 /// The one length the words say, in minutes: `an hour`, `30 minutes`, `two days`, `half an hour`.
