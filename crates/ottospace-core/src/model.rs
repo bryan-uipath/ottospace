@@ -1435,12 +1435,20 @@ pub enum Action {
     AppletBring {
         path: String,
     },
+    /// A new task, in a space of its own, to talk about app `id` (its row's ⋯, Discuss): in its folder `dir`, told
+    /// where its `page` and `data` are (the shell's paths). Only the user's.
+    AppletDiscuss {
+        id: String,
+        dir: String,
+        page: String,
+        data: String,
+    },
     /// The shell made `app` for `start` (`Effect::AppletMake`): it opens in Design, its first change asked.
     AppletMade {
         app: crate::applets::App,
         start: crate::applets::Start,
     },
-    /// The user's move (`design`) on app pane `pane` in Design, or to start it (`design`).
+    /// The user's move (`design`) on app pane `pane`, in Design.
     Design {
         pane: PaneId,
         design: design::DesignAct,
@@ -3430,9 +3438,11 @@ pub enum Action {
         text: String,
     },
     /// The dispatcher's answer to ask `id` (`Effect::AskDispatch`), or why none came. Only the shell's.
+    /// `given`: what it was sent, kept with the ask (`dispatch`).
     AskBarRouted {
         id: u64,
         answer: Result<String, String>,
+        given: crate::dispatch::Given,
     },
     /// ↵ on the dispatcher's proposal: carried out as the user's. Only the user's.
     AskBarConfirm,
@@ -3455,9 +3465,14 @@ pub enum Action {
         task: crate::tasks::TaskId,
         send: bool,
     },
-    /// A moved ask's preamble opened or folded (`Model::dispatched`), by its row's click. Only the
-    /// user's.
-    AskPreFold {
+    /// The block of task `task`'s run `run` (`dispatch::Run`) opened or folded, by its click. Only
+    /// the user's.
+    RunFold {
+        task: crate::tasks::TaskId,
+        run: u32,
+    },
+    /// A line of ask `ask`'s card opened: the card waits while it is read. Only the user's.
+    AskBarRead {
         ask: u64,
     },
     /// Undo (`redo` false) or Redo on what moved ask `ask` arranged (a snooze), from its line: one
@@ -3466,11 +3481,10 @@ pub enum Action {
         ask: u64,
         redo: bool,
     },
-    /// The task the dispatcher filed for the ask moved into task `ask` (`Effect::AskFile`) was
-    /// filed as `task`: its preamble names it, and a conversation on the ask goes over to it. Only
-    /// the shell's.
+    /// The task the dispatcher filed for ask `ask` (`Effect::AskFile`) was filed as `task`: its run
+    /// is kept there, and a conversation on the moved ask goes over to it. Only the shell's.
     AskTaskFiled {
-        ask: crate::tasks::TaskId,
+        ask: u64,
         task: crate::tasks::TaskId,
     },
     /// Start the shown conversation's agent, or go on with its session: the drawer's Resume
@@ -3699,11 +3713,14 @@ pub enum Action {
         at: usize,
         axis: Axis,
     },
-    /// ⌘⇧I: a page beside the focused pane on `path`, the empty file just made for an idea (its real
-    /// path, its `stamp`): typed into at once, and saved as it is typed. Only the user's.
+    /// ⌘I, ⌘⇧I: a page `axis` of the focused pane on `path`, the empty file just made for an idea (its real
+    /// path, its `stamp`): typed into at once, and saved as it is typed. `workspace` (⌘⌃I): alone in a new
+    /// workspace of this uid (`WorkbookNew`). Only the user's.
     IdeaOpen {
         path: String,
         stamp: crate::caret::Stamp,
+        axis: Axis,
+        workspace: Option<String>,
     },
     /// The Projects section's + (`projects::Add`), or New Project. Only the user's.
     ProjectAdd {
@@ -4359,6 +4376,7 @@ impl Action {
                 | Action::RoutineRun { .. }
                 | Action::RoutineRunOpen { .. }
                 | Action::RoutineDiscuss { .. }
+                | Action::AppletDiscuss { .. }
                 | Action::SettingsDispatch { .. }
                 | Action::RoutineReport { .. }
                 | Action::PageOpen { .. }
@@ -4877,7 +4895,8 @@ impl Action {
             | Action::AskBarKey { .. }
             | Action::AskBarAnswer { .. }
             | Action::AskTaskAnswer { .. }
-            | Action::AskPreFold { .. }
+            | Action::RunFold { .. }
+            | Action::AskBarRead { .. }
             | Action::AskUndo { .. }
             | Action::AskTaskFiled { .. }
             | Action::SetProjects { .. }
@@ -5010,6 +5029,7 @@ impl Action {
             | Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
             | Action::RoutineDiscuss { .. }
+            | Action::AppletDiscuss { .. }
             | Action::SettingsDispatch { .. }
             | Action::RoutineReport { .. }
             | Action::PageOpen { .. }
@@ -5172,6 +5192,7 @@ impl Action {
             | Action::Design { .. }
             | Action::AppletNew
             | Action::AppletBring { .. }
+            | Action::AppletDiscuss { .. }
             | Action::AppletMade { .. } => Some(Feature::Apps),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
             Action::CityLayers { .. } => None,
@@ -5295,7 +5316,8 @@ impl Action {
             | Action::AskBarKey { .. }
             | Action::AskBarAnswer { .. }
             | Action::AskTaskAnswer { .. }
-            | Action::AskPreFold { .. }
+            | Action::RunFold { .. }
+            | Action::AskBarRead { .. }
             | Action::AskUndo { .. }
             | Action::AskTaskFiled { .. }
             | Action::SayToggle { .. }
@@ -6430,7 +6452,7 @@ pub enum Effect {
     IdeaDrop {
         file: String,
     },
-    /// ⌘⇧I's page, from the section's +.
+    /// ⌘I's page, from the section's +.
     IdeaNew,
     /// The user's choice of another notes folder: the system's picker, then `notes_dir`.
     PickNotesFolder,
@@ -6698,8 +6720,8 @@ pub enum Effect {
     /// then filed as the user's (`TaskFromLine`).
     AskFile {
         line: String,
-        /// The ask moved into this task (`Dispatch`), told the new task's id (`AskTaskFiled`).
-        ask: Option<crate::tasks::TaskId>,
+        /// The ask it answers, told the new task's id (`AskTaskFiled`).
+        ask: u64,
         /// The worker the user sent it to, once filed (`AskRouted`).
         route: Option<u64>,
     },
@@ -7033,6 +7055,7 @@ pub mod pane_record;
 pub mod rail;
 pub mod rail_places;
 pub mod rail_review;
+pub mod rail_uses;
 pub mod remote;
 pub mod remote_agents;
 pub mod remote_brief;
@@ -7074,6 +7097,7 @@ mod cookie_import;
 pub mod design;
 mod dictate;
 pub mod diff_comments;
+pub mod dispatch_rows;
 pub mod editing;
 pub mod editor;
 mod explorer;
@@ -7170,6 +7194,10 @@ pub struct Model {
     /// never in the state: the words are the user's.
     #[serde(skip)]
     pub(crate) dispatches: Vec<ask_bar::Dispatch>,
+    /// Asks whose new task is being filed: each one's id, when it was asked, and what the task keeps
+    /// of it (`AskTaskFiled`).
+    #[serde(skip)]
+    ask_filings: Vec<(u64, u64, crate::dispatch::Asked)>,
     /// The uid of the main window's display.
     #[serde(skip)]
     pub(crate) main_display: Option<String>,
@@ -8091,6 +8119,7 @@ impl Default for Model {
             ask_bar: None,
             ask_bar_asks: 0,
             dispatches: Vec::new(),
+            ask_filings: Vec::new(),
             main_display: None,
             on_left: None,
             sidebar_width: crate::sidebar::WIDTH,
@@ -9139,6 +9168,7 @@ impl Model {
             Action::Design { .. } => Some(design::USERS_ALONE),
             Action::DesignSaid { .. } if origin == Origin::Socket => Some(design::SHELLS_ALONE),
             Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
+            Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
             Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
             Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
             // A site let onto this Mac's servers: the user's word alone, never a client's or a timer's.
@@ -9759,6 +9789,7 @@ impl Model {
             | Action::SpaceHideAsked { .. }
             | Action::SpaceOpen { .. }
             | Action::WorkbookNew { .. }
+            | Action::IdeaOpen { workspace: Some(_), .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::MarkGo { .. }
@@ -9876,7 +9907,6 @@ impl Model {
         let ticked = matches!(sent.action, Action::Tick { .. });
         let space_was = self.space().clone();
         let talk_was = self.talk_open_task();
-        let ended = self.asks_ended();
         self.agent.asker = sent.action.asker().filter(|_| origin != Origin::User);
         let mut effects = self.step(sent);
         let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
@@ -10032,9 +10062,9 @@ impl Model {
         let changed = origin != Origin::User && !dictated && self.compose_line() != line.as_ref();
         self.compose_theirs = (self.compose_theirs || changed) && self.compose_line().is_some_and(|l| !l.is_empty());
         self.settle_history(space_was);
-        // The conversation left: a dispatcher's preamble shown ended in it folds (`ask_seen`).
+        // The conversation left: its blocks fold (`runs_seen`).
         if self.talk_open_task() != talk_was {
-            self.ask_seen(talk_was, &ended);
+            self.runs_seen(talk_was);
         }
         self.ask_snoozes_watch();
         effects
@@ -10250,6 +10280,7 @@ impl Model {
                 | Action::MovePane { .. }
                 | Action::DropPane { .. }
                 | Action::Enter { .. }
+                | Action::IdeaOpen { .. }
                 | Action::NewTab
                 | Action::NewEmptyTab
                 | Action::EditSettings { .. }
@@ -10695,6 +10726,7 @@ impl Model {
             Action::AppletNew => self.applet_new(),
             Action::AppletBring { path } => self.applet_make(crate::applets::Start::File { path }, effects),
             Action::AppletMade { app, start } => self.applet_made(app, start, effects),
+            Action::AppletDiscuss { id, dir, page, data } => self.applet_discuss(&id, dir, &page, &data, effects),
             Action::Design { pane, design } => self.design_act(pane, design, effects),
             Action::DesignSaid { id, news } => self.design_news(id, news, effects),
             Action::WebAt { pane, url } => self.web_at(pane, &url),
@@ -12642,7 +12674,9 @@ impl Model {
             Action::ThemesListed { themes } => self.themes_listed(themes),
             Action::SystemLook { light } => self.system_look(light, effects),
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
-            Action::WorkbookNew { uid } => self.workbook_make(uid, effects),
+            Action::WorkbookNew { uid } => {
+                self.workbook_make(uid, effects);
+            }
             Action::WorkbookEdit { workbook } => self.workbook_edit(workbook),
             Action::TabEdit { tab } => self.tab_edit(tab),
             Action::TaskRename { id } => self.task_rename_edit(id),
@@ -13149,7 +13183,8 @@ impl Model {
             | Action::AskBarKey { .. }
             | Action::AskBarAnswer { .. }
             | Action::AskTaskAnswer { .. }
-            | Action::AskPreFold { .. }
+            | Action::RunFold { .. }
+            | Action::AskBarRead { .. }
             | Action::AskUndo { .. }
             | Action::AskTaskFiled { .. }) => self.ask_bar_act(action, effects),
             Action::SetNotesFiles { resources, files } => {
@@ -13217,7 +13252,7 @@ impl Model {
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
             Action::IdeasSave => self.ideas_now(),
             Action::ProjectLink { path, at, axis } => self.project_link(&path, at, axis, effects),
-            Action::IdeaOpen { path, stamp } => self.idea_open(path, stamp, effects),
+            Action::IdeaOpen { path, stamp, axis, workspace } => self.idea_open(path, stamp, axis, workspace, effects),
             Action::ProjectAdd { add } => self.project_add(add, effects),
             Action::ProjectMade { area, project, stamp } => self.project_made(area, project, stamp, effects),
             Action::NoteArchived { from, to } => self.note_archived(from, to),
@@ -15883,6 +15918,18 @@ impl Model {
         // The default agent's: kept as who it was filed for, so a resume is told the same.
         self.assign(id, Assign::default());
         self.talk_to(Subject::Task(id), true, effects);
+    }
+
+    /// Discuss on an app's row: a task about it in its folder, started in a space of its own with the default agent.
+    fn applet_discuss(&mut self, id: &str, dir: String, page: &str, data: &str, effects: &mut Vec<Effect>) {
+        let Some(app) = self.applets.listed.iter().find(|app| app.id == id).cloned() else { return };
+        // Its folder, not its name: the agent reads the title, and a page someone else wrote names itself.
+        let called = crate::repos::name_of(&dir);
+        let task = self.file(format!("Discuss {called}"), 3, State::Captured);
+        self.tasks.set_folder(task, Some(dir));
+        self.tasks.set_body(task, Some(crate::applets::discussing(&app, page, data)));
+        self.assign(task, Assign::default());
+        self.talk_to(Subject::Task(task), true, effects);
     }
 
     /// Run `task`'s report: a viewer of it in the focused tab focused, else one opened (HTML: its page).
@@ -19146,6 +19193,7 @@ mod tests {
         Action::DesignSaid { .. },
         Action::AppletNew,
         Action::AppletBring { .. },
+        Action::AppletDiscuss { .. },
         Action::AppletMade { .. },
         Action::WebAt { .. },
         Action::LocalAsk { .. },
@@ -19443,7 +19491,8 @@ mod tests {
         Action::AskBarKey { .. },
         Action::AskBarAnswer { .. },
         Action::AskTaskAnswer { .. },
-        Action::AskPreFold { .. },
+        Action::RunFold { .. },
+        Action::AskBarRead { .. },
         Action::AskUndo { .. },
         Action::AskTaskFiled { .. },
         Action::TalkStart,
@@ -19870,8 +19919,14 @@ mod tests {
             Action::DesignSaid { id: 1, news: design::DesignNews::Kept },
             Action::AppletNew,
             Action::AppletBring { path: text() },
+            Action::AppletDiscuss {
+                id: "wheel".into(),
+                dir: "/a".into(),
+                page: "/a/index.html".into(),
+                data: "/d".into(),
+            },
             Action::AppletMade {
-                app: crate::applets::App { id: "wheel".into(), name: text(), why: None },
+                app: crate::applets::App { id: "wheel".into(), name: text(), why: None, about: Default::default() },
                 start: crate::applets::Start::Words { words: text() },
             },
             Action::WebAt { pane: 1, url: text() },
@@ -20230,12 +20285,13 @@ mod tests {
             Action::AskBarOpen,
             Action::AskBarClose,
             Action::AskBarSubmit { text: "open notes".into() },
-            Action::AskBarRouted { id: 1, answer: Err(text()) },
+            Action::AskBarRouted { id: 1, answer: Err(text()), given: Default::default() },
             Action::AskBarConfirm,
             Action::AskBarKey { enter: true, chord: false },
             Action::AskBarAnswer { ask: 1, send: true },
             Action::AskTaskAnswer { task: 1, send: true },
-            Action::AskPreFold { ask: 1 },
+            Action::RunFold { task: 1, run: 1 },
+            Action::AskBarRead { ask: 1 },
             Action::AskUndo { ask: 1, redo: false },
             Action::AskTaskFiled { ask: 1, task: 2 },
             Action::TalkStart,
@@ -20350,7 +20406,7 @@ mod tests {
             Action::RoutineVerdict { task: 1, text: None, report: None },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
             Action::ProjectOpen { path: "/p/a".into(), axis: Axis::Right },
-            Action::IdeaOpen { path: "/p/raw/ideas/a.md".into(), stamp: None },
+            Action::IdeaOpen { path: "/p/raw/ideas/a.md".into(), stamp: None, axis: Axis::Right, workspace: None },
             Action::ProjectLink { path: "/p/a".into(), at: 0, axis: Axis::Right },
             Action::ProjectAdd { add: crate::projects::Add::Project },
             Action::NoteArchived { from: "/p/a".into(), to: "/p/archives/a".into() },
@@ -21600,7 +21656,8 @@ mod tests {
                     | Action::AskBarKey { .. }
                     | Action::AskBarAnswer { .. }
                     | Action::AskTaskAnswer { .. }
-                    | Action::AskPreFold { .. }
+                    | Action::RunFold { .. }
+                    | Action::AskBarRead { .. }
                     | Action::AskUndo { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } if origin == Origin::Socket => {
                         Some(ask_bar::SHELLS_ALONE)
@@ -21729,6 +21786,7 @@ mod tests {
                     Action::Design { .. } => Some(design::USERS_ALONE),
                     Action::DesignSaid { .. } if origin == Origin::Socket => Some(design::SHELLS_ALONE),
                     Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
+                    Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
                     Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
@@ -33023,7 +33081,8 @@ mod tests {
                     | Action::AskBarKey { .. }
                     | Action::AskBarAnswer { .. }
                     | Action::AskTaskAnswer { .. }
-                    | Action::AskPreFold { .. }
+                    | Action::RunFold { .. }
+                    | Action::AskBarRead { .. }
                     | Action::AskUndo { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } if origin == Origin::Socket => {
                         Some(ask_bar::SHELLS_ALONE)
@@ -33152,6 +33211,7 @@ mod tests {
                     Action::Design { .. } => Some(design::USERS_ALONE),
                     Action::DesignSaid { .. } if origin == Origin::Socket => Some(design::SHELLS_ALONE),
                     Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
+                    Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
                     Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),

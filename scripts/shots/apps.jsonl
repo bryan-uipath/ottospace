@@ -6,6 +6,14 @@
 {"until":"apps_bar.rows","len":2}
 {"settle":300}
 {"shot":"section"}
+{"hover":"applet-menu:1"}
+{"sleep_ms":900}
+{"settle":300}
+{"shot":"hover"}
+{"click":"applet-menu:1"}
+{"settle":300}
+{"shot":"menu"}
+{"cmd":"key","keys":"escape","as":"user"}
 {"cmd":"key","keys":"down","as":"user"}
 {"cmd":"key","keys":"enter","as":"user"}
 {"until":"apps_bar.ready","len":1}

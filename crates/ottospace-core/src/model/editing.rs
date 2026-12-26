@@ -593,17 +593,39 @@ impl Model {
         }
     }
 
-    /// ⌘⇧I: a page on the empty file `path`, typed into before the shell has read it.
-    pub(super) fn idea_open(&mut self, path: String, stamp: Stamp, effects: &mut Vec<Effect>) {
+    /// ⌘I: a page on the empty file `path`, typed into before the shell has read it; in a new workspace of uid
+    /// `workspace` if given.
+    pub(super) fn idea_open(
+        &mut self,
+        path: String,
+        stamp: Stamp,
+        axis: Axis,
+        workspace: Option<String>,
+        effects: &mut Vec<Effect>,
+    ) {
+        // A path the viewer refuses makes no workspace: `open_file` says why.
+        if let Some(uid) = workspace.filter(|_| crate::viewer::sound(&path))
+            && !self.workbook_make(uid, effects)
+        {
+            return;
+        }
         self.projects.ideas_dir = path.rsplit_once('/').map(|(dir, _)| dir.to_string());
-        self.text_open(path, "", stamp, true, effects);
+        self.text_open(path, "", stamp, axis, true, effects);
     }
 
-    /// A page beside the focused pane on the file `path` just made with `text`: the caret after it.
-    pub(crate) fn text_open(&mut self, path: String, text: &str, stamp: Stamp, idea: bool, effects: &mut Vec<Effect>) {
+    /// A page `axis` of the focused pane on the file `path` just made with `text`: the caret after it.
+    pub(crate) fn text_open(
+        &mut self,
+        path: String,
+        text: &str,
+        stamp: Stamp,
+        axis: Axis,
+        idea: bool,
+        effects: &mut Vec<Effect>,
+    ) {
         // Never over words still held for a file of that name that went.
         self.buffers.entry(path.clone()).or_insert_with(|| Doc { idea, ..Doc::new(text, stamp) });
-        let Some(id) = self.idea_view(path, Axis::Right, false, effects) else { return };
+        let Some(id) = self.idea_view(path, axis, false, effects) else { return };
         let Some(view) = self.viewers.get_mut(&id) else { return };
         // The page's own text: open already, it may be on the file `path` links to (seed 51391).
         let doc = view.file.as_ref().and_then(|file| self.buffers.get(file));
@@ -1501,7 +1523,7 @@ mod tests {
 
     fn idea(m: &mut Model) -> PaneId {
         m.update(Action::Tick { now: 1_000 }.sent_by(Origin::System));
-        m.update(Action::IdeaOpen { path: IDEA.into(), stamp: MADE });
+        m.update(Action::IdeaOpen { path: IDEA.into(), stamp: MADE, axis: Axis::Right, workspace: None });
         m.focused.unwrap()
     }
 
@@ -1605,8 +1627,55 @@ mod tests {
         typed(&mut m, "Big ", 1_000);
         assert!(!m.viewer_unsaved(id) && tick(&mut m, 9_000).is_some(), "it saves itself too");
         let count = m.panes.len();
-        m.update(Action::IdeaOpen { path: "/n/raw/ideas/b.md".into(), stamp: MADE }.sent_by(Origin::Socket));
+        m.update(
+            Action::IdeaOpen { path: "/n/raw/ideas/b.md".into(), stamp: MADE, axis: Axis::Right, workspace: None }
+                .sent_by(Origin::Socket),
+        );
         assert_eq!(m.panes.len(), count);
+    }
+
+    /// ⌘⇧I: below. ⌘⌃I: alone in a new workspace, typed into there; the one it came from is as it was.
+    #[test]
+    fn an_idea_opens_below_or_in_a_workspace_of_its_own() {
+        let mut m = Model::default();
+        m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
+        let open = |file: &str, axis, workspace| Action::IdeaOpen { path: file.into(), stamp: MADE, axis, workspace };
+        m.update(open("/n/raw/ideas/a.md", Axis::Down, None));
+        assert!(matches!(&m.layout, Some(crate::Node::Split { axis: Axis::Down, .. })), "{:?}", m.layout);
+        let (from, layout) = (m.space().clone(), m.layout.clone());
+        m.update(open(IDEA, Axis::Right, Some("9f3a61c2d4e5b708".into())));
+        assert_eq!(m.layout.as_ref().map(crate::Node::leaves), Some(vec![m.focused.unwrap()]));
+        assert!(*m.space() != from && m.keyboard_editor() == m.focused);
+        m.update(Action::SpaceOpen { space: from });
+        assert_eq!(m.layout, layout);
+        // A workspace there already, or a path no viewer takes: nothing moves.
+        for (file, uid) in [("/n/raw/ideas/c.md", "9f3a61c2d4e5b708"), ("/n\n/c.md", "1b7c0e9a55d2f346")] {
+            m.update(open(file, Axis::Right, Some(uid.into())));
+            assert_eq!((&m.layout, m.spaces().len()), (&layout, 3), "{file:?}");
+        }
+    }
+
+    /// xreview: with the keys on the rail, or in ⌘N's box, the page opened (or not) and the letters went elsewhere.
+    #[test]
+    fn an_ideas_page_takes_the_keyboard_from_the_rail_and_the_new_task_box() {
+        let open = || Action::IdeaOpen {
+            path: IDEA.into(),
+            stamp: MADE,
+            axis: Axis::Right,
+            workspace: Some("9f3a61c2d4e5b708".into()),
+        };
+        let mut m = Model::default();
+        m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
+        m.rail_focus = Some(crate::model::zones::RailFocus::Left(crate::Section::Tasks));
+        m.update(open());
+        assert!(m.keyboard_editor().is_some() && m.rail_focus.is_none());
+        let mut m = Model::default();
+        m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
+        m.update(Action::OpenCompose { text: "half".into() });
+        m.update(open());
+        assert_eq!((m.keyboard_editor(), m.compose.is_none()), (m.focused, true));
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!(m.compose_line().map(String::as_str), Some("half"), "its line is kept");
     }
 
     /// xreview: a page closed before its save went wrong comes back to ask, the keyboard left alone.
