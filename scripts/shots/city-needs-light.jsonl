@@ -1,0 +1,18 @@
+# city-needs in our light theme: an agent reading, then waiting on you, its beacon by day.
+{"env": {"OTTOSPACE_FEATURES": "themes"}}
+{"write": "home/settings.json", "first": true, "text": "{\"conversation_view\": \"native\", \"session_dirs\": {\"claude\": [\"{ROOT}/sessions/claude\"]}, \"restore_layout\": false, \"theme\": \"ottospace light\"}"}
+{"tree": "repos/app", "files": 60}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"until": "repos_bar.0"}
+{"cmd": "task_new", "line": "fix the login loop >app"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:1", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"cmd": "open_space", "space": {"kind": "task", "id": 1}}
+{"until": "city.agents.0.cone", "is": true, "timeout_ms": 30000}
+{"settle": 500}
+{"shot": "working"}
+{"until": "city.agents.0.needs", "is": true, "timeout_ms": 30000}
+{"settle": 600}
+{"shot": "radar"}

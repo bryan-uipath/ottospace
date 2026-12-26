@@ -3451,7 +3451,20 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(24) {
+        Action::SideRail(match g.rng.below(26) {
+            24 => {
+                let lines =
+                    crate::model::rail_places::Lines { files: g.rng.below(3), added: 4, removed: 1, cut: g.rng.coin() };
+                Act::Counted { path: g.checkout(), lines: (!g.rng.one_in(4)).then_some(lines) }
+            }
+            25 => {
+                use crate::model::rail_review::Step;
+                Act::Review(match g.rng.below(4) {
+                    0 => Step::Places { on: g.rng.coin() },
+                    1 => Step::Keep { on: g.rng.coin() },
+                    _ => Step::Show { path: g.checkout() },
+                })
+            }
             18..=21 => {
                 use crate::model::rail_review::{Line, Step};
                 let of = |line: Line| if let Line::Folder { path, .. } = line { Some(path) } else { None };
@@ -3756,7 +3769,7 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
     |g| Action::RoutineGroupFold { repo: g.rng.coin().then(|| g.repo_path()) },
     |g| Action::SkillGroupFold { scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global } },
-    |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(4)] },
+    |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(5)] },
     |g| Action::ProjectUnfold { path: g.project_path() },
     |g| Action::PageOpen {
         page: match g.rng.coin() {
@@ -3835,6 +3848,20 @@ const MAKERS: &[Make] = &[
         let note = Some(format!("{path}/README.md"));
         let project = crate::projects::Project { path, title: g.text(), note, modified: g.time() };
         Action::ProjectMade { area: g.rng.coin(), project, stamp: Some([1, 0, 1]) }
+    },
+    |g| {
+        let from = g.project_path();
+        Action::NoteArchived { to: format!("/n/archives{from}"), from }
+    },
+    |_| Action::NoteUndo,
+    |g| {
+        let resources = (0..g.rng.below(3)).map(|i| format!("/n/resources/{i}"));
+        let resource = |path: String| crate::projects::Project { note: None, title: "r".into(), modified: 1, path };
+        let file =
+            |g: &mut Gen| crate::projects::File { name: g.rng.pick(&["a.md", "b"]).into(), folder: g.rng.coin() };
+        let resources = resources.map(resource).collect();
+        let files = (0..g.rng.below(3)).map(|_| (g.project_path(), (0..g.rng.below(3)).map(|_| file(g)).collect()));
+        Action::SetNotesFiles { resources, files: files.collect() }
     },
     |_| Action::IdeasSave,
     |g| {
@@ -4982,6 +5009,14 @@ fn check(m: &Model) -> Result<(), String> {
         "the Curtain is up but {:?} is held",
         m.awake.held
     );
+    // The rail's list of checkouts has each listed one once, its rows by part.
+    if let Some(places) = m.rail_places() {
+        let listed: std::collections::BTreeSet<_> =
+            m.repos.iter().flat_map(|repo| super::super::worktrees::paths(repo)).collect();
+        let rows: std::collections::BTreeSet<_> = places.iter().map(|place| place.path.as_str()).collect();
+        ensure!(rows == listed && rows.len() == places.len(), "the rail lists {rows:?} of {listed:?}");
+        ensure!(places.is_sorted_by_key(|place| place.part), "the rail's list is out of order: {places:?}");
+    }
     // The side rail is never on ottospace's display, and pinned it is out.
     if let Some(rail) = m.side_rail() {
         ensure!(Some(rail.display) != m.main_display(), "the side rail is on ottospace's display");
@@ -9075,6 +9110,16 @@ impl Run {
                     ensure!(user && matches!(action, Action::MarkSubmit), "{origin:?}'s {action:?} makes a project");
                     ensure!(crate::compose::taggable('#', name), "a project no task can name: {name:?}");
                 }
+                // The notes' files move by the user's choice alone, to the Trash only after a question.
+                Effect::NoteArchive { .. } => {
+                    ensure!(user && matches!(action, Action::RowMenuChoose { .. }), "{origin:?}'s {action:?} archives")
+                }
+                Effect::NoteTrash { .. } => {
+                    ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} trashed a note")
+                }
+                Effect::NoteBack { .. } => {
+                    ensure!(user && matches!(action, Action::NoteUndo), "{origin:?}'s {action:?} takes back an archive")
+                }
                 Effect::IdeaDrop { file } => {
                     ensure!(m.file_viewers(file).is_empty(), "an idea open is dropped");
                 }
@@ -11726,6 +11771,18 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// An idea's time to be saved outlived its save: the next action, though refused, cleared it (seed 280).
+#[test]
+fn a_saved_idea_is_due_no_more() {
+    replay(&[
+        Action::IdeaOpen { path: "/raw/ideas/0.md".into(), stamp: Some([1, 0, 1]) }.into(),
+        Action::ViewerInput { input: crate::caret::Input::Paste { text: "é".into() }, at: 2962 }.into(),
+        Action::IdeasSave.sent_by(Origin::System),
+        Action::RoutineArm { name: "routine-1".into(), on: true }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
 
 /// Esc in the sidebar, opened over the new-task box, opened the closed conversation behind it with no pane
 /// (seed 140, with the apps' makers).

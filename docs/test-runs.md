@@ -310,7 +310,9 @@ By one gate (`control::test_refusal`).
   minute, none under `OTTOSPACE_REDUCE_MOTION`). Null outside a test run and while it is down.
 - State field `rail_review`: the change read on the side rail's display, while its code backdrop is over a checkout: `page` (`city`,
   `map`: the city small over the files, `files`: hidden), `tree`, `lines` (rows of the files), `read` (how many files), `open` (the
-  diff's file), `diff` (its read, as a viewer's), `drawn`. Controls: `side-rail:file-<n>` and
+  diff's file), `diff` (its read, as a viewer's), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
+  none picked), `places` (the list of checkouts while shown: `path`, `part`, `lines`, `shown`). Controls: `side-rail:places` (the
+  name), `side-rail:place-<n>`, `side-rail:keep`, `side-rail:file-<n>` and
   `side-rail:done-<n>` by row, `side-rail:tree`, `list`, `city-hide`, `city-expand`, `city-show`, `diff-done`. Null outside a test run: a path is the user's data.
 - State field `curtain_face`: the Curtain's face while it is up or its lift plays: its `phase`
   (`hidden`, `peek`, `prompt` (squinting), `out`, `wink`, `look`: the user's pointer moved, a

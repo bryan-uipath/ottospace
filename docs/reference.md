@@ -1446,15 +1446,18 @@ else the first pane there showing a file or page. An agent's several summaries s
   source, beside it, to type into. A file the viewer cannot take (too large, not text): your editor
   (`$VISUAL`, else `$EDITOR`, else `vi`) on it in a terminal beside. Not on a picture.
 - **Programs that open `$EDITOR`** (`terminal_editor` flag; off by default): `git commit`, `git rebase -i`,
-  `crontab -e`, or ⌃G in an agent's CLI, run in one of ottospace's terminals. In a shell's profile:
-  `export EDITOR="ottospace edit --wait"` (and `VISUAL`, if yours is set), and your own editor as
-  `OTTOSPACE_USER_EDITOR`. The file opens beside that terminal and the program waits. **Done** (⌘↵) saves and
-  lets it go on, and so does closing the pane; ⌘S only saves. **Cancel**, or closing over unsaved text, ends
-  the command with an error: git aborts. So does ottospace quitting. It takes the keyboard only if that
-  terminal has it; else it opens there and a toast says so. A save writes the same file, not a new one in its
-  place. Your own editor (else `vi`) runs in the terminal instead with the flag off, over SSH, in tmux or
-  screen, for a program in the background, a file that is not there, is too large or is not text, and for
-  several files or a flag (`+12`). `GIT_EDITOR` and git's `core.editor` win over `EDITOR`.
+  `crontab -e`, or ⌃G in an agent's CLI, run in one of ottospace's terminals. A terminal opened with the flag on
+  has `$EDITOR` and `$VISUAL` set at its first prompt, after your profile, in zsh, bash and fish; none of your
+  files is changed (ours are in `~/.ottospace/shell`), and your own editor is kept as `$OTTOSPACE_USER_EDITOR`.
+  Not set in another shell, for an agent ottospace starts itself, or where a profile replaces the prompt's hooks
+  (`docs/ai/editor/terminal-editor.md`; also what it changes for tmux's vi keys). There, by hand: `export
+  EDITOR="ottospace edit --wait"` (`VISUAL` too, if yours is set). The file opens beside that terminal and the
+  program waits. **Done** (⌘↵) saves and lets it go on, and so does closing the pane; ⌘S only saves. **Cancel**,
+  or closing over unsaved text, ends the command with an error: git aborts. So does ottospace quitting. It takes
+  the keyboard only if that terminal has it; else it opens there and a toast says so. A save writes the same
+  file, not a new one in its place. Your own editor (else `vi`) runs in the terminal instead with the flag off,
+  over SSH, in tmux or screen, for a program in the background, a file that is not there, is too large or is not
+  text, and for several files or a flag (`+12`). `GIT_EDITOR` and git's `core.editor` win over `EDITOR`.
 - Links in it open only on your click: a web page in the browser; a file in the file's folder is
   revealed in Finder, or with ⌘ opened in the viewer beside. A right click: Open link, Copy link. A web picture is never fetched.
 - Restored after a restart with its file and line. The state has its path, kind, line and line
@@ -2010,12 +2013,12 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent, or to a session, in any repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md) |
 | `pr_threads` | Experimental | off | Pull request threads in diffs: A pull request's review threads on GitHub shown in its diffs, between the lines they are on, and its description as the first page of Review: read with gh while such a diff or its Review is open, every minute; a settled thread folded. Answering them is `pr_post` (design: docs/ai/editor/plan.md) |
 | `pr_post` | Experimental | off | Pull request reviews from diffs: With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md) |
-| `side_rail` | Experimental | off | Side rail on a second display: With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map), your pinned apps (`rail_apps`; right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md) |
+| `side_rail` | Experimental | off | Side rail on a second display: With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map; the checkout's name lists your other worktrees and repositories to show instead), your pinned apps (`rail_apps`; right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md) |
 | `usage_limits` | Experimental | off | Usage limits in the status bar: The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md) |
 | `themes` | Experimental | off | Colour themes: The `theme` setting changes the app's colours: ottospace light, Dark Modern, Dracula, GitHub Light, an installed VS Code theme or a theme's file, dark or light, switched as the settings are saved. What a colour means stays the same (design: docs/ai/theming.md) |
 | `calls` | Experimental | off | Several agents on one task: Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md) |
 | `apps` | Experimental | off | Apps: Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Unfinished: made and changed by hand so far (design: docs/ai/apps/plan.md) |
-| `terminal_editor` | Experimental | off | The editor for programs in terminals: A program in a terminal that opens `$EDITOR` (`git commit`, `git rebase -i`, `crontab -e`, ⌃G in an agent's CLI) opens its file in ottospace's editor beside it, and waits: set `EDITOR` to `ottospace edit --wait`. Done, or closing the pane, lets it go on; Cancel ends it with an error, so git aborts (design: docs/ai/editor/terminal-editor.md) |
+| `terminal_editor` | Experimental | off | The editor for programs in terminals: A program in a terminal that opens `$EDITOR` (`git commit`, `git rebase -i`, `crontab -e`, ⌃G in an agent's CLI) opens its file in ottospace's editor beside it, and waits. Terminals opened from then on have it as `$EDITOR` in zsh, bash and fish. Done, or closing the pane, lets it go on; Cancel ends it with an error, so git aborts (design: docs/ai/editor/terminal-editor.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the
@@ -2086,12 +2089,14 @@ scroll, and follows the file: changed by hand meanwhile, it shows the new value.
 ### Projects
 
 The left rail has a Projects cell under Repos (design: [projects.md](ai/projects.md)). It lists your notes
-folder (`notes_dir`, by default `~/.ottospace/notes`) under four headings:
+folder (`notes_dir`, by default `~/.ottospace/notes`) under five headings:
 
 - **Active**: the entries of `projects` you placed, in the week's focus, with an open task, or used in the
   last 30 days.
 - **Quiet**: its other entries. Folded until you open it.
 - **Areas**: the entries of `areas`, what you answer for with no end.
+- **Resources**: the entries of `resources`, any kind of file, what may help with any of them. Folded until you open it; no task
+  is of one, and the most recently used come first.
 - **Ideas**: the pages ⌘⇧I made, `.md` files in `raw/ideas`, each titled by its first line. A click opens one
   to write on (⇧ below); it saves itself as you type. No reminder: an idea may just sit.
 
@@ -2106,13 +2111,22 @@ else its only or newest `.md`) or a lone `.md` file. A row shows the title (the 
 else the name) and how long ago it was last used (changed, or opened here); its hover, the whole title.
 With open tasks it says how many instead ("3 open", "1 needs you"). A task is a project's by its `#project`:
 the folder's or file's name, whatever the case of its letters.
-A click (or ↵) unfolds a row to its Note and its open tasks, what needs you first. A click on the note opens it
+Each row has an icon: a folder, or its file's kind; a robot for a project's folder `ai` and what is in it. A click (or ↵) unfolds a folder to what it holds (its
+`README.md`, then its folders, then its files, by name; at most 500, hidden names and links left out), then its
+open tasks, what needs you first; a folder in it unfolds in place. A lone file opens instead: only one with
+open tasks unfolds, to the file and them. A click on a file opens it
 read-only in a file viewer beside the focused pane, ⇧ below; on a task, goes to it. The row's + (while the
 pointer is on it) is ⌘N with that project picked. A task gets another project, or none, from its own row's
 menu in Tasks: Set project…. Only you unfold a row, open a note or use the +: a client's click does nothing.
 Drag a row up to place it: placed ones come first under their heading, in your order, above a thin line;
 the rest follow, most recently used first. An area is placed among the areas. Esc puts a drag back. The
 order and the open times are kept in `~/.ottospace/projects.json`, never in your notes.
+
+A right click on a row, or its ⋯ on hover, has **Archive** and **Delete…**, for a project, area, resource or idea and any
+file or folder in one. Archive moves it into your notes' `archives`, at the same place there
+(`projects/offline-sync` → `archives/projects/offline-sync`, `-2` if taken), with Undo for a few seconds. Delete… asks
+(⌘↵), then moves it to the Trash. Neither moves one with unsaved text or a running task. Open tasks keep the
+project's name. In a git repository both are plain moves: ottospace commits nothing. Yours alone: a client does neither.
 
 A task's agent is told where its project's note is, never the note's text; it reads the note when it
 needs it, and asks `workspace` for the project's other open tasks. A task with no repository or folder works in

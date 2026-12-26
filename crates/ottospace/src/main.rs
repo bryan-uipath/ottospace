@@ -187,6 +187,7 @@ mod scratch;
 mod scrollbar;
 mod seal;
 mod sessions;
+mod shell_setup;
 mod side_rail;
 mod signal_pipe;
 mod skills;
@@ -3182,6 +3183,9 @@ impl Workspace {
                         } else if let Some(program) = self.typing_program.take() {
                             program.start()
                         } else {
+                            if self.model.features.on(Feature::TerminalEditor) {
+                                vars.extend(shell_setup::vars());
+                            }
                             Terminal::spawn(&vars, cwd, history)
                         };
                         match started {
@@ -3336,6 +3340,9 @@ impl Workspace {
                 Effect::PickNotesFolder => self.pick_notes(window, cx),
                 Effect::IdeaNew => self.new_idea(window, cx),
                 Effect::ProjectMake { area, name, title } => self.make_project(*area, name, title, window, cx),
+                Effect::NoteArchive { path } => self.note_archive(path, window, cx),
+                Effect::NoteBack { from, to } => self.note_back(from, to),
+                Effect::NoteTrash { path } => self.note_trash(path),
                 // A test run's made-up file is removed, never put in the user's Trash. Then read again.
                 Effect::TrashRoutine { file } => {
                     let done = match std::env::var_os("OTTOSPACE_E2E") {
@@ -5893,7 +5900,8 @@ impl Workspace {
         let tasks = self.model.sidebar() == Some(Section::Tasks) || self.model.shows_session();
         let city = self.model.empty_places().into_iter().any(|at| self.model.city_at(at).is_some())
             || self.model.behind_tab().is_some();
-        let open = tasks || self.model.sidebar() == Some(Section::Repos) || city;
+        // And the side rail's list of checkouts, its agents first.
+        let open = tasks || self.model.sidebar() == Some(Section::Repos) || city || self.model.rail_places_shown();
         // The agent CLIs our panes run, by their processes alone: a city's agents, no setting
         // needed. Read only while a city is on show; told only when they change.
         let due = self.pane_agents_read.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
