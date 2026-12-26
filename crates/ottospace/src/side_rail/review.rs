@@ -413,7 +413,7 @@ impl Workspace {
         let name = cut_text(ottospace_core::repos::name_of(dir));
         // The workspace on show has no checkout: whose this is.
         let last = (self.model.rail_is_last())
-            .then(|| cut_text("last workspace").flex_1().text_xs().text_color(rgb(theme::MUTED)));
+            .then(|| div().flex_none().child("last workspace").text_xs().text_color(rgb(theme::MUTED)));
         let head = div().flex_none().h(px(HEAD + 6.)).px_3().flex().items_center().gap_2().text_sm();
         head.border_b_1()
             .border_color(rgb(theme::BORDER))
