@@ -48,7 +48,7 @@ note") and its "Decided" note.
   times in `~/.ottospace/projects.json` (`{version, placed, used}`, at most 1000 times), never
   in the notes; a test run with no folder of its own keeps none.
 - **Limits.** At most 500 projects, of the first 2000 entries; 200 entries looked at in a folder;
-  a note over 256 KB is titled by its name. Read with `O_NOFOLLOW | O_NONBLOCK` (no link, no pipe).
+  the first 256 KB of a note. Read with `O_NOFOLLOW | O_NONBLOCK` (no link, no pipe).
 - **When read.** Once at the start, so a task that starts is told of its project; then while its names
   show: on opening, then every 10 s, on a thread of its own. The setting is read live: another `notes_dir` is listed at once.
 - **What the socket sees.** Every reply carries the state, so titles and paths are not in it, as

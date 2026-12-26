@@ -10410,14 +10410,21 @@ impl Model {
     fn pr_open(&mut self, url: Option<String>, browser: bool, effects: &mut Vec<Effect>) {
         match url {
             Some(url) if browser => effects.push(Effect::OpenPr { url }),
-            Some(url) => self.link_open(url, None, false, effects),
+            Some(url) => self.link_open(url, None, false, Axis::Right, effects),
             None => {}
         }
     }
 
     /// A web page opens in a pane beside `pane` (the clicked one), or with `browser` in the browser.
     /// A local HTML file a chat named (`url` its path, `links::page`) opens in a pane, never the browser.
-    pub(crate) fn link_open(&mut self, url: String, pane: Option<PaneId>, browser: bool, effects: &mut Vec<Effect>) {
+    pub(crate) fn link_open(
+        &mut self,
+        url: String,
+        pane: Option<PaneId>,
+        browser: bool,
+        axis: Axis,
+        effects: &mut Vec<Effect>,
+    ) {
         let target = crate::links::target(&url, None).or_else(|| crate::links::page(&url, None));
         let url = match target {
             Some(crate::links::Target::Web(url)) if browser => return effects.push(Effect::OpenWeb { url }),
@@ -10439,7 +10446,7 @@ impl Model {
             None => {
                 let beside = pane.filter(|pane| self.shown_panes().contains(pane));
                 let profile = self.web_profile_here();
-                self.open(Kind::Web { url, profile }, Axis::Right, beside, effects);
+                self.open(Kind::Web { url, profile }, axis, beside, effects);
             }
         }
     }
@@ -10585,7 +10592,7 @@ impl Model {
             Action::LocalGone { pane, id } => self.local_gone(pane, id),
             Action::LocalKept { pane, kept } => self.local_kept(pane, kept),
             Action::LocalForget { pane } => self.local_forget(pane, effects),
-            Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, effects),
+            Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, Axis::Right, effects),
             Action::CallGo { go } => self.call_go(go, effects),
             Action::WorktreeAdded { repo, path, asked, fresh, repos } => {
                 self.repos = repos::arrange(repos, &self.repo_dirs);

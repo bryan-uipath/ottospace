@@ -2118,7 +2118,7 @@ read-only in a file viewer beside the focused pane, ⇧ below; on a task, goes t
 pointer is on it) is ⌘N with that project picked. A task gets another project, or none, from its own row's
 menu in Tasks: Set project…. Only you unfold a row, open a note or use the +: a client's click does nothing.
 Drag a row up to place it: placed ones come first under their heading, in your order, above a thin line;
-the rest follow, most recently used first. An area is placed among the areas. Esc puts a drag back. The
+the rest follow by priority, then due date (below), then the most recently used. An area is placed among the areas. Esc puts a drag back. The
 order and the open times are kept in `~/.ottospace/projects.json`, never in your notes.
 
 A project's (or area's) note may say more of it in front matter, lines between `---` at its top:
@@ -2136,7 +2136,7 @@ links:
 ```
 
 The icon takes the folder's place, `P1` and the due date are on the row (`due Fri`, amber within the week, `3d late`
-in red). Under those you placed, rows go by priority, then due date, then use; one with either is never Quiet. Links
+in red). With open tasks, a date over a week off is in the row's hover alone. A project with either is never Quiet. Links
 are the first rows of the unfolded project (⇧ opens below; dimmed: nothing is there), at most 20. The row's hover says
 which value could not be read; other keys are yours. ottospace only reads them: edit the note to change one.
 

@@ -3,11 +3,12 @@
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::ics::{civil, days_from_civil};
+use crate::calendar::reply::date_day;
+use crate::calendar::{month_name, weekday_name};
+use crate::ics::civil;
 
-/// The most links of a project kept, and the longest one, in characters.
+/// The most links of a project kept.
 const MAX_LINKS: usize = 20;
-const MAX_LINK: usize = 500;
 
 /// What a project's note says of it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -51,19 +52,28 @@ pub enum Near {
     Later,
 }
 
-/// `text`'s front matter: the lines between a first line `---` and the next one.
+/// `text`'s front matter: the lines between a first line `---` and the next one. Not closed: none, its `---` is a rule.
 pub fn read(text: &str) -> Front {
     let mut lines = text.lines().map(str::trim_end);
-    if lines.next() != Some("---") {
+    let opened = lines.next() == Some("---");
+    let mut block: Vec<&str> = Vec::new();
+    if !opened
+        || !lines.any(|line| {
+            line == "---" || {
+                block.push(line);
+                false
+            }
+        })
+    {
         return Front::default();
     }
-    let block: Vec<&str> = lines.by_ref().take_while(|line| *line != "---").collect();
     let mut front = Front::default();
     for (at, line) in block.iter().enumerate() {
         let Some((key, value)) = line.split_once(':') else { continue };
         let value = scalar(value);
         // A key with no value yet is no mistake.
-        let mut bad = |key, read: bool| (!read && !value.is_empty()).then(|| front.unread.push(key));
+        let mut bad =
+            |key, read: bool| (!read && (!value.is_empty() || key == "links")).then(|| front.unread.push(key));
         match key {
             "icon" => {
                 front.icon = icon(value);
@@ -74,17 +84,22 @@ pub fn read(text: &str) -> Front {
                 bad("priority", front.priority.is_some());
             }
             "due" => {
-                front.due = date(value);
+                front.due = date_day(value);
                 bad("due", front.due.is_some());
             }
             "links" => {
                 let own = match value.strip_prefix('[').map(|list| list.strip_suffix(']').unwrap_or(list)) {
-                    Some(list) => list.split(',').collect(),
+                    Some(list) => items(list),
                     None => vec![value],
                 };
                 let under = block[at + 1..].iter().map(|line| line.trim_start());
-                let under = under.map_while(|line| line.strip_prefix("- ").or(line.is_empty().then_some("")));
-                front.links = own.into_iter().chain(under).filter_map(link).take(MAX_LINKS).collect();
+                // An empty item, a comment and a blank line end no list.
+                let blank = |line: &str| (line.is_empty() || line == "-" || line.starts_with('#')).then_some("");
+                let under = under.map_while(|line| line.strip_prefix("- ").or(blank(line)));
+                let texts = own.into_iter().chain(under).map(scalar).filter(|text| !text.is_empty());
+                let links: Vec<_> = texts.take(MAX_LINKS).map(link).collect();
+                bad("links", links.iter().all(Option::is_some));
+                front.links = links.into_iter().flatten().collect();
             }
             _ => {}
         }
@@ -104,29 +119,29 @@ fn scalar(value: &str) -> &str {
     value[..end.unwrap_or(value.len())].trim_end()
 }
 
+/// `a, "b,c"` of a list on one line: its items, a comma in quotes one's own.
+fn items(list: &str) -> Vec<&str> {
+    let mut quote = None;
+    let comma = |c: char| {
+        match quote {
+            Some(open) if c == open => quote = None,
+            None if c == '"' || c == '\'' => quote = Some(c),
+            _ => {}
+        }
+        c == ',' && quote.is_none()
+    };
+    list.split(comma).collect()
+}
+
 fn icon(value: &str) -> Option<String> {
     let mut all = value.graphemes(true);
     let one = all.next().filter(|one| !one.chars().any(|c| c.is_control() || c.is_whitespace()))?;
     all.next().is_none().then(|| one.to_string())
 }
 
-/// `2027-01-15`, a day there is.
-fn date(value: &str) -> Option<i64> {
-    let parts: Vec<&str> = value.split('-').collect();
-    let [y, m, d] = parts[..] else { return None };
-    if [y, m, d].iter().any(|part| !part.chars().all(|c| c.is_ascii_digit()))
-        || (y.len(), m.len(), d.len()) != (4, 2, 2)
-    {
-        return None;
-    }
-    let day = (y.parse().ok()?, m.parse().ok()?, d.parse().ok()?);
-    let days = days_from_civil(day.0, day.1, day.2);
-    (civil(days) == day).then_some(days)
-}
-
 fn link(value: &str) -> Option<NoteLink> {
-    let text: String = scalar(value).chars().filter(|c| !c.is_control()).collect();
-    if text.is_empty() || text.chars().count() > MAX_LINK {
+    let text: String = value.chars().filter(|c| !c.is_control()).collect();
+    if text.is_empty() || text.len() > crate::links::MAX_LINK {
         return None;
     }
     let place = match crate::links::target(&text, None) {
@@ -138,24 +153,21 @@ fn link(value: &str) -> Option<NoteLink> {
 
 /// What a row says of a project due on day `due`, `today` in days since 1970 too: `due Fri` within the week.
 pub fn due_says(due: i64, today: i64) -> (String, Near) {
-    let (year, _, _) = civil(due);
-    let full = due_day(due);
-    let weekday = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][due.rem_euclid(7) as usize];
+    let (year, month, day) = civil(due);
     match due - today {
         left @ ..0 => (format!("{}d late", -left), Near::Past),
         0 => ("due today".into(), Near::Week),
-        1..=6 => (format!("due {weekday}"), Near::Week),
+        1..=6 => (format!("due {}", weekday_name(due)), Near::Week),
         // Short, beside a title: `15 Jun`, `Jan 2027`.
-        _ if year == civil(today).0 => (full.rsplit_once(' ').map_or(full.clone(), |(day, _)| day.into()), Near::Later),
-        _ => (full.split_once(' ').map_or(full.clone(), |(_, month)| month.into()), Near::Later),
+        _ if year == civil(today).0 => (format!("{day} {}", month_name(month)), Near::Later),
+        _ => (format!("{} {year}", month_name(month)), Near::Later),
     }
 }
 
 /// `15 Jan 2027`.
 pub fn due_day(due: i64) -> String {
     let (year, month, day) = civil(due);
-    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    format!("{day} {} {year}", months[(month - 1).clamp(0, 11) as usize])
+    format!("{day} {} {year}", month_name(month))
 }
 
 impl NoteLink {
@@ -174,6 +186,7 @@ impl NoteLink {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ics::days_from_civil;
 
     #[test]
     fn a_notes_front_matter_is_read_and_what_cannot_be_is_said() {
@@ -199,6 +212,13 @@ mod tests {
         assert_eq!(bad, Front { unread: vec!["icon", "priority", "due"], ..Front::default() });
         assert_eq!(read("---\nicon:\ndue: # later\n---\n"), Front::default());
         assert_eq!(read("# A\n---\npriority: 1\n---\n"), Front::default());
+        assert_eq!(read("---\n# A rule first\npriority: 1\n"), Front::default(), "not closed");
+        assert_eq!(read("---\npriority: P2\n---\n").priority, Some(2));
+        // A comment or an item not typed yet ends no list; a comma in quotes splits none; one too long is said.
+        assert_eq!(texts("---\nlinks:\n  # code\n  - ~/a\n  -\n\n  - ~/b\n---\n"), ["~/a", "~/b"]);
+        assert_eq!(texts("---\nlinks: [\"https://example.com/a,b\", ~/c]\n---\n"), ["https://example.com/a,b", "~/c"]);
+        let long = read(&format!("---\nlinks:\n  - ~/a\n  - {}\n---\n", "a".repeat(3_000)));
+        assert_eq!((long.links.len(), long.unread), (1, vec!["links"]));
     }
 
     #[test]

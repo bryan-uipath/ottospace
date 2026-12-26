@@ -233,8 +233,10 @@ impl Projects {
         let mut rest: Vec<&Project> = listed.iter().filter(|p| !self.placed.contains(&p.path)).collect();
         let recent = |p: &Project| self.recent(p);
         let first = |p: &Project| (p.front.priority.unwrap_or(u8::MAX), p.front.due.unwrap_or(i64::MAX));
-        rest.sort_by(|a, b| recent(b).cmp(&recent(a)).then_with(|| a.title.cmp(&b.title)).then(a.path.cmp(&b.path)));
-        rest.sort_by_key(|p| first(p));
+        rest.sort_by(|a, b| {
+            let used = recent(b).cmp(&recent(a));
+            first(a).cmp(&first(b)).then(used).then_with(|| a.title.cmp(&b.title)).then_with(|| a.path.cmp(&b.path))
+        });
         placed.chain(rest).collect()
     }
 
@@ -744,21 +746,16 @@ impl crate::model::Model {
         Some((path.to_string(), top.path.clone()))
     }
 
-    /// Link `at` of the project at `path`: a listed repository as its row's click, another folder's terminal, a
+    /// Link `at` of the project at `path`: a listed checkout as its row's click, another folder's terminal, a
     /// file's viewer, a page's pane. One whose place is gone says so.
     pub(crate) fn project_link(&mut self, path: &str, at: usize, axis: crate::Axis, effects: &mut Vec<crate::Effect>) {
         let Some(link) = self.projects.entry(path).and_then(|p| p.front.links.get(at)) else { return };
         match link.place.clone() {
-            To::Web(url) => self.link_open(url, None, false, effects),
-            To::Folder(path) if self.repos.iter().any(|repo| repo.path == path) => {
-                self.act(crate::Action::RepoClick { path, axis }, effects)
-            }
+            To::Web(url) => self.link_open(url, None, false, axis, effects),
+            To::Folder(path) if self.repo_listed(&path) => self.act(crate::Action::RepoClick { path, axis }, effects),
             To::Folder(path) => {
-                self.leave(effects);
                 self.open_terminal_at(axis, Some(path), effects);
             }
-            // One the viewer would refuse is no use.
-            To::File(path) if !crate::viewer::sound(&path) => {}
             To::File(path) => self.open_file(path, axis, None, false, None, false, effects),
             To::Gone => effects.push(crate::Effect::Notice { text: "Nothing is there: change it in the note".into() }),
         }

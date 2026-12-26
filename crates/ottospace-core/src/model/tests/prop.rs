@@ -6905,6 +6905,11 @@ impl Run {
             Action::ListChoose { .. } => m.rail_focus.is_none() && m.selected_mark().is_some(),
             _ => matches!(action, Action::MarkGo { .. }),
         };
+        // A project's link, by a click or ↵ on its row.
+        let to_link = match &action {
+            Action::ListChoose { .. } => matches!(m.list_row(), Some(crate::list::ListRow::ProjectLink(..))),
+            _ => matches!(action, Action::ProjectLink { .. }),
+        };
         let drafts: Vec<(Subject, String)> =
             m.chats.iter().map(|chat| (chat.subject.clone(), chat.draft.text().to_string())).collect();
         let editing_before = m.editing.clone();
@@ -8311,7 +8316,7 @@ impl Run {
                 )
             )
         };
-        let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. }) || to_mark;
+        let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. }) || to_mark || to_link;
         let link = user && (opens(Some(&action)) || opens(menu_chose.as_ref()) || picked);
         // Or a task's agent's `web_open`, on the socket. Or an `OpenPage` (an agent's HTML file), by anyone.
         let link = link || (origin == Origin::Socket && matches!(action, Action::WebOpen { .. }));

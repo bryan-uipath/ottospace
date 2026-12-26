@@ -353,7 +353,7 @@ impl Model {
             }
             Act::Open { n, browser } => {
                 if let Some(url) = self.brief_link(id, n) {
-                    self.link_open(url, None, browser, effects);
+                    self.link_open(url, None, browser, crate::Axis::Right, effects);
                 }
             }
             Act::Take(which) => self.suggestion_take(id, which),

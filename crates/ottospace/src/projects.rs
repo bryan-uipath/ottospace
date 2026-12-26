@@ -517,21 +517,24 @@ impl Workspace {
         self.virtual_row(Some(listed), Some(Mark::Project(at)), crate::ROW, cx, move |this, cx| {
             let path = project.path.clone();
             let dragged = DraggedItem { item: ReorderItem::Project { path: path.clone() }, place: 0 };
-            // What needs the user, else a due date that is near or past, what is open, any due date, how long ago
-            // it was used.
-            let due = project.front.due.map(|due| note_front::due_says(due, today()));
-            let near = due.as_ref().filter(|(_, near)| *near != Near::Later);
+            // What needs the user, and a due date near or past; else what is open, any due date, how long ago it
+            // was used.
+            let due = project.front.due.map(|due| note_front::due_says(due, crate::local_days(now_ms())));
+            let near = due.as_ref().filter(|(_, near)| *near != Near::Later).map(|(says, near)| {
+                let color = if *near == Near::Past { theme::ERROR } else { theme::NEEDS_YOU };
+                row_meta(says.clone()).text_color(rgb(color))
+            });
+            // Both beside the title leave no room for `P1`.
+            let priority = project.front.priority.filter(|_| needs == 0 || near.is_none());
             let meta = match (needs, tasks) {
-                (0, _) if let Some((says, near)) = near => {
-                    let color = if *near == Near::Past { theme::ERROR } else { theme::NEEDS_YOU };
-                    row_meta(says.clone()).text_color(rgb(color))
-                }
-                (0, 0) if let Some((says, _)) = &due => row_meta(says.clone()),
-                (0, 0) => row_meta(ottospace_core::tasks::age(this.model.projects.recent(&project), now_ms())),
-                (0, open) => row_meta(format!("{open} open")),
+                (0, _) if near.is_some() => None,
+                (0, 0) if let Some((says, _)) = &due => Some(row_meta(says.clone())),
+                (0, 0) => Some(row_meta(ottospace_core::tasks::age(this.model.projects.recent(&project), now_ms()))),
+                (0, open) => Some(row_meta(format!("{open} open"))),
                 (needs, _) => {
                     let color = theme::task(State::NeedsYou);
-                    row_meta(format!("{needs} need{} you", if needs == 1 { "s" } else { "" })).text_color(rgb(color))
+                    let says = format!("{needs} need{} you", if needs == 1 { "s" } else { "" });
+                    Some(row_meta(says).text_color(rgb(color)))
                 }
             };
             let fold = div().flex_none().w(px(10.)).flex().items_center();
@@ -571,13 +574,9 @@ impl Workspace {
                 .child(fold)
                 .child(icon)
                 .child(cut_text(project.title.clone()).flex_1())
-                .children(
-                    project
-                        .front
-                        .priority
-                        .map(|priority| row_meta(format!("P{priority}")).group_hover("project-row", |s| s.invisible())),
-                )
-                .child(meta.group_hover("project-row", |s| s.invisible()))
+                .children(priority.map(|p| row_meta(format!("P{p}")).group_hover("project-row", |s| s.invisible())))
+                .children(near.map(|near| near.group_hover("project-row", |s| s.invisible())))
+                .children(meta.map(|meta| meta.group_hover("project-row", |s| s.invisible())))
                 .child(hovered)
                 .on_mouse_down(
                     gpui::MouseButton::Right,
@@ -673,12 +672,6 @@ impl Workspace {
         let folded: Vec<Group> = folded.collect();
         serde_json::json!({ "on": on, "folded": folded, "trouble": self.projects.trouble.is_some(), "rows": rows })
     }
-}
-
-/// Today, in days since 1970 where the user is.
-fn today() -> i64 {
-    let now = now_ms();
-    ((now / 1_000) as i64 + crate::calendar::zone_offset(now)).div_euclid(86_400)
 }
 
 /// Whether a row unfolds, as `Model::project_unfolds`, by its counts: asked for every row each frame.
@@ -868,8 +861,12 @@ fn project(path: &Path, any: bool) -> Option<Project> {
         return None;
     };
     let page = note.as_deref().filter(|note| note.to_str().and_then(projects::md_stem).is_some());
-    let text = page.and_then(|note| crate::collect::read_plain(note, MAX_NOTE_BYTES));
-    let text = text.map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    // Its start alone: a long log keeps its title and front matter.
+    let text = page.and_then(|note| {
+        let mut text = Vec::new();
+        crate::collect::open_plain(note)?.0.take(MAX_NOTE_BYTES).read_to_end(&mut text).ok()?;
+        Some(String::from_utf8_lossy(&text).into_owned())
+    });
     // A resource's is its own: it says nothing of a project.
     let front = text.as_deref().filter(|_| !any).map(note_front::read).unwrap_or_default();
     let front = note.as_deref().and_then(Path::parent).map_or(Front::default(), |dir| placed(front, dir));
@@ -886,14 +883,12 @@ fn project(path: &Path, any: bool) -> Option<Project> {
 fn placed(mut front: Front, dir: &Path) -> Front {
     for link in front.links.iter_mut().filter(|link| link.place == To::Gone) {
         let path = dir.join(ottospace_core::settings::expand_home(&link.text, &config::user_home()));
-        // Its `..`s resolved: a repository is known by its plain path.
-        let real = path.components().any(|part| part.as_os_str() == "..").then(|| path.canonicalize().ok()).flatten();
-        let path = real.unwrap_or(path);
-        let Some(text) = path.to_str().map(|path| path.trim_end_matches('/').to_string()) else { continue };
-        link.place = match fs::metadata(&path) {
-            Ok(meta) if meta.is_dir() => To::Folder(text),
-            Ok(meta) if meta.is_file() => To::File(text),
-            _ => To::Gone,
+        // Its real path, as Repos and a viewer know it.
+        let Ok(path) = path.canonicalize() else { continue };
+        let Some(text) = path.to_str().map(str::to_string) else { continue };
+        link.place = match path.is_dir() {
+            true => To::Folder(text),
+            false => To::File(text),
         };
     }
     front
