@@ -167,7 +167,7 @@ impl Workspace {
                             .is_some_and(|s| s.id == ask && Some(s.step) == self.ask.step_drawn) =>
                 {
                     // Shown in ottospace: it comes forward, as the user asked from wherever they are.
-                    if act == SlipAct::Offer(ottospace_core::model::ask_bar::Offer::Open) && !test_run() {
+                    if act == SlipAct::Offer(ottospace_core::model::ask_bar::Offer::Open) && !crate::ask_panel::test_run() {
                         cx.activate(true);
                     }
                     if act == SlipAct::Reply {
