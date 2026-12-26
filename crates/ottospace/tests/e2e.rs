@@ -24653,15 +24653,29 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     review("the map again", &|r| r["page"] == "map");
     press("side-rail:city-expand");
     review("the city alone", &|r| r["page"] == "city" && r["open"].is_null());
-    // Its layers, over it: the last but one takes the commits away, for every city.
+    // Its layers, over it: the fourth takes the commits away, for every city.
     press("city:layers:rail");
     let items = |o: &Otto| o.call(json!({"cmd": "state"}))["row_menu"]["items"].as_array().map(Vec::len);
-    otto.wait_for("the layers", |o| (items(o) == Some(5)).then_some(()));
+    otto.wait_for("the layers", |o| (items(o) == Some(10)).then_some(()));
     press("row-menu:3");
     otto.wait_for("the menu closed, no commits", |o| {
         (items(o).is_none() && o.call(json!({"cmd": "state"}))["city"]["ranges"].is_null()).then_some(())
     });
+    // The files the change leaves alone as outlines; then the change itself not shown, its files listed still.
+    let changed = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["changes"]["spots"].as_array().map_or(0, Vec::len);
+    otto.wait_for("the change lit", |o| (changed(o) > 0).then_some(()));
+    for row in ["row-menu:9", "row-menu:5"] {
+        press("city:layers:rail");
+        otto.wait_for("the layers again", |o| (items(o) == Some(10)).then_some(()));
+        press(row);
+    }
+    otto.wait_for("no change over the city", |o| (items(o).is_none() && changed(o) == 0).then_some(()));
+    press("city:layers:rail");
+    otto.wait_for("the changes' own rows gone", |o| (items(o) == Some(6)).then_some(()));
+    press("row-menu:5");
+    otto.wait_for("the change lit again", |o| (changed(o) > 0).then_some(()));
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
+    assert_eq!((&saved["city_changes"], &saved["city_unchanged"]), (&json!(true), &json!("outlines")));
     assert_eq!((&saved["rail_tree"], &saved["rail_city"]), (&json!(true), &json!(true)));
     assert_eq!(saved["city_commits"], false);
     git(&web, &["add", "-A"]);
@@ -33573,7 +33587,7 @@ fn a_citys_commits_stand_behind_it_and_its_layers_menu_hides_them() {
     let (x, y) = (b[0] + b[2] * 0.85, b[1] + b[3] * 0.26);
     otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y, "as": "user"}));
     otto.wait_for("a bar named", |o| Some(city(o)["ranges"]["hovered"].clone()).filter(|h| !h.is_null()));
-    // The menu is the user's; its last row but one turns them off, and is saved.
+    // The menu is the user's; its fourth row turns them off, and is saved.
     let button = otto.control("city:layers:tab");
     let press = |user: bool| {
         for action in ["down", "up"] {
@@ -33587,8 +33601,8 @@ fn a_citys_commits_stand_behind_it_and_its_layers_menu_hides_them() {
         otto.call(json!({"cmd": "state"}))["row_menu"].clone()
     };
     assert_eq!(press(false), Value::Null, "a client's click opens no menu");
-    assert_eq!(press(true)["items"].as_array().map(Vec::len), Some(5));
-    otto.call(json!({"cmd": "key", "keys": "up up", "as": "user"}));
+    assert_eq!(press(true)["items"].as_array().map(Vec::len), Some(10));
+    otto.call(json!({"cmd": "key", "keys": "up up up up up up up", "as": "user"}));
     otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
     otto.wait_for("no commits", |o| Some(city(o)).filter(|c| c["ranges"].is_null() && !c["picture"].is_null()));
     let saved = std::fs::read_to_string(home.join("settings.json")).unwrap();

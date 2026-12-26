@@ -1492,7 +1492,8 @@ impl Model {
     /// review list of `dir` on its tab has its cursor on.
     fn city_changes<'a>(&'a self, at: At, dir: &str) -> (&'a [crate::review::File], Option<&'a str>) {
         let Some(change) = self.changes.get(dir) else { return (&[], None) };
-        let changes = change.files();
+        // Not shown, a click on its file still opens its diff (`city_changed`).
+        let changes = if self.city_layers.changes { change.files() } else { &[] };
         let cursor = self.review_list_on(dir, self.tab_at(at)).and_then(|p| match &self.reviews.get(&p)?.selected {
             Some(crate::review::Pick::File(path)) => Some(path.as_str()),
             _ => None,

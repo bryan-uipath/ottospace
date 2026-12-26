@@ -6119,7 +6119,8 @@ pub enum Effect {
         app: String,
         level: crate::agent_mode::Level,
     },
-    /// The user's pick of a city's layers: write `city_layer`, `city_commits` and `city_prs` in the settings file.
+    /// The user's pick of a city's layers: write them in the settings file (`city_layer`, `city_commits`,
+    /// `city_prs`, `city_changes`, `city_unchanged`).
     SaveCityLayers {
         layers: crate::city_layers::Layers,
     },
