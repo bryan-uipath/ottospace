@@ -2080,6 +2080,45 @@ fn a_task_is_renamed_in_its_row_from_its_right_click() {
     assert_eq!(menu(&otto)["items"][1]["label"], "✓ P1 · urgent");
 }
 
+/// A task filed for later is cancelled from its header, and from its row's right click; Undo brings it back.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_waiting_task_is_cancelled_from_its_header_and_its_right_click() {
+    let otto = Otto::launch("task-cancel");
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "a made-up task for later"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let dismissed = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][0]["dismissed"] == true;
+    // The list closes as its task opens, or comes back open by Undo.
+    let list = |o: &Otto| {
+        if o.call(json!({"cmd": "state"}))["state"]["sidebar"] != "tasks" {
+            o.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        }
+    };
+    let undo = |o: &Otto| {
+        list(o);
+        assert_eq!(o.drawn()["tasks_bar"]["undo"], "Cancelled");
+        o.user_click(at(o.control("task-undo"), 0.5, 0.5));
+        assert!(!dismissed(o));
+    };
+    otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+    let cancel = otto.wait_for("the header's Cancel", |o| o.control_opt("talk:talk-cancel"));
+    otto.user_click(at(cancel, 0.5, 0.5));
+    otto.wait_for("the task gone", |o| dismissed(o).then_some(()));
+    undo(&otto);
+    list(&otto);
+    let p = at(otto.control("task:1"), 0.5, 0.3);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    let menu = otto.drawn()["row_menu"].clone();
+    let item = menu["items"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(item["item"], "cancel_task", "{menu}");
+    otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
+    assert!(dismissed(&otto));
+    undo(&otto);
+}
+
 /// Task 649: its conversation open and typed in, as a click on its row leaves it, Rename did nothing.
 /// The name is typed in the row, and ↵ gives the conversation the keyboard back.
 #[test]
@@ -38196,10 +38235,25 @@ done
     otto.wait_for("Design closed", |o| design(o).is_null().then_some(()));
     assert_eq!(commits().len(), 2, "nothing more kept");
 
-    // The top bar's 💬, as on any window: the new-task box's pill, the app's file and the part in its brief.
+    // The top bar's 💬, as on any window: on an app it is Design, about the part.
     otto.user_click(at(otto.control("top:comment"), 0.5, 0.5));
     input(json!({"at": button}));
     outlined("the button in the page, Design off", "AXTextField");
+    assert_eq!(input(json!({"click": "left"}))["mode"], "mark");
+    settled("Design again, its draft as it was", 1);
+    assert_eq!(design(&otto)["about"], true);
+    otto.user_key("escape");
+    otto.wait_for("Design closed again", |o| design(o).is_null().then_some(()));
+
+    // Begun by the new-task box's own 💬, it stays that task's: the app's file and the part in its brief.
+    otto.user_key("cmd-n");
+    let box_comment = otto.wait_for("the box's 💬", |o| {
+        o.call(json!({"cmd": "state"}))["compose_rects"].get("compose-comment").filter(|r| !r.is_null()).cloned()
+    });
+    otto.user_click(at(rect(&box_comment), 0.5, 0.5));
+    otto.wait_for("comment mode", |o| (!o.call(json!({"cmd": "state"}))["state"]["comment"].is_null()).then_some(()));
+    input(json!({"at": button}));
+    outlined("the button in the page, the box open", "AXTextField");
     assert_eq!(input(json!({"click": "left"}))["mode"], "compose");
     otto.user_key("f i x");
     otto.user_key("enter");

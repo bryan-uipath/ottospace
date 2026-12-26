@@ -1638,7 +1638,7 @@
     const s = h.status;
     row.appendChild(icon(s.act || STATION_ICON[s.icon] || "tool", "sic" + (s.tone === "wait" ? " wait" : s.tone === "idle" ? " idle" : "")));
     if (s.time) row.appendChild(el("span", null, s.time));
-    for (const c of h.controls) if (c.id === "talk-snooze" || c.id === "talk-done") row.appendChild(act(c));
+    for (const c of h.controls) if (["talk-snooze", "talk-cancel", "talk-done"].includes(c.id)) row.appendChild(act(c));
     const open = headCtl(el("span", "ib", "⌄"), "dial"); open.title = "Open the readout · ⌘⇧A";
     row.appendChild(open);
     const bar = ctxBar(h);

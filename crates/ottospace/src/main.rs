@@ -9843,7 +9843,7 @@ impl Workspace {
     }
 
     /// A click on a button of a task's row, by the button's name: `task-snooze` (its menu), `task-dismiss`
-    /// (Done) or `task-clear` (a done task's, as Done). Each offers to be undone.
+    /// (Done, or Cancel on one never started) or `task-clear` (a done task's, as Done). Each offers to be undone.
     pub(crate) fn click_row_button(&mut self, button: &str, id: TaskId, window: &Window, cx: &mut Context<Self>) {
         let action = match button {
             // Its menu of times (1 hour, tomorrow), which count from now.
@@ -10144,6 +10144,9 @@ impl Workspace {
         let actions = words::words("task-row", selected || snoozing).top(px(3.5)).right(px(room)).children(
             row.group.row_actions().iter().map(|action| match action {
                 RowAction::Snooze => button("task-snooze", "Snooze ▾", "For a time · S: 1 hour"),
+                RowAction::Dismiss if self.model.cancels(id) => {
+                    button("task-dismiss", "Cancel", "Off the list, never started · X")
+                }
                 RowAction::Dismiss => button("task-dismiss", "Done", "Out of the inbox · X"),
                 RowAction::Clear => button("task-clear", "Clear", "Off the list · X"),
             }),
@@ -12014,7 +12017,7 @@ impl Workspace {
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
         };
         // Comment mode: lit while on.
-        let tip = "Comment on any window: pick a block, file a task";
+        let tip = "Comment on any window: file a task, or change an app of yours";
         let lit = self.model.comment.is_some();
         let comment = button("top-comment".into(), "icons/comment.svg", "comment".into(), tip, None, lit).on_click(
             cx.listener(|this, _, window, cx| {
