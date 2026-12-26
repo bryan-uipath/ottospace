@@ -389,6 +389,17 @@ mod tests {
         assert!(m.apart(pane, ALICE).is_ok() && m.pane_reads(pane, ALICE).is_ok());
     }
 
+    /// The file a program in bob's terminal waits for (`ottospace edit --wait`) is his, as the terminal is.
+    #[test]
+    fn a_file_a_members_program_waits_for_is_its_own() {
+        let (mut m, _) = at_work();
+        let terminal = socket(&mut m, Action::TerminalOpen { task: 2 });
+        let (path, program) = ("/w/.git/COMMIT_EDITMSG".to_string(), Some("git".to_string()));
+        let wait = super::super::program_edit::Step::Ask { ticket: 1, terminal, path, program };
+        let pane = socket(&mut m, Action::ProgramEdit { wait });
+        assert!(m.apart(pane, ALICE).is_err() && m.apart(pane, BOB).is_ok());
+    }
+
     /// A `claude` bob runs in his own terminal is no task's, and in the call's checkout: alice searches none of it.
     #[test]
     fn a_session_in_anothers_pane_is_not_searched() {

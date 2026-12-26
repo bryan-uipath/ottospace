@@ -1381,6 +1381,7 @@ pub fn apart(request: &Request, caller: Caller, model: &Model) -> Result<(), Str
         | Request::WebEval { pane, .. }
         | Request::WebWait { pane, .. }
         | Request::TerminalType { pane, .. }
+        | Request::EditWait { pane, .. }
         | Request::CityFocus { pane, .. } => model.apart(*pane, caller),
         // None named: the caller's own.
         Request::Workspace { pane }
