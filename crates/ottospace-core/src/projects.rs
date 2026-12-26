@@ -793,21 +793,27 @@ impl crate::model::Model {
             return;
         }
         self.act(open, effects);
-        if self.compose_choices().is_some_and(|choices| choices.project.is_none()) {
-            // As its picker spells it: a task's `Atlas` stands for the folder `atlas`.
-            let name = crate::focus::project_name(path).to_lowercase();
-            let mut names = self.project_names().into_iter().map(|row| row.name);
-            self.compose_pick('#', names.find(|listed| listed.to_lowercase() == name));
-            if let Some(repo) = self.project_repo(path).filter(|_| !self.compose_place_said()) {
-                self.compose_pick('>', Some(repo));
+        let Some(choices) = self.compose_choices() else { return };
+        // As its picker spells it: a task's `Atlas` stands for the folder `atlas`.
+        let name = crate::focus::project_name(path).to_lowercase();
+        match choices.project {
+            None => {
+                let mut names = self.project_names().into_iter().map(|row| row.name);
+                self.compose_pick('#', names.find(|listed| listed.to_lowercase() == name));
             }
+            // Another project's line is not placed by this one's links.
+            Some(kept) if kept.to_lowercase() != name => return,
+            Some(_) => {}
+        }
+        if let Some(repo) = self.project_repo(path).filter(|_| !self.compose_place_said()) {
+            self.compose_pick('>', Some(repo));
         }
     }
 
-    /// The name of the first repository or worktree in Repos that the project at `path` links.
+    /// The first repository or worktree in Repos that the project at `path` links, as the box picks it.
     fn project_repo(&self, path: &str) -> Option<String> {
         self.projects.entry(path)?.front.links.iter().find_map(|link| match &link.place {
-            To::Folder(path) => self.repo_name(path),
+            To::Folder(path) if self.repo_listed(path) => Some(self.place_key(path)),
             _ => None,
         })
     }
@@ -1615,12 +1621,48 @@ mod tests {
         assert_eq!(plus(&mut m, "app").as_deref(), Some("web"));
         assert_eq!(plus(&mut new(), "bare"), None);
         // A line kept in the box that says where keeps its place: a repository, or none.
-        for (name, kept) in [(Some("api".to_string()), Some("api")), (None, None)] {
+        for kept in [Some("api"), None] {
             let mut m = new();
             m.update(Action::OpenCompose { text: "fix zoom".into() });
-            m.update(Action::ComposePick { mark: '>', name });
+            m.update(Action::ComposePick { mark: '>', name: kept.map(String::from) });
             m.put_compose_aside();
             assert_eq!(plus(&mut m, "app").as_deref(), kept);
+        }
+        // Its words stay as typed: `>out` names no repository, `#bare` is another project's.
+        let lines =
+            [("log to >out here", None), ("fix >api", Some("api")), ("fix #bare", None), ("fix #app", Some("web"))];
+        for (line, place) in lines {
+            let mut m = new();
+            m.update(Action::OpenCompose { text: line.into() });
+            m.put_compose_aside();
+            assert_eq!((plus(&mut m, "app").as_deref(), m.compose_line().map(String::as_str)), (place, Some(line)));
+        }
+    }
+
+    #[test]
+    fn a_projects_linked_checkout_is_picked_by_its_path_when_its_name_is_not_its_own() {
+        use crate::model::{Action, Model};
+        use crate::note_front::NoteLink;
+        let repo = |path: &str, worktrees: Vec<crate::repos::Worktree>| crate::repos::Repo {
+            path: path.into(),
+            name: "app".into(),
+            branch: None,
+            worktrees,
+        };
+        let tree =
+            crate::repos::Worktree { path: "/trees/fix".into(), name: "fix".into(), branch: None, locked: false };
+        for root in [None, Some("/trees".to_string())] {
+            for linked in ["/oss/app", "/trees/fix"] {
+                let mut m = Model::default();
+                m.repo_dirs.worktrees = root.clone();
+                m.repos = vec![repo("/work/app", vec![]), repo("/oss/app", vec![tree.clone()])];
+                let mut app = project("/n/projects/atlas", "Atlas", 1);
+                app.front.links = vec![NoteLink { text: "~/a".into(), place: To::Folder(linked.into()) }];
+                let set = Action::SetProjects { on: true, listed: vec![app], areas: vec![], ideas: None };
+                m.update(set.sent_by(crate::Origin::System));
+                m.update(Action::ProjectNewTask { path: "/n/projects/atlas".into() });
+                assert_eq!(m.compose_draft().and_then(|draft| draft.repo).as_deref(), Some(linked));
+            }
         }
     }
 
