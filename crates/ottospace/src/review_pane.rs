@@ -18,9 +18,9 @@ use crate::look::rgb;
 
 /// How long git may take over a change, and how much of what it says is read.
 const DIFF_TIME: Duration = Duration::from_secs(10);
+const DIFF_BYTES: u64 = 8 << 20;
 /// How long git may take to count each file's commits: past it, the change shows without them.
 const COMMITS_TIME: Duration = Duration::from_secs(1);
-const DIFF_BYTES: u64 = 8 << 20;
 /// One row, in points.
 const ROW: f32 = 22.;
 

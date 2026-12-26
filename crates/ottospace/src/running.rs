@@ -204,10 +204,13 @@ mod tests {
         // As a parallel test's child does: forked while the lock is held, it has the open file until it execs.
         let child = std::cell::Cell::new(0);
         let live = |pid| {
-            // SAFETY: the child only waits for its kill.
+            // SAFETY: the child only waits for its kill, and ends by itself if this run was killed first.
             child.set(unsafe { libc::fork() });
-            while child.get() == 0 {
-                unsafe { libc::pause() };
+            if child.get() == 0 {
+                unsafe {
+                    libc::sleep(10);
+                    libc::_exit(0)
+                }
             }
             pid == 10
         };
