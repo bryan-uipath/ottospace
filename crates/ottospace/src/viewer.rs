@@ -2279,6 +2279,7 @@ impl Workspace {
                 let notes = self.row_notes(id);
                 let spare = spare_rows(&self.model, id);
                 let focused = self.model.keyboard_viewer() == Some(id);
+                let vim = self.model.viewer_mode(id).is_some();
                 let insets = self.insets_drawn(id);
                 // Its width not known yet: no line shown unwrapped for a frame.
                 let wraps = self.model.viewer_buffer(id).is_some() && self.model.viewer_columns(id).is_some();
@@ -2386,7 +2387,7 @@ impl Workspace {
                                 )
                             });
                             let beside = (!others.is_empty())
-                                .then(|| others_canvas(others, layout.clone(), focused, motion.clone()));
+                                .then(|| others_canvas(others, layout.clone(), focused, vim, motion.clone()));
                             // Where ⌃N can go.
                             let nexts = this.model.viewer_nexts(id, row.start..row.start + drawn);
                             let under = (!nexts.is_empty()).then(|| under_canvas(nexts, row.start, layout.clone()));
@@ -2578,6 +2579,8 @@ impl Workspace {
         let (m, caret_at, frames) = (view.motion.clone(), view.caret_at.clone(), self.editor_frames.clone());
         let caret =
             self.model.keyboard_viewer() == Some(id) && self.model.viewer(id).is_some_and(|v| v.caret.is_some());
+        // Vim's caret stays without the keyboard: its block, outlined.
+        let away = !caret && self.model.viewer_mode(id).is_some();
         let noted = std::env::var_os("OTTOSPACE_E2E").map(|_| self.marks.clone());
         // The main one of several is told apart: the others have its colour.
         let several = self.model.viewer(id).is_some_and(|v| !v.cursors.is_empty());
@@ -2600,6 +2603,18 @@ impl Workspace {
                 noted.remove(&crate::Mark::ViewerDrawn(id));
                 noted.remove(&crate::Mark::ViewerTrail(id));
                 noted.remove(&crate::Mark::ViewerGlow(id));
+            }
+            if let (true, Some(origin)) = (away, m.origin.get()) {
+                let [width, height] = m.area.get();
+                let clip = Bounds::new(origin, gpui::size(px(width), px(height)));
+                let [x, y] = m.head();
+                let drawn = caret_box(origin, [x, y + shift], 1., m.block.get());
+                window.with_content_mask(Some(gpui::ContentMask { bounds: clip }), |window| {
+                    window.paint_quad(gpui::outline(drawn, rgb(main), gpui::BorderStyle::Solid));
+                });
+                if let Some(noted) = &noted {
+                    noted.borrow_mut().insert(crate::Mark::ViewerDrawn(id), drawn);
+                }
             }
             if let (true, Some(origin)) = (caret, m.origin.get()) {
                 let [width, height] = m.area.get();
@@ -2685,7 +2700,7 @@ impl Workspace {
     }
 
     /// Viewer `id`'s vim mode at its bottom right (`editor.vim`), and the search being typed;
-    /// `over` a foot (a conflict's, the comments'), above it.
+    /// `over` a foot (a conflict's, the comments'), above it. Outlined without the keyboard, as its caret.
     fn vim_foot(&self, id: PaneId, over: bool) -> Option<gpui::Div> {
         let mode = self.model.viewer_mode(id);
         let colour = |mode| match mode {
@@ -2709,7 +2724,11 @@ impl Workspace {
         });
         let foot =
             div().absolute().bottom(px(if over { 44. } else { 4. })).right_3().flex().items_center().gap_2().text_xs();
-        let pill = mode.map(|mode| crate::ui::pill(mode.word(), crate::ui::Pill::Mode(colour(mode))));
+        let kind = match self.model.keyboard_viewer() == Some(id) {
+            true => crate::ui::Pill::Mode,
+            false => crate::ui::Pill::ModeAway,
+        };
+        let pill = mode.map(|mode| crate::ui::pill(mode.word(), kind(colour(mode))));
         Some(foot.children(search).children(several).children(nexts).children(pill))
     }
 
@@ -3563,7 +3582,14 @@ fn paint_visual(visual: &Visual, row: Bounds<Pixels>, layout: &gpui::TextLayout,
 }
 
 /// The cursors beside the main one on a row, with what they select: in the main one's shape, still.
-fn others_canvas(others: Vec<Lit>, layout: gpui::TextLayout, focused: bool, m: Rc<Motion>) -> impl IntoElement {
+/// Without the keyboard, `vim`'s are outlined blocks and others are not drawn.
+fn others_canvas(
+    others: Vec<Lit>,
+    layout: gpui::TextLayout,
+    focused: bool,
+    vim: bool,
+    m: Rc<Motion>,
+) -> impl IntoElement {
     let paint = move |row: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
         let len = layout.len();
         let x = |at: usize| layout.position_for_index(at.min(len)).map(|p| p.x);
@@ -3577,13 +3603,18 @@ fn others_canvas(others: Vec<Lit>, layout: gpui::TextLayout, focused: bool, m: R
                 let lit = Bounds::from_corners(point(from, row.top()), point(to, row.bottom()));
                 window.paint_quad(gpui::fill(lit, rgb(if focused { theme::SELECTION } else { theme::SELECTED })));
             }
-            let Some((head, left)) = lit.caret.and_then(|head| Some((head, x(head)?))).filter(|_| focused) else {
+            let Some((head, left)) = lit.caret.and_then(|head| Some((head, x(head)?))).filter(|_| focused || vim)
+            else {
                 continue;
             };
             let block = lit.block_end.filter(|end| *end > head).and_then(x);
-            let shape = m.shape.get().to();
+            let shape = if focused { m.shape.get().to() } else { 1. };
             let at = [f32::from(left - row.left()), 0.];
             let drawn = caret_box(row.origin, at, shape, block.map_or(BLOCK_W, |to| f32::from(to - left)));
+            if !focused {
+                window.paint_quad(gpui::outline(drawn, rgb(theme::PRIMARY), gpui::BorderStyle::Solid));
+                continue;
+            }
             let ink = gpui::Hsla::from(rgb(theme::PRIMARY)).opacity(if shape == 1. { 0.55 } else { 1. });
             window.paint_quad(gpui::fill(drawn, ink));
         }
