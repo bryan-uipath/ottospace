@@ -104,5 +104,5 @@ At most one effect per agent at a time, the newest: many sub-agents stay readabl
 
 Its widths, opacities, glow and colours are `ottospace_core::beacon`: the app draws from it and the website is
 built with it (`site-src/build.mjs`), so the two stay alike. Per window frame the roofs' dots, then the discs' glows,
-then the discs are painted after every path: a quad between paths splits gpui's batch, and each batch is a pass
+then the discs are painted after every path (but an amber or red context arc, over the glow): a quad between paths splits gpui's batch, and each batch is a pass
 over the whole window.

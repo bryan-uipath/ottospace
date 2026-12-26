@@ -5221,7 +5221,11 @@ fn agents(
                 level => Hsla::from(rgb(theme::level(level))),
             };
             let arc = crate::dial::arc(2., shown, ICON / 2. + 4., 0., used.clamp(0., 1.) * std::f32::consts::TAU);
-            crate::dial::stroke(window, arc, hue);
+            // A warning is over the glow, its colour its own: worth a pass. A calm one is with the lights.
+            match level {
+                ottospace_core::activity::Level::Calm => crate::dial::stroke(window, arc, hue),
+                _ => discs.push(Box::new(move |window, _| crate::dial::stroke(window, arc, hue))),
+            }
         }
         // The task's letters on a disc ringed in its colour.
         let seen = if agent.over { OVER } else { 1. };
