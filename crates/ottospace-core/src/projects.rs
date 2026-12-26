@@ -1521,10 +1521,17 @@ mod tests {
         let c = open(&mut m, "c.md", Axis::Right);
         assert_eq!((drawn(&m), m.shown_of(a)), (2, c));
         assert_eq!((open(&mut m, "a.md", Axis::Right), m.shown_of(c), m.panes.len()), (a, a, 4));
+        // The one focused already: the list gives the keyboard up.
+        m.update(Action::ToggleSection { section: Section::Projects });
+        m.list = Some(1);
+        assert_eq!((open(&mut m, "a.md", Axis::Right), m.list, m.sidebar()), (a, None, None));
         // Below is a split of its own.
         open(&mut m, "b.md", Axis::Down);
         assert_eq!(drawn(&m), 3);
-        assert!(m.pane(terminal).is_some_and(|pane| pane.kind == Kind::Terminal));
+        // An empty pane the user made is filled.
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
+        let empty = m.focused.unwrap();
+        assert_eq!((open(&mut m, "c.md", Axis::Right), drawn(&m)), (empty, 4));
     }
 
     #[test]

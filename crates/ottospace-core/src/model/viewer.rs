@@ -282,14 +282,17 @@ impl Model {
     }
 
     /// A file clicked in Projects: its viewer in the tab on show, gone to; else a tab in the focused pane if
-    /// that shows a file, or in the first that does (`tab_target`); else a split. Below (⇧) is always a split.
+    /// that shows a file, or in the first that does (`tab_target`); else a split. In an empty focused pane, it
+    /// fills it. Below (⇧) is always a split.
     pub(crate) fn open_listed(&mut self, path: String, axis: Axis, effects: &mut Vec<Effect>) {
-        let tab = axis == Axis::Right;
+        // The file takes the keyboard, also one focused already.
+        self.close_overlay_sidebar();
+        let empty = self.focused.and_then(|id| self.pane(id)).is_some_and(|pane| pane.kind == Kind::Empty);
+        let tab = axis == Axis::Right && !empty;
         if let Some(id) = self.focused.filter(|_| tab).and_then(|from| self.viewer_of(&path, from)) {
             return self.focus(id, effects);
         }
-        let file = |id: &PaneId| self.pane(*id).is_some_and(|pane| matches!(pane.kind, Kind::File { .. }));
-        let beside = self.focused.filter(|id| tab && file(id));
+        let beside = self.focused.filter(|id| self.is_file_pane(*id));
         self.open_file(path, axis, beside, false, None, tab, effects);
     }
 

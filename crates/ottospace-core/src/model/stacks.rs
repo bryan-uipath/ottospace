@@ -65,16 +65,18 @@ impl Model {
     /// showing a file or page (an agent's earlier summary). None: it splits.
     pub(crate) fn tab_target(&self, at: usize, named: Option<PaneId>) -> Option<PaneId> {
         let leaves = self.leaves_of(at);
-        // A web pane on a local file (an agent's HTML) too.
-        let file = |url: &str| crate::model::web::file_path(url).is_some();
-        let shows = |id: &PaneId| match self.pane(*id).map(|p| &p.kind) {
-            Some(Kind::File { .. } | Kind::Page { .. }) => true,
-            Some(Kind::Web { url, .. }) => file(url),
-            _ => false,
-        };
         match named.map(|id| self.shown_of(id)) {
             Some(id) => (leaves.contains(&id) && self.asker_reaches(id)).then_some(id),
-            None => leaves.into_iter().find(|id| shows(id) && self.asker_reaches(*id)),
+            None => leaves.into_iter().find(|id| self.is_file_pane(*id) && self.asker_reaches(*id)),
+        }
+    }
+
+    /// Pane `id` shows a file or page; a web pane, one on a local file (an agent's HTML).
+    pub(crate) fn is_file_pane(&self, id: PaneId) -> bool {
+        match self.pane(id).map(|p| &p.kind) {
+            Some(Kind::File { .. } | Kind::Page { .. }) => true,
+            Some(Kind::Web { url, .. }) => crate::model::web::file_path(url).is_some(),
+            _ => false,
         }
     }
 

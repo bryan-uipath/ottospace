@@ -3670,7 +3670,7 @@ pub enum Action {
         path: String,
         axis: Axis,
     },
-    /// Open link `at` of the project at `path` (`note_front`): beside, or below. Only the user's.
+    /// Open link `at` of the project at `path` (`note_front`): beside (a file as `ProjectOpen`'s), or below. Only the user's.
     ProjectLink {
         path: String,
         at: usize,
@@ -22832,11 +22832,21 @@ mod tests {
         let refused =
             m.refusal(&Action::WebOpen { task, url: "https://example.com/".into(), profile: None }, Origin::System);
         assert_eq!(refused, Some(crate::agent_mode::AGENTS_OPEN));
-        // The user in its page: beside it, their keyboard left there.
+        // Off screen: a tab there too, its row marked again.
+        let elsewhere = add_task(&mut m, "away", State::Triaged);
+        m.update(Action::SpaceOpen { space: task_space(elsewhere) });
+        assert!(!m.opened_behind(task));
+        open(&mut m, None);
+        let behind = *webs(&m).last().unwrap();
+        assert!(m.opened_behind(task) && m.shown_of(work) == behind);
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        m.update(Action::ComposeEscape);
+        let work = behind;
+        // The user in its page: beside it, their keyboard left there, and kept for when they are back.
         m.update(Action::Focus { pane: work });
         open(&mut m, None);
         assert_eq!((drawn(&m), m.focused), (before + 1, Some(work)));
-        for _ in 3..OPENED_MOST {
+        for _ in 4..OPENED_MOST {
             open(&mut m, None);
         }
         assert!(m.web_open_check(task, None).is_err_and(|why| why.contains("close one first")));

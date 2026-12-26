@@ -2120,7 +2120,7 @@ Each row has an icon: a folder, or its file's kind; a robot for a project's fold
 open tasks, what needs you first; a folder in it unfolds in place. A lone file opens instead: only one with
 open tasks unfolds, to the file and them. A click on a file opens it
 read-only in a file viewer: a tab of the pane that shows files (the focused one first), else a split beside the
-focused pane; one open already is gone to; ⇧ splits below. A click on a task goes to it. The row's + (while the
+focused pane (an empty one is filled); one open already is gone to; ⇧ splits below. A click on a task goes to it. The row's + (while the
 pointer is on it) is ⌘N with that project picked. A task gets another project, or none, from its own row's
 menu in Tasks: Set project…. Only you unfold a row, open a note or use the +: a client's click does nothing.
 Drag a row up to place it: placed ones come first under their heading, in your order, above a thin line;
@@ -2726,7 +2726,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   without their query; never a header; what each sent, at most 8 KB, only under Develop, until the page goes elsewhere or the grant changes; the agent's CLI asks first), and at See
   `web_wait` waits until a node shows or goes, or with `quiet` (See and act) until the page's requests (`requests`: those whose address holds it) have been in flight none for half a second; a WebSocket or a long poll never keeps it waiting. `web_steps` runs up to 20 of these in one call (click, type, key, wait, read, snapshot, requests), each at its
   own grant, on a node named by role and name as its step runs, once it is there, enabled and not covered; it stops at the first that fails and says which and why, when you stop the turn, or when you lower the pane's grant (the agent's CLI asks first). A task's agent's `web_open` opens its own page in its
-  workspace (on show, a split beside its conversation or the focused pane, the keyboard where it was; else, or if it would take the keyboard, a tab behind, loaded unseen), in a profile `web_profiles` lets agents use (at most 5). Another profile sets the pane Off.
+  workspace (a tab over its last page, unless you are in that; else on show, a split beside its conversation or the focused pane, the keyboard where it was; else, or if it would take the keyboard, a tab behind, loaded unseen), in a profile `web_profiles` lets agents use (at most 5). Another profile sets the pane Off.
   Under Develop (See and act, and the profile's `devtools` for the page: `local`, the default
   profile's, a page on this Mac alone), `web_eval` runs a task's script once in the page, its
   result by value (at most 32 KB); the agent's CLI asks first. It runs only in the document whose address was checked.
