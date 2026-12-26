@@ -144,6 +144,7 @@ commands! {
     SneakMode: "Label the Controls", View, "A short label on each control: type it to click";
     VisualMode: "Select with the Keyboard", View, "Select and copy a terminal's text without the mouse";
     FillDisplay: "Fill the Whole Display", View, "Cover the menu bar and the Dock, or restore the window";
+    Zen: "Zen", View, "The focused pane alone on the whole display, or every pane back";
     ShowKeys: "Keys", View, "Every shortcut, the ones you have not learned first";
     ResetKeyCounts: "Reset Key Counts", View, "Forget which shortcuts you have learned";
     CalendarBack: "Previous Day in Calendar", View, "The day before, in the sidebar's calendar";

@@ -3355,6 +3355,8 @@ pub enum Action {
     /// in front; again: back as it was (⌃⌘F, the green button). Only the user's. Kept in
     /// `layout.json`: on at quit, on at start.
     FillDisplay,
+    /// The focused pane alone over the whole display, or every pane back (⌘⇧↵, `zen`). Only the user's.
+    Zen,
     /// The shell saw the window leave the display's frame (dragged, zoomed, a display gone): its
     /// mode is over.
     FillEnded,
@@ -4832,6 +4834,7 @@ impl Action {
             | Action::TalkBack
             | Action::TalkFaces { .. }
             | Action::FillDisplay
+            | Action::Zen
             | Action::FillEnded
             | Action::SetDisplays { .. }
             | Action::SideRail(_)
@@ -5721,6 +5724,7 @@ impl Action {
             | Action::TalkBack
             | Action::TalkFaces { .. }
             | Action::FillDisplay
+            | Action::Zen
             | Action::FillEnded
             | Action::SetDisplays { .. }
             | Action::TalkStart
@@ -7076,6 +7080,7 @@ mod vim_repeat;
 pub mod wins;
 mod workers;
 pub mod worktrees;
+pub mod zen;
 pub mod zoom;
 pub(crate) use worktrees::subagent_path;
 #[cfg(test)]
@@ -7106,6 +7111,8 @@ pub struct Model {
     pub live: Option<PaneId>,
     /// The window fills its display, over the menu bar and the Dock (`Action::FillDisplay`).
     pub fill_display: bool,
+    /// The focused pane alone, while zen is on (`Action::Zen`).
+    pub zen: Option<zen::Zen>,
     /// The displays, in screen order (`displays`). Not in the state: uids name hardware.
     #[serde(skip)]
     pub(crate) displays: Vec<displays::Display>,
@@ -8031,6 +8038,7 @@ impl Default for Model {
             focused: None,
             live: None,
             fill_display: false,
+            zen: None,
             displays: Vec::new(),
             desktop: desktop::Desktop::default(),
             side_rail: side_rail::SideRail::default(),
@@ -9365,6 +9373,7 @@ impl Model {
                 Some(chat::DRILL_USERS)
             }
             Action::FillDisplay => Some(crate::fill::USERS_ALONE),
+            Action::Zen => Some(zen::USERS_ALONE),
             Action::CityCamera { at, step: city::CameraStep::Visit { caller, .. } }
                 if origin == Origin::Socket && self.can_visit(*at, *caller) =>
             {
@@ -9756,6 +9765,7 @@ impl Model {
         }
         let (origin, line) = (sent.origin, self.compose_line().cloned());
         let overlays = self.overlay_before(&sent);
+        let zen = self.zen_before();
         let states: Vec<(TaskId, State)> = self.tasks.all().map(|task| (task.id, task.state)).collect();
         let fronts_were: Vec<TaskId> = self.spaces.iter().filter_map(|space| self.front(&space.of)).collect();
         let task_spaces_held = self.task_spaces_held(origin);
@@ -9907,6 +9917,7 @@ impl Model {
         self.settle_goto();
         self.settle_theme(&mut effects);
         self.settle_overlays(overlays, &mut effects);
+        self.settle_zen(zen, origin, &mut effects);
         // After the overlays: closing one gives the chat back the keyboard, which hides the transcript (seed 1559).
         self.settle_listen();
         self.settle_program_edits(origin, &mut effects);
@@ -13046,6 +13057,7 @@ impl Model {
             Action::TalkWide => self.talk_wide = !self.talk_wide,
             Action::DialToggle => self.dial_toggle(),
             Action::FillDisplay => self.fill_window(effects),
+            Action::Zen => self.zen_toggle(effects),
             Action::FillEnded => self.fill_ended(effects),
             Action::SetDisplays { displays, main } => self.set_displays(displays, main),
             Action::SideRail(act) => self.side_rail_act(act, effects),
@@ -19314,6 +19326,7 @@ mod tests {
         Action::TalkBack,
         Action::TalkFaces { .. },
         Action::FillDisplay,
+        Action::Zen,
         Action::FillEnded,
         Action::SetDisplays { .. },
         Action::SideRail(_),
@@ -20100,6 +20113,7 @@ mod tests {
             Action::TalkBack,
             Action::TalkFaces { open: true },
             Action::FillDisplay,
+            Action::Zen,
             Action::FillEnded,
             Action::SetDisplays { displays: Vec::new(), main: None },
             Action::SideRail(side_rail::Act::Pin),
@@ -21457,6 +21471,7 @@ mod tests {
                     | Action::TalkFaces { .. }
                     | Action::TalkLane { .. } => Some(chat::DRILL_USERS),
                     Action::FillDisplay => Some(crate::fill::USERS_ALONE),
+                    Action::Zen => Some(zen::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),
                     Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
@@ -32692,6 +32707,7 @@ mod tests {
                     | Action::TalkFaces { .. }
                     | Action::TalkLane { .. } => Some(chat::DRILL_USERS),
                     Action::FillDisplay => Some(crate::fill::USERS_ALONE),
+                    Action::Zen => Some(zen::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),
                     Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),

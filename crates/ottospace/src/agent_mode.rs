@@ -570,7 +570,7 @@ impl Workspace {
     /// How `pane`'s page is seen now, as its browser is told.
     pub(crate) fn web_seen(&self, pane: PaneId) -> crate::web::Seen {
         crate::web::Seen {
-            shown: self.model.shown_panes().contains(&pane),
+            shown: self.model.drawn_panes().contains(&pane),
             drawn: self.model.web_drawn(pane),
             live: self.model.web_paints(pane),
         }

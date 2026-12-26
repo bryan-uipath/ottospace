@@ -217,7 +217,7 @@ impl Workspace {
     /// The toast's top card, if any. Of the last step's line, what the toast holds: a
     /// client's answer is not on it, also mid-request, before `swap_origin` settles it.
     pub(crate) fn notice_shown(&self) -> Option<Notice> {
-        notice::shown(&self.notices(self.held_now().said), &self.model.notice_hidden)
+        self.notice_stack().0.into_iter().next()
     }
 
     /// The last step's line, whoever's: why a move did nothing (`Effect::Notice`) is a warning, any other failure
@@ -260,7 +260,9 @@ impl Workspace {
 
     /// The toast's cards now, and how many more (`notice::stack`).
     pub(crate) fn notice_stack(&self) -> (Vec<Notice>, usize) {
-        notice::stack(&self.notices(self.held_now().said), &self.model.notice_hidden)
+        let mut all = self.notices(self.held_now().said);
+        all.retain(|notice| self.model.zen.is_none() || !notice.kind.waits_in_zen());
+        notice::stack(&all, &self.model.notice_hidden)
     }
 
     /// Esc: the top card goes. The core takes it from the user alone. False: no notice shows.

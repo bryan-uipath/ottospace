@@ -124,7 +124,7 @@ impl Workspace {
             _ => {}
         }
         // Its pane left the screen (another tab or space): the ghost goes with it, never over another.
-        if into.is_some_and(|pane| !self.model.shown_panes().contains(&pane)) {
+        if into.is_some_and(|pane| !self.model.drawn_panes().contains(&pane)) {
             if !flying.clock.playing() {
                 flying.clock.stop(Why::Gone);
             }

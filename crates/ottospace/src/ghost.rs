@@ -134,7 +134,7 @@ impl Workspace {
             self.ghosts.tags.borrow_mut().clear();
             return;
         }
-        let (now, calm, shown) = (crate::now_ms(), crate::dial::calm(), self.model.shown_panes());
+        let (now, calm, shown) = (crate::now_ms(), crate::dial::calm(), self.model.drawn_panes());
         let (mut moving, mut unplaced, mut wake) = (false, false, None::<u64>);
         // A tag no longer drawn starts anew.
         let mut tags = self.ghosts.tags.take();

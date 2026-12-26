@@ -83,6 +83,7 @@ ottospace            # opens on the Repos list
 | The code city in a pane | ⌘E Code city (or ⌘⇧P Code City): the checkout's city beside the focused pane (no city behind then). each new task opens one beside it (`city_beside_task: false`: none) |
 | Move the city's camera | Middle drag (wheel held) pans, wheel zooms, left drag turns; trackpad: scroll pans, ⌥ scroll turns, ⌘ scroll zooms. Esc mid-drag puts it back; Reset view (its corner) brings back the overseeing view |
 | Fill the whole display, over the menu bar and Dock | ⌃⌘F, the green button, or the expand button at the top right (again to restore) |
+| Zen: this pane alone, full screen | ⌘⇧↵ (again, or the button in its header, to leave); ⌘] and ⌘⌥ arrows show the next pane |
 
 ## The bar on the left (Repos, Tasks, Calendar, Marks, Routines, Skills, Changes, Projects; History while sessions are read)
 
