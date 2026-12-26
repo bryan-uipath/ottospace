@@ -4,6 +4,7 @@
 
 use super::worktrees::Making;
 use super::{Action, Effect, Model};
+use crate::agents::Permission;
 use crate::call::{self, Call, Member, Phase, Seat};
 use crate::capture::plain;
 use crate::summary::fence;
@@ -32,11 +33,14 @@ impl Model {
         id: TaskId,
         agents: Vec<(String, Option<String>)>,
         shared: bool,
+        mode: Option<Permission>,
     ) -> Result<(), &'static str> {
         let mut members: Vec<Member> = Vec::new();
         for (name, effort) in agents {
             if !members.iter().any(|m| m.name.eq_ignore_ascii_case(&name)) {
-                members.push(Member::new(name, effort));
+                // Settled here, as the box said it: a saved agent moved to another runner since gains no mode.
+                let mode = mode.filter(|_| self.takes_mode(&name));
+                members.push(Member { mode, ..Member::new(name, effort) });
             }
         }
         if members.len() > call::MOST {
@@ -124,6 +128,7 @@ impl Model {
             let effort = member.effort.clone();
             let (paths, resolved, skills) = (host.paths.clone(), host.resolved.clone(), host.skills.clone());
             self.assign(task, Assign { agent: Some(member.name.clone()), effort, paths, resolved, skills });
+            self.tasks.set_permission(task, member.mode);
             // Drawn from its events, whatever `conversation_view` says: a terminal's turn end is not seen.
             self.views.push((Subject::Task(task), View::Native));
             member.task = Some(task);
@@ -607,7 +612,7 @@ pub(super) mod tests {
         let title = "why is login slow? fix it".to_string();
         m.update(Action::TaskAdd { title, priority: 3, state: State::Captured, tab: None, assign });
         m.tasks.get_mut(1).unwrap().repo = Some("/code/app".into());
-        m.call_file(1, vec![("bob".into(), None), ("alice".into(), None), ("Bob".into(), None)], false).unwrap();
+        m.call_file(1, vec![("bob".into(), None), ("alice".into(), None), ("Bob".into(), None)], false, None).unwrap();
         m
     }
 
@@ -1195,9 +1200,9 @@ pub(super) mod tests {
         let mut m = filed();
         m.tasks.get_mut(1).unwrap().board = None;
         let five = ["a", "b", "c", "d", "e"].map(|name| (name.to_string(), None));
-        assert_eq!(m.call_file(1, five.to_vec(), false), Err(TOO_MANY));
+        assert_eq!(m.call_file(1, five.to_vec(), false, None), Err(TOO_MANY));
         assert_eq!(m.tasks.get(1).unwrap().board, None);
-        assert_eq!(m.call_file(1, five[..4].to_vec(), false), Ok(()));
+        assert_eq!(m.call_file(1, five[..4].to_vec(), false, None), Ok(()));
         assert_eq!(call(&m).members.len(), 4);
     }
 
@@ -1206,7 +1211,7 @@ pub(super) mod tests {
     fn a_members_note_is_not_told_to_another() {
         let mut m = filed();
         m.tasks.get_mut(1).unwrap().board = None;
-        m.call_file(1, vec![("claude".into(), None), ("codex".into(), None)], false).unwrap();
+        m.call_file(1, vec![("claude".into(), None), ("codex".into(), None)], false, None).unwrap();
         let paths = begun(&mut m);
         let all: Vec<&str> = paths.iter().map(String::as_str).collect();
         made(&mut m, &paths[0], &all);

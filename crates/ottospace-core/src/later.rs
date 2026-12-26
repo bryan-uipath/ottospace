@@ -179,6 +179,9 @@ pub struct Runs {
     /// They see each other's panes (`+shared`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shared: bool,
+    /// The permission mode each starts in, where it was given one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<(String, crate::agents::Permission)>,
     /// Its permission mode: a start that asks less is not the one armed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<crate::agents::Permission>,
@@ -215,6 +218,9 @@ impl Runs {
                 .map(|m| (m.name.clone(), m.effort.clone()))
                 .collect(),
             shared: task.board.as_ref().is_some_and(|call| call.shared),
+            modes: (task.board.iter().flat_map(|call| &call.members))
+                .filter_map(|m| Some((m.name.clone(), m.mode?)))
+                .collect(),
             permission: task.permission,
             project: task.project.clone().filter(|_| task.dir().is_none()),
         }

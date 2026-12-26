@@ -138,7 +138,7 @@ impl Model {
         let starts = open && self.by_user;
         let choice = self.box_worktree().filter(|_| self.by_user);
         let shares = !self.compose_picked.no_repo;
-        let permission = self.chosen_permission();
+        let permission = self.own_permission();
         let (fresh, joins) = (self.compose_worktree, self.compose_joined());
         let Some(id) = self.file_titled(&line, None, named, false) else { return };
         // Its project, unless the line names one: the line is filed as typed.

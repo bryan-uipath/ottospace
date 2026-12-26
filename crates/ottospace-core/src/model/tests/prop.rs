@@ -1147,6 +1147,7 @@ impl Gen<'_> {
         let seat = |g: &mut Self| Member {
             task: g.rng.coin().then(|| g.task()),
             seat: g.rng.pick(&[Seat::Making, Seat::Working, Seat::Through, Seat::Out("stopped".into())]),
+            mode: g.rng.one_in(3).then(|| g.rng.pick(&crate::agents::Permission::ALL)),
             ..Member::new(g.name(AGENTS), g.effort())
         };
         let members = (0..1 + self.rng.below(5)).map(|_| seat(self)).collect();

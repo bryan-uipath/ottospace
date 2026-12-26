@@ -3,16 +3,18 @@
 
 use super::Model;
 use super::rounds::{TOO_MANY, and};
+use crate::agents::Permission;
 use crate::call;
 use crate::compose::Draft;
 use crate::features::Feature;
+use crate::talk::unasked;
 
 /// What the box says of a call before ↵.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct BoxCall {
     /// Each step's name and what happens in it.
     pub steps: [(&'static str, String); 2],
-    /// `3 agents · up to 3 turns, not 1 · no builds`.
+    /// `3 agents · up to 3 turns, not 1 · no builds · all in auto, acting unasked`.
     pub cost: String,
 }
 
@@ -47,8 +49,34 @@ impl Model {
                 ("1 Apart", format!("{} each answer alone, in their own worktree{sees}", and(&names))),
                 ("2 Answer", format!("{mediator} makes the change and gives you one answer")),
             ],
-            cost: format!("{agents} agents · up to {agents} turns, not 1{shared}{builds}"),
+            cost: format!(
+                "{agents} agents · up to {agents} turns, not 1{shared}{builds}{}",
+                self.call_mode(&names, mediator)
+            ),
         })
+    }
+
+    /// The mode the user picked, who starts in it and who has none: ` · bob in auto, acting unasked; codex keeps its
+    /// own rules`.
+    fn call_mode(&self, members: &[&str], mediator: &str) -> String {
+        let Some(mode) = self.compose_picked.permission else { return String::new() };
+        let mut all = members.to_vec();
+        if !all.iter().any(|name| name.eq_ignore_ascii_case(mediator)) {
+            all.push(mediator);
+        }
+        let (into, not): (Vec<&str>, Vec<&str>) = all.into_iter().partition(|name| self.takes_mode(name));
+        let how = match mode {
+            Permission::AcceptEdits => ", editing unasked",
+            _ if unasked(mode.id()).is_some() => ", acting unasked",
+            _ => "",
+        };
+        let not = match &not[..] {
+            _ if into.is_empty() => return String::new(),
+            [] => return format!(" · all in {}{how}", mode.label()),
+            [one] => format!("{one} keeps its own rules"),
+            more => format!("{} keep their own rules", and(more)),
+        };
+        format!(" · {} in {}{how}; {not}", and(&into), mode.label())
     }
 
     /// The agents ↵ calls, each with its effort; none: the line calls nobody. `Err`: why it does not, the
@@ -218,6 +246,98 @@ mod tests {
         assert!(call.shared && runs.shared);
         m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().shared = false;
         assert_ne!(runs, crate::later::Runs::of(m.tasks.get(1).unwrap()));
+    }
+
+    /// `m`'s box with cody, a saved agent on Codex, and the user's pick of `mode`.
+    fn with_codex(line: &str, mode: &str) -> Model {
+        let mut m = boxed(line);
+        let on = |name: &str, runner| Saved::new(name.into(), Some(runner), None, "x");
+        let saved = vec![on("bob", "claude"), on("alice", "claude"), on("cody", "codex")];
+        system(&mut m, Action::SetSavedAgents { saved, dir: None });
+        let agents = ["bob", "alice", "cody", "claude", "codex"].map(String::from).to_vec();
+        let names = Some(crate::compose::Names { agents, skills: Vec::new() });
+        system(
+            &mut m,
+            Action::SetKnown { line: line.into(), typing: None, names, paths: Vec::new(), entries: Vec::new() },
+        );
+        m.update(Action::ComposePick { mark: '?', name: Some(mode.into()) });
+        m
+    }
+
+    /// Each agent's mode: the mediator's, then the members'.
+    fn modes(m: &Model) -> Vec<Option<Permission>> {
+        (1..=3).map(|id| m.tasks.get(id).unwrap().permission).collect()
+    }
+
+    #[test]
+    fn the_picked_mode_is_every_agents_whose_runner_has_modes() {
+        use Permission::{Auto, Plan};
+        for (line, mode, says, are) in [
+            ("@bob @alice >app fix it", "auto", " · all in auto, acting unasked", [Some(Auto); 3]),
+            ("@bob @alice >app fix it", "plan", " · all in plan", [Some(Plan); 3]),
+            (
+                "@bob @cody >app fix it",
+                "auto",
+                " · bob and claude in auto, acting unasked; cody keeps its own rules",
+                [Some(Auto), Some(Auto), None],
+            ),
+            ("@bob @alice >app fix it", "default mode", "not 1", [None; 3]),
+        ] {
+            let mut m = with_codex(line, mode);
+            let cost = m.compose_call().unwrap().cost;
+            assert!(cost.ends_with(says), "{cost}");
+            enter(&mut m);
+            assert_eq!(modes(&m), are, "{line} {mode}");
+        }
+        // The mediator on Codex: the picker is there for bob, and the mode is not the mediator's.
+        let mut m = with_codex("@bob @alice >app fix it", "accept edits");
+        m.update(Action::ComposePick { mark: '@', name: Some("codex".into()) });
+        let cost = m.compose_call().unwrap().cost;
+        assert!(
+            cost.ends_with(" · bob and alice in accept edits, editing unasked; codex keeps its own rules"),
+            "{cost}"
+        );
+        assert!(m.compose_pickers().contains(&'?'));
+        enter(&mut m);
+        assert_eq!(modes(&m), [None, Some(Permission::AcceptEdits), Some(Permission::AcceptEdits)]);
+        // None of them has modes: nothing to pick, nothing said, nothing given.
+        let mut m = with_codex("@cody @codex >app fix it", "auto");
+        m.update(Action::ComposePick { mark: '@', name: Some("codex".into()) });
+        assert!(!m.compose_pickers().contains(&'?') && m.compose_call().unwrap().cost.ends_with("not 1"));
+        enter(&mut m);
+        assert_eq!(modes(&m), [None; 3]);
+    }
+
+    /// No client's pick counts, and a mode changed in one agent's conversation is that agent's.
+    #[test]
+    fn a_calls_mode_is_the_users_alone_and_each_tabs_its_own() {
+        let mut m = with_codex("@bob @alice >app fix it", "default mode");
+        m.update(Action::ComposePick { mark: '?', name: Some("auto".into()) }.sent_by(Origin::Socket));
+        enter(&mut m);
+        assert_eq!(modes(&m), [None; 3]);
+        m.tasks.set_permission(2, Some(Permission::Auto));
+        assert_eq!(modes(&m), [None, Some(Permission::Auto), None]);
+    }
+
+    /// Filed for later, the mode is each member's as the box said it, and part of what was consented to.
+    #[test]
+    fn a_filed_calls_mode_is_kept_and_reaches_no_agent_it_did_not() {
+        let mut m = with_codex("@bob @cody >app fix it", "auto");
+        m.update(Action::ComposeSubmit { open: false });
+        let runs = crate::later::Runs::of(m.tasks.get(1).unwrap());
+        assert_eq!(runs.modes, [("bob".to_string(), Permission::Auto)]);
+        let file = serde_json::to_string(m.tasks.get(1).unwrap().board.as_ref().unwrap()).unwrap();
+        let mut call: call::Call = serde_json::from_str(&file).unwrap();
+        call.restored(|_| true);
+        assert_eq!(Some(&call), m.tasks.get(1).unwrap().board.as_ref());
+        // cody moved to Claude Code since: it asks, as the box said.
+        let saved = ["bob", "cody"].map(|name| Saved::new(name.into(), Some("claude"), None, "x")).to_vec();
+        system(&mut m, Action::SetSavedAgents { saved, dir: None });
+        m.update(Action::TaskTalk { id: 1 });
+        m.update(Action::TalkStart);
+        assert_eq!(modes(&m), [Some(Permission::Auto), Some(Permission::Auto), None]);
+        m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().members[1].mode = Some(Permission::Auto);
+        assert_ne!(runs.modes, crate::later::Runs::of(m.tasks.get(1).unwrap()).modes);
     }
 
     #[test]
