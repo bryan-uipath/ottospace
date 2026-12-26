@@ -481,6 +481,8 @@ impl Model {
     pub fn field_hidden(&self) -> bool {
         match self.field() {
             Some(("btw" | "card", _)) => true,
+            // A task's brief is an agent's words.
+            Some(("compose", _)) => self.compose_brief.is_some(),
             // A repository's name may be a private one's: drawn, never in the state.
             Some(("clone", _)) => true,
             // The cookie import's filter names the user's sites: drawn, never in the state.

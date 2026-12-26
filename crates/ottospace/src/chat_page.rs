@@ -1107,6 +1107,9 @@ impl Workspace {
         if let (Some(id), true) = (place.task(), buttons.is_some_and(|b| b.done)) {
             controls.push(control("talk-done", "✓ Done", Some("⌘↵"), self.model.done_tip(id), ControlLook::Done));
         }
+        if place.task().is_some() && subject.task().is_some() {
+            controls.push(control("talk-more", "⋯", None, crate::finish::MORE_TIP.into(), ControlLook::Plain));
+        }
         // To the second: its times and shares move once a second, so the head does too.
         let now = crate::now_ms() / 1000 * 1000;
         let collapsed = self.model.dial_collapsed(subject);

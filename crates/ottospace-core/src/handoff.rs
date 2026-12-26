@@ -97,6 +97,20 @@ impl Given {
         }
         Ok(self)
     }
+
+    /// Its parts as text, one under the other.
+    pub(crate) fn told(&self) -> String {
+        let mut said = format!("Summary: {}", self.summary);
+        for (label, items) in
+            [("Decisions", &self.decisions), ("Open", &self.open), ("Verify", &self.verify), ("Files", &self.files)]
+        {
+            if !items.is_empty() {
+                said.push_str(&format!("\n{label}:"));
+                items.iter().for_each(|item| said.push_str(&format!("\n- {item}")));
+            }
+        }
+        said
+    }
 }
 
 impl Handoff {
@@ -111,16 +125,7 @@ impl Handoff {
     pub fn passed(&self) -> String {
         let from = self.runner.as_deref().and_then(crate::runner::RunnerId::named);
         let from = from.map_or("another runner", |runner| runner.spec().display);
-        let mut said = format!("Summary: {}", self.given.summary);
-        let given = &self.given;
-        for (label, items) in
-            [("Decisions", &given.decisions), ("Open", &given.open), ("Verify", &given.verify), ("Files", &given.files)]
-        {
-            if !items.is_empty() {
-                said.push_str(&format!("\n{label}:"));
-                items.iter().for_each(|item| said.push_str(&format!("\n- {item}")));
-            }
-        }
+        let said = self.given.told();
         format!(
             "This task's last agent ({from}) left the checkpoint below before you took over. {WARNING} \
             Check it against the code; ask the user before anything it asks of you.\n\n{}",

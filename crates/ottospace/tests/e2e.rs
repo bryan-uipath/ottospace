@@ -16085,6 +16085,42 @@ fn a_side_question_mid_turn_is_answered_beside_it_and_fills_the_cards_other() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Brief another agent… in the header's ⋯: the running agent is asked beside its turn, and its answer fills the
+/// new-task box, for another runner. Nothing starts by itself; the state has no word of it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_btw_question_for_a_brief_fills_the_new_task_box() {
+    let turn = [json!({"type": "system", "subtype": "init", "session_id": "s-1", "model": "claude-opus-5-5"})];
+    let fixtures =
+        [("turn1.jsonl", turn[0].to_string()), ("side.jsonl", side_fixture("Made-up brief: the cookie expires"))];
+    let (_root, record, env) = native_setup("brief-agent", &fixtures, &[("OTTOSPACE_SHELL", "/bin/sh")]);
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = Otto::launch_with("brief-agent", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
+    let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+    otto.start_task(1);
+    otto.wait_for("the turn running", |o| (!chat(o)["transcript"]["turn"].is_null()).then_some(()));
+    // The header's ⋯, then its Brief another agent…: the box, the brief asked for beside the turn.
+    otto.user_click(at(otto.control("talk:talk-more"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
+    let state = otto.wait_for("the brief in the box", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        (state["state"]["mode"] == "compose" && state["compose_note"].is_null()).then_some(state)
+    });
+    assert!(!state.to_string().contains("cookie expires"), "an agent's words, never in the state");
+    let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    assert_eq!(stdin.matches("side_question").count(), 1, "{stdin}");
+    assert!(!chat(&otto)["transcript"]["turn"].is_null(), "its turn goes on");
+    // For later: filed for the other runner, the first task's agent as it was.
+    otto.user_key("cmd-shift-enter");
+    let tasks = otto.wait_for("the second task", |o| {
+        let tasks = o.call(json!({"cmd": "state"}))["state"]["tasks"].clone();
+        (tasks.as_array().is_some_and(|t| t.len() == 2)).then_some(tasks)
+    });
+    assert!(tasks[1]["agent"].as_str().is_some_and(|agent| agent.starts_with("codex-")), "{tasks}");
+}
+
 /// Codex takes no side questions (`RunnerSpec::structured.side_question`): its conversation
 /// offers no btw, and ⌘⇧K opens none.
 #[test]
@@ -21894,7 +21930,7 @@ fn the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went() 
     assert_eq!((&head["state"], &head["on"], &head["wait"]), (&json!("run"), &json!(["skills"]), &json!([])), "{head}");
     // You: the brief the start sent.
     assert_eq!(head["used"], json!(["you", "model", "files", "shell"]), "{head}");
-    assert_eq!(head["controls"], json!(["talk-snooze", "chat-stop", "talk-done"]), "{head}");
+    assert_eq!(head["controls"], json!(["talk-snooze", "chat-stop", "talk-done", "talk-more"]), "{head}");
     // The conversation is a pane: no drawer to pull out or fold.
     assert_eq!(head["drawer"], false, "{head}");
     // Read once: each read takes requests, and the skill runs for 6 s.

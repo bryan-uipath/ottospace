@@ -427,6 +427,7 @@ struct KeptDraft {
     agent: Option<String>,
     /// The diff comments it was opened with (`compose_comments`).
     comments: Vec<(u32, usize)>,
+    brief: Option<new_brief::NewBrief>,
 }
 
 /// What the box's pickers chose (`ComposePick`), kept off the line: the line is only what is asked.
@@ -5193,10 +5194,10 @@ impl Action {
             Action::BtwOpen
             | Action::BtwKeys { .. }
             | Action::BtwAsk
-            | Action::BtwAnswered { .. }
-            | Action::BtwFailed { .. }
             | Action::BtwUse { .. }
             | Action::BtwClose => Some(Feature::SideQuestions),
+            // An answer may be a brief's (`new_brief`), the flag off.
+            Action::BtwAnswered { .. } | Action::BtwFailed { .. } => None,
             // Every pane's window going, a slot's or not: of no flag. Nor a new window's offer.
             Action::AgentDraft { .. }
             | Action::CurtainDraw { .. }
@@ -7046,6 +7047,7 @@ mod memory;
 pub mod mention;
 mod names;
 pub mod needs;
+pub(crate) mod new_brief;
 pub mod offers;
 pub mod overlay;
 pub mod personas;
@@ -7272,6 +7274,9 @@ pub struct Model {
     /// When the box opened (`now`): picks its new worktree's word pair, steady while typing.
     #[serde(skip)]
     pub(crate) compose_seed: u64,
+    /// The box holds a task's brief (Brief…), or waits for it.
+    #[serde(skip)]
+    pub(crate) compose_brief: Option<new_brief::NewBrief>,
     /// The tags' sheet shows under the box ("?", ⌘/).
     #[serde(skip)]
     compose_sheet: bool,
@@ -8074,6 +8079,7 @@ impl Default for Model {
             compose_theirs: false,
             compose_worktree: true,
             compose_seed: 0,
+            compose_brief: None,
             compose_sheet: false,
             compose_routine: false,
             compose_agent: None,
@@ -9888,6 +9894,7 @@ impl Model {
         self.settle_row_menu();
         self.settle_tab_name();
         self.settle_task_name();
+        self.settle_brief();
         self.settle_project_name();
         // The name's typing ended another way (a click elsewhere): the keyboard is not given back.
         if self.mark_input.is_none() {
@@ -9962,7 +9969,9 @@ impl Model {
         self.settle_dictation(&mut effects);
         // A line anyone but the user changed is theirs until it is empty or gone. Dictated words
         // and their editor's are the user's own.
-        let changed = origin != Origin::User && !dictated && self.compose_line() != line.as_ref();
+        // Nor a brief the user asked for.
+        let asked = self.compose_brief.is_some() && origin == Origin::System;
+        let changed = origin != Origin::User && !dictated && !asked && self.compose_line() != line.as_ref();
         self.compose_theirs = (self.compose_theirs || changed) && self.compose_line().is_some_and(|l| !l.is_empty());
         self.settle_history(space_was);
         // The conversation left: a dispatcher's preamble shown ended in it folds (`ask_seen`).
@@ -11228,6 +11237,8 @@ impl Model {
                     self.keys_back(effects);
                 }
             }
+            // Still being written: the conversation's words, read before a second ↵ starts it.
+            Action::ComposeSubmit { .. } if self.brief_waits() => self.brief_from_chat(),
             Action::ComposeSubmit { open } => {
                 // ⌘⇧↵ takes a row as ↵ does (`enter`). ⌘↵ always adds.
                 match self.enter() {
@@ -14320,6 +14331,9 @@ impl Model {
         if self.capture.is_some() {
             return;
         }
+        if self.brief_waits() {
+            self.brief_from_chat();
+        }
         let picked = std::mem::take(&mut self.compose_picked);
         // A choice made before a word was typed is kept too.
         let line = self.compose.take().filter(|line| !line.text().is_empty() || picked != Picked::default());
@@ -14330,9 +14344,9 @@ impl Model {
         let users = self.compose_kept.as_ref().is_some_and(|kept| !kept.theirs);
         if let Some(line) = line.filter(|line| !(users && (self.compose_theirs || line.text().is_empty()))) {
             let (theirs, routine, agent) = (self.compose_theirs, self.compose_routine, self.compose_agent.clone());
-            let comments = std::mem::take(&mut self.compose_comments);
+            let (comments, brief) = (std::mem::take(&mut self.compose_comments), self.compose_brief.take());
             self.compose_kept =
-                Some(KeptDraft { line, refs, folder, theirs, quick, images, picked, routine, agent, comments });
+                Some(KeptDraft { line, refs, folder, theirs, quick, images, picked, routine, agent, comments, brief });
         }
         self.compose_reset();
     }
@@ -14476,7 +14490,7 @@ impl Model {
             (self.compose, self.compose_refs, self.compose_folder) = (Some(kept.line), kept.refs, kept.folder);
             (self.compose_theirs, self.quick, self.compose_images) = (kept.theirs, kept.quick, kept.images);
             (self.compose_picked, self.compose_routine, self.compose_agent) = (kept.picked, kept.routine, kept.agent);
-            self.compose_comments = kept.comments;
+            (self.compose_comments, self.compose_brief) = (kept.comments, kept.brief);
         }
         // The user's box floats centred over the panes; with nothing open it stays the drawer's.
         self.compose_centred = self.by_user && !self.welcome();
@@ -14498,7 +14512,8 @@ impl Model {
 
     /// What the box says of the last thing it could not do, while it says it.
     pub fn compose_note(&self) -> Option<&str> {
-        self.compose_note.as_deref().filter(|_| self.compose.is_some())
+        let note = if self.brief_waits() { Some(new_brief::WRITING) } else { self.compose_note.as_deref() };
+        note.filter(|_| self.compose.is_some())
     }
 
     /// The box closed, or its task was added: what it kept for its line is the line's no more.
@@ -14509,6 +14524,7 @@ impl Model {
         (self.compose_picker, self.compose_pen, self.compose_picked) = (None, false, Picked::default());
         self.compose_routine = false;
         self.compose_agent = None;
+        self.compose_brief = None;
         self.compose_comments.clear();
         self.side_rail.boxed = false;
     }

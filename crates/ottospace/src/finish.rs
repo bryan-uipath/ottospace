@@ -15,6 +15,8 @@ use crate::{PaneId, Tooltip, Workspace, ui};
 
 /// Done's green: never mistaken for Snooze.
 pub(crate) const DONE: theme::Token = theme::Token::Seal;
+/// The header's ⋯.
+pub(crate) const MORE_TIP: &str = "Rename, brief another agent, project, priority";
 /// Snooze's tooltip: what it does, and when the task is back.
 pub(crate) const SNOOZE_TIP: &str = "Keep working; back when it needs you, or at a time";
 /// Its label: ▾, it opens a menu of how long.
@@ -77,6 +79,12 @@ impl Workspace {
                 done.on_click(cx.listener(move |this, _, window, cx| this.done(id, window, cx)))
             });
         }
+        let more = self.talk_action("talk-more", "⋯", MORE_TIP);
+        out.push(
+            more.on_click(
+                cx.listener(move |this, _, window, cx| this.open_row_menu(MenuOf::Task(id), false, window, cx)),
+            ),
+        );
         out
     }
 
