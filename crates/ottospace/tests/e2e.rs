@@ -36124,7 +36124,10 @@ fn a_project_is_archived_with_undo_and_deleted_after_a_question() {
     let notes = support::temp(&format!("ottospace-e2e-notes-away-{}", std::process::id()));
     std::fs::create_dir_all(notes.join("projects/sync/mocks")).unwrap();
     std::fs::write(notes.join("projects/sync/README.md"), "# Sync\n").unwrap();
-    let settings = json!({"notes_dir": notes, "repos": [], "restore_layout": false, "sessions": false});
+    // The notes past a link, as a synced folder's are.
+    let linked = support::temp(&format!("ottospace-e2e-notes-link-{}", std::process::id()));
+    std::os::unix::fs::symlink(&notes, &linked).unwrap();
+    let settings = json!({"notes_dir": linked, "repos": [], "restore_layout": false, "sessions": false});
     let home = user_folder("notes-away", &settings.to_string());
     // No slide: the row is read where it comes to rest.
     let otto = Otto::launch_with("notes-away", &[("OTTOSPACE_HOME", home.to_str().unwrap()), OVERLAYS[0]]);
@@ -36175,6 +36178,7 @@ fn a_project_is_archived_with_undo_and_deleted_after_a_question() {
     });
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_file(&linked);
     let _ = std::fs::remove_dir_all(&notes);
 }
 
