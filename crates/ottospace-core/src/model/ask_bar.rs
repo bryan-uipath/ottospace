@@ -9,7 +9,6 @@ use super::remote::Grants;
 use super::remote_say::{self, Context, Decision};
 use super::{Action, Effect, Model, Origin};
 use crate::ax::truncate;
-use crate::compose;
 use crate::dictation::{Press, Target};
 use crate::dispatch::{self, ANSWER_MOST, Did, Exact, GIVEN_MOST, Given, What};
 use crate::talk::Subject;
