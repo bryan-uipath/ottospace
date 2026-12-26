@@ -618,12 +618,8 @@ impl Model {
                 ask.did = Did::Snoozed { said: format!("{said} for {}", remote_say::for_minutes(minutes)) };
                 said
             }
-            Decision::NewTask { ref title, ref repo, ref machine, .. } => {
-                let line = decision.line().unwrap_or_default();
-                let line = match repo {
-                    Some(name) => format!(">{} {line}", compose::escape(name)),
-                    None => line,
-                };
+            Decision::NewTask { ref title, ref machine, .. } => {
+                let line = decision.filed_line().unwrap_or_default();
                 // Its worker, which the user saw before sending it: kept until it is filed.
                 let route = machine.as_deref().and_then(|name| self.worker_named(name)).map(|w| w.id).map(|worker| {
                     self.next_route += 1;

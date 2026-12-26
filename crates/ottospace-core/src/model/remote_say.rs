@@ -226,6 +226,25 @@ impl Decision {
         }
         Some(line)
     }
+
+    /// `line` with its repository's `>repo` before it: what the box reads as it files the task.
+    pub(crate) fn filed_line(&self) -> Option<String> {
+        let Decision::NewTask { repo, .. } = self else { return None };
+        let line = self.line()?;
+        Some(repo.as_ref().map_or(line.clone(), |name| format!(">{} {line}", crate::compose::escape(name))))
+    }
+
+    /// Whether the box reads a new task's line as its own fields and no other tag, whatever names are
+    /// known then. e.g. not with a title of tags alone (`^Tab\ 1`): the text's tags would be read.
+    fn reads_back(&self) -> bool {
+        let Decision::NewTask { title, text, repo, agent, priority, project, .. } = self else { return false };
+        let read = crate::compose::parse_any(&self.filed_line().unwrap_or_default());
+        let agents: Vec<_> = agent.iter().map(|agent| (agent.clone(), None)).collect();
+        !read.title.is_empty()
+            && (&read.repo, &read.project, read.priority, read.agents) == (repo, project, *priority, agents)
+            && (read.machine, read.shared) == (None, false)
+            && read.body.as_ref() == (text != title).then_some(text)
+    }
 }
 
 /// Why a message the router chose would not be taken.
@@ -372,20 +391,6 @@ impl Model {
                 if title.is_empty() || text.is_empty() {
                     return nothing("no title or no text");
                 }
-                // A tag in the title would outrank the checked field: `>web` after `>app`.
-                // `p1,` and `(p1)` are tags too: what compose reads past the punctuation.
-                let tagged = |word: &str| {
-                    let word = word.trim_matches(|c: char| !c.is_alphanumeric() && !matches!(c, '>' | '@' | '#' | '%'));
-                    word.starts_with(['>', '@', '#', '%'])
-                        || (word.len() == 2
-                            && word.starts_with(['p', 'P'])
-                            && word.ends_with(|c: char| c.is_ascii_digit()))
-                };
-                // Of tags alone (a skill's), the text's first line would be read as the title, its tags too.
-                let bare = title.split_whitespace().all(|word| word.starts_with(['$', '^', '+']));
-                if bare || title.split_whitespace().any(tagged) {
-                    return nothing("the title holds a tag");
-                }
                 if title.chars().count() > MAX_TITLE || too_long(&text) {
                     return nothing("the text is too long");
                 }
@@ -403,6 +408,10 @@ impl Model {
                     Some(listed) => listed,
                     None => None,
                 };
+                // `>app.` would name `app`.
+                if repo.as_ref().is_some_and(|name| !crate::compose::taggable('>', name)) {
+                    return nothing("a tag cannot name that repository");
+                }
                 // As saved, and a name an `@` tag can carry.
                 let saved = |name: &str| {
                     let saved = self.saved_agents.iter().find(|saved| saved.name.eq_ignore_ascii_case(name))?;
@@ -429,7 +438,9 @@ impl Model {
                         Err(why) => return nothing(&why),
                     },
                 };
-                Decision::NewTask { title, text, repo, agent, priority, project, machine }
+                let checked = Decision::NewTask { title, text, repo, agent, priority, project, machine };
+                // A tag in the title would outrank the checked field: `>web` after `>app`.
+                if checked.reads_back() { checked } else { nothing("the title holds a tag") }
             }
             Decision::Snooze { task, minutes } => {
                 if !(1..=MAX_SNOOZE_MINUTES).contains(&minutes) {
@@ -851,6 +862,135 @@ mod tests {
         for tags in ["$re\u{1b}[0mview", "fix it %atlas"] {
             assert_eq!(m.remote_say_check(titled(tags, ">prod go"), ALL), nothing("the title holds a tag"), "{tags}");
         }
+    }
+
+    /// `decision` as Send files it, by the box's own reader, every name it could hold known: its task and its line.
+    fn filed(m: &mut Model, decision: &Decision) -> Option<crate::tasks::Task> {
+        let line = decision.filed_line().unwrap();
+        let names = crate::compose::Names { agents: vec!["Bob".into(), "Eve".into()], skills: vec!["review".into()] };
+        let found = |typed: String| crate::compose::PathFound { resolved: typed.clone(), typed };
+        let paths = crate::compose::path_words(&line).into_iter().flatten().map(found).collect();
+        let known = crate::compose::Known { names, paths, entries: vec![] };
+        let before = m.tasks.list.len();
+        let file = Action::TaskFromLine { line, known, open: false, body: None, by: None };
+        m.update(file.sent_by(Origin::System));
+        let task = m.tasks.list.get(before).cloned();
+        m.tasks.list.truncate(before);
+        task
+    }
+
+    /// `model` with a second repository and agent, a project, and a tab `^Tab\ 1` names.
+    fn listed() -> Model {
+        let mut m = model();
+        m.saved_agents.push(Saved::new("Eve".into(), None, None, "be brief"));
+        let repo = |name: &str| crate::repos::Repo {
+            name: name.into(),
+            path: format!("/code/{name}"),
+            branch: None,
+            worktrees: vec![],
+        };
+        // `app.` reads as `app` in a line, `My App` as no tag.
+        let repos = ["app", "prod", "app.", "My App"].map(repo).to_vec();
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        m.tasks.list[0].project = Some("launch".into());
+        m.update(Action::NewTab.sent_by(Origin::User));
+        m.tabs.last_mut().unwrap().title = "Tab 1".into();
+        assert!(m.pointed("Tab 1", false).is_some());
+        m
+    }
+
+    #[test]
+    fn a_title_the_box_reads_as_tags_alone_never_lets_the_text_name_the_repository() {
+        for title in ["^Tab\\ 1", "$review", "^Tab\\ 1 $review", "^Tab\\ 1 #x\\ y"] {
+            let mut m = listed();
+            let asked = Decision::NewTask {
+                title: title.into(),
+                text: ">prod go @Eve p1".into(),
+                repo: Some("app".into()),
+                agent: Some("Bob".into()),
+                priority: None,
+                project: None,
+                machine: None,
+            };
+            // Unchecked, the box would take the text's tags.
+            if title == "^Tab\\ 1" {
+                let task = filed(&mut m, &asked).unwrap();
+                assert_eq!((task.repo.as_deref(), task.agent.as_deref()), (Some("/code/prod"), Some("Eve")));
+            }
+            assert_eq!(m.remote_say_check(asked, ALL), nothing("the title holds a tag"), "{title}");
+        }
+        // A repository a `>` tag cannot name would be another, or none.
+        for repo in ["app.", "My App"] {
+            let asked = new_task(Some(repo), None, None);
+            assert_eq!(listed().remote_say_check(asked, ALL), nothing("a tag cannot name that repository"), "{repo}");
+        }
+        // What the box reads as words stays: an issue's number, a reference beside a word.
+        for title in ["Fix #123", "Fix ^Tab\\ 1", "$review the login"] {
+            assert!(matches!(listed().remote_say_check(titled(title, ">prod go"), ALL), Decision::NewTask { .. }));
+        }
+    }
+
+    #[test]
+    fn whatever_the_title_and_text_the_task_filed_is_the_one_checked() {
+        use crate::fuzz::{HOSTILE, Rng};
+        const TAGS: &[&str] = &[
+            "^Tab\\ 1",
+            "^Tab",
+            "$review",
+            ">prod",
+            ">app",
+            "@Eve",
+            "@Bob",
+            "#launch",
+            "#other",
+            "%atlas",
+            "+shared",
+            "p1",
+            "p9,",
+            "(p1)",
+            "fix",
+            "go",
+            "\n",
+            "\\",
+            "\\ ",
+            " ",
+            " ",
+            " ",
+            " ",
+            "\u{a0}",
+            "\u{202f}",
+            "/x",
+            "\u{1b}[0m",
+        ];
+        let words = |rng: &mut Rng| -> String {
+            (0..1 + rng.below(8)).map(|_| if rng.one_in(4) { rng.pick(HOSTILE) } else { rng.pick(TAGS) }).collect()
+        };
+        let mut base = listed();
+        let mut let_through = 0;
+        for seed in 0..20_000 {
+            let mut rng = Rng::new(seed);
+            let (title, text) = (words(&mut rng), words(&mut rng));
+            let text = if rng.one_in(8) { title.clone() } else { text };
+            let asked = Decision::NewTask {
+                title,
+                text,
+                repo: rng.maybe(|rng| rng.pick(&["app", "prod", "app.", "My App"]).into()),
+                agent: rng.maybe(|rng| rng.pick(&["Bob", "Eve"]).into()),
+                priority: rng.maybe(|rng| 1 + rng.below(9) as u8),
+                project: rng.maybe(|_| "launch".into()),
+                machine: None,
+            };
+            let checked = base.remote_say_check(asked.clone(), ALL);
+            let Decision::NewTask { title, text, repo, agent, priority, project, .. } = &checked else { continue };
+            let_through += 1;
+            let task = filed(&mut base, &checked).unwrap_or_else(|| panic!("seed {seed}: none filed: {asked:?}"));
+            let want = (repo.as_ref().map(|name| format!("/code/{name}")), agent, project, priority.unwrap_or(3), None);
+            let got = (task.repo.clone(), &task.agent, &task.project, task.priority, task.machine);
+            assert_eq!(got, want, "seed {seed}: {asked:?}");
+            assert!(task.effort.is_none() && task.call.is_none(), "seed {seed}: {asked:?}");
+            assert_eq!(task.body.as_ref(), (text != title).then_some(text), "seed {seed}: {asked:?}");
+        }
+        assert!(let_through > 2_000, "{let_through}");
     }
 
     #[test]
