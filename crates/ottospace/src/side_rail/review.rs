@@ -38,7 +38,7 @@ pub(super) struct Diff {
     /// What it was read of (`Model::rail_reads`).
     of: Option<Reads>,
     reading: Option<Reading>,
-    rows: Option<Drawn>,
+    pub(super) rows: Option<Drawn>,
     list: UniformListScrollHandle,
     bars: Bars,
     /// Files likely next, read ahead of their click, the newest last.
@@ -291,6 +291,13 @@ impl Workspace {
             "last": self.model.rail_is_last(),
             "kept": self.model.rail_pick_kept(),
             "open": path,
+            "function": self.model.rail_function().map(|picked| serde_json::json!({
+                "name": picked.of.name,
+                "missed": picked.missed,
+                "callers": picked.links.as_ref().map(|links| links.callers.len()),
+                "uses": picked.links.as_ref().map(|links| links.uses.len()),
+                "arcs": self.city_arcs_drawn(),
+            })),
             "diff": view.map(|view| &view.read),
             "drawn": self.side_rail.diff.rows.is_some(),
         }))
@@ -351,6 +358,12 @@ impl Workspace {
         let whole_size = gpui::size(area.width - px(COLUMN), area.height);
         // One picture both ways, the whole city's: scaled, never framed anew on its way.
         self.city_goal(moves.then_some(whole_size));
+        let (of, arcs) = match self.model.rail_function() {
+            // The small map has room for few.
+            Some(picked) => (picked.of.path.clone(), self.model.rail_arcs(if files_shown { 6 } else { 14 })),
+            None => Default::default(),
+        };
+        self.city_arcs(&of, arcs);
         let map = (!hidden).then(|| {
             let city = self.render_city(crate::home::Floor::Rail, At::Rail, div().into_any_element(), cx);
             // On its way it takes no click, nor what is under it: neither is where it will be.
@@ -394,8 +407,9 @@ impl Workspace {
         let column = if side == Side::Left { column.border_l_1() } else { column.border_r_1() };
         // Opened by the checkout's name, the others are in the files' place.
         let places = self.rail_places_view(theme::RAISED, cx);
-        let counts = places.is_none().then(|| self.rail_counts(&files));
-        let list = places.unwrap_or_else(|| self.rail_files(files.clone(), lines, cx));
+        let links = if places.is_none() { self.rail_links_view(cx) } else { None };
+        let counts = (places.is_none() && links.is_none()).then(|| self.rail_counts(&files));
+        let list = places.or(links).unwrap_or_else(|| self.rail_files(files.clone(), lines, cx));
         let list = div().flex_1().min_h_0().child(list);
         // The map's room stays open: a live layer shows through it.
         let below = div().flex_1().min_h_0().flex().flex_col().bg(rgb(theme::RAISED));
@@ -598,6 +612,7 @@ impl Workspace {
             .child(cut_text(dir.to_string()).flex_1().text_xs().text_color(rgb(theme::MUTED)))
             .children(lines)
             .child(tick);
+        let functions = self.rail_functions_view(cx);
         let body = match (&view.read, self.side_rail.diff.rows.clone()) {
             (Read::Diff { .. }, Some(rows)) => {
                 let act = |of: fn(u32) -> Step| -> Rc<dyn Fn(u32, &mut Window, &mut gpui::App)> {
@@ -645,6 +660,6 @@ impl Workspace {
             (Read::TooLarge { .. }, _) => said("Too large to show here"),
             _ => said("git could not read its change"),
         };
-        pane.child(head).child(body).into_any_element()
+        pane.child(head).children(functions).child(body).into_any_element()
     }
 }

@@ -206,7 +206,12 @@ mod tests {
     #[test]
     fn one_with_unsaved_text_stays_and_so_does_its_folder() {
         let mut m = model();
-        m.update(Action::IdeaOpen { path: "/n/raw/ideas/a.md".into(), stamp: Some([1, 0, 1]) });
+        m.update(Action::IdeaOpen {
+            path: "/n/raw/ideas/a.md".into(),
+            stamp: Some([1, 0, 1]),
+            axis: crate::Axis::Right,
+            workspace: None,
+        });
         assert_eq!(m.note_held("/n/raw"), None);
         m.update(Action::ViewerInput { input: crate::caret::Input::Paste { text: "a".into() }, at: 1 });
         for held in ["/n/raw/ideas/a.md", "/n/raw"] {

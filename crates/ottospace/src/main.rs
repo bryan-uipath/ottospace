@@ -216,6 +216,7 @@ mod typing;
 mod typing_log;
 mod ui;
 mod unsaved;
+mod uses;
 mod viewer;
 mod viewer_picture;
 mod warm_target;
@@ -1103,7 +1104,7 @@ actions!(
 actions!(ottospace, [Cut, SelectAll, Undo, Redo]);
 actions!(ottospace, [CopySelection, PasteText, VisualMode, ListMode, SneakMode, NewTask, NextTask]);
 // The quick note box.
-actions!(ottospace, [QuickNote, NewIdea, NewProject]);
+actions!(ottospace, [QuickNote, NewIdea, NewIdeaBelow, NewIdeaWorkspace, NewProject]);
 // Marks: mark the focused pane or the tab on show, and the jump prefix.
 actions!(ottospace, [MarkPane, MarkTab, MarkJump]);
 // The repository of the focused pane's folder, to the Repos list.
@@ -1216,7 +1217,9 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-n", NewTask, None),
         KeyBinding::new("cmd-j", NextTask, None),
         KeyBinding::new("cmd-shift-n", QuickNote, None),
-        KeyBinding::new("cmd-shift-i", NewIdea, None),
+        KeyBinding::new("cmd-i", NewIdea, None),
+        KeyBinding::new("cmd-shift-i", NewIdeaBelow, None),
+        KeyBinding::new("cmd-ctrl-i", NewIdeaWorkspace, None),
         KeyBinding::new("cmd-l", TalkFocus, None),
         KeyBinding::new("cmd-shift-r", TalkToggle, None),
         KeyBinding::new("cmd-alt-r", TalkWide, None),
@@ -1676,9 +1679,9 @@ struct Workspace {
     folder_picks: u32,
     /// Socket calls that file a task and wait for the reader: (the call's number, what to file, where to reply).
     filing: Vec<(u64, Filing, Sender<String>)>,
-    /// Tasks Ask's dispatcher filed, waiting for the reader: each its call's number, and the task
-    /// the ask moved into, if it did (told the new task's id: `AskTaskFiled`).
-    ask_filing: Vec<(u64, Option<ottospace_core::tasks::TaskId>, Option<u64>)>,
+    /// Tasks Ask's dispatcher filed, waiting for the reader: each its call's number, and its
+    /// ask's id (`AskTaskFiled`).
+    ask_filing: Vec<(u64, u64, Option<u64>)>,
     /// How many such calls there were: each has its own number.
     calls: u64,
     /// Reads agent sessions on a thread of its own. `None`: the settings turn it off.
@@ -3362,7 +3365,7 @@ impl Workspace {
                 // answered); a file not written leaves them as the settings are.
                 Effect::PickRepoFolder => self.pick_repo(window, cx),
                 Effect::PickNotesFolder => self.pick_notes(window, cx),
-                Effect::IdeaNew => self.new_idea(window, cx),
+                Effect::IdeaNew => self.new_idea(Axis::Right, None, window, cx),
                 Effect::ProjectMake { area, name, title } => self.make_project(*area, name, title, window, cx),
                 Effect::NoteArchive { path } => self.note_archive(path, window, cx),
                 Effect::NoteBack { from, to } => self.note_back(from, to),
@@ -3793,8 +3796,8 @@ impl Workspace {
                 let known = compose::Known { names: names.unwrap_or_default(), paths, entries: Vec::new() };
                 let filed = Action::TaskFromLine { line, known, open: false, body: None, by: None };
                 self.dispatch(filed, Origin::System, window, cx);
-                // The new task, for the ask it came from: its preamble names it.
-                if let (Some(ask), Some(task)) = (ask, self.model.line_filed()) {
+                // The new task, for the ask it came from: its run is kept there.
+                if let Some(task) = self.model.line_filed() {
                     self.dispatch(Action::AskTaskFiled { ask, task }, Origin::System, window, cx);
                 }
                 // On the worker the user sent it to.
@@ -3886,7 +3889,7 @@ impl Workspace {
     }
 
     /// A task Ask's dispatcher filed (`Effect::AskFile`): filed once the reader has read its tags.
-    fn ask_file(&mut self, line: String, ask: Option<ottospace_core::tasks::TaskId>, route: Option<u64>) {
+    fn ask_file(&mut self, line: String, ask: u64, route: Option<u64>) {
         let Some(reader) = &self.tags else {
             return self.broke("Ask's task was not filed: tags cannot be read, the reader did not start".into());
         };
@@ -9690,7 +9693,9 @@ impl Workspace {
             return viewer::open_refusal(path).is_none().then(|| std::path::PathBuf::from(path));
         }
         // Its flag off, an app closes.
-        if matches!(page, ottospace_core::model::web::Page::App { .. }) && !self.model.applets.on {
+        // So does one that is a link now.
+        if matches!(page, ottospace_core::model::web::Page::App { id } if !self.model.applets.on || self.applet_linked(id))
+        {
             return None;
         }
         if let Some(found) = self.page_paths.borrow().get(page) {
@@ -13213,8 +13218,12 @@ impl Workspace {
                 let open = Action::QuickOpen { now: now_ms(), word, transcript };
                 drop(this.dispatch(open, this.input, window, cx))
             }))
-            // ⌘⇧I: a page for an idea.
-            .on_action(cx.listener(|this, _: &NewIdea, window, cx| this.new_idea(window, cx)))
+            // ⌘I, ⌘⇧I, ⌘⌃I: a page for an idea.
+            .on_action(cx.listener(|this, _: &NewIdea, window, cx| this.new_idea(Axis::Right, None, window, cx)))
+            .on_action(cx.listener(|this, _: &NewIdeaBelow, window, cx| this.new_idea(Axis::Down, None, window, cx)))
+            .on_action(cx.listener(|this, _: &NewIdeaWorkspace, window, cx| {
+                this.new_idea(Axis::Right, Some(marks::new_uid()), window, cx)
+            }))
             // Tasks ▸ New Project and the palette.
             .on_action(cx.listener(|this, _: &NewProject, window, cx| {
                 this.row_menu_act(Action::ProjectAdd { add: ottospace_core::projects::Add::Project }, window, cx)

@@ -198,7 +198,7 @@ impl Model {
         if *target == Target::Ask {
             let words = words.trim();
             if self.ask_bar.is_some() && !words.is_empty() {
-                self.ask_bar_submit(words.into(), effects);
+                self.ask_bar_submit(words.into(), true, effects);
             }
             return;
         }

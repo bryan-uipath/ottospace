@@ -49,7 +49,7 @@ pub enum Add {
     /// A name is typed, and its folder and note are made (`Effect::ProjectMake`).
     Project,
     Area,
-    /// ⌘⇧I's page.
+    /// ⌘I's page.
     Idea,
     /// Another notes folder, from the system's picker.
     Folder,
@@ -79,7 +79,7 @@ pub enum Group {
     Areas,
     /// What may help with any of them: folded until opened.
     Resources,
-    /// Pages jotted down (⌘⇧I), no project yet.
+    /// Pages jotted down (⌘I), no project yet.
     Ideas,
 }
 
@@ -715,7 +715,7 @@ impl crate::model::Model {
         list.push(project);
         self.projects.turned.remove(&if area { Group::Areas } else { Group::Active });
         self.projects.open.insert(path);
-        self.text_open(note, &text, stamp, false, effects);
+        self.text_open(note, &text, stamp, crate::Axis::Right, false, effects);
     }
 
     /// The section closed under the name being typed: the typing ends.

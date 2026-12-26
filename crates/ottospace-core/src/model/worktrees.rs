@@ -133,6 +133,12 @@ pub(crate) fn subagent_path(path: &str) -> bool {
 }
 
 impl Model {
+    /// The workspace's folder and its repository, if it is a listed checkout.
+    pub fn workspace_repo(&self) -> Option<(&str, &crate::repos::Repo)> {
+        let dir = self.workspace_folder()?;
+        Some((dir, self.repos.iter().find(|repo| paths(repo).any(|path| path == dir))?))
+    }
+
     /// The listed checkout `dir` is in or below: a repository's own folder or a worktree, the longest.
     pub fn checkout_at(&self, dir: &str) -> Option<&str> {
         // By bytes, `..` looked for once: every Repos row asks this of every task each frame, and
