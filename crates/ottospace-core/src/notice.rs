@@ -107,6 +107,12 @@ impl Kind {
         }
     }
 
+    /// Zen holds its card back until it ends: news of the app or the calendar, not an answer to the
+    /// user's step, a failure or unsaved work.
+    pub fn waits_in_zen(self) -> bool {
+        matches!(self, Kind::Meeting | Kind::SettingsProblem | Kind::SettingsRestart | Kind::Start | Kind::Keys)
+    }
+
     /// How long its card's bar takes from whole to nothing, in ms. None: it has none.
     pub fn bar_ms(self) -> Option<u64> {
         if self == Kind::Undo { Some(crate::tasks::NOTICE_MS) } else { self.lasts() }
