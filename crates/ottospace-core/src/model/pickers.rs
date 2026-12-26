@@ -410,9 +410,9 @@ impl Model {
             (self.compose_picker, self.compose_repos) = (Some(('>', None)), true);
             return;
         }
-        // A repository by its name, unless another listed before has it too.
+        // A repository by its name, unless another has it too: that one's, should this go.
         let own = self.repos.iter().find(|repo| repo.path == key).map(|repo| repo.name.clone());
-        let own = own.filter(|name| self.repo_named(name).as_ref() == Some(&key));
+        let own = own.filter(|name| self.repo_names().filter(|(n, _)| n.eq_ignore_ascii_case(name)).count() == 1);
         self.compose_pick('>', (row.kind != NONE).then(|| own.unwrap_or(key)));
         // Another repository in Existing branch: its checkouts next, its own folder's chosen.
         if tab == PlaceTab::Repos && row.kind != NONE {

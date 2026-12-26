@@ -14726,11 +14726,12 @@ impl Model {
         if !self.by_user && (mark == '%' || self.box_sends()) {
             return;
         }
-        // Which checkout an agent works in is the user's too.
-        let tab = self.where_tab().filter(|_| mark == '>');
-        if !self.by_user && tab.is_some_and(|tab| tab != pickers::PlaceTab::New) {
+        // Which checkout an agent works in is the user's too, also while "no repository" hides where's tabs.
+        let existing = !self.compose_worktree && self.repo_dirs.worktrees.is_some();
+        if !self.by_user && mark == '>' && existing {
             return;
         }
+        let tab = self.where_tab().filter(|_| mark == '>');
         // Only a name its picker lists; under where's tabs, a repository's.
         let listed = |name: &String| {
             if tab.is_some() {
@@ -27556,6 +27557,10 @@ mod tests {
         m.update(Action::ComposePick { mark: '>', name: Some("web".into()) }.sent_by(Origin::Socket));
         m.update(Action::ComposeAccept { index: 1 }.sent_by(Origin::Socket));
         assert_eq!(m.compose_repo(), None);
+        // Nor with "no repository", which has no tabs.
+        m.update(Action::ComposePick { mark: '>', name: None });
+        m.update(Action::ComposePick { mark: '>', name: Some("web".into()) }.sent_by(Origin::Socket));
+        assert_eq!((m.where_tab(), m.compose_repo()), (None, None));
     }
 
     /// Sent to a machine, a checkout picked here is its repository there, never a path of this Mac.
@@ -27605,6 +27610,11 @@ mod tests {
         m.update(Action::ComposeWorktree { new: Some(true) });
         assert_eq!(wheres(&m).1, Some(1));
         assert_eq!(m.box_worktree().map(|made| made.repo).as_deref(), Some("/code/web"));
+        // The first, picked and then unlisted: never the other of its name.
+        m.update(Action::ComposeAccept { index: 0 });
+        let repos = m.repos[1..].to_vec();
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        assert_eq!(m.compose_repo(), None);
     }
 
     /// A checkout picked, then removed: ↵ says so and starts nothing, never in the workspace's.

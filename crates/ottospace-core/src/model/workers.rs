@@ -995,7 +995,9 @@ impl Model {
         let draft = self.compose_draft()?;
         let Some(name) = draft.machine.as_ref() else {
             // A checkout picked and removed since: said, never the workspace's instead.
-            let gone = draft.repo.as_ref().filter(|at| at.starts_with('/') && !self.repo_listed(at));
+            // A folder taken wins over it (`compose_plan`).
+            let picked = draft.repo.as_ref().filter(|_| self.compose_folder().is_none());
+            let gone = picked.filter(|at| at.starts_with('/') && !self.repo_listed(at));
             return gone.map(|_| "the checkout you picked is gone: pick another".into());
         };
         // A client's words, or its ↵: only the user's own line goes to another machine.
