@@ -21078,7 +21078,11 @@ fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
         // Each asks, so its turn goes on.
         let fixtures = [("bob/turn1.jsonl", asks_to_run("make bob")), ("alice/turn1.jsonl", asks_to_run("make alice"))];
         let name = if shared { "call-shared" } else { "call-sealed" };
-        let extra = [("OTTOSPACE_FEATURES", "calls,web_devtools"), ("FAKE_SAY_PASS", "1")];
+        let extra = [
+            ("OTTOSPACE_FEATURES", "calls,web_devtools"),
+            ("FAKE_SAY_PASS", "1"),
+            ("OTTOSPACE_SYSTEM_USAGE", r#"{"cpu":23,"memory":91}"#),
+        ];
         let (root, env) = call_setup(name, &fixtures, &extra.map(|(key, value)| (key.into(), value.into())));
         let otto = launch_env(name, &env);
         otto.call(json!({"cmd": "split", "kind": "empty"}));
