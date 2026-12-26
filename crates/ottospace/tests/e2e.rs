@@ -16106,7 +16106,7 @@ fn a_btw_question_for_a_brief_fills_the_new_task_box() {
     otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
     let state = otto.wait_for("the brief in the box", |o| {
         let state = o.call(json!({"cmd": "state"}));
-        (state["state"]["mode"] == "compose" && state["compose_note"].is_null()).then_some(state)
+        (state["mode"] == "compose" && state["compose_note"].is_null()).then_some(state)
     });
     assert!(!state.to_string().contains("cookie expires"), "an agent's words, never in the state");
     let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
@@ -16115,7 +16115,7 @@ fn a_btw_question_for_a_brief_fills_the_new_task_box() {
     // For later: filed for the other runner, the first task's agent as it was.
     otto.user_key("cmd-shift-enter");
     let tasks = otto.wait_for("the second task", |o| {
-        let tasks = o.call(json!({"cmd": "state"}))["state"]["tasks"].clone();
+        let tasks = o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].clone();
         (tasks.as_array().is_some_and(|t| t.len() == 2)).then_some(tasks)
     });
     assert!(tasks[1]["agent"].as_str().is_some_and(|agent| agent.starts_with("codex-")), "{tasks}");
@@ -21960,15 +21960,18 @@ fn the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went() 
         (head["key"] == "need:you").then_some(head)
     });
     assert_eq!((&head["state"], &head["wait"]), (&json!("need"), &json!(["you"])), "{head}");
-    // Collapsed (⌘⇧A), the header keeps Snooze and Done, their only place; the rest goes.
+    // Collapsed (⌘⇧A), the header keeps Snooze, Done and ⋯, their only place; the rest goes.
     otto.user_key("cmd-shift-a");
     let ids = |o: &Otto| o.controls().into_iter().map(|(id, _)| id).collect::<Vec<_>>();
     otto.wait_for("the header collapsed", |o| page_head(o)["rects"]["matrix"].is_null().then_some(()));
     let kept = ids(&otto);
     assert!(!kept.iter().any(|id| id == "talk:view-chat"), "{kept:?}");
     let finish = head["controls"].as_array().cloned().unwrap_or_default();
-    let finish: Vec<_> =
-        finish.iter().filter_map(Value::as_str).filter(|c| matches!(*c, "talk-snooze" | "talk-done")).collect();
+    let finish: Vec<_> = finish
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|c| matches!(*c, "talk-snooze" | "talk-done" | "talk-more"))
+        .collect();
     assert!(finish.contains(&"talk-done"), "{head}");
     for id in finish {
         assert!(kept.contains(&format!("talk:{id}")), "{id}: {kept:?}");

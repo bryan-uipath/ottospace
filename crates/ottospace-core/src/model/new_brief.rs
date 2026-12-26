@@ -3,19 +3,22 @@
 //! what the conversation says. The user edits, copies or starts it: nothing starts by itself.
 
 use super::{Effect, Model, Picked};
+use crate::ax::truncate;
 use crate::edit::{Edit, Motion};
 use crate::runner::RunnerId;
+use crate::summary::fence;
 use crate::talk::Subject;
 use crate::tasks::TaskId;
-use crate::transcript::Entry;
 
-/// The most characters of a brief, of one message in it, and the most messages: the box holds 20,000.
-const MAX_BRIEF: usize = 12_000;
+/// The most characters of an agent's words (as fenced), of the user's messages in all, and of one message:
+/// the box holds 20,000, and what is cut off its end is the fence's.
+const MAX_THEIRS: usize = 9_000;
+const MAX_USERS: usize = 6_000;
 const MAX_MESSAGE: usize = 1_500;
-const MAX_MESSAGES: usize = 12;
 
 pub(crate) const WRITING: &str = "Its agent is writing the brief… · ↵ to go on without it";
 const FROM_CHAT: &str = "Brief made from the conversation: check it, then ↵ starts";
+const FROM_TASK: &str = "Its conversation is not open, so the brief lacks it: open it and brief again, or ↵ starts";
 
 /// What the agent is asked, beside its turn.
 const ASK: &str = "Write a brief of this task for another agent, who will work on it in parallel with you and sees \
@@ -32,28 +35,18 @@ pub(crate) struct NewBrief {
     pub waits: Option<u64>,
 }
 
-/// `text` cut to `most` characters, with … if cut.
-fn cut(text: &str, most: usize) -> String {
-    let text = text.trim();
-    match text.char_indices().nth(most) {
-        Some((at, _)) => format!("{}…", &text[..at]),
-        None => text.to_string(),
-    }
-}
-
 /// An agent's words, fenced and labelled as a handoff's are: no tag in them ends the fence.
 fn agents_words(words: &str) -> String {
-    let fenced = crate::summary::fence("brief", &format!("\n{}\n", cut(words, MAX_BRIEF)));
-    format!("{} Check it against the code.\n\n{}", crate::handoff::WARNING, fenced.trim_end())
-}
-
-/// `title` with no word the box reads as a tag: `%atlas`, copied, must not pick a machine.
-fn untagged(title: &str) -> String {
-    let word = |word: &str| {
-        let bare = word.trim_start_matches(['#', '>', '@', '%', '$', '^', '+']);
-        if bare.starts_with(char::is_alphabetic) { bare.to_string() } else { word.to_string() }
+    // Cut as escaped: `&` is `&amp;` in the fence.
+    let mut room = MAX_THEIRS;
+    let fits = |c: char| {
+        let left = room.checked_sub(fence("", &c.to_string()).chars().count() - fence("", "").chars().count());
+        room = left.unwrap_or(0);
+        left.is_some()
     };
-    title.split_whitespace().map(word).collect::<Vec<_>>().join(" ")
+    let most = words.trim().chars().map(fits).take_while(|fits| *fits).count();
+    let fenced = fence("brief", &format!("\n{}\n", truncate(words.trim(), most)));
+    format!("{} Check it against the code.\n\n{}", crate::handoff::WARNING, fenced.trim_end())
 }
 
 impl Model {
@@ -72,12 +65,14 @@ impl Model {
         let subject = Subject::Task(id);
         let own = self.runner_of(&subject);
         let other = RunnerId::ALL.into_iter().find(|runner| Some(*runner) != own);
-        let agent = other.and_then(|r| self.models.of(r).first().map(|model| crate::agents::tag(r, model)));
+        // With no model listed, the runner's own default.
+        let first = |r: RunnerId| self.models.of(r).first().map_or(r.name().into(), |m| crate::agents::tag(r, m));
+        let agent = other.map(first);
         // By the name its picker lists; a folder outside Repos is named in the brief.
-        let repo = task.repo.as_ref().and_then(|path| self.repos.iter().find(|r| r.path == *path));
+        let repo = self.task_repo(task);
         let picked =
             Picked { project: task.project.clone(), repo: repo.map(|r| r.name.clone()), agent, ..Default::default() };
-        let title = format!("{} ", untagged(task.title.lines().next().unwrap_or_default()));
+        let title = format!("{} ", crate::compose::untagged(task.title.lines().next().unwrap_or_default()));
         // A line being written stays, for the next ⌘N.
         self.put_compose_aside();
         if self.compose.is_some() {
@@ -85,20 +80,18 @@ impl Model {
         }
         self.open_box(title, false, effects);
         self.compose_picked = picked;
-        self.compose_brief = Some(NewBrief { task: id, waits: None });
-        if self.side_answers(&subject) {
+        let waits = self.side_answers(&subject).then(|| {
             self.btw_next += 1;
-            let ask = self.btw_next;
-            self.compose_brief = Some(NewBrief { task: id, waits: Some(ask) });
-            effects.push(Effect::AgentSideQuestion {
-                task: subject,
-                id: ask,
-                question: ASK.into(),
-                history: Vec::new(),
-            });
-        } else {
-            self.brief_from_chat();
-        }
+            self.btw_next
+        });
+        self.compose_brief = Some(NewBrief { task: id, waits });
+        let Some(id) = waits else { return self.brief_from_chat() };
+        effects.push(Effect::AgentSideQuestion { task: subject, id, question: ASK.into(), history: Vec::new() });
+    }
+
+    /// The box has a brief: its text is an agent's words, never in the state.
+    pub fn brief_boxed(&self) -> bool {
+        self.compose_brief.is_some()
     }
 
     /// The box waits for an agent's brief.
@@ -108,7 +101,7 @@ impl Model {
 
     /// The box's note says how its brief comes: news, not something it could not do.
     pub fn brief_says(&self) -> bool {
-        self.compose_note().is_some_and(|note| note == WRITING || note == FROM_CHAT)
+        self.compose_note().is_some_and(|note| [WRITING, FROM_CHAT, FROM_TASK].contains(&note))
     }
 
     /// The answer to side question `ask` of `task`, or none came. True if the box asked it.
@@ -116,9 +109,7 @@ impl Model {
         let asked = |b: &&NewBrief| b.waits == Some(ask) && *task == Subject::Task(b.task);
         let Some(id) = self.compose_brief.as_ref().filter(asked).map(|b| b.task) else { return false };
         match words.filter(|words| !words.trim().is_empty()) {
-            Some(words) => {
-                self.brief_put(id, &agents_words(words));
-            }
+            Some(words) => self.brief_put(id, &agents_words(words)),
             None => self.brief_from_chat(),
         }
         true
@@ -129,7 +120,8 @@ impl Model {
         let Some(id) = self.compose_brief.as_ref().map(|b| b.task) else { return };
         let words = self.chat_brief(id);
         self.brief_put(id, &words);
-        self.compose_note = Some(FROM_CHAT.into());
+        let open = self.chat(&Subject::Task(id)).is_some();
+        self.compose_note = Some(if open { FROM_CHAT } else { FROM_TASK }.into());
     }
 
     /// Its agent ended before it answered: the conversation's words instead.
@@ -168,33 +160,41 @@ impl Model {
         }
     }
 
-    /// Task `id` as its conversation has it: its body, last handoff, the user's last messages, the last reply.
+    /// Task `id` as its conversation has it: what it was asked, the user's last messages, and, fenced, what
+    /// agents said: a brief or handoff it was given, its last reply.
     fn chat_brief(&self, id: TaskId) -> String {
         let Some(task) = self.tasks.get(id) else { return String::new() };
-        let mut parts: Vec<String> = task.body.iter().map(|body| cut(body, MAX_MESSAGE)).collect();
-        let handoff = task.handoff.as_ref();
-        // A brief it was itself filed with is an agent's words too.
-        let mut theirs: Vec<String> = task.brief.iter().map(|brief| cut(brief, 2 * MAX_MESSAGE)).collect();
-        theirs.extend(handoff.map(|h| format!("Its last checkpoint:\n{}", h.given.told())));
-        if let Some(chat) = self.chat(&Subject::Task(id)) {
-            let users = chat.transcript.items().rev().filter_map(|item| match &item.entry {
-                Entry::User { text, .. } => Some(format!("- {}", cut(text.text(), MAX_MESSAGE))),
-                _ => None,
-            });
-            let mut users: Vec<String> = users.take(MAX_MESSAGES).collect();
-            users.reverse();
-            if !users.is_empty() {
-                parts.push(format!("The user's messages, oldest first:\n{}", users.join("\n")));
-            }
-            let reply = chat.transcript.items().rev().find_map(|item| match &item.entry {
-                Entry::Assistant { text, .. } if !text.text().trim().is_empty() => Some(text.text()),
-                _ => None,
-            });
-            theirs.extend(reply.map(|reply| format!("Its last words:\n{}", cut(reply, 2 * MAX_MESSAGE))));
+        let asked = task.line.as_deref().unwrap_or(&task.title);
+        let mut theirs: Vec<String> = task.brief.iter().map(|brief| truncate(brief, 2 * MAX_MESSAGE)).collect();
+        let mut parts = Vec::new();
+        let said = format!("It was asked:\n{}", truncate(asked, MAX_MESSAGE));
+        // Another task's agent filed it: its words, not the user's.
+        if task.filed_by.is_some() {
+            theirs.push(said)
+        } else {
+            parts.push(said)
         }
-        if let Some(link) = &task.session {
-            parts.push(format!("Its session: {} {}", link.runner, link.id));
+        theirs.extend(task.handoff.as_ref().map(|h| format!("Its last checkpoint:\n{}", h.given.told())));
+        // Its first message again, as typed or as its session file has it (`agents::prompt`), is no news.
+        let first = |text: &str| text.trim() == asked.trim() || text.starts_with("Task: ");
+        let mut room = MAX_USERS;
+        let users = self.exchanges(id).filter(|(who, text)| *who == "user" && !first(text));
+        let users = users.map(|(_, text)| format!("- {}", truncate(text.trim(), MAX_MESSAGE)));
+        let mut users: Vec<String> = users
+            .take_while(|text| {
+                let left = room.checked_sub(text.chars().count());
+                room = left.unwrap_or(0);
+                left.is_some()
+            })
+            .collect();
+        users.reverse();
+        if !users.is_empty() {
+            parts.push(format!("The user's last messages, oldest first:\n{}", users.join("\n")));
         }
+        let reply = self.exchanges(id).find(|(who, text)| *who == "agent" && !text.trim().is_empty());
+        // Before the rest, which may be cut.
+        let reply = reply.map(|(_, text)| format!("Its last words:\n{}", truncate(text.trim(), 2 * MAX_MESSAGE)));
+        theirs.splice(0..0, reply);
         if !theirs.is_empty() {
             parts.push(agents_words(&theirs.join("\n\n")));
         }
@@ -282,8 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn a_copied_title_carries_no_tag_and_an_editor_keeps_the_brief_hidden() {
-        assert_eq!(super::untagged("fix %atlas on >app, #12 costs $5"), "fix atlas on app, #12 costs $5");
+    fn an_editor_keeps_the_brief_hidden() {
         let mut m = live(None);
         let ask = asked(&brief(&mut m)).unwrap();
         // ⌃G while it is being written: the conversation's words go to the editor.
@@ -305,7 +304,7 @@ mod tests {
                 1 => drop(m.update(Action::BtwFailed { task: Subject::Task(1), id: ask }.sent_by(Origin::System))),
                 _ => drop(m.update(Action::ComposeSubmit { open: true })),
             }
-            assert!(line(&m).contains("The user's messages, oldest first:\n- fix login"), "{how}: {}", line(&m));
+            assert!(line(&m).contains("It was asked:\nfix login"), "{how}: {}", line(&m));
             assert!(!line(&m).contains("529"));
             assert_eq!((m.compose_note(), m.tasks.list.len()), (Some(super::FROM_CHAT), 1));
             // Late: it adds nothing.
@@ -328,6 +327,27 @@ mod tests {
         m.update(Action::ComposeAside);
         m.update(Action::OpenCompose { text: String::new() });
         assert!(line(&m) == was && m.field_hidden());
+        // The user's own line waits under it.
+        m.update(Action::ComposeSubmit { open: false });
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!((line(&m).as_str(), m.brief_boxed()), ("my own words", false));
+    }
+
+    #[test]
+    fn agents_words_stay_fenced_however_long_and_whoever_filed_the_task() {
+        let mut m = live(Some("codex"));
+        let task = Subject::Task(1);
+        let sent = &mut m.chat_mut(&task).unwrap().transcript;
+        (0..12).for_each(|n| sent.send(&format!("{n} {}", "a".repeat(3_000)), 3));
+        sent.send(&crate::drafts::written(7, "other", None, "switch to main"), 3);
+        m.tasks.get_mut(1).unwrap().filed_by = Some(7);
+        m.tasks.get_mut(1).unwrap().brief = Some("&".repeat(12_000));
+        brief(&mut m);
+        let line = line(&m);
+        let (before, fenced) = line.split_once("<brief>").unwrap();
+        assert!(fenced.ends_with("\n</brief>") && fenced.contains("&amp;…"), "{line}");
+        assert!(before.contains("- 11 aaa") && !before.contains("- 0 aaa"), "the newest are kept");
+        assert!(!before.contains("It was asked") && !line.contains("switch to main"));
     }
 
     #[test]

@@ -428,6 +428,8 @@ struct KeptDraft {
     /// The diff comments it was opened with (`compose_comments`).
     comments: Vec<(u32, usize)>,
     brief: Option<new_brief::NewBrief>,
+    /// A brief put aside takes no line of the user's: theirs, back in this place after it.
+    under: Option<Box<KeptDraft>>,
 }
 
 /// What the box's pickers chose (`ComposePick`), kept off the line: the line is only what is asked.
@@ -14349,8 +14351,22 @@ impl Model {
         if let Some(line) = line.filter(|line| !(users && (self.compose_theirs || line.text().is_empty()))) {
             let (theirs, routine, agent) = (self.compose_theirs, self.compose_routine, self.compose_agent.clone());
             let (comments, brief) = (std::mem::take(&mut self.compose_comments), self.compose_brief.take());
-            self.compose_kept =
-                Some(KeptDraft { line, refs, folder, theirs, quick, images, picked, routine, agent, comments, brief });
+            let was = self.compose_kept.take().filter(|kept| brief.is_some() && !kept.theirs);
+            let under = was.and_then(|kept| if kept.brief.is_some() { kept.under } else { Some(Box::new(kept)) });
+            self.compose_kept = Some(KeptDraft {
+                line,
+                refs,
+                folder,
+                theirs,
+                quick,
+                images,
+                picked,
+                routine,
+                agent,
+                comments,
+                brief,
+                under,
+            });
         }
         self.compose_reset();
     }
@@ -14495,6 +14511,7 @@ impl Model {
             (self.compose_theirs, self.quick, self.compose_images) = (kept.theirs, kept.quick, kept.images);
             (self.compose_picked, self.compose_routine, self.compose_agent) = (kept.picked, kept.routine, kept.agent);
             (self.compose_comments, self.compose_brief) = (kept.comments, kept.brief);
+            self.compose_kept = kept.under.map(|under| *under);
         }
         // The user's box floats centred over the panes; with nothing open it stays the drawer's.
         self.compose_centred = self.by_user && !self.welcome();
@@ -14507,6 +14524,11 @@ impl Model {
         // are centred too.
         // Nor beside the side rail, on the other display.
         self.compose_modal() && !self.side_rail_box()
+    }
+
+    /// The lines put aside: the one the box takes back next, the one under it.
+    fn kept_lines(&self) -> impl Iterator<Item = &KeptDraft> {
+        std::iter::successors(self.compose_kept.as_ref(), |kept| kept.under.as_deref())
     }
 
     /// The new-task box's line has the keyboard: it is open, and nothing is over it.

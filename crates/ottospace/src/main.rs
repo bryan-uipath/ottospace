@@ -6479,6 +6479,10 @@ impl Workspace {
         if self.model.palette.as_ref().is_some_and(|palette| palette.goto.is_some()) {
             model["palette"]["query"] = "".into();
         }
+        // A brief in the new-task box is an agent's words, whatever has the keyboard.
+        if self.model.brief_boxed() {
+            model["compose"] = "".into();
+        }
         let bar = self.model.bar_tabs();
         if let Some(tabs) = model.get_mut("tabs").and_then(serde_json::Value::as_array_mut) {
             tabs.truncate(bar);

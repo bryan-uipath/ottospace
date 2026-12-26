@@ -2785,7 +2785,7 @@ impl Model {
         let held: std::collections::BTreeSet<Pasted> = self
             .compose_images
             .iter()
-            .chain(self.compose_kept.iter().flat_map(|kept| kept.images.iter()))
+            .chain(self.kept_lines().flat_map(|kept| kept.images.iter()))
             .chain(self.chats.iter().flat_map(|chat| chat.images.iter().chain(chat.transcript.images())))
             .chain(tasks.flat_map(|task| task.images.iter()))
             .chain(queued)
