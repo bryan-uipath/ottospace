@@ -12081,7 +12081,8 @@ fn a_transcript_with_no_recogniser_closes_the_sidebar() {
 #[test]
 fn a_client_files_the_users_line_without_its_untold_project() {
     let path = "/projects/2";
-    let project = Project { path: path.into(), title: "".into(), note: None, modified: 6000 };
+    let project =
+        Project { path: path.into(), title: "".into(), note: None, modified: 6000, front: Default::default() };
     replay(&[
         Action::SetProjects { on: false, listed: vec![project], areas: vec![], ideas: None }.sent_by(Origin::User),
         Action::ProjectNewTask { path: path.into() }.sent_by(Origin::User),
@@ -12217,7 +12218,8 @@ fn a_window_pointed_at_is_read_again_once_its_tree_fills() {
 fn a_note_made_again_puts_the_caret_in_the_text_its_page_shows() {
     let made = |title: &str| {
         let note = Some("/projects/0/README.md".into());
-        let project = Project { path: "/projects/0".into(), title: title.into(), note, modified: 1 };
+        let project =
+            Project { path: "/projects/0".into(), title: title.into(), note, modified: 1, front: Default::default() };
         Action::ProjectMade { area: true, project, stamp: Some([1, 0, 1]) }.sent_by(Origin::User)
     };
     let read = Action::ViewerText {
@@ -12279,7 +12281,8 @@ fn a_call_a_client_wrote_in_stays_in_the_box() {
 #[test]
 fn a_page_past_the_end_ends_at_the_carets_line() {
     let note = Some("/projects/3/README.md".into());
-    let project = Project { path: "/projects/3".into(), title: "x".into(), note, modified: 60_000 };
+    let project =
+        Project { path: "/projects/3".into(), title: "x".into(), note, modified: 60_000, front: Default::default() };
     replay(&[
         Action::ProjectMade { area: false, project, stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
         Action::ViewerScrolled { pane: 1, top: 127, most: 280, page: 16 }.sent_by(Origin::User),
