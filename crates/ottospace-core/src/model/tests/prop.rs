@@ -3756,7 +3756,7 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
     |g| Action::RoutineGroupFold { repo: g.rng.coin().then(|| g.repo_path()) },
     |g| Action::SkillGroupFold { scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global } },
-    |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(4)] },
+    |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(5)] },
     |g| Action::ProjectUnfold { path: g.project_path() },
     |g| Action::PageOpen {
         page: match g.rng.coin() {
@@ -3835,6 +3835,15 @@ const MAKERS: &[Make] = &[
         let note = Some(format!("{path}/README.md"));
         let project = crate::projects::Project { path, title: g.text(), note, modified: g.time() };
         Action::ProjectMade { area: g.rng.coin(), project, stamp: Some([1, 0, 1]) }
+    },
+    |g| {
+        let resources = (0..g.rng.below(3)).map(|i| format!("/n/resources/{i}"));
+        let resource = |path: String| crate::projects::Project { note: None, title: "r".into(), modified: 1, path };
+        let file =
+            |g: &mut Gen| crate::projects::File { name: g.rng.pick(&["a.md", "b"]).into(), folder: g.rng.coin() };
+        let resources = resources.map(resource).collect();
+        let files = (0..g.rng.below(3)).map(|_| (g.project_path(), (0..g.rng.below(3)).map(|_| file(g)).collect()));
+        Action::SetNotesFiles { resources, files: files.collect() }
     },
     |_| Action::IdeasSave,
     |g| {

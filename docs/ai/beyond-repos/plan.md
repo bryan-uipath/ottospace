@@ -23,7 +23,7 @@ neither a project nor a repository.
 | **Scratch** | A conversation or note with no project or repository, in a folder of its own |
 | **Project** | Starts tasks with its repositories and note. Gathers its tasks, work and check-ins |
 | **Area** | Gathers routines: the worst latest verdict, and when it was last checked. Never done |
-| **Resource** | Linked to a project or area, or picked for one task; its path is given to the agent. Not managed |
+| **Resource** | Listed, opened and unfolded in the section. Linked to a project, its path is given to the agent |
 | **Archive** | Left out of lists. Searched when asked |
 
 The week's focus already has a type named `Area` (`ottospace-core/src/focus.rs:24`): rename it first.
@@ -44,7 +44,8 @@ archives/   raw/                     optional: archive search, saved notes
 - **An override that does not exist** (a typo, a disk not mounted) is not made: the section says so. Never
   a silent fall back to the default: that would split your notes in two.
 - `notes_dir` replaces `projects_dir`, which is retired.
-- Inside the three, nothing is asked for: no front matter, README or `status:`.
+- Inside the three, nothing is asked for: no README or `status:`. Front matter is read when there is some
+  ([below](#front-matter-and-links)).
 
 Assumed, not decided: the default is a local git repository (`git init`, no remote), for history; ottospace
 never commits to it. Switching to an override moves nothing.
@@ -54,8 +55,6 @@ never commits to it. Switching to an override moves nothing.
   "placed": ["/Users/me/notes/projects/offline-sync"],
   "links": {
     "/Users/me/notes/projects/offline-sync": {
-      "repos": ["/Users/me/code/app", "/Users/me/code/api"],
-      "resources": ["/Users/me/notes/resources/sync-protocols.md"],
       "routines": ["sync-weekly-status"] },
     "/Users/me/notes/areas/ci-health": { "routines": ["ci-watch"] } } }
 ```
@@ -65,7 +64,8 @@ never commits to it. Switching to an override moves nothing.
   there would disarm it.
 - Past those folders, ottospace writes to the notes only new files holding words you typed, when you ask
   (decided earlier).
-  An agent you ask to edit notes does so under its own permissions, as now.
+  An agent you ask to edit notes does so under its own permissions, as now. What agents make goes in `ai/`
+  ([below](#yours-and-the-agents)).
 
 ## The view
 
@@ -85,7 +85,7 @@ Resources 9 · Archive 14                  ⌘P
 ```
 
 - Listed: placed, in the week's focus, changed in 30 days, or with an open task. The rest fold into "quiet".
-- A click or ↵ unfolds the project (below); its Note row opens the note. ⌘↵ or + opens
+- A click or ↵ unfolds the project (below); a file's row opens it. ⌘↵ or + opens
   the new-task box with that project. ⋯ edits links.
 - `next:` is the first unchecked item under a "Next" heading, if there is one.
 - Nothing here pings. A needs-you task or a routine's alert already reaches ⌘J.
@@ -97,7 +97,7 @@ check-ins associated with the project".
 
 ```
 ▾ Offline sync            ● 1 needs you
-    Note                  next: test the retry
+    README.md             next: test the retry
     TASKS                                  +
       ● Retry drops edits      needs you · 5m
       ◌ Sync on wake           running
@@ -180,6 +180,90 @@ and becomes nothing else.
 - On the canvas, a note typed on an empty board is an idea as well; Make it a project keeps the board.
 - ottospace writes only the user's typed words, and moves files on the user's act alone. That settles New project's
   question above: it is an empty idea, promoted.
+
+## Capture onto a page
+
+Asked (owner): images, video, links to other files, screenshots and web pages, in the vim editor: Insert mode at
+first, Esc to Normal when vim's keys are on. **The last is built**: an idea or a new note opens in Insert, and
+`editor.vim` (off by default) makes Esc go to Normal.
+
+| You do | The page gets |
+|---|---|
+| ⌘V or drop an image | `![](assets/<name>.png)`, the file saved in `assets/` beside the page |
+| ⌘V or drop a video or another file | A link. In the notes, or over 20 MB: to where it is. Else a copy in `assets/` |
+| ⌘V an address | `[its title](address)`; the address alone until the title is known |
+| The capture key (⌃⌥⌘Space) over a page | The picture, as marked up, and where it came from |
+| The same over a web pane | The picture, the page's title and address, and its text as a file in `assets/` |
+
+- Everything goes in at the cursor and is one ⌘Z. A picture shows drawn under its line; ↵ on a link opens it.
+- The capture key asks nothing new: its box gains **To the page** beside the task, first when a page was in front.
+- A page that moves (Make it a project, Archive) takes from `assets/` the files it names.
+- Text saved from a web page is another's words: quoted and labelled so to an agent, as a capture's is.
+
+## Archive and Delete
+
+Asked (owner), for a project, an area, a resource, an idea or a file in one: a right click, or ⋯.
+
+- **Archive** moves it to `archives/<kind>/`, with Undo; no question. It leaves the lists; search still finds it.
+- **Delete…** moves it to the Trash after one question, which names it and says how many files go. Never erased.
+- Open tasks keep their project's name; both say how many there are. A file open in a pane with unsaved words is
+  saved first. The user's act alone: a client gets neither.
+- In a git repository both are plain moves: ottospace commits nothing.
+
+## Front matter and links
+
+Asked (owner): an icon, a priority, a due date; and a project's links, as `~/notes/projects/ottospace` →
+`~/code/ottospace`. All of it is in the project's own note, so it moves with the notes and any tool can read it:
+
+```yaml
+---
+icon: 🛰
+priority: 1            # 1 to 3
+due: 2027-01-15
+links:
+  - ~/code/app         # a repository: tasks from this project start in the first
+  - ~/notes/resources/sync-protocols.md
+  - https://example.com/spec
+---
+```
+
+- **The row**: the icon in the folder's place; `due Fri`, amber in its last week, red once past. By priority, then
+  due, under those you placed by hand. No ping: a date is not an interruption.
+- **Links** are rows of the unfolded project, above its files: a repository opens a terminal there, a file its pane,
+  an address a web pane. + and the row's menu add one; a link whose place is gone is dimmed, and says so.
+- Set from the row's menu (Icon…, Priority, Due…, Link…): only that key's lines are written, the rest left byte for
+  byte. A value that cannot be read is ignored, and its row says which. Keys of others are never touched.
+- This replaces `links` in `projects.json` for repositories and resources; routines stay there.
+
+## Yours and the agents'
+
+Asked (owner): what is AI generated kept apart from what a person wrote; an `ai/` folder, a robot icon, still
+viewable and editable; a summary and an index kept by AI.
+
+**The rule: the folder says who wrote it.** Outside `ai/` are your words; inside are an agent's. A path is seen by
+Finder, git, a phone and any agent; a mark within a file is lost at the first copy.
+
+```
+projects/offline-sync/README.md        yours
+projects/offline-sync/ai/summary.md    an agent's, kept up to date
+projects/offline-sync/ai/<name>.md     what a task wrote: research, a plan, a report
+ai/index.md                            all of the notes: one line each
+```
+
+- **An agent is told** in its project line: write new files in `ai/`; edit the person's only when asked. Told, not
+  enforced: an agent has a shell. A lone-file project's go in the top-level `ai/`.
+- **The robot** marks the folder and all in it; a file's pane says `AI` in its header, with the task that wrote it
+  when known. You type in one as in any other.
+- **Keep as mine** moves a file out of `ai/`: you have read it and stand by it. An edit alone does not move it.
+- **Summaries and the index are a routine's work**, "Tidy my notes", offered once and off until you arm it. It
+  re-reads only projects whose files changed since their summary, and writes only within `ai/`.
+  - A summary: what it is, where it stands, what is open, each line linking to the file it is from; at its top,
+    the date and the files it read. Older than the note, it is drawn as out of date.
+  - The index: a line for each project, area and resource. It is what an agent reads to find the right note, and
+    what a search shows, in place of opening many files.
+  - A summary never feeds the next one: each is made from your files, so a mistake does not grow.
+- It supersedes "agent-written text never in the notes" ([projects.md](../projects.md)).
+- Files there already that an agent wrote are not moved: nothing can tell them for certain.
 
 ## The canvas
 
@@ -296,6 +380,8 @@ The owner's priority: 1, 2, 4 and 5.
 2. **Tasks in it**: real projects in the picker, start from a row, Set project…, a project unfolded: its note,
    tasks. Then its agent told of it (`docs/ai/projects.md`), and work (pull requests, branches) under it.
 3. *Deferred (owner)*. **The overview**: the same rows in a pane, with their actions. New project and Archive on their own after it.
+   Then, each its own, in this order: a project's files, icons and Resources; Archive and Delete; front matter and
+   links; capture onto a page; `ai/`, its robot, then the routine.
 4. **Ideas**: ⌘⇧I, the page, the Ideas heading, Make it a project. New project comes with it.
 5. **The dispatcher files them**, and File Tasks into Projects.
 6. **The canvas**: the project's files on it. Thinking on it is a pull request of its own after.
@@ -317,7 +403,7 @@ keep the picker; if you do not open the section, stop there and keep Scratch.
 
 | Question | Chosen | Others |
 |---|---|---|
-| Resources | Linkable, not managed | Dropped (Fable, Sonnet); listed with Attach (Astra, Sol) |
+| Resources | Listed and linkable (owner, later) | Dropped (Fable, Sonnet); listed with Attach (Astra, Sol) |
 | Scratch folder | One each | One shared, for memory (Fable). Searching all of them gives the same |
 | Scratch key | ⌘⇧N, ⌘↵ | ⌃⌘N (Astra); New Scratch in the palette (Sol) |
 | Link key | Path | Own IDs, which survive renames (Astra, Sol) |

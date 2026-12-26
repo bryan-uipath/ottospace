@@ -3547,7 +3547,7 @@ pub enum Action {
     ProjectGroupFold {
         group: crate::projects::Group,
     },
-    /// Unfold a project or area of the Projects section (its note, its open tasks), or fold it.
+    /// Unfold a project, area or resource of the Projects section (its files, its open tasks), or a folder in one; or fold it.
     ProjectUnfold {
         path: String,
     },
@@ -3632,13 +3632,18 @@ pub enum Action {
         text: Option<String>,
         report: Option<crate::routines::Report>,
     },
+    /// The resources of the notes folder, and what each unfolded folder holds, by its path. The shell's alone.
+    SetNotesFiles {
+        resources: Vec<crate::projects::Project>,
+        files: std::collections::BTreeMap<String, Vec<crate::projects::File>>,
+    },
     /// `projects.json` read at start: the user's order and open times. The shell's alone.
     RestoreProjects {
         placed: Vec<String>,
         used: Vec<(String, u64)>,
     },
-    /// Open the listed project at `path`: its note in a viewer, split along `axis`. One with no
-    /// note opens nothing.
+    /// Open the file at `path` the Projects section lists, or a folder's note, in a viewer split along `axis`.
+    /// One with none opens nothing.
     ProjectOpen {
         path: String,
         axis: Axis,
@@ -4808,6 +4813,7 @@ impl Action {
             | Action::AskUndo { .. }
             | Action::AskTaskFiled { .. }
             | Action::SetProjects { .. }
+            | Action::SetNotesFiles { .. }
             | Action::SetRoutines { .. }
             | Action::SetRoutineNotes { .. }
             | Action::SetApplets { .. }
@@ -5672,6 +5678,7 @@ impl Action {
             | Action::SetDisplays { .. }
             | Action::TalkStart
             | Action::SetProjects { .. }
+            | Action::SetNotesFiles { .. }
             | Action::SetRoutines { .. }
             | Action::SetApplets { .. }
             | Action::SetSkills { .. }
@@ -11615,8 +11622,8 @@ impl Model {
                 // ↵ on a meeting is its Join: the user's alone (`refusal`).
                 Some(ListRow::Meeting(id)) => self.act(Action::CalendarJoin { id }, effects),
                 // The selection stays on the project: the same key folds it again.
-                Some(ListRow::ProjectEntry(path)) => self.act(Action::ProjectUnfold { path }, effects),
-                Some(ListRow::ProjectNote(path)) => self.act(Action::ProjectOpen { path, axis }, effects),
+                Some(ListRow::ProjectEntry(path)) => self.act(self.project_act(path, axis), effects),
+                Some(ListRow::ProjectFile(path)) => self.act(Action::ProjectOpen { path, axis }, effects),
                 // ↵ on a routine folds its runs, as a click does; on a run opens it.
                 Some(ListRow::Routine(name)) => self.act(Action::RoutineRuns { name }, effects),
                 Some(ListRow::RoutineRun(task)) => self.act(Action::RoutineRunOpen { task }, effects),
@@ -12928,6 +12935,11 @@ impl Model {
             | Action::AskPreFold { .. }
             | Action::AskUndo { .. }
             | Action::AskTaskFiled { .. }) => self.ask_bar_act(action, effects),
+            Action::SetNotesFiles { resources, files } => {
+                let selected = self.list_row();
+                self.projects.set_files(resources, files);
+                self.list_back(selected);
+            }
             Action::SetProjects { on, listed, areas, ideas } => {
                 // Open on an empty list, list mode starts past the first read's heading, as on opening.
                 let was_empty = self.sidebar() == Some(Section::Projects) && self.list_rows().is_empty();
@@ -14860,9 +14872,8 @@ impl Model {
         // Then the notes' own with no task yet, in the section's order: not for a line a client wrote,
         // which would find their names by typing.
         let notes = !(self.compose.is_some() && (self.compose_theirs || self.compose_picked.theirs));
-        // An idea is no project.
-        let headings =
-            self.project_headings().into_iter().filter(|(group, _)| notes && *group != crate::projects::Group::Ideas);
+        // An idea or a resource is no project.
+        let headings = self.project_headings().into_iter().filter(|(group, _)| notes && group.holds_tasks());
         for project in headings.flat_map(|(_, rows)| rows) {
             let name = crate::focus::project_name(&project.path);
             if !projects.iter().any(|(_, seen)| seen.to_lowercase() == name.to_lowercase()) {
@@ -15676,15 +15687,14 @@ impl Model {
         self.routine_last(name).map(run)
     }
 
-    /// A listed project's note, read-only in a viewer; opening it is a use (`Projects::recent`).
+    /// A listed file, or a project's note, read-only in a viewer; opening it is a use (`Projects::recent`).
     fn project_open(&mut self, path: &str, axis: Axis, effects: &mut Vec<Effect>) {
-        let idea = self.projects.ideas.iter().find(|p| p.path == path);
-        let note = idea.or_else(|| self.projects.entry(path)).and_then(|p| p.note.clone());
         // One the viewer would refuse is no use either.
-        let Some(note) = note.filter(|note| crate::viewer::sound(note)) else { return };
+        let file = self.project_file(path).filter(|(file, _)| crate::viewer::sound(file));
+        let Some((note, used)) = file else { return };
         // The row selected stays selected where its use moves it.
         let selected = self.list.and_then(|at| self.list_rows().get(at).cloned());
-        self.projects.use_at(path, self.now);
+        self.projects.use_at(&used, self.now);
         self.list = selected.and_then(|row| self.list_rows().iter().position(|r| *r == row)).or(self.list);
         effects.push(Effect::SaveProjects { kept: self.projects.kept() });
         if self.projects.is_idea(path) {
@@ -19166,6 +19176,7 @@ mod tests {
         Action::AskTaskFiled { .. },
         Action::TalkStart,
         Action::SetProjects { .. },
+        Action::SetNotesFiles { .. },
         Action::SetRoutines { .. },
         Action::SetApplets { .. },
         Action::SetSkills { .. },
@@ -19942,6 +19953,7 @@ mod tests {
             Action::AskTaskFiled { ask: 1, task: 2 },
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new(), ideas: None },
+            Action::SetNotesFiles { resources: Vec::new(), files: Default::default() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
             Action::SetApplets { on: true, listed: Vec::new() },
             Action::SetSkills { on: true, dir: None, listed: Vec::new() },
