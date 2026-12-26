@@ -130,13 +130,24 @@ pub struct Signing {
     pub login: Login,
     /// GitHub's one-time code, once its terminal says it. In no state a client reads.
     pub code: Option<String>,
+    /// It ended with no sign-in: its terminal shows why.
+    pub failed: bool,
 }
+
+/// Why a client neither closes nor moves a sign-in's terminal.
+pub const SIGN_IN_USERS: &str = "this pane is a sign-in: the user's alone";
+/// What a sign-in's terminal says as one fails, a line of its own.
+pub const NOT_SIGNED_IN: &str = "Not signed in. Press return to close.";
 
 /// The one-time code `gh auth login` says in `text`, by its whole line, the first: no other text gives one,
 /// as the user approves what it names.
 pub fn device_code(text: &str) -> Option<String> {
-    let mut said = text.lines().filter_map(|l| l.strip_prefix("! First copy your one-time code: "));
-    said.next().map(str::trim_end).filter(|code| is_code(code)).map(String::from)
+    // The second: a `gh` set to copy it itself.
+    let said = |l: &str| {
+        let copied = || l.strip_prefix("! One-time code (")?.strip_suffix(") copied to clipboard");
+        l.strip_prefix("! First copy your one-time code: ").or_else(copied).map(String::from)
+    };
+    text.lines().find_map(|l| said(l.trim_end())).filter(|code| is_code(code))
 }
 
 pub(crate) fn is_code(code: &str) -> bool {
@@ -362,6 +373,7 @@ mod tests {
             assert_eq!(device_code(&none), None, "{none}");
         }
         assert_eq!(device_code(&format!("$ echo '{line}1A2B-3C4D")), None);
+        assert_eq!(device_code("! One-time code (1A2B-3C4D) copied to clipboard \n").as_deref(), Some("1A2B-3C4D"));
     }
 
     #[test]

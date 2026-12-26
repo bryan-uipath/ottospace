@@ -679,13 +679,8 @@ impl Workspace {
                 };
                 Some(format!("Cloning {first} there… it can take minutes.{next}"))
             }
-            (None, false) if let Some(s) = signing => Some(match (s.login, &s.code) {
-                (Login::GitHub, Some(code)) => {
-                    format!("Signing in to GitHub… Enter {code} on its page; this ends by itself once you have.")
-                }
-                (Login::GitHub, None) => "Signing in to GitHub… Asking for a code.".to_string(),
-                (Login::Claude, _) => "Signing in to Claude… Finish in the terminal opened, which then closes.".into(),
-            }),
+            // Said above.
+            (None, false) if signing.is_some() => None,
             (None, false) if unsigned => Some("Claude is not signed in there: no task can run yet.".to_string()),
             (None, false) => match (worker, unfit) {
                 (Some(w), _) if login == Some(Login::GitHub) => Some(format!(
@@ -703,19 +698,21 @@ impl Workspace {
                 (None, unfit) => unfit.map(str::to_string),
             },
         };
-        rows.extend(said.map(hint));
+        let free = !asked && !ending && access.is_none() && under.is_none();
+        // Beside a clone's words, not in their place.
+        let signs = signing.filter(|_| free).map(|s| match (s.login, &s.code) {
+            _ if s.failed => "Not signed in: its terminal says why. Close it to try again.".to_string(),
+            (Login::GitHub, Some(code)) => {
+                format!("Signing in to GitHub… Enter {code} on its page; this ends by itself once you have.")
+            }
+            (Login::GitHub, None) => "Signing in to GitHub… Asking for a code.".to_string(),
+            (Login::Claude, _) => "Signing in to Claude… Finish in the terminal opened, which then closes.".into(),
+        });
+        rows.extend(signs.into_iter().chain(said).map(hint));
         let mut acts = Vec::new();
         if signing.is_some_and(|s| s.code.is_some()) {
-            for (kind, label) in [("host-code", "Copy code"), ("host-page", "Open GitHub")] {
-                let look = ghost_label(label);
-                let act = ui::button((kind, at), look, ui::State::Rest)
-                    .child(self.controls.mark(format!("{kind}:{at}")))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.sign_in_help(kind == "host-code", cx);
-                    }));
-                acts.push(act.into_any_element());
-            }
+            acts.push(button("host-code", ghost_label("Copy code"), Action::HostSignHelp { copy: true }, cx));
+            acts.push(button("host-page", ghost_label("Open GitHub"), Action::HostSignHelp { copy: false }, cx));
         }
         if self.model.host_adds(id) {
             let clone = Action::HostClone { host: id.clone() };
@@ -734,7 +731,7 @@ impl Workspace {
             };
             acts.push(button("host-sign-in", look, Action::HostSignIn { host: id.clone(), login }, cx));
         }
-        if !acts.is_empty() && !asked && !ending && access.is_none() && under.is_none() {
+        if !acts.is_empty() && free {
             rows.push(div().flex().flex_wrap().justify_end().gap_1().px_2().pb_1().children(acts).into_any_element());
         }
         let why = hosts.failed.as_ref().filter(|(at, _)| at == id && under.is_none());
@@ -742,17 +739,6 @@ impl Workspace {
         let why = hosts.unclonable.as_ref().filter(|(at, _)| at == id && under.is_none());
         rows.extend(why.map(|(_, why)| failed(why)));
         HostParts { ends, dots, under: rows }
-    }
-
-    /// The open GitHub sign-in's code copied again, or its page opened again.
-    pub(crate) fn sign_in_help(&mut self, copy: bool, cx: &mut Context<Self>) {
-        let code = self.model.hosts.signing.as_ref().and_then(|s| s.code.clone());
-        match (code, copy, std::env::var_os("OTTOSPACE_E2E")) {
-            (Some(code), true, _) => self.copy_text(code, None, ottospace_core::clip::Verb::Copied, cx),
-            (Some(_), false, Some(_)) => self.link_opens += 1,
-            (Some(_), false, None) => drop(ottospace_mac::meeting::open_url(ottospace_core::hosts::DEVICE_PAGE)),
-            (None, ..) => {}
-        }
     }
 
     /// A machine row's button: its act alone, never the row's click too.

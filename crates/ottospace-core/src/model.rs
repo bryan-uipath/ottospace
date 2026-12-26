@@ -1770,10 +1770,15 @@ pub enum Action {
         claude: Option<bool>,
         github: Option<crate::hosts::Gh>,
     },
-    /// The code GitHub asks for, as the open sign-in's terminal says it. The shell's alone.
+    /// The code GitHub asks for, as the open sign-in's terminal says it; `None`: it says it failed. The
+    /// shell's alone.
     HostSignCode {
         pane: PaneId,
-        code: String,
+        code: Option<String>,
+    },
+    /// The open GitHub sign-in's code copied again (`copy`), or its page opened again. The user's alone.
+    HostSignHelp {
+        copy: bool,
     },
     /// How a making or a deletion ended. The shell's alone.
     HostDone {
@@ -4785,6 +4790,7 @@ impl Action {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostSignHelp { .. }
             | Action::HostDo { .. }
             | Action::HostDone { .. }
             | Action::HostSigned { .. }
@@ -5170,6 +5176,7 @@ impl Action {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostSignHelp { .. }
             | Action::HostDo { .. }
             | Action::HostSigned { .. }
             | Action::HostSignCode { .. }
@@ -8710,6 +8717,12 @@ impl Model {
                 if origin == Origin::Socket && self.closes_listened(action) =>
             {
                 Some(listen::SOURCE_ON)
+            }
+            // Nor closes a sign-in the user is in the middle of, or moves it.
+            Action::Close { .. } | Action::CloseTab { .. } | Action::MovePane { .. } | Action::DropPane { .. }
+                if origin != Origin::User && origin != Origin::System && self.takes_sign_in(action) =>
+            {
+                Some(crate::hosts::SIGN_IN_USERS)
             }
             // A slot is the user's: no client's request, key, click or label makes, fills or
             // clears one, and only the shell says what a look found.
@@ -13216,6 +13229,7 @@ impl Model {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostSignHelp { .. }
             | Action::HostDo { .. }
             | Action::HostDone { .. }
             | Action::HostSigned { .. }
@@ -19411,6 +19425,7 @@ mod tests {
         Action::HostAsk { .. },
         Action::HostSignIn { .. },
         Action::HostClone { .. },
+        Action::HostSignHelp { .. },
         Action::HostDo { .. },
         Action::HostDone { .. },
         Action::HostSigned { .. },
@@ -20208,7 +20223,8 @@ mod tests {
             Action::HostCloned { host: host.clone(), result: Err(text()) },
             Action::HostOffers { remotes: Vec::new() },
             Action::HostSigned { host: host.clone(), ask: 1, claude: Some(true), github: None },
-            Action::HostSignCode { pane: 1, code: text() },
+            Action::HostSignCode { pane: 1, code: Some(text()) },
+            Action::HostSignHelp { copy: true },
             Action::HostDone { ask: crate::hosts::Ask::Create("p".into()), result: Err(text()) },
             Action::HostStepped { host, step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
             Action::WorkersRestore { workers: vec![sample_worker()], jobs: Vec::new() },
@@ -21376,6 +21392,7 @@ mod tests {
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
                     | Action::HostClone { .. }
+                    | Action::HostSignHelp { .. }
                     | Action::HostDo { .. }
                         if origin != Origin::User =>
                     {
@@ -32584,6 +32601,7 @@ mod tests {
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
                     | Action::HostClone { .. }
+                    | Action::HostSignHelp { .. }
                     | Action::HostDo { .. }
                         if origin != Origin::User =>
                     {

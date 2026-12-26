@@ -430,6 +430,7 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostSignHelp { .. }
             | Action::HostDo { .. },
             Origin::User,
         ) => None,
@@ -443,6 +444,7 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostSignHelp { .. }
             | Action::HostDo { .. },
             _,
         ) => Some(PAIRS_ALONE),
