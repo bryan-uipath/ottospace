@@ -3353,7 +3353,7 @@ pub enum Action {
     },
     /// Put the window over its whole display, the menu bar and the Dock away while ottospace is
     /// in front; again: back as it was (⌃⌘F, the green button). Only the user's. Kept in
-    /// `layout.json`: on at quit, on at start.
+    /// `layout.json`, but one zen made: on at quit, on at start.
     FillDisplay,
     /// The focused pane alone over the whole display, or every pane back (⌘⇧↵, `zen`). Only the user's.
     Zen,
@@ -9243,6 +9243,7 @@ impl Model {
             // The overview covers the user's work: only they zoom, and nothing takes the keyboard under it.
             _ if action.zooms() => Some(zoom::USERS_ALONE),
             action if self.zoom.is_some() && action.takes_keyboard() => Some(zoom::ZOOMED_OUT),
+            action if self.zen.is_some() && zen::intrudes(action) => Some(zen::IN_ZEN),
             // Done, Snooze and Done's Undo are the user's.
             Action::TaskDone { .. }
             | Action::TaskDoneAsked { .. }

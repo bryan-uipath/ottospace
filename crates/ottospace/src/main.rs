@@ -1172,7 +1172,6 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-ctrl-j", SwapDown, None),
         // The Mac's Enter Full Screen key, free: native full screen is off (`zoom_instead_of_fullscreen`).
         KeyBinding::new("cmd-ctrl-f", FillDisplay, None),
-        // In the new-task box it files for later (`Zen`'s handler).
         KeyBinding::new("cmd-shift-enter", Zen, None),
         // Every tab at once, and back in (`zoom_out`): ⌘⇧\, which GPUI reads as the shifted `|`.
         KeyBinding::new("cmd-|", zoom::ZoomToggle, None),
@@ -8343,7 +8342,7 @@ impl Workspace {
             return;
         }
         // Only a pane on show: a hidden tab's keeps the bounds it was last drawn at.
-        let shown = self.model.layout.as_ref().map(Node::leaves).unwrap_or_default();
+        let shown = self.model.drawn_panes();
         let under = |id: &&PaneId| self.cells.get(id).is_some_and(|c| c.get().contains(&event.position));
         let over = shown.iter().find(under).copied();
         let Some((id, at)) = over.and_then(|id| Some((id, self.cell_under(id, event.position)?))) else { return };
@@ -8357,7 +8356,7 @@ impl Workspace {
 
     /// With ⌘ held (`cmd`), the shown terminal cell at `position` if a link is on it: drawn underlined.
     fn link_hover_at(&mut self, position: gpui::Point<Pixels>, cmd: bool, cx: &mut Context<Self>) {
-        let on = cmd.then(|| self.model.layout.as_ref().map(Node::leaves).unwrap_or_default()).and_then(|shown| {
+        let on = cmd.then(|| self.model.drawn_panes()).and_then(|shown| {
             let under = |id: &&PaneId| self.cells.get(id).is_some_and(|c| c.get().contains(&position));
             shown.iter().find(under).and_then(|id| Some((*id, self.cell_under(*id, position)?)))
         });
@@ -8414,7 +8413,7 @@ impl Workspace {
 
     /// The drawn pane under `at`, other than the dragged one, and the zone of it `at` is in.
     fn drop_zone(&self, source: PaneId, at: gpui::Point<Pixels>) -> Option<(PaneId, Zone)> {
-        let drawn = self.model.layout.as_ref().map(Node::leaves).unwrap_or_default();
+        let drawn = self.model.drawn_panes();
         let under = |id: &PaneId| Some((*id, self.frames.get(id)?.get())).filter(|(_, b)| b.contains(&at));
         let (id, bounds) = drawn.iter().filter(|id| **id != source).find_map(under)?;
         let local = at - bounds.origin;
@@ -13213,15 +13212,15 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &FillDisplay, window, cx| {
                 this.dispatch(Action::FillDisplay, this.input, window, cx);
             }))
-            // ⌘⇧↵ in the new-task box: filed for later. A binding comes before the box's keys.
+            // A box that is open has the key: the new-task box files for later (`compose_key`).
             .on_action(cx.listener(|this, _: &Zen, window, cx| {
-                // Held down, it neither flickers nor starts zen once the box closed.
-                if ottospace_mac::window::key_repeating() {
-                    return;
+                if this.model.compose_keys() || this.model.bug.is_some() {
+                    return cx.propagate();
                 }
-                let later = this.model.compose_keys();
-                let action = if later { Action::ComposeSubmit { open: false } } else { Action::Zen };
-                this.dispatch(action, this.input, window, cx);
+                // Held down, it neither flickers nor starts zen once the box closed.
+                if !ottospace_mac::window::key_repeating() {
+                    this.dispatch(Action::Zen, this.input, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &Quit, window, cx| {
                 this.ask_quit(window, cx);

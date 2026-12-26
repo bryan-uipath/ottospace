@@ -4925,8 +4925,7 @@ impl Workspace {
 
     /// The viewer whose picture is under `at`, in the main window (the one pinches are read in).
     pub(crate) fn picture_at(&self, at: Point<Pixels>) -> Option<PaneId> {
-        let main = self.model.layout.as_ref();
-        let shown = main.map(|tree| tree.leaves()).unwrap_or_default();
+        let shown = self.model.drawn_panes();
         self.viewers.iter().find_map(|(id, view)| {
             let over = matches!(view.body, Body::Picture(_)) && view.area.get().contains(&at);
             (over && shown.contains(id)).then_some(*id)

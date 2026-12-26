@@ -28055,7 +28055,7 @@ fn zen_shows_the_focused_pane_alone_and_puts_every_pane_back() {
     otto.wait_for("the problem to be read", |o| {
         Some(o.drawn()).filter(|s| s["notice"].as_str().is_some_and(|n| n.starts_with("settings.json:")))
     });
-    assert_eq!(otto.drawn()["toast"]["cards"], json!([]));
+    assert!(otto.drawn()["toast"].is_null(), "no card in zen");
     // The other pane, alone; a client's split waits behind it.
     assert_eq!(zen(&otto.user_key("cmd-]")), Some(1));
     assert_eq!(zen(&otto.call(json!({"cmd": "split"}))), Some(1));

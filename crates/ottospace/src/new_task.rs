@@ -162,7 +162,7 @@ impl Workspace {
             let bounds = self.controls.bounds(&format!("tab:{}", tab.id))?;
             bounds.contains(&position).then_some((Pointed::Tab(tab.id), bounds))
         });
-        let shown = self.model.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
+        let shown = self.model.drawn_panes();
         let pane = shown.into_iter().find_map(|id| {
             let bounds = self.frames.get(&id)?.get();
             bounds.contains(&position).then_some((Pointed::Pane(id), bounds))

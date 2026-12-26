@@ -5,11 +5,12 @@ use gpui::{
     AnyView, AppContext, Context, Div, InteractiveElement, IntoElement, MouseButton, ParentElement,
     StatefulInteractiveElement, Styled, div, px, svg,
 };
+use ottospace_core::ax::Shortcut;
 use ottospace_core::model::{Action, PaneId};
 use ottospace_core::theme;
 
 use crate::look::rgb;
-use crate::{FILL_ICONS, TOP_BAR, Tooltip, Workspace};
+use crate::{FILL_ICONS, TOP_BAR, Tooltip, Workspace, Zen, commands};
 
 impl Workspace {
     /// The zen pane over the whole window, while zen is on.
@@ -36,6 +37,8 @@ impl Workspace {
 
     /// The way out, beside ⌘⇧↵.
     pub(crate) fn zen_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        // Sneak mode shows the key, not letters.
+        let key = commands::action_key(&cx.key_bindings().borrow(), &Zen).map(Shortcut::Key);
         div()
             .id("zen")
             .relative()
@@ -49,7 +52,7 @@ impl Workspace {
             .cursor_pointer()
             .hover(|s| s.bg(rgb(theme::SELECTED)))
             .child(svg().path(FILL_ICONS[1]).size(px(16.)).text_color(rgb(theme::MUTED)))
-            .child(self.controls.mark("zen:leave"))
+            .child(self.controls.mark_key("zen:leave", key))
             .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Leave zen · ⌘⇧↵".into()))))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, window, cx| {
