@@ -7,7 +7,7 @@ use super::ask_bar::Dispatch;
 use super::lanes::BOARD;
 use crate::board::{Board, Held, Line, LineLook, Step, StepState};
 use crate::chat_page::Row;
-use crate::dispatch::{Asked, Did, Exact, Handover, Run, WHOLE, What, short};
+use crate::dispatch::{Asked, Did, Exact, Handover, Run, WHOLE, What};
 use crate::talk::Subject;
 use crate::tasks::TaskId;
 use crate::transcript::{Entry, Transcript, clean};
@@ -297,7 +297,8 @@ impl Model {
                     let text = known(text);
                     let same = |n: &usize| !text.is_empty() && yours[*n].1 == text;
                     let after = before.and_then(|from| (from..yours.len()).find(same));
-                    let said = after.or_else(|| (0..yours.len()).rev().find(same));
+                    // Still queued, an earlier one of the same words is not it.
+                    let said = after.or_else(|| (0..yours.len()).rev().find(same).filter(|_| !queued));
                     // Its words as its agent has them may differ: then the next one said.
                     said.or(before.filter(|n| t.dropped == 0 && *n < yours.len() && !queued))
                 }
@@ -387,8 +388,13 @@ impl Model {
 
     /// The conversation on `was` is left: its blocks fold from now on, but one the user opened.
     pub(super) fn runs_seen(&mut self, was: Option<TaskId>) {
+        let before = was.and_then(|id| self.messages_before(id));
         for run in was.and_then(|id| self.tasks.get_mut(id)).into_iter().flat_map(|task| &mut task.runs) {
             run.fresh = false;
+            // Dropped before the conversation was read: it stays where it was seen, not at the end.
+            if let What::Ask(Asked { did: Did::Dropped { .. } | Did::Not { .. }, .. }) = run.what {
+                run.before = run.before.or(before);
+            }
         }
     }
 
@@ -397,7 +403,7 @@ impl Model {
         let Some(handoff) = self.tasks.get(id).and_then(|task| task.handoff.as_ref()) else { return };
         let said = Exact::new(&handoff.said(), crate::dispatch::GIVEN_MOST);
         let first = handoff.given.summary.lines().next().unwrap_or_default();
-        let handover = Handover { from, summary: short(first, 300), said: Some(said), started: None };
+        let handover = Handover { from, summary: crate::ax::truncate(first, 300), said: Some(said), started: None };
         let (now, before) = (self.now, self.messages_before(id));
         self.run_keep(id, now, before, What::Handover(handover));
     }
@@ -521,6 +527,8 @@ mod tests {
         let queued = crate::tasks::Queued { id: 1, text: "go on".into(), images: vec![], device: false, draft: None };
         m.tasks.get_mut(1).unwrap().queued.push(queued);
         assert_eq!(drawn(&m, &talk(&["Rebase it"])), ["you: Rebase it", "block 1: Sent"]);
+        // One said before in the same words is not it.
+        assert_eq!(drawn(&m, &talk(&["go on"])), ["you: go on", "block 1: Sent"]);
         m.tasks.get_mut(1).unwrap().queued.clear();
         // Said another way in the conversation: above the next message.
         assert_eq!(
@@ -539,6 +547,20 @@ mod tests {
         assert_eq!(drawn(&m, &talk(&["Rebase it"])), ["you: Rebase it", "block 1: Dropped"]);
         let want = ["you: Rebase it", "say", "block 1: Dropped", "you: go on"];
         assert_eq!(drawn(&m, &talk(&["Rebase it", "go on"])), want);
+    }
+
+    #[test]
+    fn a_handover_read_again_is_above_the_next_agents_first_message() {
+        let mut m = model();
+        let handover = Handover { from: "claude".into(), summary: "Half done".into(), said: None, started: Some(5) };
+        m.run_keep(1, 1, Some(2), What::Handover(handover));
+        let block = "block 1: claude ended";
+        let whole = ["you: a", "say", "you: b", "say", block, "you: c"];
+        assert_eq!(drawn(&m, &talk(&["a", "b", "c"])), whole);
+        // After a restart the conversation is the next agent's session alone.
+        let task = m.tasks.get_mut(1).unwrap();
+        task.runs = task.for_file().runs;
+        assert_eq!(drawn(&m, &talk(&["c", "d", "e"]))[..2], [block, "you: c"]);
     }
 
     #[test]

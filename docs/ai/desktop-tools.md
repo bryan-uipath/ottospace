@@ -265,7 +265,7 @@ come first.
    under them), a local match done while it waited, its reason or its own words (its exact answer under
    them), then what was done. Its reason (`"why"`, asked for with every decision, `say.rs`) is a model's:
    one line, 200 characters at most, only ever shown. "its words, not yours" says whose words they are;
-   the Look, Arrange, Send and Held tags are the phone's alone now (`ask_bar::Trust`).
+   the Arrange and Send tags are the phone's alone now (`ask_bar::Trust`).
    A held proposal is at the conversation's end, always open, with Send and Drop (the same
    `AskTaskAnswer` as the ask's own task; its click names the ask). A Send the model refuses meanwhile
    stays, `Not done`, with why; a proposal whose own task was dismissed shows none. A block is open until
@@ -284,8 +284,8 @@ come first.
    (24,000 bytes at most) and its exact answer (8,000), a line saying what was cut or is gone. They quote
    other tasks' titles and the end of the conversation looked at: passes are hidden as they are sent
    (`pass::hide`), credential-shaped parts as they are written (`secrets`), and none is in the state,
-   so no agent, device or client reads it there. The file goes when the task is dismissed, or at the next
-   start once its task's file is deleted. Without it (gone, or another machine) the lines stay and say
+   so no agent, device or client reads it there. The file goes when the task is dismissed, or 30 days
+   after it was last written once its task's file is gone (at a start). Without it (gone, or another machine) the lines stay and say
    their text is not kept here. The dispatcher's standing instructions are not kept, and the line says so.
 
    **What is shown is what is sent.** `remote_say_check` writes a message's text, and a new task's title and

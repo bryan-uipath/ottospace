@@ -8,11 +8,13 @@ use super::desktop::{self, Region, Window};
 use super::remote::Grants;
 use super::remote_say::{self, Context, Decision};
 use super::{Action, Effect, Model, Origin};
+use crate::ax::truncate;
 use crate::compose;
 use crate::dictation::{Press, Target};
-use crate::dispatch::{self, ANSWER_MOST, Did, Exact, GIVEN_MOST, Given, What, short};
+use crate::dispatch::{self, ANSWER_MOST, Did, Exact, GIVEN_MOST, Given, What};
 use crate::talk::Subject;
 use crate::tasks::{State, TaskId};
+use crate::transcript::clean;
 
 /// Why only the user opens, sends, confirms or closes Ask: its words are the user's.
 pub const USERS_ALONE: &str = "only the user asks";
@@ -146,7 +148,7 @@ pub struct Dispatch {
     pub(crate) outcome: Option<String>,
     /// The task it went on in: messaged, snoozed or filed.
     pub(crate) target: Option<TaskId>,
-    /// The task its proposal or decision aimed at, kept when Send is refused: its slip says so.
+    /// The task its proposal or decision aimed at, kept when Send is refused: its block says so.
     pub(crate) to: Option<TaskId>,
     /// The ask's id (`Asked::id`): the page's clicks name it.
     pub(crate) id: u64,
@@ -177,15 +179,13 @@ pub(crate) struct Snoozed {
 }
 
 /// What a dispatcher's line may do without asking: the core's rule on what it does, never the
-/// model's say. A read is `Look`; a move on screen or in the list, undoable, `Arrange`; words to an
-/// agent or a task filed, `Send`; any of them the dispatcher wrote, until the user sends it, `Held`.
+/// model's say. A move on screen or in the list, undoable, is `Arrange`; words to an agent or a task
+/// filed, `Send`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Trust {
-    Look,
     Arrange,
     Send,
-    Held,
 }
 
 impl Trust {
@@ -571,7 +571,7 @@ impl Model {
     fn ask_record(&self, asked: &Asked, given: &Given, answer: Option<&str>) -> dispatch::Asked {
         let took = self.now.saturating_sub(asked.since);
         dispatch::Asked {
-            words: short(&asked.words, remote_say::MAX_TEXT),
+            words: truncate(&asked.words, remote_say::MAX_TEXT),
             voice: asked.voice,
             on: asked.context.task.map(|id| (id, self.named(&Subject::Task(id)))),
             here: asked.here.clone(),
@@ -853,15 +853,6 @@ impl Model {
         (what, shown.action)
     }
 
-    /// The latest moved ask that went on in `task`, or proposes to. Not a proposal whose own task was
-    /// dismissed (its Send is gone with it).
-    fn dispatch_on(&self, task: TaskId) -> Option<&Dispatch> {
-        self.dispatches.iter().rev().find(|d| {
-            let lost = d.proposal.is_some() && self.tasks.live(d.task).is_none();
-            d.to.or(d.target) == Some(task) && !lost
-        })
-    }
-
     /// When a snooze of `minutes` from now ends.
     fn snooze_ends(&self, minutes: u32) -> u64 {
         self.now.saturating_add(u64::from(minutes) * 60_000)
@@ -908,7 +899,12 @@ impl Model {
     /// The one line a moved ask that only arranged (a snooze) leaves under the conversation of the
     /// task it touched, with its Undo: no preamble that pretends a conversation happened.
     pub fn dispatch_note(&self, task: TaskId) -> Option<crate::chat_page::DispatchNote> {
-        let d = self.dispatch_on(task).filter(|d| d.proposal.is_none())?;
+        // The latest on this task: not a proposal whose own task was dismissed (its Send is gone with it).
+        let on = |d: &&Dispatch| {
+            let lost = d.proposal.is_some() && self.tasks.live(d.task).is_none();
+            d.to.or(d.target) == Some(task) && !lost
+        };
+        let d = self.dispatches.iter().rev().find(on).filter(|d| d.proposal.is_none())?;
         let s = d.snoozed.as_ref()?;
         let quoted = ask_quote(&d.words);
         let did = if s.undone { "Snooze undone" } else { d.outcome.as_deref().unwrap_or("Snoozed") };
@@ -968,10 +964,11 @@ impl Model {
             Step::Outcome { words, said, here: true } => {
                 let mut s = slip("done", "Done here", words);
                 s.steps = vec![S::new("Heard", StepState::Done), S::new("Done here", StepState::Done)];
-                let heard = words.map(|words| Line { icon: "you", text: format!("“{words}”"), ..Line::default() });
+                let heard =
+                    words.map(|words| Line { icon: "you", text: format!("“{}”", clean(words)), ..Line::default() });
                 let done = Line {
                     icon: "editor",
-                    text: said.into(),
+                    text: clean(said),
                     quiet: "matched here, no dispatcher".into(),
                     ..Line::default()
                 };

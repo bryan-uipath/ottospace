@@ -5093,7 +5093,7 @@ fn asks_card_is_the_pages_slip_at_each_step() {
     // Asking: the pill, one line, narrower than the card.
     let pill = at_step(&otto, "asking");
     assert!(rect(&pill["box"])[2] < rect(&listening["box"])[2], "{pill} {listening}");
-    // Held: the dispatcher's words, Will do, Send and Drop; a client's click sends nothing.
+    // Held: the dispatcher's words, what Send does, Send and Drop; a client's click sends nothing.
     let held = at_step(&otto, "held");
     for part in ["line:0", "line:1", "line:2", "send", "drop"] {
         assert!(held[part].is_array(), "{part}: {held}");

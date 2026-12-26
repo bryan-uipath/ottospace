@@ -375,18 +375,25 @@ fn runs_dir() -> Option<PathBuf> {
     Some(get().home.as_ref()?.join("runs"))
 }
 
-/// Puts back into `tasks` the words kept in `dir`. A file of none of `numbers` (each task file's in the
-/// tasks folder, read or not) is a deleted task's: removed.
-fn load_runs(dir: &Path, tasks: &mut [Task], numbers: &BTreeSet<u32>) {
+/// How long a private file outlives its task's file: a tasks folder on another branch, or another
+/// folder tried in the settings, is not a deleted task.
+const RUNS_DAYS: u64 = 30;
+
+/// Puts back into `tasks` the words kept in `dir`. A file no task of `numbers` (each task file's, read
+/// or not) has had for `RUNS_DAYS` is a deleted task's: removed.
+fn load_runs(dir: &Path, tasks: &mut [Task], numbers: &BTreeSet<u32>, now: std::time::SystemTime) {
     let files = fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path());
     for path in files.filter(|path| path.extension().is_some_and(|ext| ext == "json")) {
         let number = path.file_stem().and_then(|stem| stem.to_str()).and_then(|stem| stem.parse::<u32>().ok());
         let Some(id) = number else { continue };
-        if !numbers.contains(&id) {
-            let _ = fs::remove_file(&path);
-        } else if let Some(task) = tasks.iter_mut().find(|task| task.id == id) {
+        if let Some(task) = tasks.iter_mut().find(|task| task.id == id) {
             let bytes = crate::collect::read_plain(&path, 2 << 20).unwrap_or_default();
             ottospace_core::dispatch::put_back(&mut task.runs, &bytes);
+        } else if !numbers.contains(&id) {
+            let written = fs::symlink_metadata(&path).and_then(|meta| meta.modified()).unwrap_or(now);
+            if stale(written, written, now, std::time::Duration::from_secs(RUNS_DAYS * 24 * 60 * 60)) {
+                let _ = fs::remove_file(&path);
+            }
         }
     }
 }
@@ -504,9 +511,8 @@ pub fn load_tasks() -> Kept {
             None => kept.unread += 1,
         }
     }
-    // An empty folder says nothing of what was deleted: it may be another one, just named.
-    if let Some(dir) = runs_dir().filter(|_| !numbers.is_empty()) {
-        load_runs(&dir, &mut kept.tasks, &numbers);
+    if let Some(dir) = runs_dir() {
+        load_runs(&dir, &mut kept.tasks, &numbers, std::time::SystemTime::now());
     }
     kept
 }
@@ -875,7 +881,8 @@ mod tests {
         // As its own file has it, then with its words again.
         let mut read = [task.for_file()];
         assert!(read[0].runs[0].bare());
-        load_runs(&dir, &mut read, &BTreeSet::from([5]));
+        let now = std::time::SystemTime::now();
+        load_runs(&dir, &mut read, &BTreeSet::from([5]), now);
         assert_eq!(read[0].runs, task.runs);
         // One read without its words writes nothing over them.
         save_runs(&dir, &task.for_file()).unwrap();
@@ -887,10 +894,12 @@ mod tests {
         save_runs(&dir, &gone).unwrap();
         assert!(!file.exists());
         save_runs(&dir, &task).unwrap();
-        // Its file cannot be read: kept. Deleted: removed.
-        load_runs(&dir, &mut [], &BTreeSet::from([5]));
+        // Its file cannot be read, or is only just gone (another folder tried): kept. Long gone: removed.
+        let later = now + std::time::Duration::from_secs(31 * 24 * 60 * 60);
+        load_runs(&dir, &mut [], &BTreeSet::from([5]), later);
+        load_runs(&dir, &mut [], &BTreeSet::from([6]), now);
         assert!(file.exists());
-        load_runs(&dir, &mut [], &BTreeSet::from([6]));
+        load_runs(&dir, &mut [], &BTreeSet::new(), later);
         assert!(!file.exists());
     }
 }

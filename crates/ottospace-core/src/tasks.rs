@@ -725,7 +725,8 @@ impl Task {
 
     /// The task's file: `for_file`, with its queued messages' words, which nothing else serialises.
     pub fn file_json(&self) -> serde_json::Value {
-        let mut value = serde_json::to_value(self.for_file()).unwrap_or_default();
+        let file = self.for_file();
+        let mut value = serde_json::to_value(&file).unwrap_or_default();
         if let Some(fields) = value.as_object_mut().filter(|_| !self.queued.is_empty()) {
             fields.insert("queued".into(), serde_json::to_value(&self.queued).unwrap_or_default());
         }
@@ -739,7 +740,7 @@ impl Task {
             fields.insert("handoff".into(), serde_json::to_value(handoff).unwrap_or_default());
         }
         if let Some(fields) = value.as_object_mut().filter(|_| !self.runs.is_empty()) {
-            fields.insert("runs".into(), serde_json::to_value(self.for_file().runs).unwrap_or_default());
+            fields.insert("runs".into(), serde_json::to_value(&file.runs).unwrap_or_default());
         }
         if let Some((fields, said)) = value.as_object_mut().zip(self.said.as_ref()) {
             fields.insert("said".into(), said.as_str().into());

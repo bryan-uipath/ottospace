@@ -2718,7 +2718,7 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "turn": menu.foot == "From the next turn",
         })
     });
-    // The blocks of what sent the task its words, each: its row, how many rows are over it, open, held,
+    // A test's alone: the blocks of what sent the task its words, each: its row, how many rows are over it, open, held,
     // its steps and how many lines; never a word of them.
     let rows_drawn = sent.view.as_ref().map(|view| view.rows.as_slice()).unwrap_or_default();
     let dispatched = rows_drawn.iter().enumerate().filter_map(|(at, row)| match row {
@@ -2733,7 +2733,7 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
     let note = sent.view.as_ref().and_then(|view| view.dispatch_note.as_ref()).map(|n| json!({ "undo": n.undo }));
     let frames = sent.frames.map(|(n, p50, p95, max)| json!({ "n": n, "p50": p50, "p95": p95, "max": max }));
     json!({
-        "dispatched": dispatched,
+        "dispatched": test.then_some(dispatched),
         "dispatch_note": note,
         "on": on,
         "ready": sent.ready,

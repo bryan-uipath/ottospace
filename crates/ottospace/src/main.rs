@@ -1667,8 +1667,8 @@ struct Workspace {
     folder_picks: u32,
     /// Socket calls that file a task and wait for the reader: (the call's number, what to file, where to reply).
     filing: Vec<(u64, Filing, Sender<String>)>,
-    /// Tasks Ask's dispatcher filed, waiting for the reader: each its call's number, and the task
-    /// the ask moved into, if it did (told the new task's id: `AskTaskFiled`).
+    /// Tasks Ask's dispatcher filed, waiting for the reader: each its call's number, and its
+    /// ask's id (`AskTaskFiled`).
     ask_filing: Vec<(u64, u64, Option<u64>)>,
     /// How many such calls there were: each has its own number.
     calls: u64,

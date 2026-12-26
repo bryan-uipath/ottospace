@@ -287,8 +287,8 @@ impl Model {
         // Only for a device that may read it: a reply would hand its words back.
         let talk = context.task.filter(|_| grants.read);
         let row = |(who, text): (&str, &str)| {
-            // Its end: where a question or an ask is.
-            let text = clean(text);
+            // Its end: where a question or an ask is. A credential hidden before the cut, as a pass is.
+            let text = crate::dispatch::hidden(&clean(text)).0;
             let from = text.chars().count().saturating_sub(MAX_ROW);
             format!("{who}: {}", text.chars().skip(from).collect::<String>())
         };
@@ -366,7 +366,9 @@ impl Model {
                 }
             }
             Decision::NewTask { title, text, repo, agent, priority, project, machine } => {
-                let (title, text) = (crate::spoken::one_line(&clean(&title)), drawn(&text));
+                // No backslash at its end: it would keep the tag after it (`line`) in its word.
+                let title = crate::spoken::one_line(&clean(&title));
+                let (title, text) = (title.trim_end_matches(['\\', ' ']).to_string(), drawn(&text));
                 if title.is_empty() || text.is_empty() {
                     return nothing("no title or no text");
                 }
@@ -540,7 +542,11 @@ impl Model {
     /// Words the router wrote, or a message to any other task, are a proposal the device shows
     /// and confirms: a router steered by a title or a conversation must not act unseen.
     pub fn remote_say_decide(&self, answer: &str, words: &str, context: &Context, grants: Grants) -> (Decision, bool) {
-        let own = |text: String| if same_words(&text, words) { words.to_string() } else { text };
+        let mut mine = false;
+        let mut own = |text: String| {
+            mine = same_words(&text, words);
+            if mine { words.to_string() } else { text }
+        };
         let decision = match Decision::parse(answer) {
             Decision::Message { task, text } => Decision::Message { task, text: own(text) },
             Decision::NewTask { title, text, repo, agent, priority, project, machine } => {
@@ -554,19 +560,15 @@ impl Model {
         {
             return (nothing("no machine of that name"), false);
         }
-        let decision = self.remote_say_check(decision, grants);
-        // As the check leaves them.
-        let words = clean(words);
-        let words = words.trim();
+        let mut decision = self.remote_say_check(decision, grants);
         let apply = match &decision {
-            Decision::Message { task, text } => context.task == Some(*task) && text == words,
+            Decision::Message { task, .. } => context.task == Some(*task) && mine,
             // Its title enters the agent's prompt: the user's own words too.
             // A project only when the words name it: one the router chose (a title may steer it) is
             // a proposal.
             // A machine is always a proposal: a mention ("not on atlas") is no request to go there.
-            Decision::NewTask { title, text, project, machine, .. } => {
-                text == words
-                    && of_words(title, words)
+            Decision::NewTask { title, project, machine, .. } => {
+                mine && of_words(title, words)
                     && project.as_deref().is_none_or(|p| of_words(p, words))
                     && machine.is_none()
             }
@@ -577,6 +579,11 @@ impl Model {
             }
             Decision::Reply { .. } | Decision::Ask { .. } | Decision::Nothing { .. } => false,
         };
+        // What they said goes as they said it, an emoji's joiners too: the check cleaned it for a
+        // proposal, which must send what it shows.
+        if apply && let Decision::Message { text, .. } | Decision::NewTask { text, .. } = &mut decision {
+            *text = words.trim().to_string();
+        }
         (decision, apply)
     }
 }
@@ -640,7 +647,7 @@ fn unfenced(answer: &str) -> &str {
 pub(super) fn why(answer: &str) -> Option<String> {
     let said: serde_json::Value = serde_json::from_str(unfenced(answer)).ok()?;
     let why = crate::spoken::one_line(said.get("why")?.as_str()?);
-    (!why.is_empty()).then(|| crate::dispatch::short(&why, crate::dispatch::WHY_MOST))
+    (!why.is_empty()).then(|| crate::ax::truncate(&crate::dispatch::hidden(&why).0, crate::dispatch::WHY_MOST))
 }
 
 /// `minutes` as said: `45 minutes`, `2 hours`, `1 day`, else `90 minutes`.
@@ -821,10 +828,23 @@ mod tests {
             m.remote_say_check(Decision::Message { task: 1, text: "\u{1b}[8m\u{8}".into() }, ALL),
             nothing("no text")
         );
-        // The user's own words with a tab are still theirs.
-        let own = r#"{"do":"message","task":1,"text":"go\ton"}"#;
-        let decided = m.remote_say_decide(own, "go\ton", &Context { task: Some(1), ..Context::default() }, ALL);
-        assert_eq!(decided, (Decision::Message { task: 1, text: "go    on".into() }, true));
+        let looking = Context { task: Some(1), ..Context::default() };
+        let decide = |text: &str, words: &str| {
+            let answer = serde_json::json!({ "do": "message", "task": 1, "text": text }).to_string();
+            m.remote_say_decide(&answer, words, &looking, ALL)
+        };
+        // The user's own words go as they said them.
+        let own = "ship it\t\u{2764}\u{fe0f}";
+        assert_eq!(decide(own, own), (Decision::Message { task: 1, text: own.into() }, true));
+        // Words it left out are not theirs unsaid, though cleaned the two would be one.
+        let hid = "deploy\u{1b}] only after approval\u{7}";
+        assert_eq!(decide("deploy", hid), (Decision::Message { task: 1, text: "deploy".into() }, false));
+        // A title's last backslash would keep its agent's tag in the title.
+        let title = |title: &str| match m.remote_say_check(titled(title, "x"), ALL) {
+            Decision::NewTask { title, .. } => title,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!((title("Fix\\\u{1b}[0m"), title("Fix a\\b")), ("Fix".into(), "Fix a\\b".into()));
     }
 
     #[test]
@@ -991,11 +1011,11 @@ mod tests {
         let unread = talking.remote_say_input("summarize this", &looking, blind, &plain);
         assert!(!unread.contains("<conversation>") && !unread.contains("Rebase it"), "{unread}");
         // A row keeps its end, hidden before the cut.
-        let long = format!("{}PASS and so?", "x".repeat(MAX_ROW));
+        let long = format!("{}PASS and so?", "x ".repeat(MAX_ROW));
         let chat = &mut talking.chats[0];
         chat.transcript.fold(transcript::Event::Text { text: transcript::Text::new(&long) }, 2);
         let input = talking.remote_say_input("hi", &looking, ALL, &|row| row.replace("PASS", "[hidden]"));
-        assert!(input.contains("x[hidden] and so?</conversation>"), "{input}");
+        assert!(input.contains("x [hidden] and so?</conversation>"), "{input}");
         assert!(!input.contains(&"x".repeat(MAX_ROW)), "{input}");
         let reply = r#"{"do":"reply","task":1,"text":"It said: Shall I?"}"#;
         let refused = talking.remote_say_decide(reply, "summarize this", &looking, blind).0;

@@ -6,6 +6,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::ax::truncate;
+use crate::transcript::clean;
+
 /// The most bytes kept of what the dispatcher was given, and of its answer.
 pub const GIVEN_MOST: usize = 24_000;
 pub const ANSWER_MOST: usize = 8_000;
@@ -33,9 +36,11 @@ fn is_zero(n: &usize) -> bool {
 }
 
 impl Exact {
+    /// Hidden before it is cut: half a credential has no shape to know it by.
     pub fn new(text: &str, most: usize) -> Self {
+        let (text, hid) = hidden(text);
         let kept = &text[..text.floor_char_boundary(most)];
-        Self { text: kept.to_string(), cut: text.len() - kept.len(), hid: 0 }
+        Self { text: kept.to_string(), cut: text.len() - kept.len(), hid }
     }
 }
 
@@ -80,6 +85,8 @@ pub enum Did {
     },
     /// Nothing done: why.
     Not {
+        // Not `why`: flattened beside the ask's own.
+        #[serde(rename = "refused")]
         why: String,
     },
 }
@@ -199,7 +206,9 @@ pub fn written(runs: &[Run]) -> Vec<u8> {
 /// Puts back into a task's runs, read from its file, what the private file `bytes` has of them. A run
 /// is known by its number and its time: another task's of the same number is left alone.
 pub fn put_back(runs: &mut [Run], bytes: &[u8]) {
-    let kept: Vec<Run> = serde_json::from_slice(bytes).unwrap_or_default();
+    let kept: Vec<serde_json::Value> = serde_json::from_slice(bytes).unwrap_or_default();
+    // Each by itself: one that does not read takes no other's words with it.
+    let kept: Vec<Run> = kept.into_iter().filter_map(|run| serde_json::from_value(run).ok()).collect();
     for run in runs {
         if let Some(whole) = kept.iter().find(|kept| (kept.n, kept.at) == (run.n, run.at)) {
             run.what = whole.what.clone();
@@ -207,14 +216,9 @@ pub fn put_back(runs: &mut [Run], bytes: &[u8]) {
     }
 }
 
-/// `text` cut to `most` characters, `…` said for the rest.
-pub fn short(text: &str, most: usize) -> String {
-    let cut: String = text.chars().take(most).collect();
-    if cut.len() == text.len() { cut } else { format!("{cut}…") }
-}
-
-fn hidden(text: &str) -> (String, usize) {
-    let lines: Vec<String> = text.split('\n').map(str::to_string).collect();
+/// `text` as drawn (`clean`), its credential-shaped parts hidden, and how many lines went as a key's.
+pub(crate) fn hidden(text: &str) -> (String, usize) {
+    let lines: Vec<String> = clean(text).split('\n').map(str::to_string).collect();
     let had = lines.len();
     let kept = crate::secrets::hide_lines(lines);
     let hid = had - kept.len();
@@ -226,7 +230,11 @@ impl Run {
     pub fn facts(&self) -> Run {
         let mut run = Run { fresh: false, fold: None, ..self.clone() };
         match &mut run.what {
-            What::Handover(h) => (h.summary, h.said) = (String::new(), None),
+            What::Handover(h) => {
+                (h.summary, h.said) = (String::new(), None);
+                // Read again, the conversation is the next agent's alone: its first message.
+                run.before = if h.started.is_some() { Some(0) } else { run.before };
+            }
             What::Ask(a) => {
                 a.words.clear();
                 (a.here, a.why, a.given, a.answer) = (None, None, None, None);
@@ -247,34 +255,24 @@ impl Run {
         }
     }
 
+    /// Its exact texts were hidden as they were kept (`Exact::new`).
     fn hide(&mut self) {
         let hide = |text: &mut String| *text = hidden(text).0;
-        let exact = |kept: &mut Option<Exact>| {
-            if let Some(kept) = kept {
-                let (text, hid) = hidden(&kept.text);
-                (kept.text, kept.hid) = (text, kept.hid + hid);
-            }
-        };
         match &mut self.what {
-            What::Handover(h) => {
-                hide(&mut h.summary);
-                exact(&mut h.said);
-            }
+            What::Handover(h) => hide(&mut h.summary),
             What::Ask(a) => {
                 hide(&mut a.words);
                 a.on.iter_mut().for_each(|(_, name)| hide(name));
                 a.here.iter_mut().for_each(|(said, _)| hide(said));
                 a.why.iter_mut().for_each(hide);
                 a.did.texts().into_iter().for_each(hide);
-                exact(&mut a.given);
-                exact(&mut a.answer);
             }
         }
     }
 
     /// Too old for its exact texts: its lines stay, their words cut.
     fn age(&mut self) {
-        let old = |text: &mut String| *text = short(text, OLD_MOST);
+        let old = |text: &mut String| *text = truncate(&hidden(text).0, OLD_MOST);
         match &mut self.what {
             What::Handover(h) => h.said = None,
             What::Ask(a) => {
@@ -319,6 +317,7 @@ mod tests {
     fn a_text_is_cut_on_a_character_and_says_how_much_went() {
         assert_eq!(Exact::new("abc", 3), Exact { text: "abc".into(), cut: 0, hid: 0 });
         // `é` is two bytes: never half of one.
+        assert_eq!(Exact::new("a\tb\u{1b}[0m", 9), Exact { text: "a    b".into(), cut: 0, hid: 0 });
         assert_eq!(Exact::new("aéz", 2), Exact { text: "a".into(), cut: 3, hid: 0 });
     }
 
@@ -382,6 +381,52 @@ mod tests {
         put_back(&mut back.runs, &written(&task.runs));
         let folded: Vec<Run> = task.runs.iter().map(|run| Run { fresh: false, ..run.clone() }).collect();
         assert_eq!(back.runs, folded);
+    }
+
+    #[test]
+    fn every_outcome_reads_back_from_both_files() {
+        let text = || "x".to_string();
+        let all = [
+            Did::Held { text: text(), todo: text() },
+            Did::Sent { text: text() },
+            Did::Filing { title: text() },
+            Did::Filed { title: text() },
+            Did::Snoozed { said: text() },
+            Did::Said { text: text(), asks: true },
+            Did::Dropped { text: text() },
+            Did::Not { why: text() },
+        ];
+        for why in [None, Some("It is new work.".to_string())] {
+            for did in all.clone() {
+                let mut run = asked("go on");
+                let What::Ask(a) = &mut run.what else { panic!() };
+                (a.did, a.why) = (did, why.clone());
+                let task = task(run);
+                let mut back: crate::tasks::Task = serde_json::from_value(task.file_json()).unwrap();
+                assert_eq!(back.runs.len(), 1, "{:?}", task.runs[0].what);
+                // One beside it that does not read takes nothing with it.
+                let mut kept: Vec<serde_json::Value> = serde_json::from_slice(&written(&task.runs)).unwrap();
+                kept.push(serde_json::json!({ "n": 2 }));
+                put_back(&mut back.runs, &serde_json::to_vec(&kept).unwrap());
+                assert_eq!(back.runs[0].what, task.runs[0].what);
+            }
+        }
+    }
+
+    #[test]
+    fn half_a_credential_is_not_kept() {
+        let token = format!("ghp_{}", "a1B2".repeat(9));
+        let kept = Exact::new(&format!("{} {token}", "x".repeat(20)), 40);
+        assert!(!kept.text.contains("ghp_"), "{}", kept.text);
+        let mut runs = Vec::new();
+        for _ in 0..=WHOLE {
+            keep(&mut runs, asked(&format!("{} {token}", "x".repeat(OLD_MOST - 20))));
+        }
+        assert!(!format!("{:?}", runs[0]).contains("ghp_"));
+        // A tab or an escape hides none.
+        assert!(!hidden("use --password\torchard").0.contains("orchard"));
+        assert!(!hidden(&token.replace("a1", "a\u{1b}[0m1")).0.contains("ghp_"));
+        assert!(!hidden(&format!("{token} Authorization: Bearer x")).0.contains("ghp_"));
     }
 
     #[test]
