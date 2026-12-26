@@ -15,6 +15,7 @@
 
 use super::zones::Target;
 use super::{Action, Effect, Envelope, Left, Mode, Model, Origin, Owner, PaneId, rail};
+use crate::talk::Talk;
 
 /// Why a client's pull of the drawer out over the panes, or back, is refused.
 pub const WIDE_USERS: &str = "only the user pulls the drawer out or back";
@@ -200,7 +201,10 @@ impl Model {
             // Opened by the user: its list takes the keyboard, from the conversation too. Not from
             // a box, a mode or an app that has it.
             // Not a closed one behind the new-task box: Esc would open it with no pane.
-            self.overlay_back = before.target == Target::Drawer && self.talk.as_ref().is_some_and(|talk| talk.open);
+            // Nor one whose pane is behind another (seed 76378).
+            let behind = |talk: &Talk| self.talk_pane(&talk.task).is_some_and(|id| !self.shown_panes().contains(&id));
+            self.overlay_back =
+                before.target == Target::Drawer && self.talk.as_ref().is_some_and(|talk| talk.open && !behind(talk));
             self.talk_keys(false, effects);
             if self.list.is_none() {
                 (self.list, self.rail_focus) = (Some(self.first_row()), None);

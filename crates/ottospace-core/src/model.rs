@@ -12727,9 +12727,11 @@ impl Model {
                     self.awaiting.iter().filter(|subject| self.session_of(subject) == key).cloned().collect();
                 self.awaiting.retain(|subject| !answered.contains(subject));
                 // What this read found counts, whatever an older listing since said.
-                let busy = self.read_sessions[0].2.as_ref().is_some_and(|found| self.in_use(found));
+                // A process that holds it is another's: ours ended before the read.
+                let used = self.read_sessions[0].2.as_ref().map(|found| found.held || self.in_use(found));
+                let busy = used == Some(true);
                 // A resume by itself goes on only on proof: the read found the session, and idle.
-                let idle = self.read_sessions[0].2.as_ref().is_some_and(|found| !self.in_use(found));
+                let idle = used == Some(false);
                 let auto: Vec<Subject> = self.resume_reads.iter().map(|task| Subject::Task(*task)).collect();
                 let auto: Vec<Subject> = auto.into_iter().filter(|subject| self.session_of(subject) == key).collect();
                 self.resume_reads.retain(|task| !auto.contains(&Subject::Task(*task)));
@@ -28346,6 +28348,20 @@ mod tests {
         system(&mut m, Action::SessionStrays { strays: vec![stray()] });
         assert_eq!(m.update(stop()), [Effect::StopStray { group: 42, started: 7 }, ask(false)]);
         assert_eq!(system(&mut m, read(false)), [resumed(held, "claude", HELD, "/code/app")]);
+        // Listed again, idle, and adopted before the read: what holds it is believed.
+        for adopt in [false, true] {
+            let mut m = conversations();
+            system(&mut m, Action::SessionStrays { strays: vec![stray()] });
+            m.update(Action::SessionOpen { runner: "claude".into(), id: HELD.into() });
+            assert_eq!(m.update(stop()), [Effect::StopStray { group: 42, started: 7 }, ask(false)]);
+            let found =
+                vec![Found { repo: "/code/app".into(), ..session("claude", HELD, "/code/app", false, 9_000_000) }];
+            system(&mut m, Action::SetSessions { found, day: 0 });
+            if adopt {
+                m.update(Action::SessionAdopt { runner: "claude".into(), id: HELD.into() }.sent_by(Origin::Socket));
+            }
+            assert_eq!(starts(system(&mut m, read(true))), [], "adopted: {adopt}");
+        }
     }
 
     /// An adopted session gone on with in the drawer: its task runs at once, as on a new start.

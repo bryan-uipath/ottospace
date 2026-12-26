@@ -11954,6 +11954,37 @@ fn a_device_messages_no_cleaned_task() {
     .unwrap();
 }
 
+/// Esc from the list, opened over an empty pane's new-task box: the keyboard went to the conversation
+/// behind that pane (seed 76378).
+#[test]
+fn esc_from_the_list_gives_no_keys_to_a_conversation_behind() {
+    let tasks = r#"[{"id":53,"title":"x","state":"needs_you","priority":3}]"#;
+    replay(&[
+        restore_tasks(tasks, 53).sent_by(Origin::User),
+        Action::TaskTalk { id: 53 }.sent_by(Origin::User),
+        Action::NewEmptyTab.sent_by(Origin::User),
+        Action::FocusList.sent_by(Origin::User),
+        Action::LeaveList.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// An idea open in two workspaces was read as no text in one, which stayed on the other's text
+/// (seed 79656).
+#[test]
+fn a_viewer_of_no_text_leaves_the_text_another_types_in() {
+    let path = "/raw/ideas/2.md";
+    let open = || Action::IdeaOpen { path: path.into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User);
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        open(),
+        Action::SpaceHide { index: None }.sent_by(Origin::User),
+        open(),
+        Action::ViewerRead { pane: 3, path: path.into(), read: crate::viewer::Read::NotFile }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// A call began: its member's memory, kept by ottospace alone, is not in its task's file. The rule
 /// took that for a task that reads back changed (seed 15036).
 #[test]
