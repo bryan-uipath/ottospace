@@ -274,6 +274,7 @@ impl Workspace {
             "tree": self.model.rail_tree(),
             "lines": self.model.rail_lines().len(),
             "read": self.model.rail_done(),
+            "last": self.model.rail_is_last(),
             "open": path,
             "diff": view.map(|view| &view.read),
             "drawn": self.side_rail.diff.rows.is_some(),
@@ -409,10 +410,14 @@ impl Workspace {
         ];
         let city = (page == Page::Files { map: false })
             .then(|| dialog::segments([option("city-show", "City", false, Step::City { on: true })], false));
+        let name = cut_text(ottospace_core::repos::name_of(dir));
+        // The workspace on show has no checkout: whose this is.
+        let last = (self.model.rail_is_last())
+            .then(|| div().flex_none().child("last workspace").text_xs().text_color(rgb(theme::MUTED)));
         let head = div().flex_none().h(px(HEAD + 6.)).px_3().flex().items_center().gap_2().text_sm();
         head.border_b_1()
             .border_color(rgb(theme::BORDER))
-            .child(cut_text(ottospace_core::repos::name_of(dir)).flex_1())
+            .child(div().flex_1().min_w_0().flex().items_baseline().gap_2().child(name).children(last))
             .children(city)
             .child(dialog::segments(shapes, false))
     }
