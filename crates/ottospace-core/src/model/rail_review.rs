@@ -34,6 +34,12 @@ pub enum Step {
     Fold { at: u32 },
     /// To the other half of the moved block at a row.
     Moved { at: u32 },
+    /// The list of worktrees and repositories (`rail_places`), open or closed.
+    Places { on: bool },
+    /// Another checkout there: one of that list.
+    Show { path: String },
+    /// That pick kept as the workspace changes, or no longer.
+    Keep { on: bool },
 }
 
 /// A line of the files, as drawn.
@@ -87,11 +93,20 @@ pub(super) struct Reading {
     last: Vec<String>,
     /// The diff that was open of another checkout.
     before: Option<Open>,
+    pub(super) places: super::rail_places::Places,
 }
 
 impl Default for Reading {
     fn default() -> Self {
-        Reading { tree: true, city: true, open: None, shut: BTreeSet::new(), last: Vec::new(), before: None }
+        Reading {
+            tree: true,
+            city: true,
+            open: None,
+            shut: BTreeSet::new(),
+            last: Vec::new(),
+            before: None,
+            places: Default::default(),
+        }
     }
 }
 
@@ -124,7 +139,7 @@ impl Model {
     }
 
     /// The listed checkout of the routine's run whose report the tab on show holds.
-    fn rail_report(&self) -> Option<&str> {
+    pub(super) fn rail_report(&self) -> Option<&str> {
         let run = |id: crate::PaneId| match &self.pane(id)?.kind {
             crate::Kind::Page { page: crate::model::web::Page::Report { task } } => Some(*task),
             crate::Kind::File { path } => {
@@ -142,7 +157,7 @@ impl Model {
 
     /// The rail's display shows the last workspace's checkout: the one on show has none.
     pub fn rail_is_last(&self) -> bool {
-        self.own_folder(At::Rail).is_none() && self.rail_report().is_none()
+        self.rail_picked().is_none() && self.own_folder(At::Rail).is_none() && self.rail_report().is_none()
     }
 
     /// After every step: the checkout on show first of the last ones, its repository's own folder after it (a
@@ -333,6 +348,7 @@ impl Model {
     /// closed folder too.
     pub(super) fn settle_rail(&mut self) {
         self.settle_rail_last();
+        self.settle_rail_places();
         self.settle_rail_open();
         if self.side_rail.reading.city || self.side_rail_code_frame().is_none() || self.rail_open().is_some() {
             return;
@@ -367,8 +383,16 @@ impl Model {
     }
 
     pub(super) fn rail_step(&mut self, step: Step, effects: &mut Vec<Effect>) {
+        // These with no checkout there too.
+        let step = match step {
+            Step::Places { on } => return self.rail_places_open(on),
+            Step::Show { path } => return self.rail_show(path),
+            Step::Keep { on } => return self.rail_keep(on),
+            step => step,
+        };
         let Some(root) = self.rail_page().and_then(|_| self.empty_folder(At::Rail)).map(String::from) else { return };
         match step {
+            Step::Places { .. } | Step::Show { .. } | Step::Keep { .. } => {}
             Step::City { on } | Step::Tree { on } => {
                 let reading = &mut self.side_rail.reading;
                 let kept = if matches!(step, Step::City { .. }) { &mut reading.city } else { &mut reading.tree };

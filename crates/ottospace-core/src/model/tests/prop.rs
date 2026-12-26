@@ -3451,7 +3451,20 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(24) {
+        Action::SideRail(match g.rng.below(26) {
+            24 => {
+                let lines =
+                    crate::model::rail_places::Lines { files: g.rng.below(3), added: 4, removed: 1, cut: g.rng.coin() };
+                Act::Counted { path: g.checkout(), lines: (!g.rng.one_in(4)).then_some(lines) }
+            }
+            25 => {
+                use crate::model::rail_review::Step;
+                Act::Review(match g.rng.below(4) {
+                    0 => Step::Places { on: g.rng.coin() },
+                    1 => Step::Keep { on: g.rng.coin() },
+                    _ => Step::Show { path: g.checkout() },
+                })
+            }
             18..=21 => {
                 use crate::model::rail_review::{Line, Step};
                 let of = |line: Line| if let Line::Folder { path, .. } = line { Some(path) } else { None };
@@ -4983,6 +4996,14 @@ fn check(m: &Model) -> Result<(), String> {
         "the Curtain is up but {:?} is held",
         m.awake.held
     );
+    // The rail's list of checkouts has each listed one once, its rows by part.
+    if let Some(places) = m.rail_places() {
+        let listed: std::collections::BTreeSet<_> =
+            m.repos.iter().flat_map(|repo| super::super::worktrees::paths(repo)).collect();
+        let rows: std::collections::BTreeSet<_> = places.iter().map(|place| place.path.as_str()).collect();
+        ensure!(rows == listed && rows.len() == places.len(), "the rail lists {rows:?} of {listed:?}");
+        ensure!(places.is_sorted_by_key(|place| place.part), "the rail's list is out of order: {places:?}");
+    }
     // The side rail is never on ottospace's display, and pinned it is out.
     if let Some(rail) = m.side_rail() {
         ensure!(Some(rail.display) != m.main_display(), "the side rail is on ottospace's display");

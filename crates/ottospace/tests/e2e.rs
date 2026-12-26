@@ -24423,6 +24423,29 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     otto.call(json!({"cmd": "open_space", "space": {"kind": "home"}}));
     let city = review("web's still, from Home", &|r| r["last"] == true && r["lines"].as_u64() > Some(0));
     assert_eq!(city["on"], "rail", "{city}");
+    // By its name, the others to pick from, each with its change; app's picked, for that display alone.
+    press("side-rail:places");
+    let at = |r: &Value, path: &std::path::Path| {
+        let of = |place: &Value| place["path"].as_str().is_some_and(|of| std::path::Path::new(of) == path);
+        r["places"].as_array().and_then(|places| places.iter().position(of))
+    };
+    let row = otto.wait_for("both repositories, app's change counted", |o| {
+        let review = o.call(json!({"cmd": "state"}))["rail_review"].clone();
+        let row = at(&review, &app).filter(|_| at(&review, &web).is_some())?;
+        (review["places"][row]["lines"] == json!({"files": 1, "added": 40, "removed": 40, "cut": false})).then_some(row)
+    });
+    let home_panes = panes(&otto);
+    press(&format!("side-rail:place-{row}"));
+    // Its folder is closed still.
+    review("app's change, picked", &|r| r["places"].is_null() && r["kept"] == false && r["lines"] == 1);
+    lit(1, 0);
+    assert_eq!(panes(&otto), home_panes, "ottospace's window is as it was");
+    press("side-rail:keep");
+    review("kept", &|r| r["kept"] == true);
+    otto.call(json!({"cmd": "open_repo", "path": web}));
+    lit(1, 0);
+    press("side-rail:keep");
+    review("let go, there until the next workspace", &|r| r["kept"] == false);
 }
 
 /// A pinned app's icon on the rail fills the rail's display with the app's front window, by its bundle
