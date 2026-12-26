@@ -2089,11 +2089,14 @@ fn a_waiting_task_is_cancelled_from_its_header_and_its_right_click() {
     otto.call(json!({"cmd": "task_new", "line": "a made-up task for later"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let dismissed = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][0]["dismissed"] == true;
-    let undo = |o: &Otto| {
-        // A click on the row closed the list: open again for its Undo.
+    // The list closes as its task opens, or comes back open by Undo.
+    let list = |o: &Otto| {
         if o.call(json!({"cmd": "state"}))["state"]["sidebar"] != "tasks" {
             o.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
         }
+    };
+    let undo = |o: &Otto| {
+        list(o);
         assert_eq!(o.drawn()["tasks_bar"]["undo"], "Cancelled");
         o.user_click(at(o.control("task-undo"), 0.5, 0.5));
         assert!(!dismissed(o));
@@ -2103,6 +2106,7 @@ fn a_waiting_task_is_cancelled_from_its_header_and_its_right_click() {
     otto.user_click(at(cancel, 0.5, 0.5));
     otto.wait_for("the task gone", |o| dismissed(o).then_some(()));
     undo(&otto);
+    list(&otto);
     let p = at(otto.control("task:1"), 0.5, 0.3);
     for action in ["down", "up"] {
         otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
