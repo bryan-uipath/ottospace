@@ -3,8 +3,9 @@
 //! Gives the core's `applets::App`. Read-only, no link followed.
 
 use std::path::Path;
+use std::time::UNIX_EPOCH;
 
-use ottospace_core::applets::{App, HEAD, MAX_APPS, is_id, title};
+use ottospace_core::applets::{About, App, HEAD, MAX_APPS, is_id, title};
 use serde::Deserialize;
 
 use crate::{opened, plain};
@@ -31,13 +32,19 @@ fn app(dir: &Path, id: String) -> Option<App> {
     let read = plain(&manifest)
         .and_then(|text| serde_json::from_str::<Manifest>(&text).map_err(|e| e.to_string()))
         .map_err(|why| format!("app.json: {why}"));
-    let page = folder.join("index.html").symlink_metadata().is_ok_and(|meta| meta.is_file());
+    let page = folder.join("index.html").symlink_metadata().ok().filter(|meta| meta.is_file());
+    let changed = page.as_ref().and_then(|meta| meta.modified().ok()?.duration_since(UNIX_EPOCH).ok());
+    let about = About {
+        changed: changed.map(|at| at.as_millis() as u64),
+        page: page.as_ref().map_or(0, |meta| meta.len()),
+        ..About::default()
+    };
     let (name, why) = match read {
-        Ok(manifest) => (manifest.name, (!page).then(|| "no index.html".to_string())),
+        Ok(manifest) => (manifest.name, page.is_none().then(|| "no index.html".to_string())),
         Err(why) => (None, Some(why)),
     };
     let name = name.or_else(|| title(&head(&folder.join("index.html"))?)).unwrap_or_else(|| id.clone());
-    Some(App { name, id, why })
+    Some(App { name, id, why, about })
 }
 
 /// The page's first bytes, where `title` looks.
@@ -85,6 +92,8 @@ mod tests {
                 ("wheel", "🎡 Wheel", false)
             ]
         );
+        let about = |id: &str| read.iter().find(|a| a.id == id).map(|a| (a.about.page, a.about.changed.is_some()));
+        assert_eq!((about("wheel"), about("no-page")), (Some((5, true)), Some((0, false))));
         assert!(super::read(&temp.0.join("none")).is_empty());
     }
 }

@@ -1435,6 +1435,14 @@ pub enum Action {
     AppletBring {
         path: String,
     },
+    /// A new task, in a space of its own, to talk about app `id` (its row's ⋯, Discuss): in its folder `dir`, told
+    /// where its `page` and `data` are (the shell's paths). Only the user's.
+    AppletDiscuss {
+        id: String,
+        dir: String,
+        page: String,
+        data: String,
+    },
     /// The shell made `app` for `start` (`Effect::AppletMake`): it opens in Design, its first change asked.
     AppletMade {
         app: crate::applets::App,
@@ -4348,6 +4356,7 @@ impl Action {
                 | Action::RoutineRun { .. }
                 | Action::RoutineRunOpen { .. }
                 | Action::RoutineDiscuss { .. }
+                | Action::AppletDiscuss { .. }
                 | Action::SettingsDispatch { .. }
                 | Action::RoutineReport { .. }
                 | Action::PageOpen { .. }
@@ -4996,6 +5005,7 @@ impl Action {
             | Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
             | Action::RoutineDiscuss { .. }
+            | Action::AppletDiscuss { .. }
             | Action::SettingsDispatch { .. }
             | Action::RoutineReport { .. }
             | Action::PageOpen { .. }
@@ -5158,6 +5168,7 @@ impl Action {
             | Action::Design { .. }
             | Action::AppletNew
             | Action::AppletBring { .. }
+            | Action::AppletDiscuss { .. }
             | Action::AppletMade { .. } => Some(Feature::Apps),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
             Action::CityLayers { .. } => None,
@@ -9116,6 +9127,7 @@ impl Model {
             Action::Design { .. } => Some(design::USERS_ALONE),
             Action::DesignSaid { .. } if origin == Origin::Socket => Some(design::SHELLS_ALONE),
             Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
+            Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
             Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
             Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
             // A site let onto this Mac's servers: the user's word alone, never a client's or a timer's.
@@ -10672,6 +10684,7 @@ impl Model {
             Action::AppletNew => self.applet_new(),
             Action::AppletBring { path } => self.applet_make(crate::applets::Start::File { path }, effects),
             Action::AppletMade { app, start } => self.applet_made(app, start, effects),
+            Action::AppletDiscuss { id, dir, page, data } => self.applet_discuss(&id, dir, &page, &data, effects),
             Action::Design { pane, design } => self.design_act(pane, design, effects),
             Action::DesignSaid { id, news } => self.design_news(id, news, effects),
             Action::WebAt { pane, url } => self.web_at(pane, &url),
@@ -15858,6 +15871,16 @@ impl Model {
         self.talk_to(Subject::Task(id), true, effects);
     }
 
+    /// Discuss on an app's row: a task about it in its folder, started in a space of its own with the default agent.
+    fn applet_discuss(&mut self, id: &str, dir: String, page: &str, data: &str, effects: &mut Vec<Effect>) {
+        let Some(app) = self.applets.listed.iter().find(|app| app.id == id).cloned() else { return };
+        let task = self.file(format!("Discuss {}", app.name), 3, State::Captured);
+        self.tasks.set_folder(task, Some(dir));
+        self.tasks.set_body(task, Some(crate::applets::discussing(&app, page, data)));
+        self.assign(task, Assign::default());
+        self.talk_to(Subject::Task(task), true, effects);
+    }
+
     /// Run `task`'s report: a viewer of it in the focused tab focused, else one opened (HTML: its page).
     fn report_open(&mut self, task: TaskId, report: crate::routines::Report, effects: &mut Vec<Effect>) {
         match self.report_viewer(task, report) {
@@ -19119,6 +19142,7 @@ mod tests {
         Action::DesignSaid { .. },
         Action::AppletNew,
         Action::AppletBring { .. },
+        Action::AppletDiscuss { .. },
         Action::AppletMade { .. },
         Action::WebAt { .. },
         Action::LocalAsk { .. },
@@ -19840,8 +19864,14 @@ mod tests {
             Action::DesignSaid { id: 1, news: design::DesignNews::Kept },
             Action::AppletNew,
             Action::AppletBring { path: text() },
+            Action::AppletDiscuss {
+                id: "wheel".into(),
+                dir: "/a".into(),
+                page: "/a/index.html".into(),
+                data: "/d".into(),
+            },
             Action::AppletMade {
-                app: crate::applets::App { id: "wheel".into(), name: text(), why: None },
+                app: crate::applets::App { id: "wheel".into(), name: text(), why: None, about: Default::default() },
                 start: crate::applets::Start::Words { words: text() },
             },
             Action::WebAt { pane: 1, url: text() },
@@ -21693,6 +21723,7 @@ mod tests {
                     Action::Design { .. } => Some(design::USERS_ALONE),
                     Action::DesignSaid { .. } if origin == Origin::Socket => Some(design::SHELLS_ALONE),
                     Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
+                    Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
                     Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
@@ -33113,6 +33144,7 @@ mod tests {
                     Action::Design { .. } => Some(design::USERS_ALONE),
                     Action::DesignSaid { .. } if origin == Origin::Socket => Some(design::SHELLS_ALONE),
                     Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
+                    Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
                     Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
