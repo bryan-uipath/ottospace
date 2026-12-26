@@ -170,6 +170,13 @@ impl crate::model::Model {
         let space = || self.space_worktree(&tab.space);
         own.or_else(space).or_else(|| self.task_worktree(tab.space.task()?))
     }
+
+    /// The workspace's folder and its repository, if it is a listed checkout.
+    pub fn workspace_repo(&self) -> Option<(&str, &crate::repos::Repo)> {
+        let dir = self.workspace_folder()?;
+        let of = |repo: &&crate::repos::Repo| repo.path == dir || repo.worktrees.iter().any(|tree| tree.path == dir);
+        Some((dir, self.repos.iter().find(of)?))
+    }
 }
 
 /// Text read from a file, for a row: no control characters, at most `MAX_TEXT`.

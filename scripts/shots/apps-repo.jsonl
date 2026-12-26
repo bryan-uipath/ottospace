@@ -1,0 +1,15 @@
+# A repository's own apps (`apps` flag), listed over the user's in a workspace of it, and one open: a made-up
+# bench in `canvas/.ottospace/apps`.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps","OTTOSPACE_REPOS":"{ROOT}/canvas"}}
+{"write":"canvas/.git/HEAD","text":"ref: refs/heads/main\n","first":true}
+{"write":"canvas/.ottospace/apps/bench/app.json","text":"{\"name\": \"Render bench\"}","first":true}
+{"write":"canvas/.ottospace/apps/bench/index.html","text":"<body style='padding:32px'><h1>Render bench</h1><p>Frames, before and after: 58 → 60<script type=module>otto.ready()</script>","first":true}
+{"cmd":"open_repo","path":"{ROOT}/canvas"}
+{"section":"apps"}
+{"until":"apps_bar.rows","len":3}
+{"settle":500}
+{"shot":"section"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"apps_bar.ready","len":1}
+{"settle":1500}
+{"shot":"open"}

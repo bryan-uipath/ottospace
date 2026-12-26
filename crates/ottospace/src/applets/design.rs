@@ -1,7 +1,8 @@
 //! Design in the shell (`model::design`): an app's draft, its builder and what its pane shows.
 //!
 //! The draft's file is alone in `<home>/app-drafts/<id>`, the builder's folder. Its changes are commits
-//! of the app's own repository at `DRAFT`, one a comment. git runs by plumbing alone: no hook, no
+//! of the app's own repository at `DRAFT`, one a comment; an app of a repository has its own apart from it
+//! (`config::applet_history`): Keep writes its file in the checkout and commits nothing there. git runs by plumbing alone: no hook, no
 //! filter, no file of the app's folder written but `index.html`, by Keep.
 //!
 //! One thread does the disk's and git's work in the order asked (`Bench`); what it says comes back to
@@ -23,6 +24,7 @@ use ottospace_core::marks::MarkInput;
 use ottospace_core::model::design::{DesignAct, DesignJob, DesignNews};
 use ottospace_core::{Action, Origin, PaneId, theme};
 
+use super::Place;
 use crate::child::{self, Lined};
 use crate::look::rgb;
 use crate::{Workspace, config, ui, web};
@@ -80,7 +82,7 @@ struct Shown {
 }
 
 pub(crate) struct Designs {
-    jobs: Sender<(u64, u64, DesignJob)>,
+    jobs: Sender<(u64, u64, DesignJob, Option<Files>)>,
     told: Receiver<(u64, Told)>,
     shown: Option<Shown>,
     /// By pane: one left may still load as another opens.
@@ -91,12 +93,12 @@ pub(crate) struct Designs {
 
 impl Designs {
     pub(super) fn new() -> Self {
-        let (jobs, asked) = channel::<(u64, u64, DesignJob)>();
+        let (jobs, asked) = channel::<(u64, u64, DesignJob, Option<Files>)>();
         let (tell, told) = channel();
         let thread = std::thread::spawn(move || {
             let mut bench: Option<Bench> = None;
-            while let Ok((id, turn, job)) = asked.recv() {
-                Bench::work(&mut bench, id, turn, job, &tell);
+            while let Ok((id, turn, job, files)) = asked.recv() {
+                Bench::work(&mut bench, id, turn, job, files, &tell);
                 web::PAINTED.ring();
             }
         });
@@ -104,18 +106,34 @@ impl Designs {
     }
 }
 
-/// An app's repository and its draft's folder.
-struct Files {
+/// An app's folder, the one whose `.git` has its versions (itself, but a repository's) and its draft's.
+pub(super) struct Files {
     app: PathBuf,
+    repo: PathBuf,
     draft: PathBuf,
     /// The hooks its git config names (git 2.54), kept off.
     hooks: Vec<String>,
 }
 
 impl Files {
+    pub(super) fn of(id: &str, place: &Place) -> Option<Self> {
+        let app = place.dir.clone();
+        let own = app.parent() == config::applets_dir().as_deref();
+        let repo = if own { app.clone() } else { config::applet_history(id)? };
+        Some(Self { app, repo, draft: config::applet_draft(id)?, hooks: Vec::new() })
+    }
+
+    /// Whether the draft has changes not kept. The files first: git is asked only if they differ, as they also do
+    /// once a kept app is edited outside Design.
+    pub(super) fn unkept(&self) -> bool {
+        let read = |dir: &Path| Self::read(dir).ok();
+        let differ = read(&self.draft).is_some_and(|draft| read(&self.app).is_some_and(|page| page != draft));
+        differ && self.steps().is_ok_and(|steps| steps > 0)
+    }
+
     fn git(&self) -> Command {
         let mut git = child::git_read(&self.app);
-        git.env("GIT_DIR", self.app.join(".git")).env("GIT_WORK_TREE", &self.app);
+        git.env("GIT_DIR", self.repo.join(".git")).env("GIT_WORK_TREE", &self.app);
         // A missing object is an error, never fetched by a program the repository's config names.
         git.env("GIT_NO_LAZY_FETCH", "1").args(["-c", "protocol.allow=never"]);
         // By the environment: a hook's name may hold a `=`.
@@ -198,10 +216,11 @@ impl Files {
     /// committed first (the draft starts from the app as it runs), the draft of last time found.
     fn open(&mut self) -> Said<(Vec<u8>, Vec<u8>, usize)> {
         let kept = Self::read(&self.app)?;
-        if !self.app.join(".git").exists() {
-            self.run(child::git_read(&self.app), &["init", "-q", "--template="], "")?;
+        if !self.repo.join(".git").exists() {
+            std::fs::create_dir_all(&self.repo).map_err(|why| format!("its versions have no folder: {why}"))?;
+            self.run(child::git_read(&self.repo), &["init", "-q", "--template="], "")?;
         }
-        self.hooks = ottospace_moves::git::programs(&self.app, WITHIN)?;
+        self.hooks = ottospace_moves::git::programs(&self.repo, WITHIN)?;
         self.hooks.retain(|name| name.starts_with("hook."));
         let head = self.at("HEAD^{commit}");
         if !head.as_ref().is_some_and(|head| self.file_at(head).is_ok_and(|bytes| bytes == kept)) {
@@ -286,14 +305,6 @@ impl Files {
     }
 }
 
-/// Whether the app in `app` has changes in its `draft` not kept. The files first: git is asked only if they differ,
-/// as they also do once a kept app is edited outside Design.
-pub(super) fn unkept(app: PathBuf, draft: PathBuf) -> bool {
-    let read = |dir: &Path| Files::read(dir).ok();
-    let differ = read(&draft).is_some_and(|draft| read(&app).is_some_and(|page| page != draft));
-    differ && Files { app, draft, hooks: Vec::new() }.steps().is_ok_and(|steps| steps > 0)
-}
-
 /// The draft's builder: its process, whether its output ended, and whether it owes an answer.
 struct Builder {
     process: Lined,
@@ -358,16 +369,20 @@ struct Bench {
 }
 
 impl Bench {
-    fn work(bench: &mut Option<Bench>, id: u64, turn: u64, job: DesignJob, tell: &Sender<(u64, Told)>) {
+    fn work(
+        bench: &mut Option<Bench>,
+        id: u64,
+        turn: u64,
+        job: DesignJob,
+        files: Option<Files>,
+        tell: &Sender<(u64, Told)>,
+    ) {
         let told = |told| drop(tell.send((id, told)));
-        if let DesignJob::Open { app, .. } = &job {
+        if let DesignJob::Open { .. } = &job {
             *bench = None;
-            let Some((app, draft)) =
-                config::applets_dir().zip(config::applet_draft(app)).map(|(all, d)| (all.join(app), d))
-            else {
+            let Some(mut files) = files else {
                 return told(Told::News(DesignNews::Shut { why: "there is no home".into() }));
             };
-            let mut files = Files { app, draft, hooks: Vec::new() };
             return match files.open() {
                 Ok((kept, draft, steps)) => {
                     // Started now: the first comment does not wait for it.
@@ -453,7 +468,11 @@ impl Workspace {
             _ => {}
         }
         let turn = self.applets.designs.shown.as_ref().map_or(0, |shown| shown.turn);
-        let _ = self.applets.designs.jobs.send((id, turn, job.clone()));
+        let files = match job {
+            DesignJob::Open { app, .. } => self.applet_place(app).and_then(|place| Files::of(app, &place)),
+            _ => None,
+        };
+        let _ = self.applets.designs.jobs.send((id, turn, job.clone(), files));
     }
 
     /// Version `bytes` in pane `pane`, the picture there now up until it drew; `tried`: a draft, which may not.
@@ -730,7 +749,8 @@ mod tests {
 
     fn made(name: &str) -> (Temp, Files) {
         let temp = Temp(std::env::temp_dir().join(format!("ottospace-design-{name}-{}", std::process::id())));
-        let files = Files { app: temp.0.join("app"), draft: temp.0.join("drafts/app"), hooks: Vec::new() };
+        let app = temp.0.join("app");
+        let files = Files { repo: app.clone(), app, draft: temp.0.join("drafts/app"), hooks: Vec::new() };
         std::fs::create_dir_all(&files.app).unwrap();
         std::fs::write(files.app.join("app.json"), r#"{"name":"Made up"}"#).unwrap();
         std::fs::write(files.app.join(FILE), "one\r\n").unwrap();
@@ -753,8 +773,7 @@ mod tests {
         change(&files, "two", "Bigger");
         change(&files, "three", "Red\nand bold");
         assert_eq!(app(&files), "one\r\n", "the app is as it was");
-        let waits = |files: &Files| unkept(files.app.clone(), files.draft.clone());
-        assert!(waits(&files));
+        assert!(files.unkept());
         // Opened again: the draft of last time.
         std::fs::write(files.draft.join(FILE), "half a cha").unwrap();
         assert_eq!(files.open().unwrap(), (b"one\r\n".to_vec(), b"three".to_vec(), 2));
@@ -768,7 +787,35 @@ mod tests {
         assert_eq!(files.ask(&["ls-tree", "--name-only", "HEAD"], "").unwrap(), "app.json\nindex.html");
         assert_eq!(files.open().unwrap(), (b"three".to_vec(), b"three".to_vec(), 0));
         std::fs::write(files.app.join(FILE), "mine").unwrap();
-        assert!(!waits(&files), "edited outside Design, no change of a draft waits");
+        assert!(!files.unkept(), "edited outside Design, no change of a draft waits");
+    }
+
+    #[test]
+    fn an_app_of_a_repository_is_kept_in_its_checkout_with_no_commit_there() {
+        let (temp, mut files) = made("repo");
+        (files.repo, files.draft) = (temp.0.join("history/app"), temp.0.join("drafts/app"));
+        let git = |args: &[&str]| {
+            child::run_with(
+                {
+                    let mut git = child::git_read(&temp.0);
+                    git.args(args);
+                    git
+                },
+                String::new(),
+                WITHIN,
+                1 << 16,
+            )
+            .unwrap()
+            .out
+        };
+        git(&["init", "-q", "--template="]);
+        assert_eq!(files.open().unwrap().2, 0);
+        change(&files, "two", "Bigger");
+        files.keep().unwrap();
+        assert_eq!((app(&files).as_str(), files.open().unwrap().2), ("two", 0));
+        assert_eq!(files.ask(&["log", "--format=%s"], "").unwrap(), "Bigger\nBefore Design");
+        assert!(!files.app.join(".git").exists());
+        assert_eq!(git(&["rev-list", "--all", "--count"]).trim(), "0");
     }
 
     #[test]

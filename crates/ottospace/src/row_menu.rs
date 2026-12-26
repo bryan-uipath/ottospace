@@ -221,7 +221,7 @@ impl Workspace {
                         (MenuOf::Row(ListRow::RoutineRun(task)), Some(Item::Discuss)) => {
                             crate::routines::discuss(&self.model, *task)
                         }
-                        (MenuOf::Row(ListRow::Applet(id)), Some(Item::Discuss)) => crate::applets::discuss(id),
+                        (MenuOf::Row(ListRow::Applet(id)), Some(Item::Discuss)) => self.applet_discuss(id),
                         _ => None,
                     }
                 });

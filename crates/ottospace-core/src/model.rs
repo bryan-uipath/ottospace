@@ -15875,7 +15875,8 @@ impl Model {
     fn applet_discuss(&mut self, id: &str, dir: String, page: &str, data: &str, effects: &mut Vec<Effect>) {
         let Some(app) = self.applets.listed.iter().find(|app| app.id == id).cloned() else { return };
         // Its id, not its name: the agent reads the title, and a page someone else wrote names itself.
-        let task = self.file(format!("Discuss {id}"), 3, State::Captured);
+        let called = if app.about.repo.is_some() { crate::applets::repo_folder(id) } else { id };
+        let task = self.file(format!("Discuss {called}"), 3, State::Captured);
         self.tasks.set_folder(task, Some(dir));
         self.tasks.set_body(task, Some(crate::applets::discussing(&app, page, data)));
         self.assign(task, Assign::default());

@@ -3822,7 +3822,7 @@ const MAKERS: &[Make] = &[
             id: g.name(&["wheel", "notes", "draw", "Not One"]),
             name: g.text(),
             why: g.rng.coin().then(|| g.text()),
-            about: Default::default(),
+            about: crate::applets::About { repo: g.rng.coin().then(|| g.text()), ..Default::default() },
         };
         Action::SetApplets { on: g.rng.coin(), listed: (0..g.rng.below(4)).map(|_| app(g)).collect() }
     },

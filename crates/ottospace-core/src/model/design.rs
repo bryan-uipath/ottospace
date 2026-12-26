@@ -713,7 +713,8 @@ mod tests {
             panic!("{line}")
         };
         let page = Frame::new(100., 100., 400., 300.);
-        let mut parts: Vec<Node> = parts.iter().filter_map(|p| p.node("wheel", pane, &page)).collect();
+        let mut parts: Vec<Node> =
+            parts.iter().filter_map(|p| p.node("~/.ottospace/apps/wheel/index.html", pane, &page)).collect();
         let shown = Node { role: "AXGroup".into(), description: Some(format!("pane {pane}")), ..Node::default() };
         parts.insert(0, Node { frame: Some(page), ..shown });
         let window = Node { role: "AXWindow".into(), frame: Some(own), ..Node::default() };

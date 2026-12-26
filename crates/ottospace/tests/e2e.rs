@@ -37983,6 +37983,55 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
     );
 }
 
+/// A repository's own app (`apps` flag): listed over the user's in a workspace of it, gone in another's; what it
+/// keeps is in the home folder, nothing in the checkout.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn apps_section_lists_a_repositorys_apps_first_and_keeps_their_data_out_of_it() {
+    let temp = support::temp(&format!("ottospace-e2e-repo-apps-{}", std::process::id()));
+    std::fs::create_dir_all(&temp).unwrap();
+    let root = temp.canonicalize().unwrap();
+    let (home, repo) = (root.join("home"), root.join("canvas"));
+    fake_repo(&repo);
+    let app = |dir: PathBuf, says: &str| {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("app.json"), r#"{"name": "Made-up bench"}"#).unwrap();
+        let page = format!("<script type=module>await otto.store.set('says', '{says}'); await otto.ready()</script>");
+        std::fs::write(dir.join("index.html"), page).unwrap();
+    };
+    app(home.join("apps/bench"), "mine");
+    app(repo.join(".ottospace/apps/bench"), "theirs");
+    let (home_s, repo_s) = (home.to_str().unwrap(), repo.to_str().unwrap());
+    let env = [("OTTOSPACE_HOME", home_s), ("OTTOSPACE_FEATURES", "apps"), ("OTTOSPACE_REPOS", repo_s)];
+    let otto = Otto::launch_with("repo-apps", &env);
+    otto.call(json!({"cmd": "section", "section": "apps"}));
+    let rows = |what: &str, n: usize| {
+        otto.wait_for(what, |o| {
+            let drawn = o.drawn();
+            let rows = drawn["apps_bar"]["rows"].as_array()?.clone();
+            drawn["overlays"]["sidebar"].as_array()?;
+            let rest = (rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.;
+            (rest && rows.len() == n && rows.iter().all(|row| !row["row"].is_null())).then_some(rows)
+        })
+    };
+    rows("the user's alone", 1);
+    otto.call(json!({"cmd": "open_repo", "path": repo_s}));
+    let both = rows("the repository's too", 2);
+    otto.user_click(at(rect(&both[0]["row"]), 0.3, 0.5));
+    let kept = otto.wait_for("the first, the repository's, kept what it says", |_| {
+        let all = std::fs::read_dir(home.join("app-data")).ok()?.flatten();
+        let kept: Vec<_> = all
+            .filter_map(|e| Some((e.file_name(), std::fs::read_to_string(e.path().join("store.json")).ok()?)))
+            .collect();
+        (!kept.is_empty()).then_some(kept)
+    });
+    assert!(kept.len() == 1 && kept[0].1.contains("theirs"), "{kept:?}");
+    assert!(kept[0].0.to_str().unwrap().starts_with("bench--"), "{kept:?}");
+    let there: Vec<_> =
+        std::fs::read_dir(repo.join(".ottospace/apps/bench")).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(there.len(), 2, "{there:?}");
+}
+
 /// New apps (`apps` flag): the user's + and a sentence, and an HTML file of theirs copied: each opens in Design,
 /// its first version drawn there and the app's own file changed at Keep alone. A client makes none.
 #[test]
