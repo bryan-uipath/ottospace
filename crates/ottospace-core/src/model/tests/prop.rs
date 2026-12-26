@@ -6957,6 +6957,10 @@ impl Run {
         // While the bar asks before discarding, ↵ is the answer: it files nothing.
         let answers = m.capture.as_ref().is_some_and(|draft| draft.asked);
         let submits = matches!(action, Action::ComposeSubmit { .. });
+        // A line for a call or a machine that cannot take it stays, and the box says why (seed 25438).
+        m.by_user = origin == Origin::User;
+        let box_keeps = submits && (m.box_refused().is_some() || m.box_called().is_err());
+        m.by_user = false;
         let filing = m.compose_line().filter(|_| submits && !takes && !answers && refused.is_none());
         // A draft with captures is filed under a name of its own when none was typed.
         let named = m.capture_title();
@@ -8630,7 +8634,12 @@ impl Run {
         }
         if let Some((line, draft)) = filing {
             let filed: Vec<&Task> = m.tasks.list.iter().filter(|task| !task_ids.contains(&task.id)).collect();
-            if let Some(named) = named.filter(|_| draft.title.is_empty()) {
+            if box_keeps {
+                ensure!(
+                    filed.is_empty() && m.compose_line() == Some(&line) && m.compose_note.is_some(),
+                    "{line:?} cannot start, and filed {filed:?} or left the box unsaid"
+                );
+            } else if let Some(named) = named.filter(|_| draft.title.is_empty()) {
                 // Named by fixed words, and marked as not typed: nothing captured is in a title.
                 let fixed = ["Capture from an app", "Capture from a terminal"].contains(&named.as_str());
                 ensure!(
@@ -9199,7 +9208,13 @@ impl Run {
                 }
                 Effect::ViewerScroll { pane, top } => {
                     let at = m.viewer(*pane).map(|view| view.top);
-                    ensure!(at == Some(*top), "{action:?} scrolled viewer {pane} to {top}, the model says {at:?}");
+                    // A page, then as far as its caret needs: the last is where it stays (seed 21840).
+                    let of = |e: &&Effect| matches!(e, Effect::ViewerScroll { pane: p, .. } if p == pane);
+                    let last = effects.iter().rfind(of) == Some(effect);
+                    ensure!(
+                        !last || at == Some(*top),
+                        "{action:?} scrolled viewer {pane} to {top}, the model says {at:?}"
+                    );
                 }
                 // Only the editor's text goes to the clipboard, when the user ends it,
                 // the folder the user's own click on the status bar copies, and the past notice they chose.
@@ -12127,14 +12142,38 @@ fn the_side_rail_keeps_a_city_on_home() {
 /// step read a window (seed 9497).
 #[test]
 fn a_window_pointed_at_is_read_again_once_its_tree_fills() {
-    let window =
-        crate::model::comment::ScreenWindow { family: crate::ax_mode::Family::Electron, ..screen_window(11, false) };
     replay(&[
         Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true, chat: false }
             .sent_by(Origin::User),
-        Action::CommentPoint { at: [700.0, 60.0], window: Some(window) }.sent_by(Origin::User),
+        Action::CommentPoint { at: [700.0, 60.0], window: Some(screen_window(11, false)) }.sent_by(Origin::User),
         Action::AxModeChecked { pid: 501, check: 1, already: false }.sent_by(Origin::System),
         Action::AxModeFilled { pid: 501, filled: true }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// ↵ on a line that calls two agents, part of it a client's: the box keeps it and says why. The rule
+/// wanted a task filed (seed 25438).
+#[test]
+fn a_call_a_client_wrote_in_stays_in_the_box() {
+    replay(&[
+        Action::OpenCompose { text: "@claude-opus-5-5 @codex-gpt-6-astra P9".into() }.sent_by(Origin::User),
+        Action::FieldEdit { edit: Edit::Insert("\r\n👍🏽👨\u{200d}👩\u{200d}👧".into()) }.sent_by(Origin::Socket),
+        Action::ComposeSubmit { open: false }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// ⌃U far past a short text's end: a page up, then back to the caret's line. The rule wanted the first
+/// scroll to be where it stays (seed 21840).
+#[test]
+fn a_page_past_the_end_ends_at_the_carets_line() {
+    let note = Some("/projects/3/README.md".into());
+    let project = Project { path: "/projects/3".into(), title: "x".into(), note, modified: 60_000 };
+    replay(&[
+        Action::ProjectMade { area: false, project, stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        Action::ViewerScrolled { pane: 1, top: 127, most: 280, page: 16 }.sent_by(Origin::User),
+        Action::ViewerKey { key: "ctrl-u".into() }.sent_by(Origin::Socket),
     ])
     .unwrap();
 }
@@ -13824,6 +13863,8 @@ fn an_app_label_drawn_after_the_first_letter_is_not_pressed_by_the_second() {
     };
     let root =
         crate::ax::Node { role: "AXWindow".into(), children: vec![button(10.), button(50.)], ..Default::default() };
+    let window = Frame { x: 0., y: 0., w: 400., h: 300. };
+    let read = sneak_apps::AppRead { window, crop: 0., content: window, root };
     replay(&[
         split(Axis::Right, Kind::Empty),
         Action::Sneak { targets }.into(),
