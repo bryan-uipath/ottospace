@@ -1100,7 +1100,7 @@ actions!(
 actions!(ottospace, [Cut, SelectAll, Undo, Redo]);
 actions!(ottospace, [CopySelection, PasteText, VisualMode, ListMode, SneakMode, NewTask, NextTask]);
 // The quick note box.
-actions!(ottospace, [QuickNote, NewIdea]);
+actions!(ottospace, [QuickNote, NewIdea, NewProject]);
 // Marks: mark the focused pane or the tab on show, and the jump prefix.
 actions!(ottospace, [MarkPane, MarkTab, MarkJump]);
 // The repository of the focused pane's folder, to the Repos list.
@@ -3337,6 +3337,9 @@ impl Workspace {
                 // Later reads of the list look where the model now does (also after "Unlist?" is
                 // answered); a file not written leaves them as the settings are.
                 Effect::PickRepoFolder => self.pick_repo(window, cx),
+                Effect::PickNotesFolder => self.pick_notes(window, cx),
+                Effect::IdeaNew => self.new_idea(window, cx),
+                Effect::ProjectMake { area, name, title } => self.make_project(*area, name, title, window, cx),
                 // A test run's made-up file is removed, never put in the user's Trash. Then read again.
                 Effect::TrashRoutine { file } => {
                     let done = match std::env::var_os("OTTOSPACE_E2E") {
@@ -9104,6 +9107,7 @@ impl Workspace {
         let add = match section {
             Section::Tasks => Some(("New task (⌘N)", "bar:add")),
             Section::Repos => Some(("Add a repository…", "bar:add")),
+            Section::Projects => Some(("New project, area or idea…", "bar:add")),
             Section::Routines => self.model.routines.dir.is_some().then_some(("New routine", "bar:add")),
             Section::Agents => self.model.agents_dir().is_some().then_some(("New agent", "bar:add")),
             _ => None,
@@ -9163,11 +9167,12 @@ impl Workspace {
         (n > 0).then_some(button)
     }
 
-    /// The header's +: a new task in Tasks, a repository to list in Repos.
+    /// The header's +: a new task in Tasks, a repository to list in Repos, a menu in Projects.
     pub(crate) fn bar_add(&mut self, section: Section, window: &Window, cx: &mut Context<Self>) {
         match section {
             Section::Tasks => self.new_task(window, cx),
             Section::Repos => self.open_row_menu(MenuOf::ReposAdd, false, window, cx),
+            Section::Projects => self.open_row_menu(MenuOf::ProjectsAdd, false, window, cx),
             Section::Routines => {
                 // A first routine's folder: made now, so its agent can start in it.
                 if let Some(dir) = crate::config::routines_dir() {
@@ -9187,20 +9192,32 @@ impl Workspace {
             self.error = Some(ottospace_core::settings::USERS_ALONE.into());
             return;
         }
+        self.pick_folder("Add", window, cx, |this, path, window, cx| {
+            this.add_repo(&path, Origin::User, window, cx);
+            cx.notify();
+        });
+    }
+
+    /// The system's folder picker, its button saying `prompt`; `then` with the one chosen. A test run only
+    /// counts the ask.
+    pub(crate) fn pick_folder(
+        &mut self,
+        prompt: &'static str,
+        window: &Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, PathBuf, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         if std::env::var_os("OTTOSPACE_E2E").is_some() {
             self.folder_picks += 1;
             return;
         }
         let options =
-            gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Add".into()) };
+            gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(prompt.into()) };
         let chosen = cx.prompt_for_paths(options);
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = chosen.await else { return };
-            let Some(path) = paths.first() else { return };
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.add_repo(path, Origin::User, window, cx);
-                cx.notify();
-            });
+            let Some(path) = paths.into_iter().next() else { return };
+            let _ = this.update_in(cx, |this, window, cx| then(this, path, window, cx));
         })
         .detach();
     }
@@ -12125,6 +12142,7 @@ Open the conversation (⌘⇧R)"
                 ) => ("", ""),
                 Some(MarkInput::SetKey { .. }) => ("LETTER", "a letter for the mark · ⌫ for none · esc cancels"),
                 Some(MarkInput::Worktree { .. }) => ("", "↵ add · esc cancels"),
+                Some(MarkInput::Project { .. }) => ("", "↵ make · esc cancels"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
                 Some(MarkInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),
                 Some(MarkInput::Comment { .. }) => ("COMMENT", "↵ keep · ⇥ who sees it · esc cancels"),
@@ -13043,6 +13061,10 @@ impl Workspace {
             }))
             // ⌘⇧I: a page for an idea.
             .on_action(cx.listener(|this, _: &NewIdea, window, cx| this.new_idea(window, cx)))
+            // Tasks ▸ New Project and the palette.
+            .on_action(cx.listener(|this, _: &NewProject, window, cx| {
+                this.row_menu_act(Action::ProjectAdd { add: ottospace_core::projects::Add::Project }, window, cx)
+            }))
             // Tasks ▸ This Week's Focus… and the palette: its editor.
             .on_action(cx.listener(|this, _: &crate::week_focus::WeekFocus, window, cx| {
                 drop(this.dispatch(Action::FocusEditOpen, this.input, window, cx))

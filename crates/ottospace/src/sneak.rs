@@ -18,6 +18,7 @@ use ottospace_core::ax::{Frame, Labelled, Shortcut, Source, Target};
 use ottospace_core::hosts::Ask;
 use ottospace_core::marks::Field;
 use ottospace_core::model::city_card::CardStep;
+use ottospace_core::projects::Add;
 use ottospace_core::skills::Scope;
 use ottospace_core::sneak::{Sneak, SneakKey, sneak_key};
 use ottospace_core::sneak_place;
@@ -509,6 +510,15 @@ impl Workspace {
             }
             ("routines-empty", "add") => {
                 self.bar_add(ottospace_core::Section::Routines, window, cx);
+                None
+            }
+            ("projects-empty", what) => {
+                let add = match what {
+                    "project" => Add::Project,
+                    "idea" => Add::Idea,
+                    _ => Add::Folder,
+                };
+                self.row_menu_act(Action::ProjectAdd { add }, window, cx);
                 None
             }
             ("repos-empty", "add") => {

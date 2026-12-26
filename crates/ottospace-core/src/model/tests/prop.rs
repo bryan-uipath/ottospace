@@ -3826,6 +3826,16 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ProjectOpen { path: g.project_path(), axis: g.axis() },
     |g| Action::IdeaOpen { path: format!("/raw/ideas/{}.md", g.rng.below(3)), stamp: Some([1, 0, 1]) },
+    |g| {
+        use crate::projects::Add;
+        Action::ProjectAdd { add: g.rng.pick(&[Add::Project, Add::Area, Add::Idea, Add::Folder]) }
+    },
+    |g| {
+        let path = g.project_path();
+        let note = Some(format!("{path}/README.md"));
+        let project = crate::projects::Project { path, title: g.text(), note, modified: g.time() };
+        Action::ProjectMade { area: g.rng.coin(), project, stamp: Some([1, 0, 1]) }
+    },
     |_| Action::IdeasSave,
     |g| {
         let colors = g.rng.coin().then(|| ColorRule { text: g.text().to_lowercase(), color: 1 });
@@ -5572,9 +5582,11 @@ fn check(m: &Model) -> Result<(), String> {
     let whose = match (m.open_field(), renaming, &m.picker, note, &m.compose) {
         // The slot dialog's title words: over every other field while its rule is by title.
         (Some(("slot", field)), ..) => m.slot_words().is_some_and(|words| std::ptr::eq(field, words)),
-        (Some(("mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment", field)), Some(name), ..) => {
-            std::ptr::eq(field, name)
-        }
+        (
+            Some(("mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment", field)),
+            Some(name),
+            ..,
+        ) => std::ptr::eq(field, name),
         (Some(("picker", field)), None, Some(picker), ..) => std::ptr::eq(field, &picker.query),
         (Some(("palette", field)), None, None, ..) => m.palette.as_ref().is_some_and(|p| std::ptr::eq(field, &p.query)),
         (Some(("clone", field)), None, None, ..) => {
@@ -5831,6 +5843,9 @@ fn check(m: &Model) -> Result<(), String> {
             ensure!(m.repos.iter().any(|r| r.path == *repo), "a branch is typed for {repo:?}, which is not listed");
             ensure!(text.text().len() <= crate::repos::MAX_BRANCH, "a typed branch has {} bytes", text.text().len());
         }
+        Some(MarkInput::Project { .. }) => {
+            ensure!(m.sidebar() == Some(Section::Projects), "a project's name is typed with its section closed");
+        }
         Some(MarkInput::Address { pane, .. }) => {
             let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
             ensure!(web, "an address is typed for pane {pane}, which is no web pane");
@@ -6064,6 +6079,7 @@ fn check(m: &Model) -> Result<(), String> {
             // The bar over an agent's file, on show.
             MenuOf::Front(pane, _) => m.shown_panes().contains(pane) && m.agent_front(*pane).is_some(),
             MenuOf::ReposAdd => m.sidebar() == Some(Section::Repos) && !m.repo_dirs.fixed,
+            MenuOf::ProjectsAdd => m.sidebar() == Some(Section::Projects),
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
             MenuOf::Machine(_) | MenuOf::Host(_) => m.sidebar() == Some(Section::Machines) && !items.is_empty(),
             // The selected space, with two tasks or more to pick.
@@ -7614,6 +7630,7 @@ impl Run {
                     | Action::TabEdit { .. }
                     | Action::TaskRename { .. }
                     | Action::WorktreeEdit { .. }
+                    | Action::ProjectAdd { .. }
                     | Action::Focus { .. }
                     | Action::Enter { .. }
                     | Action::SelectTab { .. }
@@ -8402,6 +8419,8 @@ impl Run {
                 | Action::TaskRename { .. }
                 // And of a worktree's branch.
                 | Action::WorktreeEdit { .. }
+                // And of a new project's name.
+                | Action::ProjectAdd { .. }
                 // And of a web pane's address (⌘B's too).
                 | Action::WebAddressEdit { .. }
                 | Action::WebNew { .. }
@@ -8452,6 +8471,9 @@ impl Run {
             // A branch being typed goes with its repository (`repo_field_gone`).
             let gone = gone
                 || matches!(&mark_input, Some(MarkInput::Worktree { repo, .. }) if !m.repos.iter().any(|r| r.path == *repo));
+            // A project's name being typed goes with its section (`settle_project_name`).
+            let gone = gone
+                || matches!(&mark_input, Some(MarkInput::Project { .. }) if m.sidebar() != Some(Section::Projects));
             // A tab's name being typed goes with its tab (`settle_tab_name`).
             let gone =
                 gone || matches!(&mark_input, Some(MarkInput::Tab { tab, .. }) if !m.tabs.iter().any(|t| t.id == *tab));
@@ -9030,6 +9052,15 @@ impl Run {
                 Effect::CommentsAnchor { pane } => {
                     let drawn = m.viewers.get(pane).is_some_and(crate::viewer::Viewer::selectable);
                     ensure!(drawn && !m.viewer_comments(*pane).is_empty(), "{action:?} anchors comments in {pane}");
+                }
+                // The notes are added to, or another folder asked for, by the user's choice alone.
+                Effect::IdeaNew | Effect::PickNotesFolder => ensure!(
+                    user && matches!(action, Action::ProjectAdd { .. } | Action::RowMenuChoose { .. }),
+                    "{origin:?}'s {action:?} adds to the notes"
+                ),
+                Effect::ProjectMake { name, .. } => {
+                    ensure!(user && matches!(action, Action::MarkSubmit), "{origin:?}'s {action:?} makes a project");
+                    ensure!(crate::compose::taggable('#', name), "a project no task can name: {name:?}");
                 }
                 Effect::IdeaDrop { file } => {
                     ensure!(m.file_viewers(file).is_empty(), "an idea open is dropped");
@@ -10878,6 +10909,7 @@ fn code(sent: &Envelope) -> String {
         "Rect",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
+        ("add", "projects::Add"),
         ("when", "crate::later::When"),
         ("outcome", "crate::model::pr_post::Outcome"),
         ("permission", "agents::Permission"),
@@ -11692,6 +11724,21 @@ fn esc_in_the_sidebar_opens_no_closed_conversation() {
         Action::TaskTalk { id: 1 }.into(),
         Action::TalkStart.into(),
         Action::TalkToggle.into(),
+        Action::FocusList.into(),
+        Action::LeaveList.into(),
+    ])
+    .unwrap();
+}
+
+/// Esc in the sidebar, opened from the empty place a new tab left the conversation over, gave the keyboard to a
+/// pane that was not on show (seed 229, with New project's maker).
+#[test]
+fn esc_in_the_sidebar_over_a_new_empty_tab_keeps_the_keyboard_on_show() {
+    let assign = Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] };
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign }.into(),
+        Action::TaskTalk { id: 1 }.into(),
+        Action::NewEmptyTab.into(),
         Action::FocusList.into(),
         Action::LeaveList.into(),
     ])
