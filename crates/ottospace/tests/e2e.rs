@@ -12271,6 +12271,7 @@ fn the_new_task_box_starts_a_task_on_a_branch_that_has_a_worktree() {
         agent_argv(&bin, "claude").filter(|argv| argv.first() == Some(&tree)).map(|_| ())
     });
     // A branch with no checkout: read from git, last in the list; its worktree is made, on it, and the agent there.
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     otto.user_click(at(otto.control(&format!("repo:{}", app.display())), 0.5, 0.5));
     otto.user_key("cmd-n");
     otto.user_key("M a p");
@@ -12326,7 +12327,7 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     // A word pair, not the prompt's words (`brisk-otter`).
     let branch = typed["compose_worktree"]["branch"].as_str().unwrap_or_default().to_owned();
     assert!(branch.split('-').count() == 2 && !branch.contains("zoom"), "{}", typed["compose_worktree"]);
-    assert_eq!(typed["compose_worktree"], json!({"new": true, "repo": "app", "branch": branch}));
+    assert_eq!(typed["compose_worktree"], json!({"new": true, "repo": "app", "branch": branch, "there": false}));
     let made = home.canonicalize().unwrap().join("worktrees/app").join(&branch).to_string_lossy().into_owned();
     // A client's key changes nothing; the user's does.
     let reply = otto.call(json!({"cmd": "key", "keys": "cmd-alt-n"}));
