@@ -630,10 +630,14 @@ impl Model {
     }
 
     /// Done's tip: what Done does, and with the task's worktree, before the user presses it.
-    /// e.g. "I'm done: stop the agent, finish the task (⌘↵) · Removes worktree fix-login, unless it has changes".
+    /// e.g. "I'm done: stop the agent, finish the task · Removes worktree fix-login, unless it has changes · ⌘↵".
     pub fn done_tip(&self, id: TaskId) -> String {
+        format!("{} · ⌘↵", self.done_does(id))
+    }
+
+    fn done_does(&self, id: TaskId) -> String {
         let closes = if self.done_closes(id) { " · Closes its workspace" } else { "" };
-        let tip = format!("I'm done: stop the agent, finish the task (⌘↵){closes}");
+        let tip = format!("I'm done: stop the agent, finish the task{closes}");
         if let Some((made, kept)) = self.done_worktree(id) {
             return match kept {
                 Some(why) => format!("{tip} · Keeps worktree {}: {}", made.branch, why.reason()),
@@ -1873,8 +1877,8 @@ mod tests {
     #[test]
     fn dones_tip_names_the_worktree_and_what_done_does_with_it() {
         let mut m = in_its_worktree();
-        let tip = "I'm done: stop the agent, finish the task (⌘↵) · Closes its workspace";
-        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree swift-robin, unless it has changes"));
+        let tip = "I'm done: stop the agent, finish the task · Closes its workspace";
+        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree swift-robin, unless it has changes · ⌘↵"));
         // A terminal of its own workspace in it closes with it: the worktree goes still.
         m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
         let own = m.panes.last().map(|p| p.id).unwrap_or_default();
@@ -1885,25 +1889,25 @@ mod tests {
             shell: None,
         };
         m.update(Action::SetTerminals { terminals: vec![inside(own)], home: None }.sent_by(Origin::System));
-        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree swift-robin, unless it has changes"));
+        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree swift-robin, unless it has changes · ⌘↵"));
         // One of another workspace keeps it.
         split_beside(&mut m);
         let beside = m.panes.last().map(|p| p.id).unwrap_or_default();
         m.update(
             Action::SetTerminals { terminals: vec![inside(own), inside(beside)], home: None }.sent_by(Origin::System),
         );
-        assert_eq!(m.done_tip(1), format!("{tip} · Keeps worktree swift-robin: a terminal is in it"));
+        assert_eq!(m.done_tip(1), format!("{tip} · Keeps worktree swift-robin: a terminal is in it · ⌘↵"));
         // Gone from the list: nothing to say of it.
         m.update(Action::SetRepos { repos: app(&[]) }.sent_by(Origin::System));
-        assert_eq!(m.done_tip(1), tip);
-        let tip = "I'm done: stop the agent, finish the task (⌘↵)";
+        assert_eq!(m.done_tip(1), format!("{tip} · ⌘↵"));
+        let tip = "I'm done: stop the agent, finish the task";
         // A worktree it works in that it did not make: named, kept.
         let mut m = idle();
         m.update(Action::SetRepos { repos: app(&[WORKTREE]) });
         if let Some(task) = m.tasks.list.iter_mut().find(|t| t.id == 1) {
             task.repo = Some(WORKTREE.into());
         }
-        assert_eq!(m.done_tip(1), format!("{tip} · Keeps worktree swift-robin: the task did not make it"));
+        assert_eq!(m.done_tip(1), format!("{tip} · Keeps worktree swift-robin: the task did not make it · ⌘↵"));
     }
 
     /// Done's tip while git still makes the worktree says Done removes it once made; once its
@@ -1917,8 +1921,11 @@ mod tests {
         m.update(Action::RepoClick { path: "/code/app".into(), axis: crate::Axis::Right });
         m.update(Action::OpenCompose { text: "fix login".into() });
         m.update(Action::ComposeEnter);
-        let tip = "I'm done: stop the agent, finish the task (⌘↵) · Closes its workspace";
-        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree swift-robin once made, unless it has changes"));
+        let tip = "I'm done: stop the agent, finish the task · Closes its workspace";
+        assert_eq!(
+            m.done_tip(1),
+            format!("{tip} · Removes worktree swift-robin once made, unless it has changes · ⌘↵")
+        );
         let made = Action::WorktreeAdded {
             repo: "/code/app".into(),
             path: WORKTREE.into(),
@@ -1927,11 +1934,11 @@ mod tests {
             repos: app(&[WORKTREE]),
         };
         m.update(made.sent_by(Origin::System));
-        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree swift-robin, unless it has changes"));
+        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree swift-robin, unless it has changes · ⌘↵"));
         let mut switched = app(&[WORKTREE]);
         switched[0].worktrees[0].branch = Some("login-v2".into());
         m.update(Action::SetRepos { repos: switched }.sent_by(Origin::System));
-        assert_eq!(m.done_tip(1), format!("{tip} · Keeps worktree login-v2: no longer as the task made it"));
+        assert_eq!(m.done_tip(1), format!("{tip} · Keeps worktree login-v2: no longer as the task made it · ⌘↵"));
         assert!(!removes(&m.update(Action::TaskDone { id: 1 })));
     }
 

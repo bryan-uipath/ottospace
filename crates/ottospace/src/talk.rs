@@ -1305,7 +1305,7 @@ impl Workspace {
         let turn = self.model.turn_stops(subject);
         let stop = match () {
             _ if turn => {
-                Some(self.talk_action("chat-stop", "Stop", "Stop this turn; the session goes on (esc)").on_click(
+                Some(self.talk_action("chat-stop", "Stop", "Stop this turn; the session goes on · esc").on_click(
                     cx.listener(|this, _, window, cx| {
                         drop(this.dispatch(Action::TalkInterrupt, this.input, window, cx))
                     }),
@@ -1452,7 +1452,7 @@ impl Workspace {
         let transcript = self.model.chat(subject).map(|chat| &chat.transcript);
         let parent = face.parent.as_deref().and_then(|of| transcript?.face(of)).map(|parent| parent.kind.clone());
         let back = self
-            .talk_action("talk-back", &format!("‹ {}", parent.as_deref().unwrap_or(title)), "Back up one level (esc)")
+            .talk_action("talk-back", &format!("‹ {}", parent.as_deref().unwrap_or(title)), "Back up one level · esc")
             .max_w(px(200.))
             .overflow_hidden()
             .on_click(Self::in_drawer(Action::TalkBack, cx));

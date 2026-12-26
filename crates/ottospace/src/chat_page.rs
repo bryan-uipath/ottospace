@@ -1101,7 +1101,7 @@ impl Workspace {
             controls.push(control("call-stop", "Stop", None, tip, ControlLook::Stop));
         }
         if self.model.turn_stops(subject) {
-            let tip = "Stop this turn; the session goes on (esc)".into();
+            let tip = "Stop this turn; the session goes on · esc".into();
             controls.push(control("chat-stop", "Stop", Some("esc"), tip, ControlLook::Stop));
         }
         if let (Some(id), true) = (place.task(), buttons.is_some_and(|b| b.done)) {

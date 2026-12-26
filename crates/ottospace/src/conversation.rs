@@ -2908,15 +2908,15 @@ impl Workspace {
             .text_xs()
             .text_color(rgb(theme::MUTED))
             .when(of > 1, |d| {
-                d.child(button("prev", "←", "Previous picture (←)", Action::QuickLookStep { delta: -1 }))
+                d.child(button("prev", "←", "Previous picture · ←", Action::QuickLookStep { delta: -1 }))
                     .child(format!("{} of {of}", at + 1))
-                    .child(button("next", "→", "Next picture (→)", Action::QuickLookStep { delta: 1 }))
+                    .child(button("next", "→", "Next picture · →", Action::QuickLookStep { delta: 1 }))
             })
             .when(look.pane, |d| {
                 d.child(button(
                     "pane",
                     "Open in Pane",
-                    "In a viewer beside, to zoom and keep (↵)",
+                    "In a viewer beside, to zoom and keep · ↵",
                     Action::QuickLookPane,
                 ))
             })
