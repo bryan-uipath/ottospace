@@ -36511,7 +36511,7 @@ fn a_projects_front_matter_orders_it_and_its_links_open() {
     assert!(opened.len() == 1 && opened[0].ends_with("resources/spec.md"), "{opened:?}");
     // The project's own note is a tab of the pane the link opened, not one more split.
     let leaves = |state: &Value| state["layout"].to_string().matches("\"leaf\"").count();
-    let before = leaves(&otto.drawn());
+    let before = leaves(&otto.drawn()["state"]);
     assert!(before > 0);
     otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
     let note = otto.control("project-file:4");
