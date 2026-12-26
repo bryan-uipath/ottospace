@@ -636,7 +636,7 @@ pub(super) mod tests {
         made.collect()
     }
 
-    fn starts(effects: &[Effect]) -> Vec<(Subject, Launch, Option<String>)> {
+    pub(in crate::model) fn starts(effects: &[Effect]) -> Vec<(Subject, Launch, Option<String>)> {
         let new = effects.iter().filter_map(|effect| match effect {
             Effect::StartAgent { task, start: Start::New(launch), cwd, .. } => {
                 Some((task.clone(), launch.clone(), cwd.clone()))

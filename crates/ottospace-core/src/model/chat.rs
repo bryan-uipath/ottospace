@@ -884,7 +884,7 @@ impl Model {
         }
     }
 
-    fn keep_permission(&mut self, subject: &Subject, mode: agents::Permission) {
+    pub(super) fn keep_permission(&mut self, subject: &Subject, mode: agents::Permission) {
         match subject {
             Subject::Task(id) => self.tasks.set_permission(*id, Some(mode)),
             Subject::Session { .. } => {

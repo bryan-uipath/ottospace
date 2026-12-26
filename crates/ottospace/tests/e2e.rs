@@ -21055,12 +21055,12 @@ fn a_calls_line_in_the_new_task_box_starts_it_in_chromium() {
     otto.user_key("space @ a l i c e space");
     let steps = rect(&otto.wait_for("the call's steps", |o| drawn(o, "compose-call")));
     assert!(steps[3] > 20., "{steps:?}");
-    // A permission mode picked is every agent's.
+    // A permission mode picked is every agent's: one that holds them back.
     let picker = otto.wait_for("the mode's picker", |o| drawn(o, "picker:?").filter(Value::is_array));
     otto.user_click(at(rect(&picker), 0.5, 0.5));
     otto.wait_for("the modes' list", |o| (state(o)["compose_picker"]["mark"] == "?").then_some(()));
-    otto.user_key("down down down down enter");
-    otto.wait_for("the mode picked", |o| (state(o)["compose_choices"]["permission"] == "auto").then_some(()));
+    otto.user_key("down down down enter");
+    otto.wait_for("the mode picked", |o| (state(o)["compose_choices"]["permission"] == "plan").then_some(()));
     otto.user_key("enter");
     let stdin = |who: &str| std::fs::read_to_string(root.join(format!("record/{who}/stdin"))).unwrap_or_default();
     let board = |o: &Otto| state(o)["drawer"]["page"]["rows"]["board"].clone();
@@ -21069,7 +21069,7 @@ fn a_calls_line_in_the_new_task_box_starts_it_in_chromium() {
     assert_eq!(over["posts"], 2, "{over}");
     for who in ["bob", "alice", "host"] {
         let argv = std::fs::read_to_string(root.join(format!("record/{who}/argv"))).unwrap_or_default();
-        assert!(argv.contains("--permission-mode\nauto\n"), "{who}: {argv}");
+        assert!(argv.contains("--permission-mode\nplan\n"), "{who}: {argv}");
     }
     for who in ["bob", "alice"] {
         assert!(stdin(who).contains("slow login"), "{who}: {}", stdin(who));

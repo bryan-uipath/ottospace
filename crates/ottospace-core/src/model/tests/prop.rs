@@ -11029,6 +11029,7 @@ fn code(sent: &Envelope) -> String {
         ("when", "crate::later::When"),
         ("outcome", "crate::model::pr_post::Outcome"),
         ("permission", "agents::Permission"),
+        ("modes", "agents::Permission"),
         ("then", "crate::later::Then"),
         ("go", "crate::model::call_rows::Go"),
         ("verb", "Verb"),

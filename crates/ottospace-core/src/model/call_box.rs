@@ -71,11 +71,14 @@ impl Model {
             _ => "",
         };
         let not = match &not[..] {
-            _ if into.is_empty() => return String::new(),
             [] => return format!(" · all in {}{how}", mode.label()),
             [one] => format!("{one} keeps its own rules"),
             more => format!("{} keep their own rules", and(more)),
         };
+        // None of them takes it: said, never dropped.
+        if into.is_empty() {
+            return format!(" · {not}");
+        }
         format!(" · {} in {}{how}; {not}", and(&into), mode.label())
     }
 
@@ -113,7 +116,7 @@ impl Model {
 
 #[cfg(test)]
 mod tests {
-    use super::super::rounds::tests::system;
+    use super::super::rounds::tests::{made, starts, system};
     use super::super::{Action, Effect, Model, Origin};
     use super::*;
     use crate::agents::Saved;
@@ -300,12 +303,39 @@ mod tests {
         assert!(m.compose_pickers().contains(&'?'));
         enter(&mut m);
         assert_eq!(modes(&m), [None, Some(Permission::AcceptEdits), Some(Permission::AcceptEdits)]);
-        // None of them has modes: nothing to pick, nothing said, nothing given.
+        // None of them has modes: nothing to pick, and the pick made before is said to reach no one.
         let mut m = with_codex("@cody @codex >app fix it", "auto");
         m.update(Action::ComposePick { mark: '@', name: Some("codex".into()) });
-        assert!(!m.compose_pickers().contains(&'?') && m.compose_call().unwrap().cost.ends_with("not 1"));
+        let cost = m.compose_call().unwrap().cost;
+        assert!(
+            !m.compose_pickers().contains(&'?') && cost.ends_with(" · cody and codex keep their own rules"),
+            "{cost}"
+        );
         enter(&mut m);
         assert_eq!(modes(&m), [None; 3]);
+    }
+
+    /// Each member is started in the mode, the ones that hold it back too: its task's and its CLI's arguments.
+    #[test]
+    fn each_member_starts_in_the_picked_mode() {
+        for mode in Permission::ALL {
+            let mut m = with_codex("@bob @alice >app fix it", mode.label());
+            let effects = enter(&mut m);
+            let paths: Vec<String> = (effects.iter())
+                .filter_map(|effect| match effect {
+                    Effect::AddWorktree { path, .. } => Some(path.clone()),
+                    _ => None,
+                })
+                .collect();
+            let all: Vec<&str> = paths.iter().map(String::as_str).collect();
+            assert_eq!(all.len(), 2);
+            for path in &all {
+                let started = starts(&made(&mut m, path, &all));
+                let [(_, launch, _)] = &started[..] else { panic!("{started:?}") };
+                assert_eq!(launch.mode_args(), ["--permission-mode", mode.id()]);
+            }
+            assert_eq!(modes(&m), [Some(mode); 3]);
+        }
     }
 
     /// No client's pick counts, and a mode changed in one agent's conversation is that agent's.
@@ -315,8 +345,11 @@ mod tests {
         m.update(Action::ComposePick { mark: '?', name: Some("auto".into()) }.sent_by(Origin::Socket));
         enter(&mut m);
         assert_eq!(modes(&m), [None; 3]);
-        m.tasks.set_permission(2, Some(Permission::Auto));
+        // Changed in bob's conversation, it is kept for bob's next start, and is his alone.
+        let bob = crate::talk::Subject::Task(2);
+        m.keep_permission(&bob, Permission::Auto);
         assert_eq!(modes(&m), [None, Some(Permission::Auto), None]);
+        assert_eq!(m.picked_permission(&bob), Some(Permission::Auto));
     }
 
     /// Filed for later, the mode is each member's as the box said it, and part of what was consented to.
