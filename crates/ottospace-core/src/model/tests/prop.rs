@@ -10213,7 +10213,11 @@ impl Run {
                         // A proposal left alone goes to Needs you, by a tick (seed 262).
                         || matches!(action, Action::Tick { .. })
                         // The answer: refused only from a client (`ask_bar_refusal`).
-                        || (origin != Origin::Socket && matches!(action, Action::AskBarRouted { .. }));
+                        || (origin != Origin::Socket
+                            && matches!(
+                                action,
+                                Action::AskBarRouted { .. } | Action::AskRouted { .. } | Action::AskIdeaFiled { .. }
+                            ));
                     ensure!(
                         (user
                             && matches!(
@@ -11183,6 +11187,7 @@ fn code(sent: &Envelope) -> String {
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("add", "projects::Add"),
+        ("offer", "crate::model::ask_bar::Offer"),
         ("place", "To"),
         ("when", "crate::later::When"),
         ("outcome", "crate::model::pr_post::Outcome"),
