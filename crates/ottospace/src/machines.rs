@@ -768,13 +768,7 @@ impl Workspace {
         rows.extend(vars.why.as_ref().map(|why| failed(why)));
         let mut acts = Vec::new();
         if !vars.busy {
-            acts.push(self.machine_act(
-                "host-var-paste",
-                at,
-                ghost_label("Paste from clipboard"),
-                act(VarsDo::Paste),
-                cx,
-            ));
+            acts.push(self.machine_act("host-var-paste", at, ghost_label("Paste"), act(VarsDo::Paste), cx));
             acts.push(self.machine_act("host-var-import", at, ghost_label("Import .env…"), act(VarsDo::Import), cx));
         }
         acts.push(self.machine_act("host-var-done", at, ghost_label("Done"), Action::HostVarsClose, cx));

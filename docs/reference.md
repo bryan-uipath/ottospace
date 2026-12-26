@@ -2454,7 +2454,7 @@ never an agent; **Ask before acts…** turns it back, and stops the tasks runnin
 keep nothing on it that agents may not have. A worker an older ottospace installed: Set up again… first.
 
 **Variables** every task on a machine gets in its environment (a feed's token, a tool's sign-in): **Variables…**, in the
-menu (⋯) of a machine set up, lists their names. Paste from clipboard and Import .env… take `NAME=value` lines and send
+menu (⋯) of a machine set up, lists their names. Paste (what you copied) and Import .env… take `NAME=value` lines and send
 them over SSH: a value is never shown, kept on this Mac or put in an argument, and what is not `NAME=value` is not sent.
 Remove takes one away. There,
 `ottospace-worker variables set < app.env` adds or replaces `NAME=value` lines, `variables` lists the names, never a value,
