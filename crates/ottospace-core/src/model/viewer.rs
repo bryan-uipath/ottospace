@@ -127,6 +127,7 @@ impl Model {
         let shows = |id: &PaneId| {
             self.pane(*id).is_some_and(|pane| matches!(&pane.kind, Kind::File { path: p } if p == path))
                 && self.tab_of(*id) == Some(tab)
+                && self.asker_reaches(*id)
                 && !self.viewers.get(id).is_some_and(|view| view.is_page())
         };
         Some(from).filter(shows).or_else(|| self.viewers.keys().copied().find(shows))

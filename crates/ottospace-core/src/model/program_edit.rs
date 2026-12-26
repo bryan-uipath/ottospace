@@ -117,6 +117,8 @@ impl Model {
         if self.closing(&self.tabs[tab].space) {
             return;
         }
+        // An agent's terminal: its file is that agent's too (`apart`).
+        self.agent.asker = self.agent.made.get(&terminal).copied();
         let keys = self.focus_terminal(true) == Some(terminal);
         let (kind, was) = (Kind::File { path: path.clone() }, self.focused);
         let pane = if keys {

@@ -1154,7 +1154,7 @@ impl Gen<'_> {
             [Phase::Filed, Phase::Filed, Phase::Apart, Phase::Closing, Phase::Answer, Phase::Over, Phase::Paused];
         let phase = self.rng.pick(&phases);
         let answered = matches!(phase, Phase::Answer | Phase::Over) && self.rng.coin();
-        Call { phase, answered, ..Call::new(members) }
+        Call { phase, answered, shared: self.rng.one_in(4), ..Call::new(members) }
     }
 
     fn kept_task(&mut self) -> Task {
@@ -4946,6 +4946,19 @@ fn check_members(m: &Model) -> Result<(), String> {
             "task {}'s call is not at work",
             task.id
         );
+    }
+    ensure!(m.agent.made.keys().all(|pane| m.pane(*pane).is_some()), "a closed pane is still an agent's");
+    ensure!(m.agent.asker.is_none(), "an agent's request outlived its step");
+    // While they work apart, no member reaches another's pane.
+    for t in &m.tasks.members {
+        let host = m.tasks.host(t.id);
+        let call = m.tasks.get(host).and_then(|h| h.board.as_ref()).filter(|call| call.phase.waits() && !call.shared);
+        let others = m.agent.made.iter().filter(|(_, by)| **by != t.id && **by != host && m.tasks.host(**by) == host);
+        for (pane, by) in others.filter(|_| call.is_some()) {
+            let caller = Caller::Task(t.id);
+            let used = m.app_may(*pane, caller, crate::agent_mode::AppUse::Read).is_ok();
+            ensure!(!used && m.pane_access(*pane, caller).is_err(), "member {} reaches {by}'s pane {pane}", t.id);
+        }
     }
     // The drawer is its task's; a tab shows a member of it, and its card is one of the call's.
     if let Some(talk) = &m.talk {

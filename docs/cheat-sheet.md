@@ -212,7 +212,7 @@ Key Counts forgets it.
 | Capture a second pane into the same draft | While drawing, click the other pane. Or press ⌃⌥⌘Space again |
 | Give an agent a task's brief | In a terminal of the task: `ottospace ctl "{\"cmd\":\"task_brief\",\"id\":$OTTOSPACE_TASK}"` |
 | Tag the task | In that line: `#project` · `>repo` · `@agent` · `%machine` (a paired worker) · `/path` · `$skill` · `^reference` · `p1` … `p9`. A dropdown finishes the tag at the cursor: ↑↓ move, ↵ or Tab takes the highlighted row (↵ never starts a half-typed tag), Esc closes it. A tag's cap under the line types its mark. [All tags](reference.md#tags) |
-| Call several agents (`calls` flag) | Two to four tags: `@bob @alice why is login slow? >app`. Each answers alone, then the picker's agent makes the change |
+| Call several agents (`calls` flag) | Two to four tags: `@bob @alice why is login slow? >app`. Each answers alone, then the picker's agent makes the change. `+shared` among the tags lets them see each other's terminals and pages |
 | Add files to the task | Drag them from Finder onto the box, click +, or copy in Finder and ⌘V: each becomes a `/path` |
 | Run the agent in a folder | Type `~/`, `/` or (with a `>repo`) `./`, and take a folder from the dropdown: "runs in ~/notes/ ×" shows it. The path stays in the title |
 | Point the task at a tab, a pane, a mark or an app | `^name` in the line, or ⌥-click the tab or pane while the box is open |

@@ -27,7 +27,12 @@ const STOPPED: &str = "stopped";
 impl Model {
     /// Task `id`'s start calls these agents (each a tag and its effort), its own agent the mediator:
     /// each once; more than `call::MOST`, none, and why. The new-task box's ↵ on a line of two tags or more.
-    pub fn call_file(&mut self, id: TaskId, agents: Vec<(String, Option<String>)>) -> Result<(), &'static str> {
+    pub fn call_file(
+        &mut self,
+        id: TaskId,
+        agents: Vec<(String, Option<String>)>,
+        shared: bool,
+    ) -> Result<(), &'static str> {
         let mut members: Vec<Member> = Vec::new();
         for (name, effort) in agents {
             if !members.iter().any(|m| m.name.eq_ignore_ascii_case(&name)) {
@@ -38,7 +43,7 @@ impl Model {
             return Err(TOO_MANY);
         }
         if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id).filter(|_| !members.is_empty()) {
-            task.board = Some(Call::new(members));
+            task.board = Some(Call { shared, ..Call::new(members) });
         }
         Ok(())
     }
@@ -441,7 +446,11 @@ impl Model {
         let mut said = format!("You are {}, one of {} agents called on this.", me.name, call.members.len());
         if !others.is_empty() {
             let work = if others.len() == 1 { "works" } else { "work" };
-            said.push_str(&format!(" {} {work} on it apart; none of you sees another's work.", and(&others)));
+            let panes = match call.shared {
+                true => "the user lets each of you see the others' terminals and pages",
+                false => "none of you sees another's work, and another's panes are refused",
+            };
+            said.push_str(&format!(" {} {work} on it apart; {panes}.", and(&others)));
         }
         said.push_str(&format!(
             " {mediator} mediates: it reads your last message and makes the final change.\n\nThis folder is your own \
@@ -598,7 +607,7 @@ pub(super) mod tests {
         let title = "why is login slow? fix it".to_string();
         m.update(Action::TaskAdd { title, priority: 3, state: State::Captured, tab: None, assign });
         m.tasks.get_mut(1).unwrap().repo = Some("/code/app".into());
-        m.call_file(1, vec![("bob".into(), None), ("alice".into(), None), ("Bob".into(), None)]).unwrap();
+        m.call_file(1, vec![("bob".into(), None), ("alice".into(), None), ("Bob".into(), None)], false).unwrap();
         m
     }
 
@@ -1186,9 +1195,9 @@ pub(super) mod tests {
         let mut m = filed();
         m.tasks.get_mut(1).unwrap().board = None;
         let five = ["a", "b", "c", "d", "e"].map(|name| (name.to_string(), None));
-        assert_eq!(m.call_file(1, five.to_vec()), Err(TOO_MANY));
+        assert_eq!(m.call_file(1, five.to_vec(), false), Err(TOO_MANY));
         assert_eq!(m.tasks.get(1).unwrap().board, None);
-        assert_eq!(m.call_file(1, five[..4].to_vec()), Ok(()));
+        assert_eq!(m.call_file(1, five[..4].to_vec(), false), Ok(()));
         assert_eq!(call(&m).members.len(), 4);
     }
 
@@ -1197,7 +1206,7 @@ pub(super) mod tests {
     fn a_members_note_is_not_told_to_another() {
         let mut m = filed();
         m.tasks.get_mut(1).unwrap().board = None;
-        m.call_file(1, vec![("claude".into(), None), ("codex".into(), None)]).unwrap();
+        m.call_file(1, vec![("claude".into(), None), ("codex".into(), None)], false).unwrap();
         let paths = begun(&mut m);
         let all: Vec<&str> = paths.iter().map(String::as_str).collect();
         made(&mut m, &paths[0], &all);

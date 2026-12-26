@@ -7014,6 +7014,7 @@ pub use spaces::{Glyph, HOME, HOME_TAB, Owner, Space};
 mod act;
 mod agent;
 pub mod agent_front;
+mod apart;
 mod ax_mode;
 pub mod btw;
 mod bug;
@@ -9805,7 +9806,10 @@ impl Model {
         let space_was = self.space().clone();
         let talk_was = self.talk_open_task();
         let ended = self.asks_ended();
+        self.agent.asker = sent.action.asker().filter(|_| origin != Origin::User);
         let mut effects = self.step(sent);
+        self.panes_made(&effects, origin == Origin::User);
+        self.agent.asker = None;
         self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
         self.settle_verdicts(&states, &mut effects);
         self.tasks.finished(&states, self.now);
@@ -9851,7 +9855,7 @@ impl Model {
         // A conversation's pane filled an empty place, or its gone task emptied one: the box at its foot sees it.
         let shown = self.layout.as_ref().map(Node::leaves);
         self.note_city_due(&effects);
-        self.settle_talk_pane(&mut effects);
+        self.settle_talk_pane(origin == Origin::User, &mut effects);
         // It may have closed a conversation pane the user moved (seed 149): an emptied task's space too.
         let tabs = self.tabs.len();
         self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
@@ -11231,6 +11235,7 @@ impl Model {
                         return;
                     }
                 };
+                let shared = self.compose_draft().is_some_and(|draft| draft.shared);
                 let line = self.compose_line().cloned().unwrap_or_default();
                 // Images only where the agent the line now names takes them (another `@agent` since
                 // the paste): else said, and dropped.
@@ -11272,7 +11277,7 @@ impl Model {
                     }
                     if !called.is_empty() {
                         // Never too many (`box_called`). Its place also when filed for later: its agents need it.
-                        let _ = self.call_file(id, called);
+                        let _ = self.call_file(id, called, shared);
                         if shares {
                             self.share_place(id);
                         }
@@ -14397,7 +14402,8 @@ impl Model {
     /// own, and a `^name` may be one it kept. A line from a client is read without them.
     fn draft_knowing(&self, line: &str, known: &compose::Known, captures: bool) -> Draft {
         // A `%worker` routes only the box's own line: in a client's it stays text, never dropped.
-        let listed = |mark: char, name: &str| (mark != '%' || captures) && self.tag_listed(mark, name);
+        // So does its `+shared`.
+        let listed = |mark: char, name: &str| (!matches!(mark, '%' | '+') || captures) && self.tag_listed(mark, name);
         let pointed = |name: &str| self.pointed(name, captures).is_some();
         compose::read(line, listed, pointed, &self.loaded(line, known, captures))
     }
@@ -14564,7 +14570,8 @@ impl Model {
             let title = Some(tab.title.clone());
             found.push((Ref { id: Some(tab.id), title, ..blank(RefKind::Tab, &tab.title) }, detail));
         }
-        for pane in &self.panes {
+        // An agent's line names nothing its call keeps from it.
+        for pane in self.panes.iter().filter(|pane| self.asker_reaches(pane.id)) {
             let id = Some(pane.id as u32);
             match &pane.kind {
                 Kind::Empty
@@ -14597,7 +14604,8 @@ impl Model {
                 }
             }
         }
-        for mark in self.mark_rows() {
+        let known = |row: &marks::MarkRow| self.marks.get(row.id).is_some_and(|mark| self.asker_knows(mark));
+        for mark in self.mark_rows().into_iter().filter(known) {
             found.push((
                 Ref { id: Some(mark.id as u32), ..blank(RefKind::Mark, &mark.name) },
                 format!("mark · {}", mark.kind),
@@ -17228,6 +17236,7 @@ impl Model {
         match mark {
             '>' => self.repo_named(name).is_some() || self.worker_alias(name),
             '%' => self.worker_named(name).is_some(),
+            '+' => self.box_shares(),
             _ => false,
         }
     }
@@ -17510,7 +17519,8 @@ impl Model {
         }
         // An empty pane takes the new one's kind, but never becomes its own inspector: that goes beside it.
         let own = |t: &PaneId| matches!(kind, Kind::Inspector { of } if of == *t);
-        let empty = target.filter(|t| !own(t) && self.pane(*t).is_some_and(|p| p.kind == Kind::Empty));
+        let empty = target
+            .filter(|t| !own(t) && self.asker_reaches(*t) && self.pane(*t).is_some_and(|p| p.kind == Kind::Empty));
         let id = match empty.and_then(|t| self.panes.iter_mut().find(|p| p.id == t)) {
             Some(pane) => {
                 pane.kind = kind;

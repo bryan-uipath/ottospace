@@ -26,7 +26,7 @@ pub fn tag_color(mark: char) -> theme::Token {
     match mark {
         '#' => theme::COMPOSE,
         '>' => theme::PRIMARY,
-        '@' => theme::VISUAL,
+        '@' | '+' => theme::VISUAL,
         '%' => theme::APP,
         '$' => theme::SNEAK,
         '^' => theme::PICK,
