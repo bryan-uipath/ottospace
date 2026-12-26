@@ -569,7 +569,7 @@ impl Model {
 
     /// What a workspace opened for a checkout is named: a worktree's branch, else its folder's
     /// name; a repository's own folder, the repository's name.
-    fn checkout_title(&self, path: &str) -> Option<String> {
+    pub(super) fn checkout_title(&self, path: &str) -> Option<String> {
         self.repos.iter().find_map(|repo| {
             let worktree = repo.worktrees.iter().find(|worktree| worktree.path == path);
             let named = worktree.map(|worktree| worktree.label().to_string());

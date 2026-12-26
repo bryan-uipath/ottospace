@@ -23,7 +23,7 @@ use crate::look::rgb;
 use crate::motion::{Clock, Slide};
 use crate::scrollbar::{Bars, Fade};
 use crate::ui::{self, dialog};
-use crate::viewer::{self, Drawn, LINE, RailRead};
+use crate::viewer::{self, Drawn, LINE, RailRead, Whole};
 use crate::{Workspace, cut_text};
 
 /// The files' column, beside the city or a diff; the map over it there.
@@ -46,6 +46,8 @@ pub(super) struct Diff {
     /// The last one asked for that has to wait its turn; whether the open one was read ahead.
     due: Option<String>,
     early: bool,
+    /// The whole change `Model::rail_change_id` names, one read for every file's moved code.
+    whole: (u64, Whole),
     /// Held by each read ahead on its way: a pointer over many files starts few.
     busy: Arc<()>,
     /// The file before, as drawn: it fades while the next is read.
@@ -54,6 +56,8 @@ pub(super) struct Diff {
     view: Option<Viewer>,
     /// Since the file was clicked, until it is read; then its rows come on.
     wait: Option<Clock>,
+    /// The click its wait is logged from; none once the user left it unread.
+    asked: Option<Instant>,
     come: Option<Clock>,
 }
 
@@ -64,7 +68,8 @@ struct Ahead {
     read: Reading,
 }
 
-type Reading = Receiver<(Read, Option<RailRead>)>;
+/// With how long it took.
+type Reading = Receiver<((Read, Option<RailRead>), Duration)>;
 
 /// The city's way between the display and the map.
 const MAP_MS: f32 = 420.;
@@ -84,17 +89,19 @@ fn count(says: String, colour: theme::Token) -> gpui::Div {
 }
 
 /// `+12 −3`, less one that is none.
-fn counts(added: u32, removed: u32) -> gpui::Div {
+pub(super) fn counts(added: u32, removed: u32) -> gpui::Div {
     let added = (added > 0).then(|| count(format!("+{added}"), theme::ADDED));
     let removed = (removed > 0).then(|| count(format!("−{removed}"), theme::REMOVED));
     div().flex_none().flex().gap_1().children(added).children(removed)
 }
 
 /// `of`'s diff, read off the main thread.
-fn read_of(of: Reads, roots: Vec<String>, busy: Arc<()>) -> Reading {
+fn read_of(of: Reads, roots: Vec<String>, whole: Whole, busy: Arc<()>) -> Reading {
     let (send, read) = channel();
     std::thread::spawn(move || {
-        let _ = send.send(viewer::read_rail(&of.path, &of.base, &roots));
+        let start = Instant::now();
+        let read = viewer::read_rail(&of.path, &of.base, &roots, &whole);
+        let _ = send.send((read, start.elapsed()));
         drop(busy);
         ottospace_mac::wake::post();
     });
@@ -152,8 +159,25 @@ fn rain(s: f32, window: &Window) -> gpui::Div {
 impl Workspace {
     /// Each tick: the open file's diff read, again once its change moved.
     pub(super) fn rail_diff_tick(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let id = self.model.rail_change_id();
+        if self.model.rail_page().is_some() && self.side_rail.diff.whole.0 != id {
+            self.side_rail.diff.whole = (id, Whole::default());
+            // Listed: its first file, and with it the change's moved code, ready for the first click.
+            if let Some(first) = self.model.rail_next().map(String::from) {
+                self.rail_ahead(first);
+            }
+        }
+        let diff = &mut self.side_rail.diff;
+        if Arc::strong_count(&diff.busy) <= AT_ONCE
+            && let Some(due) = diff.due.take()
+        {
+            self.rail_ahead(due);
+        }
         // Out of sight, it stays as it is: back again, the user is where they were.
-        let Some(of) = self.model.rail_reads() else { return };
+        let Some(of) = self.model.rail_reads() else {
+            self.side_rail.diff.asked = None;
+            return;
+        };
         let unread = self.model.rail_diff().is_some_and(|(_, view)| view.read == Read::Reading);
         let diff = &mut self.side_rail.diff;
         if diff.of.as_ref() != Some(&of) || unread && diff.reading.is_none() {
@@ -165,31 +189,35 @@ impl Workspace {
                 (diff.list, diff.bars) = Default::default();
                 let mut wait = Clock::new(Anim::RailWait, None, WAIT);
                 wait.begin(Instant::now());
+                diff.asked = Some(Instant::now());
                 (diff.wait, diff.come) = (Some(wait), None);
             }
-            let id = self.model.rail_change_id();
             diff.ahead.retain(|ahead| ahead.change == id);
             let ahead = diff.ahead.iter().position(|ahead| ahead.of == of).map(|at| diff.ahead.remove(at).read);
             diff.early = ahead.is_some();
-            let read = ahead.unwrap_or_else(|| read_of(of.clone(), self.model.checkout_roots(), Default::default()));
+            let read = ahead.unwrap_or_else(|| {
+                read_of(of.clone(), self.model.checkout_roots(), diff.whole.1.clone(), Default::default())
+            });
             (diff.reading, diff.of) = (Some(read), Some(of.clone()));
             cx.notify();
         }
-        if Arc::strong_count(&diff.busy) <= AT_ONCE
-            && let Some(due) = diff.due.take()
-        {
-            self.rail_ahead(due);
-        }
         let diff = &mut self.side_rail.diff;
-        let Some(Ok((read, rows))) = diff.reading.as_ref().map(Receiver::try_recv) else { return };
+        let Some(Ok(((read, rows), took))) = diff.reading.as_ref().map(Receiver::try_recv) else { return };
         // git failed ahead of the click: asked again now.
-        if std::mem::take(&mut diff.early) && read == Read::Unreadable {
-            diff.reading = Some(read_of(of, self.model.checkout_roots(), Default::default()));
+        let early = std::mem::take(&mut diff.early);
+        if early && read == Read::Unreadable {
+            diff.reading = Some(read_of(of, self.model.checkout_roots(), diff.whole.1.clone(), Default::default()));
             return;
         }
         diff.reading = None;
         diff.rows = rows.map(|(patch, marks)| (Rc::new(patch), Rc::new(marks)));
         if let Some(mut wait) = diff.wait.take() {
+            if let Some(asked) = diff.asked.take() {
+                let rows = diff.rows.as_ref().map_or(0, |(patch, _)| patch.rows.len());
+                let [ms, read_ms] = [asked.elapsed(), took].map(|time| time.as_millis() as u64);
+                let fields = serde_json::json!({ "ms": ms, "read_ms": read_ms, "ahead": early, "rows": rows });
+                crate::event_log::event("rail_diff", fields);
+            }
             wait.end();
             let mut come = Clock::new(Anim::RailDiff, None, COME);
             come.begin(Instant::now());
@@ -205,8 +233,9 @@ impl Workspace {
     /// File `path`'s diff read before its click; with too many on their way, once one is done.
     fn rail_ahead(&mut self, path: String) {
         let (of, change) = (self.model.rail_reads_of(&path), self.model.rail_change_id());
+        let open = self.model.rail_reads();
         let diff = &mut self.side_rail.diff;
-        let Some(of) = of.filter(|of| diff.of.as_ref() != Some(of)) else { return };
+        let Some(of) = of.filter(|of| open.as_ref() != Some(of)) else { return };
         if diff.ahead.iter().any(|ahead| ahead.of == of && ahead.change == change) {
             return;
         }
@@ -214,7 +243,7 @@ impl Workspace {
             diff.due = Some(path);
             return;
         }
-        let read = read_of(of.clone(), self.model.checkout_roots(), diff.busy.clone());
+        let read = read_of(of.clone(), self.model.checkout_roots(), diff.whole.1.clone(), diff.busy.clone());
         diff.ahead.push(Ahead { of, change, read });
         if diff.ahead.len() > AHEAD {
             diff.ahead.remove(0);
@@ -238,25 +267,41 @@ impl Workspace {
 
     /// Test runs: what is read there.
     pub(crate) fn rail_review_state(&self) -> Option<serde_json::Value> {
-        let page = self.model.rail_page().filter(|_| test_run())?;
+        if !test_run() {
+            return None;
+        }
+        let (page, places) = (self.model.rail_page(), self.model.rail_places());
+        if page.is_none() && places.is_none() {
+            return None;
+        }
+        let places = places.map(|places| {
+            let row = |place: &ottospace_core::model::rail_places::Place| {
+                let part = format!("{:?}", place.part).to_lowercase();
+                serde_json::json!({ "path": place.path, "part": part, "lines": place.lines, "shown": place.shown })
+            };
+            places.iter().map(row).collect::<Vec<_>>()
+        });
         let (path, view) = self.model.rail_diff().unzip();
         Some(serde_json::json!({
-            "page": match page { Page::City => "city", Page::Files { map: true } => "map", Page::Files { .. } => "files" },
+            "page": page.map(|page| match page { Page::City => "city", Page::Files { map: true } => "map", Page::Files { .. } => "files" }),
+            "places": places,
             "tree": self.model.rail_tree(),
             "lines": self.model.rail_lines().len(),
             "read": self.model.rail_done(),
+            "last": self.model.rail_is_last(),
+            "kept": self.model.rail_pick_kept(),
             "open": path,
             "diff": view.map(|view| &view.read),
             "drawn": self.side_rail.diff.rows.is_some(),
         }))
     }
 
-    fn rail_step(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn rail_step(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         self.dispatch(Action::SideRail(Act::Review(step)), self.input, window, cx);
         cx.notify();
     }
 
-    fn rail_mark(&self, id: String) -> Option<impl IntoElement + use<>> {
+    pub(super) fn rail_mark(&self, id: String) -> Option<impl IntoElement + use<>> {
         test_run().then(|| self.controls.mark(format!("side-rail:{id}")))
     }
 
@@ -347,10 +392,14 @@ impl Workspace {
         });
         let column = line(div().flex_none().w(px(COLUMN)).h_full().flex().flex_col());
         let column = if side == Side::Left { column.border_l_1() } else { column.border_r_1() };
-        let list = div().flex_1().min_h_0().child(self.rail_files(files.clone(), lines, cx));
+        // Opened by the checkout's name, the others are in the files' place.
+        let places = self.rail_places_view(theme::RAISED, cx);
+        let counts = places.is_none().then(|| self.rail_counts(&files));
+        let list = places.unwrap_or_else(|| self.rail_files(files.clone(), lines, cx));
+        let list = div().flex_1().min_h_0().child(list);
         // The map's room stays open: a live layer shows through it.
         let below = div().flex_1().min_h_0().flex().flex_col().bg(rgb(theme::RAISED));
-        let below = below.child(self.rail_head(dir, page, cx)).child(self.rail_counts(&files)).child(list);
+        let below = below.child(self.rail_head(dir, page, cx)).children(counts).child(list);
         let column = column.children(map.is_some().then(|| div().flex_none().h(px(MAP * share)))).child(below);
         let page = div().absolute().inset_0().flex();
         let page = if side == Side::Left { page.flex_row_reverse() } else { page };
@@ -380,12 +429,26 @@ impl Workspace {
         ];
         let city = (page == Page::Files { map: false })
             .then(|| dialog::segments([option("city-show", "City", false, Step::City { on: true })], false));
+        let open = self.model.rail_places_shown();
+        let name = div().id("side-rail-places").min_w_0().h(px(24.)).px_1p5().ml(px(-6.)).rounded(px(6.));
+        let name = name.flex().items_center().gap_1().cursor_pointer().hover(|s| s.bg(rgb(theme::BORDER)));
+        let name = name
+            .child(cut_text(ottospace_core::repos::name_of(dir)))
+            .child(ui::fold_mark(open).flex_none().text_color(rgb(theme::MUTED)))
+            .children(self.rail_mark("places".into()))
+            .tooltip(|_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip("Your worktrees and repositories".into()))))
+            .on_click(cx.listener(move |this, _, window, cx| this.rail_step(Step::Places { on: !open }, window, cx)));
+        let keep = self.model.rail_pick_kept().map(|kept| self.rail_keep_button(kept, cx));
+        // The workspace on show has no checkout: whose this is.
+        let last = (self.model.rail_is_last())
+            .then(|| div().flex_none().child("last workspace").text_xs().text_color(rgb(theme::MUTED)));
         let head = div().flex_none().h(px(HEAD + 6.)).px_3().flex().items_center().gap_2().text_sm();
         head.border_b_1()
             .border_color(rgb(theme::BORDER))
-            .child(cut_text(ottospace_core::repos::name_of(dir)).flex_1())
+            .child(div().flex_1().min_w_0().flex().items_center().gap_1().child(name).children(last).children(keep))
             .children(city)
-            .child(dialog::segments(shapes, false))
+            // No files there while the others are listed.
+            .children((!open).then(|| dialog::segments(shapes, false)))
     }
 
     fn rail_counts(&self, files: &[File]) -> impl IntoElement + use<> {

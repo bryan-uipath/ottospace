@@ -78,7 +78,7 @@ const DICTATE_IDS: &[&str] = &["d1", "d2", ""];
 /// Keys in a viewer: counts, moves, ⌃G, and others.
 const VIEWER_KEYS: &[&str] = &[
     "j", "k", "g", "G", "0", "1", "9", "escape", "ctrl-d", "ctrl-u", "space", "ctrl-g", "x", "]", "[", "c", "f", "V",
-    "d", "n",
+    "d", "n", "z", "a", "M", "alt-z",
 ];
 /// The editor's caret and editing keys in a viewer.
 const CARET_KEYS: &[&str] = &[
@@ -2521,7 +2521,11 @@ const MAKERS: &[Make] = &[
         let places = g.m.empty_places();
         let at = g.one_of(&places, |g| crate::model::city::At::Pane(g.pane()));
         let [x, y] = g.point().map(|v| v as f32 * 90.);
-        let step = match g.rng.below(13) {
+        let step = match g.rng.below(15) {
+            13 => CameraStep::Card(crate::scene::View { yaw: x, ..Default::default() }.clamped()),
+            12 => CameraStep::Stop {
+                view: g.rng.coin().then(|| crate::scene::View { yaw: x, ..Default::default() }.clamped()),
+            },
             9 => CameraStep::Tour,
             10 => CameraStep::Ask {
                 caller: g.rng.pick(&[Caller::Anyone, Caller::Unknown, Caller::Task(1)]),
@@ -2824,6 +2828,23 @@ const MAKERS: &[Make] = &[
         Action::ViewerPoint { pane: g.file_pane(), line, column, pointer }
     },
     |g| Action::ViewerEdit { pane: g.rng.coin().then(|| g.file_pane()) },
+    |g| {
+        use crate::model::program_edit::Step;
+        let waits: Vec<(u64, u32)> = g.m.program_edits.iter().map(|wait| (wait.ticket, wait.pane)).collect();
+        let (ticket, pane) = if waits.is_empty() { (g.rng.below(4) as u64, g.file_pane()) } else { g.rng.pick(&waits) };
+        let step = match g.rng.below(6) {
+            0 | 1 => Step::Done { pane },
+            2 => Step::Cancel { pane },
+            3 => Step::Gone { ticket },
+            _ => {
+                let terminals: Vec<u32> = g.m.panes.iter().filter(|p| p.kind == Kind::Terminal).map(|p| p.id).collect();
+                let terminal = if terminals.is_empty() { g.pane() } else { g.rng.pick(&terminals) };
+                let (ticket, path) = (g.rng.below(6) as u64, g.file_path());
+                Step::Ask { ticket, terminal, path, program: (!g.rng.one_in(4)).then(|| "git".into()) }
+            }
+        };
+        Action::ProgramEdit { wait: step }
+    },
     |g| {
         use crate::viewer::ZoomStep;
         let step = match g.rng.below(5) {
@@ -3438,7 +3459,20 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(24) {
+        Action::SideRail(match g.rng.below(26) {
+            24 => {
+                let lines =
+                    crate::model::rail_places::Lines { files: g.rng.below(3), added: 4, removed: 1, cut: g.rng.coin() };
+                Act::Counted { path: g.checkout(), lines: (!g.rng.one_in(4)).then_some(lines) }
+            }
+            25 => {
+                use crate::model::rail_review::Step;
+                Act::Review(match g.rng.below(4) {
+                    0 => Step::Places { on: g.rng.coin() },
+                    1 => Step::Keep { on: g.rng.coin() },
+                    _ => Step::Show { path: g.checkout() },
+                })
+            }
             18..=21 => {
                 use crate::model::rail_review::{Line, Step};
                 let of = |line: Line| if let Line::Folder { path, .. } = line { Some(path) } else { None };
@@ -3743,7 +3777,7 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
     |g| Action::RoutineGroupFold { repo: g.rng.coin().then(|| g.repo_path()) },
     |g| Action::SkillGroupFold { scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global } },
-    |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(4)] },
+    |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(5)] },
     |g| Action::ProjectUnfold { path: g.project_path() },
     |g| Action::PageOpen {
         page: match g.rng.coin() {
@@ -3813,6 +3847,30 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ProjectOpen { path: g.project_path(), axis: g.axis() },
     |g| Action::IdeaOpen { path: format!("/raw/ideas/{}.md", g.rng.below(3)), stamp: Some([1, 0, 1]) },
+    |g| {
+        use crate::projects::Add;
+        Action::ProjectAdd { add: g.rng.pick(&[Add::Project, Add::Area, Add::Idea, Add::Folder]) }
+    },
+    |g| {
+        let path = g.project_path();
+        let note = Some(format!("{path}/README.md"));
+        let project = crate::projects::Project { path, title: g.text(), note, modified: g.time() };
+        Action::ProjectMade { area: g.rng.coin(), project, stamp: Some([1, 0, 1]) }
+    },
+    |g| {
+        let from = g.project_path();
+        Action::NoteArchived { to: format!("/n/archives{from}"), from }
+    },
+    |_| Action::NoteUndo,
+    |g| {
+        let resources = (0..g.rng.below(3)).map(|i| format!("/n/resources/{i}"));
+        let resource = |path: String| crate::projects::Project { note: None, title: "r".into(), modified: 1, path };
+        let file =
+            |g: &mut Gen| crate::projects::File { name: g.rng.pick(&["a.md", "b"]).into(), folder: g.rng.coin() };
+        let resources = resources.map(resource).collect();
+        let files = (0..g.rng.below(3)).map(|_| (g.project_path(), (0..g.rng.below(3)).map(|_| file(g)).collect()));
+        Action::SetNotesFiles { resources, files: files.collect() }
+    },
     |_| Action::IdeasSave,
     |g| {
         let colors = g.rng.coin().then(|| ColorRule { text: g.text().to_lowercase(), color: 1 });
@@ -4946,6 +5004,14 @@ fn check(m: &Model) -> Result<(), String> {
         "the Curtain is up but {:?} is held",
         m.awake.held
     );
+    // The rail's list of checkouts has each listed one once, its rows by part.
+    if let Some(places) = m.rail_places() {
+        let listed: std::collections::BTreeSet<_> =
+            m.repos.iter().flat_map(|repo| super::super::worktrees::paths(repo)).collect();
+        let rows: std::collections::BTreeSet<_> = places.iter().map(|place| place.path.as_str()).collect();
+        ensure!(rows == listed && rows.len() == places.len(), "the rail lists {rows:?} of {listed:?}");
+        ensure!(places.is_sorted_by_key(|place| place.part), "the rail's list is out of order: {places:?}");
+    }
     // The side rail is never on ottospace's display, and pinned it is out.
     if let Some(rail) = m.side_rail() {
         ensure!(Some(rail.display) != m.main_display(), "the side rail is on ottospace's display");
@@ -4966,6 +5032,12 @@ fn check(m: &Model) -> Result<(), String> {
     check_models(m)?;
     check_needs(m)?;
     check_focus(m)?;
+    for wait in &m.program_edits {
+        let file = m.pane(wait.pane).is_some_and(|p| matches!(p.kind, Kind::File { .. }));
+        let shell = m.pane(wait.terminal).is_some_and(|p| p.kind == Kind::Terminal);
+        ensure!(file && shell, "a program waits on no viewer, or in no terminal: {wait:?}");
+        ensure!(m.program_edits.iter().filter(|w| w.pane == wait.pane).count() == 1, "two wait on {}", wait.pane);
+    }
     check_zoom(m)?;
     // Ask's panel holds the keyboard only while say anything listens: never under the Curtain or with ⌘↵ armed.
     let keys = m.ask_keys();
@@ -5555,7 +5627,8 @@ fn check(m: &Model) -> Result<(), String> {
         (Some(("slot", field)), ..) => m.slot_words().is_some_and(|words| std::ptr::eq(field, words)),
         (
             Some((
-                "mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment" | "design" | "applet",
+                "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
+                | "applet",
                 field,
             )),
             Some(name),
@@ -5817,6 +5890,9 @@ fn check(m: &Model) -> Result<(), String> {
             ensure!(m.repos.iter().any(|r| r.path == *repo), "a branch is typed for {repo:?}, which is not listed");
             ensure!(text.text().len() <= crate::repos::MAX_BRANCH, "a typed branch has {} bytes", text.text().len());
         }
+        Some(MarkInput::Project { .. }) => {
+            ensure!(m.sidebar() == Some(Section::Projects), "a project's name is typed with its section closed");
+        }
         Some(MarkInput::Address { pane, .. }) => {
             let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
             ensure!(web, "an address is typed for pane {pane}, which is no web pane");
@@ -6054,6 +6130,7 @@ fn check(m: &Model) -> Result<(), String> {
             // The bar over an agent's file, on show.
             MenuOf::Front(pane, _) => m.shown_panes().contains(pane) && m.agent_front(*pane).is_some(),
             MenuOf::ReposAdd => m.sidebar() == Some(Section::Repos) && !m.repo_dirs.fixed,
+            MenuOf::ProjectsAdd => m.sidebar() == Some(Section::Projects),
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
             MenuOf::Machine(_) | MenuOf::Host(_) => m.sidebar() == Some(Section::Machines) && !items.is_empty(),
             // The selected space, with two tasks or more to pick.
@@ -6579,7 +6656,7 @@ fn check_views(m: &Model) -> Result<(), String> {
         ensure!(!seen.contains(&&group.project), "project {:?} is two groups", group.project);
         seen.push(&group.project);
         let bar = group.bar;
-        let open = bar.needs_you + bar.running + bar.later;
+        let open = bar.needs_you + bar.running + bar.sleeping + bar.later;
         ensure!(bar.done == group.done, "the bar of {:?} counts {} done of {}", group.project, bar.done, group.done);
         // A routine's runs past its cap are counted, folded into the row after its fifth.
         let hidden: usize = group.rows.iter().filter_map(|r| r.fold.as_ref().filter(|f| !f.open)).map(|f| f.more).sum();
@@ -7605,6 +7682,7 @@ impl Run {
                     | Action::TaskRename { .. }
                     | Action::WorktreeEdit { .. }
                     | Action::AppletNew
+                    | Action::ProjectAdd { .. }
                     | Action::Focus { .. }
                     | Action::Enter { .. }
                     | Action::SelectTab { .. }
@@ -8393,6 +8471,8 @@ impl Run {
                 | Action::TaskRename { .. }
                 // And of a worktree's branch.
                 | Action::WorktreeEdit { .. }
+                // And of a new project's name.
+                | Action::ProjectAdd { .. }
                 // And of a web pane's address (⌘B's too).
                 | Action::WebAddressEdit { .. }
                 | Action::WebNew { .. }
@@ -8444,6 +8524,9 @@ impl Run {
             // A branch being typed goes with its repository (`repo_field_gone`).
             let gone = gone
                 || matches!(&mark_input, Some(MarkInput::Worktree { repo, .. }) if !m.repos.iter().any(|r| r.path == *repo));
+            // A project's name being typed goes with its section (`settle_project_name`).
+            let gone = gone
+                || matches!(&mark_input, Some(MarkInput::Project { .. }) if m.sidebar() != Some(Section::Projects));
             // A tab's name being typed goes with its tab (`settle_tab_name`).
             let gone =
                 gone || matches!(&mark_input, Some(MarkInput::Tab { tab, .. }) if !m.tabs.iter().any(|t| t.id == *tab));
@@ -8938,6 +9021,13 @@ impl Run {
                 Effect::CityGlow { task, .. } => {
                     ensure!(user, "{origin:?}'s {action:?} lit task {task}'s building");
                 }
+                // Back from where it was to another view, and no tour of a review left on it.
+                Effect::CityBack { at, from } => {
+                    ensure!(
+                        m.city_view(*at) != *from && m.city_stop(*at).is_none(),
+                        "{at:?} went back to no other view"
+                    );
+                }
                 // Glides only into a city pane this step opened, new beside a task's conversation.
                 Effect::CityGlide(pane) => {
                     let city = m.pane(*pane).is_some_and(|p| p.kind == Kind::City);
@@ -8958,6 +9048,12 @@ impl Run {
                     self.shell.panes.retain(|id| *id != pane.id);
                     self.shell.live = self.shell.live.filter(|live| *live != pane.id);
                     self.shell.visual = self.shell.visual.filter(|visual| *visual != pane.id);
+                }
+                // Each wait is answered once, and is over then.
+                Effect::ProgramEdited { ticket, .. } => {
+                    ensure!(!m.program_waits(*ticket), "{action:?} answered wait {ticket}, still on");
+                    let ends = |e: &&Effect| matches!(e, Effect::ProgramEdited { ticket: t, .. } if t == ticket);
+                    ensure!(effects.iter().filter(ends).count() == 1, "{action:?} answered wait {ticket} twice");
                 }
                 // The user's editor on a viewer's file: in a terminal just opened beside it, by ⌃G or Edit.
                 Effect::EditFile { pane, path } => {
@@ -9013,6 +9109,25 @@ impl Run {
                     let drawn = m.viewers.get(pane).is_some_and(crate::viewer::Viewer::selectable);
                     ensure!(drawn && !m.viewer_comments(*pane).is_empty(), "{action:?} anchors comments in {pane}");
                 }
+                // The notes are added to, or another folder asked for, by the user's choice alone.
+                Effect::IdeaNew | Effect::PickNotesFolder => ensure!(
+                    user && matches!(action, Action::ProjectAdd { .. } | Action::RowMenuChoose { .. }),
+                    "{origin:?}'s {action:?} adds to the notes"
+                ),
+                Effect::ProjectMake { name, .. } => {
+                    ensure!(user && matches!(action, Action::MarkSubmit), "{origin:?}'s {action:?} makes a project");
+                    ensure!(crate::compose::taggable('#', name), "a project no task can name: {name:?}");
+                }
+                // The notes' files move by the user's choice alone, to the Trash only after a question.
+                Effect::NoteArchive { .. } => {
+                    ensure!(user && matches!(action, Action::RowMenuChoose { .. }), "{origin:?}'s {action:?} archives")
+                }
+                Effect::NoteTrash { .. } => {
+                    ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} trashed a note")
+                }
+                Effect::NoteBack { .. } => {
+                    ensure!(user && matches!(action, Action::NoteUndo), "{origin:?}'s {action:?} takes back an archive")
+                }
                 Effect::IdeaDrop { file } => {
                     ensure!(m.file_viewers(file).is_empty(), "an idea open is dropped");
                 }
@@ -9021,10 +9136,19 @@ impl Run {
                 Effect::SaveFile { file, text, .. } => {
                     let asked = matches!(&action, Action::ViewerKey { key } if key == "cmd-s")
                         || matches!(&action, Action::ViewerConflict { choice: crate::caret::Choice::Mine, .. });
+                    // Or by ⌘↵ on what a program waits for.
+                    let done = |step: &_| matches!(step, crate::model::program_edit::Step::Done { .. });
+                    let asked = asked || matches!(&action, Action::ProgramEdit { wait: step } if done(step));
                     let shows = !m.file_viewers(file).is_empty();
                     let same = m.buffers.get(file).is_some_and(|doc| doc.buffer.text() == &**text);
                     let idea = m.buffers.get(file).is_some_and(|doc| doc.idea);
-                    ensure!(same && (idea || user && asked && shows), "{origin:?}'s {action:?} wrote {file:?}");
+                    // What a ⌘S on its way at ⌘↵ had missed.
+                    let again = matches!(action, Action::ViewerSaved { .. })
+                        && m.program_edits.iter().any(|w| m.file_viewers(file).contains(&w.pane));
+                    ensure!(
+                        same && (idea || again || user && asked && shows),
+                        "{origin:?}'s {action:?} wrote {file:?}"
+                    );
                 }
                 Effect::DiffAgain { pane } => {
                     ensure!(m.viewer(*pane).is_some_and(|v| v.diff), "{action:?} reads {pane} again, no diff");
@@ -9884,6 +10008,9 @@ impl Run {
                 Effect::Told { text } => {
                     let cloned = origin != Origin::Socket && matches!(action, Action::CloneDone { .. });
                     let back = origin != Origin::Socket && matches!(action, Action::ViewerRecovered { .. });
+                    // A program the user ran waits for them, its file opened out of their way.
+                    let waits = |step: &_| matches!(step, crate::model::program_edit::Step::Ask { .. });
+                    let back = back || matches!(&action, Action::ProgramEdit { wait: step } if waits(step));
                     // Where an ask moved, and what its answer did there.
                     let asked = (user
                         && matches!(
@@ -10850,6 +10977,7 @@ fn code(sent: &Envelope) -> String {
         "Rect",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
+        ("add", "projects::Add"),
         ("when", "crate::later::When"),
         ("outcome", "crate::model::pr_post::Outcome"),
         ("permission", "agents::Permission"),
@@ -10906,6 +11034,7 @@ fn code(sent: &Envelope) -> String {
         ("dots", "Rect"),
         ("show", "Show"),
         ("step", "DayStep"),
+        ("wait", "crate::model::program_edit::Step"),
         ("caller", "crate::tasks::Caller"),
         ("pair", "crate::workers::PairStep"),
         ("failure", "Failure"),
@@ -11655,6 +11784,18 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// An idea's time to be saved outlived its save: the next action, though refused, cleared it (seed 280).
+#[test]
+fn a_saved_idea_is_due_no_more() {
+    replay(&[
+        Action::IdeaOpen { path: "/raw/ideas/0.md".into(), stamp: Some([1, 0, 1]) }.into(),
+        Action::ViewerInput { input: crate::caret::Input::Paste { text: "é".into() }, at: 2962 }.into(),
+        Action::IdeasSave.sent_by(Origin::System),
+        Action::RoutineArm { name: "routine-1".into(), on: true }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
 /// Esc in the sidebar, opened over the new-task box, opened the closed conversation behind it with no pane
 /// (seed 140, with the apps' makers).
 #[test]
@@ -11665,6 +11806,21 @@ fn esc_in_the_sidebar_opens_no_closed_conversation() {
         Action::TaskTalk { id: 1 }.into(),
         Action::TalkStart.into(),
         Action::TalkToggle.into(),
+        Action::FocusList.into(),
+        Action::LeaveList.into(),
+    ])
+    .unwrap();
+}
+
+/// Esc in the sidebar, opened from the empty place a new tab left the conversation over, gave the keyboard to a
+/// pane that was not on show (seed 229, with New project's maker).
+#[test]
+fn esc_in_the_sidebar_over_a_new_empty_tab_keeps_the_keyboard_on_show() {
+    let assign = Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] };
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign }.into(),
+        Action::TaskTalk { id: 1 }.into(),
+        Action::NewEmptyTab.into(),
         Action::FocusList.into(),
         Action::LeaveList.into(),
     ])
@@ -16784,6 +16940,24 @@ fn a_workspace_made_as_another_goes_is_not_that_one() {
         Action::ComposeEnter.sent_by(Origin::User),
         Action::CloseTabAsked { index: None, running: vec![] }.sent_by(Origin::User),
         Action::RestoreTasks { tasks: vec![], floor: 7 }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A sleeping task is listed as an open one: the check left it out of its count (seed 293).
+#[test]
+fn a_sleeping_task_is_an_open_one_of_its_project() {
+    let assign = Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let wakes = Said::Wakes { slot: "cron".into(), at: 535653, reason: Text::new("made-up") };
+    let events =
+        vec![wakes, Said::TurnFinished { outcome: Outcome::Interrupted }, Said::PermissionClosed { ticket: 2 }];
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(1), events, at: 5000 }.sent_by(Origin::System),
     ])
     .unwrap();
 }

@@ -243,6 +243,7 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         // The picker's list of an app's windows: how many, and why each other was left out.
         "pick_list" => &["bundle", "listed", "skipped"],
         // The developer's timed spin of a code city: frame times and counts only.
+        "rail_diff" => &["ms", "read_ms", "ahead", "rows"],
         "city_spin" => &[
             "steps",
             "done",
@@ -611,6 +612,7 @@ mod tests {
                 json!({ "op": "read", "item": "ottospace-main", "why": "worker_paired", "ok": false, "code": -128,
                     "ms": 43701, "n": 1 }),
             ),
+            ("rail_diff", json!({ "ms": 140, "read_ms": 95, "ahead": false, "rows": 352 })),
             ("comment_read", json!({ "ok": true, "nodes": 960, "ms": 25, "truncated": false })),
             ("slot_miss", json!({ "pane": 3, "bundle": "us.zoom.xos", "why": { "no_id": 1, "in_pane": 1 } })),
             (

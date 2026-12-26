@@ -4,6 +4,7 @@
 //! draws it: no panel opens on the user's screen, and ottospace's window is never moved.
 
 mod panel;
+mod places;
 mod review;
 
 use std::collections::HashMap;
@@ -61,6 +62,8 @@ const LINE: f32 = 9.;
 const APP_ICON: f32 = 30.;
 /// The strip beside the rail: its shadow, and the tooltip of the cell under the pointer.
 const BESIDE: f32 = 260.;
+/// The list of checkouts, alone on the display.
+const PLACES: f32 = 560.;
 const SHADOW: f32 = 28.;
 
 /// The new-task box on the rail's display: the clear margin its shadow has in its panel, and that
@@ -175,6 +178,7 @@ pub(crate) struct SideRail {
     code_bars: Bars,
     code_list: UniformListScrollHandle,
     diff: review::Diff,
+    counts: places::Counts,
     /// Some of them are still to be read.
     icons_due: bool,
     /// The box's panel has the keyboard, taken from this app (its pid; none: ottospace's).
@@ -275,6 +279,7 @@ impl Workspace {
         self.side_rail_apps_seen(cx);
         self.side_rail_icons(cx);
         self.rail_diff_tick(window, cx);
+        self.rail_places_tick(window, cx);
         if test_run() {
             return;
         }
@@ -627,7 +632,8 @@ impl Workspace {
         let shown = self.model.side_rail().filter(|rail| rail.code_front);
         let code = shown.and_then(|rail| {
             let inset = px(if rail.pinned { WIDTH as f32 } else { 0. });
-            let at = div().absolute().top(px(crate::TOP_BAR)).bottom_0().left_0().right_0();
+            // A window of its own, but here: no click goes on to the one under it.
+            let at = div().occlude().absolute().top(px(crate::TOP_BAR)).bottom_0().left_0().right_0();
             let at = if side == Side::Left { at.left(inset) } else { at.right(inset) };
             let area = window.viewport_size() - gpui::size(inset, px(crate::TOP_BAR));
             Some(at.child(self.side_rail_code_view(Bounds::new(point(px(0.), px(0.)), area), window, cx)?))
@@ -673,9 +679,17 @@ impl Workspace {
         let Some((dir, files)): Option<(String, Rc<[File]>)> =
             self.city_for(At::Rail).map(|city| (city.dir.to_string(), Rc::from(city.changes)))
         else {
-            let none = div().size_full().flex().items_center().justify_center().p_4();
-            let says = "This workspace has no checkout: its city shows here once you open one from Repos.";
-            return Some(panel.child(none.child(muted(says.into()))).into_any_element());
+            let list = self.rail_places_view(theme::BACKGROUND, cx).map(|list| {
+                let says = muted("This workspace has no checkout. Pick one to show here.".into());
+                let column = div().w(px(PLACES)).max_w_full().h_full().flex().flex_col().gap_2().py_4();
+                let at = div().absolute().left(room.origin.x).top(room.origin.y).w(room.size.width).h(room.size.height);
+                at.flex().justify_center().child(column.child(says.px_3()).child(list))
+            });
+            let none = list.is_none().then(|| {
+                let says = "This workspace has no checkout: its city shows here once you open one from Repos.";
+                div().size_full().flex().items_center().justify_center().p_4().child(muted(says.into()))
+            });
+            return Some(panel.children(list).children(none).into_any_element());
         };
         let page = self.rail_page_view(rail.side, room.size, &dir, files, window, cx);
         let at = div().absolute().left(room.origin.x).top(room.origin.y).w(room.size.width).h(room.size.height);

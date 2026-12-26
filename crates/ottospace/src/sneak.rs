@@ -16,8 +16,10 @@ use gpui::{
 };
 use ottospace_core::ax::{Frame, Labelled, Shortcut, Source, Target};
 use ottospace_core::hosts::Ask;
+use ottospace_core::list::ListRow;
 use ottospace_core::marks::Field;
 use ottospace_core::model::city_card::CardStep;
+use ottospace_core::projects::Add;
 use ottospace_core::skills::Scope;
 use ottospace_core::sneak::{Sneak, SneakKey, sneak_key};
 use ottospace_core::sneak_place;
@@ -515,6 +517,15 @@ impl Workspace {
                 self.bar_add(ottospace_core::Section::Routines, window, cx);
                 None
             }
+            ("projects-empty", what) => {
+                let add = match what {
+                    "project" => Add::Project,
+                    "idea" => Add::Idea,
+                    _ => Add::Folder,
+                };
+                self.row_menu_act(Action::ProjectAdd { add }, window, cx);
+                None
+            }
             ("repos-empty", "add") => {
                 self.row_menu_act(Action::RepoPickFolder, window, cx);
                 None
@@ -537,7 +548,7 @@ impl Workspace {
             ("agent-fold", _) => Some(Action::AgentFold { name: name.into(), fold: None }),
             // An agent's ⋯, by its row's key: its colours.
             ("agent-menu", _) => {
-                let row = ottospace_core::row_menu::MenuOf::Row(ottospace_core::list::ListRow::Agent(name.into()));
+                let row = ottospace_core::row_menu::MenuOf::Row(ListRow::Agent(name.into()));
                 self.open_row_menu(row, true, window, cx);
                 None
             }
@@ -614,7 +625,7 @@ impl Workspace {
             ("routine-menu", _) => {
                 let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
                 if let Some(name) = drawn.flatten() {
-                    let row = ottospace_core::row_menu::MenuOf::Row(ottospace_core::list::ListRow::Routine(name));
+                    let row = ottospace_core::row_menu::MenuOf::Row(ListRow::Routine(name));
                     self.open_row_menu(row, true, window, cx);
                 }
                 None
@@ -634,7 +645,7 @@ impl Workspace {
             // Its ⋯, by its task: its menu, the keys on Discuss.
             ("routine-runmenu", _) => {
                 if let Some(id) = number {
-                    let row = ottospace_core::list::ListRow::RoutineRun(id);
+                    let row = ListRow::RoutineRun(id);
                     self.open_row_menu(ottospace_core::row_menu::MenuOf::Row(row), true, window, cx);
                 }
                 None
@@ -645,18 +656,34 @@ impl Workspace {
             ("viewer-tab", _) => name.split_once(':').and_then(|(pane, tab)| {
                 Some(Action::ViewerTab { pane: Some(pane.parse().ok()?), memory: Some(tab == "memory") })
             }),
-            // A Projects row, by its place: it unfolds; its note opens; its + is the new-task box.
-            ("projects-row" | "project-note" | "project-new", _) => {
+            // A Projects row, by its place: it unfolds, or opens; its + is the new-task box.
+            ("projects-row" | "project-new", _) => {
                 let path = name.parse().ok().and_then(|at| self.project_at(at)).map(|project| project.path.clone());
                 match (kind, path) {
-                    ("projects-row", Some(path)) => Some(self.project_click(path, false)),
-                    ("project-note", Some(path)) => Some(Action::ProjectOpen { path, axis: Axis::Right }),
+                    ("projects-row", Some(path)) => Some(self.model.project_act(path, Axis::Right)),
                     (_, Some(path)) => {
                         self.project_new_task(path, window, cx);
                         None
                     }
                     _ => None,
                 }
+            }
+            // A file or folder under one, by its row in the list.
+            ("project-file", _) => {
+                let row = name.parse().ok().and_then(|at: usize| self.model.list_rows().into_iter().nth(at));
+                match row {
+                    Some(ListRow::ProjectEntry(path)) => Some(Action::ProjectUnfold { path }),
+                    Some(ListRow::ProjectFile(path)) => Some(Action::ProjectOpen { path, axis: Axis::Right }),
+                    _ => None,
+                }
+            }
+            // Its ⋯, by the same: its menu, the keys on Archive.
+            ("projects-menu", _) => {
+                let row = name.parse().ok().and_then(|at: usize| self.model.list_rows().into_iter().nth(at));
+                if let Some(row) = row {
+                    self.open_row_menu(ottospace_core::row_menu::MenuOf::Row(row), true, window, cx);
+                }
+                None
             }
             // `project:` with no name is the group of no project.
             ("project" | "project-done", _) => {

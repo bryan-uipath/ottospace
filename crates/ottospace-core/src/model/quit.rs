@@ -89,6 +89,7 @@ impl Confirm {
             && self.discard.is_none()
             && self.done.is_none()
             && self.routine.is_none()
+            && self.note.is_none()
             && self.review.is_none()
     }
 }

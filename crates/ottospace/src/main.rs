@@ -168,6 +168,7 @@ mod picture;
 mod pop_ups;
 mod pr_threads;
 mod profile_rules;
+mod program_edit;
 mod progress;
 mod projects;
 mod prs;
@@ -186,6 +187,7 @@ mod scratch;
 mod scrollbar;
 mod seal;
 mod sessions;
+mod shell_setup;
 mod side_rail;
 mod signal_pipe;
 mod skills;
@@ -1005,6 +1007,8 @@ enum Mark {
     /// A viewer's conflict foot's Keep mine (0), Take theirs (1), Show diff (2): a test run's
     /// `viewers[n].conflict_rects`.
     Conflict(PaneId, u8),
+    /// A waiting program's foot over its file: Done (0), Cancel (1): a test run's `viewers[n].program_rects`.
+    ProgramEdit(PaneId, u8),
     /// The gutter's + on a viewer's caret line (`diff_comments`): a test run's `plus_rect`.
     ViewerPlus(PaneId),
     /// The comment tray's Send (0), × (1) and Undo (2): a test run's `viewers[n].tray`.
@@ -1096,7 +1100,7 @@ actions!(
 actions!(ottospace, [Cut, SelectAll, Undo, Redo]);
 actions!(ottospace, [CopySelection, PasteText, VisualMode, ListMode, SneakMode, NewTask, NextTask]);
 // The quick note box.
-actions!(ottospace, [QuickNote, NewIdea]);
+actions!(ottospace, [QuickNote, NewIdea, NewProject]);
 // Marks: mark the focused pane or the tab on show, and the jump prefix.
 actions!(ottospace, [MarkPane, MarkTab, MarkJump]);
 // The repository of the focused pane's folder, to the Repos list.
@@ -1257,6 +1261,9 @@ struct Workspace {
     viewers: HashMap<PaneId, viewer::FileView>,
     /// Saves being written (`editing`): the file (real path), its save's id, and what the write did.
     saves: Vec<(String, u64, std::sync::mpsc::Receiver<ottospace_core::caret::Saved>)>,
+    /// Programs waiting for the user to edit a file, and the last one's ticket (`program_edit`).
+    program_waits: Vec<program_edit::Waiting>,
+    program_tickets: u64,
     /// Each web pane's page (`web`), Chromium started on the first.
     web: web::Pages,
     /// `quit_work` ran.
@@ -2013,6 +2020,7 @@ impl Workspace {
                     this.serve_remote(window, cx);
                     this.sync_viewers(window, cx);
                     this.sync_saves(window, cx);
+                    this.sync_program_waits(window, cx);
                     this.sync_unsaved(window, cx);
                     this.sync_tasks(cx);
                     // A grammar's query built aside: what was drawn plain or by the lexer, again.
@@ -2035,6 +2043,7 @@ impl Workspace {
                     // Each step: a read or picture made wakes the loop, and shows at once.
                     this.read_city(cx);
                     this.city_card_glide(window, cx);
+                    this.city_stop_go(window, cx);
                     this.read_status_usage(cx);
                     this.poll_desktop(window, cx);
                     this.listen_menu_bar(window, cx);
@@ -2370,6 +2379,8 @@ impl Workspace {
             terminals: HashMap::new(),
             viewers: HashMap::new(),
             saves: Vec::new(),
+            program_waits: Vec::new(),
+            program_tickets: 0,
             web: web::Pages::default(),
             quit_done: false,
             relaunch: false,
@@ -2789,7 +2800,9 @@ impl Workspace {
         self.save_ideas(|this, action| {
             for effect in this.model.update(action.sent_by(Origin::System)) {
                 match effect {
-                    Effect::SaveFile { file, text, save, expect } => this.save_file(&file, text, save, expect),
+                    Effect::SaveFile { file, text, save, expect, in_place } => {
+                        this.save_file(&file, text, save, expect, in_place)
+                    }
                     Effect::IdeaDrop { file } => projects::drop_empty(Path::new(&file)),
                     _ => {}
                 }
@@ -2943,6 +2956,9 @@ impl Workspace {
         let rewrapped = matches!(action, Action::ViewerWraps { .. });
         if matches!(action, Action::ViewerText { .. }) {
             self.reread();
+        }
+        if let Action::ViewerRead { pane, .. } = action {
+            self.diff_reread(pane);
         }
         let mut effects = self.model.update(action.sent_by(origin));
         self.sync_draft();
@@ -3134,6 +3150,7 @@ impl Workspace {
                         self.city_glide.borrow_mut().push((*pane, None));
                     }
                 }
+                Effect::CityBack { at, from } => self.city_back(*at, *from),
                 Effect::CityGlow { at, task } => self.city_card_glow(*at, *task),
                 Effect::HostOffer { pane, pid, window: id } => self.host_offer(*pane, *pid, *id, window, cx),
                 Effect::Opened(id) => {
@@ -3167,6 +3184,9 @@ impl Workspace {
                         } else if let Some(program) = self.typing_program.take() {
                             program.start()
                         } else {
+                            if self.model.features.on(Feature::TerminalEditor) {
+                                vars.extend(shell_setup::vars());
+                            }
                             Terminal::spawn(&vars, cwd, history)
                         };
                         match started {
@@ -3318,6 +3338,12 @@ impl Workspace {
                 // Later reads of the list look where the model now does (also after "Unlist?" is
                 // answered); a file not written leaves them as the settings are.
                 Effect::PickRepoFolder => self.pick_repo(window, cx),
+                Effect::PickNotesFolder => self.pick_notes(window, cx),
+                Effect::IdeaNew => self.new_idea(window, cx),
+                Effect::ProjectMake { area, name, title } => self.make_project(*area, name, title, window, cx),
+                Effect::NoteArchive { path } => self.note_archive(path, window, cx),
+                Effect::NoteBack { from, to } => self.note_back(from, to),
+                Effect::NoteTrash { path } => self.note_trash(path),
                 // A test run's made-up file is removed, never put in the user's Trash. Then read again.
                 Effect::TrashRoutine { file } => {
                     let done = match std::env::var_os("OTTOSPACE_E2E") {
@@ -3606,7 +3632,10 @@ impl Workspace {
                 }
                 Effect::DiffFolded { pane, was, held } => self.diff_folded(*pane, was, *held, cx),
                 Effect::IdeaDrop { file } => projects::drop_empty(Path::new(file)),
-                Effect::SaveFile { file, text, save, expect } => self.save_file(file, text.clone(), *save, *expect),
+                Effect::SaveFile { file, text, save, expect, in_place } => {
+                    self.save_file(file, text.clone(), *save, *expect, *in_place)
+                }
+                Effect::ProgramEdited { ticket, end } => self.program_edited(*ticket, *end),
                 Effect::ChooseFile { axis, new_tab } => self.choose_file(*axis, *new_tab, window, cx),
                 Effect::Clip { text } => self.copy_text(text.clone(), None, Verb::Copied, cx),
                 Effect::ListThemes => self.list_themes(window, cx),
@@ -5178,6 +5207,10 @@ impl Workspace {
                     let _ = reply.send(serde_json::json!({ "ok": true, "candidate": candidate }).to_string());
                     continue;
                 }
+                Request::EditWait { pane, path } => {
+                    self.edit_wait(pane, path, reply, client, window, cx);
+                    continue;
+                }
                 Request::Wait { pane, pattern, timeout_ms } => {
                     self.wait(pane, &pattern, timeout_ms, pass, reply, cx);
                     continue;
@@ -5817,7 +5850,8 @@ impl Workspace {
         let tasks = self.model.sidebar() == Some(Section::Tasks) || self.model.shows_session();
         let city = self.model.empty_places().into_iter().any(|at| self.model.city_at(at).is_some())
             || self.model.behind_tab().is_some();
-        let open = tasks || self.model.sidebar() == Some(Section::Repos) || city;
+        // And the side rail's list of checkouts, its agents first.
+        let open = tasks || self.model.sidebar() == Some(Section::Repos) || city || self.model.rail_places_shown();
         // The agent CLIs our panes run, by their processes alone: a city's agents, no setting
         // needed. Read only while a city is on show; told only when they change.
         let due = self.pane_agents_read.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
@@ -9084,6 +9118,7 @@ impl Workspace {
         let add = match section {
             Section::Tasks => Some(("New task (⌘N)", "bar:add")),
             Section::Repos => Some(("Add a repository…", "bar:add")),
+            Section::Projects => Some(("New project, area or idea…", "bar:add")),
             Section::Routines => self.model.routines.dir.is_some().then_some(("New routine", "bar:add")),
             Section::Agents => self.model.agents_dir().is_some().then_some(("New agent", "bar:add")),
             Section::Apps => Some(("New app", "bar:add")),
@@ -9144,11 +9179,12 @@ impl Workspace {
         (n > 0).then_some(button)
     }
 
-    /// The header's +: a new task in Tasks, a repository to list in Repos.
+    /// The header's +: a new task in Tasks, a repository to list in Repos, a menu in Projects.
     pub(crate) fn bar_add(&mut self, section: Section, window: &Window, cx: &mut Context<Self>) {
         match section {
             Section::Tasks => self.new_task(window, cx),
             Section::Repos => self.open_row_menu(MenuOf::ReposAdd, false, window, cx),
+            Section::Projects => self.open_row_menu(MenuOf::ProjectsAdd, false, window, cx),
             Section::Routines => {
                 // A first routine's folder: made now, so its agent can start in it.
                 if let Some(dir) = crate::config::routines_dir() {
@@ -9169,20 +9205,32 @@ impl Workspace {
             self.error = Some(ottospace_core::settings::USERS_ALONE.into());
             return;
         }
+        self.pick_folder("Add", window, cx, |this, path, window, cx| {
+            this.add_repo(&path, Origin::User, window, cx);
+            cx.notify();
+        });
+    }
+
+    /// The system's folder picker, its button saying `prompt`; `then` with the one chosen. A test run only
+    /// counts the ask.
+    pub(crate) fn pick_folder(
+        &mut self,
+        prompt: &'static str,
+        window: &Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, PathBuf, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         if std::env::var_os("OTTOSPACE_E2E").is_some() {
             self.folder_picks += 1;
             return;
         }
         let options =
-            gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Add".into()) };
+            gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(prompt.into()) };
         let chosen = cx.prompt_for_paths(options);
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = chosen.await else { return };
-            let Some(path) = paths.first() else { return };
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.add_repo(path, Origin::User, window, cx);
-                cx.notify();
-            });
+            let Some(path) = paths.into_iter().next() else { return };
+            let _ = this.update_in(cx, |this, window, cx| then(this, path, window, cx));
         })
         .detach();
     }
@@ -12108,6 +12156,7 @@ Open the conversation (⌘⇧R)"
                 Some(MarkInput::SetKey { .. }) => ("LETTER", "a letter for the mark · ⌫ for none · esc cancels"),
                 Some(MarkInput::Worktree { .. }) => ("", "↵ add · esc cancels"),
                 Some(MarkInput::Applet { .. }) => ("", "↵ make · esc cancels"),
+                Some(MarkInput::Project { .. }) => ("", "↵ make · esc cancels"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
                 Some(MarkInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),
                 Some(MarkInput::Comment { .. }) => ("COMMENT", "↵ keep · ⇥ who sees it · esc cancels"),
@@ -12964,6 +13013,9 @@ impl Workspace {
                     this.dispatch(Action::TalkSendNow, this.input, window, cx);
                 } else if this.model.compose_keys() {
                     this.dispatch(Action::ComposeSubmit { open: true }, this.input, window, cx);
+                } else if let Some(pane) = this.model.program_done_takes() {
+                    let wait = ottospace_core::model::program_edit::Step::Done { pane };
+                    this.dispatch(Action::ProgramEdit { wait }, this.input, window, cx);
                 } else if this.model.comments_send_takes() {
                     this.dispatch(Action::DiffCommentsSend, this.input, window, cx);
                 } else if let Some(Action::TaskDone { id }) = this.model.done_key() {
@@ -13023,6 +13075,10 @@ impl Workspace {
             }))
             // ⌘⇧I: a page for an idea.
             .on_action(cx.listener(|this, _: &NewIdea, window, cx| this.new_idea(window, cx)))
+            // Tasks ▸ New Project and the palette.
+            .on_action(cx.listener(|this, _: &NewProject, window, cx| {
+                this.row_menu_act(Action::ProjectAdd { add: ottospace_core::projects::Add::Project }, window, cx)
+            }))
             // Tasks ▸ This Week's Focus… and the palette: its editor.
             .on_action(cx.listener(|this, _: &crate::week_focus::WeekFocus, window, cx| {
                 drop(this.dispatch(Action::FocusEditOpen, this.input, window, cx))
@@ -13344,6 +13400,7 @@ impl Render for Workspace {
                     | Mark::ThreadTyped
                     | Mark::ThreadChip(_)
                     | Mark::Conflict(..)
+                    | Mark::ProgramEdit(..)
                     | Mark::ViewerPlus(_)
                     | Mark::AgentRow(_)
             )
@@ -13749,6 +13806,10 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).is_some_and(|a| a == "ctl") {
         ctl(&args[2..]);
+    }
+    // `$EDITOR` of a program in a terminal: waits for the user.
+    if args.get(1).is_some_and(|a| a == "edit") {
+        program_edit::main(&args[2..]);
     }
     // The MCP server of a task's agent: a client of the socket, as `ctl`, its pass kept.
     if args.get(1).is_some_and(|a| a == "mcp") {

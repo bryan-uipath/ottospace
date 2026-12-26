@@ -549,6 +549,14 @@ pub enum Request {
         #[serde(default)]
         pane: Option<PaneId>,
     },
+    /// `ottospace edit --wait` (`terminal_editor`): opens `path` beside terminal `pane` for the user
+    /// to edit, and replies when they are done: `{"ok":true}`, or `ok` false (`cancelled`). `own`:
+    /// not edited here, use the user's own editor. Only the program in front of that terminal is
+    /// taken, as the system says who asks.
+    EditWait {
+        pane: PaneId,
+        path: String,
+    },
     /// Replies when a line of a terminal pane's text (history included) matches the regex
     /// `pattern`: `{"ok":true,"pane":3,"line":".."}`. Fails after `timeout_ms` (default 10000,
     /// at most 600000).
@@ -1560,7 +1568,10 @@ fn handle(stream: UnixStream, calls: Sender<Call>) {
                 let (reply, answer) = channel();
                 let (cmd, received) = (crate::trace::name(&request), std::time::Instant::now());
                 crate::trace::record("request", serde_json::json!({ "cmd": cmd }));
-                let client = if matches!(request, Request::TaskDecision { .. } | Request::PaneFocus { .. }) {
+                let client = if matches!(
+                    request,
+                    Request::TaskDecision { .. } | Request::PaneFocus { .. } | Request::EditWait { .. }
+                ) {
                     let Ok(client) = out.try_clone() else { return };
                     Some(client)
                 } else {

@@ -27,7 +27,14 @@ impl Model {
     /// The most columns in a row of viewer `pane`'s, `u32::MAX` as many as fit; `None`: its lines do not
     /// wrap. A message's always do.
     pub fn viewer_columns(&self, pane: PaneId) -> Option<u32> {
-        if pane == super::editor::DRAFT { Some(u32::MAX) } else { self.wrap.columns() }
+        let edge = Some(u32::MAX);
+        match self.wrap_turned {
+            _ if pane == super::editor::DRAFT => edge,
+            Some(false) => None,
+            // On, though the setting is off: at the edge.
+            Some(true) => self.wrap.columns().or(edge),
+            None => self.wrap.columns(),
+        }
     }
 
     /// The line viewer `pane`'s numbers count from (`editor.relative_numbers`): its caret's, from 0.
@@ -74,9 +81,11 @@ impl Model {
                 .is_some_and(|view| view.selectable() && ((view.select.is_some() && view.thread.is_none()) || tray))
     }
 
-    /// A foot (a comment's, a conflict's) covers the last rows of viewer `id`.
+    /// A foot (a comment's, a conflict's, a waiting program's) covers the last rows of viewer `id`.
     pub fn viewer_foot(&self, id: PaneId) -> bool {
-        self.comment_foot_shows(id) || self.viewer(id).is_some_and(|view| view.conflict.is_some())
+        self.comment_foot_shows(id)
+            || self.program_edit(id).is_some()
+            || self.viewer(id).is_some_and(|view| view.conflict.is_some())
     }
 
     /// The rows a move of the caret keeps from viewer `id`'s top and bottom edges: not under a

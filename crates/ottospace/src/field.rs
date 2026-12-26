@@ -184,9 +184,8 @@ impl Workspace {
             "bug" => self.bug_field.clone(),
             // The picker and the palette are never open together.
             "picker" | "palette" => self.picker_field.clone(),
-            "mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment" | "design" | "applet" => {
-                self.mark_field.clone()
-            }
+            "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
+            | "applet" => self.mark_field.clone(),
             "inspector" => self.inspector_field.clone(),
             "slot" => self.slot_field.clone(),
             // Drawn beside the composer: each its own.
@@ -248,7 +247,16 @@ impl Workspace {
         let renaming = self.model.field().is_some_and(|(of, _)| {
             matches!(
                 of,
-                "mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment" | "design" | "applet"
+                "mark"
+                    | "workbook"
+                    | "tab"
+                    | "task"
+                    | "worktree"
+                    | "project"
+                    | "address"
+                    | "comment"
+                    | "design"
+                    | "applet"
             )
         });
         // A comment's: who sees it, under its field.
