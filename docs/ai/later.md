@@ -9,7 +9,10 @@ the `later` flag (retired 2026-12-20: stable):
 - 1b: a task filed for a time starts then (`crate::later`, `model/later_start.rs`): `Task::later`
   holds `When::At` and `Then::Start` (and the box's worktree choice); the arm is a copy of what
   will run (`later::Runs`), compared whole, in `<home>/later.json`: a task file alone, or one
-  changed since, starts nothing. A time passed while ottospace was closed, or unarmed, is
+  changed since, starts nothing. Who starts is in it too (`later::Who`), the task's agent and its
+  call's: runner, model, effort and a SHA-256 of a saved agent's instructions, never their words;
+  and its handoff. Something changed since says what in a notice (`tidy did not start: bob's
+  instructions changed since you set its time`). An arm from before `Who` was kept holds without it. A time passed while ottospace was closed, or unarmed, is
   `missed` and waits for the person. Nothing files a time yet: the clock in the new-task box is
   slice 2.
 - 1c: a row's timed snooze is a Later too: `When::At` and `Then::Back` (back in view; nothing
@@ -88,7 +91,8 @@ In the core: `Task::later: Option<Later { when: When, then: Then }>`.
 - **Consent to start or resume unattended is not in the task file.** A task file is data anyone
   with the folder can write; an agent could write one that starts itself. As routines' arms
   (`routines.md`), the person's act (`Origin::User`) records an arm beside the tasks: the task id
-  and a hash of what will run (title, body, place, agent, skills and attachments). A When whose arm is missing or does
+  and what will run (title, body, place, skills, attachments, handoff, and each agent's runner, model,
+  effort and instructions' hash). A When whose arm is missing or does
   not match only comes back into view; it starts nothing.
 
 ## The clock

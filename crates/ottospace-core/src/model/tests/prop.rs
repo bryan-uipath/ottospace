@@ -3748,7 +3748,8 @@ const MAKERS: &[Make] = &[
             .map(|_| {
                 let (name, runner, model) =
                     (g.name(AGENTS), g.rng.pick(&[None, Some("claude"), Some("codex")]), g.rng.pick(&models));
-                crate::agents::Saved::new(name, runner, model, &g.text())
+                let saved = crate::agents::Saved::new(name, runner, model, &g.text());
+                crate::agents::Saved { hash: saved.instructions.clone(), ..saved }
             })
             .collect();
         Action::SetSavedAgents { saved, dir: g.rng.coin().then(|| "/home/agents".into()) }
@@ -3838,7 +3839,19 @@ const MAKERS: &[Make] = &[
         // Arms of tasks as made up, some for a task as the model may hold it.
         let arm = |g: &mut Gen| {
             let task = g.kept_task();
-            crate::later::Arm { task: task.id, at: g.time(), runs: crate::later::Runs::of(&task) }
+            let starts = |g: &mut Gen| crate::later::Starts {
+                name: g.name(AGENTS),
+                runner: g.rng.coin().then(|| "codex".into()),
+                model: g.rng.coin().then(|| "gpt-6-astra".into()),
+                efforts: g.effort().into_iter().collect(),
+                instructions: g.rng.coin().then(|| g.text()),
+            };
+            let who = g.rng.coin().then(|| crate::later::Who {
+                agents: (0..g.rng.below(3)).map(|_| starts(g)).collect(),
+                handoff: g.rng.coin().then(|| g.text()),
+            });
+            let runs = crate::later::Runs { who, ..crate::later::Runs::of(&task) };
+            crate::later::Arm { task: task.id, at: g.time(), runs }
         };
         Action::SetLaterArms { arms: (0..g.rng.below(3)).map(|_| arm(g)).collect() }
     },
@@ -9522,6 +9535,20 @@ impl Run {
                             later_before.iter().any(|arm| arm.task == id)
                                 && m.later.started.iter().any(|(of, _)| *of == id)
                         });
+                    // Who starts is who was armed: runner, model, effort and instructions (a hash is the words here).
+                    if timed && let agents::Start::New(launch) = start {
+                        let arm = later_before.iter().find(|arm| subject.task() == Some(arm.task));
+                        let armed = arm.and_then(|arm| arm.runs.who.as_ref()?.agents.first());
+                        let as_armed = armed.is_none_or(|armed| {
+                            let effort = m.models.takes(launch.runner, armed.model.as_deref(), &armed.efforts);
+                            let said = launch.instructions.as_deref().unwrap_or_default();
+                            armed.runner.as_deref() == Some(launch.runner.name())
+                                && armed.model == launch.model
+                                && effort == launch.effort
+                                && said.ends_with(armed.instructions.as_deref().unwrap_or_default())
+                        });
+                        ensure!(as_armed, "{action:?} started {launch:?}, not as armed: {armed:?}");
+                    }
                     // And a task the user started on a worker, its kept job taken up again after a quit;
                     // or the user's Run here, once its worker's conversation ended.
                     let task = subject.task().and_then(|id| m.tasks.get(id));
@@ -11125,6 +11152,8 @@ fn code(sent: &Envelope) -> String {
         "ScreenWindow",
         "Arm",
         "Runs",
+        "Who",
+        "Starts",
         "Later",
         "Fresh",
         "Made",

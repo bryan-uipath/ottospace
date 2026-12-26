@@ -13937,9 +13937,14 @@ impl Model {
         self.effort_at(task, task.effort.as_deref())
     }
 
+    /// The name `task`'s agent starts by: its tag, else its persona, else the default.
+    fn starts_as<'a>(&'a self, task: &'a Task) -> &'a str {
+        task.agent.as_deref().or(task.persona.as_deref()).unwrap_or(self.default_agent())
+    }
+
     /// As `task_effort`, with `picked` for its own pick.
     pub(crate) fn effort_at(&self, task: &Task, picked: Option<&str>) -> (Option<RunnerId>, Option<String>) {
-        let name = task.agent.as_deref().or(task.persona.as_deref()).unwrap_or(self.default_agent());
+        let name = self.starts_as(task);
         let persona = task.persona.as_deref().and_then(|persona| self.agent(persona).effort);
         let picked = picked.or(persona.as_deref());
         let (default, effort) = (self.default_agent(), self.default_effort.as_deref());
