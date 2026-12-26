@@ -930,6 +930,11 @@ impl Model {
         making || self.agent_runs(&Subject::Task(id)) || self.tasks.get(id).is_some_and(ran)
     }
 
+    /// Nor was it sent to a worker: what its start uses can change, and Cancel takes it off the list.
+    pub(crate) fn never_started(&self, id: TaskId) -> bool {
+        !self.dispatches.iter().any(|d| d.task == id) && !self.task_started(id)
+    }
+
     /// The alias a paired worker grants named `name` (flag on): a `>` tag for a repository this
     /// Mac does not have.
     pub(crate) fn worker_alias(&self, name: &str) -> bool {

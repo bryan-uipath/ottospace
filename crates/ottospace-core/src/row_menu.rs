@@ -130,6 +130,9 @@ pub enum Item {
     MoveTo(u8),
     /// A worker's task goes on here, its work with it.
     BringBack,
+    /// A task row's: off the list, never started (`Model::cancels`); or its running agent stopped.
+    CancelTask,
+    StopAgent,
     /// A choice of the bar over an agent's file: a place in `Model::front_choices`.
     Front(u8),
     /// The ‹ button's list: the space that many places back, 0 the nearest (`SpaceHistory`).
@@ -259,6 +262,8 @@ impl Item {
             Item::Persona(_) => "agent",
             Item::MoveTo(_) => "move_to",
             Item::BringBack => "bring_back",
+            Item::CancelTask => "cancel_task",
+            Item::StopAgent => "stop_agent",
             Item::Front(_) => "front",
             Item::CrumbPart(_) => "crumb_part",
             Item::CrumbFile(_) => "crumb_file",
@@ -340,6 +345,8 @@ impl Item {
             Item::Persona(_) => "Agent",
             Item::MoveTo(_) => "Move to a machine",
             Item::BringBack => "Bring back to this Mac",
+            Item::CancelTask => "Cancel task",
+            Item::StopAgent => "Stop agent",
             Item::Front(_) => "Front",
             Item::CrumbPart(_) => "Part",
             Item::CrumbFile(_) => "File",
@@ -531,6 +538,8 @@ impl Model {
                     .chain(project)
                     .chain(levels)
                     .chain(self.move_items(*id))
+                    .chain(self.cancels(*id).then_some(Item::CancelTask))
+                    .chain(self.can_stop(*id).then_some(Item::StopAgent))
                     .collect();
             }
             // None first, then each.
@@ -1105,6 +1114,10 @@ impl Model {
             (MenuOf::Pane(pane), Item::LocalForget) => return Some(Action::LocalForget { pane: *pane }),
             (MenuOf::Tab(tab), Item::Rename) => return Some(Action::TabEdit { tab: Some(*tab) }),
             (MenuOf::Row(ListRow::Task(id)), Item::Rename) => return Some(Action::TaskRename { id: *id }),
+            (MenuOf::Row(ListRow::Task(id)), Item::CancelTask) => return Some(Action::RowDismiss { id: *id }),
+            (MenuOf::Row(ListRow::Task(id)), Item::StopAgent) => {
+                return Some(Action::TaskStop { id: crate::talk::Subject::Task(*id) });
+            }
             // As the apps' menu opens an app's: the keys on it if they were here.
             (MenuOf::Row(ListRow::Task(id)), Item::SetProject) => {
                 let keys = menu.selected.is_some();
@@ -1285,7 +1298,11 @@ impl Model {
             Action::RowMenu { row, dots, keys } => self.row_menu_open(row, dots, keys),
             // The menu is the user's alone (`Model::refusal`).
             action @ Action::DesktopGrant { .. } => self.desktop_act(action, crate::model::Origin::User, effects),
-            action @ (Action::RailSelect { .. } | Action::RowSnooze { .. }) => self.act(action, effects),
+            action @ (Action::RailSelect { .. } | Action::RowSnooze { .. } | Action::RowDismiss { .. }) => {
+                self.act(action, effects)
+            }
+            // Its members' agents too: a call that is over no longer stops them with its own.
+            Action::TaskStop { id: crate::talk::Subject::Task(id) } => self.stop_call(id, effects),
             Action::HandoffContinue { id, agent } => self.handoff_continue(id, agent, effects),
             Action::TaskMove { task, to } => drop(self.task_move(task, to, effects)),
             Action::TaskBack { task } => self.task_back(task, effects),
@@ -1673,6 +1690,58 @@ mod tests {
         m.update(Action::RowMenuChoose { index: None });
         let first = m.tasks.get(1).unwrap();
         assert_eq!((first.project.as_deref(), first.repo.as_deref()), (None, Some("app")));
+    }
+
+    /// A waiting task's row menu cancels it, with Undo; a running one's stops its agent, the task kept.
+    #[test]
+    fn a_tasks_row_menu_cancels_it_or_stops_its_agent() {
+        let mut m = Model::default();
+        let (assign, state) = (crate::tasks::Assign::default(), crate::tasks::State::Captured);
+        m.update(Action::TaskAdd { title: "Later".into(), priority: 3, state, tab: None, assign });
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        let subject = crate::talk::Subject::Task(1);
+        let last = |m: &Model| m.row_menu().and_then(|(_, items)| Some((items.len() - 1, *items.last()?)));
+        m.update(open(ListRow::Task(1).into(), false));
+        let (at, item) = last(&m).unwrap();
+        assert_eq!((item, m.finish(&subject).map(|b| b.cancel)), (Item::CancelTask, Some(true)));
+        m.update(Action::RowMenuChoose { index: Some(at) });
+        assert!(m.row_menu().is_none() && m.tasks.live(1).is_none());
+        assert_eq!(m.undo_offer.map(|offer| offer.moved), Some(crate::tasks::Moved::Cancelled));
+        m.update(Action::TaskUndo);
+        assert!(m.tasks.live(1).is_some());
+        // Its agent up: Stop agent in Cancel's place, and none once asked.
+        m.update(Action::TaskTalk { id: 1 });
+        m.update(Action::TalkStart);
+        assert!(m.agent_runs(&subject) && !m.cancels(1));
+        if m.sidebar() != Some(Section::Tasks) {
+            m.update(Action::ToggleSection { section: Section::Tasks });
+        }
+        m.update(open(ListRow::Task(1).into(), false));
+        let (at, item) = last(&m).unwrap();
+        assert_eq!(item, Item::StopAgent);
+        let effects = m.update(Action::RowMenuChoose { index: Some(at) });
+        assert_eq!(effects, [crate::model::Effect::StopAgent { task: subject }]);
+        assert!(m.tasks.live(1).is_some());
+        m.update(open(ListRow::Task(1).into(), false));
+        assert!(!matches!(last(&m), Some((_, Item::StopAgent | Item::CancelTask))));
+    }
+
+    /// Cancelled with Tasks closed: a toast says how to undo it.
+    #[test]
+    fn a_cancel_with_tasks_closed_says_how_to_undo_it() {
+        let mut m = Model::default();
+        let (assign, state) = (crate::tasks::Assign::default(), crate::tasks::State::Captured);
+        m.update(Action::TaskAdd { title: "Later".into(), priority: 3, state, tab: None, assign });
+        let told = crate::model::Effect::Told { text: "Cancelled, U in Tasks undoes it: Later".into() };
+        assert!(m.sidebar() != Some(Section::Tasks) && m.update(Action::RowDismiss { id: 1 }).contains(&told));
+        // Zen draws no sidebar, a pinned one neither.
+        m.update(Action::TaskUndo);
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        m.sidebar_pinned = true;
+        m.update(Action::Zen);
+        assert!(m.zen.is_some() && m.sidebar() == Some(Section::Tasks));
+        assert!(m.update(Action::RowDismiss { id: 1 }).contains(&told));
     }
 
     /// Review: with the new task open in the drawer, Rename from a menu did nothing (the box held

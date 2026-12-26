@@ -3633,6 +3633,7 @@ pub(in crate::model) mod tests {
                 ignored: false,
                 family: crate::ax_mode::Family::AppKit,
                 live: false,
+                own: false,
             };
             m.update(Action::CommentPoint { at: [150., 120.], window: Some(window) });
             let text = Node {

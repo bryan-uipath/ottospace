@@ -182,8 +182,12 @@ pub fn hide(line: &str) -> String {
     let lower = line.to_ascii_lowercase();
     if let Some(at) = lower.find("authorization:") {
         let end = at + "authorization:".len();
-        return format!("{}{} {HIDDEN}", hide(&line[..at]), &line[at..end]);
+        return format!("{} {HIDDEN}", hide_words(&line[..end]));
     }
+    hide_words(line)
+}
+
+fn hide_words(line: &str) -> String {
     let words: Vec<&str> = line.split(' ').collect();
     let hidden: Vec<String> = words.iter().enumerate().map(|(at, word)| hide_word(word, &words[..at])).collect();
     hidden.join(" ")
@@ -231,6 +235,7 @@ mod tests {
             ("login --password hunter2 --user me", "login --password [hidden] --user me"),
             ("mysql -u root -phunter2 db", "mysql -u root -p[hidden] db"),
             ("curl -H 'Authorization: Bearer abc' x", "curl -H 'Authorization: [hidden]"),
+            ("curl --token=abc -H 'Authorization: x'", "curl --token=[hidden] -H 'Authorization: [hidden]"),
             ("echo Bearer abc", "echo Bearer [hidden]"),
             ("token is ghp_0123456789abcdefghij", "token is [hidden]"),
             ("key AKIAIOSFODNN7EXAMPLE", "key [hidden]"),
