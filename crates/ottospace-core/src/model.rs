@@ -9778,6 +9778,7 @@ impl Model {
         let talk_was = self.talk_open_task();
         let ended = self.asks_ended();
         let mut effects = self.step(sent);
+        let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
         self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
         self.settle_verdicts(&states, &mut effects);
         self.tasks.finished(&states, self.now);
@@ -9800,6 +9801,13 @@ impl Model {
         self.settle_asleep();
         self.settle_rounds(&mut effects);
         self.settle_calls(&mut effects);
+        // What a task asks, or its snooze over, is known only now, and moves it to another heading: the
+        // list's selection follows its row (seed 45550).
+        if let Some(at) = self.list {
+            let rows = self.list_rows();
+            let row = selected.and_then(|row| rows.iter().position(|r| *r == row));
+            self.list = Some(row.unwrap_or(at.min(rows.len().saturating_sub(1))));
+        }
         // A call that ended reports on its task: no move of it is left to offer back (seed 283).
         let undo = self.tasks.can_undo();
         self.undo_offer = self.undo_offer.filter(|offer| undo || offer.moved == Moved::MarkRemoved);

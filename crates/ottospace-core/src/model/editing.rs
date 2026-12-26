@@ -602,11 +602,12 @@ impl Model {
     /// A page beside the focused pane on the file `path` just made with `text`: the caret after it.
     pub(crate) fn text_open(&mut self, path: String, text: &str, stamp: Stamp, idea: bool, effects: &mut Vec<Effect>) {
         // Never over words still held for a file of that name that went.
-        let doc = self.buffers.entry(path.clone()).or_insert_with(|| Doc { idea, ..Doc::new(text, stamp) });
-        let end = doc.buffer.text().len();
+        self.buffers.entry(path.clone()).or_insert_with(|| Doc { idea, ..Doc::new(text, stamp) });
         let Some(id) = self.idea_view(path, Axis::Right, false, effects) else { return };
         let Some(view) = self.viewers.get_mut(&id) else { return };
-        view.caret = Some(Caret::at(end));
+        // The page's own text: open already, it may be on the file `path` links to (seed 51391).
+        let doc = view.file.as_ref().and_then(|file| self.buffers.get(file));
+        view.caret = Some(Caret::at(doc.map_or(0, |doc| doc.buffer.text().len())));
         if self.vim {
             view.vim.get_or_insert_default().mode = Mode::Insert;
         }

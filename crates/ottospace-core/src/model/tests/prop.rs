@@ -12152,6 +12152,57 @@ fn a_window_pointed_at_is_read_again_once_its_tree_fills() {
     .unwrap();
 }
 
+/// A project made again, its note open on the file it links to: the caret goes after that text, not
+/// after the new note's (seed 51391).
+#[test]
+fn a_note_made_again_puts_the_caret_in_the_text_its_page_shows() {
+    let made = |title: &str| {
+        let note = Some("/projects/0/README.md".into());
+        let project = Project { path: "/projects/0".into(), title: title.into(), note, modified: 1 };
+        Action::ProjectMade { area: true, project, stamp: Some([1, 0, 1]) }.sent_by(Origin::User)
+    };
+    let read = Action::ViewerText {
+        pane: 1,
+        path: "/projects/0/README.md".into(),
+        file: "/w/real.rs".into(),
+        text: "e\u{301} 👍🏽 x\n\ny".into(),
+        stamp: None,
+    };
+    replay(&[made("x"), read.sent_by(Origin::User), made("a longer title than its text")]).unwrap();
+}
+
+/// The list's row selected, a task proposes a setting and joins the other under Needs you: its old
+/// heading went after the selection settled, which was left past the last row (seed 45550).
+#[test]
+fn a_task_that_asks_moves_and_the_selection_follows_its_row() {
+    let file = |line: &str| Action::TaskFromLine {
+        line: line.into(),
+        known: Known::default(),
+        open: true,
+        body: None,
+        by: None,
+    };
+    let propose = Action::SettingPropose {
+        task: 2,
+        key: "tasks_view".into(),
+        value: "\"project\"".into(),
+        why: "".into(),
+        current: None,
+        now: 1,
+    };
+    replay(&[
+        Action::ToggleSection { section: Section::Tasks }.sent_by(Origin::User),
+        file("deploy fix").sent_by(Origin::System),
+        file("tile slack").sent_by(Origin::System),
+        Action::FocusList.sent_by(Origin::User),
+        Action::TaskSetState { id: 1, state: State::NeedsYou }.sent_by(Origin::User),
+        // The last row: task 2.
+        Action::ListMove { delta: -2 }.sent_by(Origin::User),
+        propose.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// ↵ on a line that calls two agents, part of it a client's: the box keeps it and says why. The rule
 /// wanted a task filed (seed 25438).
 #[test]
