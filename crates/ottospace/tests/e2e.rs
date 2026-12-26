@@ -529,6 +529,46 @@ fn a_workspaces_tasks_menu_stays_whole_beside_long_titles() {
     }
 }
 
+/// The top row's buttons are no part AppKit moves the window by, wherever they are drawn; the
+/// blank part left of them is.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_press_on_a_top_row_button_never_moves_the_window() {
+    let otto = Otto::launch("top-row-drag");
+    let moves = |state: &Value, [x, y]: [f64; 2]| {
+        let parts: Vec<[f64; 4]> = serde_json::from_value(state["drag_region"].clone()).unwrap_or_default();
+        parts.iter().any(|[l, t, w, h]| (*l..l + w).contains(&x) && (*t..t + h).contains(&y))
+    };
+    let check = |when: &str| {
+        otto.wait_for(when, |o| {
+            let state = o.call(json!({"cmd": "state"}));
+            let ids = ["comment", "split_right", "split_down", "fill", "back", "forward"];
+            let held = ids.iter().all(|id| !moves(&state, at(o.control(&format!("top:{id}")), 0.5, 0.5)));
+            // Nor is the gap between two of them, a near miss.
+            let ([x, y, w, h], split) = (o.control("top:comment"), o.control("top:split_right"));
+            let gap = !moves(&state, [(x + w + split[0]) / 2., y + h / 2.]);
+            (held && gap && moves(&state, [x - 60., y + h / 2.])).then_some(())
+        });
+    };
+    check("Welcome's buttons held, the blank part not");
+    // A workspace's header: its title moves the window, its buttons do not.
+    otto.user_click(at(otto.control("home:terminal"), 0.5, 0.5));
+    check("the header's buttons held, the blank part not");
+    // A menu opened over the title, which moves the window: its items do not.
+    let title = otto.controls().into_iter().find(|(id, _)| id.starts_with("space:")).expect("the title").1;
+    let p = [title[0] + 20., 5.];
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    otto.wait_for("the menu's item held", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let item = state["row_menu"]["items"][0]["rect"].as_array()?;
+        let [x, y] = [item[0].as_f64()? + 5., item[1].as_f64()? + 5.];
+        assert!(y < 28., "in the title bar: {item:?}");
+        (!moves(&state, [x, y])).then_some(())
+    });
+}
+
 /// Pane tabs: a tab kept behind a pane's shown one is there after a restart, still
 /// behind it; shown, its terminal runs.
 #[test]
