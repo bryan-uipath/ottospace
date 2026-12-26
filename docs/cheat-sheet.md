@@ -69,7 +69,8 @@ ottospace            # opens on the Repos list
 | Zoomed out: place a tile, tidy | Drag a tile; T (or Tidy) puts them all back on the grid |
 | See a checkout as a 3D city, the file its agents are at lit | An empty tab or pane of a task, a workspace with a default worktree, or a repository's tab |
 | Highlight busy files or likely fixes in the city | Its layers button (bottom right) ▸ Hot spots or Fixes. `city_layer` in the settings sets the minimum count |
-| See when commits landed, and how much they changed | Behind the city: point at a bar. In a review, those that touched its files are lit. Its layers button ▸ Commit skyline turns it off |
+| See when commits landed, and how much they changed | The ridge round the city, the newest on the right: point at a bar. In a review, those that touched its files are lit. Its layers button ▸ Commit skyline turns it off |
+| Make a change stand out in its city | The city's layers button ▸ Unchanged files: solid, glass, faint or outlines; ▸ Changes turns the change's colours off |
 | See where the open pull requests change a repository | Its own folder's city: a disc each, over its files. Point at one for its title, click to open it. Its layers button ▸ Pull requests turns them off |
 | Name a building or district of the city | Point at it |
 | Open a building's file (viewer) or a district's folder (terminal) | Double-click it |
@@ -82,6 +83,7 @@ ottospace            # opens on the Repos list
 | The code city in a pane | ⌘E Code city (or ⌘⇧P Code City): the checkout's city beside the focused pane (no city behind then). each new task opens one beside it (`city_beside_task: false`: none) |
 | Move the city's camera | Middle drag (wheel held) pans, wheel zooms, left drag turns; trackpad: scroll pans, ⌥ scroll turns, ⌘ scroll zooms. Esc mid-drag puts it back; Reset view (its corner) brings back the overseeing view |
 | Fill the whole display, over the menu bar and Dock | ⌃⌘F, the green button, or the expand button at the top right (again to restore) |
+| Zen: this pane alone, full screen | ⌘⇧↵ (again, or the button in its header, to leave); ⌘] and ⌘⌥ arrows show the next pane |
 
 ## The bar on the left (Repos, Tasks, Calendar, Marks, Routines, Skills, Changes, Projects; History while sessions are read)
 
@@ -182,7 +184,8 @@ Key Counts forgets it.
 | Change the default agent | ⌘N, Tab to the agent picker, ↓ to one, ⌥↵ |
 | Set an agent's effort | `@claude-opus-5-6@high` in the line, or the effort picker beside the agent's; in a conversation, the chip beside the model's. The worker's: `default_effort` |
 | Set an agent's permission mode | Claude Code's `manual`, `accept edits`, `plan` or `auto`: the mode picker in the new-task box, or the mode chip in a conversation (at once, also mid-turn) |
-| Start a task in a new worktree | ⌘N in a repository's workspace, type a line, ↵ (`new worktree` is the default; ⌥⌘N for `this checkout`, which joins your workspace, its tabs kept): the task opens in a new workspace, git makes a branch with a two-word name (`brisk-otter`) and its agent starts there. A name a branch has already: the next pair |
+| Start a task in a new worktree | ⌘N in a repository's workspace, type a line, ↵ (`New branch` is the default; ⌥⌘N for the checkout you are in, which joins your workspace, its tabs kept): the task opens in a new workspace, git makes a branch with a two-word name (`brisk-otter`) and its agent starts there. A name a branch has already: the next pair |
+| Start a task on a branch that has a checkout | ⌘N, click where (the repository's name), `Existing branch`, the branch; its top row changes the repository |
 | Add a task for later | ⌘N, type a line, ⌘⇧↵. It keeps the worktree choice for when you start it |
 | Show the agent a picture | Copy it (⌘⌃⇧4 for a screenshot), then ⌘V in the new-task box or the conversation's box: a chip; ↵ sends it with the message |
 | Say more than a title | ⌘N, the title, then ⇧↵ or ⌥↵ and more lines: its agent is asked them after the title |
@@ -216,7 +219,7 @@ Key Counts forgets it.
 | Add files to the task | Drag them from Finder onto the box, click +, or copy in Finder and ⌘V: each becomes a `/path` |
 | Run the agent in a folder | Type `~/`, `/` or (with a `>repo`) `./`, and take a folder from the dropdown: "runs in ~/notes/ ×" shows it. The path stays in the title |
 | Point the task at a tab, a pane, a mark or an app | `^name` in the line, or ⌥-click the tab or pane while the box is open |
-| A task's tabs | Its space, behind its badge on the bar. Starting a task (↵) gives it its own, in the same folder or a new worktree; ⌥⌘N first (`this checkout`, `this workspace`), or an empty workspace, puts it where you are, tabs and all untouched: a workspace may hold several, sharing its folder. From Home it opens its own, with one empty tab; ⌘T joins the space on show; drag a tab onto another space; palette: Move Tab to… |
+| A task's tabs | Its space, behind its badge on the bar. Starting a task (↵) gives it its own, in the same folder or a new worktree; ⌥⌘N first (`Existing branch`, `this workspace`), or an empty workspace, puts it where you are, tabs and all untouched: a workspace may hold several, sharing its folder. From Home it opens its own, with one empty tab; ⌘T joins the space on show; drag a tab onto another space; palette: Move Tab to… |
 | Answer an agent from its code city | Click it while it needs you: its card opens beside it. `a` allow, `d` deny, `m` deny with a message, or 1–9 and ↵; Esc closes it, answering nothing; Open conversation goes there |
 | The next task that needs me | ⌘J: its space and chat; again: the one after |
 | A `claude` or `codex` I typed in a terminal waits on me | Counted in `needs you`; ⌘J with no task waiting focuses its pane |

@@ -1,20 +1,21 @@
 //! Changes to ottospace's own window that GPUI does not expose.
 
+use std::cell::RefCell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicPtr, Ordering};
 
 use objc2::ffi::{class_addMethod, class_getInstanceMethod, method_getImplementation};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
-use objc2::{AnyThread, MainThreadMarker, msg_send, sel};
+use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAppearance, NSAppearanceNameAqua,     NSApplication, NSApplicationActivationPolicy, NSApplicationPresentationOptions, NSEvent, NSEventModifierFlags,
+    NSAppearance, NSAppearanceNameAqua,     NSApplication, NSApplicationActivationPolicy, NSApplicationPresentationOptions, NSAutoresizingMaskOptions, NSEvent, NSEventModifierFlags,
     NSEventType, NSFloatingWindowLevel, NSImage, NSNormalWindowLevel, NSScreen, NSScreenSaverWindowLevel, NSView,
     NSWindow, NSWindowCollectionBehavior, NSWindowOcclusionState,
 };
 use objc2_core_foundation::CGPoint;
 use objc2_core_graphics::{CGEvent, CGEventField, CGEventFlags, CGEventType, CGMouseButton, CGScrollEventUnit};
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSUserDefaults, ns_string};
+use objc2_foundation::{NSPoint, NSRect, NSRectFromString, NSString, NSUserDefaults, ns_string};
 use ottospace_core::ax::Frame;
 
 /// One pointer event for `send_mouse`. `x`, `y`: points from the top-left of the view.
@@ -410,42 +411,84 @@ pub fn take_zoom() -> Option<isize> {
     Some(ZOOMED.swap(0, Ordering::SeqCst)).filter(|n| *n != 0)
 }
 
-/// The part of the title bar the shell's own drags take (`x, y, w, h`, points from the view's
-/// top-left): a press there never moves the window.
-static HELD_TITLEBAR: std::sync::Mutex<[f64; 4]> = std::sync::Mutex::new([0.; 4]);
-/// The main window's view, the one `HELD_TITLEBAR` is of.
-static HELD_VIEW: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+define_class!(
+    // Holds a part of the title bar: AppKit drags a transparent title bar's window by every part
+    // no view claims (the private `_opaqueRectForWindowMoveWhenInTitlebar`: one rect a view). It
+    // draws nothing, and the press goes to the view under it.
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "OttospaceTitlebarHold"]
+    struct Hold;
 
-/// `_opaqueRectForWindowMoveWhenInTitlebar`: `HELD_TITLEBAR`, in AppKit's bottom-left points.
-extern "C-unwind" fn held_titlebar(this: &AnyObject, _: Sel) -> NSRect {
-    let main = std::ptr::eq(this as *const AnyObject as *const c_void, HELD_VIEW.load(Ordering::SeqCst));
-    let [x, y, w, h] = HELD_TITLEBAR.lock().ok().filter(|_| main).map_or([0.; 4], |held| *held);
-    let view = unsafe { &*(this as *const AnyObject as *const NSView) };
-    NSRect::new(NSPoint::new(x, view.bounds().size.height - y - h), NSSize::new(w, h))
+    impl Hold {
+        #[unsafe(method_id(hitTest:))]
+        fn hit_test(&self, _: NSPoint) -> Option<Retained<NSView>> {
+            None
+        }
+
+        #[unsafe(method(_opaqueRectForWindowMoveWhenInTitlebar))]
+        fn held(&self) -> NSRect {
+            self.bounds()
+        }
+    }
+);
+
+thread_local! {
+    /// The holds in the main window's view, and the rects they were last given.
+    static HOLDS: RefCell<(Vec<Retained<Hold>>, Vec<[f64; 4]>)> = const { RefCell::new((Vec::new(), Vec::new())) };
 }
 
-/// Makes a press in `set_held_titlebar`'s rect the view's, never a move of the window: AppKit
-/// drags a transparent title bar's window unless the view under the press claims that part of it
-/// (the private `_opaqueRectForWindowMoveWhenInTitlebar`, as Zed's GPUI does). False: the class
-/// has its own, left alone.
+/// Makes a press in any of `rects` the view's, never a move of the window: `[x, y, w, h]`, points
+/// from the view's top-left. For one window, the main one.
 ///
 /// # Safety
-/// `ns_view` must point to a live `NSView`, and this must run on the main thread.
-pub unsafe fn titlebar_holds(ns_view: *mut c_void) -> bool {
+/// `ns_view` must point to a live `NSView`, on the main thread.
+pub unsafe fn hold_titlebar(ns_view: *mut c_void, rects: &[[f64; 4]]) {
     let view = unsafe { &*(ns_view as *const NSView) };
-    HELD_VIEW.store(ns_view, Ordering::SeqCst);
-    let class = AnyObject::class(view) as *const AnyClass as *mut AnyClass;
-    // SAFETY: `held_titlebar` takes the receiver and the selector, and returns an NSRect.
-    let imp: Imp = unsafe { std::mem::transmute(held_titlebar as extern "C-unwind" fn(_, _) -> NSRect) };
-    let types = c"{CGRect={CGPoint=dd}{CGSize=dd}}@:";
-    unsafe { class_addMethod(class, sel!(_opaqueRectForWindowMoveWhenInTitlebar), imp, types.as_ptr()) }.as_bool()
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    HOLDS.with_borrow_mut(|(holds, given)| {
+        if given == rects {
+            return;
+        }
+        *given = rects.to_vec();
+        while holds.len() < rects.len() {
+            let hold: Retained<Hold> = unsafe { msg_send![Hold::alloc(mtm), init] };
+            // Kept at the top as the window's height changes: `rects`, from the top, stay equal.
+            hold.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinYMargin);
+            view.addSubview(&hold);
+            holds.push(hold);
+        }
+        for (n, hold) in holds.iter().enumerate() {
+            // AppKit asks again only when a view hides or shows, not when it moves.
+            hold.setHidden(true);
+            if let Some(rect) = rects.get(n) {
+                hold.setFrame(frame_in(view, *rect));
+                hold.setHidden(false);
+            }
+        }
+    });
 }
 
-/// Where the title bar's own controls are now: `[x, y, w, h]`, points from the view's top-left.
-pub fn set_held_titlebar(rect: [f64; 4]) {
-    if let Ok(mut held) = HELD_TITLEBAR.lock() {
-        *held = rect;
+/// The parts of the title bar AppKit moves the window by, as last given to the window server:
+/// `[x, y, w, h]`, points from the view's top-left. For tests. None: this macOS does not say.
+///
+/// # Safety
+/// `ns_view` must point to a live `NSView`, on the main thread.
+pub unsafe fn drag_region(ns_view: *mut c_void) -> Option<Vec<[f64; 4]>> {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    let window = view.window()?;
+    let says: bool = unsafe { msg_send![&*window, respondsToSelector: sel!(_lastDragRegionDataDescription)] };
+    if !says {
+        return None;
     }
+    // A line a rect: `{{0, 268}, {80, 9}}`, from the bottom-left.
+    let said: Option<Retained<NSString>> = unsafe { msg_send![&*window, _lastDragRegionDataDescription] };
+    let height = view.bounds().size.height;
+    let rect = |line: &str| {
+        let NSRect { origin, size } = NSRectFromString(&NSString::from_str(line.trim()));
+        [origin.x, height - origin.y - size.height, size.width, size.height]
+    };
+    Some(said?.to_string().lines().filter(|line| line.trim().starts_with("{{")).map(rect).collect())
 }
 
 /// Presses the window's zoom as its green button does (`performZoom:`). True if `zoom_asks`

@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
 
 use gpui::{
     AnyElement, App, Bounds, Context, MouseButton, SharedString, UniformListScrollHandle, Window, div, img, point,
@@ -116,17 +117,25 @@ impl Press {
 }
 
 /// A pinned app as drawn: as the settings name it, where it is installed, and its icon.
+#[derive(Clone)]
 struct Pinned {
     app: String,
     path: Option<PathBuf>,
     icon: Option<Arc<gpui::Image>>,
+    /// Looked for: until then no path does not mean it is missing.
+    read: bool,
 }
 
 impl Pinned {
+    fn unread(app: &str) -> Pinned {
+        Pinned { app: app.into(), path: None, icon: None, read: false }
+    }
+
+    /// Slow (macOS's icon service): not for the main thread. Its AppKit calls are safe off it.
     fn read(app: &str) -> Pinned {
         let path = apps::installed(app);
         let png = path.as_ref().and_then(|path| icon::png_of_app(path, 2 * APP_ICON as u8));
-        Pinned { app: app.into(), path, icon: png.map(crate::collect::png_image) }
+        Pinned { app: app.into(), path, icon: png.map(crate::collect::png_image), read: true }
     }
 
     /// `Slack`, also when named by its bundle id.
@@ -136,11 +145,56 @@ impl Pinned {
     }
 
     fn says(&self) -> SharedString {
-        if self.path.is_some() {
+        if !self.read {
+            self.name().into()
+        } else if self.path.is_some() {
             format!("{} · right-click for its layout", self.name()).into()
         } else {
             format!("{}: not found on this Mac. Click to unpin", self.app).into()
         }
+    }
+}
+
+/// The last read of the pinned apps, on a thread of its own. A new one drops the one before.
+#[derive(Default)]
+struct PinRead(Option<Receiver<Vec<Pinned>>>);
+
+impl PinRead {
+    fn start(&mut self, named: Vec<String>, read: impl Fn(&str) -> Pinned + Send + 'static) {
+        let (done, reads) = channel();
+        self.0 = Some(reads);
+        std::thread::spawn(move || {
+            if done.send(named.iter().map(|app| read(app)).collect()).is_ok() {
+                ottospace_mac::wake::post();
+            }
+        });
+    }
+
+    fn running(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// What it read, once done; dropped if the pins are no longer `named`.
+    fn take(&mut self, named: &[String]) -> Option<Vec<Pinned>> {
+        let apps = self.0.as_ref()?.try_recv().ok()?;
+        self.0 = None;
+        apps.iter().map(|app| &app.app).eq(named).then_some(apps)
+    }
+}
+
+/// The pins to show until they are read: those of `had` that were found, the rest unread (a missing
+/// one may be installed since).
+fn until_read(had: &[Pinned], named: &[String]) -> Vec<Pinned> {
+    let found = |app: &String| had.iter().find(|pin| pin.app == *app && pin.path.is_some()).cloned();
+    named.iter().map(|app| found(app).unwrap_or_else(|| Pinned::unread(app))).collect()
+}
+
+/// Whether a press that waited is still carried out: not on an app now found missing (a click would
+/// unpin it before the rail says so), nor a menu once the rail is in (it would come out again).
+fn still_meant(press: Press, apps: &[Pinned], out: bool) -> bool {
+    match press {
+        Press::App(at) => apps.get(at).is_some_and(|app| app.path.is_some()),
+        _ => out,
     }
 }
 
@@ -191,6 +245,9 @@ pub(crate) struct SideRail {
     beside: bool,
     /// The pinned apps, read as the rail comes out.
     apps: Vec<Pinned>,
+    pin_read: PinRead,
+    /// A press on one not read yet: carried out once it is, unless another press came.
+    waits: Option<Press>,
     /// It was out at the last tick.
     was_out: bool,
     /// The cell under the pointer.
@@ -248,6 +305,7 @@ impl Workspace {
             let rail = &mut self.side_rail;
             (rail.held, rail.released, rail.moves, rail.hovered, rail.share) = (None, None, false, None, 0.);
             rail.pressed.clear();
+            rail.waits = None;
             rail.chosen.clear();
             rail.surge = None;
         }
@@ -261,6 +319,7 @@ impl Workspace {
             self.side_rail_press(press, window, cx);
         }
         for Chosen { app, path, pin } in std::mem::take(&mut self.side_rail.chosen) {
+            self.side_rail.waits = None;
             if pin {
                 // By its name, unless that is not found again (`Editor .app`): then by its bundle id.
                 let pinned = self.side_rail.apps.iter().any(|pin| pin.app == app);
@@ -291,21 +350,43 @@ impl Workspace {
     }
 
     /// The pinned apps with their icons: read as the rail comes out (an app may be installed since), or
-    /// as the settings change while it is.
+    /// as the settings change while it is. Shown at once with what is known.
     fn side_rail_apps_seen(&mut self, cx: &mut Context<Self>) {
         let out = self.model.side_rail().is_some_and(|rail| rail.out);
         let came = out && !self.side_rail.was_out;
         self.side_rail.was_out = out;
         let named = self.model.side_rail_apps();
+        if let Some(apps) = self.side_rail.pin_read.take(named) {
+            self.side_rail.apps = apps;
+            let waited = self.side_rail.waits.take().filter(|press| still_meant(*press, &self.side_rail.apps, out));
+            self.side_rail.pressed.extend(waited);
+            self.side_rail.drawn.clear();
+            cx.notify();
+        }
         let other = !self.side_rail.apps.iter().map(|app| &app.app).eq(named);
         if came || out && other {
-            self.side_rail.apps = named.iter().map(|app| Pinned::read(app)).collect();
+            if other {
+                // Its place in the list may be another app's now.
+                self.side_rail.waits = None;
+            }
+            self.side_rail.apps = until_read(&self.side_rail.apps, named);
+            // Out again during a slow read of the same pins: that one will do, not a thread each time.
+            if other || !self.side_rail.pin_read.running() {
+                self.side_rail.pin_read.start(named.to_vec(), Pinned::read);
+            }
             self.side_rail.drawn.clear();
             cx.notify();
         }
     }
 
     fn side_rail_press(&mut self, press: Press, window: &Window, cx: &mut Context<Self>) {
+        self.side_rail.waits = None;
+        if let Press::App(at) | Press::Menu(at) = press
+            && self.side_rail.apps.get(at).is_some_and(|app| !app.read)
+        {
+            self.side_rail.waits = Some(press);
+            return;
+        }
         match press {
             Press::App(at) => {
                 // As drawn: the settings may name others by now.
@@ -676,9 +757,11 @@ impl Workspace {
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, window, cx| this.city_release(window, cx)))
             .on_mouse_up(MouseButton::Middle, cx.listener(|this, _, window, cx| this.city_release(window, cx)))
             .on_mouse_up_out(MouseButton::Middle, cx.listener(|this, _, window, cx| this.city_release(window, cx)));
-        let Some((dir, files)): Option<(String, Rc<[File]>)> =
-            self.city_for(At::Rail).map(|city| (city.dir.to_string(), Rc::from(city.changes)))
-        else {
+        let Some((dir, files)): Option<(String, Rc<[File]>)> = self.city_for(At::Rail).map(|city| {
+            // The change's own: its city may not light them (`city_layers`).
+            let files = self.model.city_change(At::Rail).map_or(&[][..], |change| change.files());
+            (city.dir.to_string(), Rc::from(files))
+        }) else {
             let list = self.rail_places_view(theme::BACKGROUND, cx).map(|list| {
                 let says = muted("This workspace has no checkout. Pick one to show here.".into());
                 let column = div().w(px(PLACES)).max_w_full().h_full().flex().flex_col().gap_2().py_4();
@@ -758,6 +841,8 @@ impl Workspace {
             Some(Some(icon)) => img(icon.clone()).size(px(GRID_ICON)).into_any_element(),
             _ => div().size(px(GRID_ICON - 8.)).m(px(4.)).rounded(px(7.)).bg(rgb(theme::SELECTED)).into_any_element(),
         };
+        // No pin to click until it is known which apps are pinned: a bundle id is matched by its path.
+        let known = self.side_rail.apps.iter().all(|pin| pin.read);
         let lit = pin.is_some();
         let mark = svg().path("icons/pin.svg").size(px(12.));
         let mark = mark.text_color(rgb(if lit { theme::PRIMARY } else { theme::MUTED }));
@@ -795,7 +880,7 @@ impl Workspace {
             .child(icon)
             .child(dot)
             .child(name)
-            .child(mark)
+            .children(known.then_some(mark))
             .children(test_run().then(|| self.controls.mark(format!("side-rail:grid-{at}"))))
             .on_click(choose(app.name.clone(), path, false))
     }
@@ -1154,5 +1239,81 @@ impl Workspace {
         if let Some(main) = main {
             self.dispatch(Action::SideRail(Act::Drop { x, y, window: main }), Origin::User, window, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| name.to_string()).collect()
+    }
+
+    fn found(app: &str) -> Pinned {
+        Pinned { path: Some(format!("/Apps/{app}.app").into()), read: true, ..Pinned::unread(app) }
+    }
+
+    /// Asks until the read is done, as the tick does.
+    fn taken(read: &mut PinRead, named: &[String]) -> Option<Vec<Pinned>> {
+        for _ in 0..500 {
+            let apps = read.take(named);
+            if apps.is_some() || read.0.is_none() {
+                return apps;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("never read")
+    }
+
+    #[test]
+    fn a_slow_icon_read_holds_no_caller() {
+        // The read ends only when told to: a caller that waited for it would never get here.
+        let (go, held) = channel::<()>();
+        let (mut read, pins) = (PinRead::default(), names(&["Mail"]));
+        read.start(pins.clone(), move |app| {
+            held.recv().ok();
+            found(app)
+        });
+        assert!(read.take(&pins).is_none(), "not read yet");
+        go.send(()).unwrap();
+        let apps = taken(&mut read, &pins).expect("read");
+        assert_eq!(apps[0].path.as_deref(), Some(Path::new("/Apps/Mail.app")));
+    }
+
+    #[test]
+    fn a_late_read_of_old_pins_is_dropped() {
+        let (mut read, old, new) = (PinRead::default(), names(&["Mail"]), names(&["Notes"]));
+        // The pins changed with no new read (the rail is in).
+        read.start(old.clone(), found);
+        assert!(taken(&mut read, &new).is_none());
+        // And with one: the old one, done last, reaches nobody.
+        let (go, held) = channel::<()>();
+        read.start(old, move |app| {
+            held.recv().ok();
+            found(app)
+        });
+        read.start(new.clone(), found);
+        go.send(()).unwrap();
+        assert_eq!(taken(&mut read, &new).expect("read")[0].app, "Notes");
+    }
+
+    #[test]
+    fn until_read_a_found_app_keeps_its_place_and_a_missing_one_is_not_said_missing() {
+        let missing = Pinned { read: true, ..Pinned::unread("Gone") };
+        assert!(missing.says().contains("not found"));
+        let apps = until_read(&[found("Mail"), missing], &names(&["Gone", "New", "Mail"]));
+        assert_eq!(apps.iter().map(|app| app.read).collect::<Vec<_>>(), [false, false, true]);
+        assert_eq!((apps[0].says().as_ref(), apps[2].app.as_str()), ("Gone", "Mail"));
+    }
+
+    #[test]
+    fn a_press_that_waited_unpins_nothing_and_opens_no_menu_with_the_rail_in() {
+        let apps = [found("Mail"), Pinned { read: true, ..Pinned::unread("Gone") }];
+        assert!(still_meant(Press::App(0), &apps, false), "clicked, then the pointer left");
+        assert!(!still_meant(Press::App(1), &apps, true));
+        assert!(still_meant(Press::Menu(0), &apps, true));
+        assert!(!still_meant(Press::Menu(0), &apps, false));
     }
 }

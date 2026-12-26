@@ -160,7 +160,7 @@ impl Model {
         if at == self.active { self.layout.as_ref() } else { self.tabs.get(at)?.layout.as_ref() }
     }
 
-    /// The panes the window shows: the tab on show's.
+    /// The panes of the tab on show. In zen the window draws one of them (`drawn_panes`).
     pub fn shown_panes(&self) -> Vec<super::PaneId> {
         self.layout.as_ref().map(super::Node::leaves).unwrap_or_default()
     }

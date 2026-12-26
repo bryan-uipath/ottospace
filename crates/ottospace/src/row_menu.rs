@@ -76,7 +76,7 @@ impl Workspace {
                 return Some(format!("machine-more:{at}"));
             }
             MenuOf::Host(id) => {
-                let at = self.model.hosts.all().position(|h| h.id == *id)?;
+                let at = self.model.host_rows().iter().position(|h| h == id)?;
                 return Some(format!("host-more:{at}"));
             }
             MenuOf::Row(row @ (ListRow::ProjectEntry(_) | ListRow::ProjectFile(_))) => {

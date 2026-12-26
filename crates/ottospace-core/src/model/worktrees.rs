@@ -84,7 +84,7 @@ pub struct WorktreeChoice {
 /// What ↵ asks for with the box's choice on: the worktree of the repository at `repo` on
 /// `branch`, inside `root`.
 pub(crate) struct NewWorktree {
-    repo: String,
+    pub(super) repo: String,
     branch: String,
     root: String,
     /// Picked `branch` (`branch_pair`); the next pairs if git refuses it.

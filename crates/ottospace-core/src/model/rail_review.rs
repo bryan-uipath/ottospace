@@ -508,6 +508,19 @@ mod tests {
         m
     }
 
+    #[test]
+    fn a_city_that_does_not_show_the_change_leaves_its_files_listed() {
+        let mut m = reading();
+        let lines = m.rail_lines().len();
+        let layers = m.city_layers.picked(crate::city_layers::Pick::Changes);
+        m.update(Action::CityLayers { layers }.sent_by(Origin::User));
+        assert!(m.city_at(At::Rail).is_some_and(|city| city.changes.is_empty()));
+        let files = m.city_change(At::Rail).unwrap().files();
+        assert_eq!((files.len(), m.rail_lines().len()), (4, lines));
+        open(&mut m, "z.md");
+        assert_eq!(m.rail_diff().map(|(path, _)| path), Some("z.md"));
+    }
+
     fn step(m: &mut Model, step: Step) -> Vec<Effect> {
         m.update(Action::SideRail(Act::Review(step)).sent_by(Origin::User))
     }

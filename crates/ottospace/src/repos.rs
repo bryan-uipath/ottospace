@@ -82,6 +82,21 @@ pub fn head_log(checkout: &Path) -> Option<u64> {
     }
 }
 
+/// Each checkout's `head_log`, for a background thread: a stat waits as long as the disk does.
+pub(crate) fn head_logs(checkouts: Vec<String>) -> Vec<(String, u64)> {
+    let logs = checkouts.into_iter().filter_map(|path| head_log(Path::new(&path)).map(|log| (path, log))).collect();
+    slow_disk_stand_in();
+    logs
+}
+
+/// A test run's slow disk: a read ends only once the file `OTTOSPACE_HEADS_HOLD` names is gone.
+fn slow_disk_stand_in() {
+    let hold = std::env::var_os("OTTOSPACE_E2E").and_then(|_| std::env::var_os("OTTOSPACE_HEADS_HOLD"));
+    while hold.as_ref().is_some_and(|hold| Path::new(hold).exists()) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// A checkout's index as last written (its time and size, mixed): staging moves it, the file not.
 pub fn index_stamp(checkout: &Path) -> Option<u64> {
     stamp(fs::metadata(git_dir(checkout)?.join("index")).ok()?)

@@ -1,33 +1,35 @@
 # Projects: a made-up notes folder of three project folders, two lone notes, two areas and two resources. Titles come
-# from each note's first heading, else the name; the rail's Projects cell opens the list.
+# from the first heading of a README, an index or a lone note, else the name; the rail's Projects cell opens the list.
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"Retry drops the last edit #offline-sync"}
 {"cmd":"task_new","line":"Sync again on wake #offline-sync"}
 {"cmd":"task_new","line":"Pick the launch date #launch-docs-site"}
 {"cmd":"task_set_state","id":1,"state":"needs_you"}
 {"cmd":"task_set_state","id":2,"state":"running"}
-# Written last, so its project is the most recent: the rows' order is then the same each time.
-{"settle":1100}
 {"write":"home/notes/projects/offline-sync/ai/summary.md","text":"# Summary\n\nEdits are kept while offline. Open: the retry drops the last one.\n"}
 {"settle":300}
 {"cmd":"section","section":"projects"}
 {"until":"projects_bar.rows","len":11}
 {"settle":300}
 {"shot":"list"}
-# The last row dragged to the top: placed, above a thin line. Then a click unfolds one with open
+# The hover: the whole title and the path.
+{"hover":{"rect":"projects_bar.rows.1.row"}}
+{"settle":1200}
+{"shot":"hover"}
+# The last row dragged to the top: placed, with a pin. Then a click unfolds one with open
 # tasks to its files, its folder `ai` in it too, and a file opens read-only.
 {"drag":{"rect":"projects_bar.rows.4.row"},"at":[0.5,0.5],"by":[0,-140]}
 {"until":"projects_bar.rows.0.placed","is":true}
 {"settle":300}
 {"shot":"placed"}
-{"click":"projects-row:1"}
+{"click":"projects-row:4"}
 {"settle":800}
-{"click":"project-file:3"}
+{"click":"project-file:6"}
 {"settle":800}
 {"click":"project-group:resources"}
 {"settle":300}
 {"shot":"unfolded"}
-{"click":"project-file:6"}
+{"click":"project-file:9"}
 {"settle":500}
 {"shot":"opened"}
 # A heading folds, as Routines' do (the row chosen closed the list).
@@ -47,9 +49,9 @@
 # Its row's +: ⌘N with the project picked. With no repository, the task works in its notes folder.
 {"section":"projects"}
 {"settle":500}
-{"click":"projects-row:1"}
+{"click":"projects-row:4"}
 {"settle":300}
-{"click":"project-new:1"}
+{"click":"project-new:4"}
 {"settle":800}
 {"shot":"notes-folder"}
 # ⌘⇧I: a page for an idea beside the terminal, typed into at once; the Ideas heading lists it.

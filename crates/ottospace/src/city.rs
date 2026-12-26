@@ -615,6 +615,8 @@ struct Key {
     lit: Vec<(String, u32)>,
     size: (u32, u32),
     glass: bool,
+    /// How much shows of the files its change leaves alone (`city_layers`).
+    rest: ottospace_core::city_layers::Rest,
     synthwave: bool,
     /// How far through its rise, in thousandths: 1000 standing.
     rise: u16,
@@ -701,6 +703,19 @@ impl Changes {
         let path = id.strip_suffix('/').unwrap_or(id);
         let i = self.files.binary_search_by(|f| f.path.as_str().cmp(path)).ok()?;
         self.files.get(i)
+    }
+
+    /// A file under folder `id` changed, or was moved out of it.
+    fn within(&self, id: &str) -> bool {
+        let folder = format!("{}/", id.trim_end_matches('/'));
+        let i = self.files.partition_point(|f| f.path.as_str() < folder.as_str());
+        self.files.get(i).is_some_and(|f| f.path.starts_with(&folder))
+            || self.files.iter().any(|f| f.from.as_ref().is_some_and(|from| from.starts_with(&folder)))
+    }
+
+    /// How much of itself folder `id` keeps, its plinth and its name: whole with no change, or one in it.
+    pub(crate) fn kept(&self, id: &str, rest: ottospace_core::city_layers::Rest) -> f32 {
+        if self.is_empty() || self.within(id) { 1. } else { rest.folder() }
     }
 
     fn is_empty(&self) -> bool {
@@ -1616,7 +1631,7 @@ fn make(
     let boxes = boxes.unwrap_or_else(|| {
         scene.tints = tints.clone();
         scene.caps = if key.kinds { city_kinds::caps(plan, &scene.blocks) } else { Vec::new() };
-        Arc::new(Boxes::for_city(&scene, key.glass, plan, &key.changes, &layout.blocks, key.dots))
+        Arc::new(Boxes::for_city(&scene, (key.glass, key.rest), plan, &key.changes, &layout.blocks, key.dots))
     });
     let tree = tree.unwrap_or_else(|| {
         let tree = lod::Tree::new(plan, &layout.blocks).with_files(plan, &layout.blocks, &key.changes.files);
@@ -1651,9 +1666,9 @@ fn make(
         Some(scene::Open { block, lines: lines.0.clone(), height: 100. * h as f32 / key.scale as f32 })
     });
     scene.open = open;
-    let wall = scene.fit.and_then(|fit| ottospace_core::ranges::Wall::of(&fit, &key.view(), w as f32 / h as f32));
-    let ranged = key.ranges.as_ref().zip(wall);
-    scene.ranges = ranged.map(|(of, wall)| (of.0.clone(), ottospace_core::ranges::Wall { mark: of.1, ..wall }));
+    let ranged = key.ranges.as_ref().zip(scene.fit);
+    scene.ranges =
+        ranged.map(|(of, fit)| (of.0.clone(), ottospace_core::ranges::Ring::of(&fit, w as f32 / h as f32, of.1)));
     scene.rows_room = ROWS_ROOM * key.scale as f32 / (100. * h as f32);
     // Leave room for the lower row, its cone and a shell call's drop even in a short split.
     let (share, least, most) = RISES;
@@ -1735,6 +1750,9 @@ fn make(
             let dim = if on_top && city_walls::hidden(&scene, s) { DIMMED } else { 1. };
             // Rising, only plinths' names, which appear with their districts (delay 0).
             let dim = dim * scene::appeared(f32::from(key.rise) / 1000., 0.);
+            // A folder none of whose files changed: its name as faint as its plinth.
+            let folder = plan.places.get(s.place).filter(|place| place.group);
+            let dim = dim * folder.map_or(1., |place| key.changes.kept(&place.id, key.rest));
             let colour = [colour[0], colour[1], colour[2], colour[3] * dim];
             let backing = on_top.then(|| rgba(theme::BACKGROUND, 0.78 * dim));
             Some(Label { text: name(s.place)?, origin, across, up, em, colour, on_top, backing })
@@ -1984,13 +2002,26 @@ impl Drawn {
             "lower": made.map(|made| f32::from_bits(made.key.lower)),
             "folder_colors": made.map(|made| made.key.folders.len()),
             "kinds": made.filter(|made| made.key.kinds).map(kinds),
-            // The commits behind it: the front row's bars, those that touched the change and how much they show; the one under the pointer.
-            "ranges": made.and_then(|made| made.scene.ranges.as_ref()).map(|(ranges, wall)| serde_json::json!({
+            // The commits behind it: the front row's bars, those that touched the change; the one under the pointer.
+            "ranges": made.and_then(|made| made.scene.ranges.as_ref()).map(|(ranges, ring)| serde_json::json!({
                 "bars": ranges.lines.len(),
                 "commits": ranges.lines.iter().map(|bar| bar.commits).sum::<u32>(),
                 "related": ranges.lines.iter().map(|bar| bar.related).sum::<u32>(),
-                "shown": wall.shown,
                 "hovered": place.and_then(|place| place.bar),
+                // Where to point for one of the front row: the newest in the picture with nothing before it.
+                "bar": made.and_then(|made| {
+                    let camera = made.scene.camera?;
+                    let mut all = (0..ranges.lines.len()).rev().flat_map(|i| (0..ottospace_core::ranges::TURNS).map(move |turn| (turn, i)));
+                    let (px, py) = all.find_map(|(turn, i)| {
+                        let along = (i as f32 + 0.5) / ranges.lines.len() as f32;
+                        let at = camera.project(ring.point(turn, along, ranges.lines[i].height / 2., ring.radius))?;
+                        let inside = (0. ..1.).contains(&at.0) && (0. ..1.).contains(&at.1);
+                        let stood = Some(ottospace_core::ranges::Stood { turn, at: ottospace_core::ranges::At::Lines(i) });
+                        let seen = ring.bar(ranges, &camera, at.0, at.1) == stood;
+                        (inside && seen && made.scene.hit(at.0, at.1).is_none()).then_some(at)
+                    })?;
+                    Some([x + px * w, y + py * h])
+                }),
             })),
             "roof": place.zip(made).and_then(|(place, made)| roof::state(place, made)),
             "goto": place.filter(|place| place.goto_lit > 0).map(|place| {
@@ -2551,6 +2582,7 @@ impl Workspace {
         };
         // A city pane has no hints over it: its city in the middle, not low under them.
         let centred = at == At::Rail || self.model.dedicated_city(at);
+        let rest = self.model.city_layers.rest;
         let picture = canvas(
             move |floor_bounds, window, cx| {
                 if easing || glows {
@@ -2667,6 +2699,7 @@ impl Workspace {
                     room: room.map(f32::to_bits),
                     folders: crate::config::live().city_folder_colors.clone().unwrap_or_default().into_iter().collect(),
                     glass: !crate::config::live().developer.city_opaque,
+                    rest,
                     // Lights in the dark: none by day.
                     synthwave: crate::config::live().city_synthwave.unwrap_or(true) && !crate::look::theme().is_light(),
                     moving,
@@ -6042,6 +6075,7 @@ mod tests {
             lit: Vec::new(),
             size: (10, 10),
             glass: true,
+            rest: Default::default(),
             synthwave: false,
             rise: 1000,
             view: [yaw, 0, 0, 0, 0, 0, 0],
@@ -6158,6 +6192,7 @@ mod tests {
             lit: Vec::new(),
             size: (w, h),
             glass: true,
+            rest: Default::default(),
             synthwave: false,
             rise: 1000,
             view: [0; 7],
@@ -6353,6 +6388,7 @@ mod tests {
             lit: Vec::new(),
             size: (400, 250),
             glass: true,
+            rest: Default::default(),
             synthwave: false,
             rise: 1000,
             view: {
@@ -6403,6 +6439,7 @@ mod tests {
             lit: Vec::new(),
             size: (1600, 1000),
             glass: true,
+            rest: Default::default(),
             synthwave: false,
             rise: 1000,
             view: [0; 7],

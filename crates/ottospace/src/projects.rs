@@ -4,7 +4,7 @@
 //! followed, nor more read than the core's limits.
 //! What is listed, under which heading and in which order, is the core's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::UNIX_EPOCH;
 
 use gpui::{
-    AnyElement, AnyView, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*, px,
+    AnyElement, AnyView, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*, px, svg,
 };
 use ottospace_core::list::ListRow;
 use ottospace_core::marks::MarkInput;
@@ -270,7 +270,7 @@ impl Workspace {
                 .pl(px(UNDER))
                 .child(div().flex_none().w(px(10.)))
                 .child(icon)
-                .child(cut_text(link.label().to_string()).text_color(rgb(theme::MUTED)).flex_1())
+                .child(cut_text(link.label().to_string()).flex_1())
                 .child(row_meta("↗"))
                 .when(gone, |row| row.opacity(0.5))
                 .child(this.controls.mark(format!("project-link:{listed}")))
@@ -302,7 +302,7 @@ impl Workspace {
         tops.position(|p| p.path == *path).map(|at| format!("projects-row:{at}"))
     }
 
-    /// Notes folder…: the system's folder picker, then a question if the folder lacks any of `FOLDERS`.
+    /// Change notes folder…: the system's folder picker, then a question if the folder lacks any of `FOLDERS`.
     pub(crate) fn pick_notes(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.pick_folder("Use", window, cx, |this, dir, window, cx| {
             let lacks: Vec<&str> = FOLDERS.into_iter().filter(|name| !dir.join(name).is_dir()).collect();
@@ -324,7 +324,7 @@ impl Workspace {
     /// `notes_dir` in the settings set to `dir`, once it has its `FOLDERS`: one that cannot leaves the notes
     /// as they were. The section reads it at the next tick.
     fn use_notes(&mut self, dir: &Path, window: &Window, cx: &mut Context<Self>) {
-        let named = dir.to_str().map(|dir| crate::routines::short(dir, &config::user_home()));
+        let named = dir.to_str().map(|dir| tilde(dir));
         match (set_up(dir, false), named) {
             (Err(why), _) => self.error = Some(why),
             (_, None) => self.error = Some("notes: the folder's name is not text".into()),
@@ -435,12 +435,8 @@ impl Workspace {
             let drawn = |path: &str| carried.as_ref().is_none_or(|(c, _)| c != path);
             let others: Vec<&str> = projects.iter().map(|p| p.path.as_str()).filter(|path| drawn(path)).collect();
             let before = here.map(|(_, to)| others.get(*to).map(|path| path.to_string()));
-            let placed = projects.iter().filter(|p| self.model.projects.placed.contains(&p.path)).count();
             let mut rows: Vec<AnyElement> = Vec::new();
-            for (place, project) in projects.iter().enumerate() {
-                if place == placed && placed > 0 {
-                    rows.push(div().mx_2().h(px(1.)).flex_none().bg(rgb(theme::BORDER)).into_any_element());
-                }
+            for project in projects {
                 if drawn(&project.path) {
                     let bar = before.as_ref() == Some(&Some(project.path.clone()));
                     rows.push(self.project_row(project, &counts[at], at, listed, bar, cx));
@@ -510,7 +506,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let project = project.clone();
-        let (needs, tasks, open) = (counts.needs_you, counts.tasks, counts.open);
+        let (needs, tasks, open, pinned) = (counts.needs_you, counts.tasks, counts.open, counts.placed);
         // An idea or a resource has no tasks and no place of its own.
         let (idea, page) = (!counts.group.holds_tasks(), counts.group == Group::Ideas);
         let unfolds = unfolds(counts);
@@ -553,11 +549,12 @@ impl Workspace {
             let hovered = hovered.top_0().bottom_0().items_center().children((!idea).then_some(add)).child(dots);
             let mut tip = vec![project.title.clone()];
             tip.extend(project.front.priority.map(|priority| format!("priority {priority}")));
+            tip.extend(pinned.then(|| "pinned".into()));
             tip.extend(project.front.due.map(|due| format!("due {}", note_front::due_day(due))));
             tip.extend(
                 (!project.front.unread.is_empty()).then(|| format!("cannot read {}", project.front.unread.join(", "))),
             );
-            let tip = SharedString::from(tip.join(" · "));
+            let tip = SharedString::from(format!("{}\n{}", tip.join(" · "), hover_path(&project.path)));
             let icon = match &project.front.icon {
                 Some(icon) => div().flex_none().w(px(14.)).text_xs().child(icon.clone()).into_any_element(),
                 None => kind_icon(&project.path, !project.alone(), open).into_any_element(),
@@ -574,6 +571,11 @@ impl Workspace {
                 .child(fold)
                 .child(icon)
                 .child(cut_text(project.title.clone()).flex_1())
+                .children(pinned.then(|| {
+                    // Dragged into place by the user: it stays above the rest.
+                    let pin = svg().path("icons/pin.svg").size(px(10.)).flex_none().text_color(rgb(theme::MUTED));
+                    pin.group_hover("project-row", |s| s.invisible())
+                }))
                 .children(priority.map(|p| row_meta(format!("P{p}")).group_hover("project-row", |s| s.invisible())))
                 .children(near.map(|near| near.group_hover("project-row", |s| s.invisible())))
                 .children(meta.map(|meta| meta.group_hover("project-row", |s| s.invisible())))
@@ -601,7 +603,7 @@ impl Workspace {
             let path = path.clone();
             let name = SharedString::from(path.rsplit('/').next().unwrap_or_default().to_string());
             let open = this.model.projects.open.contains(&path);
-            let tip = name.clone();
+            let tip = SharedString::from(hover_path(&path));
             let fold = div().flex_none().w(px(10.)).flex().items_center();
             let fold = fold.children(folder.then(|| ui::fold_mark(open).text_color(rgb(theme::MUTED))));
             let selected = this.model.list == Some(listed);
@@ -618,7 +620,7 @@ impl Workspace {
                     true => explorer_pane::icon_svg("icons/robot.svg"),
                     false => kind_icon(&path, folder, open),
                 })
-                .child(cut_text(name).text_color(rgb(theme::MUTED)).flex_1())
+                .child(cut_text(name).flex_1())
                 .child(hovered)
                 .on_mouse_down(
                     gpui::MouseButton::Right,
@@ -672,6 +674,16 @@ impl Workspace {
         let folded: Vec<Group> = folded.collect();
         serde_json::json!({ "on": on, "folded": folded, "trouble": self.projects.trouble.is_some(), "rows": rows })
     }
+}
+
+/// `~/notes/projects/sync`.
+fn tilde(path: &str) -> String {
+    ottospace_core::talk::tilde(path, Some(&config::user_home()))
+}
+
+/// A path in a hover: a long one keeps its start and its end.
+fn hover_path(path: &str) -> String {
+    ottospace_core::changes::short_path(&tilde(path), 100)
 }
 
 /// Whether a row unfolds, as `Model::project_unfolds`, by its counts: asked for every row each frame.
@@ -847,16 +859,16 @@ fn project(path: &Path, any: bool) -> Option<Project> {
     if name.starts_with('.') || meta.file_type().is_symlink() {
         return None;
     }
-    let (note, modified) = if meta.is_dir() {
+    let (note, modified, titled) = if meta.is_dir() {
         let files = markdown_in(path, MAX_ENTRIES);
         let at = projects::note_of(&files);
+        let titled = at.is_some_and(|at| projects::titles_folder(&files[at].0));
         let note = at.map(|at| path.join(&files[at].0));
-        // Any note in it counts: a log written each day beside an old README.
-        (note, files.iter().map(|(_, at)| *at).fold(ms(&meta), u64::max))
+        (note, changed_in(path).max(ms(&meta)), titled)
     } else if meta.is_file()
         && (projects::md_stem(&name).is_some() || (any && ottospace_core::explorer::listable(&name)))
     {
-        (Some(path.to_path_buf()), ms(&meta))
+        (Some(path.to_path_buf()), ms(&meta), true)
     } else {
         return None;
     };
@@ -867,13 +879,14 @@ fn project(path: &Path, any: bool) -> Option<Project> {
         crate::collect::open_plain(note)?.0.take(MAX_NOTE_BYTES).read_to_end(&mut text).ok()?;
         Some(String::from_utf8_lossy(&text).into_owned())
     });
+    let stem = projects::md_stem(&name).filter(|_| !meta.is_dir()).unwrap_or(&name);
     // A resource's is its own: it says nothing of a project.
     let front = text.as_deref().filter(|_| !any).map(note_front::read).unwrap_or_default();
     let front = note.as_deref().and_then(Path::parent).map_or(Front::default(), |dir| placed(front, dir));
     Some(Project {
         front,
         path: path.to_string_lossy().into_owned(),
-        title: projects::title_of(text.as_deref(), &name),
+        title: projects::title_of(text.as_deref().filter(|_| titled), stem),
         note: note.map(|note| note.to_string_lossy().into_owned()),
         modified,
     })
@@ -919,6 +932,26 @@ fn markdown_in(dir: &Path, most: usize) -> Vec<(String, u64)> {
     entries.flatten().take(most).filter_map(file).collect()
 }
 
+/// When anything in the folder last changed, e.g. a log beside an old README or an agent's page in `ai/`: of its
+/// first `MAX_ENTRIES` entries, the nearest its top first. Links and hidden names are left out.
+fn changed_in(dir: &Path) -> u64 {
+    let (mut dirs, mut left, mut last) = (VecDeque::from([dir.to_path_buf()]), MAX_ENTRIES, 0);
+    while let Some(dir) = dirs.pop_front() {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten().take(left) {
+            left -= 1;
+            let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue };
+            if meta.is_symlink() || entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            last = last.max(ms(&meta));
+            if meta.is_dir() {
+                dirs.push_back(entry.path());
+            }
+        }
+    }
+    last
+}
+
 /// When it last changed, ms since 1970 (0 if unknown).
 fn ms(meta: &fs::Metadata) -> u64 {
     let since = meta.modified().ok().and_then(|at| at.duration_since(UNIX_EPOCH).ok());
@@ -937,9 +970,11 @@ mod tests {
         fs::create_dir_all(dir.join("offline-sync")).unwrap();
         fs::write(dir.join("offline-sync/README.md"), "---\nk: v\n---\n# Offline sync\n").unwrap();
         fs::write(dir.join("offline-sync/spike.md"), "# Not the note").unwrap();
-        // A note beside it changed last (2040): the project was.
+        // A file in a folder of it changed last (2040): the project was.
         let last = UNIX_EPOCH + std::time::Duration::from_secs(2_208_988_800);
-        fs::File::options().write(true).open(dir.join("offline-sync/spike.md")).unwrap().set_modified(last).unwrap();
+        fs::create_dir_all(dir.join("offline-sync/ai")).unwrap();
+        let summary = fs::File::create(dir.join("offline-sync/ai/summary.txt")).unwrap();
+        summary.set_modified(last).unwrap();
         fs::create_dir_all(dir.join("hiring-loop")).unwrap();
         fs::write(dir.join("launch-docs.md"), "notes, no heading").unwrap();
         fs::write(dir.join("mock.png"), "").unwrap();
@@ -959,6 +994,12 @@ mod tests {
         assert!(listed.iter().all(|p| p.modified > 0));
         assert_eq!(listed[2].modified, 2_208_988_800_000);
         assert_eq!(read(&dir.join("none"), false), []);
+        // Its newest note is no title of a folder with no README, which goes by its whole name.
+        fs::create_dir_all(dir.join("release.md")).unwrap();
+        fs::write(dir.join("release.md/log.md"), "# Latest log").unwrap();
+        let release = project(&dir.join("release.md"), false).unwrap();
+        assert!(release.title == "release.md" && release.note.is_some_and(|note| note.ends_with("log.md")));
+        fs::remove_dir_all(dir.join("release.md")).unwrap();
         // A resource may be any file: titled by its name.
         let any = read(dir, true);
         assert!(any.iter().any(|p| p.title == "mock.png" && p.alone()) && any.len() == 4);

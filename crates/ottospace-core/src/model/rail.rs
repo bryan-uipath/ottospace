@@ -92,11 +92,14 @@ impl Model {
     /// The drawer is collapsed into its rail: nothing is in its place, neither the transcript, a
     /// conversation, the new-task box nor the inspector.
     pub fn drawer_collapsed(&self) -> bool {
-        // A conversation in its pane, the transcript over the left rail: not in the drawer.
-        let talk = self.talk.as_ref().is_some_and(|talk| talk.open && self.talk_pane(&talk.task).is_none());
-        let listen = self.listen.shown;
         // The inspector in its pane: not in the drawer.
-        !(listen || talk || self.compose.is_some())
+        !(self.drawer_reads() || self.compose.is_some())
+    }
+
+    /// The drawer shows a conversation or the transcript.
+    pub(super) fn drawer_reads(&self) -> bool {
+        // A conversation in its pane, the transcript over the left rail: not in the drawer.
+        self.listen.shown || self.talk.as_ref().is_some_and(|talk| talk.open && self.talk_pane(&talk.task).is_none())
     }
 
     /// The section open from the left rail, if one is: not the transcript.

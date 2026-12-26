@@ -477,7 +477,7 @@ impl Workspace {
                 if !this.applets.designs.loading.get(&pane).is_some_and(|loading| loading.n == n) {
                     return;
                 }
-                if this.model.pane(pane).is_some() && !this.model.shown_panes().contains(&pane) {
+                if this.model.pane(pane).is_some() && !this.model.drawn_panes().contains(&pane) {
                     return this.design_due(pane, n, window, cx);
                 }
                 let late = format!("it did not call otto.ready() in {} seconds", DRAWS.as_secs());

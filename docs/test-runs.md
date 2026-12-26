@@ -48,12 +48,14 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
 - A machine provider in a test run is a stand-in its `settings.json` names by a full path (`workers.providers`):
   one named by a word alone is never found, so none is the user's. `OTTOSPACE_WORKER_LINUX` stands for the Linux
   worker it installs, read only under `OTTOSPACE_E2E`. The state's `machines.hosts` (`providers`: each `name`, its
-  `list` (each `name`, `ready`, its `worker`, `signed_in`: Claude there, `github`: its `gh`, each null not known; no `gh`: null), `reading`, `making`, `unmade`, `why`; `asked`: `connect`, `create`, `delete`, `access` or `remove`; `connecting`, `cloning`, `deleting`, `failed`, `unclonable`: the clones that failed) is null outside a
+  `list` (each `name`, `ready`, its `worker`, `signed_in`: Claude there, `github`: its `gh`, each null not known; no `gh`: null), `reading`, `making`, `unmade`, `why`; `asked`: `connect`, `create`, `delete`, `access` or `remove`; `connecting`, `cloning`, `deleting`, `signing` (whether the open sign-in's code is known, never the code), `failed`, `unclonable`: the clones that failed) is null outside a
   test run: a machine's name is the user's data. No provider's name or commands are in the code: they are settings.
+- `OTTOSPACE_HEADS_HOLD` (a file's path) is a slow disk under the Repos section's read of the `HEAD` logs:
+  a read ends only once that file is gone. Read only under `OTTOSPACE_E2E`.
 - `OTTOSPACE_GH` (a program) stands for `gh` in a test run: a stand-in script with fixture JSON. A test run
   that names none runs no gh, and never the user's. The state's `counts.pr_opens` (test runs only) counts
   the pull requests the user's click opened; a test run opens none. `counts.link_opens` (test runs only) counts the
-  terminal links the user's ⌘-click opened (`Effect::OpenWeb`); a test run opens none, and no URL is in the state.
+  links the user's act opened: a terminal's by ⌘-click, a sign-in's page (`Effect::OpenWeb`); a test run opens none, and no URL is in the state.
   `counts.report_opens` (test runs only) counts the HTML reports the user's ▤ opened (`Effect::OpenReport`); a test run opens none.
   `counts.web_file_picks` (test runs only) counts the file pickers web pages would have opened; a test run shows none.
   `counts.web_menus` (test runs only) counts the browser's menus the user's right-clicks would have opened; a test run shows none.
@@ -140,6 +142,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   seal and of its confetti (`seal.rs`), and `counts.repo_pulse_frames` for a Repos
   dot's commit pulse; `counts.repo_pulses` counts the pulses (none under Reduce Motion);
   `counts.overlay_frames` for a side overlay's slide out of its rail and back (`overlays.rs`);
+  `counts.toast_bar_frames` for a notice's bar running down (none while it waits, none under Reduce Motion);
   `counts.zoom_frames` for zoom-out's zoom both ways (`zoom.rs`);
   `counts.editor_frames` for the editor's caret glide and eased scrolls (`viewer.rs`, `glide`);
   `counts.shimmer_frames` for a working line's sweep (`ui::shimmer`): none at rest;
@@ -336,6 +339,8 @@ By one gate (`control::test_refusal`).
   `row_menu` while it lists them (`notices`), never their words. Null outside a test run: they are the user's.
 - State field `status_bar.limits`: the usage limits drawn (`text`, `machine`: the worker's name drawn first, `bars`: their bars too, `stale`: dimmed, `rect`).
   Null outside a test run: how much of the user's plan is used is theirs.
+- State field `drag_region`: the parts of the title bar AppKit moves the window by (`[x, y, w, h]`), as it last told
+  the window server: no `mouse` or `drag` request goes that way. Null outside a test run.
 - State field `overflow`: each scroll area laid out (not a terminal), also one that fits, and which of its edges
   fade (`top`/`bottom`, the tab row's `left`/`right`). Null outside a test run.
 - State field `terminals[n].styled`: each span on show drawn with a style (`row`, `text`, `fg` with
@@ -406,7 +411,8 @@ By one gate (`control::test_refusal`).
   `caret_glow_rect`, the glow at the edge past which the caret was scrolled (null while it shows);
   `drawn_caret_rect`, where the caret is drawn this frame (on its way it rides over the view,
   within the lines), and `trail_rect`, its trail's span (null with none: at rest, under Reduce
-  Motion). Null outside a test run.
+  Motion). Without the keyboard only `drawn_caret_rect` is given, and only vim's (its outlined block).
+  Null outside a test run.
 - State field `viewers[n].program_rects` (Done, Cancel): the foot's buttons over a file a program waits for
   (`terminal_editor`), drawn. Null outside a test run.
 - State fields `viewers[n].plus_rect` (the gutter's + on the caret's
@@ -464,7 +470,7 @@ By one gate (`control::test_refusal`).
   searches' effects asked for (none once they end, none under Reduce Motion). `view` (its camera: `yaw`, `pitch`, `zoom`, `pan`), `grabbed` (a drag of a
   city's camera is in flight); `counts.city_frames`: frames a camera's reset or glide asked for while easing
   back (none at rest, none under Reduce Motion). Never a path or a name; a task's title is drawn, never in the state.
-  `ranges` (the commits behind it: the front row's `bars`, their `commits`, how many of those touched the change on show, `related`, how much they show at this zoom, `shown`, and the
+  `ranges` (the commits round it: the front row's `bars`, their `commits`, how many of those touched the change on show, `related`, where to point for one of them, `bar`, and the
   bar under the user's pointer, `hovered`, `lines` (the front row's) or `commits` (the back's) and its number; null with none read, or off).
   Null outside a test run and while none is on show. `OTTOSPACE_CITY_NO_GPU` (read only under
   `OTTOSPACE_E2E`) stands for a machine with no GPU: every picture fails, the lattice stays. A

@@ -4,6 +4,7 @@
 
 use ottospace_core::atlas::{self, Atlas};
 use ottospace_core::city_colours::{self, FolderColours};
+use ottospace_core::city_layers::Rest;
 use ottospace_core::city_walls;
 use ottospace_core::scene::{self, Kind, Layout, Scene, View};
 use ottospace_core::theme::{self, Token};
@@ -23,13 +24,25 @@ mod city_text {
 /// The app's `look`, on its dark theme.
 mod look {
     use super::Token;
+    use ottospace_core::review::Status;
+    use ottospace_core::theme::Theme;
     pub struct Rgba {
         pub r: f32,
         pub g: f32,
         pub b: f32,
     }
     pub fn hex(token: Token) -> u32 {
-        ottospace_core::theme::Theme::DARK.hex(token)
+        theme().hex(token)
+    }
+    pub fn theme() -> &'static Theme {
+        &Theme::DARK
+    }
+    /// A changed file's colour, and a colour as the theme shows it: as they are, on the dark one.
+    pub fn change(status: Status) -> u32 {
+        status.colour()
+    }
+    pub fn by_day(hex: u32) -> u32 {
+        hex
     }
     pub fn rgb(hex: u32) -> Rgba {
         let c = |shift: u32| (hex >> shift & 0xff) as f32 / 255.;
@@ -50,6 +63,11 @@ mod city {
         pub fn file(&self, id: &str) -> Option<&File> {
             let path = id.strip_suffix('/').unwrap_or(id);
             self.0.iter().find(|f| f.path == path)
+        }
+
+        /// No change here: every folder whole.
+        pub fn kept(&self, _: &str, _: ottospace_core::city_layers::Rest) -> f32 {
+            1.
         }
     }
 }
@@ -240,7 +258,7 @@ impl City {
         let mut scene = layout.scene(&View::default());
         scene.tints = city_colours::tints(&self.plan, &layout.blocks, &FolderColours::built_in());
         scene.caps = city_kinds::caps(&self.plan, &scene.blocks);
-        let boxes = Boxes::for_city(&scene, true, &self.plan, &Default::default(), &layout.blocks, true);
+        let boxes = Boxes::for_city(&scene, (true, Rest::Glass), &self.plan, &Default::default(), &layout.blocks, true);
         let tree = lod::Tree::new(&self.plan, &layout.blocks).with_files(&self.plan, &layout.blocks, &[]);
         self.laid = Some(Laid { layout, boxes, tree });
     }

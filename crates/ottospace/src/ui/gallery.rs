@@ -51,7 +51,8 @@ fn pills() -> Div {
             .map(|(lit, small, name)| case(name, super::pill("⌘", Pill::Key { lit, small })));
     let modes = [("LIST", Mode::List), ("SELECT", Mode::Visual), ("APP", Mode::App)]
         .map(|(text, mode)| case("mode", super::pill(text, Pill::Mode(theme::accent(mode)))));
-    group("pill", keys.into_iter().chain(modes))
+    let away = case("mode away", super::pill("NORMAL", Pill::ModeAway(theme::MUTED)));
+    group("pill", keys.into_iter().chain(modes).chain([away]))
 }
 
 /// The new-task box's attachments: plain, and in an accent, each with its ×.

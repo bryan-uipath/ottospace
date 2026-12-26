@@ -119,6 +119,42 @@ pub enum Gh {
     Absent,
 }
 
+/// Where GitHub takes a sign-in's code.
+pub const DEVICE_PAGE: &str = "https://github.com/login/device";
+
+/// A sign-in under way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Signing {
+    pub pane: crate::model::PaneId,
+    pub host: HostId,
+    pub login: Login,
+    /// GitHub's one-time code, once its terminal says it. In no state a client reads.
+    pub code: Option<String>,
+    /// It ended with no sign-in: its terminal shows why.
+    pub failed: bool,
+}
+
+/// Why a client neither closes nor moves a sign-in's terminal.
+pub const SIGN_IN_USERS: &str = "this pane is a sign-in: the user's alone";
+/// What a sign-in's terminal says as one fails, a line of its own.
+pub const NOT_SIGNED_IN: &str = "Not signed in. Press return to close.";
+
+/// The one-time code `gh auth login` says in `text`, by its whole line, the first: no other text gives one,
+/// as the user approves what it names.
+pub fn device_code(text: &str) -> Option<String> {
+    // The second: a `gh` set to copy it itself.
+    let said = |l: &str| {
+        let copied = || l.strip_prefix("! One-time code (")?.strip_suffix(") copied to clipboard");
+        l.strip_prefix("! First copy your one-time code: ").or_else(copied).map(String::from)
+    };
+    text.lines().find_map(|l| said(l.trim_end())).filter(|code| is_code(code))
+}
+
+pub(crate) fn is_code(code: &str) -> bool {
+    let half = |h: &str| h.len() == 4 && h.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
+    code.split_once('-').is_some_and(|(a, b)| half(a) && half(b))
+}
+
 /// What is signed in on a machine: the last ask, and the last answers (`None`: none yet).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SignedIn {
@@ -148,7 +184,7 @@ pub struct Hosts {
     /// How many asks so far.
     pub sign_asks: u64,
     /// The terminal the user signs in through, and where.
-    pub signing: Option<(crate::model::PaneId, HostId)>,
+    pub signing: Option<Signing>,
     /// The one a repository is being cloned on.
     pub cloning: Option<HostId>,
     /// What the user asked for there: the first is being cloned, the rest wait. Empty with none.
@@ -168,7 +204,7 @@ impl Hosts {
         matches!(&self.asked, Some(Ask::Connect(of) | Ask::Delete(of) | Ask::Access(of, _)) if of == id)
     }
 
-    /// Every machine listed, provider by provider: a row's number is its place here.
+    /// Every machine listed, provider by provider.
     pub fn all(&self) -> impl Iterator<Item = &Host> {
         self.of.values().flat_map(|l| l.list.iter().flatten())
     }
@@ -177,11 +213,17 @@ impl Hosts {
         self.all().find(|h| h.id == *id)
     }
 
-    /// The settings read again: what a provider gone or changed had listed goes.
+    /// The settings read again: what a provider gone or changed had listed goes, and what its machines ask.
     pub fn retain(&mut self, was: &BTreeMap<String, Provider>, now: &BTreeMap<String, Provider>) {
-        self.of.retain(|key, _| now.contains_key(key) && was.get(key) == now.get(key));
-        self.prune();
-        self.failed = self.failed.take().filter(|(id, _)| self.find(id).is_some());
+        let same = |key: &String| now.contains_key(key) && was.get(key) == now.get(key);
+        self.of.retain(|key, _| same(key));
+        self.asked = self.asked.take().filter(|ask| match ask {
+            Ask::Connect(id) | Ask::Delete(id) | Ask::Access(id, _) => same(&id.provider),
+            Ask::Create(provider) => same(provider),
+            // Its worker is the model's to look for (`remove_worker`).
+            Ask::Remove(_) => true,
+        });
+        self.failed = self.failed.take().filter(|(id, _)| same(&id.provider));
         // Set up by commands that reach another machine now: given up.
         let ssh = |of: &BTreeMap<String, Provider>, id: &HostId| of.get(&id.provider).map(|p| p.ssh.clone());
         self.connecting = self.connecting.take().filter(|(id, _)| ssh(was, id) == ssh(now, id));
@@ -216,16 +258,6 @@ impl Hosts {
     pub(crate) fn begin(&mut self, host: &HostId) {
         self.failed = None;
         self.unclonable = self.unclonable.take().filter(|(at, _)| at != host);
-    }
-
-    /// A confirm of what is listed no more goes.
-    pub fn prune(&mut self) {
-        self.asked = self.asked.take().filter(|ask| match ask {
-            Ask::Connect(id) | Ask::Delete(id) | Ask::Access(id, _) => self.find(id).is_some(),
-            Ask::Create(provider) => self.of.contains_key(provider),
-            // Its worker is the model's to look for (`remove_worker`).
-            Ask::Remove(_) => true,
-        });
     }
 }
 
@@ -328,6 +360,20 @@ mod tests {
         assert!(wrong(&json.replace("linux", "ubuntu")).contains("\"ubuntu\""));
         assert_eq!(parse("own", &provider(own), "[]"), Ok(Vec::new()));
         assert!(parse("own", &provider(own), r#"{"items": []}"#).is_err_and(|why| why.contains("`items`")));
+    }
+
+    #[test]
+    fn a_sign_ins_code_is_read_from_what_gh_says() {
+        let said = "! First copy your one-time code: 1A2B-3C4D\nOpen this URL to continue in your web browser: x\n";
+        assert_eq!(device_code(said).as_deref(), Some("1A2B-3C4D"));
+        let later = format!("{said}! First copy your one-time code: 9Z9Z-9Z9Z");
+        assert_eq!(device_code(&later).as_deref(), Some("1A2B-3C4D"), "the first");
+        let line = "! First copy your one-time code: ";
+        for none in ["", "1A2B-3C4", "1a2b-3c4d", "1A2B-3C4D x"].map(|code| format!("{line}{code}")) {
+            assert_eq!(device_code(&none), None, "{none}");
+        }
+        assert_eq!(device_code(&format!("$ echo '{line}1A2B-3C4D")), None);
+        assert_eq!(device_code("! One-time code (1A2B-3C4D) copied to clipboard \n").as_deref(), Some("1A2B-3C4D"));
     }
 
     #[test]

@@ -6,7 +6,8 @@
 
 use std::collections::HashMap;
 
-use ottospace_core::ranges::{Bar, Tone};
+use ottospace_core::city_layers::Rest;
+use ottospace_core::ranges::{At, Bar, TURNS, Tone};
 use ottospace_core::scene::{Block, Camera, Kind, Layer, ROWS, Row, RowOf, Scene};
 use ottospace_core::theme::{self, Token};
 
@@ -42,6 +43,16 @@ const GLASS: f32 = 0.8;
 /// An unchanged building under the changes layer (`review`): glass this see-through, its colours
 /// most of the way to the ground's, so the changed ones stand out.
 const DIMMED_GLASS: f32 = 0.35;
+/// One the change leaves alone, as the user picked (`city_layers::Rest`). Below `Glass` its edges fade too
+/// (`fs`): whole, a thousand of them hide what changed.
+fn rest_glass(rest: Rest) -> f32 {
+    match rest {
+        Rest::Solid => 1.,
+        Rest::Glass => DIMMED_GLASS,
+        Rest::Faint => 0.1,
+        Rest::Outlines => 0.,
+    }
+}
 /// The ground's grid, drawn in place of the ground: a line each this many plan units (the plan is
 /// 1 deep: 8 cells), in the empty place's lattice's colour, this opaque near the camera.
 const CELL: f32 = 0.125;
@@ -150,8 +161,10 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
     // A roof cap (`city_kinds`): the box's top `cap.w` in its kind's colour.
     let capped = in.cap.w > 0. && in.world.y >= in.hi.y - in.cap.w;
     var colour = mix(select(in.colour, in.cap.rgb, capped), edge, line);
+    // A folder's plinth: solid, its `alpha` how much of itself it keeps (`rest_folder`).
+    let plinth = in.sides < 1. && in.lit == 0.;
     // Light pools around the corners of the dark terraces. File hues still identify their folders.
-    if frame.fog.w > 0. && in.lit == 0. && in.alpha >= 0.75 {
+    if frame.fog.w > 0. && in.lit == 0. && (plinth || in.alpha >= 0.75) {
         let tint = synthwave(in.world.xz - vec2(0.8, 0.5), 0.50);
         let rim = 1. - smoothstep(0., 5., to_edge);
         let roof = in.axis == 1u;
@@ -181,9 +194,11 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
     }
     // Fog: from nothing at `fog.x` from the eye to `fog.z` at `fog.y`.
     let far = clamp((distance(in.world, frame.eye.xyz) - frame.fog.x) / (frame.fog.y - frame.fog.x), 0., 1.);
-    // Glass: the faces see-through, the edges whole.
+    // Glass: the faces see-through, the edges whole; fainter than a change's own glass, its edges too.
+    let edged = select(line, line * (0.22 + 1.6 * in.alpha), in.alpha < 0.3);
     let fogged = mix(colour, frame.background.rgb, far * frame.fog.z * (1. - in.lit));
-    return vec4(mix(frame.background.rgb, fogged, in.appear), max(in.alpha, line));
+    let kept = select(1., in.alpha, plinth);
+    return vec4(mix(frame.background.rgb, fogged, in.appear * kept), select(max(in.alpha, edged), 1., plinth));
 }
 
 // The ground's grid: a square of the ground round the point under the eye (`frame.eye.w`: the
@@ -279,9 +294,10 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
 }
 "#;
 
-/// The commits behind the city (`ottospace_core::ranges`): quads on a wall, blended back to front and depth
-/// tested, so the city stands before them. `look`: what it is (0 the sky that ends the grid, 1 a bar, 2 the
-/// repository's mark) and its top, as a share of the wall's height; `colour.a` its strength.
+/// The commits round the city (`ottospace_core::ranges`): blocks on the ground, their quads blended back to
+/// front and depth tested, so the city stands before them. `look`: what it is (1 a bar's front, 2 the
+/// repository's mark, 3 a bar's side, 4 its roof), its top, as a share of the tallest bar, and how much it
+/// shows; `colour.a` its strength.
 const RANGES_SHADER: &str = r#"
 struct Frame { matrix: mat4x4<f32>, eye: vec4<f32>, fog: vec4<f32>, background: vec4<f32>, light: vec4<f32> };
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -298,14 +314,16 @@ const QUAD = array<vec2<f32>, 6>(vec2(0., 0.), vec2(1., 0.), vec2(1., 1.), vec2(
 @vertex
 fn vs(@builtin(vertex_index) i: u32, @location(0) corner: vec3<f32>, @location(1) across: vec3<f32>, @location(2) up: vec3<f32>, @location(3) colour: vec4<f32>, @location(4) look: vec3<f32>) -> Out {
     let c = QUAD[i];
-    // The bars rise with the city.
+    // The bars rise with the city, from the ground.
     let rest = 1. - frame.light.w;
-    let grown = select(1., 1. - rest * rest * rest, look.x == 1.);
+    let grown = select(1. - rest * rest * rest, 1., look.x == 2.);
+    let world = corner + across * c.x + up * c.y;
     var out: Out;
-    out.at = frame.matrix * vec4(corner + across * c.x + up * grown * c.y, 1.);
+    out.at = frame.matrix * vec4(world.x, world.y * grown, world.z, 1.);
     out.uv = c;
     out.colour = colour;
-    out.look = look;
+    // A roof not up yet is a tile on the ground: it comes with the rise.
+    out.look = vec3(look.xy, look.z * select(1., smoothstep(0., 0.3, grown), look.x == 4.));
     return out;
 }
 
@@ -317,25 +335,25 @@ fn segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
 @fragment
 fn fs(in: Out) -> @location(0) vec4<f32> {
     let ground = frame.background.rgb;
-    // How far up the wall: everything on it goes into the haze at its foot. `look.z`: how much it shows.
-    let high = in.uv.y * in.look.y;
-    let clear = smoothstep(0., 0.45, high);
-    if in.look.x == 0. {
-        let sides = smoothstep(0., 0.12, min(in.uv.x, 1. - in.uv.x));
-        return vec4(ground, smoothstep(0., 0.14, high) * sides * in.look.z);
-    }
-    if in.look.x == 1. {
-        // Bright at its top, gone at its foot, over what is behind it.
-        let body = mix(0.16, 0.5, smoothstep(0.45, 1., in.uv.y)) * min(in.uv.y / 0.45, 1.);
-        let cap = 1. - smoothstep(1.6, 2.8, (1. - in.uv.y) / max(fwidth(in.uv.y), 1e-6));
+    if in.look.x != 2. {
+        // How high it is: every bar goes into the haze at its foot. `look.z`: how much it shows.
+        let roof = in.look.x == 4.;
+        let y = select(in.uv.y, 1., roof);
+        let high = y * in.look.y;
+        let clear = smoothstep(0., 0.45, high);
+        // Bright at its top, dark at its foot; its side in the shade, its roof lit.
+        let front = mix(0.16, 0.5, smoothstep(0.45, 1., y)) * mix(0.3, 1., min(y / 0.45, 1.));
+        let body = select(front * select(1., 0.45, in.look.x == 3.), 0.62, roof);
+        let edge = 1. - smoothstep(1.6, 2.8, (1. - in.uv.y) / max(fwidth(in.uv.y), 1e-6));
+        let cap = select(edge, 0., in.look.x > 2.);
         let lit = mix(in.colour.rgb * body, mix(in.colour.rgb, vec3(1.), 0.2) * 0.85, cap) * in.colour.a;
         if frame.background.w > 0. {
             // By day it is ink on the wall, not light.
             let inked = mix(body, 0.85, cap) * in.colour.a * mix(0.35, 1., clear);
-            return vec4(mix(ground, in.colour.rgb, inked), smoothstep(0., 0.12, high) * in.look.z);
+            return vec4(mix(ground, in.colour.rgb, inked), in.look.z);
         }
         let haze = vec3(0.055, 0.03, 0.115) * frame.fog.w * (1. - smoothstep(0., 0.7, high));
-        return vec4(ground + lit * mix(0.35, 1., clear) + haze * 0.6, smoothstep(0., 0.12, high) * in.look.z);
+        return vec4(ground + lit * mix(0.35, 1., clear) + haze * 0.6, in.look.z);
     }
     // A box in lines, as code hosts draw a repository: its outline, and its top's folds.
     let p = (in.uv - 0.5) * 2.6;
@@ -366,48 +384,73 @@ pub(crate) fn tone(tone: Tone) -> Token {
 const RELATED: f32 = 1.3;
 const UNRELATED: f32 = 0.4;
 
-/// A quad on the wall: corner, across, up, colour, look.
+/// A quad: corner, across, up, colour, look.
 type Standing = [f32; 16];
 
-/// The commits' quads, farthest back first: the sky that ends the grid, the commits' row, the
-/// lines' row, the repository's mark. Slate cities have them quieter.
-fn standing(scene: &Scene, synthwave: bool, aspect: f32) -> Vec<Standing> {
-    let Some((ranges, wall)) = &scene.ranges else { return Vec::new() };
-    let quad = |along: [f32; 2], up: [f32; 2], colour: [f32; 3], strength: f32, kind: f32| -> Standing {
-        let (a, b, top) = (wall.point(along[0], up[0]), wall.point(along[1], up[0]), wall.point(along[0], up[1]));
-        let ([r, g, bl], across, high) = (colour, [0, 1, 2].map(|i| b[i] - a[i]), [0, 1, 2].map(|i| top[i] - a[i]));
-        let [[x, y, z], [ax, ay, az], [ux, uy, uz]] = [a, across, high];
-        [x, y, z, ax, ay, az, ux, uy, uz, r, g, bl, strength, kind, up[1], wall.shown]
+/// The commits' quads, the farthest first: each bar's sides, its front and its top, then the repository's
+/// mark over each of the ring's ranges. Slate cities have them quieter.
+fn standing(scene: &Scene, synthwave: bool) -> Vec<Standing> {
+    let (Some((ranges, ring)), Some(camera)) = (&scene.ranges, scene.camera) else { return Vec::new() };
+    let from = |a: [f32; 3], b: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| b[i] - a[i]) };
+    // `top`: how high it reaches, in the tallest bar.
+    let quad = |[a, b, c]: [[f32; 3]; 3], [r, g, bl]: [f32; 3], strength: f32, kind: f32, top: f32, shown: f32| {
+        let ([x, y, z], [ax, ay, az], [ux, uy, uz]) = (a, from(a, b), from(a, c));
+        [x, y, z, ax, ay, az, ux, uy, uz, r, g, bl, strength, kind, top, shown]
     };
     let mix = |a: [f32; 3], b: [f32; 3], t: f32| -> [f32; 3] { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t) };
     let ink = |token| rgb(crate::look::hex(token));
     let (pink, cyan, violet) = (ink(Token::SkylineOld), ink(Token::SkylineNew), ink(Token::SkylineCommits));
     let quiet = if synthwave { 1. } else { 0.6 };
     let lit = ranges.lines.iter().any(|bar| bar.related > 0);
-    let row = |bars: &[Bar], gap: f32, look: &dyn Fn(f32, &Bar) -> ([f32; 3], f32)| -> Vec<Standing> {
-        let step = 1. / bars.len() as f32;
-        (bars.iter().enumerate().filter(|(_, bar)| bar.height > 0.))
-            .map(|(i, bar)| {
-                let (colour, strength) = look(i as f32 * step, bar);
-                // With a change on show, the commits that touched it stand out of the rest.
-                let strength = match (lit, bar.related > 0) {
+    let mut bars: Vec<(f32, [Standing; 3])> = Vec::new();
+    let mut row = |all: &[Bar], at: At, gap: f32, look: &dyn Fn(f32, &Bar) -> ([f32; 3], f32)| {
+        let (step, near) = (1. / all.len() as f32, ring.row(at));
+        let deep = near + ring.radius * ottospace_core::ranges::DEEP;
+        for (turn, (i, bar)) in (0..TURNS).flat_map(|turn| all.iter().enumerate().map(move |bar| (turn, bar))) {
+            let foot = ring.point(turn, (i as f32 + 0.5) * step, 0., near);
+            let shown = ring.shown(foot, camera.eye);
+            if bar.height <= 0. || shown <= 0. {
+                continue;
+            }
+            let (colour, strength) = look(i as f32 * step, bar);
+            // With a change on show, the commits that touched it stand out of the rest.
+            let strength = quiet
+                * match (lit, bar.related > 0) {
                     (false, _) => strength,
                     (true, true) => strength * RELATED,
                     (true, false) => strength * UNRELATED,
                 };
-                let along = [(i as f32 + gap) * step, (i as f32 + 1. - gap) * step];
-                quad(along, [0., bar.height], colour, strength * quiet, 1.)
-            })
-            .collect()
+            let (left, right) = ((i as f32 + gap) * step, (i as f32 + 1. - gap) * step);
+            let p = |along: f32, up: f32, radius: f32| ring.point(turn, along, up, radius);
+            let h = bar.height;
+            let face = |corners, kind| quad(corners, colour, strength, kind, h, shown);
+            // The nearer of its sides is the one seen.
+            let away = |[x, _, z]: [f32; 3]| (x - camera.eye[0]).hypot(z - camera.eye[2]);
+            let side = if away(p(left, 0., near)) < away(p(right, 0., near)) { left } else { right };
+            // Its roof, from over it only: these quads write no depth.
+            let roof = if camera.eye[1] > p(left, h, near)[1] { shown } else { 0. };
+            bars.push((
+                away(foot),
+                [
+                    face([p(side, 0., near), p(side, 0., deep), p(side, h, near)], 3.),
+                    face([p(left, 0., near), p(right, 0., near), p(left, h, near)], 1.),
+                    quad([p(left, h, near), p(right, h, near), p(left, h, deep)], colour, strength, 4., h, roof),
+                ],
+            ));
+        }
     };
-    let mut quads = vec![quad([-0.6, 1.6], [0., 8.], [0.; 3], 1., 0.)];
     let own = |t: f32| mix(pink, cyan, t);
-    quads.extend(row(&ranges.commits, 0.07, &|t, _| (mix(own(t), violet, 0.4), 0.7)));
-    quads.extend(row(&ranges.lines, 0.13, &|t, bar| (mix(ink(tone(bar.tone())), own(t), 0.22), 0.75 + 0.35 * t)));
-    // Last: the mark is what to see, faint.
-    if wall.mark {
-        let half = wall.square(aspect) * 0.5;
-        quads.push(quad([0.5 - half, 0.5 + half], [0.5, 1.5], ink(Token::SkylineMark), 0.32 * quiet, 2.));
+    row(&ranges.commits, At::Commits(0), 0.07, &|t, _| (mix(own(t), violet, 0.4), 0.7));
+    row(&ranges.lines, At::Lines(0), 0.13, &|t, bar| (mix(ink(tone(bar.tone())), own(t), 0.22), 0.75 + 0.35 * t));
+    bars.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut quads: Vec<Standing> = bars.into_iter().flat_map(|(_, faces)| faces).collect();
+    for turn in (0..TURNS).filter(|_| ring.mark) {
+        let shown = ring.shown(ring.point(turn, 0.5, 0., ring.radius), camera.eye);
+        let half = ring.square() / 2.;
+        let p = |along: f32, up: f32| ring.point(turn, along, up, ring.radius);
+        let corners = [p(0.5 - half, 0.5), p(0.5 + half, 0.5), p(0.5 - half, 1.5)];
+        // Last: the mark is what to see, faint.
+        quads.push(quad(corners, ink(Token::SkylineMark), 0.32 * quiet, 2., 1.5, shown));
     }
     quads
 }
@@ -538,12 +581,12 @@ pub struct Boxes {
 
 impl Boxes {
     pub fn new(scene: &Scene, glass: bool) -> Self {
-        Self::for_city(scene, glass, &Default::default(), &Default::default(), &scene.blocks, false)
+        Self::for_city(scene, (glass, Rest::Glass), &Default::default(), &Default::default(), &scene.blocks, false)
     }
 
     pub fn for_city(
         scene: &Scene,
-        glass: bool,
+        (glass, rest): (bool, Rest),
         plan: &ottospace_core::atlas::Atlas,
         changes: &crate::city::Changes,
         uncut: &[Block],
@@ -585,10 +628,16 @@ impl Boxes {
         };
         // The ground is the grid's (`vs_grid`): no box.
         for (i, b) in scene.blocks.iter().enumerate().filter(|(_, b)| b.kind != Kind::Ground) {
-            let see_through = (glass || review) && b.kind == Kind::Building || changed(i);
+            let clear = if review { rest != Rest::Solid } else { glass };
+            let see_through = clear && b.kind == Kind::Building || changed(i);
             let alpha = match see_through {
-                true if review => DIMMED_GLASS,
+                true if changed(i) => DIMMED_GLASS,
+                true if review => rest_glass(rest),
                 true => GLASS,
+                // A folder's, always solid: how much of itself it keeps (`fs`).
+                false if review && matches!(b.kind, Kind::Plate(_)) => {
+                    b.place.and_then(|at| plan.places.get(at)).map_or(1., |place| changes.kept(&place.id, rest))
+                }
                 false => 1.,
             };
             // One solid inset inside the glass envelope. Picking keeps the full building.
@@ -1186,7 +1235,12 @@ impl Gpu {
             let own = |colour: &u32| !ottospace_core::review::change_colour(*colour);
             let lit =
                 scene.glows(block).filter(own).or(if let Kind::Lit(colour) = b.kind { Some(colour) } else { None });
-            if let Some(colour) = there.get(block).copied().flatten().or(lit) {
+            let tenant = there.get(block).copied().flatten().or(lit);
+            // What someone is at, or a search found, never fades with the rest; a folder is solid.
+            if tenant.is_some() || scene.glows(block).is_some() {
+                one[15] = if matches!(b.kind, Kind::Plate(_)) { 1. } else { one[15].max(DIMMED_GLASS) };
+            }
+            if let Some(colour) = tenant {
                 one = inhabited(b, colour, one);
             } else if let Some(colour) = scene.glows(block) {
                 one = instance(&Block { kind: Kind::Lit(colour), ..*b }, one[13], None, one[15], one[16], None);
@@ -1239,7 +1293,7 @@ impl Gpu {
             kept.instances = Some(buffer(device, &data, wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST));
         }
         alloc_us += allocating.elapsed().as_micros() as u64;
-        let standing = standing(scene, synthwave, width as f32 / height as f32);
+        let standing = standing(scene, synthwave);
         if !standing.is_empty() {
             if kept.standing.as_ref().is_none_or(|b| b.size() < size_of_val(&standing[..]) as u64) {
                 let usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;
@@ -1602,13 +1656,68 @@ pub(crate) mod tests {
         for b in &mut scene.blocks {
             b.max[1] = (b.min[1] + b.max[1]) / 2.;
         }
-        let boxes = Boxes::for_city(&scene, false, &plan, &changes, &uncut, true);
+        let boxes = Boxes::for_city(&scene, (false, Rest::Faint), &plan, &changes, &uncut, true);
         assert_eq!((boxes.glass.len(), boxes.insets.len()), (1, 1));
         let (i, inset) = boxes.insets[0];
         let b = &scene.blocks[i];
         assert!((inset[3] - inset[0] - (b.max[0] - b.min[0]) / 2.).abs() < 1e-5);
         assert_eq!(inset[1], b.min[1]);
         assert_eq!(inset[4], uncut[i].max[1]);
+    }
+
+    /// An agent at what the change leaves alone: its building shows, its folder is no hole in the picture.
+    #[test]
+    fn someone_at_an_unchanged_place_is_seen_though_the_rest_fades() {
+        use ottospace_core::review::{File, Status, block_changes};
+        let plan = atlas::atlas(&atlas::repo(&[
+            ("a/b.rs".into(), 40_000),
+            ("c/d.rs".into(), 40_000),
+            ("c/e.rs".into(), 40_000),
+        ]));
+        let file = |path: &str, from: Option<&str>| File {
+            path: path.into(),
+            from: from.map(Into::into),
+            status: Status::Modified,
+            added: 25,
+            removed: 0,
+            commits: 1,
+            seen: String::new(),
+            binary: false,
+        };
+        let moved = crate::city::Changes::of(&[file("a/b.rs", Some("c/b.rs"))], None);
+        assert_eq!([moved.kept("a/", Rest::Outlines), moved.kept("c/", Rest::Outlines)], [1., 1.], "left, too");
+        let changed = [file("a/b.rs", None)];
+        let changes = crate::city::Changes::of(&changed, None);
+        assert!(changes.kept("c/", Rest::Outlines) < 1.);
+
+        let Ok(gpu) = Gpu::new() else { return eprintln!("no GPU: skipped") };
+        let mut scene = ottospace_core::scene::scene(&plan, &[], 1.6, &View::default());
+        scene.changes = block_changes(&plan, &scene.blocks, &changed);
+        let (w, h) = (320, 200);
+        let draw = |scene: &Scene| {
+            let boxes = Boxes::for_city(scene, (false, Rest::Outlines), &plan, &changes, &scene.blocks, false);
+            gpu.render_boxes(scene, &boxes, w, h, 1., false, &[]).unwrap()
+        };
+        let at = |id: &str| {
+            let place = plan.places.iter().position(|p| p.id.trim_end_matches('/') == id).unwrap();
+            scene.blocks.iter().position(|b| b.place == Some(place)).unwrap()
+        };
+        let (building, folder) = (at("c/d.rs"), at("c"));
+        let b = scene.blocks[building];
+        let wall = [(b.min[0] + b.max[0]) / 2., (b.min[1] + b.max[1]) / 2., b.min[2]];
+        let (x, y) = scene.camera.unwrap().project(wall).unwrap();
+        let mid = (((y * h as f32) as u32 * w + (x * w as f32) as u32) * 4) as usize;
+        let red = |p: &Picture| i32::from(p.bgra[mid + 2]);
+        let empty = draw(&scene);
+        for perched in [building, folder] {
+            let mut scene = scene.clone();
+            scene.perched = vec![(perched, 0xff4040)];
+            let picture = draw(&scene);
+            assert!(picture.bgra.chunks_exact(4).all(|p| p[3] == 255), "see-through at {perched}");
+            if perched == building {
+                assert!(red(&picture) > red(&empty) + 20, "{} by {}", red(&picture), red(&empty));
+            }
+        }
     }
 
     /// A change's inset too small to see grows to `least` a side, within its building.

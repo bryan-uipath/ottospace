@@ -2193,7 +2193,7 @@ const MAKERS: &[Make] = &[
     |g| Action::TasksView { view: g.rng.pick(&[TasksView::State, TasksView::Project]) },
     |g| {
         let layers = (0..g.rng.below(3)).fold(crate::city_layers::Layers::default(), |layers, _| {
-            layers.picked(g.rng.pick(&crate::city_layers::PICKS))
+            layers.picked(g.rng.pick(&layers.picks().collect::<Vec<_>>()))
         });
         Action::CityLayers { layers }
     },
@@ -2256,6 +2256,11 @@ const MAKERS: &[Make] = &[
             Some(crate::hosts::Gh::Absent),
         ]),
     },
+    |g| Action::HostSignCode {
+        pane: g.m.hosts.signing.as_ref().map_or(1, |s| s.pane),
+        code: g.rng.pick(&[Some("1A2B-3C4D".into()), Some("no code".into()), None]),
+    },
+    |g| Action::HostSignHelp { copy: g.rng.coin() },
     |g| Action::HostDo { ask: g.m.hosts.asked.clone().unwrap_or_else(|| g.host_ask()) },
     |g| Action::HostDone { ask: g.host_ask(), result: if g.rng.coin() { Ok(()) } else { Err("no".into()) } },
     |g| Action::HostStepped { host: g.host_id(), step: g.host_step() },
@@ -3470,6 +3475,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::TalkFaces { open: g.rng.coin() },
     |_| Action::FillDisplay,
+    |_| Action::Zen,
     |_| Action::FillEnded,
     |g| g.displays(),
     |g| {
@@ -4341,6 +4347,15 @@ macro_rules! ensure {
 /// selecting, opening or hiding a space (a task's by its row, `TaskGo`, a conversation shown or
 /// started), the user's drag of a pane or a click into one, and what goes to a mark, a
 /// workbook, a picked app or a capture's pane.
+/// A GitHub sign-in's own acts: the shell's on its code, the user's on its buttons.
+fn signs_in(action: &Action, origin: Origin) -> bool {
+    match action {
+        Action::HostSignCode { code: Some(_), .. } => origin == Origin::System,
+        Action::HostSignHelp { .. } => origin == Origin::User,
+        _ => false,
+    }
+}
+
 fn selects_tab(action: &Action) -> bool {
     matches!(
         action,
@@ -7267,6 +7282,7 @@ impl Run {
         let listen_pane = m.listen.on.as_ref().and_then(|on| on.source.pane());
         let transcribe_picker = m.picker.as_ref().is_some_and(|picker| picker.transcribe);
         let filled_before = m.fill_display;
+        let zen_before = m.zen.is_some();
         let (chosen_before, restored_before) = (m.agent.chosen.clone(), m.agent.restored.clone());
         // The level each marked tab's record keeps, by its mark and its pane there; and each empty
         // pane's that waits to be filled from one.
@@ -7716,8 +7732,15 @@ impl Run {
         // Only the user puts the window over the menu bar and the Dock, now or in the run whose
         // layout is restored (a client's restore is refused); anyone's end of it tells the shell.
         let restores = matches!(action, Action::RestoreLayout { .. }) && origin != Origin::Socket;
-        let fills = action == Action::FillDisplay && origin == Origin::User;
+        let fills = matches!(action, Action::FillDisplay | Action::Zen) && origin == Origin::User;
         ensure!(fills || restores || !m.fill_display || filled_before, "{origin:?}'s {action:?} filled the display");
+        // Zen is the user's to start, shows the focused pane of the tab on show, and fills the display.
+        let zens = action == Action::Zen && origin == Origin::User;
+        ensure!(m.zen.is_none() || zen_before || zens, "{origin:?}'s {action:?} started zen");
+        if let Some(zen) = &m.zen {
+            ensure!(m.focused == Some(zen.pane), "zen's pane {} is not the focused {:?}", zen.pane, m.focused);
+            ensure!(m.shown_panes().contains(&zen.pane) && m.fill_display, "zen on a pane or window not on show");
+        }
         // A notice is said to the user: only their dismissal, its time, or (the settings' line they
         // dispatched) an agent that has it takes one off the bar, and only a read of the settings (their
         // line fixed or changed) puts one back. No input: one effect.
@@ -10186,6 +10209,7 @@ impl Run {
                             || cloned
                             || back
                             || asked
+                            || signs_in(&action, origin)
                             // Or the app the user made waits in its section.
                             || matches!(action, Action::ModelsRead { .. } | Action::AppletMade { .. }),
                         "{origin:?} is told {text:?}"
@@ -10389,7 +10413,9 @@ impl Run {
                     // A brief's link: the user's click on one it kept, checked.
                     let briefed = user
                         && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open { n, .. } } if m.brief_link(*id, *n).as_ref() == Some(url));
-                    ensure!(link || popped || briefed, "{origin:?}'s {action:?} opened {url}");
+                    // A sign-in the user opened: GitHub's own page.
+                    let signs = signs_in(&action, origin) && url == crate::hosts::DEVICE_PAGE;
+                    ensure!(link || popped || briefed || signs, "{origin:?}'s {action:?} opened {url}");
                     let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
                     ensure!(web, "{url} is opened");
                 }
@@ -10412,7 +10438,10 @@ impl Run {
                     // Copy on an agent's message to a session: the user's.
                     let drafted =
                         user && matches!(action, Action::SessionSendDecide { act: crate::chat_page::RowAct::Copy, .. });
-                    ensure!(answered || always || briefed || drafted, "{origin:?}'s {action:?} copied");
+                    // The open sign-in's code, and nothing else.
+                    let signs = signs_in(&action, origin)
+                        && m.hosts.signing.as_ref().is_some_and(|s| s.code.as_ref() == Some(text));
+                    ensure!(answered || always || briefed || drafted || signs, "{origin:?}'s {action:?} copied");
                     ensure!(text.len() <= copy_ask::MOST, "{action:?} copied {} bytes", text.len());
                 }
                 // Dropped paths are typed only by the user's drop, into the terminal it gave the
@@ -17676,6 +17705,19 @@ fn a_calls_end_takes_back_the_offer_to_undo() {
     assert!(run.m.undo_offer.is_some());
     run.step(Action::AgentExited { task: Subject::Task(2) }.sent_by(Origin::System)).unwrap();
     assert_eq!(run.m.undo_offer, None);
+}
+
+/// A client's refused ask leaves Zen as it is.
+#[test]
+fn seed_577_a_refused_action_leaves_zen_as_it_is() {
+    replay(&[
+        Action::Adopt { kind: Kind::File { path: "/w/app/src/main.rs".into() }, beside: Some(3), seen: None }
+            .sent_by(Origin::System),
+        Action::Zen.sent_by(Origin::User),
+        Action::NewTab.sent_by(Origin::System),
+        Action::ListenOpenPast { name: None }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
 }
 
 #[test]

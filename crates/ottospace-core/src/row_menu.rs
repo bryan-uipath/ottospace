@@ -94,6 +94,8 @@ pub enum Item {
     /// A routine's ⋯: its file in the viewer (`OpenDiff` too once changed since armed); or moved to the Trash, after a question.
     RoutineFile,
     DeleteRoutine,
+    /// A Projects row the user placed: back among the rest.
+    Unpin,
     /// A Projects row: its file or folder into the notes' archive; or moved to the Trash, after a question.
     Archive,
     DeleteNote,
@@ -145,6 +147,8 @@ pub enum Item {
     Grant(crate::agent_mode::Level),
     /// A paired machine's ⋯: its pairing forgotten, after a question.
     RemoveMachine,
+    /// The worker on a provider's machine updated: its row asks.
+    SetUpAgain,
     /// A provider's machine's ⋯: it is deleted, after a question.
     DeleteMachine,
     /// This Mac's GitHub repositories, or another, cloned there.
@@ -193,6 +197,7 @@ impl Item {
             Item::Rename => "rename",
             Item::DeleteWorktree => "delete_worktree",
             Item::RemoveMachine => "remove_machine",
+            Item::SetUpAgain => "set_up_again",
             Item::DeleteMachine => "delete_machine",
             Item::AddRepo => "add_repo",
             Item::FullAccess => "full_access",
@@ -232,6 +237,7 @@ impl Item {
             Item::TranscriptShow => "transcript",
             Item::RoutineFile => "routine_file",
             Item::DeleteRoutine => "delete_routine",
+            Item::Unpin => "unpin",
             Item::Archive => "archive",
             Item::DeleteNote => "delete_note",
             Item::Discuss => "discuss",
@@ -272,6 +278,7 @@ impl Item {
             Item::Rename => "Rename",
             Item::DeleteWorktree => "Delete worktree…",
             Item::RemoveMachine => "Remove…",
+            Item::SetUpAgain => "Set up again…",
             Item::DeleteMachine => "Delete…",
             Item::AddRepo => "Add repo…",
             Item::FullAccess => "Full access…",
@@ -283,7 +290,7 @@ impl Item {
             Item::ProjectsAdd(Add::Project) => "New project",
             Item::ProjectsAdd(Add::Area) => "New area",
             Item::ProjectsAdd(Add::Idea) => "New idea",
-            Item::ProjectsAdd(Add::Folder) => "Notes folder…",
+            Item::ProjectsAdd(Add::Folder) => "Change notes folder…",
             Item::SlotKeep => "Create slot…",
             Item::SlotEdit => "Edit slot…",
             Item::SlotLookAgain => "Offer again",
@@ -311,6 +318,7 @@ impl Item {
             Item::TranscriptShow => "Transcript",
             Item::RoutineFile => "Open file",
             Item::DeleteRoutine => "Delete routine…",
+            Item::Unpin => "Unpin",
             Item::Archive => "Archive",
             Item::DeleteNote => "Delete…",
             Item::Discuss => "Discuss",
@@ -510,6 +518,9 @@ impl Model {
                     None => &[Item::RoutineFile, Item::DeleteRoutine],
                 }
             }
+            MenuOf::Row(ListRow::ProjectEntry(path)) if self.projects.placed.contains(path) => {
+                &[Item::Unpin, Item::Archive, Item::DeleteNote]
+            }
             MenuOf::Row(ListRow::ProjectEntry(_) | ListRow::ProjectFile(_)) => &[Item::Archive, Item::DeleteNote],
             MenuOf::Row(ListRow::RoutineRun(task)) if self.routine_of_run(*task).is_some() => &[Item::Discuss],
             MenuOf::Row(ListRow::Task(id)) if let Some(task) = self.tasks.get(*id) => {
@@ -541,12 +552,18 @@ impl Model {
             // None over a question its row asks: its ⋯ is not drawn then.
             MenuOf::Machine(id) if self.hosts.asked != Some(Ask::Remove(*id)) => &[Item::RemoveMachine],
             MenuOf::Host(id) if !self.hosts.asks_of(id) => {
+                let worker = self.host_worker(id).map(|w| w.id);
+                if worker.is_some_and(|w| self.hosts.asked == Some(Ask::Remove(w))) {
+                    return Vec::new();
+                }
                 let acts = [
-                    (Item::FullAccess, Ask::Access(id.clone(), true)),
-                    (Item::AskFirst, Ask::Access(id.clone(), false)),
-                    (Item::DeleteMachine, Ask::Delete(id.clone())),
+                    worker.map(|_| (Item::SetUpAgain, Ask::Connect(id.clone()))),
+                    Some((Item::FullAccess, Ask::Access(id.clone(), true))),
+                    Some((Item::AskFirst, Ask::Access(id.clone(), false))),
+                    worker.map(|w| (Item::RemoveMachine, Ask::Remove(w))),
+                    Some((Item::DeleteMachine, Ask::Delete(id.clone()))),
                 ];
-                let acts = acts.into_iter().filter(|(_, ask)| self.host_may(ask)).map(|(item, _)| item);
+                let acts = acts.into_iter().flatten().filter(|(_, ask)| self.host_may(ask)).map(|(item, _)| item);
                 return self.host_adds(id).then_some(Item::AddRepo).into_iter().chain(acts).collect();
             }
             MenuOf::Machine(_) | MenuOf::Host(_) => &[],
@@ -570,7 +587,7 @@ impl Model {
             }
             MenuOf::RowSnooze(_) => &[],
             MenuOf::Awake => return crate::awake::PICKS.map(Item::Awake).to_vec(),
-            MenuOf::CityLayers(_) => return crate::city_layers::PICKS.map(Item::CityLayer).to_vec(),
+            MenuOf::CityLayers(_) => return self.city_layers.picks().map(Item::CityLayer).collect(),
             MenuOf::Notices => return self.notice_log.listed().map(Item::Notice).collect(),
             MenuOf::DesktopApps => return (0..self.desktop.listed.len() as u16).map(Item::DesktopApp).collect(),
             MenuOf::DesktopApp(_) => return Level::ALL.map(Item::Grant).to_vec(),
@@ -1042,11 +1059,15 @@ impl Model {
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
             (MenuOf::Machine(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Remove(*id)) }),
             (MenuOf::Host(id), Item::AddRepo) => return Some(Action::HostClone { host: id.clone() }),
-            (MenuOf::Host(id), Item::FullAccess | Item::AskFirst) => {
-                let ask = Ask::Access(id.clone(), *item == Item::FullAccess);
+            (MenuOf::Host(id), _) => {
+                let ask = match item {
+                    Item::FullAccess | Item::AskFirst => Ask::Access(id.clone(), *item == Item::FullAccess),
+                    Item::SetUpAgain => Ask::Connect(id.clone()),
+                    Item::RemoveMachine => Ask::Remove(self.host_worker(id)?.id),
+                    _ => Ask::Delete(id.clone()),
+                };
                 return Some(Action::HostAsk { ask: Some(ask) });
             }
-            (MenuOf::Host(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Delete(id.clone())) }),
             (_, Item::Tool(section)) => return Some(Action::ToggleSection { section: *section }),
             (_, Item::TranscriptShow) => return Some(Action::ListenShow { on: !self.listen_shown() }),
             (MenuOf::Row(ListRow::Repo(path)), Item::ExplorerHere) => {
@@ -1095,7 +1116,7 @@ impl Model {
                 return Some(Action::CloseTab { index });
             }
             // Moved, or asked about, as the menu closes (`note_put_away`).
-            (_, Item::Archive | Item::DeleteNote) => return Some(Action::RowMenuClose),
+            (_, Item::Unpin | Item::Archive | Item::DeleteNote) => return Some(Action::RowMenuClose),
             // Open file: the shell opens its viewer as ≡ did (`RoutineView`: it knows the notes' path). Delete:
             // the question is asked as the menu closes (`routine_delete_ask`). Neither waits.
             (MenuOf::Row(ListRow::Routine(_)), Item::RoutineFile | Item::DeleteRoutine) => {

@@ -1111,6 +1111,18 @@ impl Workspace {
             }
             _ => self.workers.hosts.drop_forwards(),
         }
+        // A sign-in's code, as its terminal says it, or that it failed.
+        let said = self.model.hosts.signing.as_ref().filter(|s| !s.failed).and_then(|s| {
+            let text = self.terminals.get(&s.pane)?.text(true);
+            let failed = text.lines().any(|l| l.trim_end() == ottospace_core::hosts::NOT_SIGNED_IN);
+            let asks = !failed && s.login == Login::GitHub && s.code.is_none();
+            let code = asks.then(|| ottospace_core::hosts::device_code(&text)).flatten();
+            (failed || code.is_some()).then_some((s.pane, code))
+        });
+        if let Some((pane, code)) = said {
+            self.dispatch(Action::HostSignCode { pane, code }, Origin::System, window, cx);
+            cx.notify();
+        }
         for news in self.workers.hosts.news() {
             let action = match news {
                 hosts::News::Listed(provider, by, result) => Action::HostsSaid { provider, by, result },
@@ -1205,12 +1217,14 @@ impl Workspace {
         vars: &[(&str, String)],
     ) -> std::io::Result<crate::Terminal> {
         // The program's folder first on the login shell's `PATH`; each word a parameter.
-        const RUN: &str = r#"export PATH="$1:$PATH"; shift; "$@" || { echo; echo "Not signed in. Press return to close."; read -r _; }"#;
+        const RUN: &str = r#"export PATH="$1:$PATH"; no="$2"; shift 2; "$@" || { echo; echo "$no"; read -r _; }"#;
         let provider = self.model.workers_reach.providers.get(&host.provider);
         let argv =
             provider.ok_or_else(|| "its provider is gone".to_string()).and_then(|p| hosts::sign_in(p, host, login));
         let failed = |why: String| ["/bin", "/bin/sh", "-c", r#"echo "$0"; exit 1"#, &why].map(String::from).to_vec();
-        crate::Terminal::run(RUN, argv.unwrap_or_else(failed), vars, None)
+        let mut argv = argv.unwrap_or_else(failed);
+        argv.insert(1, ottospace_core::hosts::NOT_SIGNED_IN.into());
+        crate::Terminal::run(RUN, argv, vars, None)
     }
 
     /// `Effect::WorkerForget`: revoked now if connected, else at its next connection.
@@ -1417,8 +1431,10 @@ impl Workspace {
                 Ask::Remove(_) => "remove",
             }),
             "deleting": h.deleting.is_some(),
+            // Whether its code is known, never the code.
+            "signing": h.signing.as_ref().map(|s| s.code.is_some()),
             "connecting": h.connecting.as_ref().map(|(_, stage)| stage.words()),
-            "cloning": h.cloning.as_ref().and_then(|id| h.find(id)).map(|a| &a.name),
+            "cloning": h.cloning.as_ref().and_then(|id| self.model.host_known(id)).map(|a| a.name),
             "failed": h.failed.as_ref().map(|(_, why)| why),
             "unclonable": h.unclonable.as_ref().map(|(_, why)| why),
         })

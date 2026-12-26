@@ -706,7 +706,7 @@ impl Workspace {
         // the other (a pane's own control round its rows).
         let (mut parts, mut inside) = (Vec::new(), Vec::new());
         // Zoomed out, panes' last bounds are stale; an open side overlay hides what is under it.
-        let panes = if self.model.zoom.is_some() { Vec::new() } else { self.model.shown_panes() };
+        let panes = if self.model.zoom.is_some() { Vec::new() } else { self.model.drawn_panes() };
         let marks = self.marks.borrow();
         let covers: Vec<Bounds<Pixels>> = [true, false]
             .into_iter()
