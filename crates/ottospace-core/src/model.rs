@@ -13548,11 +13548,7 @@ impl Model {
                             &self.saved_agents,
                             task.title.clone(),
                         );
-                        // A call's agent moved to a runner with no modes since: it never starts without the one
-                        // picked for it.
-                        let of_call = task.member_of.is_some() || task.board.is_some();
-                        let loose = |launch: &agents::Launch| launch.runner.spec().terminal.mode_flag.is_none();
-                        if of_call && task.permission.is_some() && launch.as_ref().is_some_and(loose) {
+                        if self.lost_mode(task).is_some() {
                             return None;
                         }
                         // Its `$skill` tags, asked for in its first message; a routine's draft names them
@@ -13703,6 +13699,9 @@ impl Model {
                     return Some(format!(
                         "{named} names no runner: its file in ~/.ottospace/agents needs `runner: claude` or `runner: codex`"
                     ));
+                }
+                if let Some(mode) = self.lost_mode(task) {
+                    return Some(format!("{name}'s runner has no {} mode now: pick another agent", mode.label()));
                 }
                 task.session.as_ref().is_some_and(|link| {
                     let held = found(&link.runner, &link.id).is_some_and(|s| self.in_use(s));

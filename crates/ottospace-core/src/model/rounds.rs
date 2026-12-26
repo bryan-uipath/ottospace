@@ -9,7 +9,7 @@ use crate::call::{self, Call, Member, Phase, Seat};
 use crate::capture::plain;
 use crate::summary::fence;
 use crate::talk::Subject;
-use crate::tasks::{Assign, State, TaskId};
+use crate::tasks::{Assign, State, Task, TaskId};
 use crate::transcript::{Entry, Notice, Transcript, View};
 
 /// The most untracked files a member is told by name.
@@ -47,7 +47,7 @@ impl Model {
             return Err(TOO_MANY);
         }
         if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id).filter(|_| !members.is_empty()) {
-            task.board = Some(Call { shared, ..Call::new(members) });
+            task.board = Some(Call { shared, mode, ..Call::new(members) });
         }
         Ok(())
     }
@@ -83,6 +83,14 @@ impl Model {
             }
             None => !self.call_waits(id),
         }
+    }
+
+    /// The mode picked for `task`, a call's not started yet, whose agent moved to a runner with none since: it
+    /// never starts without it.
+    pub(super) fn lost_mode(&self, task: &Task) -> Option<Permission> {
+        let waits = task.session.is_none() && (task.member_of.is_some() || task.board.is_some());
+        let name = task.agent.as_deref().or(task.persona.as_deref()).unwrap_or(self.default_agent());
+        task.permission.filter(|_| waits && !self.takes_mode(name))
     }
 
     fn member_settled(&self, host: TaskId, id: TaskId) -> bool {

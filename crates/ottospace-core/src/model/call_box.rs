@@ -322,7 +322,7 @@ mod tests {
     /// The mediator picked again on a filed call: in the call's mode too, or said to have none.
     #[test]
     fn a_filed_calls_new_mediator_is_in_its_mode() {
-        let mut m = with_codex("@bob @alice >app fix it", "plan");
+        let mut m = with_codex("@cody @codex >app fix it", "plan");
         assert!(m.compose_call().unwrap().steps[1].1.contains("plans the change for you to approve"));
         m.update(Action::ComposeSubmit { open: false });
         let pick = |m: &mut Model, name: &str| {
@@ -395,9 +395,11 @@ mod tests {
         let alice = Saved::new("alice".into(), Some("claude"), None, "x");
         system(&mut m, Action::SetSavedAgents { saved: vec![codex("bob"), alice.clone()], dir: None });
         m.tasks.get_mut(1).unwrap().agent = Some("bob".into());
-        assert!(m.agent_start(&crate::talk::Subject::Task(1)).is_none());
-        m.tasks.get_mut(1).unwrap().agent = Some("claude".into());
+        let host = crate::talk::Subject::Task(1);
         m.update(Action::TaskTalk { id: 1 });
+        let why = m.talk_note().unwrap_or_default();
+        assert!(m.agent_start(&host).is_none() && why.starts_with("bob's runner has no plan mode now"), "{why}");
+        m.tasks.get_mut(1).unwrap().agent = Some("claude".into());
         m.update(Action::TalkStart);
         let call = m.tasks.get(1).unwrap().board.as_ref().unwrap();
         assert_eq!(call.members[0].seat, Seat::Out("its runner has no plan mode now".into()));

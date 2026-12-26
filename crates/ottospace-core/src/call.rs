@@ -116,6 +116,9 @@ pub struct Call {
     /// The user's line said `+shared`: the members reach each other's panes (`Model::apart`).
     #[serde(default)]
     pub shared: bool,
+    /// The permission mode the user picked for it, whoever of it takes one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<crate::agents::Permission>,
     /// When its members were called, and when they were through or stopped (ms since 1970).
     #[serde(default)]
     pub began: u64,
@@ -134,6 +137,7 @@ impl Call {
             posts: Vec::new(),
             no_builds: false,
             shared: false,
+            mode: None,
             began: 0,
             ended: None,
             answered: false,
@@ -191,7 +195,7 @@ impl Call {
             Phase::Filed => {
                 let kept = |m: Member| Member { mode: m.mode, ..Member::new(m.name, m.effort) };
                 let members = self.members.drain(..).map(kept).collect();
-                *self = Self { shared: self.shared, ..Self::new(members) };
+                *self = Self { shared: self.shared, mode: self.mode, ..Self::new(members) };
             }
         }
     }

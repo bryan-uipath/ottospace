@@ -171,7 +171,7 @@ impl Model {
                 self.untag(id, '@');
                 let mode = self.tasks.get(id).and_then(|task| {
                     let call = task.board.as_ref()?;
-                    task.permission.or_else(|| call.members.iter().find_map(|member| member.mode))
+                    task.permission.or(call.mode)
                 });
                 self.retag(id, name.clone());
                 // A call's mode is every agent's of it, its new mediator's too.
