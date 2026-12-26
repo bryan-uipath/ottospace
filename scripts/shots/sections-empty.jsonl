@@ -41,3 +41,8 @@
 {"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
 {"settle":900}
 {"shot":"history"}
+{"cmd":"split"}
+{"section":"marks"}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"settle":900}
+{"shot":"marks-pane"}
