@@ -174,8 +174,9 @@ impl Workspace {
         .collect()
     }
 
-    /// Each `notice::BAR_MS`, and as the pointer comes on a card or leaves it: a card's time runs while it can be read (on show, not pointed at,
-    /// ottospace or the live app in front on this Space, no Curtain); one whose time is up goes.
+    /// Each `notice::BAR_MS`, and as the pointer comes on a card or leaves it: a card's time runs
+    /// while it can be read (on show, not pointed at, ottospace or the live app in front on this
+    /// Space, no Curtain); one whose time is up goes.
     pub(crate) fn run_notice_clocks(&mut self, window: &Window, cx: &mut Context<Self>) {
         let live = self.model.live.and_then(|pane| self.hosted.get(&pane));
         // A test run's window is never in front.
