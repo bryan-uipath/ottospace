@@ -2255,6 +2255,11 @@ const MAKERS: &[Make] = &[
             Some(crate::hosts::Gh::Absent),
         ]),
     },
+    |g| Action::HostSignCode {
+        pane: g.m.hosts.signing.as_ref().map_or(1, |s| s.pane),
+        code: g.rng.pick(&[Some("1A2B-3C4D".into()), Some("no code".into()), None]),
+    },
+    |g| Action::HostSignHelp { copy: g.rng.coin() },
     |g| Action::HostDo { ask: g.m.hosts.asked.clone().unwrap_or_else(|| g.host_ask()) },
     |g| Action::HostDone { ask: g.host_ask(), result: if g.rng.coin() { Ok(()) } else { Err("no".into()) } },
     |g| Action::HostStepped { host: g.host_id(), step: g.host_step() },
@@ -4335,6 +4340,15 @@ macro_rules! ensure {
 /// selecting, opening or hiding a space (a task's by its row, `TaskGo`, a conversation shown or
 /// started), the user's drag of a pane or a click into one, and what goes to a mark, a
 /// workbook, a picked app or a capture's pane.
+/// A GitHub sign-in's own acts: the shell's on its code, the user's on its buttons.
+fn signs_in(action: &Action, origin: Origin) -> bool {
+    match action {
+        Action::HostSignCode { code: Some(_), .. } => origin == Origin::System,
+        Action::HostSignHelp { .. } => origin == Origin::User,
+        _ => false,
+    }
+}
+
 fn selects_tab(action: &Action) -> bool {
     matches!(
         action,
@@ -10177,6 +10191,7 @@ impl Run {
                             || cloned
                             || back
                             || asked
+                            || signs_in(&action, origin)
                             // Or the app the user made waits in its section.
                             || matches!(action, Action::ModelsRead { .. } | Action::AppletMade { .. }),
                         "{origin:?} is told {text:?}"
@@ -10380,7 +10395,9 @@ impl Run {
                     // A brief's link: the user's click on one it kept, checked.
                     let briefed = user
                         && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open { n, .. } } if m.brief_link(*id, *n).as_ref() == Some(url));
-                    ensure!(link || popped || briefed, "{origin:?}'s {action:?} opened {url}");
+                    // A sign-in the user opened: GitHub's own page.
+                    let signs = signs_in(&action, origin) && url == crate::hosts::DEVICE_PAGE;
+                    ensure!(link || popped || briefed || signs, "{origin:?}'s {action:?} opened {url}");
                     let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
                     ensure!(web, "{url} is opened");
                 }
@@ -10403,7 +10420,10 @@ impl Run {
                     // Copy on an agent's message to a session: the user's.
                     let drafted =
                         user && matches!(action, Action::SessionSendDecide { act: crate::chat_page::RowAct::Copy, .. });
-                    ensure!(answered || always || briefed || drafted, "{origin:?}'s {action:?} copied");
+                    // The open sign-in's code, and nothing else.
+                    let signs = signs_in(&action, origin)
+                        && m.hosts.signing.as_ref().is_some_and(|s| s.code.as_ref() == Some(text));
+                    ensure!(answered || always || briefed || drafted || signs, "{origin:?}'s {action:?} copied");
                     ensure!(text.len() <= copy_ask::MOST, "{action:?} copied {} bytes", text.len());
                 }
                 // Dropped paths are typed only by the user's drop, into the terminal it gave the

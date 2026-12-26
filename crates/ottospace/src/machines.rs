@@ -605,7 +605,7 @@ impl Workspace {
         let button = |kind, look, action, cx: &mut Context<Self>| self.machine_act(kind, at, look, action, cx);
         let login = self.model.host_login(id);
         let unsigned = hosts.signed.get(id).is_some_and(|s| s.claude == Some(false)) && worker.is_some();
-        let signing = hosts.signing.as_ref().is_some_and(|(_, at)| at == id);
+        let signing = hosts.signing.as_ref().filter(|s| s.host == *id);
         // Its menu's acts ask, as a worker's Remove….
         let menu = MenuOf::Host(id.clone());
         let more = (!self.model.menu_items(&menu).is_empty())
@@ -679,9 +679,8 @@ impl Workspace {
                 };
                 Some(format!("Cloning {first} there… it can take minutes.{next}"))
             }
-            (None, false) if signing => {
-                Some("Signing in: finish in the terminal opened, which then closes.".to_string())
-            }
+            // Said above.
+            (None, false) if signing.is_some() => None,
             (None, false) if unsigned => Some("Claude is not signed in there: no task can run yet.".to_string()),
             (None, false) => match (worker, unfit) {
                 (Some(w), _) if login == Some(Login::GitHub) => Some(format!(
@@ -699,8 +698,22 @@ impl Workspace {
                 (None, unfit) => unfit.map(str::to_string),
             },
         };
-        rows.extend(said.map(hint));
+        let free = !asked && !ending && access.is_none() && under.is_none();
+        // Beside a clone's words, not in their place.
+        let signs = signing.filter(|_| free).map(|s| match (s.login, &s.code) {
+            _ if s.failed => "Not signed in: its terminal says why. Close it to try again.".to_string(),
+            (Login::GitHub, Some(code)) => {
+                format!("Signing in to GitHub… Enter {code} on its page; this ends by itself once you have.")
+            }
+            (Login::GitHub, None) => "Signing in to GitHub… Asking for a code.".to_string(),
+            (Login::Claude, _) => "Signing in to Claude… Finish in the terminal opened, which then closes.".into(),
+        });
+        rows.extend(signs.into_iter().chain(said).map(hint));
         let mut acts = Vec::new();
+        if signing.is_some_and(|s| s.code.is_some()) {
+            acts.push(button("host-code", ghost_label("Copy code"), Action::HostSignHelp { copy: true }, cx));
+            acts.push(button("host-page", ghost_label("Open GitHub"), Action::HostSignHelp { copy: false }, cx));
+        }
         if self.model.host_adds(id) {
             let clone = Action::HostClone { host: id.clone() };
             acts.push(button("host-clone", ghost_label("+ Add repo…"), clone, cx));
@@ -718,7 +731,7 @@ impl Workspace {
             };
             acts.push(button("host-sign-in", look, Action::HostSignIn { host: id.clone(), login }, cx));
         }
-        if !acts.is_empty() && !asked && !ending && access.is_none() && under.is_none() {
+        if !acts.is_empty() && free {
             rows.push(div().flex().flex_wrap().justify_end().gap_1().px_2().pb_1().children(acts).into_any_element());
         }
         let why = hosts.failed.as_ref().filter(|(at, _)| at == id && under.is_none());

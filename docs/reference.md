@@ -2429,8 +2429,9 @@ terminal at the sign-in there, which closes once you have signed in. Asked after
 says when a sign-in ends (`claude auth status --text`), and then it is asked for again. A worker an older ottospace
 installed cannot say: Set up again….
 
-Its `gh`, once Claude is signed in: **Sign in to GitHub…**, the same way (`gh auth login`, a code typed on GitHub's
-page). Private repositories then clone there, and tasks there can use it as you; `gh` asks whether `git` may too.
+Its `gh`, once Claude is signed in: **Sign in to GitHub…**. GitHub's page opens in this Mac's browser, the code already
+copied: paste it there, and the rest ends by itself. The machine's row says the code meanwhile, with Copy code and Open GitHub.
+Private repositories then clone there, and tasks there, and `git`, can use it as you.
 Without it only public ones clone. No `gh` there: nothing is offered. A sign-in revoked on GitHub
 still counts as one: `gh auth login` there.
 
@@ -2627,7 +2628,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   A search stands it over the folder it covers, edged in its colour. At a shell line, thinking, or while its
   sub-agents work, it stays over the file it was last at, its light low; never at one, or its name matching
   two buildings, it hovers just over the highest roof (on an empty tab whose keys would cover it, at the picture's top edge). On its way to another file a thin line leads it there,
-  and its cone opens as it comes. Beside its disc its call in a few words, with an edit's lines (`edits dialog.rs +9 −2`),
+  and its cone opens as it comes. Beside its disc its call in a few words: an edit with its lines (`edits dialog.rs +9 −2`), a shell's command (after its `cd`, secrets hidden; cut shorter in little room),
   where there is room. A faint line runs from it to each file it touched, the last 12. Its turn over and nothing
   asked of you, it stays, dimmed, with its lines (the 4 newest tasks', unless another works on its file; on hold, snoozed or run in a terminal, not). A shell line that names a path in the checkout (after
   its `cd` there: `cd <checkout> && rg loop src/ui`) stands it over that file or folder, read as
