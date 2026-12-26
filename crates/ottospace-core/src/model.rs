@@ -4314,8 +4314,6 @@ impl Action {
                 | Action::ProjectOpen { .. }
                 | Action::IdeaOpen { .. }
                 | Action::ProjectAdd { .. }
-                | Action::NoteArchived { .. }
-                | Action::NoteUndo
                 | Action::ProjectMade { .. }
                 | Action::RoutineRun { .. }
                 | Action::RoutineRunOpen { .. }
@@ -10346,8 +10344,6 @@ impl Model {
         let discardable = discard.is_some_and(|id| self.discardable(id));
         let routine = self.confirm.as_ref().and_then(|c| c.routine.as_ref());
         let routine_listed = routine.is_some_and(|(name, file)| self.routine_listed(name, file));
-        let note_listed =
-            self.confirm.as_ref().and_then(|c| c.note.as_ref()).is_some_and(|path| self.note_listed(path));
         // "Submit review?" goes once it would post anything else than it shows.
         let review = self.confirm.as_ref().and_then(|c| c.review.as_ref());
         let review_stands = review.is_some_and(|on| self.submission() == Some(Ok(on.clone())));
@@ -10372,7 +10368,7 @@ impl Model {
                 // "Delete this routine?" goes once it is not listed, or another file took its name.
                 None if confirm.routine.is_some() => routine_listed,
                 // "Delete it?" goes once it is not listed.
-                None if confirm.note.is_some() => note_listed,
+                None if let Some(path) = &confirm.note => self.projects.lists(path),
                 None if confirm.review.is_some() => review_stands,
                 // "Done, and close its workspace?" goes once nothing in it runs, or the task is done already.
                 None if let Some(id) = confirm.done => {

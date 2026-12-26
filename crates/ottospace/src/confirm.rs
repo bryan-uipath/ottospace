@@ -181,12 +181,8 @@ impl Workspace {
         } else if let Some(path) = &confirm.note {
             // "Delete <name>?": its place in the notes, and the open tasks that keep its name.
             let name = path.rsplit('/').next().unwrap_or(path);
-            let place = crate::config::notes_dir().and_then(|(dir, _)| {
-                let real = dir.canonicalize().ok()?;
-                let path = std::path::Path::new(path);
-                let place = path.strip_prefix(&dir).or_else(|_| path.strip_prefix(&real)).ok()?;
-                Some(place.display().to_string())
-            });
+            let place = crate::config::notes_dir().and_then(|(dir, _)| crate::projects::place(&dir, path.as_ref()));
+            let place = place.map(|place| place.display().to_string());
             let open = match self.model.project_tasks(path).len() {
                 0 => None,
                 1 => Some("1 open task keeps its name".to_string()),

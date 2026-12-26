@@ -2,10 +2,11 @@
 //! `archives`, with Undo) or moved to the Trash (after a question). The shell moves them.
 
 use super::{Confirm, Effect, Model};
-use crate::list::ListRow;
 use crate::notice::{Kind, Notice};
+use crate::paths::inside;
 use crate::row_menu::Item;
-use crate::tasks::{NOTICE_MS, State};
+use crate::talk::Subject;
+use crate::tasks::{NOTICE_MS, State, TaskId};
 
 /// The archive's folder in the notes: what goes there keeps its place (`archives/projects/offline-sync`).
 pub const ARCHIVES: &str = "archives";
@@ -23,32 +24,24 @@ pub struct Archived {
 }
 
 impl Model {
-    /// The menu of a row of the Projects section: none while its folder's listing is not read.
-    pub(crate) fn note_items(row: &ListRow) -> &'static [Item] {
-        match row {
-            ListRow::ProjectEntry(_) | ListRow::ProjectFile(_) => &[Item::Archive, Item::DeleteNote],
-            _ => &[],
-        }
+    /// Text at or under `path` is not saved. `UNSAVED` says so. Buffers go by real path: the shell asks
+    /// again with that of a row listed past a link.
+    pub fn note_unsaved(&self, path: &str) -> Option<&'static str> {
+        self.buffers.iter().any(|(file, doc)| inside(path, file) && doc.unsaved()).then_some(UNSAVED)
     }
 
-    /// The Projects section lists `path`, folded away or not.
-    pub(crate) fn note_listed(&self, path: &str) -> bool {
-        self.projects.lists(path)
-    }
-
-    /// Why the file or folder at `path` may not move now: text under it is not saved, or a task of that
-    /// project runs (an agent may be in the folder).
+    /// Why the file or folder at `path` may not move now: text under it is not saved, or an agent is at
+    /// work in the project it is or is in (one waiting on the user too).
     fn note_held(&self, path: &str) -> Option<&'static str> {
-        let under = |file: &str| file.strip_prefix(path).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
-        if self.buffers.iter().any(|(file, doc)| under(file) && doc.unsaved()) {
-            return Some(UNSAVED);
-        }
-        self.project_tasks(path).iter().any(|(_, task)| task.state == State::Running).then_some(AT_WORK)
+        let at_work = |id: TaskId, state: State| state == State::Running || self.agent_runs(&Subject::Task(id));
+        let mut of = self.projects.listed.iter().chain(&self.projects.areas).filter(|p| inside(&p.path, path));
+        let held = of.any(|p| self.project_tasks(&p.path).iter().any(|(_, task)| at_work(task.id, task.state)));
+        self.note_unsaved(path).or(held.then_some(AT_WORK))
     }
 
     /// Archive or Delete… on a row: moved at once, or asked about.
     pub(crate) fn note_put_away(&mut self, path: String, item: Item, effects: &mut Vec<Effect>) {
-        if !self.note_listed(&path) {
+        if !self.projects.lists(&path) {
             return;
         }
         if let Some(why) = self.note_held(&path) {
@@ -72,9 +65,7 @@ impl Model {
 
     /// The shell archived `from`: it leaves the list, and Undo is offered.
     pub(crate) fn note_archived(&mut self, from: String, to: String) {
-        let selected = self.list_row();
         self.projects.drop_path(&from);
-        self.list_back(selected);
         self.archived = Some(Archived { from, to, until: self.now.saturating_add(NOTICE_MS) });
     }
 
@@ -94,7 +85,8 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::projects::Project;
+    use crate::list::ListRow;
+    use crate::projects::{File, Project};
     use crate::row_menu::MenuOf;
     use crate::{Action, Origin, Section};
 
@@ -122,7 +114,7 @@ mod tests {
         assert_eq!(choose(&mut m, 0), [Effect::NoteArchive { path: SYNC.into() }]);
         let to = "/n/archives/projects/sync";
         m.update(Action::NoteArchived { from: SYNC.into(), to: to.into() });
-        assert!(!m.note_listed(SYNC) && m.archived_notice().is_some());
+        assert!(!m.projects.lists(SYNC) && m.archived_notice().is_some());
         // A client takes nothing back.
         m.update(Action::NoteUndo.sent_by(Origin::Socket));
         assert!(m.archived.is_some());
@@ -162,5 +154,36 @@ mod tests {
             assert_eq!(choose(&mut m, index), [Effect::Notice { text: AT_WORK.into() }]);
         }
         assert!(m.confirm.is_none());
+        // Nor what is in it: an agent waiting on the user is in the folder too.
+        m.projects.files.insert(SYNC.into(), vec![File { name: "plan.md".into(), folder: false }]);
+        m.tasks.list[0].state = State::NeedsYou;
+        let plan = format!("{SYNC}/plan.md");
+        assert_eq!(m.note_held(&plan), None);
+        m.agents.push(Subject::Task(task));
+        assert_eq!((m.note_held(&plan), m.note_held("/n/projects/synced")), (Some(AT_WORK), None));
+    }
+
+    #[test]
+    fn one_with_unsaved_text_stays_and_so_does_its_folder() {
+        let mut m = model();
+        m.update(Action::IdeaOpen { path: "/n/raw/ideas/a.md".into(), stamp: Some([1, 0, 1]) });
+        assert_eq!(m.note_held("/n/raw"), None);
+        m.update(Action::ViewerInput { input: crate::caret::Input::Paste { text: "a".into() }, at: 1 });
+        for held in ["/n/raw/ideas/a.md", "/n/raw"] {
+            assert_eq!(m.note_held(held), Some(UNSAVED));
+        }
+        assert_eq!(m.note_held("/n/raw/ideas/a.md.bak"), None);
+    }
+
+    /// The new-task box open: the move was made already, so its Undo is offered, and works.
+    #[test]
+    fn undo_is_offered_and_works_beside_the_new_task_box() {
+        let mut m = model();
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::Kind::Empty });
+        m.update(Action::OpenCompose { text: String::new() });
+        assert!(m.composing());
+        m.update(Action::NoteArchived { from: SYNC.into(), to: "/n/archives/projects/sync".into() });
+        assert!(m.archived_notice().is_some());
+        assert_eq!(m.update(Action::NoteUndo).len(), 1);
     }
 }

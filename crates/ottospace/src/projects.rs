@@ -189,6 +189,9 @@ impl Workspace {
     /// Archive: `path` into the notes' `archives`; the core offers Undo.
     pub(crate) fn note_archive(&mut self, path: &str, window: &Window, cx: &mut Context<Self>) {
         let Some((dir, _)) = config::notes_dir() else { return };
+        if self.note_unsaved(path) {
+            return;
+        }
         match archive(&dir, Path::new(path)) {
             Ok(to) => {
                 self.dispatch(Action::NoteArchived { from: path.into(), to }, self.input, window, cx);
@@ -198,6 +201,14 @@ impl Workspace {
         }
         self.projects.last = None;
         cx.notify();
+    }
+
+    /// Text under the real path of `path` (the notes may be past a link) is not saved: said, and it stays.
+    fn note_unsaved(&mut self, path: &str) -> bool {
+        let real = fs::canonicalize(path).ok();
+        let why = real.as_deref().and_then(Path::to_str).and_then(|real| self.model.note_unsaved(real));
+        self.error = why.map(str::to_string).or(self.error.take());
+        why.is_some()
     }
 
     /// Undo: `from` the archive back `to` where it was, never over one there now.
@@ -210,6 +221,9 @@ impl Workspace {
 
     /// The user's yes to Delete…: to the Trash. A test run's made-up file is removed instead.
     pub(crate) fn note_trash(&mut self, path: &str) {
+        if self.note_unsaved(path) {
+            return;
+        }
         let path = Path::new(path);
         let done = match std::env::var_os("OTTOSPACE_E2E") {
             Some(_) if path.is_dir() => fs::remove_dir_all(path).map_err(|why| why.to_string()),
@@ -223,19 +237,17 @@ impl Workspace {
     }
 
     /// A row's ⋯ (`projects-menu:<listed>`), and whether its menu is open: its words stay then.
-    fn note_dots(&self, listed: usize, cx: &mut Context<Self>) -> Option<(AnyElement, bool)> {
-        let menu = MenuOf::Row(self.model.list_rows().into_iter().nth(listed)?);
+    fn note_dots(&self, row: ListRow, listed: usize, cx: &mut Context<Self>) -> (AnyElement, bool) {
+        let menu = MenuOf::Row(row);
         let open = self.model.row_menu_of() == Some(&menu);
         let dots = self.row_dots(("projects-menu", listed), format!("projects-menu:{listed}"), menu, cx);
-        Some((dots.into_any_element(), open))
+        (dots.into_any_element(), open)
     }
 
-    /// A right click on the row `listed`: its menu at the pointer.
-    fn note_menu(&mut self, listed: usize, e: &gpui::MouseDownEvent, window: &Window, cx: &mut Context<Self>) {
+    /// A right click on `row`: its menu at the pointer.
+    fn note_menu(&mut self, row: &ListRow, e: &gpui::MouseDownEvent, window: &Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        if let Some(row) = self.model.list_rows().into_iter().nth(listed) {
-            self.open_row_menu_at(MenuOf::Row(row), e.position, window, cx);
-        }
+        self.open_row_menu_at(MenuOf::Row(row.clone()), e.position, window, cx);
     }
 
     /// The row drawn for `row`, for a menu whose ⋯ is hidden: a file's by its place in the list, else
@@ -457,7 +469,7 @@ impl Workspace {
         let project = project.clone();
         let (needs, tasks, open) = (counts.needs_you, counts.tasks, counts.open);
         // An idea or a resource has no tasks and no place of its own.
-        let idea = !counts.group.holds_tasks();
+        let (idea, page) = (!counts.group.holds_tasks(), counts.group == Group::Ideas);
         let unfolds = unfolds(counts);
         self.virtual_row(Some(listed), Some(Mark::Project(at)), crate::ROW, cx, move |this, cx| {
             let path = project.path.clone();
@@ -481,10 +493,10 @@ impl Workspace {
                 };
                 this.icon_word(format!("project-new:{at}"), ("icons/plus.svg", "New task in it"), click, cx)
             };
-            let (dots, menu) = this.note_dots(listed, cx).unzip();
-            let shown = selected || this.model.sneak.is_some() || menu == Some(true);
-            let hovered = crate::words::words("project-row", shown);
-            let hovered = hovered.top_0().bottom_0().items_center().children((!idea).then_some(add)).children(dots);
+            let row = if page { ListRow::ProjectFile(path.clone()) } else { ListRow::ProjectEntry(path.clone()) };
+            let (dots, menu) = this.note_dots(row.clone(), listed, cx);
+            let hovered = crate::words::words("project-row", selected || this.model.sneak.is_some() || menu);
+            let hovered = hovered.top_0().bottom_0().items_center().children((!idea).then_some(add)).child(dots);
             let tip = SharedString::from(project.title.clone());
             sidebar_row(("project", at), selected)
                 .group("project-row")
@@ -502,7 +514,7 @@ impl Workspace {
                 .child(hovered)
                 .on_mouse_down(
                     gpui::MouseButton::Right,
-                    cx.listener(move |this, e, window, cx| this.note_menu(listed, e, window, cx)),
+                    cx.listener(move |this, e, window, cx| this.note_menu(&row, e, window, cx)),
                 )
                 .child(this.controls.mark(format!("projects-row:{at}")))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
@@ -527,9 +539,10 @@ impl Workspace {
             let fold = div().flex_none().w(px(10.)).flex().items_center();
             let fold = fold.children(folder.then(|| ui::fold_mark(open).text_color(rgb(theme::MUTED))));
             let selected = this.model.list == Some(listed);
-            let (dots, menu) = this.note_dots(listed, cx).unzip();
-            let shown = selected || this.model.sneak.is_some() || menu == Some(true);
-            let hovered = crate::words::words("project-file", shown).top_0().bottom_0().items_center().children(dots);
+            let row = if folder { ListRow::ProjectEntry(path.clone()) } else { ListRow::ProjectFile(path.clone()) };
+            let (dots, menu) = this.note_dots(row.clone(), listed, cx);
+            let hovered = crate::words::words("project-file", selected || this.model.sneak.is_some() || menu);
+            let hovered = hovered.top_0().bottom_0().items_center().child(dots);
             sidebar_row(("project-file", listed), selected)
                 .group("project-file")
                 .relative()
@@ -543,7 +556,7 @@ impl Workspace {
                 .child(hovered)
                 .on_mouse_down(
                     gpui::MouseButton::Right,
-                    cx.listener(move |this, e, window, cx| this.note_menu(listed, e, window, cx)),
+                    cx.listener(move |this, e, window, cx| this.note_menu(&row, e, window, cx)),
                 )
                 .child(this.controls.mark(format!("project-file:{listed}")))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
@@ -606,14 +619,18 @@ fn kind_icon(path: &str, folder: bool, open: bool) -> gpui::Svg {
     explorer_pane::icon_svg(explorer_pane::icon(name, folder, open, false))
 }
 
+/// Where `path` is in the notes `dir`: an idea is listed by its real path.
+pub(crate) fn place(dir: &Path, path: &Path) -> Option<PathBuf> {
+    let real = || path.strip_prefix(dir.canonicalize().ok()?).ok();
+    path.strip_prefix(dir).ok().or_else(real).map(Path::to_path_buf)
+}
+
 /// Moves `path` of the notes `dir` into its `archives`, at the same place there (`projects/sync` →
 /// `archives/projects/sync`; taken: `sync-2`). Where it is now.
 fn archive(dir: &Path, path: &Path) -> std::io::Result<String> {
     use std::io::ErrorKind::{AlreadyExists, InvalidFilename, InvalidInput};
-    // An idea is listed by its real path.
-    let real = dir.canonicalize()?;
-    let place = path.strip_prefix(dir).or_else(|_| path.strip_prefix(&real)).map_err(|_| InvalidInput)?;
-    let to = dir.join(ARCHIVES).join(place);
+    let place = place(dir, path).ok_or(InvalidInput)?;
+    let to = dir.join(ARCHIVES).join(&place);
     let name = place.file_name().and_then(|name| name.to_str()).ok_or(InvalidFilename)?;
     let (stem, end) = match path.is_dir() {
         true => (name, ""),
@@ -631,13 +648,10 @@ fn archive(dir: &Path, path: &Path) -> std::io::Result<String> {
 
 /// Moves `from` to `to`, making its folder; never over one there.
 fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
-    if fs::symlink_metadata(to).is_ok() {
-        return Err(std::io::ErrorKind::AlreadyExists.into());
-    }
     if let Some(folder) = to.parent() {
         fs::create_dir_all(folder)?;
     }
-    fs::rename(from, to)
+    crate::worktree::rename_new(from, to)
 }
 
 /// Makes what the notes folder lacks: its `FOLDERS`, and itself when it is ottospace's `own`, a git
