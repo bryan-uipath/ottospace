@@ -240,7 +240,12 @@ impl Decision {
         let Decision::NewTask { title, text, repo, agent, priority, project, .. } = self else { return false };
         let read = crate::compose::parse_any(&self.filed_line().unwrap_or_default());
         let agents: Vec<_> = agent.iter().map(|agent| (agent.clone(), None)).collect();
-        !read.title.is_empty()
+        // A tag of its own, outranked by the field's, would still leave the title: `Fix p1 outage` as `Fix outage`.
+        let own = crate::compose::parse_any(title);
+        let plain =
+            own.agents.is_empty() && (own.repo, own.project, own.machine, own.priority) == (None, None, None, None);
+        plain
+            && !own.title.is_empty()
             && (&read.repo, &read.project, read.priority, read.agents) == (repo, project, *priority, agents)
             && (read.machine, read.shared) == (None, false)
             && read.body.as_ref() == (text != title).then_some(text)
@@ -356,9 +361,9 @@ impl Model {
         self.tasks.projects().into_iter().filter(taggable).map(str::to_string).collect()
     }
 
-    /// A listed repository's name as listed, `name` in any case.
+    /// A listed repository's name as listed, `name` in any case: the one a `>name` files in, of `app` and `App`.
     fn remote_say_repo(&self, name: &str) -> Option<String> {
-        self.remote_repos().into_iter().find(|listed| listed.eq_ignore_ascii_case(name))
+        self.repo_names().map(|(listed, _)| listed).find(|listed| listed.eq_ignore_ascii_case(name)).map(str::to_string)
     }
 
     /// `decision` checked against the model: a message to a task that takes one, or a new task in
@@ -924,6 +929,34 @@ mod tests {
             let asked = new_task(Some(repo), None, None);
             assert_eq!(listed().remote_say_check(asked, ALL), nothing("a tag cannot name that repository"), "{repo}");
         }
+        // Outranked by the checked field, its tag would only be gone from the title.
+        for title in ["Fix p1 outage", "Fix #staging only", "Fix @Eve", "Fix >prod", "Fix %atlas"] {
+            let asked = Decision::NewTask {
+                title: title.into(),
+                text: "look at it".into(),
+                repo: Some("app".into()),
+                agent: Some("Bob".into()),
+                priority: Some(2),
+                project: Some("launch".into()),
+                machine: None,
+            };
+            assert_eq!(listed().remote_say_check(asked, ALL), nothing("the title holds a tag"), "{title}");
+        }
+        // Two names that differ in case: the one shown is the one filed in.
+        let mut m = listed();
+        let at = |name: &str, path: &str| crate::repos::Repo {
+            name: name.into(),
+            path: path.into(),
+            branch: None,
+            worktrees: vec![],
+        };
+        m.update(Action::SetRepos { repos: vec![at("app", "/b/app"), at("App", "/a/App")] }.sent_by(Origin::System));
+        for asked in ["app", "App"] {
+            let checked = m.remote_say_check(new_task(Some(asked), None, None), ALL);
+            let Decision::NewTask { repo: Some(shown), .. } = &checked else { panic!("{checked:?}") };
+            let path = m.repo_names().find(|(name, _)| name == shown).map(|(_, path)| path.to_string());
+            assert_eq!(filed(&mut m, &checked).unwrap().repo, path, "{asked}");
+        }
         // What the box reads as words stays: an issue's number, a reference beside a word.
         for title in ["Fix #123", "Fix ^Tab\\ 1", "$review the login"] {
             assert!(matches!(listed().remote_say_check(titled(title, ">prod go"), ALL), Decision::NewTask { .. }));
@@ -988,6 +1021,11 @@ mod tests {
             let got = (task.repo.clone(), &task.agent, &task.project, task.priority, task.machine);
             assert_eq!(got, want, "seed {seed}: {asked:?}");
             assert!(task.effort.is_none() && task.call.is_none(), "seed {seed}: {asked:?}");
+            // Its title too, but for a skill's or a reference's word.
+            let spaced = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !title.contains(['$', '^']) {
+                assert_eq!(spaced(&task.title), spaced(title), "seed {seed}: {asked:?}");
+            }
             assert_eq!(task.body.as_ref(), (text != title).then_some(text), "seed {seed}: {asked:?}");
         }
         assert!(let_through > 2_000, "{let_through}");
