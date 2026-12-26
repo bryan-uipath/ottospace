@@ -131,11 +131,6 @@ impl Model {
         Some((self.empty_folder(At::Rail)?, files))
     }
 
-    /// The change's files there, whether its city lights them or not (`city_layers`).
-    pub fn rail_change_files(&self) -> &[File] {
-        self.rail_change().map_or(&[], |(_, files)| files)
-    }
-
     /// What the rail's display shows while the workspace on show has no checkout: where the run whose report it
     /// holds worked, or else the last workspace's, its open file and all.
     pub(super) fn rail_kept(&self) -> Option<&str> {
@@ -520,7 +515,8 @@ mod tests {
         let layers = m.city_layers.picked(crate::city_layers::Pick::Changes);
         m.update(Action::CityLayers { layers }.sent_by(Origin::User));
         assert!(m.city_at(At::Rail).is_some_and(|city| city.changes.is_empty()));
-        assert_eq!((m.rail_change_files().len(), m.rail_lines().len()), (4, lines));
+        let files = m.city_change(At::Rail).unwrap().files();
+        assert_eq!((files.len(), m.rail_lines().len()), (4, lines));
         open(&mut m, "z.md");
         assert_eq!(m.rail_diff().map(|(path, _)| path), Some("z.md"));
     }

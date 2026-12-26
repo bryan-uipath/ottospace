@@ -705,11 +705,17 @@ impl Changes {
         self.files.get(i)
     }
 
-    /// A file under folder `id` changed.
-    pub(crate) fn within(&self, id: &str) -> bool {
+    /// A file under folder `id` changed, or was moved out of it.
+    fn within(&self, id: &str) -> bool {
         let folder = format!("{}/", id.trim_end_matches('/'));
         let i = self.files.partition_point(|f| f.path.as_str() < folder.as_str());
         self.files.get(i).is_some_and(|f| f.path.starts_with(&folder))
+            || self.files.iter().any(|f| f.from.as_ref().is_some_and(|from| from.starts_with(&folder)))
+    }
+
+    /// How much of itself folder `id` keeps, its plinth and its name: whole with no change, or one in it.
+    pub(crate) fn kept(&self, id: &str, rest: ottospace_core::city_layers::Rest) -> f32 {
+        if self.is_empty() || self.within(id) { 1. } else { rest.folder() }
     }
 
     fn is_empty(&self) -> bool {
@@ -1745,9 +1751,8 @@ fn make(
             // Rising, only plinths' names, which appear with their districts (delay 0).
             let dim = dim * scene::appeared(f32::from(key.rise) / 1000., 0.);
             // A folder none of whose files changed: its name as faint as its plinth.
-            let folder = plan.places.get(s.place).filter(|place| place.group && !scene.changes.is_empty());
-            let still = folder.is_some_and(|place| !key.changes.within(&place.id));
-            let dim = if still { dim * crate::city_gpu::rest_folder(key.rest) } else { dim };
+            let folder = plan.places.get(s.place).filter(|place| place.group);
+            let dim = dim * folder.map_or(1., |place| key.changes.kept(&place.id, key.rest));
             let colour = [colour[0], colour[1], colour[2], colour[3] * dim];
             let backing = on_top.then(|| rgba(theme::BACKGROUND, 0.78 * dim));
             Some(Label { text: name(s.place)?, origin, across, up, em, colour, on_top, backing })

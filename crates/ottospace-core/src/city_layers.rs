@@ -25,6 +25,18 @@ pub enum Rest {
     Outlines,
 }
 
+impl Rest {
+    /// How much of itself a folder none of whose files changed keeps, its name too: its rim and its name are the
+    /// brightest things there are.
+    pub fn folder(self) -> f32 {
+        match self {
+            Rest::Solid | Rest::Glass => 1.,
+            Rest::Faint => 0.45,
+            Rest::Outlines => 0.25,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Layers {
     /// The settings' `city_layer`; none: each commit's own colour.
@@ -62,13 +74,23 @@ pub enum Pick {
     Rest(Rest),
 }
 
-const PICKS: [Pick; 6] = [Pick::Colours, Pick::Hotspots, Pick::Fixes, Pick::Skyline, Pick::Prs, Pick::Changes];
-const RESTS: [Rest; 4] = [Rest::Solid, Rest::Glass, Rest::Faint, Rest::Outlines];
+const PICKS: [Pick; 10] = [
+    Pick::Colours,
+    Pick::Hotspots,
+    Pick::Fixes,
+    Pick::Skyline,
+    Pick::Prs,
+    Pick::Changes,
+    Pick::Rest(Rest::Solid),
+    Pick::Rest(Rest::Glass),
+    Pick::Rest(Rest::Faint),
+    Pick::Rest(Rest::Outlines),
+];
 
 impl Layers {
     /// The menu's rows: how the rest looks only with the changes on.
     pub fn picks(self) -> impl Iterator<Item = Pick> {
-        PICKS.into_iter().chain(RESTS.map(Pick::Rest).into_iter().filter(move |_| self.changes))
+        PICKS.into_iter().filter(move |pick| self.changes || !matches!(pick, Pick::Rest(_)))
     }
 
     pub fn from_settings(settings: &crate::settings::Settings) -> Self {
