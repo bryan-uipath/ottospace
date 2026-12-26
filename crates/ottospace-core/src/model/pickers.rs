@@ -59,11 +59,11 @@ pub struct Shown {
     pub colour: Option<u8>,
     /// Where's badge.
     pub badge: Option<Badge>,
-    /// The branch where's checkout is on, cut before its repository: `main`. None for a new one.
+    /// The branch where's checkout is on, cut before its repository: `main` (its commit, when on none). None for a new one.
     pub branch: Option<String>,
 }
 
-/// What where's icon says: ↵ makes a branch, works on one there is, or works in a folder on none.
+/// What where's icon says: ↵ makes a branch, works on what a checkout has, or works in a folder of no repository.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Badge {
@@ -229,12 +229,17 @@ impl Model {
     /// to choose, `app · new workspace`, `new workspace`.
     fn place_shown(&self, draft: &compose::Draft) -> (String, Option<Badge>, Option<String>) {
         let choice = self.compose_worktree();
-        let plan = self.compose_plan();
-        let branch = plan.as_ref().and_then(|plan| plan.branch.clone());
+        let (dir, branch) = self.compose_plan().map_or((None, None), |plan| (plan.dir, plan.branch));
         // Both by the repository, also from a worktree of it: the branch says which checkout.
         match (&choice, &branch) {
             (Some(choice), _) if choice.new => return (choice.repo.clone(), Some(Badge::NewBranch), None),
             (Some(choice), Some(_)) => return (choice.repo.clone(), Some(Badge::Branch), branch),
+            // Nothing to choose, e.g. a routine's: the checkout its line names.
+            (None, Some(_)) if self.compose_where().is_none() => {
+                if let Some(dir) = dir {
+                    return (self.repo_of(&dir).map_or(dir.clone(), str::to_string), Some(Badge::Branch), branch);
+                }
+            }
             _ => {}
         }
         let place = match () {
@@ -242,7 +247,7 @@ impl Model {
             _ if self.compose_agent.is_some() || self.compose_routine && draft.repo.is_none() => None,
             _ if draft.machine.is_some() => Some(draft.repo.clone().unwrap_or_else(|| "pick a folder".into())),
             // With no place, a project's task works in its notes: said here alone, never in the state's plan.
-            _ => plan.and_then(|plan| plan.dir).or_else(|| {
+            _ => dir.or_else(|| {
                 draft.project.as_deref().and_then(|name| self.project_home(name)).map(|_| "its notes folder".into())
             }),
         };

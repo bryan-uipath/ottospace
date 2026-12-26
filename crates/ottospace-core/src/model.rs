@@ -27433,11 +27433,12 @@ mod tests {
         assert_eq!(of(&m, '@'), Some(("codex".into(), true)));
     }
 
-    /// From a linked worktree, this checkout is its repository on its branch; on no branch (detached), its folder.
+    /// From a linked worktree, this checkout is its repository on its branch, or at its commit (detached); its `HEAD` not read, its folder.
     #[test]
     fn this_checkout_is_said_by_its_branch_else_by_its_folder() {
         for (branch, said) in [
             (Some("fix-login"), ("app", Some(pickers::Badge::Branch), Some("fix-login".to_string()))),
+            (Some("9c1344b"), ("app", Some(pickers::Badge::Branch), Some("9c1344b".to_string()))),
             (None, ("app-2", Some(pickers::Badge::Folder), None)),
         ] {
             let mut m = in_app();
@@ -27447,7 +27448,13 @@ mod tests {
             m.update(Action::OpenCompose { text: "fix it >app-2".into() });
             m.update(Action::ComposeWorktree { new: Some(false) });
             let place = m.compose_shown().into_iter().find(|s| s.mark == '>').expect("where");
-            assert_eq!((place.label.as_str(), place.badge, place.branch), said);
+            assert_eq!((place.label.as_str(), place.badge, place.branch), said.clone());
+            // With no workspace or worktree to choose, the same.
+            let mut home = Model::default();
+            home.update(Action::SetRepos { repos: m.repos.clone() }.sent_by(Origin::System));
+            home.update(Action::OpenCompose { text: "fix it >app-2".into() });
+            let place = home.compose_shown().into_iter().find(|s| s.mark == '>').expect("where");
+            assert_eq!((home.compose_where(), (place.label.as_str(), place.badge, place.branch)), (None, said));
         }
     }
 
