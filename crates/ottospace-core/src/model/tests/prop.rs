@@ -4392,6 +4392,8 @@ fn selects_tab(action: &Action) -> bool {
             | Action::ViewerConflict { choice: crate::caret::Choice::Diff, .. }
             // A link a web pane already shows focuses that pane, in its tab (#656).
             | Action::LinkOpen { .. }
+            // A project's link, as `LinkOpen` or `RepoClick` (seed 63302).
+            | Action::ProjectLink { .. }
             // A page a pane shows already is focused there (seed 19498).
             | Action::PageOpen { .. }
             | Action::CallGo { .. }
@@ -12306,7 +12308,24 @@ fn an_app_made_shows_the_tab_that_has_it() {
     .unwrap();
 }
 
-/// So does its page opened again: the pane that shows it is focused. The rule did not know that either
+/// A project's link to a page a pane of another tab shows goes there. The rule did not know the
+/// action (seed 63302).
+#[test]
+fn a_projects_link_shows_the_tab_that_has_its_page() {
+    let url = || "https://example.com/a".to_string();
+    let links = vec![NoteLink { text: "x".into(), place: To::Web(url()) }];
+    let front = Front { links, ..Default::default() };
+    let project = Project { path: "/projects/0".into(), title: "x".into(), note: None, modified: 1, front };
+    replay(&[
+        Action::SetProjects { on: true, listed: vec![project], areas: vec![], ideas: None }.sent_by(Origin::User),
+        Action::LinkOpen { url: url(), pane: Some(0), browser: false }.sent_by(Origin::User),
+        Action::SpaceHistory { steps: -1 }.sent_by(Origin::System),
+        Action::ProjectLink { path: "/projects/0".into(), at: 0, axis: Axis::Right }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// An app page opened again: the pane that shows it is focused. The rule did not know that either
 /// (seed 19498).
 #[test]
 fn a_page_opened_again_shows_the_tab_that_has_it() {
