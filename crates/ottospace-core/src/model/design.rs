@@ -271,13 +271,16 @@ impl Model {
         });
     }
 
-    /// ↵ in it: the app is made. No words: the line stays.
+    /// ↵ in it: the app is made. No words: the line stays; a file's path stays until its app is there, to be put right.
     pub(crate) fn applet_submit(&mut self, effects: &mut Vec<Effect>) {
         let Some(MarkInput::Applet { text }) = &self.mark_input else { return };
         let words = text.text().trim().to_string();
         if !words.is_empty() {
-            self.mark_input = None;
-            self.applet_make(Start::Words { words }, effects);
+            let start = Start::said(words);
+            if matches!(start, Start::Words { .. }) {
+                self.mark_input = None;
+            }
+            self.applet_make(start, effects);
         }
     }
 
@@ -286,6 +289,12 @@ impl Model {
     pub(super) fn applet_made(&mut self, app: App, start: Start, effects: &mut Vec<Effect>) {
         if !self.applets.on {
             return;
+        }
+        // The line that named its file is done.
+        if let (Start::File { path }, Some(MarkInput::Applet { text })) = (&start, &self.mark_input)
+            && text.text().trim() == path
+        {
+            self.mark_input = None;
         }
         let page = Page::App { id: app.id.clone() };
         let mut listed = std::mem::take(&mut self.applets.listed);
@@ -773,6 +782,22 @@ mod tests {
         let made = App { id: "wheel-2".into(), name: "Wheel".into(), why: None, about: Default::default() };
         m.update(Action::AppletMade { app: made, start }.sent_by(Origin::System));
         assert_eq!(m.design.as_ref().map(|d| (d.app.as_str(), d.waits())), Some(("wheel-2", 1)));
+    }
+
+    #[test]
+    fn a_files_path_stays_in_the_line_until_its_app_is_there() {
+        let mut m = Model::default();
+        m.update(Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::System));
+        m.update(Action::ToggleSection { section: Section::Apps });
+        m.update(Action::AppletNew);
+        m.update(Action::FieldEdit { edit: Edit::Insert("/made/up/wheel.html".into()) });
+        let start = Start::File { path: "/made/up/wheel.html".into() };
+        assert_eq!(m.update(Action::MarkSubmit), [Effect::AppletMake { start: start.clone() }]);
+        assert!(matches!(m.mark_input, Some(MarkInput::Applet { .. })), "not there: to be put right");
+        let made = App { id: "wheel".into(), name: "Wheel".into(), why: None, about: Default::default() };
+        m.update(Action::AppletMade { app: made, start }.sent_by(Origin::System));
+        assert!(matches!(m.mark_input, Some(MarkInput::Design { .. })));
+        assert_eq!(m.design.as_ref().map(|d| d.app.as_str()), Some("wheel"));
     }
 
     #[test]
