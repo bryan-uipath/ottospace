@@ -229,8 +229,12 @@ button; Reset view is a turning arrow, not a frame. "Still improve the transitio
 city's, both ways, then a fade into the map's own; the list makes room under it.
 
 A workspace with no checkout (Home, a routine's report) keeps the last one's city there, its open file too, and says so by its
-name; a repository's routine shows that repository. Next to it: a list of worktrees and repositories to pick from, opened by
-the name.
+name; a repository's routine shows that repository.
+
+The name opens a list of worktrees and repositories (`rail_places`), by itself where there is nothing to keep: those an agent
+works in or needs you in, those with changes (+/− from their base), the other repositories, then worktrees with none. Its order
+is set as it opens: no row moves under the pointer. A pick changes the second display alone; it gives way to the next workspace
+with a checkout of its own, unless pinned.
 
 Next, each a pull request, in this order:
 

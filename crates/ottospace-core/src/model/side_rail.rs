@@ -108,6 +108,8 @@ pub enum Act {
     Review(Step),
     /// The diff open there was read. The shell's.
     Read { of: Reads, read: crate::viewer::Read },
+    /// A checkout's change was read for the list of them (`Model::rail_places_asked`). The shell's.
+    Counted { path: String, lines: Option<super::rail_places::Lines> },
     /// An app's window is over the code backdrop, as the shell sees them lie: that is under them all from then on.
     Covered,
     /// `app` pinned to the rail, or unpinned. The user's.
@@ -571,7 +573,7 @@ impl Model {
 
     pub(super) fn side_rail_refusal(&self, act: &Act, origin: Origin) -> Option<&'static str> {
         match act {
-            Act::Pointer { .. } | Act::Covered | Act::Seen { .. } | Act::Read { .. } => {
+            Act::Pointer { .. } | Act::Covered | Act::Seen { .. } | Act::Read { .. } | Act::Counted { .. } => {
                 (origin != Origin::System).then_some(SHELLS_ALONE)
             }
             Act::Pin
@@ -617,6 +619,7 @@ impl Model {
             Act::Covered => self.side_rail_under(),
             Act::Review(step) => self.rail_step(step, effects),
             Act::Read { of, read } => self.rail_read(of, read, effects),
+            Act::Counted { path, lines } => self.rail_counted(path, lines),
             Act::Seen { look } => {
                 let windows = self.side_rail_windows(&look).iter().filter(|s| self.side_rail_lies(s)).count();
                 if let Some(menu) = self.side_rail.menu.as_mut() {

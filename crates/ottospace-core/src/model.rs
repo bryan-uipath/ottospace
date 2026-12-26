@@ -6925,6 +6925,7 @@ pub mod focus;
 pub mod inspector_pane;
 pub mod pane_record;
 pub mod rail;
+pub mod rail_places;
 pub mod rail_review;
 pub mod remote;
 pub mod remote_agents;

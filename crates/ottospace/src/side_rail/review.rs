@@ -89,7 +89,7 @@ fn count(says: String, colour: theme::Token) -> gpui::Div {
 }
 
 /// `+12 −3`, less one that is none.
-fn counts(added: u32, removed: u32) -> gpui::Div {
+pub(super) fn counts(added: u32, removed: u32) -> gpui::Div {
     let added = (added > 0).then(|| count(format!("+{added}"), theme::ADDED));
     let removed = (removed > 0).then(|| count(format!("−{removed}"), theme::REMOVED));
     div().flex_none().flex().gap_1().children(added).children(removed)
@@ -267,26 +267,38 @@ impl Workspace {
 
     /// Test runs: what is read there.
     pub(crate) fn rail_review_state(&self) -> Option<serde_json::Value> {
-        let page = self.model.rail_page().filter(|_| test_run())?;
+        let (page, places) = (self.model.rail_page(), self.model.rail_places());
+        if !test_run() || page.is_none() && places.is_none() {
+            return None;
+        }
+        let places = places.map(|places| {
+            let row = |place: &ottospace_core::model::rail_places::Place| {
+                let part = format!("{:?}", place.part).to_lowercase();
+                serde_json::json!({ "path": place.path, "part": part, "lines": place.lines, "shown": place.shown })
+            };
+            places.iter().map(row).collect::<Vec<_>>()
+        });
         let (path, view) = self.model.rail_diff().unzip();
         Some(serde_json::json!({
-            "page": match page { Page::City => "city", Page::Files { map: true } => "map", Page::Files { .. } => "files" },
+            "page": page.map(|page| match page { Page::City => "city", Page::Files { map: true } => "map", Page::Files { .. } => "files" }),
+            "places": places,
             "tree": self.model.rail_tree(),
             "lines": self.model.rail_lines().len(),
             "read": self.model.rail_done(),
             "last": self.model.rail_is_last(),
+            "kept": self.model.rail_pick_kept(),
             "open": path,
             "diff": view.map(|view| &view.read),
             "drawn": self.side_rail.diff.rows.is_some(),
         }))
     }
 
-    fn rail_step(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn rail_step(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         self.dispatch(Action::SideRail(Act::Review(step)), self.input, window, cx);
         cx.notify();
     }
 
-    fn rail_mark(&self, id: String) -> Option<impl IntoElement + use<>> {
+    pub(super) fn rail_mark(&self, id: String) -> Option<impl IntoElement + use<>> {
         test_run().then(|| self.controls.mark(format!("side-rail:{id}")))
     }
 
@@ -377,10 +389,14 @@ impl Workspace {
         });
         let column = line(div().flex_none().w(px(COLUMN)).h_full().flex().flex_col());
         let column = if side == Side::Left { column.border_l_1() } else { column.border_r_1() };
-        let list = div().flex_1().min_h_0().child(self.rail_files(files.clone(), lines, cx));
+        // Opened by the checkout's name, the others are in the files' place.
+        let places = self.rail_places_view(theme::RAISED, cx);
+        let counts = places.is_none().then(|| self.rail_counts(&files));
+        let list = places.unwrap_or_else(|| self.rail_files(files.clone(), lines, cx));
+        let list = div().flex_1().min_h_0().child(list);
         // The map's room stays open: a live layer shows through it.
         let below = div().flex_1().min_h_0().flex().flex_col().bg(rgb(theme::RAISED));
-        let below = below.child(self.rail_head(dir, page, cx)).child(self.rail_counts(&files)).child(list);
+        let below = below.child(self.rail_head(dir, page, cx)).children(counts).child(list);
         let column = column.children(map.is_some().then(|| div().flex_none().h(px(MAP * share)))).child(below);
         let page = div().absolute().inset_0().flex();
         let page = if side == Side::Left { page.flex_row_reverse() } else { page };
@@ -410,16 +426,26 @@ impl Workspace {
         ];
         let city = (page == Page::Files { map: false })
             .then(|| dialog::segments([option("city-show", "City", false, Step::City { on: true })], false));
-        let name = cut_text(ottospace_core::repos::name_of(dir));
+        let open = self.model.rail_places().is_some();
+        let name = div().id("side-rail-places").min_w_0().h(px(24.)).px_1p5().ml(px(-6.)).rounded(px(6.));
+        let name = name.flex().items_center().gap_1().cursor_pointer().hover(|s| s.bg(rgb(theme::BORDER)));
+        let name = name
+            .child(cut_text(ottospace_core::repos::name_of(dir)))
+            .child(ui::fold_mark(open).flex_none().text_color(rgb(theme::MUTED)))
+            .children(self.rail_mark("places".into()))
+            .tooltip(|_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip("Your worktrees and repositories".into()))))
+            .on_click(cx.listener(move |this, _, window, cx| this.rail_step(Step::Places { on: !open }, window, cx)));
+        let keep = self.model.rail_pick_kept().map(|kept| self.rail_keep_button(kept, cx));
         // The workspace on show has no checkout: whose this is.
         let last = (self.model.rail_is_last())
             .then(|| div().flex_none().child("last workspace").text_xs().text_color(rgb(theme::MUTED)));
         let head = div().flex_none().h(px(HEAD + 6.)).px_3().flex().items_center().gap_2().text_sm();
         head.border_b_1()
             .border_color(rgb(theme::BORDER))
-            .child(div().flex_1().min_w_0().flex().items_baseline().gap_2().child(name).children(last))
+            .child(div().flex_1().min_w_0().flex().items_center().gap_1().child(name).children(last).children(keep))
             .children(city)
-            .child(dialog::segments(shapes, false))
+            // No files there while the others are listed.
+            .children((!open).then(|| dialog::segments(shapes, false)))
     }
 
     fn rail_counts(&self, files: &[File]) -> impl IntoElement + use<> {
