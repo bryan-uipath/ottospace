@@ -117,6 +117,7 @@ impl Press {
 }
 
 /// A pinned app as drawn: as the settings name it, where it is installed, and its icon.
+#[derive(Clone)]
 struct Pinned {
     app: String,
     path: Option<PathBuf>,
@@ -169,6 +170,10 @@ impl PinRead {
         });
     }
 
+    fn running(&self) -> bool {
+        self.0.is_some()
+    }
+
     /// What it read, once done; dropped if the pins are no longer `named`.
     fn take(&mut self, named: &[String]) -> Option<Vec<Pinned>> {
         let apps = self.0.as_ref()?.try_recv().ok()?;
@@ -179,10 +184,18 @@ impl PinRead {
 
 /// The pins to show until they are read: those of `had` that were found, the rest unread (a missing
 /// one may be installed since).
-fn until_read(had: Vec<Pinned>, named: &[String]) -> Vec<Pinned> {
-    let mut had: Vec<_> = had.into_iter().filter(|app| app.path.is_some()).collect();
-    let kept = |app: &String| had.iter().position(|pin| pin.app == *app).map(|at| had.swap_remove(at));
-    named.iter().map(kept).zip(named).map(|(pin, app)| pin.unwrap_or_else(|| Pinned::unread(app))).collect()
+fn until_read(had: &[Pinned], named: &[String]) -> Vec<Pinned> {
+    let found = |app: &String| had.iter().find(|pin| pin.app == *app && pin.path.is_some()).cloned();
+    named.iter().map(|app| found(app).unwrap_or_else(|| Pinned::unread(app))).collect()
+}
+
+/// Whether a press that waited is still carried out: not on an app now found missing (a click would
+/// unpin it before the rail says so), nor a menu once the rail is in (it would come out again).
+fn still_meant(press: Press, apps: &[Pinned], out: bool) -> bool {
+    match press {
+        Press::App(at) => apps.get(at).is_some_and(|app| app.path.is_some()),
+        _ => out,
+    }
 }
 
 /// A click in the grid: an app to open, or to pin or unpin.
@@ -233,7 +246,7 @@ pub(crate) struct SideRail {
     /// The pinned apps, read as the rail comes out.
     apps: Vec<Pinned>,
     pin_read: PinRead,
-    /// A press on one not read yet: carried out once it is.
+    /// A press on one not read yet: carried out once it is, unless another press came.
     waits: Option<Press>,
     /// It was out at the last tick.
     was_out: bool,
@@ -306,6 +319,7 @@ impl Workspace {
             self.side_rail_press(press, window, cx);
         }
         for Chosen { app, path, pin } in std::mem::take(&mut self.side_rail.chosen) {
+            self.side_rail.waits = None;
             if pin {
                 // By its name, unless that is not found again (`Editor .app`): then by its bundle id.
                 let pinned = self.side_rail.apps.iter().any(|pin| pin.app == app);
@@ -344,7 +358,7 @@ impl Workspace {
         let named = self.model.side_rail_apps();
         if let Some(apps) = self.side_rail.pin_read.take(named) {
             self.side_rail.apps = apps;
-            let waited = self.side_rail.waits.take();
+            let waited = self.side_rail.waits.take().filter(|press| still_meant(*press, &self.side_rail.apps, out));
             self.side_rail.pressed.extend(waited);
             self.side_rail.drawn.clear();
             cx.notify();
@@ -355,14 +369,18 @@ impl Workspace {
                 // Its place in the list may be another app's now.
                 self.side_rail.waits = None;
             }
-            self.side_rail.apps = until_read(std::mem::take(&mut self.side_rail.apps), named);
-            self.side_rail.pin_read.start(named.to_vec(), Pinned::read);
+            self.side_rail.apps = until_read(&self.side_rail.apps, named);
+            // Out again during a slow read of the same pins: that one will do, not a thread each time.
+            if other || !self.side_rail.pin_read.running() {
+                self.side_rail.pin_read.start(named.to_vec(), Pinned::read);
+            }
             self.side_rail.drawn.clear();
             cx.notify();
         }
     }
 
     fn side_rail_press(&mut self, press: Press, window: &Window, cx: &mut Context<Self>) {
+        self.side_rail.waits = None;
         if let Press::App(at) | Press::Menu(at) = press
             && self.side_rail.apps.get(at).is_some_and(|app| !app.read)
         {
@@ -821,6 +839,8 @@ impl Workspace {
             Some(Some(icon)) => img(icon.clone()).size(px(GRID_ICON)).into_any_element(),
             _ => div().size(px(GRID_ICON - 8.)).m(px(4.)).rounded(px(7.)).bg(rgb(theme::SELECTED)).into_any_element(),
         };
+        // No pin to click until it is known which apps are pinned: a bundle id is matched by its path.
+        let known = self.side_rail.apps.iter().all(|pin| pin.read);
         let lit = pin.is_some();
         let mark = svg().path("icons/pin.svg").size(px(12.));
         let mark = mark.text_color(rgb(if lit { theme::PRIMARY } else { theme::MUTED }));
@@ -858,7 +878,7 @@ impl Workspace {
             .child(icon)
             .child(dot)
             .child(name)
-            .child(mark)
+            .children(known.then_some(mark))
             .children(test_run().then(|| self.controls.mark(format!("side-rail:grid-{at}"))))
             .on_click(choose(app.name.clone(), path, false))
     }
@@ -1281,8 +1301,17 @@ mod tests {
     fn until_read_a_found_app_keeps_its_place_and_a_missing_one_is_not_said_missing() {
         let missing = Pinned { read: true, ..Pinned::unread("Gone") };
         assert!(missing.says().contains("not found"));
-        let apps = until_read(vec![found("Mail"), missing], &names(&["Gone", "New", "Mail"]));
+        let apps = until_read(&[found("Mail"), missing], &names(&["Gone", "New", "Mail"]));
         assert_eq!(apps.iter().map(|app| app.read).collect::<Vec<_>>(), [false, false, true]);
         assert_eq!((apps[0].says().as_ref(), apps[2].app.as_str()), ("Gone", "Mail"));
+    }
+
+    #[test]
+    fn a_press_that_waited_unpins_nothing_and_opens_no_menu_with_the_rail_in() {
+        let apps = [found("Mail"), Pinned { read: true, ..Pinned::unread("Gone") }];
+        assert!(still_meant(Press::App(0), &apps, false), "clicked, then the pointer left");
+        assert!(!still_meant(Press::App(1), &apps, true));
+        assert!(still_meant(Press::Menu(0), &apps, true));
+        assert!(!still_meant(Press::Menu(0), &apps, false));
     }
 }
