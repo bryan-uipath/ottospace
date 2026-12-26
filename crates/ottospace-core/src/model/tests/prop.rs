@@ -1886,11 +1886,8 @@ const MAKERS: &[Make] = &[
         Action::AppletMade { app, start }
     },
     |g| {
-        use crate::model::design::DesignAct::{Before, Comment, Discard, Keep, Toggle, Type, Undo, Whole};
-        Action::Design {
-            pane: g.pane(),
-            design: g.rng.pick(&[Toggle, Type, Comment, Whole, Before, Undo, Keep, Discard]),
-        }
+        use crate::model::design::DesignAct::{Before, Comment, Discard, Keep, Type, Undo, Whole};
+        Action::Design { pane: g.pane(), design: g.rng.pick(&[Type, Comment, Whole, Before, Undo, Keep, Discard]) }
     },
     |g| {
         use crate::model::design::DesignNews;

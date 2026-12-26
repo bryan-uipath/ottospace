@@ -1440,7 +1440,7 @@ pub enum Action {
         app: crate::applets::App,
         start: crate::applets::Start,
     },
-    /// The user's move (`design`) on app pane `pane` in Design, or to start it (`design`).
+    /// The user's move (`design`) on app pane `pane`, in Design.
     Design {
         pane: PaneId,
         design: design::DesignAct,

@@ -21,8 +21,7 @@ use gpui::{
 use ottospace_agents::build::{self, Heard};
 use ottospace_core::marks::MarkInput;
 use ottospace_core::model::design::{DesignAct, DesignJob, DesignNews};
-use ottospace_core::model::web::Page;
-use ottospace_core::{Action, Kind, Origin, PaneId, theme};
+use ottospace_core::{Action, Origin, PaneId, theme};
 
 use crate::child::{self, Lined};
 use crate::look::rgb;
@@ -602,21 +601,6 @@ impl Workspace {
             self.dispatch(Action::Focus { pane }, self.input, window, cx);
         }
         true
-    }
-
-    /// 💬 in an app's header: Design, on or off.
-    pub(crate) fn design_header(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let app = matches!(self.model.pane(pane).map(|p| &p.kind), Some(Kind::Page { page: Page::App { .. } }));
-        let on = self.model.design.as_ref().is_some_and(|design| design.pane == pane);
-        let button = app.then(|| {
-            let tip = "Design: change this app here";
-            let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
-                drop(this.dispatch(Action::Design { pane, design: DesignAct::Toggle }, this.input, window, cx));
-            };
-            self.quiet_icon_word(format!("design:{pane}"), ("icons/comment.svg", tip), ("pane-header", on), click, cx)
-        })?;
-        // The press must not reach the header: an unsteady click would start a drag.
-        Some(button.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).into_any_element())
     }
 
     /// Design's bar at the foot of its pane: how it goes, the line, and the draft's buttons.

@@ -1957,7 +1957,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `developer.editor_damping` | The editor's springs' damping, 0.3 to 1 (1: no bounce; lower: more). Applies from the next move | `0.72` |
 | `developer.editor_trail_opacity` | The caret trail's opacity at the caret, 0 to 1 (0: no trail). Applies from the next move | `0.38` |
 | `developer.ottospace_repo` | A git checkout of ottospace (`~` is your home). While it is one, the [bug button](#bug-reports) shows. Applies at once | none |
-| `capture.ax` | Read an app pane's accessibility tree with its picture. `false`: it is never read for a capture | `true` |
+| `capture.ax` | Read an app pane's accessibility tree with its picture. `false`: it is never read for a capture, and Comment points at ottospace's own window alone (your apps too) | `true` |
 | `windows` | Rules for windows ottospace must leave alone. Each rule selects windows by `app` (the app's name or bundle id), `title`, `identifier` (the app's own name for the window, its `AXIdentifier`: Zoom's main meeting window is `zm.meeting.window.main`; a window without one has empty text: `""` or `*` matches it) and `subrole`; every field given must match, `*` stands for any text, and case does not matter. `"do": "ignore"`: the window never becomes a pane, when its app is hosted or when it opens later, and is never moved. `"do": "manage"` undoes a built-in rule. A new window of a hosted app: `"do": "split"` puts it in a pane of its own even if it is a pop-up (a dialog, a small window; a sheet stays on its window); `"do": "float"` keeps it a free window over its app's pane, as a pop-up, and it never becomes a pane. Without either, a new window floats and is offered in its app's pane ([App panes](#app-panes)): none splits by itself. Your rules come first, but a `split` or `float` rule never moves a window a built-in rule leaves alone (Zoom's share toolbar): only `manage` does. Name an app by its bundle id to be sure. A window is judged once, when it is first seen, on the title it has then; a changed rule applies to windows seen after it | Built in: only standard windows are ever put in a pane, and Zoom's sharing controls, annotation layer and pop-ups are ignored |
 | `wheel_to_apps` | The wheel or trackpad over an app pane you are not in enters it, and the scroll reaches the app. `false`: the wheel there does nothing | `true` |
 | `web_go_loopback` | The older switch for where a task's pages may go, now each profile's `reach` (`web_profiles`). `false` caps every profile at `public`: the internet only. A name is looked up first (one that cannot be looked up is refused; below `network`, one that looks up past the reach is too). The lookup is a check made once: Chromium looks the name up again | `true` |
@@ -2296,14 +2296,14 @@ pane's (design: [apps/plan.md](ai/apps/plan.md)).
 
 **Make one.** + in the section's header opens a line: say what it should do, ↵. Or **From an HTML file…** under the
 rows (or drop the file on the section): a copy of it becomes an app, yours stays as it was. Either way the app gets
-a folder of its own and opens in Design (below), your `claude` already on its first version; Keep makes it the app. Leave before it is made and 💬 asks again (until
+a folder of its own and opens in Design (below), your `claude` already on its first version; Keep makes it the app. Leave before it is made and pointing at it again (below) asks again (until
 ottospace quits). While you type or another app is being changed, the new one waits in the section instead.
 A file is one page: what it loads from beside it or from the web is left out, and its `localStorage` starts empty.
 Only you make an app, never a client. To remove one, delete its folder (and `~/.ottospace/app-data/<id>`, what it kept).
 
-**Design** changes an app in its own pane. 💬 in its header (yours alone, never a client's) opens a line at the
-pane's foot: say what to change, ↵, and the draft shows there a few seconds later, what you had scrolled,
-typed and opened as it was. The next change can be sent meanwhile: it waits its turn.
+**Design** changes an app in its own pane. Comment in the top bar, then a click on the app (yours alone, never a
+client's), opens a line at the pane's foot, about the part you clicked: say what to change, ↵, and the draft shows
+there a few seconds later, what you had scrolled, typed and opened as it was. The next change can be sent meanwhile: it waits its turn.
 
 | | |
 |---|---|
@@ -2312,7 +2312,7 @@ typed and opened as it was. The next change can be sent meanwhile: it waits its 
 | Before | The kept version; again (Draft), the draft |
 | ⌘↵, Keep | The draft becomes the app: one commit in its folder's git repository (made if it has none), named by your comments |
 | Discard, twice | The draft goes |
-| Esc, 💬 | Leaves; the draft waits for next time |
+| Esc | Leaves; the draft waits for next time |
 
 A click in the app uses it as ever, to try the change. A draft that errs, asks for something refused or does not
 call `otto.ready()` in 2 s is never shown: it goes back to be put right once, then is taken back. The app's own file
