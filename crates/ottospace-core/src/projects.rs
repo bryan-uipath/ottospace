@@ -1599,7 +1599,8 @@ mod tests {
             worktrees: vec![],
         };
         let new = || {
-            let mut m = Model { repos: vec![repo("api"), repo("web")], ..Model::default() };
+            let mut m = Model::default();
+            m.repos = vec![repo("api"), repo("web")];
             m.update(
                 Action::SetProjects { on: true, listed: listed.clone(), areas: vec![], ideas: None }
                     .sent_by(crate::Origin::System),
