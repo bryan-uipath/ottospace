@@ -12,7 +12,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
 - `OTTOSPACE_RECENT_APPS` (paths of made-up apps, `:` between them, the last used first) is the side rail
   grid's Recent, read only under `OTTOSPACE_E2E`; a test run that names none has none, never the user's.
 - `OTTOSPACE_SYSTEM_USAGE` (made-up JSON: `cpu`, `gpu`, `memory` in percent, `cores` each core's, `ram` `[used, total]`
-  and `disk` `[free, total]` in bytes) is the Mac's load the status bar says, read only under `OTTOSPACE_E2E`; a
+  and `disk` `[free, total]` in bytes, `network` `[down, up]` in bytes a second with the `network_usage` flag) is the Mac's load the status bar says, read only under `OTTOSPACE_E2E`; a
   test run that names none says none, and never samples the real Mac. The state's `status_bar.usage`
   (its `text`, `rect` and `cores`, each dot in a word: `idle`, `working`, `busy`, `pegged`; null left out) is null while
   none shows.

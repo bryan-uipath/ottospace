@@ -14807,6 +14807,36 @@ fn the_status_bar_says_the_macs_load_and_leaves_it_out_first_in_a_narrow_window(
     assert_eq!(narrow["usage"], Value::Null, "left out first: {narrow}");
 }
 
+/// With `network_usage`, the load's rates (made up) come last and go before its other figures, and its
+/// hover names the terminal whose programs move the most: over loopback here, all a test run counts.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_status_bar_says_the_networks_rates_and_the_terminal_moving_the_most() {
+    let load = r#"{"cpu":23,"network":[1240000,300000]}"#;
+    let bar = |o: &Otto| o.drawn()["status_bar"].clone();
+    let off = Otto::launch_with("network-off", &[("OTTOSPACE_SYSTEM_USAGE", load)]);
+    let shown = off.wait_for("the load", |o| Some(bar(o)).filter(|b| b["usage"]["rect"].is_array()));
+    assert_eq!(shown["usage"]["text"], "CPU 23%", "no flag, no rates: {shown}");
+    drop(off);
+    let extra = [("OTTOSPACE_FEATURES", "network_usage"), ("OTTOSPACE_SYSTEM_USAGE", load)];
+    let otto = Otto::launch_with("network", &extra);
+    let shown = otto.wait_for("the rates", |o| Some(bar(o)).filter(|b| b["usage"]["rect"].is_array()));
+    assert_eq!(shown["usage"]["text"], "CPU 23% · ↓ 1.2 ↑ 0.3 MB/s", "{shown}");
+    otto.call(json!({"cmd": "split"}));
+    // About 1 MB/s from one perl to another.
+    let pump = "perl -MIO::Socket::INET -e '$l = IO::Socket::INET->new(Listen => 1, LocalAddr => \"127.0.0.1\"); \
+                if (!fork) { $c = $l->accept; 1 while sysread $c, $x, 65536; exit } \
+                $s = IO::Socket::INET->new(PeerAddr => \"127.0.0.1\", PeerPort => $l->sockport); \
+                while (1) { syswrite $s, \"a\" x 50000; select undef, undef, undef, 0.05 }'\r";
+    otto.call(json!({"cmd": "type", "text": pump}));
+    let moving = |o: &Otto| bar(o)["usage"]["moving"].clone();
+    otto.wait_for("the moving terminal named", |o| {
+        moving(o).as_array()?.iter().any(|l| l.as_str().is_some_and(|l| l.ends_with("B/s · perl ×2"))).then_some(())
+    });
+    otto.call(json!({"cmd": "key", "keys": "ctrl-c"}));
+    otto.wait_for("no terminal moving", |o| moving(o).as_array()?.is_empty().then_some(()));
+}
+
 /// The Mem hover names the terminal whose processes weigh the most, by its largest program: what a
 /// test run weighs is its own terminals' processes, never the Mac's load.
 #[test]
