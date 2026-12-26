@@ -24801,6 +24801,82 @@ fn the_side_rail_comes_out_at_the_far_edge_and_swaps_displays_with_ottospace() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A changed function picked over its diff on the rail: who calls it and what it uses, listed and as arcs over the
+/// city, each way alone too; picked again, the files are back.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_function_picked_on_the_side_rail_shows_who_calls_it_and_what_it_uses() {
+    let root = support::temp("side-rail-links");
+    let commit = |message: &str| {
+        git(&root, &["add", "-A"]);
+        git(&root, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message]);
+    };
+    let write = |path: &str, text: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    std::fs::create_dir_all(&root).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    let seat = "use crate::clock::now;\n\npub fn hold(n: u8) -> bool {\n    n > 1\n}\n";
+    write("hall/seat.rs", seat);
+    write("core/clock.rs", "pub fn now() -> u8 {\n    3\n}\n");
+    for name in ["phone", "web"] {
+        write(&format!("ui/{name}.rs"), "use crate::seat::hold;\n\npub fn sell() {\n    hold(1);\n}\n");
+    }
+    commit("one");
+    git(&root, &["checkout", "-q", "-b", "feature"]);
+    write("hall/seat.rs", &seat.replace("n > 1", "n > now()"));
+    commit("the change");
+    let root = root.canonicalize().unwrap();
+    let settings = json!({"repos": [root], "restore_layout": false}).to_string();
+    let home = user_folder("side-rail-links", &settings);
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("OTTOSPACE_FEATURES", "side_rail"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+    ];
+    let otto = Otto::launch_with("side-rail-links", &env);
+    otto.call(json!({"cmd": "open_repo", "path": root}));
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
+    let right = json!({"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
+    for now in [1000, 1200] {
+        otto.call(json!({"cmd": "side_rail", "at": [3519.0, 500.0], "now": now}));
+    }
+    let press = |id: &str| {
+        let [x, y, w, h] = otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id)).1;
+        click_with(&otto, [x + w / 2., y + h / 2.], &[], true)
+    };
+    let function = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| is(&o.call(json!({"cmd": "state"}))["rail_review"]["function"]).then_some(()))
+    };
+    let arcs = |n: u64| move |f: &Value| f["arcs"] == n;
+    press("side-rail:code");
+    press("side-rail:file-1");
+    press("side-rail:function-0");
+    // `ui`'s two files share an arc.
+    function("its two callers and the one it uses, an arc each way", &|f| {
+        (&f["name"], &f["callers"], &f["uses"], &f["arcs"]) == (&json!("hold"), &json!(2), &json!(1), &json!(2))
+    });
+    press("side-rail:links-callers");
+    function("the callers' arc alone", &arcs(1));
+    press("side-rail:links-both");
+    function("both again", &arcs(2));
+    press("side-rail:city-expand");
+    function("over the whole city too", &arcs(2));
+    press("side-rail:function-close");
+    function("let go", &Value::is_null);
+    press("side-rail:file-1");
+    otto.wait_for("the files again, its diff open", |o| {
+        (o.call(json!({"cmd": "state"}))["rail_review"]["open"] == "hall/seat.rs").then_some(())
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The rail's Code button opens the front workspace's city beside it, its panes as they were, over the
 /// files of its change; a click on one opens its diff beside them, and the city follows to another checkout.
 #[test]

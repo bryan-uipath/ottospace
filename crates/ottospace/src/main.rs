@@ -216,6 +216,7 @@ mod typing;
 mod typing_log;
 mod ui;
 mod unsaved;
+mod uses;
 mod viewer;
 mod viewer_picture;
 mod warm_target;
