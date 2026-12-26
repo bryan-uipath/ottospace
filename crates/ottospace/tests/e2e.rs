@@ -37459,6 +37459,84 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
     );
 }
 
+/// New apps (`apps` flag): the user's + and a sentence, and an HTML file of theirs copied: each opens in Design,
+/// its first version drawn there and the app's own file changed at Keep alone. A client makes none.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn apps_section_makes_an_app_from_a_sentence_or_a_file_and_opens_it_in_design() {
+    let temp = support::temp(&format!("ottospace-e2e-new-app-{}", std::process::id()));
+    let home = temp.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    // The builder's stand-in: a page of its own for the new one, `ready` for the one brought.
+    let builder = temp.join("builder");
+    let script = r##"#!/bin/sh
+while read -r line; do
+  case "$line" in
+    *"a tea timer"*) echo '<title>Tea timer</title><h1>3:00</h1><script type=module>otto.ready()</script>' > index.html ;;
+    *"made for a browser"*) echo '<script type=module>otto.ready()</script>' >> index.html ;;
+  esac
+  echo '{"type":"user","message":{"content":[{"type":"tool_result"}]}}'
+  echo '{"type":"result","result":"Done."}'
+done
+"##;
+    std::fs::write(&builder, script).unwrap();
+    std::fs::set_permissions(&builder, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "apps"),
+        ("OTTOSPACE_BUILDER", builder.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("new-app", &env);
+    otto.call(json!({"cmd": "section", "section": "apps"}));
+    let add = otto.wait_for("the section's +, at rest", |o| {
+        let drawn = o.drawn();
+        drawn["overlays"]["sidebar"].as_array()?;
+        let rest = (rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.;
+        rest.then(|| o.control("bar:add"))
+    });
+    otto.click(at(add, 0.5, 0.5), 1);
+    assert_ne!(otto.call(json!({"cmd": "state"}))["mode"], "mark", "a client makes no app");
+    otto.user_click(at(add, 0.5, 0.5));
+    otto.user_key("a space t e a space t i m e r");
+    assert_eq!(otto.call(json!({"cmd": "state"}))["mode"], "mark");
+    otto.user_key("enter");
+    let made = |what: &str, apps: usize| {
+        otto.wait_for(what, |o| {
+            let bar = o.call(json!({"cmd": "state"}))["apps_bar"].clone();
+            let d = &bar["design"];
+            let rest = d["making"] == false && d["loading"] == false && d["waiting"] == 0 && d["steps"] == 1;
+            (rest && bar["rows"].as_array()?.len() == apps).then_some(())
+        })
+    };
+    made("its first version drew", 1);
+    let page = |id: &str| std::fs::read_to_string(home.join("apps").join(id).join("index.html")).unwrap();
+    assert!(page("tea-timer").contains("once you keep it"), "the starter, until Keep");
+    otto.user_key("cmd-enter");
+    otto.wait_for("the app kept, and called as its page is", |o| {
+        let titles = o.call(json!({"cmd": "state"}))["titles"].to_string();
+        (page("tea-timer").contains("3:00") && titles.contains("Tea timer")).then_some(())
+    });
+
+    let file = temp.join("wheel.html");
+    std::fs::write(&file, "<title>Wheel</title><p>hi").unwrap();
+    otto.call(json!({"cmd": "app_bring", "path": file}));
+    made("the page brought in runs", 2);
+    assert_eq!(
+        (page("wheel").as_str(), std::fs::read_to_string(&file).unwrap().as_str()),
+        ("<title>Wheel</title><p>hi", "<title>Wheel</title><p>hi")
+    );
+    // Out of Design: nothing is typed.
+    otto.user_key("escape");
+    otto.call(json!({"cmd": "section", "section": "apps"}));
+    let bring = otto.wait_for("the section again, at rest", |o| {
+        let drawn = o.drawn();
+        drawn["overlays"]["sidebar"].as_array()?;
+        ((rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.).then(|| o.control("applets:bring"))
+    });
+    otto.user_click(at(bring, 0.3, 0.5));
+    assert_eq!(otto.call(json!({"cmd": "state"}))["counts"]["folder_picks"], 1);
+}
+
 /// Design (`apps` flag): the user's 💬 on an open app, a change said and drawn in its pane with what was
 /// typed there, one that does not load or hangs taken back, Keep one commit, Undo, Discard; a client opens none of it.
 #[test]

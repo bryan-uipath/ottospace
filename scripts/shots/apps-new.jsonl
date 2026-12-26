@@ -1,0 +1,18 @@
+# + in the Apps section (`apps` flag): a sentence typed there makes an app, which opens in Design as its first
+# version is made (the builder a stand-in, `apps/bin/builder`).
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps","OTTOSPACE_BUILDER":"{ROOT}/bin/builder"}}
+{"section":"apps"}
+{"until":"apps_bar.rows","len":2}
+{"settle":500}
+{"shot":"section"}
+{"click":"bar:add"}
+{"settle":200}
+{"keys_typed":"a tea timer"}
+{"shot":"line"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"apps_bar.design.making","is":true}
+{"settle":300}
+{"shot":"making"}
+{"until":"apps_bar.design.steps","is":1}
+{"settle":1000}
+{"shot":"made"}

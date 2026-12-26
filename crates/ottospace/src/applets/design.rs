@@ -571,6 +571,8 @@ impl Workspace {
                 Told::News(news) => {
                     if news == DesignNews::Kept {
                         shown.kept = shown.draft.clone();
+                        // Its title may be another: the app's name, where `app.json` gives none.
+                        self.applets_read();
                     }
                     news
                 }
