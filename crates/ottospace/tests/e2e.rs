@@ -529,6 +529,46 @@ fn a_workspaces_tasks_menu_stays_whole_beside_long_titles() {
     }
 }
 
+/// The top row's buttons are no part AppKit moves the window by, wherever they are drawn; the
+/// blank part left of them is.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_press_on_a_top_row_button_never_moves_the_window() {
+    let otto = Otto::launch("top-row-drag");
+    let moves = |state: &Value, [x, y]: [f64; 2]| {
+        let parts: Vec<[f64; 4]> = serde_json::from_value(state["drag_region"].clone()).unwrap_or_default();
+        parts.iter().any(|[l, t, w, h]| (*l..l + w).contains(&x) && (*t..t + h).contains(&y))
+    };
+    let check = |when: &str| {
+        otto.wait_for(when, |o| {
+            let state = o.call(json!({"cmd": "state"}));
+            let ids = ["comment", "split_right", "split_down", "fill", "back", "forward"];
+            let held = ids.iter().all(|id| !moves(&state, at(o.control(&format!("top:{id}")), 0.5, 0.5)));
+            // Nor is the gap between two of them, a near miss.
+            let ([x, y, w, h], split) = (o.control("top:comment"), o.control("top:split_right"));
+            let gap = !moves(&state, [(x + w + split[0]) / 2., y + h / 2.]);
+            (held && gap && moves(&state, [x - 60., y + h / 2.])).then_some(())
+        });
+    };
+    check("Welcome's buttons held, the blank part not");
+    // A workspace's header: its title moves the window, its buttons do not.
+    otto.user_click(at(otto.control("home:terminal"), 0.5, 0.5));
+    check("the header's buttons held, the blank part not");
+    // A menu opened over the title, which moves the window: its items do not.
+    let title = otto.controls().into_iter().find(|(id, _)| id.starts_with("space:")).expect("the title").1;
+    let p = [title[0] + 20., 5.];
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    otto.wait_for("the menu's item held", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let item = state["row_menu"]["items"][0]["rect"].as_array()?;
+        let [x, y] = [item[0].as_f64()? + 5., item[1].as_f64()? + 5.];
+        assert!(y < 28., "in the title bar: {item:?}");
+        (!moves(&state, [x, y])).then_some(())
+    });
+}
+
 /// Pane tabs: a tab kept behind a pane's shown one is there after a restart, still
 /// behind it; shown, its terminal runs.
 #[test]
@@ -3125,6 +3165,52 @@ fn a_checkouts_dot_pulses_once_on_a_commit_and_lights_while_a_session_works_ther
     assert_eq!((&counts(&otto)["repo_pulses"], &counts(&otto)["repo_pulse_frames"]), (&json!(0), &json!(0)));
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A slow disk under the `HEAD` logs' read: the app answers meanwhile, and the commit pulses once
+/// it ends. A read held over the section's close is dropped: a commit made while closed never pulses.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_slow_read_of_the_heads_holds_nothing_up_and_a_commit_still_pulses() {
+    let home = user_folder("repo-heads-slow", "{}").canonicalize().unwrap();
+    let (app, hold) = (home.join("src/app"), home.join("hold"));
+    std::fs::create_dir_all(&app).unwrap();
+    let commit =
+        || git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "c"]);
+    git(&app, &["init", "-q", "-b", "main"]);
+    commit();
+    let settings = json!({"repos": [app], "restore_layout": false});
+    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    let vars = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("OTTOSPACE_HEADS_HOLD", hold.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("repo-heads-slow", &vars);
+    let pulses = || otto.call(json!({"cmd": "state"}))["counts"]["repo_pulses"].clone();
+    let toggle = || otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
+    let read = || std::thread::sleep(Duration::from_millis(2500)); // a read or two, about one a second
+    toggle();
+    otto.wait_for("the Repos row", |o| Some(o.drawn()).filter(|s| !s["repos_bar"][0]["rows"][0]["row"].is_null()));
+    read();
+
+    // Held: the app answers, and the commit waits.
+    std::fs::write(&hold, "").unwrap();
+    read();
+    commit();
+    assert_eq!(pulses(), 0, "the read has not ended");
+    std::fs::remove_file(&hold).unwrap();
+    otto.wait_for("the commit's pulse", |_| (pulses() == 1).then_some(()));
+
+    // Held again, the section closed, a commit, opened again at once: the old read is not its first.
+    std::fs::write(&hold, "").unwrap();
+    read();
+    toggle();
+    commit();
+    toggle();
+    std::fs::remove_file(&hold).unwrap();
+    read();
+    assert_eq!(pulses(), 0, "made while closed");
 }
 
 /// The owner: "the icons don't really make sense". A space's item on the top row says what goes
@@ -12128,6 +12214,63 @@ fn a_task_filed_for_later_starts_in_the_new_worktree_its_box_chose() {
     });
 }
 
+/// Where's list in the new-task box: its Existing branch tab, clicked, lists the repository's checkouts by branch,
+/// the list still open; the one taken is where ↵ starts the agent. A client's click changes nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_new_task_box_starts_a_task_on_a_branch_that_has_a_worktree() {
+    let root = support::temp(&format!("ottospace-e2e-box-existing-{}", std::process::id()));
+    let (bin, sessions, app) = (root.join("bin"), root.join("sessions"), root.join("repos/app"));
+    fake_agents(&bin, &sessions);
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
+    let tree = root.join("trees/fix");
+    git(&app, &["worktree", "add", "-q", "-b", "fix/login", tree.to_str().unwrap()]);
+    let (app, tree) = (app.canonicalize().unwrap(), tree.canonicalize().unwrap().to_string_lossy().into_owned());
+    let settings = json!({"repos": repos_in(&root.join("repos")), "session_dirs": {"claude": [sessions.join("claude")]}, "conversation_view": "terminal"});
+    let home = user_folder("box-existing", &settings.to_string());
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("box-existing", &env);
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
+    otto.user_click(at(otto.control(&format!("repo:{}", app.display())), 0.5, 0.5));
+    otto.user_key("cmd-n");
+    otto.user_key("F i x");
+    let drawn = |id: &'static str| {
+        otto.wait_for(id, |o| {
+            o.drawn()["compose_rects"].get(id).filter(|r| r.is_array()).map(|r| at(rect(r), 0.5, 0.5))
+        })
+    };
+    otto.user_click(drawn("picker:>"));
+    let existing = drawn("place-tab:existing");
+    otto.click(existing, 1);
+    assert_eq!(otto.drawn()["compose_worktree"]["new"], true, "a client chose the tab");
+    // A client's click on the list may close it: open again.
+    if otto.drawn()["compose_picker"].is_null() {
+        otto.user_click(drawn("picker:>"));
+    }
+    otto.user_click(drawn("place-tab:existing"));
+    let chosen = otto.drawn();
+    let names = |state: &Value| -> Vec<String> {
+        let rows = state["compose_picker"]["rows"].as_array().cloned().unwrap_or_default();
+        rows.iter().filter_map(|row| row["name"].as_str().map(str::to_string)).collect()
+    };
+    assert_eq!(
+        (names(&chosen), &chosen["compose_worktree"]["new"]),
+        (vec!["app".into(), "main".into(), "fix/login".into()], &json!(false))
+    );
+    otto.user_key("down enter");
+    otto.user_key("enter");
+    otto.wait_for("the agent, in the branch's worktree", |_| {
+        agent_argv(&bin, "claude").filter(|argv| argv.first() == Some(&tree)).map(|_| ())
+    });
+}
+
 /// The owner's canvas: "the new-task box offers a new worktree as the other choice". In a
 /// workspace of a real repository, the user's choice and ↵: git makes a worktree named for the
 /// task, the stand-in agent starts there, and the workspace of one task follows. A branch that is
@@ -20334,7 +20477,7 @@ fn check_task_box(native: bool) {
         otto.wait_for("one native line", |o| height(o).filter(|h| *h == one));
         assert_eq!(otto.drawn()["field"]["text"], "fix it");
     }
-    // Where: its list (no repository, app): app, then no repository. A client's click opens nothing.
+    // Where: its list (app, no repository): app, then no repository. A client's click opens nothing.
     let rects = otto.wait_for("the dropdowns drawn", |o| {
         let state = o.call(json!({"cmd": "state"}));
         state["compose_rects"].get("picker:@").map(|_| state["compose_rects"].clone())
@@ -20348,11 +20491,11 @@ fn check_task_box(native: bool) {
     assert!(list(&otto).is_none(), "a client's click opens no list");
     otto.user_click(place);
     otto.wait_for("where's list", list);
-    otto.user_key("down enter");
+    otto.user_key("up enter");
     otto.wait_for("app", |o| app(o).then_some(()));
     otto.user_click(place);
     otto.wait_for("where's list", list);
-    otto.user_key("up enter");
+    otto.user_key("down enter");
     otto.wait_for("no repository", |o| dir(o).is_null().then_some(()));
     // Start: the task begins, the box gone.
     let start = otto

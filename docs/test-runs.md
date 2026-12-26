@@ -50,6 +50,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   worker it installs, read only under `OTTOSPACE_E2E`. The state's `machines.hosts` (`providers`: each `name`, its
   `list` (each `name`, `ready`, its `worker`, `signed_in`: Claude there, `github`: its `gh`, each null not known; no `gh`: null), `reading`, `making`, `unmade`, `why`; `asked`: `connect`, `create`, `delete`, `access` or `remove`; `connecting`, `cloning`, `deleting`, `failed`, `unclonable`: the clones that failed) is null outside a
   test run: a machine's name is the user's data. No provider's name or commands are in the code: they are settings.
+- `OTTOSPACE_HEADS_HOLD` (a file's path) is a slow disk under the Repos section's read of the `HEAD` logs:
+  a read ends only once that file is gone. Read only under `OTTOSPACE_E2E`.
 - `OTTOSPACE_GH` (a program) stands for `gh` in a test run: a stand-in script with fixture JSON. A test run
   that names none runs no gh, and never the user's. The state's `counts.pr_opens` (test runs only) counts
   the pull requests the user's click opened; a test run opens none. `counts.link_opens` (test runs only) counts the
@@ -337,6 +339,8 @@ By one gate (`control::test_refusal`).
   `row_menu` while it lists them (`notices`), never their words. Null outside a test run: they are the user's.
 - State field `status_bar.limits`: the usage limits drawn (`text`, `machine`: the worker's name drawn first, `bars`: their bars too, `stale`: dimmed, `rect`).
   Null outside a test run: how much of the user's plan is used is theirs.
+- State field `drag_region`: the parts of the title bar AppKit moves the window by (`[x, y, w, h]`), as it last told
+  the window server: no `mouse` or `drag` request goes that way. Null outside a test run.
 - State field `overflow`: each scroll area laid out (not a terminal), also one that fits, and which of its edges
   fade (`top`/`bottom`, the tab row's `left`/`right`). Null outside a test run.
 - State field `terminals[n].styled`: each span on show drawn with a style (`row`, `text`, `fg` with
