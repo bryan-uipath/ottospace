@@ -31,13 +31,19 @@ A profile's `export EDITOR` wins over the environment, so it is set after the pr
 
 - **zsh:** `ZDOTDIR` is ours; its `.zshenv` puts the user's back, reads theirs, and hooks the first `precmd`. Not
   set before zsh starts: a "vi" anywhere in it (`/Users/olivia/…`) turns on vi keys.
-- **bash:** `PROMPT_COMMAND` in the environment, the user's own after it.
+- **bash:** `PROMPT_COMMAND` in the environment, the user's own after it: run once, `$?` kept, then taken out.
+  One the profile exports itself is no longer exported.
 - **fish:** a `vendor_conf.d` file through `XDG_DATA_DIRS` (put back at once), and the first `fish_prompt`.
 - The files are in `~/.ottospace/shell`, written when a terminal opens; none of the user's is changed.
 - An editor set by hand to `… edit --wait` stays.
-- An ottospace started from its own terminal takes the user's editor back at start, so ⌃G's fallback and the
-  login shell it reads (`PROBE`) never name this command.
+- An ottospace started from its own terminal inherits this command. It still ends at the user's editor: asked, it
+  answers "own".
 
-Not covered: another shell (`sh`, `ksh`, nushell); a shell inside that one whose profile exports `EDITOR` again;
-bash whose profile replaces `PROMPT_COMMAND`; zsh whose `/etc/zshenv` sets `ZDOTDIR`; an agent ottospace starts
-itself (no prompt). `GIT_EDITOR` and `core.editor` win over `EDITOR`.
+Not covered: another shell (`sh`, `ksh`, nushell), or no `$SHELL`; a shell inside that one whose profile exports
+`EDITOR` again; bash whose profile replaces `PROMPT_COMMAND`; zsh whose `.zshrc` replaces `precmd_functions`, or
+whose `/etc/zshenv` sets `ZDOTDIR`; an agent ottospace starts itself (no prompt). `GIT_EDITOR` and `core.editor`
+win over `EDITOR`.
+
+Keys that follow `EDITOR`: tmux started in such a terminal no longer takes vi keys from `EDITOR=vim` (set
+`mode-keys` and `status-keys`), and a zsh started inside it takes vi keys only if "vi" is in this command's path
+(set `bindkey -v` or `-e`).

@@ -1445,18 +1445,18 @@ else the first pane there showing a file or page. An agent's several summaries s
   source, beside it, to type into. A file the viewer cannot take (too large, not text): your editor
   (`$VISUAL`, else `$EDITOR`, else `vi`) on it in a terminal beside. Not on a picture.
 - **Programs that open `$EDITOR`** (`terminal_editor` flag; off by default): `git commit`, `git rebase -i`,
-  `crontab -e`, or ⌃G in an agent's CLI, run in one of ottospace's terminals. A terminal opened with the flag on has
-  `$EDITOR` and `$VISUAL` set at its first prompt, after your profile, in zsh, bash and fish; none of your files
-  is changed (ours are in `~/.ottospace/shell`), and your own editor is kept as `$OTTOSPACE_USER_EDITOR`. Not
-  set: in another shell, in one started inside that one whose profile exports its own, in bash whose profile
-  replaces `PROMPT_COMMAND`, in zsh whose `/etc/zshenv` sets `ZDOTDIR`, for an agent ottospace starts itself.
-  There, by hand: `export EDITOR="ottospace edit --wait"` (`VISUAL` too, if yours is set). The file opens beside that terminal and the program waits. **Done** (⌘↵) saves and
-  lets it go on, and so does closing the pane; ⌘S only saves. **Cancel**, or closing over unsaved text, ends
-  the command with an error: git aborts. So does ottospace quitting. It takes the keyboard only if that
-  terminal has it; else it opens there and a toast says so. A save writes the same file, not a new one in its
-  place. Your own editor (else `vi`) runs in the terminal instead with the flag off, over SSH, in tmux or
-  screen, for a program in the background, a file that is not there, is too large or is not text, and for
-  several files or a flag (`+12`). `GIT_EDITOR` and git's `core.editor` win over `EDITOR`.
+  `crontab -e`, or ⌃G in an agent's CLI, run in one of ottospace's terminals. A terminal opened with the flag on
+  has `$EDITOR` and `$VISUAL` set at its first prompt, after your profile, in zsh, bash and fish; none of your
+  files is changed (ours are in `~/.ottospace/shell`), and your own editor is kept as `$OTTOSPACE_USER_EDITOR`.
+  Not set in another shell, for an agent ottospace starts itself, or where a profile replaces the prompt's hooks
+  (`docs/ai/editor/terminal-editor.md`; also what it changes for tmux's vi keys). There, by hand: `export
+  EDITOR="ottospace edit --wait"` (`VISUAL` too, if yours is set). The file opens beside that terminal and the
+  program waits. **Done** (⌘↵) saves and lets it go on, and so does closing the pane; ⌘S only saves. **Cancel**,
+  or closing over unsaved text, ends the command with an error: git aborts. So does ottospace quitting. It takes
+  the keyboard only if that terminal has it; else it opens there and a toast says so. A save writes the same
+  file, not a new one in its place. Your own editor (else `vi`) runs in the terminal instead with the flag off,
+  over SSH, in tmux or screen, for a program in the background, a file that is not there, is too large or is not
+  text, and for several files or a flag (`+12`). `GIT_EDITOR` and git's `core.editor` win over `EDITOR`.
 - Links in it open only on your click: a web page in the browser; a file in the file's folder is
   revealed in Finder, or with ⌘ opened in the viewer beside. A right click: Open link, Copy link. A web picture is never fetched.
 - Restored after a restart with its file and line. The state has its path, kind, line and line

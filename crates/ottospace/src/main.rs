@@ -13811,7 +13811,6 @@ fn main() {
     // The variable that held the pass itself before it moved to a file (an older build's agent).
     // SAFETY: as above.
     unsafe { std::env::remove_var("OTTOSPACE_TASK_PASS") };
-    shell_setup::restore();
     // Hidden while its output has no stable shape. Reads other programs' session files.
     if args.get(1).is_some_and(|a| a == "sessions") {
         sessions(args.get(2));

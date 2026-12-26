@@ -5,9 +5,13 @@
 
 use std::path::Path;
 
+use ottospace_core::terminal::command_line;
+
 const ZSHENV: &str = include_str!("../assets/shell/zshenv");
-const FISH: &str = include_str!("../assets/shell/ottospace.fish");
-const BASH: &str = include_str!("../assets/shell/bash_prompt");
+const FISH: &str = include_str!("../assets/shell/ottospace_terminal_editor.fish");
+const BASH: &str = include_str!("../assets/shell/prompt.bash");
+/// `PROMPT_COMMAND`'s part: `BASH` once, then only `$?` as it was.
+const BASH_HOOK: &str = r#"eval "${OTTOSPACE_PROMPT-(exit $?)}""#;
 /// Where fish looks when `XDG_DATA_DIRS` is not set.
 const DATA_DIRS: &str = "/usr/local/share:/usr/share";
 
@@ -16,20 +20,14 @@ type Vars = Vec<(&'static str, String)>;
 /// What to add to a new terminal's environment. Empty: no folder of ours (a test run that names
 /// none), or a shell not known.
 pub(crate) fn vars() -> Vars {
-    let var = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
+    let var = |name: &str| std::env::var(name).ok();
     let shell = var("OTTOSPACE_SHELL").or_else(|| var("SHELL")).unwrap_or_default();
-    let (Some(home), Ok(program)) = (crate::config::get().home.as_deref(), std::env::current_exe()) else {
-        return Vec::new();
-    };
-    let Some(program) = program.to_str() else { return Vec::new() };
-    vars_for(&shell, &command(program), &home.join("shell"), &var).unwrap_or_default()
-}
-
-/// `$EDITOR`'s command: programs run it through a shell, so a path with a space is quoted.
-fn command(program: &str) -> String {
-    let plain = program.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+".contains(c));
-    let program = if plain { program.to_string() } else { format!("'{}'", program.replace('\'', r"'\''")) };
-    format!("{program} edit --wait")
+    // Whole: a terminal starts in another folder than ottospace's.
+    let dir = crate::config::get().home.as_ref().and_then(|home| std::path::absolute(home.join("shell")).ok());
+    let program = std::env::current_exe().ok().and_then(|program| program.into_os_string().into_string().ok());
+    let (Some(dir), Some(program)) = (dir, program) else { return Vec::new() };
+    let editor = command_line(&[program, "edit".into(), "--wait".into()]);
+    vars_for(&shell, &editor, &dir, &var).unwrap_or_default()
 }
 
 /// `shell`'s variables, its file written in `dir`. None: not a shell we set up, or no file.
@@ -42,12 +40,16 @@ fn vars_for(shell: &str, editor: &str, dir: &Path, var: &dyn Fn(&str) -> Option<
             vars.push(("ZDOTDIR", dir.join("zsh").to_str()?.to_string()));
         }
         "bash" => {
-            let own = var("PROMPT_COMMAND").map(|own| format!("; {own}")).unwrap_or_default();
-            vars.push(("PROMPT_COMMAND", format!("{}{own}", BASH.trim_end())));
+            let own = var("PROMPT_COMMAND").filter(|own| !own.is_empty());
+            // Exported only by us: not left to the shells started in this one.
+            vars.push(("OTTOSPACE_HOOK_ONLY", if own.is_none() { "1".into() } else { String::new() }));
+            let own = own.map(|own| format!("; {own}")).unwrap_or_default();
+            vars.push(("PROMPT_COMMAND", format!("{BASH_HOOK}{own}")));
+            vars.extend([("OTTOSPACE_HOOK", BASH_HOOK.to_string()), ("OTTOSPACE_PROMPT", BASH.to_string())]);
         }
         "fish" => {
-            keep(&dir.join("fish/vendor_conf.d"), "ottospace.fish", FISH)?;
-            let own = var("XDG_DATA_DIRS");
+            keep(&dir.join("fish/vendor_conf.d"), "ottospace_terminal_editor.fish", FISH)?;
+            let own = var("XDG_DATA_DIRS").filter(|own| !own.is_empty());
             let dirs = format!("{}:{}", dir.to_str()?, own.as_deref().unwrap_or(DATA_DIRS));
             vars.extend(own.map(|own| ("OTTOSPACE_XDG_DATA_DIRS", own)));
             vars.push(("XDG_DATA_DIRS", dirs));
@@ -63,22 +65,6 @@ fn keep(dir: &Path, name: &str, text: &str) -> Option<()> {
         return Some(());
     }
     crate::config::write_private(dir, name, text.as_bytes()).ok()
-}
-
-/// At start, before any thread: an ottospace started from its own terminal takes the user's editor
-/// back, so what it runs as the user's own is never this command.
-pub(crate) fn restore() {
-    let ours = |name: &str| std::env::var(name).is_ok_and(|value| value.ends_with(" edit --wait"));
-    let own = std::env::var("OTTOSPACE_USER_EDITOR").ok();
-    for name in ["EDITOR", "VISUAL"].into_iter().filter(|name| ours(name)) {
-        // SAFETY: no thread has started yet.
-        match &own {
-            Some(own) => unsafe { std::env::set_var(name, own) },
-            None => unsafe { std::env::remove_var(name) },
-        }
-    }
-    // SAFETY: as above.
-    unsafe { std::env::remove_var("OTTOSPACE_USER_EDITOR") };
 }
 
 #[cfg(test)]
@@ -165,11 +151,27 @@ mod tests {
         assert_eq!(said(&fish, &[config], &[("XDG_DATA_DIRS", "/a:/b")], dirs), "/a:/b|");
     }
 
+    /// What the user's prompt command reads and is: `$?`, no unset variable, theirs alone once ours ran.
     #[test]
-    fn a_shell_not_known_gets_nothing_and_a_path_with_a_space_is_quoted() {
-        let dir = Scratch::dir("shell-setup-none");
-        assert_eq!(vars_for("/bin/sh", EDITOR, &dir, &|_| None), None);
-        assert_eq!(command("/a/ottospace"), "/a/ottospace edit --wait");
-        assert_eq!(command("/a b/it's"), r"'/a b/it'\''s' edit --wait");
+    fn bash_leaves_the_users_prompt_command_as_it_was() {
+        let ask =
+            "false\necho \"<<$SEEN|$PROMPT_COMMAND|$(env | grep -c ^PROMPT_COMMAND)|$(env | grep -c OTTOSPACE_)>>\"";
+        for (profile, env, left) in [
+            ("set -u\nPROMPT_COMMAND=\"$PROMPT_COMMAND; SEEN=\\$?\"\n", None, "1|SEEN=$?|0|0"),
+            ("set -u\n", Some(("PROMPT_COMMAND", "SEEN=$?")), "1|SEEN=$?|1|0"),
+            ("set -u\n", None, "|0|0"),
+        ] {
+            let env: Vec<_> = env.into_iter().collect();
+            let profile = format!("SEEN=\n{profile}");
+            assert!(said("/bin/bash", &[(".bash_profile", &profile)], &env, ask).ends_with(left), "{profile}");
+        }
+        // Not first: it stays, doing nothing but keep `$?`.
+        let profile = (".bash_profile", "PROMPT_COMMAND=\"true; $PROMPT_COMMAND; SEEN=\\$?; false\"\n");
+        assert_eq!(said("/bin/bash", &[profile], &[], "false\necho \"<<$SEEN>>\""), "0");
+    }
+
+    #[test]
+    fn a_shell_not_known_gets_nothing() {
+        assert_eq!(vars_for("/bin/sh", EDITOR, Path::new("/nowhere"), &|_| None), None);
     }
 }

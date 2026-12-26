@@ -7,21 +7,18 @@ else
 fi
 unset OTTOSPACE_ZDOTDIR
 
-if [[ -o interactive ]]; then
-  _ottospace_editor() {
-    emulate -L zsh
-    precmd_functions=(${precmd_functions:#_ottospace_editor})
-    unfunction _ottospace_editor
-    local own=${VISUAL:-$EDITOR}
-    # One set by hand stays.
-    if [[ -n $OTTOSPACE_EDITOR && $own != *' edit --wait' ]]; then
-      [[ -n $own ]] && export OTTOSPACE_USER_EDITOR=$own
-      export EDITOR=$OTTOSPACE_EDITOR VISUAL=$OTTOSPACE_EDITOR
-    fi
-    unset OTTOSPACE_EDITOR
-  }
-  typeset -ga precmd_functions
-  precmd_functions+=(_ottospace_editor)
-fi
+_ottospace_editor() {
+  emulate -L zsh
+  precmd_functions=(${precmd_functions:#_ottospace_editor})
+  unfunction _ottospace_editor
+  local own=${VISUAL:-$EDITOR}
+  # One set by hand stays.
+  if [[ $own != *' edit --wait' ]]; then
+    [[ -n $own ]] && export OTTOSPACE_USER_EDITOR=$own
+    export EDITOR=$OTTOSPACE_EDITOR VISUAL=$OTTOSPACE_EDITOR
+  fi
+  unset OTTOSPACE_EDITOR
+}
+precmd_functions+=(_ottospace_editor)
 
-[[ -r ${ZDOTDIR:-$HOME}/.zshenv ]] && source "${ZDOTDIR:-$HOME}/.zshenv"
+[[ -r ${ZDOTDIR-$HOME}/.zshenv ]] && source "${ZDOTDIR-$HOME}/.zshenv"
