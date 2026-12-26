@@ -182,6 +182,13 @@ pub const BEING_MADE: &str = "A new task's worktree is being made there";
 /// The longest branch name a new worktree takes, in bytes.
 pub const MAX_BRANCH: usize = 200;
 
+/// A branch a repository has: a local one, or only a remote's as last fetched (`origin`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Branch {
+    pub name: String,
+    pub remote: Option<String>,
+}
+
 /// Why `branch` cannot name a new worktree's branch, by `git check-ref-format --branch`'s rules,
 /// and stricter: no space, nothing git would read as an option (`-x`) or a revision (`@{-1}`).
 pub fn check_branch(branch: &str) -> Result<(), String> {

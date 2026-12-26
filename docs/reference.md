@@ -187,7 +187,9 @@ choice, kept off the line, so the line is only what you ask (a tag of its mark i
 last is the line again. In the agent's list ⌥↵ makes the highlighted runner or model the default
 (written to `default_agent`). A typed tag fills its picker and wins over its choice. A long name is cut with …. Where a worktree can be made, where's list has two tabs (a click, or ⌥⌘N, switches, the list still
 open): New branch, the repositories (a new worktree of the one taken), and Existing branch, the checkouts of
-one repository by branch: this checkout (the workspace's), the main checkout, and those with a worktree; its top row,
+one repository by branch: this checkout (the workspace's), the main checkout, and those with a worktree; then its
+other branches, the 50 with the latest commits, local and those only one remote has as last fetched (nothing is fetched): one
+taken gets a worktree, on that branch, and the agent starts there. Its top row,
 "‹ app", changes the repository. With no worktree to offer, "new workspace" / "this workspace" (⌥⌘N) are first in it. Its keys: "↵ start · ⌘⇧↵ later · ⌃G editor · Esc",
 "↵ start in this workspace" when the task joins the workspace you are in, "↵ start in its own workspace" with a new worktree or workspace (the default); "↵ takes app" while a picker's row would be taken (a typed tag's dropdown: "↵ takes >app"); "↵ file; nothing starts" for a saved agent whose file names no runner. "?" at its right, or ⌘/, shows the tags a line may hold, a cap
 each; a click types its mark at the cursor (spaced from the words beside it) and opens its
