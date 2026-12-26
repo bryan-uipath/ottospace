@@ -7230,6 +7230,12 @@ pub struct Model {
     /// Each listed checkout's `HEAD` log as last read, for its dot's pulse (`repo_dots`).
     #[serde(skip)]
     heads: std::collections::BTreeMap<String, repo_dots::Head>,
+    /// The checkouts read for `heads`: the listed ones while Repos is open, else none.
+    #[serde(skip)]
+    heads_of: std::collections::BTreeSet<String>,
+    /// Goes up as one leaves `heads_of` (`heads_forgotten`).
+    #[serde(skip)]
+    heads_forgotten: u64,
     pub tasks: Tasks,
     /// What the new-task box's tags may name, as the shell last read it.
     #[serde(skip)]
@@ -8069,6 +8075,8 @@ impl Default for Model {
             repos_held: Vec::new(),
             prs: Vec::new(),
             heads: Default::default(),
+            heads_of: Default::default(),
+            heads_forgotten: 0,
             tasks: Tasks::default(),
             known: compose::Known::default(),
             known_line: None,

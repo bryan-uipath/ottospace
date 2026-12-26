@@ -1589,6 +1589,8 @@ struct Workspace {
     pr_note: Option<&'static str>,
     /// Frames a checkout dot's pulse asked for (the state's `counts.repo_pulse_frames`, test runs).
     repo_pulse_frames: Cell<u64>,
+    /// A read of the checkouts' `HEAD` logs is running (`read_heads`).
+    heads_reading: bool,
     /// Frames a working space's mark on the top row asked for (`counts.space_pulse_frames`, test runs).
     space_pulse_frames: Cell<u64>,
     /// A redraw for the breath is asked for and not yet done.
@@ -2537,6 +2539,7 @@ impl Workspace {
             changes: changes::Reader::new(),
             pr_note: None,
             repo_pulse_frames: Cell::default(),
+            heads_reading: false,
             space_pulse_frames: Cell::default(),
             breath_due: Cell::default(),
             status_git: status_bar::Reader::new(),
@@ -9497,18 +9500,32 @@ impl Workspace {
     }
 
     /// While the Repos section is open: each checkout's `HEAD` log, by one stat, so a commit pulses its dot.
+    /// Off the main thread (a busy disk held it 1.1 s), one read at a time.
     fn read_heads(&mut self, cx: &mut Context<Self>) {
-        if self.model.sidebar() != Some(Section::Repos) {
+        if self.model.sidebar() != Some(Section::Repos) || self.heads_reading {
             return;
         }
-        let checkouts = self.model.repos.iter().flat_map(Repo::checkouts);
-        let heads = checkouts.filter_map(|c| Some((c.path.clone(), repos::head_log(Path::new(&c.path))?))).collect();
-        let pulses = self.model.head_pulses();
-        // Not `dispatch`, which draws again: only a new pulse does, once a second at most.
-        self.model.update(Action::SetHeads { heads, at: now_ms(), calm: dial::calm() }.sent_by(Origin::System));
-        if self.model.head_pulses() != pulses {
-            cx.notify();
-        }
+        self.heads_reading = true;
+        let begun = self.model.heads_forgotten();
+        let paths: Vec<String> = self.model.repos.iter().flat_map(Repo::checkouts).map(|c| c.path.clone()).collect();
+        let read = cx.background_executor().spawn(async move { repos::head_logs(paths) });
+        cx.spawn(async move |this, cx| {
+            let heads = read.await;
+            let _ = this.update(cx, |this, cx| {
+                this.heads_reading = false;
+                // Repos closed or a checkout removed meanwhile: these lengths are too old.
+                if this.model.heads_forgotten() != begun {
+                    return;
+                }
+                let pulses = this.model.head_pulses();
+                // Not `dispatch`, which draws again: only a new pulse does, once a second at most.
+                this.model.update(Action::SetHeads { heads, at: now_ms(), calm: dial::calm() }.sent_by(Origin::System));
+                if this.model.head_pulses() != pulses {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// The user's + on a repository's name: the field for a new worktree's branch, with the

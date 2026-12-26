@@ -3167,6 +3167,52 @@ fn a_checkouts_dot_pulses_once_on_a_commit_and_lights_while_a_session_works_ther
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A slow disk under the `HEAD` logs' read: the app answers meanwhile, and the commit pulses once
+/// it ends. A read held over the section's close is dropped: a commit made while closed never pulses.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_slow_read_of_the_heads_holds_nothing_up_and_a_commit_still_pulses() {
+    let home = user_folder("repo-heads-slow", "{}").canonicalize().unwrap();
+    let (app, hold) = (home.join("src/app"), home.join("hold"));
+    std::fs::create_dir_all(&app).unwrap();
+    let commit =
+        || git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "c"]);
+    git(&app, &["init", "-q", "-b", "main"]);
+    commit();
+    let settings = json!({"repos": [app], "restore_layout": false});
+    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    let vars = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("OTTOSPACE_HEADS_HOLD", hold.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("repo-heads-slow", &vars);
+    let pulses = || otto.call(json!({"cmd": "state"}))["counts"]["repo_pulses"].clone();
+    let toggle = || otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
+    let read = || std::thread::sleep(Duration::from_millis(2500)); // a read or two, about one a second
+    toggle();
+    otto.wait_for("the Repos row", |o| Some(o.drawn()).filter(|s| !s["repos_bar"][0]["rows"][0]["row"].is_null()));
+    read();
+
+    // Held: the app answers, and the commit waits.
+    std::fs::write(&hold, "").unwrap();
+    read();
+    commit();
+    assert_eq!(pulses(), 0, "the read has not ended");
+    std::fs::remove_file(&hold).unwrap();
+    otto.wait_for("the commit's pulse", |_| (pulses() == 1).then_some(()));
+
+    // Held again, the section closed, a commit, opened again at once: the old read is not its first.
+    std::fs::write(&hold, "").unwrap();
+    read();
+    toggle();
+    commit();
+    toggle();
+    std::fs::remove_file(&hold).unwrap();
+    read();
+    assert_eq!(pulses(), 0, "made while closed");
+}
+
 /// The owner: "the icons don't really make sense". A space's item on the top row says what goes
 /// on in it, by a checkout dot's rule: a workspace of a worktree lights while a session works there,
 /// its mark breathing (frames only then, none under Reduce Motion); a task that needs you is amber;
