@@ -16119,6 +16119,7 @@ fn a_btw_question_for_a_brief_fills_the_new_task_box() {
         (tasks.as_array().is_some_and(|t| t.len() == 2)).then_some(tasks)
     });
     assert!(tasks[1]["agent"].as_str().is_some_and(|agent| agent.starts_with("codex-")), "{tasks}");
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("cookie expires"), "nor once filed");
 }
 
 /// Codex takes no side questions (`RunnerSpec::structured.side_question`): its conversation

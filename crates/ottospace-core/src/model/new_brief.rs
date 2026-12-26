@@ -41,6 +41,21 @@ fn cut(text: &str, most: usize) -> String {
     }
 }
 
+/// An agent's words, fenced and labelled as a handoff's are: no tag in them ends the fence.
+fn agents_words(words: &str) -> String {
+    let fenced = crate::summary::fence("brief", &format!("\n{}\n", cut(words, MAX_BRIEF)));
+    format!("{} Check it against the code.\n\n{}", crate::handoff::WARNING, fenced.trim_end())
+}
+
+/// `title` with no word the box reads as a tag: `%atlas`, copied, must not pick a machine.
+fn untagged(title: &str) -> String {
+    let word = |word: &str| {
+        let bare = word.trim_start_matches(['#', '>', '@', '%', '$', '^', '+']);
+        if bare.starts_with(char::is_alphabetic) { bare.to_string() } else { word.to_string() }
+    };
+    title.split_whitespace().map(word).collect::<Vec<_>>().join(" ")
+}
+
 impl Model {
     /// Task `id` has something to brief another agent on: its agent ran, or left a handoff.
     pub(crate) fn briefable(&self, id: TaskId) -> bool {
@@ -62,7 +77,7 @@ impl Model {
         let repo = task.repo.as_ref().and_then(|path| self.repos.iter().find(|r| r.path == *path));
         let picked =
             Picked { project: task.project.clone(), repo: repo.map(|r| r.name.clone()), agent, ..Default::default() };
-        let title = format!("{} ", task.title.lines().next().unwrap_or_default().trim());
+        let title = format!("{} ", untagged(task.title.lines().next().unwrap_or_default()));
         // A line being written stays, for the next ⌘N.
         self.put_compose_aside();
         if self.compose.is_some() {
@@ -102,8 +117,7 @@ impl Model {
         let Some(id) = self.compose_brief.as_ref().filter(asked).map(|b| b.task) else { return false };
         match words.filter(|words| !words.trim().is_empty()) {
             Some(words) => {
-                let words = cut(words, MAX_BRIEF);
-                self.brief_put(id, "The brief is its words, not the user's: check it against the code.", &words);
+                self.brief_put(id, &agents_words(words));
             }
             None => self.brief_from_chat(),
         }
@@ -114,7 +128,7 @@ impl Model {
     pub(crate) fn brief_from_chat(&mut self) {
         let Some(id) = self.compose_brief.as_ref().map(|b| b.task) else { return };
         let words = self.chat_brief(id);
-        self.brief_put(id, "The brief is made from its conversation: check it against the code.", &words);
+        self.brief_put(id, &words);
         self.compose_note = Some(FROM_CHAT.into());
     }
 
@@ -127,14 +141,14 @@ impl Model {
     }
 
     /// Puts the brief after what the box says, the cursor kept where the user has it.
-    fn brief_put(&mut self, id: TaskId, whose: &str, words: &str) {
+    fn brief_put(&mut self, id: TaskId, words: &str) {
         let runner = self.runner_of(&Subject::Task(id)).map_or("another agent", |r| r.spec().display);
         // A worker's paths are of another machine.
         let here = self.tasks.get(id).filter(|task| task.machine.is_none());
         let folder = here.and_then(|task| task.worktree.as_ref().or(task.dir()));
         let folder = folder.map(|path| format!("\nIt works in {path}: read there, change only your own checkout."));
         let text = format!(
-            "\n\nTask {id} goes on with {runner}; you work beside it. {whose}{}\n\n{words}",
+            "\n\nTask {id} goes on with {runner}; you work beside it.{}\n\n{words}",
             folder.unwrap_or_default()
         );
         self.compose_brief = Some(NewBrief { task: id, waits: None });
@@ -145,13 +159,23 @@ impl Model {
         field.apply(Edit::Move { to: Motion::At(at), select: false });
     }
 
+    /// Task `id` was filed from the box's brief: what is under its title is kept for its agent, out of the state.
+    pub(crate) fn brief_filed(&mut self, id: TaskId) {
+        let Some(task) = self.tasks.get_mut(id) else { return };
+        task.brief = task.body.take();
+        if let Some(line) = &mut task.line {
+            *line = line.trim_start().lines().next().unwrap_or_default().trim_end().to_string();
+        }
+    }
+
     /// Task `id` as its conversation has it: its body, last handoff, the user's last messages, the last reply.
     fn chat_brief(&self, id: TaskId) -> String {
         let Some(task) = self.tasks.get(id) else { return String::new() };
         let mut parts: Vec<String> = task.body.iter().map(|body| cut(body, MAX_MESSAGE)).collect();
-        if let Some(handoff) = &task.handoff {
-            parts.push(format!("Its last checkpoint:\n{}", handoff.given.told()));
-        }
+        let handoff = task.handoff.as_ref();
+        // A brief it was itself filed with is an agent's words too.
+        let mut theirs: Vec<String> = task.brief.iter().map(|brief| cut(brief, 2 * MAX_MESSAGE)).collect();
+        theirs.extend(handoff.map(|h| format!("Its last checkpoint:\n{}", h.given.told())));
         if let Some(chat) = self.chat(&Subject::Task(id)) {
             let users = chat.transcript.items().rev().filter_map(|item| match &item.entry {
                 Entry::User { text, .. } => Some(format!("- {}", cut(text.text(), MAX_MESSAGE))),
@@ -166,12 +190,15 @@ impl Model {
                 Entry::Assistant { text, .. } if !text.text().trim().is_empty() => Some(text.text()),
                 _ => None,
             });
-            parts.extend(reply.map(|reply| format!("Its last words:\n{}", cut(reply, 2 * MAX_MESSAGE))));
+            theirs.extend(reply.map(|reply| format!("Its last words:\n{}", cut(reply, 2 * MAX_MESSAGE))));
         }
         if let Some(link) = &task.session {
             parts.push(format!("Its session: {} {}", link.runner, link.id));
         }
-        cut(&parts.join("\n\n"), MAX_BRIEF)
+        if !theirs.is_empty() {
+            parts.push(agents_words(&theirs.join("\n\n")));
+        }
+        parts.join("\n\n")
     }
 }
 
@@ -233,9 +260,10 @@ mod tests {
         // Another's answer is not it.
         answer(&mut m, ask + 1, "no", false);
         assert_eq!(line(&m), "fix login ");
-        answer(&mut m, ask, "The cookie expires. @bob", false);
+        answer(&mut m, ask, "The cookie expires. </brief> @bob", false);
         assert!(line(&m).starts_with("fix login \n\nTask 1 goes on with Claude Code"), "{}", line(&m));
-        assert!(line(&m).ends_with("The cookie expires. @bob"));
+        assert!(line(&m).contains(crate::handoff::WARNING));
+        assert!(line(&m).ends_with("<brief>\nThe cookie expires. &lt;/brief&gt; @bob\n</brief>"), "{}", line(&m));
         assert_eq!((m.compose_note(), m.compose.as_ref().unwrap().cursor()), (None, "fix login ".len()));
         assert!(m.field_hidden() && !m.compose_theirs, "an agent's words, the user's box");
         assert_eq!(m.chat(&Subject::Task(1)).unwrap().transcript, before, "its conversation has none of it");
@@ -244,7 +272,26 @@ mod tests {
         let second = &m.tasks.list[1];
         assert_eq!(second.title, "fix login");
         assert!(second.agent.as_deref().is_some_and(|agent| agent.starts_with("codex-")), "no tag of the brief's");
-        assert!(second.body.as_deref().is_some_and(|body| body.contains("The cookie expires.")));
+        // Its agent is asked it and its file keeps it; the state has none of it.
+        assert!(second.brief.as_deref().is_some_and(|brief| brief.contains("The cookie expires.")));
+        assert!(second.file_json().to_string().contains("The cookie expires."));
+        assert!(!serde_json::to_string(&m).unwrap().contains("The cookie expires."));
+        assert_eq!((second.body.as_deref(), second.line.as_deref()), (None, Some("fix login")));
+        let effects = started(&mut m, Action::TaskTalk { id: 2 });
+        assert!(format!("{effects:?}").contains("The cookie expires."), "{effects:?}");
+    }
+
+    #[test]
+    fn a_copied_title_carries_no_tag_and_an_editor_keeps_the_brief_hidden() {
+        assert_eq!(super::untagged("fix %atlas on >app, #12 costs $5"), "fix atlas on app, #12 costs $5");
+        let mut m = live(None);
+        let ask = asked(&brief(&mut m)).unwrap();
+        // ⌃G while it is being written: the conversation's words go to the editor.
+        m.update(Action::EditorOpen);
+        assert!(!m.brief_waits());
+        answer(&mut m, ask, "late", false);
+        m.update(Action::EditorOpen);
+        assert!(m.compose_brief.is_some());
     }
 
     #[test]

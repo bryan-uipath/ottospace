@@ -1224,6 +1224,7 @@ impl Gen<'_> {
             notes: None,
             loads: self.rng.one_in(8),
             said: self.rng.one_in(8).then(|| "done there".into()),
+            brief: self.rng.one_in(8).then(|| "a made-up brief".into()),
             refs: Vec::new(),
             title_generated: self.rng.one_in(4),
             name: self.rng.one_in(4).then(|| self.name(WORDS)),

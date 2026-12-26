@@ -11307,6 +11307,9 @@ impl Model {
                         }
                     }
                     self.tasks.set_permission(id, permission);
+                    if self.compose_brief.is_some() {
+                        self.brief_filed(id);
+                    }
                     self.compose = None;
                     self.compose_reset();
                     self.capture_keep(id, effects);
@@ -13580,6 +13583,7 @@ impl Model {
                         // Its `$skill` tags, asked for in its first message; a routine's draft names them
                         // for the routine instead (`routines::authoring`), in its instructions.
                         let (skills, body) = (task.skills.clone(), task.body.clone());
+                        let body = joined(body, task.brief.clone());
                         // Another task's agent wrote it: said so before its words, never the user's.
                         let body = match task.filed_by {
                             Some(by) => Some(agents::filed_by(by, body.as_deref())),

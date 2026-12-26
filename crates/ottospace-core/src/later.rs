@@ -152,6 +152,9 @@ impl Zone {
 pub struct Runs {
     pub title: String,
     pub body: Option<String>,
+    /// A brief it was filed with (`new_brief`): its first message says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<String>,
     pub repo: Option<String>,
     pub folder: Option<String>,
     pub worktree: Option<String>,
@@ -201,6 +204,7 @@ impl Runs {
         Runs {
             title: task.title.clone(),
             body: task.body.clone(),
+            brief: task.brief.clone(),
             repo: task.repo.clone(),
             folder: task.folder.clone(),
             worktree: task.worktree.clone(),
