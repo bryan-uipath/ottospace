@@ -109,7 +109,7 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
    window alone. A test run opens no panel and reads no window: `comment_fixture` and
    `comment_input` (test-only) stand for the screen and the hand.
    On a pane of one of the user's apps the take opens that app's Design about the part (`Model::app_pointed`), unless
-   the new-task box was open.
+   it was started from the new-task box or a conversation.
 5. **In a conversation** (Bryan, 2026-12-18: "can i add a 'capture' comment button hr too", with
    "the pid, application, a11y tree if available, and image"): 💬 in the composer, where its agent
    takes images. `CommentStart { chat: true }` aims the take at the shown conversation; the take is

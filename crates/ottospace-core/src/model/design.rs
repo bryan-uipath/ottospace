@@ -17,7 +17,7 @@ pub const USERS_ALONE: &str = "only the user changes an app in Design";
 pub(crate) const SHELLS_ALONE: &str = "only ottospace says how a draft went";
 
 /// Why a comment on an app opens no line.
-const BUSY: &str = "An app is still being changed: comment again once that is done";
+const BUSY: &str = "A change to an app is not finished: send it, or leave it with Esc, then comment again";
 
 /// The longest comment, in characters.
 pub const MAX_WORDS: usize = 2000;
@@ -429,13 +429,15 @@ impl Model {
 
     /// Comment mode took `spot` of app pane `pane` (none: the app whole): its next change is about it, in Design.
     pub(super) fn design_from(&mut self, pane: PaneId, spot: Option<Spot>, effects: &mut Vec<Effect>) {
-        // An unfinished change, here Keep or Discard alone, is not cut short.
-        let busy = |d: &Design| if d.pane == pane { d.closing } else { !d.rests() };
+        // An unfinished change, here Keep or Discard alone, is not cut short; nor words typed for another app.
+        let busy = |d: &Design| if d.pane == pane { d.closing } else { !d.rests() || !d.typed.is_empty() };
         if self.design.as_ref().is_some_and(busy) {
             return effects.push(Effect::Notice { text: BUSY.into() });
         }
         // Its line needs the keyboard, and no sidebar over it.
+        self.clear_overlays();
         self.close_overlay_sidebar();
+        self.leave_visual(effects);
         self.focus(pane, effects);
         if self.design.as_ref().is_none_or(|design| design.pane != pane) {
             self.design_close(effects);
@@ -892,15 +894,48 @@ mod tests {
         m.update(Action::OpenCompose { text: "fix ".into() });
         comment_at(&mut m, pane, [200., 170.]);
         assert!(m.design.is_none() && m.capture.as_ref().is_some_and(|bar| bar.materials.len() == 1));
-        // Another app's tree that calls a part of it "pane N" is none.
+        // Another app's tree that calls a part "pane N"; a box past the pane's edge; what lies over it; the flag off.
+        for case in 0..4 {
+            let (mut m, pane) = designing(0);
+            m.update(Action::MarkCancel);
+            let word = "k3f9a2c41b7d".to_string();
+            m.update(Action::CommentStart { draft: "d1".into(), word, images: true, chat: false });
+            point_at(&mut m, pane, [200., 170.]);
+            match case {
+                0 => m.comment.as_mut().unwrap().under.as_mut().unwrap().own = false,
+                1 => drop(m.update(Action::CommentDraw { from: [200., 170.], to: [800., 300.] })),
+                2 => m.keys = true,
+                _ => m.applets.on = false,
+            }
+            m.update(Action::CommentTake);
+            assert!(m.design.is_none() && m.capture.is_some(), "case {case}");
+        }
+    }
+
+    #[test]
+    fn words_typed_for_one_app_are_not_lost_to_a_comment_on_another() {
+        let (mut m, wheel) = designing(0);
+        let listed = ["wheel", "tea"].map(|id| App { id: id.into(), name: id.into(), why: None }).to_vec();
+        m.update(Action::SetApplets { on: true, listed }.sent_by(Origin::System));
+        m.update(Action::FieldEdit { edit: Edit::Insert("red".into()) });
+        m.update(Action::PageOpen { page: Page::App { id: "tea".into() } });
+        let tea = m.page_pane(&Page::App { id: "tea".into() }).unwrap();
+        assert!(comment_at(&mut m, tea, [200., 170.]).contains(&Effect::Notice { text: BUSY.into() }));
+        let design = m.design.as_ref().unwrap();
+        assert_eq!((design.pane, design.typed.as_str()), (wheel, "red"));
+    }
+
+    #[test]
+    fn a_page_that_calls_itself_another_pane_is_still_its_own() {
         let (mut m, pane) = designing(0);
         m.update(Action::MarkCancel);
         let word = "k3f9a2c41b7d".to_string();
         m.update(Action::CommentStart { draft: "d1".into(), word, images: true, chat: false });
         point_at(&mut m, pane, [200., 170.]);
-        m.comment.as_mut().unwrap().under.as_mut().unwrap().own = false;
+        let (root, _) = m.comment.as_mut().unwrap().tree.as_mut().unwrap();
+        root.children[0].children[0].description = Some("pane 999".into());
         m.update(Action::CommentTake);
-        assert!(m.design.is_none() && m.capture.is_some());
+        assert_eq!(m.design.as_ref().map(|d| d.pane), Some(pane));
     }
 
     #[test]

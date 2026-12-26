@@ -102,6 +102,9 @@ pub struct Comment {
     pub(crate) word: String,
     #[serde(skip)]
     pub(crate) images: bool,
+    /// Started in the new-task box: the take is its pill, whatever it is of.
+    #[serde(skip)]
+    boxed: bool,
     /// Started by a conversation's 💬: the take joins its draft, not the new-task box.
     #[serde(skip)]
     chat: Option<Subject>,
@@ -185,7 +188,8 @@ impl Model {
                 if self.comment.is_some() || self.pen_marking() || full {
                     return;
                 }
-                self.comment = Some(Comment { draft, word, images, ..Comment::default() });
+                self.comment =
+                    Some(Comment { draft, word, images, boxed: self.compose.is_some(), ..Comment::default() });
                 effects.push(Effect::CommentOverlay { on: true });
             }
             Action::CommentPoint { at, window } => {
@@ -201,7 +205,7 @@ impl Model {
                 }
                 comment.point = Some(at);
                 // Design's is of ottospace's own window: no other is read, whatever `capture.ax` says.
-                let window = window.filter(|w| w.live || comment.design.is_none());
+                let window = window.filter(|w| w.own || comment.design.is_none());
                 // A window moved, or no longer ignored, is read again: its tree's frames are of where it was.
                 let key = |w: &ScreenWindow| (w.id, w.frame, w.ignored);
                 if comment.under.as_ref().map(key) != window.as_ref().map(key) {
@@ -272,7 +276,8 @@ impl Model {
     }
 
     /// The click, or a drag's end: the block or box outlined goes into the new-task box as a pill, or a conversation's
-    /// draft as a picture with its note, or is what Design's next comment is about, and the mode ends.
+    /// draft as a picture with its note, or is what Design's next comment is about (on an app, it opens in Design), and the
+    /// mode ends.
     fn comment_take(&mut self, effects: &mut Vec<Effect>) {
         let Some(comment) = self.comment.take_if(|c| c.outline.is_some()) else {
             // A box too thin, or on no window: the drag is over, the mode goes on.
@@ -286,17 +291,16 @@ impl Model {
         if let Some(id) = comment.design {
             let pane = self.design.as_ref().map(|design| design.pane);
             let point = comment.point.filter(|_| comment.drawn.is_none());
-            let own = comment.under.as_ref().is_some_and(|under| under.live);
+            let own = comment.under.as_ref().is_some_and(|under| under.own);
             let spot = pane.zip(comment.outline).zip(comment.tree).filter(|_| own);
             let spot = spot.and_then(|((pane, block), (root, _))| Spot::of(&root, pane, &block, point));
             return self.design_pointed(id, Some(spot), effects);
         }
-        // On an app of the user's: a change to it, said in its own pane. From an open box or a conversation: theirs.
+        // On an app of the user's: a change to it, said in its own pane. From a box or a conversation: theirs.
         if comment.chat.is_none()
-            && self.compose.is_none()
+            && !comment.boxed
             && let Some((pane, spot)) = self.app_pointed(&comment)
         {
-            self.clear_overlays();
             return self.design_from(pane, spot, effects);
         }
         // A conversation's: only while its draft still takes one more image (it may have gone or filled).
@@ -342,24 +346,25 @@ impl Model {
 
     /// The app's pane `comment` takes, and the part of its page: none where the page named none (not loaded).
     fn app_pointed(&self, comment: &Comment) -> Option<(PaneId, Option<Spot>)> {
-        comment.under.as_ref().filter(|under| under.own)?;
+        // What lies over the workspace is what was pointed at, not the app under it.
+        let over = self.keys || self.picker.is_some() || self.palette.is_some() || self.quick_look.is_some();
+        comment.under.as_ref().filter(|under| under.own && self.applets.on && !over)?;
         let (block, (root, _)) = (comment.outline.as_ref()?, comment.tree.as_ref()?);
-        let point = comment.point.filter(|_| comment.drawn.is_none());
-        // A box drawn is on what its middle is on.
-        let at = point.unwrap_or([block.frame.x + block.frame.w / 2., block.frame.y + block.frame.h / 2.]);
-        let chain = crate::block::chain_at(root, at)?;
-        let (mut node, mut pane) = (root, None);
-        for step in chain {
-            node = node.children.get(step)?;
-            pane = node.description.as_ref().and_then(|d| d.strip_prefix("pane ")?.parse().ok()).or(pane);
-            // A control drawn over it is ottospace's, not the app's; the pane's own is it.
-            let control = node.description.as_ref().and_then(|d| d.strip_prefix("control "));
-            if control.is_some_and(|of| of.strip_prefix("pane:").and_then(|id| id.parse().ok()) != pane) {
-                return None;
-            }
+        // A box drawn is where its drag began.
+        let at = comment.point?;
+        let chain = crate::block::nodes(root, &crate::block::chain_at(root, at)?)?;
+        // A page's own parts have an identifier, and its words: they name no pane and no control.
+        let mut said = chain.iter().filter(|node| node.identifier.is_none());
+        let of = |node: &Node| node.description.as_ref()?.strip_prefix("pane ")?.parse::<PaneId>().ok();
+        let (pane, shown) = said.find_map(|node| Some((of(node)?, node.frame?)))?;
+        // A control over it is ottospace's; the pane's own is it. A box over its edge is of more than the app.
+        let own = format!("control pane:{pane}");
+        let control = said.filter_map(|node| node.description.as_ref()).any(|d| d.starts_with("control ") && *d != own);
+        if control || !shown.holds(&block.frame) {
+            return None;
         }
-        let pane: PaneId = pane?;
         let app = matches!(self.pane(pane)?.kind, Kind::Page { page: Page::App { .. } });
+        let point = comment.point.filter(|_| comment.drawn.is_none());
         app.then(|| (pane, Spot::of(root, pane, block, point)))
     }
 

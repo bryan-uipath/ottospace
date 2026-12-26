@@ -722,6 +722,9 @@ impl Workspace {
             .filter_map(|left| marks.get(&Mark::Overlay(left)).copied())
             .collect();
         let shows = |b: &Bounds<Pixels>| !covers.iter().any(|c| c.intersects(b));
+        let covered = self.comments.last.is_some_and(|[x, y]| {
+            self.over_overlay(gpui::point(gpui::px((x - frame.x) as f32), gpui::px((y - frame.y - top) as f32)))
+        });
         for id in panes {
             let (Some(pane), Some(cell)) = (self.model.pane(id), self.cells.get(&id)) else { continue };
             let bounds = cell.get();
@@ -730,7 +733,8 @@ impl Workspace {
                 Kind::File { path } => Some(viewer::name_and_dir(path).0),
                 _ => None,
             };
-            let mut group = part("AXGroup", bounds, None, Some(format!("pane {id}")));
+            // Under what the pointer is on (a sidebar, the drawer), it is not what is pointed at.
+            let mut group = part("AXGroup", bounds, None, (!covered).then(|| format!("pane {id}")));
             group.title = name;
             parts.push(group);
             if let Kind::Page { page: Page::App { id: app } } = &pane.kind
@@ -738,8 +742,6 @@ impl Workspace {
                 && let Some([px, py]) = self.comments.last
             {
                 let page = Frame::new(frame.x + x, frame.y + top + y, w, h);
-                let covered = self
-                    .over_overlay(gpui::point(gpui::px((px - frame.x) as f32), gpui::px((py - frame.y - top) as f32)));
                 if page.contains(px, py) && !covered {
                     // Asked what is there, for the next look (`comment_parts`).
                     self.web.applet_run(id, &format!("window.__ottoAt?.({}, {})", px - page.x, py - page.y));

@@ -37976,9 +37976,13 @@ done
     otto.user_key("escape");
     otto.wait_for("Design closed again", |o| design(o).is_null().then_some(()));
 
-    // Begun in the new-task box, it stays that task's: the app's file and the part in its brief.
+    // Begun by the new-task box's own 💬, it stays that task's: the app's file and the part in its brief.
     otto.user_key("cmd-n");
-    otto.user_click(at(otto.control("top:comment"), 0.5, 0.5));
+    let box_comment = otto.wait_for("the box's 💬", |o| {
+        o.call(json!({"cmd": "state"}))["compose_rects"].get("compose-comment").filter(|r| !r.is_null()).cloned()
+    });
+    otto.user_click(at(rect(&box_comment), 0.5, 0.5));
+    otto.wait_for("comment mode", |o| (!o.call(json!({"cmd": "state"}))["state"]["comment"].is_null()).then_some(()));
     input(json!({"at": button}));
     outlined("the button in the page, the box open", "AXTextField");
     assert_eq!(input(json!({"click": "left"}))["mode"], "compose");
