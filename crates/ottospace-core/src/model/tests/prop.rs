@@ -10036,7 +10036,8 @@ impl Run {
                             || cloned
                             || back
                             || asked
-                            || matches!(action, Action::ModelsRead { .. }),
+                            // Or the app the user made waits in its section.
+                            || matches!(action, Action::ModelsRead { .. } | Action::AppletMade { .. }),
                         "{origin:?} is told {text:?}"
                     )
                 }
@@ -11837,6 +11838,18 @@ fn a_recovered_notes_close_asks_about_its_text() {
         Action::Close { pane: None }.into(),
     ])
     .unwrap();
+}
+
+/// An app made while another's first version is: the toast that says where it waits, which the run did not
+/// know (seeds 243 and 1073).
+#[test]
+fn an_app_made_behind_another_says_where_it_waits() {
+    let made = |id: &str| {
+        let app = crate::applets::App { id: id.into(), name: id.into(), why: None };
+        Action::AppletMade { app, start: crate::applets::Start::Words { words: id.into() } }.sent_by(Origin::System)
+    };
+    let on = Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::System);
+    replay(&[on, made("wheel"), made("notes")]).unwrap();
 }
 
 /// A dismissed task's card clicked: its session was resumed, as only Resume and ⌘↵ may (seed 14).
