@@ -11,6 +11,10 @@ case "$*" in *signed-in*)
   echo "github:out"
   exit ;;
 esac
+case "$*" in *" variables"*)
+  printf 'variable:%s\n' NODE_AUTH_TOKEN SENTRY_DSN
+  exit ;;
+esac
 case "$*" in *"gh auth login"*)
   echo "! First copy your one-time code: 1A2B-3C4D"
   exec sleep 60 ;;

@@ -18,6 +18,7 @@ use ottospace_core::capture::plain;
 use ottospace_core::hosts::{self, Ask, Gh, Host, HostId, Login, Stage};
 use ottospace_core::settings::{Provider, expand_home};
 use ottospace_link::Key;
+use ottospace_worker_core::variables;
 
 use super::keys;
 
@@ -62,6 +63,9 @@ const CLONE: &str = r#""$b" clone"#;
 /// What agents there may do: its own worker changes its policy, as its user, whom SSH proved.
 const FULL: &str = r#""$b" access full"#;
 const ASK: &str = r#""$b" access ask"#;
+/// What every task there gets in its environment: `.env` text on stdin, never in an argument. Each answers
+/// with the names, a line each: `variable:NAME`.
+const VARS: &str = r#""$b" variables"#;
 const CARRY: &str = r#"exec "$b" carry"#;
 
 pub(crate) enum News {
@@ -71,8 +75,17 @@ pub(crate) enum News {
     Cloned(HostId, Result<(), String>),
     /// Whether Claude, then its `gh`, are signed in there, if it said.
     Signed(HostId, u64, Option<bool>, Option<Gh>),
+    /// The names of a machine's variables now, for that ask.
+    Vars(u64, Result<Vec<String>, String>),
     /// Of a set-up, and the SSH command it runs by: changed since, it is another machine's.
     SetUp(HostId, Vec<String>, SetUp),
+}
+
+/// What `variables` is asked to do.
+pub(crate) enum Vars {
+    List,
+    Set(String),
+    Remove(String),
 }
 
 pub(crate) enum SetUp {
@@ -163,6 +176,26 @@ impl Machines {
             let done = ssh(&provider, &host, &alive, CLONE);
             let done = done.and_then(|clone| run_with(clone, ask.as_bytes(), CLONES, MOST, true));
             let _ = tx.send(News::Cloned(host, done.map(drop).map_err(worker_said)));
+            ottospace_mac::wake::post();
+        });
+    }
+
+    /// `host`'s variables: listed, `set` from `.env` text, or one removed.
+    pub(crate) fn variables(&self, host: HostId, ask: u64, does: Vars, provider: Provider) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let (script, text) = match does {
+                Vars::List => (VARS.to_string(), String::new()),
+                Vars::Set(text) => (format!("{VARS} set"), text),
+                // A plain name: `refused` checked it.
+                Vars::Remove(name) => (format!("{VARS} remove {name}"), String::new()),
+            };
+            let said = unattended(&provider, &host, &[], &script).and_then(|it| run(it, text.as_bytes(), TIMEOUT));
+            let names = |said: String| {
+                let names = said.lines().filter_map(|l| l.trim().strip_prefix("variable:"));
+                names.filter(|name| variables::refused(name).is_none()).map(String::from).collect()
+            };
+            let _ = tx.send(News::Vars(ask, said.map(names).map_err(worker_said)));
             ottospace_mac::wake::post();
         });
     }

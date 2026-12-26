@@ -48,7 +48,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
 - A machine provider in a test run is a stand-in its `settings.json` names by a full path (`workers.providers`):
   one named by a word alone is never found, so none is the user's. `OTTOSPACE_WORKER_LINUX` stands for the Linux
   worker it installs, read only under `OTTOSPACE_E2E`. The state's `machines.hosts` (`providers`: each `name`, its
-  `list` (each `name`, `ready`, its `worker`, `signed_in`: Claude there, `github`: its `gh`, each null not known; no `gh`: null), `reading`, `making`, `unmade`, `why`; `asked`: `connect`, `create`, `delete`, `access` or `remove`; `connecting`, `cloning`, `deleting`, `signing` (whether the open sign-in's code is known, never the code), `failed`, `unclonable`: the clones that failed) is null outside a
+  `list` (each `name`, `ready`, its `worker`, `signed_in`: Claude there, `github`: its `gh`, each null not known; no `gh`: null), `reading`, `making`, `unmade`, `why`; `asked`: `connect`, `create`, `delete`, `access` or `remove`; `connecting`, `cloning`, `deleting`, `signing` (whether the open sign-in's code is known, never the code), `vars` (the variables open: `names`, never a value, `busy`, `why`), `failed`, `unclonable`: the clones that failed) is null outside a
   test run: a machine's name is the user's data. No provider's name or commands are in the code: they are settings.
 - `OTTOSPACE_HEADS_HOLD` (a file's path) is a slow disk under the Repos section's read of the `HEAD` logs:
   a read ends only once that file is gone. Read only under `OTTOSPACE_E2E`.

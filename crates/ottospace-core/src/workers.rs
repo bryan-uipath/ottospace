@@ -430,6 +430,8 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostVars { .. }
+            | Action::HostVarsClose
             | Action::HostSignHelp { .. }
             | Action::HostDo { .. },
             Origin::User,
@@ -444,6 +446,8 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostVars { .. }
+            | Action::HostVarsClose
             | Action::HostSignHelp { .. }
             | Action::HostDo { .. },
             _,
@@ -455,6 +459,7 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::HostSigned { .. }
             | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
+            | Action::HostVarsSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
@@ -469,6 +474,7 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::HostSigned { .. }
             | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
+            | Action::HostVarsSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }

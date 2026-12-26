@@ -15,7 +15,7 @@ use gpui::{
     Window, canvas, div, point, prelude::*, px,
 };
 use ottospace_core::ax::{Frame, Labelled, Shortcut, Source, Target};
-use ottospace_core::hosts::Ask;
+use ottospace_core::hosts::{Ask, VarsDo};
 use ottospace_core::list::ListRow;
 use ottospace_core::marks::Field;
 use ottospace_core::model::city_card::CardStep;
@@ -450,6 +450,17 @@ impl Workspace {
                     "host-list" => Action::HostsRead { provider },
                     "host-new" => Action::HostAsk { ask: Some(Ask::Create(provider)) },
                     _ => Action::HostDo { ask: Ask::Create(provider) },
+                })
+            }
+            ("host-var-done", _) => Some(Action::HostVarsClose),
+            ("host-var-paste" | "host-var-import" | "host-var-remove", _) => {
+                self.model.hosts.vars.as_ref().and_then(|v| {
+                    let does = match kind {
+                        "host-var-paste" => VarsDo::Paste,
+                        "host-var-import" => VarsDo::Import,
+                        _ => VarsDo::Remove(v.names.as_ref()?.get(number? as usize)?.clone()),
+                    };
+                    Some(Action::HostVars { host: v.host.clone(), does })
                 })
             }
             ("host-code" | "host-page", _) => Some(Action::HostSignHelp { copy: kind == "host-code" }),

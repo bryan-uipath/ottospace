@@ -3445,6 +3445,7 @@ impl Workspace {
                         self.workers.hosts.access(host.clone(), *full, provider.clone());
                     }
                 }
+                Effect::HostVars { host, ask, does } => self.host_vars((host.clone(), *ask), does.clone(), window, cx),
                 Effect::HostConnect { host } => self.host_connect(host.clone(), window, cx),
                 Effect::WorkerJobDrop(task) => self.workers.jobs.drop_task(*task),
                 Effect::WorkSend { task, worker, alias, dir, name } => {

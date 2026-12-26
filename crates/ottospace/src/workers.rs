@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
 use ottospace_core::features::Feature;
-use ottospace_core::hosts::{Ask, Gh, Host, HostId, Login, Step};
+use ottospace_core::hosts::{Ask, Gh, Host, HostId, Login, Step, VarsDo};
 use ottospace_core::runner::RunnerId;
 use ottospace_core::settings::Provider;
 use ottospace_core::tasks::TaskId;
@@ -28,6 +28,7 @@ use ottospace_link::msg::{ToMain, ToWorker, WorkerHello};
 use ottospace_link::pairing::{MainPairing, Notice, PairingWindow, Pin, PinState, Step as PairingStep, WINDOW_MS};
 use ottospace_link::reconnect::{Accept, Greeted, Greeting, Reconciled};
 use ottospace_link::{Key, Keypair, Session};
+use ottospace_worker_core::variables;
 
 use crate::{Workspace, config, now_ms};
 
@@ -1128,6 +1129,7 @@ impl Workspace {
                 hosts::News::Listed(provider, by, result) => Action::HostsSaid { provider, by, result },
                 hosts::News::Signed(host, ask, claude, github) => Action::HostSigned { host, ask, claude, github },
                 hosts::News::Cloned(host, result) => Action::HostCloned { host, result },
+                hosts::News::Vars(ask, result) => Action::HostVarsSaid { ask, result: Some(result) },
                 hosts::News::Done(ask, result) => Action::HostDone { ask, result },
                 hosts::News::SetUp(host, ssh, news) => {
                     // Given up meanwhile (the flag off, its settings changed): no pin is kept.
@@ -1151,6 +1153,69 @@ impl Workspace {
             self.dispatch(action, Origin::System, window, cx);
             cx.notify();
         }
+    }
+
+    /// `Effect::HostVars`: a value goes from the clipboard or the file straight to the machine, once it reads
+    /// as `NAME=value` lines: what else was copied never leaves this Mac.
+    pub(crate) fn host_vars(&mut self, of: (HostId, u64), does: VarsDo, window: &Window, cx: &mut Context<Self>) {
+        let (host, ask) = of;
+        let text = match does {
+            VarsDo::List => Ok(hosts::Vars::List),
+            VarsDo::Remove(name) => match variables::refused(&name) {
+                None => Ok(hosts::Vars::Remove(name)),
+                Some(why) => Err(why),
+            },
+            VarsDo::Paste => match self.clipboard.text(cx) {
+                Some(text) => env_text(text),
+                None => Err("The clipboard has no text".into()),
+            },
+            VarsDo::Import => return self.host_vars_file((host, ask), window, cx),
+        };
+        self.host_vars_go((host, ask), text, window, cx);
+    }
+
+    fn host_vars_go(
+        &mut self,
+        (host, ask): (HostId, u64),
+        does: Result<hosts::Vars, String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let provider = self.model.workers_reach.providers.get(&host.provider).cloned();
+        match does.and_then(|does| Ok((does, provider.ok_or("Its provider is gone")?))) {
+            Ok((does, provider)) => self.workers.hosts.variables(host, ask, does, provider),
+            Err(why) => {
+                self.dispatch(Action::HostVarsSaid { ask, result: Some(Err(why)) }, Origin::System, window, cx);
+            }
+        }
+    }
+
+    /// The system's file picker. Not in a test run: nothing could answer the panel.
+    fn host_vars_file(&mut self, of: (HostId, u64), window: &Window, cx: &mut Context<Self>) {
+        let options =
+            gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Import".into()) };
+        let chosen = std::env::var_os("OTTOSPACE_E2E").is_none().then(|| cx.prompt_for_paths(options));
+        cx.spawn_in(window, async move |this, cx| {
+            let path = match chosen {
+                Some(chosen) => {
+                    chosen.await.ok().and_then(Result::ok).flatten().and_then(|paths| paths.into_iter().next())
+                }
+                None => None,
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Closed, or the machine changed, while the panel was up: nothing is sent.
+                if this.model.hosts.vars.as_ref().is_none_or(|v| v.ask != of.1) {
+                    return;
+                }
+                match path {
+                    Some(path) => this.host_vars_go(of, env_file(&path), window, cx),
+                    None => {
+                        this.dispatch(Action::HostVarsSaid { ask: of.1, result: None }, Origin::System, window, cx);
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     /// A machine's worker pinned here, as it pinned this Mac over SSH: a name of its own, or, set up
@@ -1436,9 +1501,31 @@ impl Workspace {
             "connecting": h.connecting.as_ref().map(|(_, stage)| stage.words()),
             "cloning": h.cloning.as_ref().and_then(|id| self.model.host_known(id)).map(|a| a.name),
             "failed": h.failed.as_ref().map(|(_, why)| why),
+            // Names alone: no value is ever here.
+            "vars": h.vars.as_ref().map(|v| serde_json::json!({ "names": v.names, "busy": v.busy, "why": v.why })),
             "unclonable": h.unclonable.as_ref().map(|(_, why)| why),
         })
     }
+}
+
+/// `text` to set, if it is `NAME=value` lines. Why not never quotes it.
+fn env_text(text: String) -> Result<hosts::Vars, String> {
+    match variables::parse(&text) {
+        Ok(found) if found.is_empty() => Err("No NAME=value line in it".into()),
+        Ok(_) => Ok(hosts::Vars::Set(text)),
+        Err(why) => Err(format!("Not set: {why}")),
+    }
+}
+
+/// A `.env` file's text: a plain file, no larger than a machine takes.
+fn env_file(path: &std::path::Path) -> Result<hosts::Vars, String> {
+    use std::io::Read;
+    let most = variables::MOST as u64;
+    let mut text = String::new();
+    let plain = std::fs::metadata(path).is_ok_and(|m| m.is_file());
+    let file = plain.then(|| std::fs::File::open(path).ok()).flatten().ok_or("The file could not be read")?;
+    file.take(most + 1).read_to_string(&mut text).map_err(|_| "The file is not text")?;
+    if text.len() as u64 > most { Err("The file is too large".into()) } else { env_text(text) }
 }
 
 /// Where a machine's forward leads.

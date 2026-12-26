@@ -156,6 +156,8 @@ pub enum Item {
     DeleteMachine,
     /// This Mac's GitHub repositories, or another, cloned there.
     AddRepo,
+    /// What every task on a machine gets in its environment.
+    Variables,
     /// Let its agents do anything there, or ask again: its row confirms.
     FullAccess,
     AskFirst,
@@ -203,6 +205,7 @@ impl Item {
             Item::SetUpAgain => "set_up_again",
             Item::DeleteMachine => "delete_machine",
             Item::AddRepo => "add_repo",
+            Item::Variables => "variables",
             Item::FullAccess => "full_access",
             Item::AskFirst => "ask_first",
             Item::LockWorktree => "lock_worktree",
@@ -286,6 +289,7 @@ impl Item {
             Item::SetUpAgain => "Set up again…",
             Item::DeleteMachine => "Delete…",
             Item::AddRepo => "Add repo…",
+            Item::Variables => "Variables…",
             Item::FullAccess => "Full access…",
             Item::AskFirst => "Ask before acts…",
             Item::LockWorktree => "Lock worktree",
@@ -573,7 +577,9 @@ impl Model {
                     Some((Item::DeleteMachine, Ask::Delete(id.clone()))),
                 ];
                 let acts = acts.into_iter().flatten().filter(|(_, ask)| self.host_may(ask)).map(|(item, _)| item);
-                return self.host_adds(id).then_some(Item::AddRepo).into_iter().chain(acts).collect();
+                let first =
+                    [self.host_adds(id).then_some(Item::AddRepo), self.host_varies(id).then_some(Item::Variables)];
+                return first.into_iter().flatten().chain(acts).collect();
             }
             MenuOf::Machine(_) | MenuOf::Host(_) => &[],
             MenuOf::RailTools => {
@@ -1068,6 +1074,9 @@ impl Model {
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
             (MenuOf::Machine(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Remove(*id)) }),
             (MenuOf::Host(id), Item::AddRepo) => return Some(Action::HostClone { host: id.clone() }),
+            (MenuOf::Host(id), Item::Variables) => {
+                return Some(Action::HostVars { host: id.clone(), does: crate::hosts::VarsDo::List });
+            }
             (MenuOf::Host(id), _) => {
                 let ask = match item {
                     Item::FullAccess | Item::AskFirst => Ask::Access(id.clone(), *item == Item::FullAccess),

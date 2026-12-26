@@ -1,5 +1,5 @@
 # Machines (`workers` flag) with a made-up provider: its machines before they are listed, listed (one
-# set up already, its SSH down; then Claude signed in there), Add repo…'s list, the confirms before one is set up,
+# set up already, its SSH down; then Claude signed in there), its menu and its variables, Add repo…'s list, the confirms before one is set up,
 # made and deleted (none is), and GitHub's code while signing in there.
 {"write": "repos/web/README.md", "text": "Made up\n"}
 {"commit": "repos/web", "remote": "git@github.com:octo/web.git"}
@@ -20,6 +20,15 @@
 {"until": "machines.hosts.providers.0.list.0.signed_in", "is": true}
 {"settle": 300}
 {"shot": "github"}
+{"click": "host-more:0"}
+{"settle": 300}
+{"shot": "menu"}
+{"click": "row-menu:1"}
+{"until": "machines.hosts.vars.names", "len": 2}
+{"settle": 300}
+{"shot": "variables"}
+{"click": "host-var-done:0"}
+{"settle": 300}
 {"click": "host-clone:0"}
 {"settle": 600}
 {"shot": "add-repo"}
