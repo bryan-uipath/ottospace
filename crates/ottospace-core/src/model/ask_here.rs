@@ -6,22 +6,13 @@ use std::collections::BTreeMap;
 use super::ask_bar::Intent;
 use super::desktop::Region;
 use super::remote_say::Decision;
-use super::{Effect, Model, Origin};
+use super::{Effect, Model};
 use crate::commands::Command;
 
 /// The settings Ask may change besides those an agent may propose: the user asks for these, sees
 /// the value and says yes. Never one that grants, or names a program, a folder or an address.
-const MORE: [&str; 9] = [
-    "hide_dock",
-    "editor",
-    "theme",
-    "restore_layout",
-    "restore_apps",
-    "return_double_cmd",
-    "return_caps_lock",
-    "done_style",
-    "paste_confirm",
-];
+const MORE: [&str; 7] =
+    ["hide_dock", "editor", "restore_layout", "restore_apps", "return_double_cmd", "return_caps_lock", "done_style"];
 
 /// The longest a setting's description is told, in characters.
 const MAX_ABOUT: usize = 260;
@@ -87,7 +78,8 @@ pub(super) fn command(name: &str) -> Option<Command> {
 }
 
 pub(super) fn settable() -> impl Iterator<Item = &'static str> {
-    crate::setting_ask::PROPOSABLE.into_iter().chain(MORE)
+    // `city_exclude`'s keys are folders of the user's: never told.
+    crate::setting_ask::PROPOSABLE.into_iter().filter(|key| *key != "city_exclude").chain(MORE)
 }
 
 /// The settings Ask may change as the file `text` sets them, as JSON text: never another key's value.
@@ -99,7 +91,7 @@ pub fn known(text: &str) -> BTreeMap<String, String> {
 fn about(key: &str) -> String {
     let whole = crate::settings::description(key).unwrap_or_default();
     let line = crate::spoken::one_line(whole);
-    if line.chars().count() <= MAX_ABOUT { line } else { line.chars().take(MAX_ABOUT).collect::<String>() + "…" }
+    crate::ax::truncate(&line, MAX_ABOUT)
 }
 
 /// `about`'s first clause, for the card: `The Dock is hidden while ottospace runs.`
@@ -133,7 +125,45 @@ fn joined(value: serde_json::Value, now: Option<&String>) -> String {
     }
 }
 
+/// What the card says from the user's yes until the file is read back with setting `key` in it.
+pub(super) fn saving(key: &str) -> String {
+    format!("Saving {key}…")
+}
+
+/// A setting Ask is writing, and what its card says once the file has it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Saving {
+    key: String,
+    value: String,
+    said: String,
+}
+
 impl Model {
+    /// `settings.json` read again: the settings Ask knows are the file's, and one it wrote is said saved.
+    pub(super) fn ask_settings_read(&mut self, text: &str, written: bool) {
+        self.here_settings = known(text);
+        for Saving { key, value, said } in std::mem::take(&mut self.here_saving) {
+            if written && self.here_settings.get(&key) == Some(&value) {
+                self.ask_setting_saved(&key, &said);
+            }
+        }
+    }
+
+    /// What the file is to hold for `key` once `change` is made to it as it is now.
+    fn setting_then(&self, key: &str, change: &str) -> Option<String> {
+        Some(joined(serde_json::from_str(change).ok()?, self.here_settings.get(key)))
+    }
+
+    /// Whether a command that closes would end an agent in a terminal: never Ask's to do.
+    fn ends_agent(&self, command: Command) -> bool {
+        let panes = match command {
+            Command::ClosePane => self.focused.into_iter().collect(),
+            Command::CloseTab => self.tab_panes().into_iter().nth(self.active).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        self.in_panes.iter().any(|at| panes.contains(&at.pane) && self.in_pane_live(at))
+    }
+
     /// The lines the router is told of ottospace itself.
     pub(super) fn ask_here_said(&self) -> String {
         let mut said = String::from("settings, each with its value now:\n");
@@ -176,22 +206,28 @@ impl Model {
                     let key = crate::capture::plain(&key, 64);
                     return none(format!("{key} is not a setting to change from here: Open Settings has them all"));
                 }
-                let Ok(value) = serde_json::from_str(&value) else { return none("the value is not JSON".into()) };
-                let now = self.here_settings.get(&key);
-                let value = joined(value, now);
-                if let Some(why) = crate::setting_ask::unfit(&key, &value) {
+                let Some(then) = self.setting_then(&key, &value) else { return none("the value is not JSON".into()) };
+                if let Some(why) = crate::setting_ask::unfit(&key, &then) {
                     return none(why);
                 }
-                if now == Some(&value) {
+                if self.here_settings.get(&key) == Some(&then) {
                     return Decision::Reply {
                         task: None,
-                        text: format!("{key} is {} already.", said_value(Some(&value))),
+                        text: format!("{key} is {} already.", said_value(Some(&then))),
                     };
                 }
+                // The change alone: made to the file as it is at the user's yes.
                 Decision::Setting { key, value }
             }
             Decision::Windows(intent) if self.ask_bar_action(intent.clone()).is_none() => {
                 none("no such window or app here".into())
+            }
+            // Asked of what had the focus as they spoke: never of what has it since.
+            Decision::Command { command, at } if !quick(command) && at != self.focused => {
+                none("something else has the focus now: say it again".into())
+            }
+            Decision::Command { command, .. } if self.ends_agent(command) => {
+                none("an agent runs there: close it yourself (⌘W)".into())
             }
             decision => decision,
         }
@@ -201,11 +237,23 @@ impl Model {
     pub(super) fn ask_here_stands(&self, command: Command, whole: &str) -> Option<&'static str> {
         let words = super::remote_say::lower_words(whole);
         let any = |of: &[&str]| words.iter().any(|word| of.contains(&word.as_ref()));
-        match (command, self.sidebar().is_some()) {
-            (Command::SidebarToggle, false) if any(&["hide", "close", "collapse"]) => {
-                Some("The sidebar is hidden already.")
-            }
-            (Command::SidebarToggle, true) if any(&["show", "open"]) => Some("The sidebar is open already."),
+        let (hide, show) = (any(&["hide", "close", "collapse"]), any(&["show", "open"]));
+        match command {
+            Command::SidebarToggle => match self.sidebar().is_some() {
+                false if hide => Some("The sidebar is hidden already."),
+                true if show => Some("The sidebar is open already."),
+                _ => None,
+            },
+            Command::DrawerToggle => match self.talk.as_ref().is_some_and(|talk| talk.open) {
+                false if hide => Some("The conversation is folded already."),
+                true if show => Some("The conversation is open already."),
+                _ => None,
+            },
+            Command::PauseRoutines => match self.routines.paused {
+                true if any(&["pause", "stop"]) => Some("Your routines are paused already."),
+                false if any(&["resume", "unpause", "restart"]) => Some("Your routines are not paused."),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -216,7 +264,7 @@ impl Model {
         match decision {
             Decision::Windows(Intent::Open { app, .. }) => super::remote_say::of_words(app, whole),
             Decision::Windows(_) => true,
-            Decision::Command { command } => quick(*command),
+            Decision::Command { command, .. } => quick(*command),
             _ => false,
         }
     }
@@ -225,23 +273,20 @@ impl Model {
     pub(super) fn ask_here_carry(&mut self, decision: Decision, effects: &mut Vec<Effect>) -> String {
         match decision {
             Decision::Setting { key, value } => {
+                let Some(value) = self.setting_then(&key, &value) else { return "The value is not JSON".into() };
                 let was = self.here_settings.get(&key).map(String::as_str);
                 let when = if crate::settings::at_restart(&key, was, &value) { "from the next start" } else { "now" };
                 let said = format!("{key} is {} {when}", said_value(Some(&value)));
-                self.here_settings.insert(key.clone(), value.clone());
+                let card = saving(&key);
+                self.here_saving.push(Saving { key: key.clone(), value: value.clone(), said });
                 effects.push(Effect::WriteSetting { key, value });
-                said
+                card
             }
-            Decision::Command { command } => {
+            Decision::Command { command, .. } => {
                 effects.push(Effect::RunCommand { command });
                 command.name().trim_end_matches('…').to_string()
             }
-            Decision::Windows(intent) => {
-                let Some((action, said)) = self.ask_bar_action(intent) else { return "Nothing to move".into() };
-                let before = effects.len();
-                self.desktop_act(action, Origin::User, effects);
-                if effects.len() > before { said } else { "Nothing to move".into() }
-            }
+            Decision::Windows(intent) => self.ask_move(intent, effects).unwrap_or_else(|| "Nothing to move".into()),
             _ => String::new(),
         }
     }
@@ -251,12 +296,18 @@ impl Model {
         match decision {
             Decision::Setting { key, value } => {
                 let was = self.here_settings.get(key).map(String::as_str);
+                let value = &self.setting_then(key, value).unwrap_or_else(|| value.clone());
                 let start = crate::settings::at_restart(key, was, value);
                 let start = if start { "\nIt takes effect the next time ottospace starts." } else { "" };
                 let (now, then) = (said_value(was), said_value(Some(value)));
                 (format!("{key}: {now} → {then}"), format!("{}{start}", brief(key)))
             }
-            Decision::Command { command } => (command.name().into(), command.description().into()),
+            Decision::Command { command, at } => {
+                // Which one: the folder it is in, under what it does.
+                let pane = at.filter(|_| *command == Command::ClosePane).and_then(|id| self.pane(id));
+                let folder = pane.and_then(|pane| pane.cwd.as_deref()).map(|cwd| format!("\nIt is in {cwd}"));
+                (command.name().into(), format!("{}{}", command.description(), folder.unwrap_or_default()))
+            }
             Decision::Windows(intent) => {
                 let what = match intent {
                     Intent::Open { app, .. } => format!("Open {app}"),
@@ -293,7 +344,7 @@ pub(super) fn windows(act: &str, apps: Vec<String>, side: Option<&str>) -> Optio
 #[cfg(test)]
 mod tests {
     use super::super::remote_say::Context;
-    use super::super::{Action, ask_bar::USER};
+    use super::super::{Action, Origin, ask_bar::USER};
     use super::*;
     use crate::ax::Frame;
 
@@ -320,7 +371,8 @@ mod tests {
         // One field of an object keeps the others.
         let (font, _) = asked(&m, "bigger text", r#"{"do":"setting","key":"terminal","value":{"font_size":15}}"#);
         let Decision::Setting { value, .. } = font else { panic!("{font:?}") };
-        assert_eq!(value, r#"{"font":"Menlo","font_size":15}"#);
+        assert_eq!(value, r#"{"font_size":15}"#, "the change alone");
+        assert_eq!(m.setting_then("terminal", &value).as_deref(), Some(r#"{"font":"Menlo","font_size":15}"#));
         // The user's yes writes it.
         let mut m = m;
         let mut effects = Vec::new();
@@ -330,16 +382,79 @@ mod tests {
         let opacity = Decision::Setting { key: "opacity".into(), value: "0.8".into() };
         assert_eq!(m.ask_here_shown(&opacity).0, "opacity: default → 0.8");
         assert!(!m.ask_here_shown(&opacity).1.contains("starts"), "at once");
-        assert_eq!(m.ask_here_carry(hide, &mut effects), "hide_dock is on from the next start");
+        // Said saved only once the file has it.
+        assert_eq!(m.ask_here_carry(hide, &mut effects), "Saving hide_dock…");
         assert_eq!(effects, [Effect::WriteSetting { key: "hide_dock".into(), value: "true".into() }]);
+        let bar = super::super::ask_bar::AskBar { said: Some("Saving hide_dock…".into()), ..Default::default() };
+        m.ask_bar = Some(bar);
+        let read = Action::SettingsRead { text: r#"{"hide_dock":true}"#.into(), written: true };
+        m.update(read.sent_by(Origin::System));
+        let said = m.ask_bar.as_ref().and_then(|bar| bar.said.clone());
+        assert_eq!(said.as_deref(), Some("hide_dock is on from the next start"));
         let (same, _) = asked(&m, "hide the dock", r#"{"do":"setting","key":"hide_dock","value":true}"#);
         assert!(matches!(&same, Decision::Reply { text, .. } if text.contains("already")), "{same:?}");
     }
 
     #[test]
+    fn a_yes_changes_the_file_as_it_is_then() {
+        let mut m = with(r#"{"terminal":{"font":"Menlo"}}"#);
+        let (size, _) = asked(&m, "bigger text", r#"{"do":"setting","key":"terminal","value":{"font_size":15}}"#);
+        let text = r#"{"terminal":{"font":"Monaco"}}"#.into();
+        m.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
+        let mut effects = Vec::new();
+        m.ask_here_carry(m.ask_here_check(size), &mut effects);
+        let value = r#"{"font":"Monaco","font_size":15}"#.into();
+        assert_eq!(effects, [Effect::WriteSetting { key: "terminal".into(), value }]);
+    }
+
+    /// Moved to the background while it waits, its setting and its close wait for a yes there too.
+    #[test]
+    fn a_moved_ask_writes_and_closes_nothing_unasked() {
+        for answer in [r#"{"do":"setting","key":"hide_dock","value":true}"#, r#"{"do":"command","id":"close_pane"}"#] {
+            let mut m = with("{}");
+            m.update(Action::AskBarSubmit { text: "made-up words".into() }.sent_by(Origin::User));
+            m.update(Action::AskBarLater.sent_by(Origin::User));
+            let effects = m.update(Action::AskBarRouted { id: 1, answer: Ok(answer.into()) }.sent_by(Origin::System));
+            let done = |e: &Effect| matches!(e, Effect::WriteSetting { .. } | Effect::RunCommand { .. });
+            assert!(!effects.iter().any(done), "{effects:?}");
+            assert!(m.dispatches[0].proposal.is_some(), "{answer}");
+        }
+    }
+
+    #[test]
+    fn a_close_is_of_the_pane_asked_about_and_never_ends_an_agent() {
+        let mut m = with("{}");
+        let close = |at| Decision::Command { command: Command::ClosePane, at };
+        let (here, elsewhere) = (m.focused, Some(999));
+        assert_eq!(m.ask_here_check(close(here)), close(here));
+        assert!(matches!(m.ask_here_check(close(elsewhere)), Decision::Nothing { .. }), "the focus moved");
+        m.update(
+            Action::Split { axis: super::super::Axis::Right, kind: super::super::Kind::Terminal }.sent_by(Origin::User),
+        );
+        let pane = m.focused.expect("a terminal");
+        let at = r#"{"pane":0,"runner":"claude","id":"made-up"}"#;
+        let at: crate::sessions::InPane = serde_json::from_str(at).expect("a session");
+        let at = crate::sessions::InPane { pane, ..at };
+        m.in_panes.push(at);
+        for command in [Command::ClosePane, Command::CloseTab] {
+            let ends = m.ask_here_check(Decision::Command { command, at: Some(pane) });
+            assert!(matches!(ends, Decision::Nothing { .. }), "{ends:?}");
+        }
+    }
+
+    #[test]
     fn a_key_that_grants_or_a_value_the_file_refuses_is_nothing() {
         let m = with("{}");
-        for key in ["agent_mode", "agent_commands", "features", "dispatcher", "desktop_grants", "remote", "nope"] {
+        for key in [
+            "agent_mode",
+            "agent_commands",
+            "features",
+            "dispatcher",
+            "desktop_grants",
+            "remote",
+            "city_exclude",
+            "nope",
+        ] {
             let answer = serde_json::json!({ "do": "setting", "key": key, "value": true }).to_string();
             assert!(matches!(asked(&m, "x", &answer).0, Decision::Nothing { .. }), "{key}");
         }
@@ -366,7 +481,7 @@ mod tests {
             assert!(matches!(asked(&m, "x", &run(never)).0, Decision::Nothing { .. }), "{never}");
         }
         let mut effects = Vec::new();
-        m.ask_here_carry(Decision::Command { command: Command::SidebarToggle }, &mut effects);
+        m.ask_here_carry(Decision::Command { command: Command::SidebarToggle, at: None }, &mut effects);
         assert_eq!(effects, [Effect::RunCommand { command: Command::SidebarToggle }]);
     }
 

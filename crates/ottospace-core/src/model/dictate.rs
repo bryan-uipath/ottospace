@@ -26,7 +26,8 @@ impl Model {
     /// first. A web page with the keyboard keeps its ⌥ chords.
     fn dictate_unfocused(&self) -> Option<Target> {
         let open = self.talk.as_ref().is_some_and(|talk| talk.open);
-        let free = open && self.mode() == super::Mode::Normal && !self.keys && self.keyboard_web().is_none();
+        let over = self.keys || self.focus_edit.is_some() || self.profile_rules.is_some();
+        let free = open && self.mode() == super::Mode::Normal && !over && self.keyboard_web().is_none();
         self.shown_draft_chat().filter(|_| free).map(|chat| Target::Reply(chat.subject.clone()))
     }
 
@@ -65,6 +66,12 @@ impl Model {
                     self.dictate_start(id, Press::Held { since: at }, at, effects);
                     if let Some(on) = &mut self.dictation {
                         on.as_said = shift;
+                    }
+                }
+                // Over Ask's card, which says so: the words go on into the open task's box instead.
+                Some(Press::HandsFree) if self.dictate_from_ask() => {
+                    if let Some(on) = &mut self.dictation {
+                        (on.press, on.as_said) = (Press::Held { since: at }, shift);
                     }
                 }
                 Some(Press::HandsFree) => self.dictate_stop(true, effects),
@@ -172,6 +179,16 @@ impl Model {
         }
     }
 
+    /// Ask listens over an open task's box: its card closes and the box takes the words. False: not so.
+    fn dictate_from_ask(&mut self) -> bool {
+        let target = self.dictate_target().filter(|target| matches!(target, Target::Reply(_)));
+        let on = self.dictation.as_mut().filter(|on| on.target == Target::Ask);
+        let (Some(target), Some(on)) = (target, on) else { return false };
+        on.target = target;
+        self.ask_bar_unsaid();
+        true
+    }
+
     /// ⌘⌘ pressed again while Ask has heard nothing: just after the first, or its card not drawn yet.
     fn said_again(&self, at: u64, unseen: bool) -> bool {
         let Some(on) = self.dictation.as_ref().filter(|on| on.target == Target::Ask) else { return false };
@@ -239,8 +256,9 @@ impl Model {
         if let Some(field) = field {
             field.apply(Edit::Paste(text));
         }
-        // Said without a click: the keyboard follows the words, so ↵ sends them.
-        if matches!(target, Target::Reply(_)) && self.mode() == super::Mode::Normal {
+        // Said without a click: the keyboard follows the words, so ↵ sends them. Not from a terminal
+        // or a page the user went to meanwhile.
+        if self.keyboard_terminal().is_none() && self.dictate_unfocused().as_ref() == Some(target) {
             self.talk_keys(true, effects);
         }
     }
@@ -464,6 +482,32 @@ mod tests {
         let mut m = two_live();
         m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal });
         assert!(matches!(m.dictate_target(), Some(Target::Terminal(_))));
+
+        // Gone to as the words close: they go into the box, the keyboard stays in the terminal.
+        let mut m = two_live();
+        m.update(Action::TalkKeys { on: false });
+        m.update(key(true, 0));
+        system(&mut m, heard("hurry", ""));
+        m.update(key(false, dictation::HOLD_MS));
+        m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal });
+        system(&mut m, closed());
+        assert!(m.field().is_none() && m.keyboard_terminal().is_some());
+    }
+
+    /// The card names the key: pressed over it, what was said and is still said goes into the task's box.
+    #[test]
+    fn the_key_over_asks_card_moves_the_words_into_the_open_tasks_box() {
+        let mut m = two_live();
+        m.update(Action::TalkKeys { on: false });
+        m.update(Action::SayToggle { id: "d1".into(), at: 0, unseen: false });
+        system(&mut m, heard("please", ""));
+        assert_eq!(m.update(key(true, 9_000)), [], "the microphone stays open");
+        assert!(m.ask_bar.is_none(), "its card is gone");
+        system(&mut m, heard("please hurry", ""));
+        m.update(key(false, 9_000 + dictation::HOLD_MS));
+        let asked = m.update(closed().sent_by(super::super::Origin::System));
+        assert!(!asked.iter().any(|e| matches!(e, Effect::AskDispatch { .. })), "{asked:?}");
+        assert!(m.field().is_some_and(|(_, field)| field.text().contains("hurry")));
     }
 
     #[test]

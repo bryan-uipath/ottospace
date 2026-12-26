@@ -7661,6 +7661,9 @@ pub struct Model {
     /// The settings Ask may change, as the file had them at the last ask.
     #[serde(skip)]
     pub(crate) here_settings: std::collections::BTreeMap<String, String>,
+    /// Those Ask is writing, until the file is read back.
+    #[serde(skip)]
+    pub(crate) here_saving: Vec<ask_here::Saving>,
     #[serde(skip)]
     pub(crate) next_route: u64,
     /// The task the last `TaskFromLine` filed, if it filed one: what a suggestion or route made
@@ -8273,6 +8276,7 @@ impl Default for Model {
             ask_routes: Vec::new(),
             here_load: (None, None),
             here_settings: Default::default(),
+            here_saving: Vec::new(),
             next_route: 0,
             line_filed: None,
             workers_reach: Default::default(),
@@ -17998,6 +18002,7 @@ impl Model {
     /// the last good settings stay. The toast says which (`settings_line`).
     fn settings_read(&mut self, text: &str, written: bool, effects: &mut Vec<Effect>) {
         self.setting_asks.refresh(text);
+        self.ask_settings_read(text, written);
         let first = self.settings_file.started().is_none();
         let settings = self.settings_file.read(text, written);
         // At start what is right key by key applies, as the shell's own settings do: a wrong key

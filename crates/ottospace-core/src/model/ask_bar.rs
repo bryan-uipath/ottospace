@@ -955,7 +955,7 @@ impl Model {
             Ok(answer) => self.remote_say_decide(&answer, &asked.words, &asked.context, USER),
         };
         match decision {
-            (decision @ (Decision::Message { .. } | Decision::NewTask { .. } | Decision::Snooze { .. }), false) => {
+            (decision, false) if Trust::of(&decision).is_some() => {
                 let title = self.named(&Subject::Task(task));
                 effects.push(Effect::Told { text: format!("Ask's proposal waits in “{title}”: ⌘J") });
                 if let Some(d) = self.dispatches.iter_mut().find(|d| d.task == task) {
@@ -1358,8 +1358,11 @@ impl Model {
     /// The task on show as the user speaks: the dispatcher is told it. Its box is one key away.
     fn ask_about(&self) -> Option<String> {
         let task = self.tasks.get(self.ask_context().task?)?;
-        let key =
-            if matches!(self.dictate_target(), Some(Target::Reply(_))) { " · Right ⌥ dictates into it" } else { "" };
+        let key = if self.dictate_target() == Some(Target::Reply(Subject::Task(task.id))) {
+            " · Right ⌥ dictates into it"
+        } else {
+            ""
+        };
         Some(format!("Over “{}”{key}", task.title))
     }
 
@@ -1467,15 +1470,8 @@ impl Model {
         // An ask still waiting: kept, done locally or not at all. One router at a time.
         let asked = self.ask_bar.as_mut().and_then(|bar| bar.asked.take());
         let local = intent(&text);
-        let done = local.and_then(|intent| self.ask_bar_action(intent));
-        let bar = match done {
-            Some((action, said)) => {
-                let before = effects.len();
-                self.desktop_act(action, Origin::User, effects);
-                // Nothing moved (no undo left, already there): it says so, never that it did.
-                let said = if effects.len() > before { said } else { "Nothing to move".into() };
-                AskBar { said: Some(said), asked, heard: Some(text), here: true, ..AskBar::default() }
-            }
+        let bar = match local.and_then(|intent| self.ask_move(intent, effects)) {
+            Some(said) => AskBar { said: Some(said), asked, heard: Some(text), here: true, ..AskBar::default() },
             None if asked.is_some() => AskBar { said: Some(STILL_ASKING.into()), asked, ..AskBar::default() },
             None => {
                 let context = Context { before, ..self.ask_context() };
@@ -1483,6 +1479,26 @@ impl Model {
             }
         };
         self.ask_bar = Some(bar);
+    }
+
+    /// Arranges windows as the user asked: what the card says of it. None: one it names is not there.
+    pub(super) fn ask_move(&mut self, intent: Intent, effects: &mut Vec<Effect>) -> Option<String> {
+        let (action, said) = self.ask_bar_action(intent)?;
+        let before = effects.len();
+        self.desktop_act(action, Origin::User, effects);
+        // Nothing moved (no undo left, already there): it says so, never that it did.
+        Some(if effects.len() > before { said } else { "Nothing to move".into() })
+    }
+
+    /// Setting `key` as Ask wrote it was read back: its card, or its moved ask, says `said`.
+    pub(super) fn ask_setting_saved(&mut self, key: &str, said: &str) {
+        let saving = super::ask_here::saving(key);
+        if let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.said.as_ref() == Some(&saving)) {
+            (bar.said, bar.until, bar.left) = (Some(said.into()), None, None);
+        }
+        for d in self.dispatches.iter_mut().filter(|d| d.outcome.as_ref() == Some(&saving)) {
+            d.outcome = Some(said.into());
+        }
     }
 
     /// The desktop action an intent is, and what the panel says of it; none when a window it

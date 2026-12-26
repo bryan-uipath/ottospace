@@ -95,7 +95,8 @@ pub enum Decision {
     #[serde(skip)]
     Windows(super::ask_bar::Intent),
     /// A command of ottospace's own (`ask_here::command`).
-    Command { command: crate::commands::Command },
+    /// `at`: the pane that had the focus as it was asked; one that closes acts on no other.
+    Command { command: crate::commands::Command, at: Option<super::PaneId> },
     /// Nothing to do, or unsure: why.
     #[serde(rename = "none")]
     Nothing { why: String },
@@ -223,7 +224,7 @@ impl Decision {
                 _ => malformed(),
             },
             Some("command") => match text("id").as_deref().map(super::ask_here::command) {
-                Some(Some(command)) => Decision::Command { command },
+                Some(Some(command)) => Decision::Command { command, at: None },
                 _ => nothing("no such command to run from here"),
             },
             Some("windows") => {
@@ -713,9 +714,10 @@ impl Model {
             Decision::Setting { .. } | Decision::Windows(_) | Decision::Command { .. } if !ask => {
                 nothing("ottospace itself changes only from its own Ask")
             }
-            Decision::Command { command } if self.ask_here_stands(command, whole).is_some() => {
-                Decision::Reply { task: None, text: self.ask_here_stands(command, whole).unwrap_or_default().into() }
-            }
+            Decision::Command { command, .. } => match self.ask_here_stands(command, whole) {
+                Some(stands) => Decision::Reply { task: None, text: stands.into() },
+                None => Decision::Command { command, at: context.pane },
+            },
             decision => decision,
         };
         // A machine only where the router was told them: a device's task runs on this Mac.
