@@ -1352,6 +1352,58 @@ pub(super) mod tests {
         assert_eq!(m.tasks.get(again).and_then(|t| t.machine), None, "a route is taken once");
     }
 
+    /// A task asked for while this Mac is busy goes to the worker with the most room, at once; the
+    /// words, a free Mac or a worker with no room keep it here.
+    #[test]
+    fn a_busy_mac_hands_a_dispatched_task_to_a_worker_with_room() {
+        use super::super::remote_say::{Context, Decision};
+        let mut m = paired();
+        let app = crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![app] }.sent_by(Origin::System));
+        let vitals =
+            |cpu| Vitals { cpu, cores: vec![], memory: 40, ram: None, disk: None, on_battery: false, jobs: 1, at: 5 };
+        let says = |m: &mut Model, cpu| {
+            let said = Said::Vitals(vitals(cpu));
+            m.update(Action::WorkerSaid { worker: WorkerId(9), said }.sent_by(Origin::Worker(WorkerId(9))));
+        };
+        let load = |m: &mut Model, cpu, by| m.update(Action::HereLoad { cpu: Some(cpu), memory: Some(50) }.sent_by(by));
+        let went = |m: &Model, words: &str| {
+            let answer = format!(r#"{{"do":"new_task","title":"{words}","text":"{words}","repo":"app"}}"#);
+            let ask = Context { machines: true, ..Context::default() };
+            match m.remote_say_decide(&answer, words, &ask, super::super::ask_bar::USER) {
+                (Decision::NewTask { machine, .. }, true) => machine,
+                other => panic!("{other:?}"),
+            }
+        };
+        says(&mut m, 12);
+        assert_eq!(went(&m, "fix the build"), None, "its load not read");
+        load(&mut m, 95, Origin::Socket);
+        assert_eq!(went(&m, "fix the build"), None, "only the shell reads it");
+        load(&mut m, 40, Origin::System);
+        assert_eq!(went(&m, "fix the build"), None, "room here");
+        load(&mut m, 95, Origin::System);
+        assert_eq!(went(&m, "fix the build").as_deref(), Some("atlas"));
+        for kept in ["fix the build here", "fix the build, not on atlas", "fix the build, not on another machine"] {
+            assert_eq!(went(&m, kept), None, "{kept}");
+        }
+        let ask = Context { machines: true, ..Context::default() };
+        let input = m.remote_say_input("x", &ask, super::super::ask_bar::USER, &|s: &str| s.to_string());
+        assert!(input.contains("this Mac: cpu 95%, memory 50%, 0 agents running\n"), "{input}");
+        assert!(input.contains("cpu 12%, memory 40%, 1 jobs; folders: app)"), "{input}");
+        // In no repository: never by itself on a worker of full access.
+        m.workers[0].full = true;
+        let answer = r#"{"do":"new_task","title":"plan it","text":"plan it"}"#;
+        let (decision, _) = m.remote_say_decide(answer, "plan it", &ask, super::super::ask_bar::USER);
+        assert!(matches!(decision, Decision::NewTask { machine: None, .. }), "{decision:?}");
+        m.workers[0].full = false;
+        says(&mut m, 80);
+        assert_eq!(went(&m, "fix the build"), None, "no room there");
+        let off = Features::all().with(Feature::Workers, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        says(&mut m, 12);
+        assert_eq!(went(&m, "fix the build"), None, "the flag off");
+    }
+
     fn kept(state: crate::workers::JobState) -> Option<crate::workers::Job> {
         let (id, runner, alias, prompt) = ("j".into(), "claude".into(), "app".into(), "fix it".into());
         Some(crate::workers::Job {

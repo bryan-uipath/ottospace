@@ -3597,6 +3597,10 @@ const MAKERS: &[Make] = &[
     },
     |_| Action::AskBarLater,
     |g| Action::AskBarHover { over: g.rng.coin() },
+    |g| Action::HereLoad {
+        cpu: g.rng.coin().then(|| g.rng.below(101) as u8),
+        memory: g.rng.coin().then(|| g.rng.below(101) as u8),
+    },
     |g| Action::AskBarSubmit {
         text: g.rng.pick(&["open slack", "tile slack and zoom", "zoom left", "undo", "what is next?", ""]).into(),
     },

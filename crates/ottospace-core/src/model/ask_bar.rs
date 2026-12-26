@@ -396,7 +396,10 @@ impl Model {
             {
                 Some(USERS_ALONE)
             }
-            Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } | Action::AskIdeaFiled { .. }
+            Action::AskBarRouted { .. }
+            | Action::AskTaskFiled { .. }
+            | Action::AskIdeaFiled { .. }
+            | Action::HereLoad { .. }
                 if origin == Origin::Socket =>
             {
                 Some(SHELLS_ALONE)
@@ -418,6 +421,7 @@ impl Model {
                 self.ask_bar = None;
             }
             Action::AskBarHover { over } => self.ask_bar_hover(over),
+            Action::HereLoad { cpu, memory } => self.here_load = (cpu, memory),
             Action::AskBarSubmit { text } => self.ask_bar_submit(text, effects),
             Action::AskBarRouted { id, answer } => self.ask_bar_routed(id, answer, effects),
             Action::AskBarConfirm => self.ask_bar_confirm(effects),
@@ -1345,11 +1349,14 @@ impl Model {
         let task = self.tasks.get(id)?;
         let repo =
             task.repo.as_ref().and_then(|p| self.repos.iter().find(|r| super::worktrees::paths(r).any(|q| q == p)));
+        let heard = self.ask_bar.as_ref().and_then(|bar| bar.heard.clone()).unwrap_or_default().to_lowercase();
         let machine = task.machine.and_then(|m| self.workers.iter().find(|w| w.id == m));
+        let busy = machine.filter(|w| self.here_busy() && !heard.contains(&w.name.to_lowercase()));
         let parts = [
             repo.map(|repo| repo.name.clone()),
             task.fresh.as_ref().map(|_| "new worktree".to_string()),
             machine.map(|w| format!("on {}", w.name)),
+            busy.map(|_| "this Mac is busy".into()),
         ];
         let detail = parts.into_iter().flatten().collect::<Vec<_>>().join(" · ");
         (!detail.is_empty()).then_some(detail)

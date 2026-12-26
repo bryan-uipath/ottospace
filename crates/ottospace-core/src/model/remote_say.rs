@@ -14,6 +14,10 @@ use crate::tasks::{Group, MAX_TITLE, TaskId};
 pub const MAX_TEXT: usize = 4000;
 /// The most characters of a context's note; the rest is cut.
 pub const MAX_NOTE: usize = 500;
+/// This Mac's CPU or memory, in percent, from which a dispatched task goes to a worker with room.
+const BUSY: u8 = 90;
+/// A worker's, under which it has room.
+const ROOM: u8 = 70;
 /// The most characters of a reply the device shows or says.
 pub const MAX_REPLY: usize = 400;
 /// The newest rows of the looked-at task's conversation the router reads, each cut to `MAX_ROW`.
@@ -349,19 +353,59 @@ impl Model {
         input.push_str(&format!("projects: {}\n", projects.join(", ")));
         // The workers a new task may go to: Ask's alone (`Context::machines`).
         if context.machines {
+            input.push_str(&format!("this Mac: {}\n", self.here_said()));
             input.push_str(&format!("machines: {}\n", self.remote_say_machines().join("; ")));
             input.push_str(if self.projects.on { "ideas: yes\n" } else { "ideas: no\n" });
         }
         input
     }
 
-    /// The paired workers, each as the router reads it: `atlas (Windows, online; folders: app, web)`.
+    /// How busy this Mac is, as the router reads it: `cpu 94%, memory 71%, 6 agents running`.
+    fn here_said(&self) -> String {
+        let (cpu, memory) = self.here_load;
+        let running = self.tasks.list.iter().filter(|t| t.undone() && t.machine.is_none());
+        let running = running.filter(|t| self.agent_runs(&crate::talk::Subject::Task(t.id))).count();
+        let percent = |what: &str, n: Option<u8>| n.map(|n| format!("{what} {n}%"));
+        let said = [percent("cpu", cpu), percent("memory", memory), Some(format!("{running} agents running"))];
+        said.into_iter().flatten().collect::<Vec<_>>().join(", ")
+    }
+
+    /// This Mac has no room for one more agent (`BUSY`).
+    pub(super) fn here_busy(&self) -> bool {
+        let (cpu, memory) = self.here_load;
+        cpu.max(memory).is_some_and(|most| most >= BUSY)
+    }
+
+    /// While this Mac is busy, the paired worker with the most room that can take a task in `repo` for
+    /// `agent`: up, plugged in, its load said. The core's choice from what the workers say, never the
+    /// router's.
+    fn freer_machine(&self, repo: Option<&str>, agent: Option<&str>, words: &str) -> Option<String> {
+        // In no repository it would have a worker of full access whole: that is the user's to send.
+        if repo.is_none() || !self.here_busy() || !self.features.on(crate::features::Feature::Workers) {
+            return None;
+        }
+        let room = |w: &&crate::workers::Worker| {
+            let v = w.vitals.as_ref().filter(|v| !v.on_battery && v.cpu.max(v.memory) < ROOM)?;
+            Some((v.jobs, v.cpu))
+        };
+        let fit = self
+            .workers
+            .iter()
+            .filter(|w| !negated(&w.name, words))
+            .filter(|w| room(w).is_some() && self.worker_takes(w, repo, agent).is_ok());
+        fit.min_by_key(room).map(|w| w.name.clone())
+    }
+
+    /// The paired workers, each as the router reads it: `atlas (Windows, online, cpu 12%, memory 40%, 1 jobs;
+    /// folders: app, web)`; no load while its link is down.
     fn remote_say_machines(&self) -> Vec<String> {
         let on = self.features.on(crate::features::Feature::Workers);
         let workers = self.workers.iter().filter(|_| on);
         let row = |w: &crate::workers::Worker| {
             let (os, state) = (crate::workers::os_name(w.os), w.state(self.now).word());
-            format!("{} ({os}, {state}; folders: {})", w.name, w.aliases.join(", "))
+            let up = w.vitals.as_ref().filter(|_| w.link == crate::workers::Link::Up);
+            let load = up.map(|v| format!(", cpu {}%, memory {}%, {} jobs", v.cpu, v.memory, v.jobs));
+            format!("{} ({os}, {state}{}; folders: {})", w.name, load.unwrap_or_default(), w.aliases.join(", "))
         };
         workers.map(row).collect()
     }
@@ -642,6 +686,16 @@ impl Model {
             Decision::Idea { .. } => true,
             Decision::Reply { .. } | Decision::Ask { .. } | Decision::Nothing { .. } => false,
         };
+        // Too busy here for one more: it runs on a worker with room, unless the words keep it here.
+        let decision = match decision {
+            Decision::NewTask { title, text, repo, agent, priority, project, machine: None, later: false }
+                if ask && !stays(whole) =>
+            {
+                let machine = self.freer_machine(repo.as_deref(), agent.as_deref(), whole);
+                Decision::NewTask { title, text, repo, agent, priority, project, machine, later: false }
+            }
+            decision => decision,
+        };
         (decision, apply)
     }
 }
@@ -653,6 +707,16 @@ fn puts_off(words: &str) -> bool {
     let said = |word: &str| words.iter().any(|w| w == word);
     let asked = ["snooze", "later", "remind", "postpone"].into_iter().any(said) || (said("put") && said("off"));
     asked && !["don't", "dont", "not", "no", "never"].into_iter().any(said)
+}
+
+/// The words keep the work on this Mac: `here`, `locally`, `this Mac`, `not on another machine`.
+fn stays(words: &str) -> bool {
+    if ["machine", "machines", "worker", "workers", "elsewhere", "remotely"].iter().any(|there| negated(there, words)) {
+        return true;
+    }
+    let words = lower_words(words);
+    words.iter().any(|w| ["here", "local", "locally"].contains(&w.as_str()))
+        || words.windows(2).any(|w| w[0] == "this" && ["mac", "machine", "computer"].contains(&w[1].as_str()))
 }
 
 /// The words ask to start a task another time: `later`, `not yet`, `don't start`, `hold off`.
