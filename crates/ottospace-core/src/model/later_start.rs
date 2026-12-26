@@ -161,7 +161,7 @@ impl Model {
             task.later.get_or_insert(missed);
         }
         let text = unstarted(&task.title, &what);
-        effects.push(Effect::Notice { text });
+        effects.push(Effect::Failed { text });
         false
     }
 
@@ -296,9 +296,9 @@ impl Model {
                 }
             }
         }
-        // One notice for all: the toast has one.
+        // One for all: the toast has one. Failed, so it stays until dismissed: the person may be away.
         if !unsaid.is_empty() {
-            effects.push(Effect::Notice { text: unsaid.join(" · ") });
+            effects.push(Effect::Failed { text: unsaid.join(" · ") });
         }
     }
 
@@ -551,7 +551,7 @@ mod tests {
         assert!(!starts(&effects, 1), "{effects:?}");
         assert!(m.tasks.get(1).and_then(|t| t.later.as_ref()).is_some_and(|l| l.missed), "waits for the person");
         let text = format!("tidy did not start: {why} changed since you set its time");
-        assert!(effects.contains(&Effect::Notice { text }), "{effects:?}");
+        assert!(effects.contains(&Effect::Failed { text }), "{effects:?}");
     }
 
     #[test]
@@ -762,7 +762,7 @@ mod tests {
         agents(&mut m, pushes());
         let effects = made(&mut m, &path);
         assert!(!started(&effects), "{effects:?}");
-        assert!(effects.contains(&Effect::Notice { text: format!("tidy did not start: {EDITED}") }), "{effects:?}");
+        assert!(effects.contains(&Effect::Failed { text: format!("tidy did not start: {EDITED}") }), "{effects:?}");
         // The person's own start is theirs.
         m.update(Action::TaskTalk { id: 1 });
         assert!(started(&m.update(Action::TalkStart)));
@@ -770,7 +770,7 @@ mod tests {
         let (mut m, path) = timed_fresh();
         m.update(Action::SetSavedAgents { saved: Vec::new(), dir: None }.sent_by(Origin::System));
         let text = "tidy did not start: bob's runner changed since you set its time".to_string();
-        assert!(made(&mut m, &path).contains(&Effect::Notice { text }));
+        assert!(made(&mut m, &path).contains(&Effect::Failed { text }));
     }
 
     /// The user's effort pick, or another agent, while git makes its worktree or its members work: theirs, and starts;
@@ -806,7 +806,7 @@ mod tests {
                 }
                 effects.extend(made(&mut m, &path));
                 assert_eq!(started(&effects), edited.is_none(), "{edited:?}: {effects:?}");
-                let said = |e: &&Effect| matches!(e, Effect::Notice { text } if text.ends_with(EDITED));
+                let said = |e: &&Effect| matches!(e, Effect::Failed { text } if text.ends_with(EDITED));
                 assert_eq!(effects.iter().filter(said).count(), usize::from(edited.is_some()), "{effects:?}");
                 let missed = m.tasks.get(1).unwrap().later.as_ref().is_some_and(|later| later.missed);
                 assert_eq!(missed, edited.is_some());
@@ -941,7 +941,7 @@ mod tests {
         let effects = made(&mut m, &paths[0]);
         assert!(!started(&effects), "{effects:?}");
         assert!(effects.contains(&Effect::StopAgent { task: rounds::ALICE }), "{effects:?}");
-        let said = |e: &Effect| matches!(e, Effect::Notice { text } if text.ends_with(EDITED));
+        let said = |e: &Effect| matches!(e, Effect::Failed { text } if text.ends_with(EDITED));
         assert_eq!(effects.iter().filter(|e| said(e)).count(), 1, "{effects:?}");
         assert_eq!(phase(&m), crate::call::Phase::Over);
         assert!(!started(&rounds::gone(&mut m, rounds::ALICE)), "nor its mediator");
@@ -954,7 +954,7 @@ mod tests {
                 m.call_stop(1, &mut Vec::new());
             }
             let effects: Vec<Effect> = paths.iter().flat_map(|path| made(&mut m, path)).collect();
-            let notices = effects.iter().filter(|e| matches!(e, Effect::Notice { .. })).count();
+            let notices = effects.iter().filter(|e| matches!(e, Effect::Failed { .. })).count();
             assert_eq!((notices, started(&effects)), (usize::from(!stopped), false), "{effects:?}");
         }
         assert_eq!(m.tasks.get(1).map(|task| task.shown()), Some(State::NeedsYou));
@@ -981,7 +981,7 @@ mod tests {
             }
             effects.extend(tick(&mut m, 5_000 + crate::call::CLOSE_MS * 2));
             assert_eq!(started(&effects), !edited, "{effects:?}");
-            let said = |e: &Effect| matches!(e, Effect::Notice { text } if text.ends_with(EDITED));
+            let said = |e: &Effect| matches!(e, Effect::Failed { text } if text.ends_with(EDITED));
             assert_eq!(effects.iter().any(said), edited, "{effects:?}");
             assert_eq!(m.tasks.get(1).map(|task| task.shown()) == Some(State::NeedsYou), edited);
         }
@@ -998,7 +998,7 @@ mod tests {
         m.by_user = false;
         agents(&mut m, pushes());
         let text = format!("tidy did not start: {EDITED} · sweep did not start: {EDITED}");
-        assert!(tick(&mut m, 5_000).contains(&Effect::Notice { text }));
+        assert!(tick(&mut m, 5_000).contains(&Effect::Failed { text }));
     }
 
     /// Bob's file edited, then the user's pick: not armed again unseen, and said then, not at its time.
