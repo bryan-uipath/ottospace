@@ -404,7 +404,8 @@ By one gate (`control::test_refusal`).
   `caret_glow_rect`, the glow at the edge past which the caret was scrolled (null while it shows);
   `drawn_caret_rect`, where the caret is drawn this frame (on its way it rides over the view,
   within the lines), and `trail_rect`, its trail's span (null with none: at rest, under Reduce
-  Motion). Null outside a test run.
+  Motion). Without the keyboard only `drawn_caret_rect` is given, and only vim's (its outlined block).
+  Null outside a test run.
 - State field `viewers[n].program_rects` (Done, Cancel): the foot's buttons over a file a program waits for
   (`terminal_editor`), drawn. Null outside a test run.
 - State fields `viewers[n].plus_rect` (the gutter's + on the caret's

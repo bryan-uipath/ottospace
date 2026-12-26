@@ -31462,7 +31462,20 @@ fn a_viewers_vim_keys_move_select_search_and_type() {
     assert_eq!(view(&otto.user_key("/ s e c t i o n _ 0 1"), 2)["vim"]["searching"], true);
     let reply = otto.user_key("enter");
     assert_eq!(view(&reply, 2)["cursor"], text.find("section_01").unwrap());
-    caret_shows(&otto, "a search's match");
+    let there = caret_shows(&otto, "a search's match")["viewers"]["2"]["drawn_caret_rect"].clone();
+    // Without the keyboard: its block stays (outlined), Visual's and Insert's too, and takes no keys.
+    let away = |o: &Otto| {
+        o.call(json!({"cmd": "focus", "pane": 1}));
+        let v = o.drawn()["viewers"]["2"].clone();
+        o.call(json!({"cmd": "focus", "pane": 2}));
+        assert_eq!(v["caret_rect"], Value::Null, "no caret for the input method");
+        rect(&v["drawn_caret_rect"])
+    };
+    assert_eq!(away(&otto), rect(&there));
+    for keys in ["v", "escape i"] {
+        otto.user_key(keys);
+        assert_eq!(away(&otto)[2..], rect(&there)[2..], "{keys}: a block");
+    }
 }
 
 /// A long line goes on in the next rows, under its indent: ↓ and a click go by them, what is typed at

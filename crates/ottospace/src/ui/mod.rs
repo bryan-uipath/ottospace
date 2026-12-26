@@ -143,10 +143,11 @@ pub(crate) fn button(id: impl Into<ElementId>, kind: Button, state: State) -> St
 }
 
 /// A pill's kind: a key cap, lit while held (`small`: beside text of its size), or the status
-/// bar's mode in the mode's accent.
+/// bar's mode in the mode's accent (`ModeAway`: outlined, its pane without the keyboard).
 pub(crate) enum Pill {
     Key { lit: bool, small: bool },
     Mode(theme::Token),
+    ModeAway(theme::Token),
 }
 
 pub(crate) fn pill(text: impl Into<SharedString>, kind: Pill) -> Div {
@@ -181,6 +182,16 @@ pub(crate) fn pill(text: impl Into<SharedString>, kind: Pill) -> Div {
             .bg(rgb(accent))
             .text_color(rgb(theme::ON_ACCENT))
             .child(text.into()),
+        // The outline lies over the pill, so both kinds are one size.
+        Pill::ModeAway(accent) => div()
+            .relative()
+            .flex_none()
+            .text_size(px(theme::TEXT_XS))
+            .px(px(theme::SPACE_2))
+            .rounded(px(theme::RADIUS_SM))
+            .text_color(rgb(accent))
+            .child(text.into())
+            .child(div().absolute().inset_0().rounded(px(theme::RADIUS_SM)).border_1().border_color(rgb(accent))),
     }
 }
 
