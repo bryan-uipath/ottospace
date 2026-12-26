@@ -1,10 +1,11 @@
 //! The commit ranges behind the code city: a repository's newest commits over equal steps of time, the
-//! newest on the right, as two rows of bars. The front is as tall as the lines changed, the back as the
+//! newest on the right, as two rows of blocks in a ring round it. The front is as tall as the lines changed, the back as the
 //! number of commits.
 
 use std::collections::HashSet;
+use std::f32::consts::TAU;
 
-use crate::scene::{Camera, Fit, View, cross, dot, sub, unit};
+use crate::scene::{Camera, Fit, View, dot, sub, unit};
 
 /// The most commits read, and the bars they are shared over.
 pub const COMMITS: usize = 400;
@@ -144,101 +145,110 @@ impl Ranges {
     }
 }
 
-/// Where the ranges stand: behind the city, its foot on the ground, square to the camera wherever it
-/// goes: its bars are upright in the picture. `up` is its tallest bar.
+/// Where the ranges stand: on the ground in a ring round the city, fixed there as its buildings are. The ring
+/// holds them twice, half of it each, so one is behind the city from any side.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Wall {
-    pub left: [f32; 3],
-    pub right: [f32; 3],
-    pub up: [f32; 3],
-    /// How much it shows: none once the camera is near the city.
-    pub shown: f32,
+pub struct Ring {
+    pub middle: [f32; 3],
+    /// The front row's inner faces'.
+    pub radius: f32,
     /// The repository's mark stands over it: not where an agent at no file floats.
     pub mark: bool,
 }
 
-/// Its foot and height in the whole city's picture, as shares of the picture's height.
-const FOOT: f32 = 0.28;
-const HIGH: f32 = 0.125;
-/// How far behind the city's middle it may stand: past its corners, not lost in the distance.
-const BEHIND: (f32, f32) = (1., 2.);
-/// The share of the picture's width it leaves on each side.
-const SIDE: f32 = 0.04;
-/// The zooms it starts to show at and shows whole.
-const NEAR: (f32, f32) = (0.3, 0.75);
+/// How many times the ring holds the ranges, and the share of its part each fills: a gap parts the newest
+/// commits from the oldest.
+pub const TURNS: usize = 2;
+const FILLED: f32 = 0.96;
+/// Its radius, in the city's (its middle to a corner), and its tallest bar, in its own.
+const ROUND: f32 = 1.22;
+const HIGH: f32 = 0.17;
+/// How far the back row stands behind the front one's faces, in radii.
+const BACK: f32 = 0.055;
+/// How squarely a bar's inside is seen where it starts to show, and where it is whole: those between the
+/// camera and the city are not drawn, those at its sides fade.
+const FACING: (f32, f32) = (0.02, 0.3);
 
-impl Wall {
-    /// The wall of `view` of a city fitted as `fit`. Its size and place are the whole city's from this
-    /// side, so a zoom goes past it as past the city. A pan does not: it would swing across the picture
-    /// as the city turned about the point panned to. None too near to show it.
-    pub fn of(fit: &Fit, view: &View, aspect: f32) -> Option<Wall> {
-        let t = ((view.zoom - NEAR.0) / (NEAR.1 - NEAR.0)).clamp(0., 1.);
-        let shown = t * t * (3. - 2. * t);
-        if shown == 0. {
-            return None;
+/// One of the ring's bars: which of its ranges, and which bar of them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stood {
+    pub turn: usize,
+    pub at: At,
+}
+
+impl Ring {
+    pub fn of(fit: &Fit, mark: bool) -> Ring {
+        let [x, _, z] = fit.target;
+        Ring { middle: [x, 0., z], radius: x.hypot(z) * ROUND, mark }
+    }
+
+    pub fn high(&self) -> f32 {
+        self.radius * HIGH
+    }
+
+    /// The radius a row's inner faces stand at.
+    pub fn row(&self, at: At) -> f32 {
+        self.radius * if matches!(at, At::Commits(_)) { 1. + BACK } else { 1. }
+    }
+
+    /// The point `along` ranges `turn` (0 the oldest, on the left seen from the city), `up` of the tallest
+    /// bar, at `radius`.
+    pub fn point(&self, turn: usize, along: f32, up: f32, radius: f32) -> [f32; 3] {
+        let (sin, cos) = (middle(turn) - (along - 0.5) * PART * FILLED).sin_cos();
+        [self.middle[0] + sin * radius, up * self.high(), self.middle[2] + cos * radius]
+    }
+
+    /// How much of a bar standing at `foot` shows to `eye`: all behind the city, none before it.
+    pub fn shown(&self, foot: [f32; 3], eye: [f32; 3]) -> f32 {
+        let flat = |[x, _, z]: [f32; 3]| [x, 0., z];
+        let (out, look) = (unit(sub(flat(foot), self.middle)), unit(sub(flat(foot), flat(eye))));
+        let t = ((dot(out, look) - FACING.0) / (FACING.1 - FACING.0)).clamp(0., 1.);
+        t * t * (3. - 2. * t)
+    }
+
+    /// Where the camera's ray through a point of the picture leaves the ring at `radius`: which ranges, how
+    /// far along them (past 0 to 1: in a gap) and how high, in the tallest bar.
+    fn at(&self, camera: &Camera, x: f32, y: f32, radius: f32) -> Option<(usize, f32, f32)> {
+        let (ray, eye) = (camera.ray(x, y), sub(camera.eye, self.middle));
+        let (a, b) = (ray[0] * ray[0] + ray[2] * ray[2], eye[0] * ray[0] + eye[2] * ray[2]);
+        let root = (b * b - a * (eye[0] * eye[0] + eye[2] * eye[2] - radius * radius)).sqrt();
+        let far = (root - b) / a;
+        // No ray (NaN) crosses beside the ring.
+        let p: [f32; 3] = (far > 0. && far.is_finite()).then(|| std::array::from_fn(|i| eye[i] + ray[i] * far))?;
+        let part = (middle(0) + PART / 2. - p[0].atan2(p[2])).rem_euclid(TAU) / PART;
+        let turn = part as usize % TURNS;
+        Some((turn, (part.fract() - 0.5) / FILLED + 0.5, p[1] / self.high()))
+    }
+
+    /// The bar of `ranges` seen at a point of the picture: a front one, a back one over it, or a low front
+    /// one the point is just over.
+    pub fn bar(&self, ranges: &Ranges, camera: &Camera, x: f32, y: f32) -> Option<Stood> {
+        let seen = |row: At, bars: usize| {
+            let (turn, along, up) = self.at(camera, x, y, self.row(row))?;
+            let foot = self.point(turn, along, 0., self.row(row));
+            let on = (0. ..1.).contains(&along) && up >= 0. && self.shown(foot, camera.eye) > 0.2;
+            on.then_some((turn, (along * bars as f32) as usize, up))
+        };
+        let front = seen(At::Lines(0), ranges.lines.len());
+        let stood = |turn, at| Some(Stood { turn, at });
+        if let Some((turn, i, _)) = front.filter(|(_, i, up)| *up <= ranges.lines[*i].height) {
+            return stood(turn, At::Lines(i));
         }
-        let whole = fit.camera(&View { yaw: view.yaw, pitch: view.pitch, ..View::default() }, aspect);
-        let (sin, cos) = view.yaw.to_radians().sin_cos();
-        let (away, across) = ([sin, 0., cos], [-cos, 0., sin]);
-        let middle = [whole.target[0], 0., whole.target[2]];
-        let far = whole.ground(0.5, FOOT).map_or(BEHIND.1, |[x, z]| dot(sub([x, 0., z], middle), away));
-        let by =
-            |from: [f32; 3], axis: [f32; 3], n: f32| -> [f32; 3] { std::array::from_fn(|i| from[i] + axis[i] * n) };
-        let foot = by(middle, away, far.clamp(BEHIND.0, BEHIND.1));
-        // Its size where it stands: the height of the whole city's picture there, from the lens.
-        let forward = unit(sub(whole.target, whole.eye));
-        let tall = 2. * (whole.fov / 2.).tan() * dot(sub(foot, whole.eye), forward);
-        let half = (0.5 - SIDE) * tall * aspect;
-        let up = cross(across, forward);
-        let up = by([0.; 3], up, HIGH * tall);
-        // Moved with the camera; then as far behind the city as before, larger: the same picture.
-        let camera = fit.camera(view, aspect);
-        let depth = |p: [f32; 3]| dot(sub(p, camera.eye), forward);
-        let foot = [foot[0] + view.pan[0], foot[1] + view.elevation, foot[2] + view.pan[1]];
-        let larger = (depth(by(middle, away, BEHIND.0)) / depth(foot)).max(1.);
-        let foot = by(camera.eye, sub(foot, camera.eye), larger);
-        let (half, up) = (half * larger, up.map(|v| v * larger));
-        Some(Wall { left: by(foot, across, -half), right: by(foot, across, half), up, shown, mark: true })
-    }
-
-    /// Where a point of the picture is on it: along its foot and up its bars, as shares.
-    pub fn at(&self, camera: &Camera, x: f32, y: f32) -> Option<[f32; 2]> {
-        let along = sub(self.right, self.left);
-        let ray = camera.ray(x, y);
-        let normal = cross(along, self.up);
-        let t = dot(sub(self.left, camera.eye), normal) / dot(ray, normal);
-        let p: [f32; 3] = (t.is_finite() && t > 0.).then(|| std::array::from_fn(|i| camera.eye[i] + ray[i] * t))?;
-        let share = |axis: [f32; 3]| dot(sub(p, self.left), axis) / dot(axis, axis);
-        Some([share(along), share(self.up)])
-    }
-
-    /// How much of its foot is as long as its bars are high, in the whole city's picture.
-    pub fn square(&self, aspect: f32) -> f32 {
-        HIGH / ((1. - 2. * SIDE) * aspect)
-    }
-
-    /// The point `along` its foot and `up` its bars.
-    pub fn point(&self, along: f32, up: f32) -> [f32; 3] {
-        std::array::from_fn(|i| self.left[i] + (self.right[i] - self.left[i]) * along + self.up[i] * up)
+        let back = seen(At::Commits(0), ranges.commits.len());
+        if let Some((turn, i, _)) = back.filter(|(_, i, up)| *up <= ranges.commits[*i].height) {
+            return stood(turn, At::Commits(i));
+        }
+        let (turn, i, up) = front?;
+        (up <= 0.25 && ranges.lines[i].commits > 0).then_some(Stood { turn, at: At::Lines(i) })
     }
 }
 
-impl Ranges {
-    /// The bar seen at `[along, up]` its wall: the front one, the back one over it, or a low front one
-    /// the point is just over.
-    pub fn bar_at(&self, [along, up]: [f32; 2]) -> Option<At> {
-        if !(0. ..1.).contains(&along) || up < 0. {
-            return None;
-        }
-        let front = (along * self.lines.len() as f32) as usize;
-        let back = (along * self.commits.len() as f32) as usize;
-        let line = self.lines[front];
-        match () {
-            _ if up <= line.height => Some(At::Lines(front)),
-            _ if up <= self.commits[back].height => Some(At::Commits(back)),
-            _ => (up <= 0.25 && line.commits > 0).then_some(At::Lines(front)),
-        }
-    }
+/// A part of the ring, in radians.
+const PART: f32 = TAU / TURNS as f32;
+
+/// The bearing of the middle of ranges `turn`: the first's behind the city as it is first seen.
+fn middle(turn: usize) -> f32 {
+    View::default().yaw.to_radians() + turn as f32 * PART
 }
 
 /// Each bar's height by its `size`, on a log scale (one huge commit does not flatten the rest), half its
@@ -343,59 +353,60 @@ mod tests {
         crate::scene::scene(&plan, &[], 1.5, &View::default()).fit.unwrap()
     }
 
+    /// The bars are things on the ground: a turned, panned or zoomed camera moves none.
     #[test]
-    fn the_wall_stands_behind_the_city_facing_the_camera_from_any_side() {
+    fn a_ridge_is_behind_the_city_from_any_side_and_none_before_it() {
         let fit = fit();
-        for yaw in [34., 120., 275.] {
-            let view = View { yaw, ..View::default() };
-            let (camera, wall) = (fit.camera(&view, 1.5), Wall::of(&fit, &view, 1.5).unwrap());
-            let (left, right) = (camera.project(wall.left).unwrap(), camera.project(wall.right).unwrap());
-            assert!((left.0 - SIDE).abs() < 1e-3 && (right.0 - 1. + SIDE).abs() < 1e-3, "{left:?} {right:?}");
-            assert!((left.1 - right.1).abs() < 1e-3 && left.1 < 0.4, "level, over the city");
-            let top = camera.project(wall.point(0.5, 1.)).unwrap();
-            assert!((left.1 - top.1 - HIGH).abs() < 1e-3 && wall.shown == 1.);
-            // A point of the picture is found on it again.
-            let [along, up] = wall.at(&camera, top.0, top.1).unwrap();
-            assert!((along - 0.5).abs() < 1e-3 && (up - 1.).abs() < 1e-3);
+        let ring = Ring::of(&fit, true);
+        for yaw in (0..360).step_by(15) {
+            let view = View { yaw: yaw as f32, ..View::default() };
+            let camera = fit.camera(&view, 1.5);
+            let (sin, cos) = view.yaw.to_radians().sin_cos();
+            let toward = |by: f32| [ring.middle[0] + sin * by, 0., ring.middle[2] + cos * by];
+            let shown = |by: f32| ring.shown(toward(by), camera.eye);
+            assert_eq!((shown(ring.radius), shown(-ring.radius)), (1., 0.), "{yaw}");
+            // Over the city in the picture, in it.
+            let (behind, corner) = (camera.project(toward(ring.radius)).unwrap(), fit.target[0].hypot(fit.target[2]));
+            assert!(behind.1 > 0.02 && behind.1 < camera.project(toward(corner)).unwrap().1, "{yaw} {behind:?}");
         }
-        let near = |zoom| Wall::of(&fit, &View { zoom, ..View::default() }, 1.5);
-        assert!(near(0.2).is_none() && near(0.5).unwrap().shown < 1.);
-    }
-
-    /// Turned about a point off the city's middle, it stays where it is in the picture, behind the city.
-    #[test]
-    fn the_wall_holds_still_as_the_city_turns_about_any_point() {
-        let fit = fit();
-        for (zoom, pan) in [(1., [0., 0.]), (0.8, [0.4, -0.3]), (0.5, [-0.7, 0.45])] {
-            let at = |yaw: f32| {
-                let view = View { yaw, zoom, pan, elevation: 0.1, ..View::default() };
-                let (camera, wall) = (fit.camera(&view, 1.5), Wall::of(&fit, &view, 1.5).unwrap());
-                let (sin, cos) = yaw.to_radians().sin_cos();
-                let forward = unit(sub(camera.target, camera.eye));
-                let depth = |p: [f32; 3]| dot(sub(p, camera.eye), forward);
-                let rear = [fit.target[0] + sin * BEHIND.0, 0., fit.target[2] + cos * BEHIND.0];
-                assert!(depth(wall.point(0.5, 0.)) >= depth(rear) - 1e-3, "behind the city at {yaw}");
-                [wall.point(0., 0.), wall.point(1., 0.), wall.point(0., 1.)].map(|p| camera.project(p).unwrap())
-            };
-            let first = at(0.);
-            for yaw in (10..360).step_by(10) {
-                for ((x, y), (was_x, was_y)) in at(yaw as f32).into_iter().zip(first) {
-                    assert!((x - was_x).abs() < 1e-3 && (y - was_y).abs() < 1e-3, "{zoom} {pan:?} {yaw}");
-                }
-            }
-        }
+        assert!(ring.radius > fit.target[0].hypot(fit.target[2]), "past its corners");
+        let inside = fit.camera(&View { zoom: 0.2, ..View::default() }, 1.5);
+        let all = (0..36).map(|i| ring.shown(ring.point(i % 2, i as f32 / 36., 0., ring.radius), inside.eye));
+        assert!(all.into_iter().all(|shown| shown > 0.), "from inside the ring, all of it");
     }
 
     #[test]
     fn a_point_on_a_bar_finds_it() {
         let mut all = vec![commit(0, 1, 0), commit(840, 900, 0), commit(1680, 20, 0)];
         all.extend((0..168).map(|i| commit(i * 10, 0, 0)));
-        let r = ranges(&all).unwrap();
-        let at = |bar: f32, up: f32| r.bar_at([(bar + 0.5) / 168., up]);
-        assert_eq!(at(84., 0.9), Some(At::Lines(84)));
-        // No lines there: its commits, behind, are what is seen.
-        assert_eq!((at(60., 0.5), at(60., 1.1)), (Some(At::Commits(30)), None));
-        assert_eq!((at(-1., 0.1), at(168., 0.1), at(84., -0.1)), (None, None, None));
+        let (r, fit) = (ranges(&all).unwrap(), fit());
+        let ring = Ring::of(&fit, true);
+        for (turn, yaw) in [(0, 0.), (1, 180.)] {
+            let camera = fit.camera(&View { yaw: View::default().yaw + yaw, ..View::default() }, 1.5);
+            let at = |row: At, bar: f32, up: f32| {
+                let (x, y) = camera.project(ring.point(turn, (bar + 0.5) / BARS as f32, up, ring.row(row))).unwrap();
+                ring.bar(&r, &camera, x, y)
+            };
+            let (lines, commits) = (At::Lines(0), At::Commits(0));
+            let stood = |at| Some(Stood { turn, at });
+            assert_eq!(at(lines, 84., 0.9), stood(At::Lines(84)));
+            for bar in (0..BARS).filter(|bar| r.lines[*bar].height > 0.1 && (30..140).contains(bar)) {
+                let up = r.lines[bar].height / 2.;
+                assert_eq!(at(lines, bar as f32, up), stood(At::Lines(bar)), "{up}");
+            }
+            // No lines there: its commits, behind, are what is seen.
+            assert_eq!((at(commits, 60.5, 0.5), at(commits, 60.5, 1.3)), (stood(At::Commits(30)), None));
+            assert_eq!(at(lines, 84., -0.1), None, "the ground");
+            let left = camera.project(ring.point(turn, 0.4, 0., ring.radius)).unwrap().0;
+            assert!(
+                left < camera.project(ring.point(turn, 0.6, 0., ring.radius)).unwrap().0,
+                "the newest on the right"
+            );
+        }
+        // The camera's own side has none to point at.
+        let camera = fit.camera(&View::default(), 1.5);
+        let (x, y) = camera.project(ring.point(1, 0.5, 0.5, ring.radius)).unwrap_or((0.5, 1.4));
+        assert_eq!(ring.bar(&r, &camera, x, y), None);
     }
 
     #[test]

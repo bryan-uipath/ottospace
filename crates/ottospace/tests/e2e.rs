@@ -33579,12 +33579,12 @@ fn a_citys_commits_stand_behind_it_and_its_layers_menu_hides_them() {
     otto.call(json!({"cmd": "close"}));
     let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
     let first = otto.wait_for("its commits", |o| Some(city(o)).filter(|c| !c["ranges"].is_null()));
-    assert_eq!((&first["ranges"]["commits"], &first["ranges"]["shown"]), (&json!(12), &json!(1.0)));
+    assert_eq!(first["ranges"]["commits"], json!(12));
     // Those that touched the change's files, once it is read.
     otto.wait_for("the change's commits", |o| (city(o)["ranges"]["related"] == 2).then_some(()));
-    let b: Vec<f64> = first["bounds"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
-    // Low in the range, right of the hints: the user's pointer names a bar.
-    let (x, y) = (b[0] + b[2] * 0.85, b[1] + b[3] * 0.26);
+    // Right of the hints: the user's pointer names a bar.
+    let bar = city(&otto)["ranges"]["bar"].clone();
+    let (x, y) = (bar[0].as_f64().unwrap(), bar[1].as_f64().unwrap());
     otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y, "as": "user"}));
     otto.wait_for("a bar named", |o| Some(city(o)["ranges"]["hovered"].clone()).filter(|h| !h.is_null()));
     // The menu is the user's; its fourth row turns them off, and is saved.
