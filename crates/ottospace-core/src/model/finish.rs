@@ -109,6 +109,8 @@ pub struct Buttons {
     pub done: bool,
     /// Snooze: while its agent or a member's runs (working, or idle and waiting on something of its own).
     pub snooze: bool,
+    /// Cancel: while it waits, never started (`Model::cancels`).
+    pub cancel: bool,
 }
 
 impl Model {
@@ -184,7 +186,20 @@ impl Model {
         let asks = self.chat(subject).is_some_and(|chat| !chat.transcript.cards.is_empty()) || self.foot_asks(task.id);
         let asks = asks || self.call_needs(task.id);
         let snooze = !ending && self.call_runs(task.id) && task.state != State::Parked && !asks;
-        Some(Buttons { done: !ending, snooze })
+        Some(Buttons { done: !ending, snooze, cancel: self.cancels(task.id) })
+    }
+
+    /// The task waits (captured or on hold) and never started: Cancel takes it off the list, with Undo.
+    pub fn cancels(&self, id: TaskId) -> bool {
+        let waits = |task: &crate::tasks::Task| matches!(task.state, State::Captured | State::Parked);
+        self.tasks.live(id).is_some_and(waits) && self.never_started(id) && !self.call_runs(id)
+    }
+
+    /// Its agent, or one of its call's, runs and was not asked to stop: its row's menu offers Stop agent.
+    pub(crate) fn can_stop(&self, id: TaskId) -> bool {
+        let up = |id| self.agent_runs(&Subject::Task(id)) && !self.is_ending(&Subject::Task(id));
+        let any = self.call_waits(id) || up(id) || self.call(id).any(|task| up(task.id));
+        self.tasks.live(id).is_some() && any
     }
 
     /// ⌘↵ in the conversation: its Done, while its agent and its members' idle. Mid-turn ⌘↵ sends now: a second
@@ -909,7 +924,7 @@ mod tests {
     #[test]
     fn done_on_an_idle_task_stops_its_agent_seals_it_and_undo_brings_it_back() {
         let mut m = idle();
-        assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: true }));
+        assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: true, cancel: false }));
         assert_eq!((rail(&m), m.done_key()), (vec![RailItem::Task { id: 1 }], Some(Action::TaskDone { id: 1 })));
         let effects = m.update(Action::TaskDone { id: 1 });
         assert_eq!(effects, [Effect::StopAgent { task: ONE }, Effect::Seal { task: 1, closed: false }]);
@@ -978,7 +993,7 @@ mod tests {
     fn done_mid_turn_stops_the_turn_and_its_agent() {
         let mut m = idle();
         events(&mut m, vec![Event::TurnStarted]);
-        assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: true }));
+        assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: true, cancel: false }));
         assert!(m.turn_stops(&ONE));
         assert_eq!(m.done_key(), None, "⌘↵ mid-turn sends now: a second press stops nothing");
         let effects = m.update(Action::TaskDone { id: 1 });
@@ -1150,7 +1165,7 @@ mod tests {
     #[test]
     fn snooze_on_an_idle_agent_waits_for_its_next_turn() {
         let mut m = idle();
-        assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: true }));
+        assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: true, cancel: false }));
         m.update(Action::TaskAwait { id: 1, until: None });
         assert_eq!((m.put_away(1), state(&m, 1)), (true, Some(State::NeedsYou)), "no news yet");
         events(&mut m, vec![Event::TurnStarted]);
@@ -1281,7 +1296,7 @@ mod tests {
         // A question waiting: no Snooze, it needs the user now.
         let mut m = idle();
         events(&mut m, vec![Event::TurnStarted, ask.clone()]);
-        assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: false }));
+        assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: false, cancel: false }));
         assert_eq!(m.update(Action::TaskAwait { id: 1, until: None }), []);
         // Mid-turn, and idle: a question in the same step its turn starts.
         for working in [true, false] {
@@ -1310,7 +1325,7 @@ mod tests {
         assert!(m.put_away(1) && m.snoozed(1));
         propose(&mut m, 1);
         assert!(!m.put_away(1) && !m.snoozed(1));
-        assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: false }), "it needs the user now");
+        assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: false, cancel: false }), "it needs the user now");
     }
 
     /// So does a member of its call that proposes one (prop seed 209: a step late, by any action).
@@ -1343,7 +1358,11 @@ mod tests {
         m.update(Action::TaskAwait { id: 1, until: None });
         m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
         assert_eq!((m.put_away(1), rail(&m)), (false, vec![RailItem::Task { id: 1 }]));
-        assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: false }), "no agent: nothing to wait on");
+        assert_eq!(
+            m.finish(&ONE),
+            Some(Buttons { done: true, snooze: false, cancel: false }),
+            "no agent: nothing to wait on"
+        );
         assert_eq!(m.update(Action::TaskAwait { id: 1, until: None }), []);
     }
 

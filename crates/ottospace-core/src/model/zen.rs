@@ -96,14 +96,14 @@ impl Model {
         // Another's new pane or tab goes behind it: its focus, and its app's keyboard, stay.
         if origin != Origin::User && self.live.is_none() && self.focused != Some(zen) {
             self.reveal(zen, effects);
-            // The tab on show is the zen pane's again, not the empty one it left.
-            self.settle_place_box(origin, false, effects);
             if self.shown_panes().contains(&zen) {
                 self.focused = Some(zen);
                 if before.as_ref().is_some_and(|b| b.live == Some(zen)) {
                     self.live = Some(zen);
                     effects.retain(|effect| *effect != Effect::Parked(zen));
                 }
+                // Back from an empty tab: no arrival left for the next step to take in (seed 577).
+                self.settle_place_box(origin, false, effects);
             }
         }
         let shown = self.shown_panes();
@@ -309,15 +309,5 @@ mod tests {
         m.update(Action::Zen);
         m.update(Action::OpenCompose { text: String::new() });
         assert_eq!(zen(&m), Some(right));
-    }
-
-    /// Another's tab, opened and left in one step, stayed the place last seen: the next step, refused, changed it.
-    #[test]
-    fn anothers_empty_tab_behind_zen_is_settled_in_its_own_step() {
-        let mut m = Model::default();
-        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
-        m.update(Action::Zen);
-        m.update(Action::NewTab.sent_by(Origin::System));
-        assert_eq!(m.place_seen, None);
     }
 }

@@ -32,7 +32,7 @@ use crate::model::rail::RailItem;
 use crate::model::remote_say::Decision as Routed;
 use crate::model::reorder::{Reorder, ReorderItem};
 use crate::model::threads::ThreadAct;
-use crate::model::web::{PageStop, RendererEnd, WEBRTC_EXIT, WebStep};
+use crate::model::web::{Page, PageStop, RendererEnd, WEBRTC_EXIT, WebStep};
 use crate::note_front::{Front, NoteLink, To};
 use crate::progress;
 use crate::projects::Project;
@@ -2255,6 +2255,11 @@ const MAKERS: &[Make] = &[
             Some(crate::hosts::Gh::Absent),
         ]),
     },
+    |g| Action::HostSignCode {
+        pane: g.m.hosts.signing.as_ref().map_or(1, |s| s.pane),
+        code: g.rng.pick(&[Some("1A2B-3C4D".into()), Some("no code".into()), None]),
+    },
+    |g| Action::HostSignHelp { copy: g.rng.coin() },
     |g| Action::HostDo { ask: g.m.hosts.asked.clone().unwrap_or_else(|| g.host_ask()) },
     |g| Action::HostDone { ask: g.host_ask(), result: if g.rng.coin() { Ok(()) } else { Err("no".into()) } },
     |g| Action::HostStepped { host: g.host_id(), step: g.host_step() },
@@ -4177,13 +4182,21 @@ const MAKERS: &[Make] = &[
     |g| {
         let at = [g.rng.pick(&[5.0, 30.0, 150.0, 700.0, 900.0]), g.rng.pick(&[5.0, 25.0, 60.0, 500.0])];
         let window = g.rng.coin().then(|| screen_window(g.rng.pick(&[11, 12]), g.rng.pick(&[false, false, true])));
-        Action::CommentPoint { at, window }
+        // Or ottospace's own.
+        let own = crate::model::comment::ScreenWindow { live: true, own: true, ..screen_window(14, false) };
+        Action::CommentPoint { at, window: if g.rng.below(4) == 0 { Some(own) } else { window } }
     },
     |g| {
         let window = g.m.comment.as_ref().and_then(|c| c.under.as_ref()).map(|u| u.id).filter(|_| g.rng.coin());
         let asked = g.m.comment.as_ref().map_or(0, |c| c.read);
         let read = if g.rng.coin() { asked } else { g.rng.pick(&[0, 1, asked + 1]) };
-        Action::CommentTree { window: window.unwrap_or(13), read, root: screen_tree(), truncated: g.rng.coin() }
+        let mut root = screen_tree();
+        // In ottospace's own, the list is an app's pane.
+        if window == Some(14) {
+            let app = |p: &&crate::model::Pane| matches!(p.kind, Kind::Page { page: Page::App { .. } });
+            root.children[0].description = g.m.panes.iter().find(app).map(|p| format!("pane {}", p.id));
+        }
+        Action::CommentTree { window: window.unwrap_or(13), read, root, truncated: g.rng.coin() }
     },
     |_| Action::CommentWiden,
     |_| Action::CommentNarrow,
@@ -4345,6 +4358,15 @@ fn idea_at(path: &str) -> Action {
 /// selecting, opening or hiding a space (a task's by its row, `TaskGo`, a conversation shown or
 /// started), the user's drag of a pane or a click into one, and what goes to a mark, a
 /// workbook, a picked app or a capture's pane.
+/// A GitHub sign-in's own acts: the shell's on its code, the user's on its buttons.
+fn signs_in(action: &Action, origin: Origin) -> bool {
+    match action {
+        Action::HostSignCode { code: Some(_), .. } => origin == Origin::System,
+        Action::HostSignHelp { .. } => origin == Origin::User,
+        _ => false,
+    }
+}
+
 fn selects_tab(action: &Action) -> bool {
     matches!(
         action,
@@ -4530,7 +4552,7 @@ fn screen_window(id: u32, ignored: bool) -> crate::model::comment::ScreenWindow 
     let source = crate::capture::Source::App { name: "Chat".into(), bundle: None, title: "made-up".into() };
     let frame = Frame::new(0.0, 0.0, 800.0, 600.0);
     let family = crate::ax_mode::Family::Electron;
-    crate::model::comment::ScreenWindow { id, pid: 501, frame, source, ignored, family, live: false }
+    crate::model::comment::ScreenWindow { id, pid: 501, frame, source, ignored, family, live: false, own: false }
 }
 
 /// Its tree: a list of two messages and a button.
@@ -8674,8 +8696,9 @@ impl Run {
                 gone || matches!(&mark_input, Some(MarkInput::Applet { .. })) && m.sidebar() != Some(Section::Apps);
             // An app just made opens in Design, its line typed in: after the user's wait their own step ended,
             // else only over another Design's line with no words (seed 16500).
-            let designing =
-                matches!(action, Action::AppletMade { .. }) && matches!(m.mark_input, Some(MarkInput::Design { .. }));
+            // And the user's comment on an app's pane.
+            let designing = matches!(action, Action::AppletMade { .. } | Action::CommentTake)
+                && matches!(m.mark_input, Some(MarkInput::Design { .. }));
             let empty = matches!(&mark_input, Some(MarkInput::Design { text, .. }) if text.text().is_empty());
             // An action of a feature off ends none.
             let kept = if user && gated.is_none() {
@@ -10184,12 +10207,14 @@ impl Run {
                                     | Action::QuitConfirm
                                     | Action::LocalForget { .. }
                                     | Action::TaskAwait { .. }
+                                    | Action::RowDismiss { .. }
                                     | Action::RowMenuChoose { .. }
                             ))
                             || answered
                             || cloned
                             || back
                             || asked
+                            || signs_in(&action, origin)
                             // Or the app the user made waits in its section.
                             || matches!(action, Action::ModelsRead { .. } | Action::AppletMade { .. }),
                         "{origin:?} is told {text:?}"
@@ -10393,7 +10418,9 @@ impl Run {
                     // A brief's link: the user's click on one it kept, checked.
                     let briefed = user
                         && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open { n, .. } } if m.brief_link(*id, *n).as_ref() == Some(url));
-                    ensure!(link || popped || briefed, "{origin:?}'s {action:?} opened {url}");
+                    // A sign-in the user opened: GitHub's own page.
+                    let signs = signs_in(&action, origin) && url == crate::hosts::DEVICE_PAGE;
+                    ensure!(link || popped || briefed || signs, "{origin:?}'s {action:?} opened {url}");
                     let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
                     ensure!(web, "{url} is opened");
                 }
@@ -10416,7 +10443,10 @@ impl Run {
                     // Copy on an agent's message to a session: the user's.
                     let drafted =
                         user && matches!(action, Action::SessionSendDecide { act: crate::chat_page::RowAct::Copy, .. });
-                    ensure!(answered || always || briefed || drafted, "{origin:?}'s {action:?} copied");
+                    // The open sign-in's code, and nothing else.
+                    let signs = signs_in(&action, origin)
+                        && m.hosts.signing.as_ref().is_some_and(|s| s.code.as_ref() == Some(text));
+                    ensure!(answered || always || briefed || drafted || signs, "{origin:?}'s {action:?} copied");
                     ensure!(text.len() <= copy_ask::MOST, "{action:?} copied {} bytes", text.len());
                 }
                 // Dropped paths are typed only by the user's drop, into the terminal it gave the
@@ -17672,6 +17702,19 @@ fn a_calls_end_takes_back_the_offer_to_undo() {
     assert!(run.m.undo_offer.is_some());
     run.step(Action::AgentExited { task: Subject::Task(2) }.sent_by(Origin::System)).unwrap();
     assert_eq!(run.m.undo_offer, None);
+}
+
+/// A client's refused ask leaves Zen as it is.
+#[test]
+fn seed_577_a_refused_action_leaves_zen_as_it_is() {
+    replay(&[
+        Action::Adopt { kind: Kind::File { path: "/w/app/src/main.rs".into() }, beside: Some(3), seen: None }
+            .sent_by(Origin::System),
+        Action::Zen.sent_by(Origin::User),
+        Action::NewTab.sent_by(Origin::System),
+        Action::ListenOpenPast { name: None }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
 }
 
 #[test]

@@ -352,6 +352,8 @@ pub enum Moved {
     Snoozed,
     Held,
     Dismissed,
+    /// A task never started, dismissed (`Model::cancels`).
+    Cancelled,
     /// A done task taken off the list (its row's Clear).
     Cleared,
     /// Not a task's: a mark was taken off. The Marks section offers it back.
@@ -364,6 +366,7 @@ impl Moved {
             Moved::Snoozed => "Snoozed",
             Moved::Held => "On hold",
             Moved::Dismissed => "Dismissed",
+            Moved::Cancelled => "Cancelled",
             Moved::Cleared => "Cleared",
             Moved::MarkRemoved => "Mark removed",
         }
@@ -1618,6 +1621,10 @@ impl Tasks {
             let needs_you = |state: State| state.group() == Some(Group::NeedsYou);
             if needs_you(state) && !needs_you(task.state) {
                 task.unsnooze();
+                // Cancelled, then back by a report, not the user's Undo: it no longer starts by itself.
+                if let Some(later) = task.later.as_mut().filter(|later| task.dismissed && later.then == Then::Start) {
+                    later.missed = true;
+                }
                 task.dismissed = false;
             }
             task.state = state;

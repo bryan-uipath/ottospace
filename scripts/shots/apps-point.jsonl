@@ -1,6 +1,6 @@
 # Comment mode over an app (`apps` flag): the 💬 of Design's line, a click on the wheel's button, the change said
-# about it (the builder a stand-in, `apps/bin/builder`); then the top bar's 💬 over the same button: the new-task
-# box's pill. A test run draws no overlay: `comment_input` stands for the pointer.
+# about it (the builder a stand-in, `apps/bin/builder`); then the top bar's 💬 over the same button: Design
+# again, about it. A test run draws no overlay: `comment_input` stands for the pointer.
 {"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps","OTTOSPACE_BUILDER":"{ROOT}/bin/builder"}}
 {"section":"apps"}
 {"until":"apps_bar.rows","len":2}
@@ -29,4 +29,4 @@
 {"settle":500}
 {"cmd":"comment_input","input":{"click":"left"}}
 {"settle":1000}
-{"shot":"box"}
+{"shot":"top"}

@@ -1,0 +1,11 @@
+# A task cancelled from its right click: the Undo line in Tasks. After only: a build without Cancel fails it.
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"Fix the made-up retry loop"}
+{"cmd":"task_new","line":"Look into the made-up asset bug"}
+{"section":"tasks"}
+{"settle":300}
+{"click":"task:1","at":[0.5,0.3],"button":"right"}
+{"settle":200}
+{"click":"row-menu:6"}
+{"settle":300}
+{"shot":"cancelled"}

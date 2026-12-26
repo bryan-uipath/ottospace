@@ -1104,6 +1104,10 @@ impl Workspace {
             let tip = "Stop this turn; the session goes on · esc".into();
             controls.push(control("chat-stop", "Stop", Some("esc"), tip, ControlLook::Stop));
         }
+        if buttons.is_some_and(|b| b.cancel) {
+            let tip = crate::finish::CANCEL_TIP.into();
+            controls.push(control("talk-cancel", "Cancel", None, tip, ControlLook::Plain));
+        }
         if let (Some(id), true) = (place.task(), buttons.is_some_and(|b| b.done)) {
             controls.push(control("talk-done", "✓ Done", Some("⌘↵"), self.model.done_tip(id), ControlLook::Done));
         }

@@ -564,6 +564,7 @@ States: `captured` (default), `triaged`, `running`, `needs_you`, `review`, `stal
   and only the user does that (the user is asked first). A dismissed task leaves the top row
   and the drawer, and its tabs go to the workspace selected last (one is made if there is none; a
 tab that holds nothing is closed); `task_undo` brings them back to its space.
+- A waiting task never started has Cancel in its header and row (`drawer.finish.cancel`): `task_dismiss`, with Undo.
 - Snooze and Done are the user's alone, in the drawer's header (`drawer.finish`: `snooze` (while
   its agent runs), `done` and their `rects`), and ⌘↵ in the drawer: a click, label or key of yours on them is
   refused ("only the user marks a task done or puts it away"). Done makes the task `done` and
