@@ -780,6 +780,8 @@ impl Model {
 
     /// Task `id` is `tag`'s from its next start.
     pub(super) fn retag(&mut self, id: crate::tasks::TaskId, tag: String, effects: &mut Vec<Effect>) {
+        // The user's own change: its start is no longer only its time's.
+        self.later.fired.retain(|(of, _)| *of != id);
         self.tasks.set_persona(id, None);
         self.tasks.set_agent(id, tag.clone());
         // A level picked for the outgoing agent is not the next one's.
@@ -2528,9 +2530,9 @@ impl Model {
                     return;
                 }
                 let (id, now) = (task.id, self.effort_now(&subject) && !runs);
-                let armed = self.later_armed(task);
+                let was = self.later_armed(task);
                 self.tasks.set_effort(id, effort);
-                self.later_rearm(id, armed, effects);
+                self.later_rearm(id, was, effects);
                 // Idle, on its session: it goes on at the new level now, as `TalkRestart` does; a
                 // message written meanwhile goes to the new process.
                 if now && !self.switching.contains(&subject) {

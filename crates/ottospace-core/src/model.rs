@@ -13954,11 +13954,17 @@ impl Model {
         task.agent.as_deref().or(task.persona.as_deref()).unwrap_or(self.default_agent())
     }
 
+    /// `task`'s own pick (`picked`), else its persona's effort.
+    fn effort_asked(&self, task: &Task, picked: Option<&str>) -> Option<String> {
+        let persona = || self.agent(task.persona.as_deref()?).effort;
+        picked.map(String::from).or_else(persona)
+    }
+
     /// As `task_effort`, with `picked` for its own pick.
     pub(crate) fn effort_at(&self, task: &Task, picked: Option<&str>) -> (Option<RunnerId>, Option<String>) {
         let name = self.starts_as(task);
-        let persona = task.persona.as_deref().and_then(|persona| self.agent(persona).effort);
-        let picked = picked.or(persona.as_deref());
+        let picked = self.effort_asked(task, picked);
+        let picked = picked.as_deref();
         let (default, effort) = (self.default_agent(), self.default_effort.as_deref());
         let level = agents::effort(name, picked, default, effort, &self.models, &self.saved_agents);
         (self.agent(name).runner, level)

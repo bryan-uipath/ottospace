@@ -164,7 +164,7 @@ impl Model {
         let Some(row) = self.start_rows(id, pick).into_iter().nth(at).filter(|row| self.by_user && !row.on) else {
             return;
         };
-        let armed = self.tasks.get(id).is_some_and(|task| self.later_armed(task));
+        let was = self.tasks.get(id).map_or(Err(None), |task| self.later_armed(task));
         match row.set {
             Set::Agent(name) => {
                 self.untag(id, '@');
@@ -191,7 +191,7 @@ impl Model {
                 self.set_fresh(id, repo.filter(|_| new).map(|repo| Fresh { repo, seed }));
             }
         }
-        self.later_rearm(id, armed, effects);
+        self.later_rearm(id, was, effects);
     }
 
     fn set_fresh(&mut self, id: TaskId, fresh: Option<Fresh>) {
@@ -368,7 +368,7 @@ mod tests {
             pick(&mut m, id, StartPick::Agent, "codex");
             let effects = pick(&mut m, id, StartPick::Worktree, "new worktree");
             assert!(effects.iter().any(|e| matches!(e, Effect::SaveLaterArms { .. })), "{effects:?}");
-            assert!(m.later_armed(m.tasks.get(id).unwrap()));
+            assert_eq!(m.later_armed(m.tasks.get(id).unwrap()), Ok(()));
             (m, id)
         };
         let made = |effects: &[Effect]| effects.iter().any(|e| matches!(e, Effect::AddWorktree { .. }));
@@ -385,7 +385,7 @@ mod tests {
         let (mut m, id) = filed();
         m.tasks.list.iter_mut().find(|t| t.id == id).unwrap().later = Some(crate::later::Later::start_at(5_000, None));
         pick(&mut m, id, StartPick::Agent, "codex");
-        assert!(!m.later_armed(m.tasks.get(id).unwrap()));
+        assert!(m.later_armed(m.tasks.get(id).unwrap()).is_err());
     }
 
     /// An arm of what the task was before is dropped by a pick: picked back, it is still no consent.
@@ -402,7 +402,7 @@ mod tests {
         m.later_arm(&armed);
         of(&mut m, "codex");
         pick(&mut m, id, StartPick::Agent, "claude");
-        assert!(!m.later_armed(m.tasks.get(id).unwrap()));
+        assert!(m.later_armed(m.tasks.get(id).unwrap()).is_err());
     }
 
     fn worktree_asked(effects: &[Effect]) -> Option<String> {
@@ -525,7 +525,7 @@ mod tests {
         let timed = |m: &Model, id| m.tasks.get(id).and_then(|t| t.later.as_ref()?.worktree.clone()).is_some();
         let (mut m, id) = snoozed();
         m.update(Action::TaskUndo);
-        assert!(timed(&m, id) && m.later_armed(m.tasks.get(id).unwrap()), "as it was armed");
+        assert!(timed(&m, id) && m.later_armed(m.tasks.get(id).unwrap()).is_ok(), "as it was armed");
         let (mut m, id) = snoozed();
         pick(&mut m, id, StartPick::Worktree, "this checkout");
         m.update(Action::TaskUndo);

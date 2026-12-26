@@ -367,11 +367,11 @@ mod tests {
         m.update(Action::ComposeSubmit { open: false });
         let task = m.tasks.get(1).unwrap().clone();
         let mut arms = crate::later::Arms::default();
-        arms.arm(task.id, crate::later::Runs::of(&task), 1_000);
+        arms.arm(&task, None, 1_000);
         let changed = |change: &dyn Fn(&mut call::Call)| {
             let mut task = task.clone();
             change(task.board.as_mut().unwrap());
-            arms.changed(task.id, &crate::later::Runs::of(&task), &Default::default()) == Some(None)
+            arms.of(1).is_some_and(|arm| arm.runs == crate::later::Runs::of(&task))
         };
         assert!(changed(&|_| {}));
         assert!(!changed(&|call| call.mode = Some(Permission::Auto)));

@@ -3843,12 +3843,9 @@ const MAKERS: &[Make] = &[
                 efforts: g.effort().into_iter().collect(),
                 instructions: g.rng.coin().then(|| g.text()),
             };
-            let who = g.rng.coin().then(|| crate::later::Who {
-                agents: (0..g.rng.below(3)).map(|_| starts(g)).collect(),
-                handoff: g.rng.coin().then(|| g.text()),
-            });
-            let runs = crate::later::Runs { who, ..crate::later::Runs::of(&task) };
-            crate::later::Arm { task: task.id, at: g.time(), runs }
+            let who =
+                g.rng.coin().then(|| crate::later::Who { agents: (0..g.rng.below(3)).map(|_| starts(g)).collect() });
+            crate::later::Arm { task: task.id, at: g.time(), runs: crate::later::Runs::of(&task), who }
         };
         Action::SetLaterArms { arms: (0..g.rng.below(3)).map(|_| arm(g)).collect() }
     },
@@ -6979,6 +6976,7 @@ impl Run {
         let awaiting = m.awaiting.clone();
         let making_before = m.making.clone();
         let later_before = m.later.arms.clone();
+        let fired_before = m.later.fired.clone();
         let routines_before = (m.routines.arms.clone(), m.routines.paused);
         let (deleting_before, delete_asked) = (m.deleting.clone(), m.confirm.as_ref().and_then(|c| c.delete.clone()));
         let discard_asked = m.confirm.as_ref().and_then(|c| c.discard.as_ref()).map(|d| d.task);
@@ -9542,9 +9540,13 @@ impl Run {
                                 && m.later.started.iter().any(|(of, _)| *of == id)
                         });
                     // Who starts is who was armed: runner, model, effort and instructions (a hash is the words here).
-                    if timed && let agents::Start::New(launch) = start {
-                        let arm = later_before.iter().find(|arm| subject.task() == Some(arm.task));
-                        let armed = arm.and_then(|arm| arm.runs.who.as_ref()?.agents.first());
+                    // Its time's, or one its time fired that waited for its worktree.
+                    if let agents::Start::New(launch) = start
+                        && origin == Origin::System
+                    {
+                        let arm = later_before.iter().find(|arm| timed && subject.task() == Some(arm.task));
+                        let fired = fired_before.iter().find(|(id, _)| subject.task() == Some(*id)).map(|(_, who)| who);
+                        let armed = arm.and_then(|arm| arm.who.as_ref()).or(fired).and_then(|who| who.agents.first());
                         let as_armed = armed.is_none_or(|armed| {
                             let effort = m.models.takes(launch.runner, armed.model.as_deref(), &armed.efforts);
                             let said = launch.instructions.as_deref().unwrap_or_default();

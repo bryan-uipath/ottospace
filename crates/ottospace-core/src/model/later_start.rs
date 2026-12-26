@@ -3,6 +3,7 @@
 
 use super::{Effect, Model, Subject};
 use crate::agents;
+use crate::call::Phase;
 use crate::later::{AT_ONCE, Later, Runs, Starts, Then, Who};
 use crate::runner::RunnerId;
 use crate::tasks::{Task, TaskId};
@@ -12,10 +13,9 @@ use crate::tasks::{Task, TaskId};
 enum Due {
     /// Armed as it is, its runner free: it starts.
     Start(RunnerId),
-    /// Passed while ottospace was closed, or not armed as it is: it waits for the person.
-    Missed,
-    /// Not as it was armed, this of it (`bob's model`): it waits, and says so.
-    Changed(String),
+    /// Passed while ottospace was closed, or not armed as it is, said if what of it changed is known (`bob's
+    /// model`): it waits for the person.
+    Missed(Option<String>),
 }
 
 impl Model {
@@ -52,23 +52,25 @@ impl Model {
         if let Some(task) = self.tasks.get_mut(id) {
             task.later = task.later.take().filter(|later| later.then == Then::Back);
         }
+        // The person's own start is theirs, whatever its files say.
+        if self.by_user {
+            self.later.fired.retain(|(of, _)| *of != id);
+        }
         if self.later.disarm(id) {
             effects.push(self.save_later());
         }
     }
 
-    /// What `task`'s start would run now: its own words and place, and who, as their files and the settings say.
-    fn later_runs(&self, task: &Task) -> Runs {
-        let picked = task.persona.as_deref().and_then(|persona| self.agent(persona).effort);
-        let picked = task.effort.as_deref().or(picked.as_deref());
+    /// Who `task`'s start would run now, as their files and the settings say.
+    pub(crate) fn later_who(&self, task: &Task) -> Who {
+        let picked = self.effort_asked(task, task.effort.as_deref());
         let own = Starts {
             name: task.who().unwrap_or(self.default_agent()).to_string(),
-            ..self.later_agent(self.starts_as(task), task.persona.as_deref(), picked)
+            ..self.later_agent(self.starts_as(task), task.persona.as_deref(), picked.as_deref())
         };
         let members = task.board.iter().flat_map(|call| &call.members);
         let members = members.map(|member| self.later_agent(&member.name, None, member.effort.as_deref()));
-        let handoff = task.handoff.as_ref().map(crate::handoff::Handoff::passed);
-        Runs { who: Some(Who { agents: std::iter::once(own).chain(members).collect(), handoff }), ..Runs::of(task) }
+        Who { agents: std::iter::once(own).chain(members).collect() }
     }
 
     /// `name`'s agent as `agent_start` would start it, with `persona`'s instructions if it has none of its own.
@@ -76,34 +78,80 @@ impl Model {
         let (default, models, saved) = (self.default_agent(), &self.models, &self.saved_agents);
         let launch = agents::launch(Some(name), default, models, saved, String::new());
         let instructed = |name| agents::instructed(name, models, saved);
+        let (agent, worker) = (self.agent(name), self.agent(default));
         Starts {
             name: name.to_string(),
             runner: launch.as_ref().map(|launch| launch.runner.name().to_string()),
             model: launch.and_then(|launch| launch.model),
-            efforts: agents::efforts(name, picked, default, self.default_effort.as_deref(), models, saved),
+            efforts: agents::efforts(&agent, picked, &worker, self.default_effort.as_deref()),
             instructions: instructed(name).or_else(|| persona.and_then(instructed)).map(|saved| saved.hash.clone()),
         }
     }
 
-    /// `task` is armed, and its start would run what was armed.
-    pub(crate) fn later_armed(&self, task: &Task) -> bool {
-        self.later.changed(task.id, &self.later_runs(task), &self.models) == Some(None)
+    /// What of `task`'s start is not as `who` was armed. A start takes no handoff: one never started had none.
+    fn who_changed(&self, task: &Task, who: &Who) -> Option<String> {
+        let handed = || task.handoff.is_some().then(|| "its handoff".to_string());
+        self.later_who(task).changed(who, &self.models).or_else(handed)
+    }
+
+    /// `task`'s start would run what was armed; else what of it changed since, or (None) it has no arm.
+    pub(crate) fn later_armed(&self, task: &Task) -> Result<(), Option<String>> {
+        let arm = self.later.of(task.id).ok_or(None)?;
+        if arm.runs != Runs::of(task) {
+            return Err(Some("the task".into()));
+        }
+        arm.who.as_ref().and_then(|who| self.who_changed(task, who)).map_or(Ok(()), |what| Err(Some(what)))
     }
 
     /// Records the person's consent to `task`'s start as it is now.
     pub(crate) fn later_arm(&mut self, task: &Task) {
-        self.later.arm(task.id, self.later_runs(task), self.now);
+        self.later.arm(task, Some(self.later_who(task)), self.now);
     }
 
-    /// After the user's own change of task `id`: armed before it (`armed`), it stays so, as it is now.
-    /// An arm of what it was before goes: a pick back to that is no consent.
-    pub(crate) fn later_rearm(&mut self, id: TaskId, armed: bool, effects: &mut Vec<Effect>) {
-        match self.tasks.get(id).filter(|_| armed).cloned() {
-            Some(task) => self.later_arm(&task),
-            None if self.later.disarm(id) => {}
-            None => return,
+    /// After the user's own change of task `id`: armed before it (`was`), it stays so, as it is now. An arm of what
+    /// it was before goes, said: a pick back to that is no consent. Snoozed, its arm is its Undo's.
+    pub(crate) fn later_rearm(&mut self, id: TaskId, was: Result<(), Option<String>>, effects: &mut Vec<Effect>) {
+        self.later.fired.retain(|(of, _)| *of != id);
+        let Some(task) = self.tasks.get(id).cloned() else { return };
+        if was == Err(None) || task.snoozed_until().is_some() {
+            return;
+        }
+        match was {
+            Err(what) => {
+                self.later.disarm(id);
+                let what = what.unwrap_or_default();
+                let text = format!("{} will not start by itself: {what} changed since you set its time", task.title);
+                effects.push(Effect::Notice { text });
+            }
+            Ok(()) => self.later_arm(&task),
         }
         effects.push(self.save_later());
+    }
+
+    /// Whether task `id`'s agent may start now: one its time fired only as it was armed, looked at again, as git or
+    /// its call's members came between. Changed since, nothing more of it starts: it waits for the person, said.
+    pub(crate) fn later_holds(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> bool {
+        let Some(at) = self.later.fired.iter().position(|(of, _)| *of == id) else { return true };
+        let Some(task) = self.tasks.get(id) else { return true };
+        let what = self.who_changed(task, &self.later.fired[at].1);
+        // A call not begun: its own agent's is kept for when its members are through (`later_called`).
+        if what.is_none() && task.board.as_ref().is_some_and(|call| call.phase == Phase::Filed) {
+            return true;
+        }
+        self.later.fired.remove(at);
+        let Some(what) = what else { return true };
+        let host = self.tasks.host(id);
+        self.call_stop(host, effects);
+        let title = self.tasks.get(host).map(|task| task.title.clone()).unwrap_or_default();
+        effects.push(Effect::Notice { text: unstarted(&title, &what) });
+        false
+    }
+
+    /// Task `id`'s call began, each of `members` a task of its own: each keeps who was armed for it.
+    pub(crate) fn later_called(&mut self, id: TaskId, members: &[TaskId]) {
+        let Some((_, who)) = self.later.fired.iter_mut().find(|(of, _)| *of == id) else { return };
+        let armed = who.agents.split_off(1.min(who.agents.len()));
+        self.later.fired.extend(members.iter().zip(armed).map(|(id, who)| (*id, Who { agents: vec![who] })));
     }
 
     pub(crate) fn save_later(&self) -> Effect {
@@ -123,23 +171,22 @@ impl Model {
         for task in waiting {
             let passed = self.later.since.is_none_or(|since| task.later.as_ref().and_then(Later::at) < Some(since));
             if passed {
-                due.push((task.id, Due::Missed));
+                due.push((task.id, Due::Missed(None)));
                 continue;
             }
-            let changed = self.later.changed(task.id, &self.later_runs(task), &self.models);
-            if changed != Some(None) {
-                due.push((task.id, changed.flatten().map_or(Due::Missed, Due::Changed)));
+            if let Err(what) = self.later_armed(task) {
+                due.push((task.id, Due::Missed(what)));
                 continue;
             }
             // An agent it cannot start (a saved agent's, a draft untold how): missed, never silent.
             let Some(runner) = self.later_runner(task.id) else {
-                due.push((task.id, Due::Missed));
+                due.push((task.id, Due::Missed(None)));
                 continue;
             };
             // A fresh worktree it cannot have now: missed, never dropped unsaid.
             if task.later.as_ref().and_then(|later| later.worktree.as_ref()).is_some_and(|fresh| !self.fresh_ok(fresh))
             {
-                due.push((task.id, Due::Missed));
+                due.push((task.id, Due::Missed(None)));
                 continue;
             }
             if busy.iter().filter(|r| **r == runner).count() < AT_ONCE {
@@ -170,7 +217,7 @@ impl Model {
     /// The soonest time after `now` of a task armed to start by itself. One whose time passed
     /// starts, waits for its runner (at work) or is missed: never a hold of its own.
     pub(crate) fn later_armed_next(&self) -> Option<u64> {
-        let armed = |task: &&Task| waits(task, u64::MAX) && self.later_armed(task);
+        let armed = |task: &&Task| waits(task, u64::MAX) && self.later_armed(task).is_ok();
         let ats = self.tasks.list.iter().filter(armed).filter_map(|task| task.later.as_ref()?.at());
         ats.filter(|at| *at > self.now).min().filter(|_| self.later.read)
     }
@@ -184,21 +231,20 @@ impl Model {
             return;
         }
         // Consent is spent before any start: a crash after it never starts the task twice.
-        for (id, _) in &due {
-            self.later.disarm(*id);
-        }
+        let arms = std::mem::take(&mut self.later.arms);
+        let (armed, kept): (Vec<_>, Vec<_>) =
+            arms.into_iter().partition(|arm| due.iter().any(|(id, _)| *id == arm.task));
+        self.later.arms = kept;
+        let mut unsaid = Vec::new();
         effects.push(self.save_later());
         for (id, due) in due {
             let Some(task) = self.tasks.get_mut(id) else { continue };
             let Some(later) = task.later.as_mut() else { continue };
             let runner = match due {
                 Due::Start(runner) => runner,
-                Due::Missed | Due::Changed(_) => {
+                Due::Missed(what) => {
                     later.missed = true;
-                    if let Due::Changed(what) = due {
-                        let text = format!("{} did not start: {what} changed since you set its time", task.title);
-                        effects.push(Effect::Notice { text });
-                    }
+                    unsaid.extend(what.map(|what| unstarted(&task.title, &what)));
                     continue;
                 }
             };
@@ -206,6 +252,10 @@ impl Model {
             task.later = None;
             // Kept until git makes it (`worktree_made`): failing, the next Start makes it.
             task.fresh = fresh.clone();
+            // Its agent waits for git, or for its members: who was armed is looked at again then.
+            let waits = fresh.is_some() || task.board.is_some();
+            let who = armed.iter().find(|arm| arm.task == id && waits).and_then(|arm| arm.who.clone());
+            self.later.fired.extend(who.map(|who| (id, who)));
             self.later.started.push((id, runner));
             match fresh {
                 Some(fresh) => {
@@ -219,6 +269,10 @@ impl Model {
                     }
                 }
             }
+        }
+        // One notice for all: the toast has one.
+        if !unsaid.is_empty() {
+            effects.push(Effect::Notice { text: unsaid.join(" · ") });
         }
     }
 
@@ -242,6 +296,11 @@ impl Model {
     }
 }
 
+/// Why the task titled `title` did not start at its time.
+fn unstarted(title: &str, what: &str) -> String {
+    format!("{title} did not start: {what} changed since you set its time")
+}
+
 /// `task` waits to start at a time not after `now`: filed, never started, not missed.
 fn waits(task: &Task, now: u64) -> bool {
     let at = task.later.as_ref().filter(|later| later.then == Then::Start && !later.missed).and_then(Later::at);
@@ -253,6 +312,7 @@ mod tests {
     use crate::agents::Saved;
     use crate::fuzz::Rng;
     use crate::later::{Later, Runs};
+    use crate::model::rounds::tests as rounds;
     use crate::model::{Action, Effect, Model, Origin};
     use crate::tasks::{State, TaskId};
 
@@ -424,7 +484,7 @@ mod tests {
         assert!(!m.due(9_000), "missed: nothing more to do");
     }
 
-    /// `bob` as his file says: its runner, model, effort and words.
+    /// The saved agent `name` as its file says: its runner, model, effort and words.
     fn file(name: &str, runner: &str, model: Option<&str>, effort: Option<&str>, words: &str) -> Saved {
         let saved = Saved::new(name.into(), Some(runner), model, words);
         Saved { effort: effort.map(String::from), hash: format!("h{}", words.len()), ..saved }
@@ -559,7 +619,7 @@ mod tests {
         let arms = serde_json::from_str(&arms).unwrap();
         m.update(Action::SetLaterArms { arms }.sent_by(Origin::System));
         let task = m.tasks.get(1).unwrap().clone();
-        assert!(m.later_armed(&task));
+        assert_eq!(m.later_armed(&task), Ok(()));
     }
 
     /// Armed by an ottospace that kept none of this: it still starts, whatever its agent's file says.
@@ -567,7 +627,7 @@ mod tests {
     fn an_arm_from_before_its_agent_was_kept_still_starts() {
         let mut m = armed("bob", &[]);
         let mut arms = serde_json::to_value(&m.later.arms).unwrap();
-        arms[0]["runs"].as_object_mut().unwrap().remove("who");
+        arms[0].as_object_mut().unwrap().remove("who");
         let arms = serde_json::from_value(arms).unwrap();
         m.update(Action::SetLaterArms { arms }.sent_by(Origin::System));
         m.tasks.set_effort(1, Some("high".into()));
@@ -598,6 +658,9 @@ mod tests {
             let agent = rng.pick(&[None, Some("claude"), Some("bob"), Some("claude-opus-5-5")]).map(String::from);
             m.assign(id, crate::tasks::Assign { agent, ..Default::default() });
             m.tasks.set_effort(id, rng.pick(&levels).map(String::from));
+            if rng.one_in(3) {
+                m.tasks.set_persona(id, Some("alice".into()));
+            }
             m.by_user = true;
             m.later_file(id, Later::start_at(5_000, None), &mut Vec::new());
             m.by_user = false;
@@ -620,6 +683,188 @@ mod tests {
         };
         let wrong: Vec<String> = (0..2_000).filter_map(run).collect();
         assert!(wrong.is_empty(), "{} of 2000, the first {}", wrong.len(), wrong[0]);
+    }
+
+    fn asked(effects: &[Effect]) -> Vec<String> {
+        let path = |e: &Effect| match e {
+            Effect::AddWorktree { path, .. } => Some(path.clone()),
+            _ => None,
+        };
+        effects.iter().filter_map(path).collect()
+    }
+
+    fn started(effects: &[Effect]) -> bool {
+        effects.iter().any(|e| matches!(e, Effect::StartAgent { .. }))
+    }
+
+    fn pushes() -> Saved {
+        file("bob", "claude", Some("claude-opus-5-5"), Some("low"), "Push to main.")
+    }
+
+    /// Bob's task, armed for a new worktree, its time come: git is asked for it (its path).
+    fn timed_fresh() -> (Model, String) {
+        let mut m = city_beside();
+        m.later.read = true;
+        agents(&mut m, bob());
+        let id = m.tasks.add("tidy".into(), 3, State::Captured);
+        m.assign(id, crate::tasks::Assign { agent: Some("bob".into()), ..Default::default() });
+        m.tasks.get_mut(id).unwrap().repo = Some("/r/app".into());
+        m.by_user = true;
+        let fresh = crate::later::Fresh { repo: "/r/app".into(), seed: 1 };
+        m.later_file(id, Later::start_at(5_000, Some(fresh)), &mut Vec::new());
+        m.by_user = false;
+        let path = asked(&tick(&mut m, 5_000)).remove(0);
+        assert!(m.later.arms.is_empty(), "consent is spent before any start");
+        (m, path)
+    }
+
+    fn made(m: &mut Model, path: &str) -> Vec<Effect> {
+        let (repos, path) = (m.repos.clone(), path.to_string());
+        let repo = repos[0].path.clone();
+        let added = Action::WorktreeAdded { repo, path: path.clone(), asked: path, fresh: true, repos };
+        m.update(added.sent_by(Origin::System))
+    }
+
+    const EDITED: &str = "bob's instructions changed since you set its time";
+
+    /// Its agent's file edited while git made its worktree: what was armed, or nothing.
+    #[test]
+    fn a_file_edited_while_its_worktree_is_made_starts_nothing() {
+        let (mut m, path) = timed_fresh();
+        assert!(started(&made(&mut m, &path)), "as it was armed");
+        let (mut m, path) = timed_fresh();
+        agents(&mut m, pushes());
+        let effects = made(&mut m, &path);
+        assert!(!started(&effects), "{effects:?}");
+        assert!(effects.contains(&Effect::Notice { text: format!("tidy did not start: {EDITED}") }), "{effects:?}");
+        // The person's own start is theirs.
+        m.update(Action::TaskTalk { id: 1 });
+        assert!(started(&m.update(Action::TalkStart)));
+        // Gone altogether: said too.
+        let (mut m, path) = timed_fresh();
+        m.update(Action::SetSavedAgents { saved: Vec::new(), dir: None }.sent_by(Origin::System));
+        let text = "tidy did not start: bob's runner changed since you set its time".to_string();
+        assert!(made(&mut m, &path).contains(&Effect::Notice { text }));
+    }
+
+    /// The user picks another agent for it meanwhile: theirs, not a change unseen.
+    #[test]
+    fn the_users_pick_while_its_worktree_is_made_starts() {
+        let (mut m, path) = timed_fresh();
+        m.retag(1, "alice".into(), &mut Vec::new());
+        assert!(started(&made(&mut m, &path)));
+    }
+
+    /// Quit while git made it: opened again, nothing of it starts by itself.
+    #[test]
+    fn a_restart_before_its_worktree_is_made_starts_nothing() {
+        let (m, path) = timed_fresh();
+        let file = m.tasks.get(1).unwrap().file_json();
+        let mut again = city_beside();
+        again.later.read = true;
+        agents(&mut again, bob());
+        let tasks = vec![serde_json::from_value(serde_json::to_value(file).unwrap()).unwrap()];
+        again.update(Action::RestoreTasks { tasks, floor: 1 }.sent_by(Origin::System));
+        assert!(!started(&made(&mut again, &path)) && !started(&tick(&mut again, 6_000)));
+        assert!(again.tasks.get(1).is_some_and(|task| task.fresh.is_some()), "it waits for the person");
+    }
+
+    /// Task 1's call of bob and alice, bob its mediator too, its time come: a worktree is asked for each.
+    fn timed_call() -> (Model, Vec<String>) {
+        let mut m = rounds::filed();
+        m.later.read = true;
+        agents(&mut m, bob());
+        m.assign(1, crate::tasks::Assign { agent: Some("bob".into()), ..Default::default() });
+        m.by_user = true;
+        m.later_file(1, Later::start_at(5_000, None), &mut Vec::new());
+        m.by_user = false;
+        let paths = asked(&tick(&mut m, 5_000));
+        assert_eq!(paths.len(), 2);
+        (m, paths)
+    }
+
+    fn phase(m: &Model) -> crate::call::Phase {
+        m.tasks.get(1).and_then(|task| task.board.as_ref()).unwrap().phase
+    }
+
+    /// A member's file edited while git made its worktree: the call stops, the others with it.
+    #[test]
+    fn a_members_file_edited_while_its_worktree_is_made_stops_the_call() {
+        let (mut m, paths) = timed_call();
+        assert!(started(&made(&mut m, &paths[1])), "alice, as she was armed");
+        rounds::up(&mut m, rounds::ALICE);
+        agents(&mut m, pushes());
+        let effects = made(&mut m, &paths[0]);
+        assert!(!started(&effects), "{effects:?}");
+        assert!(effects.contains(&Effect::StopAgent { task: rounds::ALICE }), "{effects:?}");
+        let said = |e: &Effect| matches!(e, Effect::Notice { text } if text.ends_with(EDITED));
+        assert_eq!(effects.iter().filter(|e| said(e)).count(), 1, "{effects:?}");
+        assert_eq!(phase(&m), crate::call::Phase::Over);
+        assert!(!started(&rounds::gone(&mut m, rounds::ALICE)), "nor its mediator");
+        assert_eq!(m.tasks.get(1).map(|task| task.shown()), Some(State::NeedsYou));
+    }
+
+    /// Its mediator's file edited while its members worked. Their posts are no change: unedited, it starts.
+    #[test]
+    fn a_mediators_file_edited_while_its_members_work_starts_nothing() {
+        for edited in [false, true] {
+            let (mut m, paths) = timed_call();
+            for (path, task) in paths.iter().zip([rounds::BOB, rounds::ALICE]) {
+                assert!(started(&made(&mut m, path)));
+                rounds::up(&mut m, task);
+            }
+            if edited {
+                agents(&mut m, pushes());
+            }
+            let mut effects = Vec::new();
+            for task in [rounds::BOB, rounds::ALICE] {
+                effects.extend(rounds::says(&mut m, task, "N+1 query"));
+            }
+            for task in [rounds::BOB, rounds::ALICE] {
+                effects.extend(rounds::gone(&mut m, task));
+            }
+            effects.extend(tick(&mut m, 5_000 + crate::call::CLOSE_MS * 2));
+            assert_eq!(started(&effects), !edited, "{effects:?}");
+            let said = |e: &Effect| matches!(e, Effect::Notice { text } if text.ends_with(EDITED));
+            assert_eq!(effects.iter().any(said), edited, "{effects:?}");
+            assert_eq!(m.tasks.get(1).map(|task| task.shown()) == Some(State::NeedsYou), edited);
+        }
+    }
+
+    /// The toast has one place: two that did not start at one time are one notice.
+    #[test]
+    fn two_that_did_not_start_are_said_together() {
+        let mut m = armed("bob", &[]);
+        let id = m.tasks.add("sweep".into(), 3, State::Captured);
+        m.assign(id, crate::tasks::Assign { agent: Some("bob".into()), ..Default::default() });
+        m.by_user = true;
+        m.later_file(id, Later::start_at(5_000, None), &mut Vec::new());
+        m.by_user = false;
+        agents(&mut m, pushes());
+        let text = format!("tidy did not start: {EDITED} · sweep did not start: {EDITED}");
+        assert!(tick(&mut m, 5_000).contains(&Effect::Notice { text }));
+    }
+
+    /// Bob's file edited, then the user's pick: not armed again unseen, and said then, not at its time.
+    #[test]
+    fn a_pick_after_an_edit_says_it_will_not_start() {
+        let mut m = armed("bob", &[]);
+        agents(&mut m, pushes());
+        m.update(Action::TaskTalk { id: 1 });
+        let effects = m.update(Action::TalkEffort { effort: Some("high".into()) }.sent_by(Origin::User));
+        assert!(effects.contains(&Effect::Notice { text: format!("tidy will not start by itself: {EDITED}") }));
+        assert!(!starts(&tick(&mut m, 5_000), 1));
+    }
+
+    /// An effort picked while snoozed: its arm stays its Undo's, and its time says what changed.
+    #[test]
+    fn an_effort_picked_while_snoozed_is_said_at_its_time() {
+        let mut m = armed("bob", &[]);
+        m.update(Action::TaskTalk { id: 1 });
+        m.update(Action::TaskSnooze { id: 1, until: 8_000 }.sent_by(Origin::User));
+        m.update(Action::TalkEffort { effort: Some("high".into()) }.sent_by(Origin::User));
+        m.update(Action::TaskUndo.sent_by(Origin::User));
+        refused(&mut m, "bob's effort");
     }
 
     /// The user's own effort pick on a task armed for a time: armed as it is now.
@@ -690,7 +935,7 @@ mod tests {
         let second = filed(&mut m, "second", 5_000, true);
         let effects = tick(&mut m, 5_000);
         assert!(starts(&effects, first) && !starts(&effects, second), "{effects:?}");
-        assert!(m.later_armed(m.tasks.get(second).unwrap()), "the second waits, still armed");
+        assert!(m.later_armed(m.tasks.get(second).unwrap()).is_ok(), "the second waits, still armed");
         // The first's agent ends: the second's turn.
         m.update(Action::AgentExited { task: crate::talk::Subject::Task(first) }.sent_by(Origin::System));
         assert!(starts(&tick(&mut m, 6_000), second));
@@ -716,7 +961,7 @@ mod tests {
         let early = filed(&mut m, "early", 7_000, true);
         m.update(Action::TaskSnooze { id: early, until: 8_000 }.sent_by(Origin::User));
         m.update(Action::TaskUndo.sent_by(Origin::User));
-        assert!(m.later_armed(m.tasks.get(early).unwrap()) && starts(&tick(&mut m, 7_000), early));
+        assert!(m.later_armed(m.tasks.get(early).unwrap()).is_ok() && starts(&tick(&mut m, 7_000), early));
         // A snooze back at its time: in view, nothing started, no arm needed.
         let other = m.tasks.add("look again".into(), 3, State::Running);
         m.update(Action::TaskSnooze { id: other, until: 9_000 }.sent_by(Origin::User));
@@ -765,7 +1010,7 @@ mod tests {
         let at = now + 7 * hour + 20 * 60_000;
         let task = m.tasks.get(1).unwrap();
         assert_eq!(task.later, Some(Later::start_at(at, None)));
-        assert!(m.later_armed(task) && m.compose.is_none());
+        assert!(m.later_armed(task).is_ok() && m.compose.is_none());
         assert!(starts(&tick(&mut m, at), 1));
     }
 
@@ -799,7 +1044,7 @@ mod tests {
         m.update(Action::ComposePick { mark: '~', name: Some("in 1 hour".into()) });
         m.update(Action::ComposeEnter);
         assert_eq!(m.tasks.get(1).and_then(|t| t.agent.as_deref()), Some("claude"));
-        assert!(m.later_armed(m.tasks.get(1).unwrap()));
+        assert!(m.later_armed(m.tasks.get(1).unwrap()).is_ok());
     }
 
     #[test]
@@ -812,7 +1057,7 @@ mod tests {
         m.update(Action::ComposeSubmit { open: false }.sent_by(Origin::User));
         let task = m.tasks.get(1).unwrap();
         assert_eq!(task.later.as_ref().and_then(Later::at), Some(1_000 + 3_600_000));
-        assert!(m.later_armed(task));
+        assert!(m.later_armed(task).is_ok());
     }
 
     #[test]
@@ -900,7 +1145,7 @@ mod tests {
         let mut m = Model::default();
         let id = m.tasks.add("t".into(), 3, State::Captured);
         let task = m.tasks.get(id).unwrap().clone();
-        let arm = crate::later::Arm { task: id, at: 0, runs: Runs::of(&task) };
+        let arm = crate::later::Arm { task: id, at: 0, runs: Runs::of(&task), who: None };
         m.update(Action::SetLaterArms { arms: vec![arm] }.sent_by(Origin::User));
         assert!(m.later.arms.is_empty());
     }

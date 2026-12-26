@@ -219,26 +219,23 @@ pub fn effort(
     models: &Models,
     saved: &[Saved],
 ) -> Option<String> {
-    let agent = resolve(name, models, saved);
+    let (agent, worker) = (resolve(name, models, saved), resolve(default, models, saved));
     let runner = agent.runner?;
-    let worker = resolve(default, models, saved);
+    let efforts = efforts(&agent, picked, &worker, default_effort);
     // As it starts: a bare runner on the worker's model (`launch`).
     let model = agent.model.or(worker.model.filter(|_| worker.runner == Some(runner)));
-    models.takes(runner, model.as_deref(), &efforts(name, picked, default, default_effort, models, saved))
+    models.takes(runner, model.as_deref(), &efforts)
 }
 
-/// The levels asked of a task's agent `name`, first to last: the task's own pick (`picked`), its
-/// saved agent's `effort:`, the worker's (`default_effort`) where it starts the worker's runner.
+/// The levels asked of a task's `agent`, first to last: the task's own pick (`picked`), its saved
+/// agent's `effort:`, the worker's (`default_effort`) where it starts the worker's runner.
 pub(crate) fn efforts(
-    name: &str,
+    agent: &Agent,
     picked: Option<&str>,
-    default: &str,
+    worker: &Agent,
     default_effort: Option<&str>,
-    models: &Models,
-    saved: &[Saved],
 ) -> Vec<String> {
-    let agent = resolve(name, models, saved);
-    let worker_effort = default_effort.filter(|_| resolve(default, models, saved).runner == agent.runner);
+    let worker_effort = default_effort.filter(|_| worker.runner == agent.runner);
     [picked, agent.effort.as_deref(), worker_effort].into_iter().flatten().map(String::from).collect()
 }
 

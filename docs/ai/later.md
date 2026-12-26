@@ -8,11 +8,14 @@ the `later` flag (retired 2026-12-20: stable):
 - 1a (#978): snoozed tasks wait under one Later heading, each saying when it is back.
 - 1b: a task filed for a time starts then (`crate::later`, `model/later_start.rs`): `Task::later`
   holds `When::At` and `Then::Start` (and the box's worktree choice); the arm is a copy of what
-  will run (`later::Runs`), compared whole, in `<home>/later.json`: a task file alone, or one
-  changed since, starts nothing. Who starts is in it too (`later::Who`), the task's agent and its
-  call's: runner, model, effort and a SHA-256 of a saved agent's instructions, never their words;
-  and its handoff. Something changed since says what in a notice (`tidy did not start: bob's
-  instructions changed since you set its time`). An arm from before `Who` was kept holds without it. A time passed while ottospace was closed, or unarmed, is
+  will run (`later::Runs`), in `<home>/later.json`: a task file alone, or one changed since, starts
+  nothing. Beside it, who starts (`later::Who`), the task's agent and its call's: runner, model,
+  the effort asked for and a SHA-256 of a saved agent's instructions, never their words. Changed
+  since, it does not start, and a notice says what (`tidy did not start: bob's instructions changed
+  since you set its time`). Looked at again as an agent starts later than its time (its worktree
+  made, its call's members through): changed by then, nothing more of it starts, a call at work
+  stops. A handoff on a task never started is a change too. An arm from before `Who` holds without
+  it. Not in it: the agent's own memory, which it writes itself. A time passed while ottospace was closed, or unarmed, is
   `missed` and waits for the person. Nothing files a time yet: the clock in the new-task box is
   slice 2.
 - 1c: a row's timed snooze is a Later too: `When::At` and `Then::Back` (back in view; nothing
@@ -91,7 +94,7 @@ In the core: `Task::later: Option<Later { when: When, then: Then }>`.
 - **Consent to start or resume unattended is not in the task file.** A task file is data anyone
   with the folder can write; an agent could write one that starts itself. As routines' arms
   (`routines.md`), the person's act (`Origin::User`) records an arm beside the tasks: the task id
-  and what will run (title, body, place, skills, attachments, handoff, and each agent's runner, model,
+  and what will run (title, body, place, skills, attachments, and each agent's runner, model,
   effort and instructions' hash). A When whose arm is missing or does
   not match only comes back into view; it starts nothing.
 

@@ -154,6 +154,7 @@ impl Model {
             let making = Making { from: Some(from), tail, ..Making::new(task, repo, root, branch, seed) };
             self.make_worktree(making, effects);
         }
+        self.later_called(id, &call.members.iter().filter_map(|member| member.task).collect::<Vec<_>>());
         self.views.retain(|(of, _)| *of != Subject::Task(id));
         self.views.push((Subject::Task(id), View::Native));
         if let Some(task) = self.tasks.get_mut(id) {
@@ -434,6 +435,9 @@ impl Model {
             return;
         }
         self.finish.cleaned.retain(|of| *of != id);
+        if !self.later_holds(id, effects) {
+            return;
+        }
         if let Some(call) = self.board(id) {
             call.phase = Phase::Answer;
         }
