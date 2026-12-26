@@ -3,7 +3,7 @@
 //! sliver until the pointer calls it: nothing is resized as it slides. In a test run the window
 //! draws it: no panel opens on the user's screen, and ottospace's window is never moved.
 
-mod links;
+pub(crate) mod links;
 mod panel;
 mod places;
 mod review;

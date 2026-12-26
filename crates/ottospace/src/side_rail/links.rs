@@ -8,27 +8,34 @@ use std::time::Instant;
 
 use gpui::{AnyElement, Context, UniformListScrollHandle, Window, div, prelude::*, px, svg, uniform_list};
 use ottospace_core::model::rail_review::Step;
-use ottospace_core::model::rail_uses::{CALLERS, LinkLine, Links, Of, Show, USES};
+use ottospace_core::model::rail_uses::{CALLERS, End, LinkLine, Links, Of, Show, USES};
 use ottospace_core::model::side_rail::Act;
 use ottospace_core::review::{Patch, Row};
+use ottospace_core::uses::What;
 use ottospace_core::{Action, Origin, theme};
 
 use crate::look::rgb;
+use crate::review_pane::file_name;
 use crate::scrollbar::{Bars, Fade};
 use crate::ui::{self, dialog};
-use crate::uses::Kept;
+use crate::uses::{self, Kept};
 use crate::{Workspace, cut_text};
 
 const ROW: f32 = 26.;
 /// The functions a file's change is in shown over it, at most.
 const FUNCTIONS: usize = 24;
 
-/// What is being found.
+/// One at a time, off the main thread: the next begins once it ends.
+struct Finding {
+    of: Of,
+    change: u64,
+    found: Receiver<Option<Links>>,
+    since: Instant,
+}
+
 #[derive(Default)]
 pub(super) struct Asked {
-    of: Option<(Of, u64)>,
-    found: Option<Receiver<Option<Links>>>,
-    since: Option<Instant>,
+    now: Option<Finding>,
     /// The checkout's files, each parsed once.
     kept: Arc<Mutex<Kept>>,
     list: UniformListScrollHandle,
@@ -39,67 +46,56 @@ pub(super) struct Asked {
 fn changed(patch: &Patch) -> Vec<(String, u32)> {
     let outline = &patch.outline[0];
     let parts = (0..outline.len()).filter_map(|at| outline.get(at));
-    let function = |kind: &str| matches!(kind, "fn" | "function" | "method" | "constructor");
     let line = |row: u32| match patch.rows.get(row as usize)? {
         Row::Line { new, .. } => new.map(|n| n.saturating_sub(1)),
         Row::Hunk { .. } => None,
     };
-    let changed = parts.filter(|part| function(part.kind) && part.changed != [0, 0]);
+    let changed = parts.filter(|part| uses::what(part.kind) == Some(What::Function) && part.changed != [0, 0]);
     changed.filter_map(|part| Some((part.name.clone(), line(part.at)?))).collect()
 }
 
-fn hue(uses: bool) -> gpui::Rgba {
+pub(crate) fn hue(uses: bool) -> gpui::Rgba {
     rgb(crate::look::by_day(if uses { USES } else { CALLERS }))
-}
-
-fn file_name(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
 }
 
 impl Workspace {
     /// Each tick: who calls the picked function, found off the main thread, again once the change moved.
     pub(super) fn rail_links_tick(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let ask = self.model.rail_links_asked();
-        let asked = &mut self.side_rail.links;
-        if ask.is_none() {
-            (asked.of, asked.found) = (None, None);
-            return;
-        }
-        if asked.of != ask {
-            let Some((of, _)) = ask.clone() else { return };
-            let (send, found) = channel();
-            let (roots, kept) = (self.model.checkout_roots(), asked.kept.clone());
-            std::thread::spawn(move || {
-                let _ = send.send(crate::uses::linked(&of, &roots, &kept));
-                ottospace_mac::wake::post();
-            });
-            (asked.of, asked.found, asked.since) = (ask, Some(found), Some(Instant::now()));
-            asked.list = Default::default();
-            cx.notify();
-            return;
-        }
-        let links = match asked.found.as_ref().map(Receiver::try_recv) {
-            Some(Ok(links)) => links,
-            // Its thread failed: as not found, never asked for ever.
-            Some(Err(TryRecvError::Disconnected)) => None,
-            _ => return,
-        };
-        asked.found = None;
-        let Some((of, change)) = asked.of.take() else { return };
-        if let Some(since) = asked.since.take() {
+        if let Some(now) = &self.side_rail.links.now {
+            let links = match now.found.try_recv() {
+                Ok(links) => links,
+                Err(TryRecvError::Empty) => return,
+                // Its thread failed: as not found, never asked for ever.
+                Err(TryRecvError::Disconnected) => None,
+            };
+            let Some(Finding { of, change, since, .. }) = self.side_rail.links.now.take() else { return };
             let count = links.as_ref().map_or(0, |links| links.callers.len() + links.uses.len());
             let ms = since.elapsed().as_millis() as u64;
             crate::event_log::event("rail_links", serde_json::json!({ "ms": ms, "links": count }));
+            // Another picked meanwhile: the model takes it not.
+            self.dispatch(Action::SideRail(Act::Linked { of, change, links }), Origin::System, window, cx);
+            cx.notify();
         }
-        self.dispatch(Action::SideRail(Act::Linked { of, change, links }), Origin::System, window, cx);
-        cx.notify();
+        let Some((of, change)) = self.model.rail_links_asked() else { return };
+        let asked = &mut self.side_rail.links;
+        // Found again as the change moves, the list stays where it is.
+        if self.model.rail_function().is_some_and(|picked| picked.links.is_none()) {
+            asked.list = Default::default();
+        }
+        let (send, found) = channel();
+        let (picked, roots, kept) = (of.clone(), self.model.checkout_roots(), asked.kept.clone());
+        std::thread::spawn(move || {
+            let _ = send.send(uses::linked(&picked, &roots, &kept));
+            ottospace_mac::wake::post();
+        });
+        asked.now = Some(Finding { of, change, found, since: Instant::now() });
     }
 
     /// The functions the open diff changes, over it: a click picks one, again lets it go.
     pub(super) fn rail_functions_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let (patch, _) = self.side_rail.diff.rows.as_ref()?;
         let functions = changed(patch);
-        if functions.is_empty() {
+        if functions.is_empty() || !self.model.rail_diff().is_some_and(|(path, _)| uses::reads(path)) {
             return None;
         }
         let picked = self.model.rail_function().map(|picked| (picked.of.name.clone(), picked.of.line));
@@ -132,10 +128,11 @@ impl Workspace {
     pub(super) fn rail_links_view(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let picked = self.model.rail_function()?;
         let (name, at) = (picked.of.name.clone(), format!("{}:{}", file_name(&picked.of.path), picked.of.line + 1));
-        let (missed, links) = (picked.missed, picked.links.clone().map(Rc::new));
+        let (missed, links) = (picked.missed, picked.links.is_some());
         let show = self.model.rail_links_shown();
-        let sure = |ends: &[ottospace_core::model::rail_uses::End]| ends.iter().filter(|e| e.sure && !e.test).count();
-        let [callers, uses] = links.as_ref().map_or([None; 2], |l| [Some(sure(&l.callers)), Some(sure(&l.uses))]);
+        let sure = |ends: &[End]| ends.iter().filter(|end| end.listed()).count();
+        let counts = picked.links.as_ref().map(|links| [sure(&links.callers), sure(&links.uses)]);
+        let [callers, uses] = counts.map_or([None; 2], |counts| counts.map(Some));
         let close = div().id("side-rail-function-close").flex_none().size(px(22.)).rounded(px(5.));
         let close = close.flex().items_center().justify_center().cursor_pointer().hover(|s| s.bg(rgb(theme::BORDER)));
         let close = close
@@ -165,13 +162,13 @@ impl Workspace {
             div().px_3().py_2().text_sm().text_color(rgb(theme::MUTED)).child(says).into_any_element()
         };
         let body = match links {
-            None if missed => said("Not found in this checkout's files as they are now"),
-            None => said("Finding who calls it…"),
-            Some(links) => {
+            false if missed => said("Not found in this checkout's files as they are now"),
+            false => said("Finding who calls it…"),
+            true => {
                 let lines: Rc<[LinkLine]> = self.model.rail_link_lines().into();
                 let count = lines.len();
                 let rows = move |range: std::ops::Range<usize>, _: &mut Window, _: &mut gpui::App| {
-                    range.map(|at| link_row(&lines[at], &links)).collect::<Vec<_>>()
+                    range.map(|at| link_row(&lines[at])).collect::<Vec<_>>()
                 };
                 let asked = &mut self.side_rail.links;
                 let list = uniform_list("side-rail-links", count, rows).track_scroll(asked.list.clone()).size_full();
@@ -186,7 +183,7 @@ impl Workspace {
 }
 
 /// `● rail_step ×2   review.rs:61`: the dot full where the change leaves its file alone.
-fn link_row(line: &LinkLine, links: &Links) -> AnyElement {
+fn link_row(line: &LinkLine) -> AnyElement {
     let row = div().h(px(ROW)).w_full().px_3().flex().items_center().gap_2().text_xs();
     match line {
         LinkLine::Head { uses, count } => {
@@ -199,9 +196,7 @@ fn link_row(line: &LinkLine, links: &Links) -> AnyElement {
             };
             row.font_weight(gpui::FontWeight::SEMIBOLD).text_color(hue(*uses)).child(says).into_any_element()
         }
-        LinkLine::End { uses, at, touched } => {
-            let ends = if *uses { &links.uses } else { &links.callers };
-            let Some(end) = ends.get(*at) else { return row.into_any_element() };
+        LinkLine::End { uses, end, touched } => {
             let dot = div().flex_none().size(px(8.)).rounded_full().border_1().border_color(hue(*uses));
             let dot = if *touched { dot } else { dot.bg(hue(*uses)) };
             let name = end.name.clone().unwrap_or_else(|| "top level".into());
@@ -217,7 +212,7 @@ fn link_row(line: &LinkLine, links: &Links) -> AnyElement {
                 )))
                 .into_any_element()
         }
-        LinkLine::Rest { tests, perhaps, .. } => {
+        LinkLine::Rest { tests, perhaps } => {
             let tests = (*tests > 0).then(|| format!("{tests} in tests"));
             let perhaps = (*perhaps > 0).then(|| format!("{perhaps} perhaps, by name alone"));
             let says = tests.into_iter().chain(perhaps).collect::<Vec<_>>().join(" · ");

@@ -549,7 +549,7 @@ mod tests {
     /// A function picked in the open diff has its arcs, over the whole city too, until another file is opened.
     #[test]
     fn a_function_picked_shows_who_calls_it_and_what_it_uses() {
-        use crate::model::rail_uses::{End, Links, Show};
+        use crate::model::rail_uses::{End, Links, Of, Show};
         let mut m = reading();
         let pick = |m: &mut Model, name: &str| step(m, Step::Function { of: Some((name.into(), 4)) });
         pick(&mut m, "go");
@@ -559,21 +559,30 @@ mod tests {
         let (of, change) = m.rail_links_asked().unwrap();
         assert_eq!((of.path.as_str(), of.name.as_str(), of.line), ("z.md", "go", 4));
         let end = |path: &str| End { path: path.into(), name: None, line: 0, times: 1, sure: true, test: false };
-        let links = Links { callers: vec![end("crates/a.rs"), end("crates/b.rs")], uses: vec![end("y.rs")] };
+        let test = End { test: true, ..end("a/t.rs") };
+        let callers = vec![test, end("crates/a.rs"), end("crates/b.rs")];
+        let links = Links { owner: "Rail".into(), line: 6, callers, uses: vec![end("y.rs")] };
         let linked = |m: &mut Model, of, change, links| {
             m.update(Action::SideRail(Act::Linked { of, change, links }).sent_by(Origin::System));
         };
-        // Of another change: not taken.
-        linked(&mut m, of.clone(), change ^ 1, Some(links.clone()));
+        // Another's: not taken. Of a change that moved since: shown, and asked again as what it was found to be.
+        linked(&mut m, Of { name: "other".into(), ..of.clone() }, change, Some(links.clone()));
         assert!(m.rail_arcs(9).is_empty());
+        linked(&mut m, of, change ^ 1, Some(links.clone()));
+        assert_eq!(m.rail_arcs(9).len(), 2);
+        let (of, _) = m.rail_links_asked().unwrap();
+        assert_eq!((of.owner.as_deref(), of.line), (Some("Rail"), 6));
         linked(&mut m, of.clone(), change, Some(links.clone()));
         assert_eq!(m.rail_links_asked(), None);
         let arcs = |m: &Model| m.rail_arcs(9).into_iter().map(|arc| (arc.path, arc.uses)).collect::<Vec<_>>();
         let (callers, uses) = (("crates".to_string(), false), ("y.rs".to_string(), true));
         assert_eq!(arcs(&m), [callers.clone(), uses.clone()]);
         use crate::model::rail_uses::LinkLine as L;
-        let (head, one) = (|uses, count| L::Head { uses, count }, |uses, at| L::End { uses, at, touched: false });
-        assert_eq!(m.rail_link_lines(), [head(false, 2), one(false, 0), one(false, 1), head(true, 1), one(true, 0)]);
+        let (head, one) =
+            (|uses, count| L::Head { uses, count }, |uses, path| L::End { uses, end: end(path), touched: false });
+        let callers_listed = [head(false, 2), one(false, "crates/a.rs"), one(false, "crates/b.rs")];
+        let rest = [L::Rest { tests: 1, perhaps: 0 }, head(true, 1), one(true, "y.rs")];
+        assert_eq!(m.rail_link_lines(), [&callers_listed[..], &rest].concat());
         step(&mut m, Step::Links { show: Show::Callers });
         assert_eq!(arcs(&m), [callers]);
         step(&mut m, Step::Links { show: Show::Uses });

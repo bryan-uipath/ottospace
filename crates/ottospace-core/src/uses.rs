@@ -18,6 +18,8 @@ pub struct Def {
     /// The type or inline module it is in; and the trait it is for.
     pub owner: Option<String>,
     pub of_trait: Option<String>,
+    /// `owner` is a module: its functions are free ones there.
+    pub in_mod: bool,
     /// Its first and last line, from 0.
     pub lines: [u32; 2],
     /// Other files may name it.
@@ -79,148 +81,26 @@ pub struct Link {
 }
 
 /// Methods the languages' own types have: one of the checkout's by that name is only perhaps meant.
-const COMMON: &[&str] = &[
-    "add",
-    "all",
-    "any",
-    "append",
-    "apply",
-    "as_bytes",
-    "as_deref",
-    "as_mut",
-    "as_ref",
-    "as_slice",
-    "as_str",
-    "borrow",
-    "build",
-    "bytes",
-    "call",
-    "chain",
-    "chars",
-    "clear",
-    "clone",
-    "close",
-    "cmp",
-    "collect",
-    "concat",
-    "contains",
-    "contains_key",
-    "copy",
-    "count",
-    "default",
-    "delete",
-    "drain",
-    "drop",
-    "end",
-    "ends_with",
-    "entries",
-    "entry",
-    "eq",
-    "every",
-    "extend",
-    "filter",
-    "filter_map",
-    "find",
-    "finish",
-    "first",
-    "flat_map",
-    "flush",
-    "fmt",
-    "fold",
-    "forEach",
-    "format",
-    "from",
-    "get",
-    "get_mut",
-    "get_or_insert_with",
-    "has",
-    "hash",
-    "includes",
-    "index",
-    "indexOf",
-    "insert",
-    "into",
-    "into_iter",
-    "is_empty",
-    "is_err",
-    "is_none",
-    "is_ok",
-    "is_some",
-    "is_some_and",
-    "items",
-    "iter",
-    "iter_mut",
-    "join",
-    "keys",
-    "kill",
-    "last",
-    "len",
-    "lines",
-    "lock",
-    "map",
-    "match",
-    "max",
-    "metadata",
-    "min",
-    "name",
-    "next",
-    "open",
-    "parse",
-    "path",
-    "pop",
-    "position",
-    "push",
-    "push_str",
-    "read",
-    "read_to_string",
-    "recv",
-    "remove",
-    "repeat",
-    "replace",
-    "reset",
-    "resize",
-    "retain",
-    "rev",
-    "reverse",
-    "round",
-    "run",
-    "send",
-    "set",
-    "shift",
-    "size",
-    "skip",
-    "slice",
-    "some",
-    "sort",
-    "spawn",
-    "split",
-    "start",
-    "starts_with",
-    "status",
-    "step",
-    "strip",
-    "sum",
-    "swap",
-    "take",
-    "test",
-    "text",
-    "then",
-    "to_owned",
-    "to_string",
-    "toString",
-    "trim",
-    "truncate",
-    "try_from",
-    "try_into",
-    "unwrap",
-    "update",
-    "values",
-    "wait",
-    "with",
-    "wrap",
-    "write",
-    "zip",
-];
+const COMMON: &str = "add all any append apply as_bytes as_deref as_mut as_ref as_slice as_str borrow build bytes call \
+    chain chars clear clone close cmp collect concat contains contains_key copy count default delete \
+    drain drop end ends_with entries entry eq every extend filter filter_map find finish first flat_map \
+    flush fmt fold forEach format from get get_mut get_or_insert_with has hash includes index indexOf \
+    insert into into_iter is_empty is_err is_none is_ok is_some is_some_and items iter iter_mut join keys \
+    kill last len lines lock map match max metadata min name next open parse path pop position push \
+    push_str read read_to_string recv remove repeat replace reset resize retain rev reverse round run \
+    send set shift size skip slice some sort spawn split start starts_with status step strip sum swap \
+    take test text then to_owned to_string toString trim truncate try_from try_into unwrap update values \
+    wait with wrap write zip";
+
+impl Link {
+    /// Once more, on `line`: only the sure times count once one is.
+    fn again(&mut self, line: u32, sure: bool) {
+        if sure && !self.sure {
+            (self.line, self.times, self.sure) = (line, 0, true);
+        }
+        self.times += usize::from(sure == self.sure);
+    }
+}
 
 /// Languages that call each other's files.
 fn family(path: &str) -> &str {
@@ -258,6 +138,8 @@ pub struct Index {
     names: HashMap<String, Vec<At>>,
     /// Where each name is used: the file, and its place there.
     used: HashMap<String, Vec<(usize, usize)>>,
+    /// What the files are called by others (`module`), `-` as `_`.
+    modules: HashSet<String>,
     /// The files that name each type.
     named: HashMap<String, HashSet<usize>>,
 }
@@ -284,7 +166,8 @@ impl Index {
                 }
             }
         }
-        Index { files, names, used, named }
+        let modules = files.iter().map(|file| module(&file.path).replace('-', "_")).collect();
+        Index { files, names, used, modules, named }
     }
 
     pub fn files(&self) -> &[File] {
@@ -295,11 +178,16 @@ impl Index {
         self.files.get(file)?.parsed.defs.get(at)
     }
 
-    /// Function `name` of file `path`, of several the one that starts nearest `line`.
-    pub fn named(&self, path: &str, name: &str, line: u32) -> Option<At> {
+    /// Function `name` of file `path`, of several the one that starts nearest `line`; with `owner`, only one in that
+    /// type or module (empty: in none).
+    pub fn named(&self, path: &str, name: &str, line: u32, owner: Option<&str>) -> Option<At> {
         let file = self.files.iter().position(|file| file.path == path)?;
         let defs = self.files[file].parsed.defs.iter().enumerate();
-        let of = defs.filter(|(_, def)| def.name == name).min_by_key(|(_, def)| def.lines[0].abs_diff(line))?;
+        let fits = |def: &Def| {
+            let owned = owner.is_none_or(|owner| def.owner.as_deref().unwrap_or_default() == owner);
+            def.what == What::Function && def.name == name && owned
+        };
+        let of = defs.filter(|(_, def)| fits(def)).min_by_key(|(_, def)| def.lines[0].abs_diff(line))?;
         Some((file, of.0))
     }
 
@@ -323,20 +211,22 @@ impl Index {
         let owned =
             |at: &At, owner: &str| of(at).owner.as_deref() == Some(owner) || of(at).of_trait.as_deref() == Some(owner);
         let free = |at: &At| of(at).owner.is_none();
-        let from_module = |at: &At, name: &str| module(&self.files[at.0].path) == name;
-        let first = |all: &[At], tests: &[&dyn Fn(&At) -> bool]| -> Vec<At> {
+        let from_module =
+            |at: &At, name: &str| module(&self.files[at.0].path).replace('-', "_") == name.replace('-', "_");
+        let first = |all: &[At], tests: &[&dyn Fn(&At) -> bool]| -> (Vec<At>, bool) {
             let found = tests.iter().map(|test| all.iter().filter(|at| test(at)).copied().collect::<Vec<_>>());
-            found.into_iter().find(|found| !found.is_empty()).unwrap_or_default()
+            let found = found.into_iter().find(|found| !found.is_empty()).unwrap_or_default();
+            let one = found.len() == 1;
+            (found, one)
         };
         let here = |at: &At| at.0 == from;
-        let common = COMMON.contains(&one.name.as_str());
+        let common = COMMON.split(' ').any(|word| word == one.name);
         match &one.how {
             How::Method { own: true, .. } if holder.is_some() => {
                 let holder = holder.unwrap_or_default();
                 let own = first(&all, &[&|at| here(at) && owned(at, holder), &|at| owned(at, holder)]);
-                if !own.is_empty() {
-                    let sure = own.len() == 1;
-                    return (own, sure);
+                if !own.0.is_empty() {
+                    return own;
                 }
                 all.retain(|at| !free(at));
                 (all, false)
@@ -349,7 +239,7 @@ impl Index {
                 let near = |owner: &Option<String>| {
                     owner.as_ref().is_some_and(|owner| {
                         let small = owner.to_lowercase();
-                        on.len() > 2 && (small.contains(on.as_str()) || on.contains(&small))
+                        on.len() > 2 && small.len() > 2 && (small.contains(on.as_str()) || on.contains(&small))
                             || self.named.get(owner).is_some_and(|files| files.contains(&from))
                     })
                 };
@@ -360,29 +250,35 @@ impl Index {
             How::In(on) => {
                 let on = if on == "Self" { holder.unwrap_or(on) } else { on.as_str() };
                 if matches!(on, "self" | "super" | "crate") {
-                    let found = first(&all, &[&|at| here(at) && free(at) && on == "self", &free]);
-                    let sure = found.len() == 1;
-                    return (found, sure);
+                    return first(&all, &[&|at| here(at) && free(at) && on == "self", &free]);
                 }
                 let mine = |at: &At| here(at) && owned(at, on);
                 let found =
                     first(&all, &[&mine, &|at| owned(at, on), &|at| from_module(at, on) && (free(at) || !rust)]);
-                let sure = found.len() == 1;
-                (found, sure)
+                // Handed on by another module (`pub use`), or a library's: only perhaps.
+                if found.0.is_empty() && !common && on.starts_with(char::is_lowercase) {
+                    all.retain(free);
+                    return (all, false);
+                }
+                found
             }
             How::Plain(import) | How::Type(import) => {
-                if rust || what == What::Function {
-                    all.retain(|at| free(at) || here(at) && what == What::Type || of(at).test && here(at) || !rust);
+                if rust {
+                    all.retain(|at| free(at) || here(at) && (what == What::Type || of(at).test || of(at).in_mod));
                 }
-                if let Some(import) = import.as_deref().filter(|import| !matches!(*import, "self" | "super" | "crate"))
-                {
+                let import = import.as_deref();
+                let named = import.filter(|import| !matches!(*import, "self" | "super" | "crate"));
+                if let Some(import) = named {
                     let found = first(&all, &[&|at| from_module(at, import), &|at| owned(at, import)]);
-                    if !found.is_empty() {
-                        let sure = found.len() == 1;
-                        return (found, sure);
+                    if !found.0.is_empty() {
+                        return found;
+                    }
+                    // Of no module here: a library's, most likely.
+                    if !self.modules.contains(&import.replace('-', "_")) {
+                        return (all, false);
                     }
                 }
-                let near = first(&all, &[&here, &|_| true]);
+                let (near, _) = first(&all, &[&here, &|_| true]);
                 // Not imported nor of this file, a common name is most likely the language's own.
                 let sure = near.len() == 1 && (here(&near[0]) || import.is_some() || !common);
                 (near, sure)
@@ -398,7 +294,8 @@ impl Index {
         for (file, n) in self.used.get(&def.name).into_iter().flatten() {
             let one = &self.files[*file].parsed.uses[*n];
             let (meant, sure) = self.meant(*file, one);
-            if !meant.contains(&of) {
+            // One that calls itself is no caller of it.
+            if !meant.contains(&of) || (*file, one.by) == (of.0, Some(of.1)) {
                 continue;
             }
             let key = (*file, one.by);
@@ -406,28 +303,26 @@ impl Index {
                 links.push(Link { file: *file, def: one.by, line: one.line, times: 0, sure: false });
                 links.len() - 1
             });
-            links[place].times += 1;
-            links[place].sure |= sure;
+            links[place].again(one.line, sure);
         }
         links
     }
 
     /// What `of` uses: one for each function or type of the checkout, in the order it first does.
     pub fn calls(&self, of: At) -> Vec<Link> {
-        let Some(def) = self.def(of) else { return Vec::new() };
+        let Some(file) = self.files.get(of.0) else { return Vec::new() };
         let mut links: Vec<Link> = Vec::new();
-        let mut known: HashSet<(String, bool)> = HashSet::new();
-        let inside = |one: &&Use| def.lines[0] <= one.line && one.line <= def.lines[1];
-        for one in self.files[of.0].parsed.uses.iter().filter(inside) {
+        let mut known: HashSet<&str> = HashSet::new();
+        // A function inside it has its own.
+        for one in file.parsed.uses.iter().filter(|one| one.by == Some(of.1)) {
             let (meant, sure) = self.meant(of.0, one);
             // One place for a name: of several it may mean, the nearest file's.
             let near = |at: &At| (at.0 != of.0, at.0.abs_diff(of.0));
             let Some(to) = meant.iter().min_by_key(|at| near(at)).filter(|to| **to != of) else { continue };
             let line = self.files[to.0].parsed.defs[to.1].lines[0];
             if let Some(link) = links.iter_mut().find(|link| (link.file, link.def) == (to.0, Some(to.1))) {
-                link.times += 1;
-                link.sure |= sure;
-            } else if sure || known.insert((one.name.clone(), sure)) {
+                link.again(line, sure);
+            } else if sure || known.insert(&one.name) {
                 links.push(Link { file: to.0, def: Some(to.1), line, times: 1, sure });
             }
         }
@@ -441,7 +336,7 @@ mod tests {
 
     fn def(name: &str, owner: Option<&str>, lines: [u32; 2], open: bool) -> Def {
         let owner = owner.map(String::from);
-        Def { what: What::Function, name: name.into(), owner, of_trait: None, lines, open, test: false }
+        Def { what: What::Function, name: name.into(), owner, of_trait: None, in_mod: false, lines, open, test: false }
     }
 
     fn used(name: &str, line: u32, how: How) -> Use {
@@ -467,12 +362,12 @@ mod tests {
             ("src/else.rs", vec![def("x", None, [0, 9], false)], vec![used("open", 1, on("file"))]),
             ("src/far.rs", vec![def("y", None, [0, 9], false)], vec![used("shut", 1, How::Plain(None))]),
         ]);
-        let open = index.named("src/rail.rs", "open", 1).unwrap();
+        let open = index.named("src/rail.rs", "open", 1, None).unwrap();
         assert_eq!(index.callers(open), [Link { file: 1, def: Some(0), line: 2, times: 2, sure: true }]);
-        assert!(index.callers(index.named("src/rail.rs", "shut", 5).unwrap()).is_empty());
-        let go = index.named("src/main.rs", "go", 0).unwrap();
+        assert!(index.callers(index.named("src/rail.rs", "shut", 5, None).unwrap()).is_empty());
+        let go = index.named("src/main.rs", "go", 0, None).unwrap();
         assert_eq!(index.calls(go), [Link { file: 0, def: Some(0), line: 0, times: 2, sure: true }]);
-        assert_eq!((index.named("src/main.rs", "open", 0), index.named("no.rs", "go", 0)), (None, None));
+        assert_eq!((index.named("src/main.rs", "open", 0, None), index.named("no.rs", "go", 0, None)), (None, None));
     }
 
     #[test]
@@ -486,6 +381,58 @@ mod tests {
         let links = index.callers((0, 0));
         assert_eq!((links.len(), links[0].sure), (1, false));
         // The one nearest its line.
-        assert_eq!(index.named("b.rs", "draw", 7), Some((1, 1)));
+        assert_eq!(index.named("b.rs", "draw", 7, None), Some((1, 1)));
+    }
+
+    #[test]
+    fn a_librarys_name_is_only_perhaps_ours() {
+        let go = || vec![def("go", None, [0, 9], false)];
+        let from = |module: &str| vec![used("charge", 1, How::Plain(Some(module.into())))];
+        let index = index(vec![
+            ("pay-kit/src/lib.rs", vec![def("charge", None, [0, 1], true)], vec![]),
+            ("b.rs", go(), from("payment_sdk")),
+            ("c.rs", go(), from("pay_kit")),
+            ("d.rs", go(), vec![used("charge", 1, How::In("pay_kit".into()))]),
+            ("e.rs", go(), vec![used("charge", 1, How::In("shop".into()))]),
+        ]);
+        let sure: Vec<_> = index.callers((0, 0)).iter().map(|link| (link.file, link.sure)).collect();
+        assert_eq!(sure, [(1, false), (2, true), (3, true), (4, false)]);
+    }
+
+    #[test]
+    fn a_function_has_its_own_calls_alone_and_keeps_its_owner() {
+        let by = |by, name: &str, line| Use { by: Some(by), ..used(name, line, How::Plain(None)) };
+        let index = index(vec![
+            ("a.rs", vec![def("run", Some("A"), [2, 3], true), def("run", Some("B"), [5, 6], true)], vec![]),
+            // One line, two functions; the second calls itself too.
+            (
+                "b.rs",
+                vec![def("one", None, [0, 0], false), def("two", None, [0, 0], false)],
+                vec![by(1, "one", 0), by(1, "two", 0)],
+            ),
+        ]);
+        assert_eq!((index.calls((1, 0)).len(), index.calls((1, 1)).len(), index.callers((1, 1)).len()), (0, 1, 0));
+        assert_eq!(index.named("a.rs", "run", 5, Some("A")), Some((0, 0)));
+        assert_eq!(index.named("a.rs", "run", 2, Some("C")), None);
+    }
+
+    #[test]
+    fn only_the_sure_times_count_once_one_is() {
+        let any = How::Method { own: false, on: "x".into() };
+        let index = index(vec![
+            ("a.rs", vec![def("draw", Some("Aa"), [0, 1], true)], vec![]),
+            ("b.rs", vec![def("draw", Some("Bb"), [0, 1], true)], vec![]),
+            (
+                "c.rs",
+                vec![def("go", None, [0, 9], false)],
+                vec![
+                    used("Aa", 0, How::Type(None)),
+                    used("Bb", 0, How::Type(None)),
+                    used("draw", 2, any),
+                    used("draw", 3, How::In("Aa".into())),
+                ],
+            ),
+        ]);
+        assert_eq!(index.callers((0, 0)), [Link { file: 2, def: Some(0), line: 3, times: 1, sure: true }]);
     }
 }

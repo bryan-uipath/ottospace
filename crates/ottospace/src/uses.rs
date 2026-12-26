@@ -1,14 +1,14 @@
 //! A code file's functions and types and the names it uses, read off its tree (`ottospace_core::uses`
 //! says what each name means).
 
-use std::collections::{HashMap, HashSet};
-use std::io::Read as _;
-use std::os::unix::fs::OpenOptionsExt;
+use std::collections::HashMap;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use ottospace_core::city_kinds::{self, FileKind};
 use ottospace_core::model::rail_uses::{End, Links, Of};
 use ottospace_core::uses::{Def, File, How, Index, Link, Parsed, Use, What};
 use ottospace_core::viewer::{Lang, lang_of};
@@ -21,7 +21,14 @@ const BUDGET: Duration = Duration::from_secs(4);
 /// Nodes deeper in one another are not read: a file nested without end (`((((`) would run the stack out.
 const DEEP: usize = 300;
 
-fn what(kind: &str) -> Option<What> {
+/// Whether calls in it are read: of another's, none found would not mean that none are.
+pub(crate) fn reads(path: &str) -> bool {
+    use Lang::*;
+    lang_of(path)
+        .is_some_and(|lang| matches!(lang, Rust | TypeScript | Tsx | JavaScript | Python | Java | CSharp | Ruby | Php))
+}
+
+pub(crate) fn what(kind: &str) -> Option<What> {
     match kind {
         "fn" | "function" | "method" | "constructor" => Some(What::Function),
         "struct" | "enum" | "union" | "trait" | "class" | "interface" | "record" | "type" => Some(What::Type),
@@ -31,9 +38,7 @@ fn what(kind: &str) -> Option<What> {
 
 /// `path` is a test's.
 fn is_test(path: &str) -> bool {
-    path.split('/').any(|part| matches!(part, "tests" | "test" | "__tests__" | "e2e"))
-        || [".test.", ".spec.", "_test."].iter().any(|mark| path.contains(mark))
-        || path.ends_with("/tests.rs")
+    city_kinds::kind(path) == Some(FileKind::Test)
 }
 
 /// A name, whatever it names.
@@ -64,6 +69,7 @@ fn last<'a>(node: Node, text: &'a str) -> Option<&'a str> {
 struct Within {
     /// The type or module around, and the trait it is for.
     owner: Option<String>,
+    in_mod: bool,
     of_trait: Option<String>,
     /// The function around, by place.
     by: Option<usize>,
@@ -79,13 +85,17 @@ struct Walk<'a, 't> {
     beside: [Option<Node<'t>>; 3],
     text: &'a str,
     rust: bool,
-    /// A script's names go out in one list (`export { a, b }`), not each marked.
-    listed: bool,
-    script: bool,
+    /// A name lives in its block; else (Python) in its whole function.
+    blocks: bool,
+    /// A script that marks each name it lets out (`export function`), with no list of them (`export { a, b }`).
+    marks: bool,
     out: Parsed,
-    imports: HashMap<String, String>,
-    /// Each function's own names: parameters and variables.
-    locals: HashMap<usize, HashSet<String>>,
+    /// Where each use stands, by byte.
+    at: Vec<usize>,
+    /// A name as this file says it: as its own module does, and that module.
+    imports: HashMap<String, (String, String)>,
+    /// Each function's own names, parameters and variables, and the bytes each is seen in.
+    locals: HashMap<(usize, String), Vec<Range<usize>>>,
 }
 
 impl<'t> Walk<'_, 't> {
@@ -118,9 +128,24 @@ impl<'t> Walk<'_, 't> {
             _ => None,
         }
         .or(from.map(String::from));
+        let mut comes = |name: &str, said: &str, from: String| {
+            self.imports.entry(said.to_string()).or_insert_with(|| (name.to_string(), from));
+        };
+        // `a::b as c`, `{ b as c }`
+        if let Some(alias) = field("alias") {
+            let name = field("path").or(field("name"));
+            let within = name.and_then(|name| name.child_by_field_name("path")).and_then(|path| last(path, self.text));
+            let said = self.text.get(alias.byte_range());
+            if let (Some(name), Some(said), Some(from)) =
+                (name.and_then(|name| last(name, self.text)), said, within.map(String::from).or(from))
+            {
+                comes(name, said, from);
+            }
+            return;
+        }
         if is_name(node) {
-            if let Some(from) = from {
-                self.imports.insert(self.said(node).to_string(), from);
+            if let (Some(name), Some(from)) = (self.text.get(node.byte_range()), from) {
+                comes(name, name, from);
             }
             return;
         }
@@ -135,24 +160,24 @@ impl<'t> Walk<'_, 't> {
         }
     }
 
-    /// The names a pattern binds.
-    fn bind(&mut self, node: Node, by: usize, deep: usize) {
+    /// The names a pattern binds, for the bytes of `seen`.
+    fn bind(&mut self, node: Node, by: usize, seen: &Range<usize>, deep: usize) {
         if deep > DEEP {
             return;
         }
         if node.kind() == "identifier" || node.kind().starts_with("shorthand") {
             let said = self.said(node).to_string();
-            self.locals.entry(by).or_default().insert(said);
+            self.locals.entry((by, said)).or_default().push(seen.clone());
             return;
         }
-        // The path of `Some(x)`, a type, a default value: not bound.
-        let skip = ["type", "value", "right"].map(|name| node.child_by_field_name(name));
+        // The path of `Some(x)`, a type, a default value, an arm's `if`: not bound.
+        let skip = ["type", "value", "right", "condition"].map(|name| node.child_by_field_name(name));
         let mut cursor = node.walk();
         let inner: Vec<Node> = node.named_children(&mut cursor).collect();
         for (at, child) in inner.into_iter().enumerate() {
             let path = at == 0 && matches!(node.kind(), "tuple_struct_pattern" | "struct_pattern");
             if !path && !skip.contains(&Some(child)) {
-                self.bind(child, by, deep + 1);
+                self.bind(child, by, seen, deep + 1);
             }
         }
     }
@@ -169,7 +194,23 @@ impl<'t> Walk<'_, 't> {
             _ => None,
         };
         if let Some(pattern) = pattern {
-            self.bind(pattern, by, self.ups.len());
+            // From where its value ends (`let f = f()` calls the other `f`) to the end of the block around.
+            let value = match node.kind() {
+                "match_arm" => None,
+                _ => field("value").or(field("right")).filter(|value| value.start_byte() >= pattern.end_byte()),
+            };
+            let from = value.map_or(pattern.start_byte(), |value| value.end_byte());
+            let around = |up: &&Node| {
+                let kind = up.kind();
+                let holds =
+                    ["function", "closure", "lambda", "method", "constructor"].iter().any(|of| kind.contains(of));
+                holds && !kind.ends_with("parameters")
+                    || kind.ends_with("block")
+                    || ["if_", "while_", "for_", "match_arm"].iter().any(|of| kind.starts_with(of))
+            };
+            let block = [&node].into_iter().chain(self.ups.iter().rev()).find(around).filter(|_| self.blocks);
+            let to = block.map_or(usize::MAX, |up| up.end_byte());
+            self.bind(pattern, by, &(from..to), self.ups.len());
         }
     }
 
@@ -177,7 +218,6 @@ impl<'t> Walk<'_, 't> {
     fn how(&self, node: Node<'t>) -> Option<How> {
         let up = self.up(1)?;
         let is = |of: Node, name: &str, child: Node| of.child_by_field_name(name) == Some(child);
-        // `f::<T>(..)`
         // Node `node`, the `n`th up from here, is what a call calls.
         let called = |node: Node<'t>, n: usize| {
             // `f::<T>(..)`: the whole of it is called.
@@ -185,11 +225,12 @@ impl<'t> Walk<'_, 't> {
             let (node, up) =
                 if whole.is_some() { (whole.unwrap_or(node), self.up(n + 2)) } else { (node, self.up(n + 1)) };
             up.is_some_and(|up| {
-                (up.kind().contains("call") || up.kind().contains("new") || up.kind().contains("creation"))
+                (["call", "invocation"].iter().any(|kind| up.kind().contains(kind))
+                    || up.kind().contains("new")
+                    || up.kind().contains("creation"))
                     && ["function", "constructor", "method"].iter().any(|name| is(up, name, node))
             })
         };
-        let import = || self.imports.get(self.said(node)).cloned();
         let method = |on: Option<Node>| {
             let own = on.is_some_and(|on| matches!(self.said(on), "self" | "this" | "cls"));
             How::Method { own, on: on.and_then(|on| last(on, self.text)).unwrap_or_default().to_lowercase() }
@@ -204,8 +245,8 @@ impl<'t> Walk<'_, 't> {
                     Some(".") if call => Some(method(on)),
                     Some("::") => Some(How::In(on.and_then(|on| last(on, self.text))?.to_string())),
                     Some(".") => None,
-                    _ if call => Some(How::Plain(import())),
-                    _ => self.said(node).starts_with(char::is_uppercase).then(|| How::Type(import())),
+                    _ if call => Some(How::Plain(None)),
+                    _ => self.said(node).starts_with(char::is_uppercase).then(|| How::Type(None)),
                 }
             }
             "field_expression"
@@ -221,7 +262,7 @@ impl<'t> Walk<'_, 't> {
                 // A module as a value: `import * as api`, Go's packages.
                 let module = on.filter(|on| is_name(*on)).and_then(|on| self.imports.get(self.said(on)));
                 called(up, 1).then(|| match module {
-                    Some(module) if !self.rust => How::In(module.clone()),
+                    Some((_, module)) if !self.rust => How::In(module.clone()),
                     _ => method(on),
                 })
             }
@@ -241,21 +282,21 @@ impl<'t> Walk<'_, 't> {
             }
             // `Type::..`, `module::..`: only a type is one of ours.
             "scoped_identifier" | "scoped_type_identifier" | "qualified_identifier" => {
-                self.said(node).starts_with(char::is_uppercase).then(|| How::Type(import()))
+                self.said(node).starts_with(char::is_uppercase).then(|| How::Type(None))
             }
-            _ if node.kind() == "type_identifier" => Some(How::Type(import())),
+            _ if node.kind() == "type_identifier" => Some(How::Type(None)),
             _ if node.kind() != "identifier" && node.kind() != "constant" && node.kind() != "name" => None,
-            _ if called(node, 0) => Some(How::Plain(import())),
+            _ if called(node, 0) => Some(How::Plain(None)),
             // Handed on: `map(parse)`.
             "arguments" | "argument_list" | "field_initializer" | "pair" | "array_expression" | "array"
             | "jsx_expression" => {
                 let said = self.said(node);
                 let name = self.rust && said.starts_with(char::is_uppercase);
-                (!name).then(|| How::Plain(import()))
+                (!name).then(|| How::Plain(None))
             }
             // `<Foo />`
-            "jsx_opening_element" | "jsx_self_closing_element" => Some(How::Plain(import())),
-            "struct_expression" | "tuple_struct_pattern" => Some(How::Type(import())),
+            "jsx_opening_element" | "jsx_self_closing_element" => Some(How::Plain(None)),
+            "struct_expression" | "tuple_struct_pattern" => Some(How::Type(None)),
             _ => None,
         }
     }
@@ -269,10 +310,7 @@ impl<'t> Walk<'_, 't> {
             return within.shared || node.children(&mut cursor).any(|child| child.kind() == "visibility_modifier");
         }
         let exported = self.ups.iter().rev().take(3);
-        !self.script
-            || self.listed
-            || within.owner.is_some()
-            || exported.into_iter().any(|up| up.kind() == "export_statement")
+        !self.marks || within.owner.is_some() || exported.into_iter().any(|up| up.kind() == "export_statement")
     }
 
     fn walk(&mut self, node: Node<'t>, within: &Within, marked: bool) {
@@ -289,11 +327,12 @@ impl<'t> Walk<'_, 't> {
             let test = within.test || marked;
             if let Some(what) = what(kind) {
                 let open = self.is_open(node, within);
-                let (owner, of_trait) = (within.owner.clone(), within.of_trait.clone());
-                self.out.defs.push(Def { what, name: name.clone(), owner, of_trait, lines, open, test });
+                let (owner, of_trait, in_mod) = (within.owner.clone(), within.of_trait.clone(), within.in_mod);
+                self.out.defs.push(Def { what, name: name.clone(), owner, of_trait, in_mod, lines, open, test });
                 if what == What::Function {
                     inner = Within { by: Some(self.out.defs.len() - 1), test, ..Default::default() };
-                    inner.owner = within.owner.clone().filter(|_| !self.rust || node.kind() == "function_item");
+                    // One inside a Rust method is a free one.
+                    inner.owner = within.owner.clone().filter(|_| !self.rust);
                 }
             }
             if what(kind) != Some(What::Function) {
@@ -306,20 +345,21 @@ impl<'t> Walk<'_, 't> {
                 // A test module's own functions are free ones.
                 let owner = (!tests).then(|| plain(of));
                 let shared = does.is_some() || kind == "trait";
-                inner = Within { owner, of_trait: does.map(plain), by: within.by, test: test || tests, shared };
+                let in_mod = kind == "mod";
+                inner = Within { owner, in_mod, of_trait: does.map(plain), by: within.by, test: test || tests, shared };
             }
         } else if let Some(by) = within.by {
             self.binds(node, by);
         }
-        // The name it is defined by is no use of it.
-        let own_name = part_name(node);
         if is_name(node)
-            && !self.up(1).is_some_and(|up| part_name(up) == Some(node))
             && let Some(how) = self.how(node)
         {
+            self.at.push(node.start_byte());
             let name = self.said(node).to_string();
             self.out.uses.push(Use { name, line: node.start_position().row as u32, how, by: within.by });
         }
+        // The name it is defined by is no use of it.
+        let own_name = part_name(node);
         let mut cursor = node.walk();
         let children: Vec<Node> = node.children(&mut cursor).collect();
         // An attribute stands before what it marks.
@@ -328,7 +368,9 @@ impl<'t> Walk<'_, 't> {
         for (at, child) in children.iter().copied().enumerate() {
             if child.kind() == "attribute_item" {
                 let said = self.said(child);
-                marked |= said.contains("cfg(test)") || said.contains("test]");
+                marked |= ["cfg(test)", "test]", "::test(", "cfg(all(test", "cfg(any(test"]
+                    .iter()
+                    .any(|mark| said.contains(mark));
                 continue;
             }
             if Some(child) != own_name {
@@ -353,8 +395,7 @@ fn part_name(node: Node) -> Option<Node> {
 /// What file `path` defines and uses; none: not code here.
 pub(crate) fn parsed(path: &str, text: &str) -> Option<Parsed> {
     let lang = lang_of(path)?;
-    let data = [Lang::Json, Lang::Toml, Lang::Html, Lang::Css, Lang::Yaml, Lang::Sql, Lang::Xml, Lang::Markdown];
-    if data.contains(&lang) || matches!(lang, Lang::Make | Lang::Bash) {
+    if !reads(path) {
         return None;
     }
     let tree = syntax::parse(lang, text, syntax::deadline(BUDGET))?;
@@ -364,23 +405,36 @@ pub(crate) fn parsed(path: &str, text: &str) -> Option<Parsed> {
         beside: [None; 3],
         text,
         rust: lang == Lang::Rust,
-        listed: text.contains("export {") || text.contains("module.exports") || text.contains("export default"),
-        script,
+        blocks: !matches!(lang, Lang::Python | Lang::Ruby | Lang::Php),
+        marks: script && !["export {", "module.exports", "export default"].iter().any(|list| text.contains(list)),
         out: Parsed::default(),
+        at: Vec::new(),
         imports: HashMap::new(),
         locals: HashMap::new(),
     };
     walk.walk(tree.root_node(), &Within { test: is_test(path), ..Default::default() }, false);
-    let Walk { mut out, locals, imports, .. } = walk;
+    let Walk { mut out, locals, imports, at, .. } = walk;
     // A variable by that name is what is meant.
+    let mut at = at.into_iter();
     out.uses.retain(|one| {
-        let local = one.by.and_then(|by| locals.get(&by)).is_some_and(|all| all.contains(&one.name));
-        !(local && matches!(one.how, How::Plain(_)))
+        let at = at.next().unwrap_or_default();
+        let seen = one.by.and_then(|by| locals.get(&(by, one.name.clone())));
+        !(matches!(one.how, How::Plain(_)) && seen.is_some_and(|all| all.iter().any(|seen| seen.contains(&at))))
     });
     // Imports may stand under what uses them.
     for one in &mut out.uses {
-        if let How::Plain(from @ None) | How::Type(from @ None) = &mut one.how {
-            *from = imports.get(&one.name).cloned();
+        match &mut one.how {
+            How::Plain(from @ None) | How::Type(from @ None) => {
+                if let Some((name, module)) = imports.get(&one.name) {
+                    (one.name, *from) = (name.clone(), Some(module.clone()));
+                }
+            }
+            How::In(on) => {
+                if let Some((name, _)) = imports.get(on) {
+                    *on = name.clone();
+                }
+            }
+            _ => {}
         }
     }
     Some(out)
@@ -403,10 +457,7 @@ const MOST: (usize, u64, Duration) = (100_000, 64 << 20, Duration::from_secs(60)
 const LARGE: u64 = 2 << 20;
 
 fn read_code(path: &Path) -> Option<String> {
-    let open = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path);
-    let mut text = String::new();
-    open.ok()?.take(LARGE).read_to_string(&mut text).ok()?;
-    Some(text)
+    String::from_utf8(crate::collect::read_plain(path, LARGE)?).ok()
 }
 
 impl Kept {
@@ -416,7 +467,7 @@ impl Kept {
             *self = Kept { root: root.into(), ..Kept::default() };
         }
         let top = Path::new(root).canonicalize().ok()?;
-        let code = |name: &str| lang_of(name).is_some();
+        let code = |name: &str| reads(name);
         let (listed, _) = crate::city::checkout_files(&top, roots, MOST, true, &[], &code, &|| false)?;
         let mut files = HashMap::new();
         let mut unread = Vec::new();
@@ -460,7 +511,8 @@ impl Kept {
 /// Who calls `of` and what it uses; none: it is not there. Slow the first time: not for the main thread.
 pub(crate) fn linked(of: &Of, roots: &[String], kept: &Mutex<Kept>) -> Option<Links> {
     let index = kept.lock().unwrap_or_else(|held| held.into_inner()).read(&of.root, roots)?;
-    let at = index.named(&of.path, &of.name, of.line)?;
+    let at = index.named(&of.path, &of.name, of.line, of.owner.as_deref())?;
+    let def = index.def(at)?;
     let end = |link: Link| {
         let file = &index.files()[link.file];
         let def = link.def.and_then(|def| file.parsed.defs.get(def));
@@ -474,7 +526,8 @@ pub(crate) fn linked(of: &Of, roots: &[String], kept: &Mutex<Kept>) -> Option<Li
         }
     };
     let ends = |links: Vec<Link>| links.into_iter().map(end).collect();
-    Some(Links { callers: ends(index.callers(at)), uses: ends(index.calls(at)) })
+    let owner = def.owner.clone().unwrap_or_default();
+    Some(Links { owner, line: def.lines[0], callers: ends(index.callers(at)), uses: ends(index.calls(at)) })
 }
 
 #[cfg(test)]
@@ -519,5 +572,71 @@ mod tests {
         assert_eq!(open, [("go", true), ("mine", false)]);
         assert_eq!((all.uses[0].name.as_str(), &all.uses[0].how), ("load", &How::Plain(Some("store".into()))));
         assert!(parsed("a.json", "{}").is_none());
+    }
+
+    /// The names a file's functions use plainly, each with its module.
+    fn plain(path: &str, text: &str) -> Vec<(String, Option<String>)> {
+        let all = parsed(path, text).unwrap();
+        let plain = all.uses.into_iter().filter_map(|one| match one.how {
+            How::Plain(from) => Some((one.name, from)),
+            _ => None,
+        });
+        plain.collect()
+    }
+
+    #[test]
+    fn a_variable_hides_a_function_only_where_it_is_seen() {
+        let names = |text: &str| plain("src/a.rs", text).into_iter().map(|(name, _)| name).collect::<Vec<_>>();
+        assert_eq!(names("fn a() { let load = load(1); load(2); }"), ["load"]);
+        assert_eq!(names("fn a() { { let load = 1; load(); } load(2); }"), ["load"]);
+        assert_eq!(names("fn a(load: F) { load(2); }"), [""; 0]);
+        assert_eq!(names("fn a() { b(|load| load(1)); load(2); }"), ["b", "load"]);
+        assert_eq!(names("fn a() { match x { Some(n) if big(n) => big(n), big => big() } }"), ["big", "big"]);
+        assert_eq!(names("fn a() { if let Some(load) = load() { load(); } load(); }"), ["load", "load"]);
+        assert_eq!(names("fn a() { for go in go() { go(); } go(); }"), ["go", "go"]);
+    }
+
+    #[test]
+    fn a_name_brought_in_as_another_is_its_own() {
+        let from = |name: &str, module: &str| (name.to_string(), Some(module.to_string()));
+        assert_eq!(plain("a.rs", "use crate::rail::open as show;\nfn a() { show(); }"), [from("open", "rail")]);
+        assert_eq!(plain("a.rs", "use crate::rail::{open as show};\nfn a() { show(); }"), [from("open", "rail")]);
+        let text = "import { load as fetchIt } from './store';\nfunction a() { fetchIt(); }";
+        assert_eq!(plain("a.ts", text), [from("load", "store")]);
+        assert_eq!(plain("a.py", "from store import load as get\ndef a():\n    get()\n"), [from("load", "store")]);
+    }
+
+    /// Each language `reads` names: a function's caller in another file, and a method's in its own.
+    #[test]
+    fn a_call_is_found_in_every_language_read() {
+        let sources: [(&str, &str, &str); 7] = [
+            ("rs", "pub fn load() {}\n", "use crate::store::load;\nfn go() { load(); }\n"),
+            ("ts", "export function load() {}\n", "import { load } from './store';\nfunction go() { load(); }\n"),
+            ("py", "def load():\n    pass\n", "from store import load\ndef go():\n    load()\n"),
+            ("java", "class Store { static void load() {} }\n", "class A { void go() { Store.load(); } }\n"),
+            ("cs", "class Store { public static void load() {} }\n", "class A { void go() { Store.load(); } }\n"),
+            ("rb", "class Store\n  def load\n  end\nend\n", "def go\n  store = Store.new\n  store.load\nend\n"),
+            ("php", "<?php\nfunction load() {}\n", "<?php\nfunction go() { load(); }\n"),
+        ];
+        for (ext, store, user) in sources {
+            let file = |name: &str, text: &str| {
+                let path = format!("{name}.{ext}");
+                File { parsed: parsed(&path, text).unwrap().into(), path }
+            };
+            let index = Index::new(vec![file("store", store), file("user", user)]);
+            let load = index.named(&format!("store.{ext}"), "load", 0, None).unwrap();
+            let callers: Vec<_> = index.callers(load).iter().map(|link| (link.file, link.def.is_some())).collect();
+            assert_eq!(callers, [(1, true)], "{ext}");
+        }
+        assert!(!reads("a.go") && !reads("a.cpp") && !reads("a.json"));
+    }
+
+    #[test]
+    fn a_function_inside_another_or_a_module_is_called_there() {
+        let text = "impl Rail {\n    fn go(&self) {\n        fn step() {}\n        step();\n    }\n}\nmod imp {\n    fn help() {}\n    pub fn run() { help(); }\n}\n";
+        let index = Index::new(vec![File { path: "a.rs".into(), parsed: parsed("a.rs", text).unwrap().into() }]);
+        for name in ["step", "help"] {
+            assert_eq!(index.callers(index.named("a.rs", name, 0, None).unwrap()).len(), 1, "{name}");
+        }
     }
 }

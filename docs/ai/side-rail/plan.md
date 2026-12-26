@@ -245,7 +245,8 @@ Next, each a pull request, in this order:
 3. **What the change touches** ([mock](roads.html)). Built for one function: the changed ones are named over a file's diff; one
    picked shows who calls it (gold) and what it uses (violet), listed in the files' place and as beams over the city, a
    folder's files sharing one from the lit folder. By name, off each file's tree (`uses.rs`; no compiler): a name several
-   functions have and nothing tells apart is counted as "perhaps", with no beam. Of 400 functions here, 96.9% of the sure
+   functions have and nothing tells apart is counted as "perhaps", with no beam. Only in languages
+   whose calls it reads (`uses::reads`: not Go, C or C++). Of 400 functions here, 96.9% of the sure
    ones were rustc's too. Next: a click on one opens it, every function a file changes at once, tests and perhaps listed.
 4. **Colours that tell files apart.** Hot spots mark a file from 10 commits on, a fixed count: in a busy repository most of the
    big ones. Mark the top tenth of the repository's files instead.

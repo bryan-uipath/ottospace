@@ -33,6 +33,14 @@ pub struct Of {
     pub path: String,
     pub name: String,
     pub line: u32,
+    /// The type or module it is in, once found (empty: in none): another by its name is not it.
+    pub owner: Option<String>,
+}
+
+impl Of {
+    fn is(&self, of: &Of) -> bool {
+        (&self.root, &self.path, &self.name, self.line) == (&of.root, &of.path, &of.name, of.line)
+    }
 }
 
 /// The other end of a call.
@@ -49,8 +57,18 @@ pub struct End {
     pub test: bool,
 }
 
+impl End {
+    /// It is in the list, and has an arc: the others are only counted.
+    pub fn listed(&self) -> bool {
+        self.sure && !self.test
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Links {
+    /// Where the function is as found: the type or module it is in (empty: none), and its line.
+    pub owner: String,
+    pub line: u32,
     pub callers: Vec<End>,
     pub uses: Vec<End>,
 }
@@ -81,10 +99,10 @@ pub struct Arc {
 pub enum LinkLine {
     /// Those listed under it: only certain ones, none a test's.
     Head { uses: bool, count: usize },
-    /// Its place in `Links`; `touched`: its file is one the change changes.
-    End { uses: bool, at: usize, touched: bool },
+    /// `touched`: its file is one the change changes.
+    End { uses: bool, end: End, touched: bool },
     /// How many are left out.
-    Rest { uses: bool, tests: usize, perhaps: usize },
+    Rest { tests: usize, perhaps: usize },
 }
 
 /// `ends` as arcs from file `of`, the most calls first: those of one folder `of` is not in go together. None to
@@ -95,7 +113,7 @@ fn arcs_of(of: &str, ends: &[End], uses: bool) -> Vec<Arc> {
     };
     let mut arcs: Vec<Arc> = Vec::new();
     let mut place: HashMap<String, usize> = HashMap::new();
-    for end in ends.iter().filter(|end| end.sure && !end.test && end.path != of) {
+    for end in ends.iter().filter(|end| end.listed() && end.path != of) {
         let far = end.path.match_indices('/').nth(shared(&end.path)).map(|(at, _)| end.path[..at].to_string());
         let (folder, path) = (far.is_some(), far.unwrap_or_else(|| end.path.clone()));
         let at = *place.entry(path.clone()).or_insert_with(|| {
@@ -154,15 +172,15 @@ impl Model {
         let both = [(false, &links.callers, show != Show::Uses), (true, &links.uses, show != Show::Callers)];
         let mut lines = Vec::new();
         for (uses, ends, _) in both.into_iter().filter(|(.., shown)| *shown) {
-            let listed = ends.iter().enumerate().filter(|(_, end)| end.sure && !end.test);
-            let mut listed: Vec<_> = listed.map(|(at, end)| (files.contains(end.path.as_str()), at)).collect();
+            let listed = ends.iter().filter(|end| end.listed());
+            let mut listed: Vec<_> = listed.map(|end| (files.contains(end.path.as_str()), end)).collect();
             listed.sort_by_key(|(touched, _)| *touched);
             lines.push(LinkLine::Head { uses, count: listed.len() });
-            lines.extend(listed.into_iter().map(|(touched, at)| LinkLine::End { uses, at, touched }));
+            lines.extend(listed.into_iter().map(|(touched, end)| LinkLine::End { uses, end: end.clone(), touched }));
             let tests = ends.iter().filter(|end| end.sure && end.test).count();
             let perhaps = ends.iter().filter(|end| !end.sure).count();
             if tests + perhaps > 0 {
-                lines.push(LinkLine::Rest { uses, tests, perhaps });
+                lines.push(LinkLine::Rest { tests, perhaps });
             }
         }
         lines
@@ -173,22 +191,27 @@ impl Model {
         let open = self.rail_diff().map(|(path, _)| path.to_string());
         let of = function.zip(open).zip(self.empty_folder(At::Rail)).and_then(|(((name, line), path), root)| {
             let plain = !name.is_empty() && name.len() <= NAME && !name.contains(char::is_control);
-            plain.then(|| Of { root: root.to_string(), path, name, line })
+            plain.then(|| Of { root: root.to_string(), path, name, line, owner: None })
         });
         let was = self.side_rail.reading.function.take();
-        let of = of.filter(|of| was.is_none_or(|was| was.of != *of));
+        let of = of.filter(|of| was.is_none_or(|was| !was.of.is(of)));
         self.side_rail.reading.function = of.map(|of| Picked { of, links: None, missed: false, change: 0 });
     }
 
     /// The shell found them, of change `change`; none: no such function there. Another picked meanwhile: not taken.
+    /// The change moved since: shown, and asked again.
     pub(super) fn rail_linked(&mut self, of: &Of, change: u64, links: Option<Links>) {
-        if self.rail_links_asked().as_ref() != Some(&(of.clone(), change)) {
+        if self.rail_links_asked().is_none_or(|(asked, _)| asked != *of) {
             return;
         }
         let Some(picked) = self.side_rail.reading.function.as_mut() else { return };
         let links = links.map(|mut links| {
-            links.callers.truncate(MOST);
-            links.uses.truncate(MOST);
+            for ends in [&mut links.callers, &mut links.uses] {
+                // Those listed are the last to go.
+                ends.sort_by_key(|end| !end.listed());
+                ends.truncate(MOST);
+            }
+            (picked.of.owner, picked.of.line) = (Some(links.owner.clone()), links.line);
             links
         });
         (picked.missed, picked.links, picked.change) = (links.is_none(), links, change);

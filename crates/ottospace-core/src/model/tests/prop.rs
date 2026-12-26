@@ -3483,7 +3483,7 @@ const MAKERS: &[Make] = &[
         Action::SideRail(match g.rng.below(27) {
             26 => {
                 use crate::model::rail_uses::{End, Links, Of};
-                let of = Of { root: g.checkout(), path: "src/a.rs".into(), name: "go".into(), line: 3 };
+                let of = Of { root: g.checkout(), path: "src/a.rs".into(), name: "go".into(), line: 3, owner: None };
                 let (of, change) = g.m.rail_links_asked().unwrap_or((of, 1));
                 let mut end = |path: &str| End {
                     path: path.into(),
@@ -3493,7 +3493,12 @@ const MAKERS: &[Make] = &[
                     sure: g.rng.coin(),
                     test: false,
                 };
-                let links = Links { callers: vec![end("src/b.rs"), end("x/c.rs")], uses: vec![end("x/d.rs")] };
+                let links = Links {
+                    owner: "Rail".into(),
+                    line: 4,
+                    callers: vec![end("src/b.rs"), end("x/c.rs")],
+                    uses: vec![end("x/d.rs")],
+                };
                 Act::Linked { of, change, links: (!g.rng.one_in(4)).then_some(links) }
             }
             24 => {

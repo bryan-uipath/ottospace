@@ -5,13 +5,14 @@
 use std::time::{Duration, Instant};
 
 use gpui::{Bounds, Hsla, PathBuilder, Pixels, Point, Window, point, px};
-use ottospace_core::model::rail_uses::{Arc, CALLERS, USES};
+use ottospace_core::model::rail_uses::Arc;
 use ottospace_core::motion::Anim;
 use ottospace_core::theme;
 
-use super::{Made, box_of, building_of, fill_face, shown_for};
+use super::{Made, block_of, building_of, fill_face, shown_for};
 use crate::look::rgb;
 use crate::motion::Clock;
+use crate::side_rail::links::hue;
 
 const GROW: Duration = Duration::from_millis(850);
 /// The points a beam is drawn through.
@@ -115,7 +116,7 @@ fn folder(made: &Made, arc: &Arc) -> Option<usize> {
     let first = arc.files.first()?;
     let shared = |to: &str| arc.files.iter().all(|file| file.strip_prefix(to).is_some_and(|f| f.starts_with('/')));
     let within = first.match_indices('/').map(|(at, _)| &first[..at]).filter(|to| to.len() >= arc.path.len());
-    within.take_while(|to| shared(to)).find_map(|to| shown_for(made, box_of(made, to)?))
+    within.take_while(|to| shared(to)).find_map(|to| block_of(made, to))
 }
 
 /// Draws them, the ones with most calls on top; `small`: the city is a map, no words nor strands on it.
@@ -149,13 +150,12 @@ pub(super) fn paint(
     let block = |file: &str| shown_for(made, building_of(made, file)?);
     let Some(own) = block(&arcs.of) else { return };
     let to = top(own);
-    let hue = |uses: bool| Hsla::from(rgb(crate::look::by_day(if uses { USES } else { CALLERS })));
     let rise = made.scene.beam_height();
     let strands =
         !small && arcs.all.iter().filter(|arc| arc.folder).map(|arc| arc.files.len()).sum::<usize>() <= STRANDS;
     let mut words: Vec<(Point<Pixels>, String, Hsla)> = Vec::new();
     for arc in arcs.all.iter().rev() {
-        let hue = hue(arc.uses);
+        let hue = Hsla::from(hue(arc.uses));
         let tops: Vec<[f32; 3]> =
             arc.files.iter().filter_map(|file| block(file)).filter(|i| *i != own).map(top).collect();
         if tops.is_empty() {
@@ -195,6 +195,11 @@ pub(super) fn paint(
         let wide = (1.3 + (arc.calls as f32).log2() * 0.7).min(6.) * if small { 0.6 } else { 1. };
         beam(window, &points, arc.uses, wide, hue, shown);
         if !small && share >= 1. {
+            let mut points = points.clone();
+            // To what it uses: away from the function.
+            if arc.uses {
+                points.reverse();
+            }
             arrows(window, &points, wide);
         }
         arcs.drawn += 1;
