@@ -37443,27 +37443,32 @@ fn dictated_words_go_into_a_terminal_only_as_a_paste_it_asked_for_and_never_with
     let _ = std::fs::remove_file(&fixture);
 }
 
+/// `body` as the program `dir/name`; its path.
+fn executable(dir: &Path, name: &str, body: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(name);
+    std::fs::write(&path, body).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+/// zsh with no profile, `dir` its home: its line editor asks for bracketed pastes.
+fn zsh_shell(dir: &Path) -> String {
+    let env = format!("PATH=/usr/bin:/bin TERM=xterm-256color HOME='{}'", dir.display());
+    executable(dir, "shell", &format!("#!/bin/sh\nexec /usr/bin/env -i {env} /bin/zsh -f\n"))
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn words_at_a_shell_prompt_become_a_command_card_that_asks_once_and_inserts_on_enter_never_running_it() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = support::temp(&format!("ottospace-e2e-dictate-card-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let fixture = dir.join("said.jsonl");
     std::fs::write(&fixture, DICTATE_FIXTURE).unwrap();
-    let script = |name: &str, body: String| {
-        let path = dir.join(name);
-        std::fs::write(&path, body).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path.to_str().unwrap().to_string()
-    };
+    let script = |name: &str, body: String| executable(&dir, name, &body);
     // zsh with no profile: its line editor asks for bracketed pastes. The translator's stand-in
     // keeps what it was given and answers one command.
-    let home = dir.to_str().unwrap();
-    let shell = script(
-        "shell",
-        format!("#!/bin/sh\nexec /usr/bin/env -i PATH=/usr/bin:/bin TERM=xterm-256color HOME='{home}' /bin/zsh -f\n"),
-    );
+    let shell = zsh_shell(&dir);
     let given = dir.join("given");
     // Its first answer an amber command; after that, a red one, on a folder that must survive.
     let victim = dir.join("victim");
@@ -37556,21 +37561,11 @@ fn words_at_a_shell_prompt_become_a_command_card_that_asks_once_and_inserts_on_e
 /// is typed at once, with no question; a request asks; nothing heard is said.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn at_a_shell_behind_login_ls_is_typed_and_a_request_is_offered_as_a_command() {
-    use std::os::unix::fs::PermissionsExt;
+fn dictated_ls_at_a_shell_behind_login_is_typed_and_a_request_is_offered_as_a_command() {
     let dir = support::temp(&format!("ottospace-e2e-dictate-login-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let home = dir.to_str().unwrap();
-    let script = |name: &str, body: String| {
-        let path = dir.join(name);
-        std::fs::write(&path, body).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path.to_str().unwrap().to_string()
-    };
-    let shell = script(
-        "shell",
-        format!("#!/bin/sh\nexec /usr/bin/env -i PATH=/usr/bin:/bin TERM=xterm-256color HOME='{home}' /bin/zsh -f\n"),
-    );
+    let script = |name: &str, body: String| executable(&dir, name, &body);
+    let shell = zsh_shell(&dir);
     let answer = r#"{"command": "ls -a", "why": "made-up", "risk": "read"}"#;
     let given = dir.join("given");
     let translate = script("translate", format!("#!/bin/sh\ncat > '{}'\necho '{answer}'\n", given.display()));
@@ -37620,6 +37615,15 @@ fn at_a_shell_behind_login_ls_is_typed_and_a_request_is_offered_as_a_command() {
     say(&otto, "");
     let notice = state(&otto)["notice"].to_string();
     assert!(notice.contains("nothing heard"), "{notice}");
+
+    // A program the shell became is no prompt: prose, as heard, and no card.
+    otto.call(json!({"cmd": "key", "keys": "ctrl-u"}));
+    let became = "clear; exec /usr/bin/perl -e '$|=1; print \"\\e[?2004hbecame-\", 1+2, \"\\n\"; sleep 60'\r";
+    otto.call(json!({"cmd": "type", "text": became}));
+    otto.wait_for("the program", |o| lines(o).contains("became-3").then_some(()));
+    say(&otto, "Get status.");
+    otto.wait_for("the words as prose", |o| lines(o).contains("Get status.").then_some(()));
+    assert_eq!(stage(&otto), None);
     drop(otto);
     let _ = std::fs::remove_dir_all(&dir);
 }

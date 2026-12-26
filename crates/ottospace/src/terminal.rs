@@ -29,7 +29,7 @@ use ottospace_core::keys::{self, Kitty, Mods};
 use ottospace_core::term_links::{self, Link};
 use ottospace_core::terminal::{
     CellPoint, Motion, MouseMode, Pointer, Press, Proc, Processes, Scroll, SelectKind, Wheel, WheelGoes, Work,
-    mouse_report, running, saved_command, selection_holds, shell_in_front, utf8_locale, wheel_goes,
+    mouse_report, running, saved_command, selection_holds, utf8_locale, wheel_goes,
 };
 use ottospace_core::workbook::{self, History};
 use ottospace_core::{cell_art, clip, palette, settings, theme};
@@ -533,9 +533,10 @@ impl Terminal {
     }
 
     /// Started as a shell, and that shell in front, also behind `login` (`front_pid` says the shell
-    /// itself there).
+    /// itself there), not a program it became.
     pub(crate) fn at_shell(&self) -> bool {
-        self.is_shell && shell_in_front(&self.processes())
+        self.is_shell
+            && ottospace_core::terminal::at_shell(&self.processes(), &std::env::var("SHELL").unwrap_or_default())
     }
 
     /// The directory the shell is in now: that of the process in front (at a prompt, the shell

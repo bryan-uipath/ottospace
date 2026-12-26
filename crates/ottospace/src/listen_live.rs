@@ -155,7 +155,7 @@ impl Live {
             mic.inspect_err(lost).ok()
         });
         let heard = said(Speaker::Them, taken.clone(), counts.clone(), Arc::default());
-        let recogniser = Recogniser::new(ear, rate, heard, log)?;
+        let recogniser = Recogniser::new(ear, rate, false, heard, log)?;
         let recogniser = Arc::new(recogniser);
         let (into, fed) = (taken.clone(), recogniser.clone());
         let counted = counts.clone();
@@ -278,10 +278,11 @@ fn hear_mic(
         NotOpened::NoInput => MicLost::NoInput,
         NotOpened::TestRun | NotOpened::Failed => MicLost::Failed,
     })?;
-    let recogniser = Recogniser::new(ear, mic.rate, said(Speaker::Me, taken, counts, shift), |_| {}).map_err(|_| {
-        event_log::event("listen_mic_failed", serde_json::json!({}));
-        MicLost::Failed
-    })?;
+    let recogniser =
+        Recogniser::new(ear, mic.rate, false, said(Speaker::Me, taken, counts, shift), |_| {}).map_err(|_| {
+            event_log::event("listen_mic_failed", serde_json::json!({}));
+            MicLost::Failed
+        })?;
     let recogniser = Arc::new(recogniser);
     if let Ok(mut waiting) = waiting.lock() {
         if let Fed::Waiting(kept) = &*waiting {

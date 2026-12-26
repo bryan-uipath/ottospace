@@ -1,6 +1,6 @@
 # Dictation at a prompt as a user's terminal starts it, the shell behind `login`:
-# "ls", heard as "LS", is typed; a request is asked about, then offered.
-{"env":{"OTTOSPACE_SHELL":"{ROOT}/login","OTTOSPACE_DICTATE_FIXTURE":"{ROOT}/said.jsonl","OTTOSPACE_TRANSLATE":"{ROOT}/translate"}}
+# "ls", heard as "LS", is typed; a request is asked about.
+{"env":{"OTTOSPACE_SHELL":"{ROOT}/login","OTTOSPACE_DICTATE_FIXTURE":"{ROOT}/said.jsonl"}}
 {"write":"said.jsonl","text":"{\"after_ms\":50,\"settled\":\"LS\"}","first":true}
 {"cmd":"split"}
 {"sleep_ms":1500}

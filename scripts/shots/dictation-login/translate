@@ -1,3 +1,0 @@
-#!/bin/sh
-cat > /dev/null
-echo '{"command": "ls -a", "why": "Every file here, hidden ones too.", "risk": "read"}'

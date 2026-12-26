@@ -250,7 +250,7 @@ fn hear(
         let late = format!("the {} model took too long to load: dictate again in a moment", files.name);
         within(move || ear.warm(), LOAD_WAIT, late)?;
     }
-    let recogniser = Arc::new(Recogniser::new(ear, rate, heard, |_| {})?);
+    let recogniser = Arc::new(Recogniser::new(ear, rate, true, heard, |_| {})?);
     let mut fed = fed.lock().map_err(|_| "the microphone's lock is poisoned".to_string())?;
     if let Fed::Waiting(waiting) = std::mem::replace(&mut *fed, Fed::Waiting(Vec::new())) {
         recogniser.feed(&waiting);

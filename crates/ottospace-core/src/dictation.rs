@@ -55,21 +55,16 @@ pub enum Route {
     Translate,
 }
 
-/// A plain command said as itself at a shell (`spoken::plain`): typed, no translator. Else the
-/// shell in front and not said with ⇧: translated, once the user said yes (`translate`
+/// The shell in front and not said with ⇧: a plain command said as itself (`spoken::plain`) is
+/// typed, no translator. Else translated, once the user said yes (`translate`
 /// `Some(true)`), asked first when they never said (`None`). Anything else, typed as said.
 pub fn route(words: &str, runs: Runs, as_said: bool, translate: Option<bool>) -> Route {
     match (runs, as_said, translate) {
-        (Runs::Shell, ..) if plain(words).is_some() => Route::Type,
+        (Runs::Shell, false, _) if spoken::plain(words).is_some() => Route::Type,
         (Runs::Shell, false, Some(true)) => Route::Translate,
         (Runs::Shell, false, None) => Route::Ask,
         _ => Route::Type,
     }
-}
-
-/// `spoken::plain`, but never one that deletes, forces or pushes: those get the card's second ↵.
-fn plain(words: &str) -> Option<String> {
-    spoken::plain(words).filter(|command| floor(command) < Risk::Delete)
 }
 
 /// How much a proposed command may do: the card's badge. The translator says, and the command's
@@ -261,10 +256,11 @@ fn stage_name<S: serde::Serializer>(stage: &Stage, s: S) -> Result<S::Ok, S::Err
 }
 
 /// The kept `words` as typed into a terminal running `runs`: a shell's plain command ("L S." is
-/// `ls`), else its line with its spoken symbols (`spoken::as_typed`); a program's, prose. One line either way.
-pub fn typed_for(words: &str, runs: Runs) -> String {
+/// `ls`; `as_said`, never), else its line with its spoken symbols (`spoken::as_typed`); a program's, prose. One line either way.
+pub fn typed_for(words: &str, runs: Runs, as_said: bool) -> String {
     match runs {
-        Runs::Shell => plain(words).unwrap_or_else(|| spoken::as_typed(words)),
+        Runs::Shell if as_said => spoken::as_typed(words),
+        Runs::Shell => spoken::plain(words).unwrap_or_else(|| spoken::as_typed(words)),
         Runs::Program => spoken::one_line(words),
     }
 }
@@ -287,6 +283,18 @@ impl Serialize for Press {
             Press::HandsFree => "hands_free",
             Press::Closing => "closing",
         })
+    }
+}
+
+impl Press {
+    /// What a strip or the status bar says meanwhile. `opening`: the mic is not open yet, what is said
+    /// now is not heard.
+    pub fn says(self, opening: bool) -> &'static str {
+        match self {
+            Press::Closing => "Finishing",
+            _ if opening => "Opening the mic",
+            _ => "Listening",
+        }
     }
 }
 
@@ -329,8 +337,17 @@ pub struct On {
 
 impl On {
     pub fn new(id: String, target: Target, press: Press, started: u64) -> Self {
-        let (settled, volatile) = (String::new(), String::new());
-        On { id, target, press, started, keep: true, excused: false, as_said: false, settled, volatile }
+        On {
+            id,
+            target,
+            press,
+            started,
+            keep: true,
+            excused: false,
+            as_said: false,
+            settled: String::new(),
+            volatile: String::new(),
+        }
     }
 
     /// A result: `settled` words join those before; `volatile` replaces the last guess.
@@ -381,17 +398,21 @@ mod tests {
     }
 
     #[test]
-    fn a_plain_command_is_typed_with_no_translator_unless_it_is_red() {
+    fn a_plain_command_is_typed_with_no_translator_and_as_said_is_never_rewritten() {
         for translate in [None, Some(true), Some(false)] {
             assert_eq!(route("LS", Runs::Shell, false, translate), Route::Type);
         }
-        assert_eq!(typed_for("LS", Runs::Shell), "ls");
-        assert_eq!(typed_for("Get status.", Runs::Shell), "git status");
+        assert_eq!(typed_for("LS", Runs::Shell, false), "ls");
+        assert_eq!(typed_for("Get status.", Runs::Shell, false), "git status");
         // A program gets prose: the words as heard.
-        assert_eq!(typed_for("LS", Runs::Program), "LS");
-        // `git push` deletes or pushes: the card, and its second ↵.
+        assert_eq!(typed_for("LS", Runs::Program, false), "LS");
+        // ⇧, "no" to the question, ↵ on a failed card: as said, whatever it sounds like.
+        assert_eq!(route("Else", Runs::Shell, true, Some(true)), Route::Type);
+        assert_eq!(typed_for("Else", Runs::Shell, true), "else");
+        assert_eq!(typed_for("Get status.", Runs::Shell, true), "get status");
+        // One that pushes or writes: the card.
         assert_eq!(route("Git push", Runs::Shell, false, Some(true)), Route::Translate);
-        assert_eq!(route("git branch dash D main", Runs::Shell, false, None), Route::Ask);
+        assert_eq!(route("git diff dash dash output equals a", Runs::Shell, false, None), Route::Ask);
     }
 
     #[test]
@@ -470,8 +491,15 @@ mod tests {
     #[test]
     fn a_shell_takes_a_command_line_and_a_program_takes_prose() {
         let said = "Git status, dash s.";
-        assert_eq!(typed_for(said, Runs::Shell), "git status -s");
-        assert_eq!(typed_for("Fix the\nlogin bug.", Runs::Program), "Fix the login bug.");
+        assert_eq!(typed_for(said, Runs::Shell, false), "git status -s");
+        assert_eq!(typed_for("Fix the\nlogin bug.", Runs::Program, false), "Fix the login bug.");
+    }
+
+    #[test]
+    fn it_says_listening_only_once_the_mic_is_open() {
+        assert_eq!(Press::HandsFree.says(true), "Opening the mic");
+        assert_eq!(Press::Held { since: 0 }.says(false), "Listening");
+        assert_eq!(Press::Closing.says(true), "Finishing");
     }
 
     #[test]

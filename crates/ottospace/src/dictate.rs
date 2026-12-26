@@ -241,7 +241,7 @@ impl Workspace {
         let runs = if terminal.at_shell() { Runs::Shell } else { Runs::Program };
         let translate = crate::config::live().dictation.as_ref().and_then(|dictation| dictation.translate_now());
         match dictation::route(words, runs, as_said, translate) {
-            Route::Type => self.dictate_paste(pane, &dictation::typed_for(words, runs)),
+            Route::Type => self.dictate_paste(pane, &dictation::typed_for(words, runs, as_said)),
             route => self.dictate_card_open(pane, words.to_string(), route == Route::Ask, window, cx),
         }
     }
@@ -533,17 +533,16 @@ impl Workspace {
         }
     }
 
+    /// The mic of `on` is not open yet.
+    fn dictate_opening(&self, on: &On) -> bool {
+        matches!(&self.dictate_sound, Some(Sound::Starting(id, _)) if *id == on.id)
+    }
+
     pub(crate) fn dictate_listening_row(&self, on: &On) -> Div {
         let closing = on.press == Press::Closing;
         let dot = div().flex_none().size(px(8.)).rounded_full().bg(rgb(theme::RECORDING));
         let label = div().flex_none().text_xs().text_color(rgb(theme::RECORDING));
-        // The mic not open yet: what is said now is not heard.
-        let opening = matches!(&self.dictate_sound, Some(Sound::Starting(id, _)) if *id == on.id);
-        let state = match (closing, opening) {
-            (true, _) => "Finishing",
-            (_, true) => "Opening the mic",
-            _ => "Listening",
-        };
+        let state = on.press.says(self.dictate_opening(on));
         let label = label.child(match self.dictate_loading(on) {
             Some(model) => format!("{state} · loading {model}"),
             None => state.to_string(),
@@ -615,7 +614,7 @@ impl Workspace {
             Target::Terminal(_) => "terminal",
             Target::Ask => "Ask",
         };
-        Some(format!("● Listening · {into}"))
+        Some(format!("● {} · {into}", on.press.says(self.dictate_opening(on))))
     }
 
     /// Where dictation's parts were drawn, by name: the mic, the strip, its esc and ✓, the ring,
