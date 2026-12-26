@@ -21069,6 +21069,251 @@ fn a_calls_line_in_the_new_task_box_starts_it_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// While a call's agents work apart, one reaches no pane another opened, by any request, and finds its text
+/// and file nowhere in the state; the user's own pane it reads. `+shared` in the box's line lifts it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
+    for shared in [false, true] {
+        // Each asks, so its turn goes on.
+        let fixtures = [("bob/turn1.jsonl", asks_to_run("make bob")), ("alice/turn1.jsonl", asks_to_run("make alice"))];
+        let name = if shared { "call-shared" } else { "call-sealed" };
+        let extra = [
+            ("OTTOSPACE_FEATURES", "calls,web_devtools,terminal_editor"),
+            ("FAKE_SAY_PASS", "1"),
+            ("OTTOSPACE_SYSTEM_USAGE", r#"{"cpu":23,"memory":91}"#),
+        ];
+        let (root, env) = call_setup(name, &fixtures, &extra.map(|(key, value)| (key.into(), value.into())));
+        let otto = launch_env(name, &env);
+        otto.call(json!({"cmd": "split", "kind": "empty"}));
+        otto.user_key("cmd-n");
+        otto.wait_for("the box", |o| o.call(json!({"cmd": "state"}))["compose_rects"].get("compose-start").cloned());
+        let tag = if shared { "+ s h a r e d space " } else { "" };
+        otto.user_key(&format!("@ b o b space @ a l i c e space {tag}> a p p space s l o w enter"));
+        let pass = |who: &str| {
+            otto.wait_for("its pass", |_| {
+                let said = std::fs::read_to_string(root.join(format!("record/{who}/pass"))).ok()?;
+                said.ends_with('\n').then(|| said.trim().to_string())
+            })
+        };
+        let (bob, alice) = (pass("bob"), pass("alice"));
+        let by = |pass: &str, mut request: Value| {
+            request["pass"] = json!(pass);
+            otto.raw(&request.to_string())
+        };
+        // Bob's: a terminal that says a word, a file, a page.
+        let opened = by(&bob, json!({"cmd": "terminal_open"}));
+        let terminal = opened["pane"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+        let typed = by(&bob, json!({"cmd": "terminal_type", "pane": terminal, "text": "echo found-$((40+2))\n"}));
+        assert_eq!(typed["ok"], true, "{typed}");
+        let wait = json!({"cmd": "wait", "pane": terminal, "pattern": "^found-42$", "timeout_ms": 40000});
+        assert_eq!(by(&bob, wait.clone())["ok"], true);
+        let ids = |state: &Value| -> Vec<u64> {
+            state["state"]["panes"].as_array().unwrap().iter().filter_map(|pane| pane["id"].as_u64()).collect()
+        };
+        let new = |request: Value| {
+            let before = ids(&otto.call(json!({"cmd": "state"})));
+            let reply = by(&bob, request);
+            assert_eq!(reply["ok"], true, "{reply}");
+            ids(&otto.call(json!({"cmd": "state"}))).into_iter().find(|id| !before.contains(id)).unwrap()
+        };
+        std::fs::write(root.join("bobs-notes.txt"), "38 queries\n").unwrap();
+        std::fs::write(root.join("bobs-page.html"), "<title>bobs-title</title><p>38 queries").unwrap();
+        let file = new(json!({"cmd": "open_file", "path": root.join("bobs-notes.txt")}));
+        let page = new(json!({"cmd": "open_file", "path": root.join("bobs-page.html")}));
+        assert_eq!(by(&bob, json!({"cmd": "mark_add", "pane": file, "name": "bobs-mark", "key": "b"}))["ok"], true);
+
+        // All that is let through, or missing where it is shared.
+        let mut wrong = Vec::new();
+        for (request, words) in [
+            (json!({"cmd": "state"}), &["found-42", "bobs-notes", "bobs-page", "bobs-mark"][..]),
+            (json!({"cmd": "workspace"}), &["bobs-notes"]),
+            (json!({"cmd": "marks"}), &["bobs-mark"]),
+        ] {
+            let told = by(&alice, request.clone()).to_string();
+            wrong
+                .extend(words.iter().filter(|word| told.contains(**word) != shared).map(|w| format!("{request}: {w}")));
+        }
+        let reads = [
+            wait,
+            json!({"cmd": "capture", "pane": terminal}),
+            json!({"cmd": "focus", "pane": file}),
+            json!({"cmd": "task_rename", "id": 2, "name": "mine"}),
+            json!({"cmd": "split", "axis": "right", "kind": "empty", "pane": file}),
+        ];
+        for request in reads {
+            let reply = by(&alice, request.clone());
+            assert_eq!(reply["ok"], shared, "{request}: {reply}");
+            assert!(shared || reply["error"].as_str().is_some_and(|why| why.contains("apart")), "{request}: {reply}");
+        }
+        if !shared {
+            // A letter given moves to the mark given it: not bob's, for alice's own pane.
+            let hers = by(&alice, json!({"cmd": "terminal_open"}))["pane"].clone();
+            let taken = by(&alice, json!({"cmd": "mark_add", "pane": hers, "name": "alices", "key": "b"}));
+            let marks = by(&bob, json!({"cmd": "marks"}))["marks"].as_array().unwrap().clone();
+            let bobs = marks.iter().find(|mark| mark["name"] == "bobs-mark").unwrap();
+            if taken["error"] != "that letter is taken" || bobs["key"] != "b" {
+                wrong.push(format!("the letter: {} {}, bob's now {}", taken["ok"], taken["error"], bobs["key"]));
+            }
+            // Nor that he films a terminal, his or the user's.
+            let users = otto.call(json!({"cmd": "split", "axis": "down"}))["state"]["focused"].as_u64().unwrap();
+            for (pane, whose) in [(terminal, "his"), (users, "the user's")] {
+                let start = by(&bob, json!({"cmd": "pane_record_start", "pane": pane}));
+                assert_eq!(start["ok"], true, "{whose}: {start}");
+                let films = |state: Value| !state["state"]["recordings"][pane.to_string()].is_null();
+                assert!(films(otto.call(json!({"cmd": "state"}))));
+                if films(by(&alice, json!({"cmd": "state"}))) {
+                    wrong.push(format!("his recording of {whose}"));
+                }
+                by(&bob, json!({"cmd": "pane_record_stop", "pane": pane}));
+            }
+            otto.call(json!({"cmd": "close", "pane": users}));
+            // Another's empty pane, focused, is not filled; its file is not covered; its place is not told.
+            let empty = new(json!({"cmd": "split", "axis": "right", "kind": "empty"}));
+            otto.call(json!({"cmd": "focus", "pane": empty}));
+            by(&alice, json!({"cmd": "open_file", "path": root.join("bobs-notes.txt"), "tab": true}));
+            let there = by(&bob, json!({"cmd": "workspace"}))["tabs"].to_string();
+            for pane in [empty, file] {
+                if !there.contains(&format!("\"id\":{pane}")) {
+                    wrong.push(format!("bob's {pane} is gone: {there}"));
+                }
+            }
+            otto.call(json!({"cmd": "focus", "pane": file}));
+            let place = by(&alice, json!({"cmd": "state"}))["status_bar"]["place"].clone();
+            if !place.is_null() {
+                wrong.push(format!("the status bar: {place}"));
+            }
+            // The file a program of his waits for: a toast tells the user, no one tells her.
+            let (draft, app) = (root.join("bobs-draft.txt"), support::app());
+            std::fs::write(&draft, "38 queries\n").unwrap();
+            let edit =
+                format!("TMUX= STY= SSH_CONNECTION= SSH_TTY= {} edit --wait {}\n", app.display(), draft.display());
+            by(&bob, json!({"cmd": "terminal_type", "pane": terminal, "text": edit}));
+            let told = otto.wait_for("the toast on his file", |o| {
+                let state = by(&alice, json!({"cmd": "state"}));
+                let notice = o.call(json!({"cmd": "state"}))["notice"].clone();
+                notice.as_str()?.contains("waits for bobs-draft.txt").then_some(state)
+            });
+            for state in [told, by(&alice, json!({"cmd": "state"}))] {
+                if state.to_string().contains("bobs-draft") {
+                    wrong.push(format!("the toast: {} {}", state["notice"], state["toast"]));
+                }
+            }
+            otto.call(json!({"cmd": "type", "pane": terminal, "text": "\u{3}"}));
+            // A failed act's line is told to who asked, however often: not another's, nor the user's, to her.
+            let bad = |name: &str| json!({"cmd": "repo_add", "path": root.join(name)});
+            let told = |state: Value, name: &str| state["notice"].as_str().is_some_and(|line| line.contains(name));
+            for who in [Some(&bob), None] {
+                let left = who.map_or_else(|| otto.call(bad("bobs-folder")), |pass| by(pass, bad("bobs-folder")));
+                assert!(told(left, "bobs-folder"), "its own");
+                let state = by(&alice, json!({"cmd": "state"}));
+                if state.to_string().contains("bobs-folder") {
+                    wrong.push(format!("a failed act's line, by {who:?}: {}", state["notice"]));
+                }
+            }
+            for _ in 0..2 {
+                assert!(told(by(&alice, bad("alices-folder")), "alices-folder"), "her own, said again");
+            }
+            // Two at once: each reply waits for its frame, and has its own.
+            std::thread::scope(|scope| {
+                for _ in 0..5 {
+                    let his = scope.spawn(|| by(&bob, bad("bobs-folder")));
+                    let (hers, his) = (by(&alice, bad("alices-folder")), his.join().unwrap());
+                    for (state, own) in [(hers, "alices-folder"), (his, "bobs-folder")] {
+                        if !told(state.clone(), own) {
+                            wrong.push(format!("two at once, {own}: {}", state["notice"]));
+                        }
+                    }
+                }
+            });
+            // What the terminals of their workspace run is named to no member: 400 MB of it in his.
+            let heavy = "perl -e '$x = \"a\" x 400_000_000; sleep 600'\n";
+            by(&bob, json!({"cmd": "terminal_type", "pane": terminal, "text": heavy}));
+            otto.wait_for("his program named", |o| {
+                let usage = o.call(json!({"cmd": "state"}))["status_bar"]["usage"].clone();
+                usage["heaviest"].to_string().contains("perl").then_some(())
+            });
+            let told = by(&alice, json!({"cmd": "state"}))["status_bar"]["usage"].clone();
+            if !(told["heaviest"].is_null() && told["busiest"].is_null() && told["text"].is_string()) {
+                wrong.push(format!("the usage: {told}"));
+            }
+            // Nor the user's last copy, of his terminal.
+            otto.call(json!({"cmd": "focus", "pane": terminal}));
+            otto.user_key("cmd-shift-c");
+            otto.user_key("k shift-v");
+            otto.user_key("y");
+            let clip = |state: Value| state["state"]["clip"].clone();
+            assert_eq!(clip(otto.call(json!({"cmd": "state"})))["pane"], json!(terminal));
+            let told = clip(by(&alice, json!({"cmd": "state"})));
+            if !told.is_null() {
+                wrong.push(format!("the last copy: {told}"));
+            }
+            let menu = by(&alice, json!({"cmd": "compose", "text": "^"}))["compose_menu"].clone();
+            if !menu.is_null() {
+                wrong.push(format!("the ^ list: {menu}"));
+            }
+            otto.user_key("escape escape");
+            // The last act on a task is another's, on the mediator's.
+            otto.call(json!({"cmd": "task_snooze", "id": 1, "seconds": 3600}));
+            for request in [
+                json!({"cmd": "pane_snapshot", "pane": file}),
+                json!({"cmd": "app_read", "pane": page}),
+                json!({"cmd": "app_read", "pane": terminal}),
+                json!({"cmd": "wait", "pane": file, "pattern": "x"}),
+                json!({"cmd": "quit"}),
+                json!({"cmd": "task_undo"}),
+                json!({"cmd": "mark_add", "pane": terminal, "name": "mine"}),
+                json!({"cmd": "mark_go", "name": "bobs-mark"}),
+                json!({"cmd": "mark_rename", "name": "bobs-mark", "to": "mine"}),
+                json!({"cmd": "mark_remove", "name": "bobs-mark"}),
+                json!({"cmd": "mark_add", "name": "on show"}),
+                json!({"cmd": "layout_undo"}),
+                json!({"cmd": "task_open", "id": 2}),
+                json!({"cmd": "task_pop"}),
+                json!({"cmd": "cycle_tab", "delta": 1}),
+                json!({"cmd": "leave"}),
+                json!({"cmd": "equalize"}),
+                json!({"cmd": "terminal_type", "pane": terminal, "text": "exit\n"}),
+                json!({"cmd": "type", "pane": terminal, "text": "exit\n"}),
+                json!({"cmd": "close", "pane": file}),
+                json!({"cmd": "app_look", "pane": page}),
+                json!({"cmd": "web_go", "pane": page, "url": "https://example.com/"}),
+                json!({"cmd": "pane_record_start", "pane": terminal}),
+                json!({"cmd": "drop_pane", "source": file, "target": page, "zone": "right"}),
+                json!({"cmd": "enter", "pane": page}),
+                json!({"cmd": "fit", "pane": page}),
+                json!({"cmd": "ax_tree", "pane": page}),
+                json!({"cmd": "key", "keys": "a"}),
+                json!({"cmd": "sneak"}),
+                json!({"cmd": "new_tab"}),
+                json!({"cmd": "picker", "axis": "right"}),
+                json!({"cmd": "swap", "dir": "left"}),
+                json!({"cmd": "task_dismiss", "id": 1}),
+            ] {
+                let reply = by(&alice, request.clone());
+                // A hidden mark is no mark.
+                let refused = |why: &str| why.contains("apart") || why == "no mark named \"bobs-mark\"";
+                if !reply["error"].as_str().is_some_and(refused) {
+                    wrong.push(format!("{request}: {} {}", reply["ok"], reply["error"]));
+                }
+            }
+            otto.call(json!({"cmd": "task_undo"}));
+        }
+        assert_eq!(wrong, Vec::<String>::new(), "shared: {shared}");
+        // The user's terminal is any agent's to read, and bob's are still bob's.
+        otto.call(json!({"cmd": "split", "kind": "terminal", "axis": "right"}));
+        let users = otto.call(json!({"cmd": "state"}))["state"]["focused"].as_u64().unwrap();
+        otto.call(json!({"cmd": "mark_add", "pane": users, "name": "users-mark"}));
+        assert!(by(&alice, json!({"cmd": "marks"})).to_string().contains("users-mark"));
+        for (pass, pane) in [(&alice, users), (&bob, terminal)] {
+            let reply = by(pass, json!({"cmd": "capture", "pane": pane}));
+            assert_eq!(reply["ok"], true, "{reply}");
+        }
+        drop(otto);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
 /// The mediator dies twice at its start: Start agent, then a message, each start it anew with both answers
 /// and the user's words; no member runs again.
 #[test]

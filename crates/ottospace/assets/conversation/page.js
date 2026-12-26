@@ -1226,7 +1226,7 @@
 
   // The new-task box (`TaskBox`): closed, one line; open, the field in its inset with one row (+, the mic,
   // comment, what it points at, Start), then the dropdowns and the hint. Each control by its native id.
-  const TAG = { "#": "t-proj", ">": "t-repo", "@": "t-agent", "%": "t-mach", "^": "t-ref" };
+  const TAG = { "#": "t-proj", ">": "t-repo", "@": "t-agent", "%": "t-mach", "+": "t-agent", "^": "t-ref" };
   const PICK_TIP = { ">": "Where · type > · ⌥⌘N this checkout or its own", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high", "?": "Permission mode", "%": "Machine · type %" };
   const BOX_CHIPS = 2; // as `chat_page::BOX_CHIPS`
   function boxEl(f) {

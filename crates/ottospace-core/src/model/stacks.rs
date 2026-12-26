@@ -73,8 +73,8 @@ impl Model {
             _ => false,
         };
         match named.map(|id| self.shown_of(id)) {
-            Some(id) => leaves.contains(&id).then_some(id),
-            None => leaves.into_iter().find(shows),
+            Some(id) => (leaves.contains(&id) && self.asker_reaches(id)).then_some(id),
+            None => leaves.into_iter().find(|id| shows(id) && self.asker_reaches(*id)),
         }
     }
 

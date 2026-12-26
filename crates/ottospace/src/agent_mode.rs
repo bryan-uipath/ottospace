@@ -983,7 +983,8 @@ impl Workspace {
         let pane = opened.ok_or("no terminal opened: its workspace is gone")?;
         if !self.terminals.contains_key(&pane) {
             // A pane with no shell: closed, or it would count as one of the task's.
-            let why = self.error.clone().unwrap_or("the shell did not start".into());
+            let own = self.served.clone().flatten().map(|own| own.text);
+            let why = own.unwrap_or("the shell did not start".into());
             self.dispatch(Action::Close { pane: Some(pane) }, Origin::Socket, window, cx);
             return Err(why);
         }

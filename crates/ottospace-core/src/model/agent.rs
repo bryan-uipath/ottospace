@@ -48,6 +48,8 @@ impl Model {
         let terminals = std::mem::take(&mut self.agent.terminals);
         self.agent.terminals = terminals.into_iter().filter(|(pane, _)| self.is_terminal(*pane)).collect();
         self.agent.landed.retain(|pane, _| apps.contains(pane));
+        let made = std::mem::take(&mut self.agent.made);
+        self.agent.made = made.into_iter().filter(|(pane, _)| self.pane(*pane).is_some()).collect();
         // Never above its profile's `agents` (a web pane's): the user's cap on what its logins do.
         let level = |pane: &PaneId| {
             if self.is_terminal(*pane) {
@@ -398,6 +400,7 @@ impl Model {
         let Some(grant) = self.agent.panes.get(&pane).filter(|_| !self.is_terminal(pane)) else {
             return Err(format!("pane {pane} is not an app or web pane"));
         };
+        self.apart(pane, caller)?;
         if grant.level < Level::See {
             return Err(off_at(pane));
         }
@@ -501,6 +504,7 @@ impl Model {
             Caller::Task(task) => {
                 let space = self.tab_of(pane).and_then(|id| self.tabs.iter().find(|tab| tab.id == id));
                 let own = space.is_some_and(|tab| tab.space == self.task_space(task));
+                self.apart(pane, caller)?;
                 own.then_some(()).ok_or_else(|| {
                     format!("pane {pane} is not in task {task}'s workspace: a task's agent reaches only its own panes")
                 })
@@ -584,6 +588,7 @@ impl Model {
     /// it reaches, whatever has the keys (⌘W closes that pane from a list or a box too). In no pane, no
     /// task's agent: the key would be ottospace's.
     pub fn key_access(&self, caller: Caller) -> Result<(), String> {
+        self.apart_hands(caller)?;
         match (self.focused, caller) {
             (Some(pane), _) => self.pane_access(pane, caller),
             (None, Caller::Anyone) => Ok(()),
@@ -620,7 +625,7 @@ impl Model {
             }
         };
         let view = |id: PaneId| {
-            let pane = self.pane(id)?;
+            let pane = self.pane(id).filter(|_| self.apart(id, caller).is_ok())?;
             // A terminal's is the caller's own: See in one another task's agent opened.
             let grant = match self.is_terminal(id) {
                 true => Some(Grant { level: self.terminal_level(id, caller) }),
@@ -649,7 +654,7 @@ impl Model {
     /// The user sees the real destination, never a label supplied by the requesting agent.
     pub(super) fn pane_choice(&self, task: TaskId, id: PaneId) -> Option<crate::ask::Choice> {
         use crate::transcript::{Text, clean};
-        let pane = self.pane(id)?;
+        let pane = self.pane(id).filter(|_| self.apart(id, Caller::Task(task)).is_ok())?;
         let granted = self.agent.panes.get(&id).is_some_and(|g| g.level >= Level::See);
         let own = self.pane_access(id, Caller::Task(task)).is_ok();
         let label = match &pane.kind {
