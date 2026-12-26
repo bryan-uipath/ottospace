@@ -36188,7 +36188,7 @@ fn a_projects_front_matter_orders_it_and_its_links_open() {
     // No slide: the rows are read where they come to rest.
     let otto = Otto::launch_with("notes-front", &[("OTTOSPACE_HOME", home.to_str().unwrap()), OVERLAYS[0]]);
     otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
-    let first = otto.control("projects-row:0");
+    let first = otto.wait_for("both rows", |o| o.control_opt("projects-row:1").and(o.control_opt("projects-row:0")));
     let rows = otto.drawn()["projects_bar"]["rows"].clone();
     // 2 Jan 2020.
     assert_eq!((&rows[0]["priority"], &rows[0]["due"], &rows[0]["links"]), (&json!(1), &json!(18_263), &json!(2)));
@@ -36203,9 +36203,6 @@ fn a_projects_front_matter_orders_it_and_its_links_open() {
     assert!(files(&otto.click(at(link, 0.5, 0.5), 1)).is_empty(), "a client's click opens nothing");
     let opened = files(&otto.user_click(at(link, 0.5, 0.5)));
     assert!(opened.len() == 1 && opened[0].ends_with("resources/spec.md"), "{opened:?}");
-    drop(otto);
-    let _ = std::fs::remove_dir_all(&home);
-    let _ = std::fs::remove_dir_all(&notes);
 }
 
 /// A project's right click has Archive, which moves it into the notes' `archives` with Undo, and Delete…, which
