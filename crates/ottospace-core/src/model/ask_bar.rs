@@ -1803,7 +1803,7 @@ mod tests {
             let mut m = with_task();
             submit(&mut m, "what happens later?");
             routed(&mut m, 1, r#"{"do":"reply","task":null,"text":"Nothing planned."}"#);
-            m.update(Action::SayToggle { id: "d1".into(), at: 0 }.sent_by(Origin::User));
+            m.update(Action::SayToggle { id: "d1".into(), at: 0, unseen: false }.sent_by(Origin::User));
             submit(&mut m, now);
             m
         };
@@ -1923,7 +1923,7 @@ mod tests {
         assert_eq!(slip(&m).about, Some(format!("Over “{title}” · Right ⌥ dictates into it")));
         // Its conversation folded, no box to dictate into: the task alone. No task: nothing.
         let mut m = super::super::chat::tests::two_live();
-        m.talk.as_mut().unwrap().open = false;
+        m.update(Action::TalkToggle.sent_by(Origin::User));
         let task = m.ask_context().task.and_then(|id| m.tasks.get(id)).map(|t| format!("Over “{}”", t.title));
         assert!(task.is_some());
         say(&mut m);
@@ -2015,8 +2015,9 @@ mod tests {
     #[test]
     fn the_panel_holds_the_keyboard_only_while_say_anything_listens() {
         let hold = |m: &Model| m.ask_keys().hold;
-        let toggle =
-            |m: &mut Model| m.update(Action::SayToggle { id: "d2".into(), at: 0, unseen: false }.sent_by(Origin::User));
+        let toggle = |m: &mut Model, at| {
+            m.update(Action::SayToggle { id: "d2".into(), at, unseen: false }.sent_by(Origin::User));
+        };
         // ↵ ends listening: the keyboard goes back while it asks.
         let mut m = listening("tell the rebase to hurry");
         assert!(hold(&m), "listening");
@@ -2033,9 +2034,9 @@ mod tests {
         let keys = m.ask_keys();
         assert!(keys.send && !keys.hold, "a proposal: ⌘↵ from another app, no keyboard held");
         // ⌘⌘ listens anew and holds it; ⌘⌘ again stops and sends.
-        toggle(&mut m);
+        toggle(&mut m, 5_000);
         assert!(hold(&m));
-        toggle(&mut m);
+        toggle(&mut m, 5_000 + crate::dictation::AGAIN_MS);
         assert!(!hold(&m));
         // Esc cancels, Ask closed.
         let mut m = listening("open slack");
