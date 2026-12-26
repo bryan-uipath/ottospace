@@ -785,7 +785,8 @@ impl crate::model::Model {
         }
     }
 
-    /// A project's +: the box as ⌘N opens it, with that project picked unless a line kept in it has one.
+    /// A project's +: the box as ⌘N opens it, with that project picked unless a line kept in it has one, and
+    /// the first listed repository it links, unless that line says where.
     pub(crate) fn project_new_task(&mut self, path: &str, effects: &mut Vec<crate::Effect>) {
         let open = crate::Action::OpenCompose { text: String::new() };
         if self.projects.entry(path).is_none() || self.capture.is_some() || self.waits(&open).is_some() {
@@ -797,7 +798,18 @@ impl crate::model::Model {
             let name = crate::focus::project_name(path).to_lowercase();
             let mut names = self.project_names().into_iter().map(|row| row.name);
             self.compose_pick('#', names.find(|listed| listed.to_lowercase() == name));
+            if let Some(repo) = self.project_repo(path).filter(|_| !self.compose_place_said()) {
+                self.compose_pick('>', Some(repo));
+            }
         }
+    }
+
+    /// The name of the first repository or worktree in Repos that the project at `path` links.
+    fn project_repo(&self, path: &str) -> Option<String> {
+        self.projects.entry(path)?.front.links.iter().find_map(|link| match &link.place {
+            To::Folder(path) => self.repo_name(path),
+            _ => None,
+        })
     }
 
     /// List mode's rows: each heading, then its rows unless it is folded; under an unfolded one its
@@ -1569,6 +1581,46 @@ mod tests {
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
         let empty = m.focused.unwrap();
         assert_eq!((open(&mut m, "c.md", Axis::Right), drawn(&m)), (empty, 4));
+    }
+
+    #[test]
+    fn a_projects_new_task_starts_in_its_first_linked_repository() {
+        use crate::model::{Action, Model};
+        use crate::note_front::NoteLink;
+        let link = |place: To| NoteLink { text: "~/a".into(), place };
+        let folder = |path: &str| link(To::Folder(path.into()));
+        let mut app = project("/n/projects/app", "App", 1);
+        app.front.links = vec![link(To::Gone), folder("/not/listed"), folder("/code/web"), folder("/code/api")];
+        let listed = vec![app, project("/n/projects/bare", "Bare", 1)];
+        let repo = |name: &str| crate::repos::Repo {
+            path: format!("/code/{name}"),
+            name: name.into(),
+            branch: None,
+            worktrees: vec![],
+        };
+        let new = || {
+            let mut m = Model { repos: vec![repo("api"), repo("web")], ..Model::default() };
+            m.update(
+                Action::SetProjects { on: true, listed: listed.clone(), areas: vec![], ideas: None }
+                    .sent_by(crate::Origin::System),
+            );
+            m
+        };
+        let plus = |m: &mut Model, name: &str| {
+            m.update(Action::ProjectNewTask { path: format!("/n/projects/{name}") });
+            m.compose_draft().and_then(|draft| draft.repo)
+        };
+        let mut m = new();
+        assert_eq!(plus(&mut m, "app").as_deref(), Some("web"));
+        assert_eq!(plus(&mut new(), "bare"), None);
+        // A line kept in the box that says where keeps its place: a repository, or none.
+        for (name, kept) in [(Some("api".to_string()), Some("api")), (None, None)] {
+            let mut m = new();
+            m.update(Action::OpenCompose { text: "fix zoom".into() });
+            m.update(Action::ComposePick { mark: '>', name });
+            m.put_compose_aside();
+            assert_eq!(plus(&mut m, "app").as_deref(), kept);
+        }
     }
 
     #[test]

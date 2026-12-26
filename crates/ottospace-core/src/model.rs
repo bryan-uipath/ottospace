@@ -18197,7 +18197,7 @@ impl Model {
     }
 
     /// The name of the listed repository or worktree at `path`.
-    fn repo_name(&self, path: &str) -> Option<String> {
+    pub(crate) fn repo_name(&self, path: &str) -> Option<String> {
         let mut listed = self.repos.iter().flat_map(|r| {
             let worktrees = r.worktrees.iter().map(|w| (&w.path, &w.name));
             std::iter::once((&r.path, &r.name)).chain(worktrees)

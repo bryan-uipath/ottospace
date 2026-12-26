@@ -283,6 +283,11 @@ impl Model {
         (label, folder.then_some(Badge::Folder), None)
     }
 
+    /// The box's line or its picker says where: a repository, a folder, or none.
+    pub(crate) fn compose_place_said(&self) -> bool {
+        self.compose_draft().is_some_and(|draft| self.place_set(&draft))
+    }
+
     /// Where it goes is the user's choice, not the box's default.
     fn place_set(&self, draft: &compose::Draft) -> bool {
         let stays = self.compose_where().is_some() && !self.compose_worktree;
