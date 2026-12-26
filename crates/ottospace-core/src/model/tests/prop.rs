@@ -3592,6 +3592,7 @@ const MAKERS: &[Make] = &[
         Action::AskBarOffer { ask, offer: g.rng.pick(&[Offer::Open, Offer::Task, Offer::Pick(1)]) }
     },
     |g| Action::AskIdeaFiled {
+        text: "a made-up idea".into(),
         ask: g.m.ask_bar.as_ref().map_or(0, |bar| bar.id),
         filed: if g.rng.coin() { Ok("/raw/ideas/a.md".into()) } else { Err("no room".into()) },
     },

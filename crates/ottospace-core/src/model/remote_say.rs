@@ -391,9 +391,18 @@ impl Model {
         let fit = self
             .workers
             .iter()
-            .filter(|w| !negated(&w.name, words))
+            .filter(|w| !negated(&w.name, words) && !kept_out(&w.name, words))
+            // It works in the worker's own checkout: never two agents in one.
+            .filter(|w| !repo.is_some_and(|repo| self.works_in(w.id, repo)))
             .filter(|w| room(w).is_some() && self.worker_takes(w, repo, agent).is_ok());
         fit.min_by_key(room).map(|w| w.name.clone())
+    }
+
+    /// Worker `w` has an unfinished task in the listed repository `repo`.
+    fn works_in(&self, w: crate::workers::WorkerId, repo: &str) -> bool {
+        let Some(repo) = self.repos.iter().find(|r| r.name.eq_ignore_ascii_case(repo)) else { return false };
+        let there = |path: &String| super::worktrees::paths(repo).any(|p| p == path);
+        self.tasks.list.iter().any(|t| t.undone() && t.machine == Some(w) && t.repo.as_ref().is_some_and(there))
     }
 
     /// The paired workers, each as the router reads it: `atlas (Windows, online, cpu 12%, memory 40%, 1 jobs;
@@ -622,25 +631,32 @@ impl Model {
     /// Words the router wrote, or a message to any other task, are a proposal the device shows
     /// and confirms: a router steered by a title or a conversation must not act unseen.
     pub fn remote_say_decide(&self, answer: &str, words: &str, context: &Context, grants: Grants) -> (Decision, bool) {
-        // A reply's words are all the user said of it: what they asked before, and now.
-        let whole = &context.whole(words);
+        let parsed = Decision::parse(answer);
+        // A reply's words are all the user said of it: what they asked before, and now. Not of a new
+        // request said over an answer: the router's title and text are then of these words alone.
+        let anew = matches!(&parsed, Decision::NewTask { title, text, .. } if same_words(text, words) && of_words(title, words));
+        let whole = &if anew { words.to_string() } else { context.whole(words) };
         let theirs = [words, context.before.as_ref().map_or(words, |(said, _)| said), whole];
         let own =
             |text: String| theirs.into_iter().find(|said| same_words(&text, said)).map(str::to_string).unwrap_or(text);
         // Asked at this Mac (Ask): its task starts at once, so what it is told is the user's words
         // whole, never the router's cut of them; its title theirs too.
         let ask = context.machines;
-        let decision = match Decision::parse(answer) {
+        let decision = match parsed {
             Decision::Message { task, text } => Decision::Message { task, text: own(text) },
             Decision::NewTask { title, text, repo, agent, priority, project, machine, later } => {
                 let text = if ask && of_words(&text, whole) { whole.to_string() } else { own(text) };
-                let title = if ask && text == *whole && (!of_words(&title, whole) || adds_tag(&title, whole)) {
+                let title = if ask
+                    && text == *whole
+                    && (!of_words(&title, whole) || adds_tag(&title, whole) || drops_no(&title, whole))
+                {
                     title_of(whole).unwrap_or(title)
                 } else {
                     title
                 };
                 // Where the user is, unless the router named another; a worker has its own folders.
                 let repo = repo.or_else(|| context.repo.clone().filter(|_| ask && machine.is_none()));
+                let priority = priority.filter(|_| !ask || ranks(whole));
                 Decision::NewTask { title, text, repo, agent, priority, project, machine, later: later && ask }
             }
             Decision::Idea { .. } if !ask => nothing("ideas are kept from ottospace's own Ask"),
@@ -655,22 +671,28 @@ impl Model {
         }
         let decision = self.remote_say_check(decision, grants);
         let apply = match &decision {
-            Decision::Message { task, text } => context.task == Some(*task) && theirs.contains(&text.as_str()),
+            Decision::Message { task, text } => {
+                // What they said before, alone, is not what they say now ("no, leave it").
+                context.task == Some(*task) && (text == words || text == whole)
+            }
             // Its title enters the agent's prompt: the user's own words too.
             // A project only when the words name it: one the router chose (a title may steer it) is
             // a proposal.
             // A machine is always a proposal: a mention ("not on atlas") is no request to go there.
             // Ask's starts an agent: so in a repository, and by a saved agent, only the user named or
             // is in. One the router chose is a proposal.
-            // One the router starts though the words put it off is a proposal too.
+            // One the router starts though the words put it off, or puts off though they do not, is a
+            // proposal too.
             Decision::NewTask { title, text, repo, agent, project, machine, later, .. } => {
                 let here = |repo: &String| {
                     self.repos.len() == 1 || context.repo.as_ref().is_some_and(|at| at.eq_ignore_ascii_case(repo))
                 };
                 (!ask
-                    || repo.as_ref().is_none_or(|repo| here(repo) || (of_words(repo, whole) && !negated(repo, whole))))
+                    || repo.as_ref().is_none_or(|repo| {
+                        !kept_out(repo, whole) && (here(repo) || (of_words(repo, whole) && !negated(repo, whole)))
+                    }))
                     && (!ask || agent.as_ref().is_none_or(|agent| asked_of(agent, whole)))
-                    && (!ask || *later || !defers(whole))
+                    && (!ask || *later == defers(whole))
                     && text == whole
                     && of_words(title, whole)
                     && !adds_tag(title, whole)
@@ -686,17 +708,22 @@ impl Model {
             Decision::Idea { .. } => true,
             Decision::Reply { .. } | Decision::Ask { .. } | Decision::Nothing { .. } => false,
         };
-        // Too busy here for one more: it runs on a worker with room, unless the words keep it here.
-        let decision = match decision {
+        // A proposal's machine is chosen at its Send, which may be hours away.
+        (if ask && apply { self.balanced(decision, whole) } else { decision }, apply)
+    }
+
+    /// Too busy here for one more, a new task about to start runs on a worker with room, unless
+    /// `words` keep it here.
+    pub(super) fn balanced(&self, decision: Decision, words: &str) -> Decision {
+        match decision {
             Decision::NewTask { title, text, repo, agent, priority, project, machine: None, later: false }
-                if ask && !stays(whole) =>
+                if !stays(words) =>
             {
-                let machine = self.freer_machine(repo.as_deref(), agent.as_deref(), whole);
+                let machine = self.freer_machine(repo.as_deref(), agent.as_deref(), words);
                 Decision::NewTask { title, text, repo, agent, priority, project, machine, later: false }
             }
             decision => decision,
-        };
-        (decision, apply)
+        }
     }
 }
 
@@ -719,12 +746,15 @@ fn stays(words: &str) -> bool {
         || words.windows(2).any(|w| w[0] == "this" && ["mac", "machine", "computer"].contains(&w[1].as_str()))
 }
 
-/// The words ask to start a task another time: `later`, `not yet`, `don't start`, `hold off`.
+/// The words ask to start a task another time: `later`, `not yet`, `don't start`, `tomorrow`.
 fn defers(words: &str) -> bool {
     let words = lower_words(words);
     let pair = |a: &str, b: &str| words.windows(2).any(|w| w[0] == a && w[1] == b);
-    words.iter().any(|w| w == "later" || w == "defer")
-        || [("not", "yet"), ("don't", "start"), ("dont", "start"), ("not", "start"), ("hold", "off")]
+    let off = ["later", "defer", "postpone", "tomorrow", "tonight"];
+    off.iter().any(|word| words.iter().any(|w| w == word) && !negated(word, &words.join(" ")))
+        || [("not", "yet"), ("don't", "start"), ("dont", "start"), ("not", "start"), ("hold", "off"), ("just", "file")]
+            .into_iter()
+            .chain([("next", "week"), ("next", "month")])
             .into_iter()
             .any(|(a, b)| pair(a, b))
 }
@@ -739,8 +769,38 @@ fn before_name(name: &str, words: &str) -> Vec<Vec<String>> {
 
 /// `not in web`, `don't touch the web repo`: a no in the four words before the name.
 fn negated(name: &str, words: &str) -> bool {
-    let no = |w: &String| ["not", "no", "never", "don't", "dont", "without", "except"].contains(&w.as_str());
-    before_name(name, words).iter().any(|before| before.iter().rev().take(4).any(no))
+    before_name(name, words).iter().any(|before| before.iter().rev().take(4).any(|w| is_no(w)))
+}
+
+/// `not in app`, `keep it off atlas`: the words keep the work out of the place `name`.
+fn kept_out(name: &str, words: &str) -> bool {
+    before_name(name, words).iter().any(|before| {
+        let mut back = before.iter().rev().map(String::as_str).skip_while(|w| *w == "the");
+        match back.next() {
+            Some("off" | "outside") => true,
+            Some("in" | "into" | "on" | "to" | "touch") => back.take(3).any(is_no),
+            _ => false,
+        }
+    })
+}
+
+/// A word that says no.
+fn is_no(word: &str) -> bool {
+    ["not", "no", "never", "don't", "dont", "without", "except"].contains(&word)
+}
+
+/// `title` leaves out the no of the words: "Deploy production" for "do not deploy production". Not a
+/// "not yet", which its filing says.
+fn drops_no(title: &str, words: &str) -> bool {
+    let no = |text: &str| lower_words(text).iter().any(|w| is_no(w));
+    no(words) && !no(title) && !defers(words)
+}
+
+/// The words say how much it matters: `p1`, `urgent`, `high priority`.
+fn ranks(words: &str) -> bool {
+    let said = ["priority", "urgent", "urgently", "important", "critical", "asap"];
+    let tag = |w: &str| w.len() == 2 && w.starts_with('p') && w.ends_with(|c: char| c.is_ascii_digit());
+    lower_words(words).iter().any(|w| said.contains(&w.as_str()) || tag(w))
 }
 
 /// The words give the work to `agent` (`with codex`, `ask codex`); a mention (`the codex wire`) does not.

@@ -3476,6 +3476,8 @@ pub enum Action {
     /// the shell's.
     AskIdeaFiled {
         ask: u64,
+        /// The idea, as it was to be written.
+        text: String,
         filed: Result<String, String>,
     },
     /// The task the dispatcher filed for the ask moved into task `ask` (`Effect::AskFile`) was
@@ -7646,6 +7648,7 @@ pub struct Model {
     #[serde(skip)]
     pub(crate) ask_routes: Vec<ask_bar::Route>,
     /// This Mac's CPU and memory, in percent, at the last ask (`HereLoad`); none: not read.
+    #[serde(skip)]
     pub(crate) here_load: (Option<u8>, Option<u8>),
     #[serde(skip)]
     pub(crate) next_route: u64,
@@ -20270,7 +20273,7 @@ mod tests {
             Action::AskUndo { ask: 1, redo: false },
             Action::AskBarOffer { ask: 1, offer: ask_bar::Offer::Open },
             Action::AskTaskFiled { ask: 1, task: 2 },
-            Action::AskIdeaFiled { ask: 1, filed: Ok(text()) },
+            Action::AskIdeaFiled { ask: 1, text: text(), filed: Ok(text()) },
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new(), ideas: None },
             Action::SetNotesFiles { resources: Vec::new(), files: Default::default() },

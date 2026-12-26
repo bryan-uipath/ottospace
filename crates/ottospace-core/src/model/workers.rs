@@ -1383,10 +1383,26 @@ pub(super) mod tests {
         assert_eq!(went(&m, "fix the build"), None, "room here");
         load(&mut m, 95, Origin::System);
         assert_eq!(went(&m, "fix the build").as_deref(), Some("atlas"));
-        for kept in ["fix the build here", "fix the build, not on atlas", "fix the build, not on another machine"] {
+        for kept in [
+            "fix the build here",
+            "fix the build, not on atlas",
+            "fix the build, keep it off atlas",
+            "fix the build, not on another machine",
+        ] {
             assert_eq!(went(&m, kept), None, "{kept}");
         }
+        // One of its tasks is in that checkout already: never two agents in one.
+        let id = m.tasks.add("Made-up".into(), 3, crate::tasks::State::Triaged);
+        m.tasks.get_mut(id).expect("made").repo = Some("/code/app".into());
+        m.tasks.set_machine(id, Some(WorkerId(9)));
+        assert_eq!(went(&m, "fix the build"), None, "its checkout is taken");
+        m.tasks.set_state(id, crate::tasks::State::Done);
         let ask = Context { machines: true, ..Context::default() };
+        // A proposal names no machine: it is chosen at its Send.
+        m.saved_agents = vec![crate::agents::Saved::new("Bob".into(), None, None, "be brief")];
+        let picked = r#"{"do":"new_task","title":"fix the build","text":"fix the build","repo":"app","agent":"Bob"}"#;
+        let (held, at_once) = m.remote_say_decide(picked, "fix the build", &ask, super::super::ask_bar::USER);
+        assert!(!at_once && matches!(held, Decision::NewTask { machine: None, .. }), "{held:?}");
         let input = m.remote_say_input("x", &ask, super::super::ask_bar::USER, &|s: &str| s.to_string());
         assert!(input.contains("this Mac: cpu 95%, memory 50%, 0 agents running\n"), "{input}");
         assert!(input.contains("cpu 12%, memory 40%, 1 jobs; folders: app)"), "{input}");
