@@ -275,6 +275,11 @@ pub enum Request {
     RepoAdd {
         path: String,
     },
+    /// A test run only: the HTML file the user chose under the Apps section's rows, as their own act.
+    /// `{"cmd":"app_bring","path":"/tmp/wheel.html"}`.
+    AppBring {
+        path: String,
+    },
     /// Files a task: `{"cmd":"task_add","title":"Fix the zoom flicker","priority":2}`. `priority`:
     /// 1 (most urgent) to 9, default 3. `state`: default `captured`. `tab`: the `id` of an open
     /// tab that becomes the task's (`$OTTOSPACE_TAB` in a shell). The reply is
@@ -1358,6 +1363,7 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
         Request::RepoAdd { .. } => Some(
             "repo_add is for tests (OTTOSPACE_E2E): only the user adds a directory to their settings, with the Repos section's +",
         ),
+        Request::AppBring { .. } => Some("app_bring is for tests (OTTOSPACE_E2E): only the user makes an app"),
         Request::CaptureStart { .. } => {
             Some("capture_start is for tests (OTTOSPACE_E2E): only the user starts a capture, with the capture key")
         }
@@ -1776,6 +1782,9 @@ mod tests {
         for line in ordinary {
             assert_eq!(test_refusal(&parse(line), false), None);
         }
+        // Nor a new app.
+        let bring = parse(r#"{"cmd":"app_bring","path":"/tmp/wheel.html"}"#);
+        assert!(test_refusal(&bring, false).is_some());
         // Nor a directory for the Repos list: it is written to the user's settings.
         let add = parse(r#"{"cmd":"repo_add","path":"/tmp/app"}"#);
         assert!(test_refusal(&add, false).expect("refused").contains("only the user"));

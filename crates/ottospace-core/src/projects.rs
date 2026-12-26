@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::explorer;
+use crate::note_front::{Front, To};
 
 /// The most projects listed, and the most entries looked at in a project's folder: a folder is
 /// input, not trusted to be small.
@@ -70,7 +71,7 @@ pub fn first_note(title: &str) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
-    /// Projects placed, in the week's focus or used lately.
+    /// Projects placed, in the week's focus, used lately, or with a priority or a due date.
     Active,
     /// The other projects: folded until opened.
     Quiet,
@@ -123,6 +124,8 @@ pub struct Project {
     pub note: Option<String>,
     /// The last change to it or a note in it, ms since 1970.
     pub modified: u64,
+    /// What its note's front matter says. A resource or an idea has none.
+    pub front: Front,
 }
 
 impl Project {
@@ -211,11 +214,16 @@ pub struct Row {
     /// Its open tasks, and how many of them need the user.
     pub tasks: usize,
     pub needs_you: usize,
+    /// Its note's priority and due day (days since 1970), and how many links it has.
+    pub priority: Option<u8>,
+    pub due: Option<i64>,
+    pub links: usize,
 }
 
 impl Projects {
     /// The listed projects as the section shows them: those the user placed, in their order;
-    /// then the rest, the most recently used first (title, then path, on a tie).
+    /// then the rest by priority, then by the day due, then the most recently used first (title, then
+    /// path, on a tie).
     pub fn ordered(&self) -> Vec<&Project> {
         self.in_order(&self.listed)
     }
@@ -224,7 +232,11 @@ impl Projects {
         let placed = self.placed.iter().filter_map(|path| listed.iter().find(|p| &p.path == path));
         let mut rest: Vec<&Project> = listed.iter().filter(|p| !self.placed.contains(&p.path)).collect();
         let recent = |p: &Project| self.recent(p);
-        rest.sort_by(|a, b| recent(b).cmp(&recent(a)).then_with(|| a.title.cmp(&b.title)).then(a.path.cmp(&b.path)));
+        let first = |p: &Project| (p.front.priority.unwrap_or(u8::MAX), p.front.due.unwrap_or(i64::MAX));
+        rest.sort_by(|a, b| {
+            let used = recent(b).cmp(&recent(a));
+            first(a).cmp(&first(b)).then(used).then_with(|| a.title.cmp(&b.title)).then_with(|| a.path.cmp(&b.path))
+        });
         placed.chain(rest).collect()
     }
 
@@ -237,7 +249,9 @@ impl Projects {
     /// heading with none is left out.
     pub fn groups(&self, now: u64, focused: impl Fn(&Project) -> bool) -> Vec<(Group, Vec<&Project>)> {
         let lately = |p: &Project| now.saturating_sub(self.recent(p)) < QUIET_AFTER_MS;
-        let active = |p: &&Project| self.placed.contains(&p.path) || focused(p) || lately(p);
+        // One with a priority or a due date is meant to be worked on, used lately or not.
+        let set = |p: &Project| p.front.priority.is_some() || p.front.due.is_some();
+        let active = |p: &&Project| self.placed.contains(&p.path) || focused(p) || lately(p) || set(p);
         let (active, quiet) = self.ordered().into_iter().partition(active);
         let groups = [
             (Group::Active, active),
@@ -423,7 +437,7 @@ impl Projects {
     pub(crate) fn idea_saved(&mut self, path: &str, title: Option<String>, now: u64) {
         self.ideas.retain(|p| p.path != path);
         let (path, note) = (path.to_string(), Some(path.to_string()));
-        self.ideas.extend(title.map(|title| Project { path, title, note, modified: now }));
+        self.ideas.extend(title.map(|title| Project { path, title, note, modified: now, front: Front::default() }));
     }
 
     /// A read of the notes: at most `MAX_PROJECTS` of each kind, each path once.
@@ -452,6 +466,8 @@ pub struct ProjectView {
     /// Its folder, or the `.md` file it is.
     pub path: String,
     pub note: Option<String>,
+    /// Its note's `links`, as written: repositories, files and pages.
+    pub links: Vec<String>,
     /// Its other open tasks, what needs the user first.
     pub tasks: Vec<TaskView>,
 }
@@ -552,6 +568,7 @@ impl crate::model::Model {
             area: self.is_area(project),
             path: project.path.clone(),
             note: project.note.clone(),
+            links: project.front.links.iter().map(|link| link.text.clone()).collect(),
             tasks: tasks.collect(),
         })
     }
@@ -576,6 +593,9 @@ impl crate::model::Model {
                 open: self.projects.open.contains(&p.path),
                 tasks: tasks.len(),
                 needs_you: tasks.iter().filter(|(group, _)| *group == crate::tasks::Group::NeedsYou).count(),
+                priority: p.front.priority,
+                due: p.front.due,
+                links: p.front.links.len(),
             }
         };
         let headings = self.project_headings().into_iter();
@@ -698,9 +718,9 @@ impl crate::model::Model {
         }
     }
 
-    /// Whether the row of `project` has anything to unfold: a lone file with no open task is that file.
+    /// Whether the row of `project` has anything to unfold: a lone file with no open task or link is that file.
     pub fn project_unfolds(&self, project: &Project) -> bool {
-        !project.alone() || !self.project_tasks(&project.path).is_empty()
+        !project.alone() || !project.front.links.is_empty() || !self.project_tasks(&project.path).is_empty()
     }
 
     /// What a click or ↵ on the row at `path` does: a folder unfolds, a file opens.
@@ -724,6 +744,21 @@ impl crate::model::Model {
         let inside = |p: &&Project| path.strip_prefix(p.path.as_str()).is_some_and(|rest| rest.starts_with('/'));
         let top = self.projects.tops().find(inside).filter(|_| self.projects.file(path) == Some(false))?;
         Some((path.to_string(), top.path.clone()))
+    }
+
+    /// Link `at` of the project at `path`: a listed checkout as its row's click, another folder's terminal, a
+    /// file's viewer, a page's pane. One whose place is gone says so.
+    pub(crate) fn project_link(&mut self, path: &str, at: usize, axis: crate::Axis, effects: &mut Vec<crate::Effect>) {
+        let Some(link) = self.projects.entry(path).and_then(|p| p.front.links.get(at)) else { return };
+        match link.place.clone() {
+            To::Web(url) => self.link_open(url, None, false, axis, effects),
+            To::Folder(path) if self.repo_listed(&path) => self.act(crate::Action::RepoClick { path, axis }, effects),
+            To::Folder(path) => {
+                self.open_terminal_at(axis, Some(path), effects);
+            }
+            To::File(path) => self.open_file(path, axis, None, false, None, false, effects),
+            To::Gone => effects.push(crate::Effect::Notice { text: "Nothing is there: change it in the note".into() }),
+        }
     }
 
     /// Unfolds a project, or folds it: list mode stays on its row, or goes to the project's when it is folded away.
@@ -752,7 +787,7 @@ impl crate::model::Model {
     }
 
     /// List mode's rows: each heading, then its rows unless it is folded; under an unfolded one its
-    /// files, then its open tasks.
+    /// links, its files, then its open tasks.
     pub(crate) fn project_list_rows(&self) -> Vec<crate::list::ListRow> {
         use crate::list::ListRow;
         let open = self.open_projects();
@@ -769,6 +804,8 @@ impl crate::model::Model {
                 if !self.projects.open.contains(&project.path) || !self.project_unfolds(project) {
                     continue;
                 }
+                let links = 0..project.front.links.len();
+                rows.extend(links.map(|at| ListRow::ProjectLink(project.path.clone(), at)));
                 rows.extend(self.projects.under(project).into_iter().map(|(_, path, folder)| match folder {
                     true => ListRow::ProjectEntry(path),
                     false => ListRow::ProjectFile(path),
@@ -872,7 +909,7 @@ mod tests {
     use super::*;
 
     fn project(path: &str, title: &str, modified: u64) -> Project {
-        Project { path: path.into(), title: title.into(), note: None, modified }
+        Project { path: path.into(), title: title.into(), note: None, modified, front: Front::default() }
     }
 
     fn order(projects: &Projects) -> Vec<&str> {
@@ -1557,5 +1594,58 @@ mod tests {
         assert!(!due(true, false, Some(1_000), 1_000 + READ_EVERY_MS - 1));
         assert!(due(true, false, Some(1_000), 1_000 + READ_EVERY_MS));
         assert!(!due(false, false, None, 0));
+    }
+
+    /// A priority, then a due date, comes before what was used lately; both keep a project active. What the user
+    /// placed is first still.
+    #[test]
+    fn a_priority_then_a_due_date_orders_projects_and_keeps_them_active() {
+        let set = |name: &str, priority, due| {
+            let mut project = project(&format!("/n/projects/{name}"), name, 1);
+            project.front = Front { priority, due, ..Front::default() };
+            project
+        };
+        let lately = project("/n/projects/lately", "lately", 10 * QUIET_AFTER_MS);
+        let listed = vec![lately, set("due", None, Some(9)), set("sooner", None, Some(8)), set("two", Some(2), None)];
+        let mut projects = Projects { listed, ..Projects::default() };
+        projects.listed.extend([set("one", Some(1), Some(99)), set("old", None, None)]);
+        projects.placed = vec!["/n/projects/due".into()];
+        let groups = projects.groups(10 * QUIET_AFTER_MS, |_| false);
+        let titles = |at: usize| groups[at].1.iter().map(|p| p.title.as_str()).collect::<Vec<_>>();
+        assert_eq!(titles(0), ["due", "one", "two", "sooner", "lately"]);
+        assert_eq!((groups[1].0, titles(1)), (Group::Quiet, vec!["old"]));
+    }
+
+    /// A project's links are its first rows; each opens what is there, by the user alone.
+    #[test]
+    fn a_projects_links_open_a_terminal_a_file_or_a_page() {
+        use crate::list::ListRow;
+        use crate::model::Kind;
+        use crate::note_front::NoteLink;
+        use crate::{Action, Origin, Section};
+        let path = "/n/projects/app.md";
+        let mut app = Project { note: Some(path.into()), ..project(path, "App", 1) };
+        let link = |place: To| NoteLink { text: "~/a".into(), place };
+        let to = [To::Folder("/code/app".into()), To::File("/n/a.md".into()), To::Gone];
+        app.front.links = to.into_iter().map(link).collect();
+        let mut m = crate::model::Model::default();
+        let set = Action::SetProjects { on: true, listed: vec![app], areas: vec![], ideas: None };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::ToggleSection { section: Section::Projects });
+        // A lone file with a link unfolds to them.
+        m.update(m.project_act(path.into(), crate::Axis::Right));
+        let rows = m.project_list_rows();
+        assert_eq!(rows[2..4], [ListRow::ProjectLink(path.into(), 0), ListRow::ProjectLink(path.into(), 1)]);
+        assert_eq!(rows.last(), Some(&ListRow::ProjectFile(path.into())));
+        let open = |at| Action::ProjectLink { path: path.into(), at, axis: crate::Axis::Right };
+        assert!(m.refusal(&open(0), Origin::Socket).is_some());
+        m.update(open(0));
+        assert!(m.panes.iter().any(|p| p.kind == Kind::Terminal && p.cwd.as_deref() == Some("/code/app")));
+        m.update(open(1));
+        assert!(m.panes.iter().any(|p| p.kind == Kind::File { path: "/n/a.md".into() }));
+        assert!(matches!(&m.update(open(2))[..], [crate::Effect::Notice { .. }]));
+        assert!(m.update(open(3)).is_empty());
+        // Its links are its own: no name in the state.
+        assert!(!serde_json::to_string(&m.project_rows()).unwrap().contains("~/a"));
     }
 }

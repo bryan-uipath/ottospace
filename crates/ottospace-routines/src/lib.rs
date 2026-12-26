@@ -238,10 +238,22 @@ fn walk(dir: &Path, depth: usize, global: bool, files: &mut Vec<std::path::PathB
     }
 }
 
-/// A file's text, if it is small and UTF-8. Opened once, never through a link nor blocking on a
-/// pipe (as the shell's `collect::read_plain`), and checked and capped as opened.
+/// A file's text, if it is small and UTF-8 (`opened`), checked and capped as opened.
 pub(crate) fn plain(path: &Path) -> Result<String, String> {
     use std::io::Read;
+    let (opened, len) = opened(path)?;
+    let big = || format!("larger than {} KB", MAX_FILE_BYTES / 1024);
+    if len > MAX_FILE_BYTES {
+        return Err(big());
+    }
+    let mut text = String::new();
+    opened.take(MAX_FILE_BYTES + 1).read_to_string(&mut text).map_err(|e| e.to_string())?;
+    if text.len() as u64 > MAX_FILE_BYTES { Err(big()) } else { Ok(text) }
+}
+
+/// A plain file and its length. Opened once, never through a link nor blocking on a pipe (as the
+/// shell's `collect::read_plain`).
+pub(crate) fn opened(path: &Path) -> Result<(std::fs::File, u64), String> {
     #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
     #[cfg(windows)]
@@ -252,17 +264,9 @@ pub(crate) fn plain(path: &Path) -> Result<String, String> {
     // A pipe is never at a path there.
     #[cfg(windows)]
     let flags = 0x0020_0000;
-    let mut open = std::fs::OpenOptions::new();
-    let opened = open.read(true).custom_flags(flags).open(path);
-    let opened = opened.map_err(|e| e.to_string())?;
+    let opened = std::fs::OpenOptions::new().read(true).custom_flags(flags).open(path).map_err(|e| e.to_string())?;
     let meta = opened.metadata().map_err(|e| e.to_string())?;
-    let big = || format!("larger than {} KB", MAX_FILE_BYTES / 1024);
-    if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
-        return Err(if meta.is_file() { big() } else { "not a plain file".into() });
-    }
-    let mut text = String::new();
-    opened.take(MAX_FILE_BYTES + 1).read_to_string(&mut text).map_err(|e| e.to_string())?;
-    if text.len() as u64 > MAX_FILE_BYTES { Err(big()) } else { Ok(text) }
+    if meta.is_file() { Ok((opened, meta.len())) } else { Err("not a plain file".into()) }
 }
 
 #[cfg(test)]

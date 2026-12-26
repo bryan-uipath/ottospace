@@ -16,6 +16,8 @@ use crate::theme::{self, Theme, Token};
 
 /// The most apps listed: a folder is input.
 pub const MAX_APPS: usize = 200;
+/// How much of a page is looked at for its title, in bytes: every app's, at each read of the folder.
+pub const HEAD: usize = 64 << 10;
 /// The longest key, one value's JSON and one app's values together, in bytes.
 const MAX_KEY: usize = 200;
 const MAX_VALUE: usize = 1 << 20;
@@ -25,6 +27,54 @@ const MAX_ASK: usize = 2 * MAX_VALUE + 1024;
 
 /// Why a client's open is refused: an app is the user's to start.
 pub const USERS_ALONE: &str = "only the user opens an app";
+
+/// Why a client makes no app.
+pub const MAKERS_ALONE: &str = "only the user makes an app";
+
+/// What a new app is made from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// The user's words for what it should do.
+    Words { words: String },
+    /// An HTML file of theirs, copied.
+    File { path: String },
+}
+
+/// A new app's id from its name or words, to be made one of its own (`-2`): its first words that say something.
+/// e.g. "Make me a wheel that picks who starts" → `wheel-that-picks-who`.
+pub fn id_for(words: &str) -> String {
+    const EMPTY: &[&str] = &["make", "build", "create", "me", "a", "an", "the", "app", "that"];
+    let words = words.to_lowercase();
+    let words: Vec<&str> = words.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let said = words.iter().position(|word| !EMPTY.contains(word)).unwrap_or(0);
+    let mut id = words[said..].iter().take(4).copied().collect::<Vec<_>>().join("-");
+    id.truncate(40);
+    let id = id.trim_end_matches('-');
+    if id.is_empty() { "app".into() } else { id.into() }
+}
+
+/// What a page calls itself: the first `<title>` of its first `HEAD` bytes, on one line. The name of an app whose
+/// `app.json` gives none.
+pub fn title(page: &str) -> Option<String> {
+    let page = &page[..page.floor_char_boundary(HEAD)];
+    let lower = page.to_ascii_lowercase();
+    let open = lower.find("<title")?;
+    let from = open + lower[open..].find('>')? + 1;
+    let to = from + lower[from..].find("</title")?;
+    let mut text = page[from..to].to_string();
+    for (code, is) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'"), ("&amp;", "&")]
+    {
+        text = text.replace(code, is);
+    }
+    let text = crate::spoken::one_line(&text);
+    (!text.is_empty()).then_some(text)
+}
+
+/// A new app's page until its first change drew: `starter`'s, called `words`.
+pub fn starter(starter: &str, words: &str) -> String {
+    let name = ax::truncate(&crate::spoken::one_line(words), 60);
+    starter.replace("{name}", &name.replace('&', "&amp;").replace('<', "&lt;"))
+}
 
 /// One app: a folder with an `app.json`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,6 +93,8 @@ pub struct Apps {
     /// There is a home, and the `apps` flag is on: the section shows.
     pub on: bool,
     pub listed: Vec<App>,
+    /// What new apps were made from, by id, until their first change is in the draft.
+    pub(crate) first: BTreeMap<String, Start>,
 }
 
 impl Apps {
@@ -305,6 +357,26 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_app_is_called_by_its_words_and_a_page_by_its_title() {
+        assert_eq!(id_for("Make me a wheel that picks who starts"), "wheel-that-picks-who");
+        assert_eq!(
+            (id_for("Make me an app").as_str(), id_for("Überblick 🎡").as_str()),
+            ("make-me-an-app", "berblick")
+        );
+        assert_eq!((id_for("🎡").as_str(), id_for(&"x".repeat(90)).len()), ("app", 40));
+        assert!([id_for("a"), id_for(&format!("{} b", "x".repeat(39)))].iter().all(|id| is_id(id)));
+        assert_eq!(
+            title("<!doctype html><TITLE lang=en>\n Tea &amp; &lt;b&gt; </Title><title>two").as_deref(),
+            Some("Tea & <b>")
+        );
+        assert_eq!(title(&format!("{}<title>Late</title>", "é".repeat(HEAD))), None);
+        assert_eq!((title("<title> </title>"), title("<title>torn"), title("é<p>")), (None, None, None));
+        let page = starter("<title>{name}</title><h1>{name}</h1>", "Tea </title><script> &lt;\nmore");
+        assert!(!page.contains("<script>"), "{page}");
+        assert_eq!(title(&page).as_deref(), Some("Tea </title><script> &lt; more"));
+    }
     use crate::list::ListRow;
     use crate::model::web::Page;
     use crate::model::{Action, Kind, Model, Origin, Section};

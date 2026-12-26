@@ -2,6 +2,7 @@
 # Design's builder, stood in for: made-up edits of the stand-up wheel, by the words asked.
 while read -r line; do
   case "$line" in
+    *timer*) cat "${0%/*}/../timer.html" > index.html; said="A tea timer: pick a tea and it counts down." ;;
     *square*) sed -i "" "/^  .hub {/,/}/s/border-radius: 50%/border-radius: 8px/" index.html; said="The spin button is square now." ;;
     *title*) sed -i "" "s/Stand-up Roulette<.h1>/Who is up?<\/h1>/" index.html; said="The title asks who is up." ;;
     *) said="Which part do you mean?" ;;

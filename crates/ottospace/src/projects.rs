@@ -17,6 +17,7 @@ use gpui::{
 use ottospace_core::list::ListRow;
 use ottospace_core::marks::MarkInput;
 use ottospace_core::model::shelve::ARCHIVES;
+use ottospace_core::note_front::{self, Front, Near, To};
 use ottospace_core::projects::{self, Add, FOLDERS, File, Group, MAX_ENTRIES, MAX_NOTE_BYTES, MAX_PROJECTS, Project};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::tasks::{Group as State, TaskId};
@@ -244,6 +245,44 @@ impl Workspace {
         (dots.into_any_element(), open)
     }
 
+    /// A link under its project: a folder, a file or a page by its icon, as written. Dimmed: nothing is there.
+    fn project_link_row(
+        &self,
+        project: &str,
+        at: usize,
+        link: &note_front::NoteLink,
+        listed: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (project, link) = (project.to_string(), link.clone());
+        self.virtual_row(Some(listed), None, crate::ROW, cx, move |this, cx| {
+            let gone = link.place == To::Gone;
+            let icon = match link.place.clone() {
+                To::Web(_) => explorer_pane::icon_svg("icons/tool-web.svg"),
+                To::Folder(path) => kind_icon(&path, true, false),
+                To::File(path) => kind_icon(&path, false, false),
+                To::Gone => kind_icon(&link.text, false, false),
+            };
+            let tip =
+                SharedString::from(if gone { format!("{} · nothing is there", link.text) } else { link.text.clone() });
+            let project = project.clone();
+            sidebar_row(("project-link", listed), this.model.list == Some(listed))
+                .pl(px(UNDER))
+                .child(div().flex_none().w(px(10.)))
+                .child(icon)
+                .child(cut_text(link.label().to_string()).text_color(rgb(theme::MUTED)).flex_1())
+                .child(row_meta("↗"))
+                .when(gone, |row| row.opacity(0.5))
+                .child(this.controls.mark(format!("project-link:{listed}")))
+                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
+                .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                    let axis =
+                        if e.modifiers().shift { ottospace_core::Axis::Down } else { ottospace_core::Axis::Right };
+                    this.dispatch(Action::ProjectLink { path: project.clone(), at, axis }, this.input, window, cx);
+                }))
+        })
+    }
+
     /// A right click on `row`: its menu at the pointer.
     fn note_menu(&mut self, row: &ListRow, e: &gpui::MouseDownEvent, window: &Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
@@ -410,6 +449,10 @@ impl Workspace {
                 if !counts[at - 1].open || !unfolds(&counts[at - 1]) {
                     continue;
                 }
+                for (place, link) in project.front.links.iter().enumerate() {
+                    rows.push(self.project_link_row(&project.path, place, link, listed, cx));
+                    listed += 1;
+                }
                 for under in self.model.projects.under(project) {
                     rows.push(self.project_file(under, listed, cx));
                     listed += 1;
@@ -474,13 +517,24 @@ impl Workspace {
         self.virtual_row(Some(listed), Some(Mark::Project(at)), crate::ROW, cx, move |this, cx| {
             let path = project.path.clone();
             let dragged = DraggedItem { item: ReorderItem::Project { path: path.clone() }, place: 0 };
-            // What needs the user, else what is open, else how long ago it was used.
+            // What needs the user, and a due date near or past; else what is open, any due date, how long ago it
+            // was used.
+            let due = project.front.due.map(|due| note_front::due_says(due, crate::local_days(now_ms())));
+            let near = due.as_ref().filter(|(_, near)| *near != Near::Later).map(|(says, near)| {
+                let color = if *near == Near::Past { theme::ERROR } else { theme::NEEDS_YOU };
+                row_meta(says.clone()).text_color(rgb(color))
+            });
+            // Both beside the title leave no room for `P1`.
+            let priority = project.front.priority.filter(|_| needs == 0 || near.is_none());
             let meta = match (needs, tasks) {
-                (0, 0) => row_meta(ottospace_core::tasks::age(this.model.projects.recent(&project), now_ms())),
-                (0, open) => row_meta(format!("{open} open")),
+                (0, _) if near.is_some() => None,
+                (0, 0) if let Some((says, _)) = &due => Some(row_meta(says.clone())),
+                (0, 0) => Some(row_meta(ottospace_core::tasks::age(this.model.projects.recent(&project), now_ms()))),
+                (0, open) => Some(row_meta(format!("{open} open"))),
                 (needs, _) => {
                     let color = theme::task(State::NeedsYou);
-                    row_meta(format!("{needs} need{} you", if needs == 1 { "s" } else { "" })).text_color(rgb(color))
+                    let says = format!("{needs} need{} you", if needs == 1 { "s" } else { "" });
+                    Some(row_meta(says).text_color(rgb(color)))
                 }
             };
             let fold = div().flex_none().w(px(10.)).flex().items_center();
@@ -497,7 +551,17 @@ impl Workspace {
             let (dots, menu) = this.note_dots(row.clone(), listed, cx);
             let hovered = crate::words::words("project-row", selected || this.model.sneak.is_some() || menu);
             let hovered = hovered.top_0().bottom_0().items_center().children((!idea).then_some(add)).child(dots);
-            let tip = SharedString::from(project.title.clone());
+            let mut tip = vec![project.title.clone()];
+            tip.extend(project.front.priority.map(|priority| format!("priority {priority}")));
+            tip.extend(project.front.due.map(|due| format!("due {}", note_front::due_day(due))));
+            tip.extend(
+                (!project.front.unread.is_empty()).then(|| format!("cannot read {}", project.front.unread.join(", "))),
+            );
+            let tip = SharedString::from(tip.join(" · "));
+            let icon = match &project.front.icon {
+                Some(icon) => div().flex_none().w(px(14.)).text_xs().child(icon.clone()).into_any_element(),
+                None => kind_icon(&project.path, !project.alone(), open).into_any_element(),
+            };
             sidebar_row(("project", at), selected)
                 .group("project-row")
                 .relative()
@@ -508,9 +572,11 @@ impl Workspace {
                 )
                 .when(!idea, |row| row.on_drag(dragged, |_, _, _, cx| cx.new(|_| gpui::EmptyView)))
                 .child(fold)
-                .child(kind_icon(&project.path, !project.alone(), open))
+                .child(icon)
                 .child(cut_text(project.title.clone()).flex_1())
-                .child(meta.group_hover("project-row", |s| s.invisible()))
+                .children(priority.map(|p| row_meta(format!("P{p}")).group_hover("project-row", |s| s.invisible())))
+                .children(near.map(|near| near.group_hover("project-row", |s| s.invisible())))
+                .children(meta.map(|meta| meta.group_hover("project-row", |s| s.invisible())))
                 .child(hovered)
                 .on_mouse_down(
                     gpui::MouseButton::Right,
@@ -610,7 +676,7 @@ impl Workspace {
 
 /// Whether a row unfolds, as `Model::project_unfolds`, by its counts: asked for every row each frame.
 fn unfolds(row: &projects::Row) -> bool {
-    !row.file || row.tasks > 0
+    !row.file || row.tasks > 0 || row.links > 0
 }
 
 /// A row's icon: a folder, open or closed, or its file's kind, as the explorer draws them.
@@ -701,7 +767,7 @@ fn ideas(dir: &Path) -> Option<projects::Ideas> {
         crate::collect::open_plain(&path)?.0.take(MAX_NOTE_BYTES).read_to_end(&mut text).ok()?;
         let title = projects::idea_title(&String::from_utf8_lossy(&text))?;
         let path = path.to_str()?.to_string();
-        Some(Project { note: Some(path.clone()), path, title, modified })
+        Some(Project { note: Some(path.clone()), path, title, modified, front: Front::default() })
     };
     let ideas = markdown_in(&dir, 4 * MAX_PROJECTS).into_iter().filter_map(idea).take(MAX_PROJECTS).collect();
     Some((dir.to_str()?.to_string(), ideas))
@@ -753,7 +819,8 @@ fn new_project(
         let meta = fs::metadata(&note)?;
         let text = |path: &Path| path.to_str().map(str::to_string).ok_or(std::io::ErrorKind::InvalidFilename);
         let (path, note) = (text(&path)?, text(&note.canonicalize()?)?);
-        let project = Project { path, title: title.to_string(), note: Some(note), modified: ms(&meta) };
+        let project =
+            Project { path, title: title.to_string(), note: Some(note), modified: ms(&meta), front: Front::default() };
         Ok((project, crate::editing::stamp_of(&meta)))
     };
     // Half made (a full disk): nothing left to be in the way of the next try.
@@ -794,14 +861,37 @@ fn project(path: &Path, any: bool) -> Option<Project> {
         return None;
     };
     let page = note.as_deref().filter(|note| note.to_str().and_then(projects::md_stem).is_some());
-    let text = page.and_then(|note| crate::collect::read_plain(note, MAX_NOTE_BYTES));
-    let text = text.map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    // Its start alone: a long log keeps its title and front matter.
+    let text = page.and_then(|note| {
+        let mut text = Vec::new();
+        crate::collect::open_plain(note)?.0.take(MAX_NOTE_BYTES).read_to_end(&mut text).ok()?;
+        Some(String::from_utf8_lossy(&text).into_owned())
+    });
+    // A resource's is its own: it says nothing of a project.
+    let front = text.as_deref().filter(|_| !any).map(note_front::read).unwrap_or_default();
+    let front = note.as_deref().and_then(Path::parent).map_or(Front::default(), |dir| placed(front, dir));
     Some(Project {
+        front,
         path: path.to_string_lossy().into_owned(),
         title: projects::title_of(text.as_deref(), &name),
         note: note.map(|note| note.to_string_lossy().into_owned()),
         modified,
     })
+}
+
+/// `front`, each of its links looked for: `~/code/app`, or a path from the note's folder `dir`.
+fn placed(mut front: Front, dir: &Path) -> Front {
+    for link in front.links.iter_mut().filter(|link| link.place == To::Gone) {
+        let path = dir.join(ottospace_core::settings::expand_home(&link.text, &config::user_home()));
+        // Its real path, as Repos and a viewer know it.
+        let Ok(path) = path.canonicalize() else { continue };
+        let Some(text) = path.to_str().map(str::to_string) else { continue };
+        link.place = match path.is_dir() {
+            true => To::Folder(text),
+            false => To::File(text),
+        };
+    }
+    front
 }
 
 /// What the folder `dir` holds, past links and hidden names: the first `4 * MAX_FILES` of them.
@@ -916,6 +1006,28 @@ mod tests {
         fs::create_dir(dir.join("odd")).unwrap();
         fs::write(dir.join("odd/areas"), "").unwrap();
         assert!(set_up(&dir.join("odd"), false).is_err_and(|why| why.contains("areas")));
+    }
+
+    #[test]
+    fn a_projects_links_are_looked_for_from_its_note() {
+        let scratch = Scratch::dir(&format!("ottospace-links-{}", std::process::id()));
+        // As the notes folder is given: no link in its own path.
+        let dir = scratch.as_ref().canonicalize().unwrap();
+        for folder in ["projects/app", "resources", "code"] {
+            fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        fs::write(dir.join("resources/spec.md"), "# Spec\n").unwrap();
+        let code = dir.join("code").to_str().unwrap().to_string();
+        let links =
+            format!("links:\n  - {code}/\n  - ../../resources/spec.md\n  - https://example.com/a\n  - ~/not-there\n");
+        fs::write(dir.join("projects/app/README.md"), format!("---\npriority: 2\n{links}---\n# App\n")).unwrap();
+        let app = read(&dir.join("projects"), false).remove(0);
+        assert_eq!((app.title.as_str(), app.front.priority), ("App", Some(2)));
+        let spec = dir.join("resources/spec.md").to_str().unwrap().to_string();
+        let places: Vec<To> = app.front.links.into_iter().map(|link| link.place).collect();
+        assert_eq!(places, [To::Folder(code), To::File(spec), To::Web("https://example.com/a".into()), To::Gone]);
+        // A resource says nothing of a project.
+        assert_eq!(read(&dir.join("projects"), true).remove(0).front, Front::default());
     }
 
     #[test]

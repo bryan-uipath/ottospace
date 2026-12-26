@@ -33,6 +33,7 @@ use crate::model::remote_say::Decision as Routed;
 use crate::model::reorder::{Reorder, ReorderItem};
 use crate::model::threads::ThreadAct;
 use crate::model::web::{PageStop, RendererEnd, WEBRTC_EXIT, WebStep};
+use crate::note_front::{Front, NoteLink, To};
 use crate::progress;
 use crate::projects::Project;
 use crate::repos::{MAX_DIRS, RepoDir, RepoDirs, Worktree};
@@ -1559,6 +1560,22 @@ impl Gen<'_> {
 
 type Make = fn(&mut Gen) -> Action;
 
+/// What a project's note may say of it: a link of each kind, at times.
+fn front(g: &mut Gen) -> Front {
+    let link = |g: &mut Gen| {
+        let place = match g.rng.below(4) {
+            0 => To::Web("https://example.com/a".into()),
+            1 => To::Folder(g.project_path()),
+            2 => To::File(format!("{}/a.md", g.project_path())),
+            _ => To::Gone,
+        };
+        NoteLink { text: "~/a".into(), place }
+    };
+    let links = (0..g.rng.below(3)).map(|_| link(g)).collect();
+    let priority = g.rng.coin().then(|| 1 + g.rng.below(3) as u8);
+    Front { priority, due: g.rng.coin().then_some(20_000), links, ..Front::default() }
+}
+
 /// One maker for each action. `the_makers_make_every_action` fails when a variant has none.
 const MAKERS: &[Make] = &[
     |g| Action::Split { axis: g.axis(), kind: g.kind() },
@@ -1859,6 +1876,14 @@ const MAKERS: &[Make] = &[
     |g| Action::WebNew { axis: g.axis() },
     |g| Action::WebTools { axis: g.axis() },
     |g| Action::WebAddressEdit { pane: g.pane() },
+    |_| Action::AppletNew,
+    |g| Action::AppletBring { path: g.text() },
+    |g| {
+        use crate::applets::{App, Start};
+        let app = App { id: g.rng.pick(&["wheel", "stand-up", "Not An Id"]).into(), name: g.text(), why: None };
+        let start = if g.rng.coin() { Start::Words { words: g.text() } } else { Start::File { path: g.text() } };
+        Action::AppletMade { app, start }
+    },
     |g| {
         use crate::model::design::DesignAct::{Before, Comment, Discard, Keep, Toggle, Type, Undo, Whole};
         Action::Design {
@@ -3624,6 +3649,7 @@ const MAKERS: &[Make] = &[
             title: g.text(),
             note: g.rng.coin().then(|| "/projects/note.md".to_string()),
             modified: g.time(),
+            front: front(g),
         };
         let some = |g: &mut Gen| (0..g.rng.below(5)).map(|_| project(g)).collect();
         Action::SetProjects {
@@ -3838,6 +3864,7 @@ const MAKERS: &[Make] = &[
         Action::RestoreProjects { placed, used }
     },
     |g| Action::ProjectOpen { path: g.project_path(), axis: g.axis() },
+    |g| Action::ProjectLink { path: g.project_path(), at: g.rng.below(3) as usize, axis: g.axis() },
     |g| Action::IdeaOpen { path: format!("/raw/ideas/{}.md", g.rng.below(3)), stamp: Some([1, 0, 1]) },
     |g| {
         use crate::projects::Add;
@@ -3846,7 +3873,7 @@ const MAKERS: &[Make] = &[
     |g| {
         let path = g.project_path();
         let note = Some(format!("{path}/README.md"));
-        let project = crate::projects::Project { path, title: g.text(), note, modified: g.time() };
+        let project = crate::projects::Project { path, title: g.text(), note, modified: g.time(), front: front(g) };
         Action::ProjectMade { area: g.rng.coin(), project, stamp: Some([1, 0, 1]) }
     },
     |g| {
@@ -3856,7 +3883,13 @@ const MAKERS: &[Make] = &[
     |_| Action::NoteUndo,
     |g| {
         let resources = (0..g.rng.below(3)).map(|i| format!("/n/resources/{i}"));
-        let resource = |path: String| crate::projects::Project { note: None, title: "r".into(), modified: 1, path };
+        let resource = |path: String| crate::projects::Project {
+            note: None,
+            title: "r".into(),
+            modified: 1,
+            path,
+            front: Default::default(),
+        };
         let file =
             |g: &mut Gen| crate::projects::File { name: g.rng.pick(&["a.md", "b"]).into(), folder: g.rng.coin() };
         let resources = resources.map(resource).collect();
@@ -5622,7 +5655,11 @@ fn check(m: &Model) -> Result<(), String> {
         // The slot dialog's title words: over every other field while its rule is by title.
         (Some(("slot", field)), ..) => m.slot_words().is_some_and(|words| std::ptr::eq(field, words)),
         (
-            Some(("mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment", field)),
+            Some((
+                "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
+                | "applet",
+                field,
+            )),
             Some(name),
             ..,
         ) => std::ptr::eq(field, name),
@@ -5899,6 +5936,10 @@ fn check(m: &Model) -> Result<(), String> {
         Some(MarkInput::Design { pane, text }) => {
             ensure!(m.design.as_ref().is_some_and(|d| d.pane == *pane), "a change is typed for {pane}, not in Design");
             ensure!(text.text().chars().count() <= super::design::MAX_WORDS, "a typed change is too long");
+        }
+        Some(MarkInput::Applet { text }) => {
+            ensure!(m.sidebar() == Some(Section::Apps), "a new app is typed, its section closed");
+            ensure!(text.text().chars().count() <= super::design::MAX_WORDS, "a new app's words are too long");
         }
         Some(MarkInput::Jump) | None => {}
     }
@@ -6908,6 +6949,11 @@ impl Run {
             Action::ListChoose { .. } => m.rail_focus.is_none() && m.selected_mark().is_some(),
             _ => matches!(action, Action::MarkGo { .. }),
         };
+        // A project's link, by a click or ↵ on its row.
+        let to_link = match &action {
+            Action::ListChoose { .. } => matches!(m.list_row(), Some(crate::list::ListRow::ProjectLink(..))),
+            _ => matches!(action, Action::ProjectLink { .. }),
+        };
         let drafts: Vec<(Subject, String)> =
             m.chats.iter().map(|chat| (chat.subject.clone(), chat.draft.text().to_string())).collect();
         let editing_before = m.editing.clone();
@@ -7704,6 +7750,7 @@ impl Run {
                     | Action::TabEdit { .. }
                     | Action::TaskRename { .. }
                     | Action::WorktreeEdit { .. }
+                    | Action::AppletNew
                     | Action::ProjectAdd { .. }
                     | Action::Focus { .. }
                     | Action::Enter { .. }
@@ -8354,7 +8401,7 @@ impl Run {
                 )
             )
         };
-        let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. }) || to_mark;
+        let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. }) || to_mark || to_link;
         let link = user && (opens(Some(&action)) || opens(menu_chose.as_ref()) || picked);
         // Or a task's agent's `web_open`, on the socket. Or an `OpenPage` (an agent's HTML file), by anyone.
         let link = link || (origin == Origin::Socket && matches!(action, Action::WebOpen { .. }));
@@ -8508,6 +8555,7 @@ impl Run {
                 | Action::WebNew { .. }
                 // And of a change to an app.
                 | Action::Design { .. }
+                | Action::AppletNew
             );
         // A name being typed is a text field: an edit of it is the wait's own, whoever sends it.
         let typing = mark_input.as_ref().is_some_and(|input| input.text().is_some());
@@ -8579,6 +8627,9 @@ impl Run {
             let commenting = starts && matches!(m.mark_input, Some(MarkInput::Comment { .. }));
             // A change being typed goes with its Design (`settle_design`).
             let gone = gone || matches!(&mark_input, Some(MarkInput::Design { .. })) && m.design.is_none();
+            // A new app's words go with their section.
+            let gone =
+                gone || matches!(&mark_input, Some(MarkInput::Applet { .. })) && m.sidebar() != Some(Section::Apps);
             // An action of a feature off ends none.
             let kept = if user && gated.is_none() {
                 m.mark_input.is_none() || commenting
@@ -10086,7 +10137,8 @@ impl Run {
                             || cloned
                             || back
                             || asked
-                            || matches!(action, Action::ModelsRead { .. }),
+                            // Or the app the user made waits in its section.
+                            || matches!(action, Action::ModelsRead { .. } | Action::AppletMade { .. }),
                         "{origin:?} is told {text:?}"
                     )
                 }
@@ -10263,6 +10315,8 @@ impl Run {
                     let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
                     ensure!(web, "pane {pane}, no web pane, stepped");
                 }
+                // An app is made by the user's words or file alone.
+                Effect::AppletMake { .. } => ensure!(user, "{origin:?}'s {action:?} makes an app"),
                 // A design's jobs are for an app's pane, there unless Design ends.
                 Effect::Design { job, .. } => {
                     use crate::model::design::DesignJob;
@@ -11000,6 +11054,8 @@ fn code(sent: &Envelope) -> String {
         "ColorRule",
         "PickWindow",
         "Project",
+        "Front",
+        "NoteLink",
         "Routine",
         "Broken",
         "Notes",
@@ -11029,6 +11085,7 @@ fn code(sent: &Envelope) -> String {
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("add", "projects::Add"),
+        ("place", "To"),
         ("when", "crate::later::When"),
         ("outcome", "crate::model::pr_post::Outcome"),
         ("permission", "agents::Permission"),
@@ -11102,6 +11159,8 @@ fn code(sent: &Envelope) -> String {
         ("page", "crate::model::web::Page"),
         // An app's `applets::App`, a struct whose name a pane's kind also has.
         ("listed", "crate::applets"),
+        ("app", "crate::applets"),
+        ("start", "crate::applets::Start"),
         ("end", "RendererEnd"),
         ("design", "crate::model::design::DesignAct"),
         ("news", "crate::model::design::DesignNews"),
@@ -12376,6 +12435,18 @@ fn a_recovered_notes_close_asks_about_its_text() {
         Action::Close { pane: None }.into(),
     ])
     .unwrap();
+}
+
+/// An app made while another's first version is: the toast that says where it waits, which the run did not
+/// know (seeds 243 and 1073).
+#[test]
+fn an_app_made_behind_another_says_where_it_waits() {
+    let made = |id: &str| {
+        let app = crate::applets::App { id: id.into(), name: id.into(), why: None };
+        Action::AppletMade { app, start: crate::applets::Start::Words { words: id.into() } }.sent_by(Origin::System)
+    };
+    let on = Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::System);
+    replay(&[on, made("wheel"), made("notes")]).unwrap();
 }
 
 /// A dismissed task's card clicked: its session was resumed, as only Resume and ⌘↵ may (seed 14).

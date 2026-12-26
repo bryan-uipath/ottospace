@@ -2016,7 +2016,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `usage_limits` | Experimental | off | Usage limits in the status bar: The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md) |
 | `themes` | Experimental | off | Colour themes: The `theme` setting changes the app's colours: ottospace light, Dark Modern, Dracula, GitHub Light, an installed VS Code theme or a theme's file, dark or light, switched as the settings are saved. What a colour means stays the same (design: docs/ai/theming.md) |
 | `calls` | Experimental | off | Several agents on one task: Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md) |
-| `apps` | Experimental | off | Apps: Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Unfinished: made and changed by hand so far (design: docs/ai/apps/plan.md) |
+| `apps` | Experimental | off | Apps: Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Made there from a sentence or an HTML file, and changed in the pane (design: docs/ai/apps/plan.md) |
 | `terminal_editor` | Experimental | off | The editor for programs in terminals: A program in a terminal that opens `$EDITOR` (`git commit`, `git rebase -i`, `crontab -e`, ⌃G in an agent's CLI) opens its file in ottospace's editor beside it, and waits. Terminals opened from then on have it as `$EDITOR` in zsh, bash and fish. Done, or closing the pane, lets it go on; Cancel ends it with an error, so git aborts (design: docs/ai/editor/terminal-editor.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
@@ -2118,8 +2118,27 @@ read-only in a file viewer beside the focused pane, ⇧ below; on a task, goes t
 pointer is on it) is ⌘N with that project picked. A task gets another project, or none, from its own row's
 menu in Tasks: Set project…. Only you unfold a row, open a note or use the +: a client's click does nothing.
 Drag a row up to place it: placed ones come first under their heading, in your order, above a thin line;
-the rest follow, most recently used first. An area is placed among the areas. Esc puts a drag back. The
+the rest follow by priority, then due date (below), then the most recently used. An area is placed among the areas. Esc puts a drag back. The
 order and the open times are kept in `~/.ottospace/projects.json`, never in your notes.
+
+A project's (or area's) note may say more of it in front matter, lines between `---` at its top:
+
+```yaml
+---
+icon: 🛰️
+priority: 1            # 1 to 3
+due: 2027-01-15
+links:
+  - ~/code/app         # a folder: a terminal opens there (a repository listed in Repos: its workspace)
+  - ../../resources/sync-protocols.md
+  - https://example.com/spec
+---
+```
+
+The icon takes the folder's place, `P1` and the due date are on the row (`due Fri`, amber within the week, `3d late`
+in red). With open tasks, a date over a week off is in the row's hover alone. A project with either is never Quiet. Links
+are the first rows of the unfolded project (⇧ opens below; dimmed: nothing is there), at most 20. The row's hover says
+which value could not be read; other keys are yours. ottospace only reads them: edit the note to change one.
 
 A right click on a row, or its ⋯ on hover, has **Archive** and **Delete…**, for a project, area, resource or idea and any
 file or folder in one. Archive moves it into your notes' `archives`, at the same place there
@@ -2128,7 +2147,7 @@ file or folder in one. Archive moves it into your notes' `archives`, at the same
 project's name. In a git repository both are plain moves: ottospace commits nothing. Yours alone: a client does neither.
 
 A task's agent is told where its project's note is, never the note's text; it reads the note when it
-needs it, and asks `workspace` for the project's other open tasks. A task with no repository or folder works in
+needs it, and asks `workspace` for the project's links and other open tasks. A task with no repository or folder works in
 its project's folder (a lone `.md`: the top of the notes), which the box says as `its notes folder`: its agent may
 change those notes, under its usual permissions.
 
@@ -2253,7 +2272,7 @@ file. Nothing in it is written. The state's `routines_bar` gives each row's kind
 ### Apps
 
 Apps (the `apps` flag) lists your own small web pages: each folder of `~/.ottospace/apps` with an
-`app.json` (`{"name": "Wheel"}`) and an `index.html`. The folder's name is the app's id: lower case
+`app.json` (`{"name": "Wheel"}`; with no name, its page's `<title>` is the name) and an `index.html`. The folder's name is the app's id: lower case
 letters, digits and `-`. A click or ↵ opens it in a pane beside; one that cannot open says why in its hover.
 Only you open an app. It is one file: scripts and styles inline, pictures as `data:`. It reaches no
 network and no file but one you pick or drop in it, and its links open nothing. It asks ottospace through `otto`:
@@ -2272,6 +2291,13 @@ variables (`--otto-ground`, `raised`, `well`, `selected`, `border`, `border-stro
 it to see a change made elsewhere. An app's pane is not restored after a restart yet. The state's `apps_bar` gives
 `on`, each row's `broken` and rect, and `ready`, never a name; an open app's pane has its title and id there, as any
 pane's (design: [apps/plan.md](ai/apps/plan.md)).
+
+**Make one.** + in the section's header opens a line: say what it should do, ↵. Or **From an HTML file…** under the
+rows (or drop the file on the section): a copy of it becomes an app, yours stays as it was. Either way the app gets
+a folder of its own and opens in Design (below), your `claude` already on its first version; Keep makes it the app. Leave before it is made and 💬 asks again (until
+ottospace quits). While you type or another app is being changed, the new one waits in the section instead.
+A file is one page: what it loads from beside it or from the web is left out, and its `localStorage` starts empty.
+Only you make an app, never a client. To remove one, delete its folder (and `~/.ottospace/app-data/<id>`, what it kept).
 
 **Design** changes an app in its own pane. 💬 in its header (yours alone, never a client's) opens a line at the
 pane's foot: say what to change, ↵, and the draft shows there a few seconds later, what you had scrolled,
