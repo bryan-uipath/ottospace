@@ -18,6 +18,15 @@ pub struct BoxCall {
     pub cost: String,
 }
 
+/// What an agent in `mode` does without asking, after the mode's name; none: it asks.
+pub(super) fn freely(mode: Permission) -> &'static str {
+    match mode {
+        Permission::AcceptEdits => ", editing unasked",
+        _ if unasked(mode.id()).is_some() => ", acting unasked",
+        _ => "",
+    }
+}
+
 impl Model {
     /// `draft`, read from the box's line, tags several agents to call. Not a quick note's, nor a routine's
     /// or an agent's line, which one agent writes.
@@ -69,11 +78,7 @@ impl Model {
             all.push(mediator);
         }
         let (into, not): (Vec<&str>, Vec<&str>) = all.into_iter().partition(|name| self.takes_mode(name));
-        let how = match mode {
-            Permission::AcceptEdits => ", editing unasked",
-            _ if unasked(mode.id()).is_some() => ", acting unasked",
-            _ => "",
-        };
+        let how = freely(mode);
         let not = match &not[..] {
             [] => return format!(" · all in {}{how}", mode.label()),
             [one] => format!("{one} keeps its own rules"),
@@ -337,7 +342,34 @@ mod tests {
         assert_eq!(pick(&mut m, "alice"), (Some(Permission::Plan), vec![]));
         let (mode, said) = pick(&mut m, "cody");
         assert!(mode.is_none() && matches!(&said[..], [Effect::Notice { text }] if text.starts_with("cody has no")));
-        assert_eq!(pick(&mut m, "bob").0, Some(Permission::Plan));
+        assert_eq!(pick(&mut m, "bob"), (Some(Permission::Plan), vec![]));
+        // One that acts unasked in it is said too.
+        let mut m = with_codex("@bob @alice >app fix it", "auto");
+        m.update(Action::ComposeSubmit { open: false });
+        let said = Effect::Notice { text: "alice starts in auto, acting unasked".into() };
+        assert_eq!(pick(&mut m, "alice"), (Some(Permission::Auto), vec![said]));
+    }
+
+    /// An arm is of the call as filed: its mode, and that it has not begun. One written before those were kept holds.
+    #[test]
+    fn an_armed_calls_mode_or_phase_changed_in_its_file_disarms_it() {
+        let mut m = with_codex("@bob @alice >app fix it", "default mode");
+        m.update(Action::ComposeSubmit { open: false });
+        let task = m.tasks.get(1).unwrap().clone();
+        let mut arms = crate::later::Arms::default();
+        arms.arm(&task, 1_000);
+        let changed = |change: &dyn Fn(&mut call::Call)| {
+            let mut task = task.clone();
+            change(task.board.as_mut().unwrap());
+            arms.armed(&task)
+        };
+        assert!(changed(&|_| {}));
+        assert!(!changed(&|call| call.mode = Some(Permission::Auto)));
+        assert!(!changed(&|call| call.members[0].mode = Some(Permission::Auto)));
+        assert!(!changed(&|call| call.phase = Phase::Over));
+        let kept = serde_json::to_value(&arms.arms[0]).unwrap();
+        let had = ["modes", "call_mode", "begun"].iter().any(|new| kept["runs"].get(*new).is_some());
+        assert!(!had && serde_json::from_value::<crate::later::Arm>(kept).unwrap() == arms.arms[0]);
     }
 
     /// Each member is started in the mode, the ones that hold it back too: its task's and its CLI's arguments.

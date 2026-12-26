@@ -69,7 +69,8 @@ filed for later.
 modes (by capability, `mode_flag`); Codex keeps its own rules. It is settled for each at ↵ (`Member.mode`), kept with
 a call filed for later and part of what arming one consents to: a saved agent moved to another runner since gains
 none, and one moved to a runner without modes does not start (a member is out, and says why). A mediator picked
-again on a filed call is in the call's mode, or a notice says it has none. With none picked each starts as its runner does; a saved agent's file names no mode. Only the user's own pick
+again on a filed call is in the call's mode (a notice says so if it acts unasked), or a notice says it has none. An armed start is of the call as
+filed: its mode, its members' and that it has not begun. With none picked each starts as its runner does; a saved agent's file names no mode. Only the user's own pick
 counts. Changed later on a tab, it is that tab's agent's alone.
 
 What this does not stop, as members run as the same user:

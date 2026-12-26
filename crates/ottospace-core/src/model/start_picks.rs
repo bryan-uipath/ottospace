@@ -5,6 +5,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+use super::call_box::freely;
 use super::{Effect, Model, Subject};
 use crate::agents;
 use crate::later::Fresh;
@@ -181,6 +182,10 @@ impl Model {
                     });
                 } else {
                     self.tasks.set_permission(id, mode);
+                    if let Some((mode, how)) = mode.map(|mode| (mode, freely(mode))).filter(|(_, how)| !how.is_empty())
+                    {
+                        effects.push(Effect::Notice { text: format!("{name} starts in {}{how}", mode.label()) });
+                    }
                 }
             }
             Set::Repo(path) => {
