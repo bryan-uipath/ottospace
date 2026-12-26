@@ -1,5 +1,5 @@
 # git commit in a zsh whose profile exports vi: its message opens in ottospace's editor beside it (terminal_editor); ⌘↵ and git goes on.
-{"env": {"OTTOSPACE_FEATURES": "terminal_editor", "EDITOR": "", "VISUAL": "", "TMUX": "", "ZDOTDIR": "", "OTTOSPACE_SHELL": "/bin/zsh"}}
+{"env": {"OTTOSPACE_FEATURES": "terminal_editor", "EDITOR": "", "VISUAL": "", "TMUX": "", "ZDOTDIR": "{ROOT}/user", "OTTOSPACE_SHELL": "/bin/zsh"}}
 {"write": "user/.zshrc", "text": "PS1='$ '\nexport EDITOR=vi\nunset GIT_EDITOR VISUAL\n", "first": true}
 {"cmd":"split"}
 {"settle":1000}

@@ -29825,8 +29825,9 @@ fn a_zsh_terminal_has_the_editor_whatever_its_profile_exports() {
     std::fs::write(dir.join(".zshrc"), &zshrc).unwrap();
     let (user, home) = (dir.display().to_string(), dir.join("home").display().to_string());
     let line = format!("sh -c \"$EDITOR \\\"\\$@\\\"\" editor {}; echo status-$?\r", file.display());
-    let mut env = vec![("OTTOSPACE_SHELL", "/bin/zsh"), ("HOME", &user), ("OTTOSPACE_HOME", &home)];
-    env.extend(["ZDOTDIR", "EDITOR", "VISUAL", "TMUX", "STY", "SSH_CONNECTION", "SSH_TTY"].map(|name| (name, "")));
+    // `ZDOTDIR` named: an empty one reads no profile, and the caller's is never read.
+    let mut env = vec![("OTTOSPACE_SHELL", "/bin/zsh"), ("HOME", &user), ("ZDOTDIR", &user), ("OTTOSPACE_HOME", &home)];
+    env.extend(["EDITOR", "VISUAL", "TMUX", "STY", "SSH_CONNECTION", "SSH_TTY"].map(|name| (name, "")));
     let wait = |otto: &Otto, pattern: &str| {
         otto.call(json!({"cmd": "wait", "pane": 1, "pattern": pattern, "timeout_ms": 20000}));
     };
