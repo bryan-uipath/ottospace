@@ -814,15 +814,13 @@ fn said_later(words: &[String]) -> bool {
     (0..words.len()).any(|at| words[at] == "later" && !(at > 0 && (words[at - 1] == "not" || much(&words[at - 1]))))
 }
 
-/// The words end or begin with a day to do it: "fix it tomorrow", never "the tomorrow button" or
-/// "the reminder due tomorrow".
+/// The words say a day to do it: "fix it tomorrow morning". Not one that names a thing: "the tomorrow
+/// button", "the reminder due tomorrow".
 fn said_day(words: &[String]) -> bool {
     let words: Vec<&str> = words.iter().map(String::as_str).filter(|w| !w.is_empty()).collect();
     let days: [&[&str]; 4] = [&["tomorrow"], &["tonight"], &["next", "week"], &["next", "month"]];
-    days.iter().any(|day| {
-        let of = |w: &&str| ["due", "for", "from", "until", "the", "not", "by"].contains(w);
-        words.starts_with(day) || words.strip_suffix(*day).is_some_and(|rest| !rest.last().is_some_and(of))
-    })
+    let names = |w: &str| ["the", "a", "an", "due", "for", "from", "not"].contains(&w);
+    (0..words.len()).any(|at| days.iter().any(|d| words[at..].starts_with(d)) && !(at > 0 && names(words[at - 1])))
 }
 
 /// A request of its own, not a short answer to what was said before: "yes, do it", "in web".
@@ -836,7 +834,8 @@ fn stands_alone(words: &str) -> bool {
 fn defers(words: &str) -> bool {
     let words = lower_words(words);
     let pair = |a: &str, b: &str| words.windows(2).any(|w| w[0] == a && w[1] == b);
-    said_later(&words)
+    let later = |at: usize| words[at] == "later" && !(at > 0 && words[at - 1] == "not");
+    (0..words.len()).any(later)
         || said_day(&words)
         || words.iter().any(|w| w == "defer" || w == "postpone")
         || [("not", "yet"), ("don't", "start"), ("dont", "start"), ("not", "start"), ("hold", "off"), ("just", "file")]
@@ -864,10 +863,11 @@ fn kept_out(name: &str, words: &str) -> bool {
         let mut back = before.iter().rev().map(String::as_str).skip_while(|w| *w == "the");
         match back.next() {
             Some("off" | "outside") => true,
-            // "there are no tests in app" rules nothing out: a bare no only right before.
+            // "there are no tests in app" says what is there: it rules nothing out.
             Some("in" | "into" | "on" | "to" | "touch") => {
-                let near: Vec<&str> = back.take(3).collect();
-                near.first().is_some_and(|w| is_no(w)) || near.iter().any(|w| is_no(w) && *w != "no")
+                let near: Vec<&str> = back.take(4).collect();
+                let there = |at: usize| near.get(at + 1).is_some_and(|w| ["is", "are", "has", "have"].contains(w));
+                near.iter().take(3).enumerate().any(|(at, w)| is_no(w) && !(*w == "no" && there(at)))
             }
             _ => false,
         }

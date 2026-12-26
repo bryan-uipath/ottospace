@@ -1776,12 +1776,18 @@ mod tests {
         assert_eq!(step("fix the test tomorrow", ""), "held");
         assert_eq!(step("fix the test, not now, later", ""), "held");
         assert_eq!(step("don’t start the migration", ""), "held");
+        for off in ["fix the test tomorrow morning", "tomorrow please fix the test", "fix the test an hour later"] {
+            assert_eq!(step(off, ""), "held", "{off}");
+        }
         for now in ["fix the tomorrow button", "fix the reminder due tomorrow", "add a next week button"] {
             assert_eq!(step(now, ""), "sent", "{now}");
         }
         // The repository in view, ruled out.
         let (app, words) =
             (Context { repo: Some("app".into()), machines: true, ..Context::default() }, "fix it, but not in the app");
+        let answer = format!(r#"{{"do":"new_task","title":"{words}","text":"{words}","repo":"app"}}"#);
+        assert!(!with_repos().remote_say_decide(&answer, words, &app, USER).1);
+        let words = "fix it, no changes in app";
         let answer = format!(r#"{{"do":"new_task","title":"{words}","text":"{words}","repo":"app"}}"#);
         assert!(!with_repos().remote_say_decide(&answer, words, &app, USER).1);
         let words = "there are no tests in app for login, add some";
