@@ -1665,8 +1665,7 @@ struct Workspace {
     browser_opens: u32,
     /// Each page's file, checked once: a report is written once.
     page_paths: RefCell<HashMap<ottospace_core::model::web::Page, Option<std::path::PathBuf>>>,
-    /// The clones on their way (`clone.rs`), and the pickers Local folder… and From an HTML file… asked for (a test
-    /// run shows none).
+    /// The clones on their way (`clone.rs`), and the pickers Local folder… asked for (a test run shows none).
     cloner: clone::Cloner,
     /// Chrome's cookies read for an import (`cookie_import`), and the import's copy.
     cookie_reader: cookie_import::Reader,
@@ -4904,11 +4903,6 @@ impl Workspace {
                             Some(Action::OpenFile { path, axis: Axis::Right, beside, reuse: false, at, owner, tab })
                         }
                     }
-                }
-                // A test run only: the HTML file the user's picker would give.
-                Request::AppBring { path } => {
-                    self.dispatch(Action::AppletBring { path }, Origin::User, window, cx);
-                    None
                 }
                 // A test run only (refused above otherwise): the folder the user's picker would give.
                 Request::RepoAdd { path } => {
@@ -14278,7 +14272,7 @@ mod tests {
     /// them (see `AGENTS.md`).
     #[test]
     fn the_socket_reference_covers_every_request() {
-        const TESTS_ONLY: [&str; 39] = [
+        const TESTS_ONLY: [&str; 38] = [
             "desktop_fixture",
             "capture_start",
             "bug_start",
@@ -14287,7 +14281,6 @@ mod tests {
             "typing_time",
             "city_under",
             "repo_add",
-            "app_bring",
             "inspector_fixture",
             "sneak_app_tree",
             "comment_fixture",

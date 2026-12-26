@@ -29,7 +29,7 @@ const MAX_ASK: usize = 2 * MAX_VALUE + 1024;
 pub const USERS_ALONE: &str = "only the user opens an app";
 
 /// Why a client makes no app.
-pub const MAKERS_ALONE: &str = "only the user makes an app";
+pub(crate) const MAKERS_ALONE: &str = "only the user makes an app";
 
 /// What a new app is made from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +38,19 @@ pub enum Start {
     Words { words: String },
     /// An HTML file of theirs, copied.
     File { path: String },
+}
+
+impl Start {
+    /// What the + line says: an HTML file by its path alone (`~/wheel.html`, `/tmp/a wheel.htm`), else words.
+    pub(crate) fn said(text: String) -> Self {
+        let path = text.starts_with('/') || text.starts_with("~/");
+        // A second one in it: a sentence. e.g. `~/a.html but like ~/b.html`.
+        let (path, end) = (path && !text.contains(" /") && !text.contains(" ~/"), text.to_ascii_lowercase());
+        match path && (end.ends_with(".html") || end.ends_with(".htm")) {
+            true => Self::File { path: text },
+            false => Self::Words { words: text },
+        }
+    }
 }
 
 /// A new app's id from its name or words, to be made one of its own (`-2`): its first words that say something.
@@ -532,6 +545,16 @@ mod tests {
 
         m.update(Action::SetApplets { on: false, listed: Vec::new() }.sent_by(Origin::System));
         assert!(!m.sections().contains(&Section::Apps) && m.sidebar().is_none());
+    }
+
+    #[test]
+    fn a_path_alone_in_the_line_is_a_file_and_all_else_is_words() {
+        for file in ["~/tools/wheel.html", "/tmp/My wheel.HTM"] {
+            assert_eq!(Start::said(file.into()), Start::File { path: file.into() });
+        }
+        for words in ["a tea timer", "/tmp/wheel.txt", "~/a.html but like ~/b.html", "wheel.html"] {
+            assert_eq!(Start::said(words.into()), Start::Words { words: words.into() });
+        }
     }
 
     #[test]
