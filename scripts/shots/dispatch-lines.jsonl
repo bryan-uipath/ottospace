@@ -1,0 +1,29 @@
+# Each line of the dispatcher's block opened to its exact text (the web bundle): on
+# Ask's card (`card`, `card_open`), then in the task it filed: what it was given (`given`), its answer
+# and where the task went (`answer`). Its fixtures are dispatch-block's.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_SAY":"{ROOT}/router.sh"}}
+{"write":"home/settings.json","first":true,"text":"{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"restore_layout\": false, \"theme\": \"ottospace\", \"features\": {\"themes\": true}}"}
+{"write":"home/tasks/1.json","first":true,"text":"{\"id\": 1, \"title\": \"move the made-up return path to the session\", \"state\": \"captured\", \"priority\": 3, \"repo\": \"{ROOT}/repos/app\", \"handoff\": {\"at\": 1797695292918, \"runner\": \"claude\", \"replaced\": 0, \"summary\": \"The return path is in the session; the redirect test passes.\", \"decisions\": [\"The session, not the URL: shorter links\"], \"open\": [\"A test for a user with no session\"], \"verify\": [\"cargo test -p app login\"], \"files\": [\"src/login.rs\"]}}"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"ask_bar","text":"fix the made-up login redirect in app, it drops the return path"}
+{"until":"ask_rects.slip.step","is":"sent"}
+{"settle":600}
+{"shot":"card"}
+{"click":{"rect":"ask_rects.slip.line:1"}}
+{"settle":500}
+{"shot":"card_open"}
+{"click":{"rect":"ask_rects.slip.close"}}
+{"until":"state.tasks.list.1.title"}
+{"section":"tasks"}
+{"click":"task:2","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.page.rows.says","is":2}
+{"settle":800}
+{"click":"chat-line:2:4503599627370499:0"}
+{"settle":500}
+{"shot":"given"}
+{"click":"chat-line:2:4503599627370499:0"}
+{"click":"chat-line:2:4503599627370499:1"}
+{"click":"chat-line:2:4503599627370499:2"}
+{"settle":500}
+{"shot":"answer"}

@@ -182,7 +182,7 @@ pub fn hide(line: &str) -> String {
     let lower = line.to_ascii_lowercase();
     if let Some(at) = lower.find("authorization:") {
         let end = at + "authorization:".len();
-        return format!("{} {HIDDEN}", &line[..end]);
+        return format!("{}{} {HIDDEN}", hide(&line[..at]), &line[at..end]);
     }
     let words: Vec<&str> = line.split(' ').collect();
     let hidden: Vec<String> = words.iter().enumerate().map(|(at, word)| hide_word(word, &words[..at])).collect();

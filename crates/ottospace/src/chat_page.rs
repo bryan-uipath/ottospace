@@ -17,6 +17,7 @@ use ottospace_core::chat_page::{self, Ask, CardAct, CopyOf, DispatchAct, Reach, 
 use ottospace_core::edit::Edit;
 use ottospace_core::links::Target;
 use ottospace_core::model::chat::CardId;
+use ottospace_core::model::dispatch_rows::run_of;
 use ottospace_core::model::lanes::BOARD;
 use ottospace_core::model::start_picks::StartPick;
 use ottospace_core::model::web::{PageStop, RendererEnd};
@@ -179,7 +180,7 @@ pub(crate) struct Sent {
     card: String,
     /// The first push of the card on show as it looks now (`Chat::card_look`): drawn once that push is.
     carded: (u64, Option<(CardId, bool)>),
-    /// The dispatcher's ask's JSON as sent (`Dispatched`, `DispatchNote`).
+    /// The dispatcher's ask's JSON as sent (`DispatchNote`).
     pre: String,
     /// What waits for the user, its JSON as sent (`FootRow`).
     asks: String,
@@ -1334,6 +1335,8 @@ impl Workspace {
         // A call's board: its posts, its clock.
         subject.task().and_then(|task| self.model.call_board(task)).hash(&mut hasher);
         look.is_some_and(|look| look.opened(BOARD)).hash(&mut hasher);
+        // The blocks of what sent it its words.
+        self.model.dispatch_rev(subject).hash(&mut hasher);
         let turn = t.turn.as_ref().map(|turn| (turn.since, turn.tool.clone(), turn.tokens));
         let verb = turn.as_ref().map(|(since, tool, _)| {
             ottospace_core::working::line(tool.as_deref(), *since, crate::now_ms(), crate::dial::calm())
@@ -1402,10 +1405,9 @@ impl Workspace {
         let menu = foot.as_ref().filter(|_| talk).and_then(|_| chat_page::model_menu(&self.model, subject));
         let menu_json = serde_json::to_value(&menu).unwrap_or(Value::Null);
         let card_text = format!("{card_json}{ask_json}{menu_json}");
-        // A dispatcher's ask that went on in this task: first in its scroll, or a line under it.
-        let dispatched = subject.task().and_then(|task| self.model.dispatched(task));
+        // A dispatcher's ask that only arranged this task: a line under it.
         let note = subject.task().and_then(|task| self.model.dispatch_note(task));
-        let pre_json = json!({ "dispatched": dispatched, "note": note });
+        let pre_json = json!({ "note": note });
         let pre_text = pre_json.to_string();
         let clear = self.chat_clear(host, subject);
         let signature =
@@ -1475,6 +1477,7 @@ impl Workspace {
                 let held: Vec<u64> = transcript.items().filter(held).map(|item| item.id).collect();
                 rows.retain(|row| !held.contains(&row_id(row)));
                 self.model.lane_rows(subject, look.is_some_and(|look| look.opened(BOARD)), &mut rows);
+                self.model.dispatch_rows(subject, transcript, &mut rows);
                 rows
             }
         };
@@ -1488,7 +1491,7 @@ impl Workspace {
         view.card = card;
         view.ask = ask;
         view.menu = menu;
-        (view.dispatched, view.dispatch_note) = (dispatched, note);
+        view.dispatch_note = note;
         crate::chat_trace::mark("push_view", || json!({ "rows": view.rows.len() }));
         if reset {
             sent.rows.clear();
@@ -2276,6 +2279,11 @@ impl Workspace {
         let byte = |this: &Self, at: usize| this.model.chat(&to).map_or(0, |chat| chat.draft.byte(at));
         match ask {
             Ask::Ready => {}
+            Ask::Group(id) if let Some(run) = run_of(id) => {
+                if let Some(task) = task {
+                    self.dispatch(Action::RunFold { task, run }, Origin::User, window, cx);
+                }
+            }
             Ask::Group(id) => {
                 self.toggle_group(subject, id, cx);
                 crate::chat_trace::mark("toggled", || json!({}));
@@ -2519,14 +2527,13 @@ impl Workspace {
                 self.dispatch(act.action(id), self.input, window, cx);
             }
             Ask::Dispatch { ask, act } => {
-                let task = self.sent_at(host).and_then(|sent| Some(sent.view.as_ref()?.dispatched.as_ref()?.task));
+                let held = self.sent_at(host).and_then(|sent| chat_page::held(sent.view.as_ref()?));
                 let action = match act {
-                    DispatchAct::Fold => Some(Action::AskPreFold { ask }),
                     DispatchAct::Undo | DispatchAct::Redo => {
                         Some(Action::AskUndo { ask, redo: act == DispatchAct::Redo })
                     }
                     DispatchAct::Send | DispatchAct::Drop => {
-                        task.map(|task| Action::AskTaskAnswer { task, send: act == DispatchAct::Send })
+                        held.map(|held| Action::AskTaskAnswer { task: held.task, send: act == DispatchAct::Send })
                     }
                 };
                 if let Some(action) = action {
@@ -2569,7 +2576,7 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "waiting": view.working.as_ref().is_some_and(|working| working.waits),
             // A call's board: open, its posts numbered and not; never a word.
             "board": view.rows.iter().find_map(|row| match row {
-                Row::Board { open, board, .. } => {
+                Row::Board { id: BOARD, open, board } => {
                     Some(json!({ "open": open, "posts": board.posts.iter().filter(|post| post.n.is_some()).count() }))
                 }
                 _ => None,
@@ -2711,16 +2718,22 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "turn": menu.foot == "From the next turn",
         })
     });
-    // A dispatcher's ask first in the scroll: its state, open, held, each line's trust and Undo; never its words.
-    let dispatched = sent.view.as_ref().and_then(|view| view.dispatched.as_ref()).map(|d| {
-        let lines = d.here.iter().chain(&d.looks).chain(&d.wills);
-        let lines: Vec<Value> = lines.map(|l| json!({ "trust": l.trust, "state": l.state })).collect();
-        json!({ "state": d.state, "open": d.open, "held": d.held.is_some(), "outcome": d.outcome.is_some(), "lines": lines })
+    // A test's alone: the blocks of what sent the task its words, each: its row, how many rows are over it, open, held,
+    // its steps and how many lines; never a word of them.
+    let rows_drawn = sent.view.as_ref().map(|view| view.rows.as_slice()).unwrap_or_default();
+    let dispatched = rows_drawn.iter().enumerate().filter_map(|(at, row)| match row {
+        Row::Board { id, open, board } if *id != BOARD => {
+            let steps: Vec<Value> = board.steps.iter().map(|step| json!(step.state)).collect();
+            let held = board.held.is_some();
+            Some(json!({ "id": id, "at": at, "open": open, "held": held, "steps": steps, "lines": board.lines.len() }))
+        }
+        _ => None,
     });
+    let dispatched: Vec<Value> = dispatched.collect();
     let note = sent.view.as_ref().and_then(|view| view.dispatch_note.as_ref()).map(|n| json!({ "undo": n.undo }));
     let frames = sent.frames.map(|(n, p50, p95, max)| json!({ "n": n, "p50": p50, "p95": p95, "max": max }));
     json!({
-        "dispatched": dispatched,
+        "dispatched": test.then_some(dispatched),
         "dispatch_note": note,
         "on": on,
         "ready": sent.ready,

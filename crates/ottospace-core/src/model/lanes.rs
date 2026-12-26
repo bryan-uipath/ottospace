@@ -159,10 +159,6 @@ impl Model {
         crate::chat_page::css(self.agent_token(name))
     }
 
-    fn mediator(&self, host: TaskId) -> String {
-        self.tasks.get(host).and_then(|task| task.who()).unwrap_or(self.default_agent()).to_string()
-    }
-
     /// The tabs over the conversation at `subject`'s place; none with no call.
     pub fn lanes(&self, subject: &Subject) -> Vec<Lane> {
         let Some((host, call)) = self.call_of(subject) else { return Vec::new() };
@@ -172,7 +168,7 @@ impl Model {
             Lane { task, colour: self.agent_token(&name), name, line, state, on, tip }
         };
         let own = self.host_line(host, call);
-        let mediator = lane(host, self.mediator(host), own);
+        let mediator = lane(host, self.agent_of(host), own);
         let members = call.members.iter().filter_map(|m| {
             let id = m.task?;
             Some(lane(id, m.name.clone(), self.member_line(call, m, id)))
@@ -222,7 +218,7 @@ impl Model {
     /// The call of task `host` as its board; none before it begins.
     pub fn call_board(&self, host: TaskId) -> Option<Board> {
         let (_, call) = self.call_of(&Subject::Task(host)).filter(|(id, _)| *id == host)?;
-        let mediator = self.mediator(host);
+        let mediator = self.agent_of(host);
         let names: Vec<(String, String)> =
             call.members.iter().map(|m| (m.name.clone(), self.agent_css(&m.name))).collect();
         let mut what = vec![("Call with ".to_string(), None)];
@@ -255,13 +251,14 @@ impl Model {
             }
             false => format!("{said} {}", if said == 1 { "post" } else { "posts" }),
         };
-        let step = |name: String, state| Step { name, state };
         Some(Board {
             what,
             meta,
             time,
-            steps: vec![step("Apart".into(), apart), step(format!("{mediator} answers"), answer)],
+            steps: vec![Step::new("Apart", apart), Step::new(format!("{mediator} answers"), answer)],
             posts: self.call_posts(call, &mediator),
+            lines: Vec::new(),
+            held: None,
             note: self.call_note(call, &mediator),
         })
     }

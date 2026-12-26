@@ -3407,9 +3407,11 @@ pub enum Action {
         text: String,
     },
     /// The dispatcher's answer to ask `id` (`Effect::AskDispatch`), or why none came. Only the shell's.
+    /// `given`: what it was sent, kept with the ask (`dispatch`).
     AskBarRouted {
         id: u64,
         answer: Result<String, String>,
+        given: crate::dispatch::Given,
     },
     /// ↵ on the dispatcher's proposal: carried out as the user's. Only the user's.
     AskBarConfirm,
@@ -3432,9 +3434,14 @@ pub enum Action {
         task: crate::tasks::TaskId,
         send: bool,
     },
-    /// A moved ask's preamble opened or folded (`Model::dispatched`), by its row's click. Only the
-    /// user's.
-    AskPreFold {
+    /// The block of task `task`'s run `run` (`dispatch::Run`) opened or folded, by its click. Only
+    /// the user's.
+    RunFold {
+        task: crate::tasks::TaskId,
+        run: u32,
+    },
+    /// A line of ask `ask`'s card opened: the card waits while it is read. Only the user's.
+    AskBarRead {
         ask: u64,
     },
     /// Undo (`redo` false) or Redo on what moved ask `ask` arranged (a snooze), from its line: one
@@ -3443,11 +3450,10 @@ pub enum Action {
         ask: u64,
         redo: bool,
     },
-    /// The task the dispatcher filed for the ask moved into task `ask` (`Effect::AskFile`) was
-    /// filed as `task`: its preamble names it, and a conversation on the ask goes over to it. Only
-    /// the shell's.
+    /// The task the dispatcher filed for ask `ask` (`Effect::AskFile`) was filed as `task`: its run
+    /// is kept there, and a conversation on the moved ask goes over to it. Only the shell's.
     AskTaskFiled {
-        ask: crate::tasks::TaskId,
+        ask: u64,
         task: crate::tasks::TaskId,
     },
     /// Start the shown conversation's agent, or go on with its session: the drawer's Resume
@@ -4848,7 +4854,8 @@ impl Action {
             | Action::AskBarKey { .. }
             | Action::AskBarAnswer { .. }
             | Action::AskTaskAnswer { .. }
-            | Action::AskPreFold { .. }
+            | Action::RunFold { .. }
+            | Action::AskBarRead { .. }
             | Action::AskUndo { .. }
             | Action::AskTaskFiled { .. }
             | Action::SetProjects { .. }
@@ -5261,7 +5268,8 @@ impl Action {
             | Action::AskBarKey { .. }
             | Action::AskBarAnswer { .. }
             | Action::AskTaskAnswer { .. }
-            | Action::AskPreFold { .. }
+            | Action::RunFold { .. }
+            | Action::AskBarRead { .. }
             | Action::AskUndo { .. }
             | Action::AskTaskFiled { .. }
             | Action::SayToggle { .. }
@@ -6657,8 +6665,8 @@ pub enum Effect {
     /// then filed as the user's (`TaskFromLine`).
     AskFile {
         line: String,
-        /// The ask moved into this task (`Dispatch`), told the new task's id (`AskTaskFiled`).
-        ask: Option<crate::tasks::TaskId>,
+        /// The ask it answers, told the new task's id (`AskTaskFiled`).
+        ask: u64,
         /// The worker the user sent it to, once filed (`AskRouted`).
         route: Option<u64>,
     },
@@ -7033,6 +7041,7 @@ mod cookie_import;
 pub mod design;
 mod dictate;
 pub mod diff_comments;
+pub mod dispatch_rows;
 pub mod editing;
 pub mod editor;
 mod explorer;
@@ -7126,6 +7135,10 @@ pub struct Model {
     /// never in the state: the words are the user's.
     #[serde(skip)]
     pub(crate) dispatches: Vec<ask_bar::Dispatch>,
+    /// Asks whose new task is being filed: each one's id, when it was asked, and what the task keeps
+    /// of it (`AskTaskFiled`).
+    #[serde(skip)]
+    ask_filings: Vec<(u64, u64, crate::dispatch::Asked)>,
     /// The uid of the main window's display.
     #[serde(skip)]
     pub(crate) main_display: Option<String>,
@@ -8037,6 +8050,7 @@ impl Default for Model {
             ask_bar: None,
             ask_bar_asks: 0,
             dispatches: Vec::new(),
+            ask_filings: Vec::new(),
             main_display: None,
             on_left: None,
             sidebar_width: crate::sidebar::WIDTH,
@@ -9810,7 +9824,6 @@ impl Model {
         let ticked = matches!(sent.action, Action::Tick { .. });
         let space_was = self.space().clone();
         let talk_was = self.talk_open_task();
-        let ended = self.asks_ended();
         self.agent.asker = sent.action.asker().filter(|_| origin != Origin::User);
         let mut effects = self.step(sent);
         let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
@@ -9965,9 +9978,9 @@ impl Model {
         let changed = origin != Origin::User && !dictated && self.compose_line() != line.as_ref();
         self.compose_theirs = (self.compose_theirs || changed) && self.compose_line().is_some_and(|l| !l.is_empty());
         self.settle_history(space_was);
-        // The conversation left: a dispatcher's preamble shown ended in it folds (`ask_seen`).
+        // The conversation left: its blocks fold (`runs_seen`).
         if self.talk_open_task() != talk_was {
-            self.ask_seen(talk_was, &ended);
+            self.runs_seen(talk_was);
         }
         self.ask_snoozes_watch();
         effects
@@ -13064,7 +13077,8 @@ impl Model {
             | Action::AskBarKey { .. }
             | Action::AskBarAnswer { .. }
             | Action::AskTaskAnswer { .. }
-            | Action::AskPreFold { .. }
+            | Action::RunFold { .. }
+            | Action::AskBarRead { .. }
             | Action::AskUndo { .. }
             | Action::AskTaskFiled { .. }) => self.ask_bar_act(action, effects),
             Action::SetNotesFiles { resources, files } => {
@@ -19331,7 +19345,8 @@ mod tests {
         Action::AskBarKey { .. },
         Action::AskBarAnswer { .. },
         Action::AskTaskAnswer { .. },
-        Action::AskPreFold { .. },
+        Action::RunFold { .. },
+        Action::AskBarRead { .. },
         Action::AskUndo { .. },
         Action::AskTaskFiled { .. },
         Action::TalkStart,
@@ -20112,12 +20127,13 @@ mod tests {
             Action::AskBarOpen,
             Action::AskBarClose,
             Action::AskBarSubmit { text: "open notes".into() },
-            Action::AskBarRouted { id: 1, answer: Err(text()) },
+            Action::AskBarRouted { id: 1, answer: Err(text()), given: Default::default() },
             Action::AskBarConfirm,
             Action::AskBarKey { enter: true, chord: false },
             Action::AskBarAnswer { ask: 1, send: true },
             Action::AskTaskAnswer { task: 1, send: true },
-            Action::AskPreFold { ask: 1 },
+            Action::RunFold { task: 1, run: 1 },
+            Action::AskBarRead { ask: 1 },
             Action::AskUndo { ask: 1, redo: false },
             Action::AskTaskFiled { ask: 1, task: 2 },
             Action::TalkStart,
@@ -21471,7 +21487,8 @@ mod tests {
                     | Action::AskBarKey { .. }
                     | Action::AskBarAnswer { .. }
                     | Action::AskTaskAnswer { .. }
-                    | Action::AskPreFold { .. }
+                    | Action::RunFold { .. }
+                    | Action::AskBarRead { .. }
                     | Action::AskUndo { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } if origin == Origin::Socket => {
                         Some(ask_bar::SHELLS_ALONE)
@@ -32706,7 +32723,8 @@ mod tests {
                     | Action::AskBarKey { .. }
                     | Action::AskBarAnswer { .. }
                     | Action::AskTaskAnswer { .. }
-                    | Action::AskPreFold { .. }
+                    | Action::RunFold { .. }
+                    | Action::AskBarRead { .. }
                     | Action::AskUndo { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } if origin == Origin::Socket => {
                         Some(ask_bar::SHELLS_ALONE)

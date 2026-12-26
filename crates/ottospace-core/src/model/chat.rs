@@ -802,7 +802,9 @@ impl Model {
     /// Task `id` goes on with `tag` from its handoff: its running agent ends first, one writer at
     /// a time; then `tag` starts, told the checkpoint.
     pub(super) fn continue_with(&mut self, id: crate::tasks::TaskId, tag: String, effects: &mut Vec<Effect>) {
+        let from = self.agent_of(id);
         self.retag(id, tag, effects);
+        self.handover_keep(id, from);
         self.continuing.retain(|task| *task != id);
         self.continuing.push(id);
         let subject = Subject::Task(id);
@@ -830,6 +832,7 @@ impl Model {
         if let Some(start) = self.agent_start(&subject) {
             let brief = self.tasks.get(id).and_then(|task| task.materials_dir().map(str::to_string));
             self.launch(subject, start, brief, effects);
+            self.handover_started(id);
         }
         self.continuing.retain(|task| *task != id);
     }
@@ -4283,6 +4286,17 @@ pub(in crate::model) mod tests {
         );
         // Its agent runs: it ends first, one writer at a time; then the next runner starts.
         assert_eq!(m.update(Action::HandoffContinue { id, agent: None }), [Effect::StopAgent { task: two.clone() }]);
+        // Its block: one agent to the next, which has not started.
+        let block = |m: &Model| {
+            let mut rows = Vec::new();
+            m.dispatch_rows(&Subject::Task(id), &Default::default(), &mut rows);
+            let [crate::chat_page::Row::Board { board, .. }] = &rows[..] else { panic!("{rows:?}") };
+            let lines: Vec<String> = board.lines.iter().map(|line| line.text.clone()).collect();
+            (board.what[0].0.clone(), lines, board.lines[0].body.clone())
+        };
+        let (what, lines, body) = block(&m);
+        assert_eq!((what.as_str(), lines), ("claude → codex", vec!["tests pass".to_string()]));
+        assert_eq!(body.as_deref(), Some("Summary: tests pass\nOpen:\n- docs"));
         let effects = m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
         let new = effects.iter().find_map(|effect| match effect {
             Effect::StartAgent { start: agents::Start::New(launch), .. } => Some(launch),
@@ -4290,6 +4304,7 @@ pub(in crate::model) mod tests {
         });
         let launch = new.unwrap_or_else(|| panic!("{effects:?}"));
         assert_eq!(launch.runner, RunnerId::Codex);
+        assert_eq!(block(&m).1, ["tests pass", "codex started with it"]);
         let body = launch.body.as_deref().unwrap();
         let fenced = "<handoff>\nSummary: tests pass\nOpen:\n- docs\n</handoff>";
         assert!(body.contains(fenced) && body.contains(crate::handoff::WARNING), "{body}");
