@@ -256,6 +256,11 @@ fn tag(word: &str, known: &impl Fn(char, &str) -> bool) -> Option<(char, String)
     tag.or_else(pointed).or_else(|| priority.map(|digit| ('p', digit.to_string())))
 }
 
+/// `word` may be a tag, whatever is known: any mark, a path, a priority, `+shared`.
+pub(crate) fn may_tag(word: &str) -> bool {
+    tag(word, &|_, _| true).is_some() || word.eq_ignore_ascii_case(SHARED)
+}
+
 /// The word that lets a call's agents see each other's panes.
 const SHARED: &str = "+shared";
 

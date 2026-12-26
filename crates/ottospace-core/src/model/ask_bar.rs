@@ -774,37 +774,46 @@ impl Model {
         let Some(at) = self.ask_routes.iter().position(|r| r.route == route) else { return };
         let Route { ask, worker, later, .. } = self.ask_routes.remove(at);
         let Some(task) = self.line_filed.take() else { return };
+        let wanted = worker.is_some();
         if let Some(worker) = worker.filter(|w| self.workers.iter().any(|known| known.id == *w))
             && !self.task_started(task)
         {
             self.tasks.set_machine(task, Some(worker));
             self.keep_alias(task);
         }
-        let started = !later && self.ask_start(task, effects);
+        // Its machine removed since the user said yes: filed, never started on this Mac instead.
+        let lost = wanted && self.tasks.get(task).is_none_or(|task| task.machine.is_none());
+        self.ask_fresh(task);
+        let started = !later && !lost && self.ask_start(task, effects);
         let title = self.named(&Subject::Task(task));
         let said = match (started, later) {
             (true, _) => format!("Started {title}"),
             (false, true) => format!("Filed for later: {title}"),
+            (false, false) if lost => format!("Filed {title}: its machine is gone"),
             (false, false) => format!("Filed {title}: no agent could start it"),
         };
         self.ask_went(ask, Went::Task(task), said, effects);
     }
 
-    /// Starts a task Ask filed, never shown (the user may be in another app): in a new worktree of
-    /// its repository, which its Done removes, so no two agents share a checkout; with none to make,
-    /// where it was filed. False: no agent can start it.
-    fn ask_start(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> bool {
-        let subject = Subject::Task(id);
-        let Some(start) = self.agent_start(&subject) else { return false };
-        let Some(task) = self.tasks.get(id) else { return false };
+    /// A task Ask filed is for a new worktree of its repository, now or when it is started later: no two
+    /// agents share a checkout, and its Done removes it. With none to make, where it was filed.
+    fn ask_fresh(&mut self, id: TaskId) {
+        let Some(task) = self.tasks.get(id) else { return };
         let of = |path: &String| self.repos.iter().find(|r| super::worktrees::paths(r).any(|p| p == path));
         let repo = task.repo.as_ref().filter(|_| task.machine.is_none()).and_then(of).map(|repo| repo.path.clone());
         let fresh = repo.map(|repo| crate::later::Fresh { repo, seed: self.now.wrapping_add(id.into()) });
-        if let Some(fresh) = fresh.filter(|fresh| self.fresh_ok(fresh)) {
-            // Kept until git makes it (`worktree_made`): failing, the next Start makes it.
-            if let Some(task) = self.tasks.get_mut(id) {
-                task.fresh = Some(fresh.clone());
-            }
+        if let Some(fresh) = fresh.filter(|fresh| self.fresh_ok(fresh))
+            && let Some(task) = self.tasks.get_mut(id)
+        {
+            task.fresh = Some(fresh);
+        }
+    }
+
+    /// Starts a task Ask filed, never shown: the user may be in another app. False: no agent can start it.
+    fn ask_start(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> bool {
+        let subject = Subject::Task(id);
+        let Some(start) = self.agent_start(&subject) else { return false };
+        if let Some(fresh) = self.tasks.get(id).and_then(|task| task.fresh.clone()) {
             return self.start_fresh(id, &fresh, effects);
         }
         self.launch(subject, start, None, effects);
@@ -1524,7 +1533,7 @@ mod tests {
         let filed = r#"{"do":"new_task","title":"Fix it","text":"fix it","repo":"app"}"#;
         assert_eq!(
             routed(&mut m, 2, filed),
-            [Effect::AskFile { line: ">app Fix it\nfix it".into(), ask: None, route: 1 }]
+            [Effect::AskFile { line: ">app Fix it\nfix it".into(), ask: None, route: 2 }]
         );
     }
 
@@ -1587,6 +1596,7 @@ mod tests {
         let filed = routed(&mut m, 1, &filed);
         assert_eq!(file(&mut m, &filed), []);
         assert_eq!(said(&m), Some("Filed for later: Fix the flaky test"));
+        assert_eq!(m.tasks.get(2).and_then(|t| t.fresh.as_ref()).map(|f| f.repo.as_str()), Some("/code/app"));
         let mut m = with_task();
         submit(&mut m, "plan my week");
         let filed = routed(&mut m, 1, r#"{"do":"new_task","title":"Plan my week","text":"plan my week"}"#);
@@ -1601,6 +1611,33 @@ mod tests {
         let filed = r#"{"do":"new_task","title":"Fix the flaky test","text":"fix the flaky test","repo":"web"}"#;
         assert_eq!(routed(&mut m, 1, filed), []);
         assert_eq!(slip(&m).step, "held");
+    }
+
+    #[test]
+    fn what_the_router_adds_to_the_words_is_a_proposal() {
+        let step = |words: &str, more: &str| {
+            let mut m = with_repos();
+            submit(&mut m, words);
+            let answer = format!(r#"{{"do":"new_task","title":"{words}","text":"{words}"{more}}}"#);
+            routed(&mut m, 1, &answer);
+            slip(&m).step
+        };
+        // Put off, yet it would start; the repository named only to rule it out; an agent only mentioned.
+        assert_eq!(step("fix the test later", ""), "held");
+        assert_eq!(step("fix the test later", r#","later":true"#), "sent");
+        assert_eq!(step("fix the test not in web", r#","repo":"web""#), "held");
+        assert_eq!(step("fix the test in web", r#","repo":"web""#), "sent");
+    }
+
+    #[test]
+    fn a_tag_the_router_puts_in_a_title_never_reaches_the_task() {
+        for title in ["$deploy the docs", "^deploy the docs", "/deploy the docs", "%deploy the docs"] {
+            let mut m = with_repos();
+            submit(&mut m, "deploy the docs");
+            let answer = format!(r#"{{"do":"new_task","title":"{title}","text":"deploy the docs"}}"#);
+            let filed = routed(&mut m, 1, &answer);
+            assert!(matches!(&filed[..], [Effect::AskFile { line, .. }] if line.starts_with("deploy")), "{filed:?}");
+        }
     }
 
     #[test]

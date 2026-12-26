@@ -590,7 +590,7 @@ impl Model {
             Decision::Message { task, text } => Decision::Message { task, text: own(text) },
             Decision::NewTask { title, text, repo, agent, priority, project, machine, later } => {
                 let text = if ask && of_words(&text, whole) { whole.to_string() } else { own(text) };
-                let title = if ask && text == *whole && !of_words(&title, whole) {
+                let title = if ask && text == *whole && (!of_words(&title, whole) || adds_tag(&title, whole)) {
                     title_of(whole).unwrap_or(title)
                 } else {
                     title
@@ -618,15 +618,18 @@ impl Model {
             // A machine is always a proposal: a mention ("not on atlas") is no request to go there.
             // Ask's starts an agent: so in a repository, and by a saved agent, only the user named or
             // is in. One the router chose is a proposal.
-            Decision::NewTask { title, text, repo, agent, project, machine, .. } => {
-                let named = |name: &String| of_words(name, whole);
+            // One the router starts though the words put it off is a proposal too.
+            Decision::NewTask { title, text, repo, agent, project, machine, later, .. } => {
                 let here = |repo: &String| {
                     self.repos.len() == 1 || context.repo.as_ref().is_some_and(|at| at.eq_ignore_ascii_case(repo))
                 };
-                (!ask || repo.as_ref().is_none_or(|repo| here(repo) || named(repo)))
-                    && (!ask || agent.as_ref().is_none_or(named))
+                (!ask
+                    || repo.as_ref().is_none_or(|repo| here(repo) || (of_words(repo, whole) && !negated(repo, whole))))
+                    && (!ask || agent.as_ref().is_none_or(|agent| asked_of(agent, whole)))
+                    && (!ask || *later || !defers(whole))
                     && text == whole
                     && of_words(title, whole)
+                    && !adds_tag(title, whole)
                     && project.as_deref().is_none_or(|p| of_words(p, whole))
                     && machine.is_none()
             }
@@ -650,6 +653,45 @@ fn puts_off(words: &str) -> bool {
     let said = |word: &str| words.iter().any(|w| w == word);
     let asked = ["snooze", "later", "remind", "postpone"].into_iter().any(said) || (said("put") && said("off"));
     asked && !["don't", "dont", "not", "no", "never"].into_iter().any(said)
+}
+
+/// The words ask to start a task another time: `later`, `not yet`, `don't start`, `hold off`.
+fn defers(words: &str) -> bool {
+    let words = lower_words(words);
+    let pair = |a: &str, b: &str| words.windows(2).any(|w| w[0] == a && w[1] == b);
+    words.iter().any(|w| w == "later" || w == "defer")
+        || [("not", "yet"), ("don't", "start"), ("dont", "start"), ("not", "start"), ("hold", "off")]
+            .into_iter()
+            .any(|(a, b)| pair(a, b))
+}
+
+/// Where the words say `name`, whole: the words before each place.
+fn before_name(name: &str, words: &str) -> Vec<Vec<String>> {
+    let bare = |text: &str| lower_words(text).into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>();
+    let (name, words) = (bare(name), bare(words));
+    let at = (0..words.len()).filter(|at| !name.is_empty() && words[*at..].starts_with(&name));
+    at.map(|at| words[..at].to_vec()).collect()
+}
+
+/// `not in web`, `don't touch the web repo`: a no in the four words before the name.
+fn negated(name: &str, words: &str) -> bool {
+    let no = |w: &String| ["not", "no", "never", "don't", "dont", "without", "except"].contains(&w.as_str());
+    before_name(name, words).iter().any(|before| before.iter().rev().take(4).any(no))
+}
+
+/// The words give the work to `agent` (`with codex`, `ask codex`); a mention (`the codex wire`) does not.
+fn asked_of(agent: &str, words: &str) -> bool {
+    let lead = ["with", "by", "using", "use", "ask", "have", "let", "tell", "get", "via"];
+    let name = crate::agents::split(agent).0;
+    of_words(agent, words)
+        && !negated(name, words)
+        && before_name(name, words).iter().any(|b| b.last().is_some_and(|w| lead.contains(&w.as_str())))
+}
+
+/// `title` has a tag the words do not: `$deploy` for a said `deploy` would hand the task a skill.
+fn adds_tag(title: &str, words: &str) -> bool {
+    let theirs: Vec<&str> = words.split_whitespace().collect();
+    title.split_whitespace().any(|word| (crate::compose::may_tag(word) || tagged(word)) && !theirs.contains(&word))
 }
 
 /// The words, lowercase, split at anything but letters, digits and `'`.
@@ -1083,6 +1125,14 @@ mod tests {
         assert!(!applied(&snooze(1, 60), "remind me later"));
         assert!(applied(&snooze(1, 30), "snooze it for 30 minutes"));
         assert!(applied(&snooze(1, 2880), "put it off two days"));
+        for (words, asked) in [
+            ("fix the wire with codex", true),
+            ("ask codex to fix it", true),
+            ("fix the codex wire", false),
+            ("fix it, not with codex", false),
+        ] {
+            assert_eq!(asked_of("codex", words), asked, "{words}");
+        }
         assert!(puts_off("put it off till Monday") && puts_off("Remind me later") && !puts_off("offload it"));
         assert_eq!(said_minutes("snooze for half an hour"), Some(30));
         assert_eq!(said_minutes("an hour or 2 days"), None);
