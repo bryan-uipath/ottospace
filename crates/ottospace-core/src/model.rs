@@ -10761,8 +10761,20 @@ impl Model {
             Action::RowSnooze { id, until } => self.row_move(id, Moved::Snoozed, |tasks| tasks.snooze(id, until)),
             Action::RowHold { id } => self.row_move(id, Moved::Held, |tasks| tasks.hold(id)),
             Action::RowDismiss { id } => {
-                // A done task's row says Clear, and so does its notice.
-                let moved = if self.done_row(id) { Moved::Cleared } else { Moved::Dismissed };
+                // A done task's row says Clear, one never started Cancel, and so does its notice.
+                let moved = match () {
+                    _ if self.done_row(id) => Moved::Cleared,
+                    _ if self.cancels(id) => Moved::Cancelled,
+                    _ => Moved::Dismissed,
+                };
+                // Its Undo is a line in Tasks: with that closed, a toast says where.
+                if self.by_user
+                    && moved == Moved::Cancelled
+                    && self.sidebar() != Some(Section::Tasks)
+                    && let Some(task) = self.tasks.live(id)
+                {
+                    effects.push(Effect::Told { text: format!("Cancelled · {}: U in Tasks undoes it", task.title) });
+                }
                 self.dismiss(id, Some(moved), effects)
             }
             Action::Tick { now } => {

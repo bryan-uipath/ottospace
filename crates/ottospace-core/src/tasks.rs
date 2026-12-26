@@ -352,6 +352,8 @@ pub enum Moved {
     Snoozed,
     Held,
     Dismissed,
+    /// A task never started, dismissed (`Model::cancels`).
+    Cancelled,
     /// A done task taken off the list (its row's Clear).
     Cleared,
     /// Not a task's: a mark was taken off. The Marks section offers it back.
@@ -364,6 +366,7 @@ impl Moved {
             Moved::Snoozed => "Snoozed",
             Moved::Held => "On hold",
             Moved::Dismissed => "Dismissed",
+            Moved::Cancelled => "Cancelled",
             Moved::Cleared => "Cleared",
             Moved::MarkRemoved => "Mark removed",
         }

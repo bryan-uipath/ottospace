@@ -17,6 +17,8 @@ use crate::{PaneId, Tooltip, Workspace, ui};
 pub(crate) const DONE: theme::Token = theme::Token::Seal;
 /// Snooze's tooltip: what it does, and when the task is back.
 pub(crate) const SNOOZE_TIP: &str = "Keep working; back when it needs you, or at a time";
+/// Cancel's: a task never started.
+pub(crate) const CANCEL_TIP: &str = "Off the list, never started";
 /// Its label: ▾, it opens a menu of how long.
 pub(crate) const SNOOZE: &str = "Snooze ▾";
 /// A resume's time, local: `16:41`, or `Mon 16 Nov 16:41` past today (a weekly window's).
@@ -53,13 +55,17 @@ impl Workspace {
         Some(above.child(body.child(done).child(line).child(undo)).into_any_element())
     }
 
-    /// Snooze, then ✓ Done, at the header's right, as the core says for its agent now.
+    /// Snooze, or Cancel, then ✓ Done, at the header's right, as the core says for its agent now.
     pub(crate) fn finish_buttons(&self, subject: &Subject, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
         let (Some(buttons), Some(id)) = (self.model.finish(subject), subject.task()) else { return Vec::new() };
         let mut out = Vec::new();
         if buttons.snooze {
             let snooze = self.talk_action("talk-snooze", SNOOZE, SNOOZE_TIP);
             out.push(snooze.on_click(cx.listener(move |this, _, window, cx| this.snooze(id, window, cx))));
+        }
+        if buttons.cancel {
+            let cancel = self.talk_action("talk-cancel", "Cancel", CANCEL_TIP);
+            out.push(cancel.on_click(cx.listener(move |this, _, window, cx| this.cancel_task(id, window, cx))));
         }
         if buttons.done {
             let done =
@@ -105,6 +111,13 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The header's Cancel: as the row's, off the list with Undo.
+    pub(crate) fn cancel_task(&mut self, id: TaskId, window: &Window, cx: &mut Context<Self>) {
+        // Its seconds of Undo count from now, not from the last tick.
+        self.tick_now();
+        self.click_row_button("task-dismiss", id, window, cx);
+    }
+
     pub(crate) fn snooze(&mut self, id: TaskId, window: &Window, cx: &mut Context<Self>) {
         // Its times (1 hour, tomorrow) count from now, not from the last tick.
         self.dispatch(Action::Tick { now: crate::now_ms() }, ottospace_core::Origin::System, window, cx);
@@ -140,6 +153,7 @@ impl Workspace {
         serde_json::json!({
             "done": buttons.is_some_and(|b| b.done),
             "snooze": buttons.is_some_and(|b| b.snooze),
+            "cancel": buttons.is_some_and(|b| b.cancel),
             "restart": self.model.restart_offered(subject),
             // Limited with no `account_switch`: the line says how to set it.
             "unset": self.model.restart_unset(subject),
@@ -152,6 +166,7 @@ impl Workspace {
             "rects": {
                 "done": rect("talk-done"),
                 "snooze": rect("talk-snooze"),
+                "cancel": rect("talk-cancel"),
                 "offer_restart": rect("offer-restart"),
                 "offer_resume": rect("offer-resume"),
                 "offer_resume_cancel": rect("offer-resume-cancel"),

@@ -10128,6 +10128,9 @@ impl Workspace {
         let actions = words::words("task-row", selected || snoozing).top(px(3.5)).right(px(room)).children(
             row.group.row_actions().iter().map(|action| match action {
                 RowAction::Snooze => button("task-snooze", "Snooze ▾", "For a time · S: 1 hour"),
+                RowAction::Dismiss if self.model.cancels(id) => {
+                    button("task-dismiss", "Cancel", "Off the list, never started · X")
+                }
                 RowAction::Dismiss => button("task-dismiss", "Done", "Out of the inbox · X"),
                 RowAction::Clear => button("task-clear", "Clear", "Off the list · X"),
             }),
