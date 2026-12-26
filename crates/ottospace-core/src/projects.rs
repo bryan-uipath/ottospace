@@ -531,7 +531,7 @@ impl crate::model::Model {
     }
 
     /// The project or area of the notes called `name`: the first read of it, as `open_projects`.
-    pub(crate) fn project_named(&self, name: &str) -> Option<&Project> {
+    fn project_named(&self, name: &str) -> Option<&Project> {
         let name = name.to_lowercase();
         let mut all = self.projects.listed.iter().chain(&self.projects.areas);
         all.find(|p| crate::focus::project_name(&p.path).to_lowercase() == name)
@@ -880,9 +880,7 @@ pub fn md_stem(name: &str) -> Option<&str> {
 /// Where a `# ` makes the first line with words of `text` a heading. None: it is one, or there is none.
 pub(crate) fn untitled_at(text: &str) -> Option<usize> {
     let line = past_front(text).find(|line| !line.trim().is_empty())?;
-    let rest = line.trim_start().trim_start_matches('#');
-    let heading = line.trim_start().starts_with('#') && (rest.is_empty() || rest.starts_with([' ', '\t']));
-    (!heading).then(|| line.as_ptr() as usize - text.as_ptr() as usize)
+    heading(line.trim_start()).is_none().then(|| line.as_ptr() as usize - text.as_ptr() as usize)
 }
 
 /// `text`'s lines past a front matter block (`---` … `---` at the top).
@@ -912,13 +910,19 @@ fn first_heading(text: &str) -> Option<String> {
         if fence.is_some() || run >= 3 {
             continue;
         }
-        let hashes = line.chars().take_while(|c| *c == '#').count();
-        let rest = &line[hashes..];
-        if (1..=6).contains(&hashes) && (rest.is_empty() || rest.starts_with([' ', '\t'])) {
-            return Some(closing_hashes_off(rest.trim()).to_string());
+        if let Some(words) = heading(line) {
+            return Some(words.to_string());
         }
     }
     None
+}
+
+/// `line`'s words if it is an ATX heading, `# ` to `###### `.
+fn heading(line: &str) -> Option<&str> {
+    let hashes = line.chars().take_while(|c| *c == '#').count();
+    let rest = &line[hashes..];
+    let heads = (1..=6).contains(&hashes) && (rest.is_empty() || rest.starts_with([' ', '\t']));
+    heads.then(|| closing_hashes_off(rest.trim()))
 }
 
 /// A heading's text without its closing `#`s, which count only after a space: `C# ##` → `C#`.

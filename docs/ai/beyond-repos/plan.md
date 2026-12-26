@@ -170,8 +170,8 @@ and becomes nothing else.
    scratch folder. It changes the page only if asked, under its normal permissions.
 5. **Make it a project** (the row's ⋯, **Promote to project…**; later the page's header and ⌘P): one act. **Built**, then
    the new-task box opens with it picked (asked by the owner), to say how to start; Esc keeps the project.
-   - `raw/ideas/<it>.md` becomes `projects/<title>/README.md`, its images with it.
-   - Its conversations and tasks get the project. Their sessions stay where they are.
+   - `raw/ideas/<it>.md` becomes `projects/<title>/README.md`; later its images with it.
+   - Later: its conversations and tasks get the project. Their sessions stay where they are.
    - The project is at the top of Active, unfolded, its + ready for the first task. The page stays open, the
      cursor where it was: you go on writing.
    - Undo puts all of it back, until it has a task. A name taken gets a number; the title is the first line, still yours to change.

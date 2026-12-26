@@ -568,7 +568,7 @@ impl Model {
             Saved::Written { stamp } => {
                 doc.buffer.saved_as(revision);
                 (doc.base, doc.disk) = (stamp, stamp);
-                if doc.idea && self.projects.is_idea(file) {
+                if self.projects.is_idea(file) {
                     let title = crate::projects::idea_title(doc.buffer.text());
                     self.projects.idea_saved(file, title, self.now);
                 }
@@ -671,8 +671,16 @@ impl Model {
     /// An idea's file is at `to` now, `text` in it: the text held for `from`, its history and its panes follow,
     /// and it still saves itself.
     pub(super) fn page_moved(&mut self, from: &str, to: &str, text: &str, stamp: Stamp, effects: &mut Vec<Effect>) {
-        let mut doc = self.buffers.remove(from).unwrap_or_else(|| Doc::new(text, stamp));
-        (doc.idea, doc.base, doc.disk) = (true, stamp, stamp);
+        // Written by another since it was read: theirs, or for unsaved words a save that finds it changed and asks.
+        let held = self.buffers.remove(from).filter(|doc| doc.buffer.dirty() || doc.buffer.text() == text);
+        let mut doc = held.unwrap_or_else(|| Doc::new(text, stamp));
+        doc.idea = true;
+        if !doc.buffer.dirty() {
+            (doc.base, doc.disk) = (stamp, stamp);
+        }
+        self.diff_comments.iter_mut().filter(|c| c.path == from).for_each(|c| {
+            (c.path, c.shown) = (to.to_string(), to.to_string());
+        });
         for view in self.viewers.values_mut() {
             // One on a file `to` was before shows this one.
             if view.file.as_deref().is_some_and(|file| file == from || file == to) {
@@ -701,9 +709,9 @@ impl Model {
         (doc.run, doc.after) = (Run::Alone, None);
         doc.buffer.seal();
         let shift = |byte: usize| if byte >= at { byte + 2 } else { byte };
-        let pane = self.file_viewers(file).into_iter().next();
-        if let Some((id, caret)) = pane.and_then(|id| Some((id, self.viewers.get(&id)?.caret.as_ref()?))) {
-            let now = caret.shifted_by(&shift);
+        let mut panes = self.file_viewers(file).into_iter();
+        let moved = panes.find_map(|id| Some((id, self.viewers.get(&id)?.caret.as_ref()?.shifted_by(&shift))));
+        if let Some((id, now)) = moved {
             self.caret_after(id, now, effects);
         }
         self.save_text(file.to_string(), false, effects);

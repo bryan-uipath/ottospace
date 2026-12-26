@@ -36669,7 +36669,7 @@ fn an_idea_is_promoted_to_a_project_and_back() {
     // The box asks how to start; its project is this one.
     let state = otto.wait_for("the box", |o| {
         let drawn = o.drawn();
-        drawn["state"]["compose"].is_object().then_some(drawn)
+        drawn["state"]["compose"].is_string().then_some(drawn)
     });
     assert_eq!(state["state"]["panes"].as_array().unwrap().len(), 2, "its page stays");
     let undo = otto.wait_for("Undo offered", |o| {

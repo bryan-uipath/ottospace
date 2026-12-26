@@ -1,5 +1,6 @@
 //! A file or folder of the Projects section put away by the user: archived (moved into the notes'
-//! `archives`, with Undo) or moved to the Trash (after a question). The shell moves them.
+//! `archives`, with Undo) or moved to the Trash (after a question); or an idea promoted to a project. The shell
+//! moves them.
 
 use super::{Confirm, Effect, Model};
 use crate::caret::Stamp;
@@ -9,7 +10,7 @@ use crate::paths::inside;
 use crate::projects::{Group, Project, idea_title};
 use crate::row_menu::Item;
 use crate::talk::Subject;
-use crate::tasks::{NOTICE_MS, State, TaskId};
+use crate::tasks::{NOTICE_MS, State, Task, TaskId};
 
 /// The archive's folder in the notes: what goes there keeps its place (`archives/projects/offline-sync`).
 pub const ARCHIVES: &str = "archives";
@@ -24,7 +25,7 @@ const UNNAMED: &str = "Start the idea's first line with a letter: tasks use it a
 /// The longest name, in characters, of a folder made from an idea's title.
 const MAX_FOLDER: usize = 40;
 
-/// What was archived last, while its Undo is offered.
+/// What was archived or promoted last, while its Undo is offered.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Archived {
     pub from: String,
@@ -35,10 +36,13 @@ pub struct Archived {
 }
 
 impl Model {
-    /// Text at or under `path` is not saved. `UNSAVED` says so. Buffers go by real path: the shell asks
+    /// Text at or under `path` is not saved, or on its way. `UNSAVED` says so. Buffers go by real path: the shell asks
     /// again with that of a row listed past a link.
     pub fn note_unsaved(&self, path: &str) -> Option<&'static str> {
-        self.buffers.iter().any(|(file, doc)| inside(path, file) && doc.unsaved()).then_some(UNSAVED)
+        self.buffers
+            .iter()
+            .any(|(file, doc)| inside(path, file) && (doc.unsaved() || doc.saving.is_some()))
+            .then_some(UNSAVED)
     }
 
     /// Why the file or folder at `path` may not move now: text under it is not saved, or an agent is at
@@ -50,7 +54,7 @@ impl Model {
         self.note_unsaved(path).or(held.then_some(AT_WORK))
     }
 
-    /// Unpin, Archive or Delete… on a row: done at once, or asked about.
+    /// Unpin, Promote, Archive or Delete… on a row: done at once, or asked about.
     pub(crate) fn note_put_away(&mut self, path: String, item: Item, effects: &mut Vec<Effect>) {
         if !self.projects.lists(&path) {
             return;
@@ -93,7 +97,7 @@ impl Model {
         self.archived = Some(Archived { from, to, until: self.now.saturating_add(NOTICE_MS), project: None });
     }
 
-    /// Promote to project: the shell moves the idea at `path` to a folder named by its title, `-2` if taken.
+    /// Promote to project: the shell moves the idea at `path` to a folder named by its title.
     fn idea_promote(&mut self, path: String, effects: &mut Vec<Effect>) {
         let Some(idea) = self.projects.ideas.iter().find(|p| p.path == path) else { return };
         let Some(name) = crate::projects::folder_of(&idea.title) else {
@@ -101,10 +105,7 @@ impl Model {
         };
         // It is a tag to type: whole words, as many as fit.
         let end = name.char_indices().nth(MAX_FOLDER).map_or(name.len(), |(at, _)| name[..at].rfind('-').unwrap_or(at));
-        let name = &name[..end];
-        let numbered = (2..=crate::projects::MAX_PROJECTS + 2).map(|n| format!("{name}-{n}"));
-        let free = std::iter::once(name.to_string()).chain(numbered).find(|name| self.project_named(name).is_none());
-        effects.extend(free.map(|name| Effect::IdeaPromote { path, name }));
+        effects.push(Effect::IdeaPromote { path, name: name[..end].to_string() });
     }
 
     /// The shell moved an idea's page `from` to `to`, `text` in it: to be `project`'s note, with Undo
@@ -120,8 +121,6 @@ impl Model {
         self.projects.drop_path(&from);
         self.page_moved(&from, &to, text, stamp, effects);
         let Some(project) = project else {
-            // Its folder is gone too: one with more in it is back at the next read.
-            from.rsplit_once('/').into_iter().for_each(|(folder, _)| self.projects.drop_path(folder));
             return self.projects.idea_saved(&to, idea_title(text), self.now);
         };
         // Its first line is the project's title: a heading, as a new project's.
@@ -135,11 +134,17 @@ impl Model {
     pub(crate) fn note_undo(&mut self, effects: &mut Vec<Effect>) {
         if let Some(Archived { from, to, project, .. }) = self.archived.take() {
             if let Some(folder) = project {
-                let tasks = (!self.project_tasks(&folder).is_empty()).then_some(HAS_TASKS);
-                return effects.push(match self.note_unsaved(&folder).or(tasks) {
-                    Some(why) => Effect::Notice { text: why.into() },
-                    None => Effect::IdeaBack { note: to, idea: from },
-                });
+                // Done ones too: they go by its name.
+                let name = crate::focus::project_name(&folder).to_lowercase();
+                let tagged = |task: &Task| task.project.as_ref().is_some_and(|project| project.to_lowercase() == name);
+                let tasks = self.tasks.all().any(tagged).then_some(HAS_TASKS);
+                // By the note's real path too: the notes may be past a link.
+                if let Some(why) = self.note_unsaved(&folder).or(self.note_unsaved(&to)).or(tasks) {
+                    return effects.push(Effect::Notice { text: why.into() });
+                }
+                // One with more in it is back at the next read.
+                self.projects.drop_path(&folder);
+                return effects.push(Effect::IdeaBack { note: to, idea: from });
             }
             effects.push(Effect::NoteBack { from: to, to: from });
         }
@@ -370,7 +375,7 @@ mod tests {
     }
 
     #[test]
-    fn a_promoted_ideas_folder_is_short_free_and_a_tag() {
+    fn a_promoted_ideas_folder_is_short_and_a_tag() {
         let named = |title: &str| {
             let mut m = model();
             let idea = Project { path: IDEA.into(), note: Some(IDEA.into()), ..project(title) };
@@ -382,13 +387,33 @@ mod tests {
                 _ => None,
             })
         };
-        assert_eq!(named("Sync").as_deref(), Some("sync-2"));
+        assert_eq!(named("Less: bar!").as_deref(), Some("less-bar"));
         assert_eq!(named("42"), None, "said, and it stays an idea");
         let long = named("What if the bar said less and the panes said a little more").unwrap();
         assert_eq!(long, "what-if-the-bar-said-less-and-the-panes");
     }
 
-    /// A project with a task in it is no idea again: the task would lose it.
+    /// xreview: another program's words, not read into the open page yet, were written over by the title's save.
+    #[test]
+    fn a_promoted_page_has_what_another_wrote_since() {
+        let mut m = model();
+        let open = Action::IdeaOpen { path: IDEA.into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None };
+        m.update(open);
+        let effects = m.update(Action::IdeaMoved {
+            from: IDEA.into(),
+            to: NOTE.into(),
+            project: Some(project("Theirs")),
+            text: "Theirs".into(),
+            stamp: Some([2, 0, 1]),
+        });
+        let saved =
+            |e: &Effect| matches!(e, Effect::SaveFile { text, expect: Some([2, 0, 1]), .. } if &**text == "# Theirs");
+        assert!(effects.iter().any(saved), "{effects:?}");
+        // On its way: not moved until it is written.
+        assert!(matches!(m.update(Action::NoteUndo)[..], [Effect::Notice { .. }]));
+    }
+
+    /// A project with a task in it, done or not, is no idea again: the task would lose it.
     #[test]
     fn undo_keeps_a_promoted_idea_with_a_task() {
         let mut m = model();
@@ -397,6 +422,7 @@ mod tests {
         m.update(Action::IdeaMoved { from, to, project, text: "# Bar".into(), stamp: None });
         let task = m.tasks.add("Draw it".into(), 3, State::Captured);
         m.tasks.set_project(task, Some("a-quieter-bar".into()));
+        m.update(Action::TaskDone { id: task });
         assert!(matches!(m.update(Action::NoteUndo)[..], [Effect::Notice { .. }]));
     }
 }

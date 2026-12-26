@@ -8,7 +8,7 @@
 {"cmd":"section","section":"projects","as":"user"}
 {"settle":800}
 {"until":"projects_bar.rows","len":12}
-{"click":{"rect":"projects_bar.rows.11.row"},"at":[0.4,0.5],"button":"right"}
+{"click":{"rect":"projects_bar.rows.9.row"},"at":[0.4,0.5],"button":"right"}
 {"settle":500}
 {"shot":"menu"}
 {"click":"row-menu:0"}
