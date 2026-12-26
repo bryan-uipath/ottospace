@@ -1366,7 +1366,9 @@ pub(super) mod tests {
             let said = Said::Vitals(vitals(cpu));
             m.update(Action::WorkerSaid { worker: WorkerId(9), said }.sent_by(Origin::Worker(WorkerId(9))));
         };
-        let load = |m: &mut Model, cpu, by| m.update(Action::HereLoad { cpu: Some(cpu), memory: Some(50) }.sent_by(by));
+        let load = |m: &mut Model, cpu, by| {
+            m.update(Action::HereLoad { cpu: Some(cpu), memory: Some(50), settings: Default::default() }.sent_by(by))
+        };
         let went = |m: &Model, words: &str| {
             let answer = format!(r#"{{"do":"new_task","title":"{words}","text":"{words}","repo":"app"}}"#);
             let ask = Context { machines: true, ..Context::default() };

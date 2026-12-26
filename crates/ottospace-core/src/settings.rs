@@ -1639,6 +1639,11 @@ fn redacted(line: &str) -> String {
     }
 }
 
+/// What `key` does, as its lines above say.
+pub(crate) fn description(key: &str) -> Option<&'static str> {
+    descriptions().get(key).copied()
+}
+
 /// Describe every key, even when unset. Hide private values in both the file and its errors.
 pub fn for_clients(text: &str) -> serde_json::Value {
     let (mut keys, mut wrong) = match object(text) {

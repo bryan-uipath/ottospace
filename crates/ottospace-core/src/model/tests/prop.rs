@@ -3601,6 +3601,7 @@ const MAKERS: &[Make] = &[
     |g| Action::HereLoad {
         cpu: g.rng.coin().then(|| g.rng.below(101) as u8),
         memory: g.rng.coin().then(|| g.rng.below(101) as u8),
+        settings: super::super::ask_here::known(g.rng.pick(&["{}", r#"{"hide_dock":true}"#])),
     },
     |g| Action::AskBarSubmit {
         text: g.rng.pick(&["open slack", "tile slack and zoom", "zoom left", "undo", "what is next?", ""]).into(),
@@ -9477,6 +9478,18 @@ impl Run {
                     let said = origin == Origin::User && matches!(action, Action::AskBarSubmit { .. });
                     ensure!((said || said_to_ask || answered) && !text.is_empty(), "{origin:?} kept an idea")
                 }
+                // A command Ask ran: at once if it is a quick one, else on the user's yes.
+                Effect::RunCommand { command } => {
+                    let answered = origin != Origin::Socket
+                        && matches!(action, Action::AskBarRouted { .. })
+                        && super::super::ask_here::quick(*command);
+                    let confirmed = user
+                        && matches!(
+                            action,
+                            Action::AskBarAnswer { send: true, .. } | Action::AskTaskAnswer { send: true, .. }
+                        );
+                    ensure!(answered || confirmed, "{origin:?}'s {action:?} ran {command:?}")
+                }
                 Effect::OpenApp { app, front } => {
                     let asked = matches!(&action, Action::AppOpen { app: asked, .. } if asked == app);
                     let ask = origin == Origin::User
@@ -10005,8 +10018,13 @@ impl Run {
                         && agent_menu_before
                         && key == "agent_colors"
                         && *value == colours();
+                    // Or their yes to what they asked Ask to change.
+                    let ask = matches!(
+                        action,
+                        Action::AskBarAnswer { send: true, .. } | Action::AskTaskAnswer { send: true, .. }
+                    ) && super::super::ask_here::settable().any(|known| known == key);
                     ensure!(
-                        user && (same || picked),
+                        user && (same || picked || ask),
                         "{origin:?}'s {action:?} wrote {key} = {value}, not the revision shown"
                     );
                 }

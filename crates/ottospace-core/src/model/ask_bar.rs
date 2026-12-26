@@ -158,6 +158,7 @@ impl AskBar {
             || matches!(
                 self.decided,
                 Some((Decision::Message { .. } | Decision::NewTask { .. } | Decision::Snooze { .. }, _))
+                    | Some((Decision::Setting { .. } | Decision::Windows(_) | Decision::Command { .. }, _))
             );
         (self.said.is_some() && self.asked.is_none() && (self.here || done)).then_some(RECEIPT_MS)
     }
@@ -283,6 +284,7 @@ impl Trust {
         match decision {
             Decision::Message { .. } | Decision::NewTask { .. } => Some(Trust::Send),
             Decision::Snooze { .. } | Decision::Idea { .. } => Some(Trust::Arrange),
+            Decision::Setting { .. } | Decision::Windows(_) | Decision::Command { .. } => Some(Trust::Arrange),
             Decision::Reply { .. } | Decision::Ask { .. } | Decision::Nothing { .. } => None,
         }
     }
@@ -444,7 +446,9 @@ impl Model {
                 self.ask_bar = None;
             }
             Action::AskBarHover { over } => self.ask_bar_hover(over),
-            Action::HereLoad { cpu, memory } => self.here_load = (cpu, memory),
+            Action::HereLoad { cpu, memory, settings } => {
+                (self.here_load, self.here_settings) = ((cpu, memory), settings);
+            }
             Action::AskBarSubmit { text } => self.ask_bar_submit(text, effects),
             Action::AskBarRouted { id, answer } => self.ask_bar_routed(id, answer, effects),
             Action::AskBarConfirm => self.ask_bar_confirm(effects),
@@ -745,9 +749,7 @@ impl Model {
             // No answer: its words may still be made a task (`Offer::Task`).
             Err(why) => (Some(format!("The dispatcher: {why}")), None, Some((Decision::Nothing { why }, By::Yours))),
             Ok(answer) => match self.remote_say_decide(&answer, &asked.words, &asked.context, USER) {
-                (decision @ (Decision::Message { .. } | Decision::NewTask { .. } | Decision::Snooze { .. }), false) => {
-                    (None, Some(decision), None)
-                }
+                (decision, false) if Trust::of(&decision).is_some() => (None, Some(decision), None),
                 (decision, _) => {
                     let decided = Some((decision.clone(), By::Yours));
                     (Some(self.ask_bar_carry(decision, asked.id, None, effects)), None, decided)
@@ -791,6 +793,9 @@ impl Model {
             Decision::Idea { text } => {
                 effects.push(Effect::AskIdea { ask: id, text });
                 "Keeping your idea…".into()
+            }
+            here @ (Decision::Setting { .. } | Decision::Windows(_) | Decision::Command { .. }) => {
+                self.ask_here_carry(here, effects)
             }
             Decision::Reply { text, .. } | Decision::Ask { text, .. } => text,
             Decision::Nothing { why } => why,
@@ -1082,6 +1087,7 @@ impl Model {
                 format!("{}: {}{repo}", if later { "File for later" } else { "Start task" }, tags.unwrap_or(title))
             }
             "idea" => "Keep the idea".into(),
+            "here" => title,
             "snooze" => format!("Snooze {title}"),
             other => other.to_string(),
         };
@@ -1289,6 +1295,7 @@ impl Model {
                     Decision::NewTask { .. } => ("Start this task?", "Start task"),
                     Decision::Message { .. } => ("Send this message?", "Send message"),
                     Decision::Snooze { .. } => ("Snooze it?", "Snooze"),
+                    Decision::Setting { .. } => ("Change this setting?", "Change it"),
                     _ => ("Do this?", "Do it"),
                 };
                 let mut s = slip("held", status, words);
@@ -1329,6 +1336,9 @@ impl Model {
                     Some(Decision::Reply { .. }) => ("answer", "Answer"),
                     Some(Decision::Ask { .. }) => ("answer", "Which one?"),
                     Some(Decision::Message { .. } | Decision::Snooze { .. }) => ("done", "Done"),
+                    Some(Decision::Setting { .. } | Decision::Windows(_) | Decision::Command { .. }) => {
+                        ("done", "Done")
+                    }
                 };
                 let mut s = slip(step, status, words);
                 s.wills = decided.and_then(|(d, by)| self.will_line(d, false, Some(*by))).into_iter().collect();
@@ -1477,7 +1487,7 @@ impl Model {
 
     /// The desktop action an intent is, and what the panel says of it; none when a window it
     /// names is not there.
-    fn ask_bar_action(&self, intent: Intent) -> Option<(Action, String)> {
+    pub(super) fn ask_bar_action(&self, intent: Intent) -> Option<(Action, String)> {
         let windows = &self.desktop.windows;
         match intent {
             Intent::Undo => Some((Action::LayoutUndo, "Undid the last move".into())),

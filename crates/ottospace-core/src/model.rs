@@ -3424,6 +3424,8 @@ pub enum Action {
     HereLoad {
         cpu: Option<u8>,
         memory: Option<u8>,
+        /// The settings Ask may change, as the file has them (`ask_here::known`).
+        settings: std::collections::BTreeMap<String, String>,
     },
     /// ↵ on the user's words: done at once if the local match knows them, else the dispatcher's.
     /// Only the user's.
@@ -6243,7 +6245,11 @@ pub enum Effect {
         theme: themes::Choice,
         light: bool,
     },
-    /// The user took an agent's proposal: `key` set to `value` (JSON text) in `settings.json`.
+    /// Ask runs a command, as its menu item does.
+    RunCommand {
+        command: crate::commands::Command,
+    },
+    /// The user took an agent's proposal, or asked Ask for it: `key` set to `value` (JSON text) in `settings.json`.
     WriteSetting {
         key: String,
         value: String,
@@ -7040,6 +7046,7 @@ pub enum TabAt {
 pub mod zones;
 
 pub mod ask_bar;
+pub mod ask_here;
 pub mod call_box;
 pub mod crumbs;
 mod cursors;
@@ -7651,6 +7658,9 @@ pub struct Model {
     /// This Mac's CPU and memory, in percent, at the last ask (`HereLoad`); none: not read.
     #[serde(skip)]
     pub(crate) here_load: (Option<u8>, Option<u8>),
+    /// The settings Ask may change, as the file had them at the last ask.
+    #[serde(skip)]
+    pub(crate) here_settings: std::collections::BTreeMap<String, String>,
     #[serde(skip)]
     pub(crate) next_route: u64,
     /// The task the last `TaskFromLine` filed, if it filed one: what a suggestion or route made
@@ -8262,6 +8272,7 @@ impl Default for Model {
             machines_open: Vec::new(),
             ask_routes: Vec::new(),
             here_load: (None, None),
+            here_settings: Default::default(),
             next_route: 0,
             line_filed: None,
             workers_reach: Default::default(),
@@ -20263,7 +20274,7 @@ mod tests {
             Action::AskBarClose,
             Action::AskBarLater,
             Action::AskBarHover { over: true },
-            Action::HereLoad { cpu: Some(95), memory: None },
+            Action::HereLoad { cpu: Some(95), memory: None, settings: Default::default() },
             Action::AskBarSubmit { text: "open notes".into() },
             Action::AskBarRouted { id: 1, answer: Err(text()) },
             Action::AskBarConfirm,
