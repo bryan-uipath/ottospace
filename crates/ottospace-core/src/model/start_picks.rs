@@ -80,9 +80,8 @@ impl StartRow {
 impl Model {
     /// Task `id`, while what its start uses can still be changed: never started, no routine's run.
     fn start_open(&self, id: TaskId) -> Option<&Task> {
-        let moved = self.dispatches.iter().any(|d| d.task == id);
         let task = self.tasks.live(id).filter(|task| task.undone() && task.routine.is_none())?;
-        (!moved && !self.task_started(id)).then_some(task)
+        self.never_started(id).then_some(task)
     }
 
     /// The chips of task `id`, each with the words of its choice now. None: nothing to change.

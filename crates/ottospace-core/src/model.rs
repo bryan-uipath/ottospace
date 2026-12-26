@@ -1440,7 +1440,7 @@ pub enum Action {
         app: crate::applets::App,
         start: crate::applets::Start,
     },
-    /// The user's move (`design`) on app pane `pane` in Design, or to start it (`design`).
+    /// The user's move (`design`) on app pane `pane`, in Design.
     Design {
         pane: PaneId,
         design: design::DesignAct,
@@ -4077,7 +4077,7 @@ pub enum Action {
         from: [f64; 2],
         to: [f64; 2],
     },
-    /// The user's click: the block outlined goes into the new-task box.
+    /// The user's click: the block outlined goes into the new-task box, or on an app of theirs opens its Design.
     CommentTake,
     /// Esc: the mode ends, nothing taken.
     CommentEnd,
@@ -10793,8 +10793,20 @@ impl Model {
             Action::RowSnooze { id, until } => self.row_move(id, Moved::Snoozed, |tasks| tasks.snooze(id, until)),
             Action::RowHold { id } => self.row_move(id, Moved::Held, |tasks| tasks.hold(id)),
             Action::RowDismiss { id } => {
-                // A done task's row says Clear, and so does its notice.
-                let moved = if self.done_row(id) { Moved::Cleared } else { Moved::Dismissed };
+                // A done task's row says Clear, one never started Cancel, and so does its notice.
+                let moved = match () {
+                    _ if self.done_row(id) => Moved::Cleared,
+                    _ if self.cancels(id) => Moved::Cancelled,
+                    _ => Moved::Dismissed,
+                };
+                // Its Undo is a line in Tasks: with that closed, or under zen, a toast says where.
+                if self.by_user
+                    && moved == Moved::Cancelled
+                    && (self.zen.is_some() || self.sidebar() != Some(Section::Tasks))
+                    && let Some(task) = self.tasks.live(id)
+                {
+                    effects.push(Effect::Told { text: format!("Cancelled, U in Tasks undoes it: {}", task.title) });
+                }
                 self.dismiss(id, Some(moved), effects)
             }
             Action::Tick { now } => {

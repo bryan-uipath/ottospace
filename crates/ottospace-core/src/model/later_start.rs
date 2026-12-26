@@ -656,6 +656,32 @@ mod tests {
         assert!(m.later.arms.is_empty(), "its consent was for that time");
     }
 
+    /// Cancelled, an armed task never starts: not while off the list, nor back by a report. Undo
+    /// before its time puts the time back.
+    #[test]
+    fn a_cancelled_task_starts_only_if_the_person_undoes_it() {
+        for (undo, runs) in [(true, true), (false, false)] {
+            let mut m = Model::default();
+            let id = filed(&mut m, "Later", 1_000, true);
+            tick(&mut m, 500);
+            m.update(Action::RowDismiss { id });
+            assert!(m.tasks.live(id).is_none());
+            if undo {
+                m.update(Action::TaskUndo);
+            } else {
+                m.tasks.set_state(id, State::NeedsYou);
+                m.tasks.set_state(id, State::Captured);
+            }
+            assert!(m.tasks.live(id).is_some());
+            assert_eq!(starts(&tick(&mut m, 1_001), id), runs, "undo: {undo}");
+        }
+        let mut m = Model::default();
+        let id = filed(&mut m, "Later", 1_000, true);
+        tick(&mut m, 500);
+        m.update(Action::RowDismiss { id });
+        assert!(!starts(&tick(&mut m, 1_001), id));
+    }
+
     #[test]
     fn one_task_a_runner_at_a_time() {
         let mut m = Model::default();
