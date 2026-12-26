@@ -15874,7 +15874,8 @@ impl Model {
     /// Discuss on an app's row: a task about it in its folder, started in a space of its own with the default agent.
     fn applet_discuss(&mut self, id: &str, dir: String, page: &str, data: &str, effects: &mut Vec<Effect>) {
         let Some(app) = self.applets.listed.iter().find(|app| app.id == id).cloned() else { return };
-        let task = self.file(format!("Discuss {}", app.name), 3, State::Captured);
+        // Its id, not its name: the agent reads the title, and a page someone else wrote names itself.
+        let task = self.file(format!("Discuss {id}"), 3, State::Captured);
         self.tasks.set_folder(task, Some(dir));
         self.tasks.set_body(task, Some(crate::applets::discussing(&app, page, data)));
         self.assign(task, Assign::default());

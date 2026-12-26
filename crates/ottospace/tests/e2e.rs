@@ -40949,7 +40949,7 @@ fn a_routines_run_discussed_starts_a_task_told_its_files() {
     assert_eq!(menu["items"][0]["label"], "Discuss", "{menu}");
     otto.user_click(at(rect(&menu["items"][0]["rect"]), 0.5, 0.5));
     let stdin = otto.wait_for("the app's agent asked", |_| {
-        std::fs::read_to_string(record.join("stdin")).ok().filter(|text| text.contains("Discuss Made-up wheel"))
+        std::fs::read_to_string(record.join("stdin")).ok().filter(|text| text.contains("Discuss made-up-wheel"))
     });
     assert!(stdin.contains("apps/made-up-wheel/index.html") && !stdin.contains("Made-up page."), "{stdin}");
     drop(otto);
