@@ -1,0 +1,18 @@
+# Three of a project's files clicked one after the other beside a terminal: tabs of one pane.
+{"cmd":"split"}
+{"settle":300}
+{"cmd":"section","section":"projects"}
+{"until":"projects_bar.rows","len":11}
+{"write":"home/notes/projects/offline-sync/ai/summary.md","text":"# Summary\n\nEdits are kept while offline.\n"}
+{"settle":1500}
+{"click":"projects-row:0"}
+{"settle":1000}
+{"click":"project-file:4"}
+{"settle":1000}
+{"cmd":"section","section":"projects"}
+{"settle":500}
+{"click":"project-file:5"}
+{"settle":1000}
+{"cmd":"section","section":"projects"}
+{"settle":500}
+{"shot":"tabs"}

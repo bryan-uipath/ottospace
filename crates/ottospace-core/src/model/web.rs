@@ -420,9 +420,21 @@ impl Model {
             return;
         }
         let kind = Kind::Web { url, profile };
-        if let Some(id) = self.open_beside_talk(task, kind, effects) {
+        let id = match self.opened_drawn(task) {
+            Some(at) => Some(self.open_tab(at, kind, effects)),
+            None => self.open_beside_talk(task, kind, effects),
+        };
+        if let Some(id) = id {
             self.agent.opened.insert(id, task);
         }
+    }
+
+    /// The page task `task`'s agent opened that is drawn in its workspace: its next one is a tab there, not one
+    /// more split. Never the one the user is in: a tab over it would take their keyboard.
+    fn opened_drawn(&self, task: TaskId) -> Option<PaneId> {
+        let space = self.task_space(task);
+        let theirs = |id: &PaneId| self.agent.opened.get(id) == Some(&task) && self.focused != Some(*id);
+        self.space_tabs(&space).into_iter().flat_map(|at| self.leaves_of(at)).find(theirs)
     }
 
     /// A pane of `kind` a task's agent asked for, in its workspace (`owner_place`), never taking the

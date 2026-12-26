@@ -224,7 +224,8 @@ web_eval {"pane":4,"expression":"await fetch(\"/api/me\").then(r => r.status)"}
   ask the user to type it. `status`: what you are doing, in a few words, beside your cursor on that
   pane if the user shows it (`ghost_cursor`): never your only word of it; give it when that changes, not on every act. Refused while the user is in an app pane. Every act is a row in your
   conversation.
-- `web_open` opens your own page, in a `profile` of `workspace`'s (its logins); at most five of yours.
+- `web_open` opens your own page, in a `profile` of `workspace`'s (its logins); at most five of
+  yours, each a tab over the last.
   A page goes only as far as its profile's `reach`: past it the page stays and `captured.stopped`
   says why. Ask the user to open it, or to widen the reach.
 - `web_steps` when you know the next steps: up to 20 in one call (`click`, `type`, `key`, `wait`, `read`,

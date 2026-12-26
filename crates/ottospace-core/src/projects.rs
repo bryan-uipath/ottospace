@@ -756,7 +756,7 @@ impl crate::model::Model {
             To::Folder(path) => {
                 self.open_terminal_at(axis, Some(path), effects);
             }
-            To::File(path) => self.open_file(path, axis, None, false, None, false, effects),
+            To::File(path) => self.open_listed(path, axis, effects),
             To::Gone => effects.push(crate::Effect::Notice { text: "Nothing is there: change it in the note".into() }),
         }
     }
@@ -1490,6 +1490,41 @@ mod tests {
         m.update(open);
         m.update(Action::RowMenuChoose { index: Some(1) });
         assert_eq!(m.tasks.get(id).unwrap().project.as_deref(), Some("launch"));
+    }
+
+    #[test]
+    fn a_projects_files_open_as_tabs_of_one_pane() {
+        use crate::model::{Action, Kind, Model, Origin};
+        use crate::{Axis, Section};
+        let top = "/n/projects/atlas";
+        let mut m = Model::default();
+        let (listed, areas) = (vec![project(top, "Atlas", 1)], vec![]);
+        m.update(Action::SetProjects { on: true, listed, areas, ideas: None }.sent_by(Origin::System));
+        m.update(Action::ToggleSection { section: Section::Projects });
+        m.update(Action::ProjectUnfold { path: top.into() });
+        let holds = ["a.md", "b.md", "c.md"].map(|name| File { name: name.into(), folder: false }).to_vec();
+        let files = BTreeMap::from([(top.to_string(), holds)]);
+        m.update(Action::SetNotesFiles { resources: vec![], files }.sent_by(Origin::System));
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        let terminal = m.focused.unwrap();
+        let open = |m: &mut Model, name: &str, axis| {
+            m.update(Action::ProjectOpen { path: format!("{top}/{name}"), axis });
+            m.focused.unwrap()
+        };
+        let drawn = |m: &Model| m.layout.as_ref().unwrap().leaves().len();
+        let a = open(&mut m, "a.md", Axis::Right);
+        assert_eq!(drawn(&m), 2, "the first splits");
+        let b = open(&mut m, "b.md", Axis::Right);
+        assert_eq!((drawn(&m), m.shown_of(a)), (2, b), "the next is a tab of its pane");
+        // From another pane, it still goes where files show; one open already is gone to, not opened again.
+        m.update(Action::Focus { pane: terminal });
+        let c = open(&mut m, "c.md", Axis::Right);
+        assert_eq!((drawn(&m), m.shown_of(a)), (2, c));
+        assert_eq!((open(&mut m, "a.md", Axis::Right), m.shown_of(c), m.panes.len()), (a, a, 4));
+        // Below is a split of its own.
+        open(&mut m, "b.md", Axis::Down);
+        assert_eq!(drawn(&m), 3);
+        assert!(m.pane(terminal).is_some_and(|pane| pane.kind == Kind::Terminal));
     }
 
     #[test]

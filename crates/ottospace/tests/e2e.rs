@@ -36509,6 +36509,15 @@ fn a_projects_front_matter_orders_it_and_its_links_open() {
     assert!(files(&otto.click(at(link, 0.5, 0.5), 1)).is_empty(), "a client's click opens nothing");
     let opened = files(&otto.user_click(at(link, 0.5, 0.5)));
     assert!(opened.len() == 1 && opened[0].ends_with("resources/spec.md"), "{opened:?}");
+    // The project's own note is a tab of the pane the link opened, not one more split.
+    let leaves = |state: &Value| state["layout"].to_string().matches("\"leaf\"").count();
+    let before = leaves(&otto.drawn());
+    otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
+    let note = otto.control("project-file:4");
+    let reply = otto.user_click(at(note, 0.5, 0.5));
+    let opened = files(&reply);
+    assert!(opened.len() == 2 && opened.iter().any(|path| path.ends_with("first/README.md")), "{opened:?}");
+    assert_eq!(leaves(&reply["state"]), before);
 }
 
 /// A project's right click has Archive, which moves it into the notes' `archives` with Undo, and Delete…, which
