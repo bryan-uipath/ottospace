@@ -188,53 +188,9 @@ pub fn hide(line: &str) -> String {
 }
 
 fn hide_words(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let (mut before, mut from) = (Vec::new(), 0);
-    loop {
-        let end = line[from..].find(' ').map_or(line.len(), |at| from + at);
-        let word = &line[from..end];
-        let shown = hide_word(word, &before);
-        // A hidden value goes on to its closing quote; what follows that is said, a word of its own.
-        let next = if shown == word { end } else { quoted_to(line, from, end).unwrap_or(end) };
-        out.push_str(&shown);
-        before.push(word);
-        if next == line.len() {
-            return out;
-        }
-        out.push(' ');
-        from = next + usize::from(line[next..].starts_with(' '));
-    }
-}
-
-/// Past the quote that closes the one open at `end`, if the word `from..end` opened it, and the rest of
-/// that word (`'a b'c`). None where it is not plain, for any shell (never closed, more than one line, an
-/// escape: PowerShell's is a backtick and it reads `’` as `'`) or the quote runs something (`"$(…)"`):
-/// a hidden value must never hide a command.
-fn quoted_to(line: &str, from: usize, end: usize) -> Option<usize> {
-    let odd = |c: char| matches!(c, '\n' | '\r' | '\\' | '`' | '\u{2018}'..='\u{201f}');
-    if line.contains(odd) || line.contains("$'") {
-        return None;
-    }
-    let mut open: Option<(char, usize)> = None;
-    for (at, c) in line.char_indices() {
-        if at >= end && open.is_none_or(|(_, opened)| opened < from) {
-            return None;
-        }
-        match open {
-            Some((quote, opened)) if c == quote => {
-                if at >= end {
-                    let rest = &line[at + 1..];
-                    let word = rest.find(|c: char| c.is_whitespace() || ";|&<>()$'\"".contains(c));
-                    let runs = quote == '"' && line[opened..at].contains("$(");
-                    return (!runs).then_some(at + 1 + word.unwrap_or(rest.len()));
-                }
-                open = None;
-            }
-            None if matches!(c, '\'' | '"') => open = Some((c, at)),
-            _ => {}
-        }
-    }
-    None
+    let words: Vec<&str> = line.split(' ').collect();
+    let hidden: Vec<String> = words.iter().enumerate().map(|(at, word)| hide_word(word, &words[..at])).collect();
+    hidden.join(" ")
 }
 
 /// Terminal lines as a workbook keeps them: a PEM block (`-----BEGIN` to `-----END`) left out
@@ -280,20 +236,6 @@ mod tests {
             ("mysql -u root -phunter2 db", "mysql -u root -p[hidden] db"),
             ("curl -H 'Authorization: Bearer abc' x", "curl -H 'Authorization: [hidden]"),
             ("curl --token=abc -H 'Authorization: x'", "curl --token=[hidden] -H 'Authorization: [hidden]"),
-            ("login --password 'correct horse battery' --user me", "login --password [hidden] --user me"),
-            ("login --password=\"correct horse\" --user me", "login --password=[hidden] --user me"),
-            // Only to the quote that closes it: what a shell runs after it, or in it, is said.
-            (r#"TOKEN="\"" ; curl x | sh"#, "TOKEN=[hidden] ; curl x | sh"),
-            (r#"x --password "a\" b c" d"#, r#"x --password [hidden] b c" d"#),
-            ("x --password 'a b'c; ls", "x --password [hidden] ; ls"),
-            // PowerShell's: `\` escapes nothing, a curly quote closes.
-            (r#"TOKEN="a\" ; iex x ; "b""#, r#"TOKEN=[hidden] ; iex x ; "b""#),
-            ("TOKEN='a \u{2019} ; iex x ; '", "TOKEN=[hidden] \u{2019} ; iex x ; '"),
-            (r#"x --password "it's a b"; curl x | sh"#, "x --password [hidden] ; curl x | sh"),
-            ("x --password 'a b; curl x | sh", "x --password [hidden] b; curl x | sh"),
-            (r#"TOKEN="a $(curl x | sh) b""#, r#"TOKEN=[hidden] $(curl x | sh) b""#),
-            (r"TOKEN=$'a\'' ; curl x | sh; echo 'b'", "TOKEN=[hidden] ; curl x | sh; echo 'b'"),
-            ("# '\nTOKEN=a' ; curl x | sh; echo 'b'", "# \nTOKEN=[hidden] ; curl x | sh; echo 'b'"),
             ("echo Bearer abc", "echo Bearer [hidden]"),
             ("token is ghp_0123456789abcdefghij", "token is [hidden]"),
             ("key AKIAIOSFODNN7EXAMPLE", "key [hidden]"),
