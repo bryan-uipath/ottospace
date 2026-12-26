@@ -11837,6 +11837,17 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// An idea changed at the clock's end: the time to save it overflowed (seed 105).
+#[test]
+fn an_idea_changed_at_the_clocks_end_is_due_then() {
+    replay(&[
+        Action::IdeaOpen { path: "/raw/ideas/1.md".into(), stamp: Some([1, 0, 1]) }.into(),
+        Action::Tick { now: u64::MAX }.into(),
+        Action::ViewerInput { input: crate::caret::Input::Paste { text: "\n".into() }, at: 1980 }.into(),
+    ])
+    .unwrap();
+}
+
 /// An idea's time to be saved outlived its save: the next action, though refused, cleared it (seed 280).
 #[test]
 fn a_saved_idea_is_due_no_more() {

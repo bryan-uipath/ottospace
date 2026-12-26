@@ -864,7 +864,7 @@ impl Model {
 
     /// When a snooze of `minutes` from now ends.
     fn snooze_ends(&self, minutes: u32) -> u64 {
-        self.now + u64::from(minutes) * 60_000
+        self.now.saturating_add(u64::from(minutes) * 60_000)
     }
 
     /// Undo or Redo on a moved ask's snooze, `redo` as offered: woken only while it is still that
@@ -1790,6 +1790,46 @@ mod tests {
         m.tasks.list.retain(|task| task.id != 5);
         assert_eq!(routed(&mut m, 4, r#"{"do":"message","task":1,"text":"tell the rebase to hurry"}"#), []);
         assert!(m.ask_preamble(5).is_none());
+    }
+
+    /// What waits for Send, on the card and in the conversation's block, is what Send sends.
+    #[test]
+    fn send_sends_exactly_what_the_card_and_the_block_showed() {
+        const HID: &str = r"stop\u001b]8;;http://x\u0007 it\u001b[8m\u0008, \u202esafely";
+        let want = r"stop it, \u{202e}safely";
+        let quoted = format!("“{want}”");
+        // Filed, or queued for the agent Send starts.
+        let sent = |m: &Model, effects: &[Effect]| {
+            let line = effects.iter().find_map(|e| match e {
+                Effect::AskFile { line, .. } => Some(line.clone()),
+                _ => None,
+            });
+            line.or_else(|| Some(m.queue_of(&Subject::Task(1)).first()?.text.clone())).unwrap_or_default()
+        };
+        let message = format!(r#"{{"do":"message","task":1,"text":"{HID}"}}"#);
+        let new = format!(r#"{{"do":"new_task","title":"{HID}","text":"{HID}, please"}}"#);
+        for answer in [message.clone(), new] {
+            let mut m = with_task();
+            submit(&mut m, "tell the rebase to hurry");
+            routed(&mut m, 1, &answer);
+            tick(&mut m, 5_000);
+            let lines = m.ask_slip().unwrap().lines;
+            assert!(lines.iter().any(|l| l.text.starts_with(&format!("“{want}"))), "{lines:?}");
+            tick(&mut m, 5_000 + ARM_MS);
+            let effects = m.update(Action::AskBarConfirm.sent_by(Origin::User));
+            let new = format!("{want}\n{want}, please");
+            assert_eq!(sent(&m, &effects), if answer == message { want } else { &new });
+        }
+        // Moved into the task's conversation.
+        let mut m = with_task();
+        submit(&mut m, "tell the rebase to hurry");
+        m.update(Action::AskBarClose.sent_by(Origin::User));
+        routed(&mut m, 1, &message);
+        assert!(blocks(&m, 1)[0].2.contains(&quoted), "{:?}", blocks(&m, 1));
+        let effects = m.update(Action::AskTaskAnswer { task: 2, send: true }.sent_by(Origin::User));
+        assert_eq!(sent(&m, &effects), want);
+        let crate::dispatch::What::Ask(kept) = &m.tasks.get(1).unwrap().runs[0].what else { panic!() };
+        assert_eq!(kept.did, Did::Sent { text: want.into() });
     }
 
     #[test]

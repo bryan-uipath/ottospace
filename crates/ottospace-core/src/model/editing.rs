@@ -667,7 +667,7 @@ impl Model {
                 doc.due = None;
                 continue;
             }
-            if gone || *doc.due.get_or_insert(now + SAVE_MS) <= now {
+            if gone || *doc.due.get_or_insert(now.saturating_add(SAVE_MS)) <= now {
                 doc.due = None;
                 saves.push(file.clone());
             }

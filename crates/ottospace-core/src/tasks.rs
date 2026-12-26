@@ -608,7 +608,7 @@ pub struct Task {
     )]
     pub handoff: Option<crate::handoff::Handoff>,
     /// What sent it its words, oldest first: the dispatcher's runs, one agent handing it to the next.
-    /// Only its file has them (`file_json`): they quote other tasks and conversations.
+    /// Its file has their facts, a private one their words (`dispatch.rs`): they quote other tasks.
     #[serde(default, skip_serializing, deserialize_with = "valid_each")]
     pub runs: Vec<crate::dispatch::Run>,
     /// Back from a worker with settings an agent here loads by itself: none starts but by the user's own act.
@@ -739,7 +739,7 @@ impl Task {
             fields.insert("handoff".into(), serde_json::to_value(handoff).unwrap_or_default());
         }
         if let Some(fields) = value.as_object_mut().filter(|_| !self.runs.is_empty()) {
-            fields.insert("runs".into(), serde_json::to_value(&self.runs).unwrap_or_default());
+            fields.insert("runs".into(), serde_json::to_value(self.for_file().runs).unwrap_or_default());
         }
         if let Some((fields, said)) = value.as_object_mut().zip(self.said.as_ref()) {
             fields.insert("said".into(), said.as_str().into());
@@ -764,12 +764,8 @@ impl Task {
             asks: false,
             call: None,
             asleep: None,
-            // Which blocks are open is this window's.
-            runs: self
-                .runs
-                .iter()
-                .map(|run| crate::dispatch::Run { fresh: false, fold: None, ..run.clone() })
-                .collect(),
+            // Their words quote other tasks: in a private file (`dispatch::written`).
+            runs: self.runs.iter().map(crate::dispatch::Run::facts).collect(),
             ..self.clone()
         }
     }

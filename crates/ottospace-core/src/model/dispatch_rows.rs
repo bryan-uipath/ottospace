@@ -16,6 +16,8 @@ use crate::transcript::{Entry, Transcript, clean};
 const RUNS: u64 = BOARD + 2;
 /// A message is known by its first characters: an old run keeps no more.
 const KNOWN: usize = 200;
+/// A run whose private file is gone (`Run::bare`).
+const NOT_HERE: &str = "Its words are not kept here.";
 
 /// The run whose row is `id`.
 pub fn run_of(id: u64) -> Option<u32> {
@@ -36,14 +38,18 @@ fn known(text: &str) -> String {
 }
 
 /// The line's exact text, and what is not in it.
-fn exact(line: &mut Line, kept: Option<&Exact>, more: Vec<String>) {
+fn exact(line: &mut Line, kept: Option<&Exact>, bare: bool, more: Vec<String>) {
     let Some(kept) = kept else {
-        line.left = Some(format!("Its exact text is gone: only the last {WHOLE} in a task keep theirs."));
+        line.left = Some(match bare {
+            true => "Its exact text is not kept here: it is on the Mac this happened on, if still there.".into(),
+            false => format!("Its exact text is gone: only the last {WHOLE} in a task keep theirs."),
+        });
         return;
     };
     line.body = Some(clean(&kept.text));
     let cut = (kept.cut > 0).then(|| format!("Cut here: {} more bytes were not kept.", kept.cut));
-    let left: Vec<String> = cut.into_iter().chain(more).collect();
+    let hid = (kept.hid > 0).then(|| format!("{} lines of a key were not kept.", kept.hid));
+    let left: Vec<String> = cut.into_iter().chain(hid).chain(more).collect();
     line.left = (!left.is_empty()).then(|| left.join(" "));
 }
 
@@ -72,7 +78,11 @@ pub(super) fn steps(did: &Did, last: Step) -> Vec<Step> {
 /// has no message under it, so it quotes the words and names the task.
 pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'static str, String)>) -> Vec<Line> {
     let card = task.is_none();
-    let words = |text: &str| format!("“{}”", clean(text));
+    let bare = ask.bare();
+    let words = |text: &str| match text {
+        "" => NOT_HERE.to_string(),
+        text => format!("“{}”", clean(text)),
+    };
     let line = |icon, text: String, quiet: &str, ms: u64| Line {
         icon,
         text,
@@ -81,9 +91,11 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
         ..Line::default()
     };
     // The user's words went on as they were: the message under the block has them.
-    let shown = !card && ask.own && matches!(ask.did, Did::Sent { .. } | Did::Filed { .. } | Did::Filing { .. });
+    let shown =
+        bare || !card && ask.own && matches!(ask.did, Did::Sent { .. } | Did::Filed { .. } | Did::Filing { .. });
     let on = match &ask.on {
         Some((id, _)) if task == Some(*id) => "while on this task".to_string(),
+        Some((id, name)) if name.is_empty() => format!("while on task {id}"),
         Some((_, name)) => format!("while on {}", clean(name)),
         None => String::new(),
     };
@@ -99,7 +111,7 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
     };
     let more = format!("Its standing instructions are not shown.{more}");
     if ask.given.is_some() || !card {
-        exact(&mut heard, ask.given.as_ref(), vec![more]);
+        exact(&mut heard, ask.given.as_ref(), bare, vec![more]);
     }
     let mut lines = vec![heard];
     if let Some((said, ms)) = &ask.here {
@@ -108,13 +120,16 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
     let its = |text: &str, look| {
         let quiet = if look == LineLook::Gone { "" } else { "its words, not yours" };
         let mut l = Line { look, ..line("robot", words(text), quiet, ask.took) };
-        exact(&mut l, ask.answer.as_ref(), Vec::new());
+        exact(&mut l, ask.answer.as_ref(), bare, Vec::new());
         l
     };
     let why = || {
-        let said = ask.why.as_deref().map(clean).unwrap_or_else(|| "It gave no reason.".into());
+        let said = ask.why.as_deref().map(clean).unwrap_or_else(|| match bare {
+            true => NOT_HERE.into(),
+            false => "It gave no reason.".into(),
+        });
         let mut l = Line { look: LineLook::Why, ..line("robot", said, "", ask.took) };
-        exact(&mut l, ask.answer.as_ref(), Vec::new());
+        exact(&mut l, ask.answer.as_ref(), bare, Vec::new());
         l
     };
     let whose = if ask.own { "your words, unchanged" } else { "you pressed Send" };
@@ -146,7 +161,7 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
         }
         Did::Said { text, .. } => {
             let mut l = line("robot", clean(text), "", ask.took);
-            exact(&mut l, ask.answer.as_ref(), Vec::new());
+            exact(&mut l, ask.answer.as_ref(), bare, Vec::new());
             lines.push(l);
         }
         Did::Not { why: refused } => {
@@ -154,7 +169,12 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
             let own = ask.why.as_deref() == Some(refused);
             lines.extend((ask.answer.is_some() && (own || ask.why.is_some())).then(why));
             if !own {
-                lines.push(line("editor", format!("Not done: {}", clean(refused)), "", ask.done));
+                lines.push(line(
+                    "editor",
+                    if bare { "Not done".into() } else { format!("Not done: {}", clean(refused)) },
+                    "",
+                    ask.done,
+                ));
             }
         }
     }
@@ -184,9 +204,10 @@ fn block(ask: &Asked, to: &str, last: Step, lines: Vec<Line>, held: Option<Held>
 
 /// `claude → bob`: a checkpoint saved, one agent ended, the next at work.
 fn handed(h: &Handover, to: &str, works: bool) -> Board {
-    let mut saved =
-        Line { icon: "robot", text: clean(&h.summary), time: at(0), look: LineLook::Why, ..Line::default() };
-    exact(&mut saved, h.said.as_ref(), Vec::new());
+    let bare = h.summary.is_empty() && h.said.is_none();
+    let text = if bare { NOT_HERE.into() } else { clean(&h.summary) };
+    let mut saved = Line { icon: "robot", text, time: "handoff".into(), look: LineLook::Why, ..Line::default() };
+    exact(&mut saved, h.said.as_ref(), bare, Vec::new());
     let next = match (h.started, works) {
         (None, _) => Step::new(format!("{to} is next"), StepState::Todo),
         (_, true) => Step::new(format!("{to} works"), StepState::On),
@@ -274,7 +295,7 @@ impl Model {
             let sent = match &run.what {
                 What::Ask(Asked { did: Did::Sent { text }, .. }) => {
                     let text = known(text);
-                    let same = |n: &usize| yours[*n].1 == text;
+                    let same = |n: &usize| !text.is_empty() && yours[*n].1 == text;
                     let after = before.and_then(|from| (from..yours.len()).find(same));
                     let said = after.or_else(|| (0..yours.len()).rev().find(same));
                     // Its words as its agent has them may differ: then the next one said.
@@ -335,6 +356,7 @@ impl Model {
         if let Some(worker) = task.machine.and_then(|id| self.workers.iter().find(|w| w.id == id)) {
             place.push_str(&format!(", on {}", worker.name));
         }
+        let title = if title.is_empty() { &task.title } else { title };
         vec![("Title", clean(title)), ("Where", place)]
     }
 
@@ -533,6 +555,27 @@ mod tests {
         ask.given = None;
         let line = opened(&ask);
         assert!(line.body.is_none() && line.left.unwrap().contains("gone"));
+    }
+
+    #[test]
+    fn a_run_without_its_private_file_keeps_its_lines_and_says_its_text_is_not_here() {
+        let mut m = model();
+        let other =
+            Asked { on: Some((7, "Fix the login".into())), own: false, ..asked(Did::Sent { text: "go on".into() }) };
+        m.run_keep(1, 1, Some(1), What::Ask(other));
+        let task = m.tasks.get_mut(1).unwrap();
+        task.runs = task.runs.iter().map(Run::facts).collect();
+        // Placed by its message's number alone.
+        let t = talk(&["Rebase it", "go on"]);
+        assert_eq!(drawn(&m, &t), ["you: Rebase it", "say", "block 1: Sent", "you: go on"]);
+        let What::Ask(ask) = &m.tasks.get(1).unwrap().runs[0].what else { panic!() };
+        let lines = lines(ask, "claude", Some(1), Vec::new());
+        let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["Heard you by voice", NOT_HERE, "Sent to claude"]);
+        assert_eq!(lines[0].quiet, "while on task 7");
+        for line in &lines[..2] {
+            assert!(line.body.is_none() && line.left.as_ref().unwrap().contains("not kept here"));
+        }
     }
 
     #[test]

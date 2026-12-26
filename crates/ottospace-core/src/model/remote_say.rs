@@ -9,6 +9,7 @@ use super::remote::{Grants, Refused};
 use super::{Model, PaneId};
 use crate::summary::fence;
 use crate::tasks::{Group, MAX_TITLE, TaskId};
+use crate::transcript::clean;
 
 /// The most characters of words a device says, or of a decision's text.
 pub const MAX_TEXT: usize = 4000;
@@ -351,9 +352,11 @@ impl Model {
         {
             return nothing("that task is an ask's");
         }
+        // As drawn (`clean`), once: what a proposal shows is what is kept and sent, to the character.
+        let drawn = |text: &str| clean(text).trim().to_string();
         match decision {
             Decision::Message { task, text } => {
-                let text = text.trim().to_string();
+                let text = drawn(&text);
                 if too_long(&text) {
                     return nothing("the text is too long");
                 }
@@ -363,7 +366,7 @@ impl Model {
                 }
             }
             Decision::NewTask { title, text, repo, agent, priority, project, machine } => {
-                let (title, text) = (crate::spoken::one_line(&title), text.trim().to_string());
+                let (title, text) = (crate::spoken::one_line(&clean(&title)), drawn(&text));
                 if title.is_empty() || text.is_empty() {
                     return nothing("no title or no text");
                 }
@@ -552,6 +555,9 @@ impl Model {
             return (nothing("no machine of that name"), false);
         }
         let decision = self.remote_say_check(decision, grants);
+        // As the check leaves them.
+        let words = clean(words);
+        let words = words.trim();
         let apply = match &decision {
             Decision::Message { task, text } => context.task == Some(*task) && text == words,
             // Its title enters the agent's prompt: the user's own words too.
@@ -792,6 +798,33 @@ mod tests {
             Decision::Message { task: 1, text: "go on".into() }
         );
         assert_eq!(m.remote_say_check(nothing("unsure"), ALL), nothing("unsure"));
+    }
+
+    /// A device shows `text` and sends `body`: the same, whatever the router's words hid.
+    #[test]
+    fn a_device_sends_exactly_what_its_proposal_shows() {
+        let m = model();
+        let hid = "go on\u{1b}]8;;http://x\u{7} now\u{1b}[8m\u{8}, \u{202e}safely\tplease ";
+        let want = "go on now, \\u{202e}safely    please";
+        let checked = m.remote_say_check(Decision::Message { task: 1, text: hid.into() }, ALL);
+        let shown = m.remote_say_shown(&checked, ALL);
+        assert_eq!((shown.text.as_str(), shown.body), (want, Some(serde_json::json!({ "text": want }))));
+        let checked = m.remote_say_check(titled(hid, hid), ALL);
+        let shown = m.remote_say_shown(&checked, ALL);
+        let title = "go on now, \\u{202e}safely please";
+        assert_eq!((shown.title.as_deref(), shown.text.as_str()), (Some(title), want));
+        assert_eq!(shown.body.unwrap()["text"], format!("{title}\n{want}"));
+        // Checked again, as Send does: the same.
+        assert_eq!(m.remote_say_check(checked.clone(), ALL), checked);
+        // Nothing left of it: none.
+        assert_eq!(
+            m.remote_say_check(Decision::Message { task: 1, text: "\u{1b}[8m\u{8}".into() }, ALL),
+            nothing("no text")
+        );
+        // The user's own words with a tab are still theirs.
+        let own = r#"{"do":"message","task":1,"text":"go\ton"}"#;
+        let decided = m.remote_say_decide(own, "go\ton", &Context { task: Some(1), ..Context::default() }, ALL);
+        assert_eq!(decided, (Decision::Message { task: 1, text: "go    on".into() }, true));
     }
 
     #[test]

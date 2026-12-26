@@ -4979,7 +4979,7 @@ esac
     std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
     env.push(("OTTOSPACE_SAY".into(), router.to_str().unwrap().into()));
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let otto = Otto::launch_with("ask-block", &env);
+    let mut otto = Otto::launch_with("ask-block", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks"}));
@@ -5041,6 +5041,16 @@ esac
         let last = all.last().filter(|last| all.len() == 2 && last["held"] == false)?;
         (page(o)["rows"]["says"] == 3 && last["at"].as_u64() > Some(4)).then_some(())
     });
+    otto.call(json!({"cmd": "quit"}));
+    exits(&mut otto);
+    // Its words are in a private file, none in the task's own, and are there again at the next start.
+    let kept = |name: &str| std::fs::read_to_string(root.join("home").join(name)).unwrap();
+    let (task, words) = (kept("tasks/1.json"), kept("runs/1.json"));
+    assert!(!task.contains("Secretwhy") && !task.contains("tell it to rebase"), "{task}");
+    assert!(words.contains("Secretwhy") && words.contains("<words>") && words.contains("tell it to rebase"));
+    let otto = Otto::launch_with("ask-block-again", &env);
+    let state = otto.call(json!({"cmd": "state"})).to_string();
+    assert!(!state.contains("Secretwhy") && !state.contains("tell it to rebase"));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

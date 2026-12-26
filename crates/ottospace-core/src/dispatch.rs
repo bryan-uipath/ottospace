@@ -1,14 +1,15 @@
 //! What sent a task its words: the dispatcher's run of an ask, or one agent handing the task to the
 //! next. Kept with the task (`Task::runs`), so its block (`model/dispatch_rows.rs`) opens to what the
-//! dispatcher was given and what it answered. The words are in the task's file alone (`file_json`):
-//! the state has nothing of them.
+//! dispatcher was given and what it answered. The words quote other tasks and conversations: they are
+//! in a private file of ottospace's own (`written`, `put_back`), never in the state, and the task's
+//! file, whose folder may be shared, has the facts alone (`Run::facts`).
 
 use serde::{Deserialize, Serialize};
 
 /// The most bytes kept of what the dispatcher was given, and of its answer.
 pub const GIVEN_MOST: usize = 24_000;
 pub const ANSWER_MOST: usize = 8_000;
-/// The newest runs whose exact texts are kept, and the most runs kept at all: a task's file stays
+/// The newest runs whose exact texts are kept, and the most runs kept at all: their file stays
 /// far under the 2 MiB it is read at.
 pub const WHOLE: usize = 5;
 pub const RUNS_MOST: usize = 20;
@@ -22,6 +23,9 @@ pub struct Exact {
     pub text: String,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub cut: usize,
+    /// Lines left out as a key's (`secrets::hide_lines`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub hid: usize,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -31,7 +35,7 @@ fn is_zero(n: &usize) -> bool {
 impl Exact {
     pub fn new(text: &str, most: usize) -> Self {
         let kept = &text[..text.floor_char_boundary(most)];
-        Self { text: kept.to_string(), cut: text.len() - kept.len() }
+        Self { text: kept.to_string(), cut: text.len() - kept.len(), hid: 0 }
     }
 }
 
@@ -80,6 +84,18 @@ pub enum Did {
     },
 }
 
+impl Did {
+    fn texts(&mut self) -> Vec<&mut String> {
+        match self {
+            Did::Held { text, todo } => vec![text, todo],
+            Did::Sent { text } | Did::Said { text, .. } | Did::Dropped { text } => vec![text],
+            Did::Filing { title } | Did::Filed { title } => vec![title],
+            Did::Snoozed { said } => vec![said],
+            Did::Not { why } => vec![why],
+        }
+    }
+}
+
 /// One ask of the dispatcher's. Times are ms after it was heard (`Run::at`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Asked {
@@ -109,6 +125,13 @@ pub struct Asked {
     pub own: bool,
     #[serde(flatten)]
     pub did: Did,
+}
+
+impl Asked {
+    /// `Run::bare`: an ask always has words.
+    pub fn bare(&self) -> bool {
+        self.words.is_empty()
+    }
 }
 
 /// One agent handing its task to the next, from the checkpoint it saved.
@@ -166,13 +189,89 @@ pub fn keep(runs: &mut Vec<Run>, mut run: Run) {
     runs.drain(..runs.len().saturating_sub(RUNS_MOST));
 }
 
+/// The runs' private file: whole, their credential-shaped parts hidden.
+pub fn written(runs: &[Run]) -> Vec<u8> {
+    let mut runs = runs.to_vec();
+    runs.iter_mut().for_each(Run::hide);
+    serde_json::to_vec(&runs).unwrap_or_default()
+}
+
+/// Puts back into a task's runs, read from its file, what the private file `bytes` has of them. A run
+/// is known by its number and its time: another task's of the same number is left alone.
+pub fn put_back(runs: &mut [Run], bytes: &[u8]) {
+    let kept: Vec<Run> = serde_json::from_slice(bytes).unwrap_or_default();
+    for run in runs {
+        if let Some(whole) = kept.iter().find(|kept| (kept.n, kept.at) == (run.n, run.at)) {
+            run.what = whole.what.clone();
+        }
+    }
+}
+
 /// `text` cut to `most` characters, `…` said for the rest.
 pub fn short(text: &str, most: usize) -> String {
     let cut: String = text.chars().take(most).collect();
     if cut.len() == text.len() { cut } else { format!("{cut}…") }
 }
 
+fn hidden(text: &str) -> (String, usize) {
+    let lines: Vec<String> = text.split('\n').map(str::to_string).collect();
+    let had = lines.len();
+    let kept = crate::secrets::hide_lines(lines);
+    let hid = had - kept.len();
+    (kept.join("\n"), hid)
+}
+
 impl Run {
+    /// What the task's file has of it: its lines' times and what was done, no words of anyone's.
+    pub fn facts(&self) -> Run {
+        let mut run = Run { fresh: false, fold: None, ..self.clone() };
+        match &mut run.what {
+            What::Handover(h) => (h.summary, h.said) = (String::new(), None),
+            What::Ask(a) => {
+                a.words.clear();
+                (a.here, a.why, a.given, a.answer) = (None, None, None, None);
+                if let Some((_, name)) = &mut a.on {
+                    name.clear();
+                }
+                a.did.texts().into_iter().for_each(String::clear);
+            }
+        }
+        run
+    }
+
+    /// Its words are not here: its private file is gone, or on another machine.
+    pub fn bare(&self) -> bool {
+        match &self.what {
+            What::Handover(h) => h.summary.is_empty() && h.said.is_none(),
+            What::Ask(a) => a.bare(),
+        }
+    }
+
+    fn hide(&mut self) {
+        let hide = |text: &mut String| *text = hidden(text).0;
+        let exact = |kept: &mut Option<Exact>| {
+            if let Some(kept) = kept {
+                let (text, hid) = hidden(&kept.text);
+                (kept.text, kept.hid) = (text, kept.hid + hid);
+            }
+        };
+        match &mut self.what {
+            What::Handover(h) => {
+                hide(&mut h.summary);
+                exact(&mut h.said);
+            }
+            What::Ask(a) => {
+                hide(&mut a.words);
+                a.on.iter_mut().for_each(|(_, name)| hide(name));
+                a.here.iter_mut().for_each(|(said, _)| hide(said));
+                a.why.iter_mut().for_each(hide);
+                a.did.texts().into_iter().for_each(hide);
+                exact(&mut a.given);
+                exact(&mut a.answer);
+            }
+        }
+    }
+
     /// Too old for its exact texts: its lines stay, their words cut.
     fn age(&mut self) {
         let old = |text: &mut String| *text = short(text, OLD_MOST);
@@ -181,12 +280,7 @@ impl Run {
             What::Ask(a) => {
                 (a.given, a.answer) = (None, None);
                 old(&mut a.words);
-                match &mut a.did {
-                    Did::Held { text, .. } | Did::Sent { text } | Did::Said { text, .. } | Did::Dropped { text } => {
-                        old(text)
-                    }
-                    Did::Filing { .. } | Did::Filed { .. } | Did::Snoozed { .. } | Did::Not { .. } => {}
-                }
+                a.did.texts().into_iter().for_each(old);
             }
         }
     }
@@ -223,9 +317,9 @@ mod tests {
 
     #[test]
     fn a_text_is_cut_on_a_character_and_says_how_much_went() {
-        assert_eq!(Exact::new("abc", 3), Exact { text: "abc".into(), cut: 0 });
+        assert_eq!(Exact::new("abc", 3), Exact { text: "abc".into(), cut: 0, hid: 0 });
         // `é` is two bytes: never half of one.
-        assert_eq!(Exact::new("aéz", 2), Exact { text: "a".into(), cut: 3 });
+        assert_eq!(Exact::new("aéz", 2), Exact { text: "a".into(), cut: 3, hid: 0 });
     }
 
     #[test]
@@ -242,9 +336,9 @@ mod tests {
         assert!(old.words.ends_with('…'));
     }
 
-    /// The worst a task's runs come to: far under the 2 MiB its file is read at.
+    /// The worst a task's runs come to: far under the 2 MiB their file is read at.
     #[test]
-    fn the_longest_runs_leave_room_in_a_tasks_file() {
+    fn the_longest_runs_leave_room_in_their_file() {
         let mut runs = Vec::new();
         for _ in 0..RUNS_MOST {
             let mut run = asked(&"\u{1F600}".repeat(4_000));
@@ -253,22 +347,69 @@ mod tests {
             a.answer = Some(Exact::new(&"\"".repeat(100_000), ANSWER_MOST));
             keep(&mut runs, run);
         }
-        assert!(serde_json::to_vec(&runs).unwrap().len() < 700_000);
+        assert!(written(&runs).len() < 700_000);
+    }
+
+    fn task(run: Run) -> crate::tasks::Task {
+        let mut tasks = crate::tasks::Tasks::default();
+        let id = tasks.add("a".into(), 1, crate::tasks::State::Triaged);
+        keep(&mut tasks.get_mut(id).unwrap().runs, run);
+        tasks.get(id).unwrap().clone()
     }
 
     #[test]
-    fn a_run_is_in_its_tasks_file_and_not_in_the_state() {
-        let mut tasks = crate::tasks::Tasks::default();
-        let id = tasks.add("a".into(), 1, crate::tasks::State::Triaged);
-        let task = tasks.get_mut(id).unwrap();
-        keep(&mut task.runs, asked("the auth tests are failing"));
-        let state = serde_json::to_string(&task).unwrap();
-        assert!(!state.contains("runs") && !state.contains("auth"), "{state}");
-        let back: crate::tasks::Task = serde_json::from_value(task.file_json()).unwrap();
-        let mut kept = task.runs[0].clone();
-        // Read back, it is folded.
-        kept.fresh = false;
-        assert_eq!(back.runs, [kept]);
-        assert!(!back.runs[0].open());
+    fn a_tasks_file_and_the_state_have_no_word_of_a_run() {
+        let mut run = asked("tell the auth one to go on");
+        let What::Ask(a) = &mut run.what else { panic!() };
+        (a.here, a.did) = (Some(("Opened Slack".into(), 3)), Did::Dropped { text: "as in the auth one".into() });
+        let mut task = task(run);
+        let handover = Handover {
+            from: "claude".into(),
+            summary: "Auth is half done".into(),
+            said: Some(Exact::new("Auth is half done\nLook at login", 100)),
+            started: Some(5),
+        };
+        keep(&mut task.runs, Run { what: What::Handover(handover), ..asked("") });
+        let file = serde_json::to_string(&task.file_json()).unwrap();
+        for text in [serde_json::to_string(&task).unwrap(), file.clone()] {
+            for word in ["auth", "Auth", "login", "given", "answer", "Slack", "new work"] {
+                assert!(!text.contains(word), "{word} in {text}");
+            }
+        }
+        let mut back: crate::tasks::Task = serde_json::from_str(&file).unwrap();
+        assert!(back.runs.iter().all(|run| run.bare() && !run.open()));
+        // Its private file puts all of it back, folded.
+        put_back(&mut back.runs, &written(&task.runs));
+        let folded: Vec<Run> = task.runs.iter().map(|run| Run { fresh: false, ..run.clone() }).collect();
+        assert_eq!(back.runs, folded);
+    }
+
+    #[test]
+    fn another_tasks_private_file_or_a_broken_one_puts_nothing_back() {
+        let task = task(asked("go on"));
+        let bare = vec![task.runs[0].facts()];
+        for bytes in [written(&[Run { at: 6, ..task.runs[0].clone() }]), b"[{".to_vec(), Vec::new()] {
+            let mut runs = bare.clone();
+            put_back(&mut runs, &bytes);
+            assert_eq!(runs, bare);
+        }
+    }
+
+    #[test]
+    fn a_run_is_written_with_its_credentials_hidden_and_a_keys_lines_counted() {
+        let token = format!("ghp_{}", "a1B2".repeat(9));
+        let mut run = asked(&format!("use {token}"));
+        let What::Ask(a) = &mut run.what else { panic!() };
+        let key = "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----";
+        a.given = Some(Exact::new(&format!("before\n{key}\nTOKEN={token}"), GIVEN_MOST));
+        (a.why, a.did) = (Some(token.clone()), Did::Sent { text: token.clone() });
+        let bytes = written(&[run]);
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        assert!(!text.contains(&token) && !text.contains("abc") && text.contains("[hidden]"), "{text}");
+        let back: Vec<Run> = serde_json::from_slice(&bytes).unwrap();
+        let What::Ask(Asked { given: Some(given), .. }) = &back[0].what else { panic!() };
+        assert_eq!((given.hid, given.text.starts_with("before\n")), (3, true));
+        // Written again, still said.
+        assert_eq!(written(&back), bytes);
     }
 }

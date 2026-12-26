@@ -1,6 +1,7 @@
 //! The user's folder: `~/.ottospace`, or `$OTTOSPACE_HOME`. It holds `settings.json` and the
 //! tasks kept between runs. Read at start; a few settings apply again when the file changes (`live`).
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::{fs, io};
@@ -367,6 +368,46 @@ pub fn save_evidence(task: u32, kept: &[ottospace_core::evidence::Proof], gone: 
     Ok(())
 }
 
+/// Where the exact words of what sent a task its messages are kept (`dispatch::written`): `runs` in
+/// the user's folder, private, one `<task>.json` each. Not in the tasks folder, which may be shared:
+/// they quote other tasks. `None`: none is kept.
+fn runs_dir() -> Option<PathBuf> {
+    Some(get().home.as_ref()?.join("runs"))
+}
+
+/// Puts back into `tasks` the words kept in `dir`. A file of none of `numbers` (each task file's in the
+/// tasks folder, read or not) is a deleted task's: removed.
+fn load_runs(dir: &Path, tasks: &mut [Task], numbers: &BTreeSet<u32>) {
+    let files = fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path());
+    for path in files.filter(|path| path.extension().is_some_and(|ext| ext == "json")) {
+        let number = path.file_stem().and_then(|stem| stem.to_str()).and_then(|stem| stem.parse::<u32>().ok());
+        let Some(id) = number else { continue };
+        if !numbers.contains(&id) {
+            let _ = fs::remove_file(&path);
+        } else if let Some(task) = tasks.iter_mut().find(|task| task.id == id) {
+            let bytes = crate::collect::read_plain(&path, 2 << 20).unwrap_or_default();
+            ottospace_core::dispatch::put_back(&mut task.runs, &bytes);
+        }
+    }
+}
+
+/// Writes a task's private words, if its file has others; a dismissed task keeps none.
+fn save_runs(dir: &Path, task: &Task) -> io::Result<()> {
+    let name = format!("{}.json", task.id);
+    if task.dismissed {
+        return removed(fs::remove_file(dir.join(name)));
+    }
+    // None has words here: nothing to write, and nothing to put in place of a file not read.
+    if task.runs.iter().all(ottospace_core::dispatch::Run::bare) {
+        return Ok(());
+    }
+    let text = ottospace_core::dispatch::written(&task.runs);
+    if crate::collect::read_plain(&dir.join(&name), 2 << 20).is_some_and(|kept| kept == text) {
+        return Ok(());
+    }
+    write_mode(dir, &name, &text, Some(0o600))
+}
+
 /// Where pasted images wait for their message: `images` in the user's folder, private, each
 /// `<id>.<kind>` (`tasks::Pasted`), removed once nothing holds it. `None`: no image is kept, so none
 /// is pasted (a test run that named no folder).
@@ -452,14 +493,20 @@ pub fn load_tasks() -> Kept {
         (meta.is_file() && meta.len() < 2 << 20).then(|| fs::read_to_string(path).ok()).flatten()
     };
     let mut kept = Kept::default();
+    let mut numbers = BTreeSet::new();
     for path in files {
         let number = path.file_stem().and_then(|stem| stem.to_str()).and_then(|stem| stem.parse::<u32>().ok());
         kept.highest = kept.highest.max(number.unwrap_or(0));
+        numbers.extend(number);
         let task = read(&path).and_then(|text| serde_json::from_str::<Task>(&text).ok());
         match task.filter(|task| Some(task.id) == number) {
             Some(task) => kept.tasks.push(task),
             None => kept.unread += 1,
         }
+    }
+    // An empty folder says nothing of what was deleted: it may be another one, just named.
+    if let Some(dir) = runs_dir().filter(|_| !numbers.is_empty()) {
+        load_runs(&dir, &mut kept.tasks, &numbers);
     }
     kept
 }
@@ -520,13 +567,16 @@ pub fn remove_stale_drafts() {
     }
 }
 
-/// Writes one task to `<id>.json` in the tasks folder.
+/// Writes one task to `<id>.json` in the tasks folder, and its runs' words to their private file (`save_runs`).
 pub fn save_task(task: &Task) -> io::Result<()> {
     let Some(dir) = tasks_dir() else { return Ok(()) };
+    // Its private words failing keeps none of the task's file back: said after it.
+    let words = runs_dir().map_or(Ok(()), |dir| save_runs(&dir, task));
     // Less of a reference than the session knows: the folder may be shared.
     // Its queued messages' words too: only here (`Task::file_json`).
     let text = serde_json::to_string_pretty(&task.file_json()).map_err(io::Error::other)? + "\n";
-    write_whole(&dir, &format!("{}.json", task.id), &text)
+    write_whole(&dir, &format!("{}.json", task.id), &text)?;
+    words
 }
 
 /// Writes the Repos list's entries, in order, as `repos` in `settings.json`, as the file is now:
@@ -801,5 +851,46 @@ mod tests {
         fs::create_dir_all(real.join("a")).unwrap();
         std::os::unix::fs::symlink(real.join("a"), real.join("l")).unwrap();
         assert_eq!(resolved(&scratch.join("l/new/x")), real.join("a/new/x"));
+    }
+
+    /// A task's words are the user's alone, come back at the next start, and go with it.
+    #[test]
+    fn a_tasks_runs_are_kept_apart_from_its_file_and_go_with_it() {
+        use ottospace_core::dispatch::{self, Handover, Run, What};
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = Scratch::dir(&format!("ottospace-config-runs-{}", std::process::id()));
+        let dir = scratch.join("runs");
+        let mut task: Task =
+            serde_json::from_value(serde_json::json!({ "id": 5, "title": "a", "state": "captured" })).unwrap();
+        save_runs(&dir, &task).unwrap();
+        assert!(!dir.exists(), "none to keep");
+        let said = Some(dispatch::Exact::new("look at login", 100));
+        let handover = Handover { from: "claude".into(), summary: "half done".into(), said, started: None };
+        let what = What::Handover(handover);
+        let run = Run { n: 0, at: 1, to: "codex".into(), before: None, what, fresh: false, fold: None };
+        dispatch::keep(&mut task.runs, run);
+        save_runs(&dir, &task).unwrap();
+        let file = dir.join("5.json");
+        assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        // As its own file has it, then with its words again.
+        let mut read = [task.for_file()];
+        assert!(read[0].runs[0].bare());
+        load_runs(&dir, &mut read, &BTreeSet::from([5]));
+        assert_eq!(read[0].runs, task.runs);
+        // One read without its words writes nothing over them.
+        save_runs(&dir, &task.for_file()).unwrap();
+        assert!(fs::read_to_string(&file).unwrap().contains("login"));
+        // Dismissed, none; taken back, they are written again.
+        let mut gone = task.clone();
+        gone.dismissed = true;
+        save_runs(&dir, &gone).unwrap();
+        save_runs(&dir, &gone).unwrap();
+        assert!(!file.exists());
+        save_runs(&dir, &task).unwrap();
+        // Its file cannot be read: kept. Deleted: removed.
+        load_runs(&dir, &mut [], &BTreeSet::from([5]));
+        assert!(file.exists());
+        load_runs(&dir, &mut [], &BTreeSet::from([6]));
+        assert!(!file.exists());
     }
 }

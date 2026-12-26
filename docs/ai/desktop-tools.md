@@ -277,12 +277,20 @@ come first.
    in the model menu) leaves the same block: `claude → codex`, the checkpoint saved, the next one started.
    The ask's own task keeps the native preamble (it has no transcript for the page to hold).
 
-   **What is kept of a run.** `Task::runs` (`dispatch::Run`), in the task's own file: the words, the
-   reason, what it did and its times, for the last 20 runs; for the last 5, what the dispatcher was given
-   (24,000 bytes at most) and its exact answer (8,000), a line saying what was cut or is gone. What it was
-   given quotes other tasks' titles and the end of the conversation looked at, passes hidden as it was
-   sent (`pass::hide`): it is in the file and on the page alone, never in the state, so no agent, device
-   or client reads it there. Its standing instructions are not kept, and the line says so.
+   **What is kept of a run.** `Task::runs` (`dispatch::Run`), the last 20 a task, in two places. The
+   task's own file, whose folder may be shared, has the facts alone (`Run::facts`): what was done, whose
+   words, the times. The words are in a private file, `<home>/runs/<task>.json` (0600, whatever `tasks`
+   says): what was heard, the reason, what was sent, and for the last 5 what the dispatcher was given
+   (24,000 bytes at most) and its exact answer (8,000), a line saying what was cut or is gone. They quote
+   other tasks' titles and the end of the conversation looked at: passes are hidden as they are sent
+   (`pass::hide`), credential-shaped parts as they are written (`secrets`), and none is in the state,
+   so no agent, device or client reads it there. The file goes when the task is dismissed, or at the next
+   start once its task's file is deleted. Without it (gone, or another machine) the lines stay and say
+   their text is not kept here. The dispatcher's standing instructions are not kept, and the line says so.
+
+   **What is shown is what is sent.** `remote_say_check` writes a message's text, and a new task's title and
+   text, as they are drawn (`transcript::clean`: no escape or control character, hidden and reordering
+   marks written out) before anything shows, keeps or sends them: the block, Ask's card, a device.
 
    **The slip on Ask's card.** In the web build Ask's card is the same slip, drawn by the
    conversation page in its slip mode (`chat_page/ask_slip.rs`, `body.ask`, `drawSlip`; styles in
