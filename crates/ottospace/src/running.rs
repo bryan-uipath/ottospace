@@ -111,6 +111,8 @@ fn hold_in(dir: &Path, me: u32, live: impl Fn(u32) -> bool) -> Result<Option<fs:
         Err(fs::TryLockError::Error(_)) => return Ok(None),
     }
     if let Some(other) = recorded(dir).filter(|&other| other != me && live(other)) {
+        // Unlocked, not only closed: a child forked meanwhile holds the open file until it execs.
+        let _ = lock.unlock();
         return Err(Some(other));
     }
     let _ = lock.set_len(0).and_then(|()| write!(lock, "{me}"));
@@ -199,9 +201,28 @@ mod tests {
     fn a_live_ottospace_of_a_build_before_the_lock_is_refused_too() {
         let dir = folder("legacy");
         claim(&dir, 10, Path::new("/old/ottospace"), |_| false).unwrap();
-        assert_eq!(hold_in(&dir, 20, |pid| pid == 10).err(), Some(Some(10)));
+        // As a parallel test's child does: forked while the lock is held, it has the open file until it execs.
+        let child = std::cell::Cell::new(0);
+        let live = |pid| {
+            // SAFETY: the child only waits for its kill.
+            child.set(unsafe { libc::fork() });
+            while child.get() == 0 {
+                unsafe { libc::pause() };
+            }
+            pid == 10
+        };
+        let refused = hold_in(&dir, 20, live).err();
         // Gone, or its pid now another program's: taken.
-        assert!(hold_in(&dir, 20, |_| false).unwrap().is_some());
+        let taken = hold_in(&dir, 20, |_| false);
+        // Never 0 or -1: `kill` would take those for a group, or every process of the user's.
+        assert!(child.get() > 0, "no child forked");
+        // SAFETY: the child forked above, not reaped yet.
+        unsafe {
+            libc::kill(child.get(), libc::SIGKILL);
+            libc::waitpid(child.get(), std::ptr::null_mut(), 0);
+        }
+        assert_eq!(refused, Some(Some(10)));
+        assert!(taken.is_ok_and(|lock| lock.is_some()), "the refused start left the lock held");
     }
 
     #[test]
