@@ -233,7 +233,7 @@ Design note: `docs/ai/attention/plan.md`.
   in), their folders tallied together; `cargo e2e-apps`' runs on one. macOS runners are scarce: use it to
   repeat one suspect test (`test`). Main's CI lists `cargo e2e`'s flaky tests; it runs `cargo e2e-apps` once, with no retry. Never on pull requests.
 - A change that touches only `docs/`, `site/`, `site-src/`, `.ottospace/`, `README.md`, `AGENTS.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md` or `LICENSE` runs no
-  workflow on the pull request but `pr-title.yml`. Such a pull request has no other checks to wait
+  workflow on the pull request but `pr-title.yml` (`site-src/city-wasm/`: `site-city.yml` too). Such a pull request has no other checks to wait
   for (the merge queue still runs `ci.yml` and `duped.yml`), and after such a push `main-latest`
   trails `main` by docs commits.
 - `ci.yml` and `duped.yml` also run on `merge_group` (the merge queue), with no path filter: the
@@ -249,6 +249,9 @@ Design note: `docs/ai/attention/plan.md`.
   release, zipped (`ottospace-worker-windows`), which a run on `main` publishes as the
   `worker-windows-latest` prerelease's assets (its `publish` job, the only one with a write token).
   Never on pull requests; not in "main is red" yet.
+- `.github/workflows/site-city.yml`, on pull requests and pushes to `main` that change `ottospace-core`,
+  `city_gpu.rs`, `city_text.rs`, `site-src/city-wasm/` or the root `Cargo.toml`, on `ubuntu-latest`: `cargo check` of the
+  home page's code city for wasm. A source `build.rs` starts to copy is added to its `paths`. Not a required check.
 - `.github/workflows/app-windows.yml`, by hand only: `cargo e2e-apps` once, or one test repeated
   (`repeat`, `test`), on a hosted runner, whose image grants bash Accessibility and Screen Recording.
   Prefer it, or `pr-e2e-apps`, to a local run, which takes the keyboard.

@@ -1577,7 +1577,7 @@ impl Workspace {
         // SAFETY: GPUI's own view, on the main thread.
         let seen = crate::ns_view(window).is_none_or(|view| unsafe { ottospace_mac::window::visible(view) });
         // Where each drawn view is, once laid out: put at the core's line after a read, then told.
-        let mut drawn = self.model.shown_panes();
+        let mut drawn = self.model.drawn_panes();
         drawn.extend(self.model.editor_drawn().then_some(DRAFT));
         // Out of sight, no view is still: its moment starts when it is on show again.
         for (id, view) in &mut self.viewers {
@@ -3240,7 +3240,7 @@ impl Workspace {
     /// The viewers for the state: what is drawn of each, never its text. A picture's size, a
     /// markdown file's blocks by kind.
     pub(crate) fn viewers_snapshot(&self) -> serde_json::Value {
-        let mut drawn_panes = self.model.shown_panes();
+        let mut drawn_panes = self.model.drawn_panes();
         drawn_panes.extend(self.model.editor_drawn().then_some(DRAFT));
         let marked = |id: PaneId| {
             std::env::var_os("OTTOSPACE_E2E")?;
@@ -4758,7 +4758,7 @@ fn playing(core: &Viewer) -> bool {
 impl Workspace {
     /// The viewers whose animation may move on: on show, and not under the zoomed-out canvas.
     fn animated_panes(&self) -> Vec<PaneId> {
-        if self.model.zoom.is_some() { Vec::new() } else { self.model.shown_panes() }
+        if self.model.zoom.is_some() { Vec::new() } else { self.model.drawn_panes() }
     }
 
     /// `Effect::DiffAgain`: diff `id` read again, the line at its top held.
@@ -4956,8 +4956,7 @@ impl Workspace {
 
     /// The viewer whose picture is under `at`, in the main window (the one pinches are read in).
     pub(crate) fn picture_at(&self, at: Point<Pixels>) -> Option<PaneId> {
-        let main = self.model.layout.as_ref();
-        let shown = main.map(|tree| tree.leaves()).unwrap_or_default();
+        let shown = self.model.drawn_panes();
         self.viewers.iter().find_map(|(id, view)| {
             let over = matches!(view.body, Body::Picture(_)) && view.area.get().contains(&at);
             (over && shown.contains(id)).then_some(*id)

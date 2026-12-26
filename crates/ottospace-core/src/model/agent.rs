@@ -120,9 +120,9 @@ impl Model {
         effects.push(Effect::WebPaints { pane });
     }
 
-    /// Whether web pane `pane` is on show, or recorded as if it were.
+    /// Whether web pane `pane` is drawn, or recorded as if it were.
     pub fn web_drawn(&self, pane: PaneId) -> bool {
-        self.shown_panes().contains(&pane) || self.recordings.contains_key(&pane)
+        self.drawn_panes().contains(&pane) || self.recordings.contains_key(&pane)
     }
 
     /// Whether web pane `pane`'s page is live (Chromium paints it, it takes input): drawn, or in use

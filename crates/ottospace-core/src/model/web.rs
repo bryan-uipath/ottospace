@@ -407,8 +407,8 @@ impl Model {
         Ok((name != DEFAULT_PROFILE).then_some(name))
     }
 
-    /// `WebOpen`: the page in a pane of the task's workspace: on show, a split beside its
-    /// conversation (as `open_file`'s), the keyboard where it was; else in its tab behind. Checked
+    /// `WebOpen`: the page in a pane of the task's workspace: a tab over its last (`opened_drawn`), else on
+    /// show, a split beside its conversation, the keyboard where it was; else in its tab behind. Checked
     /// again: a rule changed since the shell asked stops it.
     pub(crate) fn web_open(&mut self, task: TaskId, url: String, profile: Option<String>, effects: &mut Vec<Effect>) {
         // The user opens pages with their own keys and clicks: this is an agent's.
@@ -420,9 +420,27 @@ impl Model {
             return;
         }
         let kind = Kind::Web { url, profile };
-        if let Some(id) = self.open_beside_talk(task, kind, effects) {
+        let id = match self.opened_drawn(task) {
+            // `owner_place`: a workspace closing takes none, and one off screen is marked.
+            Some(at) if self.owner_place(task, Some(at)).is_some() => Some(self.open_tab(at, kind, effects)),
+            Some(_) => None,
+            None => self.open_beside_talk(task, kind, effects),
+        };
+        if let Some(id) = id {
             self.agent.opened.insert(id, task);
         }
+    }
+
+    /// The page task `task`'s agent opened that is drawn in its workspace: its next one is a tab there, not one
+    /// more split. Never one with the focus, there or kept for the user's return: they may be typing in it.
+    fn opened_drawn(&self, task: TaskId) -> Option<PaneId> {
+        let theirs = |id: &PaneId| {
+            self.agent.opened.get(id) == Some(&task)
+                && self.focused != Some(*id)
+                && self.tabs.iter().all(|tab| tab.focused != Some(*id))
+        };
+        let tabs = self.space_tabs(&self.task_space(task));
+        tabs.into_iter().flat_map(|at| self.leaves_of(at)).find(theirs)
     }
 
     /// A pane of `kind` a task's agent asked for, in its workspace (`owner_place`), never taking the

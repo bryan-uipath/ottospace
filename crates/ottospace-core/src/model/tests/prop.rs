@@ -3474,6 +3474,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::TalkFaces { open: g.rng.coin() },
     |_| Action::FillDisplay,
+    |_| Action::Zen,
     |_| Action::FillEnded,
     |g| g.displays(),
     |g| {
@@ -7263,6 +7264,7 @@ impl Run {
         let listen_pane = m.listen.on.as_ref().and_then(|on| on.source.pane());
         let transcribe_picker = m.picker.as_ref().is_some_and(|picker| picker.transcribe);
         let filled_before = m.fill_display;
+        let zen_before = m.zen.is_some();
         let (chosen_before, restored_before) = (m.agent.chosen.clone(), m.agent.restored.clone());
         // The level each marked tab's record keeps, by its mark and its pane there; and each empty
         // pane's that waits to be filled from one.
@@ -7712,8 +7714,15 @@ impl Run {
         // Only the user puts the window over the menu bar and the Dock, now or in the run whose
         // layout is restored (a client's restore is refused); anyone's end of it tells the shell.
         let restores = matches!(action, Action::RestoreLayout { .. }) && origin != Origin::Socket;
-        let fills = action == Action::FillDisplay && origin == Origin::User;
+        let fills = matches!(action, Action::FillDisplay | Action::Zen) && origin == Origin::User;
         ensure!(fills || restores || !m.fill_display || filled_before, "{origin:?}'s {action:?} filled the display");
+        // Zen is the user's to start, shows the focused pane of the tab on show, and fills the display.
+        let zens = action == Action::Zen && origin == Origin::User;
+        ensure!(m.zen.is_none() || zen_before || zens, "{origin:?}'s {action:?} started zen");
+        if let Some(zen) = &m.zen {
+            ensure!(m.focused == Some(zen.pane), "zen's pane {} is not the focused {:?}", zen.pane, m.focused);
+            ensure!(m.shown_panes().contains(&zen.pane) && m.fill_display, "zen on a pane or window not on show");
+        }
         // A notice is said to the user: only their dismissal, its time, or (the settings' line they
         // dispatched) an agent that has it takes one off the bar, and only a read of the settings (their
         // line fixed or changed) puts one back. No input: one effect.
@@ -17670,6 +17679,19 @@ fn a_calls_end_takes_back_the_offer_to_undo() {
     assert!(run.m.undo_offer.is_some());
     run.step(Action::AgentExited { task: Subject::Task(2) }.sent_by(Origin::System)).unwrap();
     assert_eq!(run.m.undo_offer, None);
+}
+
+/// A client's refused ask leaves Zen as it is.
+#[test]
+fn seed_577_a_refused_action_leaves_zen_as_it_is() {
+    replay(&[
+        Action::Adopt { kind: Kind::File { path: "/w/app/src/main.rs".into() }, beside: Some(3), seen: None }
+            .sent_by(Origin::System),
+        Action::Zen.sent_by(Origin::User),
+        Action::NewTab.sent_by(Origin::System),
+        Action::ListenOpenPast { name: None }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
 }
 
 #[test]

@@ -28,7 +28,7 @@ pub const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 /// Why a client's open or make is refused: a project's name and path are the user's.
 pub const USERS_ALONE: &str = "only the user opens or makes a project";
 
-/// A project not placed, not in the week's focus and not used for this long is quiet.
+/// A project not placed, not in the week's focus and not changed for this long is quiet.
 pub const QUIET_AFTER_MS: u64 = 30 * crate::sessions::DAY_MS;
 /// The most entries of an unfolded folder listed.
 pub const MAX_FILES: usize = 500;
@@ -71,7 +71,7 @@ pub fn first_note(title: &str) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
-    /// Projects placed, in the week's focus, used lately, or with a priority or a due date.
+    /// Projects placed, in the week's focus, changed lately, or with a priority or a due date.
     Active,
     /// The other projects: folded until opened.
     Quiet,
@@ -222,8 +222,7 @@ pub struct Row {
 
 impl Projects {
     /// The listed projects as the section shows them: those the user placed, in their order;
-    /// then the rest by priority, then by the day due, then the most recently used first (title, then
-    /// path, on a tie).
+    /// then the rest by priority, then by the day due, then by title. Never by use: a click moves no row.
     pub fn ordered(&self) -> Vec<&Project> {
         self.in_order(&self.listed)
     }
@@ -231,11 +230,10 @@ impl Projects {
     fn in_order<'a>(&'a self, listed: &'a [Project]) -> Vec<&'a Project> {
         let placed = self.placed.iter().filter_map(|path| listed.iter().find(|p| &p.path == path));
         let mut rest: Vec<&Project> = listed.iter().filter(|p| !self.placed.contains(&p.path)).collect();
-        let recent = |p: &Project| self.recent(p);
         let first = |p: &Project| (p.front.priority.unwrap_or(u8::MAX), p.front.due.unwrap_or(i64::MAX));
         rest.sort_by(|a, b| {
-            let used = recent(b).cmp(&recent(a));
-            first(a).cmp(&first(b)).then(used).then_with(|| a.title.cmp(&b.title)).then_with(|| a.path.cmp(&b.path))
+            let title = || crate::explorer::natural(&a.title, &b.title);
+            first(a).cmp(&first(b)).then_with(title).then_with(|| a.path.cmp(&b.path))
         });
         placed.chain(rest).collect()
     }
@@ -248,17 +246,22 @@ impl Projects {
     /// The rows under each heading, in the section's order. `focused`: in the week's focus. A
     /// heading with none is left out.
     pub fn groups(&self, now: u64, focused: impl Fn(&Project) -> bool) -> Vec<(Group, Vec<&Project>)> {
-        let lately = |p: &Project| now.saturating_sub(self.recent(p)) < QUIET_AFTER_MS;
-        // One with a priority or a due date is meant to be worked on, used lately or not.
+        // Changed, not opened: a click on a quiet one leaves it where it is.
+        let lately = |p: &Project| now.saturating_sub(p.modified) < QUIET_AFTER_MS;
+        // One with a priority or a due date is meant to be worked on, changed lately or not.
         let set = |p: &Project| p.front.priority.is_some() || p.front.due.is_some();
         let active = |p: &&Project| self.placed.contains(&p.path) || focused(p) || lately(p) || set(p);
         let (active, quiet) = self.ordered().into_iter().partition(active);
+        // Newest first by name, the time it was made (`…-1432.md`, then `…-1432-2.md`): typing in one moves none.
+        let mut ideas: Vec<&Project> = self.ideas.iter().collect();
+        let made = |p: &'_ Project| md_stem(&p.path).unwrap_or(&p.path).to_string();
+        ideas.sort_by(|a, b| crate::explorer::natural(&made(b), &made(a)));
         let groups = [
             (Group::Active, active),
             (Group::Quiet, quiet),
             (Group::Areas, self.in_order(&self.areas)),
             (Group::Resources, self.in_order(&self.resources)),
-            (Group::Ideas, self.in_order(&self.ideas)),
+            (Group::Ideas, ideas),
         ];
         groups.into_iter().filter(|(_, rows): &(_, Vec<_>)| !rows.is_empty()).collect()
     }
@@ -403,6 +406,11 @@ impl Projects {
             let gone = self.placed.iter().position(|p| self.entry(p).is_none()).unwrap_or(self.placed.len() - 1);
             self.placed.remove(gone);
         }
+    }
+
+    /// `path` is no longer placed: back among the rest.
+    pub fn unplace(&mut self, path: &str) {
+        self.placed.retain(|p| p != path);
     }
 
     /// Opened at `now`: the most recent `MAX_USED` are kept.
@@ -584,7 +592,8 @@ impl crate::model::Model {
         let row = |group: Group, p: &Project| {
             let tasks = open.get(p.path.as_str()).map_or(&[][..], Vec::as_slice);
             Row {
-                placed: self.projects.placed.contains(&p.path),
+                // An idea has no place of its own.
+                placed: group != Group::Ideas && self.projects.placed.contains(&p.path),
                 group,
                 file: p.alone(),
                 note: p.note.is_some(),
@@ -756,7 +765,7 @@ impl crate::model::Model {
             To::Folder(path) => {
                 self.open_terminal_at(axis, Some(path), effects);
             }
-            To::File(path) => self.open_file(path, axis, None, false, None, false, effects),
+            To::File(path) => self.open_listed(path, axis, effects),
             To::Gone => effects.push(crate::Effect::Notice { text: "Nothing is there: change it in the note".into() }),
         }
     }
@@ -1016,21 +1025,21 @@ mod tests {
     }
 
     #[test]
-    fn placed_projects_come_first_in_the_users_order_then_the_most_recent() {
+    fn placed_projects_come_first_in_the_users_order_then_the_rest_by_title() {
         let listed =
-            vec![project("/p/a", "A", 10), project("/p/b", "B", 30), project("/p/c", "C", 20), project("/p/d", "D", 5)];
+            vec![project("/p/d", "D", 5), project("/p/b", "b", 30), project("/p/c", "C", 20), project("/p/a", "A", 10)];
         let mut projects = Projects { on: true, listed, ..Projects::default() };
-        assert_eq!(order(&projects), ["/p/b", "/p/c", "/p/a", "/p/d"]);
+        assert_eq!(order(&projects), ["/p/a", "/p/b", "/p/c", "/p/d"]);
         // Placed, an old one leads; one placed that is gone is skipped.
         projects.placed = vec!["/p/d".into(), "/p/gone".into(), "/p/a".into()];
         assert_eq!(order(&projects), ["/p/d", "/p/a", "/p/b", "/p/c"]);
     }
 
     #[test]
-    fn opening_one_counts_as_use_and_a_drop_places_it() {
+    fn opening_one_moves_no_row_and_a_drop_places_it() {
         let listed = vec![project("/p/a", "A", 10), project("/p/b", "B", 30), project("/p/c", "C", 20)];
         let mut projects = Projects { on: true, listed, ..Projects::default() };
-        projects.use_at("/p/a", 40);
+        projects.use_at("/p/c", 40);
         assert_eq!(order(&projects), ["/p/a", "/p/b", "/p/c"]);
         // Only among the placed, or just after them.
         assert_eq!(projects.places("/p/c"), Some((0, 0)));
@@ -1044,6 +1053,17 @@ mod tests {
         projects.place("/p/a", 1);
         assert_eq!(projects.placed, ["/p/b", "/p/gone", "/p/a", "/p/c"]);
         assert_eq!(projects.places("/p/none"), None);
+        projects.unplace("/p/a");
+        assert_eq!((order(&projects), projects.placed.len()), (vec!["/p/b", "/p/c", "/p/a"], 3));
+    }
+
+    #[test]
+    fn ideas_are_newest_first_by_when_they_were_made() {
+        let idea = |name: &str, modified| project(&format!("/n/raw/ideas/2026-12-{name}.md"), "Same", modified);
+        let ideas = vec![idea("24-1432", 9), idea("24-1432-10", 1), idea("24-1432-2", 5), idea("25-0800", 1)];
+        let projects = Projects { on: true, ideas: ideas.clone(), ..Projects::default() };
+        let listed: Vec<&Project> = projects.groups(0, |_| false).remove(0).1;
+        assert_eq!(listed, [&ideas[3], &ideas[1], &ideas[2], &ideas[0]]);
     }
 
     #[test]
@@ -1181,8 +1201,8 @@ mod tests {
         let folded = vec![
             head(Group::Active),
             row("projects/placed"),
-            row("projects/new"),
             row("projects/focused"),
+            row("projects/new"),
             head(Group::Quiet),
             head(Group::Areas),
             row("areas/ci.md"),
@@ -1271,7 +1291,7 @@ mod tests {
         m.list = Some(4);
         let row = m.list_row();
         let mut read = m.projects.listed.clone();
-        read[1].modified = 3 * QUIET_AFTER_MS;
+        (read[1].modified, read[1].title) = (3 * QUIET_AFTER_MS, "Aardvark".into());
         m.update(
             Action::SetProjects { on: true, listed: read.clone(), areas: Vec::new(), ideas: None }
                 .sent_by(Origin::System),
@@ -1493,6 +1513,48 @@ mod tests {
     }
 
     #[test]
+    fn a_projects_files_open_as_tabs_of_one_pane() {
+        use crate::model::{Action, Kind, Model, Origin};
+        use crate::{Axis, Section};
+        let top = "/n/projects/atlas";
+        let mut m = Model::default();
+        let (listed, areas) = (vec![project(top, "Atlas", 1)], vec![]);
+        m.update(Action::SetProjects { on: true, listed, areas, ideas: None }.sent_by(Origin::System));
+        m.update(Action::ToggleSection { section: Section::Projects });
+        m.update(Action::ProjectUnfold { path: top.into() });
+        let holds = ["a.md", "b.md", "c.md"].map(|name| File { name: name.into(), folder: false }).to_vec();
+        let files = BTreeMap::from([(top.to_string(), holds)]);
+        m.update(Action::SetNotesFiles { resources: vec![], files }.sent_by(Origin::System));
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        let terminal = m.focused.unwrap();
+        let open = |m: &mut Model, name: &str, axis| {
+            m.update(Action::ProjectOpen { path: format!("{top}/{name}"), axis });
+            m.focused.unwrap()
+        };
+        let drawn = |m: &Model| m.layout.as_ref().unwrap().leaves().len();
+        let a = open(&mut m, "a.md", Axis::Right);
+        assert_eq!(drawn(&m), 2, "the first splits");
+        let b = open(&mut m, "b.md", Axis::Right);
+        assert_eq!((drawn(&m), m.shown_of(a)), (2, b), "the next is a tab of its pane");
+        // From another pane, it still goes where files show; one open already is gone to, not opened again.
+        m.update(Action::Focus { pane: terminal });
+        let c = open(&mut m, "c.md", Axis::Right);
+        assert_eq!((drawn(&m), m.shown_of(a)), (2, c));
+        assert_eq!((open(&mut m, "a.md", Axis::Right), m.shown_of(c), m.panes.len()), (a, a, 4));
+        // The one focused already: the list gives the keyboard up.
+        m.update(Action::ToggleSection { section: Section::Projects });
+        m.list = Some(1);
+        assert_eq!((open(&mut m, "a.md", Axis::Right), m.list, m.sidebar()), (a, None, None));
+        // Below is a split of its own.
+        open(&mut m, "b.md", Axis::Down);
+        assert_eq!(drawn(&m), 3);
+        // An empty pane the user made is filled.
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
+        let empty = m.focused.unwrap();
+        assert_eq!((open(&mut m, "c.md", Axis::Right), drawn(&m)), (empty, 4));
+    }
+
+    #[test]
     fn a_tasks_agent_is_told_where_its_projects_note_is_and_works_there_with_no_repository() {
         use crate::model::{Action, Effect, Model, Origin};
         use crate::talk::Subject;
@@ -1603,7 +1665,7 @@ mod tests {
         assert!(!due(false, false, None, 0));
     }
 
-    /// A priority, then a due date, comes before what was used lately; both keep a project active. What the user
+    /// A priority, then a due date, comes before the title; both keep a project active. What the user
     /// placed is first still.
     #[test]
     fn a_priority_then_a_due_date_orders_projects_and_keeps_them_active() {

@@ -228,6 +228,7 @@ mod words;
 mod workbook;
 mod workers;
 mod worktree;
+mod zen;
 mod zoom;
 use control::{Call, MouseAction, PaneKind, Request};
 use terminal::Terminal;
@@ -676,6 +677,7 @@ impl AssetSource for Assets {
             "icons/pen.svg" => Some(include_bytes!("../assets/icons/pen.svg")),
             "icons/workbook.svg" => Some(include_bytes!("../assets/icons/workbook.svg")),
             "icons/tasks.svg" => Some(include_bytes!("../assets/icons/tasks.svg")),
+            "icons/branch-new.svg" => Some(include_bytes!("../assets/icons/branch-new.svg")),
             "icons/repos.svg" => Some(include_bytes!("../assets/icons/repos.svg")),
             "icons/pull-request.svg" => Some(include_bytes!("../assets/icons/pull-request.svg")),
             "icons/city-follow.svg" => Some(include_bytes!("../assets/icons/city-follow.svg")),
@@ -1078,6 +1080,7 @@ actions!(
         FocusPrev,
         ZoomWindow,
         FillDisplay,
+        Zen,
         NewTab,
         NextTab,
         PrevTab,
@@ -1170,6 +1173,7 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-ctrl-j", SwapDown, None),
         // The Mac's Enter Full Screen key, free: native full screen is off (`zoom_instead_of_fullscreen`).
         KeyBinding::new("cmd-ctrl-f", FillDisplay, None),
+        KeyBinding::new("cmd-shift-enter", Zen, None),
         // Every tab at once, and back in (`zoom_out`): ⌘⇧\, which GPUI reads as the shifted `|`.
         KeyBinding::new("cmd-|", zoom::ZoomToggle, None),
         // Zoomed out: the canvas nearer, farther, every tile (`zoom::canvas_key`).
@@ -1316,6 +1320,8 @@ struct Workspace {
     divider: Option<divider::Hold>,
     /// Where the button went down on a Workspaces row or a top-row space: a drag starts past a few points.
     reorder_from: Option<gpui::Point<Pixels>>,
+    /// A press on the top row's spaces never moves the window, as last drawn (`hold_bar`).
+    title_held: Cell<bool>,
     /// The room the item a reorder drag carries took, as last drawn (a space's width, a row's
     /// height and gap): its row or list keeps it while it is not drawn.
     reorder_room: f32,
@@ -1583,6 +1589,8 @@ struct Workspace {
     pr_note: Option<&'static str>,
     /// Frames a checkout dot's pulse asked for (the state's `counts.repo_pulse_frames`, test runs).
     repo_pulse_frames: Cell<u64>,
+    /// A read of the checkouts' `HEAD` logs is running (`read_heads`).
+    heads_reading: bool,
     /// Frames a working space's mark on the top row asked for (`counts.space_pulse_frames`, test runs).
     space_pulse_frames: Cell<u64>,
     /// A redraw for the breath is asked for and not yet done.
@@ -2183,8 +2191,8 @@ impl Workspace {
                             cx.notify();
                         }
                         this.sync_agents(window, cx);
-                        // A card's time, a look each `notice::BAR_MS`.
-                        if ticks.every(15, 0) {
+                        // A card's time, a look each `notice::BAR_MS`, and as one or the pointer comes or goes.
+                        if std::mem::take(&mut this.toast.look_now) || ticks.every(15, 0) {
                             this.run_notice_clocks(window, cx);
                         }
                         // A notice that went, or one that came with no frame asked for.
@@ -2263,8 +2271,6 @@ impl Workspace {
             unsafe { ottospace_mac::window::zoom_instead_of_fullscreen(appkit.ns_view.as_ptr()) };
             // SAFETY: GPUI's own view, on the main thread.
             zoom_asks = unsafe { ottospace_mac::window::zoom_asks(appkit.ns_view.as_ptr()) };
-            // A press on the top row's spaces is theirs (a click, a drag along the row), never the window's move.
-            unsafe { ottospace_mac::window::titlebar_holds(appkit.ns_view.as_ptr()) };
             // A held wheel's drag reaches the view: it pans the code city.
             unsafe { ottospace_mac::window::other_drags(appkit.ns_view.as_ptr()) };
         }
@@ -2408,6 +2414,7 @@ impl Workspace {
             drop_at: None,
             divider: None,
             reorder_from: None,
+            title_held: Cell::default(),
             reorder_room: 0.,
             held: false,
             abandoned: None,
@@ -2532,6 +2539,7 @@ impl Workspace {
             changes: changes::Reader::new(),
             pr_note: None,
             repo_pulse_frames: Cell::default(),
+            heads_reading: false,
             space_pulse_frames: Cell::default(),
             breath_due: Cell::default(),
             status_git: status_bar::Reader::new(),
@@ -4012,7 +4020,7 @@ impl Workspace {
         let (ms, instant) = (loop_ms(), Instant::now());
         let wall = |at: u64| ms + at.saturating_sub(now);
         let soon = |at: Instant| ms + at.saturating_duration_since(instant).as_millis() as u64;
-        // A save only while one is written; a card's bar only while its time runs.
+        // A save only while one is written; a card's time only while it runs.
         let layout = self.kept_layout.next_write();
         let keys = self.kept_keys.due.filter(|_| self.kept_keys.writing);
         let instants = [layout, keys, self.toast.next_look(), self.unsaved_texts.due, self.task_store.due];
@@ -6419,7 +6427,7 @@ impl Workspace {
             [frame.origin.x.into(), frame.origin.y.into(), frame.size.width.into(), frame.size.height.into()];
         // Only panes of the tab on show are drawn; a background pane's last bounds are stale, and
         // so are all while zoomed out (`zoom_out`).
-        let drawn = if self.model.zoom.is_some() { Vec::new() } else { self.model.shown_panes() };
+        let drawn = if self.model.zoom.is_some() { Vec::new() } else { self.model.drawn_panes() };
         let drawn_rects = |cells: &HashMap<PaneId, Rc<Cell<Bounds<Pixels>>>>| -> BTreeMap<PaneId, [f32; 4]> {
             cells
                 .iter()
@@ -6802,6 +6810,7 @@ impl Workspace {
                 "editor_frames": self.editor_frames.get(),
                 // Frames the toast asked for as it came or went: none under Reduce Motion.
                 "toast_frames": self.toast.frames,
+                "toast_bar_frames": self.toast.bar_frames(),
                 // Frames drawn while the calendar band's loading bar slides: none once a read lands.
                 "band_frames": self.timeline.band_frames.get(),
                 // Frames that drew the Calendar section's day: none at rest, its now line moves on the minute.
@@ -6890,6 +6899,8 @@ impl Workspace {
                     "attached-off:0",
                     "attached-off:1",
                     "attached-off:2",
+                    "place-tab:new",
+                    "place-tab:existing",
                 ];
                 let ids = ids.into_iter().map(str::to_string);
                 let mut drawn = ids.filter_map(|id| Some((id.clone(), rect(self.controls.bounds(&id)?)))).collect::<BTreeMap<_, _>>();
@@ -7009,6 +7020,10 @@ impl Workspace {
             // Test runs only: each scroll area laid out (not a terminal), also one that fits, and which of its edges
             // fade (`top`, `bottom`; the tab row's `left`, `right`). Null outside a test run.
             "overflow": std::env::var_os("OTTOSPACE_E2E").map(|_| self.bars.overflow()),
+            // Test runs only: the parts of the title bar AppKit moves the window by. Null outside a test run.
+            "drag_region": std::env::var_os("OTTOSPACE_E2E")
+                // SAFETY: GPUI's own view, on the main thread.
+                .and_then(|_| ns_view(window).and_then(|view| unsafe { ottospace_mac::window::drag_region(view) })),
             // The capture key, and what was drawn of the draft or the brief.
             "capture": self.capture_snapshot(),
             // The bug button (`icon`), the report being made (`report`: its marks with their
@@ -7123,7 +7138,7 @@ impl Workspace {
         if let Some(Effect::Opened(id)) = opened {
             // A pane in a background tab is not drawn, so the layout sync never parks its
             // window. Move it off screen now; it is sized when its tab is first shown.
-            let drawn = self.model.shown_panes().contains(id);
+            let drawn = self.model.drawn_panes().contains(id);
             hosted.ax_moves = self.ax_modes.moves.get(&pid).copied();
             if !drawn {
                 let spot = display::parking_spot(window.scale_factor() as f64);
@@ -7431,7 +7446,7 @@ impl Workspace {
                 }
             }
         }
-        let drawn = self.model.shown_panes();
+        let drawn = self.model.drawn_panes();
         // The id read when it was first seen: read again later it may fail, and it is never seen again.
         for (id, ax_window) in fresh {
             let pid = ax_window.pid();
@@ -7500,7 +7515,7 @@ impl Workspace {
     fn sync_layout(&mut self, window: &Window, cx: &App, check: bool) -> Vec<(PaneId, [f32; 2], [f32; 2], [f32; 2])> {
         let mut measured = Vec::new();
         // Only panes of the tabs on show are drawn; a background pane's bounds are stale.
-        let drawn = self.model.shown_panes();
+        let drawn = self.model.drawn_panes();
         let scale = window.scale_factor() as f64;
         // Only on a check, with windows hosted: it asks each display's mode, and this runs every frame.
         let spot = (check && !self.hosted.is_empty()).then(|| display::parking_spot(scale));
@@ -8339,7 +8354,7 @@ impl Workspace {
             return;
         }
         // Only a pane on show: a hidden tab's keeps the bounds it was last drawn at.
-        let shown = self.model.layout.as_ref().map(Node::leaves).unwrap_or_default();
+        let shown = self.model.drawn_panes();
         let under = |id: &&PaneId| self.cells.get(id).is_some_and(|c| c.get().contains(&event.position));
         let over = shown.iter().find(under).copied();
         let Some((id, at)) = over.and_then(|id| Some((id, self.cell_under(id, event.position)?))) else { return };
@@ -8353,7 +8368,7 @@ impl Workspace {
 
     /// With ⌘ held (`cmd`), the shown terminal cell at `position` if a link is on it: drawn underlined.
     fn link_hover_at(&mut self, position: gpui::Point<Pixels>, cmd: bool, cx: &mut Context<Self>) {
-        let on = cmd.then(|| self.model.layout.as_ref().map(Node::leaves).unwrap_or_default()).and_then(|shown| {
+        let on = cmd.then(|| self.model.drawn_panes()).and_then(|shown| {
             let under = |id: &&PaneId| self.cells.get(id).is_some_and(|c| c.get().contains(&position));
             shown.iter().find(under).and_then(|id| Some((*id, self.cell_under(*id, position)?)))
         });
@@ -8410,7 +8425,7 @@ impl Workspace {
 
     /// The drawn pane under `at`, other than the dragged one, and the zone of it `at` is in.
     fn drop_zone(&self, source: PaneId, at: gpui::Point<Pixels>) -> Option<(PaneId, Zone)> {
-        let drawn = self.model.layout.as_ref().map(Node::leaves).unwrap_or_default();
+        let drawn = self.model.drawn_panes();
         let under = |id: &PaneId| Some((*id, self.frames.get(id)?.get())).filter(|(_, b)| b.contains(&at));
         let (id, bounds) = drawn.iter().filter(|id| **id != source).find_map(under)?;
         let local = at - bounds.origin;
@@ -9485,18 +9500,32 @@ impl Workspace {
     }
 
     /// While the Repos section is open: each checkout's `HEAD` log, by one stat, so a commit pulses its dot.
+    /// Off the main thread (a busy disk held it 1.1 s), one read at a time.
     fn read_heads(&mut self, cx: &mut Context<Self>) {
-        if self.model.sidebar() != Some(Section::Repos) {
+        if self.model.sidebar() != Some(Section::Repos) || self.heads_reading {
             return;
         }
-        let checkouts = self.model.repos.iter().flat_map(Repo::checkouts);
-        let heads = checkouts.filter_map(|c| Some((c.path.clone(), repos::head_log(Path::new(&c.path))?))).collect();
-        let pulses = self.model.head_pulses();
-        // Not `dispatch`, which draws again: only a new pulse does, once a second at most.
-        self.model.update(Action::SetHeads { heads, at: now_ms(), calm: dial::calm() }.sent_by(Origin::System));
-        if self.model.head_pulses() != pulses {
-            cx.notify();
-        }
+        self.heads_reading = true;
+        let begun = self.model.heads_forgotten();
+        let paths: Vec<String> = self.model.repos.iter().flat_map(Repo::checkouts).map(|c| c.path.clone()).collect();
+        let read = cx.background_executor().spawn(async move { repos::head_logs(paths) });
+        cx.spawn(async move |this, cx| {
+            let heads = read.await;
+            let _ = this.update(cx, |this, cx| {
+                this.heads_reading = false;
+                // Repos closed or a checkout removed meanwhile: these lengths are too old.
+                if this.model.heads_forgotten() != begun {
+                    return;
+                }
+                let pulses = this.model.head_pulses();
+                // Not `dispatch`, which draws again: only a new pulse does, once a second at most.
+                this.model.update(Action::SetHeads { heads, at: now_ms(), calm: dial::calm() }.sent_by(Origin::System));
+                if this.model.head_pulses() != pulses {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// The user's + on a repository's name: the field for a new worktree's branch, with the
@@ -9744,7 +9773,7 @@ impl Workspace {
     /// Only the drawn panes' are read again; others keep their last, so a tab comes back titled.
     fn read_titles(&mut self, cx: &mut Context<Self>) {
         let home = std::env::var("HOME").ok();
-        let drawn = self.model.shown_panes();
+        let drawn = self.model.drawn_panes();
         let titles: HashMap<PaneId, String> = self
             .terminals
             .iter()
@@ -10948,13 +10977,17 @@ impl Workspace {
             ),
             _ => None,
         };
+        // Zen's one row: its way out, and room for the window's lights.
+        let zen = self.zen_header(id);
+        let leave = zen.then(|| self.zen_button(cx));
         // The header is the pane's handle: a drag of it carries the pane to a drop zone or a tab.
         let header = div()
             .id(("header", id))
             .on_drag(DraggedPane(id), pane_drag(cx.weak_entity(), id, label))
             .flex_none()
-            .h(px(titlebar::header(bar, PANE_HEADER)))
+            .h(px(if zen { TOP_BAR } else { titlebar::header(bar, PANE_HEADER) }))
             .px_2()
+            .when(zen, |d| d.pl(px(TRAFFIC_LIGHTS)))
             .flex()
             .items_center()
             .justify_between()
@@ -11032,6 +11065,7 @@ impl Workspace {
                     .children(self.design_header(id, cx))
                     // ⋯: keep this pane as a slot, or edit the slot it is.
                     .children(self.slot_dots(id, cx))
+                    .children(leave)
                     .child(
                         div()
                             .id(("close", id))
@@ -11847,7 +11881,8 @@ impl Workspace {
         let lights = (TRAFFIC_LIGHTS - left).max(0.);
         // The row sits below the selected space: a shadow at its foot, which only that space covers.
         let below = inner_shade(false, 7.).left(px(lights));
-        let held = !header || header_typed || header_reopens;
+        // The header's title moves the window, unless its click reopens the conversation or a name is typed.
+        self.title_held.set(!header || header_typed || header_reopens);
         let row = div()
             .h(px(TOP_BAR))
             .flex_none()
@@ -11880,28 +11915,11 @@ impl Workspace {
                     // Centred: stretched, the 24-point ‹ sat at the row's top.
                     .items_center()
                     .overflow_hidden()
-                    // In the title bar's held room: a press held on ‹ never moves the window.
                     .child(back)
                     .child(forward)
                     .children(spaces)
                     // The carried space's room, at the end: a release where the row was still drops.
                     .when(carried.is_some(), |d| d.child(div().flex_none().w(px(self.reorder_room))))
-                    // The window is not moved from here: a press on a space is the space's. The
-                    // header's title moves it, unless its click reopens the conversation or a name is typed.
-                    .child(
-                        canvas(
-                            move |b, _, _| {
-                                let (o, s) = (b.origin, b.size);
-                                let rect = [o.x, o.y, s.width, s.height].map(|v| f64::from(f32::from(v)));
-                                ottospace_mac::window::set_held_titlebar(if held { rect } else { [0.; 4] });
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full(),
-                    )
                     .on_drop(cx.listener(|this, dragged: &reorder::DraggedItem, window, cx| match dragged.item {
                         ReorderItem::Space { .. } => this.reorder_released(dragged, window, cx),
                         ReorderItem::Repo { .. } | ReorderItem::Project { .. } => this.reorder_cancel(window, cx),
@@ -11977,6 +11995,28 @@ impl Workspace {
             .or_else(|| self.merged_marker("top-pr", checkout, cx))
             .map(|(marker, _)| marker.flex_none().mr_1().into_any_element());
         (parts, pr)
+    }
+
+    /// A press on a control in the title bar never moves the window. Laid out last: where each is, the
+    /// ones over the row too (a menu, the bug report's), is known.
+    fn hold_bar(&self) -> impl IntoElement + use<> {
+        let (controls, chip_line) = (self.controls.clone(), self.chip_line.clone());
+        let (title, bug) = (self.title_held.get(), self.model.bug.is_some());
+        let hold = move |_, window: &mut Window, _: &mut App| {
+            let drawn = controls.drawn_with("").into_iter().filter(|(id, _)| title || !id.starts_with("space:"));
+            let drawn = drawn.map(|(_, b)| b).chain(chip_line.get()).filter(|b| b.top() < px(TOP_BAR));
+            // Two points round each: its border, and the gap to the next button.
+            let mut rects: Vec<_> = drawn.map(|b| rect(b.dilate(px(2.))).map(f64::from)).collect();
+            // A bug report's box is drawn from anywhere.
+            if bug {
+                rects = vec![[0., 0., f32::from(window.viewport_size().width).into(), TOP_BAR.into()]];
+            }
+            if let Some(view) = ns_view(window) {
+                // SAFETY: GPUI's own view, on the main thread.
+                unsafe { ottospace_mac::window::hold_titlebar(view, &rects) };
+            }
+        };
+        canvas(hold, |_, _, _, _| {}).absolute().size_0()
     }
 
     /// Comment, then new tab and split buttons: a new empty tab, or the picker for that split. Then Fill the
@@ -13204,6 +13244,16 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &FillDisplay, window, cx| {
                 this.dispatch(Action::FillDisplay, this.input, window, cx);
             }))
+            // A box that is open has the key: the new-task box files for later (`compose_key`).
+            .on_action(cx.listener(|this, _: &Zen, window, cx| {
+                if this.model.compose_keys() || this.model.bug.is_some() {
+                    return cx.propagate();
+                }
+                // Held down, it neither flickers nor starts zen once the box closed.
+                if !ottospace_mac::window::key_repeating() {
+                    this.dispatch(Action::Zen, this.input, window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &Quit, window, cx| {
                 this.ask_quit(window, cx);
             }))
@@ -13364,7 +13414,7 @@ impl Render for Workspace {
         let web_start = Instant::now();
         // A web pane closed: its page closes too; one not on show is hidden, unless a task records or
         // uses it (it paints on, off screen); the one with the keyboard, in the window that has it, is focused.
-        let shown = self.model.shown_panes();
+        let shown = self.model.drawn_panes();
         let keyboard = self.model.keyboard_web().filter(|_| window.is_window_active());
         let webs = self.model.panes.iter().filter_map(|p| match &p.kind {
             Kind::Web { url, profile } => {
@@ -13524,6 +13574,10 @@ impl Render for Workspace {
         });
         // Zoomed out at rest the tiles cover the panes area: the tab under them is not drawn.
         let (zoom, covered) = self.render_zoom(window, cx);
+        // Zen draws its one pane in the tab's place.
+        let zen = self.render_zen(cx);
+        let zoned = zen.is_none();
+        let covered = covered || !zoned;
         // The tab on show: the live tree.
         let panes = Instant::now();
         let slide = self.pane_edge(covered, window);
@@ -13646,86 +13700,90 @@ impl Render for Workspace {
                     .min_h_0()
                     .overflow_hidden()
                     .flex()
-                    // Left: the traffic lights' strip over the rail and the section list. While an
-                    // app has the keyboard, ottospace's own chrome fades.
-                    .child(
-                        div()
-                            .h_full()
-                            .flex_none()
-                            .flex()
-                            .flex_col()
-                            .when(self.model.live.is_some(), |d| d.opacity(0.5))
-                            .child(self.render_lights(cx))
-                            .child(div().flex_1().min_h_0().flex().child(self.render_rail(cx))),
-                    )
-                    // The top row of spaces from the section list over the drawer; under it the
-                    // selected space's tabs over the workspace, and the drawer beside them.
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .flex()
-                            .flex_col()
-                            .child(self.render_spaces(left, room, (reserve, whole), cx))
+                    .children(zen)
+                    .when(zoned, |d| {
+                        d
+                            // Left: the traffic lights' strip over the rail and the section list. While an
+                            // app has the keyboard, ottospace's own chrome fades.
+                            .child(
+                                div()
+                                    .h_full()
+                                    .flex_none()
+                                    .flex()
+                                    .flex_col()
+                                    .when(self.model.live.is_some(), |d| d.opacity(0.5))
+                                    .child(self.render_lights(cx))
+                                    .child(div().flex_1().min_h_0().flex().child(self.render_rail(cx))),
+                            )
+                            // The top row of spaces from the section list over the drawer; under it the
+                            // selected space's tabs over the workspace, and the drawer beside them.
                             .child(
                                 div()
                                     .flex_1()
-                                    .min_h_0()
+                                    .min_w_0()
+                                    .h_full()
                                     .flex()
-                                    .children(docked)
+                                    .flex_col()
+                                    .child(self.render_spaces(left, room, (reserve, whole), cx))
                                     .child(
                                         div()
                                             .flex_1()
-                                            .min_w_0()
-                                            .h_full()
+                                            .min_h_0()
                                             .flex()
-                                            .flex_col()
-                                            .children(self.render_space_tabs(cx))
+                                            .children(docked)
                                             .child(
                                                 div()
                                                     .flex_1()
-                                                    // Let the canvas shrink below its content, so a wide
-                                                    // image cannot push it past the window; it scales down.
                                                     .min_w_0()
-                                                    .min_h_0()
-                                                    .w_full()
+                                                    .h_full()
                                                     .flex()
-                                                    .relative()
-                                                    .overflow_hidden()
-                                                    .children(home)
-                                                    .children(behind)
-                                                    .children(tree)
-                                                    .children(slide)
-                                                    .child(self.zoom_area())
-                                                    .children(zoom),
-                                            ),
-                                    )
-                                    // The drawer (the draft being collected, a conversation, or a brief).
-                                    .child(right),
-                            ),
-                    )
-                    // The side zones sit above the workspace: each casts a soft shadow onto it.
-                    // Drawn last, so it lies over the panes. A live app's window is above it all.
-                    .child(zone_shadow(left + self.docked().unwrap_or(0.), true))
-                    .child(zone_shadow(right_width, false))
-                    // The overlays, over the panes and their shadows.
-                    .children(bar_over)
-                    .children(drawer_over)
+                                                    .flex_col()
+                                                    .children(self.render_space_tabs(cx))
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            // Let the canvas shrink below its content, so a wide
+                                                            // image cannot push it past the window; it scales down.
+                                                            .min_w_0()
+                                                            .min_h_0()
+                                                            .w_full()
+                                                            .flex()
+                                                            .relative()
+                                                            .overflow_hidden()
+                                                            .children(home)
+                                                            .children(behind)
+                                                            .children(tree)
+                                                            .children(slide)
+                                                            .child(self.zoom_area())
+                                                            .children(zoom),
+                                                    ),
+                                            )
+                                            // The drawer (the draft being collected, a conversation, or a brief).
+                                            .child(right),
+                                    ),
+                            )
+                            // The side zones sit above the workspace: each casts a soft shadow onto it.
+                            // Drawn last, so it lies over the panes. A live app's window is above it all.
+                            .child(zone_shadow(left + self.docked().unwrap_or(0.), true))
+                            .child(zone_shadow(right_width, false))
+                            // The overlays, over the panes and their shadows.
+                            .children(bar_over)
+                            .children(drawer_over)
+                    })
                     // The centred new-task box over the dimmed panes, or its ghost leaving.
                     .children(fly)
                     // Highest, the title strip: its shadow falls on all three zones.
                     .child(title_shadow()),
             )
             // The meeting timeline, directly above the status bar.
-            .children(self.render_timeline(cx))
-            .child(self.render_status(window, cx))
+            .children(zoned.then(|| self.render_timeline(cx)).flatten())
+            .children(zoned.then(|| self.render_status(window, cx)))
             // Only over a parked, drawn pane: a live window sits above ottospace and would cover it.
             .children(
                 self.ax_overlay
                     .as_ref()
                     .filter(|o| self.model.ax_overlay && self.model.live != Some(o.pane))
-                    .filter(|o| self.model.shown_panes().contains(&o.pane))
+                    .filter(|o| self.model.drawn_panes().contains(&o.pane))
                     .map(ax_debug::Overlay::render),
             )
             .children(self.render_inspector_outline())
@@ -13759,6 +13817,7 @@ impl Render for Workspace {
             .children(self.render_curtain_lift())
             .children(self.gallery.map(ui::gallery::view))
             .children(seal)
+            .child(self.hold_bar())
             .child(frame_probe(frame.clone(), self.typing_log.clone(), self.renders, self.seq));
         frame.built.set(Instant::now());
         root

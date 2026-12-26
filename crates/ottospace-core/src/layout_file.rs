@@ -603,7 +603,7 @@ impl Model {
         let agents_folded =
             self.agents_folded.iter().filter(|name| folded_name(name)).take(MAX_FOLDED).cloned().collect();
         let home = *self.space() == Owner::Home;
-        let (fill, extra) = (self.fill_display, Extra::new());
+        let (fill, extra) = (self.layout_fill(), Extra::new());
         // A camera moved from its fitted view, of a folder that is a path.
         let cameras = (self.cameras.views.iter())
             .filter(|(folder, view)| folded_path(folder) && **view != crate::scene::View::default())

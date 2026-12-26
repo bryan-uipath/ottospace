@@ -281,6 +281,21 @@ impl Model {
         effects.push(Effect::ViewFile { pane: id });
     }
 
+    /// A file clicked in Projects: its viewer in the tab on show, gone to; else a tab in the focused pane if
+    /// that shows a file, or in the first that does (`tab_target`); else a split. In an empty focused pane, it
+    /// fills it. Below (⇧) is always a split.
+    pub(crate) fn open_listed(&mut self, path: String, axis: Axis, effects: &mut Vec<Effect>) {
+        // The file takes the keyboard, also one focused already.
+        self.close_overlay_sidebar();
+        let empty = self.focused.and_then(|id| self.pane(id)).is_some_and(|pane| pane.kind == Kind::Empty);
+        let tab = axis == Axis::Right && !empty;
+        if let Some(id) = self.focused.filter(|_| tab).and_then(|from| self.viewer_of(&path, from)) {
+            return self.focus(id, effects);
+        }
+        let beside = self.focused.filter(|id| self.is_file_pane(*id));
+        self.open_file(path, axis, beside, false, None, tab, effects);
+    }
+
     /// `RoutineView`: the routine `name`'s viewer in the focused pane's tab, on the tab asked; else
     /// one opened beside, as a file's. A routine not listed, or a path not sound: nothing.
     pub(super) fn routine_view(&mut self, name: &str, notes: String, memory: bool, effects: &mut Vec<Effect>) {
