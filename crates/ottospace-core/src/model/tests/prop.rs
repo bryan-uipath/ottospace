@@ -4028,7 +4028,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::DictateKey { down: g.rng.coin(), id: g.name(DICTATE_IDS), at: g.time(), shift: g.rng.coin() },
     |g| Action::DictateToggle { id: g.name(DICTATE_IDS), at: g.time() },
-    |g| Action::SayToggle { id: g.name(DICTATE_IDS), at: g.time() },
+    |g| Action::SayToggle { id: g.name(DICTATE_IDS), at: g.time(), unseen: g.rng.coin() },
     |_| Action::DictateCancel,
     |g| Action::DictateHeard { id: g.dictate_id(), settled: g.text(), volatile: g.text() },
     |g| {
@@ -12258,7 +12258,7 @@ fn an_asks_filed_task_leaves_the_users_box() {
     replay(&[
         Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
         Action::AskBarSubmit { text: "tile slack and zoom".into() }.sent_by(Origin::User),
-        Action::SayToggle { id: "x".into(), at: 0 }.sent_by(Origin::User),
+        Action::SayToggle { id: "x".into(), at: 0, unseen: false }.sent_by(Origin::User),
         Action::SpaceOpen { space: Owner::Task { id: 1 } }.sent_by(Origin::User),
         Action::AskTaskFiled { ask: 1, task: 1 }.sent_by(Origin::System),
     ])
@@ -17241,7 +17241,7 @@ fn a_users_pr_click_may_open_a_web_pane() {
 fn seed_791_a_routed_failure_is_told() {
     replay(&[
         Action::AskBarSubmit { text: "tile slack and zoom".into() }.sent_by(Origin::User),
-        Action::SayToggle { id: "d".into(), at: 60000 }.sent_by(Origin::User),
+        Action::SayToggle { id: "d".into(), at: 60000, unseen: false }.sent_by(Origin::User),
         Action::AskBarRouted { id: 1, answer: Err("it took too long".into()) }.sent_by(Origin::User),
     ])
     .unwrap();

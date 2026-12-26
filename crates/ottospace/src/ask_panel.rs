@@ -273,6 +273,11 @@ impl Workspace {
         Some(at(48.).child(self.ask_hover(card.occlude(), cx)))
     }
 
+    /// Ask's card is drawn, for the user to see; a test run's window draws it at once.
+    pub(crate) fn ask_seen(&self) -> bool {
+        test_run() || self.ask.panel.drawn().is_some()
+    }
+
     /// The page about to paint the card just opened (`PAGE_WAIT`), laid out unseen: nothing shows yet.
     fn ask_page_soon(&self) -> Option<AnyElement> {
         let soon = self.ask.opened.is_none_or(|at| at.elapsed() < PAGE_WAIT);

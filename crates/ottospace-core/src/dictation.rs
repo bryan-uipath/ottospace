@@ -15,6 +15,11 @@ pub const SHELLS_ALONE: &str = "only ottospace says what it heard";
 /// The key went down with no box to take the words.
 pub const NO_TARGET: &str = "focus a terminal, the new-task box or a reply to dictate";
 
+/// A ⌘⌘ this soon after the one that opened Ask is the same press, repeated.
+pub const AGAIN_MS: u64 = 800;
+/// As long while its card is not drawn yet (a busy Mac).
+pub const UNSEEN_MS: u64 = 5_000;
+
 /// Shorter is a tap (hands-free); longer is held, and its release inserts.
 pub const HOLD_MS: u64 = 300;
 

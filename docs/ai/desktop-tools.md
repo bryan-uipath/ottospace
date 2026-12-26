@@ -241,7 +241,7 @@ come first.
    message decision: one-shot under the user's settings 5.4 to 7.6 s, with none 2.2 to 2.4 s; the
    kept router started 3 s before the words 0.7 to 1.0 s. Its first token comes 0.07 s before the
    whole answer, so the card shows no partial "leaning" step: there is nothing to show in between.
-   Each ask's time and router go to the event log (`ask_routed`), never its words.
+   Each ask's time and router go to the event log (`ask_routed`), and what each ⌘⌘ did (`say_pressed`), never its words.
 
    **In the background, it goes on in a task.** Esc, ⌥Esc or × while it asks cancels it:
    a late answer lands nowhere. Its Finish in background (`Action::AskBarLater`), or ⌘⌘ to say something

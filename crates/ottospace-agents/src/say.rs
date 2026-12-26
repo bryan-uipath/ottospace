@@ -35,7 +35,9 @@ People speak softly: \"could it\", \"can we\", \"I wonder if\", \"maybe we shoul
 new work, in the third person too, and about any program, this one included (\"it\" may be the program you are \
 part of: a wish about how dispatching works is new work in the repository looked at). You only route: that you \
 or a listed repository could not do it is never a reason for none, its agent finds out. Never answer a wish \
-with yes, no or a question back. A reply is only for a question about what the lists or the conversation say. Asking back is \
+with yes, no or a question back. A reply is only for a question about what the lists or the conversation say. Any other question (\"why did my \
+computer restart\", \"how does the login work\") is new work, its agent finds out: never none, and never a \
+reply that you cannot know. Asking back is \
 the last resort: the user is shown what you chose and can stop it. If a <before> is given, it is what the user \
 said and what you said back: the words may answer it (then do what both together ask, the text the user's own \
 words from both) or be a new request. Answer from what you were given before using a \

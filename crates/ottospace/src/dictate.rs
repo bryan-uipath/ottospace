@@ -118,7 +118,16 @@ impl Workspace {
 
     /// ⌘⌘: Ask listens, or stops and asks (`Action::SayToggle`). The user's own key.
     pub(crate) fn dictate_say(&mut self, at: u64, window: &Window, cx: &mut Context<Self>) {
-        self.dispatch(Action::SayToggle { id: new_id(at), at }, Origin::User, window, cx);
+        let state = |this: &Self| this.model.dictation.as_ref().map(|on| (on.id.clone(), on.press));
+        let (was, unseen) = (state(self), !self.ask_seen());
+        self.dispatch(Action::SayToggle { id: new_id(at), at, unseen }, Origin::User, window, cx);
+        // What the press did, for a card that never came up.
+        let did = match (was, state(self)) {
+            (None, Some(_)) => "opened",
+            (was, now) if was != now => "stopped",
+            _ => "nothing",
+        };
+        crate::event_log::event("say_pressed", serde_json::json!({ "did": did, "unseen": unseen }));
     }
 
     /// Right Option's presses, in the order they came: a chord (⌥B, ⌘⌥R) ends a held one,

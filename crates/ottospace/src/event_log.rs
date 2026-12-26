@@ -220,6 +220,7 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "panic" => &["src", "thread"],
         // An ask's dispatcher: how long, which router, whether it answered; never the words.
         "ask_routed" => &["ms", "router", "ok"],
+        "say_pressed" => &["did", "unseen"],
         // The calendar's fetch: never its link, a title or curl's words.
         "calendar_fetch" => &["try"],
         "calendar_read" => &["bytes", "vevents", "held", "ms", "parse_ms"],
@@ -571,6 +572,7 @@ mod tests {
                 json!({ "keys": "cmd-;", "mode": "normal", "focus": {"pane": 1}, "by": "User", "taken": "ottospace::SneakMode" }),
             ),
             ("ask_routed", json!({ "ms": 812, "router": "kept", "ok": true })),
+            ("say_pressed", json!({ "did": "opened", "unseen": true })),
             ("calendar_fetch", json!({ "try": 1 })),
             ("calendar_read", json!({ "bytes": 1_557_023, "vevents": 1858, "held": 150, "ms": 4137, "parse_ms": 5 })),
             (

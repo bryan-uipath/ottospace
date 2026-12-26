@@ -25,7 +25,8 @@ impl Model {
     /// No box or terminal has the keyboard: the open conversation's, so talking needs no click
     /// first. A web page with the keyboard keeps its ⌥ chords.
     fn dictate_unfocused(&self) -> Option<Target> {
-        let free = self.mode() == super::Mode::Normal && !self.keys && self.keyboard_web().is_none();
+        let open = self.talk.as_ref().is_some_and(|talk| talk.open);
+        let free = open && self.mode() == super::Mode::Normal && !self.keys && self.keyboard_web().is_none();
         self.shown_draft_chat().filter(|_| free).map(|chat| Target::Reply(chat.subject.clone()))
     }
 
@@ -88,7 +89,7 @@ impl Model {
             // ⌘⌘: Ask listens at once, hands-free, in place of what it showed; again, or with any
             // dictation on, it stops and keeps. Under the curtain nobody says anything as the user.
             Action::SayToggle { .. } if self.curtain.is_some() => {}
-            Action::SayToggle { id, at } => match press {
+            Action::SayToggle { id, at, unseen } => match press {
                 None => {
                     self.ask_bar_listen(effects);
                     self.dictation = Some(On::new(id.clone(), Target::Ask, Press::HandsFree, at));
@@ -96,6 +97,8 @@ impl Model {
                     self.ask_warm(effects);
                 }
                 Some(Press::Closing) => {}
+                // Pressed again before its card is seen: it was to open it, never to close it.
+                Some(_) if self.said_again(at, unseen) => {}
                 Some(_) => self.dictate_stop(true, effects),
             },
             Action::DictateCancel => {
@@ -167,6 +170,13 @@ impl Model {
             }
             _ => {}
         }
+    }
+
+    /// ⌘⌘ pressed again while Ask has heard nothing: just after the first, or its card not drawn yet.
+    fn said_again(&self, at: u64, unseen: bool) -> bool {
+        let Some(on) = self.dictation.as_ref().filter(|on| on.target == Target::Ask) else { return false };
+        let wait = if unseen { dictation::UNSEEN_MS } else { dictation::AGAIN_MS };
+        on.words().is_empty() && at.saturating_sub(on.started) < wait
     }
 
     /// A start into the box with the keyboard, else the status bar says where to go.
@@ -444,6 +454,12 @@ mod tests {
         system(&mut m, closed());
         assert!(m.field().is_none());
 
+        // Folded, its box is out of sight: nothing.
+        let mut m = two_live();
+        m.update(Action::TalkKeys { on: false });
+        m.talk.as_mut().unwrap().open = false;
+        assert_eq!(m.dictate_target(), None);
+
         // A focused terminal still gets the words.
         let mut m = two_live();
         m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal });
@@ -653,7 +669,7 @@ mod tests {
     }
 
     fn say(m: &mut Model, at: u64) -> Vec<Effect> {
-        m.update(Action::SayToggle { id: "d1".into(), at }.sent_by(Origin::User))
+        m.update(Action::SayToggle { id: "d1".into(), at, unseen: false }.sent_by(Origin::User))
     }
 
     #[test]
@@ -682,6 +698,26 @@ mod tests {
     }
 
     #[test]
+    fn say_anything_pressed_again_before_a_word_never_closes_it() {
+        let press = |m: &mut Model, at: u64, unseen: bool| {
+            m.update(Action::SayToggle { id: "d2".into(), at, unseen }.sent_by(Origin::User))
+        };
+        let mut m = Model::default();
+        say(&mut m, 1_000);
+        assert!(press(&mut m, 1_000 + dictation::AGAIN_MS - 1, false).is_empty());
+        // Its card not on show yet (a busy Mac): longer.
+        assert!(press(&mut m, 1_000 + dictation::UNSEEN_MS - 1, true).is_empty());
+        assert_eq!(m.dictation.as_ref().map(|on| on.press), Some(Press::HandsFree));
+        // On show with nothing said: it closes.
+        assert_eq!(press(&mut m, 1_000 + dictation::AGAIN_MS, false), [close()]);
+        // A word heard: it asks, however soon.
+        let mut m = Model::default();
+        say(&mut m, 1_000);
+        system(&mut m, heard("", "next"));
+        assert_eq!(press(&mut m, 1_100, true), [close()]);
+    }
+
+    #[test]
     fn say_anything_dropped_by_esc_or_asks_close_and_only_the_users() {
         let mut m = Model::default();
         say(&mut m, 0);
@@ -693,7 +729,7 @@ mod tests {
         system(&mut m, heard("open slack", ""));
         m.update(Action::AskBarClose.sent_by(Origin::User));
         assert!(system(&mut m, closed()).is_empty());
-        let toggle = Action::SayToggle { id: "d2".into(), at: 20 };
+        let toggle = Action::SayToggle { id: "d2".into(), at: 20, unseen: false };
         assert_eq!(m.refusal(&toggle, Origin::Socket), Some(dictation::USERS_ALONE));
         assert!(m.update(toggle.sent_by(Origin::Socket)).is_empty());
     }

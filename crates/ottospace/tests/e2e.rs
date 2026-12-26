@@ -29501,7 +29501,7 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     let client = otto.call(json!({"cmd": "key", "keys": "enter"}));
     assert!(!client["ask_bar"]["proposal"].is_null(), "{}", client["ask_bar"]);
     let sent = otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
-    assert_eq!(sent["ask_bar"]["said"], "Filing Repair sign-in…", "{}", sent["ask_bar"]);
+    assert_eq!(sent["ask_bar"]["said"], "Starting Repair sign-in…", "{}", sent["ask_bar"]);
     let tasks = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().cloned().unwrap();
     otto.wait_for("the task filed", |o| tasks(o).into_iter().find(|t| t["title"] == "Repair sign-in"));
     otto.wait_for("the receipt to close", |o| ask(o).is_null().then_some(()));
