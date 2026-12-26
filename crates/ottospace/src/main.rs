@@ -1599,6 +1599,8 @@ struct Workspace {
     status_heavy: Vec<ottospace_core::status_bar::Heavy>,
     /// The spaces using the most CPU: the CPU hover's.
     status_busy: Vec<ottospace_core::status_bar::Heavy>,
+    /// And those receiving and sending the most (`network_usage`).
+    status_moving: Vec<ottospace_core::status_bar::Heavy>,
     usage_reader: Option<status_bar::UsageReader>,
     /// The code city behind a task's empty tab: its files, read off the main thread, and what
     /// the last frame drew of it.
@@ -2541,6 +2543,7 @@ impl Workspace {
             status_usage: Default::default(),
             status_heavy: Vec::new(),
             status_busy: Vec::new(),
+            status_moving: Vec::new(),
             usage_reader: None,
             city: city::Reader::new(),
             goto_files: goto::Reader::new(),

@@ -9,6 +9,7 @@ use std::time::Duration;
 use gpui::{AnyView, Context, Div, FontWeight, Rems, Stateful, TextRun, Window, div, prelude::*, px, rems, svg};
 use ottospace_core::activity::{Level, ago};
 use ottospace_core::awake::{Hold, Mode, Power};
+use ottospace_core::features::Feature;
 use ottospace_core::limits::{Bar, Shown};
 use ottospace_core::load::{Heat, cores_text, ram_text};
 use ottospace_core::model::Owner;
@@ -104,8 +105,8 @@ const USAGE_EVERY: Duration = Duration::from_secs(2);
 /// The memory a space's total moves by before the Mem hover is sent again: what it says (`0.4 GB`).
 const HEAVY_STEP: u64 = 100_000_000;
 
-/// What a sample says: the Mac's load, and the spaces using the most memory and the most CPU.
-type Sample = (Usage, Vec<Heavy>, Vec<Heavy>);
+/// What a sample says: the Mac's load, and the spaces using the most memory, CPU and network.
+type Sample = (Usage, Vec<Heavy>, Vec<Heavy>, Vec<Heavy>);
 
 /// Samples the Mac's load (not in a test run: `system`) and weighs each agent's and terminal's
 /// processes (`roots`) on a thread of its own, and wakes the loop only when what the bar shows
@@ -117,6 +118,8 @@ pub struct UsageReader {
     pub(crate) power: Receiver<(Power, Option<u8>)>,
     /// The processes to weigh, by the space they count toward: set from the main thread.
     roots: std::sync::Arc<std::sync::Mutex<Vec<(Owner, i32)>>>,
+    /// Whether the network is read (`network_usage`): set from the main thread.
+    network: std::sync::Arc<std::sync::atomic::AtomicBool>,
     _alive: Sender<()>,
 }
 
@@ -127,6 +130,8 @@ impl UsageReader {
         let (powered, power) = std::sync::mpsc::channel();
         let roots = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(Owner, i32)>::new()));
         let weighing = roots.clone();
+        let network = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let networked = network.clone();
         std::thread::spawn(move || {
             let mut last_power = None;
             let mut read_power = move || {
@@ -146,32 +151,51 @@ impl UsageReader {
             }
             let mut shares = ottospace_mac::process::Shares::default();
             let cores = std::thread::available_parallelism().map_or(1, usize::from);
+            let mut moved = ottospace_mac::network::Sampler::default();
             let mut sent = None;
             while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = stop.recv_timeout(USAGE_EVERY) {
                 if system {
                     read_power();
                 }
-                let usage = if system { sampler.sample() } else { Usage::default() };
+                let mut usage = if system { sampler.sample() } else { Usage::default() };
                 let roots = weighing.lock().map(|roots| roots.clone()).unwrap_or_default();
                 let now = ottospace_mac::process::ticks();
                 let (spaces, trees): (Vec<_>, Vec<_>) =
                     roots.into_iter().map(|(space, pid)| (space, ottospace_mac::process::tree(pid))).unzip();
                 let cpu = shares.since(now, cores, &trees);
+                // A test run reaches no network: its terminals' loopback counts, the Mac's rates do not.
+                let rates = if networked.load(std::sync::atomic::Ordering::Relaxed) {
+                    moved.sample(!system)
+                } else {
+                    moved = Default::default();
+                    Default::default()
+                };
+                usage.network = rates.mac.filter(|_| system);
+                let rate = |p: &ottospace_mac::process::Proc| {
+                    Some((p.name.clone(), rates.processes.get(&p.pid).copied().filter(|n| *n > 0)?))
+                };
+                let moving = trees.iter().map(|tree| tree.iter().filter_map(rate).collect());
+                let moving: Vec<_> = spaces.iter().cloned().zip(moving).collect();
                 let weigh = |p: ottospace_mac::process::Proc| (p.name, p.bytes);
                 let bytes = trees.into_iter().map(|tree| tree.into_iter().map(weigh).collect());
                 let bytes: Vec<_> = spaces.iter().cloned().zip(bytes).collect();
                 let cpu: Vec<_> = spaces.into_iter().zip(cpu).collect();
                 let heavy = status_bar::heaviest(&bytes, status_bar::HEAVY);
                 let busy = status_bar::heaviest(&cpu, status_bar::BUSY);
+                let moving = status_bar::heaviest(&moving, status_bar::MOVING);
                 // Only what is shown changing is sent: the bar's text and dots, the hover's spaces, sizes and programs.
-                let lines = |list: &[Heavy], said: fn(u64) -> u64| {
+                let lines = |list: &[Heavy], said: fn(u64) -> String| {
                     list.iter().map(|h| (h.space.clone(), said(h.amount), h.programs.clone())).collect::<Vec<_>>()
                 };
-                let lines = (lines(&heavy, |bytes| bytes / HEAVY_STEP), lines(&busy, status_bar::percent));
+                let lines = (
+                    lines(&heavy, |bytes| (bytes / HEAVY_STEP).to_string()),
+                    lines(&busy, |share| status_bar::percent(share).to_string()),
+                    lines(&moving, status_bar::rate_text),
+                );
                 let shown = Some((usage.parts(), usage.memory, heats(&usage.cores), lines));
                 if sent != shown {
                     sent = shown;
-                    if done.send((usage, heavy, busy)).is_err() {
+                    if done.send((usage, heavy, busy, moving)).is_err() {
                         return;
                     }
                     // A routine result: the loop runs once, nothing said to have happened.
@@ -179,7 +203,7 @@ impl UsageReader {
                 }
             }
         });
-        Self { reads, power, roots, _alive: alive }
+        Self { reads, power, roots, network, _alive: alive }
     }
 }
 
@@ -254,14 +278,18 @@ impl Workspace {
     pub(crate) fn read_status_usage(&mut self, cx: &mut Context<Self>) {
         let test = std::env::var_os("OTTOSPACE_E2E").is_some();
         let reader = self.usage_reader.get_or_insert_with(|| UsageReader::new(!test));
+        let network = self.model.features.on(Feature::NetworkUsage);
+        reader.network.store(network, std::sync::atomic::Ordering::Relaxed);
         let read = reader.reads.try_iter().last();
         let mut changed = read.is_some();
-        if let Some((usage, heavy, busy)) = read {
+        if let Some((usage, heavy, busy, moving)) = read {
             (self.status_usage, self.status_heavy, self.status_busy) = (usage, heavy, busy);
+            self.status_moving = moving;
         }
         // A test run never samples the real Mac's load: its stand-in.
         if test {
-            let made_up = test_usage();
+            let mut made_up = test_usage();
+            made_up.network = made_up.network.filter(|_| network);
             changed |= self.status_usage != made_up;
             self.status_usage = made_up;
         }
@@ -332,7 +360,7 @@ impl Workspace {
         let meeting_width =
             |short: bool| meeting.as_ref().map_or(0., |m| width(window, &Self::meeting_line(m, short)) + ICON);
         // As drawn: each figure, a dot between, 6 points either side of each dot; and its gap.
-        let parts = self.status_usage.parts();
+        let parts = Usage { network: None, ..self.status_usage.clone() }.parts();
         let usage_width = match parts.len() {
             0 => 0.,
             n => {
@@ -340,6 +368,9 @@ impl Workspace {
                 figures + (n - 1) as f32 * (width(window, "·") + 12.) + GAP
             }
         };
+        // Last of the figures, with the dot before it.
+        let network = Usage { network: self.status_usage.network, ..Usage::default() }.text();
+        let network_width = if network.is_empty() { 0. } else { width(window, &network) + width(window, "·") + 12. };
         let cores_width = if usage_width > 0. { dots_width(&self.status_usage.cores) } else { 0. };
         // ☕, and a timed On's time left beside it, which may be left out.
         let left = self.awake_left();
@@ -359,6 +390,7 @@ impl Workspace {
             awake_left,
             usage: usage_width,
             cores: cores_width,
+            network: network_width,
             folder: place_width(false),
             folder_name: place_width(true),
             meeting: meeting_width(false),
@@ -380,7 +412,7 @@ impl Workspace {
         let fit = status_bar::fit(room, widths);
         Segments {
             limits: limits.map(|shown| self.limits_segment(&shown, fit.limits)),
-            usage: (usage_width > 0. && !fit.usage_hidden).then(|| self.usage_segment(!fit.cores_hidden)),
+            usage: (usage_width > 0. && !fit.usage_hidden).then(|| self.usage_segment(&fit)),
             place: place.map(|place| self.place_segment(&place, fit.folder_name, cx)),
             meeting: meeting.map(|meeting| self.meeting_segment(&meeting, fit.meeting_short, cx)),
             pages: pages.map(|text| self.pages_segment(text, cx)),
@@ -390,6 +422,12 @@ impl Workspace {
             apps: self.apps_segment(cx),
             fit,
         }
+    }
+
+    /// The load's figures the bar has room for.
+    fn usage_drawn(&self, fit: &Fit) -> Usage {
+        let network = self.status_usage.network.filter(|_| !fit.network_hidden);
+        Usage { network, ..self.status_usage.clone() }
     }
 
     fn place_segment(&self, place: &Place, name_only: bool, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -462,11 +500,11 @@ impl Workspace {
             .child(mark(&self.marks, Mark::StatusLimits))
     }
 
-    /// `CPU 23% ●●●● · GPU 8% · Mem 22.4/36 GB · 412 GB free`, muted; a figure running high in amber, full in
-    /// red. `cores`: a dot each, by how pegged it is.
-    fn usage_segment(&self, cores: bool) -> Stateful<Div> {
-        let mut dots = Some(&self.status_usage.cores).filter(|c| cores && dots_width(c) > 0.);
-        let parts = self.status_usage.parts().into_iter().enumerate().flat_map(|(n, (text, load))| {
+    /// `CPU 23% ●●●● · GPU 8% · Mem 22.4/36 GB · 412 GB free · ↓ 1.2 ↑ 0.3 MB/s`, muted; a figure running high
+    /// in amber, full in red. A dot for each core, by how pegged it is.
+    fn usage_segment(&self, fit: &Fit) -> Stateful<Div> {
+        let mut dots = Some(&self.status_usage.cores).filter(|c| !fit.cores_hidden && dots_width(c) > 0.);
+        let parts = self.usage_drawn(fit).parts().into_iter().enumerate().flat_map(|(n, (text, load))| {
             let color = theme::level(load);
             let dot = (n > 0).then(|| div().text_color(rgb(theme::BORDER_STRONG)).child("·"));
             // Beside the CPU's figure, the first.
@@ -475,7 +513,8 @@ impl Workspace {
         });
         let (busiest, heaviest) =
             (self.model.busy_lines(&self.status_busy), self.model.heavy_lines(&self.status_heavy));
-        let tip = usage_tip(&self.status_usage, &busiest, &heaviest);
+        let moving = self.model.moving_lines(&self.status_moving);
+        let tip = usage_tip(&self.status_usage, &busiest, &heaviest, &moving);
         div()
             .id("status-usage")
             .relative()
@@ -756,11 +795,12 @@ impl Workspace {
                 "rect": drawn(Mark::StatusLimits),
             })),
             "usage": drawn(Mark::StatusUsage).map(|rect| serde_json::json!({
-                "text": self.status_usage.text(),
+                "text": self.usage_drawn(&fit).text(),
                 "cores": (!fit.cores_hidden).then(|| heats(&self.status_usage.cores)),
                 "rect": rect,
                 "heaviest": self.model.heavy_lines(&self.status_heavy),
                 "busiest": self.model.busy_lines(&self.status_busy),
+                "moving": self.model.moving_lines(&self.status_moving),
             })),
             // The robot: the apps agents may use, and how many are granted See or Act.
             "apps": {
@@ -858,15 +898,18 @@ pub(crate) fn heats(cores: &[u8]) -> Vec<&'static str> {
 }
 
 /// The load's hover: each figure named in full, the busiest tasks under CPU, the heaviest under
-/// Memory, the disk's size with its room.
-fn usage_tip(usage: &Usage, busiest: &[String], heaviest: &[String]) -> String {
+/// Memory, the disk's size with its room, the tasks moving the most under Network.
+fn usage_tip(usage: &Usage, busiest: &[String], heaviest: &[String], moving: &[String]) -> String {
     let share = |name: &str, n: Option<u8>| n.map(|n| format!("{name} {n}% used"));
     let disk = usage.disk.map(|(free, total)| {
         format!("Startup disk {} free of {}", status_bar::bytes_text(free), status_bar::bytes_text(total))
     });
+    let network = usage
+        .network
+        .map(|(down, up)| format!("Network {} down · {} up", status_bar::rate_text(down), status_bar::rate_text(up)));
     // A figure's tasks, only under its own line.
-    let tasks = |figure: Option<u8>, lines: &[String]| {
-        let lines = if figure.is_some() { lines } else { &[] };
+    let tasks = |said: bool, lines: &[String]| {
+        let lines = if said { lines } else { &[] };
         lines.iter().map(|line| Some(format!("  {line}"))).collect::<Vec<_>>()
     };
     let more = |line: Option<String>, more: Option<String>| {
@@ -875,10 +918,11 @@ fn usage_tip(usage: &Usage, busiest: &[String], heaviest: &[String]) -> String {
     let cores = (!usage.cores.is_empty()).then(|| cores_text(usage.cores.len()));
     let lines = [
         vec![more(share("CPU", usage.cpu), cores)],
-        tasks(usage.cpu, busiest),
+        tasks(usage.cpu.is_some(), busiest),
         vec![share("GPU", usage.gpu), more(share("Memory", usage.memory), usage.ram.map(ram_text))],
-        tasks(usage.memory, heaviest),
-        vec![disk],
+        tasks(usage.memory.is_some(), heaviest),
+        vec![disk, network],
+        tasks(usage.network.is_some(), moving),
     ];
     lines.into_iter().flatten().flatten().collect::<Vec<_>>().join("\n")
 }
@@ -900,12 +944,17 @@ mod tests {
         let heaviest = ["Fix the form 28 GB · tsc ×5".to_string()];
         let busiest = ["Port the parser 4% · rustc ×2, node".to_string()];
         let tip = "CPU 5% used\n  Port the parser 4% · rustc ×2, node\nMemory 91% used\n  Fix the form 28 GB · tsc ×5\nStartup disk 400 GB free of 1.0 TB";
-        assert_eq!(usage_tip(&usage, &busiest, &heaviest), tip);
+        assert_eq!(usage_tip(&usage, &busiest, &heaviest, &[]), tip);
+        let moving = ["Fix the form 1.5 MB/s · claude".to_string()];
+        assert_eq!(usage_tip(&usage, &busiest, &heaviest, &moving), tip, "no Network line, no tasks");
+        let online = Usage { network: Some((1_240_000, 300_000)), ..usage.clone() };
+        let said = format!("{tip}\nNetwork 1.2 MB/s down · 300 KB/s up\n  Fix the form 1.5 MB/s · claude");
+        assert_eq!(usage_tip(&online, &busiest, &heaviest, &moving), said);
         let sized = Usage { cores: vec![5; 10], ram: Some((33 << 30, 36 << 30)), ..usage.clone() };
-        let said = usage_tip(&sized, &[], &[]);
+        let said = usage_tip(&sized, &[], &[], &[]);
         assert!(said.starts_with("CPU 5% used · 10 cores\nMemory 91% used · 33.0/36 GB\n"), "{said}");
         let unread = Usage { memory: None, ..usage };
-        assert!(!usage_tip(&unread, &[], &heaviest).contains("Fix"), "no Memory line, no tasks");
+        assert!(!usage_tip(&unread, &[], &heaviest, &[]).contains("Fix"), "no Memory line, no tasks");
     }
 
     /// A repository with a file not committed, whose own config names an fsmonitor that leaves
