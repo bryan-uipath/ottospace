@@ -80,8 +80,7 @@ impl Model {
                 continue;
             };
             // A fresh worktree it cannot have now: missed, never dropped unsaid.
-            if task.later.as_ref().and_then(|later| later.worktree.as_ref()).is_some_and(|fresh| !self.fresh_ok(fresh))
-            {
+            if self.later_stuck(task) {
                 due.push((task.id, Due::Missed));
                 continue;
             }
@@ -91,6 +90,12 @@ impl Model {
             }
         }
         due
+    }
+
+    /// The new worktree `task` was filed with cannot be made now.
+    fn later_stuck(&self, task: &Task) -> bool {
+        let fresh = task.later.as_ref().and_then(|later| later.worktree.as_ref());
+        fresh.is_some_and(|fresh| self.worktree_of(fresh).is_none())
     }
 
     /// A task's time has come and something happens: `later_fires` would change the model.
@@ -132,11 +137,16 @@ impl Model {
         }
         effects.push(self.save_later());
         for (id, due) in due {
+            // Asked again: one started just now may be on the same branch.
+            let stuck = self.tasks.get(id).is_some_and(|task| self.later_stuck(task));
             let Some(task) = self.tasks.get_mut(id) else { continue };
             let Some(later) = task.later.as_mut() else { continue };
-            let Due::Start(runner) = due else {
-                later.missed = true;
-                continue;
+            let runner = match due {
+                Due::Start(runner) if !stuck => runner,
+                _ => {
+                    later.missed = true;
+                    continue;
+                }
             };
             let fresh = later.worktree.clone().filter(|_| task.machine.is_none());
             task.later = None;
@@ -576,6 +586,31 @@ mod tests {
         m.later.arm(&task, 0);
         tick(&mut m, 5_000);
         assert!(m.tasks.get(id).and_then(|t| t.later.as_ref()).is_some_and(|l| l.missed));
+    }
+
+    /// Two on one branch due at once, each its own runner: the first has it, the second is missed, as is one later.
+    #[test]
+    fn a_branch_another_task_took_is_missed_not_dropped() {
+        let mut m = city_beside();
+        let mut on_branch = |title: &str, agent: &str, at: u64| {
+            let id = filed(&mut m, title, at, false);
+            let fresh = crate::later::Fresh { repo: "/r/app".into(), seed: 1, branch: Some("feat/map".into()) };
+            let task = m.tasks.list.iter_mut().find(|t| t.id == id).unwrap();
+            (task.agent, task.later) = (Some(agent.into()), Some(Later::start_at(at, Some(fresh))));
+            let task = task.clone();
+            m.later.arm(&task, 0);
+            id
+        };
+        let first = on_branch("first", "claude", 5_000);
+        let second = on_branch("second", "codex", 5_000);
+        let third = on_branch("third", "codex", 6_000);
+        let effects = tick(&mut m, 5_000);
+        assert_eq!(effects.iter().filter(|e| matches!(e, Effect::AddWorktree { there: true, .. })).count(), 1);
+        assert!(m.making.iter().any(|making| making.task == first));
+        tick(&mut m, 6_000);
+        for id in [second, third] {
+            assert!(m.tasks.get(id).and_then(|t| t.later.as_ref()).is_some_and(|l| l.missed));
+        }
     }
 
     #[test]

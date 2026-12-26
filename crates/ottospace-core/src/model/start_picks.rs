@@ -243,7 +243,7 @@ impl Model {
 
     /// Task `id` cannot start now: the new worktree chosen for it cannot be made.
     pub(super) fn worktree_stuck(&self, id: TaskId) -> bool {
-        self.chosen(id).is_some_and(|fresh| !self.fresh_ok(fresh))
+        self.chosen(id).is_some_and(|fresh| self.worktree_of(fresh).is_none())
     }
 
     /// The user's start of task `id` with a new worktree chosen: git makes it first, in the
