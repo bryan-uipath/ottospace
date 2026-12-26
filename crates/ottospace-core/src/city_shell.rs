@@ -49,14 +49,33 @@ pub fn paths_from(line: &str, checkout: &str, from: &str) -> Vec<String> {
 /// (`&&`, `;`, a new line) rather than beside it (`|`, `&`). A `#` outside quotes, at a word's
 /// start, comments out the rest of its line. A `\` keeps the next character as it is.
 pub(crate) fn commands(line: &str) -> Vec<(Vec<String>, bool)> {
+    read(line).into_iter().map(|(words, then, _)| (words, then)).collect()
+}
+
+/// `line` after the `cd`s it starts with: `cd "/a && b" && cargo test` → `cargo test`. One that may not
+/// run what follows (`||`, `|`, `&`), or with a here-document, stays.
+pub(crate) fn after_cd(line: &str) -> &str {
+    let mut from = 0;
+    for (words, then, next) in read(line) {
+        let plain = words.first().is_none_or(|word| word == "cd") && !words.iter().any(|word| word.contains("<<"));
+        if !plain || !then || line[..next].ends_with("||") || line[next..].trim().is_empty() {
+            break;
+        }
+        from = next;
+    }
+    line[from..].trim_start()
+}
+
+/// `commands`, each with where the next starts in `line`.
+fn read(line: &str) -> Vec<(Vec<String>, bool, usize)> {
     let mut end = line.len().min(MOST_BYTES);
     while !line.is_char_boundary(end) {
         end -= 1;
     }
     let cut = end < line.len();
-    let mut out: Vec<(Vec<String>, bool)> = Vec::new();
+    let mut out: Vec<(Vec<String>, bool, usize)> = Vec::new();
     let (mut words, mut word, mut quote, mut started) = (Vec::new(), String::new(), None, false);
-    let mut chars = line[..end].chars().peekable();
+    let mut chars = line[..end].chars();
     let mut comment = false;
     while let Some(c) = chars.next() {
         if comment {
@@ -82,11 +101,11 @@ pub(crate) fn commands(line: &str) -> Vec<(Vec<String>, bool)> {
                 }
                 let then = match c {
                     ';' | '\n' => Some(true),
-                    '&' if chars.peek() == Some(&'&') => {
+                    '&' if chars.as_str().starts_with('&') => {
                         chars.next();
                         Some(true)
                     }
-                    '|' if chars.peek() == Some(&'|') => {
+                    '|' if chars.as_str().starts_with('|') => {
                         chars.next();
                         Some(true)
                     }
@@ -94,7 +113,7 @@ pub(crate) fn commands(line: &str) -> Vec<(Vec<String>, bool)> {
                     _ => None,
                 };
                 if let Some(then) = then {
-                    out.push((std::mem::take(&mut words), then));
+                    out.push((std::mem::take(&mut words), then, end - chars.as_str().len()));
                 }
             }
             (None, c) => {
@@ -107,7 +126,7 @@ pub(crate) fn commands(line: &str) -> Vec<(Vec<String>, bool)> {
     if started && !cut && quote.is_none() {
         words.push(word);
     }
-    out.push((words, true));
+    out.push((words, true, end));
     out
 }
 

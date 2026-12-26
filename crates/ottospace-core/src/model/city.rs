@@ -239,15 +239,13 @@ fn says(
         return (talk::call_line(&format!("{} {name}", act.verb())), edited);
     }
     let command = |line: Option<&str>| talk::call_line(&crate::gist::command(line?));
+    let own = t.own_call();
     let line = match station {
         Some(Station::Agents) | None if subagents > 0 => {
             Some(format!("{subagents} sub-agent{}", if subagents == 1 { "" } else { "s" }))
         }
-        _ if subagents > 0 => {
-            t.own_call().and_then(|(_, label, line)| command(line).or_else(|| talk::call_line(label)))
-        }
-        Some(Station::Shell) => command(t.shell_line()).or_else(|| t.live_label().and_then(talk::call_line)),
-        _ => t.live_label().and_then(talk::call_line),
+        _ if subagents > 0 => own.and_then(|(_, label, line)| command(line).or_else(|| talk::call_line(label))),
+        _ => command(own.and_then(|(.., line)| line)).or_else(|| t.live_label().and_then(talk::call_line)),
     };
     (line, None)
 }
@@ -2472,7 +2470,20 @@ mod tests {
         events(&mut m, vec![end("s"), run]);
         let line = city(&m).unwrap().agents[0].line.clone().unwrap();
         assert!(line.starts_with("./deploy --fast --token=") && !line.contains("abcdef"), "{line}");
-        events(&mut m, vec![end("s2")]);
+        // Never that of a sub-agent left running in the background.
+        let child = Event::ToolStart {
+            id: "c".into(),
+            parent: Some("gone".into()),
+            tool: "Bash".into(),
+            station: Station::Shell,
+            label: "sleep".into(),
+            detail: Text::new("sleep 30"),
+            diff: None,
+            gist: None,
+        };
+        events(&mut m, vec![child]);
+        assert_eq!(city(&m).unwrap().agents[0].line.as_ref(), Some(&line));
+        events(&mut m, vec![end("s2"), end("c")]);
         let ended = city(&m).unwrap();
         assert_eq!((ended.agents[0].station, ended.agents[0].line.as_deref()), (None, None));
     }

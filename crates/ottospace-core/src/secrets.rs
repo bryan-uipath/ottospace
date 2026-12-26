@@ -182,11 +182,36 @@ pub fn hide(line: &str) -> String {
     let lower = line.to_ascii_lowercase();
     if let Some(at) = lower.find("authorization:") {
         let end = at + "authorization:".len();
-        return format!("{} {HIDDEN}", &line[..end]);
+        return format!("{} {HIDDEN}", hide_words(&line[..end]));
     }
+    hide_words(line)
+}
+
+fn hide_words(line: &str) -> String {
     let words: Vec<&str> = line.split(' ').collect();
-    let hidden: Vec<String> = words.iter().enumerate().map(|(at, word)| hide_word(word, &words[..at])).collect();
+    let mut hidden: Vec<String> = Vec::with_capacity(words.len());
+    // The quote a hidden value opened: its words go too, to the one that closes it.
+    let mut open: Option<char> = None;
+    for (at, word) in words.iter().enumerate() {
+        if let Some(quote) = open {
+            open = open.filter(|_| !word.contains(quote));
+            continue;
+        }
+        let shown = hide_word(word, &words[..at]);
+        if shown != *word {
+            open = opens(word);
+        }
+        hidden.push(shown);
+    }
     hidden.join(" ")
+}
+
+/// The quote a word's value starts with and does not close: `'correct`, `--password="correct`.
+fn opens(word: &str) -> Option<char> {
+    let starts = |quote: &char| {
+        word.starts_with(*quote) || ['=', ':'].iter().any(|mark| word.contains(&format!("{mark}{quote}")))
+    };
+    ['\'', '"'].into_iter().filter(starts).find(|quote| word.matches(*quote).count() % 2 == 1)
 }
 
 /// Terminal lines as a workbook keeps them: a PEM block (`-----BEGIN` to `-----END`) left out
@@ -231,6 +256,9 @@ mod tests {
             ("login --password hunter2 --user me", "login --password [hidden] --user me"),
             ("mysql -u root -phunter2 db", "mysql -u root -p[hidden] db"),
             ("curl -H 'Authorization: Bearer abc' x", "curl -H 'Authorization: [hidden]"),
+            ("curl --token=abc -H 'Authorization: x'", "curl --token=[hidden] -H 'Authorization: [hidden]"),
+            ("login --password 'correct horse battery' --user me", "login --password [hidden] --user me"),
+            ("login --password=\"correct horse\" --user me", "login --password=[hidden] --user me"),
             ("echo Bearer abc", "echo Bearer [hidden]"),
             ("token is ghp_0123456789abcdefghij", "token is [hidden]"),
             ("key AKIAIOSFODNN7EXAMPLE", "key [hidden]"),
