@@ -24436,7 +24436,8 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     });
     let home_panes = panes(&otto);
     press(&format!("side-rail:place-{row}"));
-    review("app's change, picked", &|r| r["places"].is_null() && r["kept"] == false && r["lines"] == 2);
+    // Its folder is closed still.
+    review("app's change, picked", &|r| r["places"].is_null() && r["kept"] == false && r["lines"] == 1);
     lit(1, 0);
     assert_eq!(panes(&otto), home_panes, "ottospace's window is as it was");
     press("side-rail:keep");
