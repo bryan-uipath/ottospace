@@ -21433,7 +21433,8 @@ fn calls_turn(n: usize) -> String {
 /// settles (300 ms still): a slow machine's pause between wheels splits one, so up to three goes.
 fn scroll_frames(name: &str, replies: usize) -> Value {
     let fixtures = vec![("turn1.jsonl", long_turn(replies))];
-    let (otto, root, _) = web_chat(name, &fixtures, "", &[]);
+    // As real wheels: the two app frames drawn round each injected one hold up the page's frame timer.
+    let (otto, root, _) = web_chat(name, &fixtures, "", &[("OTTOSPACE_INJECT_NO_DRAW".into(), "1".into())]);
     let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
     // The page keeps the latest 400 entries drawn.
     let kept = replies.min(400) as u64;
