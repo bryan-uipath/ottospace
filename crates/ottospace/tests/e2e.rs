@@ -27806,15 +27806,22 @@ fn a_cards_bar_runs_down_waits_under_the_pointer_and_then_the_card_goes() {
     };
     std::fs::write(&file, r#"{"repos": [], "terminal": {"font_size": 15}}"#).unwrap();
     until("the bar to run down", &|s| top_card(s)["level"] == "info" && left(s).is_some_and(|l| l < 0.9));
+    // Smoothly: drawn again many times a second (about 50 here at 60 Hz), not at each look (4).
+    let frames = |s: &Value| s["counts"]["toast_bar_frames"].as_u64().unwrap();
+    let from = frames(&otto.call(json!({"cmd": "state"})));
+    std::thread::sleep(Duration::from_millis(1_000));
+    let drawn = frames(&otto.call(json!({"cmd": "state"}))) - from;
+    assert!(drawn >= 10, "{drawn} frames of the bar in a second");
     // Pointed at, it waits: over a second, no further.
     let card = at(rect(&top_card(&otto.drawn())["rect"]), 0.3, 0.5);
     otto.call(json!({"cmd": "mouse", "action": "move", "x": card[0], "y": card[1], "as": "user"}));
     // Not `drawn`: it moves the pointer off the card.
     let state = || otto.call(json!({"cmd": "state"}));
     std::thread::sleep(Duration::from_millis(500));
-    let held = left(&state());
+    let (held, still) = (left(&state()), frames(&state()));
     std::thread::sleep(Duration::from_millis(1_500));
-    assert_eq!((held.is_some(), left(&state())), (true, held));
+    let after = state();
+    assert_eq!((held.is_some(), left(&after), frames(&after)), (true, held, still));
     // The pointer gone, it runs on, and goes by itself.
     otto.call(json!({"cmd": "mouse", "action": "move", "x": 5.0, "y": 5.0, "as": "user"}));
     let end = std::time::Instant::now() + Duration::from_secs(40);
@@ -27870,6 +27877,7 @@ fn notices_stack_three_cards_and_more_and_reduce_motion_moves_none() {
     let card = |n: usize| rect(&four["toast"]["cards"][n]["rect"]);
     assert!(card(1)[1] + card(1)[3] <= card(0)[1] && card(2)[1] + card(2)[3] <= card(1)[1], "{}", four["toast"]);
     assert_eq!((&four["toast"]["shown"], &four["counts"]["toast_frames"]), (&json!(1.0), &json!(0)));
+    assert_eq!(four["counts"]["toast_bar_frames"], json!(0), "its bars move at a look alone");
     // Esc dismisses the top card: the next comes up, and the one past three takes the last place.
     let next = otto.user_key("escape");
     let after = otto.drawn();

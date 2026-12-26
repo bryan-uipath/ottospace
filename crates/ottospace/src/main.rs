@@ -2183,8 +2183,8 @@ impl Workspace {
                             cx.notify();
                         }
                         this.sync_agents(window, cx);
-                        // A card's time, a look each `notice::BAR_MS`.
-                        if ticks.every(15, 0) {
+                        // A card's time, a look each `notice::BAR_MS`, and as one or the pointer comes or goes.
+                        if std::mem::take(&mut this.toast.look_now) || ticks.every(15, 0) {
                             this.run_notice_clocks(window, cx);
                         }
                         // A notice that went, or one that came with no frame asked for.
@@ -4012,7 +4012,7 @@ impl Workspace {
         let (ms, instant) = (loop_ms(), Instant::now());
         let wall = |at: u64| ms + at.saturating_sub(now);
         let soon = |at: Instant| ms + at.saturating_duration_since(instant).as_millis() as u64;
-        // A save only while one is written; a card's bar only while its time runs.
+        // A save only while one is written; a card's time only while it runs.
         let layout = self.kept_layout.next_write();
         let keys = self.kept_keys.due.filter(|_| self.kept_keys.writing);
         let instants = [layout, keys, self.toast.next_look(), self.unsaved_texts.due, self.task_store.due];
@@ -6802,6 +6802,7 @@ impl Workspace {
                 "editor_frames": self.editor_frames.get(),
                 // Frames the toast asked for as it came or went: none under Reduce Motion.
                 "toast_frames": self.toast.frames,
+                "toast_bar_frames": self.toast.bar_frames(),
                 // Frames drawn while the calendar band's loading bar slides: none once a read lands.
                 "band_frames": self.timeline.band_frames.get(),
                 // Frames that drew the Calendar section's day: none at rest, its now line moves on the minute.
