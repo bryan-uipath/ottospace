@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use ottospace_core::city_layers::Rest;
-use ottospace_core::ranges::{Bar, Tone};
+use ottospace_core::ranges::{At, Bar, TURNS, Tone};
 use ottospace_core::scene::{Block, Camera, Kind, Layer, ROWS, Row, RowOf, Scene};
 use ottospace_core::theme::{self, Token};
 
@@ -294,9 +294,10 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
 }
 "#;
 
-/// The commits behind the city (`ottospace_core::ranges`): quads on a wall, blended back to front and depth
-/// tested, so the city stands before them. `look`: what it is (0 the sky that ends the grid, 1 a bar, 2 the
-/// repository's mark) and its top, as a share of the wall's height; `colour.a` its strength.
+/// The commits round the city (`ottospace_core::ranges`): blocks on the ground, their quads blended back to
+/// front and depth tested, so the city stands before them. `look`: what it is (1 a bar's front, 2 the
+/// repository's mark, 3 a bar's side, 4 its roof), its top, as a share of the tallest bar, and how much it
+/// shows; `colour.a` its strength.
 const RANGES_SHADER: &str = r#"
 struct Frame { matrix: mat4x4<f32>, eye: vec4<f32>, fog: vec4<f32>, background: vec4<f32>, light: vec4<f32> };
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -313,11 +314,12 @@ const QUAD = array<vec2<f32>, 6>(vec2(0., 0.), vec2(1., 0.), vec2(1., 1.), vec2(
 @vertex
 fn vs(@builtin(vertex_index) i: u32, @location(0) corner: vec3<f32>, @location(1) across: vec3<f32>, @location(2) up: vec3<f32>, @location(3) colour: vec4<f32>, @location(4) look: vec3<f32>) -> Out {
     let c = QUAD[i];
-    // The bars rise with the city.
+    // The bars rise with the city, from the ground.
     let rest = 1. - frame.light.w;
-    let grown = select(1., 1. - rest * rest * rest, look.x == 1.);
+    let grown = select(1. - rest * rest * rest, 1., look.x == 2.);
+    let world = corner + across * c.x + up * c.y;
     var out: Out;
-    out.at = frame.matrix * vec4(corner + across * c.x + up * grown * c.y, 1.);
+    out.at = frame.matrix * vec4(world.x, world.y * grown, world.z, 1.);
     out.uv = c;
     out.colour = colour;
     out.look = look;
@@ -332,25 +334,25 @@ fn segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
 @fragment
 fn fs(in: Out) -> @location(0) vec4<f32> {
     let ground = frame.background.rgb;
-    // How far up the wall: everything on it goes into the haze at its foot. `look.z`: how much it shows.
-    let high = in.uv.y * in.look.y;
-    let clear = smoothstep(0., 0.45, high);
-    if in.look.x == 0. {
-        let sides = smoothstep(0., 0.12, min(in.uv.x, 1. - in.uv.x));
-        return vec4(ground, smoothstep(0., 0.14, high) * sides * in.look.z);
-    }
-    if in.look.x == 1. {
-        // Bright at its top, gone at its foot, over what is behind it.
-        let body = mix(0.16, 0.5, smoothstep(0.45, 1., in.uv.y)) * min(in.uv.y / 0.45, 1.);
-        let cap = 1. - smoothstep(1.6, 2.8, (1. - in.uv.y) / max(fwidth(in.uv.y), 1e-6));
+    if in.look.x != 2. {
+        // How high it is: every bar goes into the haze at its foot. `look.z`: how much it shows.
+        let roof = in.look.x == 4.;
+        let y = select(in.uv.y, 1., roof);
+        let high = y * in.look.y;
+        let clear = smoothstep(0., 0.45, high);
+        // Bright at its top, dark at its foot; its side in the shade, its roof lit.
+        let front = mix(0.16, 0.5, smoothstep(0.45, 1., y)) * mix(0.3, 1., min(y / 0.45, 1.));
+        let body = select(front * select(1., 0.45, in.look.x == 3.), 0.62, roof);
+        let edge = 1. - smoothstep(1.6, 2.8, (1. - in.uv.y) / max(fwidth(in.uv.y), 1e-6));
+        let cap = select(edge, 0., in.look.x > 2.);
         let lit = mix(in.colour.rgb * body, mix(in.colour.rgb, vec3(1.), 0.2) * 0.85, cap) * in.colour.a;
         if frame.background.w > 0. {
             // By day it is ink on the wall, not light.
             let inked = mix(body, 0.85, cap) * in.colour.a * mix(0.35, 1., clear);
-            return vec4(mix(ground, in.colour.rgb, inked), smoothstep(0., 0.12, high) * in.look.z);
+            return vec4(mix(ground, in.colour.rgb, inked), in.look.z);
         }
         let haze = vec3(0.055, 0.03, 0.115) * frame.fog.w * (1. - smoothstep(0., 0.7, high));
-        return vec4(ground + lit * mix(0.35, 1., clear) + haze * 0.6, smoothstep(0., 0.12, high) * in.look.z);
+        return vec4(ground + lit * mix(0.35, 1., clear) + haze * 0.6, in.look.z);
     }
     // A box in lines, as code hosts draw a repository: its outline, and its top's folds.
     let p = (in.uv - 0.5) * 2.6;
@@ -380,49 +382,81 @@ pub(crate) fn tone(tone: Tone) -> Token {
 /// How bright a bar is, of the commits that touched the change on show and of those that did not.
 const RELATED: f32 = 1.3;
 const UNRELATED: f32 = 0.4;
+/// How deep a bar is, in the ring's radii.
+const BAR_DEEP: f32 = 0.03;
 
-/// A quad on the wall: corner, across, up, colour, look.
+/// A quad: corner, across, up, colour, look.
 type Standing = [f32; 16];
 
-/// The commits' quads, farthest back first: the sky that ends the grid, the commits' row, the
-/// lines' row, the repository's mark. Slate cities have them quieter.
-fn standing(scene: &Scene, synthwave: bool, aspect: f32) -> Vec<Standing> {
-    let Some((ranges, wall)) = &scene.ranges else { return Vec::new() };
-    let quad = |along: [f32; 2], up: [f32; 2], colour: [f32; 3], strength: f32, kind: f32| -> Standing {
-        let (a, b, top) = (wall.point(along[0], up[0]), wall.point(along[1], up[0]), wall.point(along[0], up[1]));
-        let ([r, g, bl], across, high) = (colour, [0, 1, 2].map(|i| b[i] - a[i]), [0, 1, 2].map(|i| top[i] - a[i]));
-        let [[x, y, z], [ax, ay, az], [ux, uy, uz]] = [a, across, high];
-        [x, y, z, ax, ay, az, ux, uy, uz, r, g, bl, strength, kind, up[1], wall.shown]
+/// The commits' quads, the farthest first: each bar's sides, its front and its top, then the repository's
+/// mark over each of the ring's ranges. Slate cities have them quieter.
+fn standing(scene: &Scene, synthwave: bool) -> Vec<Standing> {
+    let (Some((ranges, ring)), Some(camera)) = (&scene.ranges, scene.camera) else { return Vec::new() };
+    let from = |a: [f32; 3], b: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| b[i] - a[i]) };
+    // `top`: how high it reaches, in the tallest bar.
+    let quad = |[a, b, c]: [[f32; 3]; 3], [r, g, bl]: [f32; 3], strength: f32, kind: f32, top: f32, shown: f32| {
+        let ([x, y, z], [ax, ay, az], [ux, uy, uz]) = (a, from(a, b), from(a, c));
+        [x, y, z, ax, ay, az, ux, uy, uz, r, g, bl, strength, kind, top, shown]
     };
     let mix = |a: [f32; 3], b: [f32; 3], t: f32| -> [f32; 3] { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t) };
     let ink = |token| rgb(crate::look::hex(token));
     let (pink, cyan, violet) = (ink(Token::SkylineOld), ink(Token::SkylineNew), ink(Token::SkylineCommits));
     let quiet = if synthwave { 1. } else { 0.6 };
     let lit = ranges.lines.iter().any(|bar| bar.related > 0);
-    let row = |bars: &[Bar], gap: f32, look: &dyn Fn(f32, &Bar) -> ([f32; 3], f32)| -> Vec<Standing> {
-        let step = 1. / bars.len() as f32;
-        (bars.iter().enumerate().filter(|(_, bar)| bar.height > 0.))
-            .map(|(i, bar)| {
-                let (colour, strength) = look(i as f32 * step, bar);
-                // With a change on show, the commits that touched it stand out of the rest.
-                let strength = match (lit, bar.related > 0) {
+    let mut bars: Vec<(f32, [Standing; 3])> = Vec::new();
+    let mut row = |all: &[Bar], at: At, gap: f32, look: &dyn Fn(f32, &Bar) -> ([f32; 3], f32)| {
+        let (step, near) = (1. / all.len() as f32, ring.row(at));
+        let deep = near + ring.radius * BAR_DEEP;
+        for (turn, (i, bar)) in (0..TURNS).flat_map(|turn| all.iter().enumerate().map(move |bar| (turn, bar))) {
+            let foot = ring.point(turn, (i as f32 + 0.5) * step, 0., near);
+            let shown = ring.shown(foot, camera.eye);
+            if bar.height <= 0. || shown <= 0. {
+                continue;
+            }
+            let (colour, strength) = look(i as f32 * step, bar);
+            // With a change on show, the commits that touched it stand out of the rest.
+            let strength = quiet
+                * match (lit, bar.related > 0) {
                     (false, _) => strength,
                     (true, true) => strength * RELATED,
                     (true, false) => strength * UNRELATED,
                 };
-                let along = [(i as f32 + gap) * step, (i as f32 + 1. - gap) * step];
-                quad(along, [0., bar.height], colour, strength * quiet, 1.)
-            })
-            .collect()
+            let (left, right) = ((i as f32 + gap) * step, (i as f32 + 1. - gap) * step);
+            let p = |along: f32, up: f32, radius: f32| ring.point(turn, along, up, radius);
+            let h = bar.height;
+            let face = |corners, kind| quad(corners, colour, strength, kind, h, shown);
+            // The one of its sides that is seen: of the camera's side of its middle.
+            let across = from(p(left, 0., near), p(right, 0., near));
+            let to_eye = from(foot, camera.eye);
+            let side = if (0..3).map(|k| across[k] * to_eye[k]).sum::<f32>() > 0. { right } else { left };
+            let far = to_eye[0].hypot(to_eye[2]);
+            bars.push((
+                far,
+                [
+                    face([p(side, 0., near), p(side, 0., deep), p(side, h, near)], 3.),
+                    face([p(left, 0., near), p(right, 0., near), p(left, h, near)], 1.),
+                    face([p(left, h, near), p(right, h, near), p(left, h, deep)], 4.),
+                ],
+            ));
+        }
     };
-    let mut quads = vec![quad([-0.6, 1.6], [0., 8.], [0.; 3], 1., 0.)];
     let own = |t: f32| mix(pink, cyan, t);
-    quads.extend(row(&ranges.commits, 0.07, &|t, _| (mix(own(t), violet, 0.4), 0.7)));
-    quads.extend(row(&ranges.lines, 0.13, &|t, bar| (mix(ink(tone(bar.tone())), own(t), 0.22), 0.75 + 0.35 * t)));
-    // Last: the mark is what to see, faint.
-    if wall.mark {
-        let half = wall.square(aspect) * 0.5;
-        quads.push(quad([0.5 - half, 0.5 + half], [0.5, 1.5], ink(Token::SkylineMark), 0.32 * quiet, 2.));
+    row(&ranges.commits, At::Commits(0), 0.07, &|t, _| (mix(own(t), violet, 0.4), 0.7));
+    row(&ranges.lines, At::Lines(0), 0.13, &|t, bar| (mix(ink(tone(bar.tone())), own(t), 0.22), 0.75 + 0.35 * t));
+    bars.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut quads: Vec<Standing> = bars.into_iter().flat_map(|(_, faces)| faces).collect();
+    for turn in (0..TURNS).filter(|_| ring.mark) {
+        let foot = ring.point(turn, 0.5, 0., ring.radius);
+        let shown = ring.shown(foot, camera.eye);
+        // As wide as it is high, square to the city's middle.
+        let (left, right) = (ring.point(turn, 0.49, 0.5, ring.radius), ring.point(turn, 0.51, 0.5, ring.radius));
+        let wide = from(left, right);
+        let wide = wide.map(|v| v * ring.high() / wide[0].hypot(wide[2]));
+        let corner: [f32; 3] = std::array::from_fn(|i| foot[i] - wide[i] / 2. + [0., ring.high() / 2., 0.][i]);
+        let up = [corner[0], corner[1] + ring.high(), corner[2]];
+        let across = std::array::from_fn(|i| corner[i] + wide[i]);
+        // Last: the mark is what to see, faint.
+        quads.push(quad([corner, across, up], ink(Token::SkylineMark), 0.32 * quiet, 2., 1.5, shown));
     }
     quads
 }
@@ -1265,7 +1299,7 @@ impl Gpu {
             kept.instances = Some(buffer(device, &data, wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST));
         }
         alloc_us += allocating.elapsed().as_micros() as u64;
-        let standing = standing(scene, synthwave, width as f32 / height as f32);
+        let standing = standing(scene, synthwave);
         if !standing.is_empty() {
             if kept.standing.as_ref().is_none_or(|b| b.size() < size_of_val(&standing[..]) as u64) {
                 let usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;

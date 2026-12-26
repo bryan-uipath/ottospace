@@ -198,9 +198,13 @@ impl Workspace {
 
 /// The bar under `pointer`, whatever stands before it.
 pub(super) fn bar_under(made: &Made, pointer: Point<Pixels>, bounds: Bounds<Pixels>) -> Option<ranges::At> {
-    let (ranges, wall) = made.scene.ranges.as_ref()?;
+    stood_under(made, pointer, bounds).map(|stood| stood.at)
+}
+
+fn stood_under(made: &Made, pointer: Point<Pixels>, bounds: Bounds<Pixels>) -> Option<ranges::Stood> {
+    let (ranges, ring) = made.scene.ranges.as_ref()?;
     let [x, y] = shares(bounds, pointer);
-    ranges.bar_at(wall.at(&made.scene.camera?, x, y)?)
+    ring.bar(ranges, &made.scene.camera?, x, y)
 }
 
 /// The bar under `pointer`, lit, with its time, commits and lines beside it.
@@ -213,24 +217,30 @@ pub(super) fn name_bar(
     cx: &mut gpui::App,
     shape: &dyn Fn(&str, Hsla, f32, &mut Window) -> gpui::ShapedLine,
 ) -> Option<ranges::At> {
-    let ((ranges, wall), camera) = (made.scene.ranges.as_ref()?, made.scene.camera?);
+    let ((ranges, ring), camera) = (made.scene.ranges.as_ref()?, made.scene.camera?);
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-    let hit = bar_under(made, pointer, bounds)?;
+    let ranges::Stood { turn, at: hit } = stood_under(made, pointer, bounds)?;
     let bar = ranges.bar(hit);
     let (i, bars) = match hit {
         ranges::At::Lines(i) => (i, ranges.lines.len()),
         ranges::At::Commits(i) => (i, ranges.commits.len()),
     };
     let at = |along: f32, up: f32| {
-        let (x, y) = camera.project(wall.point(along, up))?;
+        let (x, y) = camera.project(ring.point(turn, along, up, ring.row(hit)))?;
         Some(bounds.origin + point(px(x * w), px(y * h)))
     };
     let step = 1. / bars as f32;
-    let (left, right) = (at(i as f32 * step, bar.height)?, at((i + 1) as f32 * step, 0.)?);
-    window.paint_quad(fill(
-        Bounds::from_corners(left, right),
-        Hsla::from(rgb(crate::city_gpu::tone(bar.tone()))).opacity(0.4),
-    ));
+    let (from, to) = (i as f32 * step, (i + 1) as f32 * step);
+    let left = at(from, bar.height)?;
+    let mut face = PathBuilder::fill();
+    face.move_to(left);
+    for corner in [at(to, bar.height)?, at(to, 0.)?, at(from, 0.)?] {
+        face.line_to(corner);
+    }
+    face.close();
+    if let Ok(face) = face.build() {
+        window.paint_path(face, Hsla::from(rgb(crate::city_gpu::tone(bar.tone()))).opacity(0.4));
+    }
     let (from, to) = ranges.time(hit);
     let line = format!("{}  {}", when(from, to), said(&bar, ranges.by_folder));
     let line = shape(&line, rgb(theme::TEXT).into(), theme::TEXT_XS, window);

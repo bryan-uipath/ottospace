@@ -1,5 +1,4 @@
-# The commits behind the city hold still as it turns about a point panned to: zoomed in and panned, then
-# turned twice.
+# The commits' ridge turns with the city, on the ground round it: zoomed in and panned, then turned twice.
 {"tree":"repos/app","files":400}
 {"history":"repos/app","commits":300}
 {"cmd":"repo_add","path":"{ROOT}/repos/app"}
