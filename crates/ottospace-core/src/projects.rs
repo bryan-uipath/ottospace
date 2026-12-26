@@ -833,6 +833,11 @@ pub fn note_of(files: &[(String, u64)]) -> Option<usize> {
     named("README.md").or_else(|| named("index.md")).or(newest.map(|(at, _)| at))
 }
 
+/// Whether a folder's note, by its file's name, is about the whole folder: another file's heading is no title of it.
+pub fn titles_folder(note: &str) -> bool {
+    ["README.md", "index.md"].iter().any(|name| note.eq_ignore_ascii_case(name))
+}
+
 /// A project's title: its note's first heading (`# Title`, any level; not in front matter or a
 /// code block), else its name without `.md`. e.g. `checkout-redesign.md` → `checkout-redesign`.
 pub fn title_of(note: Option<&str>, name: &str) -> String {
@@ -1077,6 +1082,8 @@ mod tests {
         assert_eq!(note_of(&files(&[("mock.png", 9), ("plan.md", 1)])), Some(1));
         assert_eq!(note_of(&files(&[("old.md", 1), ("new.md", 7), ("pic.png", 9)])), Some(1));
         assert_eq!(note_of(&files(&[("pic.png", 9)])), None);
+        // Only the first two are about the folder: a log's heading would rename it at each change.
+        assert_eq!(["readme.MD", "Index.md", "notes.md"].map(titles_folder), [true, true, false]);
     }
 
     #[test]

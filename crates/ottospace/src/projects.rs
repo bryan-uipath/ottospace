@@ -270,7 +270,7 @@ impl Workspace {
                 .pl(px(UNDER))
                 .child(div().flex_none().w(px(10.)))
                 .child(icon)
-                .child(cut_text(link.label().to_string()).text_color(rgb(theme::MUTED)).flex_1())
+                .child(cut_text(link.label().to_string()).flex_1())
                 .child(row_meta("↗"))
                 .when(gone, |row| row.opacity(0.5))
                 .child(this.controls.mark(format!("project-link:{listed}")))
@@ -302,7 +302,7 @@ impl Workspace {
         tops.position(|p| p.path == *path).map(|at| format!("projects-row:{at}"))
     }
 
-    /// Notes folder…: the system's folder picker, then a question if the folder lacks any of `FOLDERS`.
+    /// Change notes folder…: the system's folder picker, then a question if the folder lacks any of `FOLDERS`.
     pub(crate) fn pick_notes(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.pick_folder("Use", window, cx, |this, dir, window, cx| {
             let lacks: Vec<&str> = FOLDERS.into_iter().filter(|name| !dir.join(name).is_dir()).collect();
@@ -557,7 +557,7 @@ impl Workspace {
             tip.extend(
                 (!project.front.unread.is_empty()).then(|| format!("cannot read {}", project.front.unread.join(", "))),
             );
-            let tip = SharedString::from(tip.join(" · "));
+            let tip = SharedString::from(format!("{}\n{}", tip.join(" · "), tilde(&project.path)));
             let icon = match &project.front.icon {
                 Some(icon) => div().flex_none().w(px(14.)).text_xs().child(icon.clone()).into_any_element(),
                 None => kind_icon(&project.path, !project.alone(), open).into_any_element(),
@@ -601,7 +601,7 @@ impl Workspace {
             let path = path.clone();
             let name = SharedString::from(path.rsplit('/').next().unwrap_or_default().to_string());
             let open = this.model.projects.open.contains(&path);
-            let tip = name.clone();
+            let tip = SharedString::from(tilde(&path));
             let fold = div().flex_none().w(px(10.)).flex().items_center();
             let fold = fold.children(folder.then(|| ui::fold_mark(open).text_color(rgb(theme::MUTED))));
             let selected = this.model.list == Some(listed);
@@ -618,7 +618,7 @@ impl Workspace {
                     true => explorer_pane::icon_svg("icons/robot.svg"),
                     false => kind_icon(&path, folder, open),
                 })
-                .child(cut_text(name).text_color(rgb(theme::MUTED)).flex_1())
+                .child(cut_text(name).flex_1())
                 .child(hovered)
                 .on_mouse_down(
                     gpui::MouseButton::Right,
@@ -672,6 +672,11 @@ impl Workspace {
         let folded: Vec<Group> = folded.collect();
         serde_json::json!({ "on": on, "folded": folded, "trouble": self.projects.trouble.is_some(), "rows": rows })
     }
+}
+
+/// `~/notes/projects/sync`.
+fn tilde(path: &str) -> String {
+    ottospace_core::talk::tilde(path, Some(&config::user_home()))
 }
 
 /// Whether a row unfolds, as `Model::project_unfolds`, by its counts: asked for every row each frame.
@@ -867,13 +872,15 @@ fn project(path: &Path, any: bool) -> Option<Project> {
         crate::collect::open_plain(note)?.0.take(MAX_NOTE_BYTES).read_to_end(&mut text).ok()?;
         Some(String::from_utf8_lossy(&text).into_owned())
     });
+    let file = note.as_deref().and_then(Path::file_name).and_then(|name| name.to_str());
+    let titled = !meta.is_dir() || file.is_some_and(projects::titles_folder);
     // A resource's is its own: it says nothing of a project.
     let front = text.as_deref().filter(|_| !any).map(note_front::read).unwrap_or_default();
     let front = note.as_deref().and_then(Path::parent).map_or(Front::default(), |dir| placed(front, dir));
     Some(Project {
         front,
         path: path.to_string_lossy().into_owned(),
-        title: projects::title_of(text.as_deref(), &name),
+        title: projects::title_of(text.as_deref().filter(|_| titled), &name),
         note: note.map(|note| note.to_string_lossy().into_owned()),
         modified,
     })

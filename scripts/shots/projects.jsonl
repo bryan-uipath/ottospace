@@ -14,6 +14,10 @@
 {"until":"projects_bar.rows","len":11}
 {"settle":300}
 {"shot":"list"}
+# The hover: the whole title and the path. A folder with no README goes by its own name, not its newest note's.
+{"hover":{"rect":"projects_bar.rows.2.row"}}
+{"settle":1200}
+{"shot":"hover"}
 # The last row dragged to the top: placed, above a thin line. Then a click unfolds one with open
 # tasks to its files, its folder `ai` in it too, and a file opens read-only.
 {"drag":{"rect":"projects_bar.rows.4.row"},"at":[0.5,0.5],"by":[0,-140]}
