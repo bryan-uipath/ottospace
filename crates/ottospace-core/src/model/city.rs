@@ -222,7 +222,7 @@ fn stands_near(t: &Transcript, now: u64, line: Option<&str>, dir: &str, from: &s
 
 /// An agent's call in a line, on `station`: its own, never a sub-agent's (that is its icon's to say),
 /// or how many it runs. One on a file says what it does there (`edits dialog.rs`), a moment past its end
-/// too, and the lines an edit adds and removes.
+/// too, and the lines an edit adds and removes. A shell's is its command (`gist::command`).
 fn says(
     t: &Transcript,
     station: Option<Station>,
@@ -238,11 +238,15 @@ fn says(
         let name = crate::marks::directory_name(label).unwrap_or_default();
         return (talk::call_line(&format!("{} {name}", act.verb())), edited);
     }
+    let command = |line: Option<&str>| talk::call_line(&crate::gist::command(line?));
     let line = match station {
         Some(Station::Agents) | None if subagents > 0 => {
             Some(format!("{subagents} sub-agent{}", if subagents == 1 { "" } else { "s" }))
         }
-        _ if subagents > 0 => t.own_call().and_then(|(_, label, _)| talk::call_line(label)),
+        _ if subagents > 0 => {
+            t.own_call().and_then(|(_, label, line)| command(line).or_else(|| talk::call_line(label)))
+        }
+        Some(Station::Shell) => command(t.shell_line()).or_else(|| t.live_label().and_then(talk::call_line)),
         _ => t.live_label().and_then(talk::call_line),
     };
     (line, None)
@@ -2454,7 +2458,21 @@ mod tests {
             (Some(Station::Shell), Some("cargo test"))
         );
         assert_eq!(shown.agents[0].line, chat.transcript.live_label().and_then(talk::call_line), "the chip's");
-        events(&mut m, vec![end("s")]);
+        // Its command, once known: never its secrets, nor the folder it goes to first.
+        let run = Event::ToolStart {
+            id: "s2".into(),
+            parent: None,
+            tool: "Bash".into(),
+            station: Station::Shell,
+            label: "shell".into(),
+            detail: Text::new("cd /Users/me/app && ./deploy --fast --token=sk-ant-api03-abcdefghijklmnopqrstuvwx"),
+            diff: None,
+            gist: None,
+        };
+        events(&mut m, vec![end("s"), run]);
+        let line = city(&m).unwrap().agents[0].line.clone().unwrap();
+        assert!(line.starts_with("./deploy --fast --token=") && !line.contains("abcdef"), "{line}");
+        events(&mut m, vec![end("s2")]);
         let ended = city(&m).unwrap();
         assert_eq!((ended.agents[0].station, ended.agents[0].line.as_deref()), (None, None));
     }

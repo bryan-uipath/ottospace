@@ -99,6 +99,18 @@ pub fn claude(tool: &str, input: &Value) -> Option<Gist> {
     }
 }
 
+/// A command as one line where its folder is shown another way: `Gist::line`, after the `cd` it starts with.
+pub(crate) fn command(line: &str) -> String {
+    let mut line = line.trim_start();
+    while let Some(dir) = line.strip_prefix("cd ") {
+        let ends = ["&&", ";", "\n"].into_iter().filter_map(|end| Some((dir.find(end)?, end.len())));
+        let Some((at, long)) = ends.min().filter(|(at, long)| !dir[at + long..].trim().is_empty()) else { break };
+        line = dir[at + long..].trim_start();
+    }
+    let (what, cut) = (kept(line), line.len() > MAX_GIST);
+    Gist { kind: Kind::Command, what, cut, within: None, note: Text::default() }.line(None)
+}
+
 /// What a call's input says, as drawn: every control character but a line break and a tab
 /// written out (`\u{1b}`), so no escape can hide what follows it; then `clean`.
 fn source(text: &str) -> String {
@@ -435,6 +447,13 @@ mod tests {
         let gist = claude("Bash", &json!({"command": "echo secret", "description": "secret too"})).unwrap();
         assert!(!format!("{gist:?}").contains("secret"));
         assert!(!serde_json::to_string(&gist.shape()).unwrap().contains("secret"));
+    }
+
+    #[test]
+    fn a_command_is_said_after_the_folder_it_goes_to() {
+        assert_eq!(command("cd /a/b && cargo test -p x"), "cargo test -p x");
+        assert_eq!(command("cd a; cd b\ngit add -A\ngit commit"), "git add -A …");
+        assert_eq!([command("cd a"), command("cd a && "), command("cdk ls")], ["cd a", "cd a &&", "cdk ls"]);
     }
 
     #[test]
