@@ -4972,7 +4972,7 @@ esac
     let proposed = otto.wait_for("the setting", |o| Some(state_ask(o)).filter(|ask| !ask["proposal"].is_null()));
     assert_eq!((&proposed["proposal"]["do"], hides()), (&json!("setting"), Value::Null));
     let confirmed = ask(&otto, json!({"cmd": "ask_bar", "confirm": true}));
-    assert_eq!((&confirmed["said"], hides()), (&json!("hide_dock is now true"), json!(true)));
+    assert_eq!((&confirmed["said"], hides()), (&json!("hide_dock is on from the next start"), json!(true)));
     let panes = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["panes"].as_array().map_or(0, Vec::len);
     let before = panes(&otto);
     ask(&otto, json!({"cmd": "ask_bar", "text": "another terminal here"}));

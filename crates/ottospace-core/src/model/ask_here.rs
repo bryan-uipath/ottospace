@@ -102,6 +102,23 @@ fn about(key: &str) -> String {
     if line.chars().count() <= MAX_ABOUT { line } else { line.chars().take(MAX_ABOUT).collect::<String>() + "…" }
 }
 
+/// `about`'s first clause, for the card: `The Dock is hidden while ottospace runs.`
+fn brief(key: &str) -> String {
+    let whole = about(key);
+    let end = [". ", ": ", " ("].iter().filter_map(|stop| whole.find(stop)).min().unwrap_or(whole.len());
+    format!("{}.", whole[..end].trim_end_matches('.'))
+}
+
+/// A value as the card says it: `on` for `true`.
+fn said_value(value: Option<&str>) -> &str {
+    match value {
+        None => "default",
+        Some("true") => "on",
+        Some("false") => "off",
+        Some(value) => value.trim_matches('"'),
+    }
+}
+
 /// `value` as the file is to hold it, as JSON text: an object's fields join those there.
 /// E.g. `{"font_size":15}` over `{"font":"Menlo"}` keeps the font.
 fn joined(value: serde_json::Value, now: Option<&String>) -> String {
@@ -166,7 +183,10 @@ impl Model {
                     return none(why);
                 }
                 if now == Some(&value) {
-                    return Decision::Reply { task: None, text: format!("{key} is {value} already.") };
+                    return Decision::Reply {
+                        task: None,
+                        text: format!("{key} is {} already.", said_value(Some(&value))),
+                    };
                 }
                 Decision::Setting { key, value }
             }
@@ -205,7 +225,9 @@ impl Model {
     pub(super) fn ask_here_carry(&mut self, decision: Decision, effects: &mut Vec<Effect>) -> String {
         match decision {
             Decision::Setting { key, value } => {
-                let said = format!("{key} is now {value}");
+                let was = self.here_settings.get(&key).map(String::as_str);
+                let when = if crate::settings::at_restart(&key, was, &value) { "from the next start" } else { "now" };
+                let said = format!("{key} is {} {when}", said_value(Some(&value)));
                 self.here_settings.insert(key.clone(), value.clone());
                 effects.push(Effect::WriteSetting { key, value });
                 said
@@ -228,8 +250,11 @@ impl Model {
     pub(super) fn ask_here_shown(&self, decision: &Decision) -> (String, String) {
         match decision {
             Decision::Setting { key, value } => {
-                let now = self.here_settings.get(key).map_or("not set", String::as_str);
-                (format!("{key}, now {now}"), format!("{key}: {value}\n{}", about(key)))
+                let was = self.here_settings.get(key).map(String::as_str);
+                let start = crate::settings::at_restart(key, was, value);
+                let start = if start { "\nIt takes effect the next time ottospace starts." } else { "" };
+                let (now, then) = (said_value(was), said_value(Some(value)));
+                (format!("{key}: {now} → {then}"), format!("{}{start}", brief(key)))
             }
             Decision::Command { command } => (command.name().into(), command.description().into()),
             Decision::Windows(intent) => {
@@ -299,7 +324,13 @@ mod tests {
         // The user's yes writes it.
         let mut m = m;
         let mut effects = Vec::new();
-        assert_eq!(m.ask_here_carry(hide, &mut effects), "hide_dock is now true");
+        let shown = m.ask_here_shown(&hide);
+        let start = "The Dock is hidden while ottospace runs.\nIt takes effect the next time ottospace starts.";
+        assert_eq!(shown, ("hide_dock: default → on".into(), start.into()));
+        let opacity = Decision::Setting { key: "opacity".into(), value: "0.8".into() };
+        assert_eq!(m.ask_here_shown(&opacity).0, "opacity: default → 0.8");
+        assert!(!m.ask_here_shown(&opacity).1.contains("starts"), "at once");
+        assert_eq!(m.ask_here_carry(hide, &mut effects), "hide_dock is on from the next start");
         assert_eq!(effects, [Effect::WriteSetting { key: "hide_dock".into(), value: "true".into() }]);
         let (same, _) = asked(&m, "hide the dock", r#"{"do":"setting","key":"hide_dock","value":true}"#);
         assert!(matches!(&same, Decision::Reply { text, .. } if text.contains("already")), "{same:?}");
