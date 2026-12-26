@@ -4898,6 +4898,8 @@ case "$in" in
   *'<words>tell it to hurry</words>'*) t=$(printf '%s\n' "$in" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1); echo "{\"do\":\"message\",\"task\":$t,\"text\":\"Hurry up.\"}" ;;
   *'<words>the city could have weather</words>'*) echo '{"do":"idea","text":"weather"}' ;;
   *'<words>what is next?</words>'*) echo '{"do":"reply","task":null,"text":"The login waits on you."}' ;;
+  *'<words>hide the dock</words>'*'hide_dock = '*) echo '{"do":"setting","key":"hide_dock","value":true}' ;;
+  *'<words>another terminal here</words>'*'split_right: '*) echo '{"do":"command","id":"split_right"}' ;;
   *) echo 'I would file that.' ;;
 esac
 "#;
@@ -4960,6 +4962,21 @@ esac
     ask(&otto, json!({"cmd": "ask_bar", "text": "something else"}));
     said(&otto, "no decision", "the router's answer is not a decision");
     assert_eq!(tasks(&otto).len(), 1);
+
+    // ottospace itself: a setting waits for ↵, then is in the file; a command that shows runs at once.
+    let hides = || {
+        let text = std::fs::read_to_string(&settings).unwrap();
+        serde_json::from_str::<Value>(&text).unwrap()["hide_dock"].clone()
+    };
+    ask(&otto, json!({"cmd": "ask_bar", "text": "hide the dock"}));
+    let proposed = otto.wait_for("the setting", |o| Some(state_ask(o)).filter(|ask| !ask["proposal"].is_null()));
+    assert_eq!((&proposed["proposal"]["do"], hides()), (&json!("setting"), Value::Null));
+    let confirmed = ask(&otto, json!({"cmd": "ask_bar", "confirm": true}));
+    assert_eq!((&confirmed["said"], hides()), (&json!("hide_dock is now true"), json!(true)));
+    let panes = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["panes"].as_array().map_or(0, Vec::len);
+    let before = panes(&otto);
+    ask(&otto, json!({"cmd": "ask_bar", "text": "another terminal here"}));
+    otto.wait_for("a terminal beside", |o| (panes(o) == before + 1).then_some(()));
 }
 
 /// Ask shares the kept router (`OTTOSPACE_SAY_WARM`), started as Ask opens; its
