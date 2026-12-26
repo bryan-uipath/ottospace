@@ -73,11 +73,10 @@ fn depth() -> Div {
 /// An empty panel: with its adds, and with words alone.
 fn empties() -> Div {
     let panel = |d: Div| div().w(px(200.)).h(px(150.)).flex().bg(rgb(theme::RAISED)).child(d);
-    let adds = [("New project", true), ("Jot an idea", false)].map(|(label, hero)| {
-        super::empty_add(id(format!("empty-{label}")), label, hero, State::Rest).into_any_element()
-    });
+    let adds = [("New project", true), ("Jot an idea", false)]
+        .map(|(label, hero)| super::empty_add(id(format!("empty-{label}")), label, hero).into_any_element());
     let add = super::empty("icons/projects.svg", None, adds.into());
-    let words = super::empty("icons/history.svg", Some("No sessions yet".into()), Vec::new());
+    let words = super::empty("icons/history.svg", Some("No sessions yet"), Vec::new());
     group("empty", [case("adds", panel(add)), case("words", panel(words))])
 }
 
@@ -335,7 +334,8 @@ fn dialog_examples() -> (Div, Div) {
             vec![dialog::action("f-keep", Button::Primary("Keep slot".into()), &["↵"], State::Rest).into_any_element()],
         ),
     );
-    (div().flex().flex_col().gap(px(theme::SPACE_3)).child(quit).child(delete), div().child(form))
+    let left = div().flex().flex_col().gap(px(theme::SPACE_3)).child(quit).child(delete).child(empties());
+    (left, div().child(form))
 }
 
 /// Which page `ui_gallery` shows: each fits CI's 1024×674 window.
@@ -382,7 +382,6 @@ fn components_left() -> Div {
         .child(depth())
         .child(tips())
         .child(filter_rows())
-        .child(empties())
 }
 
 fn components_right() -> Div {

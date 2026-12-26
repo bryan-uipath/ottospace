@@ -57,7 +57,7 @@ A shadow or a dim is `look::veil()`, black, weaker under a light theme; the ligh
 | `panel_header` | the top of a panel (the sidebar) | its title in capitals; the caller adds its actions |
 | `rail_cell` | a cell of the left or right rail | `Side::Left`/`Right`; `open`: raised in the panel's background with an accent bar on the window's edge and no line toward the panel, joined to it |
 | `tooltip` | text under the pointer | `Hint`: a tooltip. `Drag`: what a dragged pane or tab carries |
-| `empty`, `empty_add` | a panel with nothing in it | its icon, then its adds: the first the hero (a large primary), another a ghost. A few words only where nothing can be added, or they tell more |
+| `empty`, `empty_add` | a panel with nothing in it | its icon, then its adds: the first the hero (a large primary), another a ghost. A few words only where nothing can be added |
 | `notice_line` | a toast card's line | a neutral card; by `notice::Level`: its left edge's and glyph's colour. The caller adds `button`s (`Secondary`; × `Ghost`) |
 | `divider` | the grab of the line between two panes | by `Axis`: `Right` a vertical line, `Down` a horizontal one. `DIVIDER_GRAB` across (a pane's border and padding each side), the resize pointer; hover lights a line down its middle, `Pressed` (dragging) brighter |
 | `shimmer` | an agent's working words (the drawer's working line, a running task's row) | by `phase`: a brighter band sweeping across, or none (still: Reduce Motion, waiting on the user). Colours only, `MUTED` to `TEXT`, never amber; `Sweep` asks for its frames while one is drawn |
@@ -157,7 +157,7 @@ The new-task box is the page's (`docs/ai/web-new-task.md`), not on this system.
 ## Gallery
 
 `{"cmd":"ui_gallery","on":true}` (a test run only, `control::test_refusal`) draws every component
-in every state over the window; with `"page":"dialogs"` the dialogs' parts, `"examples"` a question
-and a form whole. `scripts/shot ui-gallery`
+in every state over the window; with `"page":"dialogs"` the dialogs' parts, `"examples"` a question,
+a form and an empty panel. `scripts/shot ui-gallery`
 and `scripts/shot ui-dialogs` picture them, so `scripts/shot --compare` compares a change to any component. A new
 component or variant goes in `ui/gallery.rs`.

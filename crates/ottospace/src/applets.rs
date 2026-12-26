@@ -233,6 +233,7 @@ impl Workspace {
         let dir = config::applets_dir().filter(|_| self.model.features.on(Feature::Apps));
         if dir.is_some() != self.model.applets.on {
             self.dispatch(Action::SetApplets { on: dir.is_some(), listed: Vec::new() }, Origin::System, window, cx);
+            self.applets.seen = false;
         }
         let open = self.model.sidebar() == Some(Section::Apps);
         let opened = open && !self.applets.open;

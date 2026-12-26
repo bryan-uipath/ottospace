@@ -979,7 +979,7 @@ impl Workspace {
 
 /// A routine's Memory tab before any run wrote notes.
 fn notes_none() -> gpui::AnyElement {
-    let none = ui::empty("icons/routines.svg", Some("No notes yet".into()), Vec::new());
+    let none = ui::empty("icons/routines.svg", Some("No notes yet"), Vec::new());
     div().size_full().flex().child(none).into_any_element()
 }
 

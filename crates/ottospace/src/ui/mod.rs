@@ -144,7 +144,7 @@ pub(crate) fn button(id: impl Into<ElementId>, kind: Button, state: State) -> St
 
 /// A panel with nothing in it: its icon, `says` (a few words, never a sentence), then its adds
 /// (`empty_add`), in the middle of the room it has.
-pub(crate) fn empty(icon: &'static str, says: Option<SharedString>, adds: Vec<AnyElement>) -> Div {
+pub(crate) fn empty(icon: &'static str, says: Option<&'static str>, adds: Vec<AnyElement>) -> Div {
     let icon = svg().path(icon).size(px(theme::ICON_LG)).text_color(rgb(theme::BORDER_STRONG));
     div()
         .flex_1()
@@ -160,11 +160,11 @@ pub(crate) fn empty(icon: &'static str, says: Option<SharedString>, adds: Vec<An
 }
 
 /// An empty panel's add: its `hero`, a large primary button; else a ghost one under it.
-pub(crate) fn empty_add(id: impl Into<ElementId>, label: &'static str, hero: bool, state: State) -> Stateful<Div> {
+pub(crate) fn empty_add(id: impl Into<ElementId>, label: &'static str, hero: bool) -> Stateful<Div> {
     if !hero {
-        return button(id, Button::Ghost(Face::Label(label.into())), state);
+        return button(id, Button::Ghost(Face::Label(label.into())), State::Rest);
     }
-    button(id, Button::Primary(label.into()), state)
+    button(id, Button::Primary(label.into()), State::Rest)
         .h(px(theme::CONTROL_LG))
         .px(px(theme::SPACE_3))
         .text_size(px(theme::TEXT_ROW))

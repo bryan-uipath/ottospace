@@ -10090,10 +10090,9 @@ impl Workspace {
             rows.extend(well(group, 4.));
         }
         // Nothing listed: the button that files a task.
-        let empty = rows.is_empty().then(|| {
-            let says = (!self.model.tasks.list.is_empty()).then_some("Nothing in the inbox");
-            self.empty_section(Section::Tasks, says, &[("task-new", "New task", None)], cx)
-        });
+        let empty = rows
+            .is_empty()
+            .then(|| self.empty_section(Section::Tasks, None, &[("task-new", "New task", Some("New task · ⌘N"))], cx));
         let notice = self.task_offer().map(|notice| {
             self.undo_line("task-undo", notice.moved.title())
                 .on_click(cx.listener(|this, _, window, cx| this.click_undo(window, cx)))

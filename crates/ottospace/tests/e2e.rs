@@ -36494,7 +36494,7 @@ fn the_projects_section_lists_a_made_up_folder_by_title() {
     let _ = std::fs::remove_dir_all(&notes);
 }
 
-/// No notes of their own: the empty section says how to start, a name typed makes a project, and its
+/// No notes of their own: the empty section's New project, a name typed makes a project, and its
 /// note is typed in at once. The + offers the rest.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -36503,7 +36503,8 @@ fn the_projects_section_with_nothing_in_it_makes_a_first_project() {
         user_folder("first-project", &json!({"repos": [], "restore_layout": false, "sessions": false}).to_string());
     let otto = Otto::launch_with("first-project", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
-    let first = otto.control("projects-empty:project");
+    // Drawn once the notes folder was read.
+    let first = otto.wait_for("New project", |o| o.control_opt("projects-empty:project"));
     otto.control("projects-empty:idea");
     // A client's click types no name.
     otto.click(at(first, 0.5, 0.5), 1);
@@ -40961,7 +40962,7 @@ fn the_users_run_now_starts_a_routines_run_that_asks_and_a_clients_click_starts_
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_users_plus_on_routines_files_a_draft_whose_agent_is_told_how_to_write_it() {
-    // No routines yet: one row, + New routine. Its click opens the box as a routine's line; ↵ files a
+    // No routines yet: a New routine button. Its click opens the box as a routine's line; ↵ files a
     // task the agents crate's stand-in `claude` runs in the routines folder, told how to write one.
     let root = support::temp(&format!("ottospace-e2e-routine-new-{}", std::process::id()));
     let (bin, record, fixtures) = (root.join("bin"), root.join("record"), root.join("fixtures"));
@@ -40985,7 +40986,7 @@ fn the_users_plus_on_routines_files_a_draft_whose_agent_is_told_how_to_write_it(
     otto.call(json!({"cmd": "section", "section": "routines"}));
     // The same rect twice: the sidebar sliding in moves what it holds.
     let last = std::cell::Cell::new(None);
-    let row = otto.wait_for("+ New routine at rest", |o| {
+    let row = otto.wait_for("New routine at rest", |o| {
         let now = o.control_opt("routines-empty:add")?;
         (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
     });

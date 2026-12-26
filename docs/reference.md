@@ -2106,8 +2106,7 @@ folder (`notes_dir`, by default `~/.ottospace/notes`) under five headings:
 - **Ideas**: the pages ⌘⇧I made, `.md` files in `raw/ideas`, each titled by its first line, the newest first. A click opens one
   to write on (⇧ below); it saves itself as you type. No reminder: an idea may just sit.
 
-With nothing listed yet, the section says what a project is, with New project, Jot an idea and Use my notes
-folder…. Its header's + always offers New project, New area, New idea and Change notes folder…; New Project is also in
+With nothing listed yet, the section is New project and Jot an idea. Its header's + always offers New project, New area, New idea and Change notes folder…; New Project is also in
 ⌘P and the Tasks menu. Type a name, ↵: its folder is made in `projects` (or `areas`), named for tags
 (`Offline sync` → `offline-sync`), and its `README.md`, titled as you typed, opens to write in (⌘S saves).
 A name starts with a letter, and no project and area share one. Esc makes nothing.
@@ -2192,7 +2191,7 @@ row in Tasks' Done. ⋯ on a run's hover, Discuss: a new task in a workspace of 
 (`Discuss <routine> · run #n`; the default agent, in the routine's folder), told where the routine's file, that run's report, its
 last five others' and its notes are; it is no run of the routine. Only you start one. ⋯ on a row's hover opens its menu: Open file (in the viewer; Edit there opens your editor), Open diff once its file changed since armed, or Delete routine…, which asks, then moves the file to the Trash.
 
-**New routine.** + in the section's header (with none yet, its one row, + New routine) opens the
+**New routine.** + in the section's header (with none yet, its **New routine** button) opens the
 new-task box as a routine's line (`NEW ROUTINE`, its placeholder asking when and what): `weekdays
 9am: check CI on main $gh-triage`. ↵ files a task whose agent writes the file: it runs in the
 routines folder (a `>repo` or folder in the line: there, and a listed repository's routine is

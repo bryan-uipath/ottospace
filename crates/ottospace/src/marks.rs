@@ -488,13 +488,19 @@ impl Workspace {
     pub(crate) fn render_marks(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let input = self.model.mark_input.as_ref();
         let rows = self.model.mark_rows();
-        // No pane to mark: words alone.
-        let empty = rows.is_empty().then(|| match self.model.mark_refusal(MarkOf::Pane(None)) {
-            None => {
-                let add = ("marks-empty:add", "Mark this pane", Some("A key goes back to it from anywhere"));
-                self.empty_section(ottospace_core::Section::Marks, None, &[add], cx)
-            }
-            Some(_) => self.empty_section(ottospace_core::Section::Marks, Some("No marks"), &[], cx),
+        // The focused pane; one that can't be marked (a page, an empty one): its tab.
+        let empty = rows.is_empty().then(|| {
+            let can = |of| self.model.mark_refusal(of).is_none();
+            let tip = Some("A key goes back to it from anywhere");
+            let add = [
+                ("marks-empty:pane", "Mark this pane", MarkOf::Pane(None)),
+                ("marks-empty:tab", "Mark this tab", MarkOf::Tab(None)),
+            ]
+            .into_iter()
+            .find(|(.., of)| can(*of))
+            .map(|(id, label, _)| (id, label, tip));
+            let says = add.is_none().then_some("No marks");
+            self.empty_section(ottospace_core::Section::Marks, says, add.as_slice(), cx)
         });
         let hint = (!rows.is_empty()).then(|| {
             let hint = "⌘' then its letter · ⌘⌥1…9";
