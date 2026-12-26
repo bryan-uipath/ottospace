@@ -5,13 +5,14 @@
 //! the main thread. Nothing is deleted but a folder made here, empty, and a worktree git removes
 //! without `--force`: a dirty one stays.
 
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 use std::{fs, io};
 
-use ottospace_core::repos::{self, Repo, git_said};
+use ottospace_core::repos::{self, Branch, Repo, git_said};
 
 use crate::warm_target::Warm;
 
@@ -37,6 +38,7 @@ pub struct Made {
 /// Starts the worktree of the repository at `repo` on `branch` at `path`, inside `root`. Its end
 /// comes on `done`.
 /// `fresh`: a new task's, on a branch no local or remote ref has (else nothing is made).
+/// `there`: a new task's too, on a branch the repository has (else nothing is made).
 /// `restore`: a done task's, added back where it was (`add`).
 /// `from`: a new branch starts from this checkout as it is (`tip`), not from the repository's HEAD.
 /// `root` `None`: not `worktrees_dir`, nothing is made.
@@ -48,6 +50,7 @@ pub fn start(
     path: String,
     root: Option<String>,
     fresh: bool,
+    there: bool,
     restore: bool,
     from: Option<String>,
     warm: bool,
@@ -57,7 +60,11 @@ pub fn start(
         // Cloned before the checkout, whose files are then newer.
         let warm = root.as_ref().filter(|_| warm).and_then(|root| Warm::stage(Path::new(&repo), Path::new(root)));
         let made = match &root {
+            Some(_) if there && !has_branch(Path::new(&repo), &branch) => {
+                Err(format!("No branch {branch} there now, or two remotes have it: no worktree made"))
+            }
             Some(root) => {
+                let fresh = fresh && !there;
                 add(Path::new(&repo), &branch, Path::new(&path), Path::new(root), fresh, restore, from.as_deref())
             }
             None => Err(format!("{path} is not inside worktrees_dir")),
@@ -65,7 +72,7 @@ pub fn start(
         if let (Some(warm), Ok(target)) = (warm, &made) {
             warm.place(target);
         }
-        let taken = fresh && made.as_ref().is_err_and(|why| *why == taken_said(&branch));
+        let taken = fresh && !there && made.as_ref().is_err_and(|why| *why == taken_said(&branch));
         let left = from.as_ref().filter(|_| made.is_ok()).map(|from| untracked(Path::new(from))).unwrap_or_default();
         let result = made.map(|target| target.to_string_lossy().into_owned());
         let _ = done.send(Made { repo, asked: path, fresh, taken, left, result });
@@ -291,6 +298,52 @@ fn git_out(dir: &Path, args: &[&str]) -> Result<String, String> {
     Ok(said.out.strip_suffix('\n').unwrap_or(&said.out).to_string())
 }
 
+/// Whether `add` checks `branch` out as it is: a local one, or one remote's.
+fn has_branch(repo: &Path, branch: &str) -> bool {
+    let local = git(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]);
+    local.is_ok_and(|(ok, _)| ok) || remote_branch(repo, branch).is_some()
+}
+
+/// The most branches listed, and of git's list of them read.
+const MOST_BRANCHES: usize = 50;
+const MAX_REFS: u64 = 4 * 1024 * 1024;
+
+/// Reads the branches of the repository at `repo`; they come on `done`, none if git cannot say.
+pub fn start_branches(repo: String, done: mpsc::Sender<(String, Vec<Branch>)>) {
+    std::thread::spawn(move || {
+        let found = branches(Path::new(&repo)).unwrap_or_default();
+        let _ = done.send((repo, found));
+        ottospace_mac::wake::post();
+    });
+}
+
+/// The branches with the latest commits, local ones and those only one remote has, as last fetched. No network.
+fn branches(repo: &Path) -> Result<Vec<Branch>, String> {
+    let mut command = crate::child::git(repo);
+    let format = "--format=%(refname)%09%(symref)";
+    command.args(["for-each-ref", "--sort=-committerdate", format, "refs/heads", "refs/remotes"]);
+    let said = crate::child::run(command, TIMEOUT, MAX_REFS)?;
+    if !said.ok {
+        return Err(git_said(&said.err));
+    }
+    // A remote's HEAD names another ref (`origin/HEAD`): no branch of its own.
+    let refs: Vec<&str> = said.out.lines().filter_map(|line| line.strip_suffix('\t')).collect();
+    let local: HashSet<&str> = refs.iter().filter_map(|name| name.strip_prefix("refs/heads/")).collect();
+    let mut remotes: HashMap<&str, usize> = HashMap::new();
+    for (_, name) in refs.iter().filter_map(|name| name.strip_prefix("refs/remotes/")?.split_once('/')) {
+        *remotes.entry(name).or_default() += 1;
+    }
+    let read = |at: &&str| match at.strip_prefix("refs/heads/") {
+        Some(name) => Some(Branch { name: name.into(), remote: None }),
+        None => {
+            let (of, name) = at.strip_prefix("refs/remotes/")?.split_once('/')?;
+            let only = !local.contains(name) && remotes.get(name) == Some(&1);
+            only.then(|| Branch { name: name.into(), remote: Some(of.into()) })
+        }
+    };
+    Ok(refs.iter().filter_map(read).take(MOST_BRANCHES).collect())
+}
+
 /// The remotes' branches of that name (`origin/feat/map`, from `refs/remotes/*/<branch>`).
 fn remote_refs(repo: &Path, branch: &str) -> Result<Vec<String>, String> {
     let pattern = format!("refs/remotes/*/{branch}");
@@ -482,6 +535,25 @@ mod tests {
         std::os::unix::fs::symlink(&away, real.join("app/dangling")).unwrap();
         assert!(target(&root.join("app/dangling"), &root, true).unwrap_err().ends_with("is there already"));
         assert_eq!(fs::read_dir(&away).unwrap().count(), 0, "nothing was made through a link");
+    }
+
+    #[test]
+    fn branches_are_the_local_ones_and_those_one_remote_has() {
+        let scratch = Scratch::dir(&format!("ottospace-branches-{}", std::process::id()));
+        let (repo, clone) = (scratch.join("app"), scratch.join("clone"));
+        repository(&repo);
+        git_in(&repo, &["branch", "feat/map"]);
+        git_in(&repo, &["branch", "both"]);
+        git_in(&scratch, &["clone", "-q", repo.to_str().unwrap(), clone.to_str().unwrap()]);
+        // `both` is another remote's too: which one is not known.
+        git_in(&clone, &["update-ref", "refs/remotes/fork/both", "HEAD"]);
+        git_in(&clone, &["branch", "mine"]);
+        let mut found = branches(&clone).unwrap();
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        let of = |name: &str, remote: Option<&str>| Branch { name: name.into(), remote: remote.map(Into::into) };
+        assert_eq!(found, [of("feat/map", Some("origin")), of("main", None), of("mine", None)]);
+        assert_eq!(["feat/map", "mine", "both", "gone"].map(|b| has_branch(&clone, b)), [true, true, false, false]);
+        assert!(branches(&scratch.join("none")).is_err());
     }
 
     #[test]

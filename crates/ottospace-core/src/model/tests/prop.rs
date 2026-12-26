@@ -1111,6 +1111,11 @@ impl Gen<'_> {
         self.one_of(&real, |g| g.name(DIRS))
     }
 
+    /// A branch a task may be kept on: one there, one git refuses, or none.
+    fn branch(&mut self) -> Option<String> {
+        self.rng.pick(&[None, Some("feat/map"), Some("fix"), Some("-x")]).map(String::from)
+    }
+
     fn assign(&mut self) -> Assign {
         let most = if self.rng.one_in(8) { 30 } else { 2 };
         let paths = self.names(DIRS, most);
@@ -1137,8 +1142,11 @@ impl Gen<'_> {
 
     /// A time to start at, in a new worktree of a repository or not, missed or not.
     fn later(&mut self) -> crate::later::Later {
-        let worktree =
-            self.rng.coin().then(|| crate::later::Fresh { repo: self.name(DIRS), seed: self.rng.below(4) as u64 });
+        let worktree = self.rng.coin().then(|| crate::later::Fresh {
+            repo: self.name(DIRS),
+            seed: self.rng.below(4) as u64,
+            branch: self.branch(),
+        });
         crate::later::Later { missed: self.rng.one_in(4), ..crate::later::Later::start_at(self.time(), worktree) }
     }
 
@@ -1228,7 +1236,11 @@ impl Gen<'_> {
             routine_draft: self.rng.one_in(8),
             agent_draft: self.rng.one_in(8).then(|| self.name(AGENTS)),
             bug_saved: self.rng.one_in(8),
-            fresh: self.rng.one_in(8).then(|| crate::later::Fresh { repo: self.name(DIRS), seed: self.time() }),
+            fresh: self.rng.one_in(8).then(|| crate::later::Fresh {
+                repo: self.name(DIRS),
+                seed: self.time(),
+                branch: self.branch(),
+            }),
             dispatched: self.rng.one_in(8),
             verdict: self.rng.one_in(4).then(|| crate::routines::Verdict {
                 level: {
@@ -1790,6 +1802,13 @@ const MAKERS: &[Make] = &[
         asked: g.asked(),
         fresh: g.rng.pick(&[true, false]),
         repos: g.repos(),
+    },
+    |g| Action::SetBranches {
+        repo: g.repo_path(),
+        branches: (0..g.rng.below(4))
+            .filter_map(|_| g.branch())
+            .map(|name| crate::repos::Branch { name, remote: None })
+            .collect(),
     },
     |g| Action::WorktreeFailed {
         asked: g.asked(),
@@ -10301,6 +10320,14 @@ impl Run {
                 Effect::ListFiles { folder } => {
                     let goto = matches!(action, Action::PaletteGoTo | Action::GoToDrill | Action::FieldEdit { .. });
                     ensure!(user && goto && m.repo_listed(folder), "{origin:?}'s {action:?} listed {folder:?}")
+                }
+                // A listed repository's branches, only while the box's where list is open on it.
+                Effect::ReadBranches { repo } => {
+                    ensure!(
+                        m.compose.is_some() && m.branches.as_ref().is_some_and(|(of, _)| of == repo),
+                        "read {repo}"
+                    );
+                    ensure!(m.repos.iter().any(|r| r.path == *repo), "branches of {repo}, not listed");
                 }
                 // The list is read again only for a folder an agent's session moved into, and a while after.
                 Effect::ReadRepos => {

@@ -107,7 +107,9 @@ impl Model {
             {
                 let new = task.new_worktree().is_some();
                 let row = |name: &str, to| StartRow { name: name.into(), on: new == to, set: Set::Worktree(to) };
-                vec![row("this checkout", false), row("new worktree", true)]
+                let on = task.new_worktree().and_then(|fresh| fresh.branch.as_ref());
+                let made = on.map_or("new worktree".into(), |branch| format!("worktree on {branch}"));
+                vec![row("this checkout", false), row(&made, true)]
             }
             StartPick::Worktree => Vec::new(),
         }
@@ -180,7 +182,11 @@ impl Model {
                     self.default_follows(id, &at, path.clone());
                 }
                 // A new worktree stays one, of the repository picked.
-                let next = was.zip(path.clone()).map(|(fresh, repo)| Fresh { repo, ..fresh });
+                let next = was.zip(path.clone()).map(|(fresh, repo)| {
+                    // A branch is its repository's.
+                    let branch = fresh.branch.filter(|_| fresh.repo == repo);
+                    Fresh { repo, seed: fresh.seed, branch }
+                });
                 if let Some(task) = self.tasks.get_mut(id) {
                     (task.repo, task.folder, task.alias) = (path, None, None);
                 }
@@ -189,7 +195,7 @@ impl Model {
             Set::Worktree(new) => {
                 let repo = self.tasks.get(id).and_then(|task| self.start_repo(task)).map(String::from);
                 let seed = self.now;
-                self.set_fresh(id, repo.filter(|_| new).map(|repo| Fresh { repo, seed }));
+                self.set_fresh(id, repo.filter(|_| new).map(|repo| Fresh { repo, seed, branch: None }));
             }
         }
         if let Some(task) = self.tasks.get(id).filter(|_| armed).cloned() {

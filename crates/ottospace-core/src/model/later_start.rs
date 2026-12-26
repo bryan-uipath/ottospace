@@ -298,7 +298,7 @@ mod tests {
     fn a_task_whose_worktree_failed_has_its_city_at_its_first_open() {
         let mut m = city_beside();
         let id = filed(&mut m, "in a fresh tree", 5_000, false);
-        let fresh = crate::later::Fresh { repo: "/r/app".into(), seed: 1 };
+        let fresh = crate::later::Fresh { repo: "/r/app".into(), seed: 1, branch: None };
         let task = m.tasks.list.iter_mut().find(|t| t.id == id).unwrap();
         task.later = Some(Later::start_at(5_000, Some(fresh)));
         let task = task.clone();
@@ -322,7 +322,7 @@ mod tests {
     fn a_workspace_opened_before_a_failed_worktree_keeps_its_city_due() {
         let mut m = city_beside();
         let id = filed(&mut m, "in a fresh tree", 5_000, false);
-        let fresh = crate::later::Fresh { repo: "/r/app".into(), seed: 1 };
+        let fresh = crate::later::Fresh { repo: "/r/app".into(), seed: 1, branch: None };
         let task = m.tasks.list.iter_mut().find(|t| t.id == id).unwrap();
         task.later = Some(Later::start_at(5_000, Some(fresh)));
         let task = task.clone();
@@ -569,7 +569,7 @@ mod tests {
         let mut m = Model::default();
         tick(&mut m, 1_000);
         let id = filed(&mut m, "in a fresh tree", 5_000, false);
-        let fresh = crate::later::Fresh { repo: "/r/gone".into(), seed: 1 };
+        let fresh = crate::later::Fresh { repo: "/r/gone".into(), seed: 1, branch: None };
         let task = m.tasks.list.iter_mut().find(|t| t.id == id).unwrap();
         task.later = Some(Later::start_at(5_000, Some(fresh)));
         let task = task.clone();

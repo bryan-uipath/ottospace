@@ -435,6 +435,8 @@ struct KeptDraft {
 pub(crate) struct Picked {
     pub(crate) project: Option<String>,
     pub(crate) repo: Option<String>,
+    /// A branch of it with no checkout: ↵ makes its worktree (`box_branch`).
+    pub(crate) branch: Option<String>,
     /// The paired worker it runs on: `None`, this Mac.
     pub(crate) machine: Option<String>,
     pub(crate) agent: Option<String>,
@@ -1529,6 +1531,11 @@ pub enum Action {
         names: Option<compose::Names>,
         paths: Vec<compose::PathFound>,
         entries: Vec<String>,
+    },
+    /// The branches `repo` has, local and remotes' as last fetched, latest commit first (`Effect::ReadBranches`).
+    SetBranches {
+        repo: String,
+        branches: Vec<repos::Branch>,
     },
     /// Each terminal pane's directory and program now: the shell tells it when the new-task
     /// box opens, for `^references`.
@@ -4592,6 +4599,7 @@ impl Action {
             | Action::RestoreTasks { .. }
             | Action::TaskAdd { .. }
             | Action::SetKnown { .. }
+            | Action::SetBranches { .. }
             | Action::SetTerminals { .. }
             | Action::ComposeEscape
             | Action::ComposeAside
@@ -5552,6 +5560,7 @@ impl Action {
             | Action::RestoreTasks { .. }
             | Action::TaskAdd { .. }
             | Action::SetKnown { .. }
+            | Action::SetBranches { .. }
             | Action::SetTerminals { .. }
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
@@ -6328,7 +6337,7 @@ pub enum Effect {
     },
     /// The user asked for a worktree of the repository at `repo` on `branch` (checked) at `path`,
     /// inside `root` (`worktrees_dir`): `git worktree add`, then `Action::WorktreeAdded`.
-    /// `fresh`: a new task's, whose branch must be new (taken: not made). `restore`: a done task's,
+    /// `fresh`: a new task's, whose branch must be new (taken: not made); or, `there`, must be one it has. `restore`: a done task's,
     /// added back where it was: files left in its folder since go into the checkout.
     AddWorktree {
         repo: String,
@@ -6336,9 +6345,14 @@ pub enum Effect {
         path: String,
         root: String,
         fresh: bool,
+        there: bool,
         restore: bool,
         /// A new branch starts from this checkout, its uncommitted tracked work included: not the repository's HEAD.
         from: Option<String>,
+    },
+    /// Read the branches of the listed repository at `repo`, off the main thread: `Action::SetBranches`.
+    ReadBranches {
+        repo: String,
     },
     /// Pane `pane` was just opened for the user's editor on `path`, a viewer's file. Carried out
     /// with the pane's `Opened`: its terminal runs that, not a shell.
@@ -7296,6 +7310,9 @@ pub struct Model {
     /// The picker whose list is open (`#`, `>`, `@`), and the row ↑ ↓ went to, by name.
     #[serde(skip)]
     compose_picker: Option<(char, Option<String>)>,
+    /// The branches of the repository where's list was last open on, while the box is.
+    #[serde(skip)]
+    pub(crate) branches: Option<(String, Vec<repos::Branch>)>,
     /// Where's Existing branch tab lists the repositories, to change which one's checkouts it has.
     #[serde(skip)]
     compose_repos: bool,
@@ -8090,6 +8107,7 @@ impl Default for Model {
             compose_agent: None,
             compose_comments: Vec::new(),
             compose_picker: None,
+            branches: None,
             compose_repos: false,
             compose_over: Vec::new(),
             compose_picked: Picked::default(),
@@ -9903,6 +9921,7 @@ impl Model {
         self.settle_row_menu();
         self.settle_tab_name();
         self.settle_task_name();
+        self.settle_branches(&mut effects);
         self.settle_project_name();
         // The name's typing ended another way (a click elsewhere): the keyboard is not given back.
         if self.mark_input.is_none() {
@@ -10725,6 +10744,11 @@ impl Model {
                 let id = self.file(title, priority, state);
                 self.assign(id, assign);
             }
+            Action::SetBranches { repo, branches } => {
+                if let Some((_, held)) = self.branches.as_mut().filter(|(of, _)| *of == repo) {
+                    *held = branches.into_iter().filter(|b| repos::check_branch(&b.name).is_ok()).collect();
+                }
+            }
             Action::SetKnown { line, typing, names, paths, entries } => {
                 if let Some(names) = names {
                     self.known.names = names;
@@ -11198,6 +11222,7 @@ impl Model {
             Action::ComposeFolderClear => self.compose_folder = None,
             Action::ComposeWorktree { new } if self.composing() && self.compose_where().is_some() => {
                 self.compose_worktree = new.unwrap_or(!self.compose_worktree);
+                self.compose_picked.branch = None;
                 // Where's list, if open, is the other tab's now.
                 self.compose_repos = false;
                 if let Some(('>', moved)) = &mut self.compose_picker {
@@ -11283,7 +11308,7 @@ impl Model {
                 let untitled = self.draft(&line).title.is_empty();
                 let named = self.capture_title().filter(|_| untitled);
                 // A new worktree only by the user's own ↵, or their ⌘⇧↵: made at its start (`chosen_worktree`).
-                let worktree = self.box_worktree().filter(|_| self.compose_worktree && self.by_user);
+                let worktree = self.box_worktree().filter(|_| self.box_makes() && self.by_user);
                 // A time on the clock (`later`): filed, armed as it is, and started then by itself.
                 let when = self.compose_picked.when;
                 let at =
@@ -14534,6 +14559,7 @@ impl Model {
         (self.path_shown, self.compose_folder, self.compose_worktree) = (None, None, true);
         (self.compose_centred, self.quick, self.compose_sheet) = (false, None, false);
         (self.compose_picker, self.compose_pen, self.compose_picked) = (None, false, Picked::default());
+        self.branches = None;
         self.compose_routine = false;
         self.compose_agent = None;
         self.compose_comments.clear();
@@ -14783,6 +14809,7 @@ impl Model {
             ('#', Some(quick)) => quick.project = name,
             ('#', None) => self.compose_picked.project = name,
             ('>', _) => {
+                self.compose_picked.branch = None;
                 self.compose_picked.no_repo = name.is_none();
                 // "no repository" is the home folder: a folder taken from the dropdown goes too.
                 if name.is_none() {
@@ -14807,6 +14834,9 @@ impl Model {
                 };
                 if !self.compose_picked.repo.as_ref().is_none_or(has) {
                     self.compose_picked.repo = None;
+                }
+                if name.is_some() {
+                    self.compose_picked.branch = None;
                 }
                 self.compose_picked.machine = name;
             }
@@ -14973,7 +15003,10 @@ impl Model {
         // Terse: the pickers above it say who, where and on which branch.
         if self.quick.is_some() {
             let place = match self.compose_worktree() {
-                Some(choice) if choice.new => format!(" in a new worktree of {}", choice.repo),
+                Some(choice) if choice.new => {
+                    let on = if choice.there { format!(" on {}", choice.branch) } else { String::new() };
+                    format!(" in a new worktree of {}{on}", choice.repo)
+                }
                 Some(_) if self.compose_joined().is_some() && !self.compose_elsewhere() => BINDS_TOO.into(),
                 Some(choice) => format!(" in {}", choice.repo),
                 None => String::new(),
@@ -16234,7 +16267,7 @@ impl Model {
         // A quick note with no choice to show gets its own; so does a worker's task: this workspace's
         // folder is not where it runs.
         let own = self.box_sends() || self.quick.is_some() && self.compose_where().is_none();
-        self.joins().filter(|_| !own && !(self.compose_worktree && self.compose_where().is_some()))
+        self.joins().filter(|_| !own && !(self.box_makes() && self.compose_where().is_some()))
     }
 
     /// The box's choice of where its task goes: a new worktree or a checkout there is; with no worktree to offer, a new workspace or this one. None: nothing to choose
@@ -18325,7 +18358,16 @@ impl Model {
             return effects.push(Effect::Notice { text: repos::BEING_MADE.into() });
         }
         self.mark_input = None;
-        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: false, restore: false, from: None });
+        effects.push(Effect::AddWorktree {
+            repo,
+            branch,
+            path,
+            root,
+            fresh: false,
+            there: false,
+            restore: false,
+            from: None,
+        });
     }
 
     /// "Remove" on a repository's name or a group's: its entry comes off the settings, or a
@@ -19092,6 +19134,7 @@ mod tests {
         Action::RestoreTasks { .. },
         Action::TaskAdd { .. },
         Action::SetKnown { .. },
+        Action::SetBranches { .. },
         Action::SetTerminals { .. },
         Action::ComposeEscape,
         Action::ComposeAside,
@@ -19820,6 +19863,7 @@ mod tests {
             Action::CallGo { go: call_rows::Go::Pane(call_rows::Opened::File { path: "/w/a.md".into(), page: false }) },
             Action::RestoreTasks { tasks: Vec::new(), floor: 0 },
             Action::TaskAdd { title: text(), priority: 3, state: State::Running, tab: None, assign: Assign::default() },
+            Action::SetBranches { repo: text(), branches: Vec::new() },
             Action::SetKnown { line: text(), typing: None, names: None, paths: Vec::new(), entries: Vec::new() },
             Action::SetTerminals { terminals: Vec::new(), home: None },
             Action::ComposeEscape,
@@ -25366,8 +25410,9 @@ mod tests {
         m.update(Action::RepoClick { path: "/code/app".into(), axis: Right });
         m.update(Action::ComposeEscape);
         m.update(Action::OpenCompose { text: "Fix the zoom!".into() });
-        let choice =
-            |new, branch: &str| Some(worktrees::WorktreeChoice { new, repo: "app".into(), branch: branch.into() });
+        let choice = |new, branch: &str| {
+            Some(worktrees::WorktreeChoice { new, repo: "app".into(), branch: branch.into(), there: false })
+        };
         assert_eq!(m.compose_worktree(), choice(true, "swift-robin"), "a new worktree, by default");
         let toggle = Action::ComposeWorktree { new: None };
         for origin in [Origin::Socket, Origin::System] {
@@ -25387,6 +25432,7 @@ mod tests {
             path: path.into(),
             root: root.into(),
             fresh: true,
+            there: false,
             restore: false,
             from: None,
         };
@@ -27676,6 +27722,76 @@ mod tests {
         let at = m.picker_menu().and_then(|menu| menu.selected);
         m.update(Action::ComposeWorktree { new: None });
         assert_eq!((at, m.picker_menu().and_then(|menu| menu.selected)), (Some(1), Some(1)));
+    }
+
+    /// Existing branch lists a repository's other branches too: one taken, ↵ makes its worktree, on it.
+    #[test]
+    fn a_branch_with_no_checkout_gets_a_worktree() {
+        let of = |name: &str, remote: Option<&str>| repos::Branch { name: name.into(), remote: remote.map(Into::into) };
+        let read = || Action::SetBranches {
+            repo: "/code/app".into(),
+            branches: vec![of("main", None), of("feat/map", None), of("ann/zoom", Some("origin")), of("-x", None)],
+        };
+        let boxed = || {
+            let mut m = in_app();
+            m.update(Action::SetRepos { repos: two_repos().repos.clone() }.sent_by(Origin::System));
+            m.update(Action::SetRepoDirs { dirs: two_repos().repo_dirs.clone() }.sent_by(Origin::System));
+            m.update(Action::OpenCompose { text: "fix it".into() });
+            // Asked once, when where's list opens.
+            let ask = Effect::ReadBranches { repo: "/code/app".into() };
+            assert!(m.update(Action::ComposePicker { mark: Some('>') }).contains(&ask));
+            assert!(!m.update(Action::ComposeWorktree { new: Some(false) }).contains(&ask));
+            m.update(read().sent_by(Origin::System));
+            m
+        };
+        let mut m = boxed();
+        let row = |name: &str, detail: &str| (name.to_string(), "branch", detail.to_string());
+        let others = [row("feat/map", "makes a worktree"), row("ann/zoom", "from origin · makes a worktree")];
+        assert_eq!((&wheres(&m).0[3..], wheres(&m).1), (&others[..], Some(1)), "not main, which is out, nor -x");
+        // A client's click takes none.
+        m.update(Action::ComposeAccept { index: 3 }.sent_by(Origin::Socket));
+        assert!(m.compose_worktree().is_some_and(|choice| !choice.there && !choice.new));
+        m.update(Action::ComposePicker { mark: Some('>') });
+        m.update(Action::ComposeAccept { index: 3 });
+        let place = m.compose_shown().into_iter().find(|s| s.mark == '>').expect("where");
+        let said = (place.label.as_str(), place.badge, place.branch.as_deref());
+        assert_eq!(said, ("app", Some(pickers::Badge::Branch), Some("feat/map")));
+        // Open again: on it, the tab still Existing branch.
+        m.update(Action::ComposePicker { mark: Some('>') });
+        assert_eq!((m.where_tab(), wheres(&m).1), (Some(pickers::PlaceTab::Checkouts), Some(3)));
+        m.update(Action::ComposePicker { mark: Some('>') });
+        let effects = m.update(Action::ComposeEnter);
+        let made = effects.iter().find_map(|e| match e {
+            Effect::AddWorktree { branch, path, fresh: true, there: true, .. } => Some((branch.clone(), path.clone())),
+            _ => None,
+        });
+        let (branch, asked) = made.expect("its worktree");
+        assert_eq!((branch.as_str(), started_in(&effects, 1)), ("feat/map", None));
+        // Git refused it: never another branch; the task keeps its choice, unstarted.
+        let failed = Action::WorktreeFailed { asked, fresh: true, taken: true, repos: m.repos.clone() };
+        assert!(!m.update(failed.sent_by(Origin::System)).iter().any(|e| matches!(e, Effect::AddWorktree { .. })));
+        let kept = m.tasks.get(1).and_then(|task| task.fresh.as_ref()).and_then(|fresh| fresh.branch.as_deref());
+        assert_eq!(kept, Some("feat/map"));
+        assert!(m.start_picks(1).iter().any(|(_, said)| said == "worktree on feat/map"));
+
+        // A `>repo` typed since, or ⌥⌘N, lets the branch go.
+        let mut m = boxed();
+        m.update(Action::ComposeAccept { index: 3 });
+        keys(&mut m, " >web ");
+        assert_eq!(m.compose_worktree().map(|c| (c.repo, c.there)), Some(("web".into(), false)));
+        let mut m = boxed();
+        m.update(Action::ComposeAccept { index: 3 });
+        m.update(Action::ComposeWorktree { new: None });
+        assert!(m.compose_worktree().is_some_and(|choice| choice.new && !choice.there));
+
+        // Checked out since: said, nothing made.
+        let mut m = boxed();
+        m.update(Action::ComposeAccept { index: 3 });
+        let mut repos = m.repos.clone();
+        repos[0].worktrees[0].branch = Some("feat/map".into());
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        m.update(Action::ComposeEnter);
+        assert_eq!((m.tasks.list.len(), m.compose_note()), (0, Some("feat/map has a checkout now: pick it again")));
     }
 
     /// "no repository" has no branch: no tabs; a repository again, and they are back on the same choice.
@@ -31344,6 +31460,7 @@ mod tests {
             path: path.into(),
             root: "/home/.ottospace/worktrees".into(),
             fresh: false,
+            there: false,
             restore: false,
             from: None,
         };

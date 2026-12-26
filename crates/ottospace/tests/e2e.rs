@@ -12141,6 +12141,7 @@ fn the_new_task_box_starts_a_task_on_a_branch_that_has_a_worktree() {
     git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
     let tree = root.join("trees/fix");
     git(&app, &["worktree", "add", "-q", "-b", "fix/login", tree.to_str().unwrap()]);
+    git(&app, &["branch", "feat/map"]);
     let (app, tree) = (app.canonicalize().unwrap(), tree.canonicalize().unwrap().to_string_lossy().into_owned());
     let settings = json!({"repos": repos_in(&root.join("repos")), "session_dirs": {"claude": [sessions.join("claude")]}, "conversation_view": "terminal"});
     let home = user_folder("box-existing", &settings.to_string());
@@ -12176,13 +12177,30 @@ fn the_new_task_box_starts_a_task_on_a_branch_that_has_a_worktree() {
     };
     assert_eq!(
         (names(&chosen), &chosen["compose_worktree"]["new"]),
-        (vec!["app".into(), "main".into(), "fix/login".into()], &json!(false))
+        (vec!["app".into(), "main".into(), "fix/login".into(), "feat/map".into()], &json!(false))
     );
     otto.user_key("down enter");
     otto.user_key("enter");
     otto.wait_for("the agent, in the branch's worktree", |_| {
         agent_argv(&bin, "claude").filter(|argv| argv.first() == Some(&tree)).map(|_| ())
     });
+    // A branch with no checkout: read from git, last in the list; its worktree is made, on it, and the agent there.
+    otto.user_click(at(otto.control(&format!("repo:{}", app.display())), 0.5, 0.5));
+    otto.user_key("cmd-n");
+    otto.user_key("M a p");
+    otto.user_click(drawn("picker:>"));
+    otto.user_click(drawn("place-tab:existing"));
+    otto.wait_for("the branch", |o| (names(&o.drawn()).last()? == "feat/map").then_some(()));
+    otto.user_key("up up enter");
+    assert_eq!(otto.drawn()["compose_worktree"]["there"], true);
+    otto.user_key("enter");
+    let made = home.join("worktrees/app/feat-map");
+    let made = otto.wait_for("its worktree", |_| made.canonicalize().ok()).to_string_lossy().into_owned();
+    otto.wait_for("the agent, in the made worktree", |_| {
+        agent_argv(&bin, "claude").filter(|argv| argv.first() == Some(&made)).map(|_| ())
+    });
+    let head = std::fs::read_to_string(app.join(".git/worktrees/feat-map/HEAD")).unwrap();
+    assert_eq!(head.trim(), "ref: refs/heads/feat/map");
 }
 
 /// The owner's canvas: "the new-task box offers a new worktree as the other choice". In a
