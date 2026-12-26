@@ -1881,9 +1881,18 @@ const MAKERS: &[Make] = &[
     |g| Action::AppletBring { path: g.text() },
     |g| {
         use crate::applets::{App, Start};
-        let app = App { id: g.rng.pick(&["wheel", "stand-up", "Not An Id"]).into(), name: g.text(), why: None };
+        let app = App {
+            id: g.rng.pick(&["wheel", "stand-up", "Not An Id"]).into(),
+            name: g.text(),
+            why: None,
+            about: Default::default(),
+        };
         let start = if g.rng.coin() { Start::Words { words: g.text() } } else { Start::File { path: g.text() } };
         Action::AppletMade { app, start }
+    },
+    |g| {
+        let (dir, page, data) = ("/a".into(), "/a/index.html".into(), "/d".into());
+        Action::AppletDiscuss { id: g.name(&["wheel", "stand-up"]), dir, page, data }
     },
     |g| {
         use crate::model::design::DesignAct::{Before, Comment, Discard, Keep, Type, Undo, Whole};
@@ -3814,6 +3823,7 @@ const MAKERS: &[Make] = &[
             id: g.name(&["wheel", "notes", "draw", "Not One"]),
             name: g.text(),
             why: g.rng.coin().then(|| g.text()),
+            about: Default::default(),
         };
         Action::SetApplets { on: g.rng.coin(), listed: (0..g.rng.below(4)).map(|_| app(g)).collect() }
     },
@@ -4398,6 +4408,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
             | Action::RoutineDiscuss { .. }
+            | Action::AppletDiscuss { .. }
             | Action::SettingsDispatch { .. }
             | Action::TaskCard { .. }
             | Action::SessionOpen { .. }
@@ -11260,6 +11271,7 @@ fn code(sent: &Envelope) -> String {
         // An app's `applets::App`, a struct whose name a pane's kind also has.
         ("listed", "crate::applets"),
         ("app", "crate::applets"),
+        ("about", "crate::applets"),
         ("start", "crate::applets::Start"),
         ("end", "RendererEnd"),
         ("design", "crate::model::design::DesignAct"),
@@ -12337,7 +12349,7 @@ fn a_text_read_again_shorter_keeps_its_view_within() {
 /// user's own step to say so (seed 3122).
 #[test]
 fn a_design_that_cannot_open_says_why() {
-    let app = |id: &str| crate::applets::App { id: id.into(), name: "x".into(), why: None };
+    let app = |id: &str| crate::applets::App { id: id.into(), name: "x".into(), why: None, about: Default::default() };
     let start = crate::applets::Start::Words { words: "a timer".into() };
     let shut = crate::model::design::DesignNews::Shut { why: "no room".into() };
     replay(&[
@@ -12352,7 +12364,7 @@ fn a_design_that_cannot_open_says_why() {
 /// takes the keyboard. The rule wanted nothing typed in after it (seed 16500).
 #[test]
 fn an_app_made_ends_a_marks_wait_and_types_in_design() {
-    let app = crate::applets::App { id: "wheel".into(), name: "x".into(), why: None };
+    let app = crate::applets::App { id: "wheel".into(), name: "x".into(), why: None, about: Default::default() };
     let start = crate::applets::Start::Words { words: "a wheel".into() };
     replay(&[
         Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::User),
@@ -12366,7 +12378,7 @@ fn an_app_made_ends_a_marks_wait_and_types_in_design() {
 /// does. The rule did not know the action (seed 3189).
 #[test]
 fn an_app_made_shows_the_tab_that_has_it() {
-    let app = || crate::applets::App { id: "wheel".into(), name: "x".into(), why: None };
+    let app = || crate::applets::App { id: "wheel".into(), name: "x".into(), why: None, about: Default::default() };
     let start = crate::applets::Start::Words { words: "a wheel".into() };
     let tree = |name: &str, path: &str| Worktree { name: name.into(), path: path.into(), branch: None, locked: false };
     let repo = Repo {
@@ -12412,7 +12424,7 @@ fn a_projects_link_shows_the_tab_that_has_its_page() {
 /// (seed 19498).
 #[test]
 fn a_page_opened_again_shows_the_tab_that_has_it() {
-    let app = || crate::applets::App { id: "wheel".into(), name: "x".into(), why: None };
+    let app = || crate::applets::App { id: "wheel".into(), name: "x".into(), why: None, about: Default::default() };
     let tree = |name: &str, path: &str| Worktree { name: name.into(), path: path.into(), branch: None, locked: false };
     let repo = Repo {
         name: "canvas".into(),
@@ -12669,7 +12681,7 @@ fn a_recovered_notes_close_asks_about_its_text() {
 #[test]
 fn an_app_made_behind_another_says_where_it_waits() {
     let made = |id: &str| {
-        let app = crate::applets::App { id: id.into(), name: id.into(), why: None };
+        let app = crate::applets::App { id: id.into(), name: id.into(), why: None, about: Default::default() };
         Action::AppletMade { app, start: crate::applets::Start::Words { words: id.into() } }.sent_by(Origin::System)
     };
     let on = Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::System);

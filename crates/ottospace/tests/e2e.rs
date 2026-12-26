@@ -40892,9 +40892,14 @@ fn a_routines_run_discussed_starts_a_task_told_its_files() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = "---\nname: made-up-ci\ntrigger:\n  cron: \"0 7 * * *\"\n---\n\nMade-up instructions.\n";
     std::fs::write(dir.join("made-up-ci.md"), file).unwrap();
+    let app = home.join("apps/made-up-wheel");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(app.join("app.json"), r#"{"name": "Made-up wheel"}"#).unwrap();
+    std::fs::write(app.join("index.html"), "Made-up page.").unwrap();
     let env = [
         ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "apps"),
         ("FAKE_DIR", record.to_str().unwrap()),
         ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
     ];
@@ -40934,6 +40939,19 @@ fn a_routines_run_discussed_starts_a_task_told_its_files() {
     let list = otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].clone();
     let task = list.as_array().unwrap().iter().find(|t| t["id"] == 3).cloned().unwrap_or_default();
     assert!(task["title"].as_str().is_some_and(|t| t.starts_with("Discuss")) && task["routine"].is_null(), "{list}");
+
+    // An app's row, the same: told where the app is.
+    otto.call(json!({"cmd": "section", "section": "apps"}));
+    let dots = steady("applet-menu:0");
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": dots[0] - 40., "y": dots[1] + 5.}));
+    otto.user_click(at(steady("applet-menu:0"), 0.5, 0.5));
+    let menu = otto.drawn()["row_menu"].clone();
+    assert_eq!(menu["items"][0]["label"], "Discuss", "{menu}");
+    otto.user_click(at(rect(&menu["items"][0]["rect"]), 0.5, 0.5));
+    let stdin = otto.wait_for("the app's agent asked", |_| {
+        std::fs::read_to_string(record.join("stdin")).ok().filter(|text| text.contains("Discuss made-up-wheel"))
+    });
+    assert!(stdin.contains("apps/made-up-wheel/index.html") && !stdin.contains("Made-up page."), "{stdin}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&root);
