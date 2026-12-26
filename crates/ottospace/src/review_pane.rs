@@ -19,6 +19,8 @@ use crate::look::rgb;
 /// How long git may take over a change, and how much of what it says is read.
 const DIFF_TIME: Duration = Duration::from_secs(10);
 const DIFF_BYTES: u64 = 8 << 20;
+/// How long git may take to count each file's commits: past it, the change shows without them.
+const COMMITS_TIME: Duration = Duration::from_secs(1);
 /// One row, in points.
 const ROW: f32 = 22.;
 
@@ -78,7 +80,8 @@ impl Reader {
         let (done, reads) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             for job in inbox {
-                let (base, files, cut) = read_change(&job.root, &job.bases, job.head.as_deref(), &job.roots, true);
+                let (base, files, cut) =
+                    read_change(&job.root, &job.bases, job.head.as_deref(), &job.roots, Some(COMMITS_TIME));
                 let read = Read { root: job.root, asked: job.bases, head: job.head, base, files, cut };
                 if done.send(read).is_err() {
                     return;
@@ -99,7 +102,7 @@ pub(crate) fn read(
     head: Option<&str>,
     roots: &[String],
 ) -> (Option<String>, Option<Vec<File>>, bool) {
-    read_change(root, bases, head, roots, false)
+    read_change(root, bases, head, roots, None)
 }
 
 fn read_change(
@@ -107,7 +110,7 @@ fn read_change(
     bases: &[String],
     head: Option<&str>,
     roots: &[String],
-    count_commits: bool,
+    count_commits: Option<Duration>,
 ) -> (Option<String>, Option<Vec<File>>, bool) {
     let Some(top) = crate::explorer_pane::listed_top(root, roots) else { return (None, None, false) };
     let has = |base: &str| {
@@ -148,7 +151,9 @@ fn read_change(
         _ => None,
     };
     // One bounded local log per comparison. A missing log still leaves the net diff.
-    if count_commits && let Some((files, _)) = files.as_mut().filter(|(files, _)| !files.is_empty()) {
+    if let Some(time) = count_commits
+        && let Some((files, _)) = files.as_mut().filter(|(files, _)| !files.is_empty())
+    {
         let mut log = crate::child::git_read(&top);
         log.env("GIT_NO_LAZY_FETCH", "1");
         log.args([
@@ -165,7 +170,7 @@ fn read_change(
         ])
         .arg(format!("{from}..{head}"))
         .arg("--");
-        if let Ok(said) = crate::child::run(log, Duration::from_secs(1), DIFF_BYTES)
+        if let Ok(said) = crate::child::run(log, time, DIFF_BYTES)
             && said.ok
             && (said.out.len() as u64) < DIFF_BYTES
         {
@@ -669,7 +674,8 @@ mod tests {
         let roots = vec![top.to_string_lossy().into_owned()];
         let root = &roots[0];
         let bases: Vec<String> = ["origin/develop", "develop", "main"].map(String::from).to_vec();
-        let (base, files, cut) = read_change(root, &bases, None, &roots, true);
+        // Not `COMMITS_TIME`: a loaded machine's git takes longer.
+        let (base, files, cut) = read_change(root, &bases, None, &roots, Some(DIFF_TIME));
         let said = |files: Option<Vec<File>>| -> Vec<(String, Status, u32)> {
             files.unwrap_or_default().into_iter().map(|f| (f.path, f.status, f.added)).collect()
         };

@@ -644,7 +644,7 @@ mod tests {
     #[test]
     fn the_app_and_the_command_make_one_token_between_them() {
         for round in 0..20 {
-            let home = Scratch::dir(&format!("ottospace-remote-race-{round}"));
+            let home = Scratch::dir(&format!("ottospace-remote-race-{round}-{}", std::process::id()));
             let made: Vec<String> = std::thread::scope(|scope| {
                 let racers: Vec<_> = (0..4).map(|_| scope.spawn(|| token(&home).unwrap())).collect();
                 racers.into_iter().map(|racer| racer.join().unwrap()).collect()
@@ -656,7 +656,7 @@ mod tests {
 
     #[test]
     fn the_token_is_made_once_and_the_owners_alone() {
-        let home = Scratch::dir("ottospace-remote-token");
+        let home = Scratch::dir(&format!("ottospace-remote-token-{}", std::process::id()));
         let made = token(&home).unwrap();
         assert_eq!(made.len(), 64);
         assert_eq!(token(&home).unwrap(), made, "read again, not made anew");
