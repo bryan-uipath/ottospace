@@ -87,12 +87,56 @@ pub struct AskBar {
     pub(crate) decided: Option<(Decision, By)>,
     /// How long the dispatcher took, in ms.
     pub(crate) took: Option<u64>,
+    /// What it made, once made: the card's Open.
+    pub(crate) went: Option<Went>,
+    /// What the user looked at as they asked: a pick or a task of its words is of that.
+    pub(crate) context: Context,
+    /// The answer the user is replying to (⌘⌘ on it): what they say next goes with it; Esc, or
+    /// nothing heard, goes back to it.
+    pub(crate) back: Option<Box<AskBar>>,
+}
+
+/// What the card offers after the dispatcher's answer, besides a reply (⌘⌘).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offer {
+    /// The task it started or the idea it kept, shown; the card closes.
+    Open,
+    /// Its words made a task after all, no dispatcher: whatever it answered.
+    Task,
+    /// Which task it meant (`Decision::Ask`): its words said again, that one looked at.
+    Pick(TaskId),
+}
+
+/// What an ask made: a task filed (started or not), or an idea's file.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Went {
+    Task(TaskId),
+    Idea(String),
+}
+
+/// A task on its way to be filed for an ask (`Effect::AskFile`), and what becomes of it then.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Route {
+    route: u64,
+    /// The ask's id (`Asked::id`): its card says it.
+    ask: u64,
+    /// The worker the user sent it to, which they saw before sending it.
+    worker: Option<crate::workers::WorkerId>,
+    /// Filed only: the user said later.
+    later: bool,
 }
 
 impl AskBar {
     /// An ask waits for the dispatcher.
     pub fn waiting(&self) -> bool {
         self.asked.is_some()
+    }
+
+    /// The dispatcher's answer, question or no: the user may reply to it.
+    pub(crate) fn answers(&self) -> bool {
+        let words =
+            matches!(self.decided, Some((Decision::Reply { .. } | Decision::Ask { .. } | Decision::Nothing { .. }, _)));
+        words && self.asked.is_none() && self.proposal.is_none() && self.went.is_none() && self.heard.is_some()
     }
 
     /// Nothing in it yet: opened, nothing asked, said or proposed.
@@ -105,10 +149,11 @@ impl AskBar {
         if self.proposal.is_some() {
             return Some(PROPOSAL_MS);
         }
-        let done = matches!(
-            self.decided,
-            Some((Decision::Message { .. } | Decision::NewTask { .. } | Decision::Snooze { .. }, _))
-        );
+        let done = self.went.is_some()
+            || matches!(
+                self.decided,
+                Some((Decision::Message { .. } | Decision::NewTask { .. } | Decision::Snooze { .. }, _))
+            );
         (self.said.is_some() && self.asked.is_none() && (self.here || done)).then_some(RECEIPT_MS)
     }
 }
@@ -209,7 +254,7 @@ impl Trust {
     pub fn of(decision: &Decision) -> Option<Trust> {
         match decision {
             Decision::Message { .. } | Decision::NewTask { .. } => Some(Trust::Send),
-            Decision::Snooze { .. } => Some(Trust::Arrange),
+            Decision::Snooze { .. } | Decision::Idea { .. } => Some(Trust::Arrange),
             Decision::Reply { .. } | Decision::Ask { .. } | Decision::Nothing { .. } => None,
         }
     }
@@ -266,6 +311,21 @@ fn clears(words: &str) -> bool {
         &["clear", "clear it", "clear the card", "cancel", "close", "close it", "dismiss", "never mind", "nevermind"];
     let words = words.trim().trim_end_matches(['.', '!']).to_lowercase();
     SAID.contains(&words.as_str())
+}
+
+/// The idea the words say to keep, no dispatcher: `idea: …`, `new idea …`, `file an idea: …`. Only
+/// what leads with it: `I have an idea, tell the login task to…` is the dispatcher's.
+fn idea(words: &str) -> Option<&str> {
+    const SAID: &[&str] = &["new idea", "file an idea", "save an idea", "add an idea", "note an idea", "idea"];
+    let words = words.trim();
+    let (said, rest) = SAID.iter().find_map(|said| {
+        let head = words.get(..said.len()).filter(|head| head.eq_ignore_ascii_case(said))?;
+        Some((*said, &words[head.len()..]))
+    })?;
+    let bare = rest.trim_start_matches([':', ',', '.', '-', '–', '—', ' ']);
+    // `idea` alone needs its pause: "ideas for the release?" and "idea board" ask something.
+    let paused = rest.starts_with([':', ',', '.', '-', '–', '—']) || rest.starts_with(" -");
+    (paused || said != "idea" && rest.starts_with(' ')).then_some(bare).filter(|idea| !idea.is_empty())
 }
 
 /// The words as an intent, if a local match knows them: `open slack on the left`,
@@ -326,11 +386,16 @@ impl Model {
             | Action::AskTaskAnswer { .. }
             | Action::AskPreFold { .. }
             | Action::AskUndo { .. }
+            | Action::AskBarOffer { .. }
                 if origin != Origin::User =>
             {
                 Some(USERS_ALONE)
             }
-            Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } if origin == Origin::Socket => Some(SHELLS_ALONE),
+            Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } | Action::AskIdeaFiled { .. }
+                if origin == Origin::Socket =>
+            {
+                Some(SHELLS_ALONE)
+            }
             _ => None,
         }
     }
@@ -361,6 +426,8 @@ impl Model {
                 }
             }
             Action::AskUndo { ask, redo } => self.ask_undo(ask, redo),
+            Action::AskBarOffer { ask, offer } => self.ask_bar_offer(ask, offer, effects),
+            Action::AskIdeaFiled { ask, filed } => self.ask_idea_filed(ask, filed, effects),
             Action::AskTaskFiled { ask, task } => {
                 if let Some(at) = self.dispatches.iter().position(|d| d.task == ask && d.target.is_none()) {
                     self.dispatches[at].target = Some(task);
@@ -383,9 +450,9 @@ impl Model {
             // Checked again: the model may have moved since it was proposed.
             let checked = self.remote_say_check(decision, USER);
             let decided = Some((checked.clone(), By::Sent));
-            let said = self.ask_bar_carry(checked, None, effects);
             let (heard, id, took) =
                 self.ask_bar.as_mut().map_or((None, 0, None), |bar| (bar.heard.take(), bar.id, bar.took));
+            let said = self.ask_bar_carry(checked, id, None, effects);
             self.ask_bar = Some(AskBar { said: Some(said), heard, id, decided, took, ..AskBar::default() });
         }
     }
@@ -476,6 +543,72 @@ impl Model {
         }
     }
 
+    /// What the card of ask `ask` offers, clicked: only while it shows it.
+    fn ask_bar_offer(&mut self, ask: u64, offer: Offer, effects: &mut Vec<Effect>) {
+        let shows = self.curtain.is_none() && self.ask_listening().is_none();
+        let Some(bar) = self.ask_bar.clone().filter(|bar| shows && bar.id == ask && bar.asked.is_none()) else {
+            return;
+        };
+        match offer {
+            Offer::Open => {
+                let Some(went) = bar.went else { return };
+                self.ask_bar = None;
+                match went {
+                    Went::Task(task) if self.tasks.live(task).is_some() => {
+                        self.talk_to(Subject::Task(task), false, effects)
+                    }
+                    Went::Task(_) => {}
+                    Went::Idea(path) => self.act(Action::ProjectOpen { path, axis: super::Axis::Right }, effects),
+                }
+            }
+            Offer::Task if bar.answers() => {
+                let words = bar.context.whole(bar.heard.as_deref().unwrap_or_default());
+                let decision = self.remote_say_check(super::remote_say::task_of(&words, &bar.context), USER);
+                let decided = Some((decision.clone(), By::Yours));
+                let said = self.ask_bar_carry(decision, ask, None, effects);
+                let (heard, context) = (bar.heard, bar.context);
+                self.ask_bar = Some(AskBar { said: Some(said), heard, id: ask, decided, context, ..AskBar::default() });
+            }
+            Offer::Pick(task) if self.ask_choices().iter().any(|(id, _)| *id == task) => {
+                let context = Context { task: Some(task), ..bar.context };
+                self.ask_dispatch(bar.heard.unwrap_or_default(), context, effects);
+            }
+            Offer::Task | Offer::Pick(_) => {}
+        }
+    }
+
+    /// The tasks the card's question may mean, still open, each with its name.
+    pub fn ask_choices(&self) -> Vec<(TaskId, String)> {
+        let decided = self.ask_bar.as_ref().filter(|bar| bar.answers()).and_then(|bar| bar.decided.as_ref());
+        let Some((Decision::Ask { tasks, .. }, _)) = decided else { return Vec::new() };
+        let open = tasks.iter().filter(|id| self.tasks.live(**id).is_some_and(|task| task.undone()));
+        open.map(|id| (*id, self.named(&Subject::Task(*id)))).collect()
+    }
+
+    /// `words` to the dispatcher, said with `context`: the card waits for it.
+    fn ask_dispatch(&mut self, words: String, context: Context, effects: &mut Vec<Effect>) {
+        self.ask_bar_asks += 1;
+        let (id, since) = (self.ask_bar_asks, self.now);
+        effects.push(Effect::AskDispatch { id, words: words.clone(), context: context.clone() });
+        self.ask_bar = Some(AskBar { asked: Some(Asked { id, words, context, since }), ..AskBar::default() });
+    }
+
+    /// Say anything starts: over the dispatcher's answer it is a reply to it; else it is anew, and
+    /// what the card held or waited for goes on in a task.
+    pub(super) fn ask_bar_listen(&mut self, effects: &mut Vec<Effect>) {
+        let back = self.ask_bar.take_if(|bar| bar.answers()).map(Box::new);
+        // A proposal unanswered waits in Needs you, as one timed out.
+        self.ask_bar_keep(effects);
+        // An ask still waiting goes on in a task of its own.
+        self.ask_bar_park(effects);
+        self.ask_bar = Some(AskBar { back, ..AskBar::default() });
+    }
+
+    /// Say anything ended with nothing to ask: back to the answer it was a reply to, else closed.
+    pub(super) fn ask_bar_unsaid(&mut self) {
+        self.ask_bar = self.ask_bar.take().and_then(|bar| bar.back).map(|back| *back);
+    }
+
     /// Each tick: a proposal's time to arm starts (`ARM_MS`); a card whose time is up (`life_ms`)
     /// closes, a proposal kept in a task that needs you. Not while it listens again, nor under
     /// the pointer.
@@ -558,8 +691,11 @@ impl Model {
             None => self.tab_task(),
         };
         let path = task.and_then(|id| self.tasks.get(id)).and_then(|task| task.repo.clone());
-        let repo = path.and_then(|path| self.repo_name(&path));
-        Context { task, pane: self.focused, repo, note: None, machines: true }
+        // Its repository (a worktree's: the one it is of), else the workspace's: where its new task starts.
+        let path = path.or_else(|| self.shared_place().0);
+        let of = |path: &String| self.repos.iter().find(|r| super::worktrees::paths(r).any(|p| p == path));
+        let repo = path.as_ref().and_then(of).map(|repo| repo.name.clone());
+        Context { task, pane: self.focused, repo, note: None, machines: true, before: None }
     }
 
     /// The dispatcher's answer to ask `id`, if still the one waiting: the user's own words carried
@@ -572,25 +708,27 @@ impl Model {
             return;
         };
         let (said, proposal, decided) = match answer {
-            Err(why) => (Some(format!("The dispatcher: {why}")), None, None),
+            // No answer: its words may still be made a task (`Offer::Task`).
+            Err(why) => (Some(format!("The dispatcher: {why}")), None, Some((Decision::Nothing { why }, By::Yours))),
             Ok(answer) => match self.remote_say_decide(&answer, &asked.words, &asked.context, USER) {
                 (decision @ (Decision::Message { .. } | Decision::NewTask { .. } | Decision::Snooze { .. }), false) => {
                     (None, Some(decision), None)
                 }
                 (decision, _) => {
                     let decided = Some((decision.clone(), By::Yours));
-                    (Some(self.ask_bar_carry(decision, None, effects)), None, decided)
+                    (Some(self.ask_bar_carry(decision, asked.id, None, effects)), None, decided)
                 }
             },
         };
         let took = Some(self.now.saturating_sub(asked.since));
-        let heard = Some(asked.words);
-        self.ask_bar = Some(AskBar { said, proposal, heard, id: asked.id, decided, took, ..AskBar::default() });
+        let (heard, context) = (Some(asked.words), asked.context);
+        self.ask_bar =
+            Some(AskBar { said, proposal, heard, id: asked.id, decided, took, context, ..AskBar::default() });
     }
 
-    /// Carries out a checked `decision` as the user's: what the panel says of it. `ask`: the task
-    /// the ask moved into, told a new task's id.
-    fn ask_bar_carry(&mut self, decision: Decision, ask: Option<TaskId>, effects: &mut Vec<Effect>) -> String {
+    /// Carries out a checked `decision` of ask `id` as the user's: what the panel says of it. `ask`:
+    /// the task the ask moved into, told a new task's id.
+    fn ask_bar_carry(&mut self, decision: Decision, id: u64, ask: Option<TaskId>, effects: &mut Vec<Effect>) -> String {
         let named = |m: &Model, task| m.named(&Subject::Task(task));
         match decision {
             Decision::Message { task, text } => {
@@ -602,21 +740,23 @@ impl Model {
                 self.remote_act(Action::RemoteSnooze { task, until }, USER, effects);
                 format!("Snoozed {}", named(self, task))
             }
-            Decision::NewTask { ref title, ref repo, ref machine, .. } => {
+            Decision::NewTask { ref title, ref repo, ref machine, later, .. } => {
                 let line = decision.line().unwrap_or_default();
                 let line = match repo {
                     Some(name) => format!(">{} {line}", compose::escape(name)),
                     None => line,
                 };
-                // Its worker, which the user saw before sending it: kept until it is filed.
-                let route = machine.as_deref().and_then(|name| self.worker_named(name)).map(|w| w.id).map(|worker| {
-                    self.next_route += 1;
-                    self.ask_routes.push((self.next_route, worker));
-                    self.next_route
-                });
+                self.next_route += 1;
+                let (route, worker) = (self.next_route, machine.as_deref().and_then(|name| self.worker_named(name)));
+                let worker = worker.map(|w| w.id);
+                self.ask_routes.push(Route { route, ask: id, worker, later });
                 effects.push(Effect::AskFile { line, ask, route });
-                // The tags reader files it after: never said filed before it is.
-                format!("Filing {title}…")
+                // The tags reader files it after: never said started before it is (`ask_filed`).
+                format!("{} {title}…", if later { "Filing" } else { "Starting" })
+            }
+            Decision::Idea { text } => {
+                effects.push(Effect::AskIdea { ask: id, text });
+                "Keeping your idea…".into()
             }
             Decision::Reply { text, .. } | Decision::Ask { text, .. } => text,
             Decision::Nothing { why } => why,
@@ -625,7 +765,86 @@ impl Model {
 
     #[cfg(test)]
     pub(crate) fn ask_bar_carry_for_test(&mut self, decision: Decision, effects: &mut Vec<Effect>) -> String {
-        self.ask_bar_carry(decision, None, effects)
+        self.ask_bar_carry(decision, 1, None, effects)
+    }
+
+    /// Route `route`'s task was just filed (`line_filed`), taken once: on the worker the user sent it
+    /// to, and started now, unless they said later. The card says so, if it still shows its ask.
+    pub(super) fn ask_filed(&mut self, route: u64, effects: &mut Vec<Effect>) {
+        let Some(at) = self.ask_routes.iter().position(|r| r.route == route) else { return };
+        let Route { ask, worker, later, .. } = self.ask_routes.remove(at);
+        let Some(task) = self.line_filed.take() else { return };
+        if let Some(worker) = worker.filter(|w| self.workers.iter().any(|known| known.id == *w))
+            && !self.task_started(task)
+        {
+            self.tasks.set_machine(task, Some(worker));
+            self.keep_alias(task);
+        }
+        let started = !later && self.ask_start(task, effects);
+        let title = self.named(&Subject::Task(task));
+        let said = match (started, later) {
+            (true, _) => format!("Started {title}"),
+            (false, true) => format!("Filed for later: {title}"),
+            (false, false) => format!("Filed {title}: no agent could start it"),
+        };
+        self.ask_went(ask, Went::Task(task), said, effects);
+    }
+
+    /// Starts a task Ask filed, never shown (the user may be in another app): in a new worktree of
+    /// its repository, which its Done removes, so no two agents share a checkout; with none to make,
+    /// where it was filed. False: no agent can start it.
+    fn ask_start(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> bool {
+        let subject = Subject::Task(id);
+        let Some(start) = self.agent_start(&subject) else { return false };
+        let Some(task) = self.tasks.get(id) else { return false };
+        let of = |path: &String| self.repos.iter().find(|r| super::worktrees::paths(r).any(|p| p == path));
+        let repo = task.repo.as_ref().filter(|_| task.machine.is_none()).and_then(of).map(|repo| repo.path.clone());
+        let fresh = repo.map(|repo| crate::later::Fresh { repo, seed: self.now.wrapping_add(id.into()) });
+        if let Some(fresh) = fresh.filter(|fresh| self.fresh_ok(fresh)) {
+            // Kept until git makes it (`worktree_made`): failing, the next Start makes it.
+            if let Some(task) = self.tasks.get_mut(id) {
+                task.fresh = Some(fresh.clone());
+            }
+            return self.start_fresh(id, &fresh, effects);
+        }
+        self.launch(subject, start, None, effects);
+        true
+    }
+
+    /// Ask `ask` made `went`: its card says so and offers Open, its time from now. Its card gone: a
+    /// toast. A moved ask's own task says it (`AskTaskFiled`).
+    fn ask_went(&mut self, ask: u64, went: Went, said: String, effects: &mut Vec<Effect>) {
+        if let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.id == ask) {
+            (bar.said, bar.went, bar.until, bar.left) = (Some(said), Some(went), None, None);
+        } else if let Some(d) = self.dispatches.iter_mut().find(|d| d.id == ask) {
+            d.outcome = Some(said);
+        } else {
+            effects.push(Effect::Told { text: said });
+        }
+    }
+
+    /// The idea of ask `ask` was written, or not: then its words stay on the card, never lost unsaid.
+    fn ask_idea_filed(&mut self, ask: u64, filed: Result<String, String>, effects: &mut Vec<Effect>) {
+        match filed {
+            Ok(path) => {
+                let words = self.ask_bar.as_ref().filter(|bar| bar.id == ask).and_then(|bar| bar.heard.clone());
+                let words = words.or_else(|| self.dispatches.iter().find(|d| d.id == ask).map(|d| d.words.clone()));
+                let title = words.and_then(|w| crate::projects::idea_title(idea(&w).unwrap_or(&w)));
+                // Listed at once: the next read finds the file.
+                self.projects.idea_saved(&path, title.or_else(|| Some("Idea".into())), self.now);
+                self.ask_went(ask, Went::Idea(path), "Idea kept".into(), effects);
+            }
+            Err(why) => {
+                let said = format!("Idea not kept: {why}");
+                match self.ask_bar.as_mut().filter(|bar| bar.id == ask) {
+                    Some(bar) => {
+                        (bar.here, bar.said) = (false, Some(said));
+                        bar.decided = Some((Decision::Nothing { why }, By::Yours));
+                    }
+                    None => effects.push(Effect::Told { text: said }),
+                }
+            }
+        }
     }
 
     /// The ask waiting, moved into a task of its own as its card goes (Finish in background, ⌘⌘ again): its
@@ -752,7 +971,8 @@ impl Model {
         let kept = decision.clone();
         // Refused (no decision read, or one the model no longer allows): the person's to see.
         let state = if matches!(decision, Decision::Nothing { .. }) { State::NeedsYou } else { State::Done };
-        let said = self.ask_bar_carry(decision, Some(task), effects);
+        let id = self.dispatches.iter().find(|d| d.task == task).map_or(0, |d| d.id);
+        let said = self.ask_bar_carry(decision, id, Some(task), effects);
         let cut: String = said.chars().take(160).collect();
         effects.push(Effect::Told { text: if cut == said { said.clone() } else { format!("{cut}…") } });
         // Snoozed only if the task now is: a refused snooze leaves nothing to undo.
@@ -829,7 +1049,11 @@ impl Model {
         };
         let what = match shown.action {
             "message" => format!("Send to {title}"),
-            "new_task" => format!("New task: {}{repo}", tags.unwrap_or(title)),
+            "new_task" => {
+                let later = matches!(decision, Decision::NewTask { later: true, .. });
+                format!("{}: {}{repo}", if later { "File for later" } else { "Start task" }, tags.unwrap_or(title))
+            }
+            "idea" => "Keep the idea".into(),
             "snooze" => format!("Snooze {title}"),
             other => other.to_string(),
         };
@@ -1007,6 +1231,9 @@ impl Model {
             held: None,
             outcome: None,
             line: None,
+            replies: None,
+            choices: Vec::new(),
+            offers: Vec::new(),
         };
         Some(match self.ask_step()? {
             Step::Listening => {
@@ -1014,6 +1241,7 @@ impl Model {
                 let status = if on.press == Press::Closing { "Finishing" } else { "Listening" };
                 let mut s = slip("listening", status, Some(on.settled()));
                 s.guess = on.volatile().into();
+                s.replies = bar.back.as_ref().and_then(|back| back.said.clone());
                 s
             }
             Step::Asking { words, secs, said } => {
@@ -1037,6 +1265,7 @@ impl Model {
                     trust: Some(Trust::Arrange),
                     state: "ok",
                 });
+                s.offers = bar.went.iter().map(|_| "open").collect();
                 s
             }
             Step::Outcome { words, said, here: false } => {
@@ -1045,7 +1274,10 @@ impl Model {
                 // answer or a question back is not.
                 let (step, status) = match decided.map(|(d, _)| d) {
                     None | Some(Decision::Nothing { .. }) => ("failed", "Not done"),
-                    Some(Decision::NewTask { .. }) => ("sent", "Filing"),
+                    _ if bar.went.is_some() => ("done", "Done"),
+                    Some(Decision::NewTask { later: true, .. }) => ("sent", "Filing"),
+                    Some(Decision::NewTask { .. }) => ("sent", "Starting"),
+                    Some(Decision::Idea { .. }) => ("sent", "Keeping"),
                     Some(Decision::Reply { .. }) => ("answer", "Answer"),
                     Some(Decision::Ask { .. }) => ("answer", "Asks you"),
                     Some(Decision::Message { .. } | Decision::Snooze { .. }) => ("done", "Done"),
@@ -1053,6 +1285,12 @@ impl Model {
                 let mut s = slip(step, status, words);
                 s.wills = decided.and_then(|(d, by)| self.will_line(d, false, Some(*by))).into_iter().collect();
                 s.outcome = Some(said.into());
+                s.choices = self.ask_choices();
+                s.offers = match (bar.answers(), &bar.went) {
+                    (true, _) => vec!["reply", "task"],
+                    (_, Some(_)) => vec!["open"],
+                    _ => Vec::new(),
+                };
                 s
             }
         })
@@ -1111,6 +1349,21 @@ impl Model {
             self.ask_bar = None;
             return;
         }
+        // "Idea: …": kept in the notes as said, no dispatcher.
+        if let Some(idea) = idea(&text).filter(|_| self.projects.on) {
+            self.ask_bar_asks += 1;
+            let id = self.ask_bar_asks;
+            effects.push(Effect::AskIdea { ask: id, text: idea.into() });
+            let asked = self.ask_bar.as_mut().and_then(|bar| bar.asked.take());
+            let said = Some("Keeping your idea…".into());
+            self.ask_bar = Some(AskBar { said, asked, id, heard: Some(text), here: true, ..AskBar::default() });
+            return;
+        }
+        // Said to the dispatcher's answer: it goes with what was asked and answered.
+        let before = self.ask_bar.as_mut().and_then(|bar| bar.back.take()).and_then(|back| {
+            let (heard, said) = (back.heard?, back.said?);
+            Some((back.context.whole(&heard), said))
+        });
         // An ask still waiting: kept, done locally or not at all. One router at a time.
         let asked = self.ask_bar.as_mut().and_then(|bar| bar.asked.take());
         let local = intent(&text);
@@ -1125,10 +1378,8 @@ impl Model {
             }
             None if asked.is_some() => AskBar { said: Some(STILL_ASKING.into()), asked, ..AskBar::default() },
             None => {
-                self.ask_bar_asks += 1;
-                let (id, context, since) = (self.ask_bar_asks, self.ask_context(), self.now);
-                effects.push(Effect::AskDispatch { id, words: text.clone(), context: context.clone() });
-                AskBar { asked: Some(Asked { id, words: text, context, since }), ..AskBar::default() }
+                let context = Context { before, ..self.ask_context() };
+                return self.ask_dispatch(text, context, effects);
             }
         };
         self.ask_bar = Some(bar);
@@ -1265,16 +1516,171 @@ mod tests {
         assert!(dispatched(&submit(&mut m, words), words));
         let filed = r#"{"do":"new_task","title":"Fix the flaky test","text":"fix the flaky test"}"#;
         let line = "Fix the flaky test\nfix the flaky test".to_string();
-        assert_eq!(routed(&mut m, 1, filed), [Effect::AskFile { line, ask: None, route: None }]);
-        assert_eq!(said(&m), Some("Filing Fix the flaky test…"));
+        assert_eq!(routed(&mut m, 1, filed), [Effect::AskFile { line, ask: None, route: 1 }]);
+        assert_eq!(said(&m), Some("Starting Fix the flaky test…"));
         // In a listed repository: `>repo` first, as the box reads it.
         m.update(Action::SetRepos { repos: vec![app()] }.sent_by(Origin::System));
         submit(&mut m, "fix it");
         let filed = r#"{"do":"new_task","title":"Fix it","text":"fix it","repo":"app"}"#;
         assert_eq!(
             routed(&mut m, 2, filed),
-            [Effect::AskFile { line: ">app Fix it\nfix it".into(), ask: None, route: None }]
+            [Effect::AskFile { line: ">app Fix it\nfix it".into(), ask: None, route: 1 }]
         );
+    }
+
+    /// What the shell does with `Effect::AskFile`, its tags read: filed, then its route taken.
+    fn file(m: &mut Model, effects: &[Effect]) -> Vec<Effect> {
+        let Some(Effect::AskFile { line, route, .. }) = effects.iter().find(|e| matches!(e, Effect::AskFile { .. }))
+        else {
+            panic!("nothing filed: {effects:?}")
+        };
+        let line =
+            Action::TaskFromLine { line: line.clone(), known: Default::default(), open: false, body: None, by: None };
+        m.update(line.sent_by(Origin::System));
+        m.update(Action::AskRouted { route: *route }.sent_by(Origin::System))
+    }
+
+    fn slip(m: &Model) -> crate::chat_page::AskSlip {
+        m.ask_slip().expect("a card")
+    }
+
+    fn offer(m: &mut Model, offer: Offer) -> Vec<Effect> {
+        let ask = m.ask_bar.as_ref().map_or(0, |bar| bar.id);
+        m.update(Action::AskBarOffer { ask, offer }.sent_by(Origin::User))
+    }
+
+    /// `app` and `web` listed, new worktrees made in `/wt`.
+    fn with_repos() -> Model {
+        let mut m = with_task();
+        let web = crate::repos::Repo { name: "web".into(), path: "/code/web".into(), ..app() };
+        m.update(Action::SetRepos { repos: vec![app(), web] }.sent_by(Origin::System));
+        m.repo_dirs.worktrees = Some("/wt".into());
+        m
+    }
+
+    #[test]
+    fn a_dispatched_task_starts_at_once_in_a_new_worktree_unseen() {
+        let mut m = with_repos();
+        // Remote workers are another feature: with it off, a task still starts here.
+        let off = crate::features::Features::all().with(crate::features::Feature::Workers, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        submit(&mut m, "fix the flaky test in app");
+        let filed = r#"{"do":"new_task","title":"Fix the flaky test","text":"fix the flaky test","repo":"app"}"#;
+        let filed = routed(&mut m, 1, filed);
+        assert_eq!(slip(&m).step, "sent", "not started yet");
+        let started = file(&mut m, &filed);
+        let made = |e: &Effect| matches!(e, Effect::AddWorktree { repo, fresh: true, .. } if repo == "/code/app");
+        assert!(started.iter().any(made), "{started:?}");
+        assert!(m.talk.as_ref().is_none_or(|talk| !talk.open), "the user's view stays");
+        assert_eq!((said(&m), slip(&m).step), (Some("Started Fix the flaky test"), "done"));
+        assert_eq!(slip(&m).offers, ["open"]);
+        offer(&mut m, Offer::Open);
+        assert_eq!((m.ask_bar.is_none(), m.talk.as_ref().map(|t| t.task.task())), (true, Some(Some(2))));
+    }
+
+    #[test]
+    fn a_dispatched_task_said_for_later_waits_and_one_in_no_repository_still_starts() {
+        let mut m = with_repos();
+        submit(&mut m, "fix the flaky test in app but not yet");
+        let filed = r#"{"do":"new_task","title":"Fix the flaky test","text":"fix it","repo":"app","later":true}"#;
+        let filed = filed.replace("fix it", "fix the flaky test");
+        let filed = routed(&mut m, 1, &filed);
+        assert_eq!(file(&mut m, &filed), []);
+        assert_eq!(said(&m), Some("Filed for later: Fix the flaky test"));
+        let mut m = with_task();
+        submit(&mut m, "plan my week");
+        let filed = routed(&mut m, 1, r#"{"do":"new_task","title":"Plan my week","text":"plan my week"}"#);
+        let started = file(&mut m, &filed);
+        assert!(started.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{started:?}");
+    }
+
+    #[test]
+    fn a_repository_the_router_chose_unsaid_is_a_proposal() {
+        let mut m = with_repos();
+        submit(&mut m, "fix the flaky test");
+        let filed = r#"{"do":"new_task","title":"Fix the flaky test","text":"fix the flaky test","repo":"web"}"#;
+        assert_eq!(routed(&mut m, 1, filed), []);
+        assert_eq!(slip(&m).step, "held");
+    }
+
+    #[test]
+    fn a_task_is_told_the_users_words_whole_its_title_theirs() {
+        let mut m = with_task();
+        let words = "could it pause the music when I dispatch, but never a call";
+        submit(&mut m, words);
+        let filed = r#"{"do":"new_task","title":"Music pausing","text":"pause the music when I dispatch"}"#;
+        let line = format!("{words}\n{words}");
+        let filed = routed(&mut m, 1, filed);
+        assert!(matches!(&filed[..], [Effect::AskFile { line: l, .. }] if l.ends_with(words)), "{filed:?} not {line}");
+    }
+
+    #[test]
+    fn an_idea_is_kept_as_said_and_offers_its_page() {
+        assert_eq!(idea("Idea: a city with weather"), Some("a city with weather"));
+        assert_eq!(idea("new idea a city with weather"), Some("a city with weather"));
+        for not in ["ideas for the release?", "idea board needs a fix", "idea:", "I have an idea, tell the login task"]
+        {
+            assert_eq!(idea(not), None, "{not}");
+        }
+        let mut m = with_task();
+        m.projects.on = true;
+        let kept = submit(&mut m, "Idea: a city with weather");
+        assert_eq!(kept, [Effect::AskIdea { ask: 1, text: "a city with weather".into() }]);
+        let filed = Action::AskIdeaFiled { ask: 1, filed: Ok("/raw/ideas/1.md".into()) };
+        m.update(filed.sent_by(Origin::System));
+        assert_eq!((said(&m), slip(&m).step), (Some("Idea kept"), "done"));
+        assert_eq!(m.projects.ideas[0].title, "a city with weather");
+        // The dispatcher's answer: the user's words, whatever it wrote.
+        submit(&mut m, "remember the city could have weather");
+        let kept = routed(&mut m, 2, r#"{"do":"idea","text":"buy a boat"}"#);
+        assert_eq!(kept, [Effect::AskIdea { ask: 2, text: "remember the city could have weather".into() }]);
+        // Not written: said, its words still on the card.
+        m.update(Action::AskIdeaFiled { ask: 2, filed: Err("no room".into()) }.sent_by(Origin::System));
+        assert_eq!((slip(&m).step, slip(&m).life), ("failed", None));
+        assert_eq!(slip(&m).heard, "remember the city could have weather");
+    }
+
+    #[test]
+    fn an_answer_is_replied_to_with_what_was_said_before() {
+        let mut m = with_task();
+        submit(&mut m, "could it pause music");
+        routed(&mut m, 1, r#"{"do":"none","why":"Do you want that built?"}"#);
+        assert_eq!(slip(&m).offers, ["reply", "task"]);
+        let say = |m: &mut Model, id: &str| m.update(Action::SayToggle { id: id.into(), at: 0 }.sent_by(Origin::User));
+        // Esc goes back to the question.
+        say(&mut m, "d1");
+        assert_eq!(slip(&m).replies.as_deref(), Some("Do you want that built?"));
+        m.update(Action::DictateCancel.sent_by(Origin::User));
+        m.update(Action::DictateClosed { id: "d1".into() }.sent_by(Origin::System));
+        assert_eq!(said(&m), Some("Do you want that built?"));
+        // Said: both go to the dispatcher, and its task is told both.
+        say(&mut m, "d2");
+        let asked = submit(&mut m, "yes please");
+        let before = Some(("could it pause music".to_string(), "Do you want that built?".to_string()));
+        assert!(matches!(&asked[..], [Effect::AskDispatch { context, .. }] if context.before == before), "{asked:?}");
+        let filed = routed(&mut m, 2, r#"{"do":"new_task","title":"Pause music","text":"could it pause music"}"#);
+        let line = "Pause music\ncould it pause music\nyes please";
+        assert!(matches!(&filed[..], [Effect::AskFile { line: l, .. }] if l == line), "{filed:?}");
+    }
+
+    #[test]
+    fn a_no_makes_a_task_after_all_and_a_question_takes_a_pick() {
+        let mut m = with_task();
+        submit(&mut m, "could it pause music");
+        routed(&mut m, 1, r#"{"do":"none","why":"Out of reach."}"#);
+        let filed = offer(&mut m, Offer::Task);
+        assert!(matches!(&filed[..], [Effect::AskFile { line, .. }] if line == "could it pause music"), "{filed:?}");
+        assert_eq!(offer(&mut m, Offer::Task), [], "once");
+        let assign = Default::default();
+        let other = Action::TaskAdd { title: "Ship it".into(), priority: 3, state: State::Triaged, tab: None, assign };
+        m.update(other.sent_by(Origin::User));
+        submit(&mut m, "tell it to hurry");
+        routed(&mut m, 2, r#"{"do":"ask","text":"Which one?","tasks":[1,2]}"#);
+        assert_eq!(slip(&m).choices, [(1, "Rebase it".to_string()), (2, "Ship it".to_string())]);
+        assert_eq!(offer(&mut m, Offer::Pick(9)), []);
+        let asked = offer(&mut m, Offer::Pick(2));
+        let picked = |e: &Effect| matches!(e, Effect::AskDispatch { words, context, .. } if words == "tell it to hurry" && context.task == Some(2));
+        assert!(asked.iter().any(picked), "{asked:?}");
     }
 
     fn app() -> crate::repos::Repo {
@@ -1296,7 +1702,7 @@ mod tests {
         // Closed with a proposal: dropped, and ↵ after it sends nothing.
         submit(&mut m, "tell the rebase to hurry");
         routed(&mut m, 2, r#"{"do":"message","task":1,"text":"hurry up"}"#);
-        m.update(Action::AskBarLater.sent_by(Origin::User));
+        m.update(Action::AskBarClose.sent_by(Origin::User));
         assert_eq!(m.update(Action::AskBarConfirm.sent_by(Origin::User)), []);
     }
 
@@ -1341,10 +1747,7 @@ mod tests {
         assert!(!submit(&mut m, "tile slack and zoom").is_empty());
         assert_eq!(said(&m), Some("Tiled Slack and Zoom"));
         let filed = r#"{"do":"new_task","title":"Fix it","text":"fix it"}"#;
-        assert_eq!(
-            routed(&mut m, 1, filed),
-            [Effect::AskFile { line: "Fix it\nfix it".into(), ask: None, route: None }]
-        );
+        assert_eq!(routed(&mut m, 1, filed), [Effect::AskFile { line: "Fix it\nfix it".into(), ask: None, route: 1 }]);
         // Answered, the next goes to a router of its own.
         assert!(dispatched(&submit(&mut m, "fix it now"), "fix it now"));
     }
@@ -1655,7 +2058,7 @@ mod tests {
         assert!(listens(&m) && m.ask_bar.as_ref().is_some_and(|bar| !bar.waiting()));
         let filed = routed(&mut m, 1, r#"{"do":"new_task","title":"What is next","text":"what is next?"}"#);
         assert!(
-            filed.contains(&Effect::AskFile { line: "What is next\nwhat is next?".into(), ask: Some(2), route: None }),
+            filed.contains(&Effect::AskFile { line: "What is next\nwhat is next?".into(), ask: Some(2), route: 1 }),
             "{filed:?}"
         );
         // Nothing heard: the empty panel goes with the mic.
@@ -1745,7 +2148,7 @@ mod tests {
         // A filing on its way, an answer or a question back: not done, no seal.
         submit(&mut m, "fix the flaky test");
         routed(&mut m, 3, r#"{"do":"new_task","title":"Fix the flaky test","text":"fix the flaky test"}"#);
-        assert_eq!(m.ask_slip().map(|s| (s.step, s.status)), Some(("sent", "Filing".into())));
+        assert_eq!(m.ask_slip().map(|s| (s.step, s.status)), Some(("sent", "Starting".into())));
         submit(&mut m, "what waits");
         routed(&mut m, 4, r#"{"do":"reply","task":1,"text":"Rebase it waits on you."}"#);
         assert_eq!(m.ask_slip().map(|s| (s.step, s.status)), Some(("answer", "Answer".into())));
@@ -1853,7 +2256,7 @@ mod tests {
         close(&mut m);
         let filed = routed(&mut m, 2, r#"{"do":"new_task","title":"Fix it","text":"fix it"}"#);
         assert!(
-            filed.contains(&Effect::AskFile { line: "Fix it\nfix it".into(), ask: Some(3), route: None }),
+            filed.contains(&Effect::AskFile { line: "Fix it\nfix it".into(), ask: Some(3), route: 1 }),
             "{filed:?}"
         );
         let new = Action::AskTaskFiled { ask: 3, task: 1 };

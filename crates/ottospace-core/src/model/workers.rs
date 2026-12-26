@@ -344,16 +344,7 @@ impl Model {
                     self.tasks.set_suggested(task, Some(machine));
                 }
             }
-            // A route is taken once, by the task just filed for it.
-            Action::AskRouted { route } => {
-                let Some(at) = self.ask_routes.iter().position(|(r, _)| *r == route) else { return };
-                let (_, worker) = self.ask_routes.remove(at);
-                let Some(task) = self.line_filed.take() else { return };
-                if self.workers.iter().any(|w| w.id == worker) && !self.task_started(task) {
-                    self.tasks.set_machine(task, Some(worker));
-                    self.keep_alias(task);
-                }
-            }
+            Action::AskRouted { route } => self.ask_filed(route, effects),
             _ => {}
         }
     }
@@ -361,7 +352,7 @@ impl Model {
     /// A task moved to a worker names its folder by the alias the worker grants: its repository's
     /// name (a worktree's: its repository's), as a tagged line's does (`file_titled`). Back here,
     /// a repository this Mac has needs none. In no folder: the worker's home, if it gives all of itself.
-    fn keep_alias(&mut self, task: TaskId) {
+    pub(super) fn keep_alias(&mut self, task: TaskId) {
         let Some(t) = self.tasks.get(task) else { return };
         let home = t.alias.as_deref() == Some(workers::HOME_ALIAS);
         if home || (t.machine.is_none() && t.repo.is_some()) {
@@ -1336,12 +1327,12 @@ pub(super) mod tests {
         let at_once =
             m.remote_say_decide(&answer("atlas", "app"), "build it on atlas", &ask, super::super::ask_bar::USER);
         assert!(!at_once.1, "{at_once:?}");
-        assert_eq!(m.ask_proposal_what(&checked).0, "New task: Build it in app on atlas");
+        assert_eq!(m.ask_proposal_what(&checked).0, "Start task: Build it in app on atlas");
         // Carried out on the user's Send: filed by the shell, then routed once.
         let mut effects = Vec::new();
         m.ask_bar_carry_for_test(checked, &mut effects);
         let route = match effects.as_slice() {
-            [Effect::AskFile { route: Some(route), .. }] => *route,
+            [Effect::AskFile { route, .. }] => *route,
             other => panic!("{other:?}"),
         };
         let line = |m: &mut Model, line: &str| {

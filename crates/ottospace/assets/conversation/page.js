@@ -601,6 +601,7 @@
     card.appendChild(head);
     const lines = el("div", "c8-says slip-lines");
     const field = (k, v, name) => { lines.appendChild(el("span", "k", k)); lines.appendChild(slipPart(v, name)); };
+    if (s.replies) field("Reply to", el("span", "v said", s.replies), "replies");
     if (s.heard || s.guess || listening) {
       const v = el("span", "v heard", s.heard);
       if (s.guess) v.appendChild(el("i", null, (s.heard ? " " : "") + s.guess));
@@ -630,6 +631,16 @@
       const acts = el("div", "c8-acts");
       acts.appendChild(slipCtl(el("button", "c8-btn prim", "Send"), s, "send"));
       acts.appendChild(slipCtl(el("button", "c8-btn deny", "Drop"), s, "drop"));
+      acts.appendChild(el("span", "hint", a.keys || ""));
+      acts.appendChild(slipLife(s)[0]);
+      card.appendChild(acts);
+    } else if (s.choices.length || s.offers.length) {
+      const acts = el("div", "c8-acts");
+      const offer = (label, act, prim) => acts.appendChild(slipCtl(el("button", "c8-btn" + (prim ? " prim" : " deny"), label), s, act));
+      for (const [task, name] of s.choices) offer(name, "pick-" + task);
+      if (s.offers.includes("open")) offer("Open", "open");
+      if (s.offers.includes("reply")) offer("Reply ⌘⌘", "reply", !s.choices.length);
+      if (s.offers.includes("task")) offer("Make it a task", "task");
       acts.appendChild(el("span", "hint", a.keys || ""));
       acts.appendChild(slipLife(s)[0]);
       card.appendChild(acts);

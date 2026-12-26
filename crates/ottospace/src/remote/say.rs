@@ -339,6 +339,7 @@ impl Workspace {
             repo: context.repo,
             note: context.note,
             machines: false,
+            before: None,
         };
         // A repository cloned since the last scan is a candidate, as `remote_file` reads them.
         self.model.update(Action::SetRepos { repos: crate::repos::scan() }.sent_by(Origin::System));

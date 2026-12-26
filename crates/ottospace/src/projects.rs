@@ -163,6 +163,24 @@ impl Workspace {
         cx.notify();
     }
 
+    /// An idea said to Ask, in the user's words: written as a file of its own in the notes, not opened.
+    pub(crate) fn keep_idea(&mut self, ask: u64, text: &str, window: &Window, cx: &mut Context<Self>) {
+        let now = now_ms();
+        let kept = |(dir, _): (PathBuf, bool)| {
+            let (path, _) = new_page(&dir, now, crate::calendar::zone_offset(now))?;
+            fs::write(&path, format!("{}\n", text.trim())).inspect_err(|_| drop_empty(Path::new(&path)))?;
+            Ok::<_, std::io::Error>(path)
+        };
+        let filed = match config::notes_dir().map(kept) {
+            Some(filed) => filed.map_err(|why| why.to_string()),
+            None => Err("there is no notes folder".into()),
+        };
+        // A read begun before it was written does not list it.
+        self.projects.last = None;
+        self.dispatch(Action::AskIdeaFiled { ask, filed }, Origin::System, window, cx);
+        cx.notify();
+    }
+
     /// The project (an `area`) the user named: its folder and note made in the notes, and the note open.
     pub(crate) fn make_project(
         &mut self,

@@ -166,11 +166,21 @@ impl Workspace {
                             .ask_slip()
                             .is_some_and(|s| s.id == ask && Some(s.step) == self.ask.step_drawn) =>
                 {
+                    // Shown in ottospace: it comes forward, as the user asked from wherever they are.
+                    if act == SlipAct::Offer(ottospace_core::model::ask_bar::Offer::Open) && !test_run() {
+                        cx.activate(true);
+                    }
+                    if act == SlipAct::Reply {
+                        self.dictate_say(crate::now_ms(), window, cx);
+                        continue;
+                    }
                     let action = match act {
                         SlipAct::Send => Action::AskBarAnswer { ask, send: true },
                         SlipAct::Drop => Action::AskBarAnswer { ask, send: false },
                         SlipAct::Close => Action::AskBarClose,
                         SlipAct::Later => Action::AskBarLater,
+                        SlipAct::Offer(offer) => Action::AskBarOffer { ask, offer },
+                        SlipAct::Reply => continue,
                     };
                     self.dispatch(action, Origin::User, window, cx);
                 }

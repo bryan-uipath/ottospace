@@ -83,11 +83,7 @@ impl Model {
             Action::SayToggle { .. } if self.curtain.is_some() => {}
             Action::SayToggle { id, at } => match press {
                 None => {
-                    // A proposal unanswered waits in Needs you, as one timed out.
-                    self.ask_bar_keep(effects);
-                    // An ask still waiting goes on in a task of its own.
-                    self.ask_bar_park(effects);
-                    self.ask_bar = Some(AskBar::default());
+                    self.ask_bar_listen(effects);
                     self.dictation = Some(On::new(id.clone(), Target::Ask, Press::HandsFree, at));
                     effects.push(Effect::MicOpen { id });
                     self.ask_warm(effects);
@@ -96,9 +92,9 @@ impl Model {
                 Some(_) => self.dictate_stop(true, effects),
             },
             Action::DictateCancel => {
-                // Esc on say anything closes Ask too: nothing was asked.
+                // Esc on say anything closes Ask too, or goes back to the answer replied to.
                 if self.dictation.as_ref().is_some_and(|on| on.target == Target::Ask) {
-                    self.ask_bar = None;
+                    self.ask_bar_unsaid();
                 }
                 match press {
                     // While it closes, it ends at once: its mic's last word may never come.
@@ -126,7 +122,7 @@ impl Model {
                 }
                 // Nothing heard on say anything: its empty panel goes with the mic.
                 if ask && self.ask_bar.as_ref().is_some_and(AskBar::empty) {
-                    self.ask_bar = None;
+                    self.ask_bar_unsaid();
                 }
             }
             // A card over a terminal still there; one before it gives way.
