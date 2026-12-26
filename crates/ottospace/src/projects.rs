@@ -21,7 +21,7 @@ use ottospace_core::note_front::{self, Front, Near, To};
 use ottospace_core::projects::{self, FOLDERS, File, Group, MAX_ENTRIES, MAX_NOTE_BYTES, MAX_PROJECTS, Project};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::tasks::{Group as State, TaskId};
-use ottospace_core::{Action, Origin, Section, theme};
+use ottospace_core::{Action, Axis, Origin, Section, theme};
 
 use ottospace_core::model::reorder::ReorderItem;
 
@@ -159,16 +159,20 @@ impl Workspace {
         }
     }
 
-    /// ⌘⇧I: an empty file made in the notes for an idea, and its page. The user's alone.
-    pub(crate) fn new_idea(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// ⌘I, ⌘⇧I: an empty file made in the notes for an idea, and its page `axis` of the focused pane, or (⌘⌃I) in
+    /// a new workspace of uid `workspace`. The user's alone.
+    pub(crate) fn new_idea(&mut self, axis: Axis, workspace: Option<String>, window: &Window, cx: &mut Context<Self>) {
         let Some((dir, _)) = config::notes_dir().filter(|_| self.input == Origin::User) else { return };
         let now = now_ms();
         match new_page(&dir, now, crate::calendar::zone_offset(now)) {
             Ok((path, stamp)) => {
-                self.dispatch(Action::IdeaOpen { path: path.clone(), stamp }, self.input, window, cx);
+                let open = Action::IdeaOpen { path: path.clone(), stamp, axis, workspace };
+                let why = self.model.refusal(&open, self.input).or(self.model.waits_for(&open, self.input));
+                self.dispatch(open, self.input, window, cx);
                 // Refused, e.g. under an open box: nothing is left behind.
                 if self.model.file_viewers(&path).is_empty() {
                     drop_empty(Path::new(&path));
+                    self.error = why.map(Into::into).or(self.error.take());
                 }
             }
             Err(why) => self.error = Some(format!("No page for an idea: {why}")),
@@ -352,7 +356,12 @@ impl Workspace {
     /// The section with nothing in it. A notes folder of the user's own: the header's +.
     fn projects_empty(&self, cx: &mut Context<Self>) -> AnyElement {
         let project = ("projects-empty:project", "New project", Some("A note and its tasks, kept together"));
-        self.empty_section(Section::Projects, None, &[project, ("projects-empty:idea", "Jot an idea", None)], cx)
+        self.empty_section(
+            Section::Projects,
+            None,
+            &[project, ("projects-empty:idea", "Jot an idea", Some("Jot an idea · ⌘I"))],
+            cx,
+        )
     }
 
     /// The new project's or area's name as it is typed, over the list.

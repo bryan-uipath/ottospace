@@ -54,10 +54,10 @@
 {"click":"project-new:4"}
 {"settle":800}
 {"shot":"notes-folder"}
-# ⌘⇧I: a page for an idea beside the terminal, typed into at once; the Ideas heading lists it.
+# ⌘I: a page for an idea beside the terminal, typed into at once; the Ideas heading lists it.
 {"cmd":"key","keys":"escape","as":"user"}
 {"settle":300}
-{"cmd":"key","keys":"cmd-shift-i","as":"user"}
+{"cmd":"key","keys":"cmd-i","as":"user"}
 {"settle":300}
 {"cmd":"key","keys":"S t a n d - u p s space f r o m space t h e space c i t y enter enter W h a t space c h a n g e d , space w h o space i s space s t u c k .","as":"user"}
 {"settle":1200}

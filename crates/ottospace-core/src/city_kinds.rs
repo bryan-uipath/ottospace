@@ -58,6 +58,7 @@ const RULES: &[(&str, FileKind)] = &[
     ("e2e/", Test),
     ("*_test.*", Test),
     ("*.test.*", Test),
+    ("tests.rs", Test),
     ("*_spec.*", Test),
     ("*.spec.*", Test),
     ("test_*.py", Test),

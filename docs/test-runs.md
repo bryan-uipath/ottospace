@@ -314,9 +314,11 @@ By one gate (`control::test_refusal`).
 - State field `rail_review`: the change read on the side rail's display, while its code backdrop is over a checkout: `page` (`city`,
   `map`: the city small over the files, `files`: hidden), `tree`, `lines` (rows of the files), `read` (how many files), `open` (the
   diff's file), `diff` (its read, as a viewer's), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
-  none picked), `places` (the list of checkouts while shown: `path`, `part`, `lines`, `shown`). Controls: `side-rail:places` (the
+  none picked), `function` (picked over the diff: `name`, `missed`, `callers` and `uses` once found, `arcs` as last drawn;
+  null: none), `places` (the list of checkouts while shown: `path`, `part`, `lines`, `shown`). Controls: `side-rail:places` (the
   name), `side-rail:place-<n>`, `side-rail:keep`, `side-rail:file-<n>` and
-  `side-rail:done-<n>` by row, `side-rail:tree`, `list`, `city-hide`, `city-expand`, `city-show`, `diff-done`. Null outside a test run: a path is the user's data.
+  `side-rail:done-<n>` by row, `side-rail:tree`, `list`, `city-hide`, `city-expand`, `city-show`, `diff-done`,
+  `function-<n>` (a changed function over its diff), `function-close`, `links-both`, `links-callers`, `links-uses`. Null outside a test run: a path is the user's data.
 - State field `curtain_face`: the Curtain's face while it is up or its lift plays: its `phase`
   (`hidden`, `peek`, `prompt` (squinting), `out`, `wink`, `look`: the user's pointer moved, a
   `mouse` `move` with `"as":"user"`), how much of it shows (`alpha`) and of the curtain (`veil`,
@@ -380,6 +382,8 @@ By one gate (`control::test_refusal`).
 - State field `drawer.native.chats[k].transcript.cards[0].proof`: a `task_decision`'s pieces on its
   card, each tile's `n`, its pair's `before`, `old` (verified on older code) and `gone` (its copy
   gone); controls `talk:card-proof:<n>`. Never the agent's words. Absent outside a test run.
+- State field `drawer.page.dispatched`: the page's blocks of what sent the task its words, in order: each one's row
+  (`id`, `at`: how many rows are over it), `open`, `held`, its steps' states and how many `lines`; never words.
 - State fields `drawer.page.card.task` (whose card the page has), `drawer.page.rows.board` (a call's
   board: `open`, its numbered `posts`, a count) and `.asking` (how many of its tabs need you); never a word.
 - State field `theme`: the theme in use (`theme` setting, `themes` flag), its `name` (a file's as the settings

@@ -78,7 +78,7 @@ ottospace            # opens on the Repos list
 | See the city behind a terminal, explorer, file viewer or conversation pane | `opacity` under 1 (0.6 to 1) in the settings: the tab's city shows through, dimmed, unnamed (not while an empty or city pane shows it) |
 | Keep the code city in view on a second display | Features… ▸ Side rail: its Code button fills that display with the front workspace's city and its changed files. Apps open over it; the button brings it back over them, then closes it. It follows as you switch workspaces; click the checkout's name for your other worktrees and repositories, and its pin to keep one as you switch; a new task then opens no city pane of its own |
 | Keep an app's windows arranged on a second display | Side rail: click the app's icon. Zoom: the shared screen big, the meeting and chat beside it; Slack: its pop-outs beside its main window; Chrome: DevTools beside the front window. Right-click the icon to see where each will go, at full size, and to drag the ranks or the big area's edge; Put windows back undoes a click. Any other app: arrange its windows there, right-click, Save layout |
-| Read a change on a second display | Features… ▸ Side rail: its code button, then a changed file, or a lit building: its diff opens there, the city a map (✕ hides it, City brings it back). Tree or List; a file's or a folder's box marks it read |
+| Read a change on a second display | Features… ▸ Side rail: its code button, then a changed file, or a lit building: its diff opens there, the city a map (✕ hides it, City brings it back). Tree or List; a file's or a folder's box marks it read. A changed function's name over its diff: who calls it (gold) and what it uses (violet), listed and as arcs over the city |
 | Keep apps a click away on a second display | Features… ▸ Side rail: its grid lists every app, those last used first; the pin at an app's corner keeps it on the rail (four at most; `rail_apps` in the settings). A click brings the app to the front and fills that display |
 | The code city in a pane | ⌘E Code city (or ⌘⇧P Code City): the checkout's city beside the focused pane (no city behind then). each new task opens one beside it (`city_beside_task: false`: none) |
 | Move the city's camera | Middle drag (wheel held) pans, wheel zooms, left drag turns; trackpad: scroll pans, ⌥ scroll turns, ⌘ scroll zooms. Esc mid-drag puts it back; Reset view (its corner) brings back the overseeing view |
@@ -185,7 +185,7 @@ Key Counts forgets it.
 | Set an agent's effort | `@claude-opus-5-6@high` in the line, or the effort picker beside the agent's; in a conversation, the chip beside the model's. The worker's: `default_effort` |
 | Set an agent's permission mode | Claude Code's `manual`, `accept edits`, `plan` or `auto`: the mode picker in the new-task box, or the mode chip in a conversation (at once, also mid-turn) |
 | Start a task in a new worktree | ⌘N in a repository's workspace, type a line, ↵ (`New branch` is the default; ⌥⌘N for the checkout you are in, which joins your workspace, its tabs kept): the task opens in a new workspace, git makes a branch with a two-word name (`brisk-otter`) and its agent starts there. A name a branch has already: the next pair |
-| Start a task on a branch that has a checkout | ⌘N, click where (the repository's name), `Existing branch`, the branch; its top row changes the repository |
+| Start a task on a branch that is there | ⌘N, click where (the repository's name), `Existing branch`, the branch: in its checkout, or a worktree made for it; its top row changes the repository |
 | Add a task for later | ⌘N, type a line, ⌘⇧↵. It keeps the worktree choice for when you start it |
 | Show the agent a picture | Copy it (⌘⌃⇧4 for a screenshot), then ⌘V in the new-task box or the conversation's box: a chip; ↵ sends it with the message |
 | Say more than a title | ⌘N, the title, then ⇧↵ or ⌥↵ and more lines: its agent is asked them after the title |
@@ -227,7 +227,7 @@ Key Counts forgets it.
 | Jot a note for later, with the meeting and transcript | ⌘⇧N, type, ↵ (⌘↵ starts it now, in a new worktree or this checkout: ⌥⌘N). It is filed under the project in front; × on its #project leaves it untagged |
 | Start a project | Projects ▸ + ▸ New project (or ⌘P, New Project): its name, ↵, and its note opens to write in. New area is beside it |
 | Give a project an icon, a priority, a due date or links | At the top of its `README.md`, between `---` lines: `icon: 🛰️`, `priority: 1`, `due: 2027-01-15`, `links:` with `- ~/code/app` under it. Links are rows under the project: click to open |
-| Jot down an idea | ⌘⇧I, type: a page beside you, saved in your notes as you type; ⌘W closes it. Find it under Projects ▸ Ideas |
+| Jot down an idea | ⌘I (⌘⇧I below, ⌘⌃I in a new workspace), type: a page beside you, saved in your notes as you type; ⌘W closes it. Find it under Projects ▸ Ideas |
 | Go through what waits on me | ⌘J: each task whose agent asks first, answered in its conversation (a question: 1–9 pick, ↵ send; a message, a setting or a move: its buttons at the foot), then the rest of Needs you |
 | Set this week's focus | Tasks ▸ This Week's Focus…: tick up to four projects, ↵; what is in them comes first in Needs you and for ⌘J |
 
