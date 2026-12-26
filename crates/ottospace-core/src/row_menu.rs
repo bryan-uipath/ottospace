@@ -570,7 +570,7 @@ impl Model {
             }
             MenuOf::RowSnooze(_) => &[],
             MenuOf::Awake => return crate::awake::PICKS.map(Item::Awake).to_vec(),
-            MenuOf::CityLayers(_) => return crate::city_layers::PICKS.map(Item::CityLayer).to_vec(),
+            MenuOf::CityLayers(_) => return self.city_layers.picks().map(Item::CityLayer).collect(),
             MenuOf::Notices => return self.notice_log.listed().map(Item::Notice).collect(),
             MenuOf::DesktopApps => return (0..self.desktop.listed.len() as u16).map(Item::DesktopApp).collect(),
             MenuOf::DesktopApp(_) => return Level::ALL.map(Item::Grant).to_vec(),

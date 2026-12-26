@@ -615,6 +615,8 @@ struct Key {
     lit: Vec<(String, u32)>,
     size: (u32, u32),
     glass: bool,
+    /// How much shows of the files its change leaves alone (`city_layers`).
+    rest: ottospace_core::city_layers::Rest,
     synthwave: bool,
     /// How far through its rise, in thousandths: 1000 standing.
     rise: u16,
@@ -701,6 +703,13 @@ impl Changes {
         let path = id.strip_suffix('/').unwrap_or(id);
         let i = self.files.binary_search_by(|f| f.path.as_str().cmp(path)).ok()?;
         self.files.get(i)
+    }
+
+    /// A file under folder `id` changed.
+    pub(crate) fn within(&self, id: &str) -> bool {
+        let folder = format!("{}/", id.trim_end_matches('/'));
+        let i = self.files.partition_point(|f| f.path.as_str() < folder.as_str());
+        self.files.get(i).is_some_and(|f| f.path.starts_with(&folder))
     }
 
     fn is_empty(&self) -> bool {
@@ -1616,7 +1625,7 @@ fn make(
     let boxes = boxes.unwrap_or_else(|| {
         scene.tints = tints.clone();
         scene.caps = if key.kinds { city_kinds::caps(plan, &scene.blocks) } else { Vec::new() };
-        Arc::new(Boxes::for_city(&scene, key.glass, plan, &key.changes, &layout.blocks, key.dots))
+        Arc::new(Boxes::for_city(&scene, (key.glass, key.rest), plan, &key.changes, &layout.blocks, key.dots))
     });
     let tree = tree.unwrap_or_else(|| {
         let tree = lod::Tree::new(plan, &layout.blocks).with_files(plan, &layout.blocks, &key.changes.files);
@@ -1735,6 +1744,10 @@ fn make(
             let dim = if on_top && city_walls::hidden(&scene, s) { DIMMED } else { 1. };
             // Rising, only plinths' names, which appear with their districts (delay 0).
             let dim = dim * scene::appeared(f32::from(key.rise) / 1000., 0.);
+            // A folder none of whose files changed: its name as faint as its plinth.
+            let folder = plan.places.get(s.place).filter(|place| place.group && !scene.changes.is_empty());
+            let still = folder.is_some_and(|place| !key.changes.within(&place.id));
+            let dim = if still { dim * crate::city_gpu::rest_folder(key.rest) } else { dim };
             let colour = [colour[0], colour[1], colour[2], colour[3] * dim];
             let backing = on_top.then(|| rgba(theme::BACKGROUND, 0.78 * dim));
             Some(Label { text: name(s.place)?, origin, across, up, em, colour, on_top, backing })
@@ -2551,6 +2564,7 @@ impl Workspace {
         };
         // A city pane has no hints over it: its city in the middle, not low under them.
         let centred = at == At::Rail || self.model.dedicated_city(at);
+        let rest = self.model.city_layers.rest;
         let picture = canvas(
             move |floor_bounds, window, cx| {
                 if easing || glows {
@@ -2667,6 +2681,7 @@ impl Workspace {
                     room: room.map(f32::to_bits),
                     folders: crate::config::live().city_folder_colors.clone().unwrap_or_default().into_iter().collect(),
                     glass: !crate::config::live().developer.city_opaque,
+                    rest,
                     // Lights in the dark: none by day.
                     synthwave: crate::config::live().city_synthwave.unwrap_or(true) && !crate::look::theme().is_light(),
                     moving,
@@ -6042,6 +6057,7 @@ mod tests {
             lit: Vec::new(),
             size: (10, 10),
             glass: true,
+            rest: Default::default(),
             synthwave: false,
             rise: 1000,
             view: [yaw, 0, 0, 0, 0, 0, 0],
@@ -6158,6 +6174,7 @@ mod tests {
             lit: Vec::new(),
             size: (w, h),
             glass: true,
+            rest: Default::default(),
             synthwave: false,
             rise: 1000,
             view: [0; 7],
@@ -6353,6 +6370,7 @@ mod tests {
             lit: Vec::new(),
             size: (400, 250),
             glass: true,
+            rest: Default::default(),
             synthwave: false,
             rise: 1000,
             view: {
@@ -6403,6 +6421,7 @@ mod tests {
             lit: Vec::new(),
             size: (1600, 1000),
             glass: true,
+            rest: Default::default(),
             synthwave: false,
             rise: 1000,
             view: [0; 7],

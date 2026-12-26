@@ -1,5 +1,6 @@
 //! What the code city shows over its files, as its layers menu picks: how its buildings are
-//! coloured (by commit, hot spots or fixes), the commits behind it, and the open pull requests over it.
+//! coloured (by commit, hot spots or fixes), the commits behind it, the open pull requests over it, and its
+//! checkout's change.
 
 use std::num::NonZeroUsize;
 
@@ -12,6 +13,18 @@ pub const USERS_ALONE: &str = "only you choose the city's layers";
 const HOTSPOTS: NonZeroUsize = NonZeroUsize::new(10).unwrap();
 const FIXES: NonZeroUsize = NonZeroUsize::new(3).unwrap();
 
+/// How much shows of the buildings a change leaves alone, while the city shows one: the less, the more the
+/// changed ones stand out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rest {
+    Solid,
+    Glass,
+    #[default]
+    Faint,
+    Outlines,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Layers {
     /// The settings' `city_layer`; none: each commit's own colour.
@@ -20,11 +33,15 @@ pub struct Layers {
     pub commits: bool,
     /// The settings' `city_prs`.
     pub prs: bool,
+    /// The settings' `city_changes`.
+    pub changes: bool,
+    /// The settings' `city_unchanged`.
+    pub rest: Rest,
 }
 
 impl Default for Layers {
     fn default() -> Self {
-        Self { ground: None, commits: true, prs: true }
+        Self { ground: None, commits: true, prs: true, changes: true, rest: Rest::default() }
     }
 }
 
@@ -39,16 +56,28 @@ pub enum Pick {
     Skyline,
     /// The open pull requests over a repository's own city, turned over.
     Prs,
+    /// The checkout's changed files lit, turned over.
+    Changes,
+    /// The buildings it leaves alone.
+    Rest(Rest),
 }
 
-pub const PICKS: [Pick; 5] = [Pick::Colours, Pick::Hotspots, Pick::Fixes, Pick::Skyline, Pick::Prs];
+const PICKS: [Pick; 6] = [Pick::Colours, Pick::Hotspots, Pick::Fixes, Pick::Skyline, Pick::Prs, Pick::Changes];
+const RESTS: [Rest; 4] = [Rest::Solid, Rest::Glass, Rest::Faint, Rest::Outlines];
 
 impl Layers {
+    /// The menu's rows: how the rest looks only with the changes on.
+    pub fn picks(self) -> impl Iterator<Item = Pick> {
+        PICKS.into_iter().chain(RESTS.map(Pick::Rest).into_iter().filter(move |_| self.changes))
+    }
+
     pub fn from_settings(settings: &crate::settings::Settings) -> Self {
         Self {
             ground: settings.city_layer,
             commits: settings.city_commits.unwrap_or(true),
             prs: settings.city_prs.unwrap_or(true),
+            changes: settings.city_changes.unwrap_or(true),
+            rest: settings.city_unchanged,
         }
     }
 
@@ -59,6 +88,8 @@ impl Layers {
             Pick::Fixes => matches!(self.ground, Some(Layer::Fixes(_))),
             Pick::Skyline => self.commits,
             Pick::Prs => self.prs,
+            Pick::Changes => self.changes,
+            Pick::Rest(rest) => self.rest == rest,
         }
     }
 
@@ -67,6 +98,8 @@ impl Layers {
         let ground = match pick {
             Pick::Skyline => return Self { commits: !self.commits, ..self },
             Pick::Prs => return Self { prs: !self.prs, ..self },
+            Pick::Changes => return Self { changes: !self.changes, ..self },
+            Pick::Rest(rest) => return Self { rest, ..self },
             _ if self.has(pick) => self.ground,
             Pick::Colours => None,
             Pick::Hotspots => Some(Layer::Hotspots(HOTSPOTS)),
@@ -83,6 +116,11 @@ impl Layers {
             Pick::Fixes => "Fixes",
             Pick::Skyline => "Commit skyline",
             Pick::Prs => "Pull requests",
+            Pick::Changes => "Changes",
+            Pick::Rest(Rest::Solid) => "Unchanged files: solid",
+            Pick::Rest(Rest::Glass) => "Unchanged files: glass",
+            Pick::Rest(Rest::Faint) => "Unchanged files: faint",
+            Pick::Rest(Rest::Outlines) => "Unchanged files: outlines",
         };
         format!("{}{name}", if self.has(pick) { "✓ " } else { "" })
     }
@@ -97,7 +135,8 @@ mod tests {
     #[test]
     fn a_colour_is_one_of_three_and_the_commits_are_their_own() {
         let layers = Layers::default();
-        let on = |l: Layers| PICKS.map(|pick| l.has(pick));
+        let on =
+            |l: Layers| [Pick::Colours, Pick::Hotspots, Pick::Fixes, Pick::Skyline, Pick::Prs].map(|pick| l.has(pick));
         assert_eq!(on(layers), [true, false, false, true, true]);
         let hot = layers.picked(Pick::Hotspots);
         assert_eq!((on(hot), hot.ground), ([false, true, false, true, true], Some(Layer::Hotspots(HOTSPOTS))));
@@ -107,6 +146,24 @@ mod tests {
         let own = Layers { ground: Some(Layer::Hotspots(NonZeroUsize::new(4).unwrap())), ..layers };
         assert_eq!(own.picked(Pick::Hotspots), own, "the settings' own count stays");
         assert_eq!((own.label(Pick::Hotspots), own.label(Pick::Fixes)), ("✓ Hot spots".into(), "Fixes".into()));
+    }
+
+    #[test]
+    fn the_changes_go_and_come_and_the_rest_is_one_of_four_while_they_show() {
+        let layers = Layers::default();
+        let rests = |l: Layers| l.picks().filter(|pick| matches!(pick, Pick::Rest(_))).count();
+        assert_eq!((layers.changes, layers.rest, rests(layers)), (true, Rest::Faint, 4));
+        let off = layers.picked(Pick::Changes);
+        assert_eq!((off.changes, rests(off), off.picked(Pick::Changes)), (false, 0, layers));
+        let lines = layers.picked(Pick::Rest(Rest::Outlines));
+        assert_eq!(lines.label(Pick::Rest(Rest::Outlines)), "✓ Unchanged files: outlines");
+        assert_eq!(lines.label(Pick::Rest(Rest::Faint)), "Unchanged files: faint");
+        let read = |json: &str| Layers::from_settings(&serde_json::from_str(json).unwrap());
+        assert_eq!(read("{}"), layers);
+        assert_eq!(
+            read(r#"{"city_changes": false, "city_unchanged": "outlines"}"#),
+            off.picked(Pick::Rest(Rest::Outlines))
+        );
     }
 
     #[test]

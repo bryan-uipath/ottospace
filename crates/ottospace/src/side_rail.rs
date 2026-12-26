@@ -677,7 +677,7 @@ impl Workspace {
             .on_mouse_up(MouseButton::Middle, cx.listener(|this, _, window, cx| this.city_release(window, cx)))
             .on_mouse_up_out(MouseButton::Middle, cx.listener(|this, _, window, cx| this.city_release(window, cx)));
         let Some((dir, files)): Option<(String, Rc<[File]>)> =
-            self.city_for(At::Rail).map(|city| (city.dir.to_string(), Rc::from(city.changes)))
+            self.city_for(At::Rail).map(|city| (city.dir.to_string(), Rc::from(self.model.rail_change_files())))
         else {
             let list = self.rail_places_view(theme::BACKGROUND, cx).map(|list| {
                 let says = muted("This workspace has no checkout. Pick one to show here.".into());

@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use ottospace_core::city_layers::Rest;
 use ottospace_core::ranges::{Bar, Tone};
 use ottospace_core::scene::{Block, Camera, Kind, Layer, ROWS, Row, RowOf, Scene};
 use ottospace_core::theme::{self, Token};
@@ -42,6 +43,26 @@ const GLASS: f32 = 0.8;
 /// An unchanged building under the changes layer (`review`): glass this see-through, its colours
 /// most of the way to the ground's, so the changed ones stand out.
 const DIMMED_GLASS: f32 = 0.35;
+/// One the change leaves alone, as the user picked (`city_layers::Rest`). Under `DIMMED_GLASS` its edges fade too
+/// (`fs`): whole, a thousand of them hide what changed.
+fn rest_glass(rest: Rest) -> f32 {
+    match rest {
+        Rest::Solid => 0.7,
+        Rest::Glass => DIMMED_GLASS,
+        Rest::Faint => 0.1,
+        Rest::Outlines => 0.,
+    }
+}
+
+/// How much of itself a folder none of whose files changed keeps, its name too: its rim and its name are the
+/// brightest things there are.
+pub(crate) fn rest_folder(rest: Rest) -> f32 {
+    match rest {
+        Rest::Solid | Rest::Glass => 1.,
+        Rest::Faint => 0.45,
+        Rest::Outlines => 0.25,
+    }
+}
 /// The ground's grid, drawn in place of the ground: a line each this many plan units (the plan is
 /// 1 deep: 8 cells), in the empty place's lattice's colour, this opaque near the camera.
 const CELL: f32 = 0.125;
@@ -150,8 +171,10 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
     // A roof cap (`city_kinds`): the box's top `cap.w` in its kind's colour.
     let capped = in.cap.w > 0. && in.world.y >= in.hi.y - in.cap.w;
     var colour = mix(select(in.colour, in.cap.rgb, capped), edge, line);
+    // A folder's plinth: solid, its `alpha` how much of itself it keeps (`rest_folder`).
+    let plinth = in.sides < 1. && in.lit == 0.;
     // Light pools around the corners of the dark terraces. File hues still identify their folders.
-    if frame.fog.w > 0. && in.lit == 0. && in.alpha >= 0.75 {
+    if frame.fog.w > 0. && in.lit == 0. && (plinth || in.alpha >= 0.75) {
         let tint = synthwave(in.world.xz - vec2(0.8, 0.5), 0.50);
         let rim = 1. - smoothstep(0., 5., to_edge);
         let roof = in.axis == 1u;
@@ -181,9 +204,11 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
     }
     // Fog: from nothing at `fog.x` from the eye to `fog.z` at `fog.y`.
     let far = clamp((distance(in.world, frame.eye.xyz) - frame.fog.x) / (frame.fog.y - frame.fog.x), 0., 1.);
-    // Glass: the faces see-through, the edges whole.
+    // Glass: the faces see-through, the edges whole; fainter than a change's own glass, its edges too.
+    let edged = select(line, line * (0.22 + 1.6 * in.alpha), in.alpha < 0.3);
     let fogged = mix(colour, frame.background.rgb, far * frame.fog.z * (1. - in.lit));
-    return vec4(mix(frame.background.rgb, fogged, in.appear), max(in.alpha, line));
+    let kept = select(1., in.alpha, plinth);
+    return vec4(mix(frame.background.rgb, fogged, in.appear * kept), select(max(in.alpha, edged), 1., plinth));
 }
 
 // The ground's grid: a square of the ground round the point under the eye (`frame.eye.w`: the
@@ -538,12 +563,12 @@ pub struct Boxes {
 
 impl Boxes {
     pub fn new(scene: &Scene, glass: bool) -> Self {
-        Self::for_city(scene, glass, &Default::default(), &Default::default(), &scene.blocks, false)
+        Self::for_city(scene, (glass, Rest::Glass), &Default::default(), &Default::default(), &scene.blocks, false)
     }
 
     pub fn for_city(
         scene: &Scene,
-        glass: bool,
+        (glass, rest): (bool, Rest),
         plan: &ottospace_core::atlas::Atlas,
         changes: &crate::city::Changes,
         uncut: &[Block],
@@ -587,8 +612,14 @@ impl Boxes {
         for (i, b) in scene.blocks.iter().enumerate().filter(|(_, b)| b.kind != Kind::Ground) {
             let see_through = (glass || review) && b.kind == Kind::Building || changed(i);
             let alpha = match see_through {
-                true if review => DIMMED_GLASS,
+                true if changed(i) => DIMMED_GLASS,
+                true if review => rest_glass(rest),
                 true => GLASS,
+                // A folder's, always solid: how much of itself it keeps (`fs`).
+                false if review && matches!(b.kind, Kind::Plate(_)) => {
+                    let id = b.place.and_then(|at| plan.places.get(at)).map(|place| place.id.as_str());
+                    if id.is_some_and(|id| changes.within(id)) { 1. } else { rest_folder(rest) }
+                }
                 false => 1.,
             };
             // One solid inset inside the glass envelope. Picking keeps the full building.
@@ -1602,7 +1633,7 @@ pub(crate) mod tests {
         for b in &mut scene.blocks {
             b.max[1] = (b.min[1] + b.max[1]) / 2.;
         }
-        let boxes = Boxes::for_city(&scene, false, &plan, &changes, &uncut, true);
+        let boxes = Boxes::for_city(&scene, (false, Rest::Faint), &plan, &changes, &uncut, true);
         assert_eq!((boxes.glass.len(), boxes.insets.len()), (1, 1));
         let (i, inset) = boxes.insets[0];
         let b = &scene.blocks[i];
