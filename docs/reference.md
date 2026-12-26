@@ -175,7 +175,7 @@ While the quit question is over a field, nothing edits it.
 its question as the placeholder; inside its field one row: + (a file, a snapshot of a pane (⌘⇧M), the editor (⌃G)), the mic, 💬 (point at
 anything in any window: below), what it will point at (a folder taken from a path's dropdown, snapshots,
 the quick note's pills), and Start ↵. Two of those show; "+2" opens the list of all, each with × to
-leave it out. Under the field, the pickers, each saying what ↵ will use: where (its repository, with its task row's badge: a branch for a new worktree, a folder for this checkout),
+leave it out. Under the field, the pickers, each saying what ↵ will use: where (its repository or checkout, with a badge: a branch for a new worktree, a folder for this checkout),
 who (a dot in its colour; `worker` is the default agent), effort, permission mode (Claude Code only), when, the machine (once a worker is paired:
 "this Mac"), and the project (once a task has one). What you chose is white, a default grey. With no
 room for all, the last go into "…", yours last of all; its rows open their lists. (Where Chromium

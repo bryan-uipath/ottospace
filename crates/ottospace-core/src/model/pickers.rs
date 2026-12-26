@@ -58,7 +58,7 @@ pub struct Shown {
     pub set: bool,
     /// The agent's colour, a place in `theme::IDENTITY`.
     pub colour: Option<u8>,
-    /// Where's badge, as the task's row will have it: a new worktree's branch, or this checkout's folder.
+    /// Where's badge: a branch for a new worktree, a folder for this checkout.
     pub glyph: Option<Glyph>,
 }
 
@@ -230,9 +230,8 @@ impl Model {
             }),
         };
         match (place, self.compose_where()) {
-            (Some(place), Some(_)) if self.compose_worktree().is_some() => place,
-            (Some(place), Some(goes)) => format!("{place} · {goes}"),
-            (Some(place), None) => place,
+            (Some(place), Some(goes)) if self.compose_worktree().is_none() => format!("{place} · {goes}"),
+            (Some(place), _) => place,
             (None, Some(goes)) => goes.into(),
             (None, None) => "no repository".into(),
         }
