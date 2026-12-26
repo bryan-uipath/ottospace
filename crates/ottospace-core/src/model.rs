@@ -27404,7 +27404,9 @@ mod tests {
             m.compose_shown().into_iter().map(|s| (s.mark, s.label, s.set)).collect()
         };
         let of = |m: &Model, mark: char| row(m).into_iter().find(|(m, ..)| *m == mark).map(|(_, l, set)| (l, set));
-        assert_eq!(of(&m, '>'), Some(("app, new worktree".into(), false)));
+        let place = |m: &Model| m.compose_shown().into_iter().find(|s| s.mark == '>').map(|s| (s.badge, s.branch));
+        let new = Some((Some(pickers::Badge::NewBranch), None));
+        assert_eq!((of(&m, '>'), place(&m)), (Some(("app".into(), false)), new.clone()));
         assert_eq!(of(&m, '@'), Some(("worker".into(), false)));
         assert!(m.compose_shown().iter().any(|s| s.mark == '@' && s.colour.is_some()));
         assert_eq!((of(&m, '%'), of(&m, '#')), (None, None), "no machine paired, no task with a project");
@@ -27416,7 +27418,7 @@ mod tests {
         assert_eq!(first, [("new worktree", "✓"), ("this checkout", "⌥⌘N")]);
         // A client's click on it chooses nothing.
         m.update(Action::ComposeAccept { index: 1 }.sent_by(Origin::Socket));
-        assert_eq!(of(&m, '>'), Some(("app, new worktree".into(), false)));
+        assert_eq!((of(&m, '>'), place(&m)), (Some(("app".into(), false)), new.clone()));
         m.update(Action::ComposePicker { mark: None });
         m.update(Action::ComposePicker { mark: Some('>') });
         // ↑ from the repository's row goes to it, by its place in the list.
@@ -27425,10 +27427,36 @@ mod tests {
         m.update(Action::ComposeMove { delta: 1 - at(&m).unwrap_or(0) as i32 });
         assert_eq!(at(&m), Some(1));
         m.update(Action::ComposeEnter);
-        assert_eq!((of(&m, '>'), m.picker_menu()), (Some(("app, this checkout".into(), true)), None));
+        assert_eq!((of(&m, '>'), m.picker_menu()), (Some(("app".into(), true)), None));
+        assert_eq!(place(&m), Some((Some(pickers::Badge::Folder), None)));
         // An agent picked is by its own name, no longer the default.
         m.update(Action::ComposePick { mark: '@', name: Some("codex".into()) });
         assert_eq!(of(&m, '@'), Some(("codex".into(), true)));
+    }
+
+    /// From a linked worktree, this checkout is its repository on its branch, or at its commit (detached); its `HEAD` not read, its folder.
+    #[test]
+    fn this_checkout_is_said_by_its_branch_else_by_its_folder() {
+        for (branch, said) in [
+            (Some("fix-login"), ("app", Some(pickers::Badge::Branch), Some("fix-login".to_string()))),
+            (Some("9c1344b"), ("app", Some(pickers::Badge::Branch), Some("9c1344b".to_string()))),
+            (None, ("app-2", Some(pickers::Badge::Folder), None)),
+        ] {
+            let mut m = in_app();
+            let mut repos = listed();
+            repos[0].worktrees[0].branch = branch.map(str::to_string);
+            m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+            m.update(Action::OpenCompose { text: "fix it >app-2".into() });
+            m.update(Action::ComposeWorktree { new: Some(false) });
+            let place = m.compose_shown().into_iter().find(|s| s.mark == '>').expect("where");
+            assert_eq!((place.label.as_str(), place.badge, place.branch), said.clone());
+            // With no workspace or worktree to choose, the same.
+            let mut home = Model::default();
+            home.update(Action::SetRepos { repos: m.repos.clone() }.sent_by(Origin::System));
+            home.update(Action::OpenCompose { text: "fix it >app-2".into() });
+            let place = home.compose_shown().into_iter().find(|s| s.mark == '>').expect("where");
+            assert_eq!((home.compose_where(), (place.label.as_str(), place.badge, place.branch)), (None, said));
+        }
     }
 
     /// "…": the pickers with no room, each with what it says; its row opens that one's list.

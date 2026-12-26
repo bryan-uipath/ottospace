@@ -1311,7 +1311,9 @@
     for (const p of t.picks) {
       const b = ctl(el("span", "pick" + (p.set ? " set" : "") + (p.mark === ">" ? " where" : "")), "picker:" + p.mark);
       if (p.colour) { const dot = el("span", "dot"); dot.style.background = p.colour; b.appendChild(dot); }
+      if (p.badge) b.appendChild(icon(p.badge, "ti"));
       b.appendChild(el("span", "l", p.label));
+      if (p.branch) b.appendChild(el("span", "b", "· " + p.branch));
       b.dataset.more = p.mark; b.title = PICK_TIP[p.mark];
       picks.appendChild(b);
     }
@@ -1345,7 +1347,8 @@
     const row = foot.querySelector("body.box .picks");
     if (!row) return;
     const hint = row.querySelector(".hint"), over = row.querySelector(".over");
-    const all = [...row.querySelectorAll("[data-more]")];
+    const all = [...row.querySelectorAll("[data-more]")], where = row.querySelector(".where");
+    where?.classList.remove("cut");
     all.forEach((p) => p.hidden = false);
     if (hint) hint.hidden = false;
     over.hidden = true; over.classList.remove("set");
@@ -1358,6 +1361,8 @@
       over.hidden = false; p.hidden = true;
       if (p.classList.contains("set")) over.classList.add("set");
     }
+    // Still short: where's name is cut, so "…" and "?" stay in reach.
+    if (tight()) where?.classList.add("cut");
   }
 
   function composerEl(f) {
