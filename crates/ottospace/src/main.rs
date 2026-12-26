@@ -1319,6 +1319,8 @@ struct Workspace {
     divider: Option<divider::Hold>,
     /// Where the button went down on a Workspaces row or a top-row space: a drag starts past a few points.
     reorder_from: Option<gpui::Point<Pixels>>,
+    /// A press on the top row's spaces never moves the window, as last drawn (`hold_bar`).
+    title_held: Cell<bool>,
     /// The room the item a reorder drag carries took, as last drawn (a space's width, a row's
     /// height and gap): its row or list keeps it while it is not drawn.
     reorder_room: f32,
@@ -2266,8 +2268,6 @@ impl Workspace {
             unsafe { ottospace_mac::window::zoom_instead_of_fullscreen(appkit.ns_view.as_ptr()) };
             // SAFETY: GPUI's own view, on the main thread.
             zoom_asks = unsafe { ottospace_mac::window::zoom_asks(appkit.ns_view.as_ptr()) };
-            // A press on the top row's spaces is theirs (a click, a drag along the row), never the window's move.
-            unsafe { ottospace_mac::window::titlebar_holds(appkit.ns_view.as_ptr()) };
             // A held wheel's drag reaches the view: it pans the code city.
             unsafe { ottospace_mac::window::other_drags(appkit.ns_view.as_ptr()) };
         }
@@ -2411,6 +2411,7 @@ impl Workspace {
             drop_at: None,
             divider: None,
             reorder_from: None,
+            title_held: Cell::default(),
             reorder_room: 0.,
             held: false,
             abandoned: None,
@@ -7013,6 +7014,10 @@ impl Workspace {
             // Test runs only: each scroll area laid out (not a terminal), also one that fits, and which of its edges
             // fade (`top`, `bottom`; the tab row's `left`, `right`). Null outside a test run.
             "overflow": std::env::var_os("OTTOSPACE_E2E").map(|_| self.bars.overflow()),
+            // Test runs only: the parts of the title bar AppKit moves the window by. Null outside a test run.
+            "drag_region": std::env::var_os("OTTOSPACE_E2E")
+                // SAFETY: GPUI's own view, on the main thread.
+                .and_then(|_| ns_view(window).and_then(|view| unsafe { ottospace_mac::window::drag_region(view) })),
             // The capture key, and what was drawn of the draft or the brief.
             "capture": self.capture_snapshot(),
             // The bug button (`icon`), the report being made (`report`: its marks with their
@@ -11856,7 +11861,8 @@ impl Workspace {
         let lights = (TRAFFIC_LIGHTS - left).max(0.);
         // The row sits below the selected space: a shadow at its foot, which only that space covers.
         let below = inner_shade(false, 7.).left(px(lights));
-        let held = !header || header_typed || header_reopens;
+        // The header's title moves the window, unless its click reopens the conversation or a name is typed.
+        self.title_held.set(!header || header_typed || header_reopens);
         let row = div()
             .h(px(TOP_BAR))
             .flex_none()
@@ -11889,28 +11895,11 @@ impl Workspace {
                     // Centred: stretched, the 24-point ‹ sat at the row's top.
                     .items_center()
                     .overflow_hidden()
-                    // In the title bar's held room: a press held on ‹ never moves the window.
                     .child(back)
                     .child(forward)
                     .children(spaces)
                     // The carried space's room, at the end: a release where the row was still drops.
                     .when(carried.is_some(), |d| d.child(div().flex_none().w(px(self.reorder_room))))
-                    // The window is not moved from here: a press on a space is the space's. The
-                    // header's title moves it, unless its click reopens the conversation or a name is typed.
-                    .child(
-                        canvas(
-                            move |b, _, _| {
-                                let (o, s) = (b.origin, b.size);
-                                let rect = [o.x, o.y, s.width, s.height].map(|v| f64::from(f32::from(v)));
-                                ottospace_mac::window::set_held_titlebar(if held { rect } else { [0.; 4] });
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full(),
-                    )
                     .on_drop(cx.listener(|this, dragged: &reorder::DraggedItem, window, cx| match dragged.item {
                         ReorderItem::Space { .. } => this.reorder_released(dragged, window, cx),
                         ReorderItem::Repo { .. } | ReorderItem::Project { .. } => this.reorder_cancel(window, cx),
@@ -11986,6 +11975,28 @@ impl Workspace {
             .or_else(|| self.merged_marker("top-pr", checkout, cx))
             .map(|(marker, _)| marker.flex_none().mr_1().into_any_element());
         (parts, pr)
+    }
+
+    /// A press on a control in the title bar never moves the window. Laid out last: where each is, the
+    /// ones over the row too (a menu, the bug report's), is known.
+    fn hold_bar(&self) -> impl IntoElement + use<> {
+        let (controls, chip_line) = (self.controls.clone(), self.chip_line.clone());
+        let (title, bug) = (self.title_held.get(), self.model.bug.is_some());
+        let hold = move |_, window: &mut Window, _: &mut App| {
+            let drawn = controls.drawn_with("").into_iter().filter(|(id, _)| title || !id.starts_with("space:"));
+            let drawn = drawn.map(|(_, b)| b).chain(chip_line.get()).filter(|b| b.top() < px(TOP_BAR));
+            // Two points round each: its border, and the gap to the next button.
+            let mut rects: Vec<_> = drawn.map(|b| rect(b.dilate(px(2.))).map(f64::from)).collect();
+            // A bug report's box is drawn from anywhere.
+            if bug {
+                rects = vec![[0., 0., f32::from(window.viewport_size().width).into(), TOP_BAR.into()]];
+            }
+            if let Some(view) = ns_view(window) {
+                // SAFETY: GPUI's own view, on the main thread.
+                unsafe { ottospace_mac::window::hold_titlebar(view, &rects) };
+            }
+        };
+        canvas(hold, |_, _, _, _| {}).absolute().size_0()
     }
 
     /// Comment, then new tab and split buttons: a new empty tab, or the picker for that split. Then Fill the
@@ -13786,6 +13797,7 @@ impl Render for Workspace {
             .children(self.render_curtain_lift())
             .children(self.gallery.map(ui::gallery::view))
             .children(seal)
+            .child(self.hold_bar())
             .child(frame_probe(frame.clone(), self.typing_log.clone(), self.renders, self.seq));
         frame.built.set(Instant::now());
         root
