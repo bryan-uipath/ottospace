@@ -97,7 +97,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘⌥⇧←/→/↑/↓ or ⌘⌥⇧H/L/K/J | Resize: move the focused pane's split that way |
 | ⌘⌃= | Even out the splits of the tab |
 | Drag the divider between two panes | Resize those two: every other divider stays where it is, until a pane reaches its least (a tenth of its split) and pushes the next. Double-click evens it out with its row. Esc during the drag puts it back. A hosted app's window is sized once, on release. Yours alone: a client resizes with `resize` |
-| Drag any space on the top row | Move it there. Any tab goes anywhere; the workspaces have one order, kept (the top row shows the open ones in it). A task's or a session's tab of no workspace keeps its place on the top row, the workspaces' tabs taking the other places in their order, and dragging past it changes it not. A new workspace's tab goes after the one before it in that order, any other new tab last. While carried it is not drawn: the others close up, and a bar shows where it lands. Release drops it, Esc or a release elsewhere puts it back; a press that moves under 4 points is a click. The first drag ends the order by name: it is yours from then on, kept in the layout, and a new one goes last. A press on a space never moves the window; the top row's empty part still does. Yours alone |
+| Drag any space on the top row | Move it there. Any tab goes anywhere; the workspaces have one order, kept (the top row shows the open ones in it). A task's or a session's tab of no workspace keeps its place on the top row, the workspaces' tabs taking the other places in their order, and dragging past it changes it not. A new workspace's tab goes after the one before it in that order, any other new tab last. While carried it is not drawn: the others close up, and a bar shows where it lands. Release drops it, Esc or a release elsewhere puts it back; a press that moves under 4 points is a click. The first drag ends the order by name: it is yours from then on, kept in the layout, and a new one goes last. A press on a space or a button there never moves the window; the top row's empty part and a header's title do. Yours alone |
 | ⌘⌃0 | Fit the focused pane to its app's window, when the app refused the pane's size |
 | ⌘⌃←/→/↑/↓ or ⌘⌃H/L/K/J | Swap the focused pane with its neighbour on that side |
 | ⌘⇧⌥1 … ⌘⇧⌥9 | Move the focused pane to that tab on the bar. US keyboard layout only |
@@ -2099,13 +2099,13 @@ scroll, and follows the file: changed by hand meanwhile, it shows the new value.
 The left rail has a Projects cell under Repos (design: [projects.md](ai/projects.md)). It lists your notes
 folder (`notes_dir`, by default `~/.ottospace/notes`) under five headings:
 
-- **Active**: the entries of `projects` you placed, in the week's focus, with an open task, or used in the
-  last 30 days.
+- **Active**: the entries of `projects` you pinned, in the week's focus, with an open task, with a priority or
+  a due date, or changed in the last 30 days.
 - **Quiet**: its other entries. Folded until you open it.
 - **Areas**: the entries of `areas`, what you answer for with no end.
 - **Resources**: the entries of `resources`, any kind of file, what may help with any of them. Folded until you open it; no task
-  is of one, and the most recently used come first.
-- **Ideas**: the pages ⌘⇧I made, `.md` files in `raw/ideas`, each titled by its first line. A click opens one
+  is of one.
+- **Ideas**: the pages ⌘⇧I made, `.md` files in `raw/ideas`, each titled by its first line, the newest first. A click opens one
   to write on (⇧ below); it saves itself as you type. No reminder: an idea may just sit.
 
 With nothing listed yet, the section says what a project is, with New project, Jot an idea and Use my notes
@@ -2128,8 +2128,9 @@ read-only in a file viewer: a tab of the pane that shows files (the focused one 
 focused pane (an empty one is filled); one open already is gone to; ⇧ splits below. A click on a task goes to it. The row's + (while the
 pointer is on it) is ⌘N with that project picked. A task gets another project, or none, from its own row's
 menu in Tasks: Set project…. Only you unfold a row, open a note or use the +: a client's click does nothing.
-Drag a row up to place it: placed ones come first under their heading, in your order, above a thin line;
-the rest follow by priority, then due date (below), then the most recently used. An area is placed among the areas. Esc puts a drag back. The
+Drag a row up to pin it: pinned ones have a pin and come first under their heading, in your order;
+Unpin is in the row's menu. The rest follow by priority, then due date (below), then title, so a click moves
+no row. An area is pinned among the areas. Esc puts a drag back. The
 order and the open times are kept in `~/.ottospace/projects.json`, never in your notes.
 
 A project's (or area's) note may say more of it in front matter, lines between `---` at its top:

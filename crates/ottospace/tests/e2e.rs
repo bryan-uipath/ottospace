@@ -529,6 +529,46 @@ fn a_workspaces_tasks_menu_stays_whole_beside_long_titles() {
     }
 }
 
+/// The top row's buttons are no part AppKit moves the window by, wherever they are drawn; the
+/// blank part left of them is.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_press_on_a_top_row_button_never_moves_the_window() {
+    let otto = Otto::launch("top-row-drag");
+    let moves = |state: &Value, [x, y]: [f64; 2]| {
+        let parts: Vec<[f64; 4]> = serde_json::from_value(state["drag_region"].clone()).unwrap_or_default();
+        parts.iter().any(|[l, t, w, h]| (*l..l + w).contains(&x) && (*t..t + h).contains(&y))
+    };
+    let check = |when: &str| {
+        otto.wait_for(when, |o| {
+            let state = o.call(json!({"cmd": "state"}));
+            let ids = ["comment", "split_right", "split_down", "fill", "back", "forward"];
+            let held = ids.iter().all(|id| !moves(&state, at(o.control(&format!("top:{id}")), 0.5, 0.5)));
+            // Nor is the gap between two of them, a near miss.
+            let ([x, y, w, h], split) = (o.control("top:comment"), o.control("top:split_right"));
+            let gap = !moves(&state, [(x + w + split[0]) / 2., y + h / 2.]);
+            (held && gap && moves(&state, [x - 60., y + h / 2.])).then_some(())
+        });
+    };
+    check("Welcome's buttons held, the blank part not");
+    // A workspace's header: its title moves the window, its buttons do not.
+    otto.user_click(at(otto.control("home:terminal"), 0.5, 0.5));
+    check("the header's buttons held, the blank part not");
+    // A menu opened over the title, which moves the window: its items do not.
+    let title = otto.controls().into_iter().find(|(id, _)| id.starts_with("space:")).expect("the title").1;
+    let p = [title[0] + 20., 5.];
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    otto.wait_for("the menu's item held", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let item = state["row_menu"]["items"][0]["rect"].as_array()?;
+        let [x, y] = [item[0].as_f64()? + 5., item[1].as_f64()? + 5.];
+        assert!(y < 28., "in the title bar: {item:?}");
+        (!moves(&state, [x, y])).then_some(())
+    });
+}
+
 /// Pane tabs: a tab kept behind a pane's shown one is there after a restart, still
 /// behind it; shown, its terminal runs.
 #[test]
@@ -3125,6 +3165,52 @@ fn a_checkouts_dot_pulses_once_on_a_commit_and_lights_while_a_session_works_ther
     assert_eq!((&counts(&otto)["repo_pulses"], &counts(&otto)["repo_pulse_frames"]), (&json!(0), &json!(0)));
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A slow disk under the `HEAD` logs' read: the app answers meanwhile, and the commit pulses once
+/// it ends. A read held over the section's close is dropped: a commit made while closed never pulses.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_slow_read_of_the_heads_holds_nothing_up_and_a_commit_still_pulses() {
+    let home = user_folder("repo-heads-slow", "{}").canonicalize().unwrap();
+    let (app, hold) = (home.join("src/app"), home.join("hold"));
+    std::fs::create_dir_all(&app).unwrap();
+    let commit =
+        || git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "c"]);
+    git(&app, &["init", "-q", "-b", "main"]);
+    commit();
+    let settings = json!({"repos": [app], "restore_layout": false});
+    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    let vars = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("OTTOSPACE_HEADS_HOLD", hold.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("repo-heads-slow", &vars);
+    let pulses = || otto.call(json!({"cmd": "state"}))["counts"]["repo_pulses"].clone();
+    let toggle = || otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
+    let read = || std::thread::sleep(Duration::from_millis(2500)); // a read or two, about one a second
+    toggle();
+    otto.wait_for("the Repos row", |o| Some(o.drawn()).filter(|s| !s["repos_bar"][0]["rows"][0]["row"].is_null()));
+    read();
+
+    // Held: the app answers, and the commit waits.
+    std::fs::write(&hold, "").unwrap();
+    read();
+    commit();
+    assert_eq!(pulses(), 0, "the read has not ended");
+    std::fs::remove_file(&hold).unwrap();
+    otto.wait_for("the commit's pulse", |_| (pulses() == 1).then_some(()));
+
+    // Held again, the section closed, a commit, opened again at once: the old read is not its first.
+    std::fs::write(&hold, "").unwrap();
+    read();
+    toggle();
+    commit();
+    toggle();
+    std::fs::remove_file(&hold).unwrap();
+    read();
+    assert_eq!(pulses(), 0, "made while closed");
 }
 
 /// The owner: "the icons don't really make sense". A space's item on the top row says what goes
@@ -36317,7 +36403,7 @@ fn a_tasks_empty_tab_draws_its_checkout_as_a_city_and_lights_the_file_its_agent_
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn the_projects_section_lists_a_made_up_folder_newest_first() {
+fn the_projects_section_lists_a_made_up_folder_by_title() {
     use std::time::SystemTime;
     // Made-up projects: a folder with a note, two lone notes of set ages, and what is no project.
     let notes = support::temp(&format!("ottospace-e2e-projects-{}", std::process::id()));
@@ -36325,7 +36411,7 @@ fn the_projects_section_lists_a_made_up_folder_newest_first() {
     std::fs::create_dir_all(dir.join("beta-hiring")).unwrap();
     std::fs::write(dir.join("beta-hiring/README.md"), "# Beta hiring\n").unwrap();
     let days_ago = |days: u64| SystemTime::now() - Duration::from_secs(days * 86_400);
-    for (name, days) in [("alpha-launch.md", 3), ("gamma.md", 10)] {
+    for (name, days) in [("charlie-launch.md", 10), ("gamma.md", 3)] {
         std::fs::write(dir.join(name), format!("# {name}\n")).unwrap();
         let file = std::fs::File::options().write(true).open(dir.join(name)).unwrap();
         file.set_modified(days_ago(days)).unwrap();
@@ -36364,18 +36450,18 @@ fn the_projects_section_lists_a_made_up_folder_newest_first() {
     otto.click(at(otto.control("project-group:quiet"), 0.5, 0.5), 1);
     otto.wait_for("the quiet one drawn", |o| all(o).filter(|rows| !rows[3]["row"].is_null()));
     let rows = &rows[..3];
-    // Newest first: the folder (changed now), then the notes by age. No title or path is given.
+    // By title: the folder (changed now), the oldest note, then a newer one. No title or path is given.
     let kinds: Vec<(bool, bool, bool)> = rows
         .iter()
         .map(|r| (r["file"].as_bool().unwrap(), r["note"].as_bool().unwrap(), r["placed"].as_bool().unwrap()))
         .collect();
     assert_eq!(kinds, [(false, true, false), (true, true, false), (true, true, false)]);
     let modified: Vec<u64> = rows.iter().map(|r| r["modified"].as_u64().unwrap()).collect();
-    assert!(modified.windows(2).all(|w| w[0] > w[1]), "{modified:?}");
+    assert!(modified[0] > modified[2] && modified[2] > modified[1], "{modified:?}");
     let tops: Vec<f64> = rows.iter().map(|r| rect(&r["row"])[1]).collect();
     assert!(tops.windows(2).all(|w| w[0] < w[1]), "rows drawn in order: {tops:?}");
     let state = otto.call(json!({"cmd": "state"}));
-    assert!(!state.to_string().contains("Beta hiring") && !state.to_string().contains("alpha-launch"));
+    assert!(!state.to_string().contains("Beta hiring") && !state.to_string().contains("charlie-launch"));
     assert!(!state.to_string().contains("CI health"));
     // The folder unfolds to what it holds: its README, its folders, its files; a folder in it in place.
     otto.user_click(at(otto.control("projects-row:0"), 0.5, 0.5));
@@ -37017,11 +37103,9 @@ fn week_focus_is_set_by_hand_from_the_projects_and_kept() {
     let notes = support::temp(&format!("ottospace-e2e-week-focus-{}", std::process::id()));
     let dir = notes.join("projects");
     std::fs::create_dir_all(&dir).unwrap();
-    // Newest first in Projects: atlas, beacon, cobalt, a day apart.
-    for (days, name) in ["atlas", "beacon", "cobalt"].into_iter().enumerate() {
+    // By title in Projects: atlas, beacon, cobalt.
+    for name in ["atlas", "beacon", "cobalt"] {
         std::fs::write(dir.join(format!("{name}.md")), format!("# The {name} project\n")).unwrap();
-        let file = std::fs::File::options().write(true).open(dir.join(format!("{name}.md"))).unwrap();
-        file.set_modified(std::time::SystemTime::now() - Duration::from_secs(days as u64 * 86_400)).unwrap();
     }
     let settings = json!({"notes_dir": notes, "repos": [], "restore_layout": false, "sessions": false});
     let home = user_folder("week-focus", &settings.to_string());

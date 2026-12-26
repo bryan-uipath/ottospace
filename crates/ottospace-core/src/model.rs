@@ -7244,6 +7244,12 @@ pub struct Model {
     /// Each listed checkout's `HEAD` log as last read, for its dot's pulse (`repo_dots`).
     #[serde(skip)]
     heads: std::collections::BTreeMap<String, repo_dots::Head>,
+    /// The checkouts read for `heads`: the listed ones while Repos is open, else none.
+    #[serde(skip)]
+    heads_of: std::collections::BTreeSet<String>,
+    /// Goes up as one leaves `heads_of` (`heads_forgotten`).
+    #[serde(skip)]
+    heads_forgotten: u64,
     pub tasks: Tasks,
     /// What the new-task box's tags may name, as the shell last read it.
     #[serde(skip)]
@@ -8086,6 +8092,8 @@ impl Default for Model {
             repos_held: Vec::new(),
             prs: Vec::new(),
             heads: Default::default(),
+            heads_of: Default::default(),
+            heads_forgotten: 0,
             tasks: Tasks::default(),
             known: compose::Known::default(),
             known_line: None,
@@ -15914,10 +15922,7 @@ impl Model {
         // One the viewer would refuse is no use either.
         let file = self.project_file(path).filter(|(file, _)| crate::viewer::sound(file));
         let Some((note, used)) = file else { return };
-        // The row selected stays selected where its use moves it.
-        let selected = self.list.and_then(|at| self.list_rows().get(at).cloned());
         self.projects.use_at(&used, self.now);
-        self.list = selected.and_then(|row| self.list_rows().iter().position(|r| *r == row)).or(self.list);
         effects.push(Effect::SaveProjects { kept: self.projects.kept() });
         let idea = self.projects.is_idea(path);
         // An idea below is `idea_view`'s own split.
