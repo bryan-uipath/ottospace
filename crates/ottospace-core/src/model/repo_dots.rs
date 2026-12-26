@@ -192,10 +192,19 @@ impl Model {
     /// mid-pulse stops; on its next opening a commit made while it was closed does not pulse.
     pub(crate) fn heads_listed(&mut self) {
         if self.sidebar() != Some(super::Section::Repos) {
+            self.heads_forgotten += 1;
             return self.heads.clear();
         }
         let heads = std::mem::take(&mut self.heads);
+        let before = heads.len();
         self.heads = heads.into_iter().filter(|(path, _)| self.repo_listed(path)).collect::<BTreeMap<_, _>>();
+        self.heads_forgotten += u64::from(self.heads.len() < before);
+    }
+
+    /// Changes when kept reads are forgotten (Repos closed, a checkout removed). A read begun before is
+    /// dropped: as the new first read, its old length would pulse for a commit made meanwhile.
+    pub fn heads_forgotten(&self) -> u64 {
+        self.heads_forgotten
     }
 
     /// Pulses since each checkout was first read, in all.
@@ -440,6 +449,25 @@ mod tests {
         m.update(Action::SetRepos { repos: listed().repos });
         m.update(Action::SetHeads { heads: vec![(WT.into(), 400)], at: 2_100, calm: false });
         assert_eq!(m.checkout_dot(WT, 2_100).pulse, None);
+    }
+
+    #[test]
+    fn a_read_begun_before_a_close_or_a_removal_is_told_apart() {
+        let mut m = listed();
+        m.update(Action::SetHeads { heads: vec![(WT.into(), 100)], at: 1_000, calm: false });
+        let begun = m.heads_forgotten();
+        m.update(Action::SetHeads { heads: vec![(WT.into(), 180)], at: 2_000, calm: false });
+        assert_eq!(m.heads_forgotten(), begun, "nothing forgotten");
+        // Removed and listed again.
+        let only_app = Repo { name: "app".into(), path: APP.into(), branch: None, worktrees: Vec::new() };
+        m.update(Action::SetRepos { repos: vec![only_app] });
+        m.update(Action::SetRepos { repos: listed().repos });
+        let relisted = m.heads_forgotten();
+        assert_ne!(relisted, begun);
+        // Closed and opened again, with no read kept yet.
+        m.update(Action::ToggleSection { section: crate::model::Section::Repos });
+        m.update(Action::ToggleSection { section: crate::model::Section::Repos });
+        assert_ne!(m.heads_forgotten(), relisted);
     }
 
     #[test]
