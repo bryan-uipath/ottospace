@@ -4963,7 +4963,8 @@ esac
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_dispatchers_block_is_above_the_message_it_sent() {
     use std::os::unix::fs::PermissionsExt;
-    let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
+    let fixtures =
+        [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted.")), ("turn3.jsonl", said("Rebased."))];
     let extra = [];
     let (root, _record, mut env) = native_setup("ask-block", &fixtures, &extra);
     let router = root.join("router");
