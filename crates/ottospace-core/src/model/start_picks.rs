@@ -169,7 +169,7 @@ impl Model {
         match row.set {
             Set::Agent(name) => {
                 self.untag(id, '@');
-                self.retag(id, name);
+                self.retag(id, name, effects);
             }
             Set::Repo(path) => {
                 self.untag(id, '>');

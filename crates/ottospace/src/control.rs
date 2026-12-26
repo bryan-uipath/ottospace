@@ -14,10 +14,11 @@ use std::{fs, thread};
 
 use ottospace_core::ax::{Frame, Node};
 
+use ottospace_core::marks::MarkOf;
 use ottospace_core::model::Owner;
 use ottospace_core::model::desktop::Region;
-use ottospace_core::tasks::{Heading, State, TaskId};
-use ottospace_core::{Axis, Dir, PaneId, Section, Zone};
+use ottospace_core::tasks::{Caller, Heading, State, TaskId};
+use ottospace_core::{Axis, Dir, Model, PaneId, Section, Zone};
 use serde::Deserialize;
 
 use crate::pass::Pass;
@@ -1324,6 +1325,185 @@ pub fn region(region: Option<Side>, rect: Option<[f64; 4]>) -> Result<Option<Reg
         (Some(Side::Right), None) => Ok(Some(Region::Right)),
         (Some(Side::Full), None) => Ok(Some(Region::Full)),
         (None, None) => Ok(None),
+    }
+}
+
+/// Why a call's member may not send `request` while its call works apart (`Model::apart`); every other
+/// caller may. No `_`: a new request is put in a group here first. A pane is judged before its kind is, so a
+/// refusal says nothing of it.
+pub fn apart(request: &Request, caller: Caller, model: &Model) -> Result<(), String> {
+    let reaches = |pane: &Option<PaneId>| pane.or(model.focused).map_or(Ok(()), |pane| model.apart(pane, caller));
+    match request {
+        // They act on whatever is on show or was done last, open a pane that is nobody's, or end every agent.
+        Request::Key { .. }
+        | Request::Leave
+        | Request::Resize { .. }
+        | Request::Equalize
+        | Request::FocusDir { .. }
+        | Request::FocusCycle { .. }
+        | Request::Swap { .. }
+        | Request::Sneak
+        | Request::AxOverlay { .. }
+        | Request::OpenApp { .. }
+        | Request::NewTab
+        | Request::PaneTabNew
+        | Request::CycleTab { .. }
+        | Request::Picker { .. }
+        | Request::PickerQuery { .. }
+        | Request::PickerMove { .. }
+        | Request::PickerChoose { .. }
+        | Request::PickerClose
+        | Request::TaskPop
+        | Request::LayoutUndo
+        | Request::Quit => model.apart_hands(caller),
+        Request::AxTree { pane, .. } | Request::Fit { pane } => {
+            pane.map_or_else(|| model.apart_hands(caller), |pane| model.apart(pane, caller))
+        }
+        Request::Type { pane, .. }
+        | Request::Close { pane }
+        | Request::MovePane { pane, .. }
+        | Request::MouseDown { pane, .. }
+        | Request::MouseDrag { pane, .. }
+        | Request::Scroll { pane, .. }
+        | Request::Capture { pane, .. }
+        | Request::PaneSnapshot { pane }
+        | Request::PaneRecordStart { pane, .. }
+        | Request::Wait { pane, .. } => reaches(pane),
+        Request::Focus { pane }
+        | Request::Enter { pane }
+        | Request::AppRead { pane, .. }
+        | Request::AppLook { pane }
+        | Request::AppPress { pane, .. }
+        | Request::AppSet { pane, .. }
+        | Request::WebClick { pane, .. }
+        | Request::WebType { pane, .. }
+        | Request::WebSteps { pane, .. }
+        | Request::WebKey { pane, .. }
+        | Request::WebScroll { pane, .. }
+        | Request::WebGo { pane, .. }
+        | Request::WebConsole { pane }
+        | Request::WebNetwork { pane, .. }
+        | Request::WebEval { pane, .. }
+        | Request::WebWait { pane, .. }
+        | Request::TerminalType { pane, .. }
+        | Request::EditWait { pane, .. }
+        | Request::CityFocus { pane, .. } => model.apart(*pane, caller),
+        // None named: the caller's own.
+        Request::Workspace { pane }
+        | Request::PaneRecordStop { pane }
+        | Request::OpenFile { beside: pane, .. }
+        | Request::Split { pane, .. } => pane.map_or(Ok(()), |pane| model.apart(pane, caller)),
+        Request::DropPane { source, target, .. } => {
+            model.apart(*source, caller).and_then(|()| model.apart(*target, caller))
+        }
+        Request::PaneFocus { panes } => panes.iter().try_for_each(|pane| model.apart(*pane, caller)),
+        Request::SelectTab { index } => model.apart_tab(*index, caller),
+        Request::CloseTab { index } => model.apart_tab(index.unwrap_or(model.active), caller),
+        Request::MarkAdd { pane, tab, key, .. } => {
+            model.apart_mark_of(tab.map_or(MarkOf::Pane(*pane), |tab| MarkOf::Tab(Some(tab))), caller)?;
+            key.map_or(Ok(()), |key| model.apart_letter(key, caller))
+        }
+        Request::TaskSetState { id, .. }
+        | Request::TaskSnooze { id, .. }
+        | Request::TaskHold { id }
+        | Request::TaskDismiss { id }
+        | Request::TaskRename { id, .. }
+        | Request::TaskOpen { id } => model.apart_task(*id, caller),
+        Request::TaskUndo => model.apart_undo(caller),
+        Request::SessionAdopt { runner, id }
+        | Request::SessionHide { runner, id }
+        | Request::SessionClick { runner, id } => model.apart_session(runner, id, caller),
+        // They find no hidden mark (`mark_ref`), or tell nothing of hidden panes (`withhold`).
+        Request::MarkGo { .. }
+        | Request::MarkRemove { .. }
+        | Request::MarkRename { .. }
+        | Request::Marks
+        | Request::State => Ok(()),
+        // They open a pane of the caller's own, in no other's place (`Model::asker_reaches`).
+        Request::OpenRepo { .. } | Request::WebOpen { .. } | Request::TerminalOpen => Ok(()),
+        // The caller's own task's alone, or by the posts' rule (`call_waits`).
+        Request::TaskDecision { .. }
+        | Request::TaskHandoff { .. }
+        | Request::Handoff { .. }
+        | Request::AgentMemory { .. }
+        | Request::CommentReply { .. }
+        | Request::ReviewTour { .. }
+        | Request::SessionSearch { .. }
+        | Request::SessionSend { .. }
+        | Request::SessionDrafts
+        | Request::TaskEvidence { .. }
+        | Request::TaskMove { .. }
+        | Request::SettingsPropose { .. } => Ok(()),
+        // They name nothing of an agent's and tell nothing of one: lists of the user's, a sidebar or a workspace
+        // shown, a task filed (its `^` names by `asker_reaches`). A brief and a note are the user's own captures.
+        // The desktop's windows are not sealed (`docs/ai/agents-call.md`).
+        Request::Section { .. }
+        | Request::SelectSpace { .. }
+        | Request::HideSpace { .. }
+        | Request::OpenSpace { .. }
+        | Request::Keys
+        | Request::Repos
+        | Request::TaskAdd { .. }
+        | Request::TaskList
+        | Request::Machines
+        | Request::TaskNew { .. }
+        | Request::TaskGroup { .. }
+        | Request::SessionsRange { .. }
+        | Request::Compose { .. }
+        | Request::Windows
+        | Request::Displays
+        | Request::WindowPlace { .. }
+        | Request::WindowTile { .. }
+        | Request::AppOpen { .. }
+        | Request::TaskBrief { .. }
+        | Request::Calendar { .. }
+        | Request::Settings
+        | Request::Note { .. }
+        | Request::WeekFocus
+        | Request::Trace => Ok(()),
+        // A test run's alone (`test_refusal`).
+        Request::Mouse { .. }
+        | Request::Drag { .. }
+        | Request::RepoAdd { .. }
+        | Request::AppBring { .. }
+        | Request::ComposeDrop { .. }
+        | Request::CaptureStart { .. }
+        | Request::BugStart
+        | Request::CitySpin
+        | Request::AskBar { .. }
+        | Request::AuthAnswer { .. }
+        | Request::AppActivated
+        | Request::SideRail { .. }
+        | Request::Unhide
+        | Request::TypingTime { .. }
+        | Request::CityUnder { .. }
+        | Request::InspectorFixture { .. }
+        | Request::DesktopFixture { .. }
+        | Request::SneakAppTree { .. }
+        | Request::CommentFixture { .. }
+        | Request::CommentInput { .. }
+        | Request::CalendarCall { .. }
+        | Request::RecordStart { .. }
+        | Request::RecordStop
+        | Request::ListenEnd { .. }
+        | Request::AppFixture { .. }
+        | Request::ActFixture { .. }
+        | Request::AxModeFixture { .. }
+        | Request::WindowFixture { .. }
+        | Request::SlotWindows { .. }
+        | Request::SlotMake { .. }
+        | Request::WindowFixtureClose { .. }
+        | Request::AudioProbeStart
+        | Request::AudioProbeStop
+        | Request::WindowWidth { .. }
+        | Request::ZoomPress { .. }
+        | Request::Pinch { .. }
+        | Request::ModifierFlags { .. }
+        | Request::OptionKey { .. }
+        | Request::InputMethod { .. }
+        | Request::DisplayChange
+        | Request::UiGallery { .. }
+        | Request::DisplaysSet { .. } => Ok(()),
     }
 }
 

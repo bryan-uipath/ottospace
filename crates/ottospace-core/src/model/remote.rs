@@ -601,7 +601,7 @@ impl Model {
     /// Whether a device's message `text` to task `task`'s agent would be taken: sent, or queued
     /// for its turn or its start.
     pub fn remote_message_check(&self, task: TaskId, text: &str, grants: Grants) -> Result<(), Refused> {
-        if self.tasks.live(task).ok_or(Refused::NotFound)?.state == State::Done {
+        if matches!(self.tasks.live(task).ok_or(Refused::NotFound)?.state, State::Done | State::Cleaned) {
             return Err(Refused::Done);
         }
         if text.trim().is_empty() {

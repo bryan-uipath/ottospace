@@ -610,6 +610,33 @@ mod tests {
         assert!(!lines[1].body.as_ref().unwrap().contains('\u{1b}'));
     }
 
+    /// Its call at work: neither what a member is told, its rows, nor the state it may read has a word of
+    /// what the dispatcher was given, answered or wrote.
+    #[test]
+    fn a_calls_members_learn_nothing_of_its_tasks_runs() {
+        use crate::model::rounds::tests as call;
+        let mut m = call::filed();
+        let mut ask = asked(Did::Sent { text: "Qsent".into() });
+        (ask.words, ask.why) = ("Qwords".into(), Some("Qwhy".into()));
+        (ask.given, ask.answer) = (Some(Exact::new("Qgiven", 100)), Some(Exact::new("Qanswer", 100)));
+        m.run_keep(1, 1, Some(0), What::Ask(ask));
+        let paths = call::begun(&mut m);
+        let all: Vec<&str> = paths.iter().map(String::as_str).collect();
+        for (path, member) in paths.iter().zip([call::BOB, call::ALICE]) {
+            let started = call::starts(&call::made(&mut m, path, &all));
+            assert_eq!(started.len(), 1);
+            assert!(!format!("{started:?}").contains('Q'), "{started:?}");
+            call::up(&mut m, member.clone());
+            let mut rows = Vec::new();
+            m.dispatch_rows(&member, &Transcript::default(), &mut rows);
+            assert!(rows.is_empty(), "{rows:?}");
+        }
+        let state = serde_json::to_string(&m).unwrap();
+        for word in ["Qsent", "Qwords", "Qwhy", "Qgiven", "Qanswer"] {
+            assert!(!state.contains(word), "{word}");
+        }
+    }
+
     #[test]
     fn a_waiting_ask_and_every_run_have_a_row_of_their_own() {
         assert_eq!((run_of(BOARD), run_of(BOARD + 1), run_of(RUNS)), (None, None, None));

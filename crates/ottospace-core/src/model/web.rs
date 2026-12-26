@@ -569,7 +569,9 @@ impl Model {
     /// Pane `id` is a web pane on the file at `path` (Chromium's escaping aside), not in a closing workspace.
     fn shows_file(&self, id: PaneId, path: &str) -> bool {
         let on = |url: &str| file_path(url).as_deref() == Some(path);
-        self.pane(id).is_some_and(|p| matches!(&p.kind, Kind::Web { url, .. } if on(url))) && !self.in_closing(id)
+        self.pane(id).is_some_and(|p| matches!(&p.kind, Kind::Web { url, .. } if on(url)))
+            && !self.in_closing(id)
+            && self.asker_reaches(id)
     }
 
     /// The web pane whose address passes `on`: one on show first. Not a closing workspace's.

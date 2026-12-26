@@ -1499,7 +1499,7 @@ impl Tasks {
 
     /// Its agent's permission mode: `None`, the CLI's own.
     pub fn set_permission(&mut self, id: TaskId, permission: Option<crate::agents::Permission>) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.permission = permission;
         }
     }
@@ -1699,6 +1699,12 @@ impl Tasks {
     /// There is a snooze, hold or dismiss that `undo` would take back.
     pub fn can_undo(&self) -> bool {
         self.undo.is_some()
+    }
+
+    /// The task `undo` would change.
+    pub fn undoes(&self) -> Option<TaskId> {
+        let (Undo::Snooze { id, .. } | Undo::Hold { id, .. } | Undo::Dismiss { id }) = self.undo.as_ref()?;
+        Some(*id)
     }
 
     /// Takes back the last snooze, hold or dismiss. One step only. The task it changed back.

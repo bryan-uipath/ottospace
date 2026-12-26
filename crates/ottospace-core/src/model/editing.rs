@@ -602,11 +602,12 @@ impl Model {
     /// A page beside the focused pane on the file `path` just made with `text`: the caret after it.
     pub(crate) fn text_open(&mut self, path: String, text: &str, stamp: Stamp, idea: bool, effects: &mut Vec<Effect>) {
         // Never over words still held for a file of that name that went.
-        let doc = self.buffers.entry(path.clone()).or_insert_with(|| Doc { idea, ..Doc::new(text, stamp) });
-        let end = doc.buffer.text().len();
+        self.buffers.entry(path.clone()).or_insert_with(|| Doc { idea, ..Doc::new(text, stamp) });
         let Some(id) = self.idea_view(path, Axis::Right, false, effects) else { return };
         let Some(view) = self.viewers.get_mut(&id) else { return };
-        view.caret = Some(Caret::at(end));
+        // The page's own text: open already, it may be on the file `path` links to (seed 51391).
+        let doc = view.file.as_ref().and_then(|file| self.buffers.get(file));
+        view.caret = Some(Caret::at(doc.map_or(0, |doc| doc.buffer.text().len())));
         if self.vim {
             view.vim.get_or_insert_default().mode = Mode::Insert;
         }
@@ -668,6 +669,7 @@ impl Model {
                 continue;
             }
             if gone || *doc.due.get_or_insert(now.saturating_add(SAVE_MS)) <= now {
+                // Asked now: due no more, or the next step, even a refused one, would change it.
                 doc.due = None;
                 saves.push(file.clone());
             }
@@ -732,6 +734,7 @@ impl Model {
             // Its rows are its text's, not the new file's (`ViewerRead` counted those).
             if let Some((view, doc)) = self.view_doc(pane) {
                 recounted(view, &doc.buffer);
+                view.top = view.most.map_or(view.top, |most| view.top.min(most));
             }
             return;
         }
@@ -776,6 +779,8 @@ impl Model {
                 view.caret = view.caret.as_ref().map(|c| c.within(&doc.buffer));
             }
             recounted(view, &doc.buffer);
+            // Fewer rows: not left past them (seed 3483). An edit's view follows its caret instead, and says so.
+            view.top = view.most.map_or(view.top, |most| view.top.min(most));
             view.dirty = doc.buffer.dirty();
         }
         // The pane that read it: a caret, kept within.
@@ -927,6 +932,20 @@ mod tests {
 
     fn keys(m: &mut Model, keys: &[&str]) -> Vec<Effect> {
         keys.iter().flat_map(|key| m.update(Action::ViewerKey { key: key.to_string() })).collect()
+    }
+
+    /// Undo takes back lines the view was scrolled to: the shell is told where the caret is, as its own
+    /// end may be further than the lines say (they wrap).
+    #[test]
+    fn an_undo_far_down_scrolls_the_view_to_its_caret() {
+        let long: String = (0..100).map(|n| format!("line {n}\n")).collect();
+        let (mut m, id) = opened(&long);
+        m.update(Action::ViewerScrolled { pane: id, top: 0, most: 62, page: 40 }.sent_by(Origin::System));
+        keys(&mut m, &["cmd-down"]);
+        m.update(Action::ViewerInput { input: Input::Paste { text: "x\n".repeat(200) }, at: 1 });
+        m.update(Action::ViewerScrolled { pane: id, top: 262, most: 262, page: 40 }.sent_by(Origin::System));
+        let told = keys(&mut m, &["cmd-z"]);
+        assert!(told.iter().any(|e| matches!(e, Effect::ViewerScroll { pane, .. } if *pane == id)), "{told:?}");
     }
 
     fn save(m: &mut Model) -> Option<(u64, Stamp)> {

@@ -1390,7 +1390,7 @@ struct Workspace {
     drawn_seq: u64,
     settles: bool,
     /// Replies waiting for that frame: (since when, where the reply goes).
-    settling: Vec<(Instant, Sender<String>, Caller)>,
+    settling: Vec<(Instant, Sender<String>, Caller, Option<Notice>)>,
     /// Time building the pinned or overlay sidebar this frame.
     sidebar_build: Cell<(Option<Section>, u64)>,
     /// Frames that stopped coming (`stall`), and how often GPUI was kicked to draw again.
@@ -1716,6 +1716,8 @@ struct Workspace {
     /// `error` as `bar_line` last saw it, and where its text was: the same words said again
     /// are a new line (a new `String`), e.g. the user's refusal after a client's same one.
     error_seen: (Option<String>, Option<usize>),
+    /// While a request is served: the line its own steps left (`swap_origin`), a call's member's reply's alone.
+    served: Option<Option<Notice>>,
     /// The toast as it comes and goes.
     toast: notices::Toast,
     /// The toast's floating panels, over a live app's window: one a piece (`toast::PIECES`).
@@ -2601,6 +2603,7 @@ impl Workspace {
             broke: None,
             bar_line: notice::Held::default(),
             error_seen: (None, None),
+            served: None,
             toast: notices::Toast::default(),
             toast_panels: Default::default(),
             ask: Default::default(),
@@ -2733,6 +2736,11 @@ impl Workspace {
     fn swap_origin(&mut self, origin: Origin) -> Origin {
         // What was said since the last swap was the step of the sender now left.
         self.bar_line = self.held_now();
+        // Not what the system said meanwhile (a tick's, a thread's).
+        let own = self.input != Origin::System && self.error_said();
+        if self.served.is_some() && own {
+            self.served = Some(self.error_line());
+        }
         self.error_seen = (self.error.clone(), self.error_at());
         std::mem::replace(&mut self.input, origin)
     }
@@ -2740,12 +2748,17 @@ impl Workspace {
     /// What the bar holds of `error`, with what the sender's step has said since the last swap:
     /// a client's answer is its reply's alone, and its failure never over the user's (`Held::after`).
     pub(crate) fn held_now(&self) -> notice::Held {
-        if (&self.error, self.error_at()) == (&self.error_seen.0, self.error_seen.1) {
+        if !self.error_said() {
             return self.bar_line.clone();
         }
         let is = |mark: &Option<String>| self.error.is_some() && self.error == *mark;
         let kind = notice::said(is(&self.refused), is(&self.broke), self.input);
         self.bar_line.after(self.error.clone().map(|text| Notice { kind, text }), self.input)
+    }
+
+    /// `error` was set since the last swap, the same words too.
+    fn error_said(&self) -> bool {
+        (&self.error, self.error_at()) != (&self.error_seen.0, self.error_seen.1)
     }
 
     /// Where `error`'s text is kept.
@@ -3945,6 +3958,7 @@ impl Workspace {
         self.settle(false, window, cx);
         // What a request reaches through a shared method (`open_app`, a click) is the client's too.
         self.with_origin(Origin::Socket, |this| this.serve_calls(window, cx));
+        self.served = None;
     }
 
     /// After a tick: what the next must look at (`cadence`). Busy: something moves, or waits for
@@ -4198,12 +4212,14 @@ impl Workspace {
     /// so the bounds in the reply are of the new layout, never the one before it.
     /// `caller`: a task's agent's is without the text of terminals not its own (`withhold`).
     fn answer(&mut self, reply: Sender<String>, caller: Caller, window: &Window, cx: &mut Context<Self>) {
+        self.swap_origin(self.input);
+        let own = self.served.take().flatten();
         if self.settles && (self.drawn_seq < self.seq || self.toast.moves() || self.notice_changed()) {
-            self.settling.push((Instant::now(), reply, caller));
+            self.settling.push((Instant::now(), reply, caller, own));
             cx.notify();
         } else {
             let mut state = self.state(window, cx);
-            self.withhold(&mut state, caller);
+            self.withhold(&mut state, caller, own.as_ref());
             let _ = reply.send(state.to_string());
         }
     }
@@ -4219,9 +4235,9 @@ impl Workspace {
             .into_iter()
             .partition(|(since, ..)| drawn || now || since.elapsed() >= SETTLE_LIMIT);
         self.settling = waiting;
-        for (since, reply, caller) in due {
+        for (since, reply, caller, own) in due {
             let mut state = self.state(window, cx);
-            self.withhold(&mut state, caller);
+            self.withhold(&mut state, caller, own.as_ref());
             if !drawn {
                 state["stale"] = serde_json::json!(true);
                 let fields = serde_json::json!({ "what": "settle", "seq": self.seq, "drawn": self.drawn_seq });
@@ -4234,8 +4250,8 @@ impl Workspace {
 
     /// Takes from a task's agent's `state` what `capture` refuses it: the text of terminals outside its
     /// workspace, and of other conversations' terminal views; from every client's, a terminal's the user
-    /// set Off. Each says `withheld`.
-    fn withhold(&self, state: &mut serde_json::Value, caller: Caller) {
+    /// set Off. Each says `withheld`. `own`: the line the request answered left, if any.
+    fn withhold(&self, state: &mut serde_json::Value, caller: Caller, own: Option<&Notice>) {
         let blank = |terminal: &mut serde_json::Value| {
             terminal["lines"] = serde_json::json!([]);
             terminal["selection"] = serde_json::Value::Null;
@@ -4246,6 +4262,9 @@ impl Workspace {
             state["terminals"].get_mut(id.to_string()).map(blank);
             // Its header names the program it runs, arguments and all.
             state["titles"].get_mut(id.to_string()).map(serde_json::Value::take);
+        }
+        if self.model.apart_hands(caller).is_err() {
+            self.withhold_apart(state, caller, own);
         }
         // Each terminal's level as this task's agent has it: See in one another task's opened.
         if let Caller::Task(_) = caller {
@@ -4264,6 +4283,86 @@ impl Workspace {
         }
     }
 
+    /// Another member's panes, while `caller`'s call works apart: that they are there, and no more.
+    fn withhold_apart(&self, state: &mut serde_json::Value, caller: Caller, own: Option<&Notice>) {
+        use serde_json::Value;
+        let hidden = self.model.apart_panes(caller);
+        // Rows of what is in one, or of its agent's session, wherever they are listed.
+        let shown = |row: &Value| {
+            let of = |key: &str| row[key].as_str();
+            !hidden.iter().any(|id| row["pane"] == *id)
+                && (of("runner").zip(of("id")))
+                    .is_none_or(|(runner, id)| self.model.apart_session(runner, id, caller).is_ok())
+        };
+        fn keep(value: &mut Value, shown: &impl Fn(&Value) -> bool) {
+            match value {
+                Value::Array(rows) => {
+                    rows.retain(shown);
+                    rows.iter_mut().for_each(|row| keep(row, shown));
+                }
+                // One alone too: the last copy (`clip`), the inspector.
+                Value::Object(fields) => {
+                    fields.values_mut().for_each(|field| match field.is_object() && !shown(field) {
+                        true => *field = Value::Null,
+                        false => keep(field, shown),
+                    })
+                }
+                _ => {}
+            }
+        }
+        let focus = state["focus"].take();
+        keep(state, &shown);
+        // Where the keyboard is: an id, as `state.focused`.
+        state["focus"] = focus;
+        // The last copy, of a pane closed since: whose it was is not known.
+        if self.model.clip.as_ref().is_some_and(|clip| clip.pane.is_none_or(|id| self.model.pane(id).is_none())) {
+            state["state"]["clip"] = Value::Null;
+        }
+        for pane in state["state"]["panes"].as_array_mut().into_iter().flatten() {
+            if let Some(id) = hidden.iter().find(|id| pane["id"] == **id) {
+                *pane = serde_json::json!({ "id": id, "withheld": true });
+            }
+        }
+        let by_pane = ["/titles", "/viewers", "/explorers", "/reviews"];
+        let in_state = ["/state/viewers", "/state/recordings", "/state/copy_asks", "/state/slots"];
+        for of in by_pane.into_iter().chain(in_state) {
+            if let Some(of) = state.pointer_mut(of).and_then(Value::as_object_mut) {
+                hidden.iter().for_each(|id| drop(of.remove(&id.to_string())));
+            }
+        }
+        for of in ["/state/copy_always", "/state/edited"] {
+            if let Some(of) = state.pointer_mut(of).and_then(Value::as_array_mut) {
+                of.retain(|id| !hidden.iter().any(|hidden| *id == *hidden));
+            }
+        }
+        // Nor what another films of the user's.
+        for (pane, film) in &self.model.recordings {
+            if self.model.apart_task(film.task, caller).is_err() {
+                state["state"]["recordings"].as_object_mut().map(|of| of.remove(&pane.to_string()));
+            }
+        }
+        state["marks"] = self.marks_json(caller).into();
+        state["mark_removed"] = Value::Null;
+        // The `^` list names panes and marks.
+        if state["compose_menu"]["mark"] == "^" {
+            state["compose_menu"] = Value::Null;
+        }
+        if self.model.status_pane().is_some_and(|pane| hidden.contains(&pane.id)) {
+            state["status_bar"]["place"] = Value::Null;
+        }
+        // What was said last names files, panes and tasks of whoever's step said it: this request's own alone.
+        state["toast"] = Value::Null;
+        state["notice"] = serde_json::json!(own.map(Notice::public_text));
+        state["notice_level"] = serde_json::json!(own.map(Notice::level));
+        // Its lines name what runs in each workspace's terminals.
+        if let Some(usage) = state.pointer_mut("/status_bar/usage").and_then(Value::as_object_mut) {
+            usage.extend(["heaviest", "busiest"].map(|lines| (lines.to_string(), Value::Null)));
+        }
+        if self.model.apart_typing(caller) {
+            (state["field"], state["state"]["mark_input"]) = (Value::Null, Value::Null);
+        }
+    }
+
     fn serve_calls(&mut self, window: &Window, cx: &mut Context<Self>) {
         let calls: Vec<Call> = self.control.iter().flat_map(|rx| rx.try_iter()).collect();
         // The reply's marks say what is missing, as last found; look again if that is old.
@@ -4271,11 +4370,17 @@ impl Workspace {
             self.check_marks(cx);
         }
         for Call { request, reply, pass, client } in calls {
+            self.swap_origin(self.input);
+            self.served = Some(None);
             if let Some(why) = control::test_refusal(&request, std::env::var_os("OTTOSPACE_E2E").is_some()) {
                 let _ = reply.send(control::error(why));
                 continue;
             }
             let caller = self.caller(pass.as_ref());
+            if let Err(why) = control::apart(&request, caller, &self.model) {
+                let _ = reply.send(control::error(&why));
+                continue;
+            }
             // A test's `"as":"user"`: the event is the user's, and nothing kept from a client applies.
             let sender = |by: &Option<control::By>| by.map_or(Origin::Socket, |control::By::User| Origin::User);
             // Keys go through GPUI's own dispatch, after this update: their handlers update `self`.
@@ -5378,7 +5483,7 @@ impl Workspace {
                     None
                 }
                 Request::Marks => {
-                    let _ = reply.send(serde_json::json!({ "ok": true, "marks": self.marks_json() }).to_string());
+                    let _ = reply.send(serde_json::json!({ "ok": true, "marks": self.marks_json(caller) }).to_string());
                     continue;
                 }
                 Request::Calendar { day, days } => {
@@ -5697,18 +5802,18 @@ impl Workspace {
                         self.add_mark(of, (name, key), window, cx);
                         // The mark, so the caller has its name.
                         let id = serde_json::json!(self.model.mark_of(of));
-                        let mark = self.marks_json().into_iter().find(|row| row["id"] == id);
+                        let mark = self.marks_json(caller).into_iter().find(|row| row["id"] == id);
                         let _ = reply.send(serde_json::json!({ "ok": true, "mark": mark }).to_string());
                         continue;
                     }
                     None
                 }
                 Request::MarkGo { name, key, axis } => {
-                    let found = self.mark_ref(name, key);
+                    let found = self.mark_ref(name, key, caller);
                     failure = found.and_then(|mark| self.go_to_mark(mark, axis, window, cx)).err();
                     None
                 }
-                Request::MarkRemove { name, key } => match self.mark_ref(name, key) {
+                Request::MarkRemove { name, key } => match self.mark_ref(name, key, caller) {
                     Ok(mark) => Some(Action::MarkRemove { mark }),
                     Err(why) => {
                         failure = Some(why);
@@ -5719,7 +5824,7 @@ impl Workspace {
                     failure = Some("the new name is empty".into());
                     None
                 }
-                Request::MarkRename { name, key, to } => match self.mark_ref(name, key) {
+                Request::MarkRename { name, key, to } => match self.mark_ref(name, key, caller) {
                     Ok(mark) => Some(Action::MarkRename { mark, name: to }),
                     Err(why) => {
                         failure = Some(why);
@@ -5745,7 +5850,11 @@ impl Workspace {
                 let picked = |e: &Effect| matches!(e, Effect::HostPicked { .. } | Effect::LaunchApp { .. });
                 let unhosted = effects.iter().any(picked) && self.error.is_some();
                 if dead || unhosted {
-                    failure = self.error.clone().or(Some("the shell did not start".into()));
+                    // Its own, never what an earlier step left.
+                    self.swap_origin(self.input);
+                    let own = self.served.clone().flatten().map(|own| own.text);
+                    let picked = self.error.clone().filter(|_| unhosted);
+                    failure = own.or(picked).or(Some("the shell did not start".into()));
                 }
             }
             match failure {
@@ -6882,7 +6991,7 @@ impl Workspace {
             // The marks in the user's order: name, key, kind, whether its pane or tab is open
             // now, and whether it can be opened. `row` and `buttons`: where the Marks section
             // drew it, or null.
-            "marks": self.marks_json(),
+            "marks": self.marks_json(Caller::Anyone),
             // The name of the mark just taken off, while the Marks section offers to put it back.
             "mark_removed": self.mark_offered(),
             // The workbooks by name: `id`, `name`, `open` (on the top row) and `task` (bound to). No directory.

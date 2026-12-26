@@ -240,7 +240,8 @@ impl Model {
             if takes_caret(view) && view.file.as_ref().is_some_and(|file| buffers.contains_key(file)) {
                 view.caret.get_or_insert_default();
             } else {
-                view.caret = None;
+                // Nor is it on the text another pane still types in (seed 79656).
+                (view.caret, view.file) = (None, None);
                 view.cursors.others.clear();
             }
         }

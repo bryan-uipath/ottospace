@@ -1,8 +1,10 @@
 # Several agents in the new-task box (`calls` flag, docs/ai/agents-call.md): `one`: a line of one tag;
-# `call`: two, the steps under the field and the cost under the row.
+# `call`: two, the steps under the field and the cost under the row; `shared`: with `+shared`;
+# `mode`: auto picked, for every agent; `mode-some`: one of them on Codex, which has no modes.
 {"env": {"OTTOSPACE_E2E_WEB": "1", "OTTOSPACE_FEATURES": "calls"}}
 {"write": "home/agents/bob.md", "text": "---\nrunner: claude\nmodel: opus\n---\n\nYou are bob. Measure first.\n", "first": true}
 {"write": "home/agents/alice.md", "text": "---\nrunner: claude\nmodel: opus\n---\n\nYou are alice. Doubt the obvious.\n", "first": true}
+{"write": "home/agents/cody.md", "text": "---\nrunner: codex\n---\n\nYou are cody.\n", "first": true}
 {"write": "repos/app/README.md", "text": "app\n"}
 {"commit": "repos/app"}
 {"cmd": "repo_add", "path": "{ROOT}/repos/app"}
@@ -16,3 +18,16 @@
 {"cmd": "key", "keys": "@ a l i c e space", "as": "user"}
 {"settle": 1000}
 {"shot": "call"}
+{"cmd": "key", "keys": "cmd-a backspace @ b o b space @ a l i c e space + s h a r e d space > a p p space w h y space i s space l o g i n space s l o w ? space f i x space i t", "as": "user"}
+{"settle": 1000}
+{"shot": "shared"}
+{"cmd": "key", "keys": "cmd-a backspace @ b o b space @ a l i c e space > a p p space w h y space i s space l o g i n space s l o w ? space f i x space i t", "as": "user"}
+{"click": {"rect": "compose_rects.picker:?"}}
+{"until": "compose_picker.mark", "is": "?"}
+{"cmd": "key", "keys": "down down down down enter", "as": "user"}
+{"until": "compose_choices.permission", "is": "auto"}
+{"settle": 1000}
+{"shot": "mode"}
+{"cmd": "key", "keys": "cmd-a backspace @ b o b space @ c o d y space > a p p space w h y space i s space l o g i n space s l o w ? space f i x space i t", "as": "user"}
+{"settle": 1000}
+{"shot": "mode-some"}
