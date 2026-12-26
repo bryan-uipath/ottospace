@@ -323,6 +323,11 @@ pub fn parse(line: &str, known: impl Fn(char, &str) -> bool) -> Draft {
     draft
 }
 
+/// As `parse`, with every name taken as known: no tag of `line` that could count is missed.
+pub(crate) fn parse_any(line: &str) -> Draft {
+    parse(line, |_, name| name.chars().count() <= MAX_TAG)
+}
+
 /// A task's body as kept: its indentation kept, only blank lines around it go; none if blank.
 pub(crate) fn body(text: &str) -> Option<String> {
     let body = text.trim_start_matches(['\n', '\r']).trim_end();

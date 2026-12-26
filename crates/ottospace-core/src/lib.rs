@@ -47,6 +47,7 @@ pub mod cursors;
 pub mod curtain;
 pub mod dictation;
 pub mod diff;
+pub mod dispatch;
 pub mod double_cmd;
 pub mod drafts;
 pub mod edit;
