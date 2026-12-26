@@ -140,6 +140,7 @@ pub mod theme_vscode;
 pub mod titlebar;
 pub mod transcript;
 pub mod typing;
+pub mod uses;
 pub mod viewer;
 pub mod vim;
 pub mod vim_change;

@@ -3480,7 +3480,22 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(26) {
+        Action::SideRail(match g.rng.below(27) {
+            26 => {
+                use crate::model::rail_uses::{End, Links, Of};
+                let of = Of { root: g.checkout(), path: "src/a.rs".into(), name: "go".into(), line: 3 };
+                let (of, change) = g.m.rail_links_asked().unwrap_or((of, 1));
+                let mut end = |path: &str| End {
+                    path: path.into(),
+                    name: None,
+                    line: 0,
+                    times: 2,
+                    sure: g.rng.coin(),
+                    test: false,
+                };
+                let links = Links { callers: vec![end("src/b.rs"), end("x/c.rs")], uses: vec![end("x/d.rs")] };
+                Act::Linked { of, change, links: (!g.rng.one_in(4)).then_some(links) }
+            }
             24 => {
                 let lines =
                     crate::model::rail_places::Lines { files: g.rng.below(3), added: 4, removed: 1, cut: g.rng.coin() };
@@ -3496,11 +3511,14 @@ const MAKERS: &[Make] = &[
             }
             18..=21 => {
                 use crate::model::rail_review::{Line, Step};
+                use crate::model::rail_uses::Show as Links;
                 let of = |line: Line| if let Line::Folder { path, .. } = line { Some(path) } else { None };
                 let folders: Vec<String> = g.m.rail_lines().into_iter().filter_map(of).collect();
                 let path = g.one_of(&folders, |g| g.rng.pick(&["src/a.rs", "src", "", "x"]).to_string());
                 let at = g.rng.below(40) as u32;
-                Act::Review(match g.rng.below(8) {
+                Act::Review(match g.rng.below(10) {
+                    8 => Step::Function { of: g.rng.coin().then(|| (g.rng.pick(&["go", "", "a\n"]).into(), at)) },
+                    9 => Step::Links { show: g.rng.pick(&[Links::Both, Links::Callers, Links::Uses]) },
                     0 => Step::City { on: g.rng.coin() },
                     1 => Step::Tree { on: g.rng.coin() },
                     2 => Step::Expand,
@@ -11440,7 +11458,7 @@ fn code(sent: &Envelope) -> String {
     if let Action::SideRail(act) = &sent.action {
         use crate::model::side_rail::Act;
         if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. } | Act::Shape { .. } | Act::Seen { .. })
-            || matches!(act, Act::Review(_) | Act::Read { .. })
+            || matches!(act, Act::Review(_) | Act::Read { .. } | Act::Linked { .. })
         {
             let act = serde_json::to_string(act).unwrap_or_default();
             return format!("side_rail({act:?}).sent_by(Origin::{:?})", sent.origin);
