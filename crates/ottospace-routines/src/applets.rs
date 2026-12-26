@@ -44,6 +44,8 @@ fn app(dir: &Path, id: String) -> Option<App> {
         Err(why) => (None, Some(why)),
     };
     let name = name.or_else(|| title(&head(&folder.join("index.html"))?)).unwrap_or_else(|| id.clone());
+    // The page's author wrote it: never a wall of text in a hover or a brief.
+    let name = ottospace_core::ax::truncate(&name, 80);
     Some(App { name, id, why, about })
 }
 

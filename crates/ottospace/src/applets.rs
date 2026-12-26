@@ -8,6 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*, px};
 use ottospace_core::applets::{self, App, Ask, Call, MAX_STORE, Refused, Start, Store};
+use ottospace_core::calendar::fetch::size;
 use ottospace_core::features::Feature;
 use ottospace_core::list::ListRow;
 use ottospace_core::marks::MarkInput;
@@ -80,23 +81,11 @@ impl Reader {
     }
 }
 
-/// The rest of what `app`'s hover says: what it keeps, and whether its draft is another than its page.
+/// The rest of what `app`'s hover says: what it keeps, and whether a draft waits.
 fn about(apps: &Path, app: &mut App) {
-    let size = |file: PathBuf| file.symlink_metadata().ok().filter(|meta| meta.is_file()).map(|meta| meta.len());
-    app.about.data = config::applet_data(&app.id).and_then(|dir| size(dir.join(STORE))).unwrap_or(0);
-    let bytes = |file: PathBuf| crate::collect::read_plain(&file, web::MAX_PAGE);
-    let draft = config::applet_draft(&app.id).and_then(|dir| bytes(dir.join("index.html")));
-    app.about.draft =
-        draft.is_some_and(|draft| bytes(apps.join(&app.id).join("index.html")).is_some_and(|p| p != draft));
-}
-
-/// Bytes as the hover says them: `812 B`, `12 KB`, `1.2 MB`.
-fn size(bytes: u64) -> String {
-    match bytes {
-        0..1_000 => format!("{bytes} B"),
-        1_000..1_000_000 => format!("{:.0} KB", bytes as f64 / 1e3),
-        _ => format!("{:.1} MB", bytes as f64 / 1e6),
-    }
+    let data = config::applet_data(&app.id).and_then(|dir| dir.join(STORE).symlink_metadata().ok());
+    app.about.data = data.map_or(0, |meta| meta.len());
+    app.about.draft = config::applet_draft(&app.id).is_some_and(|draft| design::unkept(apps.join(&app.id), draft));
 }
 
 /// Discuss on app `id`'s row: where its files are.
@@ -108,18 +97,20 @@ pub(crate) fn discuss(id: &str) -> Option<Action> {
 }
 
 /// An app's hover: its file, when it changed, how big it is, what it keeps, a draft not kept.
-struct Card(App, String);
+struct Card(App);
 
 impl Render for Card {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let Self(app, file) = self;
+        let Self(app) = self;
         let about = &app.about;
+        let file = config::applets_dir().unwrap_or_default().join(&app.id).join("index.html");
+        let file = crate::routines::short(&file.to_string_lossy(), &std::env::var("HOME").unwrap_or_default());
         let (color, state) = match (&app.why, about.draft) {
             (Some(why), _) => (theme::ERROR, format!("Can't open: {why}")),
             (None, true) => (theme::WARNING, "A draft you have not kept".into()),
             (None, false) => (theme::BORDER_STRONG, "App".into()),
         };
-        progress::frame_with(app.name.clone(), Some(file.clone()), color, state)
+        progress::frame_with(app.name.clone(), Some(file), color, state)
             .children(about.changed.map(|at| progress::fact("Changed", ottospace_core::activity::ago(at, now_ms()))))
             .children((about.page > 0).then(|| progress::fact("Size", size(about.page))))
             .child(progress::fact("Keeps", if about.data > 0 { size(about.data) } else { "nothing yet".into() }))
@@ -350,9 +341,7 @@ impl Workspace {
             self.virtual_row(Some(at), Some(Mark::Applet(at)), crate::ROW, cx, move |this, cx| {
                 let app = &this.model.applets.listed[at];
                 let name = cut_text(app.name.clone()).flex_1();
-                let dir = config::applets_dir().unwrap_or_default().join(&app.id).join("index.html");
-                let home = std::env::var("HOME").unwrap_or_default();
-                let (app_of, file) = (app.clone(), crate::routines::short(&dir.to_string_lossy(), &home));
+                let app_of = app.clone();
                 // ⋯ on hover (always while sneak labels, or its menu open): Discuss.
                 let menu = MenuOf::Row(ListRow::Applet(app.id.clone()));
                 let menu_open = this.model.row_menu_of() == Some(&menu);
@@ -371,9 +360,7 @@ impl Workspace {
                     .children(app.why.as_ref().map(|_| row_meta("can't open")))
                     .child(dots)
                     // None while its menu is open: it would cover the menu.
-                    .when(!menu_open, |row| {
-                        row.tooltip(move |_, cx| AnyView::from(cx.new(|_| Card(app_of.clone(), file.clone()))))
-                    })
+                    .when(!menu_open, |row| row.tooltip(move |_, cx| AnyView::from(cx.new(|_| Card(app_of.clone())))))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.dispatch(Action::PageOpen { page: page.clone() }, this.input, window, cx);
                     }))

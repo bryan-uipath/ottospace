@@ -651,14 +651,6 @@ impl Workspace {
                 }
                 None
             }
-            // An app's ⋯, by its row's place.
-            ("applet-menu", _) => {
-                let id = name.parse::<usize>().ok().and_then(|at| Some(self.model.applets.listed.get(at)?.id.clone()));
-                if let Some(id) = id {
-                    self.open_row_menu(ottospace_core::row_menu::MenuOf::Row(ListRow::Applet(id)), true, window, cx);
-                }
-                None
-            }
             // The run that last wrote a routine's notes, over its Memory tab: it opens.
             ("notes-writer", _) => number.map(|id| Action::RoutineRunOpen { task: id }),
             // A routine viewer's File or Memory tab.
@@ -688,7 +680,7 @@ impl Workspace {
                 }
             }
             // Its ⋯, by the same: its menu, the keys on Archive.
-            ("projects-menu", _) => {
+            ("projects-menu" | "applet-menu", _) => {
                 let row = name.parse().ok().and_then(|at: usize| self.model.list_rows().into_iter().nth(at));
                 if let Some(row) = row {
                     self.open_row_menu(ottospace_core::row_menu::MenuOf::Row(row), true, window, cx);
