@@ -3,6 +3,7 @@
 
 use super::{Effect, Model, Subject};
 use crate::agents;
+use crate::call::Phase;
 use crate::later::{AT_ONCE, Fired, Later, Runs, Starts, Then, Who};
 use crate::runner::RunnerId;
 use crate::tasks::{Task, TaskId};
@@ -154,7 +155,8 @@ impl Model {
         }
         self.call_stop(host, effects);
         let Some(task) = self.tasks.get_mut(host) else { return false };
-        if task.board.is_none() {
+        // A call at work is over, as by Stop; else its time is missed.
+        if task.board.as_ref().is_none_or(|call| call.phase == Phase::Filed) {
             let missed = Later { missed: true, ..Later::start_at(at, task.fresh.clone()) };
             task.later.get_or_insert(missed);
         }
@@ -256,6 +258,7 @@ impl Model {
         let mut unsaid = Vec::new();
         effects.push(self.save_later());
         for (id, due) in due {
+            let Some(was) = self.tasks.get(id).cloned() else { continue };
             let Some(task) = self.tasks.get_mut(id) else { continue };
             let Some(later) = task.later.as_mut() else { continue };
             let runner = match due {
@@ -273,9 +276,12 @@ impl Model {
             task.fresh = fresh.clone();
             // Its agent waits for git, or for its members: who was armed is looked at again then.
             let waits = fresh.is_some() || task.board.is_some();
-            let arm = armed.of(id).filter(|_| waits).filter(|arm| arm.who.is_some());
-            let at = later_at.unwrap_or(self.now);
-            self.later.fired.extend(arm.map(|arm| Fired { task: id, at, who: arm.who.clone() }));
+            let (at, now) = (later_at.unwrap_or(self.now), self.later_who(&was));
+            if waits {
+                // An arm from before `who` was kept: as it is at its time.
+                let who = armed.of(id).and_then(|arm| arm.who.clone()).or(Some(now));
+                self.later.fired.push(Fired { task: id, at, who });
+            }
             self.later.started.push((id, runner));
             match fresh {
                 Some(fresh) => {
@@ -807,6 +813,13 @@ mod tests {
                 assert!(!started(&tick(&mut m, 6_000)));
             }
         }
+        // Refused as the user picked, git still at it: their own start is in the worktree made, not another.
+        let (mut m, path) = timed_fresh();
+        agents(&mut m, pushes());
+        effort(&mut m);
+        made(&mut m, &path);
+        let effects = m.update(Action::TalkStart);
+        assert!(started(&effects) && asked(&effects).is_empty(), "{effects:?}");
         // The pick itself is what starts.
         let (mut m, path) = timed_fresh();
         effort(&mut m);
@@ -838,6 +851,18 @@ mod tests {
         let effects = made(&mut m, &paths[0]);
         assert!(!started(&effects) && phase(&m) == crate::call::Phase::Over, "{effects:?}");
         assert!(m.later.fired.iter().all(|fired| fired.who.is_none()), "{:?}", m.later.fired);
+        // Refused before its call began: missed, the call as filed.
+        let mut m = rounds::filed();
+        m.later.read = true;
+        agents(&mut m, bob());
+        m.by_user = true;
+        let fresh = crate::later::Fresh { repo: "/code/app".into(), seed: 1 };
+        m.later_file(1, Later::start_at(5_000, Some(fresh)), &mut Vec::new());
+        m.by_user = false;
+        let host = asked(&tick(&mut m, 5_000)).remove(0);
+        agents(&mut m, pushes());
+        assert_eq!(asked(&rounds::made(&mut m, &host, &[&host])), Vec::<String>::new());
+        assert!(m.tasks.get(1).unwrap().later.as_ref().is_some_and(|later| later.missed));
     }
 
     /// Git refused its worktree: its time is over. The person's start after it, from a phone too, is theirs.
@@ -847,6 +872,31 @@ mod tests {
         let repos = m.repos.clone();
         m.update(Action::WorktreeFailed { asked, fresh: true, taken: false, repos }.sent_by(Origin::System));
         assert!(m.later.fired.is_empty());
+        // Nor is one marked done while git made it still its time's.
+        let (mut m, path) = timed_fresh();
+        m.update(Action::TaskDismiss { id: 1 });
+        assert!(!started(&made(&mut m, &path)) && m.later.fired.is_empty());
+    }
+
+    /// An arm from before its agent was kept: as it is at its time, looked at from then on.
+    #[test]
+    fn an_old_arms_agent_is_looked_at_from_its_time_on() {
+        for edited in [false, true] {
+            let (mut m, _) = timed_fresh();
+            let id = m.tasks.add("sweep".into(), 3, State::Captured);
+            m.assign(id, crate::tasks::Assign { agent: Some("alice".into()), ..Default::default() });
+            m.tasks.get_mut(id).unwrap().repo = Some("/r/app".into());
+            m.by_user = true;
+            let fresh = crate::later::Fresh { repo: "/r/app".into(), seed: 2 };
+            m.later_file(id, Later::start_at(6_000, Some(fresh)), &mut Vec::new());
+            m.by_user = false;
+            (m.later.started, m.later.arms[0].who) = (Vec::new(), None);
+            let path = asked(&tick(&mut m, 6_000)).remove(0);
+            if edited {
+                m.update(Action::SetSavedAgents { saved: Vec::new(), dir: None }.sent_by(Origin::System));
+            }
+            assert_eq!(started(&made(&mut m, &path)), !edited);
+        }
     }
 
     /// Quit while git made it: opened again, nothing of it starts by itself.
