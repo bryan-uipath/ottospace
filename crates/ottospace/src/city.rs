@@ -1666,9 +1666,9 @@ fn make(
         Some(scene::Open { block, lines: lines.0.clone(), height: 100. * h as f32 / key.scale as f32 })
     });
     scene.open = open;
-    let wall = scene.fit.and_then(|fit| ottospace_core::ranges::Wall::of(&fit, &key.view(), w as f32 / h as f32));
-    let ranged = key.ranges.as_ref().zip(wall);
-    scene.ranges = ranged.map(|(of, wall)| (of.0.clone(), ottospace_core::ranges::Wall { mark: of.1, ..wall }));
+    let ranged = key.ranges.as_ref().zip(scene.fit);
+    scene.ranges =
+        ranged.map(|(of, fit)| (of.0.clone(), ottospace_core::ranges::Ring::of(&fit, w as f32 / h as f32, of.1)));
     scene.rows_room = ROWS_ROOM * key.scale as f32 / (100. * h as f32);
     // Leave room for the lower row, its cone and a shell call's drop even in a short split.
     let (share, least, most) = RISES;
@@ -2002,13 +2002,26 @@ impl Drawn {
             "lower": made.map(|made| f32::from_bits(made.key.lower)),
             "folder_colors": made.map(|made| made.key.folders.len()),
             "kinds": made.filter(|made| made.key.kinds).map(kinds),
-            // The commits behind it: the front row's bars, those that touched the change and how much they show; the one under the pointer.
-            "ranges": made.and_then(|made| made.scene.ranges.as_ref()).map(|(ranges, wall)| serde_json::json!({
+            // The commits behind it: the front row's bars, those that touched the change; the one under the pointer.
+            "ranges": made.and_then(|made| made.scene.ranges.as_ref()).map(|(ranges, ring)| serde_json::json!({
                 "bars": ranges.lines.len(),
                 "commits": ranges.lines.iter().map(|bar| bar.commits).sum::<u32>(),
                 "related": ranges.lines.iter().map(|bar| bar.related).sum::<u32>(),
-                "shown": wall.shown,
                 "hovered": place.and_then(|place| place.bar),
+                // Where to point for one of the front row: the newest in the picture with nothing before it.
+                "bar": made.and_then(|made| {
+                    let camera = made.scene.camera?;
+                    let mut all = (0..ranges.lines.len()).rev().flat_map(|i| (0..ottospace_core::ranges::TURNS).map(move |turn| (turn, i)));
+                    let (px, py) = all.find_map(|(turn, i)| {
+                        let along = (i as f32 + 0.5) / ranges.lines.len() as f32;
+                        let at = camera.project(ring.point(turn, along, ranges.lines[i].height / 2., ring.radius))?;
+                        let inside = (0. ..1.).contains(&at.0) && (0. ..1.).contains(&at.1);
+                        let stood = Some(ottospace_core::ranges::Stood { turn, at: ottospace_core::ranges::At::Lines(i) });
+                        let seen = ring.bar(ranges, &camera, at.0, at.1) == stood;
+                        (inside && seen && made.scene.hit(at.0, at.1).is_none()).then_some(at)
+                    })?;
+                    Some([x + px * w, y + py * h])
+                }),
             })),
             "roof": place.zip(made).and_then(|(place, made)| roof::state(place, made)),
             "goto": place.filter(|place| place.goto_lit > 0).map(|place| {

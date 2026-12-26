@@ -140,6 +140,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   seal and of its confetti (`seal.rs`), and `counts.repo_pulse_frames` for a Repos
   dot's commit pulse; `counts.repo_pulses` counts the pulses (none under Reduce Motion);
   `counts.overlay_frames` for a side overlay's slide out of its rail and back (`overlays.rs`);
+  `counts.toast_bar_frames` for a notice's bar running down (none while it waits, none under Reduce Motion);
   `counts.zoom_frames` for zoom-out's zoom both ways (`zoom.rs`);
   `counts.editor_frames` for the editor's caret glide and eased scrolls (`viewer.rs`, `glide`);
   `counts.shimmer_frames` for a working line's sweep (`ui::shimmer`): none at rest;
@@ -463,7 +464,7 @@ By one gate (`control::test_refusal`).
   searches' effects asked for (none once they end, none under Reduce Motion). `view` (its camera: `yaw`, `pitch`, `zoom`, `pan`), `grabbed` (a drag of a
   city's camera is in flight); `counts.city_frames`: frames a camera's reset or glide asked for while easing
   back (none at rest, none under Reduce Motion). Never a path or a name; a task's title is drawn, never in the state.
-  `ranges` (the commits behind it: the front row's `bars`, their `commits`, how many of those touched the change on show, `related`, how much they show at this zoom, `shown`, and the
+  `ranges` (the commits round it: the front row's `bars`, their `commits`, how many of those touched the change on show, `related`, where to point for one of them, `bar`, and the
   bar under the user's pointer, `hovered`, `lines` (the front row's) or `commits` (the back's) and its number; null with none read, or off).
   Null outside a test run and while none is on show. `OTTOSPACE_CITY_NO_GPU` (read only under
   `OTTOSPACE_E2E`) stands for a machine with no GPU: every picture fails, the lattice stays. A

@@ -57,6 +57,19 @@ pub struct Shown {
     pub set: bool,
     /// The agent's colour, a place in `theme::IDENTITY`.
     pub colour: Option<u8>,
+    /// Where's badge.
+    pub badge: Option<Badge>,
+    /// The branch where's checkout is on, cut before its repository: `main` (its commit, when on none). None for a new one.
+    pub branch: Option<String>,
+}
+
+/// What where's icon says: ↵ makes a branch, works on what a checkout has, or works in a folder of no repository.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Badge {
+    NewBranch,
+    Branch,
+    Folder,
 }
 
 /// What a box's task will point at, each with × to leave it out.
@@ -188,9 +201,12 @@ impl Model {
     pub fn compose_shown(&self) -> Vec<Shown> {
         let (Some(draft), Some(choices)) = (self.compose_draft(), self.compose_choices()) else { return Vec::new() };
         let one = |mark: char| -> Option<Shown> {
-            let shown = |label: String, set: bool| Shown { mark, label, set, colour: None };
+            let shown = |label: String, set: bool| Shown { mark, label, set, colour: None, badge: None, branch: None };
             Some(match mark {
-                '>' => shown(self.place_label(&draft), self.place_set(&draft)),
+                '>' => {
+                    let (label, badge, branch) = self.place_shown(&draft);
+                    Shown { badge, branch, ..shown(label, self.place_set(&draft)) }
+                }
                 '@' => {
                     let label = self.agent_label(&choices.agent);
                     let colour = self.shown_colour(&choices.agent);
@@ -209,25 +225,40 @@ impl Model {
         self.compose_pickers().into_iter().filter_map(one).collect()
     }
 
-    /// Where the task goes, in words: `app, new worktree`, `app, this checkout`, `new workspace`.
-    fn place_label(&self, draft: &compose::Draft) -> String {
-        let place = match self.compose_worktree() {
-            // The repository the worktree is made of, not the checkout the box was opened in.
-            Some(choice) if choice.new => Some(choice.repo),
+    /// Where the task goes, its badge and its branch: `app` (a new branch), `app` on `main`, `~/notes/`; with no worktree
+    /// to choose, `app · new workspace`, `new workspace`.
+    fn place_shown(&self, draft: &compose::Draft) -> (String, Option<Badge>, Option<String>) {
+        let choice = self.compose_worktree();
+        let (dir, branch) = self.compose_plan().map_or((None, None), |plan| (plan.dir, plan.branch));
+        // Both by the repository, also from a worktree of it: the branch says which checkout.
+        match (&choice, &branch) {
+            (Some(choice), _) if choice.new => return (choice.repo.clone(), Some(Badge::NewBranch), None),
+            (Some(choice), Some(_)) => return (choice.repo.clone(), Some(Badge::Branch), branch),
+            // Nothing to choose, e.g. a routine's: the checkout its line names.
+            (None, Some(_)) if self.compose_where().is_none() => {
+                if let Some(dir) = dir {
+                    return (self.repo_of(&dir).map_or(dir.clone(), str::to_string), Some(Badge::Branch), branch);
+                }
+            }
+            _ => {}
+        }
+        let place = match () {
             // An agent's or routine's own folder is no choice to show.
             _ if self.compose_agent.is_some() || self.compose_routine && draft.repo.is_none() => None,
             _ if draft.machine.is_some() => Some(draft.repo.clone().unwrap_or_else(|| "pick a folder".into())),
             // With no place, a project's task works in its notes: said here alone, never in the state's plan.
-            _ => self.compose_plan().and_then(|plan| plan.dir).or_else(|| {
+            _ => dir.or_else(|| {
                 draft.project.as_deref().and_then(|name| self.project_home(name)).map(|_| "its notes folder".into())
             }),
         };
-        match (place, self.compose_where()) {
-            (Some(place), Some(goes)) => format!("{place}, {goes}"),
-            (Some(place), None) => place,
+        let folder = place.is_some() && branch.is_none() && draft.machine.is_none();
+        let label = match (place, self.compose_where()) {
+            (Some(place), Some(goes)) if choice.is_none() => format!("{place} · {goes}"),
+            (Some(place), _) => place,
             (None, Some(goes)) => goes.into(),
             (None, None) => "no repository".into(),
-        }
+        };
+        (label, folder.then_some(Badge::Folder), None)
     }
 
     /// Where it goes is the user's choice, not the box's default.
