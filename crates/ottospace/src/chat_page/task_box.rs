@@ -167,7 +167,8 @@ impl Workspace {
             mark: shown.mark,
             label: shown.label,
             set: shown.set,
-            glyph: shown.glyph,
+            badge: shown.badge,
+            branch: shown.branch,
             colour: shown.colour.map(|c| chat_page::css(ottospace_core::theme::identity(Some(c)))),
         });
         // Pasted images are `images`, each with its thumbnail.

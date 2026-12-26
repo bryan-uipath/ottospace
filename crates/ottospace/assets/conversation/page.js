@@ -1311,8 +1311,9 @@
     for (const p of t.picks) {
       const b = ctl(el("span", "pick" + (p.set ? " set" : "") + (p.mark === ">" ? " where" : "")), "picker:" + p.mark);
       if (p.colour) { const dot = el("span", "dot"); dot.style.background = p.colour; b.appendChild(dot); }
-      if (p.glyph) b.appendChild(icon(p.glyph, "ti"));
+      if (p.badge) b.appendChild(icon(p.badge, "ti"));
       b.appendChild(el("span", "l", p.label));
+      if (p.branch) b.appendChild(el("span", "b", "· " + p.branch));
       b.dataset.more = p.mark; b.title = PICK_TIP[p.mark];
       picks.appendChild(b);
     }
