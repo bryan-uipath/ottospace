@@ -165,6 +165,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(wins|all_clear)(\.rs|/)                                          all_clear_once|its_card_and_answers|permission_card|question_card
 /src/(.*/)?quick_look(\.rs|/)                                               picture_shows|viewer|native_conversation
 /src/(.*/)?(displays|display|fill)(\.rs|/)                                   display|draws_on
+/src/(.*/)?zen\.rs$                                                            ^zen_|display
 /src/(.*/)?(palette|menus|row_menu|fuzz|commands|goto)(\.rs|/)               palette|command|done_row|go_to|right_click|renamed_in_place|the_cup_in_the_status_bar
 /src/(.*/)?(web|web_scheme|devtools_bridge)(\.rs|/)|/src/bin/web_helper\.rs                        web_pane|in_chromium|the_page_stops|the_page_says_it_crashed
 /src/(.*/)?(explorer|explorer_pane|review|review_pane|tour)(\.rs|/)                        explorer|worktree|review|changes_section

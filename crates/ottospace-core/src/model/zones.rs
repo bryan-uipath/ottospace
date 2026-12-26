@@ -141,6 +141,8 @@ impl Model {
                 self.leave_right_zone(effects);
                 self.back_to_pane(Dir::Right, effects);
             }
+            // Zen hides the zones beside the panes.
+            (Action::FocusDir { dir }, None) if self.zen.is_some() && self.at_edge(*dir) => {}
             // A pane at the edge: on into the zone beside it.
             (Action::FocusDir { dir: dir @ (Dir::Left | Dir::Right) }, None) if self.at_edge(*dir) => {
                 if *dir == Dir::Left {

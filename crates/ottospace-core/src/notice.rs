@@ -107,6 +107,12 @@ impl Kind {
         }
     }
 
+    /// Zen holds its card back until it ends: news of the app or the calendar, not an answer to the
+    /// user's step, a failure or unsaved work.
+    pub fn waits_in_zen(self) -> bool {
+        matches!(self, Kind::Meeting | Kind::SettingsProblem | Kind::SettingsRestart | Kind::Start | Kind::Keys)
+    }
+
     /// It is held in a slot, emptied on a dismissal: said again, it shows again. The others (the
     /// settings' line, what was found at start) stay as they are until fixed, so the core
     /// remembers them as dismissed (`Model::notice_hidden`). A meeting is held by the calendar:

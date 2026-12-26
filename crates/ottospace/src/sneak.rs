@@ -759,6 +759,7 @@ impl Workspace {
                 None
             }
             ("top", "fill") => Some(Action::FillDisplay),
+            ("zen", _) => Some(Action::Zen),
             // The bug button's label: a report starts as by its click (the core refuses one not the user's).
             ("top", "bug") => {
                 self.error = self.bug_start(self.input, window, cx).err();
