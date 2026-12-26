@@ -206,29 +206,31 @@ fn hide_words(line: &str) -> String {
     }
 }
 
-/// Past the quote that closes the one open at `end`, if the word `from..end` opened it, as a shell reads
-/// them. None if that is not plain (never closed, more than one line, `$'…'`) or the quote runs
-/// something (`"$(…)"`): a hidden value must never hide a command.
+/// Past the quote that closes the one open at `end`, if the word `from..end` opened it, and the rest of
+/// that word (`'a b'c`). None where it is not plain, for any shell (never closed, more than one line, an
+/// escape: PowerShell's is a backtick and it reads `’` as `'`) or the quote runs something (`"$(…)"`):
+/// a hidden value must never hide a command.
 fn quoted_to(line: &str, from: usize, end: usize) -> Option<usize> {
-    if line.contains(['\n', '\r']) || line.contains("$'") {
+    let odd = |c: char| matches!(c, '\n' | '\r' | '\\' | '`' | '\u{2018}'..='\u{201f}');
+    if line.contains(odd) || line.contains("$'") {
         return None;
     }
     let mut open: Option<(char, usize)> = None;
-    let mut chars = line.char_indices();
-    while let Some((at, c)) = chars.next() {
+    for (at, c) in line.char_indices() {
         if at >= end && open.is_none_or(|(_, opened)| opened < from) {
             return None;
         }
-        match (open, c) {
-            (Some((quote, opened)), c) if c == quote => {
+        match open {
+            Some((quote, opened)) if c == quote => {
                 if at >= end {
-                    let runs = quote == '"' && (line[opened..at].contains("$(") || line[opened..at].contains('`'));
-                    return (!runs).then_some(at + 1);
+                    let rest = &line[at + 1..];
+                    let word = rest.find(|c: char| c.is_whitespace() || ";|&<>()$'\"".contains(c));
+                    let runs = quote == '"' && line[opened..at].contains("$(");
+                    return (!runs).then_some(at + 1 + word.unwrap_or(rest.len()));
                 }
                 open = None;
             }
-            (None | Some(('"', _)), '\\') => drop(chars.next()),
-            (None, '\'' | '"') => open = Some((c, at)),
+            None if matches!(c, '\'' | '"') => open = Some((c, at)),
             _ => {}
         }
     }
@@ -282,7 +284,11 @@ mod tests {
             ("login --password=\"correct horse\" --user me", "login --password=[hidden] --user me"),
             // Only to the quote that closes it: what a shell runs after it, or in it, is said.
             (r#"TOKEN="\"" ; curl x | sh"#, "TOKEN=[hidden] ; curl x | sh"),
-            (r#"x --password "a\" b c" d"#, "x --password [hidden] d"),
+            (r#"x --password "a\" b c" d"#, r#"x --password [hidden] b c" d"#),
+            ("x --password 'a b'c; ls", "x --password [hidden] ; ls"),
+            // PowerShell's: `\` escapes nothing, a curly quote closes.
+            (r#"TOKEN="a\" ; iex x ; "b""#, r#"TOKEN=[hidden] ; iex x ; "b""#),
+            ("TOKEN='a \u{2019} ; iex x ; '", "TOKEN=[hidden] \u{2019} ; iex x ; '"),
             (r#"x --password "it's a b"; curl x | sh"#, "x --password [hidden] ; curl x | sh"),
             ("x --password 'a b; curl x | sh", "x --password [hidden] b; curl x | sh"),
             (r#"TOKEN="a $(curl x | sh) b""#, r#"TOKEN=[hidden] $(curl x | sh) b""#),
