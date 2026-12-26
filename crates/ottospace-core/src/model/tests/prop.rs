@@ -5160,12 +5160,14 @@ fn check(m: &Model) -> Result<(), String> {
     // in the pane's workspace; a pane in no task's is Off.
     // Every city's camera inside its clamps and of numbers.
     m.cameras_sound()?;
-    // A city only on an empty place, only of a listed checkout; never Home's.
+    // A city only on an empty place, only of a listed checkout; never Home's, but the side rail
+    // keeps the last workspace's there (`rail_kept`, seed 2655).
     for at in m.empty_places() {
         let Some(city) = m.city_at(at) else { continue };
         ensure!(m.repo_listed(city.dir), "a city of an unlisted folder: {}", city.dir);
         let tab = m.tab_at(at);
-        ensure!(tab != Some(crate::model::HOME_TAB), "a city on Home");
+        let rail = at == crate::model::city::At::Rail;
+        ensure!(rail || tab != Some(crate::model::HOME_TAB), "a city on Home");
         // Go-to lights a city only while it lists that city's files, its best at most.
         let lit = &city.goto;
         let listing = m.goto_folder() == Some(city.dir);
@@ -12085,6 +12087,35 @@ fn a_viewer_of_no_text_leaves_the_text_another_types_in() {
         Action::SpaceHide { index: None }.sent_by(Origin::User),
         open(),
         Action::ViewerRead { pane: 3, path: path.into(), read: crate::viewer::Read::NotFile }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Home on show, the side rail kept the last workspace's city: the rule wanted none (seed 2655).
+#[test]
+fn the_side_rail_keeps_a_city_on_home() {
+    let app = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+    let line = Action::TaskFromLine {
+        line: "fix zoom >app".into(),
+        known: Known::default(),
+        open: false,
+        body: None,
+        by: None,
+    };
+    let display = |uid: &str, x| Display {
+        uid: uid.into(),
+        frame: Frame { x, y: 0.0, w: 1728.0, h: 1117.0 },
+        scale: 2.0,
+        visible: None,
+    };
+    let displays = vec![display("d1", 0.0), display("d2", 1728.0)];
+    replay(&[
+        Action::SetRepos { repos: vec![app] }.sent_by(Origin::User),
+        line.sent_by(Origin::User),
+        Action::SpaceOpen { space: Owner::Task { id: 1 } }.sent_by(Origin::User),
+        Action::TaskDismiss { id: 1 }.sent_by(Origin::User),
+        Action::SetDisplays { displays, main: Some("d1".into()) }.sent_by(Origin::System),
+        Action::SideRail(crate::model::side_rail::Act::Code).sent_by(Origin::User),
     ])
     .unwrap();
 }
