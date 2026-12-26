@@ -4864,6 +4864,30 @@ done
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Ask's first card is native until its page painted one: its × closes on the press, so the page taking
+/// its place before the release loses no click.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_asks_close_takes_the_press_before_the_page_draws_the_card() {
+    use std::os::unix::fs::PermissionsExt;
+    let (root, _record, mut env) = native_setup("ask-press", &[], &[]);
+    let router = root.join("router");
+    std::fs::write(&router, "#!/bin/sh\ncat > /dev/null\nsleep 20\n").unwrap();
+    std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.push(("OTTOSPACE_SAY".into(), router.to_str().unwrap().into()));
+    // Its page never opens: the native card.
+    let hold = root.join("hold");
+    std::fs::write(&hold, "").unwrap();
+    env.push(("OTTOSPACE_E2E_PAGE_HOLD".into(), hold.to_str().unwrap().into()));
+    let otto = launch_env("ask-press", &env);
+    let first = otto.call(json!({"cmd": "ask_bar", "text": "what waits on me?"}));
+    let p = at(rect(&first["ask_rects"]["close"]), 0.5, 0.5);
+    let pressed = otto.call(json!({"cmd": "mouse", "action": "down", "x": p[0], "y": p[1], "as": "user"}));
+    assert!(pressed["ask_bar"].is_null(), "{}", pressed["ask_bar"]);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// An ask closed while it waits goes on in a task of its own (Esc, or the pill's ×): a reply lands
 /// there, done, a toast saying it; a proposal makes it need you, ⌘J goes to it, and only the user's
 /// Send there carries it out, the conversation then going over to the task it messaged.
@@ -4910,8 +4934,9 @@ esac
     otto.call(json!({"cmd": "ask_bar", "text": "tell it to hurry"}));
     otto.wait_for("the pill's ×", |o| state(o)["ask_rects"]["close"].as_array().map(|_| ()));
     let rects = state(&otto)["ask_rects"].clone();
-    let closed = otto.user_click(at(rect(&rects["close"]), 0.5, 0.5));
-    assert!(closed["ask_bar"].is_null(), "{}", closed["ask_bar"]);
+    otto.user_click(at(rect(&rects["close"]), 0.5, 0.5));
+    // The page's click comes to the app after the reply.
+    otto.wait_for("the card gone", |o| state(o)["ask_bar"].is_null().then_some(()));
     let hurry =
         otto.wait_for("the proposal waits", |o| task(o, "tell it to hurry").filter(|t| t["state"] == "needs_you"));
     // Its row opens its preamble, with Send (⌘J goes there too: a core test). A client's click sends nothing.
@@ -21430,6 +21455,53 @@ fn a_page_chromium_stops_painting_opens_again_by_itself_once_in_chromium() {
     }
 }
 
+/// Done in the header over a page still loading takes the press: the page may draw itself there before the
+/// release, which would lose the click.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn done_takes_the_press_while_the_page_loads_in_chromium() {
+    // Its page, opened again, is held back.
+    let hold = support::temp(&format!("ottospace-e2e-done-swap-hold-{}", std::process::id()));
+    let extra = [("OTTOSPACE_E2E_PAGE_HOLD".to_string(), hold.to_str().unwrap().to_string())];
+    let (otto, root, _) = web_chat("done-swap", &[("turn1.jsonl", said("Done."))], "", &extra);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    page_field(&otto);
+    std::fs::write(&hold, "").unwrap();
+    kill_renderers(&otto);
+    otto.user_click(at(otto.wait_for("Reload", |o| o.control_opt("page-reload:talk")), 0.5, 0.5));
+    let done = otto.wait_for("the cover's Done", |o| {
+        let covered = state(o)["drawer"]["page"]["loading"] == true && talk_stop(o).is_none();
+        covered.then(|| o.control_opt("talk:talk-done")).flatten()
+    });
+    let p = at(done, 0.5, 0.5);
+    let pressed = otto.call(json!({"cmd": "mouse", "action": "down", "x": p[0], "y": p[1], "as": "user"}));
+    assert_eq!(pressed["state"]["tasks"]["list"][0]["state"], "done", "{}", pressed["drawer"]["page"]["loading"]);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_file(&hold);
+}
+
+/// A second conversation, kept in its pane, whose page never paints: it says so and offers Reload, which opens it
+/// again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_kept_conversations_page_that_never_draws_offers_reload_in_chromium() {
+    let extra = [("OTTOSPACE_E2E_FRAMES_LOST".to_string(), "always".to_string())];
+    let (otto, root, _) = web_started("kept-lost", &[("turn1.jsonl", said("Done."))], "", &extra);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let pane = state(&otto)["state"]["focused"].as_u64().unwrap();
+    session_beside(&otto, &root);
+    let stop = |o: &Otto| state(o)["page_stops"].as_array()?.iter().find(|stop| stop["pane"] == pane).cloned();
+    let stopped = otto.wait_for("the kept page stopped", stop);
+    assert_eq!((&stopped["stop"], &stopped["reload"]), (&json!("silent"), &json!(true)), "{stopped}");
+    let reload = otto.wait_for("its Reload", |o| o.control_opt(&format!("page-reload:{pane}")));
+    assert_ne!(state(&otto)["state"]["focused"], pane, "kept, not the shown one");
+    otto.user_click(at(reload, 0.5, 0.5));
+    otto.wait_for("opened again", |o| stop(o).is_none().then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Each key typed one at a time into the page's composer, its echo's time (key to the frame that
 /// shows it) by the app's own measure (`drawer.page.echo`); the transcript `turn`'s.
 fn echo_times(turn: String) -> Value {
@@ -29803,6 +29875,114 @@ fn a_viewer_types_undoes_and_saves_its_file() {
     assert!(otto.call(json!({"cmd": "state"}))["state"]["confirm"].is_object(), "closed unasked");
 }
 
+/// A stand-in program in a terminal runs `$EDITOR` (`terminal_editor`): its file opens beside it with
+/// the keyboard, and it goes on once the user is done (⌘↵, or the pane closed), with what they
+/// saved in the same file. Cancel is an error. Where ottospace does not edit it (tmux, not text, a
+/// background job, no file), the user's own editor runs.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_program_that_runs_editor_waits_for_the_user_and_goes_on() {
+    let dir = support::temp(&format!("ottospace-e2e-program-edit-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = std::fs::canonicalize(&dir).unwrap();
+    let (file, own) = (dir.join("MESSAGE.md"), dir.join("own.sh"));
+    std::fs::write(&file, "made-up\n").unwrap();
+    std::fs::write(&own, "#!/bin/sh\necho \"own-editor-ran\"\n").unwrap();
+    // As git does: the editor through the shell, then what it left.
+    let program = "sh -c \"$EDITOR \\\"\\$@\\\"\" editor \"$2\"\necho \"$1-status-$?\"\n";
+    std::fs::write(dir.join("program.sh"), program).unwrap();
+    let inode = || std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&file).unwrap());
+    let first = inode();
+    let editor = format!("{} edit --wait", support::app().display());
+    let otto = Otto::launch_with(
+        "program-edit",
+        &[
+            ("OTTOSPACE_FEATURES", "terminal_editor"),
+            ("EDITOR", &editor),
+            ("OTTOSPACE_USER_EDITOR", &format!("sh {}", own.display())),
+            ("TMUX", ""),
+            ("STY", ""),
+            ("SSH_CONNECTION", ""),
+            ("SSH_TTY", ""),
+        ],
+    );
+    otto.call(json!({"cmd": "split"}));
+    let run = |before: &str, token: &str, file: &Path, after: &str| {
+        let line = format!("{before} sh {}/program.sh {token} {} {after}\r", dir.display(), file.display());
+        otto.call(json!({"cmd": "type", "pane": 1, "text": line}));
+    };
+    let ended = |token: &str, status: u8| {
+        let pattern = format!("^{token}-status-{status}$");
+        otto.call(json!({"cmd": "wait", "pane": 1, "pattern": pattern, "timeout_ms": 20000}));
+    };
+    // The viewer a program waits for, once read and drawn.
+    let waiting = || {
+        otto.wait_for("the program's file", |o| {
+            let drawn = o.drawn();
+            let pane = drawn["state"]["program_edits"][0]["pane"].as_u64()?;
+            let buttons = drawn["viewers"][pane.to_string()]["program_rects"][0].is_array();
+            (buttons && view(&drawn, pane)["cursor"].is_u64()).then_some((pane, drawn))
+        })
+    };
+
+    // ⌘↵ saves and lets it go on: the same file, the keyboard back in the terminal.
+    run("", "saved", &file, "");
+    let (pane, drawn) = waiting();
+    assert_eq!((drawn["state"]["focused"].as_u64(), &view(&drawn, pane)["shows"]), (Some(pane), &json!("code")));
+    otto.user_key("x y");
+    // No client's: neither its keys nor its ⌘↵.
+    otto.raw(&json!({"cmd": "key", "keys": "cmd-enter"}).to_string());
+    assert!(otto.call(json!({"cmd": "state"}))["state"]["program_edits"].is_array(), "a client finished it");
+    otto.user_key("cmd-enter");
+    ended("saved", 0);
+    assert_eq!((std::fs::read_to_string(&file).unwrap().as_str(), inode()), ("xymade-up\n", first));
+    let state = otto.call(json!({"cmd": "state"}));
+    assert_eq!((state["state"]["focused"].as_u64(), &state["state"]["program_edits"]), (Some(1), &Value::Null));
+
+    // Closed with nothing unsaved: done too.
+    run("", "closed", &file, "");
+    waiting();
+    otto.user_key("cmd-w");
+    ended("closed", 0);
+
+    // Cancel: an error.
+    run("", "cancelled", &file, "");
+    let (pane, drawn) = waiting();
+    otto.user_click(at(rect(&drawn["viewers"][pane.to_string()]["program_rects"][1]), 0.5, 0.5));
+    ended("cancelled", 1);
+
+    // ⌃C ends the program: its file stays, nobody waiting.
+    run("", "stopped", &file, "");
+    let (pane, _) = waiting();
+    otto.call(json!({"cmd": "type", "pane": 1, "text": "\u{3}"}));
+    let left = otto.wait_for("the wait over", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        state["state"]["program_edits"].is_null().then_some(state)
+    });
+    assert!(pane_ids(&left).contains(&pane), "its file closed");
+    otto.call(json!({"cmd": "close", "pane": pane}));
+    otto.call(json!({"cmd": "focus", "pane": 1}));
+
+    // Not here: the user's own editor, in the terminal.
+    let binary = dir.join("made-up.bin");
+    std::fs::write(&binary, b"a\0b").unwrap();
+    for (n, (before, file, after)) in [
+        ("TMUX=1", file.as_path(), ""),
+        ("", binary.as_path(), ""),
+        ("", &dir.join("gone.txt"), ""),
+        ("", file.as_path(), "& wait"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        otto.user_key("cmd-k");
+        run(before, &format!("own{n}"), file, after);
+        otto.call(json!({"cmd": "wait", "pane": 1, "pattern": "^own-editor-ran$", "timeout_ms": 20000}));
+        ended(&format!("own{n}"), 0);
+    }
+    assert_eq!(pane_ids(&otto.call(json!({"cmd": "state"}))), [1]);
+}
+
 /// Typed in a Rust file: the frame after each key keeps the grammar's colours
 /// (`viewers[n].styled`), never plain or the lexer's (no `function`); once parsed again, what was
 /// typed is the grammar's too.
@@ -35912,6 +36092,60 @@ fn the_projects_section_lists_a_made_up_folder_newest_first() {
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&notes);
+}
+
+/// No notes of their own: the empty section says how to start, a name typed makes a project, and its
+/// note is typed in at once. The + offers the rest.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_projects_section_with_nothing_in_it_makes_a_first_project() {
+    let home =
+        user_folder("first-project", &json!({"repos": [], "restore_layout": false, "sessions": false}).to_string());
+    let otto = Otto::launch_with("first-project", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
+    let first = otto.control("projects-empty:project");
+    otto.control("projects-empty:idea");
+    otto.control("projects-empty:folder");
+    // A client's click types no name.
+    otto.click(at(first, 0.5, 0.5), 1);
+    assert!(otto.drawn()["state"]["mark_input"].is_null());
+    otto.user_click(at(first, 0.5, 0.5));
+    let reply = otto.user_key("O f f l i n e space s y n c");
+    assert_eq!((&reply["field"]["of"], &reply["field"]["text"]), (&json!("project"), &json!("")), "its name is hidden");
+    otto.user_key("enter");
+    let note = home.join("notes/projects/offline-sync/README.md");
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "# Offline sync\n\n");
+    let rows = otto.drawn()["projects_bar"]["rows"].clone();
+    assert_eq!((rows.as_array().unwrap().len(), &rows[0]["open"]), (1, &json!(true)), "{rows}");
+    // The keyboard is in the note, after its title.
+    otto.user_key("w h y");
+    otto.user_key("cmd-s");
+    let saved = || std::fs::read_to_string(&note).unwrap() == "# Offline sync\n\nwhy";
+    otto.wait_for("the note saved", |_| saved().then_some(()));
+    // The +: an area is made the same way; a folder is asked for.
+    // The note's opening closed the section, as a file's does.
+    let plus = |otto: &Otto| {
+        otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
+        // Drawn at one place twice: the section slides in, and the + is small.
+        let last = std::cell::Cell::new(None);
+        let p = otto.wait_for("the + at rest", |o| {
+            let now = o.control_opt("bar:add")?;
+            (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+        });
+        otto.user_click(p);
+        otto.drawn()["row_menu"].clone()
+    };
+    let menu = plus(&otto);
+    let labels: Vec<&Value> = menu["items"].as_array().unwrap().iter().map(|item| &item["label"]).collect();
+    assert_eq!(labels, ["New project", "New area", "New idea", "Notes folder…"]);
+    otto.user_key("down enter");
+    otto.user_key("C I enter");
+    assert!(home.join("notes/areas/ci/README.md").is_file());
+    plus(&otto);
+    otto.user_key("up enter");
+    assert_eq!(otto.drawn()["counts"]["folder_picks"], 1);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// ⌘⇧I: words typed right after it land on a page of the notes, saved with no ⌘S, and listed.

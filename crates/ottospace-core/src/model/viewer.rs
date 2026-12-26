@@ -108,11 +108,16 @@ impl Model {
     /// The viewer that `from` opened to be reused, in `from`'s tab.
     pub(super) fn reusable(&self, from: PaneId) -> Option<PaneId> {
         let tab = self.tab_of(from)?;
-        // Never one with unsaved text: showing another file would lose it.
+        // Never one with unsaved text: showing another file would lose it. Nor one a program waits for.
         let mine = |(id, view): (&PaneId, &Viewer)| {
-            (view.opener == Some(from) && self.tab_of(*id) == Some(tab) && !self.viewer_unsaved(*id)).then_some(*id)
+            (view.opener == Some(from) && self.tab_of(*id) == Some(tab) && self.retakes(*id)).then_some(*id)
         };
         self.viewers.iter().find_map(mine)
+    }
+
+    /// Viewer `id` may show another file.
+    fn retakes(&self, id: PaneId) -> bool {
+        !self.viewer_unsaved(id) && self.program_edit(id).is_none()
     }
 
     /// A viewer of `path` in `from`'s tab: `from` itself first. Never a diff view: its rows are
@@ -192,8 +197,8 @@ impl Model {
         }
         // With `reuse`, a viewer named `beside` takes the file itself: e.g. a proof viewer that
         // filled an empty tab, so has no opener to be found by. Never one with unsaved text.
-        let named = beside
-            .filter(|id| reuse && self.viewers.get(id).is_some_and(|view| !view.diff) && !self.viewer_unsaved(*id));
+        let named =
+            beside.filter(|id| reuse && self.viewers.get(id).is_some_and(|view| !view.diff) && self.retakes(*id));
         if let Some(id) = named.or_else(|| from.filter(|_| reuse).and_then(|from| self.reusable(from))) {
             // A diff of the file is not the file: it shows the file instead.
             let diff = self.viewers.get(&id).is_some_and(|view| view.diff);

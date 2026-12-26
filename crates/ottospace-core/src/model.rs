@@ -2742,6 +2742,11 @@ pub enum Action {
     ViewerEdit {
         pane: Option<PaneId>,
     },
+    /// A program in a terminal waits for the user to edit a file (`terminal_editor`): asked, done,
+    /// cancelled or gone.
+    ProgramEdit {
+        wait: program_edit::Step,
+    },
     /// The theme `of`'s file makes (`theme_vscode::read`), as asked (`Effect::ReadTheme`), or why none.
     ThemeRead {
         of: themes::Choice,
@@ -3644,6 +3649,17 @@ pub enum Action {
         path: String,
         stamp: crate::caret::Stamp,
     },
+    /// The Projects section's + (`projects::Add`), or New Project. Only the user's.
+    ProjectAdd {
+        add: crate::projects::Add,
+    },
+    /// The shell made `project` (an `area`): its folder, and its note (its real path, its `stamp`) with
+    /// `projects::first_note`. It is listed, and its note opens to type in.
+    ProjectMade {
+        area: bool,
+        project: crate::projects::Project,
+        stamp: crate::caret::Stamp,
+    },
     /// Every idea with words not saved yet is saved now: ottospace is about to quit. The shell's alone.
     IdeasSave,
     /// The settings name a calendar feed (`on`), and whether a meeting that starts alerts.
@@ -4274,6 +4290,8 @@ impl Action {
                 | Action::ChangesOpen { .. }
                 | Action::ProjectOpen { .. }
                 | Action::IdeaOpen { .. }
+                | Action::ProjectAdd { .. }
+                | Action::ProjectMade { .. }
                 | Action::RoutineRun { .. }
                 | Action::RoutineRunOpen { .. }
                 | Action::RoutineDiscuss { .. }
@@ -4379,6 +4397,8 @@ impl Action {
             | Action::TaskRename { .. }
             // So is a new worktree's branch.
             | Action::WorktreeEdit { .. }
+            // And a new project's name.
+            | Action::ProjectAdd { .. }
             | Action::WebNew { .. }
             | Action::WebAddressEdit { .. }
             | Action::Design { .. }
@@ -4909,6 +4929,7 @@ impl Action {
             | Action::OpenDiff { .. }
             | Action::ProjectOpen { .. }
             | Action::IdeaOpen { .. }
+            | Action::ProjectMade { .. }
             | Action::IdeasSave
             | Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
@@ -4969,6 +4990,7 @@ impl Action {
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
             | Action::Thread { .. }
+            | Action::ProgramEdit { .. }
             | Action::ViewerEdit { .. }
             | Action::BugPress { .. }
             | Action::BugDrag { .. }
@@ -5067,6 +5089,9 @@ impl Action {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::PaletteThemes => Some(Feature::Themes),
+            // Not a wait's end: one taken before the flag went off still has its way out.
+            Action::ProgramEdit { wait: program_edit::Step::Ask { .. } } => Some(Feature::TerminalEditor),
+            Action::ProgramEdit { .. } => None,
             Action::PageOpen { page: web::Page::App { .. } } | Action::Design { .. } => Some(Feature::Apps),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
             Action::CityLayers { .. } => None,
@@ -5242,6 +5267,8 @@ impl Action {
             | Action::ChangesPr { .. }
             | Action::ProjectOpen { .. }
             | Action::IdeaOpen { .. }
+            | Action::ProjectAdd { .. }
+            | Action::ProjectMade { .. }
             | Action::IdeasSave
             | Action::CityCamera { .. }
             | Action::CityCard { .. }
@@ -6291,10 +6318,27 @@ pub enum Effect {
         text: std::sync::Arc<str>,
         save: u64,
         expect: crate::caret::Stamp,
+        /// A program waits for this very file (`program_edit`): written over, not swapped for a new one.
+        in_place: bool,
+    },
+    /// Program's wait `ticket` (`Step::Ask`) is over: answer it.
+    ProgramEdited {
+        ticket: u64,
+        end: program_edit::End,
     },
     /// The idea `file` was left with no words: remove it, only if it is empty still.
     IdeaDrop {
         file: String,
+    },
+    /// ⌘⇧I's page, from the section's +.
+    IdeaNew,
+    /// The user's choice of another notes folder: the system's picker, then `notes_dir`.
+    PickNotesFolder,
+    /// The user named a project (an `area`): make its folder `name` and its note, then `ProjectMade`.
+    ProjectMake {
+        area: bool,
+        name: String,
+        title: String,
     },
     /// Open `row`'s menu by keys, as its control's label does: only the shell knows where that is.
     MenuOpen {
@@ -6937,6 +6981,7 @@ mod place_box;
 pub mod pr_comments;
 pub mod pr_post;
 mod profile_rules;
+pub mod program_edit;
 pub mod quick;
 pub mod quick_look;
 pub mod quit;
@@ -7745,6 +7790,9 @@ pub struct Model {
     settings_sent: Option<(TaskId, String)>,
     /// Each file viewer's view, by pane: one for each `Kind::File` pane (`settle_viewers`).
     pub viewers: std::collections::BTreeMap<PaneId, crate::viewer::Viewer>,
+    /// Programs in terminals that wait for the user to edit a file, one a viewer pane.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub program_edits: Vec<program_edit::ProgramEdit>,
     /// Each file's text the shell read and what editing it keeps, by its real path
     /// (`Viewer::file`), shared by every viewer on it: never in the state.
     #[serde(skip)]
@@ -8164,6 +8212,7 @@ impl Default for Model {
             // In this crate's tests every feature is on (a test of one that is off turns it off).
             features: if cfg!(test) { Features::all() } else { Features::default() },
             settings_pane: None,
+            program_edits: Vec::new(),
             settings_sent: None,
             cameras: city::Cameras::default(),
             city_card: None,
@@ -8496,6 +8545,12 @@ impl Model {
             Action::ViewerInput { .. } | Action::ViewerConflict { .. } | Action::ViewerComment { .. } => {
                 Some(editing::USERS_ALONE)
             }
+            Action::ProgramEdit { wait: program_edit::Step::Done { .. } | program_edit::Step::Cancel { .. } } => {
+                Some(program_edit::USERS_ALONE)
+            }
+            Action::ProgramEdit { wait: program_edit::Step::Gone { .. } } if origin == Origin::Socket => {
+                Some(program_edit::SHELLS_ALONE)
+            }
             Action::ViewerKey { key } if self.edit_keyed(key) => Some(editing::USERS_ALONE),
             Action::ViewerKey { key } | Action::ReviewKey { key } if self.tour_asks(key) => Some(tour::USERS_ALONE),
             Action::ViewerKey { key } if self.thread_keyed(key) => Some(diff_comments::USERS_ALONE),
@@ -8642,7 +8697,25 @@ impl Model {
             }
             // A project's note opens only by the user's hand: a client's open would put its path
             // in the state, which never gives one.
-            Action::ProjectOpen { .. } | Action::ProjectUnfold { .. } | Action::IdeaOpen { .. } => {
+            Action::ProjectOpen { .. }
+            | Action::ProjectUnfold { .. }
+            | Action::IdeaOpen { .. }
+            | Action::ProjectAdd { .. }
+            | Action::ProjectMade { .. } => Some(crate::projects::USERS_ALONE),
+            Action::FieldEdit { .. }
+            | Action::MarkSubmit
+            | Action::MarkType { .. }
+            | Action::MarkBackspace
+            | Action::MarkCancel
+            | Action::MarkLeave
+            | Action::MarkPrefix
+            | Action::MarkEdit { .. }
+            // The section closed would end the typing: the rest would go to a terminal.
+            | Action::ToggleSection { .. }
+            | Action::CloseSidebar
+            | Action::ListSection { .. }
+                if matches!(self.mark_input, Some(MarkInput::Project { .. })) =>
+            {
                 Some(crate::projects::USERS_ALONE)
             }
             Action::PageOpen { page: web::Page::App { .. } } => Some(crate::applets::USERS_ALONE),
@@ -9528,6 +9601,7 @@ impl Model {
             | Action::TabEdit { .. }
             | Action::TaskRename { .. }
             | Action::WorktreeEdit { .. }
+            | Action::ProjectAdd { .. }
             // A click on a pane, an app's among them, or files dropped on one.
             | Action::Focus { .. }
             | Action::DoneBack { .. }
@@ -9703,6 +9777,7 @@ impl Model {
         self.settle_row_menu();
         self.settle_tab_name();
         self.settle_task_name();
+        self.settle_project_name();
         // The name's typing ended another way (a click elsewhere): the keyboard is not given back.
         if self.mark_input.is_none() {
             self.rename_over_talk = None;
@@ -9722,6 +9797,7 @@ impl Model {
         self.settle_overlays(overlays, &mut effects);
         // After the overlays: closing one gives the chat back the keyboard, which hides the transcript (seed 1559).
         self.settle_listen();
+        self.settle_program_edits(origin, &mut effects);
         // After the overlays: an opened sidebar's list takes the keyboard, a viewer's count goes.
         self.settle_viewers(&mut effects);
         self.settle_folds(&mut effects);
@@ -10908,7 +10984,9 @@ impl Model {
             // To the field that has the keyboard: more than one can be open (the box's line
             // beside a note, a filter or a mark's name).
             Action::FieldEdit { edit } => match self.field().map(|(of, _)| of) {
-                Some("mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment" | "design") => {
+                Some(
+                    "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design",
+                ) => {
                     if let Some(text) = self.mark_input.as_mut().and_then(MarkInput::text_mut) {
                         text.apply(edit);
                     }
@@ -12279,7 +12357,10 @@ impl Model {
                 self.viewer_input(input, at, effects);
                 self.editor_typed(effects);
             }
-            Action::ViewerSaved { file, save, saved } => self.viewer_saved(&file, save, saved, effects),
+            Action::ViewerSaved { file, save, saved } => {
+                self.viewer_saved(&file, save, saved, effects);
+                self.program_saved(effects);
+            }
             Action::ViewerRecovered { file, text, stamp } => self.viewer_recovered(&file, &text, stamp, effects),
             Action::ViewerConflict { pane, choice } => self.viewer_conflict(pane, choice, effects),
             Action::ViewerComment { pane, line } => self.viewer_comment(pane, line, effects),
@@ -12295,8 +12376,10 @@ impl Model {
                 } else if view.is_some_and(|view| view.rows() == 0) {
                     self.comments_emptied(pane);
                 }
+                self.program_read(pane, effects);
             }
             Action::ViewerEdit { pane } => self.viewer_edit(pane, effects),
+            Action::ProgramEdit { wait: step } => self.program_step(step, effects),
             Action::ViewerZoom { pane, step, fit } => self.viewer_zoom(pane, step, fit),
             Action::ViewerPan { pane, by } => self.viewer_pan(pane, by),
             Action::ViewerPlay { pane, play } => self.viewer_play(pane, play),
@@ -12910,6 +12993,8 @@ impl Model {
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
             Action::IdeasSave => self.ideas_now(),
             Action::IdeaOpen { path, stamp } => self.idea_open(path, stamp, effects),
+            Action::ProjectAdd { add } => self.project_add(add, effects),
+            Action::ProjectMade { area, project, stamp } => self.project_made(area, project, stamp, effects),
             Action::RoutineRun { name } => self.routine_run(&name, effects),
             Action::RoutineView { name, notes, memory } => self.routine_view(&name, notes, memory, effects),
             Action::RoutineDiff { name } => self.routine_diff(&name, effects),
@@ -17041,6 +17126,7 @@ impl Model {
             Some(MarkInput::Tab { text, .. }) => return Some(("tab", text)),
             Some(MarkInput::Task { text, .. }) => return Some(("task", text)),
             Some(MarkInput::Worktree { text, .. }) => return Some(("worktree", text)),
+            Some(MarkInput::Project { text, .. }) => return Some(("project", text)),
             Some(MarkInput::Address { text, .. }) => return Some(("address", text)),
             Some(MarkInput::Comment { text, .. }) => return Some(("comment", text)),
             Some(MarkInput::Design { text, .. }) => return Some(("design", text)),
@@ -17077,6 +17163,10 @@ impl Model {
             },
             "worktree" => match &self.mark_input {
                 Some(MarkInput::Worktree { text, .. }) => Some(text),
+                _ => None,
+            },
+            "project" => match &self.mark_input {
+                Some(MarkInput::Project { text, .. }) => Some(text),
                 _ => None,
             },
             "workbook" => match &self.mark_input {
@@ -17121,6 +17211,7 @@ impl Model {
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Tab { .. })) => "tab",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Task { .. })) => "task",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Worktree { .. })) => "worktree",
+            Mode::Mark if matches!(self.mark_input, Some(MarkInput::Project { .. })) => "project",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Address { .. })) => "address",
             // The editor has its words.
             Mode::Mark if self.edits_comment() => return None,
@@ -19014,6 +19105,7 @@ mod tests {
         Action::Thread { .. },
         Action::SetChanges { .. },
         Action::ViewerEdit { .. },
+        Action::ProgramEdit { .. },
         Action::SettingsRead { .. },
         Action::ThemeRead { .. },
         Action::ThemesListed { .. },
@@ -19095,6 +19187,8 @@ mod tests {
         Action::RestoreProjects { .. },
         Action::ProjectOpen { .. },
         Action::IdeaOpen { .. },
+        Action::ProjectAdd { .. },
+        Action::ProjectMade { .. },
         Action::IdeasSave,
         Action::RoutineRun { .. },
         Action::RoutineRunOpen { .. },
@@ -19774,6 +19868,7 @@ mod tests {
             Action::Thread { pane: 1, thread: 1, act: threads::ThreadAct::Fold },
             Action::SetChanges { root: "/w".into(), locals: None },
             Action::ViewerEdit { pane: None },
+            Action::ProgramEdit { wait: program_edit::Step::Done { pane: 1 } },
             Action::SettingsRead { text: "{}".into(), written: false },
             Action::ThemeRead { of: themes::Choice::File("a.json".into()), theme: Err("gone".into()) },
             Action::ThemesListed { themes: Vec::new() },
@@ -19962,6 +20057,17 @@ mod tests {
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
             Action::ProjectOpen { path: "/p/a".into(), axis: Axis::Right },
             Action::IdeaOpen { path: "/p/raw/ideas/a.md".into(), stamp: None },
+            Action::ProjectAdd { add: crate::projects::Add::Project },
+            Action::ProjectMade {
+                area: false,
+                project: crate::projects::Project {
+                    path: "/p/a".into(),
+                    title: "A".into(),
+                    note: Some("/p/a/README.md".into()),
+                    modified: 0,
+                },
+                stamp: None,
+            },
             Action::IdeasSave,
             Action::SetCalendar { on: true, notify: true, links_only: false, hide_free: false, colors: Vec::new() },
             Action::CalendarRead { events: None, days: [0; calendar::DAYS], at: 0, held_from: 0 },
@@ -21141,9 +21247,11 @@ mod tests {
                         Some(rail::RAIL_USERS)
                     }
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
-                    Action::ProjectOpen { .. } | Action::ProjectUnfold { .. } | Action::IdeaOpen { .. } => {
-                        Some(crate::projects::USERS_ALONE)
-                    }
+                    Action::ProjectOpen { .. }
+                    | Action::ProjectUnfold { .. }
+                    | Action::IdeaOpen { .. }
+                    | Action::ProjectAdd { .. }
+                    | Action::ProjectMade { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
                     | Action::RoutineRunOpen { .. }
                     | Action::RoutineDiscuss { .. }
@@ -21282,6 +21390,7 @@ mod tests {
                     Action::ViewerInput { .. } | Action::ViewerConflict { .. } | Action::ViewerComment { .. } => {
                         Some(editing::USERS_ALONE)
                     }
+                    Action::ProgramEdit { wait: program_edit::Step::Done { .. } } => Some(program_edit::USERS_ALONE),
                     Action::ViewerKey { key } if m.edit_keyed(key) => Some(editing::USERS_ALONE),
                     Action::ViewerSaved { .. } | Action::ViewerRecovered { .. } if origin == Origin::Socket => {
                         Some(editing::SHELLS_ALONE)
@@ -32323,9 +32432,11 @@ mod tests {
                         Some(rail::RAIL_USERS)
                     }
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
-                    Action::ProjectOpen { .. } | Action::ProjectUnfold { .. } | Action::IdeaOpen { .. } => {
-                        Some(crate::projects::USERS_ALONE)
-                    }
+                    Action::ProjectOpen { .. }
+                    | Action::ProjectUnfold { .. }
+                    | Action::IdeaOpen { .. }
+                    | Action::ProjectAdd { .. }
+                    | Action::ProjectMade { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
                     | Action::RoutineRunOpen { .. }
                     | Action::RoutineDiscuss { .. }
@@ -32464,6 +32575,7 @@ mod tests {
                     Action::ViewerInput { .. } | Action::ViewerConflict { .. } | Action::ViewerComment { .. } => {
                         Some(editing::USERS_ALONE)
                     }
+                    Action::ProgramEdit { wait: program_edit::Step::Done { .. } } => Some(program_edit::USERS_ALONE),
                     Action::ViewerKey { key } if m.edit_keyed(key) => Some(editing::USERS_ALONE),
                     Action::ViewerSaved { .. } | Action::ViewerRecovered { .. } if origin == Origin::Socket => {
                         Some(editing::SHELLS_ALONE)
