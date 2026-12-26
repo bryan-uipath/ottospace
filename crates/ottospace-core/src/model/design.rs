@@ -263,9 +263,10 @@ impl Model {
         }
     }
 
-    /// A folder for an app from `start`, unless there are as many as are listed.
-    pub(super) fn applet_make(&mut self, start: Start, effects: &mut Vec<Effect>) {
-        effects.push(match self.applets.listed.len() < MAX_APPS {
+    /// A folder for an app from `start`, unless the user has as many as are listed.
+    pub(crate) fn applet_make(&mut self, start: Start, effects: &mut Vec<Effect>) {
+        let yours = self.applets.listed.iter().filter(|app| app.about.repo.is_none()).count();
+        effects.push(match yours < MAX_APPS {
             true => Effect::AppletMake { start },
             false => Effect::Notice { text: format!("No app was made: there are {MAX_APPS} already") },
         });

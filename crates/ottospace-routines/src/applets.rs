@@ -2,13 +2,13 @@
 //! with no name there, its page's `<title>`).
 //! A checkout's own are in `IN_REPO`. Gives the core's `applets::App`. Read-only, no link followed.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use ottospace_core::applets::{About, App, HEAD, IN_REPO, MAX_APPS, is_id, repo_id, title};
 use serde::Deserialize;
 
-use crate::{opened, plain};
+use crate::{itself, opened, plain};
 
 #[derive(Deserialize)]
 struct Manifest {
@@ -25,19 +25,23 @@ pub fn read(dir: &Path) -> Vec<App> {
     ids.into_iter().filter(|id| is_id(id)).filter_map(|id| app(dir, id)).take(MAX_APPS).collect()
 }
 
-/// Every app `checkout` keeps in `IN_REPO`, of the repository `name`. Its folders only as themselves, no links.
-pub fn read_repo(checkout: &Path, name: &str) -> Vec<App> {
+/// Every app `checkout` keeps in `IN_REPO`, of the repository `name`, with its folder. No links.
+pub fn read_repo(checkout: &Path, name: &str) -> Vec<(PathBuf, App)> {
     let own = checkout.join(IN_REPO);
-    let plain = |path: &Path| path.symlink_metadata().is_ok_and(|meta| meta.is_dir());
-    if !plain(&own) || !own.parent().is_some_and(plain) {
+    if !itself(&own, 2) {
         return Vec::new();
     }
-    let hash = crate::hash(&checkout.to_string_lossy());
-    let mut apps = read(&own);
-    for app in &mut apps {
-        (app.id, app.about.repo) = (repo_id(&app.id, &hash), Some(name.to_string()));
-    }
-    apps
+    let of = |mut app: App| {
+        let dir = own.join(&app.id);
+        (app.id, app.about.repo) = (id_in(checkout, &app.id), Some(name.to_string()));
+        (dir, app)
+    };
+    read(&own).into_iter().map(of).collect()
+}
+
+/// The id of the app in `folder` of `checkout`'s own.
+pub fn id_in(checkout: &Path, folder: &str) -> String {
+    repo_id(folder, &crate::hash(&checkout.join(IN_REPO).join(folder).to_string_lossy()))
 }
 
 fn app(dir: &Path, id: String) -> Option<App> {
@@ -115,18 +119,21 @@ mod tests {
     #[test]
     fn a_checkouts_apps_are_its_own_and_none_is_read_through_a_link() {
         let temp = temp("applets-repo");
-        for (checkout, name) in [("main", "Bench"), ("tree", "Bench two")] {
-            let dir = temp.0.join(checkout).join(IN_REPO).join("bench");
+        let long = "a".repeat(59);
+        for (checkout, folder, name) in
+            [("main", "bench", "Bench"), ("tree", "bench", "Bench two"), ("long", &long, "Long")]
+        {
+            let dir = temp.0.join(checkout).join(IN_REPO).join(folder);
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("app.json"), format!(r#"{{"name": "{name}"}}"#)).unwrap();
             std::fs::write(dir.join("index.html"), "<p>hi").unwrap();
         }
         let read = |checkout: &str| read_repo(&temp.0.join(checkout), "canvas").pop().unwrap();
-        let (main, tree) = (read("main"), read("tree"));
+        let ((_, main), (_, tree), (dir, cut)) = (read("main"), read("tree"), read("long"));
+        assert!(is_id(&cut.id) && dir.ends_with(&long), "a long name is listed: {}", cut.id);
         assert_eq!((main.name.as_str(), tree.name.as_str()), ("Bench", "Bench two"));
         assert_eq!(main.about.repo.as_deref(), Some("canvas"));
         assert!(main.id != tree.id && is_id(&main.id), "{} {}", main.id, tree.id);
-        assert_eq!(ottospace_core::applets::repo_folder(&main.id), "bench");
         std::fs::create_dir_all(temp.0.join("linked/.ottospace")).unwrap();
         link(temp.0.join("main").join(IN_REPO), temp.0.join("linked").join(IN_REPO));
         assert!(read_repo(&temp.0.join("linked"), "canvas").is_empty());

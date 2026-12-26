@@ -26,31 +26,38 @@ const STORE: &str = "store.json";
 /// A new app's page, until its first change drew.
 const STARTER: &str = include_str!("../assets/applet/starter.html");
 
-/// The folders read: the user's apps, and the workspace's checkout with its repository's path and name.
+/// The folders read: the user's apps, and the workspace's checkout with its repository's name.
 #[derive(Clone, PartialEq)]
 struct Of {
     apps: PathBuf,
-    repo: Option<(PathBuf, String, String)>,
+    repo: Option<(PathBuf, String)>,
 }
 
-/// Where an app is: its folder, and its data's, one for all of a repository's checkouts.
+/// Where an app is: its folder, its data's, one for all of a repository's checkouts, and the one whose `.git` has
+/// its versions: itself, but a repository's.
 #[derive(Clone)]
 pub(crate) struct Place {
     dir: PathBuf,
     data: PathBuf,
+    versions: PathBuf,
 }
 
 impl Place {
     /// App `id` of the user's.
     fn own(id: &str) -> Option<Self> {
-        Some(Self { dir: config::applets_dir()?.join(id), data: config::applet_data(id)? })
+        let dir = config::applets_dir()?.join(id);
+        Some(Self { versions: dir.clone(), dir, data: config::applet_data(id)? })
     }
 
-    /// App `id` of `checkout`, of the repository at `repo`.
-    fn in_repo(id: &str, checkout: &Path, repo: &str) -> Option<Self> {
-        let folder = applets::repo_folder(id);
-        let data = config::applet_data(&applets::repo_id(folder, &ottospace_routines::hash(repo)))?;
-        Some(Self { dir: checkout.join(applets::IN_REPO).join(folder), data })
+    /// App `id` in `dir`, a folder of a checkout of the repository at `main`.
+    fn in_repo(id: &str, dir: PathBuf, main: &Path) -> Option<Self> {
+        let data = config::applet_data(&ottospace_routines::applets::id_in(main, dir.file_name()?.to_str()?))?;
+        Some(Self { dir, data, versions: config::applet_history(id)? })
+    }
+
+    /// Reached through a link: a repository's may be one since it was listed (another branch), to anywhere.
+    fn linked(&self) -> bool {
+        self.versions != self.dir && self.dir.ancestors().take(3).any(Path::is_symlink)
     }
 
     fn page(&self) -> PathBuf {
@@ -63,7 +70,7 @@ pub struct Reader {
     asks: Sender<Of>,
     reads: Receiver<(Of, Vec<(App, Place)>)>,
     of: Option<Of>,
-    /// Each app of a repository listed so far: one stays open as the workspace changes.
+    /// Each app listed so far: a repository's stays open as the workspace changes.
     places: HashMap<String, Place>,
     last: Option<u64>,
     open: bool,
@@ -84,10 +91,18 @@ impl Reader {
                     of = newer;
                 }
                 let own = ottospace_routines::applets::read(&of.apps).into_iter();
+                let own = own.filter(|app| !applets::is_repo_id(&app.id));
                 let mut read: Vec<_> = own.filter_map(|app| Some((Place::own(&app.id)?, app))).collect();
-                if let Some((checkout, repo, name)) = &of.repo {
+                // The home folder may be a repository: its apps are the user's, listed once.
+                let once = |(checkout, _): &&(PathBuf, String)| {
+                    checkout.join(applets::IN_REPO).canonicalize().ok() != of.apps.canonicalize().ok()
+                };
+                if let Some((checkout, name)) = of.repo.as_ref().filter(once) {
+                    // By git, not by what is listed: a worktree may be, and its main repository not yet.
+                    let main = checkout.canonicalize().ok().and_then(|dir| crate::repos::repository_of(&dir));
+                    let main = main.unwrap_or_else(|| checkout.clone());
                     let theirs = ottospace_routines::applets::read_repo(checkout, name).into_iter();
-                    read.extend(theirs.filter_map(|app| Some((Place::in_repo(&app.id, checkout, repo)?, app))));
+                    read.extend(theirs.filter_map(|(dir, app)| Some((Place::in_repo(&app.id, dir, &main)?, app))));
                 }
                 let read = read.into_iter().map(|(place, app)| (about(&place, app), place)).collect();
                 if done.send((of, read)).is_err() {
@@ -285,7 +300,7 @@ impl Workspace {
     /// Discuss on app `id`'s row: where its files are.
     pub(crate) fn applet_discuss(&self, id: &str) -> Option<Action> {
         let text = |path: PathBuf| path.to_str().map(str::to_string);
-        let place = self.applet_place(id)?;
+        let place = self.applet_place(id).filter(|place| !place.linked())?;
         let (page, data) = (text(place.page())?, text(place.data.join(STORE))?);
         Some(Action::AppletDiscuss { id: id.into(), dir: text(place.dir)?, page, data })
     }
@@ -294,13 +309,20 @@ impl Workspace {
     /// opening, then every 10 s (`projects::due`).
     pub(crate) fn tick_applets(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
         let apps = config::applets_dir().filter(|_| self.model.features.on(Feature::Apps));
-        let repo = self.model.workspace_repo().filter(|_| apps.is_some());
-        let repo = repo.map(|(dir, repo)| (PathBuf::from(dir), repo.path.clone(), repo.name.clone()));
-        let of = apps.map(|apps| Of { apps, repo });
+        let of = apps.map(|apps| {
+            let repo = self.model.workspace_repo();
+            Of { apps, repo: repo.map(|(dir, repo)| (PathBuf::from(dir), repo.name.clone())) }
+        });
         if of.is_some() != self.model.applets.on {
             self.dispatch(Action::SetApplets { on: of.is_some(), listed: Vec::new() }, Origin::System, window, cx);
         }
         let moved = self.applets.of != of;
+        // Another workspace: the last one's repository's go now, not once the read is done.
+        if moved && self.model.applets.listed.iter().any(|app| app.about.repo.is_some()) {
+            let mut listed = self.model.applets.listed.clone();
+            listed.retain(|app| app.about.repo.is_none());
+            self.dispatch(Action::SetApplets { on: true, listed }, Origin::System, window, cx);
+        }
         self.applets.of = of.clone();
         let open = self.model.sidebar() == Some(Section::Apps);
         let opened = open && !self.applets.open;
@@ -312,13 +334,11 @@ impl Workspace {
         }
         // Read for another workspace, or before the flag went off: dropped.
         if let Some((_, read)) = self.applets.reads.try_iter().last().filter(|(read, _)| Some(read) == of.as_ref()) {
-            let mut listed = Vec::new();
-            for (app, place) in read {
-                if app.about.repo.is_some() {
-                    self.applets.places.insert(app.id.clone(), place);
-                }
-                listed.push(app);
-            }
+            let listed = read.into_iter().map(|(app, place)| {
+                self.applets.places.insert(app.id.clone(), place);
+                app
+            });
+            let listed = listed.collect();
             self.dispatch(Action::SetApplets { on: true, listed }, Origin::System, window, cx);
             cx.notify();
         }
@@ -361,10 +381,15 @@ impl Workspace {
         self.applets.ready.remove(&pane);
     }
 
+    /// Whether app `id` is reached through a link now.
+    pub(crate) fn applet_linked(&self, id: &str) -> bool {
+        self.applet_place(id).is_some_and(|place| place.linked())
+    }
+
     /// App `id`'s page, if it is there.
     pub(crate) fn applet_page(&self, id: &str) -> Option<PathBuf> {
-        let file = self.applet_place(id)?.page();
-        file.is_file().then_some(file)
+        let place = self.applet_place(id).filter(|place| !place.linked())?;
+        Some(place.page()).filter(|file| file.is_file())
     }
 
     /// The Apps section: the workspace's repository's under its name, then yours, a row each in a well, its hover its file and state (a broken one's, why), Discuss in its ⋯.
@@ -408,9 +433,9 @@ impl Workspace {
         // No headings with no repository's: they are all yours.
         let theirs = apps.iter().filter(|app| app.about.repo.is_some()).count();
         let name = apps.first().and_then(|app| app.about.repo.as_deref());
-        let heading = |name: &str, count| crate::skills::sub_heading(name, count).into_any_element();
         let group = |name: Option<&str>, rows: std::ops::Range<usize>| {
-            let heading = name.filter(|_| !rows.is_empty()).map(|name| heading(name, rows.len()));
+            let heading = name.filter(|_| !rows.is_empty());
+            let heading = heading.map(|name| crate::skills::sub_heading(name, rows.len()).into_any_element());
             well(heading.into_iter().chain(rows.map(row)).collect(), 0.)
         };
         let groups = [group(name, 0..theirs), group(name.map(|_| "Yours"), theirs..apps.len())];

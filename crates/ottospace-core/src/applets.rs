@@ -118,15 +118,15 @@ pub struct About {
 /// A repository's own apps, inside it: `<checkout>/.ottospace/apps/<folder>`.
 pub const IN_REPO: &str = ".ottospace/apps";
 
-/// The id of the app in `folder` of a checkout, `hash` its path's: another checkout's of that name is another page.
-/// e.g. `bench` → `bench--1a2b3c4d`.
+/// The id of the app in `folder` of a checkout, `hash` its whole path's: another checkout's of that name is another
+/// page. A long name is cut to fit `is_id`. e.g. `bench` → `bench--1a2b3c4d`.
 pub fn repo_id(folder: &str, hash: &str) -> String {
-    format!("{folder}--{}", &hash[..8])
+    format!("{}--{}", &folder[..folder.len().min(49)], &hash[..8])
 }
 
-/// The folder a `repo_id` is of.
-pub fn repo_folder(id: &str) -> &str {
-    id.rsplit_once("--").map_or(id, |(folder, _)| folder)
+/// Whether `id` is as `repo_id` makes them: no app of the user's has such a one.
+pub fn is_repo_id(id: &str) -> bool {
+    id.rsplit_once("--").is_some_and(|(_, hash)| hash.len() == 8 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// Why a client starts no talk about an app.
@@ -171,7 +171,7 @@ pub struct Apps {
 }
 
 impl Apps {
-    /// A read: names cleaned, the repository's first, by name, at most `MAX_APPS`.
+    /// A read: names cleaned, the repository's first, by name, at most `MAX_APPS` of each.
     pub fn set(&mut self, on: bool, mut listed: Vec<App>) {
         listed.retain(|app| is_id(&app.id));
         for app in &mut listed {
@@ -181,7 +181,12 @@ impl Apps {
             }
         }
         listed.sort_by_key(|app| (app.about.repo.is_none(), app.name.to_lowercase(), app.id.clone()));
-        listed.truncate(MAX_APPS);
+        let mut seen = [0; 2];
+        listed.retain(|app| {
+            let seen = &mut seen[usize::from(app.about.repo.is_none())];
+            *seen += 1;
+            *seen <= MAX_APPS
+        });
         self.names.extend(listed.iter().map(|app| (app.id.clone(), app.name.clone())));
         (self.on, self.listed) = (on, listed);
     }
@@ -626,12 +631,21 @@ mod tests {
         };
         let set = |listed| Action::SetApplets { on: true, listed }.sent_by(Origin::System);
         let bench = repo_id("bench", "1a2b3c4d5e");
-        assert_eq!((bench.as_str(), repo_folder(&bench)), ("bench--1a2b3c4d", "bench"));
+        assert_eq!(bench, "bench--1a2b3c4d");
+        assert!(is_repo_id(&bench) && !is_repo_id("bench--of-mine") && is_id(&repo_id(&"a".repeat(59), "1a2b3c4d5e")));
         m.update(set(vec![app("bench", "Bench"), app("a", "A"), of(&bench, "Bench")]));
         let ids: Vec<&str> = m.applets.listed.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(ids, [bench.as_str(), "a", "bench"], "one of the same name hides neither");
         m.update(set(vec![app("a", "A")]));
         assert_eq!(m.applets.name(&bench), "Bench");
+        // As many as a repository may bring crowd out none of the user's, nor a new one.
+        let many = (0..=MAX_APPS).map(|n| of(&repo_id(&format!("b{n}"), "1a2b3c4d5e"), "Bench"));
+        m.update(set(many.chain([app("a", "A")]).collect()));
+        assert_eq!((m.applets.listed.len(), m.applets.listed[MAX_APPS].id.as_str()), (MAX_APPS + 1, "a"));
+        let start = Start::Words { words: "a tea timer".into() };
+        let mut effects = Vec::new();
+        m.applet_make(start.clone(), &mut effects);
+        assert_eq!(effects, [crate::Effect::AppletMake { start }]);
     }
 
     #[test]

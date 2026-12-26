@@ -9687,7 +9687,9 @@ impl Workspace {
             return viewer::open_refusal(path).is_none().then(|| std::path::PathBuf::from(path));
         }
         // Its flag off, an app closes.
-        if matches!(page, ottospace_core::model::web::Page::App { .. }) && !self.model.applets.on {
+        // So does one that is a link now.
+        if matches!(page, ottospace_core::model::web::Page::App { id } if !self.model.applets.on || self.applet_linked(id))
+        {
             return None;
         }
         if let Some(found) = self.page_paths.borrow().get(page) {

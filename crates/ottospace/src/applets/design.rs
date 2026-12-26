@@ -117,17 +117,14 @@ pub(super) struct Files {
 
 impl Files {
     pub(super) fn of(id: &str, place: &Place) -> Option<Self> {
-        let app = place.dir.clone();
-        let own = app.parent() == config::applets_dir().as_deref();
-        let repo = if own { app.clone() } else { config::applet_history(id)? };
+        let (app, repo) = (place.dir.clone(), place.versions.clone());
         Some(Self { app, repo, draft: config::applet_draft(id)?, hooks: Vec::new() })
     }
 
     /// Whether the draft has changes not kept. The files first: git is asked only if they differ, as they also do
     /// once a kept app is edited outside Design.
     pub(super) fn unkept(&self) -> bool {
-        let read = |dir: &Path| Self::read(dir).ok();
-        let differ = read(&self.draft).is_some_and(|draft| read(&self.app).is_some_and(|page| page != draft));
+        let differ = Self::read(&self.draft).is_ok_and(|draft| self.page().is_ok_and(|page| page != draft));
         differ && self.steps().is_ok_and(|steps| steps > 0)
     }
 
@@ -175,6 +172,14 @@ impl Files {
         String::from_utf8(bytes).map(String::into_bytes).map_err(|_| "its index.html is not UTF-8 text".into())
     }
 
+    /// The app's page as it is. A repository's only in its checkout: a branch may have made its folders links.
+    fn page(&self) -> Said<Vec<u8>> {
+        if self.repo != self.app && !ottospace_routines::itself(&self.app, 3) {
+            return Err("its folder is not in the repository now".into());
+        }
+        Self::read(&self.app)
+    }
+
     fn write(dir: &Path, bytes: &[u8]) -> Said<()> {
         config::write_private(dir, FILE, bytes).map_err(|why| format!("index.html was not written: {why}"))
     }
@@ -212,18 +217,19 @@ impl Files {
         }
     }
 
-    /// The draft ready to change: the app's repository made if it has none, what changed outside Design
-    /// committed first (the draft starts from the app as it runs), the draft of last time found.
+    /// The draft ready to change: the app's repository made if it has none, the draft of last time found.
+    /// With none, what changed outside Design is committed first: the draft starts from the app as it runs. One that
+    /// waits keeps the version it is on: it can be kept once the app is back at it (another branch, say).
     fn open(&mut self) -> Said<(Vec<u8>, Vec<u8>, usize)> {
-        let kept = Self::read(&self.app)?;
+        let kept = self.page()?;
         if !self.repo.join(".git").exists() {
             std::fs::create_dir_all(&self.repo).map_err(|why| format!("its versions have no folder: {why}"))?;
             self.run(child::git_read(&self.repo), &["init", "-q", "--template="], "")?;
         }
         self.hooks = ottospace_moves::git::programs(&self.repo, WITHIN)?;
         self.hooks.retain(|name| name.starts_with("hook."));
-        let head = self.at("HEAD^{commit}");
-        if !head.as_ref().is_some_and(|head| self.file_at(head).is_ok_and(|bytes| bytes == kept)) {
+        let (head, steps) = (self.at("HEAD^{commit}"), self.steps()?);
+        if steps == 0 && !head.as_ref().is_some_and(|head| self.file_at(head).is_ok_and(|bytes| bytes == kept)) {
             let about = crate::collect::read_plain(&self.app.join("app.json"), 1 << 20).unwrap_or_default();
             let mut files = vec![(FILE, &kept[..])];
             if head.is_none() {
@@ -233,7 +239,6 @@ impl Files {
             self.advance(&new, head.as_deref())?;
             self.follow(&new, head.as_deref(), &files.iter().map(|(name, _)| *name).collect::<Vec<_>>());
         }
-        let steps = self.steps()?;
         if steps == 0 {
             self.forget()?;
         }
@@ -282,7 +287,7 @@ impl Files {
         let changed = || "The app changed outside Design since: discard the draft, or put the app back".to_string();
         let head = self.at("HEAD^{commit}").ok_or("the app has no version yet")?;
         let was = self.file_at(&head)?;
-        if self.ask(&["merge-base", "--is-ancestor", &head, DRAFT], "").is_err() || Self::read(&self.app)? != was {
+        if self.ask(&["merge-base", "--is-ancestor", &head, DRAFT], "").is_err() || self.page()? != was {
             return Err(changed());
         }
         let log = ["log", "--reverse", "--no-show-signature", "--format=%s", DRAFT, &format!("^{head}")];
@@ -295,7 +300,7 @@ impl Files {
         let new = self.commit(Some(&head), &[(FILE, &bytes)], &words)?;
         // The branch first, which moves only from `head`; the file only if it is still as looked at.
         self.advance(&new, Some(&head))?;
-        let now = Self::read(&self.app).and_then(|now| if now == was { Ok(()) } else { Err(changed()) });
+        let now = self.page().and_then(|now| if now == was { Ok(()) } else { Err(changed()) });
         if let Err(why) = now.and_then(|()| Self::write(&self.app, &bytes)) {
             self.advance(&head, Some(&new))?;
             return Err(why);
@@ -794,28 +799,22 @@ mod tests {
     fn an_app_of_a_repository_is_kept_in_its_checkout_with_no_commit_there() {
         let (temp, mut files) = made("repo");
         (files.repo, files.draft) = (temp.0.join("history/app"), temp.0.join("drafts/app"));
-        let git = |args: &[&str]| {
-            child::run_with(
-                {
-                    let mut git = child::git_read(&temp.0);
-                    git.args(args);
-                    git
-                },
-                String::new(),
-                WITHIN,
-                1 << 16,
-            )
-            .unwrap()
-            .out
-        };
-        git(&["init", "-q", "--template="]);
+        files.run(child::git_read(&temp.0), &["init", "-q", "--template="], "").unwrap();
         assert_eq!(files.open().unwrap().2, 0);
         change(&files, "two", "Bigger");
         files.keep().unwrap();
         assert_eq!((app(&files).as_str(), files.open().unwrap().2), ("two", 0));
         assert_eq!(files.ask(&["log", "--format=%s"], "").unwrap(), "Bigger\nBefore Design");
         assert!(!files.app.join(".git").exists());
-        assert_eq!(git(&["rev-list", "--all", "--count"]).trim(), "0");
+        let commits = files.run(child::git_read(&temp.0), &["rev-list", "--all", "--count"], "").unwrap();
+        assert_eq!(commits.trim(), "0");
+        // On a branch where its folder is a link, nothing is read or written through it.
+        change(&files, "three", "Red");
+        let away = temp.0.join("away");
+        std::fs::rename(&files.app, &away).unwrap();
+        std::os::unix::fs::symlink(&away, &files.app).unwrap();
+        assert!(files.open().is_err() && files.keep().is_err());
+        assert_eq!(std::fs::read(away.join(FILE)).unwrap(), b"two");
     }
 
     #[test]
@@ -843,9 +842,15 @@ mod tests {
         std::fs::write(files.app.join(FILE), "mine").unwrap();
         assert!(files.keep().unwrap_err().contains("changed outside Design"));
         assert_eq!(app(&files), "mine");
-        // Opened again it is a version of the app; the draft is still not kept over it.
-        assert_eq!(files.open().unwrap().0, b"mine");
+        // Opened again the draft waits, still not kept over it, but once the app is back it can be.
+        assert_eq!(files.open().unwrap(), (b"mine".to_vec(), b"two".to_vec(), 1));
         assert!(files.keep().is_err());
+        std::fs::write(files.app.join(FILE), "one\r\n").unwrap();
+        files.open().unwrap();
+        files.keep().unwrap();
+        assert_eq!(app(&files), "two");
+        change(&files, "three", "Red");
+        std::fs::write(files.app.join(FILE), "mine").unwrap();
         files.forget().unwrap();
         assert_eq!(files.open().unwrap(), (b"mine".to_vec(), b"mine".to_vec(), 0));
 
