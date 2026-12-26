@@ -2613,7 +2613,7 @@ mod tests {
         let shell = start("s", None, "Bash", Station::Shell, "cargo", "cargo test");
         let read = start("b1", Some("b"), "Read", Station::Files, "src/y.rs", "src/y.rs");
         events(&mut m, vec![explore, shell, read]);
-        assert_eq!(place(&m).and_then(|p| p.3), own("cargo"));
+        assert_eq!(place(&m).and_then(|p| p.3), own("cargo test"));
         events(&mut m, vec![end("b1"), end("b"), end("s")]);
         // A file of no city's keeps the one before it to stand at.
         events(&mut m, vec![start("t", None, "Read", Station::Files, "/tmp/x", "/tmp/x")]);
