@@ -286,6 +286,14 @@ impl Files {
     }
 }
 
+/// Whether the app in `app` has changes in its `draft` not kept. The files first: git is asked only if they differ,
+/// as they also do once a kept app is edited outside Design.
+pub(super) fn unkept(app: PathBuf, draft: PathBuf) -> bool {
+    let read = |dir: &Path| Files::read(dir).ok();
+    let differ = read(&draft).is_some_and(|draft| read(&app).is_some_and(|page| page != draft));
+    differ && Files { app, draft, hooks: Vec::new() }.steps().is_ok_and(|steps| steps > 0)
+}
+
 /// The draft's builder: its process, whether its output ended, and whether it owes an answer.
 struct Builder {
     process: Lined,
@@ -745,6 +753,8 @@ mod tests {
         change(&files, "two", "Bigger");
         change(&files, "three", "Red\nand bold");
         assert_eq!(app(&files), "one\r\n", "the app is as it was");
+        let waits = |files: &Files| unkept(files.app.clone(), files.draft.clone());
+        assert!(waits(&files));
         // Opened again: the draft of last time.
         std::fs::write(files.draft.join(FILE), "half a cha").unwrap();
         assert_eq!(files.open().unwrap(), (b"one\r\n".to_vec(), b"three".to_vec(), 2));
@@ -757,6 +767,8 @@ mod tests {
         assert_eq!(files.ask(&["status", "--porcelain"], "").unwrap(), "");
         assert_eq!(files.ask(&["ls-tree", "--name-only", "HEAD"], "").unwrap(), "app.json\nindex.html");
         assert_eq!(files.open().unwrap(), (b"three".to_vec(), b"three".to_vec(), 0));
+        std::fs::write(files.app.join(FILE), "mine").unwrap();
+        assert!(!waits(&files), "edited outside Design, no change of a draft waits");
     }
 
     #[test]

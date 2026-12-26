@@ -2313,6 +2313,9 @@ ottospace quits). While you type or another app is being changed, the new one wa
 A file is one page: what it loads from beside it or from the web is left out, and its `localStorage` starts empty.
 Only you make an app, never a client. To remove one, delete its folder (and `~/.ottospace/app-data/<id>`, what it kept).
 
+A row's hover says where its file is, when it changed, its size, how much it keeps and whether a draft waits. Its ⋯, **Discuss**,
+starts a task in the app's folder to talk about it, its agent told what the app is (yours alone, never a client's).
+
 **Design** changes an app in its own pane. Comment in the top bar, then a click on the app (yours alone, never a
 client's), opens a line at the pane's foot, about the part you clicked: say what to change, ↵, and the draft shows
 there a few seconds later, what you had scrolled, typed and opened as it was. The next change can be sent meanwhile: it waits its turn.

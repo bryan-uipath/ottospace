@@ -6,15 +6,18 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
+use gpui::{AnyView, Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*, px};
 use ottospace_core::applets::{self, App, Ask, Call, MAX_STORE, Refused, Start, Store};
+use ottospace_core::calendar::fetch::size;
 use ottospace_core::features::Feature;
+use ottospace_core::list::ListRow;
 use ottospace_core::marks::MarkInput;
 use ottospace_core::model::web::Page;
+use ottospace_core::row_menu::MenuOf;
 use ottospace_core::{Action, Kind, Origin, PaneId, Section, projects, theme};
 
 use crate::look::rgb;
-use crate::{Mark, Tooltip, Workspace, config, cut_text, now_ms, rect, row_meta, sidebar_row, web, well};
+use crate::{Mark, Tooltip, Workspace, config, cut_text, now_ms, progress, rect, row_meta, sidebar_row, web, well};
 
 mod design;
 
@@ -45,7 +48,9 @@ impl Reader {
                 while let Ok(newer) = inbox.try_recv() {
                     dir = newer;
                 }
-                if done.send(ottospace_routines::applets::read(&dir)).is_err() {
+                let mut read = ottospace_routines::applets::read(&dir);
+                read.iter_mut().for_each(|app| about(&dir, app));
+                if done.send(read).is_err() {
                     return;
                 }
                 ottospace_mac::wake::post();
@@ -73,6 +78,42 @@ impl Reader {
             ready: BTreeSet::new(),
             designs: design::Designs::new(),
         }
+    }
+}
+
+/// The rest of what `app`'s hover says: what it keeps, and whether a draft waits.
+fn about(apps: &Path, app: &mut App) {
+    let data = config::applet_data(&app.id).and_then(|dir| dir.join(STORE).symlink_metadata().ok());
+    app.about.data = data.map_or(0, |meta| meta.len());
+    app.about.draft = config::applet_draft(&app.id).is_some_and(|draft| design::unkept(apps.join(&app.id), draft));
+}
+
+/// Discuss on app `id`'s row: where its files are.
+pub(crate) fn discuss(id: &str) -> Option<Action> {
+    let text = |path: PathBuf| path.to_str().map(str::to_string);
+    let dir = config::applets_dir()?.join(id);
+    let (page, data) = (text(dir.join("index.html"))?, text(config::applet_data(id)?.join(STORE))?);
+    Some(Action::AppletDiscuss { id: id.into(), dir: text(dir)?, page, data })
+}
+
+/// An app's hover: its file, when it changed, how big it is, what it keeps, a draft not kept.
+struct Card(App);
+
+impl Render for Card {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let Self(app) = self;
+        let about = &app.about;
+        let file = config::applets_dir().unwrap_or_default().join(&app.id).join("index.html");
+        let file = crate::routines::short(&file.to_string_lossy(), &std::env::var("HOME").unwrap_or_default());
+        let (color, state) = match (&app.why, about.draft) {
+            (Some(why), _) => (theme::ERROR, format!("Can't open: {why}")),
+            (None, true) => (theme::WARNING, "A draft you have not kept".into()),
+            (None, false) => (theme::BORDER_STRONG, "App".into()),
+        };
+        progress::frame_with(app.name.clone(), Some(file), color, state)
+            .children(about.changed.map(|at| progress::fact("Changed", ottospace_core::activity::ago(at, now_ms()))))
+            .children((about.page > 0).then(|| progress::fact("Size", size(about.page))))
+            .child(progress::fact("Keeps", if about.data > 0 { size(about.data) } else { "nothing yet".into() }))
     }
 }
 
@@ -157,7 +198,7 @@ fn make(apps: &Path, start: &Start, taken: impl Fn(&str) -> bool) -> Result<App,
             let _ = std::fs::remove_dir_all(&dir);
             return Err(failed(why));
         }
-        return Ok(App { id, name, why: None });
+        return Ok(App { id, name, why: None, about: Default::default() });
     }
     Err("there are too many of that name".into())
 }
@@ -289,7 +330,7 @@ impl Workspace {
         file.is_file().then_some(file)
     }
 
-    /// The Apps section: a row each in a well, a broken one saying why in its hover.
+    /// The Apps section: a row each in a well, its hover its file and state (a broken one's, why), Discuss in its ⋯.
     pub(crate) fn render_applets_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let apps = &self.model.applets.listed;
         let empty = apps.is_empty().then(|| {
@@ -300,14 +341,26 @@ impl Workspace {
             self.virtual_row(Some(at), Some(Mark::Applet(at)), crate::ROW, cx, move |this, cx| {
                 let app = &this.model.applets.listed[at];
                 let name = cut_text(app.name.clone()).flex_1();
-                let tip = app.why.as_ref().map(|why| format!("Can't open: {why}"));
+                let app_of = app.clone();
+                // ⋯ on hover (always while sneak labels, or its menu open): Discuss.
+                let menu = MenuOf::Row(ListRow::Applet(app.id.clone()));
+                let menu_open = this.model.row_menu_of() == Some(&menu);
+                let dots = this.row_dots(("applet-menu", at), format!("applet-menu:{at}"), menu, cx);
+                let dots = crate::words::words("applet-row", this.model.sneak.is_some() || menu_open)
+                    .right_0()
+                    .top_0()
+                    .bottom_0()
+                    .items_center()
+                    .px_1()
+                    .child(dots);
                 let page = Page::App { id: app.id.clone() };
                 sidebar_row(("applet", at), this.model.list == Some(at))
+                    .group("applet-row")
                     .child(if app.why.is_some() { name.text_color(rgb(theme::ERROR)) } else { name })
                     .children(app.why.as_ref().map(|_| row_meta("can't open")))
-                    .when_some(tip, |row, tip| {
-                        row.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
-                    })
+                    .child(dots)
+                    // None while its menu is open: it would cover the menu.
+                    .when(!menu_open, |row| row.tooltip(move |_, cx| AnyView::from(cx.new(|_| Card(app_of.clone())))))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.dispatch(Action::PageOpen { page: page.clone() }, this.input, window, cx);
                     }))
@@ -386,12 +439,18 @@ mod tests {
         let apps = temp.0.join("apps");
         let make = |start: &Start| make(&apps, start, |id| id == "tea-timer-2");
         let words = Start::Words { words: "a tea timer".into() };
-        assert_eq!(make(&words).unwrap(), App { id: "tea-timer".into(), name: "a tea timer".into(), why: None });
+        assert_eq!(
+            make(&words).unwrap(),
+            App { id: "tea-timer".into(), name: "a tea timer".into(), why: None, about: Default::default() }
+        );
         assert_eq!(make(&words).unwrap().id, "tea-timer-3", "one is there, the next one's data is another's");
         let file = temp.0.join("My wheel.html");
         std::fs::write(&file, "<p>hi").unwrap();
         let bring = |file: &Path| make(&Start::File { path: file.to_str().unwrap().into() });
-        assert_eq!(bring(&file).unwrap(), App { id: "my-wheel".into(), name: "My wheel".into(), why: None });
+        assert_eq!(
+            bring(&file).unwrap(),
+            App { id: "my-wheel".into(), name: "My wheel".into(), why: None, about: Default::default() }
+        );
         assert_eq!(std::fs::read_to_string(apps.join("my-wheel/index.html")).unwrap(), "<p>hi");
         let listed = ottospace_routines::applets::read(&apps);
         let names: Vec<_> = listed.iter().map(|app| (app.name.as_str(), app.why.is_none())).collect();
