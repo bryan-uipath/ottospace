@@ -179,7 +179,6 @@ pub(crate) struct SideRail {
     code_list: UniformListScrollHandle,
     diff: review::Diff,
     counts: places::Counts,
-    places_bars: Bars,
     /// Some of them are still to be read.
     icons_due: bool,
     /// The box's panel has the keyboard, taken from this app (its pid; none: ottospace's).

@@ -267,8 +267,11 @@ impl Workspace {
 
     /// Test runs: what is read there.
     pub(crate) fn rail_review_state(&self) -> Option<serde_json::Value> {
+        if !test_run() {
+            return None;
+        }
         let (page, places) = (self.model.rail_page(), self.model.rail_places());
-        if !test_run() || page.is_none() && places.is_none() {
+        if page.is_none() && places.is_none() {
             return None;
         }
         let places = places.map(|places| {
@@ -426,7 +429,7 @@ impl Workspace {
         ];
         let city = (page == Page::Files { map: false })
             .then(|| dialog::segments([option("city-show", "City", false, Step::City { on: true })], false));
-        let open = self.model.rail_places().is_some();
+        let open = self.model.rail_places_shown();
         let name = div().id("side-rail-places").min_w_0().h(px(24.)).px_1p5().ml(px(-6.)).rounded(px(6.));
         let name = name.flex().items_center().gap_1().cursor_pointer().hover(|s| s.bg(rgb(theme::BORDER)));
         let name = name

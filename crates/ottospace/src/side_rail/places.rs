@@ -13,7 +13,6 @@ use ottospace_core::{Action, Origin, theme};
 
 use super::review::counts;
 use crate::look::rgb;
-use crate::scrollbar::Fade;
 use crate::{Workspace, cut_text};
 
 const ROW: f32 = 30.;
@@ -25,29 +24,34 @@ const AT_ONCE: usize = 3;
 pub(super) struct Counts {
     asked: u64,
     read: Option<Receiver<(String, Option<Lines>)>>,
+    /// Held by each thread: an ask waits for the last one's to end.
+    busy: Arc<()>,
 }
 
 /// Each checkout's change, one by one as it is read; no more once the ear is dropped.
-fn count(places: Vec<(String, Vec<String>)>, roots: Vec<String>) -> Receiver<(String, Option<Lines>)> {
+fn count(places: Vec<(String, Vec<String>)>, roots: Vec<String>, busy: &Arc<()>) -> Receiver<(String, Option<Lines>)> {
     let (send, read) = channel();
     let (left, roots) = (Arc::new(Mutex::new(places.into_iter())), Arc::new(roots));
     for _ in 0..AT_ONCE {
-        let (left, roots, send) = (left.clone(), roots.clone(), send.clone());
+        let (left, roots, send, busy) = (left.clone(), roots.clone(), send.clone(), busy.clone());
         std::thread::spawn(move || {
             loop {
                 let next = left.lock().ok().and_then(|mut left| left.next());
-                let Some((path, bases)) = next else { return };
-                let files = crate::review_pane::read(&path, &bases, None, &roots).1;
+                let Some((path, bases)) = next else { break };
+                let (_, files, cut) = crate::review_pane::read(&path, &bases, None, &roots);
                 let lines = files.map(|files| Lines {
                     files: files.len(),
                     added: files.iter().fold(0, |sum, file| sum.saturating_add(file.added)),
                     removed: files.iter().fold(0, |sum, file| sum.saturating_add(file.removed)),
+                    cut,
                 });
                 if send.send((path, lines)).is_err() {
-                    return;
+                    break;
                 }
                 ottospace_mac::wake::post();
             }
+            drop(busy);
+            ottospace_mac::wake::post();
         });
     }
     read
@@ -57,9 +61,14 @@ impl Workspace {
     /// Each tick: the changes asked for counted, and what was counted since, to the core.
     pub(super) fn rail_places_tick(&mut self, window: &Window, cx: &mut Context<Self>) {
         let ask = self.model.rail_places_ask();
-        if self.side_rail.counts.asked != ask {
-            let read = count(self.model.rail_places_asked().1, self.model.checkout_roots());
-            self.side_rail.counts = Counts { asked: ask, read: Some(read) };
+        let counts = &mut self.side_rail.counts;
+        if counts.asked != ask {
+            // Not heard any more, those at it stop at their next.
+            counts.read = None;
+            if Arc::strong_count(&counts.busy) == 1 {
+                counts.asked = ask;
+                counts.read = Some(count(self.model.rail_places_asked(), self.model.checkout_roots(), &counts.busy));
+            }
         }
         let new: Vec<_> = self.side_rail.counts.read.iter().flat_map(Receiver::try_iter).collect();
         for (path, lines) in new {
@@ -96,24 +105,22 @@ impl Workspace {
                     Part::Agents => "Agents",
                     Part::Changes => "Changes",
                     Part::Repos => "Repositories",
-                    Part::Rest => "Worktrees with no changes",
+                    Part::Rest => "Worktrees with nothing committed",
+                    Part::New => "Just added",
                 };
                 let head = div().flex_none().h(px(28.)).px_3().pt_2().text_size(px(11.));
                 rows.push(head.text_color(rgb(theme::MUTED)).child(says).into_any_element());
             }
             rows.push(self.rail_place(at, place, cx).into_any_element());
         }
-        self.side_rail.places_bars.begin();
         let list = div().id("side-rail-places-list").size_full().overflow_y_scroll().pb_2().children(rows);
-        let list = self.side_rail.places_bars.rounded("side-rail-places-list", list, Fade::to(over));
+        let list = self.side_rail.code_bars.area("side-rail-places-list", list, over);
         Some(div().size_full().flex().flex_col().child(list).into_any_element())
     }
 
     fn rail_place(&self, at: usize, place: &Place, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        // No commit's pulse: a moment none is at.
-        let dot = self.activity_dot(self.model.checkout_dot(&place.path, 0));
         let muted = |says: &'static str| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(says);
-        let state = match place.activity {
+        let state = match place.dot.activity {
             Activity::NeedsYou => Some(muted("needs you")),
             Activity::Working => Some(muted("working")),
             Activity::Idle => None,
@@ -121,7 +128,8 @@ impl Workspace {
         let changed = place.lines.filter(|lines| lines.files > 0).map(|lines| counts(lines.added, lines.removed));
         let path = place.path.clone();
         div()
-            .id(("side-rail-place", at))
+            // By its path: a row that goes leaves no press on the next.
+            .id(gpui::SharedString::from(format!("side-rail-place:{}", place.path)))
             .flex_none()
             .h(px(ROW))
             .px_3()
@@ -133,13 +141,14 @@ impl Workspace {
             .when(place.shown, |row| row.bg(rgb(theme::SELECTED)))
             .hover(|s| s.bg(rgb(theme::BORDER)))
             .children(self.rail_mark(format!("place-{at}")))
-            .child(dot)
+            .child(self.activity_dot(place.dot))
             .child(cut_text(place.name.clone()))
             .children(place.repo.clone().map(|repo| cut_text(repo).text_xs().text_color(rgb(theme::MUTED))))
             .child(div().flex_1())
             .children(place.own.then(|| muted("this workspace")))
             .children(state)
             .children(changed)
+            .children(place.lines.is_some_and(|lines| lines.cut).then(|| muted("or more")))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.rail_step(Step::Show { path: path.clone() }, window, cx);
             }))

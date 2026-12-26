@@ -232,8 +232,8 @@ A workspace with no checkout (Home, a routine's report) keeps the last one's cit
 name; a repository's routine shows that repository.
 
 The name opens a list of worktrees and repositories (`rail_places`), by itself where there is nothing to keep: those an agent
-works in or needs you in, those with changes (+/− from their base), the other repositories, then worktrees with none. Its order
-is set as it opens: no row moves under the pointer. A pick changes the second display alone; it gives way to the next workspace
+works in or needs you in, those with changes (+/− from their base), the other repositories, then worktrees with nothing
+committed. Its order is set as it opens; one listed later goes last. A pick changes the second display alone; it gives way to the next workspace
 with a checkout of its own, unless pinned.
 
 Next, each a pull request, in this order:

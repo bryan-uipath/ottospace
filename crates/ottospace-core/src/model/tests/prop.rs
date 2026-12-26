@@ -3453,7 +3453,8 @@ const MAKERS: &[Make] = &[
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
         Action::SideRail(match g.rng.below(26) {
             24 => {
-                let lines = crate::model::rail_places::Lines { files: g.rng.below(3), added: 4, removed: 1 };
+                let lines =
+                    crate::model::rail_places::Lines { files: g.rng.below(3), added: 4, removed: 1, cut: g.rng.coin() };
                 Act::Counted { path: g.checkout(), lines: (!g.rng.one_in(4)).then_some(lines) }
             }
             25 => {

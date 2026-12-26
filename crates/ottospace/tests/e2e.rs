@@ -24432,7 +24432,7 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     let row = otto.wait_for("both repositories, app's change counted", |o| {
         let review = o.call(json!({"cmd": "state"}))["rail_review"].clone();
         let row = at(&review, &app).filter(|_| at(&review, &web).is_some())?;
-        (review["places"][row]["lines"] == json!({"files": 1, "added": 40, "removed": 40})).then_some(row)
+        (review["places"][row]["lines"] == json!({"files": 1, "added": 40, "removed": 40, "cut": false})).then_some(row)
     });
     let home_panes = panes(&otto);
     press(&format!("side-rail:place-{row}"));

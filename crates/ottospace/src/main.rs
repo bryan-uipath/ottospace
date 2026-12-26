@@ -5836,7 +5836,8 @@ impl Workspace {
         let tasks = self.model.sidebar() == Some(Section::Tasks) || self.model.shows_session();
         let city = self.model.empty_places().into_iter().any(|at| self.model.city_at(at).is_some())
             || self.model.behind_tab().is_some();
-        let open = tasks || self.model.sidebar() == Some(Section::Repos) || city;
+        // And the side rail's list of checkouts, its agents first.
+        let open = tasks || self.model.sidebar() == Some(Section::Repos) || city || self.model.rail_places_shown();
         // The agent CLIs our panes run, by their processes alone: a city's agents, no setting
         // needed. Read only while a city is on show; told only when they change.
         let due = self.pane_agents_read.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
