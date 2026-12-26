@@ -11,5 +11,9 @@ case "$*" in *signed-in*)
   echo "github:out"
   exit ;;
 esac
+case "$*" in *"gh auth login"*)
+  echo "! First copy your one-time code: 1A2B-3C4D"
+  exec sleep 60 ;;
+esac
 echo "ssh: connect to host atlas: Operation timed out" >&2
 exit 1

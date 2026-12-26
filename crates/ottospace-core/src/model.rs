@@ -1770,6 +1770,16 @@ pub enum Action {
         claude: Option<bool>,
         github: Option<crate::hosts::Gh>,
     },
+    /// The code GitHub asks for, as the open sign-in's terminal says it; `None`: it says it failed. The
+    /// shell's alone.
+    HostSignCode {
+        pane: PaneId,
+        code: Option<String>,
+    },
+    /// The open GitHub sign-in's code copied again (`copy`), or its page opened again. The user's alone.
+    HostSignHelp {
+        copy: bool,
+    },
     /// How a making or a deletion ended. The shell's alone.
     HostDone {
         ask: crate::hosts::Ask,
@@ -4079,7 +4089,7 @@ pub enum Action {
         from: [f64; 2],
         to: [f64; 2],
     },
-    /// The user's click: the block outlined goes into the new-task box.
+    /// The user's click: the block outlined goes into the new-task box, or on an app of theirs opens its Design.
     CommentTake,
     /// Esc: the mode ends, nothing taken.
     CommentEnd,
@@ -4794,9 +4804,11 @@ impl Action {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostSignHelp { .. }
             | Action::HostDo { .. }
             | Action::HostDone { .. }
             | Action::HostSigned { .. }
+            | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
@@ -5180,8 +5192,10 @@ impl Action {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostSignHelp { .. }
             | Action::HostDo { .. }
             | Action::HostSigned { .. }
+            | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
@@ -8749,6 +8763,12 @@ impl Model {
             {
                 Some(listen::SOURCE_ON)
             }
+            // Nor closes a sign-in the user is in the middle of, or moves it.
+            Action::Close { .. } | Action::CloseTab { .. } | Action::MovePane { .. } | Action::DropPane { .. }
+                if origin != Origin::User && origin != Origin::System && self.takes_sign_in(action) =>
+            {
+                Some(crate::hosts::SIGN_IN_USERS)
+            }
             // A slot is the user's: no client's request, key, click or label makes, fills or
             // clears one, and only the shell says what a look found.
             Action::SlotMake { .. }
@@ -10802,8 +10822,20 @@ impl Model {
             Action::RowSnooze { id, until } => self.row_move(id, Moved::Snoozed, |tasks| tasks.snooze(id, until)),
             Action::RowHold { id } => self.row_move(id, Moved::Held, |tasks| tasks.hold(id)),
             Action::RowDismiss { id } => {
-                // A done task's row says Clear, and so does its notice.
-                let moved = if self.done_row(id) { Moved::Cleared } else { Moved::Dismissed };
+                // A done task's row says Clear, one never started Cancel, and so does its notice.
+                let moved = match () {
+                    _ if self.done_row(id) => Moved::Cleared,
+                    _ if self.cancels(id) => Moved::Cancelled,
+                    _ => Moved::Dismissed,
+                };
+                // Its Undo is a line in Tasks: with that closed, or under zen, a toast says where.
+                if self.by_user
+                    && moved == Moved::Cancelled
+                    && (self.zen.is_some() || self.sidebar() != Some(Section::Tasks))
+                    && let Some(task) = self.tasks.live(id)
+                {
+                    effects.push(Effect::Told { text: format!("Cancelled, U in Tasks undoes it: {}", task.title) });
+                }
                 self.dismiss(id, Some(moved), effects)
             }
             Action::Tick { now } => {
@@ -13273,9 +13305,11 @@ impl Model {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostSignHelp { .. }
             | Action::HostDo { .. }
             | Action::HostDone { .. }
             | Action::HostSigned { .. }
+            | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
@@ -19489,9 +19523,11 @@ mod tests {
         Action::HostAsk { .. },
         Action::HostSignIn { .. },
         Action::HostClone { .. },
+        Action::HostSignHelp { .. },
         Action::HostDo { .. },
         Action::HostDone { .. },
         Action::HostSigned { .. },
+        Action::HostSignCode { .. },
         Action::HostCloned { .. },
         Action::HostOffers { .. },
         Action::HostStepped { .. },
@@ -20286,6 +20322,8 @@ mod tests {
             Action::HostCloned { host: host.clone(), result: Err(text()) },
             Action::HostOffers { remotes: Vec::new() },
             Action::HostSigned { host: host.clone(), ask: 1, claude: Some(true), github: None },
+            Action::HostSignCode { pane: 1, code: Some(text()) },
+            Action::HostSignHelp { copy: true },
             Action::HostDone { ask: crate::hosts::Ask::Create("p".into()), result: Err(text()) },
             Action::HostStepped { host, step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
             Action::WorkersRestore { workers: vec![sample_worker()], jobs: Vec::new() },
@@ -21460,6 +21498,7 @@ mod tests {
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
                     | Action::HostClone { .. }
+                    | Action::HostSignHelp { .. }
                     | Action::HostDo { .. }
                         if origin != Origin::User =>
                     {
@@ -21469,6 +21508,7 @@ mod tests {
                     | Action::HostsSaid { .. }
                     | Action::HostDone { .. }
                     | Action::HostSigned { .. }
+                    | Action::HostSignCode { .. }
                     | Action::HostCloned { .. }
                     | Action::HostOffers { .. }
                     | Action::HostStepped { .. }
@@ -32879,6 +32919,7 @@ mod tests {
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
                     | Action::HostClone { .. }
+                    | Action::HostSignHelp { .. }
                     | Action::HostDo { .. }
                         if origin != Origin::User =>
                     {
@@ -32888,6 +32929,7 @@ mod tests {
                     | Action::HostsSaid { .. }
                     | Action::HostDone { .. }
                     | Action::HostSigned { .. }
+                    | Action::HostSignCode { .. }
                     | Action::HostCloned { .. }
                     | Action::HostOffers { .. }
                     | Action::HostStepped { .. }

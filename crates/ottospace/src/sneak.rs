@@ -452,6 +452,7 @@ impl Workspace {
                     _ => Action::HostDo { ask: Ask::Create(provider) },
                 })
             }
+            ("host-code" | "host-page", _) => Some(Action::HostSignHelp { copy: kind == "host-code" }),
             ("host-cancel" | "host-keep" | "machine-keep", _) => Some(Action::HostAsk { ask: None }),
             ("host-ask" | "host-connect" | "host-delete" | "host-sign-in" | "host-clone" | "host-access", _) => {
                 let host = number.and_then(|at| self.model.host_rows().into_iter().nth(at as usize));

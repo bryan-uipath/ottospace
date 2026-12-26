@@ -2080,6 +2080,45 @@ fn a_task_is_renamed_in_its_row_from_its_right_click() {
     assert_eq!(menu(&otto)["items"][1]["label"], "✓ P1 · urgent");
 }
 
+/// A task filed for later is cancelled from its header, and from its row's right click; Undo brings it back.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_waiting_task_is_cancelled_from_its_header_and_its_right_click() {
+    let otto = Otto::launch("task-cancel");
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "a made-up task for later"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let dismissed = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][0]["dismissed"] == true;
+    // The list closes as its task opens, or comes back open by Undo.
+    let list = |o: &Otto| {
+        if o.call(json!({"cmd": "state"}))["state"]["sidebar"] != "tasks" {
+            o.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        }
+    };
+    let undo = |o: &Otto| {
+        list(o);
+        assert_eq!(o.drawn()["tasks_bar"]["undo"], "Cancelled");
+        o.user_click(at(o.control("task-undo"), 0.5, 0.5));
+        assert!(!dismissed(o));
+    };
+    otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+    let cancel = otto.wait_for("the header's Cancel", |o| o.control_opt("talk:talk-cancel"));
+    otto.user_click(at(cancel, 0.5, 0.5));
+    otto.wait_for("the task gone", |o| dismissed(o).then_some(()));
+    undo(&otto);
+    list(&otto);
+    let p = at(otto.control("task:1"), 0.5, 0.3);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    let menu = otto.drawn()["row_menu"].clone();
+    let item = menu["items"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(item["item"], "cancel_task", "{menu}");
+    otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
+    assert!(dismissed(&otto));
+    undo(&otto);
+}
+
 /// Task 649: its conversation open and typed in, as a click on its row leaves it, Rename did nothing.
 /// The name is typed in the row, and ↵ gives the conversation the keyboard back.
 #[test]
@@ -38260,10 +38299,25 @@ done
     otto.wait_for("Design closed", |o| design(o).is_null().then_some(()));
     assert_eq!(commits().len(), 2, "nothing more kept");
 
-    // The top bar's 💬, as on any window: the new-task box's pill, the app's file and the part in its brief.
+    // The top bar's 💬, as on any window: on an app it is Design, about the part.
     otto.user_click(at(otto.control("top:comment"), 0.5, 0.5));
     input(json!({"at": button}));
     outlined("the button in the page, Design off", "AXTextField");
+    assert_eq!(input(json!({"click": "left"}))["mode"], "mark");
+    settled("Design again, its draft as it was", 1);
+    assert_eq!(design(&otto)["about"], true);
+    otto.user_key("escape");
+    otto.wait_for("Design closed again", |o| design(o).is_null().then_some(()));
+
+    // Begun by the new-task box's own 💬, it stays that task's: the app's file and the part in its brief.
+    otto.user_key("cmd-n");
+    let box_comment = otto.wait_for("the box's 💬", |o| {
+        o.call(json!({"cmd": "state"}))["compose_rects"].get("compose-comment").filter(|r| !r.is_null()).cloned()
+    });
+    otto.user_click(at(rect(&box_comment), 0.5, 0.5));
+    otto.wait_for("comment mode", |o| (!o.call(json!({"cmd": "state"}))["state"]["comment"].is_null()).then_some(()));
+    input(json!({"at": button}));
+    outlined("the button in the page, the box open", "AXTextField");
     assert_eq!(input(json!({"click": "left"}))["mode"], "compose");
     otto.user_key("f i x");
     otto.user_key("enter");
@@ -38650,7 +38704,8 @@ esac
     script(
         "bin/gh",
         r#"case "$2" in
-login) echo "$*" > "$D/gh-login"; echo "Enter the code, then press return"; read -r _; touch "$D/gh-in"; exit ;;
+login) echo "$GH_PROMPT_DISABLED $*" > "$D/gh-login"; echo "! First copy your one-time code: 1A2B-3C4D"; read -r _; touch "$D/gh-in"; exit ;;
+setup-git) touch "$D/gh-git"; exit ;;
 token) [ -f "$D/gh-in" ]; exit ;;
 esac
 echo "$1 $2 $3" >> "$D/gh"
@@ -38741,19 +38796,39 @@ echo $! > "$D/run"
         otto.user_click(at(button, 0.5, 0.5));
     };
     // Claude's, then its gh's: the terminal takes the keyboard, and the sidebar goes with it.
-    for (says, is) in [("Open the link", "signed_in"), ("Enter the code", "github")] {
+    for is in ["signed_in", "github"] {
         press("host-sign-in:0");
+        // The user's alone: its words are in no client's state, nor is a code it says.
         let pane = otto.wait_for("the sign-in", |o| {
             let state = o.drawn();
-            let said = |t: &Value| t["lines"].to_string().contains(says);
-            state["terminals"].as_object()?.iter().find(|(_, t)| said(t))?.0.parse::<u64>().ok()
+            let open = |t: &Value| t["withheld"] == true && t["lines"] == json!([]);
+            state["terminals"].as_object()?.iter().find(|(_, t)| open(t))?.0.parse::<u64>().ok()
         });
-        otto.call(json!({"cmd": "type", "pane": pane, "text": "\r"}));
+        let read = otto.raw(&json!({"cmd": "capture", "pane": pane}).to_string());
+        assert!(read.to_string().contains("a sign-in: the user's alone"), "{read}");
+        // GitHub's: its page opened on this Mac, once, the code in no state.
+        if is == "github" {
+            let state = otto.wait_for("the page", |o| Some(o.drawn()).filter(|s| s["counts"]["link_opens"] == 1));
+            assert_eq!((&state["machines"]["hosts"]["signing"], &state["copied"]), (&json!(true), &json!("1A2B-3C4D")));
+            // The test's own clipboard apart.
+            let mut state = state;
+            state["copied"].take();
+            assert!(!state.to_string().contains("1A2B-3C4D"), "the code is in no state");
+            otto.raw(&json!({"cmd": "close", "pane": pane}).to_string());
+            assert_eq!(count(&otto), terminals.map(|n| n + 1), "no client closes it");
+        } else {
+            // Its prompt is up before the return.
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let typed = otto.raw(&json!({"cmd": "type", "pane": pane, "text": "\r"}).to_string());
+        assert!(typed.to_string().contains("a sign-in: the user's alone"), "{typed}");
+        otto.user_key("enter");
         otto.wait_for("signed in", |o| (row(o)[is] == true).then_some(()));
         otto.wait_for("its terminal closed", |o| (count(o) == terminals).then_some(()));
     }
     let login = std::fs::read_to_string(vm.0.join("gh-login")).unwrap();
-    assert_eq!(login, "auth login --hostname github.com --git-protocol https --web\n");
+    assert!(vm.0.join("gh-git").exists(), "git there uses it");
+    assert_eq!(login, "1 auth login --hostname github.com --git-protocol https --web\n");
     machines();
     assert_eq!(otto.control_opt("host-sign-in:0"), None);
     // A repository cloned there: named by the user, shared at once.
