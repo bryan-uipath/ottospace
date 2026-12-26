@@ -118,7 +118,7 @@ impl Group {
 pub struct Project {
     /// Its folder, or the `.md` file that is the project: what names it.
     pub path: String,
-    /// The note's first heading, else the name (`title_of`). The user's: never in the state.
+    /// Its heading (a folder's: `titles_folder`), else its name (`title_of`). The user's: never in the state.
     pub title: String,
     /// The note (`note_of`), if it has one.
     pub note: Option<String>,
@@ -839,10 +839,9 @@ pub fn titles_folder(note: &str) -> bool {
 }
 
 /// A project's title: its note's first heading (`# Title`, any level; not in front matter or a
-/// code block), else its name without `.md`. e.g. `checkout-redesign.md` → `checkout-redesign`.
+/// code block), else `name`: a folder's, or a file's without `.md`.
 pub fn title_of(note: Option<&str>, name: &str) -> String {
     let heading = note.and_then(first_heading).filter(|title| !title.is_empty());
-    let name = md_stem(name).unwrap_or(name);
     let title = heading.unwrap_or_else(|| name.to_string());
     let title: String = title.chars().filter(|c| !c.is_control()).collect();
     crate::ax::truncate(title.trim(), MAX_TITLE)
@@ -1092,14 +1091,15 @@ mod tests {
         let front = "---\ntitle: no\n# not this\n---\n# Launch docs\n";
         assert_eq!(title_of(Some(front), "x"), "Launch docs");
         assert_eq!(title_of(Some("```\n# a comment\n```\n#hashtag\n# Real"), "x"), "Real");
-        assert_eq!(title_of(Some("no heading"), "hiring-loop.md"), "hiring-loop");
+        assert_eq!(title_of(Some("no heading"), "hiring-loop"), "hiring-loop");
         assert_eq!(title_of(Some("#   \n"), "spike"), "spike");
         assert_eq!(title_of(None, "rate-limiter"), "rate-limiter");
         assert_eq!(title_of(Some("# a\u{7}b"), "x"), "ab");
         assert_eq!(title_of(Some("# Learn C#"), "x"), "Learn C#");
         assert_eq!(title_of(Some("# Learn C# ##"), "x"), "Learn C#");
         assert_eq!(title_of(Some("````\n```\n# Example\n````\n# Release"), "x"), "Release");
-        assert_eq!(title_of(None, "Plan.Md"), "Plan");
+        assert_eq!(title_of(None, "design.md"), "design.md", "a folder's");
+        assert_eq!(md_stem("Plan.Md"), Some("Plan"));
         assert_eq!(md_stem("é.md"), Some("é"));
         assert_eq!(md_stem("md"), None);
         assert!(title_of(Some(&format!("# {}", "w".repeat(500))), "x").chars().count() <= MAX_TITLE + 1);
