@@ -21155,6 +21155,14 @@ fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
             if taken["error"] != "that letter is taken" || bobs["key"] != "b" {
                 wrong.push(format!("the letter: {} {}, bob's now {}", taken["ok"], taken["error"], bobs["key"]));
             }
+            // Nor that his terminal is filmed.
+            assert_eq!(by(&bob, json!({"cmd": "pane_record_start", "pane": terminal}))["ok"], true);
+            let films = |state: Value| !state["state"]["recordings"][terminal.to_string()].is_null();
+            assert!(films(otto.call(json!({"cmd": "state"}))));
+            if films(by(&alice, json!({"cmd": "state"}))) {
+                wrong.push("his recording".into());
+            }
+            by(&bob, json!({"cmd": "pane_record_stop", "pane": terminal}));
             // Another's empty pane, focused, is not filled; its file is not covered; its place is not told.
             let empty = new(json!({"cmd": "split", "axis": "right", "kind": "empty"}));
             otto.call(json!({"cmd": "focus", "pane": empty}));
@@ -36426,6 +36434,41 @@ fn a_project_dragged_up_stays_placed_and_a_click_unfolds_it_to_its_note_and_task
     let _ = std::fs::remove_dir_all(&notes);
 }
 
+/// A project's front matter orders it and gives it links, its first rows: the user's click opens one, a client's none.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_projects_front_matter_orders_it_and_its_links_open() {
+    let notes = support::temp(&format!("ottospace-e2e-notes-front-{}", std::process::id()));
+    for folder in ["projects/plain", "projects/first", "resources", "areas"] {
+        std::fs::create_dir_all(notes.join(folder)).unwrap();
+    }
+    std::fs::write(notes.join("resources/spec.md"), "# Spec\n").unwrap();
+    let front = "---\nicon: 🛰️\npriority: 1\ndue: 2020-01-02\nlinks:\n  - ../../resources/spec.md\n  - ~/not-there-at-all\n---\n";
+    std::fs::write(notes.join("projects/first/README.md"), format!("{front}# First\n")).unwrap();
+    // The most recent, and no priority: second.
+    std::fs::write(notes.join("projects/plain/README.md"), "# Plain\n").unwrap();
+    let settings = json!({"notes_dir": notes, "repos": [], "restore_layout": false, "sessions": false});
+    let home = user_folder("notes-front", &settings.to_string());
+    // No slide: the rows are read where they come to rest.
+    let otto = Otto::launch_with("notes-front", &[("OTTOSPACE_HOME", home.to_str().unwrap()), OVERLAYS[0]]);
+    otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
+    let first = otto.wait_for("both rows", |o| o.control_opt("projects-row:1").and(o.control_opt("projects-row:0")));
+    let rows = otto.drawn()["projects_bar"]["rows"].clone();
+    // 2 Jan 2020.
+    assert_eq!((&rows[0]["priority"], &rows[0]["due"], &rows[0]["links"]), (&json!(1), &json!(18_263), &json!(2)));
+    assert_eq!(rows[1]["priority"], Value::Null);
+    otto.user_click(at(first, 0.3, 0.5));
+    let link = otto.control("project-link:2");
+    otto.control("project-link:3");
+    let files = |reply: &Value| {
+        let panes = reply["state"]["panes"].as_array().unwrap().iter();
+        panes.filter_map(|p| p["kind"]["path"].as_str().map(str::to_string)).collect::<Vec<_>>()
+    };
+    assert!(files(&otto.click(at(link, 0.5, 0.5), 1)).is_empty(), "a client's click opens nothing");
+    let opened = files(&otto.user_click(at(link, 0.5, 0.5)));
+    assert!(opened.len() == 1 && opened[0].ends_with("resources/spec.md"), "{opened:?}");
+}
+
 /// A project's right click has Archive, which moves it into the notes' `archives` with Undo, and Delete…, which
 /// asks first; a client gets neither.
 #[test]
@@ -37654,6 +37697,84 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
         otto.call(json!({"cmd": "state"}))["apps_bar"],
         json!({"on": false, "rows": [], "ready": [], "design": null})
     );
+}
+
+/// New apps (`apps` flag): the user's + and a sentence, and an HTML file of theirs copied: each opens in Design,
+/// its first version drawn there and the app's own file changed at Keep alone. A client makes none.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn apps_section_makes_an_app_from_a_sentence_or_a_file_and_opens_it_in_design() {
+    let temp = support::temp(&format!("ottospace-e2e-new-app-{}", std::process::id()));
+    let home = temp.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    // The builder's stand-in: a page of its own for the new one, `ready` for the one brought.
+    let builder = temp.join("builder");
+    let script = r##"#!/bin/sh
+while read -r line; do
+  case "$line" in
+    *"a tea timer"*) echo '<title>Tea timer</title><h1>3:00</h1><script type=module>otto.ready()</script>' > index.html ;;
+    *"made for a browser"*) echo '<script type=module>otto.ready()</script>' >> index.html ;;
+  esac
+  echo '{"type":"user","message":{"content":[{"type":"tool_result"}]}}'
+  echo '{"type":"result","result":"Done."}'
+done
+"##;
+    std::fs::write(&builder, script).unwrap();
+    std::fs::set_permissions(&builder, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "apps"),
+        ("OTTOSPACE_BUILDER", builder.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("new-app", &env);
+    otto.call(json!({"cmd": "section", "section": "apps"}));
+    let add = otto.wait_for("the section's +, at rest", |o| {
+        let drawn = o.drawn();
+        drawn["overlays"]["sidebar"].as_array()?;
+        let rest = (rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.;
+        rest.then(|| o.control("bar:add"))
+    });
+    otto.click(at(add, 0.5, 0.5), 1);
+    assert_ne!(otto.call(json!({"cmd": "state"}))["mode"], "mark", "a client makes no app");
+    otto.user_click(at(add, 0.5, 0.5));
+    otto.user_key("a space t e a space t i m e r");
+    assert_eq!(otto.call(json!({"cmd": "state"}))["mode"], "mark");
+    otto.user_key("enter");
+    let made = |what: &str, apps: usize| {
+        otto.wait_for(what, |o| {
+            let bar = o.call(json!({"cmd": "state"}))["apps_bar"].clone();
+            let d = &bar["design"];
+            let rest = d["making"] == false && d["loading"] == false && d["waiting"] == 0 && d["steps"] == 1;
+            (rest && bar["rows"].as_array()?.len() == apps).then_some(())
+        })
+    };
+    made("its first version drew", 1);
+    let page = |id: &str| std::fs::read_to_string(home.join("apps").join(id).join("index.html")).unwrap();
+    assert!(page("tea-timer").contains("once you keep it"), "the starter, until Keep");
+    otto.user_key("cmd-enter");
+    otto.wait_for("the app kept, and called as its page is", |o| {
+        let titles = o.call(json!({"cmd": "state"}))["titles"].to_string();
+        (page("tea-timer").contains("3:00") && titles.contains("Tea timer")).then_some(())
+    });
+
+    let file = temp.join("wheel.html");
+    std::fs::write(&file, "<title>Wheel</title><p>hi").unwrap();
+    otto.call(json!({"cmd": "app_bring", "path": file}));
+    made("the page brought in runs", 2);
+    assert_eq!(
+        (page("wheel").as_str(), std::fs::read_to_string(&file).unwrap().as_str()),
+        ("<title>Wheel</title><p>hi", "<title>Wheel</title><p>hi")
+    );
+    // Out of Design: nothing is typed.
+    otto.user_key("escape");
+    otto.call(json!({"cmd": "section", "section": "apps"}));
+    let bring = otto.wait_for("the section again, at rest", |o| {
+        let drawn = o.drawn();
+        drawn["overlays"]["sidebar"].as_array()?;
+        ((rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.).then(|| o.control("applets:bring"))
+    });
+    otto.user_click(at(bring, 0.3, 0.5));
+    assert_eq!(otto.call(json!({"cmd": "state"}))["counts"]["folder_picks"], 1);
 }
 
 /// Design (`apps` flag): the user's 💬 on an open app, a change said and drawn in its pane with what was

@@ -30,6 +30,8 @@ pub enum ListRow {
     /// A file under an unfolded one, or an idea, by its path: ↵ opens it. A project's tasks are `Task` rows
     /// after its files.
     ProjectFile(String),
+    /// A link of a project's note, by the project's path and its place among them: ↵ opens it.
+    ProjectLink(String, usize),
     /// A heading of the Projects section: ↵ folds it.
     ProjectGroup(crate::projects::Group),
     /// A routine of the Routines section, by its name.

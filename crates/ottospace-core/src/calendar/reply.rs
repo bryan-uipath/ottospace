@@ -112,7 +112,7 @@ pub fn span(day: Option<&str>, days: Option<u32>, now: i64, local: &Table) -> Re
 }
 
 /// `2026-11-16` as days since 1970; `None` for anything else, `2026-02-30` included.
-fn date_day(text: &str) -> Option<i64> {
+pub(crate) fn date_day(text: &str) -> Option<i64> {
     let number = |at: std::ops::Range<usize>| {
         let part = text.get(at)?;
         part.bytes().all(|b| b.is_ascii_digit()).then(|| part.parse::<i64>().ok()).flatten()

@@ -391,14 +391,18 @@ mod tests {
 
     #[test]
     fn an_empty_pane_a_conversation_the_user_opens_fills_is_the_users() {
-        let (mut m, _) = at_work();
-        let empty = Action::OpenOwned { kind: Kind::Empty, axis: Right, beside: None, cwd: None, owner: 2 };
-        let pane = socket(&mut m, empty);
-        let talk = m.panes.iter().find(|p| matches!(p.kind, Kind::Conversation { .. })).map(|p| p.id);
-        m.update(Action::Close { pane: talk });
-        m.update(Action::TalkToggle);
-        assert!(matches!(m.pane(pane).unwrap().kind, Kind::Conversation { .. }), "{:?}", m.pane(pane));
-        assert!(m.apart(pane, ALICE).is_ok());
+        for (origin, users) in [(Origin::Socket, false), (Origin::User, true)] {
+            let (mut m, _) = at_work();
+            let empty = Action::OpenOwned { kind: Kind::Empty, axis: Right, beside: None, cwd: None, owner: 2 };
+            let pane = socket(&mut m, empty);
+            let talk = m.panes.iter().find(|p| matches!(p.kind, Kind::Conversation { .. })).map(|p| p.id);
+            m.update(Action::Close { pane: talk });
+            // As the user's ⌘L opens it, or something else does; the next step gives it the pane.
+            m.talk.as_mut().unwrap().open = true;
+            m.update(Action::Focus { pane }.sent_by(origin));
+            assert!(matches!(m.pane(pane).unwrap().kind, Kind::Conversation { .. }), "{:?}", m.pane(pane));
+            assert_eq!(m.apart(pane, ALICE).is_ok(), users, "{origin:?}");
+        }
     }
 
     /// The file a program in bob's terminal waits for (`ottospace edit --wait`) is his, as the terminal is.

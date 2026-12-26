@@ -190,7 +190,7 @@ mod tests {
         m.update(Action::FieldEdit { edit: Edit::Insert("Atlas".into()) });
         m.update(Action::MarkSubmit);
         let (path, note) = ("/n/projects/atlas".to_string(), Some("/n/projects/atlas/README.md".to_string()));
-        let project = Project { path, title: "Atlas".into(), note, modified: 1 };
+        let project = Project { path, title: "Atlas".into(), note, modified: 1, front: Default::default() };
         m.update(Action::ProjectMade { area: false, project, stamp: Some([1, 0, 1]) });
         assert!(m.focused.is_some_and(|id| m.viewers.contains_key(&id)));
         assert_eq!(m.mode(), Mode::Normal);

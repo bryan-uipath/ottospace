@@ -1,6 +1,6 @@
 # Apps: small tools you build and change inside ottospace
 
-A proposal, 2026-12-24. Built so far, behind `apps`: the section, the pane, `ready`, `store`, the theme, and
+A proposal, 2026-12-24. Built so far, behind `apps`: the section, +, the pane, `ready`, `store`, the theme, and
 Design with pointing (`docs/reference.md`, "Apps"; "Design as built", below). Merged from three brainstorms, three rounds each
 ([opus](brainstorm-opus.md), [fable](brainstorm-fable.md), [astra](brainstorm-astra.md)).
 
@@ -234,6 +234,18 @@ What differs from the above, 2026-12-24:
   its last drew at 7.4 and 7.9 s.
 - Pointed at, with words that name nothing ("make this square", "put a thin white ring round this"), one run of three:
   each changed the part meant, the first draft 1.9 to 2.9 s after ↵.
+
+**Made in ottospace**, 2026-12-25:
+
+- + is a line in the section, not the new-task box, and what it makes opens in Design: one place to make and to
+  change an app, no conversation beside it. The first change is asked for you.
+- A file only, not a folder, nor "like `~/code/ff-matrix`" in the line. What the box refused is not listed: the
+  builder reads the page and says what no longer works.
+- No app skill: the builder's prompt says what `otto` has.
+- An app's name is its page's `<title>` where `app.json` gives none, so a change to it renames the app.
+- Tried with the real builder, one run each, seconds from ↵ to the first version drawn: a tea timer 10.8, a day's list
+  12.2, the spinner's own file made to run here 12.3 and 13.5 (its names kept by `otto.store`; it said that names
+  in a link no longer work). The Mac was busy (a load of 70 to 290).
 
 ## Where the three disagreed
 

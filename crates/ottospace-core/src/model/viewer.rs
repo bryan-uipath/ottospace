@@ -154,7 +154,7 @@ impl Model {
     /// viewer of the file in `from`'s tab moves to them and marks them, focused unless `reuse`.
     /// `tab`: a new viewer is a pane tab where `tab_target` says, if anywhere.
     #[allow(clippy::too_many_arguments)] // `OpenFile`'s fields, as given.
-    pub(super) fn open_file(
+    pub(crate) fn open_file(
         &mut self,
         path: String,
         axis: Axis,

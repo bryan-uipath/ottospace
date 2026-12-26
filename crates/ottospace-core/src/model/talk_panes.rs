@@ -66,8 +66,8 @@ impl Model {
 
     /// After every step: the shown conversation, open, has a pane in the tab on show; with one
     /// there it is open, and with the keyboard its pane is focused. None there: it fills an empty
-    /// pane on show (the focused first), else it is a new tab of the focused pane.
-    pub(crate) fn settle_talk_pane(&mut self, effects: &mut Vec<Effect>) {
+    /// pane on show (the focused first), else it is a new tab of the focused pane. `users`: the step is the user's.
+    pub(crate) fn settle_talk_pane(&mut self, users: bool, effects: &mut Vec<Effect>) {
         if *self.space() == Owner::Home {
             return;
         }
@@ -114,8 +114,10 @@ impl Model {
                 if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == at) {
                     pane.kind = kind;
                 }
-                // The user's, whoever made the empty one (`apart`).
-                self.agent.made.remove(&at);
+                // The user opened it: theirs, whoever made the empty one (`apart`).
+                if users {
+                    self.agent.made.remove(&at);
+                }
                 at
             }
             (Some(at), None) => {

@@ -1213,7 +1213,7 @@ impl Model {
             self.name_over_talk(effects);
         }
         match action {
-            Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, effects),
+            Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, crate::Axis::Right, effects),
             Action::RoutineDiff { name } => self.routine_diff(&name, effects),
             Action::ExplorerOpen { root, axis } => self.explorer_open(root, axis, effects),
             Action::ReviewOpen { root } => self.review_open(root, effects),

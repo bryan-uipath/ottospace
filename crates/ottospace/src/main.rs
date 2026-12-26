@@ -1657,7 +1657,8 @@ struct Workspace {
     browser_opens: u32,
     /// Each page's file, checked once: a report is written once.
     page_paths: RefCell<HashMap<ottospace_core::model::web::Page, Option<std::path::PathBuf>>>,
-    /// The clones on their way (`clone.rs`), and the folder pickers Local folder… asked for (a test run shows none).
+    /// The clones on their way (`clone.rs`), and the pickers Local folder… and From an HTML file… asked for (a test
+    /// run shows none).
     cloner: clone::Cloner,
     /// Chrome's cookies read for an import (`cookie_import`), and the import's copy.
     cookie_reader: cookie_import::Reader,
@@ -3421,6 +3422,7 @@ impl Workspace {
                 Effect::WebLoad { pane, url } => self.web.load(*pane, url),
                 Effect::WebGo { pane, step, user } => self.web.go(*pane, *step, *user),
                 Effect::PageReload { pane } => self.page_reload(*pane),
+                Effect::AppletMake { start } => self.applet_make(start.clone(), window, cx),
                 Effect::Design { id, job } => self.design_job(*id, job, window, cx),
                 Effect::WorkerPairConfirm => self.pair_confirm(window, cx),
                 Effect::WorkerPairCancel => self.pair_cancel(),
@@ -4308,13 +4310,21 @@ impl Workspace {
                 _ => {}
             }
         }
+        let focus = state["focus"].take();
         keep(state, &shown);
+        // Where the keyboard is: an id, as `state.focused`.
+        state["focus"] = focus;
+        // The last copy, of a pane closed since: whose it was is not known.
+        if self.model.clip.as_ref().is_some_and(|clip| clip.pane.is_none_or(|id| self.model.pane(id).is_none())) {
+            state["state"]["clip"] = Value::Null;
+        }
         for pane in state["state"]["panes"].as_array_mut().into_iter().flatten() {
             if let Some(id) = hidden.iter().find(|id| pane["id"] == **id) {
                 *pane = serde_json::json!({ "id": id, "withheld": true });
             }
         }
-        for of in ["/titles", "/viewers", "/explorers", "/reviews", "/state/viewers"] {
+        let by_pane = ["/titles", "/viewers", "/explorers", "/reviews"];
+        for of in by_pane.into_iter().chain(["/state/viewers", "/state/recordings", "/state/copy_asks"]) {
             if let Some(of) = state.pointer_mut(of).and_then(Value::as_object_mut) {
                 hidden.iter().for_each(|id| drop(of.remove(&id.to_string())));
             }
@@ -4874,6 +4884,11 @@ impl Workspace {
                             Some(Action::OpenFile { path, axis: Axis::Right, beside, reuse: false, at, owner, tab })
                         }
                     }
+                }
+                // A test run only: the HTML file the user's picker would give.
+                Request::AppBring { path } => {
+                    self.dispatch(Action::AppletBring { path }, Origin::User, window, cx);
+                    None
                 }
                 // A test run only (refused above otherwise): the folder the user's picker would give.
                 Request::RepoAdd { path } => {
@@ -5812,8 +5827,6 @@ impl Workspace {
             } else if let Some(action) = action {
                 let effects = self.dispatch(action, Origin::Socket, window, cx);
                 // A terminal pane with no shell behind it: say so instead of replying ok.
-                self.swap_origin(self.input);
-                let said = self.served.clone().flatten().map(|own| own.text);
                 let dead = effects.iter().any(|e| match e {
                     Effect::Opened(id) => {
                         self.model.pane(*id).is_some_and(|p| p.kind == Kind::Terminal)
@@ -5823,9 +5836,13 @@ impl Workspace {
                 });
                 // A picked app that could not be hosted: `open_app` left the reason in `error`.
                 let picked = |e: &Effect| matches!(e, Effect::HostPicked { .. } | Effect::LaunchApp { .. });
-                let unhosted = effects.iter().any(picked) && said.is_some();
+                let unhosted = effects.iter().any(picked) && self.error.is_some();
                 if dead || unhosted {
-                    failure = said.or(Some("the shell did not start".into()));
+                    // Its own, never what an earlier step left.
+                    self.swap_origin(self.input);
+                    let own = self.served.clone().flatten().map(|own| own.text);
+                    let picked = self.error.clone().filter(|_| unhosted);
+                    failure = own.or(picked).or(Some("the shell did not start".into()));
                 }
             }
             match failure {
@@ -9194,13 +9211,14 @@ impl Workspace {
     /// something, and its pin. Its rail icon or ⌘⇧L collapses it.
     fn bar_header(&self, section: Section, looks: &Looks, cx: &mut Context<Self>) -> Stateful<Div> {
         let title = SECTIONS.iter().find(|(s, ..)| *s == section).map_or("", |(_, _, label)| label);
-        // What + adds, and its sneak id. Apps and Marks have nothing to add from here.
+        // What + adds, and its sneak id. Marks have nothing to add from here.
         let add = match section {
             Section::Tasks => Some(("New task (⌘N)", "bar:add")),
             Section::Repos => Some(("Add a repository…", "bar:add")),
             Section::Projects => Some(("New project, area or idea…", "bar:add")),
             Section::Routines => self.model.routines.dir.is_some().then_some(("New routine", "bar:add")),
             Section::Agents => self.model.agents_dir().is_some().then_some(("New agent", "bar:add")),
+            Section::Apps => Some(("New app", "bar:add")),
             _ => None,
         };
         let header = ui::panel_header(title)
@@ -9272,6 +9290,7 @@ impl Workspace {
                 drop(self.dispatch(Action::RoutineNew, self.input, window, cx))
             }
             Section::Agents => self.agent_draft(Action::AgentDraft { name: None }, window, cx),
+            Section::Apps => drop(self.dispatch(Action::AppletNew, self.input, window, cx)),
             _ => {}
         }
     }
@@ -12233,6 +12252,7 @@ Open the conversation (⌘⇧R)"
                 ) => ("", ""),
                 Some(MarkInput::SetKey { .. }) => ("LETTER", "a letter for the mark · ⌫ for none · esc cancels"),
                 Some(MarkInput::Worktree { .. }) => ("", "↵ add · esc cancels"),
+                Some(MarkInput::Applet { .. }) => ("", "↵ make · esc cancels"),
                 Some(MarkInput::Project { .. }) => ("", "↵ make · esc cancels"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
                 Some(MarkInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),
@@ -14193,7 +14213,7 @@ mod tests {
     /// them (see `AGENTS.md`).
     #[test]
     fn the_socket_reference_covers_every_request() {
-        const TESTS_ONLY: [&str; 38] = [
+        const TESTS_ONLY: [&str; 39] = [
             "desktop_fixture",
             "capture_start",
             "bug_start",
@@ -14202,6 +14222,7 @@ mod tests {
             "typing_time",
             "city_under",
             "repo_add",
+            "app_bring",
             "inspector_fixture",
             "sneak_app_tree",
             "comment_fixture",

@@ -90,6 +90,7 @@ pub mod model;
 pub mod motion;
 pub mod moves;
 pub mod new_window;
+pub mod note_front;
 pub mod notice;
 pub mod outline;
 pub mod palette;
