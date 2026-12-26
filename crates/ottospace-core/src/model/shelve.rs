@@ -39,10 +39,13 @@ impl Model {
         self.note_unsaved(path).or(held.then_some(AT_WORK))
     }
 
-    /// Archive or Delete… on a row: moved at once, or asked about.
+    /// Unpin, Archive or Delete… on a row: done at once, or asked about.
     pub(crate) fn note_put_away(&mut self, path: String, item: Item, effects: &mut Vec<Effect>) {
         if !self.projects.lists(&path) {
             return;
+        }
+        if item == Item::Unpin {
+            return self.projects_placed(|projects| projects.unplace(&path), effects);
         }
         if let Some(why) = self.note_held(&path) {
             return effects.push(Effect::Notice { text: why.into() });
@@ -131,6 +134,19 @@ mod tests {
         assert_eq!(m.next_due().is_some_and(|at| at <= NOTICE_MS), m.due(NOTICE_MS));
         m.update(Action::Tick { now: NOTICE_MS + 1 }.sent_by(Origin::System));
         assert!(m.archived_notice().is_none() && m.update(Action::NoteUndo).is_empty());
+    }
+
+    /// The menu of a row dragged into place says Unpin, first; of any other, never.
+    #[test]
+    fn unpin_puts_a_placed_project_back_among_the_rest() {
+        let mut m = model();
+        m.projects.place(SYNC, 0);
+        let row = MenuOf::Row(ListRow::ProjectEntry(SYNC.into()));
+        m.update(Action::RowMenu { row, dots: None, keys: false });
+        assert_eq!(m.row_menu().map(|(_, items)| items[0]), Some(Item::Unpin));
+        let effects = m.update(Action::RowMenuChoose { index: Some(0) });
+        assert_eq!(effects, [Effect::SaveProjects { kept: m.projects.kept() }]);
+        assert!(m.projects.placed.is_empty() && m.projects.lists(SYNC) && m.row_menu().is_none());
     }
 
     #[test]

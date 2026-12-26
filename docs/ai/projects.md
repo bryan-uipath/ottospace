@@ -12,8 +12,8 @@ note") and its "Decided" note.
   headings Active, Quiet and Areas. The plan from here: [beyond-repos/plan.md](beyond-repos/plan.md).
 - A Projects section on the left rail, like Repos. Its notes are read once at the start, then while it, the
   new-task box, the focus editor or Tasks needs the names (since 2026-12-24).
-- Order: projects the user dragged come first, in that order; the rest by most recently used. No
-  switch between the two.
+- Order: projects the user dragged come first, in that order, with a pin (Unpin in the row's menu);
+  the rest by title, so a click moves no row (since 2026-12-26; by most recently used before).
 - ottospace may read the notes. The user's own typed words may later be written into them;
   agent-written text only in a folder `ai` (since 2026-12-25:
   [Yours and the agents'](beyond-repos/plan.md#yours-and-the-agents)).
@@ -43,8 +43,8 @@ note") and its "Decided" note.
   one. Its viewer pane has the
   note's path in the state, as any viewer's does, so only the user opens one
   (`projects::USERS_ALONE`); a drag's state never names its path.
-- **Placing** (slice 2): a drag lands among the placed rows or just after them (the line); a
-  placed row dragged below stays placed, last ("Back to recent" is open). Kept with the open
+- **Placing** (slice 2): a drag lands among the placed rows or just after them; a
+  placed row dragged below stays placed, last (its menu's Unpin takes it out). Kept with the open
   times in `~/.ottospace/projects.json` (`{version, placed, used}`, at most 1000 times), never
   in the notes; a test run with no folder of its own keeps none.
 - **Limits.** At most 500 projects, of the first 2000 entries; 200 entries looked at in a folder;
@@ -59,7 +59,7 @@ note") and its "Decided" note.
 
 `ottospace-core::projects`: `Project { path, title, note, modified }` and `Projects { on, listed,
 placed }`. `ordered()` is the rule: each placed path that is listed, in `placed` order; then the
-rest by `modified` (newest first), title, path. `title_of`, `note_of` and `due` are pure and
+rest by priority, due date, title, path. `title_of`, `note_of` and `due` are pure and
 tested; the shell's `projects.rs` only lists the folder and reads notes.
 
 `Action::SetProjects { on, listed, areas, ideas }` (the shell's): whether there is a notes folder, and a read. With `on`
@@ -85,7 +85,7 @@ a build without it.
    puts it back); placed paths kept in `~/.ottospace/projects.json`, never in the notes. A thin
    line between placed and the rest. Opening a project (click, ↵): its note in a file viewer pane,
    read-only, as ⌘-click on a path opens one; a project with no note opens nothing and says so on
-   its row. Opening counts as use for the order.
+   its row. Opening counts as use for the row's age, not the order.
 3. **Repositories.** Link a listed repository to a project, from either side (a project's ⋯ ›
    Link repository…; a Repos row's menu › Link to project…). Kept in `projects.json` with the
    order, keyed by the project's path; shown on both rows (the repo's name under the project, the

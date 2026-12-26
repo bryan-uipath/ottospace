@@ -435,12 +435,8 @@ impl Workspace {
             let drawn = |path: &str| carried.as_ref().is_none_or(|(c, _)| c != path);
             let others: Vec<&str> = projects.iter().map(|p| p.path.as_str()).filter(|path| drawn(path)).collect();
             let before = here.map(|(_, to)| others.get(*to).map(|path| path.to_string()));
-            let placed = projects.iter().filter(|p| self.model.projects.placed.contains(&p.path)).count();
             let mut rows: Vec<AnyElement> = Vec::new();
-            for (place, project) in projects.iter().enumerate() {
-                if place == placed && placed > 0 {
-                    rows.push(div().mx_2().h(px(1.)).flex_none().bg(rgb(theme::BORDER)).into_any_element());
-                }
+            for project in projects {
                 if drawn(&project.path) {
                     let bar = before.as_ref() == Some(&Some(project.path.clone()));
                     rows.push(self.project_row(project, &counts[at], at, listed, bar, cx));
@@ -510,7 +506,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let project = project.clone();
-        let (needs, tasks, open) = (counts.needs_you, counts.tasks, counts.open);
+        let (needs, tasks, open, pinned) = (counts.needs_you, counts.tasks, counts.open, counts.placed);
         // An idea or a resource has no tasks and no place of its own.
         let (idea, page) = (!counts.group.holds_tasks(), counts.group == Group::Ideas);
         let unfolds = unfolds(counts);
@@ -553,6 +549,7 @@ impl Workspace {
             let hovered = hovered.top_0().bottom_0().items_center().children((!idea).then_some(add)).child(dots);
             let mut tip = vec![project.title.clone()];
             tip.extend(project.front.priority.map(|priority| format!("priority {priority}")));
+            tip.extend(pinned.then(|| "pinned".into()));
             tip.extend(project.front.due.map(|due| format!("due {}", note_front::due_day(due))));
             tip.extend(
                 (!project.front.unread.is_empty()).then(|| format!("cannot read {}", project.front.unread.join(", "))),
@@ -574,6 +571,11 @@ impl Workspace {
                 .child(fold)
                 .child(icon)
                 .child(cut_text(project.title.clone()).flex_1())
+                .children(pinned.then(|| {
+                    // Dragged into place by the user: it stays above the rest.
+                    let pin = svg().path("icons/pin.svg").size(px(10.)).flex_none().text_color(rgb(theme::MUTED));
+                    pin.group_hover("project-row", |s| s.invisible())
+                }))
                 .children(priority.map(|p| row_meta(format!("P{p}")).group_hover("project-row", |s| s.invisible())))
                 .children(near.map(|near| near.group_hover("project-row", |s| s.invisible())))
                 .children(meta.map(|meta| meta.group_hover("project-row", |s| s.invisible())))

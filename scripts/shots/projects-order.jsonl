@@ -1,0 +1,19 @@
+# A click moves no row, and the one the user dragged to the top has a pin; its menu unpins it.
+{"cmd":"split"}
+{"settle":300}
+{"cmd":"section","section":"projects"}
+{"until":"projects_bar.rows","len":11}
+{"write":"home/notes/projects/offline-sync/ai/summary.md","text":"# Summary\n\nEdits are kept while offline.\n"}
+{"settle":1500}
+{"drag":{"rect":"projects_bar.rows.4.row"},"at":[0.5,0.5],"by":[0,-140]}
+{"until":"projects_bar.rows.0.placed","is":true}
+{"settle":500}
+{"shot":"list"}
+{"click":"projects-row:4"}
+{"settle":1000}
+{"cmd":"section","section":"projects"}
+{"settle":800}
+{"shot":"clicked"}
+{"click":"projects-row:0","button":"right"}
+{"settle":500}
+{"shot":"menu"}
