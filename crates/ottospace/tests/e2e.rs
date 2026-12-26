@@ -24785,9 +24785,11 @@ fn a_pinned_app_on_the_side_rail_fills_the_rails_display() {
     });
     press("side-rail:grid-0");
     grid(false);
-    // One not on this Mac has no cell there: its own icon unpins it.
-    press("side-rail:app-0");
-    otto.wait_for("no pin left", |_| {
+    // One not on this Mac has no cell there: its own icon unpins it, once it is known to be missing.
+    otto.wait_for("no pin left", |o| {
+        if let Some((_, [x, y, w, h])) = o.controls().into_iter().find(|(c, _)| c == "side-rail:app-0") {
+            click_with(o, [x + w / 2., y + h / 2.], &[], true);
+        }
         let text = std::fs::read_to_string(root.join("home/settings.json")).unwrap();
         let settings: Value = serde_json::from_str(&text).ok()?;
         (settings["rail_apps"] == json!([])).then_some(())
@@ -28049,6 +28051,48 @@ fn only_the_users_key_green_button_or_top_button_fills_the_display_and_a_test_ru
     otto.call(json!({"cmd": "key", "keys": "escape"}));
     fills(&otto.user_key("cmd-ctrl-f"), false);
     assert_eq!(otto.control("top:fill"), button, "the button stays where it was");
+}
+
+/// ⌘⇧↵: the focused pane alone over the whole window, and all back where it was by its key or button.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn zen_shows_the_focused_pane_alone_and_puts_every_pane_back() {
+    let home = user_folder("zen", "{}");
+    let otto = Otto::launch_with("zen", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "split"}));
+    let before = otto.drawn();
+    let zen = |reply: &Value| reply["state"]["zen"]["pane"].as_u64();
+    // A client's key does nothing.
+    assert_eq!(zen(&otto.call(json!({"cmd": "key", "keys": "cmd-shift-enter"}))), None);
+    let on = otto.user_key("cmd-shift-enter");
+    assert_eq!((zen(&on), &on["state"]["fill_display"]), (Some(2), &json!(true)), "{on}");
+    let window = rect(&json!([0., 0., on["window"][2], on["window"][3]]));
+    let frame = rect(&on["frames"]["2"]);
+    assert!(frame[2] >= window[2] - 4. && frame[1] + frame[3] >= window[3] - 4., "{frame:?} in {window:?}");
+    let named: Vec<String> = otto.controls().into_iter().map(|(id, _)| id).collect();
+    assert!(!named.iter().any(|id| id == "pane:1" || id.starts_with("rail:") || id.starts_with("top:")), "{named:?}");
+    // Its row is clear of the window's lights.
+    assert!(otto.control("zen:leave")[0] > 80.);
+    // The settings' problem waits: no card over the pane.
+    std::fs::write(home.join("settings.json"), "{").unwrap();
+    otto.wait_for("the problem to be read", |o| {
+        Some(o.drawn()).filter(|s| s["notice"].as_str().is_some_and(|n| n.starts_with("settings.json:")))
+    });
+    assert!(otto.drawn()["toast"].is_null(), "no card in zen");
+    // The other pane, alone; a client's split waits behind it.
+    assert_eq!(zen(&otto.user_key("cmd-]")), Some(1));
+    assert_eq!(zen(&otto.call(json!({"cmd": "split"}))), Some(1));
+    otto.call(json!({"cmd": "close", "pane": 3}));
+    // Its button brings all back, each pane where it was.
+    let off = otto.user_click(at(otto.control("zen:leave"), 0.5, 0.5));
+    assert_eq!((zen(&off), &off["state"]["fill_display"]), (None, &json!(false)));
+    let back = otto.drawn();
+    assert_eq!(back["frames"], before["frames"]);
+    assert_eq!(top_card(&back)["kind"], "settings_problem", "it shows now");
+    // The user's split ends it.
+    otto.user_key("cmd-shift-enter");
+    assert_eq!(zen(&otto.user_key("cmd-d")), None);
 }
 
 /// On at quit, on at the next start: kept in `layout.json` of the run's own `OTTOSPACE_HOME`.
