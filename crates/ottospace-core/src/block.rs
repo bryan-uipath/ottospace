@@ -146,7 +146,7 @@ pub(crate) fn chain_at(root: &Node, point: [f64; 2]) -> Option<Vec<usize>> {
 }
 
 /// The window, then each node along `path`. `None`: the tree has no such path.
-fn nodes<'a>(root: &'a Node, path: &[usize]) -> Option<Vec<&'a Node>> {
+pub(crate) fn nodes<'a>(root: &'a Node, path: &[usize]) -> Option<Vec<&'a Node>> {
     let mut chain = vec![root];
     for &i in path {
         chain.push(chain.last()?.children.get(i)?);

@@ -7,7 +7,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::diff::shown_path;
-use crate::secrets::{hide, hide_lines};
+use crate::secrets::{HIDDEN, hide, hide_lines};
 use crate::transcript::{Text, clean, cut};
 
 /// The most bytes of a command (or any one field) kept.
@@ -97,6 +97,39 @@ pub fn claude(tool: &str, input: &Value) -> Option<Gist> {
             Some(gist(Kind::Argument, keys.iter().find_map(short)?))
         }
     }
+}
+
+/// A shell call's detail as one line where its folder is shown another way: `Gist::line`, after the
+/// `cd` it starts with. Empty for one that is no command: another tool's JSON (`BashOutput`'s).
+pub(crate) fn command(line: &str) -> String {
+    if line.trim_start().strip_prefix('{').is_some_and(|rest| rest.trim_start().starts_with(['"', '}'])) {
+        return String::new();
+    }
+    let line = unwrapped(line.trim()).replace("\\\n", " ");
+    let what = kept(crate::city_shell::after_cd(&line));
+    let said = Gist { kind: Kind::Command, what, cut: false, within: None, note: Text::default() }.line(None);
+    // Only to its first secret: one with spaces in it is hidden in part.
+    match said.split_once(HIDDEN) {
+        Some((before, after)) if !after.is_empty() => format!("{before}{HIDDEN} …"),
+        _ => said,
+    }
+}
+
+/// The line a shell is given, as Codex runs each: `/bin/zsh -lc 'cd a && ls'` → `cd a && ls`.
+fn unwrapped(line: &str) -> String {
+    let script = || {
+        let (shell, rest) = line.split_once(' ')?;
+        shell.rsplit('/').next().filter(|name| matches!(*name, "sh" | "bash" | "zsh"))?;
+        let rest = rest.strip_prefix("-lc ").or_else(|| rest.strip_prefix("-c "))?.trim_start();
+        let quote = rest.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
+        // One cut has no closing quote.
+        let script = rest[1..].strip_suffix(quote).unwrap_or(&rest[1..]);
+        Some(match quote {
+            '\'' => script.replace("'\"'\"'", "'").replace("'\\''", "'"),
+            _ => script.replace("\\\"", "\"").replace("\\$", "$"),
+        })
+    };
+    script().unwrap_or_else(|| line.to_string())
 }
 
 /// What a call's input says, as drawn: every control character but a line break and a tab
@@ -435,6 +468,26 @@ mod tests {
         let gist = claude("Bash", &json!({"command": "echo secret", "description": "secret too"})).unwrap();
         assert!(!format!("{gist:?}").contains("secret"));
         assert!(!serde_json::to_string(&gist.shape()).unwrap().contains("secret"));
+    }
+
+    #[test]
+    fn a_command_is_said_after_the_folder_it_goes_to() {
+        assert_eq!(command("cd /a/b && cargo test -p x"), "cargo test -p x");
+        assert_eq!(command("cd a; cd b\ngit add -A\ngit commit"), "git add -A …");
+        assert_eq!([command("cd a"), command("cd a && "), command("cdk ls")], ["cd a", "cd a &&", "cdk ls"]);
+        // Its end is the shell's, not the first separator written.
+        assert_eq!(command("cd \"/w/R&&D; x\" && cargo test"), "cargo test");
+        assert_eq!(command("cd /a\\;b && ls"), "ls");
+        assert_eq!(command("cd /a && \\\n  cargo test"), "cargo test");
+        assert_eq!(command("cd b || { echo no; exit 1; }\nmake"), "cd b || { echo no; exit 1; } …");
+        assert_eq!(command("cd /a | cat; ls"), "cd /a | cat; ls");
+        assert_eq!(command("cd /a <<'EOF'\nhunter2\nEOF\nls"), "cd /a <<'EOF' …");
+        // Codex's, in its shell; and a call on a shell that runs no command.
+        assert_eq!(command("/bin/zsh -lc 'cd /a && mysql -phunter2 db'"), "mysql -p[hidden] …");
+        assert_eq!(command("bash -lc \"cd /a && echo \\\"x y\\\"\""), "echo \"x y\"");
+        assert_eq!(command("login --password 'correct horse battery' x"), "login --password [hidden] …");
+        assert_eq!(command("bash build.sh"), "bash build.sh");
+        assert_eq!([command("{\n  \"bash_id\": \"1\"\n}"), command("{}")], ["", ""]);
     }
 
     #[test]

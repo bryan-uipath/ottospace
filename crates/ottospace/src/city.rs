@@ -4,6 +4,7 @@
 //! empty place of that folder and size paints it. Where each file stands and the camera are the
 //! core's (`ottospace_core::atlas`, `ottospace_core::scene`). Design: `docs/ai/code-city/plan.md`.
 
+mod arcs;
 mod controls;
 mod motions;
 pub(crate) mod pulls;
@@ -134,6 +135,9 @@ const WAVES: f32 = 18.;
 const CAPTION: f32 = 20.;
 /// The most characters of what an agent asks written beside it.
 const ASKS: usize = 40;
+/// And of its call: at the most, and where that has no room.
+const LINE: usize = 44;
+const SHORT: usize = 18;
 /// From an agent at no file down to the highest roof, in points.
 const HOVER_GAP: f32 = 14.;
 /// The gap between icons fanned side by side, in points.
@@ -967,6 +971,8 @@ struct Place {
     pulls: Vec<pulls::PullIcon>,
     /// Its agents' reads and searches playing (`glimmer`).
     glimmer: Glimmer,
+    /// A picked function's callers and uses, on the rail's.
+    arcs: std::rc::Rc<std::cell::RefCell<arcs::Arcs>>,
     /// Behind its tab's panes (`city_behind`): no names, no hints, no pointer.
     behind: bool,
     /// While it glides, the whole city's size: its one picture is made at that, not at each size between.
@@ -3940,6 +3946,16 @@ impl Workspace {
         }
     }
 
+    /// The arcs over the rail's city, of file `of`; and in a test run how many it drew.
+    pub(crate) fn city_arcs(&self, of: &str, all: Vec<ottospace_core::model::rail_uses::Arc>) {
+        let mut drawn = self.city_drawn.borrow_mut();
+        drawn.places.entry(Floor::Rail).or_default().arcs.borrow_mut().set(of, all);
+    }
+
+    pub(crate) fn city_arcs_drawn(&self) -> usize {
+        self.city_drawn.borrow().places.get(&Floor::Rail).map_or(0, |place| place.arcs.borrow().drawn)
+    }
+
     /// Whether the city at `at` has a layers menu, and commits behind it: not one behind panes, nor the side
     /// rail's as a map over the files.
     pub(super) fn city_ranges_fit(&self, at: At) -> bool {
@@ -4140,6 +4156,7 @@ fn paint(
     let was = std::mem::take(&mut place.icons);
     place.pulls.clear();
     let mut glimmer = std::mem::take(&mut place.glimmer);
+    let arcs = place.arcs.clone();
     let (waited, mut fade, first_ms, laid) = (place.waited, place.fade.take(), place.first_ms, place.since);
     let drawn = &mut *drawn;
     let made = drawn.places.get(&floor).and_then(|place| drawn.picture(place));
@@ -4491,6 +4508,11 @@ fn paint(
         let colour = status.map_or(crate::look::hex(theme::TEXT), crate::look::change);
         paint_beam(window, foot, end, Hsla::from(rgb(colour)), 1.5, 3., true);
         cursor_beam = Some([foot.x, foot.y, end.x, end.y].map(f32::from));
+    }
+    if !rising && !moved {
+        // On its way into the map it is drawn at the size it goes to.
+        let small = bounds.size.width < px(480.);
+        arcs::paint(&mut arcs.borrow_mut(), made, small, bounds, clear, window, cx, &shape);
     }
     let pins = pin_labels.len();
     for (line, r) in pin_labels {
@@ -5268,7 +5290,13 @@ fn agents(
         }
         discs.push(Box::new(move |window, cx| {
             glass(window, rect, lit, seen);
-            let mono = shape(&agent.mono, ink_on_glass().opacity(seen), beacon::LETTERS, window);
+            let ink = ink_on_glass().opacity(seen);
+            let mut mono = shape(&agent.mono, ink, beacon::LETTERS, window);
+            // Wider than the disc (an emoji, a number), smaller: in its ring.
+            let (wide, room) = (f32::from(mono.width), ICON - 8.);
+            if wide > room {
+                mono = shape(&agent.mono, ink, beacon::LETTERS * room / wide, window);
+            }
             let _ = mono.paint(point(shown.x - mono.width / 2., shown.y - px(8.)), px(16.), window, cx);
         }));
         let (task, key, cone) = (agent.task, agent.key.clone(), foot.is_some() && !agent.rests);
@@ -5417,34 +5445,39 @@ fn agents(
         // What one asks of the person: on amber, cut to a glance.
         let asks = icons[n].needs;
         let ink = if asks { rgb(theme::BACKGROUND).into() } else { ink_on_glass().opacity(0.94) };
-        let cut = if asks { ottospace_core::ax::truncate(line, ASKS) } else { line.to_string() };
-        let text = shape(&cut, ink, theme::TEXT_ROW, window);
         // An edit's lines after it, as a diff counts them.
-        let mut texts = vec![text];
+        let mut counts = Vec::new();
         for (sign, n, hue) in
             agent.edited.into_iter().flat_map(|(a, r)| [("+", a, theme::ADDED), ("−", r, theme::REMOVED)])
         {
             if n > 0 {
-                texts.push(shape(&format!(" {sign}{n}"), rgb(hue).into(), theme::TEXT_ROW, window));
+                counts.push(shape(&format!(" {sign}{n}"), rgb(hue).into(), theme::TEXT_ROW, window));
             }
         }
         let pad = px(7.);
-        let wide = texts.iter().fold(px(0.), |wide, text| wide + text.width);
-        let size = gpui::size(wide + pad * 2., px(CAPTION));
-        let beside = rect.center().y - size.height / 2.;
-        let right = point(rect.right() + px(STATION / 2. + 4.), beside);
-        let left = point(rect.left() - px(6.) - size.width, beside);
-        let under = point(rect.center().x - size.width / 2., rect.bottom() + below + px(4.));
-        let places = if cone { [right, left, under] } else { [under, right, left] };
-        let clear = |at: &Bounds<Pixels>| {
-            let inside = bounds.contains(&at.origin) && bounds.contains(&at.bottom_right());
-            inside && !taken.iter().any(|other| other.intersects(at))
-        };
-        let Some(at) = places.into_iter().map(|origin| Bounds { origin, size }).find(clear) else { continue };
+        // A long one, a command, in fewer words where it has no room whole.
+        let cuts = if asks { &[ASKS][..] } else { &[LINE, SHORT] };
+        let fit = cuts.iter().find_map(|most| {
+            let cut = ottospace_core::ax::truncate(line, *most);
+            let text = shape(&cut, ink, theme::TEXT_ROW, window);
+            let wide = counts.iter().fold(text.width, |wide, text| wide + text.width);
+            let size = gpui::size(wide + pad * 2., px(CAPTION));
+            let beside = rect.center().y - size.height / 2.;
+            let right = point(rect.right() + px(STATION / 2. + 4.), beside);
+            let left = point(rect.left() - px(6.) - size.width, beside);
+            let under = point(rect.center().x - size.width / 2., rect.bottom() + below + px(4.));
+            let places = if cone { [right, left, under] } else { [under, right, left] };
+            let clear = |at: &Bounds<Pixels>| {
+                let inside = bounds.contains(&at.origin) && bounds.contains(&at.bottom_right());
+                inside && !taken.iter().any(|other| other.intersects(at))
+            };
+            Some((text, places.into_iter().map(|origin| Bounds { origin, size }).find(clear)?))
+        });
+        let Some((text, at)) = fit else { continue };
         let back = if asks { rgb(theme::task(Group::NeedsYou)).into() } else { glass_ground().opacity(0.94) };
         window.paint_quad(fill(at, back).corner_radii(px(4.)));
         let mut from = at.origin + point(pad, px(1.));
-        for text in &texts {
+        for text in [&text].into_iter().chain(&counts) {
             let _ = text.paint(from, px(CAPTION - 2.), window, cx);
             from.x += text.width;
         }
