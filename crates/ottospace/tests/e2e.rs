@@ -36424,7 +36424,7 @@ fn a_tasks_empty_tab_draws_its_checkout_as_a_city_and_lights_the_file_its_agent_
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn the_projects_section_lists_a_made_up_folder_newest_first() {
+fn the_projects_section_lists_a_made_up_folder_by_title() {
     use std::time::SystemTime;
     // Made-up projects: a folder with a note, two lone notes of set ages, and what is no project.
     let notes = support::temp(&format!("ottospace-e2e-projects-{}", std::process::id()));
@@ -36432,7 +36432,7 @@ fn the_projects_section_lists_a_made_up_folder_newest_first() {
     std::fs::create_dir_all(dir.join("beta-hiring")).unwrap();
     std::fs::write(dir.join("beta-hiring/README.md"), "# Beta hiring\n").unwrap();
     let days_ago = |days: u64| SystemTime::now() - Duration::from_secs(days * 86_400);
-    for (name, days) in [("alpha-launch.md", 3), ("gamma.md", 10)] {
+    for (name, days) in [("charlie-launch.md", 10), ("gamma.md", 3)] {
         std::fs::write(dir.join(name), format!("# {name}\n")).unwrap();
         let file = std::fs::File::options().write(true).open(dir.join(name)).unwrap();
         file.set_modified(days_ago(days)).unwrap();
@@ -36471,18 +36471,18 @@ fn the_projects_section_lists_a_made_up_folder_newest_first() {
     otto.click(at(otto.control("project-group:quiet"), 0.5, 0.5), 1);
     otto.wait_for("the quiet one drawn", |o| all(o).filter(|rows| !rows[3]["row"].is_null()));
     let rows = &rows[..3];
-    // Newest first: the folder (changed now), then the notes by age. No title or path is given.
+    // By title: the folder (changed now), the oldest note, then a newer one. No title or path is given.
     let kinds: Vec<(bool, bool, bool)> = rows
         .iter()
         .map(|r| (r["file"].as_bool().unwrap(), r["note"].as_bool().unwrap(), r["placed"].as_bool().unwrap()))
         .collect();
     assert_eq!(kinds, [(false, true, false), (true, true, false), (true, true, false)]);
     let modified: Vec<u64> = rows.iter().map(|r| r["modified"].as_u64().unwrap()).collect();
-    assert!(modified.windows(2).all(|w| w[0] > w[1]), "{modified:?}");
+    assert!(modified[0] > modified[2] && modified[2] > modified[1], "{modified:?}");
     let tops: Vec<f64> = rows.iter().map(|r| rect(&r["row"])[1]).collect();
     assert!(tops.windows(2).all(|w| w[0] < w[1]), "rows drawn in order: {tops:?}");
     let state = otto.call(json!({"cmd": "state"}));
-    assert!(!state.to_string().contains("Beta hiring") && !state.to_string().contains("alpha-launch"));
+    assert!(!state.to_string().contains("Beta hiring") && !state.to_string().contains("charlie-launch"));
     assert!(!state.to_string().contains("CI health"));
     // The folder unfolds to what it holds: its README, its folders, its files; a folder in it in place.
     otto.user_click(at(otto.control("projects-row:0"), 0.5, 0.5));
@@ -37124,11 +37124,9 @@ fn week_focus_is_set_by_hand_from_the_projects_and_kept() {
     let notes = support::temp(&format!("ottospace-e2e-week-focus-{}", std::process::id()));
     let dir = notes.join("projects");
     std::fs::create_dir_all(&dir).unwrap();
-    // Newest first in Projects: atlas, beacon, cobalt, a day apart.
-    for (days, name) in ["atlas", "beacon", "cobalt"].into_iter().enumerate() {
+    // By title in Projects: atlas, beacon, cobalt.
+    for name in ["atlas", "beacon", "cobalt"] {
         std::fs::write(dir.join(format!("{name}.md")), format!("# The {name} project\n")).unwrap();
-        let file = std::fs::File::options().write(true).open(dir.join(format!("{name}.md"))).unwrap();
-        file.set_modified(std::time::SystemTime::now() - Duration::from_secs(days as u64 * 86_400)).unwrap();
     }
     let settings = json!({"notes_dir": notes, "repos": [], "restore_layout": false, "sessions": false});
     let home = user_folder("week-focus", &settings.to_string());

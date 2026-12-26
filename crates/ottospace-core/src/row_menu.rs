@@ -94,6 +94,8 @@ pub enum Item {
     /// A routine's ⋯: its file in the viewer (`OpenDiff` too once changed since armed); or moved to the Trash, after a question.
     RoutineFile,
     DeleteRoutine,
+    /// A Projects row the user placed: back among the rest.
+    Unpin,
     /// A Projects row: its file or folder into the notes' archive; or moved to the Trash, after a question.
     Archive,
     DeleteNote,
@@ -238,6 +240,7 @@ impl Item {
             Item::TranscriptShow => "transcript",
             Item::RoutineFile => "routine_file",
             Item::DeleteRoutine => "delete_routine",
+            Item::Unpin => "unpin",
             Item::Archive => "archive",
             Item::DeleteNote => "delete_note",
             Item::Discuss => "discuss",
@@ -320,6 +323,7 @@ impl Item {
             Item::TranscriptShow => "Transcript",
             Item::RoutineFile => "Open file",
             Item::DeleteRoutine => "Delete routine…",
+            Item::Unpin => "Unpin",
             Item::Archive => "Archive",
             Item::DeleteNote => "Delete…",
             Item::Discuss => "Discuss",
@@ -520,6 +524,9 @@ impl Model {
                     Some(_) => &[Item::RoutineFile, Item::OpenDiff, Item::DeleteRoutine],
                     None => &[Item::RoutineFile, Item::DeleteRoutine],
                 }
+            }
+            MenuOf::Row(ListRow::ProjectEntry(path)) if self.projects.placed.contains(path) => {
+                &[Item::Unpin, Item::Archive, Item::DeleteNote]
             }
             MenuOf::Row(ListRow::ProjectEntry(_) | ListRow::ProjectFile(_)) => &[Item::Archive, Item::DeleteNote],
             MenuOf::Row(ListRow::RoutineRun(task)) if self.routine_of_run(*task).is_some() => &[Item::Discuss],
@@ -1122,7 +1129,7 @@ impl Model {
                 return Some(Action::CloseTab { index });
             }
             // Moved, or asked about, as the menu closes (`note_put_away`).
-            (_, Item::Archive | Item::DeleteNote) => return Some(Action::RowMenuClose),
+            (_, Item::Unpin | Item::Archive | Item::DeleteNote) => return Some(Action::RowMenuClose),
             // Open file: the shell opens its viewer as ≡ did (`RoutineView`: it knows the notes' path). Delete:
             // the question is asked as the menu closes (`routine_delete_ask`). Neither waits.
             (MenuOf::Row(ListRow::Routine(_)), Item::RoutineFile | Item::DeleteRoutine) => {

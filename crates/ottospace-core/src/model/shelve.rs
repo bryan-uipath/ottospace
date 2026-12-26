@@ -2,8 +2,10 @@
 //! `archives`, with Undo) or moved to the Trash (after a question). The shell moves them.
 
 use super::{Confirm, Effect, Model};
+use crate::list::ListRow;
 use crate::notice::{Kind, Notice};
 use crate::paths::inside;
+use crate::projects::Group;
 use crate::row_menu::Item;
 use crate::talk::Subject;
 use crate::tasks::{NOTICE_MS, State, TaskId};
@@ -39,10 +41,20 @@ impl Model {
         self.note_unsaved(path).or(held.then_some(AT_WORK))
     }
 
-    /// Archive or Delete… on a row: moved at once, or asked about.
+    /// Unpin, Archive or Delete… on a row: done at once, or asked about.
     pub(crate) fn note_put_away(&mut self, path: String, item: Item, effects: &mut Vec<Effect>) {
         if !self.projects.lists(&path) {
             return;
+        }
+        if item == Item::Unpin {
+            let selected = self.list_row();
+            self.projects.unplace(&path);
+            // Gone under Quiet, folded: its heading is selected, not the row that took its place.
+            let rows = self.list_rows();
+            if selected.is_some_and(|row| !rows.contains(&row)) {
+                self.list = rows.iter().position(|row| *row == ListRow::ProjectGroup(Group::Quiet));
+            }
+            return effects.push(Effect::SaveProjects { kept: self.projects.kept() });
         }
         if let Some(why) = self.note_held(&path) {
             return effects.push(Effect::Notice { text: why.into() });
@@ -131,6 +143,28 @@ mod tests {
         assert_eq!(m.next_due().is_some_and(|at| at <= NOTICE_MS), m.due(NOTICE_MS));
         m.update(Action::Tick { now: NOTICE_MS + 1 }.sent_by(Origin::System));
         assert!(m.archived_notice().is_none() && m.update(Action::NoteUndo).is_empty());
+    }
+
+    /// The menu of a row dragged into place says Unpin, first; of any other, never.
+    #[test]
+    fn unpin_puts_a_placed_project_back_among_the_rest() {
+        let mut m = model();
+        m.projects.place(SYNC, 0);
+        // Old, with one changed lately below it.
+        let now = 2 * crate::projects::QUIET_AFTER_MS;
+        m.update(Action::Tick { now }.sent_by(Origin::System));
+        let mut lately = m.projects.listed[0].clone();
+        (lately.path, lately.title, lately.modified) = ("/n/projects/z".into(), "Z".into(), now);
+        m.projects.listed.push(lately);
+        m.list = Some(1);
+        let row = ListRow::ProjectEntry(SYNC.into());
+        assert_eq!(m.list_row(), Some(row.clone()));
+        m.update(Action::RowMenu { row: row.into(), dots: None, keys: false });
+        assert_eq!(m.row_menu().map(|(_, items)| items[0]), Some(Item::Unpin));
+        let effects = m.update(Action::RowMenuChoose { index: Some(0) });
+        assert_eq!(effects, [Effect::SaveProjects { kept: m.projects.kept() }]);
+        assert!(m.projects.placed.is_empty() && m.projects.lists(SYNC) && m.row_menu().is_none());
+        assert_eq!(m.list_row(), Some(ListRow::ProjectGroup(Group::Quiet)));
     }
 
     #[test]
