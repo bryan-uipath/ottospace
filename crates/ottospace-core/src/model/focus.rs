@@ -229,6 +229,7 @@ mod tests {
         let listed = names
             .iter()
             .map(|n| Project {
+                front: Default::default(),
                 path: format!("/notes/projects/{n}"),
                 title: format!("The {n}"),
                 note: None,

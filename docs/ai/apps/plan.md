@@ -1,7 +1,7 @@
 # Apps: small tools you build and change inside ottospace
 
-A proposal, 2026-12-24. Built so far, behind `apps`: the section, the pane, `ready`, `store` and the theme
-(`docs/reference.md`, "Apps"). Merged from three brainstorms, three rounds each
+A proposal, 2026-12-24. Built so far, behind `apps`: the section, +, the pane, `ready`, `store`, the theme, and
+Design with pointing (`docs/reference.md`, "Apps"; "Design as built", below). Merged from three brainstorms, three rounds each
 ([opus](brainstorm-opus.md), [fable](brainstorm-fable.md), [astra](brainstorm-astra.md)).
 
 Bryan: "bespoke, standalone apps that you can build and access in ottospace". Then the test that
@@ -211,6 +211,41 @@ hold, and the spinner runs your stand-ups the next week.
 Pointing is built so that web panes can have it later; it does not wait for them.
 
 **Not planned:** sharing, a store, npm builds, apps that run unseen, app-to-app calls, variants side by side.
+
+## Design as built
+
+What differs from the above, 2026-12-24:
+
+- One line at the pane's foot, not a box at the part; no voice gesture.
+- **Pointing is comment mode, the one there is** (Bryan, 2026-12-24: "the same comment experience as everywhere else"),
+  started by the line's 💬 as by a composer's. Over an app it sees the page's elements (`__ottoAt`: those under the
+  pointer), so any 💬 does: the new-task box and a conversation get the app's file and the element's selector.
+  A page's words are quoted as content.
+- **No copy of the data as you enter:** a draft writes the app's real store, and Discard does not put it back.
+  It comes with slice 8.
+- Only what you changed yourself is held over a change: typed text, opened details, scroll. A tick is held by its
+  element's id alone. After a draft that hung or crashed, nothing is: its page is opened anew.
+- Before is a press, not a hold. Every change loads the page again, style alone too.
+- A commit a comment, once its turn is over and it drew, at `refs/ottospace/draft`: no branch of yours.
+- The builder is `claude` on Sonnet with Read, Edit and Write alone, in a folder with the draft's file alone.
+  Tried: reads and writes outside it were refused.
+- Tried on the spinner, two runs of three comments, ↵ to the first draft that drew: 1.4 to 3.9 s, median 2.9 s
+  (about 1.5 s where one edit did and the file was read before). "Add a list of who already went" took four edits:
+  its last drew at 7.4 and 7.9 s.
+- Pointed at, with words that name nothing ("make this square", "put a thin white ring round this"), one run of three:
+  each changed the part meant, the first draft 1.9 to 2.9 s after ↵.
+
+**Made in ottospace**, 2026-12-25:
+
+- + is a line in the section, not the new-task box, and what it makes opens in Design: one place to make and to
+  change an app, no conversation beside it. The first change is asked for you.
+- A file only, not a folder, nor "like `~/code/ff-matrix`" in the line. What the box refused is not listed: the
+  builder reads the page and says what no longer works.
+- No app skill: the builder's prompt says what `otto` has.
+- An app's name is its page's `<title>` where `app.json` gives none, so a change to it renames the app.
+- Tried with the real builder, one run each, seconds from ↵ to the first version drawn: a tea timer 10.8, a day's list
+  12.2, the spinner's own file made to run here 12.3 and 13.5 (its names kept by `otto.store`; it said that names
+  in a link no longer work). The Mac was busy (a load of 70 to 290).
 
 ## Where the three disagreed
 

@@ -243,6 +243,7 @@ impl Model {
         let until = match card.kind {
             notice::Kind::Editor => self.editor_note.as_ref().map(|(_, at)| *at),
             _ if self.done_notice().as_ref() == Some(card) => self.finish.offer.as_ref().map(|offer| offer.until),
+            _ if self.archived_notice().as_ref() == Some(card) => self.archived.as_ref().map(|gone| gone.until),
             _ => self.workbooks.offer_until(),
         };
         until.unwrap_or_default()
@@ -252,6 +253,8 @@ impl Model {
     pub fn undo_left(&self, card: &Notice, now: u64) -> Option<f32> {
         let (until, lasts) = if self.done_notice().as_ref() == Some(card) {
             (self.finish.offer.as_ref()?.until, DONE_MS)
+        } else if self.archived_notice().as_ref() == Some(card) {
+            (self.archived.as_ref()?.until, crate::tasks::NOTICE_MS)
         } else if self.workbooks.notice().as_ref() == Some(card) {
             (self.workbooks.offer_until()?, crate::tasks::NOTICE_MS)
         } else {

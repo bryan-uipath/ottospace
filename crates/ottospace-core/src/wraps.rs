@@ -4,6 +4,7 @@
 
 use crate::buffer::Buffer;
 use std::ops::Range;
+use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// A line shown over more than one row: the bytes in it where its second row and on start, and how many
@@ -18,7 +19,7 @@ pub struct Wrap {
 /// A view's wrapped lines, in order. As measured: a line edited since is only near until measured again.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Wraps {
-    all: Vec<Wrap>,
+    all: Arc<[Wrap]>,
     /// The text changed since: no view follows its caret by these rows, but once measured again.
     stale: bool,
 }
@@ -55,7 +56,7 @@ impl Wraps {
         });
         wraps.sort_by_key(|wrap| wrap.line);
         wraps.dedup_by_key(|wrap| wrap.line);
-        Wraps { all: wraps, stale: false }
+        Wraps { all: wraps.into(), stale: false }
     }
 
     pub(crate) fn edited(&mut self) {
@@ -105,10 +106,15 @@ impl Wraps {
 
     /// The bytes of `buffer` on row `row` of `line`: whole characters, though it was edited since.
     pub fn span(&self, buffer: &Buffer, line: usize, row: u32) -> Range<usize> {
-        let (start, len, starts) = (buffer.line_start(line), buffer.line(line).len(), self.starts(line));
-        let whole = |at: usize| buffer.text().floor_char_boundary(at);
-        let at = |n: usize| starts.get(n).map_or(start + len, |at| whole(start + (*at as usize).min(len)));
-        let from = if row == 0 { start } else { at(row as usize - 1) };
+        let (start, part) = (buffer.line_start(line), self.part(buffer.line(line), line, row));
+        start + part.start..start + part.end
+    }
+
+    /// The bytes of `text`, `line`'s, on its row `row`.
+    pub fn part(&self, text: &str, line: usize, row: u32) -> Range<usize> {
+        let starts = self.starts(line);
+        let at = |n: usize| starts.get(n).map_or(text.len(), |at| text.floor_char_boundary(*at as usize));
+        let from = if row == 0 { 0 } else { at(row as usize - 1) };
         from..at(row as usize).max(from)
     }
 

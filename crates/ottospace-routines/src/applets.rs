@@ -1,12 +1,13 @@
-//! Reads the user's apps: each folder of `<home>/apps` with an `app.json` (`{"name": "Wheel"}`).
+//! Reads the user's apps: each folder of `<home>/apps` with an `app.json` (`{"name": "Wheel"}`;
+//! with no name there, its page's `<title>`).
 //! Gives the core's `applets::App`. Read-only, no link followed.
 
 use std::path::Path;
 
-use ottospace_core::applets::{App, MAX_APPS, is_id};
+use ottospace_core::applets::{App, HEAD, MAX_APPS, is_id, title};
 use serde::Deserialize;
 
-use crate::plain;
+use crate::{opened, plain};
 
 #[derive(Deserialize)]
 struct Manifest {
@@ -35,7 +36,16 @@ fn app(dir: &Path, id: String) -> Option<App> {
         Ok(manifest) => (manifest.name, (!page).then(|| "no index.html".to_string())),
         Err(why) => (None, Some(why)),
     };
-    Some(App { name: name.unwrap_or_else(|| id.clone()), id, why })
+    let name = name.or_else(|| title(&head(&folder.join("index.html"))?)).unwrap_or_else(|| id.clone());
+    Some(App { name, id, why })
+}
+
+/// The page's first bytes, where `title` looks.
+fn head(page: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    opened(page).ok()?.0.take(HEAD as u64).read_to_end(&mut bytes).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 #[cfg(test)]
@@ -55,6 +65,8 @@ mod tests {
         put("wheel/index.html", "<p>hi");
         put("plain/app.json", "{}");
         put("plain/index.html", "");
+        put("titled/app.json", "{}");
+        put("titled/index.html", "<title>Tea &amp; cake</title>");
         put("no-page/app.json", r#"{"name": "No page"}"#);
         put("torn/app.json", "{");
         put("torn/index.html", "");
@@ -68,6 +80,7 @@ mod tests {
             [
                 ("no-page", "No page", true),
                 ("plain", "plain", false),
+                ("titled", "Tea & cake", false),
                 ("torn", "torn", true),
                 ("wheel", "🎡 Wheel", false)
             ]

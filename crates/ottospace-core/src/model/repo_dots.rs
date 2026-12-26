@@ -100,7 +100,7 @@ impl Model {
         there.max_by_key(|task| (task.started_at, task.created, task.id)).map(|task| task.id)
     }
 
-    fn dot(&self, path: &str, now: u64, placed: &[Placed]) -> Dot {
+    pub(super) fn dot(&self, path: &str, now: u64, placed: &[Placed]) -> Dot {
         let pulse = self.heads.get(path).and_then(|head| pulse(head.pulsed?, now));
         let (activity, task) = self.activity(&[path], placed);
         Dot { activity, task, pulse }

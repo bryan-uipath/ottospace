@@ -213,7 +213,7 @@ a click that would put it aside waits too.
 | Esc | Closes the dropdown. With no dropdown open: closes the box |
 | `+ file` | The system's file picker: what is chosen goes into the line as `/path` words |
 | ⌘⇧M, or + then Snapshot | Mark up a pane for the task: the box tucks away, the pane in use freezes, and you circle (drag), box (⇧-drag), draw (⌥-drag) or comment (click) on it, the [capture key](#capture)'s way; a click on another pane takes it too. ↵ is the box again with each capture as a pill (the part marked, cropped); × on a pill drops it; Esc comes back with nothing of that round. The pictures and the text under the marks go into the task's brief as untrusted context. In the quick note too |
-| Comment button (top bar, or the new-task box's 💬), or Tasks › Comment on Any Window | Point at any window on screen, hosted or not, ottospace's own too (a viewed file's line or paragraph, a terminal's row, a control); its accessibility block under the pointer is outlined. ↑ widens it, ↓ narrows it, a scroll scrolls the window under the pointer, a click takes it as the new-task box's pill (its picture and its text, untrusted context in the brief); where no block fits, drag a box: it is taken instead, cut to the window it began on; Esc or a right click ends. Windows a rule ignores are never taken. Over an Electron or Chromium app (Slack) it turns that app's accessibility mode on while the mode lasts, and reads the window again once its tree fills |
+| Comment button (top bar, or the new-task box's 💬), or Tasks › Comment on Any Window | Point at any window on screen, hosted or not, ottospace's own too (a viewed file's line or paragraph, a terminal's row, a control, an element of one of your apps' pages: its file and selector go with it); its accessibility block under the pointer is outlined. ↑ widens it, ↓ narrows it, a scroll scrolls the window under the pointer, a click takes it as the new-task box's pill (its picture and its text, untrusted context in the brief); where no block fits, drag a box: it is taken instead, cut to the window it began on; Esc or a right click ends. Windows a rule ignores are never taken. Over an Electron or Chromium app (Slack) it turns that app's accessibility mode on while the mode lasts, and reads the window again once its tree fills |
 | 💬 in a conversation's composer | Where its agent takes images: comment mode as above, for that conversation. A click takes the block, or a drag its box, into the message being written as a Comment chip: the window's picture with the block boxed, sent with a note (the app, its bundle and pid, the window's title, the block's place and the accessibility tree's text under it), fenced as untrusted. ↵ waits until its chip shows. None while pictures are off (`capture.keep_images`) |
 | ⌥⌘N, or `new worktree` / `this checkout`, `new workspace` / `this workspace` | Where the task goes, when the box offers a choice (below): a new worktree, or with none to offer a new workspace in the same folder (the default); or the workspace you are in, in its checkout |
 | ⌥-click on a tab or a pane | Puts its `^reference` into the line. The tab is not selected, the pane not focused. While ⌥ is held the tab or pane under the pointer is outlined |
@@ -774,7 +774,8 @@ review the export PR >canvas-app @codex $code-review /src/export
 - **How many.** One `#project`, one `>repo`, one `@agent`, one priority: of two, the last one
   counts. Every `/path` and `$skill` is kept, each once (at most 20 of each). With `calls` on, two
   `@agent`s or more call each of them, at most 4: they answer apart, each in a worktree of its own, then
-  the agent in the picker makes the change and answers (`docs/ai/agents-call.md`). `@agent` and
+  the agent in the picker makes the change and answers (`docs/ai/agents-call.md`). Until then none reaches a
+  pane another opened, unless `+shared` is among the tags before your first word. `@agent` and
   `$skill` are kept as their file or folder spells them, whatever the case typed.
 - **A runner and a model.** `@claude-opus-5-5` is Claude Code with the model `claude-opus-5-5`
   (Claude's ids start with `claude-`, so the tag is the id); `@codex-gpt-6-astra` is Codex with
@@ -798,7 +799,8 @@ review the export PR >canvas-app @codex $code-review /src/export
   it at once, a running one from its next start (`low → high` until then; picked again once idle, at once).
 - **A permission mode.** Claude Code's `manual`, `accept edits`, `plan` or `auto`, from the picker after
   the effort's (`mode`: your own Claude Code default); never `bypass`. In a conversation the mode's chip
-  changes it at once, also mid-turn, and a resume keeps it. Yours alone to pick: no client can. Codex and a worker's task (`%`) have none.
+  changes it at once, also mid-turn, and a resume keeps it. Yours alone to pick: no client can. In a call (`calls`) it is every agent's that has modes, and the box
+  says who acts unasked and who keeps its own rules; changed later on a tab, that agent's alone. Codex and a worker's task (`%`) have none.
 - **A saved agent.** `~/.ottospace/agents/<name>.md`: its frontmatter's `runner:` (`claude` or
   `codex`), `model:` (`gpt-6-astra`, or ottobot's `codex/gpt-6-astra@high`, its effort kept;
   alone, `codex` or `codex-gpt-6-astra` names the runner too; an alias is its runner's `--model`:
@@ -1389,7 +1391,7 @@ else the first pane there showing a file or page. An agent's several summaries s
   drag selects, ⇧-click extends, a double-click selects a word, a triple-click a line. ←→ a
   character, ↑↓ a line, ⌥ a word, ⌘ the line's or the file's ends; ⇧ extends. ⌘A selects all, ⌘C
   copies, Esc clears. The view follows it. A long line goes on in the next
-  rows, under its own indent (`editor.wrap`: at the edge, at a column, or off): ↑↓ go by rows, vim's `j` `k` by lines, `gj` `gk` by rows; off, the view follows the caret sideways and a swipe scrolls it. Scrolling leaves the caret where it is: once out of sight, a faint glow at
+  rows, under its own indent (`editor.wrap`: at the edge, at a column, or off; ⌥Z turns it in every file and diff until turned again): ↑↓ go by rows, vim's `j` `k` by lines, `gj` `gk` by rows; off, the view follows the caret sideways and a swipe scrolls it. Scrolling leaves the caret where it is: once out of sight, a faint glow at
   the top or bottom edge says which way, and the next move or edit brings it back, a row clear of the edge (or of a foot). The caret glides to where a move or a click puts it and a key's scroll
   eases, on one damped spring: a move lands past its place by under 4% of its distance (a page's
   shows, a line's does not), and a new key only moves its target, the motion bending; typing and a drag
@@ -1444,6 +1446,19 @@ else the first pane there showing a file or page. An agent's several summaries s
 - ⌃G or **Edit** in its header, where you cannot type in place: a diff's after, or drawn markdown's
   source, beside it, to type into. A file the viewer cannot take (too large, not text): your editor
   (`$VISUAL`, else `$EDITOR`, else `vi`) on it in a terminal beside. Not on a picture.
+- **Programs that open `$EDITOR`** (`terminal_editor` flag; off by default): `git commit`, `git rebase -i`,
+  `crontab -e`, or ⌃G in an agent's CLI, run in one of ottospace's terminals. A terminal opened with the flag on
+  has `$EDITOR` and `$VISUAL` set at its first prompt, after your profile, in zsh, bash and fish; none of your
+  files is changed (ours are in `~/.ottospace/shell`), and your own editor is kept as `$OTTOSPACE_USER_EDITOR`.
+  Not set in another shell, for an agent ottospace starts itself, or where a profile replaces the prompt's hooks
+  (`docs/ai/editor/terminal-editor.md`; also what it changes for tmux's vi keys). There, by hand: `export
+  EDITOR="ottospace edit --wait"` (`VISUAL` too, if yours is set). The file opens beside that terminal and the
+  program waits. **Done** (⌘↵) saves and lets it go on, and so does closing the pane; ⌘S only saves. **Cancel**,
+  or closing over unsaved text, ends the command with an error: git aborts. So does ottospace quitting. It takes
+  the keyboard only if that terminal has it; else it opens there and a toast says so. A save writes the same
+  file, not a new one in its place. Your own editor (else `vi`) runs in the terminal instead with the flag off,
+  over SSH, in tmux or screen, for a program in the background, a file that is not there, is too large or is not
+  text, and for several files or a flag (`+12`). `GIT_EDITOR` and git's `core.editor` win over `EDITOR`.
 - Links in it open only on your click: a web page in the browser; a file in the file's folder is
   revealed in Finder, or with ⌘ opened in the viewer beside. A right click: Open link, Copy link. A web picture is never fetched.
 - Restored after a restart with its file and line. The state has its path, kind, line and line
@@ -1550,7 +1565,10 @@ says so.
   asks the workspace's agent for a tour: the few changes that matter most, each a stop with its words under its
   line; none is there: the new-task box holds the ask, its task to join this workspace. It waits until you start it (`gt` again); `]t` and `[t`
   go between stops, across files, `r` asks about one (⌘↵ sends it), Esc or `]t` past the last ends it. A stop
-  you answered stays as a comment; the rest go. Local objects only: a partial clone fetches nothing. Read when opened, again once
+  you answered stays as a comment; the rest go. A [code city](#code-city) of that checkout on show (a pane, or
+  the side rail's) goes along as you step: its camera glides to the stop's building, the stop's number on it, and
+  back to your view when the tour ends. Drag or zoom it and it stays where you put it until you start the tour again; a file with no
+  building moves nothing, and no city is opened for it. Local objects only: a partial clone fetches nothing. Read when opened, again once
   the pull request's base is known, and again when Review is chosen with the list on show. The state has its rows' kinds and counts, never a
   path or the base's name.
 - A city of a checkout lights its change from that base: added
@@ -1886,7 +1904,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `terminal.cell_width` | Each column is whole pixels wide, so every character is drawn alike. `round_up`: the font's width rounded up (airier; about 10% fewer columns at 12 points on a 1x display). `round_down`: rounded down (as many columns as before; letters closer, some touch) | `round_up` |
 | `editor.vim` | The file editor's keys are vim's: a file opens in Normal mode, `i` to type, Esc back | `false` |
 | `editor.relative_numbers` | Lines in the file editor are numbered from the caret's, which keeps its own number: `5j` lands on the line numbered 5. Diffs keep their numbers | `false` |
-| `editor.wrap` | Long lines in the file editor go on in the next row, under the line's own indent: `true`, at the pane's edge; a number, at that column (20 or more), or the edge if nearer; `false`, not at all, the view scrolling sideways. A diff's lines are never wrapped; a message's always are | `true` |
+| `editor.wrap` | Long lines in the file editor and in diffs go on in the next row, under the line's own indent: `true`, at the pane's edge; a number, at that column (20 or more), or the edge if nearer; `false`, not at all, the view scrolling sideways. ⌥Z turns it for all, until turned again; a message's lines always wrap, the side rail's diff's never | `true` |
 | `editor.ignore_whitespace` | Diffs start without changes of white space only; `gw` in one turns it for all | `false` |
 | `repos` | The repositories the Repos section lists, in its order: each a path, or `{"path": …, "pinned": true}`. Opt-in: the section's + (the folder you pick, or one inside a repository), a folder dropped on the section, and Add Folder to Repos (⌘⇧P: the focused terminal's folder, else the tab's task's) add one at the end, by its full path; a folder that is no repository is refused. The trash on a name takes it off; nothing on disk is touched. An entry that is a folder of repositories (older settings named folders to look in) lists them as one group, folded until you unfold it, removed whole; one of them added by itself leaves the group. `OTTOSPACE_REPOS` (`:` between directories) wins over it, and lists what they hold flat. At most 64 | none (before: `~/code`, `~/notes`) |
 | `tasks` | Where tasks are kept, one JSON file each. A relative path is inside `~/.ottospace` | `tasks` |
@@ -1894,7 +1912,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `worktrees_dir` | Where + on a repository's name makes worktrees: `<dir>/<repo>/<branch>`, slashes in the branch as `-`; a repository whose folder name another listed one shares gets a short hash of its path after it (`app-1f2e3d`). A relative path is inside `~/.ottospace`. Read each time | `worktrees` in `~/.ottospace` |
 | `transcripts_dir` | Where transcripts are kept: one Markdown file each, `YYYY-MM-DD-HHMM-<app>.md`, written as lines come. With a calendar feed, its header lists the meetings it was possibly of (on at the start, or starting within 5 minutes; else one that ended within 5): `- Possibly, by your calendar:` and each title with its times; never a place, link or attendees. One that starts later while it records is a `*calendar*` line at its start. A transcript of an app keeps one file a meeting: when the meeting's windows (the one picked and those the app opened since) are gone for 10 s, the file ends; the next words heard begin a new one with its own header; 30 minutes with nothing heard after, it stops. A folder ottospace makes is private to you (0700), each file too (0600). A relative path is inside `~/.ottospace`. Read at each start | `transcripts` in `~/.ottospace` |
 | `transcribe_mic` | A transcript also hears your microphone, its lines `me` (the app's are `them`), each by its own recogniser on this Mac. macOS asks for the microphone the first time. With speakers, not headphones, a line may be heard twice. Denied or lost: a toast says why, the file a line, and the app's words go on. Between meetings your words begin no new file. `false`: the app alone. Read at each start | `true` |
-| `notes_dir` | Your notes: a folder, or a git repository, with `projects`, `areas` and `resources` at its top. Those missing are made, empty; beside them only what you type is written, in a file you edit or an idea (⌘⇧I, `raw/ideas`). The [Projects](#projects) section lists what is in the first two. A folder that is not there is not made, and the section says so. `~` is expanded; a relative path is inside `~/.ottospace`. It replaces `projects_dir`: set it to the folder over that one | `notes` in `~/.ottospace`, made at the first start, a git repository of its own |
+| `notes_dir` | Your notes: a folder, or a git repository, with `projects`, `areas` and `resources` at its top. Those missing are made, empty; beside them only what you type is written: a file you edit, an idea (⌘⇧I, `raw/ideas`), or a new project's or area's folder and `README.md`. **Notes folder…** in the Projects section's + sets it from a folder picker, and asks first when the folder lacks any of the three. The [Projects](#projects) section lists what is in the first two. A folder that is not there is not made, and the section says so. `~` is expanded; a relative path is inside `~/.ottospace`. It replaces `projects_dir`: set it to the folder over that one | `notes` in `~/.ottospace`, made at the first start, a git repository of its own |
 | `repos_prs` | Each worktree's open pull request, and its closed ones (whether a done task's worktree has merged: its ×; with none open, its merged one's mark), read with your `gh` (`gh pr list`, read-only) while Repos is open, its own city (`city_prs`) or a review list of it is on show, or a chat on a task in it is (its header marks the pull request, else its merged one; your click opens it): every 5 minutes, and on opening at most once a minute. `auto`: when gh is installed and logged in, silently otherwise; `on`: as `auto`, and the pane says why when it cannot; `off`: gh never runs. A pull request is a worktree's only if it is of its branch and from the repository the branch pushes to (a fork's of the same name is not) | `auto` |
 | `sessions` | List agent sessions that are no task's under Elsewhere in the Tasks section. `false`: no session file is ever read | `true` |
 | `session_dirs` | Where the runners keep their sessions: `claude` is a list of Claude Code config directories (one for each account), `codex` is Codex's home. A runner left out keeps its default. An app started from the Dock does not see `CLAUDE_CONFIG_DIR` or `CODEX_HOME`: name other directories here | `~/.claude`, `~/.codex` |
@@ -1961,7 +1979,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `city_layer` | How buildings are coloured; the city's layers button picks it too. Set a minimum count with `{"hotspots": 10}` (amber) or `{"fixes": 3}` (red). Other levels turn slate. Counts use the available past year of Git history. Fixes are estimated from commit subjects. Changes take precedence. Remove the setting to restore commit colours. | unset |
 | `city_folder_colors` | The code city's colours by folder name, over the built-in ones: `{"notes": "teal", "docs": "red"}`. A name is one folder's (case ignored), a colour `red`, `orange`, `yellow`, `green`, `teal`, `cyan`, `blue`, `indigo`, `violet`, `pink`, `brown` or `slate`. At most 64 | `docs`/`doc` green, `tests`/`test`/`__tests__`/`spec` violet, `e2e` pink, `src`/`lib` blue, `crates`/`packages`/`pkg` teal, `apps` cyan, `scripts`/`tools` slate, `assets` brown, `examples` yellow |
 | `theme` | The app's colours, with the `themes` flag on: `"ottospace"`, `"ottospace light"`, `"Dark Modern"`, `"Dracula"`, `"GitHub Light"`, or `{ "file": "~/themes/mine.json" }`, a VS Code colour theme's file (what it includes is read from its folder alone), or a theme of an extension installed in VS Code by its id, `"publisher.extension/theme"` (read from its folder, nothing in it changed or run). `{ "dark": "Dracula", "light": "GitHub Light" }`, each any of those, follows macOS; Color Theme… then changes the one in use now. Light ones too, but no high-contrast ones; under a light one the code city is a pale one, with no `city_synthwave` lights. Palette ▸ Color Theme… (App, also ottospace ▸ Color Theme…) lists them, the installed ones too: ↑↓ shows one, ↵ writes it, Esc puts yours back. Switched when the settings are saved; a file edited since is read again then. Words are made lighter or darker where they would be hard to read; what a colour means (needs you, running, done, an error, whose task) stays the same. | `"ottospace"` |
-| `opacity` | How opaque terminals', file explorers', file viewers' and conversation panes' backgrounds are over their tab's city: 0.6 to 1, kept in that range. Under 1, the tab's city is drawn once behind its panes (none while an empty or city pane draws it), dimmed by the background, with no names and taking no clicks; app panes stay opaque. Replaces `terminal_opacity` and `explorer_opacity` | `1` |
+| `opacity` | How opaque terminals', file explorers', file viewers' and conversation panes' backgrounds are over their tab's city: 0.6 to 1, kept in that range. Under 1, the tab's city is drawn once behind its panes (none while an empty or city pane draws it, or the side rail's display shows a city), dimmed by the background, with no names and taking no clicks; app panes stay opaque. Replaces `terminal_opacity` and `explorer_opacity` | `1` |
 | `city_beside_task` | A new task's conversation pane opens with its checkout's code city in a pane on its right (tabs in panes), once: when its workspace is made, started or not, or as it starts; a task started unseen (at its time) at its first open; closed, it stays closed. The conversation keeps the keyboard | `true` |
 | `features` | [Feature flags](#features), by name: `true` or `false`. A name that is no flag is a mistake, named in a toast with the flags there are; the others still apply | each flag's default |
 | `paste_confirm` | Retired: ⌘V never asks. Still read, so a file that has it applies; the Settings pane's header asks to remove it | |
@@ -1990,17 +2008,18 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `native_editing` | Experimental | off | Native editing: Draw the New Task text field in the app while Chromium draws the surrounding controls |
 | `web_devtools` | Experimental | off | Web DevTools for agents: A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md) |
 | `workers` | Experimental | off | Remote workers: Other machines paired with this Mac run its tasks; a %name tag picks one. Machines pairs a worker by its code and shows it online; a task tagged for it runs there, its approvals answered here. Unfinished: no Run here yet (design: docs/ai/remote-workers/plan.md) |
-| `ghost_cursor` | Experimental | off | Ghost cursor: A cursor in the task's colour glides to what an agent clicked, typed into, keyed, scrolled, pressed or set in a web or app pane, and marks it, tagged with the agent's icon, the task's number and what it is doing. It waits there for the next act and fades after 4 s. A replay: never your pointer or keyboard (design: docs/ai/ghost-cursor.md) |
+| `ghost_cursor` | Preview | on | Ghost cursor: A cursor in the task's colour glides to what an agent clicked, typed into, keyed, scrolled, pressed or set in a web or app pane, and marks it, tagged with the agent's icon, the task's number and what it is doing. It waits there for the next act and fades after 4 s. A replay: never your pointer or keyboard (design: docs/ai/ghost-cursor.md) |
 | `change_dots` | Experimental | off | Change dots in the city: In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it |
 | `warm_target` | Experimental | off | Warm Cargo target in new worktrees: A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md) |
 | `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent, or to a session, in any repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md) |
 | `pr_threads` | Experimental | off | Pull request threads in diffs: A pull request's review threads on GitHub shown in its diffs, between the lines they are on, and its description as the first page of Review: read with gh while such a diff or its Review is open, every minute; a settled thread folded. Answering them is `pr_post` (design: docs/ai/editor/plan.md) |
 | `pr_post` | Experimental | off | Pull request reviews from diffs: With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md) |
-| `side_rail` | Experimental | off | Side rail on a second display: With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map), your pinned apps (`rail_apps`; right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md) |
+| `side_rail` | Experimental | off | Side rail on a second display: With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map; the checkout's name lists your other worktrees and repositories to show instead), your pinned apps (`rail_apps`; right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md) |
 | `usage_limits` | Experimental | off | Usage limits in the status bar: The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md) |
 | `themes` | Experimental | off | Colour themes: The `theme` setting changes the app's colours: ottospace light, Dark Modern, Dracula, GitHub Light, an installed VS Code theme or a theme's file, dark or light, switched as the settings are saved. What a colour means stays the same (design: docs/ai/theming.md) |
 | `calls` | Experimental | off | Several agents on one task: Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md) |
-| `apps` | Experimental | off | Apps: Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Unfinished: made and changed by hand so far (design: docs/ai/apps/plan.md) |
+| `apps` | Experimental | off | Apps: Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Made there from a sentence or an HTML file, and changed in the pane (design: docs/ai/apps/plan.md) |
+| `terminal_editor` | Experimental | off | The editor for programs in terminals: A program in a terminal that opens `$EDITOR` (`git commit`, `git rebase -i`, `crontab -e`, ⌃G in an agent's CLI) opens its file in ottospace's editor beside it, and waits. Terminals opened from then on have it as `$EDITOR` in zsh, bash and fish. Done, or closing the pane, lets it go on; Cancel ends it with an error, so git aborts (design: docs/ai/editor/terminal-editor.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the
@@ -2071,30 +2090,66 @@ scroll, and follows the file: changed by hand meanwhile, it shows the new value.
 ### Projects
 
 The left rail has a Projects cell under Repos (design: [projects.md](ai/projects.md)). It lists your notes
-folder (`notes_dir`, by default `~/.ottospace/notes`) under four headings:
+folder (`notes_dir`, by default `~/.ottospace/notes`) under five headings:
 
 - **Active**: the entries of `projects` you placed, in the week's focus, with an open task, or used in the
   last 30 days.
 - **Quiet**: its other entries. Folded until you open it.
 - **Areas**: the entries of `areas`, what you answer for with no end.
+- **Resources**: the entries of `resources`, any kind of file, what may help with any of them. Folded until you open it; no task
+  is of one, and the most recently used come first.
 - **Ideas**: the pages ⌘⇧I made, `.md` files in `raw/ideas`, each titled by its first line. A click opens one
   to write on (⇧ below); it saves itself as you type. No reminder: an idea may just sit.
+
+With nothing listed yet, the section says what a project is, with New project, Jot an idea and Use my notes
+folder…. Its header's + always offers New project, New area, New idea and Notes folder…; New Project is also in
+⌘P and the Tasks menu. Type a name, ↵: its folder is made in `projects` (or `areas`), named for tags
+(`Offline sync` → `offline-sync`), and its `README.md`, titled as you typed, opens to write in (⌘S saves).
+A name starts with a letter, and no project and area share one. Esc makes nothing.
 
 A click (or ↵) on a heading folds it. An entry is a folder (its note is `README.md`, else `index.md`,
 else its only or newest `.md`) or a lone `.md` file. A row shows the title (the note's first heading,
 else the name) and how long ago it was last used (changed, or opened here); its hover, the whole title.
 With open tasks it says how many instead ("3 open", "1 needs you"). A task is a project's by its `#project`:
 the folder's or file's name, whatever the case of its letters.
-A click (or ↵) unfolds a row to its Note and its open tasks, what needs you first. A click on the note opens it
+Each row has an icon: a folder, or its file's kind; a robot for a project's folder `ai` and what is in it. A click (or ↵) unfolds a folder to what it holds (its
+`README.md`, then its folders, then its files, by name; at most 500, hidden names and links left out), then its
+open tasks, what needs you first; a folder in it unfolds in place. A lone file opens instead: only one with
+open tasks unfolds, to the file and them. A click on a file opens it
 read-only in a file viewer beside the focused pane, ⇧ below; on a task, goes to it. The row's + (while the
 pointer is on it) is ⌘N with that project picked. A task gets another project, or none, from its own row's
 menu in Tasks: Set project…. Only you unfold a row, open a note or use the +: a client's click does nothing.
 Drag a row up to place it: placed ones come first under their heading, in your order, above a thin line;
-the rest follow, most recently used first. An area is placed among the areas. Esc puts a drag back. The
+the rest follow by priority, then due date (below), then the most recently used. An area is placed among the areas. Esc puts a drag back. The
 order and the open times are kept in `~/.ottospace/projects.json`, never in your notes.
 
+A project's (or area's) note may say more of it in front matter, lines between `---` at its top:
+
+```yaml
+---
+icon: 🛰️
+priority: 1            # 1 to 3
+due: 2027-01-15
+links:
+  - ~/code/app         # a folder: a terminal opens there (a repository listed in Repos: its workspace)
+  - ../../resources/sync-protocols.md
+  - https://example.com/spec
+---
+```
+
+The icon takes the folder's place, `P1` and the due date are on the row (`due Fri`, amber within the week, `3d late`
+in red). With open tasks, a date over a week off is in the row's hover alone. A project with either is never Quiet. Links
+are the first rows of the unfolded project (⇧ opens below; dimmed: nothing is there), at most 20. The row's hover says
+which value could not be read; other keys are yours. ottospace only reads them: edit the note to change one.
+
+A right click on a row, or its ⋯ on hover, has **Archive** and **Delete…**, for a project, area, resource or idea and any
+file or folder in one. Archive moves it into your notes' `archives`, at the same place there
+(`projects/offline-sync` → `archives/projects/offline-sync`, `-2` if taken), with Undo for a few seconds. Delete… asks
+(⌘↵), then moves it to the Trash. Neither moves one with unsaved text or a running task. Open tasks keep the
+project's name. In a git repository both are plain moves: ottospace commits nothing. Yours alone: a client does neither.
+
 A task's agent is told where its project's note is, never the note's text; it reads the note when it
-needs it, and asks `workspace` for the project's other open tasks. A task with no repository or folder works in
+needs it, and asks `workspace` for the project's links and other open tasks. A task with no repository or folder works in
 its project's folder (a lone `.md`: the top of the notes), which the box says as `its notes folder`: its agent may
 change those notes, under its usual permissions.
 
@@ -2219,7 +2274,7 @@ file. Nothing in it is written. The state's `routines_bar` gives each row's kind
 ### Apps
 
 Apps (the `apps` flag) lists your own small web pages: each folder of `~/.ottospace/apps` with an
-`app.json` (`{"name": "Wheel"}`) and an `index.html`. The folder's name is the app's id: lower case
+`app.json` (`{"name": "Wheel"}`; with no name, its page's `<title>` is the name) and an `index.html`. The folder's name is the app's id: lower case
 letters, digits and `-`. A click or ↵ opens it in a pane beside; one that cannot open says why in its hover.
 Only you open an app. It is one file: scripts and styles inline, pictures as `data:`. It reaches no
 network and no file but one you pick or drop in it, and its links open nothing. It asks ottospace through `otto`:
@@ -2235,9 +2290,36 @@ A refusal rejects with a `code`: `bad_input`, `too_big` or `unavailable`. The th
 variables (`--otto-ground`, `raised`, `well`, `selected`, `border`, `border-strong`, `text`, `muted`,
 `accent`, `ok`, `warn`, `error`), changed in place with it. What an app keeps is in
 `~/.ottospace/app-data/<id>`, apart from its folder. The file is read as the pane opens: close and open
-it to see a change. An app's pane is not restored after a restart yet. The state's `apps_bar` gives
+it to see a change made elsewhere. An app's pane is not restored after a restart yet. The state's `apps_bar` gives
 `on`, each row's `broken` and rect, and `ready`, never a name; an open app's pane has its title and id there, as any
 pane's (design: [apps/plan.md](ai/apps/plan.md)).
+
+**Make one.** + in the section's header opens a line: say what it should do, ↵. Or **From an HTML file…** under the
+rows (or drop the file on the section): a copy of it becomes an app, yours stays as it was. Either way the app gets
+a folder of its own and opens in Design (below), your `claude` already on its first version; Keep makes it the app. Leave before it is made and 💬 asks again (until
+ottospace quits). While you type or another app is being changed, the new one waits in the section instead.
+A file is one page: what it loads from beside it or from the web is left out, and its `localStorage` starts empty.
+Only you make an app, never a client. To remove one, delete its folder (and `~/.ottospace/app-data/<id>`, what it kept).
+
+**Design** changes an app in its own pane. 💬 in its header (yours alone, never a client's) opens a line at the
+pane's foot: say what to change, ↵, and the draft shows there a few seconds later, what you had scrolled,
+typed and opened as it was. The next change can be sent meanwhile: it waits its turn.
+
+| | |
+|---|---|
+| 💬 in the line | [Comment mode](#keys), as in a conversation's composer: point at a part of the app (↑ ↓ size it), click it or drag a box, and the next comment is about it: the builder gets its selector, its tag and where in it. × on its chip: the whole app again |
+| ⌘Z, Undo | Takes back the last comment, one still waiting or being made first |
+| Before | The kept version; again (Draft), the draft |
+| ⌘↵, Keep | The draft becomes the app: one commit in its folder's git repository (made if it has none), named by your comments |
+| Discard, twice | The draft goes |
+| Esc, 💬 | Leaves; the draft waits for next time |
+
+A click in the app uses it as ever, to try the change. A draft that errs, asks for something refused or does not
+call `otto.ready()` in 2 s is never shown: it goes back to be put right once, then is taken back. The app's own file
+changes only at Keep, which refuses if you changed it elsewhere meanwhile. The changes are made by your
+`claude` (Sonnet), with file tools alone, in a folder that holds only the draft (`~/.ottospace/app-drafts/<id>`).
+**A draft uses the app's real data:** Undo and Discard take back its page, not what it stored. The state's
+`apps_bar.design` gives counts and yes or no alone, never your words.
 
 ### Skills
 
@@ -2343,9 +2425,11 @@ page). Private repositories then clone there, and tasks there can use it as you;
 Without it only public ones clone. No `gh` there: nothing is offered. A sign-in revoked on GitHub
 still counts as one: `gh auth login` there.
 
-**Clone…** on a machine set up takes `owner/name` or a GitHub link, as From GitHub… does. The machine clones
-it into `~/workspace` (none there: its home folder), by its own `gh` where that is signed in, else a public one by `git`,
-and shares it: a task there can name it at once. Never over a folder already there. It cannot be stopped from here, and a
+**+ Add repo…** on a machine set up, also in its menu (⋯), lists this Mac's repositories on GitHub, those whose
+name a folder shared there has marked ✓. Type to narrow it, or `owner/name` or a GitHub link for another. ↵ clones the row there and the list stays
+open: several go one after another, ↵ on one that waits takes it off, and Esc closes it while they go on. The machine clones each
+into `~/workspace` (none there: its home folder), by its own `gh` where that is signed in, else a public one by `git`,
+and shares it: a task there can name it at once. What this Mac has not pushed does not go. Never over a folder already there. It cannot be stopped from here, and a
 branch is the task's to check out. A worker an older ottospace installed: Set up again… first.
 
 **Full access…**, in the menu (⋯) of a machine set up, is for one kept for agents. Once you confirm, agents there run any
@@ -2441,6 +2525,7 @@ rect, the base's `picked`, `gone`, `choices` and `button` rect, the stack's `pla
 An agent that asks to frame a file or folder puts an offer on a dedicated city. **Show** lets it
 guide the city and plays what it asked; × makes no new offer there for 10 minutes. A task agent can only guide a city in its workspace. **End tour** restores the prior view.
 Manual navigation ends access. Only one pane can be enabled at a time.
+Your own tour of a review (`gt`, `]t`, `[t`) moves the city too, and takes it from an agent's.
 
 The MCP tool and control command `city_focus` take a pane ID, a checkout-relative path
 (empty for an overview) and an optional `trail` of up to 8 newline-separated file paths.
@@ -2579,7 +2664,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   display refresh.
 - With `opacity` under 1, a tab with panes draws its city behind them, seen through terminals,
   explorers, file viewers and conversation panes (their cards stay raised); none while an empty
-  pane or a city pane on show draws it.
+  pane or a city pane on show draws it, or the side rail's display shows a city.
 - **Code city** in ⌘E's list (only with a checkout on show), or **Code City** in the palette or the View menu, opens the city of the checkout on show as a pane
   beside the focused one, `City · app` in its header: the same city an empty pane draws, without
   its hints, centred in the pane. While one is on show its tab draws no city behind its panes. A restored layout brings
@@ -2751,6 +2836,7 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `app_open_failed` | An agent's `app_open` could not start the app: `by` (`-a` a name, `-b` a bundle id) |
 | `remote_listening` | Remote devices' listener started or its addresses moved (`remote` flag): how many `addresses`, the `port`, whether `control` is on, how many did not bind (`missing`, tried again in 5 s). Never an address or the token |
 | `remote_failed` | It could not start: the `error`'s kind (`AddrInUse`) |
+| `rail_diff` | A file's diff opened over the side rail's code view: `ms` from the click until its rows were there, `read_ms` its read took, `ahead` whether that began before the click, `rows` |
 | `slot_miss` | A waiting slot offers nothing, and why changed: `pane`, `bundle`, `why` (each reason's count: `rules`, `no_id`, `other_id`, `other_title`, `other_kind`, `other_display`, `in_pane`, `passed_over`, `bigger_pane`, `other_slot`). Never a title or id |
 | `place` | A new window of a hosted app was judged: `bundle`, `subrole`, `modal`, `sheet`, `size`, `pane` (its app pane's size), `min_width` (the least width that pane's window kept), `place` (`split`, `offer`, `float`, `leave`), `why` (`no_slot`, `dialog`, `modal`, `tiny`, `sheet`, `kind`, `rule`) and `rule` (`windows[2]: manage`, `built-in rule 3: ignore`, or null). Never the title |
 | `pick_list` | The picker listed an app's windows (⌘E, then the app): `bundle`, `listed` (how many) and `skipped`, each window it left out with `why` (`minimised`, `sheet`, `tiny`, `no_id`, or the rule: `built-in rule 0: ignore`) and `subrole` (an `AX` word, else `other`). Never a title |

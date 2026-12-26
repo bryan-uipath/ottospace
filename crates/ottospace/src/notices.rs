@@ -118,6 +118,7 @@ impl Workspace {
             said(Kind::Unsaved, unsaved),
             self.model.workbooks.notice(),
             self.model.done_notice(),
+            self.model.archived_notice(),
             said(Kind::Told, told),
             said(self.model.settings_kind(), self.model.settings_line()),
             said(Kind::Start, start),
@@ -219,13 +220,18 @@ impl Workspace {
         notice::shown(&self.notices(self.held_now().said), &self.model.notice_hidden)
     }
 
+    /// The last step's line, whoever's: why a move did nothing (`Effect::Notice`) is a warning, any other failure
+    /// an error.
+    pub(crate) fn error_line(&self) -> Option<Notice> {
+        let refused = self.error.is_some() && self.error == self.refused;
+        let kind = if refused { Kind::Refused } else { Kind::Failed };
+        self.error.clone().map(|text| Notice { kind, text })
+    }
+
     /// The reply's `notice`: as the top card's, but with the last step's line whoever's it was, so
     /// a client reads why its own request did nothing.
     pub(crate) fn notice_replied(&self) -> Option<Notice> {
-        // Why a move did nothing (`Effect::Notice`) is a warning; any other failure an error.
-        let refused = self.error.is_some() && self.error == self.refused;
-        let kind = if refused { Kind::Refused } else { Kind::Failed };
-        let line = self.error.clone().map(|text| Notice { kind, text });
+        let line = self.error_line();
         // A meeting does not cover a line the toast does not hold (why a client's step did nothing);
         // over the toast's own line it stands, as on the toast.
         let theirs = line.is_some() && line != self.held_now().said;
@@ -303,6 +309,9 @@ impl Workspace {
             Offer::OpenSettings => Some((Offer::OpenSettings, Action::EditSettings { file: settings_path()? })),
             // "Done · <task>"'s, else a workspace's.
             Offer::Undo if self.model.done_notice().as_ref() == Some(shown) => Some((Offer::Undo, Action::DoneUndo)),
+            Offer::Undo if self.model.archived_notice().as_ref() == Some(shown) => {
+                Some((Offer::Undo, Action::NoteUndo))
+            }
             Offer::Undo => Some((Offer::Undo, Action::WorkbookUndo)),
             Offer::Join => {
                 let (id, link) = self.meeting_shown(shown)?;

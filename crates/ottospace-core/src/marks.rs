@@ -221,6 +221,13 @@ pub enum MarkInput {
     /// A new worktree's branch is being typed in the rows of the repository at `repo`, as a
     /// workbook's name is. The user's alone.
     Worktree { repo: String, text: crate::edit::Field },
+    /// A new project's (or area's) name is being typed in the Projects section. The user's alone. Its
+    /// text is never in the state, as a project's title.
+    Project {
+        area: bool,
+        #[serde(skip)]
+        text: crate::edit::Field,
+    },
     /// A web pane's address is being typed in its header (`model::web`). The user's alone. Its
     /// text is never in the state: an address may carry a token.
     Address {
@@ -242,6 +249,19 @@ pub enum MarkInput {
         #[serde(skip)]
         text: crate::edit::Field,
     },
+    /// A change to the app in pane `pane` is being typed in Design's line (`model::design`). The user's
+    /// alone; its words are never in the state.
+    Design {
+        pane: PaneId,
+        #[serde(skip)]
+        text: crate::edit::Field,
+    },
+    /// What a new app should do is being typed in the Apps section (`applets`). The user's alone; its words
+    /// are never in the state.
+    Applet {
+        #[serde(skip)]
+        text: crate::edit::Field,
+    },
 }
 
 impl MarkInput {
@@ -253,8 +273,11 @@ impl MarkInput {
             | MarkInput::Tab { text, .. }
             | MarkInput::Task { text, .. }
             | MarkInput::Worktree { text, .. }
+            | MarkInput::Project { text, .. }
             | MarkInput::Address { text, .. }
-            | MarkInput::Comment { text, .. } => Some(text),
+            | MarkInput::Comment { text, .. }
+            | MarkInput::Design { text, .. }
+            | MarkInput::Applet { text } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
         }
     }
@@ -266,8 +289,11 @@ impl MarkInput {
             | MarkInput::Tab { text, .. }
             | MarkInput::Task { text, .. }
             | MarkInput::Worktree { text, .. }
+            | MarkInput::Project { text, .. }
             | MarkInput::Address { text, .. }
-            | MarkInput::Comment { text, .. } => Some(text),
+            | MarkInput::Comment { text, .. }
+            | MarkInput::Design { text, .. }
+            | MarkInput::Applet { text } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
         }
     }
@@ -1501,8 +1527,11 @@ impl Model {
                 | MarkInput::Tab { .. }
                 | MarkInput::Task { .. }
                 | MarkInput::Worktree { .. }
+                | MarkInput::Project { .. }
                 | MarkInput::Address { .. }
-                | MarkInput::Comment { .. },
+                | MarkInput::Comment { .. }
+                | MarkInput::Design { .. }
+                | MarkInput::Applet { .. },
             ) => self.mark_input = renaming,
             None => {}
         }
@@ -1518,8 +1547,11 @@ impl Model {
                 | MarkInput::Tab { .. }
                 | MarkInput::Task { .. }
                 | MarkInput::Worktree { .. }
+                | MarkInput::Project { .. }
                 | MarkInput::Address { .. }
-                | MarkInput::Comment { .. },
+                | MarkInput::Comment { .. }
+                | MarkInput::Design { .. }
+                | MarkInput::Applet { .. },
             ) => {}
             Some(MarkInput::SetKey { mark }) => {
                 let mark = *mark;
@@ -1561,6 +1593,10 @@ impl Model {
                 let (repo, branch) = (repo.clone(), text.text().trim().to_string());
                 self.worktree_submit(repo, branch, effects);
             }
+            Some(MarkInput::Project { area, text }) => {
+                let (area, title) = (*area, text.text().to_string());
+                self.project_submit(area, &title, effects);
+            }
             Some(MarkInput::Address { pane, text }) => {
                 let (pane, typed) = (*pane, text.text().to_string());
                 self.web_address_submit(pane, &typed, effects);
@@ -1571,6 +1607,8 @@ impl Model {
                 // A read while it was written: found again.
                 self.comments_anchor_all(effects);
             }
+            Some(MarkInput::Design { .. }) => self.design_submit(effects),
+            Some(MarkInput::Applet { .. }) => self.applet_submit(effects),
             _ => {}
         }
     }

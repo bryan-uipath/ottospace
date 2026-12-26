@@ -62,7 +62,7 @@ impl Workspace {
             let button = self.icon_button(format!("city:follow:{id}"), tip, icon, click, cx);
             button.size(px(24.)).when(following, |d| d.bg(rgb(theme::SELECTED)))
         });
-        // Not on the side rail (a window of its own, no menus) nor under a tab's panes.
+        // Not under a tab's panes, nor on the side rail's map.
         let layers = self.city_ranges_fit(at).then(|| {
             let menu = MenuOf::CityLayers(at);
             let open = self.model.row_menu().is_some_and(|(of, _)| of.row == menu);
@@ -75,7 +75,7 @@ impl Workspace {
         div()
             .absolute()
             .bottom(px(8.))
-            .right(px(8.))
+            .right(px(if at == At::Rail { self.rail_tools_off() } else { 8. }))
             .flex()
             .gap(px(2.))
             .p(px(2.))

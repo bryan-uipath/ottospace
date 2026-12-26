@@ -125,15 +125,24 @@ impl Model {
         shown.into_iter().filter(|(_, on)| *on).map(|(mark, _)| mark).collect()
     }
 
-    /// The box's agent starts in a permission mode the user can pick. A worker's task: its `Start` carries none.
-    fn compose_modes(&self) -> bool {
-        let runner = self.compose_plan().filter(|_| !self.box_sends()).and_then(|plan| self.agent(&plan.agent).runner);
-        runner.is_some_and(|runner| runner.spec().terminal.mode_flag.is_some())
+    /// Whether `agent` starts in a permission mode the user can pick: its runner takes one.
+    pub(super) fn takes_mode(&self, agent: &str) -> bool {
+        self.agent(agent).runner.is_some_and(|runner| runner.spec().terminal.mode_flag.is_some())
     }
 
-    /// The mode the task ↵ files starts in. The user's own ↵ alone: a client's line never starts in a mode they picked.
+    /// The box's agent takes a permission mode, or one its call has. A worker's task: its `Start` carries none.
+    fn compose_modes(&self) -> bool {
+        let Some(plan) = self.compose_plan().filter(|_| !self.box_sends()) else { return false };
+        let called = || self.compose_draft().filter(|draft| self.box_calls(draft)).map(|draft| draft.agents);
+        self.takes_mode(&plan.agent) || called().is_some_and(|all| all.iter().any(|(name, _)| self.takes_mode(name)))
+    }
+
+    /// The mode the box's own agent (a call's mediator) starts in. The user's own ↵ alone: a client's line never starts
+    /// in a mode they picked.
     pub(super) fn chosen_permission(&self) -> Option<agents::Permission> {
-        self.compose_picked.permission.filter(|_| self.by_user && self.compose_modes())
+        self.compose_picked.permission.filter(|_| {
+            self.by_user && !self.box_sends() && self.compose_plan().is_some_and(|plan| self.takes_mode(&plan.agent))
+        })
     }
 
     /// The effort levels the box's agent takes (`Models::levels`): none, no effort picker.

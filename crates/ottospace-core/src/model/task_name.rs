@@ -174,6 +174,28 @@ mod tests {
         assert!(m.mark_input.is_none());
     }
 
+    /// Review: New project did the same from a conversation. Esc gives the keys back; the note made takes them.
+    #[test]
+    fn a_new_projects_name_takes_the_keys_from_the_conversation() {
+        use crate::projects::{Add, Project};
+        let mut m = super::super::chat::tests::two_live();
+        let set = Action::SetProjects { on: true, listed: vec![], areas: vec![], ideas: None };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::TalkKeys { on: true });
+        m.update(Action::ProjectAdd { add: Add::Project });
+        assert_eq!(m.field().map(|(of, _)| of), Some("project"));
+        m.update(Action::MarkCancel);
+        assert_eq!(m.mode(), Mode::Talk);
+        m.update(Action::ProjectAdd { add: Add::Project });
+        m.update(Action::FieldEdit { edit: Edit::Insert("Atlas".into()) });
+        m.update(Action::MarkSubmit);
+        let (path, note) = ("/n/projects/atlas".to_string(), Some("/n/projects/atlas/README.md".to_string()));
+        let project = Project { path, title: "Atlas".into(), note, modified: 1, front: Default::default() };
+        m.update(Action::ProjectMade { area: false, project, stamp: Some([1, 0, 1]) });
+        assert!(m.focused.is_some_and(|id| m.viewers.contains_key(&id)));
+        assert_eq!(m.mode(), Mode::Normal);
+    }
+
     /// Task 649: with the keyboard in a conversation, as after a click on its row, Rename did nothing.
     /// The name takes the keys, a tab's too; ↵ and Esc give them back, a click elsewhere does not.
     #[test]

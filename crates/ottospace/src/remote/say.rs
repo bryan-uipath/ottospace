@@ -15,11 +15,8 @@
 //! own. Its key differs from any device's, so one never hears the other's context: a turn from the
 //! other side starts it again.
 
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
-use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
@@ -29,6 +26,7 @@ use ottospace_remote::server::{Ask, Call, ROUTE_TIMEOUT, Reply};
 use serde_json::json;
 
 use crate::Workspace;
+use crate::child::Lined;
 use crate::dictate_card::{Fresh, Job, answer, dispatcher_answer, in_folder, one_shot_answer, stand_in_answer};
 use ottospace_core::agents::OneShot;
 
@@ -69,10 +67,7 @@ fn timed_out(why: &str) -> bool {
 
 /// The kept router: its process (a group of its own), and what it was started for.
 struct Kept {
-    child: Child,
-    /// Its stdin, written on a thread of its own: a router that reads nothing holds no say up.
-    asks: Sender<String>,
-    lines: Receiver<String>,
+    router: Lined,
     unwanted: u64,
     /// The model, the grants and the token it was started under: another, and its context
     /// (titles, conversation rows) is no longer this device's to hear from.
@@ -87,20 +82,11 @@ struct Kept {
 
 static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
 
-impl Drop for Kept {
-    fn drop(&mut self) {
-        // SAFETY: a signal to the group this child leads.
-        unsafe { libc::kill(-(self.child.id() as libc::pid_t), libc::SIGKILL) };
-        let _ = self.child.wait();
-    }
-}
-
 impl Kept {
     /// Run by the dispatcher `by` (`Model::dispatcher`), as a say's router started for it is.
     fn start(key: &str, by: &OneShot) -> Result<Kept, String> {
-        use std::os::unix::process::CommandExt;
         let unwanted = UNWANTED.load(SeqCst);
-        let (mut command, folder) = if std::env::var_os("OTTOSPACE_E2E").is_some() {
+        let (command, folder) = if std::env::var_os("OTTOSPACE_E2E").is_some() {
             let stand_in = std::env::var("OTTOSPACE_SAY_WARM").map_err(|_| "no kept router in a test run")?;
             (crate::task_names::stand_in_for(stand_in, by), None)
         } else {
@@ -109,52 +95,27 @@ impl Kept {
             let empty = Fresh::new("ottospace-say")?;
             (in_folder(&argv, "ottospace-say", &empty.0)?, Some(empty))
         };
-        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0);
-        let mut child = command.spawn().map_err(|why| format!("the router did not start: {why}"))?;
-        let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
-        let (send, lines) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            for line in stdout.into_iter().flat_map(|stdout| BufReader::new(stdout).lines()).map_while(Result::ok) {
-                if send.send(line).is_err() {
-                    break;
-                }
-            }
-        });
-        let (asks, asked) = std::sync::mpsc::channel::<String>();
-        std::thread::spawn(move || {
-            let Some(mut stdin) = stdin else { return };
-            for line in asked {
-                if writeln!(stdin, "{line}").and_then(|()| stdin.flush()).is_err() {
-                    break;
-                }
-            }
-        });
+        let router = Lined::start(command).map_err(|why| format!("the router did not start: {why}"))?;
         let (key, asked, bare) = (key.into(), Instant::now(), !BARE_FAILED.load(SeqCst));
-        Ok(Kept { child, asks, lines, unwanted, key, says: 0, asked, bare, _folder: folder })
+        Ok(Kept { router, unwanted, key, says: 0, asked, bare, _folder: folder })
     }
 
     /// Still the router for `key`: alive, not full, not idle too long.
     fn fits(&self, key: &str) -> bool {
-        // Asked without reaping it: until `Drop` reaps it, its id names no other group.
-        let id = self.child.id() as libc::id_t;
-        // SAFETY: `info` is a zeroed `siginfo_t` that `waitid` writes into; `WNOWAIT` leaves it unreaped.
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        let waited = unsafe { libc::waitid(libc::P_PID, id, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) };
-        let alive = waited == 0 && info.si_pid == 0;
         let wanted = self.unwanted == UNWANTED.load(SeqCst);
-        alive && wanted && self.key == key && self.says < KEPT_SAYS && self.asked.elapsed() < KEPT_IDLE
+        self.router.alive() && wanted && self.key == key && self.says < KEPT_SAYS && self.asked.elapsed() < KEPT_IDLE
     }
 
     /// Its answer to `input`, by `gives_up`.
     fn ask(&mut self, input: &str, gives_up: Instant) -> Result<String, String> {
-        self.asks.send(ottospace_agents::say::turn(input)).map_err(|_| "the router ended")?;
+        self.router.asks.send(ottospace_agents::say::turn(input)).map_err(|_| "the router ended")?;
         loop {
             // Checked each line: a router that writes without end still gives up on time.
             if Instant::now() >= gives_up {
                 return Err("the router took too long".into());
             }
             let left = gives_up.saturating_duration_since(Instant::now());
-            let line = self.lines.recv_timeout(left).map_err(|why| match why {
+            let line = self.router.lines.recv_timeout(left).map_err(|why| match why {
                 std::sync::mpsc::RecvTimeoutError::Timeout => "the router took too long",
                 std::sync::mpsc::RecvTimeoutError::Disconnected => "the router ended",
             })?;

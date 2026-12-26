@@ -1495,9 +1495,8 @@ impl Workspace {
     /// (`docs/ai/task-conversation.md`): later stages draw the session natively here.
     /// A task whose start failed, never run: its line, else its title, to read and file again.
     fn refile_line(&self, subject: &Subject) -> Option<String> {
-        let task = subject.task().and_then(|id| self.model.tasks.get(id))?;
-        (self.drawer.failed.contains(subject) && self.model.talk_resumes() == Some(false))
-            .then(|| task.line.clone().unwrap_or_else(|| task.title.clone()))
+        let failed = self.drawer.failed.contains(subject) && self.model.talk_resumes() == Some(false);
+        self.model.refiled(subject.task().filter(|_| failed)?)
     }
 
     fn talk_body(&self, subject: &Subject, cx: &mut Context<Self>) -> AnyElement {

@@ -10,6 +10,7 @@ use crate::city_shell;
 use crate::glance::{Glance, Words};
 use crate::layout::Axis;
 use crate::model::city_card;
+use crate::model::rail_review::Page;
 use crate::model::spaces::Owner;
 use crate::model::{Action, Effect, Model, Origin};
 use crate::runner::{RunnerId, Support};
@@ -278,6 +279,10 @@ pub enum CameraStep {
         stamp: u64,
         view: Option<View>,
     },
+    /// The shell's answer to `city_stop_due`: where its building is seen from; none: it has none, the camera stays.
+    Stop {
+        view: Option<View>,
+    },
     /// Turned, in degrees (`View::orbited`).
     Orbit {
         yaw: f32,
@@ -297,6 +302,8 @@ pub enum CameraStep {
         factor: f32,
         about: [f32; 3],
     },
+    /// To a waiting agent, its card's room beside it: not the user's own move, so a review's tour goes on.
+    Card(View),
     /// A drag began: Esc puts the camera back to here (`Cancel`).
     Grab,
     /// The drag ended where it is.
@@ -370,6 +377,17 @@ struct Tour {
     dir: String,
     from: View,
     trail: Vec<(String, usize)>,
+    /// The user's tour of a review (`model/tour.rs`), not an agent's: none guides the city then.
+    stop: Option<Stop>,
+}
+
+/// The stop of review list `list`'s tour the user went to, `n` from 0.
+#[derive(Clone, Debug, PartialEq)]
+struct Stop {
+    list: PaneId,
+    n: usize,
+    /// The shell answered (`CameraStep::Stop`).
+    framed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -377,6 +395,8 @@ struct Grab {
     place: (At, String),
     from: View,
     folder_was: Option<View>,
+    /// The review's tour the drag takes the camera from: Esc gives it back.
+    tour: Option<Tour>,
 }
 
 /// An empty place on show: a tab with no pane (by its id), or an empty pane; or the side rail's code
@@ -476,8 +496,14 @@ impl Model {
 
     /// The folder an empty place is the map of, the nearest that has one: its pane's (an empty
     /// pane keeps none), its tab's (opened in a checkout, `open_repo`), its space's (a task's
-    /// checkout, a workspace's default). Only a checkout listed in Repos. Home has none.
+    /// checkout, a workspace's default). Only a checkout listed in Repos. Home has none. The side rail's
+    /// display is never left empty for want of one (`rail_kept`), and has the user's pick first (`rail_places`).
     pub fn empty_folder(&self, at: At) -> Option<&str> {
+        let own = self.own_folder(at);
+        if at == At::Rail { self.rail_picked().or(own).or_else(|| self.rail_kept()) } else { own }
+    }
+
+    pub(super) fn own_folder(&self, at: At) -> Option<&str> {
         let tab_id = self.tab_at(at)?;
         let tab = self.tabs.iter().find(|tab| tab.id == tab_id)?;
         let own = tab.folder.as_deref().filter(|path| self.repo_listed(path));
@@ -512,7 +538,12 @@ impl Model {
 
     /// The main window's tab whose city is drawn behind its panes (`city_behind`): one with
     /// panes, a folder, and a pane that lets the city show (`see_through` under 1).
+    /// None while the side rail's display shows its city: one on screen is enough.
     pub fn behind_tab(&self) -> Option<u32> {
+        self.behind_but_for_rail().filter(|_| !self.rail_city_shown())
+    }
+
+    fn behind_but_for_rail(&self) -> Option<u32> {
         let tree = self.layout.as_ref()?;
         let tab = self.tabs.get(self.active)?.id;
         self.empty_folder(At::Tab(tab))?;
@@ -522,6 +553,11 @@ impl Model {
             return None;
         }
         tree.leaves().into_iter().any(|id| self.see_through(id) < 1.).then_some(tab)
+    }
+
+    /// Whether the side rail's display shows its city, whole or as the files' map, no app's window over it.
+    fn rail_city_shown(&self) -> bool {
+        self.side_rail_code_seen() && matches!(self.rail_page(), Some(Page::City | Page::Files { map: true }))
     }
 
     /// The opacity a pane's kind asks for over a city: a terminal's, an explorer's, a viewer's and a
@@ -561,7 +597,8 @@ impl Model {
     /// The task whose space `at`'s tab is in, if one's.
     fn city_task(&self, at: At) -> Option<TaskId> {
         let tab = self.tab_at(at).and_then(|id| self.tabs.iter().find(|tab| tab.id == id))?;
-        tab.space.task()
+        // A city picked, or kept from another workspace, is not this one's task's.
+        self.own_folder(at).filter(|own| self.empty_folder(at) == Some(*own)).and(tab.space.task())
     }
 
     /// The checkouts whose agents `at`'s city of `dir` shows: `dir`, and on a repository's own folder each of
@@ -1081,8 +1118,108 @@ impl Model {
     }
 
     pub fn tour(&self, at: At) -> Option<&[(String, usize)]> {
+        self.tour_on(at).filter(|tour| tour.stop.is_none()).map(|tour| &tour.trail[..])
+    }
+
+    /// The tour that has the camera at `at`: an agent's, or a review's.
+    fn tour_on(&self, at: At) -> Option<&Tour> {
         let tour = self.cameras.tour.as_ref()?;
-        (tour.at == at && self.tab_at(at)? == tour.tab && self.empty_folder(at)? == tour.dir).then_some(&tour.trail)
+        // The rail's city is every tab's of that checkout.
+        let there = at == At::Rail || self.tab_at(at)? == tour.tab;
+        (tour.at == at && there && self.empty_folder(at)? == tour.dir).then_some(tour)
+    }
+
+    /// The stop of a review's tour marked in the city at `at`: its number, from 1, and its file.
+    pub fn city_stop(&self, at: At) -> Option<(usize, &str)> {
+        let stop = self.tour_on(at)?.stop.as_ref()?;
+        let tour = &self.reviews.get(&stop.list)?.tour;
+        // A client's step moves no camera: its stop is not the one marked.
+        (tour.at == Some(stop.n)).then_some((stop.n + 1, &tour.stops.get(stop.n)?.file))
+    }
+
+    /// The city on show whose camera is to go to a stop's file: until the shell says from where (`CameraStep::Stop`).
+    pub fn city_stop_due(&self) -> Option<(At, &str)> {
+        let at = self.cameras.tour.as_ref().filter(|tour| tour.stop.as_ref().is_some_and(|s| !s.framed))?.at;
+        let (_, file) = self.city_stop(at).filter(|_| self.empty_places().contains(&at))?;
+        Some((at, file))
+    }
+
+    /// The user went to stop `n` of review `list`'s tour of the checkout at `root`: the city of it on show goes
+    /// along. The one it is in already, else a city pane, else the first.
+    pub(super) fn city_stop_at(&mut self, list: PaneId, root: &str, n: usize, effects: &mut Vec<Effect>) {
+        let of = |at: &At| {
+            // A pane too small draws none, a city pane neither; the rail's may be under an app.
+            let draws = match at {
+                At::Pane(id) => self.pane_draws_city(*id) && !self.city_small.contains(id),
+                At::Rail => self.side_rail().is_some_and(|rail| rail.code_front),
+                At::Tab(_) => true,
+            };
+            draws && self.empty_folder(*at).is_some_and(|dir| dir.trim_end_matches('/') == root)
+        };
+        let places: Vec<At> = self.empty_places().into_iter().filter(of).collect();
+        let now = self.cameras.tour.as_ref().map(|tour| tour.at).filter(|at| places.contains(at));
+        let own = || places.iter().find(|at| self.dedicated_city(**at)).or(places.first()).copied();
+        let Some(at) = now.or_else(own) else { return };
+        // An agent's tour there gives way: the view before it is still the one to go back to.
+        let from = match self.tour_on(at) {
+            Some(tour) => tour.from,
+            None => {
+                self.city_tour_back(effects);
+                self.city_view(at)
+            }
+        };
+        let Some((tab, dir)) = self.tab_at(at).zip(self.camera_of(at)) else { return };
+        let stop = Some(Stop { list, n, framed: false });
+        self.cameras.tour = Some(Tour { at, tab, dir, from, trail: Vec::new(), stop });
+    }
+
+    /// The tour that has a city's camera ends: the camera goes back to where the user had it.
+    fn city_tour_back(&mut self, effects: &mut Vec<Effect>) {
+        let Some(tour) = self.cameras.tour.take() else { return };
+        let (at, key) = (tour.at, (tour.at, tour.dir));
+        if self.cameras.places.get(&key).is_none_or(|was| *was == tour.from) {
+            return;
+        }
+        let shown = self.empty_places().contains(&at) && self.empty_folder(at) == Some(key.1.as_str());
+        if let Some(from) = self.cameras.places.insert(key, tour.from).filter(|_| shown) {
+            effects.push(Effect::CityBack { at, from });
+        }
+    }
+
+    /// After every step: a review's tour that ended, however it did, gives the camera back.
+    pub(super) fn settle_city_stop(&mut self, effects: &mut Vec<Effect>) {
+        let Some(Tour { at, tab, stop: Some(stop), .. }) = &self.cameras.tour else { return };
+        let on = self.reviews.get(&stop.list).is_some_and(|review| review.tour.at.is_some());
+        let there = *at == At::Rail || self.tab_at(*at) == Some(*tab);
+        if !on || !there {
+            self.city_tour_back(effects);
+        }
+    }
+
+    /// The user took the camera at `at` from a tour. A review's follows no more until started again.
+    fn city_tour_left(&mut self, at: At) {
+        let along = |tour: &Tour| tour.stop.as_ref().map(|stop| stop.list);
+        let lists: Vec<PaneId> = if self.tour_on(at).is_some() {
+            self.cameras.tour.take().as_ref().and_then(along).into_iter().collect()
+        } else {
+            // One no city goes along with yet (opened since its last step) leaves this one be too.
+            let elsewhere = self.cameras.tour.as_ref().and_then(along);
+            let of = |id: &PaneId| matches!(self.pane(*id).map(|p| &p.kind), Some(crate::Kind::Review { root }) if self.empty_folder(at) == Some(root));
+            self.reviews.keys().copied().filter(|id| Some(*id) != elsewhere && of(id)).collect()
+        };
+        for list in lists {
+            if let Some(review) = self.reviews.get_mut(&list) {
+                review.tour.city_left = review.tour.at.is_some();
+            }
+        }
+    }
+
+    /// A step not the user's went to another stop of `list`: no camera goes for the one they were at.
+    pub(super) fn city_stop_missed(&mut self, list: PaneId) {
+        let stop = self.cameras.tour.as_mut().and_then(|tour| tour.stop.as_mut());
+        if let Some(stop) = stop.filter(|stop| stop.list == list) {
+            stop.framed = true;
+        }
     }
 
     pub fn can_visit(&self, at: At, caller: Caller) -> bool {
@@ -1111,7 +1248,9 @@ impl Model {
 
     /// The terminal a visible, opted-in city follows: the focused one, else the last it followed.
     pub fn city_terminal(&self) -> Option<(At, PaneId, Option<u64>)> {
-        let Follow { at, terminal, stamp } = self.cameras.follow?;
+        // Not while a review's tour has its camera: it goes on after.
+        let Follow { at, terminal, stamp } =
+            self.cameras.follow.filter(|on| self.tour_on(on.at).is_none_or(|tour| tour.stop.is_none()))?;
         let is = |id: &PaneId| self.pane(*id).is_some_and(|pane| pane.kind == crate::Kind::Terminal);
         let terminal = self.focused.filter(is).or(terminal.filter(is))?;
         self.empty_places().contains(&at).then_some((at, terminal, stamp))
@@ -1145,12 +1284,20 @@ impl Model {
 
     /// Moves a place's camera by the user's `step`. Clamped: never under the ground, never
     /// past the city's footprint, never nearer than a building or farther than the whole city.
-    pub(crate) fn camera(&mut self, at: At, step: CameraStep) {
+    pub(crate) fn camera(&mut self, at: At, step: CameraStep, effects: &mut Vec<Effect>) {
         // A drag ends, or is put back, even if its city has gone meanwhile (a pane opened over it).
         match step {
             CameraStep::Let => return self.cameras.grab = None,
             CameraStep::Cancel => {
-                if let Some(Grab { place, from, folder_was }) = self.cameras.grab.take() {
+                if let Some(Grab { place, from, folder_was, tour }) = self.cameras.grab.take() {
+                    // Its city goes along again (ended meanwhile, `settle_city_stop` gives it back).
+                    if let Some(tour) = tour.filter(|_| self.cameras.tour.is_none()) {
+                        let list = tour.stop.as_ref().map(|stop| stop.list);
+                        if let Some(review) = list.and_then(|list| self.reviews.get_mut(&list)) {
+                            review.tour.city_left = false;
+                        }
+                        self.cameras.tour = Some(tour);
+                    }
                     let folder = place.1.clone();
                     self.cameras.places.insert(place, from);
                     match folder_was {
@@ -1199,13 +1346,31 @@ impl Model {
                 }
             } else if self.dedicated_city(at) {
                 self.cameras.follow = None;
-                self.cameras.tour =
-                    self.tab_at(at).map(|tab| Tour { at, tab, dir: key, from: self.city_view(at), trail: Vec::new() });
+                // Over a review's: back to the view before that one.
+                let from = self.tour_on(at).map_or_else(|| self.city_view(at), |tour| tour.from);
+                self.city_tour_left(at);
+                // A review's in another city: that one goes back.
+                self.city_tour_back(effects);
+                let trail = Vec::new();
+                self.cameras.tour = self.tab_at(at).map(|tab| Tour { at, tab, dir: key, from, trail, stop: None });
             }
             return;
         }
-        if !matches!(step, CameraStep::Tracked { .. }) && self.tour(at).is_some() {
-            self.cameras.tour = None;
+        if let CameraStep::Stop { view } = step {
+            if self.city_stop_due().is_some_and(|(due, _)| due == at)
+                && let Some(stop) = self.cameras.tour.as_mut().and_then(|tour| tour.stop.as_mut())
+            {
+                stop.framed = true;
+                if let Some(view) = view.filter(View::sound) {
+                    self.cameras.places.insert((at, key), view);
+                }
+            }
+            return;
+        }
+        // A press that moves nothing takes no camera from a review's tour (a click gives the pane the keyboard).
+        let still = matches!(step, CameraStep::Grab | CameraStep::Card(_)) && self.tour(at).is_none();
+        if !matches!(step, CameraStep::Tracked { .. }) && !still {
+            self.city_tour_left(at);
         }
         match step {
             CameraStep::Follow => {
@@ -1231,14 +1396,15 @@ impl Model {
         }
         let now = self.city_view(at);
         let view = match step {
-            CameraStep::Frame(view) => view.clamped(),
+            CameraStep::Frame(view) | CameraStep::Card(view) => view.clamped(),
             CameraStep::Orbit { yaw, pitch } => now.orbited(yaw, pitch),
             CameraStep::Spin => now.orbited(SPIN_DEGREES, 0.),
             CameraStep::Pan { dx, dz, up, lower } => now.held(lower).panned(dx, dz, up).held(lower),
             CameraStep::Zoom { factor, about } => now.zoomed(factor, about),
             CameraStep::Grab => {
                 let folder_was = self.cameras.views.get(&key).copied();
-                self.cameras.grab = Some(Grab { place: (at, key), from: now, folder_was });
+                let tour = self.tour_on(at).filter(|tour| tour.stop.is_some()).cloned();
+                self.cameras.grab = Some(Grab { place: (at, key), from: now, folder_was, tour });
                 return;
             }
             // Taken above.
@@ -1249,6 +1415,7 @@ impl Model {
             | CameraStep::Let
             | CameraStep::Cancel
             | CameraStep::Follow
+            | CameraStep::Stop { .. }
             | CameraStep::Tracked { .. } => return,
             CameraStep::Reset => View::default(),
         };
@@ -1265,7 +1432,8 @@ impl Model {
             At::Pane(id) => panes.contains(id),
             At::Rail => true,
         });
-        let behind = self.behind_tab().map(At::Tab);
+        // A city behind panes too, kept from view by the rail's: back, it is as the user left it.
+        let behind = self.behind_but_for_rail().map(At::Tab);
         for other in self.empty_places().into_iter().chain(behind).filter(|other| *other != at) {
             if self.camera_of(other).as_deref() == Some(key.as_str()) {
                 let shown = self.city_view(other);

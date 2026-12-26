@@ -8,7 +8,7 @@ use crate::chat_page::{RowAct, RowAsks};
 use crate::drafts::{Draft, EXPIRES_MS, Given, MAX_ID, MAX_OPEN, MAX_PENDING, Status, shown};
 use crate::features::Feature;
 use crate::talk::Subject;
-use crate::tasks::TaskId;
+use crate::tasks::{Caller, TaskId};
 
 /// Agents of one call answer apart: nothing goes between them until its mediator starts.
 pub(super) const APART: &str = "to: an agent of your call: each answers alone first";
@@ -70,7 +70,7 @@ impl Model {
     }
 
     /// The sessions (runner, id) task `of`'s agent finds nothing in (`session_search`): its own words,
-    /// and while its call's members work apart, every agent's of the call.
+    /// and while its call's members work apart, every agent's of the call and those in another's pane.
     pub fn sessions_unsearched(&self, of: TaskId) -> Vec<(String, String)> {
         let sealed = self.call_waits(self.tasks.host(of));
         let call = if sealed { self.call_agents(&Subject::Task(of)) } else { Vec::new() };
@@ -84,7 +84,10 @@ impl Model {
             let live = self.runner_of(&subject).zip(live).map(|(runner, id)| (runner.name().to_string(), id));
             self.session_of(&subject).into_iter().chain(ran).chain(live).collect::<Vec<_>>()
         });
-        ids.collect()
+        let panes =
+            self.in_panes.iter().map(|at| (&at.runner, &at.id)).chain(self.found.iter().map(|s| (&s.runner, &s.id)));
+        let theirs = panes.filter(|(runner, id)| self.apart_session(runner, id, Caller::Task(of)).is_err());
+        ids.chain(theirs.map(|(runner, id)| (runner.clone(), id.clone()))).collect()
     }
 
     /// The worktrees task `of`'s agent finds nothing in while its call's members work apart: the other

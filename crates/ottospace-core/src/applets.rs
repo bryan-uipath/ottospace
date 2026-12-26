@@ -4,13 +4,20 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::ax::{self, Frame, Node};
+use crate::model::PaneId;
+use crate::model::comment::Outline;
 use serde_json::value::RawValue;
 
 use crate::theme::{self, Theme, Token};
 
 /// The most apps listed: a folder is input.
 pub const MAX_APPS: usize = 200;
+/// How much of a page is looked at for its title, in bytes: every app's, at each read of the folder.
+pub const HEAD: usize = 64 << 10;
 /// The longest key, one value's JSON and one app's values together, in bytes.
 const MAX_KEY: usize = 200;
 const MAX_VALUE: usize = 1 << 20;
@@ -20,6 +27,54 @@ const MAX_ASK: usize = 2 * MAX_VALUE + 1024;
 
 /// Why a client's open is refused: an app is the user's to start.
 pub const USERS_ALONE: &str = "only the user opens an app";
+
+/// Why a client makes no app.
+pub const MAKERS_ALONE: &str = "only the user makes an app";
+
+/// What a new app is made from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// The user's words for what it should do.
+    Words { words: String },
+    /// An HTML file of theirs, copied.
+    File { path: String },
+}
+
+/// A new app's id from its name or words, to be made one of its own (`-2`): its first words that say something.
+/// e.g. "Make me a wheel that picks who starts" → `wheel-that-picks-who`.
+pub fn id_for(words: &str) -> String {
+    const EMPTY: &[&str] = &["make", "build", "create", "me", "a", "an", "the", "app", "that"];
+    let words = words.to_lowercase();
+    let words: Vec<&str> = words.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let said = words.iter().position(|word| !EMPTY.contains(word)).unwrap_or(0);
+    let mut id = words[said..].iter().take(4).copied().collect::<Vec<_>>().join("-");
+    id.truncate(40);
+    let id = id.trim_end_matches('-');
+    if id.is_empty() { "app".into() } else { id.into() }
+}
+
+/// What a page calls itself: the first `<title>` of its first `HEAD` bytes, on one line. The name of an app whose
+/// `app.json` gives none.
+pub fn title(page: &str) -> Option<String> {
+    let page = &page[..page.floor_char_boundary(HEAD)];
+    let lower = page.to_ascii_lowercase();
+    let open = lower.find("<title")?;
+    let from = open + lower[open..].find('>')? + 1;
+    let to = from + lower[from..].find("</title")?;
+    let mut text = page[from..to].to_string();
+    for (code, is) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'"), ("&amp;", "&")]
+    {
+        text = text.replace(code, is);
+    }
+    let text = crate::spoken::one_line(&text);
+    (!text.is_empty()).then_some(text)
+}
+
+/// A new app's page until its first change drew: `starter`'s, called `words`.
+pub fn starter(starter: &str, words: &str) -> String {
+    let name = ax::truncate(&crate::spoken::one_line(words), 60);
+    starter.replace("{name}", &name.replace('&', "&amp;").replace('<', "&lt;"))
+}
 
 /// One app: a folder with an `app.json`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +93,8 @@ pub struct Apps {
     /// There is a home, and the `apps` flag is on: the section shows.
     pub on: bool,
     pub listed: Vec<App>,
+    /// What new apps were made from, by id, until their first change is in the draft.
+    pub(crate) first: BTreeMap<String, Start>,
 }
 
 impl Apps {
@@ -86,11 +143,105 @@ impl Refused {
     }
 }
 
+/// An element of an app's page under the pointer in comment mode, as the page says it: its words are content.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Part {
+    /// The accessibility role comment mode picks by (`block::Pick`).
+    role: String,
+    /// What the user reads, e.g. `button “Spin”`.
+    label: String,
+    /// Its opening tag.
+    tag: String,
+    /// A selector, from the nearest id down.
+    path: String,
+    /// Its place in the page, in points.
+    rect: [f64; 4],
+}
+
+impl Part {
+    /// As comment mode's tree has it: page `pane` of app `app` shows in `page` (global points).
+    pub fn node(&self, app: &str, pane: PaneId, page: &Frame) -> Option<Node> {
+        let [x, y, w, h] = self.rect;
+        let frame = Frame::new(page.x + x, page.y + y, w, h).clip(page);
+        let line = |text: &str, most| ax::truncate(&crate::spoken::one_line(text), most);
+        let path = line(&self.path, 400);
+        // The state has it: one of these, never the page's words.
+        const ROLES: &[&str] = &[
+            "AXButton",
+            "AXLink",
+            "AXTextField",
+            "AXTextArea",
+            "AXPopUpButton",
+            "AXHeading",
+            "AXList",
+            "AXRow",
+            "AXCell",
+        ];
+        let role = ROLES.iter().find(|role| **role == self.role).unwrap_or(&"AXGroup");
+        (frame.w > 0. && frame.h > 0.).then(|| Node {
+            role: (*role).into(),
+            title: Some(line(&self.label, 60)),
+            value: Some(format!("~/.ottospace/apps/{app}/index.html: {path}")),
+            description: Some(line(&self.tag, 400)),
+            identifier: Some(format!("{pane} {path}")),
+            frame: Some(frame),
+            ..Node::default()
+        })
+    }
+}
+
+/// The part of an app a comment in Design is about.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Spot {
+    pub label: String,
+    pub path: String,
+    pub tag: String,
+    /// Where in it: the click, or the box drawn.
+    pub at: String,
+}
+
+impl Spot {
+    /// The part of page `pane` in `root` that `taken` outlines, clicked at `point`; with none, the smallest that
+    /// holds the box drawn.
+    pub(crate) fn of(root: &Node, pane: PaneId, taken: &Outline, point: Option<[f64; 2]>) -> Option<Self> {
+        let block = &taken.frame;
+        let flat = ax::flatten(root);
+        let parts = flat.iter().filter_map(|found| {
+            let (of, path) = found.node.identifier.as_ref()?.split_once(' ')?;
+            let outlined = point.is_none() || found.node.role == taken.role;
+            let frame = found.node.frame.filter(|frame| outlined && of == pane.to_string() && frame.holds(block))?;
+            Some((frame, found.node, path))
+        });
+        // Of two the same size, the later is the inner one.
+        let area = |f: &Frame| f.w * f.h;
+        let (frame, node, path) = parts.reduce(|a, b| if area(&b.0) <= area(&a.0) { b } else { a })?;
+        let x = |x: f64| (100. * (x - frame.x) / frame.w).round();
+        let y = |y: f64| (100. * (y - frame.y) / frame.h).round();
+        let at = match point {
+            Some([px, py]) => format!("clicked {}% across, {}% down", x(px), y(py)),
+            None => {
+                let (r, b) = (block.x + block.w, block.y + block.h);
+                format!("a box from {}% to {}% across, {}% to {}% down", x(block.x), x(r), y(block.y), y(b))
+            }
+        };
+        let own = |text: &Option<String>| text.clone().unwrap_or_default();
+        Some(Self { label: own(&node.title), path: path.into(), tag: own(&node.description), at })
+    }
+}
+
 /// What a page may ask of ottospace: a closed set.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Call {
     /// It has drawn.
     Ready,
+    /// An error of its own, or a load refused: `why`, in its words.
+    Broke {
+        why: String,
+    },
+    /// What is under comment mode's pointer in it, the outermost first.
+    Parts {
+        parts: Vec<Part>,
+    },
     Get {
         key: String,
     },
@@ -107,6 +258,8 @@ pub enum Call {
 pub struct Ask {
     pub token: String,
     pub id: u64,
+    /// The load of its document in Design (`__ottoLoad`); none: opened as it is.
+    pub load: Option<u64>,
     pub call: Result<Call, Refused>,
 }
 
@@ -125,6 +278,11 @@ pub fn ask(line: &str) -> Option<Ask> {
     };
     let call = match line["op"].as_str() {
         Some("ready") => Ok(Call::Ready),
+        Some("broke") => line["value"].as_str().map(|why| Call::Broke { why: why.into() }).ok_or(Refused::BadInput),
+        Some("parts") => {
+            let parts = line["value"].as_str().and_then(|text| serde_json::from_str::<Vec<Part>>(text).ok());
+            parts.filter(|parts| parts.len() <= 64).map(|parts| Call::Parts { parts }).ok_or(Refused::BadInput)
+        }
         Some("get") => key().map(|key| Call::Get { key }),
         Some("set") => key().and_then(|key| {
             let value = line["value"].as_str().ok_or(Refused::BadInput)?;
@@ -132,7 +290,7 @@ pub fn ask(line: &str) -> Option<Ask> {
         }),
         _ => Err(Refused::BadInput),
     };
-    Some(Ask { token, id, call })
+    Some(Ask { token, id, load: line["load"].as_u64(), call })
 }
 
 /// The theme's colours an app is told, by variable: `var(--otto-ground)`.
@@ -199,6 +357,26 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_app_is_called_by_its_words_and_a_page_by_its_title() {
+        assert_eq!(id_for("Make me a wheel that picks who starts"), "wheel-that-picks-who");
+        assert_eq!(
+            (id_for("Make me an app").as_str(), id_for("Überblick 🎡").as_str()),
+            ("make-me-an-app", "berblick")
+        );
+        assert_eq!((id_for("🎡").as_str(), id_for(&"x".repeat(90)).len()), ("app", 40));
+        assert!([id_for("a"), id_for(&format!("{} b", "x".repeat(39)))].iter().all(|id| is_id(id)));
+        assert_eq!(
+            title("<!doctype html><TITLE lang=en>\n Tea &amp; &lt;b&gt; </Title><title>two").as_deref(),
+            Some("Tea & <b>")
+        );
+        assert_eq!(title(&format!("{}<title>Late</title>", "é".repeat(HEAD))), None);
+        assert_eq!((title("<title> </title>"), title("<title>torn"), title("é<p>")), (None, None, None));
+        let page = starter("<title>{name}</title><h1>{name}</h1>", "Tea </title><script> &lt;\nmore");
+        assert!(!page.contains("<script>"), "{page}");
+        assert_eq!(title(&page).as_deref(), Some("Tea </title><script> &lt; more"));
+    }
     use crate::list::ListRow;
     use crate::model::web::Page;
     use crate::model::{Action, Kind, Model, Origin, Section};
@@ -224,12 +402,22 @@ mod tests {
         for bad in [
             r#""op":"run""#,
             r#""op":"get""#,
+            r#""op":"broke""#,
+            r#""op":"parts","value":"{}""#,
             r#""op":"get","key":"""#,
             r#""op":"set","key":"a""#,
             r#""op":"set","key":"a","value":1"#,
         ] {
             assert_eq!(call(bad), Err(Refused::BadInput), "{bad}");
         }
+        assert_eq!(
+            call(r#""op":"broke","value":"x is not defined""#),
+            Ok(Call::Broke { why: "x is not defined".into() })
+        );
+        assert_eq!(
+            (read(r#""op":"ready""#).unwrap().load, read(r#""op":"ready","load":3"#).unwrap().load),
+            (None, Some(3))
+        );
         let long = format!(r#""op":"set","key":"a","value":"{}""#, "x".repeat(MAX_VALUE + 1));
         assert_eq!(call(&long), Err(Refused::TooBig));
         for nameless in ["", "null", "{}", r#"{"token":"x","id":1,"op":"ready"}"#, r#"{"id":1,"op":"ready"}"#] {

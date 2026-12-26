@@ -34,6 +34,11 @@ pub enum Anim {
     DrawerWidth,
     /// The side rail on another display, out from its edge or back.
     SideRail,
+    /// The rail's city, from beside the files into the map over them, or back; a file's diff there
+    /// waited for, and coming on.
+    RailMap,
+    RailWait,
+    RailDiff,
     /// Round each window of a layout just saved.
     Surge,
     /// Where an app's windows would go, coming on over their display.

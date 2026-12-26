@@ -569,7 +569,9 @@ impl Model {
     /// Pane `id` is a web pane on the file at `path` (Chromium's escaping aside), not in a closing workspace.
     fn shows_file(&self, id: PaneId, path: &str) -> bool {
         let on = |url: &str| file_path(url).as_deref() == Some(path);
-        self.pane(id).is_some_and(|p| matches!(&p.kind, Kind::Web { url, .. } if on(url))) && !self.in_closing(id)
+        self.pane(id).is_some_and(|p| matches!(&p.kind, Kind::Web { url, .. } if on(url)))
+            && !self.in_closing(id)
+            && self.asker_reaches(id)
     }
 
     /// The web pane whose address passes `on`: one on show first. Not a closing workspace's.
@@ -599,9 +601,13 @@ impl Model {
 
     /// The user's Reload on a page of ours that `stop`ped, in pane `pane` (None: the drawer's
     /// conversation): opened again, unless it was the WebRTC stop.
-    pub(crate) fn page_reload(&self, pane: Option<PaneId>, stop: PageStop, effects: &mut Vec<Effect>) {
+    pub(crate) fn page_reload(&mut self, pane: Option<PaneId>, stop: PageStop, effects: &mut Vec<Effect>) {
         let ours = |id| matches!(self.pane(id).map(|p| &p.kind), Some(Kind::Page { .. } | Kind::Conversation { .. }));
         if stop.reloads() && pane.is_none_or(ours) {
+            // It opens as the app is kept: its draft waits.
+            if pane.is_some() && self.design.as_ref().map(|d| d.pane) == pane {
+                self.design_close(effects);
+            }
             effects.push(Effect::PageReload { pane });
         }
     }

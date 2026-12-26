@@ -176,6 +176,18 @@ pub struct Runs {
     /// The agents its call starts, each with its effort.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub calls: Vec<(String, Option<String>)>,
+    /// They see each other's panes (`+shared`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
+    /// The permission mode each starts in, where it was given one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<(String, crate::agents::Permission)>,
+    /// The mode picked for the call: a mediator picked later starts in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_mode: Option<crate::agents::Permission>,
+    /// Its call is past being filed: its agent would start alone, told what the call's file says was posted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub begun: bool,
     /// Its permission mode: a start that asks less is not the one armed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<crate::agents::Permission>,
@@ -211,6 +223,12 @@ impl Runs {
             calls: (task.board.iter().flat_map(|call| &call.members))
                 .map(|m| (m.name.clone(), m.effort.clone()))
                 .collect(),
+            shared: task.board.as_ref().is_some_and(|call| call.shared),
+            modes: (task.board.iter().flat_map(|call| &call.members))
+                .filter_map(|m| Some((m.name.clone(), m.mode?)))
+                .collect(),
+            call_mode: task.board.as_ref().and_then(|call| call.mode),
+            begun: task.board.as_ref().is_some_and(|call| call.phase != crate::call::Phase::Filed),
             permission: task.permission,
             project: task.project.clone().filter(|_| task.dir().is_none()),
         }

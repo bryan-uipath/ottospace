@@ -64,7 +64,18 @@ impl Workspace {
         if buttons.done {
             let done =
                 self.talk_action_bare("talk-done", "✓ Done").tooltip(Self::done_tip(id, cx)).text_color(rgb(DONE));
-            out.push(done.on_click(cx.listener(move |this, _, window, cx| this.done(id, window, cx))));
+            // While the page loads, on the press: the page may take the header's place before the release.
+            out.push(if self.drawer.page.borrow().loading() {
+                done.on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.done(id, window, cx)
+                    }),
+                )
+            } else {
+                done.on_click(cx.listener(move |this, _, window, cx| this.done(id, window, cx)))
+            });
         }
         out
     }

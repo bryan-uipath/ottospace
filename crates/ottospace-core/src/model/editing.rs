@@ -25,7 +25,7 @@ pub(crate) const SHELLS_ALONE: &str = "only ottospace says what a save wrote";
 /// Why a tab or a routine's other tab is not shown over unsaved text.
 pub(crate) const KEEP_FIRST: &str = "Unsaved changes: save them (⌘S) or close their pane (⌘W) first";
 /// Why a client may not close a viewer's unsaved text.
-pub(crate) const CLOSES_ALONE: &str = "only the user closes a file with unsaved changes";
+pub(crate) const CLOSES_ALONE: &str = "only the user closes a file with unsaved changes, or one a program waits for";
 
 /// Typing this long after the last key starts another undo step.
 pub(crate) const PAUSE_MS: u64 = 1000;
@@ -62,7 +62,7 @@ pub(crate) struct Doc {
     /// Their text: the file's, read under unsaved changes, or a write a save displaced.
     theirs: Option<Arc<str>>,
     /// A save on its way: its id (`Model::saves`) and the revision it writes.
-    saving: Option<(u64, u64)>,
+    pub(super) saving: Option<(u64, u64)>,
     /// Why every pane on it asks: the file and its unsaved text disagree.
     pub(super) conflict: Option<Conflict>,
     /// An idea's (`idea_open`): saved as it is typed, so nothing asks to save it.
@@ -70,7 +70,7 @@ pub(crate) struct Doc {
     /// When an idea's unsaved text is saved next.
     due: Option<u64>,
     /// The version a save could not write: not tried again until the text changes.
-    failed: Option<u64>,
+    pub(super) failed: Option<u64>,
     /// The undo step its text is at, and where each comment an edit changed was at the step before
     /// (its rows, `outdated`), by step and comment: undo and redo put it back there.
     pub(super) step: u64,
@@ -98,7 +98,7 @@ impl Doc {
     }
 
     /// Its text is the file's as last read or saved, with nothing asked or on its way.
-    fn settled(&self) -> bool {
+    pub(super) fn settled(&self) -> bool {
         !self.unsaved() && self.saving.is_none() && self.conflict.is_none()
     }
 
@@ -185,11 +185,13 @@ impl Model {
         !self.losing(&[pane]).is_empty()
     }
 
-    /// Closing `panes` ends what the user types in them: a file's text not saved, or a comment in the editor.
+    /// Closing `panes` ends what the user types in them: a file's text not saved, a comment in the
+    /// editor, or a file a program waits for.
     pub(super) fn closes_typed(&self, panes: &[PaneId]) -> bool {
         let comment = matches!(&self.mark_input, Some(crate::marks::MarkInput::Comment { pane, .. })
             if self.edits_comment() && panes.contains(pane));
-        comment || !self.losing(panes).is_empty()
+        let waits = panes.iter().any(|pane| self.program_edit(*pane).is_some());
+        comment || waits || !self.losing(panes).is_empty()
     }
 
     /// Of `panes`, one for each file whose unsaved text closing them all loses: every pane on it
@@ -536,7 +538,7 @@ impl Model {
     /// ⌘S, or Keep mine (`anyway`): the text to the shell to write, expecting the file as last
     /// read or saved (Keep mine: as last seen). Not while a conflict asks, a save is on its way,
     /// or nothing changed.
-    fn save(&mut self, id: PaneId, anyway: bool, effects: &mut Vec<Effect>) {
+    pub(super) fn save(&mut self, id: PaneId, anyway: bool, effects: &mut Vec<Effect>) {
         // Written to the file's real path, never a link the pane was opened by (it may be gone).
         let file = self.viewers.get(&id).and_then(|view| view.file.clone());
         file.into_iter().for_each(|file| self.save_text(file, anyway, effects));
@@ -553,7 +555,8 @@ impl Model {
         let expect = if anyway { doc.disk } else { doc.base };
         let text = Arc::from(doc.buffer.text());
         self.saves = save;
-        effects.push(Effect::SaveFile { file, text, save, expect });
+        let in_place = self.program_holds(&file);
+        effects.push(Effect::SaveFile { file, text, save, expect, in_place });
     }
 
     /// What the shell's write `save` of file `file` did.
@@ -593,12 +596,19 @@ impl Model {
     /// ⌘⇧I: a page on the empty file `path`, typed into before the shell has read it.
     pub(super) fn idea_open(&mut self, path: String, stamp: Stamp, effects: &mut Vec<Effect>) {
         self.projects.ideas_dir = path.rsplit_once('/').map(|(dir, _)| dir.to_string());
+        self.text_open(path, "", stamp, true, effects);
+    }
+
+    /// A page beside the focused pane on the file `path` just made with `text`: the caret after it.
+    pub(crate) fn text_open(&mut self, path: String, text: &str, stamp: Stamp, idea: bool, effects: &mut Vec<Effect>) {
         // Never over words still held for a file of that name that went.
-        self.buffers.entry(path.clone()).or_insert_with(|| Doc { idea: true, ..Doc::new("", stamp) });
+        self.buffers.entry(path.clone()).or_insert_with(|| Doc { idea, ..Doc::new(text, stamp) });
         let Some(id) = self.idea_view(path, Axis::Right, false, effects) else { return };
-        if self.vim
-            && let Some(view) = self.viewers.get_mut(&id)
-        {
+        let Some(view) = self.viewers.get_mut(&id) else { return };
+        // The page's own text: open already, it may be on the file `path` links to (seed 51391).
+        let doc = view.file.as_ref().and_then(|file| self.buffers.get(file));
+        view.caret = Some(Caret::at(doc.map_or(0, |doc| doc.buffer.text().len())));
+        if self.vim {
             view.vim.get_or_insert_default().mode = Mode::Insert;
         }
     }
@@ -658,7 +668,9 @@ impl Model {
                 doc.due = None;
                 continue;
             }
-            if gone || *doc.due.get_or_insert(now + SAVE_MS) <= now {
+            if gone || *doc.due.get_or_insert(now.saturating_add(SAVE_MS)) <= now {
+                // Asked now: due no more, or the next step, even a refused one, would change it.
+                doc.due = None;
                 saves.push(file.clone());
             }
         }
@@ -722,6 +734,7 @@ impl Model {
             // Its rows are its text's, not the new file's (`ViewerRead` counted those).
             if let Some((view, doc)) = self.view_doc(pane) {
                 recounted(view, &doc.buffer);
+                view.top = view.most.map_or(view.top, |most| view.top.min(most));
             }
             return;
         }
@@ -766,6 +779,8 @@ impl Model {
                 view.caret = view.caret.as_ref().map(|c| c.within(&doc.buffer));
             }
             recounted(view, &doc.buffer);
+            // Fewer rows: not left past them (seed 3483). An edit's view follows its caret instead, and says so.
+            view.top = view.most.map_or(view.top, |most| view.top.min(most));
             view.dirty = doc.buffer.dirty();
         }
         // The pane that read it: a caret, kept within.
@@ -917,6 +932,20 @@ mod tests {
 
     fn keys(m: &mut Model, keys: &[&str]) -> Vec<Effect> {
         keys.iter().flat_map(|key| m.update(Action::ViewerKey { key: key.to_string() })).collect()
+    }
+
+    /// Undo takes back lines the view was scrolled to: the shell is told where the caret is, as its own
+    /// end may be further than the lines say (they wrap).
+    #[test]
+    fn an_undo_far_down_scrolls_the_view_to_its_caret() {
+        let long: String = (0..100).map(|n| format!("line {n}\n")).collect();
+        let (mut m, id) = opened(&long);
+        m.update(Action::ViewerScrolled { pane: id, top: 0, most: 62, page: 40 }.sent_by(Origin::System));
+        keys(&mut m, &["cmd-down"]);
+        m.update(Action::ViewerInput { input: Input::Paste { text: "x\n".repeat(200) }, at: 1 });
+        m.update(Action::ViewerScrolled { pane: id, top: 262, most: 262, page: 40 }.sent_by(Origin::System));
+        let told = keys(&mut m, &["cmd-z"]);
+        assert!(told.iter().any(|e| matches!(e, Effect::ViewerScroll { pane, .. } if *pane == id)), "{told:?}");
     }
 
     fn save(m: &mut Model) -> Option<(u64, Stamp)> {
@@ -1556,8 +1585,13 @@ mod tests {
     #[test]
     fn a_listed_idea_opens_as_text_once_a_tab_and_only_by_the_user() {
         let mut m = Model::default();
-        let page =
-            crate::projects::Project { path: IDEA.into(), title: "City".into(), note: Some(IDEA.into()), modified: 1 };
+        let page = crate::projects::Project {
+            path: IDEA.into(),
+            title: "City".into(),
+            note: Some(IDEA.into()),
+            modified: 1,
+            front: Default::default(),
+        };
         let ideas = Some(("/n/raw/ideas".to_string(), vec![page]));
         let set = Action::SetProjects { on: true, listed: vec![], areas: vec![], ideas };
         m.update(set.sent_by(Origin::System));

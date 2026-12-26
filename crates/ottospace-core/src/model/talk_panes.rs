@@ -66,8 +66,8 @@ impl Model {
 
     /// After every step: the shown conversation, open, has a pane in the tab on show; with one
     /// there it is open, and with the keyboard its pane is focused. None there: it fills an empty
-    /// pane on show (the focused first), else it is a new tab of the focused pane.
-    pub(crate) fn settle_talk_pane(&mut self, effects: &mut Vec<Effect>) {
+    /// pane on show (the focused first), else it is a new tab of the focused pane. `users`: the step is the user's.
+    pub(crate) fn settle_talk_pane(&mut self, users: bool, effects: &mut Vec<Effect>) {
         if *self.space() == Owner::Home {
             return;
         }
@@ -114,6 +114,10 @@ impl Model {
                 if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == at) {
                     pane.kind = kind;
                 }
+                // The user opened it: theirs, whoever made the empty one (`apart`).
+                if users {
+                    self.agent.made.remove(&at);
+                }
                 at
             }
             (Some(at), None) => {
@@ -159,14 +163,15 @@ impl Model {
     }
 
     /// `city_beside_task`: a city pane right of new task conversation pane `id`, unless its tab
-    /// shows one, the side rail does, a live window is on show, or there is no checkout to draw. The caller sets the focus after.
+    /// shows one, the side rail shows it, a live window is on show, or there is no checkout to draw. The caller sets the focus after.
     fn city_beside(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
         // Not while a live window is on show: the conversation waits behind it, and the city would split it.
-        let shown = self.city_beside_task
-            && self.live.is_none()
-            && !self.city_pane_shown()
-            && self.side_rail_code_frame().is_none();
-        if !shown || self.empty_folder(super::city::At::Pane(id)).is_none() {
+        // The side rail's follows the user there, but for another checkout pinned to it.
+        let here = self.empty_folder(super::city::At::Pane(id));
+        let railed = self.side_rail_code_frame().is_some()
+            && (self.rail_pick_kept() != Some(true) || self.empty_folder(super::city::At::Rail) == here);
+        let shown = self.city_beside_task && self.live.is_none() && !self.city_pane_shown() && !railed;
+        if !shown || here.is_none() {
             return;
         }
         let city = self.add(Kind::City, Some(id), Axis::Right);
