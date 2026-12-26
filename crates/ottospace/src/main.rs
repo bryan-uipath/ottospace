@@ -3366,6 +3366,8 @@ impl Workspace {
                 Effect::ProjectMake { area, name, title } => self.make_project(*area, name, title, window, cx),
                 Effect::NoteArchive { path } => self.note_archive(path, window, cx),
                 Effect::NoteBack { from, to } => self.note_back(from, to),
+                Effect::IdeaPromote { path, name } => self.idea_promote(path, name, window, cx),
+                Effect::IdeaBack { note, idea } => self.idea_back(note, idea, window, cx),
                 Effect::NoteTrash { path } => self.note_trash(path),
                 // A test run's made-up file is removed, never put in the user's Trash. Then read again.
                 Effect::TrashRoutine { file } => {
@@ -8834,7 +8836,7 @@ impl Workspace {
     }
 
     /// A project's +: the box with it picked (`Action::ProjectNewTask`), as ⌘N reads the repositories first.
-    fn project_new_task(&mut self, path: String, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn project_new_task(&mut self, path: String, window: &Window, cx: &mut Context<Self>) {
         self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
         self.tell_compose_context(cx);
         self.dispatch(Action::ProjectNewTask { path }, self.input, window, cx);

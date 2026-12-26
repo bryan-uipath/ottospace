@@ -96,6 +96,8 @@ pub enum Item {
     DeleteRoutine,
     /// A Projects row the user placed: back among the rest.
     Unpin,
+    /// An idea's row: its page becomes a project's note (`Model::idea_promote`).
+    Promote,
     /// A Projects row: its file or folder into the notes' archive; or moved to the Trash, after a question.
     Archive,
     DeleteNote,
@@ -238,6 +240,7 @@ impl Item {
             Item::RoutineFile => "routine_file",
             Item::DeleteRoutine => "delete_routine",
             Item::Unpin => "unpin",
+            Item::Promote => "promote",
             Item::Archive => "archive",
             Item::DeleteNote => "delete_note",
             Item::Discuss => "discuss",
@@ -319,6 +322,7 @@ impl Item {
             Item::RoutineFile => "Open file",
             Item::DeleteRoutine => "Delete routine…",
             Item::Unpin => "Unpin",
+            Item::Promote => "Promote to project…",
             Item::Archive => "Archive",
             Item::DeleteNote => "Delete…",
             Item::Discuss => "Discuss",
@@ -520,6 +524,9 @@ impl Model {
             }
             MenuOf::Row(ListRow::ProjectEntry(path)) if self.projects.placed.contains(path) => {
                 &[Item::Unpin, Item::Archive, Item::DeleteNote]
+            }
+            MenuOf::Row(ListRow::ProjectFile(path)) if self.projects.is_idea(path) => {
+                &[Item::Promote, Item::Archive, Item::DeleteNote]
             }
             MenuOf::Row(ListRow::ProjectEntry(_) | ListRow::ProjectFile(_)) => &[Item::Archive, Item::DeleteNote],
             MenuOf::Row(ListRow::RoutineRun(task)) if self.routine_of_run(*task).is_some() => &[Item::Discuss],
@@ -1116,7 +1123,7 @@ impl Model {
                 return Some(Action::CloseTab { index });
             }
             // Moved, or asked about, as the menu closes (`note_put_away`).
-            (_, Item::Unpin | Item::Archive | Item::DeleteNote) => return Some(Action::RowMenuClose),
+            (_, Item::Unpin | Item::Promote | Item::Archive | Item::DeleteNote) => return Some(Action::RowMenuClose),
             // Open file: the shell opens its viewer as ≡ did (`RoutineView`: it knows the notes' path). Delete:
             // the question is asked as the menu closes (`routine_delete_ask`). Neither waits.
             (MenuOf::Row(ListRow::Routine(_)), Item::RoutineFile | Item::DeleteRoutine) => {

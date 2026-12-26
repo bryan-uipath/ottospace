@@ -36601,6 +36601,49 @@ fn an_idea_is_typed_at_once_saves_itself_and_is_listed() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Promote on an idea's row: its page is the project's note, still open, and the new-task box has the project; Undo
+/// makes it an idea again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_idea_is_promoted_to_a_project_and_back() {
+    let notes = support::temp(&format!("ottospace-e2e-promote-{}", std::process::id()));
+    std::fs::create_dir_all(&notes).unwrap();
+    let settings = json!({"notes_dir": notes, "repos": [], "restore_layout": false, "sessions": false});
+    let home = user_folder("promote", &settings.to_string());
+    let otto = Otto::launch_with("promote", &[("OTTOSPACE_HOME", home.to_str().unwrap()), OVERLAYS[0]]);
+    otto.call(json!({"cmd": "split"}));
+    otto.user_key("cmd-i");
+    otto.user_key("l e s s space b a r");
+    let ideas = || std::fs::read_dir(notes.join("raw/ideas")).into_iter().flatten().flatten().count();
+    let note = notes.join("projects/less-bar/README.md");
+    let read = || std::fs::read_to_string(&note).unwrap_or_default();
+    otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
+    let row = otto.wait_for("its row", |o| o.control_opt("projects-row:0"));
+    let press = |action: &str| {
+        let [x, y] = at(row, 0.3, 0.5);
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": x, "y": y, "as": "user"}))
+    };
+    press("down");
+    assert_eq!(press("up")["row_menu"]["items"][0]["label"], "Promote to project…");
+    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    otto.wait_for("the project's note", |_| (read() == "# less bar" && ideas() == 0).then_some(()));
+    // The box asks how to start; its project is this one.
+    let state = otto.wait_for("the box", |o| {
+        let drawn = o.drawn();
+        drawn["state"]["compose"].is_object().then_some(drawn)
+    });
+    assert_eq!(state["state"]["panes"].as_array().unwrap().len(), 2, "its page stays");
+    let undo = otto.wait_for("Undo offered", |o| {
+        let cards = o.drawn()["toast"]["cards"].as_array()?.clone();
+        let card = cards.iter().find(|card| card["text"] == "Made a project")?;
+        card["offer_rect"].is_array().then(|| rect(&card["offer_rect"]))
+    });
+    otto.user_click(at(undo, 0.5, 0.5));
+    otto.wait_for("an idea again", |_| (ideas() == 1 && !note.parent().unwrap().exists()).then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// ⌘⌃I: the page is alone in a new workspace, typed into at once; the workspace it came from keeps its pane.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]

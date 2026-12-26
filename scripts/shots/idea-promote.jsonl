@@ -1,0 +1,9 @@
+# An idea promoted: its row's menu, then its page as the project's note with the new-task box asking how to start.
+{"cmd":"split"}
+{"settle":300}
+{"cmd":"key","keys":"cmd-i","as":"user"}
+{"settle":300}
+{"cmd":"key","keys":"A space q u i e t e r space b a r","as":"user"}
+{"settle":1200}
+{"cmd":"section","section":"projects","as":"user"}
+{"settle":800}

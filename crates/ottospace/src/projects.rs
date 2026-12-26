@@ -224,6 +224,41 @@ impl Workspace {
         self.projects.last = None;
     }
 
+    /// Promote to project: the idea's file becomes `projects/<name>/README.md`, and the new-task box asks how to
+    /// start on it.
+    pub(crate) fn idea_promote(&mut self, path: &str, name: &str, window: &Window, cx: &mut Context<Self>) {
+        let Some((dir, _)) = config::notes_dir() else { return };
+        match promote(&dir, Path::new(path), name) {
+            Ok((project, to, text, stamp)) => {
+                let folder = project.path.clone();
+                let moved = Action::IdeaMoved { from: path.into(), to, project: Some(project), text, stamp };
+                self.dispatch(moved, self.input, window, cx);
+                self.project_new_task(folder, window, cx);
+            }
+            Err(why) if why.kind() == std::io::ErrorKind::AlreadyExists => {
+                self.error = Some(projects::NAME_TAKEN.into());
+            }
+            Err(why) => self.broke(format!("Still an idea: {}", why.kind())),
+        }
+        self.projects.last = None;
+        cx.notify();
+    }
+
+    /// Undo: the project's `note` is the `idea` it was, never over one there now.
+    pub(crate) fn idea_back(&mut self, note: &str, idea: &str, window: &Window, cx: &mut Context<Self>) {
+        match move_new(Path::new(note), Path::new(idea)).and_then(|()| page_at(Path::new(idea))) {
+            Ok((text, stamp)) => {
+                // Not with anything else in it.
+                let _ = Path::new(note).parent().map(fs::remove_dir);
+                let moved = Action::IdeaMoved { from: note.into(), to: idea.into(), project: None, text, stamp };
+                self.dispatch(moved, self.input, window, cx);
+            }
+            Err(why) => self.broke(format!("Still a project: {}", why.kind())),
+        }
+        self.projects.last = None;
+        cx.notify();
+    }
+
     /// The user's yes to Delete…: to the Trash. A test run's made-up file is removed instead.
     pub(crate) fn note_trash(&mut self, path: &str) {
         if self.note_unsaved(path) {
@@ -819,8 +854,7 @@ fn new_project(
     name: &str,
     title: &str,
 ) -> std::io::Result<(Project, ottospace_core::caret::Stamp)> {
-    let named = |kind: &str| [name.to_string(), format!("{name}.md")].map(|name| dir.join(kind).join(name));
-    if ["projects", "areas"].into_iter().flat_map(named).any(|path| fs::symlink_metadata(path).is_ok()) {
+    if name_taken(dir, name) {
         return Err(std::io::ErrorKind::AlreadyExists.into());
     }
     let kind = dir.join(if area { "areas" } else { "projects" });
@@ -844,6 +878,49 @@ fn new_project(
         let _ = fs::remove_file(&note);
         let _ = fs::remove_dir(&path);
     })
+}
+
+/// The idea at `idea` moved to be the note of a new project `name` of the notes `dir`: the project, its
+/// note's real path, text and stamp. Never over a project or an area of that name.
+fn promote(
+    dir: &Path,
+    idea: &Path,
+    name: &str,
+) -> std::io::Result<(Project, String, String, ottospace_core::caret::Stamp)> {
+    use std::io::ErrorKind::{AlreadyExists, InvalidFilename};
+    // Read first: one that is no text stays where it is.
+    let title = projects::idea_title(&page_at(idea)?.0).unwrap_or_else(|| name.to_string());
+    if name_taken(dir, name) {
+        return Err(AlreadyExists.into());
+    }
+    let folder = dir.join("projects").join(name);
+    let note = folder.join("README.md");
+    move_new(idea, &note).inspect_err(|_| {
+        let _ = fs::remove_dir(&folder);
+    })?;
+    let there = || {
+        let (text, stamp) = page_at(&note)?;
+        let of = |path: &Path| path.to_str().map(str::to_string).ok_or(InvalidFilename);
+        let (path, note, modified) = (of(&folder)?, of(&note.canonicalize()?)?, now_ms());
+        let project = Project { path, title, note: Some(note.clone()), modified, front: Front::default() };
+        Ok((project, note, text, stamp))
+    };
+    // Not read there: an idea still.
+    there().inspect_err(|_| {
+        let _ = move_new(&note, idea).and_then(|()| fs::remove_dir(&folder));
+    })
+}
+
+/// A project or an area of the notes `dir` is named `name`, listed yet or not.
+fn name_taken(dir: &Path, name: &str) -> bool {
+    let named = |kind: &str| [name.to_string(), format!("{name}.md")].map(|name| dir.join(kind).join(name));
+    ["projects", "areas"].into_iter().flat_map(named).any(|path| fs::symlink_metadata(path).is_ok())
+}
+
+/// The text of the page `file`, and its stamp.
+fn page_at(file: &Path) -> std::io::Result<(String, ottospace_core::caret::Stamp)> {
+    let text = fs::read_to_string(file)?;
+    Ok((text, crate::editing::stamp_of(&fs::metadata(file)?)))
 }
 
 /// `file` removed if it has no words. Moved aside first and looked at there, so words another program
@@ -1099,6 +1176,23 @@ mod tests {
         move_new(Path::new(&folder), &back).unwrap();
         assert!(back.join("mocks").is_dir());
         assert!(archive(dir, Path::new("/etc/hosts")).is_err());
+    }
+
+    #[test]
+    fn an_idea_becomes_a_projects_note_and_never_lands_on_another() {
+        let scratch = Scratch::dir(&format!("ottospace-promote-{}", std::process::id()));
+        let dir: &Path = scratch.as_ref();
+        fs::create_dir_all(dir.join("raw/ideas")).unwrap();
+        fs::create_dir_all(dir.join("areas/health")).unwrap();
+        let idea = dir.join("raw/ideas/a.md");
+        fs::write(&idea, "Less bar\nmore").unwrap();
+        assert!(promote(dir, &idea, "health").is_err() && idea.is_file(), "an area's name");
+        let (project, note, text, _) = promote(dir, &idea, "less-bar").unwrap();
+        assert_eq!((project.title.as_str(), text.as_str()), ("Less bar", "Less bar\nmore"));
+        assert!(!idea.exists() && note.ends_with("projects/less-bar/README.md") && Path::new(&note).is_file());
+        // One that is no text stays an idea, with no folder made for it.
+        fs::write(&idea, [0xff, 0xfe]).unwrap();
+        assert!(promote(dir, &idea, "odd").is_err() && idea.is_file() && !dir.join("projects/odd").exists());
     }
 
     #[test]

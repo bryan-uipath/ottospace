@@ -2156,6 +2156,11 @@ file or folder in one. Archive moves it into your notes' `archives`, at the same
 (⌘↵), then moves it to the Trash. Neither moves one with unsaved text or a running task. Open tasks keep the
 project's name. In a git repository both are plain moves: ottospace commits nothing. Yours alone: a client does neither.
 
+An idea's menu has **Promote to project…** first: its page becomes `projects/<its first line>/README.md` (`-2` if taken),
+the first line made a heading, and the new-task box opens with the project picked, to say how to start on it.
+Esc starts nothing: the project stays. An open page stays open and still saves itself. "Made a project" offers Undo for a
+few seconds, not once the project has a task. Yours alone.
+
 A task's agent is told where its project's note is, never the note's text; it reads the note when it
 needs it, and asks `workspace` for the project's links and other open tasks. A task with no repository or folder works in
 its project's folder (a lone `.md`: the top of the notes), which the box says as `its notes folder`: its agent may

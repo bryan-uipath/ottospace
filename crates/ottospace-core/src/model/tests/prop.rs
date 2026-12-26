@@ -3889,6 +3889,19 @@ const MAKERS: &[Make] = &[
     },
     |_| Action::NoteUndo,
     |g| {
+        let (idea, folder) = (format!("/raw/ideas/{}.md", g.rng.below(3)), g.project_path());
+        let (note, back) = (format!("{folder}/README.md"), g.rng.one_in(3));
+        let project = crate::projects::Project {
+            path: folder,
+            title: g.text(),
+            note: Some(note.clone()),
+            modified: g.time(),
+            front: front(g),
+        };
+        let (from, to) = if back { (note, idea) } else { (idea, note) };
+        Action::IdeaMoved { from, to, project: (!back).then_some(project), text: g.text(), stamp: Some([2, 0, 1]) }
+    },
+    |g| {
         let resources = (0..g.rng.below(3)).map(|i| format!("/n/resources/{i}"));
         let resource = |path: String| crate::projects::Project {
             note: None,
@@ -9262,6 +9275,13 @@ impl Run {
                 // The notes' files move by the user's choice alone, to the Trash only after a question.
                 Effect::NoteArchive { .. } => {
                     ensure!(user && matches!(action, Action::RowMenuChoose { .. }), "{origin:?}'s {action:?} archives")
+                }
+                Effect::IdeaPromote { name, .. } => {
+                    ensure!(user && matches!(action, Action::RowMenuChoose { .. }), "{origin:?}'s {action:?} promotes");
+                    ensure!(crate::compose::taggable('#', name), "a project no task can name: {name:?}");
+                }
+                Effect::IdeaBack { .. } => {
+                    ensure!(user && matches!(action, Action::NoteUndo), "{origin:?}'s {action:?} takes back a project")
                 }
                 Effect::NoteTrash { .. } => {
                     ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} trashed a note")

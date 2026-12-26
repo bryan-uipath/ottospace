@@ -168,12 +168,13 @@ and becomes nothing else.
    untouched for 30 days folded; ⌘P finds them. No reminder, ever: an idea may just sit.
 4. **Think with an agent** (⌘↵ on the page): a conversation beside it, told the idea's path. It runs in a
    scratch folder. It changes the page only if asked, under its normal permissions.
-5. **Make it a project** (the page's header, the row's ⋯, ⌘P): one act, nothing asked.
+5. **Make it a project** (the row's ⋯, **Promote to project…**; later the page's header and ⌘P): one act. **Built**, then
+   the new-task box opens with it picked (asked by the owner), to say how to start; Esc keeps the project.
    - `raw/ideas/<it>.md` becomes `projects/<title>/README.md`, its images with it.
    - Its conversations and tasks get the project. Their sessions stay where they are.
    - The project is at the top of Active, unfolded, its + ready for the first task. The page stays open, the
      cursor where it was: you go on writing.
-   - Undo puts all of it back. A name taken gets a number; the title is the first line, still yours to change.
+   - Undo puts all of it back, until it has a task. A name taken gets a number; the title is the first line, still yours to change.
 6. **Or not a project**: Make it an area; Add to a project… (it moves into that folder as one more note); Archive.
 
 - ⌘⇧N stays for a to-do. In its box ⌘I takes the words typed so far to a page: the wrong key costs nothing.

@@ -3703,7 +3703,16 @@ pub enum Action {
         from: String,
         to: String,
     },
-    /// Undo on "Archived", while it is offered: back where it was. Only the user's.
+    /// The shell moved the idea `from` to `to`, `text` in it: `project`'s note now, or (none) Undo's, an idea
+    /// again. Both by real path, `stamp` the file's there.
+    IdeaMoved {
+        from: String,
+        to: String,
+        project: Option<crate::projects::Project>,
+        text: String,
+        stamp: crate::caret::Stamp,
+    },
+    /// Undo on "Archived" or "Made a project", while it is offered: back where it was. Only the user's.
     NoteUndo,
     /// Every idea with words not saved yet is saved now: ottospace is about to quit. The shell's alone.
     IdeasSave,
@@ -4981,6 +4990,7 @@ impl Action {
             | Action::ProjectOpen { .. }
             | Action::IdeaOpen { .. } | Action::ProjectLink { .. }
             | Action::NoteArchived { .. }
+            | Action::IdeaMoved { .. }
             | Action::NoteUndo
             | Action::ProjectMade { .. }
             | Action::IdeasSave
@@ -5326,6 +5336,7 @@ impl Action {
             | Action::IdeaOpen { .. } | Action::ProjectLink { .. }
             | Action::ProjectAdd { .. }
             | Action::NoteArchived { .. }
+            | Action::IdeaMoved { .. }
             | Action::NoteUndo
             | Action::ProjectMade { .. }
             | Action::IdeasSave
@@ -6409,6 +6420,17 @@ pub enum Effect {
     /// Move this file or folder of the notes into their archive, then `NoteArchived`.
     NoteArchive {
         path: String,
+    },
+    /// Move the idea at `path` to be the note of a new project, its folder `name`: then `IdeaMoved`, and
+    /// the new-task box with it picked.
+    IdeaPromote {
+        path: String,
+        name: String,
+    },
+    /// Undo: the project's `note` back to the `idea` it was, its folder gone if empty. Then `IdeaMoved`.
+    IdeaBack {
+        note: String,
+        idea: String,
     },
     /// Undo: move what was archived back, `from` the archive `to` where it was, never over one there now.
     NoteBack {
@@ -8803,6 +8825,7 @@ impl Model {
             | Action::IdeaOpen { .. } | Action::ProjectLink { .. }
             | Action::ProjectAdd { .. }
             | Action::NoteArchived { .. }
+            | Action::IdeaMoved { .. }
             | Action::NoteUndo
             | Action::ProjectMade { .. } => Some(crate::projects::USERS_ALONE),
             Action::FieldEdit { .. }
@@ -9822,7 +9845,8 @@ impl Model {
                 crate::notice::Kind::Undo => {
                     self.workbooks.dismiss(text);
                     self.done_dismiss(text);
-                    self.archived = self.archived.take().filter(|_| text != "Archived");
+                    let offered = self.archived_notice().map(|card| card.text);
+                    self.archived = self.archived.take().filter(|_| offered.as_ref() != Some(text));
                 }
                 _ => {}
             }
@@ -13173,6 +13197,9 @@ impl Model {
             Action::ProjectAdd { add } => self.project_add(add, effects),
             Action::ProjectMade { area, project, stamp } => self.project_made(area, project, stamp, effects),
             Action::NoteArchived { from, to } => self.note_archived(from, to),
+            Action::IdeaMoved { from, to, project, text, stamp } => {
+                self.idea_moved([from, to], project, &text, stamp, effects)
+            }
             Action::NoteUndo => self.note_undo(effects),
             Action::RoutineRun { name } => self.routine_run(&name, effects),
             Action::RoutineView { name, notes, memory } => self.routine_view(&name, notes, memory, effects),
@@ -19410,6 +19437,7 @@ mod tests {
         Action::ProjectAdd { .. },
         Action::ProjectMade { .. },
         Action::NoteArchived { .. },
+        Action::IdeaMoved { .. },
         Action::NoteUndo,
         Action::IdeasSave,
         Action::RoutineRun { .. },
@@ -20290,6 +20318,13 @@ mod tests {
             Action::ProjectLink { path: "/p/a".into(), at: 0, axis: Axis::Right },
             Action::ProjectAdd { add: crate::projects::Add::Project },
             Action::NoteArchived { from: "/p/a".into(), to: "/p/archives/a".into() },
+            Action::IdeaMoved {
+                from: "/p/projects/a/README.md".into(),
+                to: "/p/raw/ideas/a.md".into(),
+                project: None,
+                text: text(),
+                stamp: None,
+            },
             Action::NoteUndo,
             Action::ProjectMade {
                 area: false,
@@ -21487,6 +21522,7 @@ mod tests {
                     | Action::ProjectLink { .. }
                     | Action::ProjectAdd { .. }
                     | Action::NoteArchived { .. }
+                    | Action::IdeaMoved { .. }
                     | Action::NoteUndo
                     | Action::ProjectMade { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
@@ -32905,6 +32941,7 @@ mod tests {
                     | Action::ProjectLink { .. }
                     | Action::ProjectAdd { .. }
                     | Action::NoteArchived { .. }
+                    | Action::IdeaMoved { .. }
                     | Action::NoteUndo
                     | Action::ProjectMade { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }

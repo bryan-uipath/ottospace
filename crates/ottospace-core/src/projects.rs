@@ -56,7 +56,7 @@ pub enum Add {
 }
 
 /// The folder of a project called `title`: `Offline sync!` → `offline-sync`. None: no tag (`#offline-sync`).
-fn folder_of(title: &str) -> Option<String> {
+pub(crate) fn folder_of(title: &str) -> Option<String> {
     let plain: String = title.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
     let name = plain.split('-').filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-");
     Some(name).filter(|name| crate::compose::taggable('#', name))
@@ -372,6 +372,16 @@ impl Projects {
         }
     }
 
+    /// A project (an `area`) just made: listed, unfolded, its heading too.
+    pub(crate) fn add(&mut self, area: bool, project: Project) {
+        let list = if area { &mut self.areas } else { &mut self.listed };
+        list.retain(|p| p.path != project.path);
+        list.truncate(MAX_PROJECTS - 1);
+        self.turned.remove(&if area { Group::Areas } else { Group::Active });
+        self.open.insert(project.path.clone());
+        list.push(project);
+    }
+
     /// The project or area at `path`, if listed.
     pub fn entry(&self, path: &str) -> Option<&Project> {
         self.listed.iter().chain(&self.areas).find(|p| p.path == path)
@@ -521,7 +531,7 @@ impl crate::model::Model {
     }
 
     /// The project or area of the notes called `name`: the first read of it, as `open_projects`.
-    fn project_named(&self, name: &str) -> Option<&Project> {
+    pub(crate) fn project_named(&self, name: &str) -> Option<&Project> {
         let name = name.to_lowercase();
         let mut all = self.projects.listed.iter().chain(&self.projects.areas);
         all.find(|p| crate::focus::project_name(&p.path).to_lowercase() == name)
@@ -708,13 +718,8 @@ impl crate::model::Model {
         effects: &mut Vec<crate::Effect>,
     ) {
         let Some(note) = project.note.clone() else { return };
-        let (path, text) = (project.path.clone(), first_note(&project.title));
-        let list = if area { &mut self.projects.areas } else { &mut self.projects.listed };
-        list.retain(|p| p.path != path);
-        list.truncate(MAX_PROJECTS - 1);
-        list.push(project);
-        self.projects.turned.remove(&if area { Group::Areas } else { Group::Active });
-        self.projects.open.insert(path);
+        let text = first_note(&project.title);
+        self.projects.add(area, project);
         self.text_open(note, &text, stamp, crate::Axis::Right, false, effects);
     }
 
@@ -870,6 +875,14 @@ pub fn idea_title(text: &str) -> Option<String> {
 pub fn md_stem(name: &str) -> Option<&str> {
     let at = name.len().checked_sub(3)?;
     (name.is_char_boundary(at) && name[at..].eq_ignore_ascii_case(".md")).then(|| &name[..at])
+}
+
+/// Where a `# ` makes the first line with words of `text` a heading. None: it is one, or there is none.
+pub(crate) fn untitled_at(text: &str) -> Option<usize> {
+    let line = past_front(text).find(|line| !line.trim().is_empty())?;
+    let rest = line.trim_start().trim_start_matches('#');
+    let heading = line.trim_start().starts_with('#') && (rest.is_empty() || rest.starts_with([' ', '\t']));
+    (!heading).then(|| line.as_ptr() as usize - text.as_ptr() as usize)
 }
 
 /// `text`'s lines past a front matter block (`---` … `---` at the top).
