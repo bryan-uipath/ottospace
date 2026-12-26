@@ -1605,6 +1605,8 @@ struct Workspace {
     status_heavy: Vec<ottospace_core::status_bar::Heavy>,
     /// The spaces using the most CPU: the CPU hover's.
     status_busy: Vec<ottospace_core::status_bar::Heavy>,
+    /// And those receiving and sending the most (`network_usage`).
+    status_moving: Vec<ottospace_core::status_bar::Heavy>,
     usage_reader: Option<status_bar::UsageReader>,
     /// The code city behind a task's empty tab: its files, read off the main thread, and what
     /// the last frame drew of it.
@@ -1666,8 +1668,7 @@ struct Workspace {
     browser_opens: u32,
     /// Each page's file, checked once: a report is written once.
     page_paths: RefCell<HashMap<ottospace_core::model::web::Page, Option<std::path::PathBuf>>>,
-    /// The clones on their way (`clone.rs`), and the pickers Local folder… and From an HTML file… asked for (a test
-    /// run shows none).
+    /// The clones on their way (`clone.rs`), and the pickers Local folder… asked for (a test run shows none).
     cloner: clone::Cloner,
     /// Chrome's cookies read for an import (`cookie_import`), and the import's copy.
     cookie_reader: cookie_import::Reader,
@@ -2547,6 +2548,7 @@ impl Workspace {
             status_usage: Default::default(),
             status_heavy: Vec::new(),
             status_busy: Vec::new(),
+            status_moving: Vec::new(),
             usage_reader: None,
             city: city::Reader::new(),
             goto_files: goto::Reader::new(),
@@ -4905,11 +4907,6 @@ impl Workspace {
                             Some(Action::OpenFile { path, axis: Axis::Right, beside, reuse: false, at, owner, tab })
                         }
                     }
-                }
-                // A test run only: the HTML file the user's picker would give.
-                Request::AppBring { path } => {
-                    self.dispatch(Action::AppletBring { path }, Origin::User, window, cx);
-                    None
                 }
                 // A test run only (refused above otherwise): the folder the user's picker would give.
                 Request::RepoAdd { path } => {
@@ -9694,7 +9691,9 @@ impl Workspace {
             return viewer::open_refusal(path).is_none().then(|| std::path::PathBuf::from(path));
         }
         // Its flag off, an app closes.
-        if matches!(page, ottospace_core::model::web::Page::App { .. }) && !self.model.applets.on {
+        // So does one that is a link now.
+        if matches!(page, ottospace_core::model::web::Page::App { id } if !self.model.applets.on || self.applet_linked(id))
+        {
             return None;
         }
         if let Some(found) = self.page_paths.borrow().get(page) {
@@ -11030,8 +11029,6 @@ impl Workspace {
                     .children(folds)
                     .children(edit)
                     .children(strip)
-                    // An app's 💬.
-                    .children(self.design_header(id, cx))
                     // ⋯: keep this pane as a slot, or edit the slot it is.
                     .children(self.slot_dots(id, cx))
                     .children(leave)
@@ -14246,7 +14243,7 @@ mod tests {
     /// them (see `AGENTS.md`).
     #[test]
     fn the_socket_reference_covers_every_request() {
-        const TESTS_ONLY: [&str; 39] = [
+        const TESTS_ONLY: [&str; 38] = [
             "desktop_fixture",
             "capture_start",
             "bug_start",
@@ -14255,7 +14252,6 @@ mod tests {
             "typing_time",
             "city_under",
             "repo_add",
-            "app_bring",
             "inspector_fixture",
             "sneak_app_tree",
             "comment_fixture",

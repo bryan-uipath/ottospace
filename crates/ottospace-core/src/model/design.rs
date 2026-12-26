@@ -32,8 +32,6 @@ const MAX_SAID: usize = 200;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DesignAct {
-    /// 💬 in the app's header: in, or out with the draft kept.
-    Toggle,
     /// A click on the bar's line: the keyboard goes there.
     Type,
     /// The line's 💬: comment mode, its take what the next comment is about.
@@ -209,7 +207,7 @@ impl Design {
     /// Whether the bar's button for `act` does something now.
     pub fn may(&self, act: DesignAct) -> bool {
         match act {
-            DesignAct::Toggle | DesignAct::Type | DesignAct::Whole => true,
+            DesignAct::Type | DesignAct::Whole => true,
             DesignAct::Comment => self.open && !self.closing,
             DesignAct::Before | DesignAct::Keep | DesignAct::Discard => self.rests() && self.steps > 0,
             DesignAct::Undo => !self.closing && (!self.rests() || self.steps > 0) && self.open,
@@ -265,21 +263,25 @@ impl Model {
         }
     }
 
-    /// A folder for an app from `start`, unless there are as many as are listed.
-    pub(super) fn applet_make(&mut self, start: Start, effects: &mut Vec<Effect>) {
-        effects.push(match self.applets.listed.len() < MAX_APPS {
+    /// A folder for an app from `start`, unless the user has as many as are listed.
+    pub(crate) fn applet_make(&mut self, start: Start, effects: &mut Vec<Effect>) {
+        let yours = self.applets.listed.iter().filter(|app| app.about.repo.is_none()).count();
+        effects.push(match yours < MAX_APPS {
             true => Effect::AppletMake { start },
             false => Effect::Notice { text: format!("No app was made: there are {MAX_APPS} already") },
         });
     }
 
-    /// ↵ in it: the app is made. No words: the line stays.
+    /// ↵ in it: the app is made. No words: the line stays; a file's path stays until its app is there, to be put right.
     pub(crate) fn applet_submit(&mut self, effects: &mut Vec<Effect>) {
         let Some(MarkInput::Applet { text }) = &self.mark_input else { return };
         let words = text.text().trim().to_string();
         if !words.is_empty() {
-            self.mark_input = None;
-            self.applet_make(Start::Words { words }, effects);
+            let start = Start::said(words);
+            if matches!(start, Start::Words { .. }) {
+                self.mark_input = None;
+            }
+            self.applet_make(start, effects);
         }
     }
 
@@ -288,6 +290,12 @@ impl Model {
     pub(super) fn applet_made(&mut self, app: App, start: Start, effects: &mut Vec<Effect>) {
         if !self.applets.on {
             return;
+        }
+        // The line that named its file is done.
+        if let (Start::File { path }, Some(MarkInput::Applet { text })) = (&start, &self.mark_input)
+            && text.text().trim() == path
+        {
+            self.mark_input = None;
         }
         let page = Page::App { id: app.id.clone() };
         let mut listed = std::mem::take(&mut self.applets.listed);
@@ -300,7 +308,9 @@ impl Model {
             input => input.is_some(),
         };
         if typing || self.design.as_ref().is_some_and(|design| !design.rests() || !design.typed.is_empty()) {
-            return effects.push(Effect::Told { text: "The new app is in Apps: 💬 in its header starts it".into() });
+            return effects.push(Effect::Told {
+                text: "The new app is in Apps: open it, then Comment in the top bar and a click on it".into(),
+            });
         }
         self.page_open(page.clone(), effects);
         let Some(pane) = self.page_pane(&page) else { return };
@@ -312,22 +322,15 @@ impl Model {
 
     /// The user's `act` on app pane `pane`.
     pub(crate) fn design_act(&mut self, pane: PaneId, act: DesignAct, effects: &mut Vec<Effect>) {
-        if act == DesignAct::Toggle {
-            let again = self.design.as_ref().is_some_and(|d| d.pane == pane);
-            if self.design_leave(effects) {
-                return;
-            }
-            if !again {
-                self.design_open(pane, effects);
-            }
-            return;
-        }
         let Some(design) = self.design.as_mut().filter(|d| d.pane == pane && d.may(act)) else { return };
         // Any other move is a no to Discard's question.
         let sure = std::mem::take(&mut design.discards);
         let job = match act {
-            DesignAct::Toggle => return,
-            DesignAct::Type => return self.design_type(effects),
+            // Whatever has the keyboard (a conversation) gives it.
+            DesignAct::Type => {
+                self.focus(pane, effects);
+                return self.design_type(effects);
+            }
             DesignAct::Comment => {
                 // Of the draft: that is what changes.
                 if std::mem::take(&mut design.before) {
@@ -459,24 +462,15 @@ impl Model {
         }
     }
 
-    /// Esc in Design's line: out, the draft kept.
+    /// Esc in Design's line: out, the draft kept; once Keep or Discard is done, if one is on its way to disk.
     pub(crate) fn design_escape(&mut self, effects: &mut Vec<Effect>) {
-        if matches!(self.mark_input, Some(MarkInput::Design { .. })) {
-            self.design_leave(effects);
+        if !matches!(self.mark_input, Some(MarkInput::Design { .. })) {
+            return;
         }
-    }
-
-    /// The user's way out. `true`: Keep or Discard is on its way to disk, and Design ends after it.
-    fn design_leave(&mut self, effects: &mut Vec<Effect>) -> bool {
         match &mut self.design {
-            Some(design) if design.closing => design.leaving = true,
-            _ => {
-                self.design_close(effects);
-                return false;
-            }
+            Some(design) if design.closing => (design.leaving, self.mark_input) = (true, None),
+            _ => self.design_close(effects),
         }
-        self.mark_input = None;
-        true
     }
 
     /// ↵: the comment goes to the builder, or waits its turn. The line is empty for the next.
@@ -628,12 +622,12 @@ mod tests {
     /// App "wheel" open in a pane and in Design, its draft there with `steps` changes.
     fn designing(steps: usize) -> (Model, PaneId) {
         let mut m = Model::default();
-        let listed = vec![App { id: "wheel".into(), name: "Wheel".into(), why: None }];
+        let listed = vec![App { id: "wheel".into(), name: "Wheel".into(), why: None, about: Default::default() }];
         m.update(Action::SetApplets { on: true, listed }.sent_by(Origin::System));
         m.update(Action::PageOpen { page: Page::App { id: "wheel".into() } });
         let pane = m.focused.unwrap();
         let open = DesignJob::Open { app: "wheel".into(), pane };
-        assert_eq!(act(&mut m, pane, DesignAct::Toggle), [open]);
+        assert_eq!(enter(&mut m, pane), [open]);
         news(&mut m, DesignNews::Opened { steps });
         (m, pane)
     }
@@ -645,6 +639,19 @@ mod tests {
 
     fn act(m: &mut Model, pane: PaneId, act: DesignAct) -> Vec<DesignJob> {
         jobs(m.update(Action::Design { pane, design: act }))
+    }
+
+    /// In by the top bar's Comment, about the whole app.
+    fn enter(m: &mut Model, pane: PaneId) -> Vec<DesignJob> {
+        let opened = jobs(comment_at(m, pane, [200., 170.]));
+        act(m, pane, DesignAct::Whole);
+        opened
+    }
+
+    /// Out by Esc in its line.
+    fn leave(m: &mut Model, pane: PaneId) -> Vec<DesignJob> {
+        act(m, pane, DesignAct::Type);
+        jobs(m.update(Action::MarkCancel))
     }
 
     fn news(m: &mut Model, news: DesignNews) -> Vec<DesignJob> {
@@ -707,7 +714,8 @@ mod tests {
             panic!("{line}")
         };
         let page = Frame::new(100., 100., 400., 300.);
-        let mut parts: Vec<Node> = parts.iter().filter_map(|p| p.node("wheel", pane, &page)).collect();
+        let mut parts: Vec<Node> =
+            parts.iter().filter_map(|p| p.node("~/.ottospace/apps/wheel/index.html", pane, &page)).collect();
         let shown = Node { role: "AXGroup".into(), description: Some(format!("pane {pane}")), ..Node::default() };
         parts.insert(0, Node { frame: Some(page), ..shown });
         let window = Node { role: "AXWindow".into(), frame: Some(own), ..Node::default() };
@@ -730,7 +738,7 @@ mod tests {
         m.update(Action::FieldEdit { edit: Edit::Insert(" a tea timer ".into()) });
         let start = Start::Words { words: "a tea timer".into() };
         assert_eq!(m.update(Action::MarkSubmit), [Effect::AppletMake { start: start.clone() }]);
-        let made = App { id: "tea-timer".into(), name: "a tea timer".into(), why: None };
+        let made = App { id: "tea-timer".into(), name: "a tea timer".into(), why: None, about: Default::default() };
         assert!(m.refusal(&Action::AppletMade { app: made.clone(), start: start.clone() }, Origin::Socket).is_some());
         m.update(Action::AppletMade { app: made, start }.sent_by(Origin::System));
         let design = m.design.as_ref().unwrap();
@@ -745,20 +753,17 @@ mod tests {
 
         // Left before it was made, or its builder failed: asked again.
         for end in [None, Some(DesignNews::Ended { said: Err("made up".into()) })] {
-            match end {
-                None => drop(act(&mut m, pane, DesignAct::Toggle)),
-                Some(end) => {
-                    news(&mut m, end);
-                    act(&mut m, pane, DesignAct::Toggle);
-                }
+            if let Some(end) = end {
+                news(&mut m, end);
             }
-            act(&mut m, pane, DesignAct::Toggle);
+            leave(&mut m, pane);
+            enter(&mut m, pane);
             let asked = news(&mut m, DesignNews::Opened { steps: 0 });
             assert!(matches!(&asked[..], [DesignJob::Ask { words }] if words.ends_with("a tea timer")), "{asked:?}");
         }
 
         // Another made meanwhile takes nothing from it.
-        let made = App { id: "zebra".into(), name: "Zebra".into(), why: None };
+        let made = App { id: "zebra".into(), name: "Zebra".into(), why: None, about: Default::default() };
         let start = Start::Words { words: "a zebra".into() };
         let told = m.update(Action::AppletMade { app: made, start }.sent_by(Origin::System));
         assert!(matches!(&told[..], [Effect::Told { .. }]), "{told:?}");
@@ -768,17 +773,33 @@ mod tests {
         news(&mut m, DesignNews::Trying { n: 1 });
         news(&mut m, DesignNews::Tried { n: 1, broke: None });
         assert!(matches!(&news(&mut m, ended("Done"))[..], [DesignJob::Commit { .. }]));
-        act(&mut m, pane, DesignAct::Toggle);
-        act(&mut m, pane, DesignAct::Toggle);
+        leave(&mut m, pane);
+        enter(&mut m, pane);
         assert_eq!(news(&mut m, DesignNews::Opened { steps: 1 }), []);
 
         // A file of theirs: the same, from its copy; Design goes from the one before to it.
         let start = Start::File { path: "/made/up/wheel.html".into() };
         let bring = m.update(Action::AppletBring { path: "/made/up/wheel.html".into() });
         assert!(bring.contains(&Effect::AppletMake { start: start.clone() }));
-        let made = App { id: "wheel-2".into(), name: "Wheel".into(), why: None };
+        let made = App { id: "wheel-2".into(), name: "Wheel".into(), why: None, about: Default::default() };
         m.update(Action::AppletMade { app: made, start }.sent_by(Origin::System));
         assert_eq!(m.design.as_ref().map(|d| (d.app.as_str(), d.waits())), Some(("wheel-2", 1)));
+    }
+
+    #[test]
+    fn a_files_path_stays_in_the_line_until_its_app_is_there() {
+        let mut m = Model::default();
+        m.update(Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::System));
+        m.update(Action::ToggleSection { section: Section::Apps });
+        m.update(Action::AppletNew);
+        m.update(Action::FieldEdit { edit: Edit::Insert("/made/up/wheel.html".into()) });
+        let start = Start::File { path: "/made/up/wheel.html".into() };
+        assert_eq!(m.update(Action::MarkSubmit), [Effect::AppletMake { start: start.clone() }]);
+        assert!(matches!(m.mark_input, Some(MarkInput::Applet { .. })), "not there: to be put right");
+        let made = App { id: "wheel".into(), name: "Wheel".into(), why: None, about: Default::default() };
+        m.update(Action::AppletMade { app: made, start }.sent_by(Origin::System));
+        assert!(matches!(m.mark_input, Some(MarkInput::Design { .. })));
+        assert_eq!(m.design.as_ref().map(|d| d.app.as_str()), Some("wheel"));
     }
 
     #[test]
@@ -788,7 +809,7 @@ mod tests {
         m.update(Action::AppletNew);
         m.update(Action::ToggleSection { section: Section::Tasks }.sent_by(Origin::Socket));
         assert!(m.mark_input.is_none());
-        let app = |n: usize| App { id: format!("a{n}"), name: format!("a{n}"), why: None };
+        let app = |n: usize| App { id: format!("a{n}"), name: format!("a{n}"), why: None, about: Default::default() };
         m.update(Action::SetApplets { on: true, listed: (0..MAX_APPS).map(app).collect() }.sent_by(Origin::System));
         let bring = m.update(Action::AppletBring { path: "/made/up/wheel.html".into() });
         assert!(matches!(&bring[..], [Effect::Notice { .. }]), "{bring:?}");
@@ -850,7 +871,7 @@ mod tests {
         assert_eq!(about(&m).map(|(path, _)| path).as_deref(), Some("body"));
         // Design gone, its comment mode is.
         act(&mut m, pane, DesignAct::Comment);
-        m.update(Action::Design { pane, design: DesignAct::Toggle });
+        m.update(Action::Close { pane: Some(pane) });
         assert!(m.comment.is_none() && m.design.is_none());
     }
 
@@ -913,9 +934,34 @@ mod tests {
     }
 
     #[test]
+    fn a_full_task_draft_says_so_at_a_take() {
+        let (mut m, pane) = designing(0);
+        m.update(Action::MarkCancel);
+        m.update(Action::OpenCompose { text: String::new() });
+        let full = crate::capture::MAX_MATERIALS;
+        for n in 1..=full + 1 {
+            let taken = comment_at(&mut m, pane, [200., 170.]);
+            assert_eq!(taken.iter().any(|e| matches!(e, Effect::Notice { .. })), n > full, "{n}: {taken:?}");
+            assert_eq!(m.capture.as_ref().map(|bar| bar.materials.len()), Some(n.min(full)));
+        }
+    }
+
+    #[test]
+    fn a_click_on_the_line_takes_the_keyboard_from_a_live_app_so_esc_leaves() {
+        let (mut m, pane) = designing(0);
+        m.mark_input = None;
+        m.live = Some(pane + 1);
+        act(&mut m, pane, DesignAct::Type);
+        assert_eq!(m.field().map(|(of, _)| of), Some("design"));
+        assert_eq!(jobs(m.update(Action::MarkCancel)), [DesignJob::Close]);
+    }
+
+    #[test]
     fn words_typed_for_one_app_are_not_lost_to_a_comment_on_another() {
         let (mut m, wheel) = designing(0);
-        let listed = ["wheel", "tea"].map(|id| App { id: id.into(), name: id.into(), why: None }).to_vec();
+        let listed = ["wheel", "tea"]
+            .map(|id| App { id: id.into(), name: id.into(), why: None, about: Default::default() })
+            .to_vec();
         m.update(Action::SetApplets { on: true, listed }.sent_by(Origin::System));
         m.update(Action::FieldEdit { edit: Edit::Insert("red".into()) });
         m.update(Action::PageOpen { page: Page::App { id: "tea".into() } });
@@ -1007,7 +1053,7 @@ mod tests {
         // Refused: it stays, to say why.
         let (mut m, pane) = designing(1);
         act(&mut m, pane, DesignAct::Keep);
-        assert_eq!(act(&mut m, pane, DesignAct::Toggle), []);
+        assert_eq!(leave(&mut m, pane), []);
         assert_eq!(news(&mut m, DesignNews::Failed { steps: 1, why: "it changed".into() }), []);
         assert_eq!(line(&m), "it changed");
 
@@ -1022,7 +1068,7 @@ mod tests {
     }
 
     #[test]
-    fn design_ends_by_esc_its_button_or_its_pane_and_words_typed_wait_while_the_app_is_tried() {
+    fn design_ends_by_esc_or_its_pane_and_words_typed_wait_while_the_app_is_tried() {
         let (mut m, pane) = designing(0);
         m.update(Action::FieldEdit { edit: Edit::Insert("half a".into()) });
         m.update(Action::Focus { pane });
@@ -1032,15 +1078,13 @@ mod tests {
         assert_eq!(jobs(m.update(Action::MarkCancel)), [DesignJob::Close]);
         assert!(m.design.is_none() && m.field().is_none());
 
-        act(&mut m, pane, DesignAct::Toggle);
-        assert_eq!(act(&mut m, pane, DesignAct::Toggle), [DesignJob::Close]);
-        act(&mut m, pane, DesignAct::Toggle);
+        enter(&mut m, pane);
         // Word of the last time in Design is not this one's.
         let shut = DesignNews::Shut { why: "late".into() };
         m.update(Action::DesignSaid { id: 1, news: shut.clone() }.sent_by(Origin::System));
         assert!(m.design.is_some());
         assert_eq!(news(&mut m, shut), [DesignJob::Close]);
-        act(&mut m, pane, DesignAct::Toggle);
+        enter(&mut m, pane);
         assert_eq!(jobs(m.update(Action::Close { pane: Some(pane) })), [DesignJob::Close]);
         assert!(m.design.is_none());
     }

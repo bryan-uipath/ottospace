@@ -99,7 +99,7 @@ pub enum Item {
     /// A Projects row: its file or folder into the notes' archive; or moved to the Trash, after a question.
     Archive,
     DeleteNote,
-    /// A routine run's ⋯: a new task to talk about it (`Action::RoutineDiscuss`).
+    /// A routine run's or an app's ⋯: a new task to talk about it (`Action::RoutineDiscuss`, `AppletDiscuss`).
     Discuss,
     /// A page an agent opened (its title's menu): its file in the default browser.
     OpenInBrowser,
@@ -530,6 +530,7 @@ impl Model {
             }
             MenuOf::Row(ListRow::ProjectEntry(_) | ListRow::ProjectFile(_)) => &[Item::Archive, Item::DeleteNote],
             MenuOf::Row(ListRow::RoutineRun(task)) if self.routine_of_run(*task).is_some() => &[Item::Discuss],
+            MenuOf::Row(ListRow::Applet(id)) if self.applets.listed.iter().any(|app| app.id == *id) => &[Item::Discuss],
             MenuOf::Row(ListRow::Task(id)) if let Some(task) = self.tasks.get(*id) => {
                 let own = (task.priority > *PRIORITIES.end()).then_some(task.priority);
                 let levels = PRIORITIES.chain(own).map(Item::Priority);
@@ -1135,8 +1136,10 @@ impl Model {
             (MenuOf::Row(ListRow::Routine(_)), Item::RoutineFile | Item::DeleteRoutine) => {
                 return Some(Action::RowMenuClose);
             }
-            // The shell starts it as the menu closes (`RoutineDiscuss`: it knows the files' paths).
-            (MenuOf::Row(ListRow::RoutineRun(_)), Item::Discuss) => return Some(Action::RowMenuClose),
+            // The shell starts it as the menu closes (`RoutineDiscuss`, `AppletDiscuss`: it knows the files' paths).
+            (MenuOf::Row(ListRow::RoutineRun(_) | ListRow::Applet(_)), Item::Discuss) => {
+                return Some(Action::RowMenuClose);
+            }
             // Waits as the row's `diff` does (visual mode).
             (MenuOf::Row(ListRow::Routine(name)), Item::OpenDiff) => {
                 return Some(Action::RoutineDiff { name: name.clone() });

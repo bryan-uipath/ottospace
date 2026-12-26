@@ -174,9 +174,6 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        if self.comments.fixture.is_none() && !config::live().capture.ax {
-            return Err("comment: reading windows is off (\"capture\": {\"ax\": false})".into());
-        }
         let action = Action::CommentStart {
             draft: collect::draft_name(),
             word: collect::new_word().ok_or("comment: the system's random source could not be read")?,
@@ -356,6 +353,12 @@ impl Workspace {
         {
             self.comment_input(Input::At(at), window, cx);
         }
+        if input == Input::Click(Click::Left)
+            && !config::live().capture.ax
+            && self.model.comment.as_ref().is_some_and(|c| c.window().is_none())
+        {
+            self.error = Some("comment: reading other apps' windows is off (\"capture\": {\"ax\": false})".into());
+        }
         let action = match input {
             // A drag stays on the window it began on.
             Input::At(_) if self.model.comment.as_ref().is_some_and(|c| c.drawing()) => return,
@@ -532,6 +535,10 @@ impl Workspace {
             let under = ScreenWindow { id, pid: own, frame, source, ignored, family, live: true, own: true };
             self.comments.known = Some(under.clone());
             return Some(under);
+        }
+        // Another app's is read through accessibility: off, only ottospace's own is pointed at.
+        if self.comments.fixture.is_none() && !config::live().capture.ax {
+            return None;
         }
         if let Some(windows) = &self.comments.fixture {
             let w = windows.iter().find(|w| w.id == found.id)?;
@@ -745,8 +752,9 @@ impl Workspace {
                 if page.contains(px, py) && !covered {
                     // Asked what is there, for the next look (`comment_parts`).
                     self.web.applet_run(id, &format!("window.__ottoAt?.({}, {})", px - page.x, py - page.y));
+                    let file = self.applet_file(app);
                     let said = self.comments.parts.as_ref().filter(|(of, _)| *of == id);
-                    inside.extend(said.into_iter().flat_map(|(_, said)| said).filter_map(|p| p.node(app, id, &page)));
+                    inside.extend(said.into_iter().flat_map(|(_, said)| said).filter_map(|p| p.node(&file, id, &page)));
                 }
             }
             let viewed = self.viewer_parts(id).into_iter().filter(|(_, b, _)| shows(b));

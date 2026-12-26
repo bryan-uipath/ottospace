@@ -76,7 +76,7 @@ repositories left out); a page may count in several rows. None was opened.
 
 An app may start another the same way: "like my review stats, for issues".
 
-**Change: Design.** 💬 in the app's header puts that pane in Design. Only you enter it.
+**Change: Design.** Comment in the top bar, then a click on the app, puts that pane in Design. Only you enter it.
 
 | You | ottospace |
 |---|---|
@@ -217,6 +217,7 @@ Pointing is built so that web panes can have it later; it does not wait for them
 What differs from the above, 2026-12-24:
 
 - One line at the pane's foot, not a box at the part; no voice gesture.
+- **The top bar's Comment is the one way in** (2026-12-26): an app's header has no 💬 of its own. Esc in the line leaves.
 - **Pointing is comment mode, the one there is** (Bryan, 2026-12-24: "the same comment experience as everywhere else"),
   started by the line's 💬 as by a composer's. Over an app it sees the page's elements (`__ottoAt`: those under the
   pointer), so any 💬 does. The top bar's on an app opens its Design about that part, and files no task (Bryan, 2026-12-26: it
