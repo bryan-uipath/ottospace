@@ -229,6 +229,7 @@ links:
 
 - **The row**: the icon in the folder's place; `due Fri`, amber in its last week, red once past. By priority, then
   due, under those you placed by hand. No ping: a date is not an interruption.
+- In first: reading and showing all four. Next: setting them from the row's menu, and tasks starting in the first link.
 - **Links** are rows of the unfolded project, above its files: a repository opens a terminal there, a file its pane,
   an address a web pane. + and the row's menu add one; a link whose place is gone is dimmed, and says so.
 - Set from the row's menu (Icon…, Priority, Due…, Link…): only that key's lines are written, the rest left byte for

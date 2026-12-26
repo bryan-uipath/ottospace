@@ -664,12 +664,13 @@ impl Workspace {
                     _ => None,
                 }
             }
-            // A file or folder under one, by its row in the list.
-            ("project-file", _) => {
+            // A file, folder or link under one, by its row in the list.
+            ("project-file" | "project-link", _) => {
                 let row = name.parse().ok().and_then(|at: usize| self.model.list_rows().into_iter().nth(at));
                 match row {
                     Some(ListRow::ProjectEntry(path)) => Some(Action::ProjectUnfold { path }),
                     Some(ListRow::ProjectFile(path)) => Some(Action::ProjectOpen { path, axis: Axis::Right }),
+                    Some(ListRow::ProjectLink(path, at)) => Some(Action::ProjectLink { path, at, axis: Axis::Right }),
                     _ => None,
                 }
             }

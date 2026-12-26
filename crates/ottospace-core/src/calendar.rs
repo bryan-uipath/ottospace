@@ -496,9 +496,18 @@ pub fn clock(ms: u64, offset: i64) -> String {
 pub fn day_name(ms: u64, offset: i64) -> String {
     let day = ((ms / 1_000) as i64 + offset).div_euclid(86_400);
     let (_, month, date) = crate::ics::civil(day);
-    let weekday = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][day.rem_euclid(7) as usize];
+    format!("{} {date} {}", weekday_name(day), month_name(month))
+}
+
+/// `Thu`, of day `day` since 1970.
+pub(crate) fn weekday_name(day: i64) -> &'static str {
+    ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][day.rem_euclid(7) as usize]
+}
+
+/// `Jan` for 1.
+pub(crate) fn month_name(month: i64) -> &'static str {
     let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    format!("{weekday} {date} {}", months[(month - 1).clamp(0, 11) as usize])
+    months[(month - 1).clamp(0, 11) as usize]
 }
 
 /// A meeting's facts as text, for a tooltip that lists several (all-day events, blocks outside

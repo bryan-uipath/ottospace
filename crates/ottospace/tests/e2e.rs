@@ -36194,6 +36194,41 @@ fn a_project_dragged_up_stays_placed_and_a_click_unfolds_it_to_its_note_and_task
     let _ = std::fs::remove_dir_all(&notes);
 }
 
+/// A project's front matter orders it and gives it links, its first rows: the user's click opens one, a client's none.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_projects_front_matter_orders_it_and_its_links_open() {
+    let notes = support::temp(&format!("ottospace-e2e-notes-front-{}", std::process::id()));
+    for folder in ["projects/plain", "projects/first", "resources", "areas"] {
+        std::fs::create_dir_all(notes.join(folder)).unwrap();
+    }
+    std::fs::write(notes.join("resources/spec.md"), "# Spec\n").unwrap();
+    let front = "---\nicon: 🛰️\npriority: 1\ndue: 2020-01-02\nlinks:\n  - ../../resources/spec.md\n  - ~/not-there-at-all\n---\n";
+    std::fs::write(notes.join("projects/first/README.md"), format!("{front}# First\n")).unwrap();
+    // The most recent, and no priority: second.
+    std::fs::write(notes.join("projects/plain/README.md"), "# Plain\n").unwrap();
+    let settings = json!({"notes_dir": notes, "repos": [], "restore_layout": false, "sessions": false});
+    let home = user_folder("notes-front", &settings.to_string());
+    // No slide: the rows are read where they come to rest.
+    let otto = Otto::launch_with("notes-front", &[("OTTOSPACE_HOME", home.to_str().unwrap()), OVERLAYS[0]]);
+    otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
+    let first = otto.wait_for("both rows", |o| o.control_opt("projects-row:1").and(o.control_opt("projects-row:0")));
+    let rows = otto.drawn()["projects_bar"]["rows"].clone();
+    // 2 Jan 2020.
+    assert_eq!((&rows[0]["priority"], &rows[0]["due"], &rows[0]["links"]), (&json!(1), &json!(18_263), &json!(2)));
+    assert_eq!(rows[1]["priority"], Value::Null);
+    otto.user_click(at(first, 0.3, 0.5));
+    let link = otto.control("project-link:2");
+    otto.control("project-link:3");
+    let files = |reply: &Value| {
+        let panes = reply["state"]["panes"].as_array().unwrap().iter();
+        panes.filter_map(|p| p["kind"]["path"].as_str().map(str::to_string)).collect::<Vec<_>>()
+    };
+    assert!(files(&otto.click(at(link, 0.5, 0.5), 1)).is_empty(), "a client's click opens nothing");
+    let opened = files(&otto.user_click(at(link, 0.5, 0.5)));
+    assert!(opened.len() == 1 && opened[0].ends_with("resources/spec.md"), "{opened:?}");
+}
+
 /// A project's right click has Archive, which moves it into the notes' `archives` with Undo, and Delete…, which
 /// asks first; a client gets neither.
 #[test]

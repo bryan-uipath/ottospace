@@ -94,7 +94,13 @@ mod tests {
 
     fn model() -> Model {
         let mut m = Model::default();
-        let listed = vec![Project { path: SYNC.into(), title: "Sync".into(), note: None, modified: 1 }];
+        let listed = vec![Project {
+            path: SYNC.into(),
+            title: "Sync".into(),
+            note: None,
+            modified: 1,
+            front: Default::default(),
+        }];
         m.update(Action::SetProjects { on: true, listed, areas: vec![], ideas: None }.sent_by(Origin::System));
         m.update(Action::ToggleSection { section: Section::Projects });
         m

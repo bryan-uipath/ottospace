@@ -33,6 +33,7 @@ use crate::model::remote_say::Decision as Routed;
 use crate::model::reorder::{Reorder, ReorderItem};
 use crate::model::threads::ThreadAct;
 use crate::model::web::{PageStop, RendererEnd, WEBRTC_EXIT, WebStep};
+use crate::note_front::{Front, NoteLink, To};
 use crate::progress;
 use crate::projects::Project;
 use crate::repos::{MAX_DIRS, RepoDir, RepoDirs, Worktree};
@@ -1558,6 +1559,22 @@ impl Gen<'_> {
 }
 
 type Make = fn(&mut Gen) -> Action;
+
+/// What a project's note may say of it: a link of each kind, at times.
+fn front(g: &mut Gen) -> Front {
+    let link = |g: &mut Gen| {
+        let place = match g.rng.below(4) {
+            0 => To::Web("https://example.com/a".into()),
+            1 => To::Folder(g.project_path()),
+            2 => To::File(format!("{}/a.md", g.project_path())),
+            _ => To::Gone,
+        };
+        NoteLink { text: "~/a".into(), place }
+    };
+    let links = (0..g.rng.below(3)).map(|_| link(g)).collect();
+    let priority = g.rng.coin().then(|| 1 + g.rng.below(3) as u8);
+    Front { priority, due: g.rng.coin().then_some(20_000), links, ..Front::default() }
+}
 
 /// One maker for each action. `the_makers_make_every_action` fails when a variant has none.
 const MAKERS: &[Make] = &[
@@ -3624,6 +3641,7 @@ const MAKERS: &[Make] = &[
             title: g.text(),
             note: g.rng.coin().then(|| "/projects/note.md".to_string()),
             modified: g.time(),
+            front: front(g),
         };
         let some = |g: &mut Gen| (0..g.rng.below(5)).map(|_| project(g)).collect();
         Action::SetProjects {
@@ -3838,6 +3856,7 @@ const MAKERS: &[Make] = &[
         Action::RestoreProjects { placed, used }
     },
     |g| Action::ProjectOpen { path: g.project_path(), axis: g.axis() },
+    |g| Action::ProjectLink { path: g.project_path(), at: g.rng.below(3) as usize, axis: g.axis() },
     |g| Action::IdeaOpen { path: format!("/raw/ideas/{}.md", g.rng.below(3)), stamp: Some([1, 0, 1]) },
     |g| {
         use crate::projects::Add;
@@ -3846,7 +3865,7 @@ const MAKERS: &[Make] = &[
     |g| {
         let path = g.project_path();
         let note = Some(format!("{path}/README.md"));
-        let project = crate::projects::Project { path, title: g.text(), note, modified: g.time() };
+        let project = crate::projects::Project { path, title: g.text(), note, modified: g.time(), front: front(g) };
         Action::ProjectMade { area: g.rng.coin(), project, stamp: Some([1, 0, 1]) }
     },
     |g| {
@@ -3856,7 +3875,13 @@ const MAKERS: &[Make] = &[
     |_| Action::NoteUndo,
     |g| {
         let resources = (0..g.rng.below(3)).map(|i| format!("/n/resources/{i}"));
-        let resource = |path: String| crate::projects::Project { note: None, title: "r".into(), modified: 1, path };
+        let resource = |path: String| crate::projects::Project {
+            note: None,
+            title: "r".into(),
+            modified: 1,
+            path,
+            front: Default::default(),
+        };
         let file =
             |g: &mut Gen| crate::projects::File { name: g.rng.pick(&["a.md", "b"]).into(), folder: g.rng.coin() };
         let resources = resources.map(resource).collect();
@@ -6901,6 +6926,11 @@ impl Run {
             Action::ListChoose { .. } => m.rail_focus.is_none() && m.selected_mark().is_some(),
             _ => matches!(action, Action::MarkGo { .. }),
         };
+        // A project's link, by a click or ↵ on its row.
+        let to_link = match &action {
+            Action::ListChoose { .. } => matches!(m.list_row(), Some(crate::list::ListRow::ProjectLink(..))),
+            _ => matches!(action, Action::ProjectLink { .. }),
+        };
         let drafts: Vec<(Subject, String)> =
             m.chats.iter().map(|chat| (chat.subject.clone(), chat.draft.text().to_string())).collect();
         let editing_before = m.editing.clone();
@@ -8307,7 +8337,7 @@ impl Run {
                 )
             )
         };
-        let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. }) || to_mark;
+        let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. }) || to_mark || to_link;
         let link = user && (opens(Some(&action)) || opens(menu_chose.as_ref()) || picked);
         // Or a task's agent's `web_open`, on the socket. Or an `OpenPage` (an agent's HTML file), by anyone.
         let link = link || (origin == Origin::Socket && matches!(action, Action::WebOpen { .. }));
@@ -10926,6 +10956,8 @@ fn code(sent: &Envelope) -> String {
         "ColorRule",
         "PickWindow",
         "Project",
+        "Front",
+        "NoteLink",
         "Routine",
         "Broken",
         "Notes",
@@ -10955,6 +10987,7 @@ fn code(sent: &Envelope) -> String {
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("add", "projects::Add"),
+        ("place", "To"),
         ("when", "crate::later::When"),
         ("outcome", "crate::model::pr_post::Outcome"),
         ("permission", "agents::Permission"),
