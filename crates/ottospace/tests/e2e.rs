@@ -31463,7 +31463,7 @@ fn a_viewers_vim_keys_move_select_search_and_type() {
     let reply = otto.user_key("enter");
     assert_eq!(view(&reply, 2)["cursor"], text.find("section_01").unwrap());
     let there = caret_shows(&otto, "a search's match")["viewers"]["2"]["drawn_caret_rect"].clone();
-    // Without the keyboard: its block stays (outlined), Visual's and Insert's too, and takes no keys.
+    // Without the keyboard: its block stays (outlined), Visual's and Insert's too.
     let away = |o: &Otto| {
         o.call(json!({"cmd": "focus", "pane": 1}));
         let v = o.drawn()["viewers"]["2"].clone();

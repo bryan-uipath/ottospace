@@ -182,13 +182,14 @@ pub(crate) fn pill(text: impl Into<SharedString>, kind: Pill) -> Div {
             .bg(rgb(accent))
             .text_color(rgb(theme::ON_ACCENT))
             .child(text.into()),
-        // The outline lies over the pill, so both kinds are one size.
+        // The outline lies over the pill, so both kinds are one size; filled, as text may run under it.
         Pill::ModeAway(accent) => div()
             .relative()
             .flex_none()
             .text_size(px(theme::TEXT_XS))
             .px(px(theme::SPACE_2))
             .rounded(px(theme::RADIUS_SM))
+            .bg(rgb(theme::BACKGROUND))
             .text_color(rgb(accent))
             .child(text.into())
             .child(div().absolute().inset_0().rounded(px(theme::RADIUS_SM)).border_1().border_color(rgb(accent))),

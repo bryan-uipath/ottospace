@@ -2577,10 +2577,10 @@ impl Workspace {
     /// asked for while anything of it moves (`editor_frames`).
     fn motion_canvas(&self, id: PaneId, view: &FileView) -> impl IntoElement {
         let (m, caret_at, frames) = (view.motion.clone(), view.caret_at.clone(), self.editor_frames.clone());
-        let has = self.model.viewer(id).is_some_and(|v| v.caret.is_some());
-        let caret = has && self.model.keyboard_viewer() == Some(id);
+        let caret =
+            self.model.keyboard_viewer() == Some(id) && self.model.viewer(id).is_some_and(|v| v.caret.is_some());
         // Vim's caret stays without the keyboard: its block, outlined.
-        let away = has && !caret && self.model.viewer_mode(id).is_some();
+        let away = !caret && self.model.viewer_mode(id).is_some();
         let noted = std::env::var_os("OTTOSPACE_E2E").map(|_| self.marks.clone());
         // The main one of several is told apart: the others have its colour.
         let several = self.model.viewer(id).is_some_and(|v| !v.cursors.is_empty());
@@ -2724,13 +2724,11 @@ impl Workspace {
         });
         let foot =
             div().absolute().bottom(px(if over { 44. } else { 4. })).right_3().flex().items_center().gap_2().text_xs();
-        let pill = mode.map(|mode| {
-            let kind = match self.model.keyboard_viewer() == Some(id) {
-                true => crate::ui::Pill::Mode(colour(mode)),
-                false => crate::ui::Pill::ModeAway(colour(mode)),
-            };
-            crate::ui::pill(mode.word(), kind)
-        });
+        let kind = match self.model.keyboard_viewer() == Some(id) {
+            true => crate::ui::Pill::Mode,
+            false => crate::ui::Pill::ModeAway,
+        };
+        let pill = mode.map(|mode| crate::ui::pill(mode.word(), kind(colour(mode))));
         Some(foot.children(search).children(several).children(nexts).children(pill))
     }
 
