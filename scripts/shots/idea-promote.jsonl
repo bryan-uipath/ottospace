@@ -1,4 +1,4 @@
-# An idea promoted: its row's menu, then its page as the project's note with the new-task box asking how to start.
+# An idea promoted: its row's menu, then its page as the project's note, with the new-task box asking how to start.
 {"cmd":"split"}
 {"settle":300}
 {"cmd":"key","keys":"cmd-i","as":"user"}
@@ -7,3 +7,10 @@
 {"settle":1200}
 {"cmd":"section","section":"projects","as":"user"}
 {"settle":800}
+{"until":"projects_bar.rows","len":12}
+{"click":{"rect":"projects_bar.rows.11.row"},"at":[0.4,0.5],"button":"right"}
+{"settle":500}
+{"shot":"menu"}
+{"click":"row-menu:0"}
+{"settle":1500}
+{"shot":"promoted"}

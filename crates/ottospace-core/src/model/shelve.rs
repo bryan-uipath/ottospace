@@ -119,7 +119,11 @@ impl Model {
     ) {
         self.projects.drop_path(&from);
         self.page_moved(&from, &to, text, stamp, effects);
-        let Some(project) = project else { return self.projects.idea_saved(&to, idea_title(text), self.now) };
+        let Some(project) = project else {
+            // Its folder is gone too: one with more in it is back at the next read.
+            from.rsplit_once('/').into_iter().for_each(|(folder, _)| self.projects.drop_path(folder));
+            return self.projects.idea_saved(&to, idea_title(text), self.now);
+        };
         // Its first line is the project's title: a heading, as a new project's.
         self.page_titled(&to, effects);
         let until = self.now.saturating_add(NOTICE_MS);
@@ -296,6 +300,9 @@ mod tests {
 
     /// The idea's row, its Promote chosen.
     fn promote(m: &mut Model) -> Vec<Effect> {
+        if m.sidebar().is_none() {
+            m.update(Action::ToggleSection { section: Section::Projects });
+        }
         let row = MenuOf::Row(ListRow::ProjectFile(IDEA.into()));
         m.update(Action::RowMenu { row, dots: None, keys: false });
         assert_eq!(m.row_menu().map(|(_, items)| items[0]), Some(Item::Promote));
@@ -309,9 +316,11 @@ mod tests {
         let open = Action::IdeaOpen { path: IDEA.into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None };
         m.update(open);
         let pane = m.focused.unwrap();
-        for key in ["A", "space", "b", "a", "r"] {
-            m.update(Action::ViewerKey { key: key.into() });
-        }
+        let typed = |m: &mut Model, words: &str| {
+            let input = crate::caret::Input::Type { text: words.into(), over: None, mark: false };
+            m.update(Action::ViewerInput { input, at: 1_000 })
+        };
+        typed(&mut m, "A bar");
         m.update(Action::IdeasSave.sent_by(Origin::System));
         let saves = |effects: &[Effect]| {
             effects.iter().find_map(|e| match e {
@@ -340,7 +349,8 @@ mod tests {
         assert!(m.projects.ideas.is_empty() && m.projects.entry(&project("").path).is_some());
         assert_eq!(m.archived_notice().unwrap().text, "Made a project");
         // The caret is still at the end; the words go to the project's note, saved by themselves.
-        m.update(Action::ViewerKey { key: "s".into() });
+        m.update(Action::Focus { pane });
+        typed(&mut m, "s");
         assert_eq!(saves(&m.update(Action::IdeasSave.sent_by(Origin::System))).map(|(file, text, _)| (file, text)), {
             Some((NOTE.into(), "# A bars".into()))
         });
