@@ -1251,6 +1251,13 @@ fn heading_name(heading: Heading) -> String {
     serde_json::json!(heading).as_str().unwrap_or_default().to_string()
 }
 
+/// The running read of the `HEAD` logs: its result is `Wanted`, or `Stale` (Repos closed since).
+#[derive(PartialEq)]
+enum HeadsRead {
+    Wanted,
+    Stale,
+}
+
 struct Workspace {
     model: Model,
     /// Shell half of each app pane.
@@ -1583,6 +1590,8 @@ struct Workspace {
     pr_note: Option<&'static str>,
     /// Frames a checkout dot's pulse asked for (the state's `counts.repo_pulse_frames`, test runs).
     repo_pulse_frames: Cell<u64>,
+    /// A read of the checkouts' `HEAD` logs is running (`read_heads`).
+    heads_read: Option<HeadsRead>,
     /// Frames a working space's mark on the top row asked for (`counts.space_pulse_frames`, test runs).
     space_pulse_frames: Cell<u64>,
     /// A redraw for the breath is asked for and not yet done.
@@ -2532,6 +2541,7 @@ impl Workspace {
             changes: changes::Reader::new(),
             pr_note: None,
             repo_pulse_frames: Cell::default(),
+            heads_read: None,
             space_pulse_frames: Cell::default(),
             breath_due: Cell::default(),
             status_git: status_bar::Reader::new(),
@@ -9485,12 +9495,33 @@ impl Workspace {
     }
 
     /// While the Repos section is open: each checkout's `HEAD` log, by one stat, so a commit pulses its dot.
+    /// Off the main thread (a busy disk held it 1.1 s), one read at a time.
     fn read_heads(&mut self, cx: &mut Context<Self>) {
         if self.model.sidebar() != Some(Section::Repos) {
+            // Its lengths are from before the close: kept, a commit made meanwhile would pulse on reopening.
+            if self.heads_read.is_some() {
+                self.heads_read = Some(HeadsRead::Stale);
+            }
             return;
         }
-        let checkouts = self.model.repos.iter().flat_map(Repo::checkouts);
-        let heads = checkouts.filter_map(|c| Some((c.path.clone(), repos::head_log(Path::new(&c.path))?))).collect();
+        if self.heads_read.is_some() {
+            return;
+        }
+        self.heads_read = Some(HeadsRead::Wanted);
+        let paths: Vec<String> = self.model.repos.iter().flat_map(Repo::checkouts).map(|c| c.path.clone()).collect();
+        let read = cx.background_executor().spawn(async move { repos::head_logs(paths) });
+        cx.spawn(async move |this, cx| {
+            let heads = read.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.heads_read.take() == Some(HeadsRead::Wanted) {
+                    this.set_heads(heads, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn set_heads(&mut self, heads: Vec<(String, u64)>, cx: &mut Context<Self>) {
         let pulses = self.model.head_pulses();
         // Not `dispatch`, which draws again: only a new pulse does, once a second at most.
         self.model.update(Action::SetHeads { heads, at: now_ms(), calm: dial::calm() }.sent_by(Origin::System));

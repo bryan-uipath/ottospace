@@ -110,7 +110,7 @@ The dot at a checkout row's left says what happens in that checkout (`Model::che
   folder), in its identity border, without its corner dot: the left dot says the state, not both.
 - **A commit**: while the Repos section is open the shell stats each checkout's `HEAD` log
   (`<gitdir>/logs/HEAD`, a worktree's in `.git/worktrees/<name>`) about once a second, no `git`,
-  and tells the core its length (`SetHeads`, `Origin::System`, with the time and Reduce Motion).
+  on a background thread, one read at a time (dropped if the section closed meanwhile), and tells the core its length (`SetHeads`, `Origin::System`, with the time and Reduce Motion).
   A log that grew pulses the dot once: a ring widens and fades from it, 500 ms, one ease out,
   then the dot is as above. The first read of a checkout only records it, and the reads are
   forgotten when the section closes: a commit made meanwhile does not pulse on its opening. A
