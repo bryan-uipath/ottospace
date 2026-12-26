@@ -3,7 +3,7 @@
 //! one pulse when a commit lands. See `docs/ai/repos.md`, "The dot". The same rule lights a
 //! space's item on the top row (`space_activity`).
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use serde::Serialize;
 
@@ -191,18 +191,18 @@ impl Model {
     /// Only listed checkouts keep a read, and only while the Repos section is open: one removed
     /// mid-pulse stops; on its next opening a commit made while it was closed does not pulse.
     pub(crate) fn heads_listed(&mut self) {
-        if self.sidebar() != Some(super::Section::Repos) {
-            self.heads_forgotten += 1;
-            return self.heads.clear();
-        }
-        let heads = std::mem::take(&mut self.heads);
-        let before = heads.len();
-        self.heads = heads.into_iter().filter(|(path, _)| self.repo_listed(path)).collect::<BTreeMap<_, _>>();
-        self.heads_forgotten += u64::from(self.heads.len() < before);
+        let open = self.sidebar() == Some(super::Section::Repos);
+        let repos = self.repos.iter().filter(|_| open);
+        let listed = repos.flat_map(|r| std::iter::once(&r.path).chain(r.worktrees.iter().map(|w| &w.path)));
+        let listed: BTreeSet<String> = listed.cloned().collect();
+        // Only on a change: a refused step leaves the model as it was.
+        self.heads_forgotten += u64::from(!self.heads_of.is_subset(&listed));
+        self.heads.retain(|path, _| listed.contains(path));
+        self.heads_of = listed;
     }
 
-    /// Changes when kept reads are forgotten (Repos closed, a checkout removed). A read begun before is
-    /// dropped: as the new first read, its old length would pulse for a commit made meanwhile.
+    /// Changes when a checkout is read no more (Repos closed, or it left the list). A read begun before
+    /// is dropped: as the new first read, its old length would pulse for a commit made meanwhile.
     pub fn heads_forgotten(&self) -> u64 {
         self.heads_forgotten
     }
@@ -464,10 +464,13 @@ mod tests {
         m.update(Action::SetRepos { repos: listed().repos });
         let relisted = m.heads_forgotten();
         assert_ne!(relisted, begun);
-        // Closed and opened again, with no read kept yet.
+        // Closed and opened again, no read kept yet; once closed, another step changes nothing.
         m.update(Action::ToggleSection { section: crate::model::Section::Repos });
+        let closed = m.heads_forgotten();
+        assert_ne!(closed, relisted);
+        m.update(Action::SetHeads { heads: Vec::new(), at: 3_000, calm: false });
         m.update(Action::ToggleSection { section: crate::model::Section::Repos });
-        assert_ne!(m.heads_forgotten(), relisted);
+        assert_eq!(m.heads_forgotten(), closed);
     }
 
     #[test]
