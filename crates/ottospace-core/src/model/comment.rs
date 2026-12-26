@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use std::collections::BTreeMap;
 
-use super::{Action, Effect, Model};
+use super::web::Page;
+use super::{Action, Effect, Kind, Model, PaneId};
 use crate::applets::Spot;
 use crate::ax::{Frame, Node};
 use crate::ax_mode::Family;
@@ -49,6 +50,9 @@ pub struct ScreenWindow {
     /// tree changes as it is drawn), another's when the shell says it is due.
     #[serde(default)]
     pub live: bool,
+    /// ottospace's own: its tree is what it drew, so what the tree calls a pane is one.
+    #[serde(default)]
+    pub own: bool,
 }
 
 /// The block outlined, for the state and the overlay: where and what, never its text.
@@ -287,6 +291,14 @@ impl Model {
             let spot = spot.and_then(|((pane, block), (root, _))| Spot::of(&root, pane, &block, point));
             return self.design_pointed(id, Some(spot), effects);
         }
+        // On an app of the user's: a change to it, said in its own pane. From an open box or a conversation: theirs.
+        if comment.chat.is_none()
+            && self.compose.is_none()
+            && let Some((pane, spot)) = self.app_pointed(&comment)
+        {
+            self.clear_overlays();
+            return self.design_from(pane, spot, effects);
+        }
         // A conversation's: only while its draft still takes one more image (it may have gone or filled).
         if let Some(why) = comment.chat.as_ref().and_then(|chat| self.chat_room(chat).err()) {
             return effects.push(Effect::Notice { text: why.into() });
@@ -326,6 +338,29 @@ impl Model {
             chat.commenting += 1;
         }
         effects.push(Effect::CommentPicture { chat, window, size, rect, note });
+    }
+
+    /// The app's pane `comment` takes, and the part of its page: none where the page named none (not loaded).
+    fn app_pointed(&self, comment: &Comment) -> Option<(PaneId, Option<Spot>)> {
+        comment.under.as_ref().filter(|under| under.own)?;
+        let (block, (root, _)) = (comment.outline.as_ref()?, comment.tree.as_ref()?);
+        let point = comment.point.filter(|_| comment.drawn.is_none());
+        // A box drawn is on what its middle is on.
+        let at = point.unwrap_or([block.frame.x + block.frame.w / 2., block.frame.y + block.frame.h / 2.]);
+        let chain = crate::block::chain_at(root, at)?;
+        let (mut node, mut pane) = (root, None);
+        for step in chain {
+            node = node.children.get(step)?;
+            pane = node.description.as_ref().and_then(|d| d.strip_prefix("pane ")?.parse().ok()).or(pane);
+            // A control drawn over it is ottospace's, not the app's; the pane's own is it.
+            let control = node.description.as_ref().and_then(|d| d.strip_prefix("control "));
+            if control.is_some_and(|of| of.strip_prefix("pane:").and_then(|id| id.parse().ok()) != pane) {
+                return None;
+            }
+        }
+        let pane: PaneId = pane?;
+        let app = matches!(self.pane(pane)?.kind, Kind::Page { page: Page::App { .. } });
+        app.then(|| (pane, Spot::of(root, pane, block, point)))
     }
 
     /// A comment's picture, kept by the shell: it joins `chat`'s draft if that still takes it; else
@@ -402,6 +437,7 @@ mod tests {
             ignored,
             family: Family::AppKit,
             live: false,
+            own: false,
         }
     }
 

@@ -529,7 +529,7 @@ impl Workspace {
             let ignored = rules::ignores(&config::live().windows, &facts);
             let source = Source::App { name: "ottospace".into(), bundle: None, title: String::new() };
             let (id, frame, family) = (found.id, found.frame, Family::AppKit);
-            let under = ScreenWindow { id, pid: own, frame, source, ignored, family, live: true };
+            let under = ScreenWindow { id, pid: own, frame, source, ignored, family, live: true, own: true };
             self.comments.known = Some(under.clone());
             return Some(under);
         }
@@ -537,8 +537,16 @@ impl Workspace {
             let w = windows.iter().find(|w| w.id == found.id)?;
             let source = Source::App { name: w.app.clone(), bundle: None, title: w.title.clone() };
             let family = if w.filled.is_some() { Family::Electron } else { Family::AppKit };
-            let under =
-                ScreenWindow { id: w.id, pid: found.pid, frame: w.frame, source, ignored: false, family, live: false };
+            let under = ScreenWindow {
+                id: w.id,
+                pid: found.pid,
+                frame: w.frame,
+                source,
+                ignored: false,
+                family,
+                live: false,
+                own: false,
+            };
             self.comments.known = Some(under.clone());
             return Some(under);
         }
@@ -1077,6 +1085,15 @@ fn read_under(found: Listed) -> (ScreenWindow, Read) {
         Some(OWN_BUNDLE) => Family::AppKit,
         _ => ax_mode::family(&ottospace_mac::ax_mode::frameworks(found.pid)),
     };
-    let under = ScreenWindow { id: found.id, pid: found.pid, frame: found.frame, source, ignored, family, live: false };
+    let under = ScreenWindow {
+        id: found.id,
+        pid: found.pid,
+        frame: found.frame,
+        source,
+        ignored,
+        family,
+        live: false,
+        own: false,
+    };
     (under, read)
 }

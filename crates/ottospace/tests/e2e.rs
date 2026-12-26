@@ -37966,10 +37966,21 @@ done
     otto.wait_for("Design closed", |o| design(o).is_null().then_some(()));
     assert_eq!(commits().len(), 2, "nothing more kept");
 
-    // The top bar's 💬, as on any window: the new-task box's pill, the app's file and the part in its brief.
+    // The top bar's 💬, as on any window: on an app it is Design, about the part.
     otto.user_click(at(otto.control("top:comment"), 0.5, 0.5));
     input(json!({"at": button}));
     outlined("the button in the page, Design off", "AXTextField");
+    assert_eq!(input(json!({"click": "left"}))["mode"], "mark");
+    settled("Design again, its draft as it was", 1);
+    assert_eq!(design(&otto)["about"], true);
+    otto.user_key("escape");
+    otto.wait_for("Design closed again", |o| design(o).is_null().then_some(()));
+
+    // Begun in the new-task box, it stays that task's: the app's file and the part in its brief.
+    otto.user_key("cmd-n");
+    otto.user_click(at(otto.control("top:comment"), 0.5, 0.5));
+    input(json!({"at": button}));
+    outlined("the button in the page, the box open", "AXTextField");
     assert_eq!(input(json!({"click": "left"}))["mode"], "compose");
     otto.user_key("f i x");
     otto.user_key("enter");
