@@ -1228,6 +1228,7 @@
   // comment, what it points at, Start), then the dropdowns and the hint. Each control by its native id.
   const TAG = { "#": "t-proj", ">": "t-repo", "@": "t-agent", "%": "t-mach", "+": "t-agent", "^": "t-ref" };
   const PICK_TIP = { ">": "Where · type > · ⌥⌘N this checkout or its own", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high", "?": "Permission mode", "%": "Machine · type %" };
+  const GOES = { branch: "New worktree", folder: "This checkout" }; // where's badge, as a task row's
   const BOX_CHIPS = 2; // as `chat_page::BOX_CHIPS`
   function boxEl(f) {
     const t = f.task;
@@ -1311,8 +1312,9 @@
     for (const p of t.picks) {
       const b = ctl(el("span", "pick" + (p.set ? " set" : "") + (p.mark === ">" ? " where" : "")), "picker:" + p.mark);
       if (p.colour) { const dot = el("span", "dot"); dot.style.background = p.colour; b.appendChild(dot); }
+      if (p.glyph) b.appendChild(icon(p.glyph, "ti"));
       b.appendChild(el("span", "l", p.label));
-      b.dataset.more = p.mark; b.title = PICK_TIP[p.mark];
+      b.dataset.more = p.mark; b.title = (p.glyph ? GOES[p.glyph] + " · " : "") + PICK_TIP[p.mark];
       picks.appendChild(b);
     }
     const over = ctl(el("span", "pick over", "…"), "picker:…");

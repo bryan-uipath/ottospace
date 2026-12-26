@@ -15,6 +15,7 @@ use crate::complete::{self, Dropdown, Row};
 use crate::compose;
 use crate::later::{CLOCKS, Clock};
 use crate::runner::RunnerId;
+use crate::tasks::Glyph;
 
 /// Why a client's ⌥↵ in the agent list is refused: it writes the user's settings.
 pub const DEFAULT_USERS: &str = "only the user sets the default agent";
@@ -57,6 +58,8 @@ pub struct Shown {
     pub set: bool,
     /// The agent's colour, a place in `theme::IDENTITY`.
     pub colour: Option<u8>,
+    /// Where's badge, as the task's row will have it: a new worktree's branch, or this checkout's folder.
+    pub glyph: Option<Glyph>,
 }
 
 /// What a box's task will point at, each with × to leave it out.
@@ -188,9 +191,13 @@ impl Model {
     pub fn compose_shown(&self) -> Vec<Shown> {
         let (Some(draft), Some(choices)) = (self.compose_draft(), self.compose_choices()) else { return Vec::new() };
         let one = |mark: char| -> Option<Shown> {
-            let shown = |label: String, set: bool| Shown { mark, label, set, colour: None };
+            let shown = |label: String, set: bool| Shown { mark, label, set, colour: None, glyph: None };
             Some(match mark {
-                '>' => shown(self.place_label(&draft), self.place_set(&draft)),
+                '>' => {
+                    let glyph =
+                        self.compose_worktree().map(|choice| if choice.new { Glyph::Branch } else { Glyph::Folder });
+                    Shown { glyph, ..shown(self.place_label(&draft), self.place_set(&draft)) }
+                }
                 '@' => {
                     let label = self.agent_label(&choices.agent);
                     let colour = self.shown_colour(&choices.agent);
@@ -209,7 +216,7 @@ impl Model {
         self.compose_pickers().into_iter().filter_map(one).collect()
     }
 
-    /// Where the task goes, in words: `app, new worktree`, `app, this checkout`, `new workspace`.
+    /// Where the task goes: `app` (its worktree or checkout is the glyph's to say), `app · new workspace`, `new workspace`.
     fn place_label(&self, draft: &compose::Draft) -> String {
         let place = match self.compose_worktree() {
             // The repository the worktree is made of, not the checkout the box was opened in.
@@ -223,7 +230,8 @@ impl Model {
             }),
         };
         match (place, self.compose_where()) {
-            (Some(place), Some(goes)) => format!("{place}, {goes}"),
+            (Some(place), Some(_)) if self.compose_worktree().is_some() => place,
+            (Some(place), Some(goes)) => format!("{place} · {goes}"),
             (Some(place), None) => place,
             (None, Some(goes)) => goes.into(),
             (None, None) => "no repository".into(),

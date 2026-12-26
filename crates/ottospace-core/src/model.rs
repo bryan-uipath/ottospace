@@ -27403,7 +27403,8 @@ mod tests {
             m.compose_shown().into_iter().map(|s| (s.mark, s.label, s.set)).collect()
         };
         let of = |m: &Model, mark: char| row(m).into_iter().find(|(m, ..)| *m == mark).map(|(_, l, set)| (l, set));
-        assert_eq!(of(&m, '>'), Some(("app, new worktree".into(), false)));
+        let glyph = |m: &Model| m.compose_shown().into_iter().find(|s| s.mark == '>').and_then(|s| s.glyph);
+        assert_eq!((of(&m, '>'), glyph(&m)), (Some(("app".into(), false)), Some(tasks::Glyph::Branch)));
         assert_eq!(of(&m, '@'), Some(("worker".into(), false)));
         assert!(m.compose_shown().iter().any(|s| s.mark == '@' && s.colour.is_some()));
         assert_eq!((of(&m, '%'), of(&m, '#')), (None, None), "no machine paired, no task with a project");
@@ -27415,7 +27416,7 @@ mod tests {
         assert_eq!(first, [("new worktree", "✓"), ("this checkout", "⌥⌘N")]);
         // A client's click on it chooses nothing.
         m.update(Action::ComposeAccept { index: 1 }.sent_by(Origin::Socket));
-        assert_eq!(of(&m, '>'), Some(("app, new worktree".into(), false)));
+        assert_eq!((of(&m, '>'), glyph(&m)), (Some(("app".into(), false)), Some(tasks::Glyph::Branch)));
         m.update(Action::ComposePicker { mark: None });
         m.update(Action::ComposePicker { mark: Some('>') });
         // ↑ from the repository's row goes to it, by its place in the list.
@@ -27424,7 +27425,8 @@ mod tests {
         m.update(Action::ComposeMove { delta: 1 - at(&m).unwrap_or(0) as i32 });
         assert_eq!(at(&m), Some(1));
         m.update(Action::ComposeEnter);
-        assert_eq!((of(&m, '>'), m.picker_menu()), (Some(("app, this checkout".into(), true)), None));
+        assert_eq!((of(&m, '>'), m.picker_menu()), (Some(("app".into(), true)), None));
+        assert_eq!(glyph(&m), Some(tasks::Glyph::Folder));
         // An agent picked is by its own name, no longer the default.
         m.update(Action::ComposePick { mark: '@', name: Some("codex".into()) });
         assert_eq!(of(&m, '@'), Some(("codex".into(), true)));

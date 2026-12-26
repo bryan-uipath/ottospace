@@ -1779,6 +1779,8 @@ pub struct BoxPick {
     pub set: bool,
     /// The agent's dot, `#rrggbb`.
     pub colour: Option<String>,
+    /// Where's badge (`Shown::glyph`).
+    pub glyph: Option<crate::tasks::Glyph>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -4064,7 +4066,7 @@ mod tests {
     /// The new-task box's asks: only a dropdown, tool or chip it drew; none in a conversation.
     #[test]
     fn the_new_task_boxs_asks_are_about_what_it_shows() {
-        let pick = |mark| BoxPick { mark, label: "app".into(), set: false, colour: None };
+        let pick = |mark| BoxPick { mark, label: "app".into(), set: false, colour: None, glyph: None };
         let task = TaskBox {
             native_height: Some(20),
             picks: vec![pick('>'), pick('@')],
