@@ -1212,6 +1212,7 @@ impl Gen<'_> {
             created: self.rng.coin().then(|| self.time()),
             session: self.rng.one_in(4).then(|| self.link()),
             handoff: None,
+            runs: Vec::new(),
             notes: None,
             loads: self.rng.one_in(8),
             said: self.rng.one_in(8).then(|| "done there".into()),
@@ -1881,16 +1882,22 @@ const MAKERS: &[Make] = &[
     |g| Action::AppletBring { path: g.text() },
     |g| {
         use crate::applets::{App, Start};
-        let app = App { id: g.rng.pick(&["wheel", "stand-up", "Not An Id"]).into(), name: g.text(), why: None };
+        let app = App {
+            id: g.rng.pick(&["wheel", "stand-up", "Not An Id"]).into(),
+            name: g.text(),
+            why: None,
+            about: Default::default(),
+        };
         let start = if g.rng.coin() { Start::Words { words: g.text() } } else { Start::File { path: g.text() } };
         Action::AppletMade { app, start }
     },
     |g| {
-        use crate::model::design::DesignAct::{Before, Comment, Discard, Keep, Toggle, Type, Undo, Whole};
-        Action::Design {
-            pane: g.pane(),
-            design: g.rng.pick(&[Toggle, Type, Comment, Whole, Before, Undo, Keep, Discard]),
-        }
+        let (dir, page, data) = ("/a".into(), "/a/index.html".into(), "/d".into());
+        Action::AppletDiscuss { id: g.name(&["wheel", "stand-up"]), dir, page, data }
+    },
+    |g| {
+        use crate::model::design::DesignAct::{Before, Comment, Discard, Keep, Type, Undo, Whole};
+        Action::Design { pane: g.pane(), design: g.rng.pick(&[Type, Comment, Whole, Before, Undo, Keep, Discard]) }
     },
     |g| {
         use crate::model::design::DesignNews;
@@ -3609,6 +3616,7 @@ const MAKERS: &[Make] = &[
         };
         Action::AskBarRouted {
             id,
+            given: crate::dispatch::Given { text: g.text(), earlier: 0 },
             answer: match g.rng.below(7) {
                 0 => Err("it took too long".into()),
                 1 => Ok(r#"{"do":"new_task","title":"What is next","text":"what is next?"}"#.into()),
@@ -3635,9 +3643,14 @@ const MAKERS: &[Make] = &[
         Action::AskTaskAnswer { task, send: g.rng.coin() }
     },
     |g| {
-        // Mostly a moved ask's, else a made-up one.
-        let ask = g.m.dispatches.iter().map(|d| d.id).last().filter(|_| g.rng.below(4) > 0);
-        Action::AskPreFold { ask: ask.unwrap_or_else(|| g.rng.below(4) as u64) }
+        // Mostly a task's that has one, else a made-up one.
+        let task = g.m.tasks.list.iter().find(|task| !task.runs.is_empty()).map(|task| task.id);
+        let task = task.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.task());
+        Action::RunFold { task, run: g.rng.below(4) as u32 }
+    },
+    |g| {
+        let ask = g.m.ask_bar.as_ref().map(|bar| bar.id).filter(|_| g.rng.below(4) > 0);
+        Action::AskBarRead { ask: ask.unwrap_or_else(|| g.rng.below(4) as u64) }
     },
     |g| {
         // Mostly a moved ask that snoozed, so its Undo and Redo run.
@@ -3646,8 +3659,8 @@ const MAKERS: &[Make] = &[
         Action::AskUndo { ask, redo: g.rng.below(2) == 0 }
     },
     |g| {
-        let moved = g.m.dispatches.iter().map(|d| d.task).last();
-        Action::AskTaskFiled { ask: moved.unwrap_or_else(|| g.task()), task: g.task() }
+        let filing = g.m.ask_filings.iter().map(|(ask, ..)| *ask).last();
+        Action::AskTaskFiled { ask: filing.unwrap_or_else(|| g.rng.below(4) as u64), task: g.task() }
     },
     |g| {
         // A few made-up projects, a path sometimes twice.
@@ -3816,6 +3829,7 @@ const MAKERS: &[Make] = &[
             id: g.name(&["wheel", "notes", "draw", "Not One"]),
             name: g.text(),
             why: g.rng.coin().then(|| g.text()),
+            about: crate::applets::About { repo: g.rng.coin().then(|| g.text()), ..Default::default() },
         };
         Action::SetApplets { on: g.rng.coin(), listed: (0..g.rng.below(4)).map(|_| app(g)).collect() }
     },
@@ -4415,6 +4429,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
             | Action::RoutineDiscuss { .. }
+            | Action::AppletDiscuss { .. }
             | Action::SettingsDispatch { .. }
             | Action::TaskCard { .. }
             | Action::SessionOpen { .. }
@@ -5073,6 +5088,17 @@ fn check_members(m: &Model) -> Result<(), String> {
 
 fn check(m: &Model) -> Result<(), String> {
     check_members(m)?;
+    // A task's runs are few and in order, each shown once in its conversation.
+    for task in m.tasks.list.iter().filter(|t| !t.runs.is_empty()) {
+        let mut rows = Vec::new();
+        m.dispatch_rows(&Subject::Task(task.id), &Default::default(), &mut rows);
+        let ids: std::collections::BTreeSet<_> = (rows.iter())
+            .filter_map(|row| if let crate::chat_page::Row::Board { id, .. } = row { Some(*id) } else { None })
+            .collect();
+        ensure!(task.runs.len() <= crate::dispatch::RUNS_MOST, "task {} keeps {} runs", task.id, task.runs.len());
+        ensure!(task.runs.is_sorted_by(|a, b| a.n < b.n), "task {}'s runs are out of order", task.id);
+        ensure!(ids.len() == rows.len() && rows.len() >= task.runs.len(), "task {} shows a run twice or not", task.id);
+    }
     // Another theme than the one in use is drawn only while Color Theme… is open.
     if m.theme_previewed() && m.palette.as_ref().is_none_or(|p| p.themes.is_none()) {
         return Err("a theme's preview outlived its list".into());
@@ -11265,6 +11291,7 @@ fn code(sent: &Envelope) -> String {
         // An app's `applets::App`, a struct whose name a pane's kind also has.
         ("listed", "crate::applets"),
         ("app", "crate::applets"),
+        ("about", "crate::applets"),
         ("start", "crate::applets::Start"),
         ("end", "RendererEnd"),
         ("design", "crate::model::design::DesignAct"),
@@ -11571,6 +11598,7 @@ fn code(sent: &Envelope) -> String {
             _ if matches!(token.as_str(), "Moved" | "Work" | "Back") && text.get(end + 1) == Some(&'{') => {
                 out += &format!("crate::workers::{token}")
             }
+            _ if token == "Given" => out += "crate::dispatch::Given",
             // A worker's id: a tuple struct, never a variant.
             _ if token == "WorkerId" => out += "WorkerId",
             // `mode` is Stay awake's elsewhere.
@@ -12342,7 +12370,7 @@ fn a_text_read_again_shorter_keeps_its_view_within() {
 /// user's own step to say so (seed 3122).
 #[test]
 fn a_design_that_cannot_open_says_why() {
-    let app = |id: &str| crate::applets::App { id: id.into(), name: "x".into(), why: None };
+    let app = |id: &str| crate::applets::App { id: id.into(), name: "x".into(), why: None, about: Default::default() };
     let start = crate::applets::Start::Words { words: "a timer".into() };
     let shut = crate::model::design::DesignNews::Shut { why: "no room".into() };
     replay(&[
@@ -12357,7 +12385,7 @@ fn a_design_that_cannot_open_says_why() {
 /// takes the keyboard. The rule wanted nothing typed in after it (seed 16500).
 #[test]
 fn an_app_made_ends_a_marks_wait_and_types_in_design() {
-    let app = crate::applets::App { id: "wheel".into(), name: "x".into(), why: None };
+    let app = crate::applets::App { id: "wheel".into(), name: "x".into(), why: None, about: Default::default() };
     let start = crate::applets::Start::Words { words: "a wheel".into() };
     replay(&[
         Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::User),
@@ -12371,7 +12399,7 @@ fn an_app_made_ends_a_marks_wait_and_types_in_design() {
 /// does. The rule did not know the action (seed 3189).
 #[test]
 fn an_app_made_shows_the_tab_that_has_it() {
-    let app = || crate::applets::App { id: "wheel".into(), name: "x".into(), why: None };
+    let app = || crate::applets::App { id: "wheel".into(), name: "x".into(), why: None, about: Default::default() };
     let start = crate::applets::Start::Words { words: "a wheel".into() };
     let tree = |name: &str, path: &str| Worktree { name: name.into(), path: path.into(), branch: None, locked: false };
     let repo = Repo {
@@ -12417,7 +12445,7 @@ fn a_projects_link_shows_the_tab_that_has_its_page() {
 /// (seed 19498).
 #[test]
 fn a_page_opened_again_shows_the_tab_that_has_it() {
-    let app = || crate::applets::App { id: "wheel".into(), name: "x".into(), why: None };
+    let app = || crate::applets::App { id: "wheel".into(), name: "x".into(), why: None, about: Default::default() };
     let tree = |name: &str, path: &str| Worktree { name: name.into(), path: path.into(), branch: None, locked: false };
     let repo = Repo {
         name: "canvas".into(),
@@ -12674,7 +12702,7 @@ fn a_recovered_notes_close_asks_about_its_text() {
 #[test]
 fn an_app_made_behind_another_says_where_it_waits() {
     let made = |id: &str| {
-        let app = crate::applets::App { id: id.into(), name: id.into(), why: None };
+        let app = crate::applets::App { id: id.into(), name: id.into(), why: None, about: Default::default() };
         Action::AppletMade { app, start: crate::applets::Start::Words { words: id.into() } }.sent_by(Origin::System)
     };
     let on = Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::System);
@@ -12959,7 +12987,7 @@ fn a_moved_asks_answer_of_any_origin_but_a_client_tells() {
     replay(&[
         Action::AskBarSubmit { text: "zoom left".into() }.sent_by(Origin::User),
         Action::AskBarClose.sent_by(Origin::User),
-        Action::AskBarRouted { id: 1, answer: Ok("prose".into()) }.sent_by(Origin::User),
+        Action::AskBarRouted { id: 1, answer: Ok("prose".into()), given: Default::default() }.sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -17001,7 +17029,9 @@ fn seed_840_an_open_onto_an_owned_empty_pane_keeps_its_folder() {
 fn asks_message_and_snooze_reach_the_task_shown() {
     let mut run = Run::default();
     let said = |run: &Run| run.m.ask_bar().and_then(|bar| bar.said.clone());
-    let routed = |id, answer: &str| Action::AskBarRouted { id, answer: Ok(answer.into()) }.sent_by(Origin::System);
+    let routed = |id, answer: &str| {
+        Action::AskBarRouted { id, answer: Ok(answer.into()), given: Default::default() }.sent_by(Origin::System)
+    };
     // Its turn over: a message is sent at once.
     let idle = || {
         let events = vec![Said::TurnFinished { outcome: Outcome::Completed }];
@@ -17188,7 +17218,8 @@ fn seed_791_a_routed_failure_is_told() {
     replay(&[
         Action::AskBarSubmit { text: "tile slack and zoom".into() }.sent_by(Origin::User),
         Action::SayToggle { id: "d".into(), at: 60000 }.sent_by(Origin::User),
-        Action::AskBarRouted { id: 1, answer: Err("it took too long".into()) }.sent_by(Origin::User),
+        Action::AskBarRouted { id: 1, answer: Err("it took too long".into()), given: Default::default() }
+            .sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -17272,8 +17303,12 @@ fn seed_262_a_tick_drops_an_unanswered_proposal_with_its_notice() {
         Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: assign() }
             .sent_by(Origin::User),
         Action::AskBarSubmit { text: "open slack".into() }.sent_by(Origin::User),
-        Action::AskBarRouted { id: 1, answer: Ok("{\"do\":\"message\",\"task\":2,\"text\":\"what is next?\"}".into()) }
-            .sent_by(Origin::User),
+        Action::AskBarRouted {
+            id: 1,
+            answer: Ok("{\"do\":\"message\",\"task\":2,\"text\":\"what is next?\"}".into()),
+            given: Default::default(),
+        }
+        .sent_by(Origin::User),
         Action::Tick { now: u64::MAX }.sent_by(Origin::Socket),
     ])
     .unwrap();
