@@ -1,0 +1,46 @@
+name: Site city
+
+# The home page's code city (site-src/city-wasm) is built from the app's own sources: that it still
+# compiles for wasm, and that build.rs still finds each line it swaps. Linux, a check: nothing is published.
+on:
+  pull_request:
+    paths: &sources
+      - 'crates/ottospace-core/**'
+      - 'crates/ottospace/src/city_gpu.rs'
+      - 'crates/ottospace/src/city_text.rs'
+      - 'site-src/city-wasm/**'
+      # ottospace-core's version and lints; the cooldown.
+      - 'Cargo.toml'
+      - '.cargo/config.toml'
+      - '.github/workflows/site-city.yml'
+  # Two pull requests, each green alone, can break it together; and main saves the cache.
+  push:
+    branches: [main]
+    paths: *sources
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-city-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: site-src/city-wasm
+          save-if: ${{ github.event_name == 'push' }}
+      - name: Check
+        working-directory: site-src/city-wasm
+        run: cargo check --locked --target wasm32-unknown-unknown
