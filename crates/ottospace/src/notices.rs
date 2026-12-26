@@ -40,15 +40,24 @@ pub(crate) struct Toast {
     at: Cell<Option<[f32; 3]>>,
     /// The card the pointer is over: it shows its whole text.
     hover: Option<Notice>,
-    /// The time each card has left; how much its bar shows, as last looked at; and whether any runs.
+    /// The time each card has left; how much was left at the last look, and whether it runs (`Bar`);
+    /// when that look was; and whether any runs.
     clocks: notice::Clocks,
-    bars: Vec<(Notice, f32)>,
+    bars: Vec<Bar>,
+    looked: Instant,
     running: bool,
+    /// The pointer came on a card or left it: its time is looked at now, so its bar stops, or goes on, there.
+    pub(crate) look_now: bool,
+    /// Frames the bars asked for (the state's `counts.toast_bar_frames`, test runs).
+    pub(crate) bar_frames: Rc<Cell<u64>>,
     /// What the floating panels last drew (the cards, how many more, the one pointed at), and
     /// where each lies in the window.
-    in_panel: ((Vec<Notice>, usize), Option<Notice>, Vec<(Notice, f32)>),
+    in_panel: ((Vec<Notice>, usize), Option<Notice>, Vec<Bar>),
     panel_at: Vec<[f32; 4]>,
 }
+
+/// A card, how much of its time is left (1 to 0), and whether that runs.
+type Bar = (Notice, f32, bool);
 
 /// Whether `card` is the card that said `drawn`. A meeting's line ages ("started 1m ago")
 /// between frames: its card is still the meeting's.
@@ -77,7 +86,7 @@ impl Toast {
         self.shown != if self.open { 1. } else { 0. }
     }
 
-    /// When a bar is next drawn again. None: none runs.
+    /// When a card's time is next looked at. None: none runs.
     pub(crate) fn next_look(&self) -> Option<Instant> {
         self.running.then(|| Instant::now() + Duration::from_millis(notice::BAR_MS))
     }
@@ -89,7 +98,24 @@ impl Default for Toast {
         let (last, hover) = ((Vec::new(), 0), None);
         let (open, going, shown, frames) = (false, Ease::default(), 0., 0);
         let (clocks, bars, running) = (notice::Clocks::default(), Vec::new(), false);
-        Self { open, going, shown, last, frames, at, hover, clocks, bars, running, in_panel, panel_at }
+        let (looked, look_now, bar_frames) = (Instant::now(), false, Rc::default());
+        Self {
+            open,
+            going,
+            shown,
+            last,
+            frames,
+            at,
+            hover,
+            clocks,
+            bars,
+            looked,
+            running,
+            look_now,
+            bar_frames,
+            in_panel,
+            panel_at,
+        }
     }
 }
 
@@ -148,7 +174,7 @@ impl Workspace {
         .collect()
     }
 
-    /// Each `notice::BAR_MS`: a card's time runs while it can be read (on show, not pointed at,
+    /// Each `notice::BAR_MS`, and as the pointer comes on a card or leaves it: a card's time runs while it can be read (on show, not pointed at,
     /// ottospace or the live app in front on this Space, no Curtain); one whose time is up goes.
     pub(crate) fn run_notice_clocks(&mut self, window: &Window, cx: &mut Context<Self>) {
         let live = self.model.live.and_then(|pane| self.hosted.get(&pane));
@@ -166,12 +192,15 @@ impl Workspace {
         }
         let (cards, now) = (self.notice_stack().0, crate::now_ms());
         let left = |card: &Notice| self.toast.clocks.left(card).or_else(|| self.model.undo_left(card, now));
-        let mut bars: Vec<(Notice, f32)> = cards.iter().filter_map(|card| Some((card.clone(), left(card)?))).collect();
         // An Undo's time runs whatever is in front.
-        self.toast.running = bars.iter().any(|(card, _)| card.kind == Kind::Undo || runs(card));
-        // A card on its way out keeps its bar as it was.
-        let going = |(card, _): &&(Notice, f32)| !cards.contains(card) && self.toast.last.0.contains(card);
-        bars.extend(self.toast.bars.iter().filter(going).cloned());
+        let bar = |card: &Notice| Some((card.clone(), left(card)?, card.kind == Kind::Undo || runs(card)));
+        let mut bars: Vec<Bar> = cards.iter().filter_map(bar).collect();
+        self.toast.running = bars.iter().any(|(.., runs)| *runs);
+        // A card on its way out keeps its bar as it is drawn.
+        let looked = Instant::now();
+        let going = self.toast.last.0.iter().filter(|card| !cards.contains(card));
+        bars.extend(going.filter_map(|card| Some((card.clone(), self.bar(card)?.on(looked), false))));
+        self.toast.looked = looked;
         if bars != self.toast.bars {
             self.toast.bars = bars;
             cx.notify();
@@ -183,7 +212,7 @@ impl Workspace {
         let said = self.notices_said();
         for notice in self.toast.clocks.came(&said) {
             // Said again: its bar is whole again.
-            self.toast.bars.retain(|(card, _)| *card != notice);
+            self.toast.bars.retain(|(card, ..)| *card != notice);
             self.model.update(Action::NoticeSaid { notice, at: crate::now_ms() }.sent_by(Origin::System));
         }
     }
@@ -207,11 +236,15 @@ impl Workspace {
         toast::more_label(more).children(label).on_click(self.card_click(panel, show, cx))
     }
 
-    /// How much of `card`'s time its bar shows, 1 to 0. None: it does not go by itself.
-    fn bar(&self, card: &Notice) -> Option<f32> {
-        let seen = self.toast.bars.iter().find(|(held, _)| held == card).map(|(_, left)| *left);
+    /// `card`'s time left, as its bar shows it. None: it does not go by itself.
+    fn bar(&self, card: &Notice) -> Option<toast::Left> {
+        let whole = Duration::from_millis(card.kind.bar_ms()?);
+        let seen = self.toast.bars.iter().find(|(held, ..)| held == card);
         // Whole until first looked at.
-        seen.or((card.kind == Kind::Undo || card.kind.lasts().is_some()).then_some(1.))
+        let (share, runs) = seen.map_or((1., false), |(_, left, runs)| (*left, *runs));
+        // Under Reduce Motion it moves only at a look.
+        let over = (runs && !crate::dial::calm()).then_some(whole);
+        Some(toast::Left { share, at: self.toast.looked, over })
     }
 
     /// The toast's top card, if any. Of the last step's line, what the toast holds: a
@@ -431,6 +464,7 @@ impl Workspace {
                 this.toast.hover = now;
                 // Its own window draws it again: the panel's, or the main one.
                 if this.toast.hover != was {
+                    this.toast.look_now = true;
                     window.refresh();
                     cx.notify();
                 }
@@ -443,6 +477,7 @@ impl Workspace {
                 open: self.toast.hover.as_ref().is_some_and(|hover| same(hover, &notice)),
                 on_hover: Rc::new(on_hover),
                 bar: self.bar(&notice),
+                bar_frames: self.toast.bar_frames.clone(),
                 over: send.is_some(),
                 actions: offer.into_iter().chain(new_task).chain(send).collect(),
                 close,
@@ -611,7 +646,7 @@ impl Workspace {
                     "dispatch": drawn(Mark::ToastDispatch(at)).filter(|_| notice.kind == Kind::SettingsProblem),
                     "rect": drawn(Mark::ToastCard(at)),
                     // How much of its time is left, 1 to 0, as its bar shows; null: it stays.
-                    "left": self.bar(notice),
+                    "left": self.bar(notice).map(|left| left.on(Instant::now())),
                 })
             })
             .collect();

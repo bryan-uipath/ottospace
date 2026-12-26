@@ -2183,8 +2183,9 @@ impl Workspace {
                             cx.notify();
                         }
                         this.sync_agents(window, cx);
-                        // A card's time, a look each `notice::BAR_MS`.
-                        if ticks.every(15, 0) {
+                        // A card's time, a look each `notice::BAR_MS`, and as the pointer comes or goes.
+                        if ticks.every(15, 0) || this.toast.look_now {
+                            this.toast.look_now = false;
                             this.run_notice_clocks(window, cx);
                         }
                         // A notice that went, or one that came with no frame asked for.
@@ -6802,6 +6803,7 @@ impl Workspace {
                 "editor_frames": self.editor_frames.get(),
                 // Frames the toast asked for as it came or went: none under Reduce Motion.
                 "toast_frames": self.toast.frames,
+                "toast_bar_frames": self.toast.bar_frames.get(),
                 // Frames drawn while the calendar band's loading bar slides: none once a read lands.
                 "band_frames": self.timeline.band_frames.get(),
                 // Frames that drew the Calendar section's day: none at rest, its now line moves on the minute.

@@ -7,10 +7,12 @@
 //! A card's line is `ui::notice_line` (open over its buttons, `ui::notice_frame`). Over a live app's window
 //! each card is drawn in a floating panel of its own instead (`float_panel`), so a click between two goes to the app.
 
+use std::cell::Cell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, App, BoxShadow, DispatchPhase, Div, ElementId, MouseButton, MouseExitEvent, MouseMoveEvent};
-use gpui::{SharedString, Stateful, Window, canvas, div, point, prelude::*, px, relative};
+use gpui::{SharedString, Stateful, Window, canvas, div, point, prelude::*, px};
 
 use ottospace_core::{notice, theme};
 
@@ -40,6 +42,46 @@ pub(crate) const PIECES: usize = notice::CARDS + 1;
 /// At most this many actions on a card.
 pub(crate) const ACTIONS: usize = 3;
 
+/// The least time between two frames of a bar: 60 a second, also on a faster display.
+const BAR_FRAME: Duration = Duration::from_millis(15);
+
+/// How much of a card's time was left at `at`, 1 to 0, and in how long a whole bar runs out.
+#[derive(Clone, Copy)]
+pub(crate) struct Left {
+    pub(crate) share: f32,
+    pub(crate) at: Instant,
+    /// None: it waits.
+    pub(crate) over: Option<Duration>,
+}
+
+impl Left {
+    /// What is left at `now`.
+    pub(crate) fn on(&self, now: Instant) -> f32 {
+        let gone = |over: Duration| now.saturating_duration_since(self.at).as_secs_f32() / over.as_secs_f32();
+        (self.share - self.over.map_or(0., gone)).max(0.)
+    }
+}
+
+/// A card's bar, as wide as what is left when painted. While it runs it is drawn again each time it
+/// is a pixel shorter, so it moves by the clock, evenly, whatever else draws.
+fn bar(left: Left, color: gpui::Hsla, frames: Rc<Cell<u64>>) -> impl IntoElement {
+    let paint = move |mut bounds: gpui::Bounds<gpui::Pixels>, _: (), window: &mut Window, _: &mut App| {
+        let (whole, scale, painted) = (f32::from(bounds.size.width), window.scale_factor(), Instant::now());
+        let pixels = move |now| (whole * scale * left.on(now)).round();
+        let drawn = pixels(painted);
+        bounds.size.width = px(drawn / scale);
+        window.paint_quad(gpui::fill(bounds, color));
+        if left.over.is_some() && drawn > 0. {
+            crate::motion::again_once(window, move || {
+                let moved = painted.elapsed() >= BAR_FRAME && pixels(Instant::now()) != drawn;
+                frames.set(frames.get() + u64::from(moved));
+                moved
+            });
+        }
+    };
+    canvas(|_, _, _| {}, paint).size_full()
+}
+
 /// One card as drawn.
 pub(crate) struct Card {
     /// Its edge's and glyph's colour (`ui::notice_line`).
@@ -52,8 +94,10 @@ pub(crate) struct Card {
     pub(crate) open: bool,
     /// Whether the pointer is over it, told at each move and when it leaves the window.
     pub(crate) on_hover: Rc<dyn Fn(&bool, &mut Window, &mut App)>,
-    /// How much of its time is left, 1 to 0: a bar along its foot. None: it does not go by itself.
-    pub(crate) bar: Option<f32>,
+    /// Its time left: a bar along its foot. None: it does not go by itself.
+    pub(crate) bar: Option<Left>,
+    /// Counts the frames its bar asked for.
+    pub(crate) bar_frames: Rc<Cell<u64>>,
     /// Up to `ACTIONS` buttons, made with `button`.
     pub(crate) actions: Vec<Stateful<Div>>,
     /// Open, its text lies over its buttons, as wide as the card: two long ones leave no room beside them.
@@ -110,8 +154,7 @@ fn card(card: Card) -> Div {
             spread_radius: px(-4.),
         }])
         .children(card.bar.map(|left| {
-            let bar =
-                div().h_full().w(relative(left)).bg(gpui::Hsla::from(rgb(theme::notice(card.level))).opacity(0.7));
+            let bar = bar(left, gpui::Hsla::from(rgb(theme::notice(card.level))).opacity(0.7), card.bar_frames);
             div().absolute().bottom_0().left(px(BAR_IN)).right(px(BAR_IN)).h(px(BAR)).child(bar)
         }));
     // Marked from outside its border: its panel is as tall as its mark, else the border is cut off.
@@ -227,6 +270,15 @@ pub(crate) fn more_piece(more: Stateful<Div>, mark: impl IntoElement) -> Statefu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bar_runs_down_evenly_by_the_clock_and_waits_where_it_is() {
+        let at = Instant::now();
+        let runs = Left { share: 0.5, at, over: Some(Duration::from_secs(10)) };
+        let on = |ms| runs.on(at + Duration::from_millis(ms));
+        assert_eq!((on(0), on(1_000), on(9_000)), (0.5, 0.4, 0.));
+        assert_eq!(Left { over: None, ..runs }.on(at + Duration::from_secs(9)), 0.5);
+    }
 
     #[test]
     fn the_pieces_lie_one_over_another_a_gap_between_at_the_panes_bottom_right() {

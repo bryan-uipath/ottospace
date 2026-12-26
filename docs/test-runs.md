@@ -140,6 +140,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   seal and of its confetti (`seal.rs`), and `counts.repo_pulse_frames` for a Repos
   dot's commit pulse; `counts.repo_pulses` counts the pulses (none under Reduce Motion);
   `counts.overlay_frames` for a side overlay's slide out of its rail and back (`overlays.rs`);
+  `counts.toast_bar_frames` for a notice's bar running down (none while it waits, none under Reduce Motion);
   `counts.zoom_frames` for zoom-out's zoom both ways (`zoom.rs`);
   `counts.editor_frames` for the editor's caret glide and eased scrolls (`viewer.rs`, `glide`);
   `counts.shimmer_frames` for a working line's sweep (`ui::shimmer`): none at rest;

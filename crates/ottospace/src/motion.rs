@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use gpui::Window;
+use gpui::{EntityId, Window};
 use ottospace_core::PaneId;
 use ottospace_core::model::overlay::{slide, travel};
 use ottospace_core::motion::{Anim, Log, Moment, Phase, Why};
@@ -38,6 +38,15 @@ pub(crate) fn recent() -> Vec<Moment> {
 /// An animation that never got a clock: one given up before it could start.
 pub(crate) fn gave_up(anim: Anim, pane: Option<PaneId>, why: Why) {
     note(anim, pane, Phase::GaveUp, Some(why));
+}
+
+/// Draws the view being painted again at the first frame `moved` says so: for what creeps for
+/// seconds (a card's bar), which needs fewer frames than the display has. Asked at each paint.
+pub(crate) fn again_once(window: &Window, moved: impl Fn() -> bool + 'static) {
+    fn wait(window: &Window, view: EntityId, moved: impl Fn() -> bool + 'static) {
+        window.on_next_frame(move |window, cx| if moved() { cx.notify(view) } else { wait(window, view, moved) });
+    }
+    wait(window, window.current_view(), moved);
 }
 
 /// One animation's clock: waiting, playing, then done.
