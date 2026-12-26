@@ -81,8 +81,6 @@ impl Model {
                     Err(why) => listing.why = Some(why),
                 }
                 self.host_gone(&provider, effects);
-                let known = self.set_up_hosts();
-                self.hosts.prune(&known);
                 // Asked again at each Refresh: a sign-in ends (Claude's in about four weeks).
                 let listed = self.hosts.of.get(&provider).and_then(|l| l.list.as_ref()).into_iter().flatten();
                 let set_up = listed.filter(|h| h.ready && self.host_worker(&h.id).is_some());
@@ -248,6 +246,7 @@ impl Model {
                         (w.os, w.arch, w.runners, w.aliases, w.policy_rev) = (os, arch, runners, aliases, policy_rev);
                         (w.offline_limit, w.moves, w.gives, w.limits) = (offline_limit, moves, gives, limits);
                         (w.link, w.vitals) = (Link::Up, None);
+                        let host = w.host.clone();
                         let there = |t: &crate::tasks::Task| t.machine == Some(worker);
                         for chat in &mut self.chats {
                             if chat.subject.task().and_then(|id| self.tasks.get(id)).is_some_and(there) {
@@ -263,7 +262,7 @@ impl Model {
                             self.keep_alias(id);
                         }
                         // Its row offers the sign-ins missing there, with no listing.
-                        if let Some(host) = self.workers.iter().find(|w| w.id == worker).and_then(|w| w.host.clone()) {
+                        if let Some(host) = host {
                             self.ask_signed(host, effects);
                         }
                     }
@@ -517,8 +516,7 @@ impl Model {
 
     /// `workers` as the settings say it now.
     pub(super) fn set_reach(&mut self, reach: crate::settings::Workers) {
-        let set_up = self.set_up_hosts();
-        self.hosts.retain(&self.workers_reach.providers, &reach.providers, &set_up);
+        self.hosts.retain(&self.workers_reach.providers, &reach.providers);
         self.workers_reach = reach;
     }
 
@@ -544,7 +542,7 @@ impl Model {
         let up = w.link == Link::Up;
         let unread = self.hosts.of.get(&id.provider).is_none_or(|l| l.list.is_none());
         match listed {
-            Some(host) => Some(crate::hosts::Host { ready: host.ready || up, ..host }),
+            Some(host) => Some(crate::hosts::Host { ready: host.ready || up, name: w.name.clone(), ..host }),
             None => (up || unread).then(|| crate::hosts::Host {
                 id: id.clone(),
                 name: w.name.clone(),
@@ -585,7 +583,8 @@ impl Model {
                     || self.hosts.cloning.as_ref().is_some_and(same)
                     || self.hosts.granting.as_ref().is_some_and(same);
                 provider(&id.provider).is_some_and(|p| p.delete.is_some())
-                    && self.host_known(id).is_some()
+                    // Listed: its id alone may be another machine's since the settings changed.
+                    && self.hosts.find(id).is_some()
                     && !(busy || connecting || self.hosts.deleting.is_some())
             }
             HostAsk::Access(id, full) => {
@@ -627,11 +626,10 @@ impl Model {
         }
     }
 
-    /// A question ends with its section, Remove's with its worker too: never answered later.
+    /// A question ends with its section, and once its yes would do nothing: never answered later.
     pub(super) fn settle_asked(&mut self) {
         let Some(ask) = &self.hosts.asked else { return };
-        let gone = matches!(ask, HostAsk::Remove(id) if !self.workers.iter().any(|w| w.id == *id));
-        if gone || self.sidebar() != Some(super::Section::Machines) {
+        if !self.host_may(ask) || self.sidebar() != Some(super::Section::Machines) {
             self.hosts.asked = None;
         }
     }
@@ -1961,7 +1959,7 @@ pub(super) mod tests {
         assert_eq!(m.host_login(&id("up")), Some(Login::GitHub));
         let menu = |m: &Model| m.menu_items(&MenuOf::Host(id("up")));
         let all = [Item::AddRepo, Item::SetUpAgain, Item::FullAccess, Item::RemoveMachine, Item::DeleteMachine];
-        assert_eq!(menu(&m), all);
+        assert_eq!(menu(&m), all[..4], "deleted once listed alone");
         assert_eq!(m.host_rows(), [id("up")]);
         // Its question outlives settings saved meanwhile, unless they change its provider.
         for (ask, text, stays) in [
@@ -1993,9 +1991,13 @@ pub(super) mod tests {
         list(&mut m, &[("new", true), ("up", false)]);
         assert_eq!(m.host_rows(), [id("up"), id("new")]);
         assert_eq!(menu(&m), all, "its link is up: it runs");
+        assert_eq!(m.host_known(&id("up")).map(|h| h.name), Some("atlas".into()), "as its row names it");
         m.workers[0].link = Link::Lost { since: 0 };
         assert_eq!(menu(&m), [Item::RemoveMachine, Item::DeleteMachine], "down");
+        m.update(Action::HostAsk { ask: Some(HostAsk::Delete(id("up"))) }.sent_by(Origin::User));
+        assert!(m.hosts.asked.is_some());
         list(&mut m, &[("new", true)]);
+        assert_eq!(m.hosts.asked, None, "its yes would do nothing");
         assert_eq!(menu(&m), [Item::RemoveMachine], "gone");
         // Its provider gone from the settings: a worker as any other.
         m.update(Action::SettingsRead { text: "{}".into(), written: false });

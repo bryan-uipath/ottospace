@@ -3,7 +3,7 @@
 //! port of the machine's own loopback to this Mac's listener, kept up while it is paired. Each command
 //! is an argv, run by no shell here, the machine's checked id its one word from a listing; each script
 //! a constant; what is said to the machine goes by stdin. Never runs by itself but for the forward of
-//! a machine the user set up. A test run's programs are named by a full path, never found.
+//! a machine the user set up, and to ask what is signed in there once its link is up. A test run's programs are named by a full path, never found.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;

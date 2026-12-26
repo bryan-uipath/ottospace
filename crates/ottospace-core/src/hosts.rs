@@ -168,7 +168,7 @@ impl Hosts {
         matches!(&self.asked, Some(Ask::Connect(of) | Ask::Delete(of) | Ask::Access(of, _)) if of == id)
     }
 
-    /// Every machine listed, provider by provider: a row's number is its place here.
+    /// Every machine listed, provider by provider.
     pub fn all(&self) -> impl Iterator<Item = &Host> {
         self.of.values().flat_map(|l| l.list.iter().flatten())
     }
@@ -177,14 +177,17 @@ impl Hosts {
         self.all().find(|h| h.id == *id)
     }
 
-    /// The settings read again: what a provider gone or changed had listed goes.
-    /// `set_up`: the workers' machines, known though not listed.
-    pub fn retain(&mut self, was: &BTreeMap<String, Provider>, now: &BTreeMap<String, Provider>, set_up: &[HostId]) {
-        self.of.retain(|key, _| now.contains_key(key) && was.get(key) == now.get(key));
-        let same = |id: &&HostId| now.contains_key(&id.provider) && was.get(&id.provider) == now.get(&id.provider);
-        let set_up: Vec<HostId> = set_up.iter().filter(same).cloned().collect();
-        self.prune(&set_up);
-        self.failed = self.failed.take().filter(|(id, _)| self.find(id).is_some() || set_up.contains(id));
+    /// The settings read again: what a provider gone or changed had listed goes, and what its machines ask.
+    pub fn retain(&mut self, was: &BTreeMap<String, Provider>, now: &BTreeMap<String, Provider>) {
+        let same = |key: &String| now.contains_key(key) && was.get(key) == now.get(key);
+        self.of.retain(|key, _| same(key));
+        self.asked = self.asked.take().filter(|ask| match ask {
+            Ask::Connect(id) | Ask::Delete(id) | Ask::Access(id, _) => same(&id.provider),
+            Ask::Create(provider) => same(provider),
+            // Its worker is the model's to look for (`remove_worker`).
+            Ask::Remove(_) => true,
+        });
+        self.failed = self.failed.take().filter(|(id, _)| same(&id.provider));
         // Set up by commands that reach another machine now: given up.
         let ssh = |of: &BTreeMap<String, Provider>, id: &HostId| of.get(&id.provider).map(|p| p.ssh.clone());
         self.connecting = self.connecting.take().filter(|(id, _)| ssh(was, id) == ssh(now, id));
@@ -219,16 +222,6 @@ impl Hosts {
     pub(crate) fn begin(&mut self, host: &HostId) {
         self.failed = None;
         self.unclonable = self.unclonable.take().filter(|(at, _)| at != host);
-    }
-
-    /// A confirm of what is listed no more goes, but for a machine `set_up`.
-    pub fn prune(&mut self, set_up: &[HostId]) {
-        self.asked = self.asked.take().filter(|ask| match ask {
-            Ask::Connect(id) | Ask::Delete(id) | Ask::Access(id, _) => self.find(id).is_some() || set_up.contains(id),
-            Ask::Create(provider) => self.of.contains_key(provider),
-            // Its worker is the model's to look for (`remove_worker`).
-            Ask::Remove(_) => true,
-        });
     }
 }
 
@@ -344,7 +337,7 @@ mod tests {
             hosts.of.insert(key.into(), Listing::default());
         }
         hosts.asked = Some(Ask::Create("gone".into()));
-        hosts.retain(&map(&[("kept", &a), ("changed", &a), ("gone", &a)]), &map(&[("kept", &a), ("changed", &b)]), &[]);
+        hosts.retain(&map(&[("kept", &a), ("changed", &a), ("gone", &a)]), &map(&[("kept", &a), ("changed", &b)]));
         assert!(hosts.of.keys().eq(["kept"]) && hosts.asked.is_none(), "{hosts:?}");
     }
 }

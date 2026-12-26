@@ -67,6 +67,11 @@ fn hint(text: impl Into<SharedString>) -> gpui::AnyElement {
     div().px_2().pb_1().text_xs().text_color(rgb(theme::MUTED)).child(text.into()).into_any_element()
 }
 
+/// Why something failed, under its row or heading.
+fn failed(why: &str) -> gpui::AnyElement {
+    div().px_2().pb_1().text_xs().text_color(rgb(theme::ERROR)).child(why.to_string()).into_any_element()
+}
+
 /// `online`, `busy`, `paired · connecting`, `reconnecting`, `offline · 3h`.
 pub(crate) fn state_text(worker: &Worker, now: u64) -> String {
     match worker.state(now) {
@@ -486,11 +491,11 @@ impl Workspace {
     }
 
     /// Provider `nth`'s machines: listed on the user's word, each one set up as a worker on their
-    /// confirm. A row is numbered from `first`, over the workers' and every provider's (`Model::host_rows`).
+    /// confirm. A row's number is its place in `hosted` (`Model::host_rows`).
     fn render_hosts(
         &self,
         (nth, key, provider): (usize, &str, &ottospace_core::settings::Provider),
-        first: usize,
+        hosted: &[HostId],
         children: &mut Vec<gpui::AnyElement>,
         cx: &mut Context<Self>,
     ) {
@@ -499,7 +504,7 @@ impl Workspace {
         let listing = hosts.of.get(key).unwrap_or(&none);
         let list = listing.list.as_deref().unwrap_or_default();
         // One set up is a worker's row, above.
-        let fresh = list.iter().filter(|h| self.model.host_worker(&h.id).is_none()).count();
+        let fresh: Vec<_> = list.iter().filter(|h| self.model.host_worker(&h.id).is_none()).collect();
         let label = match (listing.reading, &listing.list) {
             (true, _) => "Listing…",
             (false, None) => "Show machines",
@@ -508,15 +513,14 @@ impl Workspace {
         let read = Action::HostsRead { provider: key.to_string() };
         let create = Ask::Create(key.to_string());
         let asking = hosts.asked.as_ref() == Some(&create);
-        let ask = |ask: Ask| Action::HostAsk { ask: Some(ask) };
-        let new = ask(create.clone());
+        let new = Action::HostAsk { ask: Some(create.clone()) };
         let make = self.model.host_may(&create) && !asking;
         let make = make.then(|| self.machines_button(&format!("host-new:{nth}"), ghost_label("New…"), new, cx));
         let heading = div()
             .flex()
             .items_center()
             .justify_between()
-            .child(self.machines_heading(&format!("host-heading:{nth}"), provider.title(key), fresh))
+            .child(self.machines_heading(&format!("host-heading:{nth}"), provider.title(key), fresh.len()))
             .child(div().flex().items_center().children(make).child(self.machines_button(
                 &format!("host-list:{nth}"),
                 ghost_label(label),
@@ -551,24 +555,20 @@ impl Workspace {
         if listing.list.is_none() {
             children.push(hint("Connect one over SSH and tasks can run there."));
         }
-        let failed = |why: &str| {
-            let line = div().px_2().pb_1().text_xs().text_color(rgb(theme::ERROR));
-            line.child(why.to_string()).into_any_element()
-        };
         children.extend(hosts.unmade.get(key).map(|why| failed(&format!("Not made: {why}"))));
         children.extend(listing.why.as_deref().map(failed));
-        if listing.list.is_some() && fresh == 0 {
+        if listing.list.is_some() && fresh.is_empty() {
             children.push(hint(if list.is_empty() { "None listed." } else { "Each one listed is a worker, above." }));
         }
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
-        for (at, host) in (first..).zip(list.iter().filter(|h| self.model.host_worker(&h.id).is_none())) {
+        for host in fresh {
+            let Some(at) = hosted.iter().position(|id| *id == host.id) else { continue };
             let menu = MenuOf::Host(host.id.clone());
             let HostParts { ends, dots, under } = self.host_parts(&host.id, at, cx);
-            let status = ends.is_empty();
             let row = sidebar_row(("host", at), false)
                 .child(crate::home::dot(if host.ready { theme::DONE } else { theme::MUTED }))
                 .child(cut_text(host.name.clone()).flex_1())
-                .when(status, |r| r.child(row_meta(host.status.clone())))
+                .when(ends.is_empty(), |r| r.child(row_meta(host.status.clone())))
                 .children(ends)
                 .children(dots)
                 .on_mouse_down(
@@ -590,10 +590,6 @@ impl Workspace {
         let known = self.model.host_known(id);
         let name = known.as_ref().map_or(id.id.as_str(), |host| host.name.as_str());
         let ask = |ask: Ask| Action::HostAsk { ask: Some(ask) };
-        let failed = |why: &str| {
-            let line = div().px_2().pb_1().text_xs().text_color(rgb(theme::ERROR));
-            line.child(why.to_string()).into_any_element()
-        };
         let worker = self.model.host_worker(id);
         let under = hosts.connecting.as_ref().filter(|(at, _)| at == id).map(|(_, stage)| *stage);
         let connect = Ask::Connect(id.clone());
@@ -652,21 +648,19 @@ impl Workspace {
             (Some(stage), _) => Some(stage.words().to_string()),
             _ if going => Some("Deleting it…".to_string()),
             _ if ending => Some(match worker.map(|w| self.model.worker_tasks(w.id).len()) {
-                Some(1) => format!("Deletes {} for good, with all on it: 1 task there is not done.", name),
+                Some(1) => format!("Deletes {name} for good, with all on it: 1 task there is not done."),
                 Some(n) if n > 1 => {
-                    format!("Deletes {} for good, with all on it: {n} tasks there are not done.", name)
+                    format!("Deletes {name} for good, with all on it: {n} tasks there are not done.")
                 }
-                _ => format!("Deletes {} for good, with all on it.", name),
+                _ => format!("Deletes {name} for good, with all on it."),
             }),
             (None, true) => Some(format!(
-                "Installs the ottospace worker on {} over SSH and shares the repositories in its home folder. \
-                 Tasks run there as you, with the sign-ins it holds.",
-                name
+                "Installs the ottospace worker on {name} over SSH and shares the repositories in its home folder. \
+                 Tasks run there as you, with the sign-ins it holds."
             )),
             _ if access == Some(true) => Some(format!(
-                "Agents on {} then run any command, change any file and use its sign-ins, without asking you. \
-                 A task needs no repository. For a machine kept for agents.",
-                name
+                "Agents on {name} then run any command, change any file and use its sign-ins, without asking you. \
+                 A task needs no repository. For a machine kept for agents."
             )),
             _ if access.is_some() => Some(
                 "Agents there ask you before each command and change, and work in shared folders alone. \
@@ -712,9 +706,7 @@ impl Workspace {
             acts.push(button("host-clone", ghost_label("+ Add repo…"), clone, cx));
         }
         // One an older ottospace installed lacks what these need.
-        if worker.is_some_and(|w| w.link == ottospace_core::workers::Link::Up && !w.limits)
-            && self.model.host_may(&connect)
-        {
+        if worker.is_some_and(|w| w.older()) && self.model.host_may(&connect) {
             acts.push(button("host-ask", ghost_label("Set up again…"), ask(connect), cx));
         }
         if let Some(login) = login {
@@ -764,7 +756,6 @@ impl Workspace {
             let id = worker.id;
             // A provider's machine: what it offers is in this one row.
             let host = worker.host.as_ref().and_then(|h| Some((h, hosted.iter().position(|row| row == h)?)));
-            let parts = host.map(|(host, at)| self.host_parts(host, at, cx));
             // Its menu's Remove… asks here: Remove, or Keep.
             let ask = Some(Ask::Remove(id));
             let removing = self.model.hosts.asked == ask;
@@ -782,7 +773,8 @@ impl Workspace {
                         cx,
                     ),
                 ]
-            } else if let Some(parts) = parts {
+            } else if let Some((host, at)) = host {
+                let parts = self.host_parts(host, at, cx);
                 under = parts.under;
                 asks = !parts.ends.is_empty();
                 parts.ends.into_iter().chain(parts.dots).collect()
@@ -895,12 +887,8 @@ impl Workspace {
                 children.extend(well(rows, 0.));
             }
         }
-        // Numbered on from the workers' machines (`Model::host_rows`).
-        let mut first = hosted.iter().filter(|h| self.model.host_worker(h).is_some()).count();
         for (nth, (key, provider)) in self.model.workers_reach.providers.iter().enumerate() {
-            self.render_hosts((nth, key, provider), first, &mut children, cx);
-            let listed = self.model.hosts.of.get(key).and_then(|l| l.list.as_ref()).into_iter().flatten();
-            first += listed.filter(|h| self.model.host_worker(&h.id).is_none()).count();
+            self.render_hosts((nth, key, provider), &hosted, &mut children, cx);
         }
         // Remote UIs: none can pair yet, so no heading for an empty list.
         self.render_networks(&mut children, cx);

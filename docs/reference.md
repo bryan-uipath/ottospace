@@ -2417,7 +2417,7 @@ runs there. Tasks there run as you, with the sign-ins the machine holds (see bel
 is the boundary, not the worker's policy. Remove forgets the worker; the machine itself stays.
 
 Claude is signed in once a machine, not once a task. A machine where it is not says so, with Sign in to Claude…: a
-terminal at the sign-in there, which closes once you have signed in. Asked after Connect and at each Refresh; Claude
+terminal at the sign-in there, which closes once you have signed in. Asked after Connect, each time its link comes up and at each Refresh; Claude
 says when a sign-in ends (`claude auth status --text`), and then it is asked for again. A worker an older ottospace
 installed cannot say: Set up again….
 

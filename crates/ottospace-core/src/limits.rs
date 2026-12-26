@@ -196,7 +196,7 @@ impl Model {
         let stale = at.is_some_and(|at| now.saturating_sub(at) >= STALE_MS);
         let worker = self.limits_worker(subject);
         let machine = worker.map(|w| w.name.clone());
-        let older = worker.is_some_and(|w| w.link == Link::Up && !w.limits);
+        let older = worker.is_some_and(crate::workers::Worker::older);
         Some(Shown { runner: self.runner_of(subject)?.spec().display, machine, older, bars, at, stale })
     }
 

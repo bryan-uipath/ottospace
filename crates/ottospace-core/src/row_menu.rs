@@ -546,15 +546,14 @@ impl Model {
             MenuOf::Machine(id) if self.hosts.asked != Some(Ask::Remove(*id)) => &[Item::RemoveMachine],
             MenuOf::Host(id) if !self.hosts.asks_of(id) => {
                 let worker = self.host_worker(id).map(|w| w.id);
-                let remove = worker.map(Ask::Remove);
-                if remove.is_some() && self.hosts.asked == remove {
+                if worker.is_some_and(|w| self.hosts.asked == Some(Ask::Remove(w))) {
                     return Vec::new();
                 }
                 let acts = [
                     worker.map(|_| (Item::SetUpAgain, Ask::Connect(id.clone()))),
                     Some((Item::FullAccess, Ask::Access(id.clone(), true))),
                     Some((Item::AskFirst, Ask::Access(id.clone(), false))),
-                    remove.map(|ask| (Item::RemoveMachine, ask)),
+                    worker.map(|w| (Item::RemoveMachine, Ask::Remove(w))),
                     Some((Item::DeleteMachine, Ask::Delete(id.clone()))),
                 ];
                 let acts = acts.into_iter().flatten().filter(|(_, ask)| self.host_may(ask)).map(|(item, _)| item);
@@ -1053,18 +1052,15 @@ impl Model {
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
             (MenuOf::Machine(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Remove(*id)) }),
             (MenuOf::Host(id), Item::AddRepo) => return Some(Action::HostClone { host: id.clone() }),
-            (MenuOf::Host(id), Item::FullAccess | Item::AskFirst) => {
-                let ask = Ask::Access(id.clone(), *item == Item::FullAccess);
+            (MenuOf::Host(id), _) => {
+                let ask = match item {
+                    Item::FullAccess | Item::AskFirst => Ask::Access(id.clone(), *item == Item::FullAccess),
+                    Item::SetUpAgain => Ask::Connect(id.clone()),
+                    Item::RemoveMachine => Ask::Remove(self.host_worker(id)?.id),
+                    _ => Ask::Delete(id.clone()),
+                };
                 return Some(Action::HostAsk { ask: Some(ask) });
             }
-            (MenuOf::Host(id), Item::SetUpAgain) => {
-                return Some(Action::HostAsk { ask: Some(Ask::Connect(id.clone())) });
-            }
-            (MenuOf::Host(id), Item::RemoveMachine) => {
-                let worker = self.host_worker(id)?.id;
-                return Some(Action::HostAsk { ask: Some(Ask::Remove(worker)) });
-            }
-            (MenuOf::Host(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Delete(id.clone())) }),
             (_, Item::Tool(section)) => return Some(Action::ToggleSection { section: *section }),
             (_, Item::TranscriptShow) => return Some(Action::ListenShow { on: !self.listen_shown() }),
             (MenuOf::Row(ListRow::Repo(path)), Item::ExplorerHere) => {
