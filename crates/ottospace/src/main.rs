@@ -9817,7 +9817,7 @@ impl Workspace {
     }
 
     /// A click on a button of a task's row, by the button's name: `task-snooze` (its menu), `task-dismiss`
-    /// (Done) or `task-clear` (a done task's, as Done). Each offers to be undone.
+    /// (Done, or Cancel on one never started) or `task-clear` (a done task's, as Done). Each offers to be undone.
     pub(crate) fn click_row_button(&mut self, button: &str, id: TaskId, window: &Window, cx: &mut Context<Self>) {
         let action = match button {
             // Its menu of times (1 hour, tomorrow), which count from now.

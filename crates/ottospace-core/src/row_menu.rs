@@ -1291,10 +1291,11 @@ impl Model {
             Action::RowMenu { row, dots, keys } => self.row_menu_open(row, dots, keys),
             // The menu is the user's alone (`Model::refusal`).
             action @ Action::DesktopGrant { .. } => self.desktop_act(action, crate::model::Origin::User, effects),
-            action @ (Action::RailSelect { .. }
-            | Action::RowSnooze { .. }
-            | Action::RowDismiss { .. }
-            | Action::TaskStop { .. }) => self.act(action, effects),
+            action @ (Action::RailSelect { .. } | Action::RowSnooze { .. } | Action::RowDismiss { .. }) => {
+                self.act(action, effects)
+            }
+            // Its members' agents too: a call that is over no longer stops them with its own.
+            Action::TaskStop { id: crate::talk::Subject::Task(id) } => self.stop_call(id, effects),
             Action::HandoffContinue { id, agent } => self.handoff_continue(id, agent, effects),
             Action::TaskMove { task, to } => drop(self.task_move(task, to, effects)),
             Action::TaskBack { task } => self.task_back(task, effects),
@@ -1724,8 +1725,16 @@ mod tests {
         let mut m = Model::default();
         let (assign, state) = (crate::tasks::Assign::default(), crate::tasks::State::Captured);
         m.update(Action::TaskAdd { title: "Later".into(), priority: 3, state, tab: None, assign });
-        let told = crate::model::Effect::Told { text: "Cancelled · Later: U in Tasks undoes it".into() };
+        let told = crate::model::Effect::Told { text: "Cancelled, U in Tasks undoes it: Later".into() };
         assert!(m.sidebar() != Some(Section::Tasks) && m.update(Action::RowDismiss { id: 1 }).contains(&told));
+        // Zen draws no sidebar, a pinned one neither.
+        m.update(Action::TaskUndo);
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        m.sidebar_pinned = true;
+        m.update(Action::Zen);
+        assert!(m.zen.is_some() && m.sidebar() == Some(Section::Tasks));
+        assert!(m.update(Action::RowDismiss { id: 1 }).contains(&told));
     }
 
     /// Review: with the new task open in the drawer, Rename from a menu did nothing (the box held

@@ -192,13 +192,14 @@ impl Model {
     /// The task waits (captured or on hold) and never started: Cancel takes it off the list, with Undo.
     pub fn cancels(&self, id: TaskId) -> bool {
         let waits = |task: &crate::tasks::Task| matches!(task.state, State::Captured | State::Parked);
-        let moved = self.dispatches.iter().any(|d| d.task == id);
-        self.tasks.live(id).is_some_and(waits) && !moved && !self.task_started(id) && !self.call_runs(id)
+        self.tasks.live(id).is_some_and(waits) && self.never_started(id) && !self.call_runs(id)
     }
 
-    /// Its agent, or its call's, runs and was not asked to stop: its row's menu offers Stop agent.
+    /// Its agent, or one of its call's, runs and was not asked to stop: its row's menu offers Stop agent.
     pub(crate) fn can_stop(&self, id: TaskId) -> bool {
-        self.tasks.live(id).is_some() && self.call_runs(id) && !self.is_ending(&Subject::Task(id))
+        let up = |id| self.agent_runs(&Subject::Task(id)) && !self.is_ending(&Subject::Task(id));
+        let any = self.call_waits(id) || up(id) || self.call(id).any(|task| up(task.id));
+        self.tasks.live(id).is_some() && any
     }
 
     /// ⌘↵ in the conversation: its Done, while its agent and its members' idle. Mid-turn ⌘↵ sends now: a second

@@ -1,5 +1,5 @@
-# Cancel a task filed for later: its header's Cancel, its row's hover and right click (Cancel task), then
-# the Undo line. On a build without it the header and row say Done alone.
+# Cancel a task filed for later: its header's Cancel, its row's hover and right click (Cancel task).
+# On a build without it the header and row say Done alone.
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"Fix the made-up retry loop"}
 {"cmd":"task_new","line":"Look into the made-up asset bug"}
@@ -14,6 +14,3 @@
 {"click":"task:1","at":[0.5,0.3],"button":"right"}
 {"settle":200}
 {"shot":"menu"}
-{"click":"row-menu:6"}
-{"settle":300}
-{"shot":"cancelled"}

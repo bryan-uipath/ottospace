@@ -65,7 +65,9 @@ impl Workspace {
         }
         if buttons.cancel {
             let cancel = self.talk_action("talk-cancel", "Cancel", CANCEL_TIP);
-            out.push(cancel.on_click(cx.listener(move |this, _, window, cx| this.cancel_task(id, window, cx))));
+            // As its row's.
+            let click = cx.listener(move |this, _, window, cx| this.click_row_button("task-dismiss", id, window, cx));
+            out.push(cancel.on_click(click));
         }
         if buttons.done {
             let done =
@@ -109,13 +111,6 @@ impl Workspace {
         let running = self.running();
         self.dispatch(Action::TaskDoneAsked { id, running }, self.input, window, cx);
         cx.notify();
-    }
-
-    /// The header's Cancel: as the row's, off the list with Undo.
-    pub(crate) fn cancel_task(&mut self, id: TaskId, window: &Window, cx: &mut Context<Self>) {
-        // Its seconds of Undo count from now, not from the last tick.
-        self.tick_now();
-        self.click_row_button("task-dismiss", id, window, cx);
     }
 
     pub(crate) fn snooze(&mut self, id: TaskId, window: &Window, cx: &mut Context<Self>) {

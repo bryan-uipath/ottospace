@@ -1621,6 +1621,10 @@ impl Tasks {
             let needs_you = |state: State| state.group() == Some(Group::NeedsYou);
             if needs_you(state) && !needs_you(task.state) {
                 task.unsnooze();
+                // Cancelled, then back by a report, not the user's Undo: it no longer starts by itself.
+                if let Some(later) = task.later.as_mut().filter(|later| task.dismissed && later.then == Then::Start) {
+                    later.missed = true;
+                }
                 task.dismissed = false;
             }
             task.state = state;

@@ -10767,13 +10767,13 @@ impl Model {
                     _ if self.cancels(id) => Moved::Cancelled,
                     _ => Moved::Dismissed,
                 };
-                // Its Undo is a line in Tasks: with that closed, a toast says where.
+                // Its Undo is a line in Tasks: with that closed, or under zen, a toast says where.
                 if self.by_user
                     && moved == Moved::Cancelled
-                    && self.sidebar() != Some(Section::Tasks)
+                    && (self.zen.is_some() || self.sidebar() != Some(Section::Tasks))
                     && let Some(task) = self.tasks.live(id)
                 {
-                    effects.push(Effect::Told { text: format!("Cancelled · {}: U in Tasks undoes it", task.title) });
+                    effects.push(Effect::Told { text: format!("Cancelled, U in Tasks undoes it: {}", task.title) });
                 }
                 self.dismiss(id, Some(moved), effects)
             }
