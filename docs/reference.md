@@ -2027,7 +2027,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `usage_limits` | Experimental | off | Usage limits in the status bar: The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md) |
 | `themes` | Experimental | off | Colour themes: The `theme` setting changes the app's colours: ottospace light, Dark Modern, Dracula, GitHub Light, an installed VS Code theme or a theme's file, dark or light, switched as the settings are saved. What a colour means stays the same (design: docs/ai/theming.md) |
 | `calls` | Experimental | off | Several agents on one task: Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md) |
-| `apps` | Experimental | off | Apps: Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Made there from a sentence or an HTML file, and changed in the pane (design: docs/ai/apps/plan.md) |
+| `apps` | Experimental | off | Apps: Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Made there from a sentence or an HTML file, and changed in the pane; a repository's own are in its `.ottospace/apps` (design: docs/ai/apps/plan.md) |
 | `terminal_editor` | Experimental | off | The editor for programs in terminals: A program in a terminal that opens `$EDITOR` (`git commit`, `git rebase -i`, `crontab -e`, ⌃G in an agent's CLI) opens its file in ottospace's editor beside it, and waits. Terminals opened from then on have it as `$EDITOR` in zsh, bash and fish. Done, or closing the pane, lets it go on; Cancel ends it with an error, so git aborts (design: docs/ai/editor/terminal-editor.md) |
 | `network_usage` | Experimental | off | Network use in the status bar: Beside the Mac's load, what it receives and sends now; its hover names the three tasks moving the most, each with its programs. Read every 2 seconds from the kernel's counters: no address is kept, nothing is sent |
 
@@ -2315,6 +2315,12 @@ quits). While you type or another app is being changed, the new one waits in the
 A file is one page: what it loads from beside it or from the web is left out, and its `localStorage` starts empty.
 Only you make an app, never a client. To remove one, delete its folder (and `~/.ottospace/app-data/<id>`, what it kept).
 
+**A repository's apps** are the folders of its `.ottospace/apps`, made as yours are, and shared as its files are: move an app's
+folder there and commit it. In a workspace of a listed repository they are listed first, under its name, then **Yours**;
+two of one name are both listed. Each checkout's is its own: its page, its draft and its versions
+(`~/.ottospace/app-history/<id>`). What one keeps is on this Mac (`app-data`), one for all the repository's checkouts, never in it.
+Keep writes the file in the checkout and commits nothing there. It is someone else's page perhaps, in the same box: no network, no file.
+
 A row's hover says where its file is, when it changed, its size, how much it keeps and whether a draft waits. Its ⋯, **Discuss**,
 starts a task in the app's folder to talk about it, its agent told what the app is (yours alone, never a client's).
 
@@ -2327,7 +2333,7 @@ there a few seconds later, what you had scrolled, typed and opened as it was. Th
 | 💬 in the line | [Comment mode](#keys), as in a conversation's composer: point at a part of the app (↑ ↓ size it), click it or drag a box, and the next comment is about it: the builder gets its selector, its tag and where in it. × on its chip: the whole app again |
 | ⌘Z, Undo | Takes back the last comment, one still waiting or being made first |
 | Before | The kept version; again (Draft), the draft |
-| ⌘↵, Keep | The draft becomes the app: one commit in its folder's git repository (made if it has none), named by your comments |
+| ⌘↵, Keep | The draft becomes the app: one commit in its folder's git repository (made if it has none), named by your comments. A repository's: its file changes, for you to commit |
 | Discard, twice | The draft goes |
 | Esc | Leaves; the draft waits for next time |
 

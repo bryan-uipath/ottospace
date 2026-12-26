@@ -212,6 +212,11 @@ pub fn applet_draft(id: &str) -> Option<PathBuf> {
     std::path::absolute(get().home.as_ref()?.join("app-drafts").join(id)).ok()
 }
 
+/// The versions Design keeps of app `id` of a repository: `<home>/app-history/<id>`, so its checkout gains no commit.
+pub fn applet_history(id: &str) -> Option<PathBuf> {
+    std::path::absolute(get().home.as_ref()?.join("app-history").join(id)).ok()
+}
+
 /// A routine run's folder, `<home>/runs/<routines::run_folder>`, as an absolute path: its agent
 /// writes its verdict and report there. None with no home.
 pub fn run_dir(task: &ottospace_core::tasks::Task) -> Option<PathBuf> {

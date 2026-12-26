@@ -263,9 +263,10 @@ impl Model {
         }
     }
 
-    /// A folder for an app from `start`, unless there are as many as are listed.
-    pub(super) fn applet_make(&mut self, start: Start, effects: &mut Vec<Effect>) {
-        effects.push(match self.applets.listed.len() < MAX_APPS {
+    /// A folder for an app from `start`, unless the user has as many as are listed.
+    pub(crate) fn applet_make(&mut self, start: Start, effects: &mut Vec<Effect>) {
+        let yours = self.applets.listed.iter().filter(|app| app.about.repo.is_none()).count();
+        effects.push(match yours < MAX_APPS {
             true => Effect::AppletMake { start },
             false => Effect::Notice { text: format!("No app was made: there are {MAX_APPS} already") },
         });
@@ -713,7 +714,8 @@ mod tests {
             panic!("{line}")
         };
         let page = Frame::new(100., 100., 400., 300.);
-        let mut parts: Vec<Node> = parts.iter().filter_map(|p| p.node("wheel", pane, &page)).collect();
+        let mut parts: Vec<Node> =
+            parts.iter().filter_map(|p| p.node("~/.ottospace/apps/wheel/index.html", pane, &page)).collect();
         let shown = Node { role: "AXGroup".into(), description: Some(format!("pane {pane}")), ..Node::default() };
         parts.insert(0, Node { frame: Some(page), ..shown });
         let window = Node { role: "AXWindow".into(), frame: Some(own), ..Node::default() };
