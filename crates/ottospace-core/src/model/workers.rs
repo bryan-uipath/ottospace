@@ -126,6 +126,19 @@ impl Model {
                 }
             }
             Action::HostSignIn { host, login } => self.sign_in(host, login, effects),
+            // Its machine has no browser: the page opens on this Mac, its code ready to paste.
+            Action::HostSignCode { pane, code } => {
+                let signing = self.hosts.signing.as_mut();
+                let Some(s) = signing.filter(|s| s.pane == pane && s.login == Login::GitHub && s.code.is_none()) else {
+                    return;
+                };
+                if crate::hosts::is_code(&code) {
+                    s.code = Some(code.clone());
+                    effects.push(Effect::CopyText { text: code });
+                    effects.push(Effect::OpenWeb { url: crate::hosts::DEVICE_PAGE.into() });
+                    effects.push(Effect::Told { text: "GitHub's code is copied: paste it on the page opened".into() });
+                }
+            }
             Action::HostClone { host } => {
                 if self.host_adds(&host) {
                     self.leave(effects);
@@ -796,15 +809,15 @@ impl Model {
     fn sign_in(&mut self, host: HostId, login: Login, effects: &mut Vec<Effect>) {
         if self.host_login(&host) == Some(login) {
             let pane = self.home_tab(login.title(), crate::Kind::Terminal, effects);
-            self.hosts.signing = Some((pane, host.clone()));
+            self.hosts.signing = Some(crate::hosts::Signing { pane, host: host.clone(), login, code: None });
             effects.push(Effect::HostSignIn { pane, host, login });
         }
     }
 
     /// Its terminal closed, by the sign-in's end or the user: the machine is asked how it went.
     pub(super) fn settle_sign_in(&mut self, effects: &mut Vec<Effect>) {
-        if let Some((_, host)) = self.hosts.signing.take_if(|(pane, _)| !self.panes.iter().any(|p| p.id == *pane)) {
-            self.ask_signed(host, effects);
+        if let Some(s) = self.hosts.signing.take_if(|s| !self.panes.iter().any(|p| p.id == s.pane)) {
+            self.ask_signed(s.host, effects);
         }
     }
 
@@ -1847,7 +1860,7 @@ pub(super) mod tests {
         assert_eq!((yes(&m), m.host_login(&id)), (Some(false), Some(Login::Claude)), "GitHub's waits");
         assert!(m.update(sign.clone().sent_by(Origin::Socket)).is_empty(), "only the user's");
         let opened = user(&mut m, sign.clone());
-        let (pane, _) = m.hosts.signing.clone().unwrap();
+        let pane = m.hosts.signing.clone().unwrap().pane;
         assert!(opened.contains(&Effect::Opened(pane)));
         assert!(opened.contains(&Effect::HostSignIn { pane, host: id.clone(), login: Login::Claude }), "{opened:?}");
         user(&mut m, sign);
@@ -1866,9 +1879,19 @@ pub(super) mod tests {
         // Then its gh, the same way.
         assert_eq!(m.host_login(&id), Some(Login::GitHub));
         let opened = user(&mut m, Action::HostSignIn { host: id.clone(), login: Login::GitHub });
-        let (pane, _) = m.hosts.signing.clone().unwrap();
+        let pane = m.hosts.signing.clone().unwrap().pane;
         assert!(opened.contains(&Effect::HostSignIn { pane, host: id.clone(), login: Login::GitHub }), "{opened:?}");
         assert_eq!(m.host_login(&id), None, "one terminal");
+        // Its code: copied, and GitHub's page opened, once; from its own terminal alone.
+        let says = |pane, code: &str| Action::HostSignCode { pane, code: code.into() };
+        assert!(m.update(says(pane, "1A2B-3C4D").sent_by(Origin::Socket)).is_empty(), "never a client's");
+        assert!(
+            shell(&mut m, says(pane + 1, "1A2B-3C4D")).is_empty() && shell(&mut m, says(pane, "rm -rf")).is_empty()
+        );
+        let page = Effect::OpenWeb { url: "https://github.com/login/device".into() };
+        let told = shell(&mut m, says(pane, "1A2B-3C4D"));
+        assert_eq!(told[..2], [Effect::CopyText { text: "1A2B-3C4D".into() }, page]);
+        assert!(shell(&mut m, says(pane, "9Z9Z-9Z9Z")).is_empty(), "once");
         shell(&mut m, Action::Close { pane: Some(pane) });
         let github = |github| Action::HostSigned { host: id.clone(), ask: 3, claude: Some(true), github };
         assert!(shell(&mut m, github(None)).is_empty());
@@ -2087,7 +2110,8 @@ pub(super) mod tests {
     fn an_open_sign_in_outlives_its_feature() {
         let mut m = Model::default();
         let pane = m.home_tab("Sign in to Claude", crate::Kind::Terminal, &mut Vec::new());
-        let signing = Some((pane, HostId { provider: "lab".into(), id: "up".into() }));
+        let host = HostId { provider: "lab".into(), id: "up".into() };
+        let signing = Some(crate::hosts::Signing { pane, host, login: Login::Claude, code: None });
         m.hosts.signing = signing.clone();
         let off = Features::all().with(Feature::Workers, false);
         m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));

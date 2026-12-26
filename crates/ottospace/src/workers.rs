@@ -1111,6 +1111,15 @@ impl Workspace {
             }
             _ => self.workers.hosts.drop_forwards(),
         }
+        // A sign-in's code, as its terminal says it.
+        let signing = self.model.hosts.signing.as_ref().filter(|s| s.login == Login::GitHub && s.code.is_none());
+        let said = signing.and_then(|s| Some((s.pane, self.terminals.get(&s.pane)?.text(true))));
+        if let Some((pane, code)) =
+            said.and_then(|(pane, text)| Some((pane, ottospace_core::hosts::device_code(&text)?)))
+        {
+            self.dispatch(Action::HostSignCode { pane, code }, Origin::System, window, cx);
+            cx.notify();
+        }
         for news in self.workers.hosts.news() {
             let action = match news {
                 hosts::News::Listed(provider, by, result) => Action::HostsSaid { provider, by, result },
@@ -1417,6 +1426,8 @@ impl Workspace {
                 Ask::Remove(_) => "remove",
             }),
             "deleting": h.deleting.is_some(),
+            // Whether its code is known, never the code.
+            "signing": h.signing.as_ref().map(|s| s.code.is_some()),
             "connecting": h.connecting.as_ref().map(|(_, stage)| stage.words()),
             "cloning": h.cloning.as_ref().and_then(|id| self.model.host_known(id)).map(|a| a.name),
             "failed": h.failed.as_ref().map(|(_, why)| why),

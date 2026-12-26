@@ -38383,7 +38383,8 @@ esac
     script(
         "bin/gh",
         r#"case "$2" in
-login) echo "$*" > "$D/gh-login"; echo "Enter the code, then press return"; read -r _; touch "$D/gh-in"; exit ;;
+login) echo "$GH_PROMPT_DISABLED $*" > "$D/gh-login"; echo "! First copy your one-time code: 1A2B-3C4D"; read -r _; touch "$D/gh-in"; exit ;;
+setup-git) touch "$D/gh-git"; exit ;;
 token) [ -f "$D/gh-in" ]; exit ;;
 esac
 echo "$1 $2 $3" >> "$D/gh"
@@ -38474,19 +38475,25 @@ echo $! > "$D/run"
         otto.user_click(at(button, 0.5, 0.5));
     };
     // Claude's, then its gh's: the terminal takes the keyboard, and the sidebar goes with it.
-    for (says, is) in [("Open the link", "signed_in"), ("Enter the code", "github")] {
+    for (says, is) in [("Open the link", "signed_in"), ("one-time code", "github")] {
         press("host-sign-in:0");
         let pane = otto.wait_for("the sign-in", |o| {
             let state = o.drawn();
             let said = |t: &Value| t["lines"].to_string().contains(says);
             state["terminals"].as_object()?.iter().find(|(_, t)| said(t))?.0.parse::<u64>().ok()
         });
+        // GitHub's: its page opened on this Mac, once, the code in no state.
+        if is == "github" {
+            let state = otto.wait_for("the page", |o| Some(o.drawn()).filter(|s| s["counts"]["link_opens"] == 1));
+            assert_eq!(state["machines"]["hosts"]["signing"], true);
+        }
         otto.call(json!({"cmd": "type", "pane": pane, "text": "\r"}));
         otto.wait_for("signed in", |o| (row(o)[is] == true).then_some(()));
         otto.wait_for("its terminal closed", |o| (count(o) == terminals).then_some(()));
     }
     let login = std::fs::read_to_string(vm.0.join("gh-login")).unwrap();
-    assert_eq!(login, "auth login --hostname github.com --git-protocol https --web\n");
+    assert!(vm.0.join("gh-git").exists(), "git there uses it");
+    assert_eq!(login, "1 auth login --hostname github.com --git-protocol https --web\n");
     machines();
     assert_eq!(otto.control_opt("host-sign-in:0"), None);
     // A repository cloned there: named by the user, shared at once.

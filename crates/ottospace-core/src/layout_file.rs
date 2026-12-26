@@ -422,7 +422,7 @@ impl Model {
         // A mark is named by its id for good, if no other mark has it.
         let unique = |uid: &str| plain_uid(uid) && self.marks.list.iter().filter(|mark| mark.uid == uid).count() == 1;
         // A machine's sign-in keeps neither its text (a link, a code) nor its pane: a shell here is not it.
-        let signing = self.hosts.signing.as_ref().map(|(pane, _)| *pane);
+        let signing = self.hosts.signing.as_ref().map(|s| s.pane);
         let histories: Vec<(PaneId, History)> =
             histories.into_iter().filter(|(pane, _)| Some(*pane) != signing).collect();
         // The row as kept. A session's space is not: its tabs name none. Nor a

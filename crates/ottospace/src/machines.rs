@@ -605,7 +605,7 @@ impl Workspace {
         let button = |kind, look, action, cx: &mut Context<Self>| self.machine_act(kind, at, look, action, cx);
         let login = self.model.host_login(id);
         let unsigned = hosts.signed.get(id).is_some_and(|s| s.claude == Some(false)) && worker.is_some();
-        let signing = hosts.signing.as_ref().is_some_and(|(_, at)| at == id);
+        let signing = hosts.signing.as_ref().filter(|s| s.host == *id);
         // Its menu's acts ask, as a worker's Remove….
         let menu = MenuOf::Host(id.clone());
         let more = (!self.model.menu_items(&menu).is_empty())
@@ -679,9 +679,13 @@ impl Workspace {
                 };
                 Some(format!("Cloning {first} there… it can take minutes.{next}"))
             }
-            (None, false) if signing => {
-                Some("Signing in: finish in the terminal opened, which then closes.".to_string())
-            }
+            (None, false) if let Some(s) = signing => Some(match (s.login, &s.code) {
+                (Login::GitHub, Some(code)) => {
+                    format!("Signing in to GitHub… Enter {code} on its page; this ends by itself once you have.")
+                }
+                (Login::GitHub, None) => "Signing in to GitHub… Asking for a code.".to_string(),
+                (Login::Claude, _) => "Signing in to Claude… Finish in the terminal opened, which then closes.".into(),
+            }),
             (None, false) if unsigned => Some("Claude is not signed in there: no task can run yet.".to_string()),
             (None, false) => match (worker, unfit) {
                 (Some(w), _) if login == Some(Login::GitHub) => Some(format!(
@@ -701,6 +705,18 @@ impl Workspace {
         };
         rows.extend(said.map(hint));
         let mut acts = Vec::new();
+        if signing.is_some_and(|s| s.code.is_some()) {
+            for (kind, label) in [("host-code", "Copy code"), ("host-page", "Open GitHub")] {
+                let look = ghost_label(label);
+                let act = ui::button((kind, at), look, ui::State::Rest)
+                    .child(self.controls.mark(format!("{kind}:{at}")))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.sign_in_help(kind == "host-code", cx);
+                    }));
+                acts.push(act.into_any_element());
+            }
+        }
         if self.model.host_adds(id) {
             let clone = Action::HostClone { host: id.clone() };
             acts.push(button("host-clone", ghost_label("+ Add repo…"), clone, cx));
@@ -726,6 +742,17 @@ impl Workspace {
         let why = hosts.unclonable.as_ref().filter(|(at, _)| at == id && under.is_none());
         rows.extend(why.map(|(_, why)| failed(why)));
         HostParts { ends, dots, under: rows }
+    }
+
+    /// The open GitHub sign-in's code copied again, or its page opened again.
+    pub(crate) fn sign_in_help(&mut self, copy: bool, cx: &mut Context<Self>) {
+        let code = self.model.hosts.signing.as_ref().and_then(|s| s.code.clone());
+        match (code, copy, std::env::var_os("OTTOSPACE_E2E")) {
+            (Some(code), true, _) => self.copy_text(code, None, ottospace_core::clip::Verb::Copied, cx),
+            (Some(_), false, Some(_)) => self.link_opens += 1,
+            (Some(_), false, None) => drop(ottospace_mac::meeting::open_url(ottospace_core::hosts::DEVICE_PAGE)),
+            (None, ..) => {}
+        }
     }
 
     /// A machine row's button: its act alone, never the row's click too.

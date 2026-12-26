@@ -2255,6 +2255,10 @@ const MAKERS: &[Make] = &[
             Some(crate::hosts::Gh::Absent),
         ]),
     },
+    |g| Action::HostSignCode {
+        pane: g.m.hosts.signing.as_ref().map_or(1, |s| s.pane),
+        code: if g.rng.coin() { "1A2B-3C4D".into() } else { g.line() },
+    },
     |g| Action::HostDo { ask: g.m.hosts.asked.clone().unwrap_or_else(|| g.host_ask()) },
     |g| Action::HostDone { ask: g.host_ask(), result: if g.rng.coin() { Ok(()) } else { Err("no".into()) } },
     |g| Action::HostStepped { host: g.host_id(), step: g.host_step() },
@@ -10371,7 +10375,11 @@ impl Run {
                     // A brief's link: the user's click on one it kept, checked.
                     let briefed = user
                         && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open { n, .. } } if m.brief_link(*id, *n).as_ref() == Some(url));
-                    ensure!(link || popped || briefed, "{origin:?}'s {action:?} opened {url}");
+                    // A sign-in the user opened: GitHub's own page.
+                    let signs = origin == Origin::System
+                        && matches!(action, Action::HostSignCode { .. })
+                        && url == crate::hosts::DEVICE_PAGE;
+                    ensure!(link || popped || briefed || signs, "{origin:?}'s {action:?} opened {url}");
                     let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
                     ensure!(web, "{url} is opened");
                 }

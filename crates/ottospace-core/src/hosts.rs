@@ -119,6 +119,30 @@ pub enum Gh {
     Absent,
 }
 
+/// Where GitHub takes a sign-in's code.
+pub const DEVICE_PAGE: &str = "https://github.com/login/device";
+
+/// A sign-in under way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Signing {
+    pub pane: crate::model::PaneId,
+    pub host: HostId,
+    pub login: Login,
+    /// GitHub's one-time code, once its terminal says it. In no state a client reads.
+    pub code: Option<String>,
+}
+
+/// The one-time code `gh auth login` says in `text`: `First copy your one-time code: 1A2B-3C4D`.
+pub fn device_code(text: &str) -> Option<String> {
+    let code = text.rsplit_once("one-time code:")?.1.split_whitespace().next()?;
+    is_code(code).then(|| code.to_string())
+}
+
+pub(crate) fn is_code(code: &str) -> bool {
+    let half = |h: &str| h.len() == 4 && h.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
+    code.split_once('-').is_some_and(|(a, b)| half(a) && half(b))
+}
+
 /// What is signed in on a machine: the last ask, and the last answers (`None`: none yet).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SignedIn {
@@ -148,7 +172,7 @@ pub struct Hosts {
     /// How many asks so far.
     pub sign_asks: u64,
     /// The terminal the user signs in through, and where.
-    pub signing: Option<(crate::model::PaneId, HostId)>,
+    pub signing: Option<Signing>,
     /// The one a repository is being cloned on.
     pub cloning: Option<HostId>,
     /// What the user asked for there: the first is being cloned, the rest wait. Empty with none.
@@ -324,6 +348,15 @@ mod tests {
         assert!(wrong(&json.replace("linux", "ubuntu")).contains("\"ubuntu\""));
         assert_eq!(parse("own", &provider(own), "[]"), Ok(Vec::new()));
         assert!(parse("own", &provider(own), r#"{"items": []}"#).is_err_and(|why| why.contains("`items`")));
+    }
+
+    #[test]
+    fn a_sign_ins_code_is_read_from_what_gh_says() {
+        let said = "! First copy your one-time code: 1A2B-3C4D\nOpen this URL to continue in your web browser: x\n";
+        assert_eq!(device_code(said).as_deref(), Some("1A2B-3C4D"));
+        for none in ["", "one-time code:", "one-time code: 1A2B-3C4", "one-time code: 1a2b-3c4d", "code 1A2B-3C4D"] {
+            assert_eq!(device_code(none), None, "{none}");
+        }
     }
 
     #[test]

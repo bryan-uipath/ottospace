@@ -55,8 +55,9 @@ const START: &str = r#"loginctl enable-linger 2>/dev/null; "$b" start-at-login o
 /// that does not know `--no-refresh` renews none.
 const SIGNED: &str = r#""$b" signed-in claude; t() { gh auth token --hostname github.com "$@" >/dev/null 2>&1; }; if ! command -v gh >/dev/null; then echo github:none; elif t --no-refresh || t; then echo github:in; else echo github:out; fi"#;
 const SIGN_IN: &str = r#""$b" login claude"#;
-/// By a code typed on GitHub's page; `gh` then asks whether `git` there may use it too.
-const SIGN_IN_GITHUB: &str = "gh auth login --hostname github.com --git-protocol https --web";
+/// By a code typed on GitHub's page, no key pressed here: it says the code and waits. `git` there then
+/// uses it too.
+const SIGN_IN_GITHUB: &str = "GH_PROMPT_DISABLED=1 gh auth login --hostname github.com --git-protocol https --web && { gh auth setup-git --hostname github.com || true; }";
 const CLONE: &str = r#""$b" clone"#;
 /// What agents there may do: its own worker changes its policy, as its user, whom SSH proved.
 const FULL: &str = r#""$b" access full"#;

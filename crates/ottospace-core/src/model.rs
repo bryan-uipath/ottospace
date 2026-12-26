@@ -1770,6 +1770,11 @@ pub enum Action {
         claude: Option<bool>,
         github: Option<crate::hosts::Gh>,
     },
+    /// The code GitHub asks for, as the open sign-in's terminal says it. The shell's alone.
+    HostSignCode {
+        pane: PaneId,
+        code: String,
+    },
     /// How a making or a deletion ended. The shell's alone.
     HostDone {
         ask: crate::hosts::Ask,
@@ -4783,6 +4788,7 @@ impl Action {
             | Action::HostDo { .. }
             | Action::HostDone { .. }
             | Action::HostSigned { .. }
+            | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
@@ -5166,6 +5172,7 @@ impl Action {
             | Action::HostClone { .. }
             | Action::HostDo { .. }
             | Action::HostSigned { .. }
+            | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
@@ -13212,6 +13219,7 @@ impl Model {
             | Action::HostDo { .. }
             | Action::HostDone { .. }
             | Action::HostSigned { .. }
+            | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
@@ -19406,6 +19414,7 @@ mod tests {
         Action::HostDo { .. },
         Action::HostDone { .. },
         Action::HostSigned { .. },
+        Action::HostSignCode { .. },
         Action::HostCloned { .. },
         Action::HostOffers { .. },
         Action::HostStepped { .. },
@@ -20199,6 +20208,7 @@ mod tests {
             Action::HostCloned { host: host.clone(), result: Err(text()) },
             Action::HostOffers { remotes: Vec::new() },
             Action::HostSigned { host: host.clone(), ask: 1, claude: Some(true), github: None },
+            Action::HostSignCode { pane: 1, code: text() },
             Action::HostDone { ask: crate::hosts::Ask::Create("p".into()), result: Err(text()) },
             Action::HostStepped { host, step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
             Action::WorkersRestore { workers: vec![sample_worker()], jobs: Vec::new() },
@@ -21375,6 +21385,7 @@ mod tests {
                     | Action::HostsSaid { .. }
                     | Action::HostDone { .. }
                     | Action::HostSigned { .. }
+                    | Action::HostSignCode { .. }
                     | Action::HostCloned { .. }
                     | Action::HostOffers { .. }
                     | Action::HostStepped { .. }
@@ -32582,6 +32593,7 @@ mod tests {
                     | Action::HostsSaid { .. }
                     | Action::HostDone { .. }
                     | Action::HostSigned { .. }
+                    | Action::HostSignCode { .. }
                     | Action::HostCloned { .. }
                     | Action::HostOffers { .. }
                     | Action::HostStepped { .. }
