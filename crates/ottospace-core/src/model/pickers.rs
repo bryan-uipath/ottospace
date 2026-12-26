@@ -137,14 +137,12 @@ impl Model {
         self.takes_mode(&plan.agent) || called().is_some_and(|all| all.iter().any(|(name, _)| self.takes_mode(name)))
     }
 
-    /// The mode the box's own agent starts in (a call's mediator), of `chosen_permission`.
-    pub(super) fn own_permission(&self) -> Option<agents::Permission> {
-        self.chosen_permission().filter(|_| self.compose_plan().is_some_and(|plan| self.takes_mode(&plan.agent)))
-    }
-
-    /// The mode the agents ↵ starts are in, a call's all. The user's own ↵ alone: a client's line never starts in a mode they picked.
+    /// The mode the box's own agent (a call's mediator) starts in. The user's own ↵ alone: a client's line never starts
+    /// in a mode they picked.
     pub(super) fn chosen_permission(&self) -> Option<agents::Permission> {
-        self.compose_picked.permission.filter(|_| self.by_user && self.compose_modes())
+        self.compose_picked.permission.filter(|_| {
+            self.by_user && !self.box_sends() && self.compose_plan().is_some_and(|plan| self.takes_mode(&plan.agent))
+        })
     }
 
     /// The effort levels the box's agent takes (`Models::levels`): none, no effort picker.

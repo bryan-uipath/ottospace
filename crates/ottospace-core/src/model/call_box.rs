@@ -348,6 +348,16 @@ mod tests {
         m.update(Action::ComposeSubmit { open: false });
         let said = Effect::Notice { text: "alice starts in auto, acting unasked".into() };
         assert_eq!(pick(&mut m, "alice"), (Some(Permission::Auto), vec![said]));
+        // Filed with none that has modes: the pick is the call's still.
+        let mut m = with_codex("@cody @codex >app fix it", "plan");
+        m.update(Action::ComposePick { mark: '@', name: Some("codex".into()) });
+        m.update(Action::ComposeSubmit { open: false });
+        assert_eq!(pick(&mut m, "bob").0, Some(Permission::Plan));
+        // Handed to another agent once over, whatever mode the one before went on to: the call's.
+        m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().phase = Phase::Over;
+        m.tasks.set_permission(1, Some(Permission::Auto));
+        m.continue_with(1, "alice".into(), &mut Vec::new());
+        assert_eq!(m.tasks.get(1).unwrap().permission, Some(Permission::Plan));
     }
 
     /// An arm is of the call as filed: its mode, and that it has not begun. One written before those were kept holds.

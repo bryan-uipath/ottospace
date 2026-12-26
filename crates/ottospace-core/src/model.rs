@@ -11263,7 +11263,7 @@ impl Model {
                 }
                 let routine = self.compose_routine;
                 let agent = self.compose_agent.clone();
-                let (permission, own) = (self.chosen_permission(), self.own_permission());
+                let permission = self.chosen_permission();
                 // "no repository" chosen: the task does not take the workspace's checkout.
                 let shares = !self.compose_picked.no_repo;
                 // Read while the box is open: its choice goes with it.
@@ -11277,12 +11277,12 @@ impl Model {
                     }
                     if !called.is_empty() {
                         // Never too many (`box_called`). Its place also when filed for later: its agents need it.
-                        let _ = self.call_file(id, called, shared, permission);
+                        let _ = self.call_file(id, called, shared, self.compose_picked.permission);
                         if shares {
                             self.share_place(id);
                         }
                     }
-                    self.tasks.set_permission(id, own);
+                    self.tasks.set_permission(id, permission);
                     self.compose = None;
                     self.compose_reset();
                     self.capture_keep(id, effects);

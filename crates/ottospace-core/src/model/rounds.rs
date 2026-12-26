@@ -141,7 +141,7 @@ impl Model {
             self.views.push((Subject::Task(task), View::Native));
             member.task = Some(task);
             member.memory = self.memory_now(task);
-            if let Some(mode) = member.mode.filter(|_| !self.takes_mode(&member.name)) {
+            if let Some(mode) = self.tasks.get(task).and_then(|task| self.lost_mode(task)) {
                 member.seat = Seat::Out(format!("its runner has no {} mode now", mode.label()));
                 continue;
             }

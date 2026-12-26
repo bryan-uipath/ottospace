@@ -5,7 +5,6 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use super::call_box::freely;
 use super::{Effect, Model, Subject};
 use crate::agents;
 use crate::later::Fresh;
@@ -170,23 +169,7 @@ impl Model {
         match row.set {
             Set::Agent(name) => {
                 self.untag(id, '@');
-                let mode = self.tasks.get(id).and_then(|task| {
-                    let call = task.board.as_ref()?;
-                    task.permission.or(call.mode)
-                });
-                self.retag(id, name.clone());
-                // A call's mode is every agent's of it, its new mediator's too.
-                if mode.is_some() && !self.takes_mode(&name) {
-                    effects.push(Effect::Notice {
-                        text: format!("{name} has no permission modes: it keeps its own rules"),
-                    });
-                } else {
-                    self.tasks.set_permission(id, mode);
-                    if let Some((mode, how)) = mode.map(|mode| (mode, freely(mode))).filter(|(_, how)| !how.is_empty())
-                    {
-                        effects.push(Effect::Notice { text: format!("{name} starts in {}{how}", mode.label()) });
-                    }
-                }
+                self.retag(id, name, effects);
             }
             Set::Repo(path) => {
                 self.untag(id, '>');
