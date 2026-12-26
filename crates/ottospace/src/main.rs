@@ -9225,7 +9225,7 @@ impl Workspace {
         let title = SECTIONS.iter().find(|(s, ..)| *s == section).map_or("", |(_, _, label)| label);
         // What + adds, and its sneak id. Marks have nothing to add from here.
         let add = match section {
-            Section::Tasks => Some(("New task (⌘N)", "bar:add")),
+            Section::Tasks => Some(("New task · ⌘N", "bar:add")),
             Section::Repos => Some(("Add a repository…", "bar:add")),
             Section::Projects => Some(("New project, area or idea…", "bar:add")),
             Section::Routines => self.model.routines.dir.is_some().then_some(("New routine", "bar:add")),
@@ -11535,15 +11535,8 @@ impl Workspace {
             let title = self.model.space_title(&of);
             // The header of a workspace whose conversation is closed: its click opens it (`space_click`).
             let reopens = on && header_reopens;
-            let tip: SharedString = if reopens {
-                format!(
-                    "{title}
-Open the conversation (⌘⇧R)"
-                )
-            } else {
-                title.clone()
-            }
-            .into();
+            let tip: SharedString =
+                if reopens { format!("{title}\nOpen the conversation · ⌘⇧R") } else { title.clone() }.into();
             let colour = self.space_colour(&of);
             let count = self.model.space_tabs(&of).len();
             // A task's badge, a lone app's icon, a workbook's glyph; a session's chat
@@ -11626,9 +11619,9 @@ Open the conversation (⌘⇧R)"
                     .child(self.controls.mark(format!("space-hide:{place}")))
                     .tooltip(move |_, cx| {
                         let tip = if closes {
-                            "Close (⌘⌃W): Undo on the toast"
+                            "Close: Undo on the toast · ⌘⌃W"
                         } else {
-                            "Hide (⌘⌃W): nothing in it stops"
+                            "Hide: nothing in it stops · ⌘⌃W"
                         };
                         AnyView::from(cx.new(|_| Tooltip(tip.into())))
                     })
@@ -11681,7 +11674,7 @@ Open the conversation (⌘⇧R)"
                     .hover(|s| s.bg(rgb(theme::SELECTED)).text_color(rgb(theme::TEXT)))
                     .child(format!("{picks} tasks ▾"))
                     .child(self.controls.mark("space-tasks"))
-                    .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("This workspace's tasks (⌘⌥] / ⌘⌥[)".into()))))
+                    .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("This workspace's tasks · ⌘⌥] / ⌘⌥[".into()))))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation(); // not a click on the space
                         this.open_row_menu(row.clone(), false, window, cx);

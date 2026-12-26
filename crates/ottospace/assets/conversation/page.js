@@ -1614,7 +1614,7 @@
     row.appendChild(icon(s.act || STATION_ICON[s.icon] || "tool", "sic" + (s.tone === "wait" ? " wait" : s.tone === "idle" ? " idle" : "")));
     if (s.time) row.appendChild(el("span", null, s.time));
     for (const c of h.controls) if (c.id === "talk-snooze" || c.id === "talk-done") row.appendChild(act(c));
-    const open = headCtl(el("span", "ib", "⌄"), "dial"); open.title = "Open the readout (⌘⇧A)";
+    const open = headCtl(el("span", "ib", "⌄"), "dial"); open.title = "Open the readout · ⌘⇧A";
     row.appendChild(open);
     const bar = ctxBar(h);
     if (bar) row.appendChild(bar);
@@ -1625,7 +1625,7 @@
     const box = ctl(el("div", "hdr"), "talk:head");
     const r1 = box.appendChild(el("div", "r1"));
     const av = headCtl(el("span", "av " + (h.state === "idle" || h.state === "fail" ? "" : h.state), h.badge), "dial");
-    av.title = "Collapse the readout (⌘⇧A)";
+    av.title = "Collapse the readout · ⌘⇧A";
     av.appendChild(el("span", LED[h.state]));
     r1.appendChild(av);
     const ttl = r1.appendChild(el("span", "ttl"));
@@ -1635,8 +1635,8 @@
     ttl.appendChild(placeLine(h));
     if (h.drawer) {
       const win = r1.appendChild(el("span", "win"));
-      const pull = headCtl(el("span", "ib", "⇤"), "talk-wide"); pull.title = h.pulled ? "Back to its width (⌘⌥R)" : "Pull out over the panes (⌘⌥R)";
-      const rail = headCtl(el("span", "ib", "⇥"), "talk-close"); rail.title = "Collapse into the rail (⌘⇧R)";
+      const pull = headCtl(el("span", "ib", "⇤"), "talk-wide"); pull.title = h.pulled ? "Back to its width · ⌘⌥R" : "Pull out over the panes · ⌘⌥R";
+      const rail = headCtl(el("span", "ib", "⇥"), "talk-close"); rail.title = "Collapse into the rail · ⌘⇧R";
       win.appendChild(pull); win.appendChild(rail);
     }
     const r2 = box.appendChild(el("div", "r2"));

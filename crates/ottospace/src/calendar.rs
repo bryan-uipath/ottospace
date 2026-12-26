@@ -1065,12 +1065,12 @@ impl Workspace {
             .ml_1()
             .flex()
             .items_center()
-            .child(step("back", "‹", "The day before (←)", calendar::DayStep::Back))
+            .child(step("back", "‹", "The day before · ←", calendar::DayStep::Back))
             .child(date)
-            .child(step("forward", "›", "The day after (→)", calendar::DayStep::Forward))
+            .child(step("forward", "›", "The day after · →", calendar::DayStep::Forward))
             .children(
                 (calendar.day != 0)
-                    .then(|| step("today", "Today", "Back to today (t)", calendar::DayStep::Today).px_2()),
+                    .then(|| step("today", "Today", "Back to today · t", calendar::DayStep::Today).px_2()),
             )
     }
 

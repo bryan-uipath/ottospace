@@ -244,7 +244,7 @@ impl Workspace {
             .child(div().flex_1().min_w_0().child(crate::cut_text(name)))
             .child(open.flex_none())
             .child(
-                self.icon_button("city-card:close".into(), "Close (esc): it waits still", icon, close, cx).flex_none(),
+                self.icon_button("city-card:close".into(), "Close: it waits still · esc", icon, close, cx).flex_none(),
             )
     }
 
