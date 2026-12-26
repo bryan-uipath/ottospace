@@ -322,7 +322,8 @@ fn vs(@builtin(vertex_index) i: u32, @location(0) corner: vec3<f32>, @location(1
     out.at = frame.matrix * vec4(world.x, world.y * grown, world.z, 1.);
     out.uv = c;
     out.colour = colour;
-    out.look = look;
+    // A roof not up yet is a tile on the ground: it comes with the rise.
+    out.look = vec3(look.xy, look.z * select(1., smoothstep(0., 0.3, grown), look.x == 4.));
     return out;
 }
 
@@ -382,8 +383,6 @@ pub(crate) fn tone(tone: Tone) -> Token {
 /// How bright a bar is, of the commits that touched the change on show and of those that did not.
 const RELATED: f32 = 1.3;
 const UNRELATED: f32 = 0.4;
-/// How deep a bar is, in the ring's radii.
-const BAR_DEEP: f32 = 0.03;
 
 /// A quad: corner, across, up, colour, look.
 type Standing = [f32; 16];
@@ -406,7 +405,7 @@ fn standing(scene: &Scene, synthwave: bool) -> Vec<Standing> {
     let mut bars: Vec<(f32, [Standing; 3])> = Vec::new();
     let mut row = |all: &[Bar], at: At, gap: f32, look: &dyn Fn(f32, &Bar) -> ([f32; 3], f32)| {
         let (step, near) = (1. / all.len() as f32, ring.row(at));
-        let deep = near + ring.radius * BAR_DEEP;
+        let deep = near + ring.radius * ottospace_core::ranges::DEEP;
         for (turn, (i, bar)) in (0..TURNS).flat_map(|turn| all.iter().enumerate().map(move |bar| (turn, bar))) {
             let foot = ring.point(turn, (i as f32 + 0.5) * step, 0., near);
             let shown = ring.shown(foot, camera.eye);
@@ -425,17 +424,17 @@ fn standing(scene: &Scene, synthwave: bool) -> Vec<Standing> {
             let p = |along: f32, up: f32, radius: f32| ring.point(turn, along, up, radius);
             let h = bar.height;
             let face = |corners, kind| quad(corners, colour, strength, kind, h, shown);
-            // The one of its sides that is seen: of the camera's side of its middle.
-            let across = from(p(left, 0., near), p(right, 0., near));
-            let to_eye = from(foot, camera.eye);
-            let side = if (0..3).map(|k| across[k] * to_eye[k]).sum::<f32>() > 0. { right } else { left };
-            let far = to_eye[0].hypot(to_eye[2]);
+            // The nearer of its sides is the one seen.
+            let away = |[x, _, z]: [f32; 3]| (x - camera.eye[0]).hypot(z - camera.eye[2]);
+            let side = if away(p(left, 0., near)) < away(p(right, 0., near)) { left } else { right };
+            // Its roof, from over it only: these quads write no depth.
+            let roof = if camera.eye[1] > p(left, h, near)[1] { shown } else { 0. };
             bars.push((
-                far,
+                away(foot),
                 [
                     face([p(side, 0., near), p(side, 0., deep), p(side, h, near)], 3.),
                     face([p(left, 0., near), p(right, 0., near), p(left, h, near)], 1.),
-                    face([p(left, h, near), p(right, h, near), p(left, h, deep)], 4.),
+                    quad([p(left, h, near), p(right, h, near), p(left, h, deep)], colour, strength, 4., h, roof),
                 ],
             ));
         }
@@ -446,17 +445,12 @@ fn standing(scene: &Scene, synthwave: bool) -> Vec<Standing> {
     bars.sort_by(|a, b| b.0.total_cmp(&a.0));
     let mut quads: Vec<Standing> = bars.into_iter().flat_map(|(_, faces)| faces).collect();
     for turn in (0..TURNS).filter(|_| ring.mark) {
-        let foot = ring.point(turn, 0.5, 0., ring.radius);
-        let shown = ring.shown(foot, camera.eye);
-        // As wide as it is high, square to the city's middle.
-        let (left, right) = (ring.point(turn, 0.49, 0.5, ring.radius), ring.point(turn, 0.51, 0.5, ring.radius));
-        let wide = from(left, right);
-        let wide = wide.map(|v| v * ring.high() / wide[0].hypot(wide[2]));
-        let corner: [f32; 3] = std::array::from_fn(|i| foot[i] - wide[i] / 2. + [0., ring.high() / 2., 0.][i]);
-        let up = [corner[0], corner[1] + ring.high(), corner[2]];
-        let across = std::array::from_fn(|i| corner[i] + wide[i]);
+        let shown = ring.shown(ring.point(turn, 0.5, 0., ring.radius), camera.eye);
+        let half = ring.square() / 2.;
+        let p = |along: f32, up: f32| ring.point(turn, along, up, ring.radius);
+        let corners = [p(0.5 - half, 0.5), p(0.5 + half, 0.5), p(0.5 - half, 1.5)];
         // Last: the mark is what to see, faint.
-        quads.push(quad([corner, across, up], ink(Token::SkylineMark), 0.32 * quiet, 2., 1.5, shown));
+        quads.push(quad(corners, ink(Token::SkylineMark), 0.32 * quiet, 2., 1.5, shown));
     }
     quads
 }

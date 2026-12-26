@@ -1667,7 +1667,8 @@ fn make(
     });
     scene.open = open;
     let ranged = key.ranges.as_ref().zip(scene.fit);
-    scene.ranges = ranged.map(|(of, fit)| (of.0.clone(), ottospace_core::ranges::Ring::of(&fit, of.1)));
+    scene.ranges =
+        ranged.map(|(of, fit)| (of.0.clone(), ottospace_core::ranges::Ring::of(&fit, w as f32 / h as f32, of.1)));
     scene.rows_room = ROWS_ROOM * key.scale as f32 / (100. * h as f32);
     // Leave room for the lower row, its cone and a shell call's drop even in a short split.
     let (share, least, most) = RISES;
@@ -2007,17 +2008,18 @@ impl Drawn {
                 "commits": ranges.lines.iter().map(|bar| bar.commits).sum::<u32>(),
                 "related": ranges.lines.iter().map(|bar| bar.related).sum::<u32>(),
                 "hovered": place.and_then(|place| place.bar),
-                // Where to point for one of the front row: the newest with nothing of the city before it.
-                "bar": made.and_then(|made| made.scene.camera.zip(Some(&made.scene))).and_then(|(camera, scene)| {
-                    let point = |i: usize| {
+                // Where to point for one of the front row: the newest in the picture with nothing before it.
+                "bar": made.and_then(|made| {
+                    let camera = made.scene.camera?;
+                    let mut all = (0..ranges.lines.len()).rev().flat_map(|i| (0..ottospace_core::ranges::TURNS).map(move |turn| (turn, i)));
+                    let (px, py) = all.find_map(|(turn, i)| {
                         let along = (i as f32 + 0.5) / ranges.lines.len() as f32;
-                        camera.project(ring.point(0, along, ranges.lines[i].height / 2., ring.radius))
-                    };
-                    let seen = |i: usize, (px, py): (f32, f32)| {
-                        let stood = ring.bar(ranges, &camera, px, py).map(|stood| stood.at);
-                        stood == Some(ottospace_core::ranges::At::Lines(i)) && scene.hit(px, py).is_none()
-                    };
-                    let (px, py) = (0..ranges.lines.len()).rev().find_map(|i| point(i).filter(|at| seen(i, *at)))?;
+                        let at = camera.project(ring.point(turn, along, ranges.lines[i].height / 2., ring.radius))?;
+                        let inside = (0. ..1.).contains(&at.0) && (0. ..1.).contains(&at.1);
+                        let stood = Some(ottospace_core::ranges::Stood { turn, at: ottospace_core::ranges::At::Lines(i) });
+                        let seen = ring.bar(ranges, &camera, at.0, at.1) == stood;
+                        (inside && seen && made.scene.hit(at.0, at.1).is_none()).then_some(at)
+                    })?;
                     Some([x + px * w, y + py * h])
                 }),
             })),
