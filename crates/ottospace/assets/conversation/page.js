@@ -645,12 +645,15 @@
     const body = el("div", "slip-body");
     const line = (cls, text, name) => { const v = el("div", cls, text); if (name) slipPart(v, name); body.appendChild(v); return v; };
     if (s.replies) line("slip-note", s.replies, "replies");
+    if (s.about) line("slip-note about", s.about, "about");
     let heard = null;
     if (listening) {
-      heard = line("heard live", s.heard, "heard");
+      heard = line("heard live slip-field", s.heard, "heard");
       if (s.guess) heard.appendChild(el("i", null, (s.heard ? " " : "") + s.guess));
-      if (!s.heard && !s.guess) heard.appendChild(el("i", null, "Say what you need: work to start, a message, an idea…"));
-    } else if (s.heard && s.heard !== s.held) line("heard", "“" + s.heard + "”", "heard");
+      if (s.heard || s.guess) heard.appendChild(el("span", "caret"));
+      else { heard.appendChild(el("span", "caret")); heard.appendChild(el("i", null, "Say what you need: work to start, a message, an idea…")); }
+    } else if (asking && s.heard) line("heard slip-field", s.heard, "heard");
+    else if (s.heard && s.heard !== s.held) line("heard", "“" + s.heard + "”", "heard");
     if (held) {
       for (const l of s.wills) line("slip-to", l.words, "will");
       line("c8-req", s.held, "held");
@@ -1256,6 +1259,15 @@
   function draft(f) {
     const t = f.draft;
     const box = ctl(el("span", "text" + (t.keys ? " keys" : "")), "talk:field");
+    // Words being dictated, at the caret as they will land: the draft has them once kept.
+    const said = t.said && (t.said.settled || t.said.guess) ? t.said : null;
+    const heard = before => {
+      const v = ctl(el("span", "heard", (/\S$/.test(before) ? " " : "") + said.settled), "talk:heard");
+      if (said.guess) v.appendChild(el("i", null, (said.settled ? " " : "") + said.guess));
+      box.appendChild(v);
+      box.appendChild(ctl(el("span", "caret"), "talk:caret"));
+    };
+    if (!t.text && said) { heard(""); return box; }
     if (!t.text) {
       box.classList.add("empty");
       box.appendChild(ctl(el("span", "caret"), "talk:caret"));
@@ -1272,7 +1284,8 @@
     const cuts = [...new Set([0, s0, s1, m0, m1, t.caret, t.text.length, ...tags.flatMap(g => [g[0], g[1]])].filter(c => c >= 0 && c <= t.text.length))].sort((a, b) => a - b);
     for (let i = 0; i < cuts.length; i++) {
       const at = cuts[i];
-      if (at === t.caret) box.appendChild(ctl(el("span", s0 === s1 ? "caret" : "caret hide"), "talk:caret"));
+      if (said) { if (at === s1) heard(t.text.slice(0, s0)); }
+      else if (at === t.caret) box.appendChild(ctl(el("span", s0 === s1 ? "caret" : "caret hide"), "talk:caret"));
       if (i + 1 >= cuts.length) break;
       const part = t.text.slice(at, cuts[i + 1]);
       const tag = tagAt(at);

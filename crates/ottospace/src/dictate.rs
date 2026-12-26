@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use std::collections::BTreeMap;
 
 use gpui::{Context, Div, MouseButton, Stateful, Window, div, prelude::*, px};
+use ottospace_core::chat_page;
 use ottospace_core::dictation::{self, Ended, On, Press, Route, Runs, Target};
 use ottospace_core::model::PaneId;
 use ottospace_core::{Action, Effect, Origin, theme};
@@ -461,6 +462,12 @@ impl Workspace {
         self.model.dictation.as_ref().filter(|on| spot.holds(&on.target))
     }
 
+    /// The words heard into `spot`'s field, for its page to draw at the caret; none once dropped.
+    pub(crate) fn dictate_said(&self, spot: Spot) -> Option<chat_page::Said> {
+        let on = self.dictating(spot).filter(|on| on.keep)?;
+        Some(chat_page::Said { settled: on.settled().into(), guess: on.volatile().into() })
+    }
+
     /// The mic's state for `spot`: `Some(true)` while dictating into it, `Some(false)` while a press
     /// would start it there; `None`: no mic.
     pub(crate) fn dictate_mic_state(&self, spot: Spot) -> Option<bool> {
@@ -529,7 +536,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn dictate_listening_row(&self, on: &On) -> Div {
+    pub(crate) fn dictate_listening_row(&self, on: &On, in_field: bool) -> Div {
         let closing = on.press == Press::Closing;
         let dot = div().flex_none().size(px(8.)).rounded_full().bg(rgb(theme::RECORDING));
         let label = div().flex_none().text_xs().text_color(rgb(theme::RECORDING));
@@ -539,24 +546,27 @@ impl Workspace {
             None => state.to_string(),
         });
         let ears = self.dictate_ears_view().filter(|_| !closing);
-        let words = div()
-            .flex_1()
-            .min_w_0()
-            .overflow_hidden()
-            .flex()
-            .justify_end()
-            .gap_1()
-            .whitespace_nowrap()
-            .text_sm()
-            .child(div().flex_none().text_color(rgb(theme::TEXT)).child(on.settled().to_string()))
-            .child(div().flex_none().italic().text_color(rgb(theme::MUTED)).child(on.volatile().to_string()));
+        let words = (!in_field).then(|| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .flex()
+                .justify_end()
+                .gap_1()
+                .whitespace_nowrap()
+                .text_sm()
+                .child(div().flex_none().text_color(rgb(theme::TEXT)).child(on.settled().to_string()))
+                .child(div().flex_none().italic().text_color(rgb(theme::MUTED)).child(on.volatile().to_string()))
+        });
         let row = div().flex_1().min_w_0().flex().items_center().gap_2();
-        row.child(dot).child(label).children(ears).child(words)
+        row.child(dot).child(label).children(ears).children(words)
     }
 
     /// The live strip, in the box's bottom row: ● Listening, the words heard (unsure ones dim and
     /// italic, the latest in view), esc and ✓. Drawn, never put in the field, until kept.
-    pub(crate) fn dictate_strip(&self, spot: Spot, cx: &mut Context<Self>) -> Option<Div> {
+    /// `in_field`: the page draws the words in its field, so the strip has none.
+    pub(crate) fn dictate_strip(&self, spot: Spot, in_field: bool, cx: &mut Context<Self>) -> Option<Div> {
         let on = self.dictating(spot)?;
         let closing = on.press == Press::Closing;
         let press = |id: &'static str, kind: ui::Button, tip: &'static str| {
@@ -576,7 +586,7 @@ impl Workspace {
         Some(
             strip
                 .child(mark(&self.marks, Mark::DictateStrip))
-                .child(self.dictate_listening_row(on))
+                .child(self.dictate_listening_row(on, in_field))
                 .children(cancel)
                 .children(keep),
         )
@@ -585,7 +595,7 @@ impl Workspace {
     /// The chip floating over a terminal pane's foot while dictating into it: the strip, the
     /// words never in the pty until kept (what a shell is sent cannot be taken back).
     pub(crate) fn dictate_chip(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let strip = self.dictate_strip(Spot::Pane(pane), cx)?;
+        let strip = self.dictate_strip(Spot::Pane(pane), false, cx)?;
         let chip = div().id("dictate-chip").absolute().left_3().right_3().bottom_3().h(px(36.)).flex().rounded_md();
         Some(chip.occlude().bg(rgb(theme::RAISED)).border_1().border_color(rgb(theme::BORDER_STRONG)).child(strip))
     }

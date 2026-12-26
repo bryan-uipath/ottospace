@@ -20901,6 +20901,11 @@ fn dictating_into_the_page_composer_keeps_the_words_in_its_draft() {
     assert!(!on["dictate_rects"]["ring"].is_null(), "{}", on["dictate_rects"]);
     assert_eq!(page_foot(&otto)["mic"], true);
     assert!(!on.to_string().contains("made-up"), "the words reached the state while heard");
+    // Drawn in the field after its text, in the draft only once kept.
+    let heard = otto.wait_for("the words in the field", |o| o.control_opt("talk:heard"));
+    let field = otto.control("talk:field");
+    assert!(heard[0] > field[0] && heard[1] >= field[1] - 1. && heard[1] + heard[3] <= field[1] + field[3] + 1.);
+    assert_eq!(chat(&otto)["draft_chars"], "fix".len());
     otto.user_click(centre(&on["dictate_rects"]["keep"]));
     otto.wait_for("the kept words", |o| o.drawn()["state"]["dictation"].is_null().then_some(()));
     assert_eq!(chat(&otto)["draft_chars"], "fix made-up words".len());

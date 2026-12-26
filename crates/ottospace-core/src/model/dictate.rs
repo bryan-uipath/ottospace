@@ -18,8 +18,15 @@ impl Model {
                 .filter(|chat| !chat.answers_other())
                 .map(|chat| Target::Reply(chat.subject.clone())),
             Some(_) => None,
-            None => self.keyboard_terminal().map(Target::Terminal),
+            None => self.keyboard_terminal().map(Target::Terminal).or_else(|| self.dictate_unfocused()),
         }
+    }
+
+    /// No box or terminal has the keyboard: the open conversation's, so talking needs no click
+    /// first. A web page with the keyboard keeps its ⌥ chords.
+    fn dictate_unfocused(&self) -> Option<Target> {
+        let free = self.mode() == super::Mode::Normal && !self.keys && self.keyboard_web().is_none();
+        self.shown_draft_chat().filter(|_| free).map(|chat| Target::Reply(chat.subject.clone()))
     }
 
     /// Whether `target` can still take the words: its box open, its terminal pane there and on
@@ -222,6 +229,10 @@ impl Model {
         if let Some(field) = field {
             field.apply(Edit::Paste(text));
         }
+        // Said without a click: the keyboard follows the words, so ↵ sends them.
+        if matches!(target, Target::Reply(_)) && self.mode() == super::Mode::Normal {
+            self.talk_keys(true, effects);
+        }
     }
 
     /// The user's ↵ or Esc on the card. The question: yes translates, and is kept; no types as
@@ -410,6 +421,33 @@ mod tests {
         let toggle = Action::DictateToggle { id: "d1".into(), at: 0 };
         assert_eq!(m.update(toggle), [Effect::Notice { text: dictation::NO_TARGET.into() }]);
         assert!(m.dictation.is_none());
+    }
+
+    #[test]
+    fn an_open_conversation_is_dictated_into_without_a_click_and_then_has_the_keyboard() {
+        let mut m = two_live();
+        m.update(Action::TalkKeys { on: false });
+        assert!(m.dictate_target().is_some_and(|target| matches!(target, Target::Reply(_))));
+        assert_eq!(m.update(key(true, 0)), [open()]);
+        assert!(m.field().is_none(), "nothing takes the keyboard before the words are kept");
+        system(&mut m, heard("hurry", ""));
+        m.update(key(false, dictation::HOLD_MS));
+        system(&mut m, closed());
+        assert_eq!(m.field().map(|(of, field)| (of, field.text())), Some(("talk", "hurry")));
+
+        // Dropped: the keyboard stays where it was.
+        let mut m = two_live();
+        m.update(Action::TalkKeys { on: false });
+        m.update(key(true, 0));
+        system(&mut m, heard("hurry", ""));
+        m.update(Action::DictateCancel);
+        system(&mut m, closed());
+        assert!(m.field().is_none());
+
+        // A focused terminal still gets the words.
+        let mut m = two_live();
+        m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal });
+        assert!(matches!(m.dictate_target(), Some(Target::Terminal(_))));
     }
 
     #[test]

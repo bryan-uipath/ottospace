@@ -165,6 +165,11 @@ body.still .shimmer { animation: none; color: var(--fg-2); }
 .field .text.empty { color: var(--subtle); }
 .field .text .sel { background: color-mix(in srgb, var(--brand-hi) 28%, transparent); }
 .field .text .mark { text-decoration: underline; text-decoration-color: var(--brand-hi); }
+/* Dictated, not yet kept: lit as an input method's words are. */
+.field .text .heard { color: var(--fg); text-decoration: underline; text-decoration-color: var(--err); }
+.field .text .heard i { font-style: normal; color: var(--muted); }
+.field .text.empty .heard { color: var(--fg); }
+.field .text:not(.keys) .heard + .caret { display: inline-block; }
 .field .text.editing { color: var(--muted); font-size: 13px; }
 .field .caret { margin-right: 0; vertical-align: -3px; }
 .field .text:not(.keys) .caret { display: none; }
@@ -448,6 +453,11 @@ body.ask #slip { display: flex; justify-content: center; }
 .slip-body .heard { max-height: 84px; overflow-y: auto; color: var(--muted); overflow-wrap: anywhere; }
 .slip-body .heard.live { color: var(--fg); }
 .slip-body .heard i { font-style: normal; color: var(--muted); }
+/* The words said, in a field as a message's: where they are heard, then while they are asked. */
+.slip-body .slip-field { padding: 8px 12px; border: 1px solid var(--border-2); border-radius: 6px; background: var(--surface); }
+.slip.here .slip-field.live { border-color: color-mix(in srgb, var(--brand-hi) 55%, var(--border-2)); }
+.slip-field .caret { display: inline-block; width: 7px; height: 16px; background: var(--brand-hi); vertical-align: -3px; margin-right: 4px; animation: blink 1.1s steps(2) infinite; }
+.slip-body .about { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slip-body .said { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 168px; overflow-y: auto; color: var(--fg); }
 .slip-body .slip-to { color: var(--fg); }
 .slip-body .slip-note { font-size: 12px; line-height: 16px; color: var(--muted); }

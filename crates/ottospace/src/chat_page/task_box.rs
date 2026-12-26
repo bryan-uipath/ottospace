@@ -161,6 +161,7 @@ impl Workspace {
             caret: u(field.cursor()),
             marked: field.marked().map(|r| [u(r.start), u(r.end)]),
             keys,
+            said: self.dictate_said(Spot::Compose),
         });
         let quick = m.quick_pills().is_some();
         let picks = m.compose_shown().into_iter().map(|shown| BoxPick {
@@ -481,7 +482,7 @@ impl Workspace {
             [left, y, w, top + h - y]
         });
         let ring = bordered.zip(self.dictate_ring(Spot::Compose)).map(|(r, ring)| at(r).child(ring));
-        let strip = edge.zip(self.dictate_strip(Spot::Compose, cx));
+        let strip = edge.zip(self.dictate_strip(Spot::Compose, slot.is_none(), cx));
         let strip = strip.map(|(r, strip)| at(r).flex().occlude().bg(rgb(theme::BACKGROUND)).child(strip));
         let body = if let Some([x, y, w, h]) = slot {
             let panel = self.field.clone();

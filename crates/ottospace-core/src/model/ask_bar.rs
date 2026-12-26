@@ -1260,6 +1260,7 @@ impl Model {
             outcome: None,
             line: None,
             replies: None,
+            about: None,
             choices: Vec::new(),
             offers: Vec::new(),
             verb: "",
@@ -1273,6 +1274,7 @@ impl Model {
                 let mut s = slip("listening", status, Some(on.settled()));
                 s.guess = on.volatile().into();
                 s.replies = bar.back.as_ref().and_then(|back| back.said.clone());
+                s.about = self.ask_about().filter(|_| s.replies.is_none());
                 s
             }
             Step::Asking { words, secs, said } => {
@@ -1341,6 +1343,13 @@ impl Model {
                 s
             }
         })
+    }
+
+    /// The task on show as the user speaks: the dispatcher is told it. Its box is one key away.
+    fn ask_about(&self) -> Option<String> {
+        let task = self.tasks.get(self.ask_context().task?)?;
+        let key = if self.shown_draft_chat().is_some() { " · Right ⌥ dictates into it" } else { "" };
+        Some(format!("Over “{}”{key}", task.title))
     }
 
     /// Where what an ask made is, and what its card cheers: a task only once its agent starts.
@@ -1900,6 +1909,25 @@ mod tests {
         // Folded: the tab's task.
         m.talk.as_mut().unwrap().open = false;
         assert_eq!(m.ask_context().task, Some(1));
+    }
+
+    #[test]
+    fn the_card_names_the_task_it_is_said_over_and_the_key_into_its_box() {
+        let say = |m: &mut Model| drop(m.update(Action::SayToggle { id: "s".into(), at: 1 }));
+        let mut m = super::super::chat::tests::two_live();
+        let title = m.tasks.get(m.ask_context().task.unwrap()).unwrap().title.clone();
+        say(&mut m);
+        assert_eq!(slip(&m).about, Some(format!("Over “{title}” · Right ⌥ dictates into it")));
+        // Its conversation folded, no box to dictate into: the task alone. No task: nothing.
+        let mut m = super::super::chat::tests::two_live();
+        m.talk.as_mut().unwrap().open = false;
+        let task = m.ask_context().task.and_then(|id| m.tasks.get(id)).map(|t| format!("Over “{}”", t.title));
+        assert!(task.is_some());
+        say(&mut m);
+        assert_eq!(slip(&m).about, task);
+        let mut m = Model::default();
+        say(&mut m);
+        assert_eq!(slip(&m).about, None);
     }
 
     #[test]

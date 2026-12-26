@@ -93,7 +93,7 @@ impl Workspace {
         let body = match step {
             Step::Listening => {
                 let on = self.model.dictation.as_ref()?;
-                let row = self.dictate_listening_row(on);
+                let row = self.dictate_listening_row(on, false);
                 div().flex().flex_col().gap_1().child(row).children(self.ask_hint().map(muted))
             }
             // What it does, for how long, the words it has.
