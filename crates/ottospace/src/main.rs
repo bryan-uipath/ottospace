@@ -187,6 +187,7 @@ mod scratch;
 mod scrollbar;
 mod seal;
 mod sessions;
+mod shell_setup;
 mod side_rail;
 mod signal_pipe;
 mod skills;
@@ -3182,6 +3183,9 @@ impl Workspace {
                         } else if let Some(program) = self.typing_program.take() {
                             program.start()
                         } else {
+                            if self.model.features.on(Feature::TerminalEditor) {
+                                vars.extend(shell_setup::vars());
+                            }
                             Terminal::spawn(&vars, cwd, history)
                         };
                         match started {
@@ -13785,6 +13789,7 @@ fn main() {
     // The variable that held the pass itself before it moved to a file (an older build's agent).
     // SAFETY: as above.
     unsafe { std::env::remove_var("OTTOSPACE_TASK_PASS") };
+    shell_setup::restore();
     // Hidden while its output has no stable shape. Reads other programs' session files.
     if args.get(1).is_some_and(|a| a == "sessions") {
         sessions(args.get(2));

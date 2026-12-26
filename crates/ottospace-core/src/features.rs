@@ -263,7 +263,7 @@ impl Feature {
                 "Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md)"
             }
             Feature::TerminalEditor => {
-                "A program in a terminal that opens `$EDITOR` (`git commit`, `git rebase -i`, `crontab -e`, ⌃G in an agent's CLI) opens its file in ottospace's editor beside it, and waits: set `EDITOR` to `ottospace edit --wait`. Done, or closing the pane, lets it go on; Cancel ends it with an error, so git aborts (design: docs/ai/editor/terminal-editor.md)"
+                "A program in a terminal that opens `$EDITOR` (`git commit`, `git rebase -i`, `crontab -e`, ⌃G in an agent's CLI) opens its file in ottospace's editor beside it, and waits. Terminals opened from then on have it as `$EDITOR` in zsh, bash and fish. Done, or closing the pane, lets it go on; Cancel ends it with an error, so git aborts (design: docs/ai/editor/terminal-editor.md)"
             }
             Feature::Apps => {
                 "Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Unfinished: made and changed by hand so far (design: docs/ai/apps/plan.md)"

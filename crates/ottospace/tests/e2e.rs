@@ -29724,8 +29724,6 @@ fn a_program_that_runs_editor_waits_for_the_user_and_goes_on() {
         "program-edit",
         &[
             ("OTTOSPACE_FEATURES", "terminal_editor"),
-            ("EDITOR", &editor),
-            ("OTTOSPACE_USER_EDITOR", &format!("sh {}", own.display())),
             ("TMUX", ""),
             ("STY", ""),
             ("SSH_CONNECTION", ""),
@@ -29733,6 +29731,9 @@ fn a_program_that_runs_editor_waits_for_the_user_and_goes_on() {
         ],
     );
     otto.call(json!({"cmd": "split"}));
+    // As a profile sets it by hand.
+    let export = format!("export EDITOR='{editor}' OTTOSPACE_USER_EDITOR='sh {}'; unset VISUAL\r", own.display());
+    otto.call(json!({"cmd": "type", "pane": 1, "text": export}));
     let run = |before: &str, token: &str, file: &Path, after: &str| {
         let line = format!("{before} sh {}/program.sh {token} {} {after}\r", dir.display(), file.display());
         otto.call(json!({"cmd": "type", "pane": 1, "text": line}));
@@ -29807,6 +29808,52 @@ fn a_program_that_runs_editor_waits_for_the_user_and_goes_on() {
         ended(&format!("own{n}"), 0);
     }
     assert_eq!(pane_ids(&otto.call(json!({"cmd": "state"}))), [1]);
+}
+
+/// zsh, its profile exporting an editor of the user's: ottospace's own is `$EDITOR` at the prompt
+/// (`shell_setup`), and the user's still runs where ottospace does not edit. With the flag off, only theirs.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_zsh_terminal_has_the_editor_whatever_its_profile_exports() {
+    let dir = support::temp(&format!("ottospace-e2e-shell-editor-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("home")).unwrap();
+    let dir = std::fs::canonicalize(&dir).unwrap();
+    let (file, own) = (dir.join("MESSAGE"), dir.join("own.sh"));
+    std::fs::write(&file, "made-up\n").unwrap();
+    std::fs::write(&own, "echo own-editor-ran\n").unwrap();
+    let zshrc = format!("PS1='$ '\nexport EDITOR='sh {}'\n", own.display());
+    std::fs::write(dir.join(".zshrc"), &zshrc).unwrap();
+    let (user, home) = (dir.display().to_string(), dir.join("home").display().to_string());
+    let line = format!("sh -c \"$EDITOR \\\"\\$@\\\"\" editor {}; echo status-$?\r", file.display());
+    let mut env = vec![("OTTOSPACE_SHELL", "/bin/zsh"), ("HOME", &user), ("OTTOSPACE_HOME", &home)];
+    env.extend(["ZDOTDIR", "EDITOR", "VISUAL", "TMUX", "STY", "SSH_CONNECTION", "SSH_TTY"].map(|name| (name, "")));
+    let wait = |otto: &Otto, pattern: &str| {
+        otto.call(json!({"cmd": "wait", "pane": 1, "pattern": pattern, "timeout_ms": 20000}));
+    };
+
+    let otto = Otto::launch_shell("shell-editor-off", &env);
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "type", "pane": 1, "text": line}));
+    wait(&otto, "^own-editor-ran$");
+    assert!(!dir.join("home/shell").exists(), "set up with the flag off");
+    drop(otto);
+
+    env.push(("OTTOSPACE_FEATURES", "terminal_editor"));
+    let otto = Otto::launch_shell("shell-editor", &env);
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "type", "pane": 1, "text": line}));
+    otto.wait_for("the program's file", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let pane = state["state"]["program_edits"][0]["pane"].as_u64()?;
+        view(&o.drawn(), pane)["cursor"].is_u64().then_some(())
+    });
+    otto.user_key("x");
+    otto.user_key("cmd-enter");
+    wait(&otto, "^status-0$");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "xmade-up\n");
+    otto.call(json!({"cmd": "type", "pane": 1, "text": format!("TMUX=1 {line}")}));
+    wait(&otto, "^own-editor-ran$");
+    assert_eq!(std::fs::read_to_string(dir.join(".zshrc")).unwrap(), zshrc);
 }
 
 /// Typed in a Rust file: the frame after each key keeps the grammar's colours

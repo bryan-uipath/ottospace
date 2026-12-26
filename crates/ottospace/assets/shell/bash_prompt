@@ -1,0 +1,1 @@
+if [ -n "$OTTOSPACE_EDITOR" ]; then case "${VISUAL:-$EDITOR}" in *' edit --wait') ;; *) [ -n "${VISUAL:-$EDITOR}" ] && export OTTOSPACE_USER_EDITOR="${VISUAL:-$EDITOR}"; export EDITOR="$OTTOSPACE_EDITOR" VISUAL="$OTTOSPACE_EDITOR" ;; esac; unset OTTOSPACE_EDITOR; export -n PROMPT_COMMAND; fi

@@ -25,12 +25,19 @@ Owner's ask, 2026-12-24.
   user's own editor.
 - The program goes away (⌃C): its file stays open, as any.
 
-## Next: set for the user
+## Set for the user (`shell_setup.rs`)
 
-`EDITOR` in the terminal's environment does nothing where a profile exports it. Tried in scratch homes:
+A profile's `export EDITOR` wins over the environment, so it is set after the profile, at the first prompt:
 
-- **zsh:** a `ZDOTDIR` of ours whose `.zshenv` puts the user's back, reads theirs, and sets `EDITOR` and `VISUAL` at
-  the first prompt. Works. Set before zsh starts instead, a "vi" anywhere in it (`/Users/olivia/…`) turns on vi keys.
-- **bash:** `PROMPT_COMMAND` in the environment. Works in 3.2 and 5.3, not where the profile sets its own.
-- **fish:** `fish_prompt` event from a vendor `conf.d`. Not tried.
-- `PROBE` and `Terminal::edit` must keep reading the user's own.
+- **zsh:** `ZDOTDIR` is ours; its `.zshenv` puts the user's back, reads theirs, and hooks the first `precmd`. Not
+  set before zsh starts: a "vi" anywhere in it (`/Users/olivia/…`) turns on vi keys.
+- **bash:** `PROMPT_COMMAND` in the environment, the user's own after it.
+- **fish:** a `vendor_conf.d` file through `XDG_DATA_DIRS` (put back at once), and the first `fish_prompt`.
+- The files are in `~/.ottospace/shell`, written when a terminal opens; none of the user's is changed.
+- An editor set by hand to `… edit --wait` stays.
+- An ottospace started from its own terminal takes the user's editor back at start, so ⌃G's fallback and the
+  login shell it reads (`PROBE`) never name this command.
+
+Not covered: another shell (`sh`, `ksh`, nushell); a shell inside that one whose profile exports `EDITOR` again;
+bash whose profile replaces `PROMPT_COMMAND`; zsh whose `/etc/zshenv` sets `ZDOTDIR`; an agent ottospace starts
+itself (no prompt). `GIT_EDITOR` and `core.editor` win over `EDITOR`.
