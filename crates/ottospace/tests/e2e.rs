@@ -38487,7 +38487,9 @@ echo $! > "$D/run"
             let state = otto.wait_for("the page", |o| Some(o.drawn()).filter(|s| s["counts"]["link_opens"] == 1));
             assert_eq!(state["machines"]["hosts"]["signing"], true);
         }
-        otto.call(json!({"cmd": "type", "pane": pane, "text": "\r"}));
+        let typed = otto.raw(&json!({"cmd": "type", "pane": pane, "text": "\r"}).to_string());
+        assert!(typed.to_string().contains("a sign-in: the user's alone"), "{typed}");
+        otto.user_key("enter");
         otto.wait_for("signed in", |o| (row(o)[is] == true).then_some(()));
         otto.wait_for("its terminal closed", |o| (count(o) == terminals).then_some(()));
     }

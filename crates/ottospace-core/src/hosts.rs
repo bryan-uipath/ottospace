@@ -132,10 +132,11 @@ pub struct Signing {
     pub code: Option<String>,
 }
 
-/// The one-time code `gh auth login` says in `text`: `First copy your one-time code: 1A2B-3C4D`.
+/// The one-time code `gh auth login` says in `text`, by its whole line, the first: no other text gives one,
+/// as the user approves what it names.
 pub fn device_code(text: &str) -> Option<String> {
-    let code = text.rsplit_once("one-time code:")?.1.split_whitespace().next()?;
-    is_code(code).then(|| code.to_string())
+    let mut said = text.lines().filter_map(|l| l.strip_prefix("! First copy your one-time code: "));
+    said.next().map(str::trim_end).filter(|code| is_code(code)).map(String::from)
 }
 
 pub(crate) fn is_code(code: &str) -> bool {
@@ -354,9 +355,13 @@ mod tests {
     fn a_sign_ins_code_is_read_from_what_gh_says() {
         let said = "! First copy your one-time code: 1A2B-3C4D\nOpen this URL to continue in your web browser: x\n";
         assert_eq!(device_code(said).as_deref(), Some("1A2B-3C4D"));
-        for none in ["", "one-time code:", "one-time code: 1A2B-3C4", "one-time code: 1a2b-3c4d", "code 1A2B-3C4D"] {
-            assert_eq!(device_code(none), None, "{none}");
+        let later = format!("{said}! First copy your one-time code: 9Z9Z-9Z9Z");
+        assert_eq!(device_code(&later).as_deref(), Some("1A2B-3C4D"), "the first");
+        let line = "! First copy your one-time code: ";
+        for none in ["", "1A2B-3C4", "1a2b-3c4d", "1A2B-3C4D x"].map(|code| format!("{line}{code}")) {
+            assert_eq!(device_code(&none), None, "{none}");
         }
+        assert_eq!(device_code(&format!("$ echo '{line}1A2B-3C4D")), None);
     }
 
     #[test]

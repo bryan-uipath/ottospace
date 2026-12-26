@@ -468,6 +468,10 @@ impl Model {
     /// `pane_access`, and a terminal at See and act.
     pub fn pane_types(&self, pane: PaneId, caller: Caller) -> Result<(), String> {
         self.pane_reads(pane, caller)?;
+        // What it says is a code the user then approves on GitHub: never a client's words.
+        if self.hosts.signing.as_ref().is_some_and(|s| s.pane == pane) {
+            return Err(format!("pane {pane} is a sign-in: the user's alone"));
+        }
         let act = !self.is_terminal(pane) || self.terminal_level(pane, caller) == Level::Act;
         act.then_some(()).ok_or_else(|| format!("pane {pane} is at See: {}", agent_mode::TERMINAL_SEE_ONLY))
     }

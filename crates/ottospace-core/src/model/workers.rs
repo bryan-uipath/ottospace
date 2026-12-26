@@ -1882,6 +1882,7 @@ pub(super) mod tests {
         let pane = m.hosts.signing.clone().unwrap().pane;
         assert!(opened.contains(&Effect::HostSignIn { pane, host: id.clone(), login: Login::GitHub }), "{opened:?}");
         assert_eq!(m.host_login(&id), None, "one terminal");
+        assert!(m.pane_types(pane, crate::tasks::Caller::Anyone).is_err(), "no client's words in it");
         // Its code: copied, and GitHub's page opened, once; from its own terminal alone.
         let says = |pane, code: &str| Action::HostSignCode { pane, code: code.into() };
         assert!(m.update(says(pane, "1A2B-3C4D").sent_by(Origin::Socket)).is_empty(), "never a client's");
