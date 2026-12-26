@@ -37552,6 +37552,78 @@ fn words_at_a_shell_prompt_become_a_command_card_that_asks_once_and_inserts_on_e
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// As a user's terminal starts: the shell behind `login`, its prompt still a prompt. A plain command
+/// is typed at once, with no question; a request asks; nothing heard is said.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn at_a_shell_behind_login_ls_is_typed_and_a_request_is_offered_as_a_command() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = support::temp(&format!("ottospace-e2e-dictate-login-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let home = dir.to_str().unwrap();
+    let script = |name: &str, body: String| {
+        let path = dir.join(name);
+        std::fs::write(&path, body).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let shell = script(
+        "shell",
+        format!("#!/bin/sh\nexec /usr/bin/env -i PATH=/usr/bin:/bin TERM=xterm-256color HOME='{home}' /bin/zsh -f\n"),
+    );
+    let answer = r#"{"command": "ls -a", "why": "made-up", "risk": "read"}"#;
+    let given = dir.join("given");
+    let translate = script("translate", format!("#!/bin/sh\ncat > '{}'\necho '{answer}'\n", given.display()));
+    let fixture = dir.join("said.jsonl");
+    let env = [
+        ("SHELL", shell.as_str()),
+        ("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap()),
+        ("OTTOSPACE_TRANSLATE", translate.as_str()),
+    ];
+    let otto = Otto::launch_shell("dictate-login", &env);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let lines = |o: &Otto| state(o)["terminals"]["1"]["lines"].to_string();
+    let stage = |o: &Otto| state(o)["state"]["dictate_card"]["stage"].as_str().map(String::from);
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "type", "text": "PS1='zsh> '; ps -o comm= -p $PPID; echo ready-$((1+2))\r"}));
+    otto.wait_for("the prompt", |o| lines(o).contains("ready-3").then_some(()));
+    assert!(lines(&otto).contains("/usr/bin/login"), "the shell is not behind login: {}", lines(&otto));
+    let say = |o: &Otto, words: &str| {
+        std::fs::write(&fixture, json!({"after_ms": 50, "settled": words}).to_string()).unwrap();
+        o.call(json!({"cmd": "option_key", "down": true}));
+        std::thread::sleep(Duration::from_millis(400));
+        o.call(json!({"cmd": "option_key", "down": false}));
+        o.wait_for("the dictation's close", |o| state(o)["state"]["dictation"].is_null().then_some(()));
+    };
+
+    // As Parakeet hears "ls". Typed as the command, never asked about, never run.
+    say(&otto, "LS");
+    otto.wait_for("ls at the prompt", |o| lines(o).contains("zsh> ls\"").then_some(()));
+    assert_eq!(stage(&otto), None);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!lines(&otto).contains("said.jsonl"), "ls ran: {}", lines(&otto));
+
+    // A request: the question first, nothing typed or sent before its yes.
+    otto.call(json!({"cmd": "key", "keys": "ctrl-u"}));
+    say(&otto, "List all files.");
+    otto.wait_for("the question", |o| stage(o).filter(|s| s == "ask"));
+    assert!(!lines(&otto).contains("ist all files") && !given.exists(), "{}", lines(&otto));
+    otto.user_key("enter");
+    otto.wait_for("the command", |o| stage(o).filter(|s| s == "read"));
+    assert!(std::fs::read_to_string(&given).unwrap().starts_with("<words>List all files.</words>"));
+    otto.user_key("enter");
+    otto.wait_for("the command at the prompt", |o| lines(o).contains("zsh> ls -a\"").then_some(()));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!lines(&otto).contains("said.jsonl"), "the command ran: {}", lines(&otto));
+
+    // Held, and no word came: said.
+    say(&otto, "");
+    let notice = state(&otto)["notice"].to_string();
+    assert!(notice.contains("nothing heard"), "{notice}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_routines_section_lists_made_up_routines_broken_first_then_soonest() {

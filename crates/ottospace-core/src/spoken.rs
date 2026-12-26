@@ -116,6 +116,56 @@ pub fn as_typed(words: &str) -> String {
     one_line(&out)
 }
 
+/// Commands that take subcommands, and those plain said alone.
+const SUBCOMMANDS: [(&str, &[&str]); 3] = [
+    ("git", &["status", "log", "diff", "branch", "fetch", "pull", "push", "stash", "show", "blame"]),
+    ("npm", &["install", "test", "start"]),
+    ("cargo", &["build", "test", "check", "run", "clippy", "fmt"]),
+];
+/// Commands with no subcommand. No English verb that asks for something (`find`, `make`, `open`).
+const ALONE: [&str; 16] = [
+    "ls", "cd", "pwd", "clear", "top", "htop", "whoami", "history", "jobs", "date", "df", "du", "ps", "vim", "exit",
+    "tmux",
+];
+
+/// `words` when they are a plain command said as itself, as the recogniser hears one: "LS" and
+/// "L. S." are `ls`, "Get status." is `git status`, "ls dash la" is `ls -la`. After it only what a
+/// request would not say: a flag, a path, a symbol; to `ls` and `cd` also one name. Else none
+/// ("list all files", "cd into the source folder").
+pub fn plain(words: &str) -> Option<String> {
+    let line = as_typed(words);
+    let mut words: Vec<String> = line.split(' ').map(String::from).collect();
+    // Letters spelled out at the start: "C D src", "P. W. D.".
+    let spelled = words.iter().take_while(|word| bare(word).len() == 1).count();
+    if spelled > 1 {
+        let command = words.drain(..spelled).map(|letter| bare(&letter)).collect();
+        words.insert(0, command);
+    }
+    words[0] = words[0].to_lowercase();
+    let subcommands = |of: &str| SUBCOMMANDS.iter().find(|(name, _)| *name == of).map_or(&[][..], |(_, subs)| subs);
+    let sub = words.get(1).map(|word| word.to_lowercase());
+    // Misheard, only where nothing else fits: "Ellis", "L's", "get diff", "JIT status"
+    // (Parakeet, of `say`'s voices).
+    let git = sub.as_deref().is_some_and(|sub| subcommands("git").contains(&sub));
+    match words[0].as_str() {
+        "ellis" | "else" | "els" | "l's" if words.len() == 1 => words[0] = "ls".into(),
+        "get" | "jit" if git => words[0] = "git".into(),
+        _ => {}
+    }
+    let command = words[0].clone();
+    let rest = match sub {
+        Some(sub) if subcommands(&command).contains(&sub.as_str()) => {
+            words[1] = sub;
+            &words[2..]
+        }
+        _ if ALONE.contains(&command.as_str()) => &words[1..],
+        _ => return None,
+    };
+    let name = |word: &String| word.chars().all(char::is_alphabetic);
+    let one_name = ["ls", "cd"].contains(&command.as_str()) && rest.len() == 1;
+    (one_name || !rest.iter().any(name)).then(|| words.join(" "))
+}
+
 /// One line of printable characters: line breaks and control characters out, as dictated words
 /// must never press ↵ or a key of their own.
 pub fn one_line(text: &str) -> String {
@@ -155,6 +205,53 @@ mod tests {
         ];
         for (said, typed) in cases {
             assert_eq!(as_typed(said), typed, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_plain_command_is_known_as_the_recogniser_hears_it_and_a_request_is_not() {
+        let cases = [
+            ("LS", "ls"),
+            ("Ls.", "ls"),
+            ("L. S.", "ls"),
+            ("L S", "ls"),
+            ("Ellis", "ls"),
+            ("L's.", "ls"),
+            ("Else.", "ls"),
+            ("C D", "cd"),
+            ("C D dot dot", "cd .."),
+            ("cd tilde slash code", "cd ~/code"),
+            ("cd src", "cd src"),
+            ("PWD.", "pwd"),
+            ("P. W. D.", "pwd"),
+            ("Clear.", "clear"),
+            ("ls dash la", "ls -la"),
+            ("Git status", "git status"),
+            ("Get Status.", "git status"),
+            ("JIT diff", "git diff"),
+            ("git log dash dash oneline", "git log --oneline"),
+            ("cargo test", "cargo test"),
+        ];
+        for (said, typed) in cases {
+            assert_eq!(plain(said).as_deref(), Some(typed), "{said}");
+        }
+        for request in [
+            "List all files",
+            "list all files.",
+            "cd into the source folder",
+            "ls all the files",
+            "clear the build folder",
+            "date of the last commit",
+            "get the status",
+            "git commit everything",
+            "git diff against main",
+            "Ellis called",
+            "history of this file",
+            "find big files",
+            "a b",
+            "",
+        ] {
+            assert_eq!(plain(request), None, "{request}");
         }
     }
 

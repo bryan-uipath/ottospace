@@ -18,6 +18,9 @@ const LEVEL_EVERY_MS: u64 = 50;
 const INSTALL_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 /// How long a cold Whisper or Parakeet model may load, the mic open and heard meanwhile.
 pub(crate) const LOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+/// Kept, the mic hears this long past the release: a word's end is said as the key goes up, and
+/// the last buffer (about 100 ms) is not in yet. Cut by 200 ms, "ls" comes back another word.
+const TAIL: std::time::Duration = std::time::Duration::from_millis(150);
 /// Why an open let go of before it finished says nothing: the user's own stop.
 pub(crate) const STOPPED: &str = "stopped while opening";
 
@@ -204,12 +207,16 @@ impl LiveMic {
         take(&self.taken)
     }
 
-    /// The mic closes, then the recogniser's input ends: its last words come, then `finished`.
+    /// The mic closes (`kept`: after `TAIL`), then the recogniser's input ends: its last words come,
+    /// then `finished`.
     /// Off the main thread: both wait on the system.
-    pub(crate) fn close(self, cx: &gpui::App) -> Closing {
+    pub(crate) fn close(self, kept: bool, cx: &gpui::App) -> Closing {
         let LiveMic { id, taken, mic, fed, closed, making } = self;
         cx.background_executor()
             .spawn(async move {
+                if kept {
+                    std::thread::sleep(TAIL);
+                }
                 drop(mic);
                 // The recogniser let go: its input ends.
                 let recogniser = fed.lock().ok().and_then(|mut fed| {

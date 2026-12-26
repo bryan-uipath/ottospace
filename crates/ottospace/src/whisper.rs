@@ -26,6 +26,10 @@ const PAUSE: usize = RATE * 6 / 10;
 const LONGEST: usize = RATE * 20;
 /// Below this level (RMS) a stretch is silence: under the meter's `SOUND`, so quiet speech still counts.
 const SILENCE: f32 = 0.006;
+/// Speech fainter than `SILENCE` (a word said low, far from the mic): over this level, and this many
+/// times its quietest 100 ms, which steady noise is not. Parakeet still hears it.
+const FAINT: f32 = 0.0015;
+const OVER_NOISE: f32 = 4.;
 
 type Sink = Box<dyn Fn(Heard) + Send + Sync>;
 
@@ -54,6 +58,7 @@ impl Recogniser {
         let language = model.english().then_some("en");
         Self::with(
             || context(model),
+            false,
             rate,
             on,
             move |context| {
@@ -64,9 +69,10 @@ impl Recogniser {
     }
 
     /// A recogniser of what `load` loads (waited on here), decoding with what `decoder` makes of
-    /// it on the worker's thread.
+    /// it on the worker's thread. `faint`: it hears faint speech and makes up no words for silence.
     pub(crate) fn with<T: Send + 'static>(
         load: impl FnOnce() -> Result<T, String>,
+        faint: bool,
         rate: f64,
         on: impl Fn(Heard) + Send + Sync + 'static,
         decoder: impl FnOnce(T) -> Result<Decode, String> + Send + 'static,
@@ -85,7 +91,7 @@ impl Recogniser {
             }
         };
         let shared: Shared = Arc::default();
-        let worker = Worker { shared: shared.clone(), rate, on: Box::new(on) };
+        let worker = Worker { shared: shared.clone(), rate, faint, on: Box::new(on) };
         let spawned = std::thread::Builder::new().name("whisper".into()).spawn(move || {
             worker.run(decoder(loaded));
             WORKERS.fetch_sub(1, Ordering::SeqCst);
@@ -176,6 +182,7 @@ fn context(model: Model) -> Result<Arc<WhisperContext>, String> {
 struct Worker {
     shared: Shared,
     rate: f64,
+    faint: bool,
     on: Sink,
 }
 
@@ -214,7 +221,7 @@ impl Worker {
                 return;
             }
             line.extend(resampler.take(&raw));
-            let step = if !loud(&line) {
+            let step = if !loud(&line) && !(self.faint && faint(&line)) {
                 // Silence alone: Whisper makes up words for it. Kept, a pause's worth, for the next word.
                 let gone = line.len().saturating_sub(PAUSE);
                 line.drain(..gone);
@@ -360,6 +367,13 @@ fn loud(sound: &[f32]) -> bool {
     sound.chunks(RATE / 10).any(|chunk| listen_meter::rms(chunk) >= SILENCE)
 }
 
+/// Speech under `SILENCE`: its loudest 100 ms stands out of its quietest.
+fn faint(sound: &[f32]) -> bool {
+    let levels = || sound.chunks_exact(RATE / 10).map(listen_meter::rms);
+    let (quietest, loudest) = (levels().fold(f32::MAX, f32::min), levels().fold(0., f32::max));
+    loudest >= FAINT && loudest >= quietest * OVER_NOISE
+}
+
 fn samples_ms(samples: usize) -> u64 {
     (samples * 1_000 / RATE) as u64
 }
@@ -451,6 +465,15 @@ pub(crate) mod tests {
         assert!(loud(&sound));
     }
 
+    #[test]
+    fn a_word_said_low_is_faint_speech_and_steady_noise_is_not() {
+        // 0.3 s of the room, 0.5 s of a word at 0.004, 0.2 s of the room.
+        let mut sound = vec![0.0005; RATE];
+        sound[RATE * 3 / 10..RATE * 8 / 10].fill(0.004);
+        assert!(!loud(&sound) && faint(&sound));
+        assert!(!faint(&vec![0.004; RATE]) && !faint(&vec![0.; RATE]) && !faint(&[]));
+    }
+
     /// Whisper hears a sentence `say` speaks at 48 kHz, fed in 10 ms buffers as they would come:
     /// volatile lines first, then finals. Run by hand: it
     /// downloads base.en (148 MB) into `OTTOSPACE_HOME/models`, which it needs, and never `~/.ottospace`.
@@ -473,18 +496,8 @@ pub(crate) mod tests {
         let home = std::env::var_os("OTTOSPACE_HOME").filter(|home| !home.is_empty());
         let home = home.expect("OTTOSPACE_HOME: a folder of the test's own, where the model goes");
         model_files::download(&model()).expect("the model");
-        let wav = PathBuf::from(home).join(format!("said-{}.wav", std::process::id()));
         let said = "The quick brown fox jumps over the lazy dog. Then it takes a long nap in the sun.";
-        let spoke = std::process::Command::new("/usr/bin/say")
-            .args(["--data-format=LEF32@48000", "-o"])
-            .arg(&wav)
-            .arg(said)
-            .status();
-        assert!(spoke.is_ok_and(|status| status.success()));
-        let bytes = std::fs::read(&wav).expect("the wav");
-        let data = bytes.windows(4).position(|w| w == b"data").expect("a data chunk") + 8;
-        let samples: Vec<f32> =
-            bytes[data..].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        let samples = spoken(&PathBuf::from(home), "", said);
         let (send, heard) = std::sync::mpsc::channel();
         let ear = make(48_000., Box::new(move |line| drop(send.send((Instant::now(), line))))).expect("a recogniser");
         let began = std::time::Instant::now();
@@ -515,9 +528,23 @@ pub(crate) mod tests {
             }
         }
         let text = finals.join(" ").to_lowercase();
-        let _ = std::fs::remove_file(&wav);
         assert!(text.contains("quick brown fox") && text.contains("nap"), "{text}");
         assert!(volatile > 0, "no volatile line came before the first final");
+    }
+
+    /// `said` as macOS's `say` speaks it (`voice`, or the system's), 48 kHz mono.
+    pub(crate) fn spoken(home: &std::path::Path, voice: &str, said: &str) -> Vec<f32> {
+        let wav = home.join(format!("said-{}.wav", std::process::id()));
+        let mut say = std::process::Command::new("/usr/bin/say");
+        if !voice.is_empty() {
+            say.args(["-v", voice]);
+        }
+        let spoke = say.args(["--data-format=LEF32@48000", "-o"]).arg(&wav).arg(said).status();
+        assert!(spoke.is_ok_and(|status| status.success()));
+        let bytes = std::fs::read(&wav).expect("the wav");
+        let _ = std::fs::remove_file(&wav);
+        let data = bytes.windows(4).position(|w| w == b"data").expect("a data chunk") + 8;
+        bytes[data..].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect()
     }
 
     #[test]

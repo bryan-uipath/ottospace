@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/bin/login -flp "$(/usr/bin/id -un)" "{ROOT}/shell"

@@ -15,6 +15,9 @@ pub const SHELLS_ALONE: &str = "only ottospace says what it heard";
 /// The key went down with no box to take the words.
 pub const NO_TARGET: &str = "focus a terminal, the new-task box or a reply to dictate";
 
+/// Kept, and no word came: said, never dropped in silence.
+pub const NOTHING_HEARD: &str = "nothing heard: hold Right ⌥, wait for Listening, then talk";
+
 /// Shorter is a tap (hands-free); longer is held, and its release inserts.
 pub const HOLD_MS: u64 = 300;
 
@@ -52,14 +55,21 @@ pub enum Route {
     Translate,
 }
 
-/// The shell in front and not said with ⇧: translated, once the user said yes (`translate`
+/// A plain command said as itself at a shell (`spoken::plain`): typed, no translator. Else the
+/// shell in front and not said with ⇧: translated, once the user said yes (`translate`
 /// `Some(true)`), asked first when they never said (`None`). Anything else, typed as said.
-pub fn route(runs: Runs, as_said: bool, translate: Option<bool>) -> Route {
+pub fn route(words: &str, runs: Runs, as_said: bool, translate: Option<bool>) -> Route {
     match (runs, as_said, translate) {
+        (Runs::Shell, ..) if plain(words).is_some() => Route::Type,
         (Runs::Shell, false, Some(true)) => Route::Translate,
         (Runs::Shell, false, None) => Route::Ask,
         _ => Route::Type,
     }
+}
+
+/// `spoken::plain`, but never one that deletes, forces or pushes: those get the card's second ↵.
+fn plain(words: &str) -> Option<String> {
+    spoken::plain(words).filter(|command| floor(command) < Risk::Delete)
 }
 
 /// How much a proposed command may do: the card's badge. The translator says, and the command's
@@ -250,11 +260,11 @@ fn stage_name<S: serde::Serializer>(stage: &Stage, s: S) -> Result<S::Ok, S::Err
     })
 }
 
-/// The kept `words` as typed into a terminal running `runs`: a shell's line with its spoken
-/// symbols (`spoken::as_typed`), else prose. One line either way.
+/// The kept `words` as typed into a terminal running `runs`: a shell's plain command ("L S." is
+/// `ls`), else its line with its spoken symbols (`spoken::as_typed`); a program's, prose. One line either way.
 pub fn typed_for(words: &str, runs: Runs) -> String {
     match runs {
-        Runs::Shell => spoken::as_typed(words),
+        Runs::Shell => plain(words).unwrap_or_else(|| spoken::as_typed(words)),
         Runs::Program => spoken::one_line(words),
     }
 }
@@ -304,6 +314,9 @@ pub struct On {
     /// Its words go in when it closes: false once Esc, or its box closing, dropped them.
     #[serde(skip)]
     pub keep: bool,
+    /// It ended by a failure (the shell said why) or the window's focus going: with no words, silent.
+    #[serde(skip)]
+    pub(crate) excused: bool,
     /// Started with ⇧: into a terminal, typed as said, never translated.
     pub as_said: bool,
     /// Words the recogniser will not change again.
@@ -316,7 +329,8 @@ pub struct On {
 
 impl On {
     pub fn new(id: String, target: Target, press: Press, started: u64) -> Self {
-        On { id, target, press, started, keep: true, as_said: false, settled: String::new(), volatile: String::new() }
+        let (settled, volatile) = (String::new(), String::new());
+        On { id, target, press, started, keep: true, excused: false, as_said: false, settled, volatile }
     }
 
     /// A result: `settled` words join those before; `volatile` replaces the last guess.
@@ -358,11 +372,26 @@ mod tests {
 
     #[test]
     fn only_a_shell_translates_never_with_shift_and_asks_once() {
-        assert_eq!(route(Runs::Shell, false, None), Route::Ask);
-        assert_eq!(route(Runs::Shell, false, Some(true)), Route::Translate);
-        assert_eq!(route(Runs::Shell, false, Some(false)), Route::Type);
-        assert_eq!(route(Runs::Shell, true, Some(true)), Route::Type);
-        assert_eq!(route(Runs::Program, false, Some(true)), Route::Type);
+        let route_of = |runs, as_said, translate| route("List all files.", runs, as_said, translate);
+        assert_eq!(route_of(Runs::Shell, false, None), Route::Ask);
+        assert_eq!(route_of(Runs::Shell, false, Some(true)), Route::Translate);
+        assert_eq!(route_of(Runs::Shell, false, Some(false)), Route::Type);
+        assert_eq!(route_of(Runs::Shell, true, Some(true)), Route::Type);
+        assert_eq!(route_of(Runs::Program, false, Some(true)), Route::Type);
+    }
+
+    #[test]
+    fn a_plain_command_is_typed_with_no_translator_unless_it_is_red() {
+        for translate in [None, Some(true), Some(false)] {
+            assert_eq!(route("LS", Runs::Shell, false, translate), Route::Type);
+        }
+        assert_eq!(typed_for("LS", Runs::Shell), "ls");
+        assert_eq!(typed_for("Get status.", Runs::Shell), "git status");
+        // A program gets prose: the words as heard.
+        assert_eq!(typed_for("LS", Runs::Program), "LS");
+        // `git push` deletes or pushes: the card, and its second ↵.
+        assert_eq!(route("Git push", Runs::Shell, false, Some(true)), Route::Translate);
+        assert_eq!(route("git branch dash D main", Runs::Shell, false, None), Route::Ask);
     }
 
     #[test]

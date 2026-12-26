@@ -52,6 +52,9 @@ input source and its own Dictation); ⌘⌃D (a chord cannot be held, so toggle 
   box they are drawn in the strip, not in the field: a selection stays until they are kept, and Esc
   leaves the field as it was. In a terminal they go into a chip floating over the pane, never into the
   pty: what a shell is sent cannot be taken back.
+- **A short word is heard whole**: the mic hears 150 ms past the release; Parakeet also gets speech
+  under the silence level when it stands out of the room's noise (`whisper::faint`).
+- **Nothing heard is said**: words kept with none heard show a notice, never silence.
 - **The target closing ends it**, keeping nothing: the box closed (a new box is a new target),
   the conversation shown changed, the pane closed.
 - **The status bar**: `● Listening · terminal 2`, so it shows when the chip is out of sight.
@@ -113,7 +116,7 @@ Chosen by what runs in the pane, with ⇧ as the one way out:
 
 As built (slice 2, as said): the pane focused takes the words; while heard they are in a chip
 over its foot and the pane is ringed. Kept, they are pasted only if the program asked for
-brackets, else nothing is typed and the status bar says so. The shell in front (`front_pid` none)
+brackets, else nothing is typed and the status bar says so. The shell in front (`Terminal::at_shell`)
 takes a command line through the spoken-symbol table; any program, prose, one line
 (`dictation::typed_for`). Translation, ⇧ and the OSC 133 evidence come with the command card.
 
@@ -127,13 +130,15 @@ The spoken-symbol table is in the core, unit-tested: "dash dash" `--`, "dash p" 
 - ↵ inserts it at the prompt, where it can be edited; Esc drops it.
 - A red command is inserted commented out (`# git push --force`): a stray ↵ runs nothing until the
   user takes the `#` off.
-- Something already a command comes back as it was.
+- A plain command said as itself needs no translator and no question (`spoken::plain`): "ls" (heard
+  as "LS" or "L. S."), "git status", "ls dash la" are typed at the prompt at once, translation on,
+  off or not asked yet. Never a red one: "git push" gets the card, or, as said, its words.
 - Before the first translation, never after: a one-time question says what leaves the Mac (the
   words, the folder's path, the shell and the OS, to the user's own agent CLI; not the
   scrollback) and asks to go on. Declined, the shell prompt takes words as said.
 
-As built (slice 4): the card shows after words kept at the shell in front (`front_pid` none, the
-pane started as a shell; OSC 133 marks are not read yet, so a builtin `read` looks the same: the
+As built (slice 4): the card shows after words kept at the shell in front (`Terminal::at_shell`: the
+pane started as a shell, also behind macOS's `login`, where `front_pid` names the shell; OSC 133 marks are not read yet, so a builtin `read` looks the same: the
 card shows, nothing is typed until ↵). A red command is inserted on a second ↵, as it is: a `#`
 does not make it inert (zsh's prompt takes no comments by default, and `# a; rm b` still runs
 `rm`). The command's own words can only raise its risk (`dictation::floor`: `rm`, `sudo`, `push`,
