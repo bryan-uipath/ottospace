@@ -10185,6 +10185,7 @@ impl Run {
                                     | Action::QuitConfirm
                                     | Action::LocalForget { .. }
                                     | Action::TaskAwait { .. }
+                                    | Action::RowDismiss { .. }
                                     | Action::RowMenuChoose { .. }
                             ))
                             || answered

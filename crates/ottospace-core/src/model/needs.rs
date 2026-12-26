@@ -226,6 +226,21 @@ mod tests {
         assert_eq!(state(&m, host), Some(State::Done));
     }
 
+    /// Review: with only a member's agent up, a task's Stop agent stopped nothing.
+    #[test]
+    fn a_tasks_menu_stops_a_members_agent_alone() {
+        let (mut m, host, member) = call();
+        m.update(Action::AgentExited { task: Subject::Task(host) }.sent_by(Origin::System));
+        assert!(m.can_stop(host));
+        m.update(Action::ToggleSection { section: crate::model::Section::Tasks });
+        m.update(Action::RowMenu { row: crate::model::ListRow::Task(host).into(), dots: None, keys: false });
+        let at = m.row_menu().and_then(|(_, items)| items.iter().position(|i| *i == crate::row_menu::Item::StopAgent));
+        assert!(at.is_some());
+        let effects = m.update(Action::RowMenuChoose { index: at });
+        assert_eq!(effects, [Effect::StopAgent { task: Subject::Task(member) }]);
+        assert!(!m.can_stop(host));
+    }
+
     #[test]
     fn dismissing_a_task_asks_while_only_a_member_runs_and_stops_it() {
         let (mut m, host, member) = call();
