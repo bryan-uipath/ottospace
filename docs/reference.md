@@ -2429,8 +2429,9 @@ terminal at the sign-in there, which closes once you have signed in. Asked after
 says when a sign-in ends (`claude auth status --text`), and then it is asked for again. A worker an older ottospace
 installed cannot say: Set up again….
 
-Its `gh`, once Claude is signed in: **Sign in to GitHub…**, the same way (`gh auth login`, a code typed on GitHub's
-page). Private repositories then clone there, and tasks there can use it as you; `gh` asks whether `git` may too.
+Its `gh`, once Claude is signed in: **Sign in to GitHub…**. GitHub's page opens in this Mac's browser, the code already
+copied: paste it there, and the rest ends by itself. The machine's row says the code meanwhile, with Copy code and Open GitHub.
+Private repositories then clone there, and tasks there, and `git`, can use it as you.
 Without it only public ones clone. No `gh` there: nothing is offered. A sign-in revoked on GitHub
 still counts as one: `gh auth login` there.
 
