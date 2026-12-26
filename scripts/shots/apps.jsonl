@@ -6,11 +6,11 @@
 {"until":"apps_bar.rows","len":2}
 {"settle":300}
 {"shot":"section"}
-{"hover":"applet-menu:0"}
+{"hover":"applet-menu:1"}
 {"sleep_ms":900}
 {"settle":300}
 {"shot":"hover"}
-{"click":"applet-menu:0"}
+{"click":"applet-menu:1"}
 {"settle":300}
 {"shot":"menu"}
 {"cmd":"key","keys":"escape","as":"user"}
