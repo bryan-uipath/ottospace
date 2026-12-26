@@ -119,7 +119,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?block\.rs                                                    -
 /src/(.*/)?comment\.rs                                                  capture
 /src/(.*/)?marks(\.rs|/)                                                     mark
-/src/(.*/)?projects(\.rs|/)                                                  projects_section|a_project_dragged
+/src/(.*/)?(projects|shelve)(\.rs|/)                                                  projects_section|a_project_dragged|archived_with_undo
 /src/(.*/)?routines(\.rs|/)                                                  routines_section|routines_run
 ^crates/ottospace-routines/                                                   routines_section|routines_run|skills_section|apps_section
 /src/(.*/)?applets(\.rs|/)                                                   apps_section

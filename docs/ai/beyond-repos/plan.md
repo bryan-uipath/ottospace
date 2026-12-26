@@ -204,10 +204,10 @@ first, Esc to Normal when vim's keys are on. **The last is built**: an idea or a
 
 Asked (owner), for a project, an area, a resource, an idea or a file in one: a right click, or ⋯.
 
-- **Archive** moves it to `archives/<kind>/`, with Undo; no question. It leaves the lists; search still finds it.
-- **Delete…** moves it to the Trash after one question, which names it and says how many files go. Never erased.
-- Open tasks keep their project's name; both say how many there are. A file open in a pane with unsaved words is
-  saved first. The user's act alone: a client gets neither.
+- **Archive** moves it to the same place in `archives` (`archives/projects/sync`), with Undo; no question. It leaves the lists; search still finds it.
+- **Delete…** moves it to the Trash after one question, which names it. Never erased.
+- Open tasks keep their project's name; the question says how many. One with unsaved words, or a task running in
+  it, is not moved: it says why. The user's act alone: a client gets neither.
 - In a git repository both are plain moves: ottospace commits nothing.
 
 ## Front matter and links

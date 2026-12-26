@@ -668,6 +668,7 @@ impl Model {
                 continue;
             }
             if gone || *doc.due.get_or_insert(now + SAVE_MS) <= now {
+                doc.due = None;
                 saves.push(file.clone());
             }
         }

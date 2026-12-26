@@ -118,6 +118,7 @@ impl Workspace {
             said(Kind::Unsaved, unsaved),
             self.model.workbooks.notice(),
             self.model.done_notice(),
+            self.model.archived_notice(),
             said(Kind::Told, told),
             said(self.model.settings_kind(), self.model.settings_line()),
             said(Kind::Start, start),
@@ -303,6 +304,9 @@ impl Workspace {
             Offer::OpenSettings => Some((Offer::OpenSettings, Action::EditSettings { file: settings_path()? })),
             // "Done · <task>"'s, else a workspace's.
             Offer::Undo if self.model.done_notice().as_ref() == Some(shown) => Some((Offer::Undo, Action::DoneUndo)),
+            Offer::Undo if self.model.archived_notice().as_ref() == Some(shown) => {
+                Some((Offer::Undo, Action::NoteUndo))
+            }
             Offer::Undo => Some((Offer::Undo, Action::WorkbookUndo)),
             Offer::Join => {
                 let (id, link) = self.meeting_shown(shown)?;

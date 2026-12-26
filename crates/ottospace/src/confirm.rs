@@ -178,6 +178,21 @@ impl Workspace {
             let file = routine.map(|r| crate::routines::short(&r.file, &crate::config::user_home()));
             let body = file.map(|file| muted().font_family(crate::terminal::font_family()).child(file));
             (format!("Delete {label}?"), "Its file moves to the Trash: put it back from there to restore it.", body)
+        } else if let Some(path) = &confirm.note {
+            // "Delete <name>?": its place in the notes, and the open tasks that keep its name.
+            let name = path.rsplit('/').next().unwrap_or(path);
+            let place = crate::config::notes_dir().and_then(|(dir, _)| crate::projects::place(&dir, path.as_ref()));
+            let place = place.map(|place| place.display().to_string());
+            let open = match self.model.project_tasks(path).len() {
+                0 => None,
+                1 => Some("1 open task keeps its name".to_string()),
+                n => Some(format!("{n} open tasks keep its name")),
+            };
+            let body = muted()
+                .children(place.map(|place| div().font_family(crate::terminal::font_family()).child(place)))
+                .children(open.map(|open| div().child(open)));
+            let says = "It moves to the Trash, with all it holds: put it back from there to restore it.";
+            (format!("Delete {name}?"), says, Some(body))
         } else if let Some(review) = &confirm.review {
             // "Submit review to PR #7?": each comment's place and first line, at most 8.
             let line = |at: String, words: &str| {

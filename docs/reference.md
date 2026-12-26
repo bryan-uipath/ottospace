@@ -2121,6 +2121,12 @@ Drag a row up to place it: placed ones come first under their heading, in your o
 the rest follow, most recently used first. An area is placed among the areas. Esc puts a drag back. The
 order and the open times are kept in `~/.ottospace/projects.json`, never in your notes.
 
+A right click on a row, or its ⋯ on hover, has **Archive** and **Delete…**, for a project, area, resource or idea and any
+file or folder in one. Archive moves it into your notes' `archives`, at the same place there
+(`projects/offline-sync` → `archives/projects/offline-sync`, `-2` if taken), with Undo for a few seconds. Delete… asks
+(⌘↵), then moves it to the Trash. Neither moves one with unsaved text or a running task. Open tasks keep the
+project's name. In a git repository both are plain moves: ottospace commits nothing. Yours alone: a client does neither.
+
 A task's agent is told where its project's note is, never the note's text; it reads the note when it
 needs it, and asks `workspace` for the project's other open tasks. A task with no repository or folder works in
 its project's folder (a lone `.md`: the top of the notes), which the box says as `its notes folder`: its agent may
