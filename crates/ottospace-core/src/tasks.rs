@@ -607,6 +607,10 @@ pub struct Task {
         deserialize_with = "crate::handoff::kept"
     )]
     pub handoff: Option<crate::handoff::Handoff>,
+    /// What sent it its words, oldest first: the dispatcher's runs, one agent handing it to the next.
+    /// Only its file has them (`file_json`): they quote other tasks and conversations.
+    #[serde(default, skip_serializing, deserialize_with = "valid_each")]
+    pub runs: Vec<crate::dispatch::Run>,
     /// Back from a worker with settings an agent here loads by itself: none starts but by the user's own act.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub loads: bool,
@@ -734,6 +738,9 @@ impl Task {
         if let Some((fields, handoff)) = value.as_object_mut().zip(self.handoff.as_ref()) {
             fields.insert("handoff".into(), serde_json::to_value(handoff).unwrap_or_default());
         }
+        if let Some(fields) = value.as_object_mut().filter(|_| !self.runs.is_empty()) {
+            fields.insert("runs".into(), serde_json::to_value(&self.runs).unwrap_or_default());
+        }
         if let Some((fields, said)) = value.as_object_mut().zip(self.said.as_ref()) {
             fields.insert("said".into(), said.as_str().into());
         }
@@ -757,6 +764,12 @@ impl Task {
             asks: false,
             call: None,
             asleep: None,
+            // Which blocks are open is this window's.
+            runs: self
+                .runs
+                .iter()
+                .map(|run| crate::dispatch::Run { fresh: false, fold: None, ..run.clone() })
+                .collect(),
             ..self.clone()
         }
     }
@@ -1293,6 +1306,7 @@ impl Tasks {
             verdict: None,
             report: None,
             handoff: None,
+            runs: Vec::new(),
             notes: None,
             loads: false,
             said: None,
@@ -2026,6 +2040,7 @@ mod tests {
             verdict: None,
             report: None,
             handoff: None,
+            runs: Vec::new(),
             notes: None,
             loads: false,
             said: None,

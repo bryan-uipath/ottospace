@@ -26,7 +26,8 @@ which and none is looked at; \
 {\"do\": \"reply\", \"task\": the open task it is about or null, \"text\": your answer, 400 \
 characters at most} when they ask you something the lists or the conversation answer (summarize this, \
 what is it waiting for): nothing is sent to any agent; {\"do\": \"none\", \"why\": one short \
-sentence} when nothing is asked or you are unsure. Answer from what you were given before using a \
+sentence} when nothing is asked or you are unsure. Each of the others has a \"why\" too, last: one short \
+sentence telling the user why you chose it. Answer from what you were given before using a \
 tool. Never name a task, repository, agent or project that is not listed.";
 
 /// What the kept router is told besides: its earlier says stay in its context.

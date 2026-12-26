@@ -1,0 +1,3 @@
+#!/bin/sh
+# The agents crate's stand-in, its fixtures apart from claude's.
+FAKE_FIXTURES="$FAKE_FIXTURES/codex" exec "{REPO}/crates/ottospace-agents/tests/fakes/codex" "$@"

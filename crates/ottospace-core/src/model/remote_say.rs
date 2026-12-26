@@ -107,10 +107,7 @@ impl Decision {
     /// unknown `do` or a field of the wrong type, is `none`.
     pub fn parse(answer: &str) -> Decision {
         use serde_json::Value;
-        let answer = answer.trim();
-        let answer = answer.strip_prefix("```json").or_else(|| answer.strip_prefix("```")).unwrap_or(answer);
-        let answer = answer.strip_suffix("```").unwrap_or(answer).trim();
-        let Ok(Value::Object(said)) = serde_json::from_str(answer) else {
+        let Ok(Value::Object(said)) = serde_json::from_str(unfenced(answer)) else {
             return nothing("the router's answer is not a decision");
         };
         let text = |name: &str| said.get(name).and_then(Value::as_str).map(str::to_string);
@@ -625,8 +622,23 @@ fn said_minutes(words: &str) -> Option<u32> {
     }
 }
 
+/// The router's answer without a code fence around it.
+fn unfenced(answer: &str) -> &str {
+    let answer = answer.trim();
+    let answer = answer.strip_prefix("```json").or_else(|| answer.strip_prefix("```")).unwrap_or(answer);
+    answer.strip_suffix("```").unwrap_or(answer).trim()
+}
+
+/// The router's reason for its decision (`"why"`), one line of `WHY_MOST` characters at most: a
+/// model's words, only ever shown. None: it gave none.
+pub(super) fn why(answer: &str) -> Option<String> {
+    let said: serde_json::Value = serde_json::from_str(unfenced(answer)).ok()?;
+    let why = crate::spoken::one_line(said.get("why")?.as_str()?);
+    (!why.is_empty()).then(|| crate::dispatch::short(&why, crate::dispatch::WHY_MOST))
+}
+
 /// `minutes` as said: `45 minutes`, `2 hours`, `1 day`, else `90 minutes`.
-fn for_minutes(minutes: u32) -> String {
+pub(super) fn for_minutes(minutes: u32) -> String {
     let (n, unit) = match minutes {
         m if m % (24 * 60) == 0 => (m / (24 * 60), "day"),
         m if m % 60 == 0 => (m / 60, "hour"),

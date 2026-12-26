@@ -257,33 +257,40 @@ come first.
    ask. Left Running with no ask (the app quit before the answer), the task is done at the next
    tick.
 
-   **The dispatch slip in the task it went on in.** In the web build the conversation of the task a
-   moved ask messaged, filed, snoozed or proposes to shows the ask first in its scroll, the `.brief`
-   readout (`Model::dispatched`, `chat_page::Dispatched`): Heard, Done here (a local match done while
-   it waited), Looked up (reads with their answers: none yet, the dispatcher runs no tools), Will do
-   (what it did or holds), Outcome. Each line wears a trust tag the core sets from what it does,
-   never the model's say (`ask_bar::Trust`): `Look` a read, `Arrange` a move undoable (a snooze),
-   `Send` words to an agent or a task filed, `Held` any of them the dispatcher wrote until the user
-   sends it. A held proposal is always open with its exact words and Send and Drop (the same
-   `AskTaskAnswer` as the ask's own task); it never folds. Once ended and left (the drawer shows
-   another conversation, or closes), it folds to one row: what it did, how long, what it heard; its
-   click opens or folds it (`Action::AskPreFold`). A snooze leaves no preamble, one line under the
-   conversation (`Model::dispatch_note`). Undo is offered only where it is real: a snooze, woken
-   only while it is still that snooze (anything else that snoozes or wakes the task ends both), and
-   Redo snoozes again (`Action::AskUndo`, its `redo` as offered: a second Undo never redoes); a
-   message sent or a task filed has none. A Send the model refuses meanwhile stays, `Not done`, with
-   why. A proposal whose own task was dismissed shows none (its Send is gone).
-   Ended by a Send from the ask's own task, as the conversation goes over, it shows open: never shown
-   ended there. The outcome's seal plays once, as it lands, never under Reduce Motion.
-   The ask's own task keeps the native preamble (it has no transcript for the page to hold); the
-   lite build draws neither slip nor line.
+   **Its block in the conversation.** In the web build each run that sent a task its words is a block
+   right above the message it sent (`Model::dispatch_rows`, a `board::Board` as a call's): a step bar,
+   then a line for each thing that happened, with its time from when it was heard. A click opens a line
+   to its exact text; nothing nests deeper. What the user said is a line of the block, never a You card:
+   that is always what the agent received. The lines: the words heard (what the dispatcher was given
+   under them), a local match done while it waited, its reason or its own words (its exact answer under
+   them), then what was done. Its reason (`"why"`, asked for with every decision, `say.rs`) is a model's:
+   one line, 200 characters at most, only ever shown. "its words, not yours" says whose words they are;
+   the Look, Arrange, Send and Held tags are the phone's alone now (`ask_bar::Trust`).
+   A held proposal is at the conversation's end, always open, with Send and Drop (the same
+   `AskTaskAnswer` as the ask's own task; its click names the ask). A Send the model refuses meanwhile
+   stays, `Not done`, with why; a proposal whose own task was dismissed shows none. A block is open until
+   the user leaves the conversation, then a row; their click opens or folds it (`Action::RunFold`).
+   A snooze leaves no block, one line under the conversation (`Model::dispatch_note`). Undo is offered
+   only where it is real: a snooze, woken only while it is still that snooze (anything else that snoozes
+   or wakes the task ends both), and Redo snoozes again (`Action::AskUndo`, its `redo` as offered: a
+   second Undo never redoes). One agent handing its task to the next (`HandoffContinue`, an agent picked
+   in the model menu) leaves the same block: `claude → codex`, the checkpoint saved, the next one started.
+   The ask's own task keeps the native preamble (it has no transcript for the page to hold).
+
+   **What is kept of a run.** `Task::runs` (`dispatch::Run`), in the task's own file: the words, the
+   reason, what it did and its times, for the last 20 runs; for the last 5, what the dispatcher was given
+   (24,000 bytes at most) and its exact answer (8,000), a line saying what was cut or is gone. What it was
+   given quotes other tasks' titles and the end of the conversation looked at, passes hidden as it was
+   sent (`pass::hide`): it is in the file and on the page alone, never in the state, so no agent, device
+   or client reads it there. Its standing instructions are not kept, and the line says so.
 
    **The slip on Ask's card.** In the web build Ask's card is the same slip, drawn by the
    conversation page in its slip mode (`chat_page/ask_slip.rs`, `body.ask`, `drawSlip`; styles in
    `page.css`), in the float panel and in a test run's window alike. It draws `Model::ask_slip`
    (`chat_page::AskSlip`): listening (the words, the meter, the clock), the pill while it asks
-   (seconds), held (Will do, the exact words, Send and Drop, the key hint), the outcome with its
-   seal (once, never under Reduce Motion). The page is kept warm while Ask is on; each time the card
+   (seconds), then the block's steps and lines, quoting the words heard: held with Send, Drop and the key
+   hint, or what it did. One line opens at a time; opened, the card waits to be read
+   (`Action::AskBarRead`: a proposal its 30 s again, a line two minutes). The page is kept warm while Ask is on; each time the card
    opens the native card draws until the page painted it (laid out unseen under it meanwhile), then
    the page's picture takes its place at its box's size (`ask-slip`). The keys stay Ask's
    (`AskBarKey`, #1250): the page never has them. Send, Drop and × are the user's clicks only,

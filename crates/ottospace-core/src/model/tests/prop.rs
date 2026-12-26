@@ -1211,6 +1211,7 @@ impl Gen<'_> {
             created: self.rng.coin().then(|| self.time()),
             session: self.rng.one_in(4).then(|| self.link()),
             handoff: None,
+            runs: Vec::new(),
             notes: None,
             loads: self.rng.one_in(8),
             said: self.rng.one_in(8).then(|| "done there".into()),
@@ -3602,6 +3603,7 @@ const MAKERS: &[Make] = &[
         };
         Action::AskBarRouted {
             id,
+            given: crate::dispatch::Given { text: g.text(), earlier: 0 },
             answer: match g.rng.below(7) {
                 0 => Err("it took too long".into()),
                 1 => Ok(r#"{"do":"new_task","title":"What is next","text":"what is next?"}"#.into()),
@@ -3628,9 +3630,14 @@ const MAKERS: &[Make] = &[
         Action::AskTaskAnswer { task, send: g.rng.coin() }
     },
     |g| {
-        // Mostly a moved ask's, else a made-up one.
-        let ask = g.m.dispatches.iter().map(|d| d.id).last().filter(|_| g.rng.below(4) > 0);
-        Action::AskPreFold { ask: ask.unwrap_or_else(|| g.rng.below(4) as u64) }
+        // Mostly a task's that has one, else a made-up one.
+        let task = g.m.tasks.list.iter().find(|task| !task.runs.is_empty()).map(|task| task.id);
+        let task = task.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.task());
+        Action::RunFold { task, run: g.rng.below(4) as u32 }
+    },
+    |g| {
+        let ask = g.m.ask_bar.as_ref().map(|bar| bar.id).filter(|_| g.rng.below(4) > 0);
+        Action::AskBarRead { ask: ask.unwrap_or_else(|| g.rng.below(4) as u64) }
     },
     |g| {
         // Mostly a moved ask that snoozed, so its Undo and Redo run.
@@ -3639,8 +3646,8 @@ const MAKERS: &[Make] = &[
         Action::AskUndo { ask, redo: g.rng.below(2) == 0 }
     },
     |g| {
-        let moved = g.m.dispatches.iter().map(|d| d.task).last();
-        Action::AskTaskFiled { ask: moved.unwrap_or_else(|| g.task()), task: g.task() }
+        let filing = g.m.ask_filings.iter().map(|(ask, ..)| *ask).last();
+        Action::AskTaskFiled { ask: filing.unwrap_or_else(|| g.rng.below(4) as u64), task: g.task() }
     },
     |g| {
         // A few made-up projects, a path sometimes twice.
@@ -5004,6 +5011,17 @@ fn check_members(m: &Model) -> Result<(), String> {
 
 fn check(m: &Model) -> Result<(), String> {
     check_members(m)?;
+    // A task's runs are few and in order, each shown once in its conversation.
+    for task in m.tasks.list.iter().filter(|t| !t.runs.is_empty()) {
+        let mut rows = Vec::new();
+        m.dispatch_rows(&Subject::Task(task.id), &Default::default(), &mut rows);
+        let ids: std::collections::BTreeSet<_> = (rows.iter())
+            .filter_map(|row| if let crate::chat_page::Row::Board { id, .. } = row { Some(*id) } else { None })
+            .collect();
+        ensure!(task.runs.len() <= crate::dispatch::RUNS_MOST, "task {} keeps {} runs", task.id, task.runs.len());
+        ensure!(task.runs.is_sorted_by(|a, b| a.n < b.n), "task {}'s runs are out of order", task.id);
+        ensure!(ids.len() == rows.len() && rows.len() >= task.runs.len(), "task {} shows a run twice or not", task.id);
+    }
     // Another theme than the one in use is drawn only while Color Theme… is open.
     if m.theme_previewed() && m.palette.as_ref().is_none_or(|p| p.themes.is_none()) {
         return Err("a theme's preview outlived its list".into());
@@ -11382,6 +11400,7 @@ fn code(sent: &Envelope) -> String {
             _ if matches!(token.as_str(), "Moved" | "Work" | "Back") && text.get(end + 1) == Some(&'{') => {
                 out += &format!("crate::workers::{token}")
             }
+            _ if token == "Given" => out += "crate::dispatch::Given",
             // A worker's id: a tuple struct, never a variant.
             _ if token == "WorkerId" => out += "WorkerId",
             // `mode` is Stay awake's elsewhere.
@@ -12163,7 +12182,7 @@ fn a_moved_asks_answer_of_any_origin_but_a_client_tells() {
     replay(&[
         Action::AskBarSubmit { text: "zoom left".into() }.sent_by(Origin::User),
         Action::AskBarClose.sent_by(Origin::User),
-        Action::AskBarRouted { id: 1, answer: Ok("prose".into()) }.sent_by(Origin::User),
+        Action::AskBarRouted { id: 1, answer: Ok("prose".into()), given: Default::default() }.sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -16205,7 +16224,9 @@ fn seed_840_an_open_onto_an_owned_empty_pane_keeps_its_folder() {
 fn asks_message_and_snooze_reach_the_task_shown() {
     let mut run = Run::default();
     let said = |run: &Run| run.m.ask_bar().and_then(|bar| bar.said.clone());
-    let routed = |id, answer: &str| Action::AskBarRouted { id, answer: Ok(answer.into()) }.sent_by(Origin::System);
+    let routed = |id, answer: &str| {
+        Action::AskBarRouted { id, answer: Ok(answer.into()), given: Default::default() }.sent_by(Origin::System)
+    };
     // Its turn over: a message is sent at once.
     let idle = || {
         let events = vec![Said::TurnFinished { outcome: Outcome::Completed }];
@@ -16392,7 +16413,8 @@ fn seed_791_a_routed_failure_is_told() {
     replay(&[
         Action::AskBarSubmit { text: "tile slack and zoom".into() }.sent_by(Origin::User),
         Action::SayToggle { id: "d".into(), at: 60000 }.sent_by(Origin::User),
-        Action::AskBarRouted { id: 1, answer: Err("it took too long".into()) }.sent_by(Origin::User),
+        Action::AskBarRouted { id: 1, answer: Err("it took too long".into()), given: Default::default() }
+            .sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -16476,8 +16498,12 @@ fn seed_262_a_tick_drops_an_unanswered_proposal_with_its_notice() {
         Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: assign() }
             .sent_by(Origin::User),
         Action::AskBarSubmit { text: "open slack".into() }.sent_by(Origin::User),
-        Action::AskBarRouted { id: 1, answer: Ok("{\"do\":\"message\",\"task\":2,\"text\":\"what is next?\"}".into()) }
-            .sent_by(Origin::User),
+        Action::AskBarRouted {
+            id: 1,
+            answer: Ok("{\"do\":\"message\",\"task\":2,\"text\":\"what is next?\"}".into()),
+            given: Default::default(),
+        }
+        .sent_by(Origin::User),
         Action::Tick { now: u64::MAX }.sent_by(Origin::Socket),
     ])
     .unwrap();

@@ -23,7 +23,7 @@
   const cells = n => { let out = ""; for (; n > 0; n -= 8) out += String.fromCharCode(0x2800 + BITS.slice(0, Math.min(n, 8)).reduce((a, b) => a | b, 0)); return out; };
   const scroll = document.getElementById("scroll"), stream = document.getElementById("stream"), foot = document.getElementById("foot");
   const headBox = document.getElementById("head");
-  const preBox = document.getElementById("pre"), noteBox = document.getElementById("dnote"), asksBox = document.getElementById("asks");
+  const noteBox = document.getElementById("dnote"), asksBox = document.getElementById("asks");
   const slipBox = document.getElementById("slip");
   const SVG = "http://www.w3.org/2000/svg";
   // Each row's element and the JSON it was drawn from, by id.
@@ -400,24 +400,77 @@
     }
   }
 
-  // A board (`board::Board`): its steps, then each speaker's posts, in their colours. Folded as a
-  // group of calls. A long post shows its start until its Show all; `whole`: those shown whole.
+  // A board (`board::Board`): its steps, then each speaker's posts, in their colours, or a line for
+  // each thing that happened. Folded as a group of calls, but one that holds words for Send. A long
+  // post shows its start until its Show all; `whole`: those shown whole.
   const whole = new Set();
   function board(r) {
     const d = el("details", "group board");
     d.open = held.has(String(r.id)) ? held.get(String(r.id)).open : r.open;
     d.dataset.group = r.id;
-    const s = d.appendChild(ctl(el("summary"), "chat-group:" + key + ":" + r.id));
-    s.appendChild(el("span", "chev", "›"));
+    const s = d.appendChild(el("summary", r.held ? "still" : null));
+    if (!r.held) ctl(s, "chat-group:" + key + ":" + r.id);
+    s.appendChild(el("span", "chev", r.held ? "" : "›"));
     const what = s.appendChild(el("span", "what"));
     for (const [text, colour] of r.what) what.appendChild(el("span", null, text)).style.color = colour || "";
-    s.appendChild(el("span", "meta")).appendChild(el("span", null, r.meta + " · " + r.time)).dataset.time = "";
-    const steps = d.appendChild(el("div", "rounds"));
-    for (const step of r.steps) steps.appendChild(el("span", step.state, step.name));
+    s.appendChild(el("span", "meta")).appendChild(el("span", null, r.meta + (r.time ? " · " + r.time : ""))).dataset.time = "";
+    d.appendChild(rounds(r.steps));
+    if (r.lines.length) {
+      const list = d.appendChild(lineList(r.lines, key + ":" + r.id, n => "chat-line:" + key + ":" + r.id + ":" + n));
+      if (r.held) list.appendChild(sendOrDrop((e, act) => dispatchCtl(e, r.held.ask, act), "nothing is sent until you press Send"));
+      return d;
+    }
     const posts = d.appendChild(el("div", "posts"));
     r.posts.forEach((p, i) => posts.appendChild(boardPost(r, p, i)));
     if (r.note) posts.appendChild(el("div", "note", r.note));
     return d;
+  }
+  function rounds(list) {
+    const steps = el("div", "rounds");
+    for (const step of list) steps.appendChild(el("span", step.state, step.name));
+    return steps;
+  }
+  // What happened (`board::Line`), in order: a click opens a line to its exact text. Every word is
+  // text, never markup: a model's or another person's. `lineOpen`: those open, by name.
+  const lineOpen = new Set();
+  function lineList(lines, name, control) {
+    const list = el("div", "posts lines");
+    lines.forEach((l, n) => list.appendChild(line(l, name + ":" + n, control(n))));
+    return list;
+  }
+  function line(l, name, control) {
+    const opens = l.facts.length || l.body != null || l.left != null;
+    const d = el("details", "line " + l.look + (opens ? "" : " flat"));
+    d.open = !!opens && lineOpen.has(name);
+    d.dataset.line = name;
+    const s = d.appendChild(ctl(el("summary"), control));
+    s.appendChild(icon(l.icon, "ic"));
+    const text = s.appendChild(el("span", "lt", l.text));
+    if (l.quiet) { text.appendChild(document.createTextNode(" ")); text.appendChild(el("span", "q", l.quiet)); }
+    s.appendChild(el("span", "d", l.time));
+    if (l.facts.length) {
+      const facts = d.appendChild(el("div", "facts"));
+      for (const [k, v] of l.facts) { facts.appendChild(el("span", "k", k)); facts.appendChild(el("span", null, v)); }
+    }
+    if (l.body != null) d.appendChild(el("pre", null, l.body));
+    if (l.left != null) d.appendChild(el("div", "left", l.left));
+    return d;
+  }
+  // A click on a line's head: its <details> opens after this, and is so when drawn again. False: none's.
+  function lineClick(e) {
+    const s = e.target.closest(".line > summary");
+    if (!s) return false;
+    const d = s.parentElement;
+    if (d.classList.contains("flat")) e.preventDefault();
+    else if (d.open) lineOpen.delete(d.dataset.line); else lineOpen.add(d.dataset.line);
+    return true;
+  }
+  function sendOrDrop(control, hint) {
+    const acts = el("div", "c8-acts");
+    acts.appendChild(control(el("button", "c8-btn prim", "Send"), "send"));
+    acts.appendChild(control(el("button", "c8-btn deny", "Drop"), "drop"));
+    acts.appendChild(el("span", "hint", hint));
+    return acts;
   }
   function boardPost(r, p, i) {
     const d = el("div", "amsg post" + (p.n == null ? " pend" : ""));
@@ -458,72 +511,13 @@
     return el("div");
   }
 
-  // ---- A dispatcher's ask (`dispatched`, `note`): first in the scroll, or one line under it ----
+  // ---- A dispatcher's ask: its Send, Drop and Undo; one that only arranged is a line under the rows (`note`) ----
 
-  const TRUST = { look: "Look", arrange: "Arrange", send: "Send", held: "Held" };
-  // The ask whose outcome was last drawn, by id: its seal plays once, as it lands.
+  // The answers whose mark was drawn: it plays once, as it lands.
   const sealed = new Set();
   const dispatchCtl = (e, d, act) => { e.dataset.dispatch = act; e.dataset.dask = d; return ctl(e, "chat-dispatch:" + key + ":" + act); };
-  function dispatchLine(d, l) {
-    const r = el("div", "call answer" + (l.state === "gone" ? " gone" : ""));
-    r.appendChild(el("span", "dm " + ({ held: "hold", ok: "ok" }[l.state] || "gone"), "⠿"));
-    r.appendChild(icon(l.icon, "ic"));
-    const desc = el("div", "desc");
-    desc.appendChild(el("span", "words", l.words));
-    const code = el("code");
-    if (l.trust) code.appendChild(el("span", "c8-v trust " + l.trust, TRUST[l.trust]));
-    code.appendChild(document.createTextNode(l.code));
-    desc.appendChild(code);
-    if (l.state === "held" && d.held != null) desc.appendChild(el("div", "c8-req", d.held));
-    r.appendChild(desc);
-    r.appendChild(el("span", "dur"));
-    return r;
-  }
-  function dispatchEl(d) {
-    const held = d.held != null;
-    const box = el("div", "brief pre" + (d.open ? " open" : ""));
-    const r = el("div", "brief-row" + (held ? " still" : ""));
-    if (!held) dispatchCtl(r, d.id, "fold");
-    r.appendChild(el("span", "led " + (held ? "warn" : d.state === "done" ? "" : "idle")));
-    r.appendChild(el("span", "lbl", "Dispatcher"));
-    const txt = el("span", "txt");
-    if (d.open) { txt.appendChild(el("b", null, d.status)); if (d.time) txt.appendChild(el("i", null, " · " + d.time)); }
-    else { txt.appendChild(el("b", null, d.fold[0])); txt.appendChild(el("i", null, (d.fold[1] ? " · " + d.fold[1] : "") + " · ")); txt.appendChild(document.createTextNode(d.fold[2])); }
-    r.appendChild(txt);
-    r.appendChild(el("span", "chev", held ? "" : d.open ? "▾" : "▸"));
-    box.appendChild(r);
-    if (!d.open) return box;
-    const lines = el("div", "c8-says slip-lines");
-    const field = (k, v) => { lines.appendChild(el("span", "k", k)); lines.appendChild(v); };
-    field("Heard", el("span", "v heard", d.heard));
-    const group = list => { const v = el("span", "v"); for (const l of list) v.appendChild(dispatchLine(d, l)); return v; };
-    if (d.here) field("Done here", group([d.here]));
-    if (d.looks.length) field("Looked up", group(d.looks));
-    if (d.wills.length) field("Will do", group(d.wills));
-    if (d.outcome != null) {
-      const v = el("span", "v");
-      const no = d.state !== "done";
-      // The one reward: on an outcome that did something, the first time it is drawn.
-      const fresh = !no && !sealed.has(d.id) && !reduced();
-      sealed.add(d.id);
-      v.appendChild(el("span", "seal" + (no ? " no" : "") + (fresh ? " in" : ""), no ? "×" : "✓"));
-      v.appendChild(document.createTextNode(d.outcome));
-      field("Outcome", v);
-    } else if (held) sealed.delete(d.id);
-    box.appendChild(lines);
-    if (held) {
-      const acts = el("div", "c8-acts");
-      acts.appendChild(dispatchCtl(el("button", "c8-btn prim", "Send"), d.id, "send"));
-      acts.appendChild(dispatchCtl(el("button", "c8-btn deny", "Drop"), d.id, "drop"));
-      acts.appendChild(el("span", "hint", "the dispatcher's words: nothing is sent until you do"));
-      box.appendChild(acts);
-    }
-    return box;
-  }
   function drawPre(p) {
-    preBox.textContent = "";
     noteBox.textContent = "";
-    if (p && p.dispatched) preBox.appendChild(dispatchEl(p.dispatched));
     if (p && p.note) {
       const n = el("div", "rule said");
       const s = el("span");
@@ -534,14 +528,14 @@
       noteBox.appendChild(n);
     }
   }
-  for (const box of [preBox, noteBox]) box.addEventListener("mousedown", e => {
+  for (const box of [stream, noteBox]) box.addEventListener("mousedown", e => {
     const t = e.button === 0 && e.target.closest("[data-dispatch]");
     if (!t) return;
     e.preventDefault();
     post({ t: "dispatch", id: +t.dataset.dask, do: t.dataset.dispatch });
   });
 
-  // ---- Ask's card (`ask`, `Model::ask_slip`): the slip alone, its lines the preamble's ----
+  // ---- Ask's card (`ask`, `Model::ask_slip`): the slip alone, its steps and lines a board's ----
 
   // Its box (`ask-slip`, the panel's size), each line drawn, and its controls, for the app and tests.
   const slipPart = (e, name) => ctl(e, name ? "ask-slip:" + name : "ask-slip");
@@ -569,11 +563,11 @@
       slipBox.appendChild(pill);
       return;
     }
-    const held = s.held != null, listening = s.step === "listening";
+    const held = s.held, listening = s.step === "listening";
     const card = slipPart(el("div", "c8-card slip" + (held ? " wait" : "")));
     const head = el("div", "c8-head");
     head.appendChild(el("span", "dmark" + (listening ? " rec" : ""), listening ? "●" : "↳"));
-    head.appendChild(el("span", "c8-what", "Dispatcher"));
+    head.appendChild(el("span", "c8-what", s.what));
     head.appendChild(el("span", "c8-tool", a.loading ? s.status + " · loading " + a.loading : s.status));
     const more = el("span", "c8-more");
     if (listening && a.meter != null) { more.appendChild(slipMeter(a)); if (a.clock) more.appendChild(document.createTextNode(a.clock)); }
@@ -581,40 +575,16 @@
     more.appendChild(close());
     head.appendChild(more);
     card.appendChild(head);
-    const lines = el("div", "c8-says slip-lines");
-    const field = (k, v, name) => { lines.appendChild(el("span", "k", k)); lines.appendChild(slipPart(v, name)); };
-    if (s.heard || s.guess || listening) {
-      const v = el("span", "v heard", s.heard);
-      if (s.guess) v.appendChild(el("i", null, (s.heard ? " " : "") + s.guess));
-      field("Heard", v, "heard");
-    }
-    const group = list => { const v = el("span", "v"); for (const l of list) v.appendChild(dispatchLine(s, l)); return v; };
-    if (s.here) field("Done here", group([s.here]), "here");
-    if (s.wills.length) field("Will do", group(s.wills), "will");
-    if (held) slipPart(lines.querySelector(".c8-req") || el("i"), "held");
-    if (s.outcome != null) {
-      const v = el("span", "v");
-      // The one reward: an outcome that did something, the first time it is drawn. Not done: ×; a
-      // filing on its way or an answer: none.
-      const no = s.step === "failed";
-      if (no || s.step === "done") {
-        const fresh = !no && !sealed.has("a" + s.id) && !reduced();
-        if (!no) sealed.add("a" + s.id);
-        v.appendChild(slipPart(el("span", "seal" + (no ? " no" : "") + (fresh ? " in" : ""), no ? "×" : "✓"), "seal"));
-      }
-      v.appendChild(el("span", "said", s.outcome));
-      field("Outcome", v, "outcome");
-    }
-    if (lines.children.length) card.appendChild(lines);
+    if (s.steps.length) card.appendChild(rounds(s.steps));
     // Its newest words in view while it listens (the line scrolls past its cap).
-    const heard = listening && lines.querySelector(".heard");
-    if (held) {
-      const acts = el("div", "c8-acts");
-      acts.appendChild(slipCtl(el("button", "c8-btn prim", "Send"), s, "send"));
-      acts.appendChild(slipCtl(el("button", "c8-btn deny", "Drop"), s, "drop"));
-      acts.appendChild(el("span", "hint", a.keys || "the dispatcher's words: nothing is sent until you do"));
-      card.appendChild(acts);
-    } else if (a.keys) {
+    let heard = null;
+    if (listening) {
+      heard = card.appendChild(slipPart(el("div", "heard", s.heard), "heard"));
+      if (s.guess) heard.appendChild(el("i", null, (s.heard ? " " : "") + s.guess));
+    }
+    if (s.lines.length) card.appendChild(lineList(s.lines, "ask:" + s.id, n => "ask-slip:line:" + n)).dataset.ask = s.id;
+    if (held) card.appendChild(sendOrDrop((e, act) => slipCtl(e, s, act), a.keys || "nothing is sent until you press Send"));
+    else if (a.keys) {
       const f = el("div", "c8-foot");
       f.appendChild(el("span", "hint", a.keys));
       card.appendChild(f);
@@ -627,6 +597,16 @@
     if (!t) return;
     e.preventDefault();
     post({ t: "slip", id: +t.dataset.sask, do: t.dataset.slip });
+  });
+
+  // A line opened to read, one at a time (the card is small): the app keeps the card meanwhile.
+  slipBox.addEventListener("click", e => {
+    if (!lineClick(e)) return;
+    const d = e.target.closest(".line"), list = d.parentElement;
+    if (d.classList.contains("flat")) return;
+    for (const other of list.children) if (other !== d && other.open) { other.open = false; lineOpen.delete(other.dataset.line); }
+    post({ t: "slip", id: +list.dataset.ask, do: "read" });
+    requestAnimationFrame(report);
   });
 
   // ---- Cards (mockup §8) ----
@@ -1965,7 +1945,7 @@
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
     const anew = patch.reset || patch.key !== key;
-    if (anew) { rows.clear(); stream.textContent = ""; preBox.textContent = ""; slipBox.textContent = ""; noteBox.textContent = ""; asksBox.textContent = ""; workingEl = null; droppedEl = null; saidEl = null; card = null; ask = null; menu = null; placed = ""; }
+    if (anew) { rows.clear(); stream.textContent = ""; slipBox.textContent = ""; noteBox.textContent = ""; asksBox.textContent = ""; workingEl = null; droppedEl = null; saidEl = null; card = null; ask = null; menu = null; placed = ""; }
     // The app read these clicks: its rows say how the groups are now.
     for (const [id, h] of held) if (h.n <= (patch.clicks || 0) || patch.key !== key) held.delete(id);
     key = patch.key;
@@ -2124,7 +2104,7 @@
       placeTip();
       const clip = scroll.getBoundingClientRect();
       // In the page's order: the head's, the stream's near the view, the dock's, Jump to latest.
-      const all = [...slipBox.querySelectorAll("[data-control]"), ...headBox.querySelectorAll("[data-control]"), ...preBox.querySelectorAll("[data-control]"), ...streamControls(clip), ...noteBox.querySelectorAll("[data-control]"), ...(asksBox.firstChild ? [asksBox, ...asksBox.querySelectorAll("[data-control]")] : []), ...foot.querySelectorAll("[data-control]"), latestEl];
+      const all = [...slipBox.querySelectorAll("[data-control]"), ...headBox.querySelectorAll("[data-control]"), ...streamControls(clip), ...noteBox.querySelectorAll("[data-control]"), ...(asksBox.firstChild ? [asksBox, ...asksBox.querySelectorAll("[data-control]")] : []), ...foot.querySelectorAll("[data-control]"), latestEl];
       for (const e of all) {
         // A closed group's calls are laid out, not drawn; one opened before the app read the click
         // is not on show to it yet.
@@ -2180,8 +2160,16 @@
     }
     const path = e.target.closest("[data-diffpath]");
     if (path) { post({ t: "diff_path", id: +path.dataset.call, file: +path.dataset.diffpath, cmd: e.metaKey }); return; }
+    // A block's line opens in place: nothing the app holds, and the view stays where it is.
+    if (lineClick(e)) {
+      stick(false);
+      requestAnimationFrame(() => { stick(atFoot()); latest(); report(); });
+      return;
+    }
     const head = e.target.closest("summary");
     if (head) {
+      // One that holds words for Send never folds.
+      if (head.classList.contains("still")) { e.preventDefault(); return; }
       const g = head.parentElement;
       // Its <details> opens or closes after this handler: held so until the app reads the click.
       held.set(g.dataset.group, { open: !g.open, n: ++clicks });
@@ -2198,6 +2186,12 @@
       post({ t: "row", id: +r.dataset.row });
     }
   });
+
+  // A line's sneak label, as its click.
+  window.chatLine = name => {
+    const at = [...stream.querySelectorAll(".line > summary")].find(s => s.dataset.control === "chat-line:" + name);
+    if (at) at.click();
+  };
 
   // The dock's presses: each control acts on the press, as the native ones, and the field keeps
   // the keyboard; a press in the text places the caret there (the app's draft), a drag selects.

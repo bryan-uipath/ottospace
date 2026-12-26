@@ -14,6 +14,7 @@ use gpui::{
 use ottospace_core::agents::{self, Command, Start};
 use ottospace_core::model::call_rows::Go;
 use ottospace_core::model::chat::CardId;
+use ottospace_core::model::dispatch_rows::run_of;
 use ottospace_core::model::pickers::{ADD_MENU, MORE_MENU};
 use ottospace_core::model::repo_dots::Activity;
 use ottospace_core::model::start_picks::StartPick;
@@ -542,9 +543,19 @@ impl Workspace {
                             self.dispatch(Action::EvidenceOpen { task: row.task, n: row.n }, self.input, window, cx);
                         }
                     }
-                    _ => self.toggle_group(subject, id, cx),
+                    _ => match (run_of(id), task) {
+                        (Some(run), Some(task)) => {
+                            self.dispatch(Action::RunFold { task, run }, self.input, window, cx);
+                        }
+                        _ => self.toggle_group(subject, id, cx),
+                    },
                 }
             }
+            return true;
+        }
+        // A line of a block opens in the page alone, as its click.
+        if kind == "chat-line" {
+            self.web.chat_run(crate::web::ChatHost::Talk, &format!("window.chatLine({})", serde_json::json!(name)));
             return true;
         }
         if kind == "chat-picture" {

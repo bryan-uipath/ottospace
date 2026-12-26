@@ -1,0 +1,78 @@
+# What the dispatcher did, a block above the message it sent, in our light theme (the web bundle:
+# `--bin target/web/ottospace.app/Contents/MacOS/ottospace`): a task it filed (`new`), folded once you
+# left (`folded`); your words sent on (`sent`); its own held for Send (`held`), sent (`sent_its`) or
+# dropped (`dropped`); a snooze's one line (`snoozed`); one agent handing over to another (`handover`).
+# Each ask is put away while it waits: a build before the block kept only those. No step names a
+# control of the block's own but Send and Drop, so both builds run it.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_SAY":"{ROOT}/router.sh"}}
+{"write":"home/settings.json","first":true,"text":"{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"restore_layout\": false, \"theme\": \"ottospace light\", \"features\": {\"themes\": true}}"}
+{"write":"home/tasks/1.json","first":true,"text":"{\"id\": 1, \"title\": \"move the made-up return path to the session\", \"state\": \"captured\", \"priority\": 3, \"repo\": \"{ROOT}/repos/app\", \"handoff\": {\"at\": 1797695292918, \"runner\": \"claude\", \"replaced\": 0, \"summary\": \"The return path is in the session; the redirect test passes.\", \"decisions\": [\"The session, not the URL: shorter links\"], \"open\": [\"A test for a user with no session\"], \"verify\": [\"cargo test -p app login\"], \"files\": [\"src/login.rs\"]}}"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"ask_bar","text":"fix the made-up login redirect in app, it drops the return path"}
+{"until":"ask_bar.waiting","is":true}
+{"settle":400}
+{"click":{"rect":"ask_rects.close"}}
+{"until":"state.tasks.list.2.title"}
+{"settle":400}
+{"section":"tasks"}
+{"click":"task:3","at":[0.3,0.3]}
+{"settle":700}
+{"click":"talk:talk-start"}
+{"until":"drawer.page.rows.says","is":2}
+{"until":"drawer.page.ready","is":true}
+{"settle":1200}
+{"shot":"new"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"settle":700}
+{"section":"tasks"}
+{"click":"task:3","at":[0.3,0.3]}
+{"settle":700}
+{"settle":1200}
+{"shot":"folded"}
+{"cmd":"ask_bar","text":"use the session for the path, not the URL"}
+{"until":"ask_bar.waiting","is":true}
+{"settle":400}
+{"click":{"rect":"ask_rects.close"}}
+{"until":"drawer.page.rows.says","is":3}
+{"settle":1200}
+{"shot":"sent"}
+{"cmd":"ask_bar","text":"tell it to keep the return path"}
+{"until":"ask_bar.waiting","is":true}
+{"settle":400}
+{"click":{"rect":"ask_rects.close"}}
+{"until":"state.tasks.list.4.state","is":"needs_you"}
+{"settle":1200}
+{"shot":"held"}
+{"click":"chat-dispatch:3:send"}
+{"until":"drawer.page.rows.says","is":4}
+{"settle":1200}
+{"shot":"sent_its"}
+{"cmd":"ask_bar","text":"ask it to stop"}
+{"until":"ask_bar.waiting","is":true}
+{"settle":400}
+{"click":{"rect":"ask_rects.close"}}
+{"until":"state.tasks.list.5.state","is":"needs_you"}
+{"settle":600}
+{"click":"chat-dispatch:3:drop"}
+{"settle":1200}
+{"shot":"dropped"}
+{"cmd":"ask_bar","text":"snooze this for an hour"}
+{"until":"ask_bar.waiting","is":true}
+{"settle":400}
+{"click":{"rect":"ask_rects.close"}}
+{"until":"state.tasks.list.6.state","is":"done"}
+{"settle":1200}
+{"shot":"snoozed"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"settle":700}
+{"click":"talk:talk-start"}
+{"settle":2000}
+{"click":"talk:handoff-toggle"}
+{"settle":500}
+{"click":"talk:handoff-continue"}
+{"settle":2500}
+{"click":"talk:handoff-toggle","at":[0.05,0.5]}
+{"settle":1200}
+{"shot":"handover"}

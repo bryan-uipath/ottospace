@@ -158,6 +158,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-core/src/(call|board|model/(calls|call_box|rounds|lanes))\.rs$                 a_native_conversation|done_on_an_idle_task|^a_calls_|a_members_card_|a_click_on_an_ended
 ^crates/ottospace-core/src/model/start_picks\.rs$                           deferred_task|start_failed
 ^crates/ottospace-core/src/handoff\.rs$                                     a_handoff
+^crates/ottospace-core/src/(dispatch|model/dispatch_rows)\.rs$             a_dispatchers_block|asks_card_is|a_handoff|^a_calls_
 ^crates/ottospace-core/src/model/(sending|returning)\.rs$                      machines|a_handoff|paired_worker
 /src/(model/)?memory\.rs$                                                  saves_its_memory
 /src/(.*/)?evidence(\.rs|/)                                                  task_evidence

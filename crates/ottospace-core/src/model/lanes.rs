@@ -255,13 +255,14 @@ impl Model {
             }
             false => format!("{said} {}", if said == 1 { "post" } else { "posts" }),
         };
-        let step = |name: String, state| Step { name, state };
         Some(Board {
             what,
             meta,
             time,
-            steps: vec![step("Apart".into(), apart), step(format!("{mediator} answers"), answer)],
+            steps: vec![Step::new("Apart", apart), Step::new(format!("{mediator} answers"), answer)],
             posts: self.call_posts(call, &mediator),
+            lines: Vec::new(),
+            held: None,
             note: self.call_note(call, &mediator),
         })
     }

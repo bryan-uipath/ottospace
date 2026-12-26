@@ -4956,22 +4956,22 @@ esac
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// In Chromium a moved ask's slip is first in
-/// the page of the task it went on in: the user's own words sent at once, tagged Send, folding on
-/// its row's click; the dispatcher's words held open with Send, which only the user's click sends.
+/// In Chromium what the dispatcher did is a block right above the message it sent: the user's own words
+/// sent at once, a line each opening to its exact text, folding on its head's click; the dispatcher's
+/// words held open at the end with Send, which only the user's click sends. None of it is in the state.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_moved_asks_slip_is_first_in_the_page_of_the_task_it_went_on_in() {
+fn a_dispatchers_block_is_above_the_message_it_sent() {
     use std::os::unix::fs::PermissionsExt;
     let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
     let extra = [];
-    let (root, _record, mut env) = native_setup("ask-slip", &fixtures, &extra);
+    let (root, _record, mut env) = native_setup("ask-block", &fixtures, &extra);
     let router = root.join("router");
     let script = r#"#!/bin/sh
 in=$(cat)
 t=$(printf '%s\n' "$in" | sed -n 's/^looking at: task \([0-9]*\).*/\1/p')
 case "$in" in
-  *'<words>hurry up</words>'*) sleep 2; echo "{\"do\":\"message\",\"task\":$t,\"text\":\"hurry up\"}" ;;
+  *'<words>hurry up</words>'*) sleep 2; echo "{\"do\":\"message\",\"task\":$t,\"text\":\"hurry up\",\"why\":\"Secretwhy.\"}" ;;
   *) sleep 2; echo "{\"do\":\"message\",\"task\":$t,\"text\":\"Rebase onto main.\"}" ;;
 esac
 "#;
@@ -4979,7 +4979,7 @@ esac
     std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
     env.push(("OTTOSPACE_SAY".into(), router.to_str().unwrap().into()));
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let otto = Otto::launch_with("ask-slip", &env);
+    let otto = Otto::launch_with("ask-block", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks"}));
@@ -4997,38 +4997,56 @@ esac
         o.user_click(at(close, 0.5, 0.5));
     };
     moved(&otto, "hurry up");
-    let slip =
-        otto.wait_for("the slip, done", |o| Some(page(o)["dispatched"].clone()).filter(|d| d["state"] == "done"));
-    assert_eq!((&slip["open"], &slip["outcome"], &slip["held"]), (&json!(true), &json!(true), &json!(false)), "{slip}");
-    assert_eq!(slip["lines"], json!([{"trust": "send", "state": "ok"}]), "{slip}");
-    // Its row folds it, the user's click alone; first in the scroll, which stays at its foot.
-    let mid = at(rect(&otto.drawn()["drawer"]["body"]), 0.5, 0.5);
-    otto.call(json!({"cmd": "mouse", "action": "wheel", "x": mid[0], "y": mid[1], "dy": 3000., "precise": true, "as": "user"}));
-    let fold = otto.wait_for("its row drawn", |o| o.control_opt("chat-dispatch:1:fold"));
+    let blocks = |o: &Otto| page(o)["dispatched"].as_array().cloned().unwrap_or_default();
+    let sent = otto.wait_for("sent and answered", |o| {
+        let ended = page(o)["rows"]["says"] == 2 && blocks(o).len() == 1;
+        ended.then(|| blocks(o)[0].clone())
+    });
+    // Over it: the first message and its answer. Under it: the message it sent, and the answer.
+    assert_eq!((&sent["at"], &sent["open"], &sent["held"]), (&json!(2), &json!(true), &json!(false)), "{sent}");
+    assert_eq!((&sent["steps"], &sent["lines"]), (&json!(["done", "done", "done"]), &json!(3)), "{sent}");
+    let shown = page(&otto)["rows"].clone();
+    assert_eq!(shown["says"], 2, "{shown}");
+    // Neither its reason nor what it was given is in the state.
+    let state = otto.call(json!({"cmd": "state"})).to_string();
+    assert!(!state.contains("Secretwhy") && !state.contains("<words>"));
+    // A line opens in place: the next goes down.
+    let id = sent["id"].clone();
+    let line = |o: &Otto, n: u8| o.control_opt(&format!("chat-line:1:{id}:{n}"));
+    let first = otto.wait_for("its first line drawn", |o| line(o, 0));
+    let next = line(&otto, 1).expect("its second line");
+    otto.user_click(at(first, 0.5, 0.5));
+    otto.wait_for("its text under it", |o| line(o, 1).is_none_or(|at| at[1] > next[1] + 20.).then_some(()));
+    let first = otto.wait_for("its first line still drawn", |o| line(o, 0));
+    otto.user_click(at(first, 0.5, 0.5));
+    otto.wait_for("closed", |o| line(o, 1).filter(|at| (at[1] - next[1]).abs() < 20.));
+    // Its head folds it, the user's click alone.
+    let name = format!("chat-group:1:{id}");
+    let fold = otto.wait_for("its head drawn", |o| o.control_opt(&name));
     otto.click(at(fold, 0.5, 0.5), 1);
-    assert_eq!(page(&otto)["dispatched"]["open"], true);
+    assert_eq!(blocks(&otto)[0]["open"], true);
     otto.user_click(at(fold, 0.5, 0.5));
-    otto.wait_for("folded", |o| (page(o)["dispatched"]["open"] == false).then_some(()));
-    // The dispatcher's words: held open with Send; a client's click sends nothing.
+    otto.wait_for("folded", |o| (blocks(o)[0]["open"] == false).then_some(()));
+    // The dispatcher's words: held open at the end with Send; a client's click sends nothing.
     moved(&otto, "tell it to rebase");
-    let held = otto.wait_for("held", |o| Some(page(o)["dispatched"].clone()).filter(|d| d["state"] == "held"));
-    assert_eq!(
-        (&held["open"], &held["held"], &held["lines"][0]["trust"]),
-        (&json!(true), &json!(true), &json!("held"))
-    );
+    let held = |o: &Otto| blocks(o).into_iter().find(|block| block["held"] == true);
+    let waits = otto.wait_for("held", held);
+    assert_eq!((&waits["open"], &waits["steps"]), (&json!(true), &json!(["done", "wait", "todo"])), "{waits}");
     let send = otto.wait_for("Send drawn", |o| o.control_opt("chat-dispatch:1:send"));
     otto.click(at(send, 0.5, 0.5), 1);
-    assert_eq!(page(&otto)["dispatched"]["state"], "held");
+    assert!(held(&otto).is_some());
     otto.user_click(at(send, 0.5, 0.5));
-    let sent = otto.wait_for("sent", |o| Some(page(o)["dispatched"].clone()).filter(|d| d["state"] == "done"));
-    assert_eq!((&sent["held"], &sent["lines"][0]["trust"]), (&json!(false), &json!("send")), "{sent}");
+    otto.wait_for("sent, above its own message", |o| {
+        let all = blocks(o);
+        let last = all.last().filter(|last| all.len() == 2 && last["held"] == false)?;
+        (page(o)["rows"]["says"] == 3 && last["at"].as_u64() > Some(4)).then_some(())
+    });
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// In Chromium Ask's card is the page's slip,
-/// the task pane's: ⌘⌘ listens (the words heard), asking is a one-line pill, the dispatcher's words
-/// are held with Send and Drop, which only the user's click sends, and the outcome has the seal.
+/// In Chromium Ask's card is the page's slip: ⌘⌘ listens (the words heard), asking is a one-line pill, the dispatcher's words
+/// are held with Send and Drop, which only the user's click sends; a line opens and the card grows.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn asks_card_is_the_pages_slip_at_each_step() {
@@ -5067,7 +5085,7 @@ fn asks_card_is_the_pages_slip_at_each_step() {
     assert!(rect(&pill["box"])[2] < rect(&listening["box"])[2], "{pill} {listening}");
     // Held: the dispatcher's words, Will do, Send and Drop; a client's click sends nothing.
     let held = at_step(&otto, "held");
-    for part in ["heard", "will", "held", "send", "drop"] {
+    for part in ["line:0", "line:1", "line:2", "send", "drop"] {
         assert!(held[part].is_array(), "{part}: {held}");
     }
     // Armed (`ARM_MS`, the core's clock): a click before it sends nothing, as ↵.
@@ -5078,7 +5096,13 @@ fn asks_card_is_the_pages_slip_at_each_step() {
     assert_eq!(slip(&otto)["step"], "held");
     otto.user_click(at(rect(&held["send"]), 0.5, 0.5));
     let done = at_step(&otto, "done");
-    assert!(done["seal"].is_array() && done["send"].is_null(), "{done}");
+    assert!(done["line:2"].is_array() && done["send"].is_null(), "{done}");
+    // A line opened: its text on the card, which waits to be read.
+    otto.user_click(at(rect(&done["line:1"]), 0.5, 0.5));
+    otto.wait_for("a taller card", |o| {
+        let s = slip(o);
+        (s["box"].is_array() && rect(&s["box"])[3] > rect(&done["box"])[3] + 20.).then_some(())
+    });
     let said = otto.call(json!({"cmd": "state"}))["ask_bar"]["said"].clone();
     assert!(said.as_str().is_some_and(|said| said.starts_with("Sent to")), "{said}");
     drop(otto);
