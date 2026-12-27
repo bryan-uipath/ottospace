@@ -106,6 +106,11 @@ impl Model {
         let to = self.addressed(&Subject::Task(host));
         let held = self.carded.is_some_and(|(_, id)| to == Subject::Task(id));
         self.carded = to.task().filter(|_| self.cards_wait(&to) || (held && self.typing_to(&to))).map(|id| (host, id));
+        // The composer is another's now: one that ended takes no keys.
+        let takes = self.talk_writable(&Subject::Task(host));
+        if let Some(talk) = self.talk.as_mut() {
+            talk.keys &= takes;
+        }
     }
 
     /// The open drawer's conversation: its picked tab's.

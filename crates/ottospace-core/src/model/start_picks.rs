@@ -106,7 +106,9 @@ impl Model {
             {
                 let new = task.new_worktree().is_some();
                 let row = |name: &str, to| StartRow { name: name.into(), on: new == to, set: Set::Worktree(to) };
-                vec![row("this checkout", false), row("new worktree", true)]
+                let on = task.new_worktree().and_then(|fresh| fresh.branch.as_ref());
+                let made = on.map_or("new worktree".into(), |branch| format!("worktree on {branch}"));
+                vec![row("this checkout", false), row(&made, true)]
             }
             StartPick::Worktree => Vec::new(),
         }
@@ -179,7 +181,11 @@ impl Model {
                     self.default_follows(id, &at, path.clone());
                 }
                 // A new worktree stays one, of the repository picked.
-                let next = was.zip(path.clone()).map(|(fresh, repo)| Fresh { repo, ..fresh });
+                let next = was.zip(path.clone()).map(|(fresh, repo)| {
+                    // A branch is its repository's.
+                    let branch = fresh.branch.filter(|_| fresh.repo == repo);
+                    Fresh { repo, seed: fresh.seed, branch }
+                });
                 if let Some(task) = self.tasks.get_mut(id) {
                     (task.repo, task.folder, task.alias) = (path, None, None);
                 }
@@ -188,7 +194,7 @@ impl Model {
             Set::Worktree(new) => {
                 let repo = self.tasks.get(id).and_then(|task| self.start_repo(task)).map(String::from);
                 let seed = self.now;
-                self.set_fresh(id, repo.filter(|_| new).map(|repo| Fresh { repo, seed }));
+                self.set_fresh(id, repo.filter(|_| new).map(|repo| Fresh { repo, seed, branch: None }));
             }
         }
         self.later_rearm(id, was, effects);
@@ -230,7 +236,7 @@ impl Model {
 
     /// Task `id` cannot start now: the new worktree chosen for it cannot be made.
     pub(super) fn worktree_stuck(&self, id: TaskId) -> bool {
-        self.chosen(id).is_some_and(|fresh| !self.fresh_ok(fresh))
+        self.chosen(id).is_some_and(|fresh| self.worktree_of(fresh).is_none())
     }
 
     /// The user's start of task `id` with a new worktree chosen: git makes it first, in the
@@ -243,7 +249,12 @@ impl Model {
             return false;
         }
         let Some(new) = self.worktree_of(&fresh) else {
-            effects.push(Effect::Notice { text: NO_WORKTREE.into() });
+            let out = fresh.branch.filter(|branch| self.checked_out(&fresh.repo, branch));
+            let text = match out {
+                Some(branch) => format!("Not started: {branch} has a checkout now"),
+                None => NO_WORKTREE.into(),
+            };
+            effects.push(Effect::Notice { text });
             return true;
         };
         // Its time goes with the start; its choice stays until the worktree is made.

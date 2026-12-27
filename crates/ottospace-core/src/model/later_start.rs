@@ -204,8 +204,7 @@ impl Model {
                 continue;
             };
             // A fresh worktree it cannot have now: missed, never dropped unsaid.
-            if task.later.as_ref().and_then(|later| later.worktree.as_ref()).is_some_and(|fresh| !self.fresh_ok(fresh))
-            {
+            if self.later_stuck(task) {
                 due.push((task.id, Due::Missed(None)));
                 continue;
             }
@@ -215,6 +214,12 @@ impl Model {
             }
         }
         due
+    }
+
+    /// The new worktree `task` was filed with cannot be made now.
+    fn later_stuck(&self, task: &Task) -> bool {
+        let fresh = task.later.as_ref().and_then(|later| later.worktree.as_ref());
+        fresh.is_some_and(|fresh| self.worktree_of(fresh).is_none())
     }
 
     /// A task's time has come and something happens: `later_fires` would change the model.
@@ -259,13 +264,17 @@ impl Model {
         effects.push(self.save_later());
         for (id, due) in due {
             let Some(was) = self.tasks.get(id).cloned() else { continue };
+            // Asked again: one started just now may be on the same branch.
+            let stuck = self.later_stuck(&was);
             let Some(task) = self.tasks.get_mut(id) else { continue };
             let Some(later) = task.later.as_mut() else { continue };
             let runner = match due {
-                Due::Start(runner) => runner,
-                Due::Missed(what) => {
+                Due::Start(runner) if !stuck => runner,
+                due => {
                     later.missed = true;
-                    unsaid.extend(what.map(|what| unstarted(&task.title, &what)));
+                    if let Due::Missed(Some(what)) = due {
+                        unsaid.push(unstarted(&task.title, &what));
+                    }
                     continue;
                 }
             };
@@ -450,7 +459,7 @@ mod tests {
     fn a_task_whose_worktree_failed_has_its_city_at_its_first_open() {
         let mut m = city_beside();
         let id = filed(&mut m, "in a fresh tree", 5_000, false);
-        let fresh = crate::later::Fresh { repo: "/r/app".into(), seed: 1 };
+        let fresh = crate::later::Fresh { repo: "/r/app".into(), seed: 1, branch: None };
         let task = m.tasks.list.iter_mut().find(|t| t.id == id).unwrap();
         task.later = Some(Later::start_at(5_000, Some(fresh)));
         let task = task.clone();
@@ -474,7 +483,7 @@ mod tests {
     fn a_workspace_opened_before_a_failed_worktree_keeps_its_city_due() {
         let mut m = city_beside();
         let id = filed(&mut m, "in a fresh tree", 5_000, false);
-        let fresh = crate::later::Fresh { repo: "/r/app".into(), seed: 1 };
+        let fresh = crate::later::Fresh { repo: "/r/app".into(), seed: 1, branch: None };
         let task = m.tasks.list.iter_mut().find(|t| t.id == id).unwrap();
         task.later = Some(Later::start_at(5_000, Some(fresh)));
         let task = task.clone();
@@ -736,7 +745,7 @@ mod tests {
         m.assign(id, crate::tasks::Assign { agent: Some("bob".into()), ..Default::default() });
         m.tasks.get_mut(id).unwrap().repo = Some("/r/app".into());
         m.by_user = true;
-        let fresh = crate::later::Fresh { repo: "/r/app".into(), seed: 1 };
+        let fresh = crate::later::Fresh { repo: "/r/app".into(), seed: 1, branch: None };
         m.later_file(id, Later::start_at(5_000, Some(fresh)), &mut Vec::new());
         m.by_user = false;
         let path = asked(&tick(&mut m, 5_000)).remove(0);
@@ -838,7 +847,7 @@ mod tests {
         m.later.read = true;
         agents(&mut m, bob());
         m.by_user = true;
-        let fresh = crate::later::Fresh { repo: "/code/app".into(), seed: 1 };
+        let fresh = crate::later::Fresh { repo: "/code/app".into(), seed: 1, branch: None };
         m.later_file(1, Later::start_at(5_000, Some(fresh)), &mut Vec::new());
         m.by_user = false;
         let host = asked(&tick(&mut m, 5_000)).remove(0);
@@ -856,7 +865,7 @@ mod tests {
         m.later.read = true;
         agents(&mut m, bob());
         m.by_user = true;
-        let fresh = crate::later::Fresh { repo: "/code/app".into(), seed: 1 };
+        let fresh = crate::later::Fresh { repo: "/code/app".into(), seed: 1, branch: None };
         m.later_file(1, Later::start_at(5_000, Some(fresh)), &mut Vec::new());
         m.by_user = false;
         let host = asked(&tick(&mut m, 5_000)).remove(0);
@@ -887,7 +896,7 @@ mod tests {
             m.assign(id, crate::tasks::Assign { agent: Some("alice".into()), ..Default::default() });
             m.tasks.get_mut(id).unwrap().repo = Some("/r/app".into());
             m.by_user = true;
-            let fresh = crate::later::Fresh { repo: "/r/app".into(), seed: 2 };
+            let fresh = crate::later::Fresh { repo: "/r/app".into(), seed: 2, branch: None };
             m.later_file(id, Later::start_at(6_000, Some(fresh)), &mut Vec::new());
             m.by_user = false;
             (m.later.started, m.later.arms[0].who) = (Vec::new(), None);
@@ -1271,13 +1280,38 @@ mod tests {
         let mut m = Model::default();
         tick(&mut m, 1_000);
         let id = filed(&mut m, "in a fresh tree", 5_000, false);
-        let fresh = crate::later::Fresh { repo: "/r/gone".into(), seed: 1 };
+        let fresh = crate::later::Fresh { repo: "/r/gone".into(), seed: 1, branch: None };
         let task = m.tasks.list.iter_mut().find(|t| t.id == id).unwrap();
         task.later = Some(Later::start_at(5_000, Some(fresh)));
         let task = task.clone();
         m.later_arm(&task);
         tick(&mut m, 5_000);
         assert!(m.tasks.get(id).and_then(|t| t.later.as_ref()).is_some_and(|l| l.missed));
+    }
+
+    /// Two on one branch due at once, each its own runner: the first has it, the second is missed, as is one later.
+    #[test]
+    fn a_branch_another_task_took_is_missed_not_dropped() {
+        let mut m = city_beside();
+        let mut on_branch = |title: &str, agent: &str, at: u64| {
+            let id = filed(&mut m, title, at, false);
+            let fresh = crate::later::Fresh { repo: "/r/app".into(), seed: 1, branch: Some("feat/map".into()) };
+            let task = m.tasks.list.iter_mut().find(|t| t.id == id).unwrap();
+            (task.agent, task.later) = (Some(agent.into()), Some(Later::start_at(at, Some(fresh))));
+            let task = task.clone();
+            m.later_arm(&task);
+            id
+        };
+        let first = on_branch("first", "claude", 5_000);
+        let second = on_branch("second", "codex", 5_000);
+        let third = on_branch("third", "codex", 6_000);
+        let effects = tick(&mut m, 5_000);
+        assert_eq!(effects.iter().filter(|e| matches!(e, Effect::AddWorktree { there: true, .. })).count(), 1);
+        assert!(m.making.iter().any(|making| making.task == first));
+        tick(&mut m, 6_000);
+        for id in [second, third] {
+            assert!(m.tasks.get(id).and_then(|t| t.later.as_ref()).is_some_and(|l| l.missed));
+        }
     }
 
     #[test]
