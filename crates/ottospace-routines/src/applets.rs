@@ -1,13 +1,14 @@
 //! Reads the user's apps: each folder of `<home>/apps` with an `app.json` (`{"name": "Wheel"}`;
 //! with no name there, its page's `<title>`).
-//! Gives the core's `applets::App`. Read-only, no link followed.
+//! A checkout's own are in `IN_REPO`. Gives the core's `applets::App`. Read-only, no link followed.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
-use ottospace_core::applets::{App, HEAD, MAX_APPS, is_id, title};
+use ottospace_core::applets::{About, App, HEAD, IN_REPO, MAX_APPS, is_id, repo_id, title};
 use serde::Deserialize;
 
-use crate::{opened, plain};
+use crate::{itself, opened, plain};
 
 #[derive(Deserialize)]
 struct Manifest {
@@ -24,6 +25,25 @@ pub fn read(dir: &Path) -> Vec<App> {
     ids.into_iter().filter(|id| is_id(id)).filter_map(|id| app(dir, id)).take(MAX_APPS).collect()
 }
 
+/// Every app `checkout` keeps in `IN_REPO`, of the repository `name`, with its folder. No links.
+pub fn read_repo(checkout: &Path, name: &str) -> Vec<(PathBuf, App)> {
+    let own = checkout.join(IN_REPO);
+    if !itself(&own, 2) {
+        return Vec::new();
+    }
+    let of = |mut app: App| {
+        let dir = own.join(&app.id);
+        (app.id, app.about.repo) = (id_in(checkout, &app.id), Some(name.to_string()));
+        (dir, app)
+    };
+    read(&own).into_iter().map(of).collect()
+}
+
+/// The id of the app in `folder` of `checkout`'s own.
+pub fn id_in(checkout: &Path, folder: &str) -> String {
+    repo_id(folder, &crate::hash(&checkout.join(IN_REPO).join(folder).to_string_lossy()))
+}
+
 fn app(dir: &Path, id: String) -> Option<App> {
     let folder = dir.join(&id);
     let manifest = folder.join("app.json");
@@ -31,13 +51,19 @@ fn app(dir: &Path, id: String) -> Option<App> {
     let read = plain(&manifest)
         .and_then(|text| serde_json::from_str::<Manifest>(&text).map_err(|e| e.to_string()))
         .map_err(|why| format!("app.json: {why}"));
-    let page = folder.join("index.html").symlink_metadata().is_ok_and(|meta| meta.is_file());
+    let page = folder.join("index.html").symlink_metadata().ok().filter(|meta| meta.is_file());
+    let changed = page.as_ref().and_then(|meta| meta.modified().ok()?.duration_since(UNIX_EPOCH).ok());
+    let about = About {
+        changed: changed.map(|at| at.as_millis() as u64),
+        page: page.as_ref().map_or(0, |meta| meta.len()),
+        ..About::default()
+    };
     let (name, why) = match read {
-        Ok(manifest) => (manifest.name, (!page).then(|| "no index.html".to_string())),
+        Ok(manifest) => (manifest.name, page.is_none().then(|| "no index.html".to_string())),
         Err(why) => (None, Some(why)),
     };
     let name = name.or_else(|| title(&head(&folder.join("index.html"))?)).unwrap_or_else(|| id.clone());
-    Some(App { name, id, why })
+    Some(App { name, id, why, about })
 }
 
 /// The page's first bytes, where `title` looks.
@@ -85,6 +111,31 @@ mod tests {
                 ("wheel", "🎡 Wheel", false)
             ]
         );
+        let about = |id: &str| read.iter().find(|a| a.id == id).map(|a| (a.about.page, a.about.changed.is_some()));
+        assert_eq!((about("wheel"), about("no-page")), (Some((5, true)), Some((0, false))));
         assert!(super::read(&temp.0.join("none")).is_empty());
+    }
+
+    #[test]
+    fn a_checkouts_apps_are_its_own_and_none_is_read_through_a_link() {
+        let temp = temp("applets-repo");
+        let long = "a".repeat(59);
+        for (checkout, folder, name) in
+            [("main", "bench", "Bench"), ("tree", "bench", "Bench two"), ("long", &long, "Long")]
+        {
+            let dir = temp.0.join(checkout).join(IN_REPO).join(folder);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("app.json"), format!(r#"{{"name": "{name}"}}"#)).unwrap();
+            std::fs::write(dir.join("index.html"), "<p>hi").unwrap();
+        }
+        let read = |checkout: &str| read_repo(&temp.0.join(checkout), "canvas").pop().unwrap();
+        let ((_, main), (_, tree), (dir, cut)) = (read("main"), read("tree"), read("long"));
+        assert!(is_id(&cut.id) && dir.ends_with(&long), "a long name is listed: {}", cut.id);
+        assert_eq!((main.name.as_str(), tree.name.as_str()), ("Bench", "Bench two"));
+        assert_eq!(main.about.repo.as_deref(), Some("canvas"));
+        assert!(main.id != tree.id && is_id(&main.id), "{} {}", main.id, tree.id);
+        std::fs::create_dir_all(temp.0.join("linked/.ottospace")).unwrap();
+        link(temp.0.join("main").join(IN_REPO), temp.0.join("linked").join(IN_REPO));
+        assert!(read_repo(&temp.0.join("linked"), "canvas").is_empty());
     }
 }

@@ -40,6 +40,11 @@ pub enum Step {
     Show { path: String },
     /// That pick kept as the workspace changes, or no longer.
     Keep { on: bool },
+    /// A function of the open diff, by name and the line it starts on (from 0): its callers and what it uses
+    /// (`rail_uses`). Again, or none: no longer.
+    Function { of: Option<(String, u32)> },
+    /// Its callers, what it uses, or both.
+    Links { show: super::rail_uses::Show },
 }
 
 /// A line of the files, as drawn.
@@ -94,6 +99,8 @@ pub(super) struct Reading {
     /// The diff that was open of another checkout.
     before: Option<Open>,
     pub(super) places: super::rail_places::Places,
+    pub(super) function: Option<super::rail_uses::Picked>,
+    pub(super) links: super::rail_uses::Show,
 }
 
 impl Default for Reading {
@@ -106,6 +113,8 @@ impl Default for Reading {
             last: Vec::new(),
             before: None,
             places: Default::default(),
+            function: None,
+            links: Default::default(),
         }
     }
 }
@@ -341,6 +350,7 @@ impl Model {
                 reading.before = reading.open.take();
             }
             reading.open = Some(Open { root, path: id.to_string(), view, pinned, seen: None });
+            reading.function = None;
         }
     }
 
@@ -393,6 +403,8 @@ impl Model {
         let Some(root) = self.rail_page().and_then(|_| self.empty_folder(At::Rail)).map(String::from) else { return };
         match step {
             Step::Places { .. } | Step::Show { .. } | Step::Keep { .. } => {}
+            Step::Function { of } => self.rail_pick(of),
+            Step::Links { show } => self.side_rail.reading.links = show,
             Step::City { on } | Step::Tree { on } => {
                 let reading = &mut self.side_rail.reading;
                 let kept = if matches!(step, Step::City { .. }) { &mut reading.city } else { &mut reading.tree };
@@ -463,6 +475,7 @@ impl Model {
                 view.start_move = Some(to);
                 let pinned = pinned.then(|| self.rail_seen(rel));
                 self.side_rail.reading.open = Some(Open { root, path: rel.to_string(), view, pinned, seen: None });
+                self.side_rail.reading.function = None;
             }
         }
     }
@@ -531,6 +544,63 @@ mod tests {
 
     fn read(m: &mut Model, of: Reads, read: Read) -> Vec<Effect> {
         m.update(Action::SideRail(Act::Read { of, read }).sent_by(Origin::System))
+    }
+
+    /// A function picked in the open diff has its arcs, over the whole city too, until another file is opened.
+    #[test]
+    fn a_function_picked_shows_who_calls_it_and_what_it_uses() {
+        use crate::model::rail_uses::{End, Links, Of, Show};
+        let mut m = reading();
+        let pick = |m: &mut Model, name: &str| step(m, Step::Function { of: Some((name.into(), 4)) });
+        pick(&mut m, "go");
+        assert!(m.rail_function().is_none(), "no diff open");
+        open(&mut m, "z.md");
+        pick(&mut m, "go");
+        let (of, change) = m.rail_links_asked().unwrap();
+        assert_eq!((of.path.as_str(), of.name.as_str(), of.line), ("z.md", "go", 4));
+        let end = |path: &str| End { path: path.into(), name: None, line: 0, times: 1, sure: true, test: false };
+        let test = End { test: true, ..end("a/t.rs") };
+        let callers = vec![test, end("crates/a.rs"), end("crates/b.rs")];
+        let links = Links { owner: "Rail".into(), line: 6, callers, uses: vec![end("y.rs")] };
+        let linked = |m: &mut Model, of, change, links| {
+            m.update(Action::SideRail(Act::Linked { of, change, links }).sent_by(Origin::System));
+        };
+        // Another's: not taken. Of a change that moved since: shown, and asked again as what it was found to be.
+        linked(&mut m, Of { name: "other".into(), ..of.clone() }, change, Some(links.clone()));
+        assert!(m.rail_arcs(9).is_empty());
+        linked(&mut m, of, change ^ 1, Some(links.clone()));
+        assert_eq!(m.rail_arcs(9).len(), 2);
+        let (of, _) = m.rail_links_asked().unwrap();
+        assert_eq!((of.owner.as_deref(), of.line), (Some("Rail"), 6));
+        linked(&mut m, of.clone(), change, Some(links.clone()));
+        assert_eq!(m.rail_links_asked(), None);
+        let arcs = |m: &Model| m.rail_arcs(9).into_iter().map(|arc| (arc.path, arc.uses)).collect::<Vec<_>>();
+        let (callers, uses) = (("crates".to_string(), false), ("y.rs".to_string(), true));
+        assert_eq!(arcs(&m), [callers.clone(), uses.clone()]);
+        use crate::model::rail_uses::LinkLine as L;
+        let (head, one) =
+            (|uses, count| L::Head { uses, count }, |uses, path| L::End { uses, end: end(path), touched: false });
+        let callers_listed = [head(false, 2), one(false, "crates/a.rs"), one(false, "crates/b.rs")];
+        let rest = [L::Rest { tests: 1, perhaps: 0 }, head(true, 1), one(true, "y.rs")];
+        assert_eq!(m.rail_link_lines(), [&callers_listed[..], &rest].concat());
+        step(&mut m, Step::Links { show: Show::Callers });
+        assert_eq!(arcs(&m), [callers]);
+        step(&mut m, Step::Links { show: Show::Uses });
+        assert_eq!(arcs(&m), [uses]);
+        // The whole city keeps it; its change moved, it is found again and stays meanwhile.
+        step(&mut m, Step::Expand);
+        assert_eq!((m.rail_page(), arcs(&m).len()), (Some(Page::City), 1));
+        listed(&mut m, vec![file("z.md")]);
+        assert_eq!((m.rail_links_asked().map(|(of, _)| of), arcs(&m).len()), (Some(of.clone()), 1));
+        let change = m.rail_change_id();
+        linked(&mut m, of, change, None);
+        assert_eq!((m.rail_links_asked(), m.rail_function().map(|p| p.missed), arcs(&m).len()), (None, Some(true), 0));
+        // The same again: no longer. Another file: gone too.
+        open(&mut m, "z.md");
+        assert!(m.rail_function().is_none());
+        pick(&mut m, "go");
+        pick(&mut m, "go");
+        assert!(m.rail_function().is_none());
     }
 
     /// A workspace with no checkout keeps the last one's city there, its open file too; a routine's run has its

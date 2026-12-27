@@ -6,12 +6,14 @@
 
 use super::desktop::{self, Region, Window};
 use super::remote::Grants;
-use super::remote_say::{Context, Decision};
+use super::remote_say::{self, Context, Decision};
 use super::{Action, Effect, Model, Origin};
-use crate::compose;
+use crate::ax::truncate;
 use crate::dictation::{Press, Target};
+use crate::dispatch::{self, ANSWER_MOST, Did, Exact, GIVEN_MOST, Given, What};
 use crate::talk::Subject;
 use crate::tasks::{State, TaskId};
+use crate::transcript::clean;
 
 /// Why only the user opens, sends, confirms or closes Ask: its words are the user's.
 pub const USERS_ALONE: &str = "only the user asks";
@@ -42,6 +44,9 @@ pub struct Life {
     /// It then moves to Needs you (a proposal), else it closes.
     pub keeps: bool,
 }
+
+/// How long a receipt shows after one of its lines was opened to read.
+pub const READ_MS: u64 = 120_000;
 
 /// The keys Ask's panel takes now (`Action::AskBarKey`): Esc and ↵ in ottospace; ⌘↵ (`send`)
 /// from any app, never a plain key another app is typing.
@@ -83,10 +88,16 @@ pub struct AskBar {
     pub(crate) shown: Option<u64>,
     /// The ask its proposal or outcome answers (`Asked::id`): the slip's Send and Drop name it.
     pub(crate) id: u64,
-    /// What it carried out, and whose words: the slip's Will do line.
-    pub(crate) decided: Option<(Decision, By)>,
-    /// How long the dispatcher took, in ms.
-    pub(crate) took: Option<u64>,
+    /// What the ask came to, a line each on the card; none for a local match.
+    pub(crate) ask: Option<dispatch::Asked>,
+    /// The agent it goes to, if to one: the card's head.
+    pub(crate) to: Option<String>,
+    /// When it was asked (ms since 1970).
+    pub(crate) at: u64,
+    /// The user opened a line of it: a receipt then shows `READ_MS`, a proposal its time again.
+    pub(crate) read: bool,
+    /// The tasks its question may mean (`Decision::Ask`).
+    pub(crate) choices: Vec<TaskId>,
     /// What it made, once made: the card's Open.
     pub(crate) went: Option<Went>,
     /// What the user looked at as they asked: a pick or a task of its words is of that.
@@ -119,6 +130,16 @@ pub(crate) enum Went {
     Idea(String),
 }
 
+impl Went {
+    /// Where it is: `app · new worktree`.
+    fn place(&self) -> Option<&str> {
+        match self {
+            Went::Idea(_) => Some("in your notes"),
+            Went::Task { detail, .. } => detail.as_deref(),
+        }
+    }
+}
+
 /// A task on its way to be filed for an ask (`Effect::AskFile`), and what becomes of it then.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Route {
@@ -139,8 +160,7 @@ impl AskBar {
 
     /// The dispatcher's answer, question or no: the user may reply to it.
     pub(crate) fn answers(&self) -> bool {
-        let words =
-            matches!(self.decided, Some((Decision::Reply { .. } | Decision::Ask { .. } | Decision::Nothing { .. }, _)));
+        let words = self.ask.as_ref().is_some_and(|ask| matches!(ask.did, Did::Said { .. } | Did::Not { .. }));
         words && self.asked.is_none() && self.proposal.is_none() && self.went.is_none() && self.heard.is_some()
     }
 
@@ -154,12 +174,13 @@ impl AskBar {
         if self.proposal.is_some() {
             return Some(PROPOSAL_MS);
         }
-        let done = self.went.is_some()
-            || matches!(
-                self.decided,
-                Some((Decision::Message { .. } | Decision::NewTask { .. } | Decision::Snooze { .. }, _))
-            );
-        (self.said.is_some() && self.asked.is_none() && (self.here || done)).then_some(RECEIPT_MS)
+        let words = |did: &Did| matches!(did, Did::Said { .. } | Did::Not { .. });
+        let done = self.ask.as_ref().is_some_and(|ask| !words(&ask.did));
+        (self.said.is_some() && self.asked.is_none() && (self.here || done)).then_some(if self.read {
+            READ_MS
+        } else {
+            RECEIPT_MS
+        })
     }
 }
 
@@ -171,6 +192,9 @@ pub(crate) struct Asked {
     pub(crate) context: Context,
     /// When it was sent (`Model::now`): the card counts the seconds since.
     since: u64,
+    voice: bool,
+    /// The last local match done while it waited, ms after it was sent.
+    here: Option<(String, u64)>,
 }
 
 /// What Ask's card shows now (`Model::ask_step`), one step of an ask at a time.
@@ -204,20 +228,14 @@ pub struct Dispatch {
     pub(crate) outcome: Option<String>,
     /// The task it went on in: messaged, snoozed or filed.
     pub(crate) target: Option<TaskId>,
-    /// The task its proposal or decision aimed at, kept when Send is refused: its slip says so.
+    /// The task its proposal or decision aimed at, kept when Send is refused: its block says so.
     pub(crate) to: Option<TaskId>,
     /// The ask's id (`Asked::id`): the page's clicks name it.
     pub(crate) id: u64,
-    /// A local match done while it waited: `Opened Slack`.
-    pub(crate) here: Option<String>,
-    /// What it carried out or dropped, and whose words they were.
-    pub(crate) decided: Option<(Decision, By)>,
+    /// What it came to, once answered.
+    pub(crate) ask: Option<dispatch::Asked>,
     /// The snooze it made, for Undo.
     pub(crate) snoozed: Option<Snoozed>,
-    /// Its preamble opened (`true`) or folded by the user's click; else open until seen ended.
-    pub(crate) fold: Option<bool>,
-    /// Shown ended in the conversation it went on in, which the user then left: it folds.
-    pub(crate) seen: bool,
 }
 
 impl Dispatch {
@@ -234,11 +252,8 @@ impl Dispatch {
             target: None,
             to: None,
             id,
-            here: None,
-            decided: None,
+            ask: None,
             snoozed: None,
-            fold: None,
-            seen: false,
         }
     }
 }
@@ -250,8 +265,6 @@ pub(crate) enum By {
     Yours,
     /// The dispatcher's, on the user's Send.
     Sent,
-    /// The dispatcher's, dropped: nothing done.
-    Dropped,
 }
 
 /// A moved ask's snooze: Undo wakes the task while it is still that snooze; Redo snoozes again.
@@ -266,15 +279,13 @@ pub(crate) struct Snoozed {
 }
 
 /// What a dispatcher's line may do without asking: the core's rule on what it does, never the
-/// model's say. A read is `Look`; a move on screen or in the list, undoable, `Arrange`; words to an
-/// agent or a task filed, `Send`; any of them the dispatcher wrote, until the user sends it, `Held`.
+/// model's say. A move on screen or in the list, undoable, is `Arrange`; words to an agent or a task
+/// filed, `Send`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Trust {
-    Look,
     Arrange,
     Send,
-    Held,
 }
 
 impl Trust {
@@ -412,7 +423,8 @@ impl Model {
             | Action::AskBarKey { .. }
             | Action::AskBarAnswer { .. }
             | Action::AskTaskAnswer { .. }
-            | Action::AskPreFold { .. }
+            | Action::RunFold { .. }
+            | Action::AskBarRead { .. }
             | Action::AskUndo { .. }
             | Action::AskBarOffer { .. }
                 if origin != Origin::User =>
@@ -445,26 +457,41 @@ impl Model {
             }
             Action::AskBarHover { over } => self.ask_bar_hover(over),
             Action::HereLoad { cpu, memory } => self.here_load = (cpu, memory),
-            Action::AskBarSubmit { text } => self.ask_bar_submit(text, effects),
-            Action::AskBarRouted { id, answer } => self.ask_bar_routed(id, answer, effects),
+            Action::AskBarSubmit { text } => self.ask_bar_submit(text, false, effects),
+            Action::AskBarRouted { id, answer, given } => self.ask_bar_routed(id, answer, &given, effects),
             Action::AskBarConfirm => self.ask_bar_confirm(effects),
             Action::AskBarKey { enter, chord } => self.ask_bar_key(enter, chord, effects),
             Action::AskBarAnswer { ask, send } => self.ask_bar_answer(ask, send, effects),
             Action::AskTaskAnswer { task, send } => self.ask_task_answer(task, send, effects),
-            Action::AskPreFold { ask } => {
-                let open = self.dispatches.iter().find(|d| d.id == ask).map(|d| self.pre_open(d));
-                if let (Some(open), Some(d)) = (open, self.dispatches.iter_mut().find(|d| d.id == ask)) {
-                    d.fold = Some(!open);
+            Action::RunFold { task, run } => self.run_fold(task, run),
+            Action::AskBarRead { ask } => {
+                let now = self.now;
+                if let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.id == ask && bar.life_ms().is_some()) {
+                    bar.read = true;
+                    let more = bar.life_ms();
+                    // Under the pointer its time stands still: `left` is what it goes on with.
+                    match bar.over {
+                        true => bar.left = bar.left.max(more),
+                        false => bar.until = bar.until.max(more.map(|ms| now.saturating_add(ms))),
+                    }
                 }
             }
             Action::AskUndo { ask, redo } => self.ask_undo(ask, redo),
             Action::AskBarOffer { ask, offer } => self.ask_bar_offer(ask, offer, effects),
             Action::AskIdeaFiled { ask, text, filed } => self.ask_idea_filed(ask, text, filed, effects),
             Action::AskTaskFiled { ask, task } => {
-                if let Some(at) = self.dispatches.iter().position(|d| d.task == ask && d.target.is_none()) {
+                if let Some(at) = self.ask_filings.iter().position(|(id, ..)| *id == ask) {
+                    let (_, at, mut done) = self.ask_filings.remove(at);
+                    if let Did::Filing { title } = done.did {
+                        done.did = Did::Filed { title };
+                    }
+                    done.done = self.now.saturating_sub(at);
+                    self.run_keep(task, at, Some(0), What::Ask(done));
+                }
+                if let Some(at) = self.dispatches.iter().position(|d| d.id == ask && d.target.is_none()) {
                     self.dispatches[at].target = Some(task);
                     self.dispatches[at].outcome = Some(format!("Filed {}", self.named(&Subject::Task(task))));
-                    self.ask_task_follow(ask, task, effects);
+                    self.ask_task_follow(self.dispatches[at].task, task, effects);
                 }
             }
             _ => {}
@@ -480,13 +507,12 @@ impl Model {
         let proposal = self.ask_bar.as_mut().and_then(|bar| bar.proposal.take());
         if let Some(decision) = proposal {
             // Checked again: the model may have moved since it was proposed.
-            let bar = self.ask_bar.take().unwrap_or_default();
-            let words = bar.context.whole(bar.heard.as_deref().unwrap_or_default());
+            let Some(AskBar { heard, id, at, to, context, ask: Some(ask), .. }) = self.ask_bar.take() else { return };
+            let words = context.whole(heard.as_deref().unwrap_or_default());
             let checked = self.balanced(self.remote_say_check(decision, USER), &words);
-            let decided = Some((checked.clone(), By::Sent));
-            let (heard, id, took, context) = (bar.heard, bar.id, bar.took, bar.context);
-            let said = self.ask_bar_carry(checked, id, None, effects);
-            self.ask_bar = Some(AskBar { said: Some(said), heard, id, decided, took, context, ..AskBar::default() });
+            let (said, ask) = self.ask_bar_carry(checked, (id, at, ask), By::Sent, effects);
+            let (said, ask) = (Some(said), Some(ask));
+            self.ask_bar = Some(AskBar { said, heard, id, at, to, context, ask, ..AskBar::default() });
         }
     }
 
@@ -598,14 +624,16 @@ impl Model {
                 let words = bar.context.whole(bar.heard.as_deref().unwrap_or_default());
                 let decision = self.remote_say_check(super::remote_say::task_of(&words, &bar.context), USER);
                 let decision = self.balanced(decision, &words);
-                let decided = Some((decision.clone(), By::Yours));
-                let said = self.ask_bar_carry(decision, ask, None, effects);
-                let (heard, context) = (bar.heard, bar.context);
-                self.ask_bar = Some(AskBar { said: Some(said), heard, id: ask, decided, context, ..AskBar::default() });
+                let to = self.decided_agent(&decision);
+                let AskBar { heard, context, at, ask: Some(record), .. } = bar else { return };
+                let (said, record) = self.ask_bar_carry(decision, (ask, at, record), By::Yours, effects);
+                let (said, record) = (Some(said), Some(record));
+                self.ask_bar = Some(AskBar { said, heard, id: ask, at, to, context, ask: record, ..AskBar::default() });
             }
             Offer::Pick(task) if self.ask_choices().iter().any(|(id, _)| *id == task) => {
                 let context = Context { task: Some(task), ..bar.context };
-                self.ask_dispatch(bar.heard.unwrap_or_default(), context, effects);
+                let voice = bar.ask.is_some_and(|ask| ask.voice);
+                self.ask_dispatch(bar.heard.unwrap_or_default(), context, voice, effects);
             }
             Offer::Task | Offer::Pick(_) => {}
         }
@@ -613,18 +641,18 @@ impl Model {
 
     /// The tasks the card's question may mean, still open, each with its name.
     pub fn ask_choices(&self) -> Vec<(TaskId, String)> {
-        let decided = self.ask_bar.as_ref().filter(|bar| bar.answers()).and_then(|bar| bar.decided.as_ref());
-        let Some((Decision::Ask { tasks, .. }, _)) = decided else { return Vec::new() };
-        let open = tasks.iter().filter(|id| self.tasks.live(**id).is_some_and(|task| task.undone()));
+        let Some(bar) = self.ask_bar.as_ref().filter(|bar| bar.answers()) else { return Vec::new() };
+        let open = bar.choices.iter().filter(|id| self.tasks.live(**id).is_some_and(|task| task.undone()));
         open.map(|id| (*id, self.named(&Subject::Task(*id)))).collect()
     }
 
     /// `words` to the dispatcher, said with `context`: the card waits for it.
-    fn ask_dispatch(&mut self, words: String, context: Context, effects: &mut Vec<Effect>) {
+    fn ask_dispatch(&mut self, words: String, context: Context, voice: bool, effects: &mut Vec<Effect>) {
         self.ask_bar_asks += 1;
         let (id, since) = (self.ask_bar_asks, self.now);
         effects.push(Effect::AskDispatch { id, words: words.clone(), context: context.clone() });
-        self.ask_bar = Some(AskBar { asked: Some(Asked { id, words, context, since }), ..AskBar::default() });
+        self.ask_bar =
+            Some(AskBar { asked: Some(Asked { id, words, context, since, voice, here: None }), ..AskBar::default() });
     }
 
     /// Say anything starts: over the dispatcher's answer it is a reply to it; else it is anew, and
@@ -734,72 +762,135 @@ impl Model {
 
     /// The dispatcher's answer to ask `id`, if still the one waiting: the user's own words carried
     /// out at once, the router's kept as a proposal, a reply or why not said.
-    fn ask_bar_routed(&mut self, id: u64, answer: Result<String, String>, effects: &mut Vec<Effect>) {
+    fn ask_bar_routed(&mut self, id: u64, answer: Result<String, String>, given: &Given, effects: &mut Vec<Effect>) {
         if let Some(at) = self.dispatches.iter().position(|d| d.asked.as_ref().is_some_and(|asked| asked.id == id)) {
-            return self.ask_task_routed(at, answer, effects);
+            return self.ask_task_routed(at, answer, given, effects);
         }
         let Some(asked) = self.ask_bar.as_mut().and_then(|bar| bar.asked.take_if(|asked| asked.id == id)) else {
             return;
         };
-        let (said, proposal, decided) = match answer {
-            // No answer: its words may still be made a task (`Offer::Task`).
-            Err(why) => (Some(format!("The dispatcher: {why}")), None, Some((Decision::Nothing { why }, By::Yours))),
+        let mut ask = self.ask_record(&asked, given, answer.as_deref().ok());
+        let (mut to, mut choices) = (None, Vec::new());
+        let (said, proposal) = match answer {
+            Err(why) => {
+                let why = format!("The dispatcher: {why}");
+                ask.did = Did::Not { why: why.clone() };
+                (Some(why), None)
+            }
             Ok(answer) => match self.remote_say_decide(&answer, &asked.words, &asked.context, USER) {
                 (decision @ (Decision::Message { .. } | Decision::NewTask { .. } | Decision::Snooze { .. }), false) => {
-                    (None, Some(decision), None)
+                    (ask.did, to) = (self.held(&decision), self.decided_agent(&decision));
+                    (None, Some(decision))
                 }
                 (decision, _) => {
-                    let decided = Some((decision.clone(), By::Yours));
-                    (Some(self.ask_bar_carry(decision, asked.id, None, effects)), None, decided)
+                    to = self.decided_agent(&decision);
+                    if let Decision::Ask { tasks, .. } = &decision {
+                        choices.clone_from(tasks);
+                    }
+                    let (said, done) = self.ask_bar_carry(decision, (id, asked.since, ask), By::Yours, effects);
+                    ask = done;
+                    (Some(said), None)
                 }
             },
         };
-        let took = Some(self.now.saturating_sub(asked.since));
-        let (heard, context) = (Some(asked.words), asked.context);
-        self.ask_bar =
-            Some(AskBar { said, proposal, heard, id: asked.id, decided, took, context, ..AskBar::default() });
+        let (heard, at, context, ask) = (Some(asked.words), asked.since, asked.context, Some(ask));
+        self.ask_bar = Some(AskBar { said, proposal, heard, id, at, to, context, choices, ask, ..AskBar::default() });
     }
 
-    /// Carries out a checked `decision` of ask `id` as the user's: what the panel says of it. `ask`:
-    /// the task the ask moved into, told a new task's id.
-    fn ask_bar_carry(&mut self, decision: Decision, id: u64, ask: Option<TaskId>, effects: &mut Vec<Effect>) -> String {
+    /// What is kept of an ask as its answer comes: what it was told and what it said, nothing done yet.
+    fn ask_record(&self, asked: &Asked, given: &Given, answer: Option<&str>) -> dispatch::Asked {
+        let took = self.now.saturating_sub(asked.since);
+        dispatch::Asked {
+            words: truncate(&dispatch::hidden(&asked.words).0, remote_say::MAX_TEXT),
+            voice: asked.voice,
+            on: asked.context.task.map(|id| (id, self.named(&Subject::Task(id)))),
+            here: asked.here.clone(),
+            why: answer.and_then(remote_say::why),
+            given: Some(Exact::new(&given.text, GIVEN_MOST)).filter(|given| !given.text.is_empty()),
+            earlier: given.earlier,
+            answer: answer.map(|answer| Exact::new(answer, ANSWER_MOST)),
+            took,
+            done: took,
+            own: false,
+            did: Did::Not { why: String::new() },
+        }
+    }
+
+    /// `decision` waiting for Send.
+    fn held(&self, decision: &Decision) -> Did {
+        Did::Held { text: self.remote_say_shown(decision, USER).text, todo: self.ask_proposal_what(decision).0 }
+    }
+
+    /// Carries out a checked `decision` as the user's, `by` whose words: what the panel says of it,
+    /// and what is kept of the ask (its id, when it was asked), in the task it messaged at once, in
+    /// the one it files once that is filed (`AskTaskFiled`).
+    fn ask_bar_carry(
+        &mut self,
+        decision: Decision,
+        (id, at, mut ask): (u64, u64, dispatch::Asked),
+        by: By,
+        effects: &mut Vec<Effect>,
+    ) -> (String, dispatch::Asked) {
         let named = |m: &Model, task| m.named(&Subject::Task(task));
-        match decision {
+        (ask.own, ask.done) = (by == By::Yours, self.now.saturating_sub(at));
+        let said = match decision {
             Decision::Message { task, text } => {
-                self.remote_act(Action::RemoteMessage { task, text }, USER, effects);
+                let before = self.messages_before(task);
+                self.remote_act(Action::RemoteMessage { task, text: text.clone() }, USER, effects);
+                ask.did = Did::Sent { text };
+                self.run_keep(task, at, before, What::Ask(ask.clone()));
                 format!("Sent to {}", named(self, task))
             }
             Decision::Snooze { task, minutes } => {
                 let until = self.snooze_ends(minutes);
                 self.remote_act(Action::RemoteSnooze { task, until }, USER, effects);
-                format!("Snoozed {}", named(self, task))
+                let said = format!("Snoozed {}", named(self, task));
+                ask.did = Did::Snoozed { said: format!("{said} for {}", remote_say::for_minutes(minutes)) };
+                said
             }
-            Decision::NewTask { ref title, ref repo, ref machine, later, .. } => {
-                let line = decision.line().unwrap_or_default();
-                let line = match repo {
-                    Some(name) => format!(">{} {line}", compose::escape(name)),
-                    None => line,
-                };
+            Decision::NewTask { ref title, ref machine, later, .. } => {
+                let line = decision.filed_line().unwrap_or_default();
                 self.next_route += 1;
                 let (route, worker) = (self.next_route, machine.as_deref().and_then(|name| self.worker_named(name)));
                 let worker = worker.map(|w| w.id);
                 self.ask_routes.push(Route { route, ask: id, worker, later });
-                effects.push(Effect::AskFile { line, ask, route });
+                effects.push(Effect::AskFile { line, ask: id, route });
+                ask.did = Did::Filing { title: title.clone() };
+                // One never filed (its reader gone) makes room in time.
+                let old = self.ask_filings.len().saturating_sub(15);
+                self.ask_filings.drain(..old);
+                self.ask_filings.push((id, at, ask.clone()));
                 // The tags reader files it after: never said started before it is (`ask_filed`).
                 format!("{} {title}…", if later { "Filing" } else { "Starting" })
             }
             Decision::Idea { text } => {
                 effects.push(Effect::AskIdea { ask: id, text });
-                "Keeping your idea…".into()
+                let said = "Keeping your idea…".to_string();
+                ask.did = Did::Doing { said: said.clone() };
+                said
             }
-            Decision::Reply { text, .. } | Decision::Ask { text, .. } => text,
-            Decision::Nothing { why } => why,
-        }
+            Decision::Reply { text, .. } => {
+                ask.did = Did::Said { text: text.clone(), asks: false };
+                text
+            }
+            Decision::Ask { text, .. } => {
+                ask.did = Did::Said { text: text.clone(), asks: true };
+                text
+            }
+            Decision::Nothing { why } => {
+                ask.did = Did::Not { why: why.clone() };
+                why
+            }
+        };
+        (said, ask)
     }
 
     #[cfg(test)]
     pub(crate) fn ask_bar_carry_for_test(&mut self, decision: Decision, effects: &mut Vec<Effect>) -> String {
-        self.ask_bar_carry(decision, 1, None, effects)
+        let context = Context::default();
+        let asked = Asked { id: 0, words: String::new(), context, since: 0, voice: false, here: None };
+        let ask = self.ask_record(&asked, &Given::default(), None);
+        self.ask_bar_carry(decision, (0, 0, ask), By::Yours, effects).0
     }
 
     /// Route `route`'s task was just filed (`line_filed`), taken once: on the worker the user sent it
@@ -838,7 +929,7 @@ impl Model {
         let Some(task) = self.tasks.get(id) else { return };
         let of = |path: &String| self.repos.iter().find(|r| super::worktrees::paths(r).any(|p| p == path));
         let repo = task.repo.as_ref().filter(|_| task.machine.is_none()).and_then(of).map(|repo| repo.path.clone());
-        let fresh = repo.map(|repo| crate::later::Fresh { repo, seed: self.now.wrapping_add(id.into()) });
+        let fresh = repo.map(|repo| crate::later::Fresh { repo, branch: None, seed: self.now.wrapping_add(id.into()) });
         if let Some(fresh) = fresh.filter(|fresh| self.fresh_ok(fresh))
             && let Some(task) = self.tasks.get_mut(id)
         {
@@ -861,6 +952,11 @@ impl Model {
     /// toast. A moved ask's own task says it (`AskTaskFiled`).
     fn ask_went(&mut self, ask: u64, went: Went, said: String, effects: &mut Vec<Effect>) {
         if let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.id == ask) {
+            if let Some(ask) = &mut bar.ask {
+                // The card's head says it; its line, where.
+                let place = went.place().map_or_else(|| said.clone(), str::to_string);
+                (ask.did, ask.done) = (Did::Done { said: place }, self.now.saturating_sub(bar.at));
+            }
             (bar.said, bar.went, bar.until, bar.left) = (Some(said), Some(went), None, None);
         } else if let Some(d) = self.dispatches.iter_mut().find(|d| d.id == ask) {
             d.outcome = Some(said);
@@ -881,9 +977,14 @@ impl Model {
             }
             Err(why) => {
                 let said = format!("Idea not kept: {why}");
+                // Kept without the dispatcher, it has no record yet: with one it can be made a task.
+                let words = self.ask_bar.as_ref().and_then(|bar| bar.heard.clone()).unwrap_or_default();
+                let context = Context::default();
+                let asked = Asked { id: ask, words, context, since: self.now, voice: false, here: None };
+                let record = self.ask_record(&asked, &Given::default(), None);
                 if let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.id == ask) {
                     (bar.here, bar.said) = (false, Some(said));
-                    bar.decided = Some((Decision::Nothing { why }, By::Yours));
+                    bar.ask.get_or_insert(record).did = Did::Not { why };
                     return;
                 }
                 effects.push(Effect::Told { text: said.clone() });
@@ -902,14 +1003,13 @@ impl Model {
     /// The ask waiting, moved into a task of its own as its card goes (Finish in background, ⌘⌘ again): its
     /// answer lands there (`Dispatch`), a notice says where. Under Running, the dispatcher's.
     pub(super) fn ask_bar_park(&mut self, effects: &mut Vec<Effect>) {
-        let here = self.ask_bar.as_ref().filter(|bar| bar.here).and_then(|bar| bar.said.clone());
         let Some(asked) = self.ask_bar.as_mut().and_then(|bar| bar.asked.take()) else { return };
         let title = ask_quote(&asked.words);
         let task = self.file(title.clone(), 3, State::Running);
         self.tasks.mark_dispatched(task);
         effects.push(Effect::Told { text: format!("Still asking: the answer goes to its task, “{title}”") });
         let (words, since, id) = (asked.words.clone(), asked.since, asked.id);
-        self.dispatches.push(Dispatch { asked: Some(asked), here, ..Dispatch::new(task, words, id, since) });
+        self.dispatches.push(Dispatch { asked: Some(asked), ..Dispatch::new(task, words, id, since) });
     }
 
     /// The proposal on the card, unanswered, kept in a task of its own that needs you: sent only by
@@ -917,22 +1017,24 @@ impl Model {
     pub(super) fn ask_bar_keep(&mut self, effects: &mut Vec<Effect>) {
         let Some(bar) = self.ask_bar.as_mut() else { return };
         let Some(proposal) = bar.proposal.take() else { return };
-        let (words, id, took) = (bar.heard.take().unwrap_or_default(), bar.id, bar.took.unwrap_or_default());
+        let (words, id, since, ask) = (bar.heard.take().unwrap_or_default(), bar.id, bar.at, bar.ask.take());
+        let answered = ask.as_ref().map(|ask| since.saturating_add(ask.took));
         let title = ask_quote(&words);
         let task = self.file(title.clone(), 3, State::NeedsYou);
         self.tasks.mark_dispatched(task);
         effects.push(Effect::Told { text: format!("Ask's proposal waits in “{title}”: ⌘J") });
         self.dispatches.push(Dispatch {
-            answered: Some(self.now),
+            answered,
             to: proposal.task(),
             proposal: Some(proposal),
-            ..Dispatch::new(task, words, id, self.now.saturating_sub(took))
+            ask,
+            ..Dispatch::new(task, words, id, since)
         });
     }
 
     /// The dispatcher's answer to the ask moved into `self.dispatches[at]`: carried out as on the
     /// card, its proposal kept for Send in its task, which then needs you (⌘J).
-    fn ask_task_routed(&mut self, at: usize, answer: Result<String, String>, effects: &mut Vec<Effect>) {
+    fn ask_task_routed(&mut self, at: usize, answer: Result<String, String>, given: &Given, effects: &mut Vec<Effect>) {
         let Some(asked) = self.dispatches[at].asked.take() else { return };
         let task = self.dispatches[at].task;
         // Its task gone or dismissed meanwhile: nothing to land in, nothing done.
@@ -940,6 +1042,7 @@ impl Model {
             self.dispatches.remove(at);
             return;
         }
+        let mut ask = self.ask_record(&asked, given, answer.as_deref().ok());
         self.dispatches[at].answered = Some(self.now);
         let decision = match answer {
             Err(why) => {
@@ -953,13 +1056,14 @@ impl Model {
             (decision @ (Decision::Message { .. } | Decision::NewTask { .. } | Decision::Snooze { .. }), false) => {
                 let title = self.named(&Subject::Task(task));
                 effects.push(Effect::Told { text: format!("Ask's proposal waits in “{title}”: ⌘J") });
+                ask.did = self.held(&decision);
                 if let Some(d) = self.dispatches.iter_mut().find(|d| d.task == task) {
-                    d.to = decision.task();
+                    (d.to, d.ask) = (decision.task(), Some(ask));
                     d.proposal = Some(decision);
                 }
                 self.tasks.set_state(task, State::NeedsYou);
             }
-            (decision, _) => self.ask_task_carry(task, decision, By::Yours, effects),
+            (decision, _) => self.ask_task_carry(task, decision, ask, By::Yours, effects),
         }
     }
 
@@ -968,18 +1072,19 @@ impl Model {
         if self.tasks.live(task).is_none() {
             return;
         }
-        let Some(decision) = self.dispatches.iter_mut().find(|d| d.task == task).and_then(|d| d.proposal.take()) else {
-            return;
-        };
+        let Some(d) = self.dispatches.iter_mut().find(|d| d.task == task) else { return };
+        let Some((decision, mut ask)) = d.proposal.take().zip(d.ask.take()) else { return };
+        let (since, to) = (d.since, d.to);
         match send {
             true => {
                 let words = self.dispatches.iter().find(|d| d.task == task).map(|d| d.words.clone());
                 let decision = self.balanced(self.remote_say_check(decision, USER), &words.unwrap_or_default());
-                self.ask_task_carry(task, decision, By::Sent, effects)
+                self.ask_task_carry(task, decision, ask, By::Sent, effects)
             }
             false => {
-                if let Some(d) = self.dispatches.iter_mut().find(|d| d.task == task) {
-                    d.decided = Some((decision, By::Dropped));
+                if let (Some(to), Did::Held { text, .. }) = (to, ask.did) {
+                    (ask.did, ask.done) = (Did::Dropped { text }, self.now.saturating_sub(since));
+                    self.run_keep(to, since, self.messages_before(to), What::Ask(ask));
                 }
                 self.ask_task_end(task, "Dropped: nothing sent".into(), State::Done)
             }
@@ -989,18 +1094,31 @@ impl Model {
     /// Carries out a moved ask's checked `decision`, `by` whose words: said in a notice and its
     /// preamble, its task done; after the user's Send a conversation on it goes over to the task it
     /// went on in.
-    fn ask_task_carry(&mut self, task: TaskId, decision: Decision, by: By, effects: &mut Vec<Effect>) {
+    fn ask_task_carry(
+        &mut self,
+        task: TaskId,
+        decision: Decision,
+        ask: dispatch::Asked,
+        by: By,
+        effects: &mut Vec<Effect>,
+    ) {
         let follow = by == By::Sent;
         let target = decision.task();
         let snooze = match decision {
             Decision::Snooze { task, minutes } => Some((task, minutes, self.snooze_ends(minutes))),
             _ => None,
         };
-        let kept = decision.clone();
         // Refused (no decision read, or one the model no longer allows): the person's to see.
         let state = if matches!(decision, Decision::Nothing { .. }) { State::NeedsYou } else { State::Done };
-        let id = self.dispatches.iter().find(|d| d.task == task).map_or(0, |d| d.id);
-        let said = self.ask_bar_carry(decision, id, Some(task), effects);
+        let Some((id, since, to)) = self.dispatches.iter().find(|d| d.task == task).map(|d| (d.id, d.since, d.to))
+        else {
+            return;
+        };
+        let (said, ask) = self.ask_bar_carry(decision, (id, since, ask), by, effects);
+        // Send refused (its task done meanwhile): said where its words waited.
+        if let (Some(to), Did::Not { .. }) = (to, &ask.did) {
+            self.run_keep(to, since, self.messages_before(to), What::Ask(ask));
+        }
         let cut: String = said.chars().take(160).collect();
         effects.push(Effect::Told { text: if cut == said { said.clone() } else { format!("{cut}…") } });
         // Snoozed only if the task now is: a refused snooze leaves nothing to undo.
@@ -1008,7 +1126,7 @@ impl Model {
             .filter(|(of, _, until)| self.tasks.get(*of).and_then(crate::tasks::Task::snoozed_until) == Some(*until))
             .map(|(task, minutes, until)| Snoozed { task, minutes, until, undone: false, lost: false });
         if let Some(d) = self.dispatches.iter_mut().find(|d| d.task == task) {
-            (d.target, d.decided, d.snoozed) = (target, Some((kept, by)), snoozed);
+            (d.target, d.snoozed) = (target, snoozed);
             d.to = d.to.or(target);
         }
         self.ask_task_end(task, said, state);
@@ -1088,25 +1206,9 @@ impl Model {
         (what, shown.action)
     }
 
-    /// The moved ask whose preamble the conversation of `task` shows first: the latest that went
-    /// on in it, or proposes or proposed to. Not a proposal whose own task was dismissed (its Send
-    /// is gone with it).
-    fn dispatch_on(&self, task: TaskId) -> Option<&Dispatch> {
-        self.dispatches.iter().rev().find(|d| {
-            let lost = d.proposal.is_some() && self.tasks.live(d.task).is_none();
-            d.to.or(d.target) == Some(task) && !lost
-        })
-    }
-
     /// When a snooze of `minutes` from now ends.
     fn snooze_ends(&self, minutes: u32) -> u64 {
-        self.now + u64::from(minutes) * 60_000
-    }
-
-    /// Its preamble shows its lines: always while it holds words for Send; else as the user's
-    /// click left it, else until seen ended.
-    fn pre_open(&self, d: &Dispatch) -> bool {
-        d.proposal.is_some() || d.fold.unwrap_or(!d.seen)
+        self.now.saturating_add(u64::from(minutes) * 60_000)
     }
 
     /// Undo or Redo on a moved ask's snooze, `redo` as offered: woken only while it is still that
@@ -1147,90 +1249,15 @@ impl Model {
         }
     }
 
-    /// A moved ask's preamble in the conversation of `task`, the page's (`chat_page::Dispatched`):
-    /// heard, done here, looked up, what it did or holds, each tagged by `Trust`, and its outcome.
-    /// None: no ask went on in it, or it only arranged (`dispatch_note`).
-    pub fn dispatched(&self, task: TaskId) -> Option<crate::chat_page::Dispatched> {
-        use crate::chat_page::{DispatchLine, Dispatched};
-        let d = self.dispatch_on(task).filter(|d| d.snoozed.is_none() || d.proposal.is_some())?;
-        let held = d.proposal.as_ref();
-        let by = d.decided.as_ref().map(|(_, by)| *by);
-        let shown = held.or(d.decided.as_ref().map(|(decision, _)| decision))?;
-        let time = answered_in(d).unwrap_or_default();
-        let (state, status, did) = match (held, by) {
-            (Some(_), _) => ("held", "Holding its words for you", "Holding its words"),
-            (None, Some(By::Dropped)) => ("dropped", "Dropped", "Dropped its words"),
-            (None, _) if matches!(shown, Decision::Nothing { .. }) => ("failed", "Not done", "Nothing done"),
-            (None, Some(By::Sent)) => ("done", "Done", "You sent its words"),
-            (None, _) => ("done", "Done", "Done as you said"),
-        };
-        let here = d.here.clone().map(|words| DispatchLine {
-            icon: "editor",
-            words,
-            code: "matched here · no model".into(),
-            trust: Some(Trust::Arrange),
-            state: "ok",
-        });
-        let wills = self.will_line(shown, held.is_some(), by).into_iter().collect();
-        let quoted = ask_quote(&d.words);
-        Some(Dispatched {
-            id: d.id,
-            task: d.task,
-            open: self.pre_open(d),
-            state,
-            status: status.into(),
-            fold: [did.into(), time.clone(), format!("“{quoted}”")],
-            time,
-            heard: d.words.clone(),
-            here,
-            looks: Vec::new(),
-            wills,
-            held: held.map(|decision| self.remote_say_shown(decision, USER).text),
-            outcome: d.outcome.clone(),
-        })
-    }
-
-    /// The line of what a moved ask did or holds: what it is, whose words, its trust. No Undo: a
-    /// message sent or a task filed cannot be taken back, and a snooze is its note's (`dispatch_note`).
-    fn will_line(&self, decision: &Decision, held: bool, by: Option<By>) -> Option<crate::chat_page::DispatchLine> {
-        let trust = Trust::of(decision)?;
-        let (what, _) = self.ask_proposal_what(decision);
-        let words = match decision {
-            Decision::Message { .. } => what.replacen("Send to ", "Message ", 1),
-            _ => what,
-        };
-        let code = match (held, by) {
-            (true, _) => "the dispatcher's words",
-            (false, Some(By::Sent)) => "the dispatcher's words · you sent them",
-            (false, Some(By::Dropped)) => "the dispatcher's words · dropped",
-            (false, _) => "your words, as said",
-        };
-        let code = match decision {
-            Decision::Snooze { .. } => format!("{} · {code}", self.remote_say_shown(decision, USER).text),
-            _ => code.to_string(),
-        };
-        let mine = !held && by == Some(By::Yours);
-        Some(crate::chat_page::DispatchLine {
-            icon: match decision {
-                Decision::Snooze { .. } => "clock",
-                _ if mine => "you",
-                _ => "agent",
-            },
-            words,
-            code,
-            trust: Some(if held || by == Some(By::Dropped) { Trust::Held } else { trust }),
-            state: match (held, by) {
-                (true, _) => "held",
-                (_, Some(By::Dropped)) => "gone",
-                _ => "ok",
-            },
-        })
-    }
-
     /// The one line a moved ask that only arranged (a snooze) leaves under the conversation of the
     /// task it touched, with its Undo: no preamble that pretends a conversation happened.
     pub fn dispatch_note(&self, task: TaskId) -> Option<crate::chat_page::DispatchNote> {
-        let d = self.dispatch_on(task).filter(|d| d.proposal.is_none())?;
+        // The latest on this task: not a proposal whose own task was dismissed (its Send is gone with it).
+        let on = |d: &&Dispatch| {
+            let lost = d.proposal.is_some() && self.tasks.live(d.task).is_none();
+            d.to.or(d.target) == Some(task) && !lost
+        };
+        let d = self.dispatches.iter().rev().find(on).filter(|d| d.proposal.is_none())?;
         let s = d.snoozed.as_ref()?;
         let quoted = ask_quote(&d.words);
         let did = if s.undone { "Snooze undone" } else { d.outcome.as_deref().unwrap_or("Snoozed") };
@@ -1241,11 +1268,18 @@ impl Model {
         })
     }
 
-    /// Ask's card as the page draws it (`chat_page::AskSlip`), by its step (`ask_step`): the words
-    /// heard, what was done here, what it will do or holds, each tagged by `Trust`, its outcome.
+    /// Ask's card as the page draws it (`chat_page::AskSlip`), by its step (`ask_step`): the steps and
+    /// lines of a block in a conversation (`slip_lines`), quoting the words heard.
     pub fn ask_slip(&self) -> Option<crate::chat_page::AskSlip> {
-        use crate::chat_page::{AskSlip, DispatchLine};
+        use crate::board::{Line, Step as S, StepState};
+        use crate::chat_page::AskSlip;
         let bar = self.ask_bar.as_ref()?;
+        // Cheered: an idea kept, a task only once its agent starts.
+        let cheer = match &bar.went {
+            Some(Went::Idea(_)) => Some("idea"),
+            Some(Went::Task { started: true, .. }) => Some("go"),
+            _ => None,
+        };
         let slip = |step, status: &str, heard: Option<&str>| AskSlip {
             id: bar.id,
             life: self.ask_life(),
@@ -1254,17 +1288,23 @@ impl Model {
             time: String::new(),
             heard: heard.unwrap_or_default().into(),
             guess: String::new(),
-            here: None,
-            wills: Vec::new(),
-            held: None,
-            outcome: None,
+            steps: Vec::new(),
+            lines: Vec::new(),
+            held: false,
             line: None,
             replies: None,
             choices: Vec::new(),
             offers: Vec::new(),
             verb: "",
-            detail: None,
             cheer: None,
+        };
+        // The card of an answered ask, `bar.to` its agent.
+        let answered = |step, status: &str, words| {
+            let mut s = slip(step, status, words);
+            if let Some(ask) = &bar.ask {
+                (s.steps, s.lines) = self.slip_lines(ask, bar.to.as_deref().unwrap_or_default());
+            }
+            s
         };
         Some(match self.ask_step()? {
             Step::Listening => {
@@ -1273,6 +1313,7 @@ impl Model {
                 let mut s = slip("listening", status, Some(on.settled()));
                 s.guess = on.volatile().into();
                 s.replies = bar.back.as_ref().and_then(|back| back.said.clone());
+                s.steps = vec![S::new("Heard", StepState::On), S::new("Decides", StepState::Todo)];
                 s
             }
             Step::Asking { words, secs, said } => {
@@ -1289,49 +1330,36 @@ impl Model {
                     Decision::Snooze { .. } => ("Snooze it?", "Snooze"),
                     _ => ("Do this?", "Do it"),
                 };
-                let mut s = slip("held", status, words);
-                s.verb = verb;
-                s.wills = self.will_line(decision, true, None).into_iter().collect();
-                // Its head asks to start or file it already.
-                for will in &mut s.wills {
-                    if let Some((_, what)) = will.words.split_once(": ").filter(|_| verb.ends_with(" task")) {
-                        will.words = what.into();
-                    }
-                }
-                s.held = Some(self.remote_say_shown(decision, USER).text);
-                s
+                AskSlip { held: true, verb, ..answered("held", status, words) }
             }
             Step::Outcome { words, said, here: true } => {
-                let mut s = slip("done", "Done here", words);
-                s.here = Some(DispatchLine {
+                let mut s = slip("done", said, words);
+                s.steps = vec![S::new("Heard", StepState::Done), S::new("Done here", StepState::Done)];
+                let heard =
+                    words.map(|words| Line { icon: "you", text: format!("“{}”", clean(words)), ..Line::default() });
+                let done = Line {
                     icon: "editor",
-                    words: said.into(),
-                    code: "matched here · no model".into(),
-                    trust: Some(Trust::Arrange),
-                    state: "ok",
-                });
+                    text: clean(bar.went.as_ref().and_then(Went::place).unwrap_or(said)),
+                    quiet: "matched here, no dispatcher".into(),
+                    ..Line::default()
+                };
+                s.lines = heard.into_iter().chain([done]).collect();
                 s.offers = bar.went.iter().map(|_| "open").collect();
-                (s.detail, s.cheer) = self.ask_made(bar.went.as_ref());
+                s.cheer = cheer;
                 s
             }
             Step::Outcome { words, said, here: false } => {
-                let decided = bar.decided.as_ref();
-                // Done, with its seal, only for what was carried out: a filing still on its way, an
-                // answer or a question back is not.
-                let (step, status) = match decided.map(|(d, _)| d) {
-                    None | Some(Decision::Nothing { .. }) => ("failed", "Not done"),
-                    _ if bar.went.is_some() => ("done", "Done"),
-                    Some(Decision::NewTask { later: true, .. }) => ("sent", "Filing"),
-                    Some(Decision::NewTask { .. }) => ("sent", "Starting"),
-                    Some(Decision::Idea { .. }) => ("sent", "Keeping"),
-                    Some(Decision::Reply { .. }) => ("answer", "Answer"),
-                    Some(Decision::Ask { .. }) => ("answer", "Which one?"),
-                    Some(Decision::Message { .. } | Decision::Snooze { .. }) => ("done", "Done"),
+                // Done only for what was carried out: a filing still on its way, an answer or a
+                // question back is not.
+                let (step, status) = match bar.ask.as_ref().map(|ask| &ask.did) {
+                    None | Some(Did::Not { .. } | Did::Held { .. } | Did::Dropped { .. }) => ("failed", "Not done"),
+                    Some(Did::Filing { .. } | Did::Filed { .. } | Did::Doing { .. }) => ("sent", said),
+                    Some(Did::Said { asks: false, .. }) => ("answer", "Answer"),
+                    Some(Did::Said { asks: true, .. }) => ("answer", "Which one?"),
+                    Some(Did::Sent { .. } | Did::Snoozed { .. } | Did::Done { .. }) => ("done", said),
                 };
-                let mut s = slip(step, status, words);
-                s.wills = decided.and_then(|(d, by)| self.will_line(d, false, Some(*by))).into_iter().collect();
-                s.outcome = Some(said.into());
-                (s.detail, s.cheer) = self.ask_made(bar.went.as_ref());
+                let mut s = answered(step, status, words);
+                s.cheer = cheer;
                 s.choices = self.ask_choices();
                 s.offers = match (bar.answers(), &bar.went) {
                     (true, _) => vec!["reply", "task"],
@@ -1341,15 +1369,6 @@ impl Model {
                 s
             }
         })
-    }
-
-    /// Where what an ask made is, and what its card cheers: a task only once its agent starts.
-    fn ask_made(&self, went: Option<&Went>) -> (Option<String>, Option<&'static str>) {
-        match went {
-            None => (None, None),
-            Some(Went::Idea(_)) => (Some("in your notes".into()), Some("idea")),
-            Some(Went::Task { detail, started, .. }) => (detail.clone(), started.then_some("go")),
-        }
     }
 
     /// Where a task just filed is to work, as its card says it: `app · new worktree`.
@@ -1370,18 +1389,12 @@ impl Model {
         (!detail.is_empty()).then_some(detail)
     }
 
-    /// The moved asks already ended, before an action: only those can have been shown ended.
-    pub(super) fn asks_ended(&self) -> Vec<u64> {
-        self.dispatches.iter().filter(|d| d.outcome.is_some()).map(|d| d.id).collect()
-    }
-
-    /// The conversation on `was` is left: a moved ask's preamble shown ended there (of `ended`, so
-    /// not one this very action ended, as Send does as it goes over) folds from now on.
-    pub(super) fn ask_seen(&mut self, was: Option<TaskId>, ended: &[u64]) {
-        let Some(was) = was else { return };
-        let shown = self.dispatch_on(was).map(|d| d.id);
-        for d in self.dispatches.iter_mut().filter(|d| Some(d.id) == shown || d.task == was) {
-            d.seen |= ended.contains(&d.id);
+    /// The agent `decision` goes to, if to one.
+    fn decided_agent(&self, decision: &Decision) -> Option<String> {
+        match decision {
+            Decision::NewTask { agent, .. } => Some(agent.clone().unwrap_or_else(|| self.default_agent().to_string())),
+            Decision::Message { task, .. } => Some(self.agent_of(*task)),
+            _ => None,
         }
     }
 
@@ -1420,7 +1433,7 @@ impl Model {
 
     /// The user's words: done here if the local match knows them and their windows are there,
     /// else the dispatcher's.
-    pub(super) fn ask_bar_submit(&mut self, text: String, effects: &mut Vec<Effect>) {
+    pub(super) fn ask_bar_submit(&mut self, text: String, voice: bool, effects: &mut Vec<Effect>) {
         if text.trim().is_empty() {
             return;
         }
@@ -1445,7 +1458,7 @@ impl Model {
             Some((back.context.whole(&heard), said))
         });
         // An ask still waiting: kept, done locally or not at all. One router at a time.
-        let asked = self.ask_bar.as_mut().and_then(|bar| bar.asked.take());
+        let mut asked = self.ask_bar.as_mut().and_then(|bar| bar.asked.take());
         let local = intent(&text);
         let done = local.and_then(|intent| self.ask_bar_action(intent));
         let bar = match done {
@@ -1454,12 +1467,15 @@ impl Model {
                 self.desktop_act(action, Origin::User, effects);
                 // Nothing moved (no undo left, already there): it says so, never that it did.
                 let said = if effects.len() > before { said } else { "Nothing to move".into() };
+                if let Some(asked) = &mut asked {
+                    asked.here = Some((said.clone(), self.now.saturating_sub(asked.since)));
+                }
                 AskBar { said: Some(said), asked, heard: Some(text), here: true, ..AskBar::default() }
             }
             None if asked.is_some() => AskBar { said: Some(STILL_ASKING.into()), asked, ..AskBar::default() },
             None => {
                 let context = Context { before, ..self.ask_context() };
-                return self.ask_dispatch(text, context, effects);
+                return self.ask_dispatch(text, context, voice, effects);
             }
         };
         self.ask_bar = Some(bar);
@@ -1567,7 +1583,26 @@ mod tests {
     }
 
     fn routed(m: &mut Model, id: u64, answer: &str) -> Vec<Effect> {
-        m.update(Action::AskBarRouted { id, answer: Ok(answer.into()) }.sent_by(Origin::System))
+        m.update(Action::AskBarRouted { id, answer: Ok(answer.into()), given: given() }.sent_by(Origin::System))
+    }
+
+    /// What the shell says the router was sent.
+    fn given() -> Given {
+        Given { text: "every open task, and the words".into(), earlier: 1 }
+    }
+
+    /// The blocks of `task`'s conversation while nothing was said in it: each one's name for the
+    /// middle step, whether it is open, and its lines' words.
+    fn blocks(m: &Model, task: TaskId) -> Vec<(String, bool, Vec<String>)> {
+        let mut rows = Vec::new();
+        m.dispatch_rows(&Subject::Task(task), &crate::transcript::Transcript::default(), &mut rows);
+        let block = |row| match row {
+            crate::chat_page::Row::Board { open, board, .. } => {
+                (board.steps[1].name.clone(), open, board.lines.into_iter().map(|l| l.text).collect())
+            }
+            other => panic!("{other:?}"),
+        };
+        rows.into_iter().map(block).collect()
     }
 
     fn said(m: &Model) -> Option<&str> {
@@ -1596,7 +1631,7 @@ mod tests {
         assert!(dispatched(&submit(&mut m, words), words));
         let filed = r#"{"do":"new_task","title":"Fix the flaky test","text":"fix the flaky test"}"#;
         let line = "Fix the flaky test\nfix the flaky test".to_string();
-        assert_eq!(routed(&mut m, 1, filed), [Effect::AskFile { line, ask: None, route: 1 }]);
+        assert_eq!(routed(&mut m, 1, filed), [Effect::AskFile { line, ask: 1, route: 1 }]);
         assert_eq!(said(&m), Some("Starting Fix the flaky test…"));
         // In a listed repository: `>repo` first, as the box reads it.
         m.update(Action::SetRepos { repos: vec![app()] }.sent_by(Origin::System));
@@ -1604,7 +1639,7 @@ mod tests {
         let filed = r#"{"do":"new_task","title":"Fix it","text":"fix it","repo":"app"}"#;
         assert_eq!(
             routed(&mut m, 2, filed),
-            [Effect::AskFile { line: ">app Fix it\nfix it".into(), ask: None, route: 2 }]
+            [Effect::AskFile { line: ">app Fix it\nfix it".into(), ask: 2, route: 2 }]
         );
     }
 
@@ -1654,7 +1689,10 @@ mod tests {
         assert!(m.talk.as_ref().is_none_or(|talk| !talk.open), "the user's view stays");
         assert_eq!((said(&m), slip(&m).step), (Some("Started Fix the flaky test"), "done"));
         assert_eq!(slip(&m).offers, ["open"]);
-        assert_eq!((slip(&m).detail.as_deref(), slip(&m).cheer), (Some("app · new worktree"), Some("go")));
+        assert_eq!(
+            (slip(&m).lines.last().map(|l| l.text.as_str()), slip(&m).cheer),
+            (Some("app · new worktree"), Some("go"))
+        );
         offer(&mut m, Offer::Open);
         assert_eq!((m.ask_bar.is_none(), m.talk.as_ref().map(|t| t.task.task())), (true, Some(Some(2))));
     }
@@ -1879,7 +1917,7 @@ mod tests {
         assert_eq!(routed(&mut m, 1, r#"{"do":"reply","task":1,"text":"Rebase it waits on you."}"#), []);
         assert_eq!(said(&m), Some("Rebase it waits on you."));
         submit(&mut m, "what is next?");
-        let failed = Action::AskBarRouted { id: 2, answer: Err("it took too long".into()) };
+        let failed = Action::AskBarRouted { id: 2, answer: Err("it took too long".into()), given: Given::default() };
         m.update(failed.sent_by(Origin::System));
         assert_eq!(said(&m), Some("The dispatcher: it took too long"));
         // An answer to no ask waiting is dropped.
@@ -1913,7 +1951,7 @@ mod tests {
         assert!(!submit(&mut m, "tile slack and zoom").is_empty());
         assert_eq!(said(&m), Some("Tiled Slack and Zoom"));
         let filed = r#"{"do":"new_task","title":"Fix it","text":"fix it"}"#;
-        assert_eq!(routed(&mut m, 1, filed), [Effect::AskFile { line: "Fix it\nfix it".into(), ask: None, route: 1 }]);
+        assert_eq!(routed(&mut m, 1, filed), [Effect::AskFile { line: "Fix it\nfix it".into(), ask: 1, route: 1 }]);
         // Answered, the next goes to a router of its own.
         assert!(dispatched(&submit(&mut m, "fix it now"), "fix it now"));
     }
@@ -1921,7 +1959,7 @@ mod tests {
     #[test]
     fn only_the_shell_answers_an_ask() {
         let m = with_task();
-        let answer = Action::AskBarRouted { id: 1, answer: Ok(String::new()) };
+        let answer = Action::AskBarRouted { id: 1, answer: Ok(String::new()), given: Given::default() };
         assert_eq!(m.refusal(&answer, Origin::Socket), Some(SHELLS_ALONE));
         assert_eq!(m.refusal(&answer, Origin::System), None);
         assert_eq!(m.refusal(&Action::AskBarConfirm, Origin::Socket), Some(USERS_ALONE));
@@ -2087,7 +2125,9 @@ mod tests {
             submit_open(&mut m, "what is next?");
             // Waiting: never closed by time; due each whole second, for the card's count.
             assert!(m.ask_bar_due().is_some() && m.ask_life().is_none());
-            m.update(Action::AskBarRouted { id: 2 + n as u64, answer }.sent_by(Origin::System));
+            m.update(
+                Action::AskBarRouted { id: 2 + n as u64, answer, given: Given::default() }.sent_by(Origin::System),
+            );
             tick(&mut m, 1_000_000 * (n as u64 + 1));
             assert!(said(&m).is_some());
             assert_eq!((m.ask_life(), m.ask_bar_due()), (None, None));
@@ -2226,7 +2266,7 @@ mod tests {
         assert!(listens(&m) && m.ask_bar.as_ref().is_some_and(|bar| !bar.waiting()));
         let filed = routed(&mut m, 1, r#"{"do":"new_task","title":"What is next","text":"what is next?"}"#);
         assert!(
-            filed.contains(&Effect::AskFile { line: "What is next\nwhat is next?".into(), ask: Some(2), route: 1 }),
+            filed.contains(&Effect::AskFile { line: "What is next\nwhat is next?".into(), ask: 1, route: 1 }),
             "{filed:?}"
         );
         // Nothing heard: the empty panel goes with the mic.
@@ -2266,7 +2306,7 @@ mod tests {
     }
 
     #[test]
-    fn the_slip_shows_each_step_its_trust_the_held_words_and_the_outcome() {
+    fn the_slip_shows_each_step_and_a_line_for_each_thing_that_happened() {
         let mut m = listening("tell the rebase");
         let heard = Action::DictateHeard { id: "d1".into(), settled: String::new(), volatile: "to h".into() };
         m.update(heard.sent_by(Origin::System));
@@ -2282,46 +2322,93 @@ mod tests {
             (slip.step, slip.time.as_str(), slip.line.as_deref()),
             ("asking", "2 s", Some("Asking the dispatcher…"))
         );
-        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        let lines = |m: &Model| m.ask_slip().unwrap().lines.into_iter().map(|l| l.text).collect::<Vec<_>>();
+        let steps = |m: &Model| m.ask_slip().unwrap().steps.into_iter().map(|s| s.name).collect::<Vec<_>>();
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up","why":"You named it."}"#);
         let slip = m.ask_slip().unwrap();
-        assert_eq!((slip.step, slip.id, slip.held.as_deref()), ("held", 1, Some("hurry up")));
+        assert_eq!((slip.step, slip.id, slip.held, slip.status.as_str()), ("held", 1, true, "Send this message?"));
         assert_eq!(slip.life.map(|life| (life.left, life.keeps)), Some((30, true)));
-        let will = &slip.wills[0];
-        assert_eq!((will.trust, will.state, will.words.as_str()), (Some(Trust::Held), "held", "Message Rebase it"));
-        // Sent by the user's ↵: the dispatcher's words, now Send, and the outcome.
+        assert_eq!(slip.verb, "Send message");
+        assert_eq!(steps(&m), ["Heard", "Your OK", "claude gets it"]);
+        // What it holds, and what Send does with it.
+        assert_eq!(lines(&m), ["“tell the rebase to h”", "“hurry up”", "Send to Rebase it"]);
+        assert_eq!(slip.lines[1].quiet, "its words, not yours");
+        // Each opens to its exact text.
+        assert_eq!(slip.lines[0].body.as_deref(), Some("every open task, and the words"));
+        assert!(slip.lines[0].left.as_deref().unwrap().contains("your ask before this one"));
+        assert!(slip.lines[1].body.as_deref().unwrap().contains("You named it."));
+        // Sent by the user's ↵: still the dispatcher's words.
         tick(&mut m, 13_000);
         tick(&mut m, 13_000 + ARM_MS);
         key(&mut m, true);
         let slip = m.ask_slip().unwrap();
-        assert_eq!(
-            (slip.step, slip.status.as_str(), slip.outcome.as_deref()),
-            ("done", "Done", Some("Sent to Rebase it"))
-        );
-        let will = &slip.wills[0];
-        assert_eq!((will.trust, will.code.as_str()), (Some(Trust::Send), "the dispatcher's words · you sent them"));
-        assert_eq!(slip.held, None);
-        // A local match: done here, no dispatcher, no outcome's seal.
+        assert_eq!((slip.step, slip.status.as_str(), slip.held), ("done", "Sent to Rebase it", false));
+        assert_eq!(steps(&m), ["Heard", "Sent", "claude has it"]);
+        assert_eq!(lines(&m), ["“tell the rebase to h”", "“hurry up”", "Sent to claude"]);
+        assert_eq!(slip.lines[2].quiet, "you pressed Send");
+        // A local match: done here, no dispatcher.
         submit(&mut m, "tile slack and zoom");
         let slip = m.ask_slip().unwrap();
-        assert_eq!((slip.step, slip.status.as_str(), slip.outcome), ("done", "Done here", None));
-        assert_eq!(
-            slip.here.map(|here| (here.words, here.trust)),
-            Some(("Tiled Slack and Zoom".into(), Some(Trust::Arrange)))
-        );
-        // The dispatcher failed: not done.
+        assert_eq!((slip.step, slip.status.as_str()), ("done", "Tiled Slack and Zoom"));
+        assert_eq!(lines(&m), ["“tile slack and zoom”", "Tiled Slack and Zoom"]);
+        assert_eq!(slip.lines[1].quiet, "matched here, no dispatcher");
+        // The dispatcher failed: not done, and no reason or answer of its own is claimed.
         submit(&mut m, "what now");
-        m.update(Action::AskBarRouted { id: 2, answer: Err("timed out".into()) }.sent_by(Origin::System));
-        let slip = m.ask_slip().unwrap();
-        assert_eq!((slip.step, slip.outcome.as_deref()), ("failed", Some("The dispatcher: timed out")));
-        // A filing on its way, an answer or a question back: not done, no seal.
+        let failed = Action::AskBarRouted { id: 2, answer: Err("timed out".into()), given: given() };
+        m.update(failed.sent_by(Origin::System));
+        assert_eq!(m.ask_slip().unwrap().step, "failed");
+        assert_eq!(lines(&m), ["“what now”", "Not done: The dispatcher: timed out"]);
+        // A filing on its way, an answer or a question back: not done.
         submit(&mut m, "fix the flaky test");
         routed(&mut m, 3, r#"{"do":"new_task","title":"Fix the flaky test","text":"fix the flaky test"}"#);
-        assert_eq!(m.ask_slip().map(|s| (s.step, s.status)), Some(("sent", "Starting".into())));
+        assert_eq!(m.ask_slip().map(|s| (s.step, s.status)), Some(("sent", "Starting Fix the flaky test…".into())));
+        assert_eq!(lines(&m)[1], "It gave no reason.");
         submit(&mut m, "what waits");
         routed(&mut m, 4, r#"{"do":"reply","task":1,"text":"Rebase it waits on you."}"#);
         assert_eq!(m.ask_slip().map(|s| (s.step, s.status)), Some(("answer", "Answer".into())));
+        assert_eq!(lines(&m), ["“what waits”", "Rebase it waits on you."]);
         m.update(Action::AskBarClose.sent_by(Origin::User));
         assert_eq!(m.ask_slip(), None);
+    }
+
+    #[test]
+    fn a_card_waits_while_the_user_reads_a_line_of_it() {
+        let mut m = with_task();
+        tick(&mut m, 1_000);
+        submit(&mut m, "tell the rebase to hurry");
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        tick(&mut m, 2_000);
+        tick(&mut m, 1_000 + PROPOSAL_MS);
+        let read = Action::AskBarRead { ask: 1 };
+        assert_eq!(m.refusal(&read, Origin::Socket), Some(USERS_ALONE));
+        m.update(read.sent_by(Origin::User));
+        tick(&mut m, 2_000 + PROPOSAL_MS);
+        assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some()), "read since");
+        tick(&mut m, 1_000 + 2 * PROPOSAL_MS);
+        assert_eq!((&m.ask_bar, state(&m, 2)), (&None, Some((State::NeedsYou, true))), "kept, not dropped");
+        // A receipt too, for longer.
+        m.update(Action::TaskTalk { id: 1 }.sent_by(Origin::User));
+        submit_open(&mut m, "hurry up");
+        routed(&mut m, 2, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        tick(&mut m, 200_000);
+        m.update(Action::AskBarRead { ask: 2 }.sent_by(Origin::User));
+        tick(&mut m, 200_000 + READ_MS - 1);
+        assert!(m.ask_bar.is_some());
+        tick(&mut m, 200_000 + READ_MS);
+        assert_eq!(m.ask_bar, None);
+    }
+
+    #[test]
+    fn its_reason_is_one_bounded_line_and_no_part_of_what_is_done() {
+        let long = "because ".repeat(100);
+        let answer = format!(r#"{{"do":"message","task":1,"text":"hurry up","why":"a\nb {long}"}}"#);
+        let why = remote_say::why(&answer).unwrap();
+        assert!(why.starts_with("a b because") && why.ends_with('…'), "{why}");
+        assert_eq!(why.chars().count(), dispatch::WHY_MOST + 1);
+        for none in ["prose", r#"{"do":"none"}"#, r#"{"do":"none","why":" "}"#, r#"{"do":"none","why":3}"#] {
+            assert_eq!(remote_say::why(none), None, "{none}");
+        }
+        assert_eq!(Decision::parse(&answer), Decision::Message { task: 1, text: "hurry up".into() });
     }
 
     #[test]
@@ -2423,18 +2510,15 @@ mod tests {
         submit_open(&mut m, "fix it");
         close(&mut m);
         let filed = routed(&mut m, 2, r#"{"do":"new_task","title":"Fix it","text":"fix it"}"#);
-        assert!(
-            filed.contains(&Effect::AskFile { line: "Fix it\nfix it".into(), ask: Some(3), route: 1 }),
-            "{filed:?}"
-        );
-        let new = Action::AskTaskFiled { ask: 3, task: 1 };
+        assert!(filed.contains(&Effect::AskFile { line: "Fix it\nfix it".into(), ask: 2, route: 1 }), "{filed:?}");
+        let new = Action::AskTaskFiled { ask: 2, task: 1 };
         assert_eq!(m.refusal(&new, Origin::Socket), Some(SHELLS_ALONE));
         m.update(new.sent_by(Origin::System));
         assert_eq!(m.ask_preamble(3).unwrap().target, Some((1, "Rebase it".into())));
         // A failure: said, and the task needs you.
         submit_open(&mut m, "what is next?");
         close(&mut m);
-        let failed = Action::AskBarRouted { id: 3, answer: Err("it took too long".into()) };
+        let failed = Action::AskBarRouted { id: 3, answer: Err("it took too long".into()), given: Given::default() };
         assert_eq!(
             m.update(failed.sent_by(Origin::System)),
             [Effect::Told { text: "The dispatcher: it took too long".into() }]
@@ -2446,6 +2530,46 @@ mod tests {
         m.tasks.list.retain(|task| task.id != 5);
         assert_eq!(routed(&mut m, 4, r#"{"do":"message","task":1,"text":"tell the rebase to hurry"}"#), []);
         assert!(m.ask_preamble(5).is_none());
+    }
+
+    /// What waits for Send, on the card and in the conversation's block, is what Send sends.
+    #[test]
+    fn send_sends_exactly_what_the_card_and_the_block_showed() {
+        const HID: &str = r"stop\u001b]8;;http://x\u0007 it\u001b[8m\u0008, \u202esafely";
+        let want = r"stop it, \u{202e}safely";
+        let quoted = format!("“{want}”");
+        // Filed, or queued for the agent Send starts.
+        let sent = |m: &Model, effects: &[Effect]| {
+            let line = effects.iter().find_map(|e| match e {
+                Effect::AskFile { line, .. } => Some(line.clone()),
+                _ => None,
+            });
+            line.or_else(|| Some(m.queue_of(&Subject::Task(1)).first()?.text.clone())).unwrap_or_default()
+        };
+        let message = format!(r#"{{"do":"message","task":1,"text":"{HID}"}}"#);
+        let new = format!(r#"{{"do":"new_task","title":"{HID}","text":"{HID}, please"}}"#);
+        for answer in [message.clone(), new] {
+            let mut m = with_task();
+            submit(&mut m, "tell the rebase to hurry");
+            routed(&mut m, 1, &answer);
+            tick(&mut m, 5_000);
+            let lines = m.ask_slip().unwrap().lines;
+            assert!(lines.iter().any(|l| l.text.starts_with(&format!("“{want}"))), "{lines:?}");
+            tick(&mut m, 5_000 + ARM_MS);
+            let effects = m.update(Action::AskBarConfirm.sent_by(Origin::User));
+            let new = format!("{want}\n{want}, please");
+            assert_eq!(sent(&m, &effects), if answer == message { want } else { &new });
+        }
+        // Moved into the task's conversation.
+        let mut m = with_task();
+        submit(&mut m, "tell the rebase to hurry");
+        m.update(Action::AskBarLater.sent_by(Origin::User));
+        routed(&mut m, 1, &message);
+        assert!(blocks(&m, 1)[0].2.contains(&quoted), "{:?}", blocks(&m, 1));
+        let effects = m.update(Action::AskTaskAnswer { task: 2, send: true }.sent_by(Origin::User));
+        assert_eq!(sent(&m, &effects), want);
+        let crate::dispatch::What::Ask(kept) = &m.tasks.get(1).unwrap().runs[0].what else { panic!() };
+        assert_eq!(kept.did, Did::Sent { text: want.into() });
     }
 
     #[test]
@@ -2494,36 +2618,35 @@ mod tests {
     }
 
     #[test]
-    fn a_moved_asks_own_words_open_its_targets_preamble_which_folds_once_left() {
+    fn an_ask_from_the_card_leaves_its_block_which_folds_once_left() {
         let mut m = with_task();
         m.update(Action::TaskTalk { id: 1 }.sent_by(Origin::User));
-        m.update(Action::AskBarOpen.sent_by(Origin::User));
-        submit(&mut m, "hurry up");
-        m.update(Action::AskBarLater.sent_by(Origin::User));
-        assert!(m.dispatched(1).is_none(), "nothing went on in it yet");
+        submit_open(&mut m, "hurry up");
         tick(&mut m, 1_800);
-        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
-        let pre = m.dispatched(1).unwrap();
-        assert_eq!((pre.state, pre.open, pre.heard.as_str(), pre.time.as_str()), ("done", true, "hurry up", "1.8 s"));
-        assert_eq!((pre.outcome.as_deref(), pre.held, pre.task), (Some("Sent to Rebase it"), None, 2));
-        let line = &pre.wills[0];
-        assert_eq!((line.words.as_str(), line.code.as_str()), ("Message Rebase it", "your words, as said"));
-        assert_eq!((line.trust, line.state, line.icon), (Some(Trust::Send), "ok", "you"));
-        assert_eq!(pre.fold, ["Done as you said".to_string(), "1.8 s".into(), "“hurry up”".into()]);
-        assert!(m.dispatch_note(1).is_none());
+        assert!(blocks(&m, 1).is_empty(), "nothing went on in it yet");
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up","why":"You are looking at it."}"#);
+        let lines = ["You asked", "You are looking at it.", "Sent to claude"].map(String::from).to_vec();
+        assert_eq!(blocks(&m, 1), [("Sent".into(), true, lines.clone())]);
         // Left, it folds; the user's click opens it again, and only the user's.
-        m.update(Action::TaskTalk { id: 2 }.sent_by(Origin::User));
-        assert!(!m.dispatched(1).unwrap().open);
-        let fold = Action::AskPreFold { ask: 1 };
+        m.update(Action::AskBarClose.sent_by(Origin::User));
+        m.update(Action::TalkToggle.sent_by(Origin::User));
+        assert!(!blocks(&m, 1)[0].1);
+        let fold = Action::RunFold { task: 1, run: 1 };
         assert_eq!(m.refusal(&fold, Origin::Socket), Some(USERS_ALONE));
         m.update(fold.clone().sent_by(Origin::User));
-        assert!(m.dispatched(1).unwrap().open);
+        assert!(blocks(&m, 1)[0].1);
         m.update(fold.sent_by(Origin::User));
-        assert!(!m.dispatched(1).unwrap().open);
+        assert!(!blocks(&m, 1)[0].1);
+        // A second ask: a block of its own.
+        submit_open(&mut m, "tell the rebase to stop");
+        routed(&mut m, 2, r#"{"do":"message","task":1,"text":"stop"}"#);
+        assert_eq!(blocks(&m, 1).len(), 1, "on the card, not sent");
+        m.update(Action::AskBarConfirm.sent_by(Origin::User));
+        assert_eq!(blocks(&m, 1).len(), 2);
     }
 
     #[test]
-    fn a_send_from_the_asks_own_task_opens_its_slip_in_the_task_it_went_on_in() {
+    fn a_send_from_the_asks_own_task_opens_its_block_in_the_task_it_went_on_in() {
         let mut m = with_task();
         submit(&mut m, "tell the rebase to hurry");
         m.update(Action::AskBarLater.sent_by(Origin::User));
@@ -2531,56 +2654,68 @@ mod tests {
         m.update(Action::TaskTalk { id: 2 }.sent_by(Origin::User));
         m.update(Action::AskTaskAnswer { task: 2, send: true }.sent_by(Origin::User));
         assert_eq!(m.talk.as_ref().map(|talk| talk.task.clone()), Some(Subject::Task(1)));
-        // Ended as the conversation went over: never shown ended, so open.
-        assert_eq!(m.dispatched(1).map(|pre| (pre.state, pre.open)), Some(("done", true)));
+        // Ended as the conversation went over: open.
+        assert_eq!(blocks(&m, 1).iter().map(|b| (b.0.as_str(), b.1)).collect::<Vec<_>>(), [("Sent", true)]);
     }
 
     #[test]
-    fn a_refused_send_says_so_in_its_slip_and_a_dismissed_proposal_shows_none() {
+    fn a_refused_send_says_so_in_its_block_and_a_dismissed_proposal_shows_none() {
         let mut m = with_task();
         submit(&mut m, "tell the rebase to hurry");
         m.update(Action::AskBarLater.sent_by(Origin::User));
         routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
-        // Its own task dismissed: its Send is gone, so is its slip.
+        // Its own task dismissed: its Send is gone, so is its block.
         m.tasks.dismiss(2);
-        assert!(m.dispatched(1).is_none());
+        assert!(blocks(&m, 1).is_empty());
         m.tasks.undo();
-        assert!(m.dispatched(1).is_some());
-        // Its target done meanwhile: Send is refused, and the slip stays, saying so.
+        assert_eq!(blocks(&m, 1).len(), 1);
+        // Its target done meanwhile: Send is refused, and the block stays, saying so.
         m.tasks.set_state(1, State::Done);
         m.update(Action::AskTaskAnswer { task: 2, send: true }.sent_by(Origin::User));
-        let pre = m.dispatched(1).unwrap();
-        assert_eq!((pre.state, pre.status.as_str(), pre.held), ("failed", "Not done", None));
+        let [(step, _, lines)] = &blocks(&m, 1)[..] else { panic!() };
+        assert_eq!(step, "Not done");
+        assert!(lines.last().unwrap().starts_with("Not done: "), "{lines:?}");
     }
 
     #[test]
-    fn a_held_proposal_shows_open_with_its_words_then_says_whose_they_were() {
+    fn a_held_proposal_shows_its_words_open_then_that_it_was_sent_or_dropped() {
         let mut m = with_task();
         submit(&mut m, "tell the rebase to hurry");
         m.update(Action::AskBarLater.sent_by(Origin::User));
         routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
-        let pre = m.dispatched(1).unwrap();
-        assert_eq!((pre.state, pre.open, pre.held.as_deref()), ("held", true, Some("hurry up")));
-        assert_eq!((pre.wills[0].trust, pre.wills[0].state), (Some(Trust::Held), "held"));
-        assert_eq!(pre.wills[0].code, "the dispatcher's words");
-        // Held, it cannot fold: its words are the point.
-        m.update(Action::AskPreFold { ask: 1 }.sent_by(Origin::User));
-        assert!(m.dispatched(1).unwrap().open);
+        let lines = |more: &[&str]| {
+            ["“tell the rebase to hurry”", "“hurry up”"].iter().chain(more).map(|l| l.to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(blocks(&m, 1), [("Your OK".into(), true, lines(&[]))]);
         m.update(Action::AskTaskAnswer { task: 2, send: true }.sent_by(Origin::User));
-        let pre = m.dispatched(1).unwrap();
-        assert_eq!((pre.state, pre.held, pre.wills[0].trust), ("done", None, Some(Trust::Send)));
-        assert_eq!(
-            (pre.wills[0].code.as_str(), pre.wills[0].icon),
-            ("the dispatcher's words · you sent them", "agent")
-        );
-        // Dropped: said so, its line gone dim, still Held.
+        assert_eq!(blocks(&m, 1), [("Sent".into(), true, lines(&["Sent to claude"]))]);
+        // Dropped: said so.
         submit_open(&mut m, "tell it to stop");
         m.update(Action::AskBarLater.sent_by(Origin::User));
         routed(&mut m, 2, r#"{"do":"message","task":1,"text":"stop"}"#);
         m.update(Action::AskTaskAnswer { task: 3, send: false }.sent_by(Origin::User));
-        let pre = m.dispatched(1).unwrap();
-        assert_eq!((pre.id, pre.state, pre.outcome.as_deref()), (2, "dropped", Some("Dropped: nothing sent")));
-        assert_eq!((pre.wills[0].trust, pre.wills[0].state), (Some(Trust::Held), "gone"));
+        let last = blocks(&m, 1).pop().unwrap();
+        assert_eq!((last.0.as_str(), last.2), ("Dropped", vec!["“tell it to stop”".into(), "“stop”".into()]));
+    }
+
+    #[test]
+    fn a_new_tasks_block_is_kept_once_it_is_filed_and_the_state_has_none_of_it() {
+        let mut m = with_task();
+        submit(&mut m, "fix it");
+        tick(&mut m, 2_000);
+        routed(&mut m, 1, r#"{"do":"new_task","title":"Fix it","text":"fix it","why":"It is new work."}"#);
+        // Another ask's filing, or one twice, keeps nothing.
+        m.update(Action::AskTaskFiled { ask: 9, task: 1 }.sent_by(Origin::System));
+        assert!(blocks(&m, 1).is_empty());
+        for _ in 0..2 {
+            m.update(Action::AskTaskFiled { ask: 1, task: 1 }.sent_by(Origin::System));
+        }
+        let lines = ["You asked", "It is new work.", "Filed task 1 for claude"].map(String::from).to_vec();
+        assert_eq!(blocks(&m, 1), [("New task".into(), true, lines)]);
+        let state = serde_json::to_string(&m).unwrap();
+        for word in ["It is new work", "every open task", "new_task"] {
+            assert!(!state.contains(word), "{word} is in the state");
+        }
     }
 
     #[test]
@@ -2589,13 +2724,13 @@ mod tests {
         submit(&mut m, "snooze the rebase");
         m.update(Action::AskBarLater.sent_by(Origin::User));
         routed(&mut m, 1, r#"{"do":"snooze","task":1,"minutes":60}"#);
-        // Held: the slip, open, with its words.
-        assert_eq!(m.dispatched(1).unwrap().held.as_deref(), Some("snooze for 1 hour"));
+        // Held: the block, open, with its words.
+        assert_eq!(blocks(&m, 1)[0].2[1], "“snooze for 1 hour”");
         m.update(Action::AskTaskAnswer { task: 2, send: true }.sent_by(Origin::User));
         let until = m.tasks.get(1).and_then(crate::tasks::Task::snoozed_until);
         assert_eq!(until, Some(3_600_000));
-        // Arranged only: no preamble, one line with its Undo.
-        assert!(m.dispatched(1).is_none());
+        // Arranged only: no block, one line with its Undo.
+        assert!(blocks(&m, 1).is_empty());
         let note = m.dispatch_note(1).unwrap();
         assert_eq!((note.text.as_str(), note.undo), ("Snoozed Rebase it · you said “snooze the rebase”", Some("Undo")));
         let (undo, redo) = (Action::AskUndo { ask: 1, redo: false }, Action::AskUndo { ask: 1, redo: true });

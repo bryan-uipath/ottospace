@@ -105,7 +105,7 @@ impl Sampler {
         }
         let ram = memory(self.host);
         let memory = ram.map(|(used, total)| share(used, total));
-        Usage { cpu, cores: cores.unwrap_or_default(), gpu: gpu(), memory, ram, disk: disk() }
+        Usage { cpu, cores: cores.unwrap_or_default(), gpu: gpu(), memory, ram, disk: disk(), network: None }
     }
 }
 
