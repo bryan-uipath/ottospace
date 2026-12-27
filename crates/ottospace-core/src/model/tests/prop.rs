@@ -3855,9 +3855,10 @@ const MAKERS: &[Make] = &[
     |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(5)] },
     |g| Action::ProjectUnfold { path: g.project_path() },
     |g| Action::PageOpen {
-        page: match g.rng.coin() {
-            true => crate::model::web::Page::Report { task: g.task() },
-            false => crate::model::web::Page::App { id: g.name(&["wheel", "notes", "draw"]) },
+        page: match g.rng.below(3) {
+            0 => crate::model::web::Page::Report { task: g.task() },
+            1 => crate::model::web::Page::Desktop { host: g.host_id() },
+            _ => crate::model::web::Page::App { id: g.name(&["wheel", "notes", "draw"]) },
         },
     },
     |g| {

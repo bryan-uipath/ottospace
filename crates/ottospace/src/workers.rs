@@ -12,6 +12,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
+use ottospace_core::Kind;
 use ottospace_core::features::Feature;
 use ottospace_core::hosts::{Ask, Gh, Host, HostId, Login, Step, VarsDo};
 use ottospace_core::runner::RunnerId;
@@ -33,6 +34,7 @@ use ottospace_worker_core::variables;
 use crate::{Workspace, config, now_ms};
 
 pub(crate) mod back;
+pub(crate) mod desktop;
 mod hosts;
 pub(crate) mod job;
 pub(crate) mod keys;
@@ -144,6 +146,7 @@ pub(crate) struct Link {
     renewed: Option<Instant>,
     /// The providers' machines set up as workers, and their links' forwards.
     pub(crate) hosts: hosts::Machines,
+    pub(crate) desks: desktop::Desks,
 }
 
 impl Default for Link {
@@ -178,6 +181,7 @@ impl Default for Link {
             backs: back::Backs::new(),
             renewed: None,
             hosts: hosts::Machines::default(),
+            desks: Default::default(),
         }
     }
 }
@@ -458,6 +462,7 @@ impl Workspace {
                 (self.workers.listening, self.workers.window) = (Vec::new(), None);
             }
             self.workers.hosts.drop_forwards();
+            self.workers.desks = Default::default();
             return;
         };
         if self.workers.book.is_none() {
@@ -1112,6 +1117,13 @@ impl Workspace {
             }
             _ => self.workers.hosts.drop_forwards(),
         }
+        // The desktops in panes: started over a link that is up, kept while the pane and the worker are.
+        let desktops = self.model.panes.iter().filter_map(|pane| match &pane.kind {
+            Kind::Page { page: ottospace_core::model::web::Page::Desktop { host } } => with(host),
+            _ => None,
+        });
+        let desktops = desktops.filter(|(host, _)| wanted.iter().any(|(id, _)| id == host)).collect();
+        self.workers.desks.keep(desktops, |host| self.model.host_desktop(host));
         // A sign-in's code, as its terminal says it, or that it failed.
         let said = self.model.hosts.signing.as_ref().filter(|s| !s.failed).and_then(|s| {
             let text = self.terminals.get(&s.pane)?.text(true);
@@ -1500,6 +1512,15 @@ impl Workspace {
             "failed": h.failed.as_ref().map(|(_, why)| why),
             // Names alone: no value is ever here.
             "vars": h.vars.as_ref().map(|v| serde_json::json!({ "names": v.names, "busy": v.busy, "why": v.why })),
+            // Each desktop's pane: whether its page is up, or why not. Never its address: its secret is in it.
+            "desktops": self.model.panes.iter().filter_map(|pane| match &pane.kind {
+                Kind::Page { page: ottospace_core::model::web::Page::Desktop { host } } => Some(match self.workers.desks.shown(host) {
+                    Some(desktop::Shown::Up(_)) => "up".to_string(),
+                    Some(desktop::Shown::Opening(why)) => why.unwrap_or_else(|| "opening".into()),
+                    None => "not connected".into(),
+                }),
+                _ => None,
+            }).collect::<Vec<_>>(),
             "unclonable": h.unclonable.as_ref().map(|(_, why)| why),
         })
     }

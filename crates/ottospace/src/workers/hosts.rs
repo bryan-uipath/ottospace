@@ -511,25 +511,32 @@ impl Forward {
         let (stop, why) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(None)));
         let (id, by, stopped, says) = (host.clone(), provider.clone(), stop.clone(), why.clone());
         std::thread::spawn(move || {
-            let mut wait = RETRY;
-            while !stopped.load(Ordering::Relaxed) {
-                let began = Instant::now();
+            again(&stopped.clone(), || {
                 let ended = carry(&by, &id, port, &main, &stopped, &says);
                 if let Ok(mut why) = says.lock() {
                     *why = Some(ended);
                 }
                 ottospace_mac::wake::post();
-                if began.elapsed() >= HELD {
-                    wait = RETRY;
-                }
-                let until = Instant::now() + wait;
-                while Instant::now() < until && !stopped.load(Ordering::Relaxed) {
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-                wait = (wait * 2).min(RETRY_MOST);
-            }
+            });
         });
         Self { host, provider, port, main, stop, why }
+    }
+}
+
+/// `session` over and over until `stopped`, a wait between.
+pub(super) fn again(stopped: &AtomicBool, mut session: impl FnMut()) {
+    let mut wait = RETRY;
+    while !stopped.load(Ordering::Relaxed) {
+        let began = Instant::now();
+        session();
+        if began.elapsed() >= HELD {
+            wait = RETRY;
+        }
+        let until = Instant::now() + wait;
+        while Instant::now() < until && !stopped.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        wait = (wait * 2).min(RETRY_MOST);
     }
 }
 
@@ -549,8 +556,7 @@ fn lines(from: impl Read, mut each: impl FnMut(&str)) {
     }
 }
 
-/// One SSH session: the forward, and `carry`, which has the worker dial it. Its stdin stays open
-/// here: this app gone, however, it ends there, and the forward with it. Returns why it ended.
+/// One SSH session: the forward, and `carry`, which has the worker dial it. Returns why it ended.
 fn carry(
     provider: &Provider,
     host: &HostId,
@@ -558,6 +564,29 @@ fn carry(
     main: &Key,
     stop: &AtomicBool,
     why: &Arc<Mutex<Option<String>>>,
+) -> String {
+    let Some(there) = forward_port() else { return "no random bytes for a port".into() };
+    let forward = format!("127.0.0.1:{there}:127.0.0.1:{port}");
+    let ask = serde_json::json!({ "main": main, "addr": format!("127.0.0.1:{there}") });
+    let why = why.clone();
+    hold(provider, host, &["-R", &forward], CARRY, Some(ask.to_string()), stop, move |line| {
+        if let (true, Ok(mut why)) = (line == "carrying", why.lock()) {
+            *why = None;
+        }
+    })
+}
+
+/// One SSH session with the forward `forward`, running `script`, given the line `ask`: until it ends, or
+/// `stop`. `heard`: each line it prints. Its stdin stays open here: this app gone, however, it ends there,
+/// and the forward with it. Returns why it ended.
+pub(super) fn hold(
+    provider: &Provider,
+    host: &HostId,
+    forward: &[&str],
+    script: &str,
+    ask: Option<String>,
+    stop: &AtomicBool,
+    heard: impl FnMut(&str) + Send + 'static,
 ) -> String {
     // Signed out, `ssh` might open a browser to sign in, uninvited: `check` only says so.
     if let Some(Err(why)) = provider.check.as_ref().map(|check| run(command(check)?, &[], TIMEOUT)) {
@@ -567,20 +596,9 @@ fn carry(
     if stop.load(Ordering::Relaxed) {
         return String::new();
     }
-    let Some(there) = forward_port() else { return "no random bytes for a port".into() };
-    let forward = format!("127.0.0.1:{there}:127.0.0.1:{port}");
-    let options = [
-        "-o",
-        "ExitOnForwardFailure=yes",
-        "-o",
-        "ServerAliveInterval=15",
-        "-o",
-        "ServerAliveCountMax=3",
-        "-R",
-        &forward,
-    ];
+    let kept = ["-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"];
     // Signed out since: `CI` says nobody is there to answer.
-    let ssh = ssh(provider, host, &options, CARRY).map(|mut ssh| {
+    let ssh = ssh(provider, host, &[&kept[..], forward].concat(), script).map(|mut ssh| {
         ssh.env("CI", "1");
         ssh
     });
@@ -588,20 +606,14 @@ fn carry(
         Ok(child) => child,
         Err(why) => return why,
     };
-    let ask = serde_json::json!({ "main": main, "addr": format!("127.0.0.1:{there}") });
     let stdin: Option<ChildStdin> = child.0.stdin.take().and_then(|mut stdin| {
-        writeln!(stdin, "{ask}").ok()?;
+        if let Some(ask) = ask {
+            writeln!(stdin, "{ask}").ok()?;
+        }
         Some(stdin)
     });
     if let Some(out) = child.0.stdout.take() {
-        let why = why.clone();
-        std::thread::spawn(move || {
-            lines(out, |line| {
-                if let (true, Ok(mut why)) = (line == "carrying", why.lock()) {
-                    *why = None;
-                }
-            });
-        });
+        std::thread::spawn(move || lines(out, heard));
     }
     let last = Arc::new(Mutex::new(String::new()));
     if let Some(err) = child.0.stderr.take() {

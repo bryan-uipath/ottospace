@@ -9708,7 +9708,7 @@ impl Workspace {
                 run.and_then(|run| routines::report_path(run, ottospace_core::routines::Report::Html))
             }
             ottospace_core::model::web::Page::App { id } => self.applet_page(id),
-            ottospace_core::model::web::Page::File { .. } => None,
+            ottospace_core::model::web::Page::File { .. } | ottospace_core::model::web::Page::Desktop { .. } => None,
         };
         // Only a file found is kept: one written later is found then. Kept, it stays its page's while an
         // editor puts a new one in its place.
@@ -11162,6 +11162,8 @@ impl Workspace {
                 Some(card) => div().relative().size_full().child(body).child(card).into_any_element(),
                 None => body,
             }
+        } else if let Kind::Page { page: ottospace_core::model::web::Page::Desktop { host } } = &pane.kind {
+            self.desktop_body(id, host, cx)
         } else if let Kind::Page { page } = &pane.kind {
             match self.page_path(page).map(|path| web::local_url(&path)) {
                 // Its renderer ended: why, and Reload after a crash.
@@ -13446,7 +13448,14 @@ impl Render for Workspace {
             .iter()
             .map(|(id, page)| (*id, self.page_path(page), shown.contains(id), keyboard == Some(*id), page.clone()));
         let local = local.collect();
-        self.web.sync(webs.collect(), tools.collect(), local);
+        let desks = pages.iter().filter_map(|(id, page)| match page {
+            ottospace_core::model::web::Page::Desktop { host } => match self.workers.desks.shown(host)? {
+                workers::desktop::Shown::Up(url) => Some((*id, url, shown.contains(id))),
+                workers::desktop::Shown::Opening(_) => None,
+            },
+            _ => None,
+        });
+        self.web.sync(webs.collect(), tools.collect(), local, desks.collect());
         for pane in self.model.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })) {
             let opened = self.model.agent.opened.contains_key(&pane.id);
             self.web.guard(pane.id, (self.model.web_guard(pane.id), opened));
