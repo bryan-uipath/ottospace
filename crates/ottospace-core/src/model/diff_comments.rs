@@ -351,7 +351,7 @@ impl Model {
 
     /// The workspace whose comments the tray and ⌘↵ are about: the one on show, or the rail's diff's while it
     /// has the keyboard.
-    fn comments_space(&self) -> &Owner {
+    pub(super) fn comments_space(&self) -> &Owner {
         if self.rail_keys() { self.rail_space() } else { self.space() }
     }
 
@@ -891,7 +891,7 @@ impl Model {
 
     /// The tray's ×: what the workspace has not sent gone, Undo offered for a toast's while.
     pub(super) fn comments_discard(&mut self) {
-        let space = self.space().clone();
+        let space = self.comments_space().clone();
         let gone: Vec<_> = self.space_comments().into_iter().cloned().collect();
         // A thread sent before keeps what was.
         for c in self.diff_comments.iter_mut().filter(|c| c.space == space && c.waits()) {
@@ -930,7 +930,7 @@ impl Model {
 
     /// The tray's Undo: the workspace on show's comments discarded back.
     pub(super) fn comments_undo(&mut self, effects: &mut Vec<Effect>) {
-        if let Some(at) = self.comments_discarded.iter().position(|gone| gone.space == *self.space()) {
+        if let Some(at) = self.comments_discarded.iter().position(|gone| gone.space == *self.comments_space()) {
             let was = self.comments_discarded.remove(at);
             // Answered again since: that answer stays.
             for reply in was.replies {
@@ -952,7 +952,7 @@ impl Model {
 
     /// The workspace on show's × a moment ago, while Undo brings it back.
     pub fn space_discarded(&self) -> Option<&Discarded> {
-        self.comments_discarded.iter().find(|gone| gone.space == *self.space())
+        self.comments_discarded.iter().find(|gone| gone.space == *self.comments_space())
     }
 
     /// Each viewer with comments found again by their quotes: a read may have come meanwhile

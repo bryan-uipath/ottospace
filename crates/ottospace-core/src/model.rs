@@ -10054,7 +10054,7 @@ impl Model {
         // After the overlays: an opened sidebar's list takes the keyboard, a viewer's count goes.
         self.settle_viewers(&mut effects);
         self.settle_folds(&mut effects);
-        self.settle_rail();
+        self.settle_rail(&mut effects);
         self.settle_explorers(&mut effects);
         self.settle_reviews();
         // After the lists: one closed this step ended its tour.
@@ -17627,7 +17627,8 @@ impl Model {
             Mode::Talk if self.talk_typing() => "talk",
             _ => return None,
         };
-        self.field_of(of).filter(|_| !self.keys).map(|field| (of, field))
+        // The key reference is over ottospace's window, not the rail's.
+        self.field_of(of).filter(|_| !self.keys || self.rail_writing()).map(|field| (of, field))
     }
 
     /// The line in the new-task box.

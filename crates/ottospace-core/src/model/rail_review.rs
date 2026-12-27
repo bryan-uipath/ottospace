@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::city::{At, Hunk};
 use super::{Effect, Kind, Model, Pane, PaneId};
 use crate::changes::{Area, Done, Tree, trees};
+use crate::marks::MarkInput;
 use crate::review::{Base, File, Listing};
 use crate::viewer::{Read, Viewer};
 
@@ -217,7 +218,7 @@ impl Model {
         (reading.open, reading.function) = (Some(open), None);
         // A comment being written on the file before ends with it.
         self.marks.forget_pane(RAIL);
-        self.mark_input.take_if(|input| matches!(input, crate::marks::MarkInput::Comment { pane: RAIL, .. }));
+        self.mark_input.take_if(|input| matches!(input, MarkInput::Comment { pane: RAIL, .. }));
     }
 
     /// The rail's diff has the keyboard, and shows.
@@ -227,7 +228,15 @@ impl Model {
 
     /// A comment on its diff is being typed.
     pub fn rail_writing(&self) -> bool {
-        self.rail_keys() && matches!(self.mark_input, Some(crate::marks::MarkInput::Comment { pane: RAIL, .. }))
+        self.rail_keys() && matches!(self.mark_input, Some(MarkInput::Comment { pane: RAIL, .. }))
+    }
+
+    /// The comment being typed on its diff is not kept.
+    fn rail_write_end(&mut self, effects: &mut Vec<Effect>) {
+        let there = |input: &mut MarkInput| matches!(input, MarkInput::Comment { pane: RAIL, .. });
+        if self.mark_input.take_if(there).is_some() {
+            self.settle_editor(effects);
+        }
     }
 
     /// The files are drawn as a tree.
@@ -383,10 +392,14 @@ impl Model {
 
     /// After every step: the city hidden and no file open there, the first not read is, else the first; in a
     /// closed folder too.
-    pub(super) fn settle_rail(&mut self) {
+    pub(super) fn settle_rail(&mut self, effects: &mut Vec<Effect>) {
         self.settle_rail_last();
         self.settle_rail_places();
         self.settle_rail_open();
+        // Its display gone, or another checkout there: no key goes to a comment nobody sees.
+        if self.rail_open().is_none() {
+            self.rail_write_end(effects);
+        }
         if self.side_rail.reading.city || self.side_rail_code_frame().is_none() || self.rail_open().is_some() {
             return;
         }
@@ -484,9 +497,8 @@ impl Model {
             }
             Step::Keys { on } => {
                 // A comment there ends as the keyboard goes to ottospace's window, as one in a pane does.
-                if !on && self.rail_writing() {
-                    self.mark_input = None;
-                    self.settle_editor(effects);
+                if !on {
+                    self.rail_write_end(effects);
                 }
                 self.side_rail.reading.keys = on;
             }
@@ -497,6 +509,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::diff_comments::DiffComment;
     use crate::model::side_rail::Act;
     use crate::model::{Action, Origin};
     use crate::review::Status;
@@ -949,6 +962,14 @@ mod tests {
         assert!(m.rail_writing());
         keys(&mut m, false);
         assert!(m.mark_input.is_none());
+        // And as its display does.
+        keys(&mut m, true);
+        key(&mut m, "c");
+        assert!(m.rail_writing());
+        let frame = crate::ax::Frame::new(0., 0., 1920., 1080.);
+        let one = crate::model::displays::Display { uid: "b".into(), frame, scale: 2., visible: None };
+        m.update(Action::SetDisplays { displays: vec![one], main: Some("b".into()) }.sent_by(Origin::System));
+        assert!(m.mark_input.is_none() && m.keyboard_viewer() != Some(RAIL));
     }
 
     /// Another checkout picked there: a comment on its diff is its own workspace's, whatever is on show.
@@ -966,6 +987,23 @@ mod tests {
         step(&mut m, Step::Show { path: APP.into() });
         assert_eq!(m.empty_folder(At::Rail), Some(APP));
         assert_eq!(m.pane_space(RAIL), Some(&first));
+        // Each workspace's discarded by itself, and back by its own Undo.
+        let there = m.space().clone();
+        listed(&mut m, vec![file("z.md")]);
+        open(&mut m, "z.md");
+        for (id, space) in [(1, first.clone()), (2, there.clone())] {
+            let place = m.comment_place(RAIL).unwrap();
+            m.diff_comments.push(DiffComment { id, space, said: vec!["made up".into()], ..place });
+        }
+        let kept = |m: &Model| m.diff_comments.iter().map(|c| c.id).collect::<Vec<_>>();
+        step(&mut m, Step::Keys { on: true });
+        m.update(Action::DiffCommentsDiscard.sent_by(Origin::User));
+        assert_eq!((kept(&m), m.space_discarded().is_some()), (vec![2], true));
+        step(&mut m, Step::Keys { on: false });
+        assert!(m.space_discarded().is_none());
+        step(&mut m, Step::Keys { on: true });
+        m.update(Action::DiffCommentsUndo.sent_by(Origin::User));
+        assert_eq!(kept(&m), [2, 1]);
     }
 
     /// Its change still being listed as it opens, and in a closed folder: opened all the same.

@@ -980,7 +980,7 @@ impl Workspace {
             (std::mem::take(&mut self.side_rail.diff_take), std::mem::take(&mut self.side_rail.diff_give));
         let open = self.model.rail_diff().is_some();
         // A click may have made it the key window by itself: the app before it is still in front.
-        if let Some(view) = view.filter(|_| takes && open && self.side_rail.diff_keys.is_none()) {
+        if let Some(view) = view.filter(|_| takes && open && (!has || self.side_rail.diff_keys.is_none())) {
             // SAFETY: as above.
             self.side_rail.diff_keys = Some(unsafe { ottospace_mac::window::take_keys(view) });
             has = true;
@@ -1037,7 +1037,8 @@ impl Workspace {
         if field == Some(true) {
             return self.mark_key(event, window, cx);
         }
-        if event.keystroke.key == "escape" && (field.is_none() || !self.model.viewer_takes("escape")) {
+        let ends = field.is_none() || !self.model.rail_writing() && !self.model.viewer_takes("escape");
+        if event.keystroke.key == "escape" && ends {
             self.side_rail.diff_give |= !event.is_held;
             return ottospace_mac::wake::post();
         }
