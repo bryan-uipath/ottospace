@@ -208,6 +208,7 @@ impl Model {
     }
 
     fn settle_rail_caret(&mut self) {
+        let anew = self.rail_outline_anew();
         // Just read, its outline is on its way.
         let Some(open) = self.rail_open().filter(|open| open.outlined) else { return };
         let is_function = |part: &&Part| what(part.kind) == Some(What::Function);
@@ -223,13 +224,12 @@ impl Model {
                 owner,
             })
         });
-        let change = self.rail_change_id();
         let function = &mut self.side_rail.reading.function;
         let Some(of) = here else { return *function = None };
         match function {
             Some(was) if was.of == of => {}
-            // The change moved, and its line with it: what was found stays till it is found again.
-            Some(was) if was.change != change && Of { line: of.line, ..was.of.clone() } == of => was.of = of,
+            // Read again, its line moved: what was found stays till it is found again.
+            Some(was) if anew && Of { line: of.line, ..was.of.clone() } == of => (was.of, was.change) = (of, 0),
             _ => *function = Some(Picked { of, links: None, missed: false, change: 0 }),
         }
     }

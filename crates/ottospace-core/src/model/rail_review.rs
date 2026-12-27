@@ -88,6 +88,8 @@ pub(super) struct Open {
     seen: Option<String>,
     /// What those rows are in is here too (`Action::ViewerOutline`).
     pub(super) outlined: bool,
+    /// It came at this step: a function on another line than before may be the same one.
+    pub(super) anew: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -206,8 +208,13 @@ impl Model {
             && let Some((open, mut view)) = reading.before.take_if(|(open, _)| open.root == root)
         {
             view.read = Read::Reading;
-            self.rail_set(Open { seen: None, outlined: false, ..open }, view);
+            self.rail_set(Open { seen: None, outlined: false, anew: false, ..open }, view);
         }
+    }
+
+    /// Its rows' outline came since last asked.
+    pub(super) fn rail_outline_anew(&mut self) -> bool {
+        self.side_rail.reading.open.as_mut().is_some_and(|open| std::mem::take(&mut open.anew))
     }
 
     /// `open` in the rail's viewer; another checkout's there stays to come back to.
@@ -390,7 +397,7 @@ impl Model {
         // Clicked again, it stays where it is.
         let same = |open: &Open| pinned.is_none() && open.pinned.is_none() && open.path == id;
         if !self.rail_open().is_some_and(same) {
-            self.rail_set(Open { root, path: id.to_string(), pinned, seen: None, outlined: false }, view);
+            self.rail_set(Open { root, path: id.to_string(), pinned, seen: None, outlined: false, anew: false }, view);
         }
     }
 
@@ -434,7 +441,7 @@ impl Model {
     /// What the open diff's rows are in came.
     pub(super) fn rail_outlined(&mut self) {
         if let Some(open) = &mut self.side_rail.reading.open {
-            open.outlined = true;
+            (open.outlined, open.anew) = (true, true);
         }
     }
 
@@ -450,7 +457,7 @@ impl Model {
         let mut view = Viewer::diff(&path, None, Some(Base { from, ..base }));
         view.start_move = Some(to);
         let pinned = pinned.then(|| self.rail_seen(&path));
-        self.rail_set(Open { root, path, pinned, seen: None, outlined: false }, view);
+        self.rail_set(Open { root, path, pinned, seen: None, outlined: false, anew: false }, view);
     }
 
     pub(super) fn rail_step(&mut self, step: Step, effects: &mut Vec<Effect>) {
@@ -590,7 +597,8 @@ mod tests {
         use crate::model::rail_uses::{End, Links, Of, Show};
         let mut m = reading();
         listed(&mut m, vec![file("z.rs")]);
-        // Rows 30 to 50 of its diff are `go`, from line `line` of its file; its type's method `run` is in rows 60 to 70.
+        // Rows 30 to 50 of its diff are `go`, from line `line` of its file; its type's method `run` is in rows 60 to 73, one more
+        // by that name (another trait's) from 74.
         let read_there = |m: &mut Model, line: u32| {
             open(m, "z.rs");
             let of = m.rail_reads().unwrap();
@@ -602,6 +610,7 @@ mod tests {
             outline.push("fn", "go".into(), [line, 9], None);
             let of = Some(outline.push("impl", "Rail".into(), [20, 40], None));
             outline.push("fn", "run".into(), [22, 30], of);
+            outline.push("fn", "run".into(), [36, 38], of);
             let rows: Vec<u32> = (0..50).map(|line| if line < 10 { 26 + line } else { 38 + line }).collect();
             let outline = outline.on_rows(&rows, |[from, to]| ([from, to.max(from + 15)], [0; 2]));
             let of = std::sync::Arc::new([outline, Default::default()]);
@@ -646,6 +655,15 @@ mod tests {
         assert_eq!((asked.0.line, arcs(&m).len()), (5, 1));
         linked(&mut m, asked.0.clone(), asked.1, Some(links.clone()));
         let of = asked.0;
+        // Found before the diff is read again: they stay too.
+        listed(&mut m, vec![File { seen: "3".into(), ..file("z.rs") }]);
+        let change = m.rail_change_id();
+        linked(&mut m, of, change, Some(links.clone()));
+        read_there(&mut m, 6);
+        let asked = m.rail_links_asked().unwrap();
+        assert_eq!((asked.0.line, arcs(&m).len()), (6, 1));
+        linked(&mut m, asked.0.clone(), asked.1, Some(links.clone()));
+        let of = asked.0;
         // The whole city keeps it; its change moved, it is found again and stays meanwhile.
         step(&mut m, Step::Expand);
         assert_eq!((m.rail_page(), arcs(&m).len()), (Some(Page::City), 1));
@@ -663,20 +681,25 @@ mod tests {
         // The caret moved: between two, none; in a type's method, that.
         read_there(&mut m, 4);
         step(&mut m, Step::Keys { on: true });
-        let mut at = |keys: &str| {
+        let at = |m: &mut Model, keys: &str| {
             for key in keys.split(' ') {
                 m.update(Action::ViewerKey { key: key.into() }.sent_by(Origin::User));
             }
             m.rail_function().map(|p| (p.of.name.clone(), p.of.owner.clone()))
         };
-        assert_eq!(at("j"), Some(("go".into(), "".into())));
-        assert_eq!(at("5 2 G"), None);
-        assert_eq!(at("6 3 G"), Some(("run".into(), "Rail".into())));
+        assert_eq!(at(&mut m, "j"), Some(("go".into(), "".into())));
+        assert_eq!(at(&mut m, "5 2 G"), None);
+        assert_eq!(at(&mut m, "6 3 G"), Some(("run".into(), "Rail".into())));
+        // The other by its name, while the first's are to be found again: none of the first's.
+        let (first, change) = m.rail_links_asked().unwrap();
+        linked(&mut m, first, change ^ 1, Some(links.clone()));
+        assert!(m.rail_function().unwrap().links.is_some());
+        assert!(at(&mut m, "8 1 G").is_some() && m.rail_function().unwrap().links.is_none());
         // The side as it was has none.
-        assert_eq!(at("g b"), None);
-        assert_eq!(at("g b").map(|(name, _)| name), Some("run".into()));
+        assert_eq!(at(&mut m, "g b"), None);
+        assert_eq!(at(&mut m, "g b").map(|(name, _)| name), Some("run".into()));
         // Its list, with nothing left to say, does not come back by itself.
-        assert_eq!(at("5 2 G"), None);
+        assert_eq!(at(&mut m, "5 2 G"), None);
         step(&mut m, Step::Callers { on: true });
         assert!(m.rail_callers_listed());
         step(&mut m, Step::Expand);
