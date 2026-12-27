@@ -24973,6 +24973,20 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
             == (&json!("map"), &json!("src/a.rs"), &json!("diff"), &json!(true))
     });
     assert!(city["on"] == "rail" && panes(&otto) == before, "the map is drawn, no pane is taken");
+    // The click gave it the keyboard: vim's keys move its caret, V picks lines and c comments on them.
+    let diff = |s: &Value| {
+        let views = s["state"]["viewers"].as_object().unwrap().clone();
+        views.into_iter().max_by_key(|(id, _)| id.parse::<u64>().unwrap()).unwrap().1
+    };
+    let first = review("the keyboard there", &|r| r["keys"] == true);
+    assert!(first["on"] == "rail");
+    let reply = otto.user_key("g g 2 j shift-v 3 j");
+    let picked = diff(&reply)["select"].clone();
+    assert_eq!(picked[1].as_u64().unwrap() - picked[0].as_u64().unwrap(), 3, "{picked}");
+    assert_eq!(otto.user_key("c")["state"]["mark_input"]["type"], "comment");
+    let reply = otto.user_key("o k enter");
+    assert_eq!(reply["state"]["diff_comments"][0]["rows"], picked, "{}", reply["state"]["diff_comments"]);
+    assert_eq!(panes(&otto), before, "the keys went to no pane");
     // Hidden, the city gives the files its room; shown again, over the whole display.
     press("side-rail:city-hide");
     review("the city hidden", &|r| r["page"] == "files" && r["open"] == "src/a.rs");
@@ -38597,8 +38611,6 @@ done
     outlined("the button in the page", "AXTextField");
     input(json!({"at": [button[0], button[1] + 50.]}));
     outlined("a disabled one", "AXButton");
-    // Bigger, broken, hangs, and the good one once over each of the two.
-    assert_eq!(design(&otto)["loads"], 5);
     let state = input(json!({"click": "left"}));
     assert_eq!((&state["state"]["comment"], &state["mode"]), (&Value::Null, &json!("mark")), "back in the line");
     assert_eq!(design(&otto)["about"], true);

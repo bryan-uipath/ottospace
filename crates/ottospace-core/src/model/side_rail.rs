@@ -623,7 +623,7 @@ impl Model {
             }
             Act::Covered => self.side_rail_under(),
             Act::Review(step) => self.rail_step(step, effects),
-            Act::Read { of, read } => self.rail_read(of, read, effects),
+            Act::Read { of, read } => self.rail_read(of, read),
             Act::Linked { of, change, links } => self.rail_linked(&of, change, links),
             Act::Counted { path, lines } => self.rail_counted(path, lines),
             Act::Seen { look } => {

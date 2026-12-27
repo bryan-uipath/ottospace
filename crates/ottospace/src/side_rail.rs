@@ -21,6 +21,7 @@ use gpui::{
 use ottospace_core::ax::Frame;
 use ottospace_core::model::city::At;
 use ottospace_core::model::overlay::SLIDE_MS;
+use ottospace_core::model::rail_review::{RAIL, Step};
 use ottospace_core::model::side_rail::{
     self, Act, GRID_CELL, GRID_HEAD, GRID_PAD, MenuRow, SLIVER, Shown, Side, WIDTH,
 };
@@ -241,6 +242,9 @@ pub(crate) struct SideRail {
     keys: Option<Option<i32>>,
     /// The box is to take the keyboard: it opened, or was clicked.
     take: bool,
+    /// The diff has the keyboard, taken from this app, as `keys`; and it is to take it: it was clicked.
+    diff_keys: Option<Option<i32>>,
+    diff_take: bool,
     /// Where the box is, or was until its keyboard is given back.
     box_at: Option<Frame>,
     /// It was on the rail's display at the last tick.
@@ -349,6 +353,7 @@ impl Workspace {
             self.side_rail_pointer(window, cx);
         }
         self.side_rail_keys(window, cx);
+        self.rail_diff_keys(window, cx);
         self.sync_side_rail(cx);
     }
 
@@ -615,6 +620,7 @@ impl Workspace {
         (self.side_rail.panels[6].clicks, self.side_rail.panels[6].backdrop) = (true, true);
         self.side_rail.panels[8].clicks = true;
         self.side_rail.panels[3].typed = Some(Self::side_rail_typed);
+        self.side_rail.panels[6].typed = Some(Self::rail_diff_typed);
         for (at, frame) in frames.into_iter().enumerate() {
             self.side_rail.panels[at].rail = true;
             self.side_rail.panels[at].sync(frame, redraw, at, Self::draw_side_rail, slot, cx);
@@ -678,6 +684,13 @@ impl Workspace {
             9 => self.side_rail.surge.as_mut().and_then(|surge| surge.view(window)),
             _ => self.side_rail_view(window, cx),
         };
+        if at == 6 {
+            // As the workspace's root: the diff's keys, and a comment's field, while it has the focus.
+            window.focus(&self.focus);
+            let keys = div().size_full().track_focus(&self.focus).text_color(rgb(theme::TEXT));
+            let keys = keys.on_key_down(cx.listener(|this, event, window, cx| this.rail_diff_key(event, window, cx)));
+            return keys.children(view).into_any_element();
+        }
         // A panel has no workspace around it to take the colour of its text from: it would be black.
         div().size_full().text_color(rgb(theme::TEXT)).children(view).into_any_element()
     }
@@ -942,6 +955,106 @@ impl Workspace {
     fn side_rail_typed(&mut self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) {
         let event = gpui::KeyDownEvent { keystroke: keystroke.clone(), is_held: false, native_key_code: None };
         self.compose_key(&event, window, cx);
+    }
+
+    /// The rail's diff or a file of it was clicked: it has the keyboard, without bringing ottospace forward.
+    pub(super) fn rail_take(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if test_run() {
+            self.dispatch(Action::SideRail(Act::Review(Step::Keys { on: true })), Origin::User, window, cx);
+        }
+        self.side_rail.diff_take = !test_run();
+        ottospace_mac::wake::post();
+    }
+
+    /// Each tick: the diff's window takes the keyboard as it is clicked; the core is told whether it has it,
+    /// however it went (another window clicked, Esc).
+    fn rail_diff_keys(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let handle = self.side_rail.panels[6].handle();
+        let view = handle.and_then(|handle| handle.update(cx, |_, w, _| ns_view(w)).ok()).flatten();
+        // SAFETY: GPUI's own view of a live window, on the main thread.
+        let mut has = view.is_some_and(|view| unsafe { ottospace_mac::window::is_key(view) });
+        let takes = std::mem::take(&mut self.side_rail.diff_take) && self.model.rail_diff().is_some();
+        if let Some(view) = view.filter(|_| takes && !has) {
+            // SAFETY: as above.
+            self.side_rail.diff_keys = Some(unsafe { ottospace_mac::window::take_keys(view) });
+            has = true;
+        }
+        // No diff left to have it.
+        if has && self.model.rail_diff().is_none() {
+            return self.rail_give(window, cx);
+        }
+        if !has {
+            self.side_rail.diff_keys = None;
+        }
+        if self.model.rail_keys() != has && self.model.rail_diff().is_some() {
+            self.dispatch(Action::SideRail(Act::Review(Step::Keys { on: has })), Origin::User, window, cx);
+            cx.notify();
+        }
+    }
+
+    /// The keyboard back to the app it was taken from; else to ottospace's window.
+    fn rail_give(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.dispatch(Action::SideRail(Act::Review(Step::Keys { on: false })), Origin::User, window, cx);
+        cx.notify();
+        let Some(pid) = self.side_rail.diff_keys.take() else { return };
+        let handle = self.side_rail.panels[6].handle();
+        let view = handle.and_then(|handle| handle.update(cx, |_, w, _| ns_view(w)).ok()).flatten();
+        // Under the Curtain no other app is brought forward.
+        let to = pid.filter(|_| self.model.curtain.is_none());
+        // SAFETY: as in `rail_diff_keys`.
+        unsafe { ottospace_mac::window::give_keys(view, to) };
+        if pid.is_none() {
+            self.side_rail_main_forward(cx);
+        }
+    }
+
+    /// Who in the diff's window has the keyboard: a comment's field (true), or a view (the diff; a comment's
+    /// bigger field). None: neither, so a key there reaches nothing, never ottospace's window (`key_down`).
+    fn rail_field_keys(&self) -> Option<bool> {
+        let writing = self.model.rail_writing();
+        if writing && !self.model.editor_keys() {
+            return Some(true);
+        }
+        self.model.keyboard_viewer().filter(|id| writing || *id == RAIL).map(|_| false)
+    }
+
+    /// A key in the diff's window; Esc with nothing to end gives the keyboard back.
+    fn rail_diff_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match self.rail_field_keys() {
+            None => {}
+            Some(true) => self.mark_key(event, window, cx),
+            Some(false) if event.keystroke.key == "escape" && !self.model.viewer_takes("escape") => {
+                // Not one held since it closed a field.
+                if !event.is_held {
+                    self.rail_give(window, cx);
+                }
+            }
+            Some(false) if self.viewer_key(event, window, cx) => cx.stop_propagation(),
+            Some(false) => {}
+        }
+    }
+
+    /// A ⌘ key there: ⌘C, ⌘↵ and the like; no binding of ottospace's window runs there.
+    fn rail_diff_typed(&mut self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+        use ottospace_core::edit::{Edit, Key};
+        let Some(field) = self.rail_field_keys() else { return };
+        match (keystroke.key.as_str(), field) {
+            ("c", true) => drop(self.field_copy(false, window, cx)),
+            ("v", true) => drop(self.field_paste(window, cx)),
+            ("x", true) => self.field_menu(Key::Cut, window, cx),
+            ("a", true) => self.field_menu(Key::Edit(Edit::SelectAll), window, cx),
+            ("c", false) => drop(self.viewer_copy(cx)),
+            ("v", false) => {
+                let text = self.clipboard.text(cx);
+                self.viewer_paste(text, window, cx);
+            }
+            ("x", false) => drop(self.viewer_cut(window, cx)),
+            ("a", false) => drop(self.viewer_select_all(window, cx)),
+            _ => {
+                let event = gpui::KeyDownEvent { keystroke: keystroke.clone(), is_held: false, native_key_code: None };
+                self.rail_diff_key(&event, window, cx)
+            }
+        }
     }
 
     /// `window` is the box's panel.

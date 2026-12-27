@@ -6181,14 +6181,6 @@ pub enum Effect {
         over: crate::ax::Frame,
         windows: Vec<crate::ax::Frame>,
     },
-    /// The rail's diff at row `row`, as shown, from the top.
-    RailScroll {
-        row: u32,
-    },
-    /// The rail's diff moves by this many rows: some above folded or opened.
-    RailShift {
-        by: i64,
-    },
     /// Write how the rail's code backdrop shows a change (`rail_tree`, `rail_city`).
     SaveRailReading {
         tree: bool,
@@ -8513,7 +8505,7 @@ pub(crate) fn short_title(title: &str) -> String {
 
 impl Model {
     pub fn pane(&self, id: PaneId) -> Option<&Pane> {
-        self.panes.iter().find(|p| p.id == id)
+        self.panes.iter().chain(&self.side_rail.reading.pane).find(|p| p.id == id)
     }
 
     /// What the right drawer shows, and whether it has the keyboard.

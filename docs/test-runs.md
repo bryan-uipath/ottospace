@@ -92,8 +92,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   Design (`applets/design.rs`): run in the draft's folder, it reads a change a line on its stdin, edits `index.html` and
   prints a `tool_result` line an edit and a `result` line at its end (`scripts/shots/apps/bin/builder`). A test run
   that names none changes nothing: never the user's `claude`. The state's `apps_bar.design.rects` (null outside a
-  test run) are where its bar's controls are drawn, as sneak mode waits while its line has the keyboard,
-  and `loads` (null too) how many versions its panes were given.
+  test run) are where its bar's controls are drawn, as sneak mode waits while its line has the keyboard.
 - `OTTOSPACE_SAY=<program>` (read only under `OTTOSPACE_E2E`) stands for the router of a remote
   device's `POST say`: given the fenced words, context and candidates on its stdin
   (`Model::remote_say_input`), it prints one decision's line of JSON. A test run that names none
@@ -314,7 +313,7 @@ By one gate (`control::test_refusal`).
   minute, none under `OTTOSPACE_REDUCE_MOTION`). Null outside a test run and while it is down.
 - State field `rail_review`: the change read on the side rail's display, while its code backdrop is over a checkout: `page` (`city`,
   `map`: the city small over the files, `files`: hidden), `tree`, `lines` (rows of the files), `read` (how many files), `open` (the
-  diff's file), `diff` (its read, as a viewer's), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
+  diff's file), `diff` (its read, as a viewer's), `keys` (whether it has the keyboard; its view is the highest id in `viewers`), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
   none picked), `function` (picked over the diff: `name`, `missed`, `callers` and `uses` once found, `arcs` as last drawn;
   null: none), `places` (the list of checkouts while shown: `path`, `part`, `lines`, `shown`). Controls: `side-rail:places` (the
   name), `side-rail:place-<n>`, `side-rail:keep`, `side-rail:file-<n>` and

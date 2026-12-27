@@ -344,7 +344,11 @@ impl Model {
     }
 
     /// The workspace of the tab that holds `pane`.
+    /// The rail's diff: the one on show.
     pub(super) fn pane_space(&self, pane: PaneId) -> Option<&Owner> {
+        if pane == super::rail_review::RAIL {
+            return Some(self.space());
+        }
         let tab = self.tab_of(pane)?;
         self.tabs.iter().find(|open| open.id == tab).map(|open| &open.space)
     }

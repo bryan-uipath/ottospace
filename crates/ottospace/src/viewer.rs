@@ -27,6 +27,7 @@ use ottospace_core::insets::{Inset, Insets, Shown};
 use ottospace_core::model::diff_comments::DiffComment;
 use ottospace_core::model::editor::DRAFT;
 use ottospace_core::model::pr_post::counted;
+use ottospace_core::model::rail_review::RAIL;
 use ottospace_core::model::threads::{Audience, ThreadAct, Typed};
 use ottospace_core::moves;
 use ottospace_core::pr_threads::Side;
@@ -506,6 +507,11 @@ impl FileView {
             view.body = Body::Lines(Rc::new(lines), Rc::new(marks), None);
         }
         view
+    }
+
+    /// The side rail's diff, given its rows by the rail (`rail_viewer`): never read here.
+    fn rail(path: String) -> Self {
+        FileView { diff: true, ..FileView::empty(path) }
     }
 
     fn read(&mut self, shows: Shows) {
@@ -1272,7 +1278,8 @@ impl Workspace {
             (view.reading.is_none() && view.looking.is_none()).then(|| view.looked + every)
         };
         // A message in the editor is on no disk.
-        let disk = self.viewers.iter().filter(|(id, _)| **id != DRAFT).filter_map(|(_, view)| due(view)).min();
+        let disk =
+            self.viewers.iter().filter(|(id, _)| ![DRAFT, RAIL].contains(id)).filter_map(|(_, view)| due(view)).min();
         // An animation on show: its next frame.
         let frames = self.animated_panes().into_iter().filter_map(|id| {
             let (view, core) = (self.viewers.get(&id)?, self.model.viewer(id)?);
@@ -1326,6 +1333,24 @@ impl Workspace {
         if let Some(was) = diff.and_then(|view| view.wrapped.as_mut()) {
             was.version = u64::MAX;
         }
+    }
+
+    /// The rail's diff of file `path`, read: `rows` as its viewer has them. The actions tell the core.
+    pub(crate) fn rail_viewer(&mut self, path: &str, rows: Option<Drawn>) -> Option<Action> {
+        let view = self.viewers.entry(RAIL).or_insert_with(|| FileView::rail(path.into()));
+        if view.path != path {
+            *view = FileView::rail(path.into());
+        }
+        view.body = rows.map_or(Body::None, |(patch, marks)| Body::Diff(patch, marks));
+        view.place = true;
+        let text = diff_rows_text(RAIL, path, &view.body);
+        self.diff_reread(RAIL);
+        text
+    }
+
+    /// Where the rail's diff is scrolled.
+    pub(crate) fn rail_list(&self) -> UniformListScrollHandle {
+        self.viewers.get(&RAIL).map(|view| view.lines.clone()).unwrap_or_default()
     }
 
     fn wraps_of(&mut self, id: PaneId, window: &Window, cx: &gpui::App) -> Option<Action> {
@@ -1404,7 +1429,7 @@ impl Workspace {
             if !kept {
                 retired.extend(view.frames());
             }
-            kept || *id == DRAFT
+            kept || *id == DRAFT || *id == RAIL && self.model.viewer(RAIL).is_some()
         });
         if self.viewers.get_mut(&DRAFT).and_then(|view| view.live.as_mut()).is_some_and(Live::take) {
             cx.notify();
@@ -1416,6 +1441,10 @@ impl Workspace {
         // Their top line put back by an action below: laid out once it is taken.
         let mut held = HashSet::new();
         for (id, (path, shows, diff, base)) in &files {
+            // The rail reads its own (`rail_diff_tick`).
+            if *id == RAIL {
+                continue;
+            }
             // Code and text, not a diff: its text for the editor's caret.
             let keep = !*diff && matches!(shows, Shows::Code | Shows::Text);
             let view = (self.viewers.entry(*id)).or_insert_with(|| {
@@ -1574,6 +1603,7 @@ impl Workspace {
         // Where each drawn view is, once laid out: put at the core's line after a read, then told.
         let mut drawn = self.model.drawn_panes();
         drawn.extend(self.model.editor_drawn().then_some(DRAFT));
+        drawn.extend(self.rail_diff_drawn().then_some(RAIL));
         // Out of sight, no view is still: its moment starts when it is on show again.
         for (id, view) in &mut self.viewers {
             if view.still.is_some() && (!seen || !drawn.contains(id)) {
@@ -2541,7 +2571,12 @@ impl Workspace {
                         open: core.map(open_folds).unwrap_or_default(),
                         turn: act(|pane, at| Action::DiffFold { pane, at: Some(at) }),
                         go: act(|pane, at| Action::DiffMoved { pane, at }),
-                        controls: self.controls.clone(),
+                        // In a window of its own: no label of sneak mode there.
+                        controls: if id == RAIL && !crate::ask_panel::test_run() {
+                            Default::default()
+                        } else {
+                            self.controls.clone()
+                        },
                     };
                     diff_rows(
                         id,
@@ -3271,6 +3306,7 @@ impl Workspace {
     pub(crate) fn viewers_snapshot(&self) -> serde_json::Value {
         let mut drawn_panes = self.model.drawn_panes();
         drawn_panes.extend(self.model.editor_drawn().then_some(DRAFT));
+        drawn_panes.extend(self.rail_diff_drawn().then_some(RAIL));
         let marked = |id: PaneId| {
             std::env::var_os("OTTOSPACE_E2E")?;
             // A viewer off show draws no row: what it last drew is not where it is.

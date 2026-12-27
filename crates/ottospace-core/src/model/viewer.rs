@@ -46,6 +46,10 @@ impl Model {
         if self.editor_keys() {
             return Some(super::editor::DRAFT);
         }
+        // The rail's diff has a window of its own, whatever is in front in ottospace's.
+        if self.rail_keys() && matches!(self.mode(), Mode::Normal | Mode::App) {
+            return Some(super::rail_review::RAIL);
+        }
         let id = self.focused.filter(|_| self.mode() == Mode::Normal && !self.keys)?;
         matches!(self.pane(id)?.kind, Kind::File { .. }).then_some(id)
     }
@@ -1065,7 +1069,7 @@ impl Model {
         let Some(view) = self.viewers.get(&pane) else { return };
         let Some(half) = view.moved_near(at).map(|n| view.moved()[n].clone()) else { return };
         let to = (half.to, !half.away);
-        let Some(path) = half.file else {
+        let Some(path) = half.file.clone() else {
             let other = view.moved().iter().find(|other| (other.line, other.away) == to);
             if let Some(row) = other.map(|other| other.rows[0]) {
                 self.row_go(pane, row, effects);
@@ -1074,6 +1078,9 @@ impl Model {
         };
         if !viewer::sound(&path) {
             return;
+        }
+        if pane == super::rail_review::RAIL {
+            return self.rail_moved(&half);
         }
         // Of a review's list: as picked there, its cursor on the file.
         let list = self.review_shown(pane).map(|(list, _)| list);
@@ -1260,7 +1267,9 @@ impl Model {
             })
             .collect();
         let editing = self.editing.is_some();
-        let kept = |id: PaneId| (editing && id == super::editor::DRAFT) || files.iter().any(|(file, _)| *file == id);
+        let rail = self.side_rail.reading.pane.is_some();
+        let own = |id| editing && id == super::editor::DRAFT || rail && id == super::rail_review::RAIL;
+        let kept = |id: PaneId| own(id) || files.iter().any(|(file, _)| *file == id);
         self.viewers.retain(|id, _| kept(*id));
         for (id, path) in &files {
             if !self.viewers.contains_key(id) {

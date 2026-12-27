@@ -3302,8 +3302,6 @@ impl Workspace {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
                     }
                 }
-                Effect::RailScroll { row } => self.rail_diff_scroll(*row, cx),
-                Effect::RailShift { by } => self.rail_diff_shift(*by, cx),
                 Effect::SaveRailReading { tree, city } => {
                     let both = [("rail_tree", *tree), ("rail_city", *city)];
                     self.save_list(|| both.iter().try_for_each(|(key, on)| config::save_value(key, &(*on).into())));
@@ -6489,7 +6487,9 @@ impl Workspace {
         if std::env::var_os("OTTOSPACE_E2E").is_none()
             && let Some(viewers) = model.get_mut("viewers").and_then(serde_json::Value::as_object_mut)
         {
-            viewers.remove(&ottospace_core::model::editor::DRAFT.to_string());
+            for own in [ottospace_core::model::editor::DRAFT, ottospace_core::model::rail_review::RAIL] {
+                viewers.remove(&own.to_string());
+            }
         }
         // What the user types in Go to may be an address with a token (`Model::field_hidden`).
         if self.model.palette.as_ref().is_some_and(|palette| palette.goto.is_some()) {
