@@ -138,7 +138,7 @@ fn ask_key(by: &Result<OneShot, String>) -> String {
 }
 
 /// The kept router's answer to `input` by `until`, one started if none fits `key`. A failure ends
-/// it. `wait`: for a turn before it, up to `until` (a device's); else for a start under way alone
+/// it. With it, how many asks before this one its context has. `wait`: for a turn before it, up to `until` (a device's); else for a start under way alone
 /// (`BUSY`), never a say (an ask's).
 fn route_kept(
     input: &str,
@@ -146,7 +146,7 @@ fn route_kept(
     by: &Result<OneShot, String>,
     until: Instant,
     wait: bool,
-) -> Result<String, String> {
+) -> Result<(String, u32), String> {
     let by = by.as_ref().map_err(Clone::clone)?;
     let waits = if wait { until } else { Instant::now() + BUSY };
     let mut kept = loop {
@@ -165,6 +165,7 @@ fn route_kept(
         Some((true, router)) => router,
         _ => Kept::start(key, by)?,
     };
+    let earlier = u32::try_from(router.says).unwrap_or(u32::MAX);
     let answer = router.ask(input, until);
     if let Err(why) = &answer
         && router.bare
@@ -176,7 +177,7 @@ fn route_kept(
     if answer.is_ok() && router.unwanted == UNWANTED.load(SeqCst) {
         *kept = Some(router);
     }
-    answer
+    answer.map(|answer| (answer, earlier))
 }
 
 /// Ask is open or listens: the kept router for its key started now, unless one fits or a say has it.
@@ -286,25 +287,25 @@ impl Workspace {
         let by = self.model.dispatcher(false);
         let warm = ask_key(&by);
         cx.spawn_in(window, async move |this, cx| {
-            let answer = cx
+            let (answer, given) = cx
                 .background_executor()
                 .spawn(async move {
                     let started = Instant::now();
                     let until = started + crate::dictate_card::TIMEOUT;
                     // The kept router; busy with a say, or failed but for time, one started for this ask.
-                    let (answer, how) = match route_kept(&input, &warm, &by, until, false) {
-                        Ok(answer) => (Ok(answer), "kept"),
+                    let (answer, how, earlier) = match route_kept(&input, &warm, &by, until, false) {
+                        Ok((answer, earlier)) => (Ok(answer), "kept", earlier),
                         // Its whole time gone: no time for another.
-                        Err(why) if timed_out(&why) => (Err(why), "kept"),
-                        Err(_) => (route_ask(&input, by), "one_shot"),
+                        Err(why) if timed_out(&why) => (Err(why), "kept", 0),
+                        Err(_) => (route_ask(&input, by), "one_shot", 0),
                     };
                     let ms = started.elapsed().as_millis() as u64;
                     crate::event_log::event("ask_routed", json!({ "ms": ms, "router": how, "ok": answer.is_ok() }));
-                    answer
+                    (answer, ottospace_core::dispatch::Given { text: input, earlier })
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.dispatch(Action::AskBarRouted { id, answer }, Origin::System, window, cx);
+                this.dispatch(Action::AskBarRouted { id, answer, given }, Origin::System, window, cx);
                 cx.notify();
             });
         })
@@ -367,7 +368,7 @@ impl Workspace {
                         route_kept(&input, &warm, &by, until.ok_or("no time left for the kept router")?, true)
                     });
                     match kept {
-                        Some(Ok(answer)) => Ok((answer, None)),
+                        Some(Ok((answer, _))) => Ok((answer, None)),
                         Some(Err(_)) if Instant::now() >= gives_up => Err("the device stopped waiting".into()),
                         _ => route(&input, by, mode, tools),
                     }

@@ -28,6 +28,7 @@ pub mod on_screen;
 pub mod oslog;
 pub mod parakeet;
 pub mod pasteboard;
+pub mod network;
 pub mod power;
 pub mod process;
 pub mod quit;

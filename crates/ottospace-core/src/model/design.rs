@@ -263,21 +263,25 @@ impl Model {
         }
     }
 
-    /// A folder for an app from `start`, unless there are as many as are listed.
-    pub(super) fn applet_make(&mut self, start: Start, effects: &mut Vec<Effect>) {
-        effects.push(match self.applets.listed.len() < MAX_APPS {
+    /// A folder for an app from `start`, unless the user has as many as are listed.
+    pub(crate) fn applet_make(&mut self, start: Start, effects: &mut Vec<Effect>) {
+        let yours = self.applets.listed.iter().filter(|app| app.about.repo.is_none()).count();
+        effects.push(match yours < MAX_APPS {
             true => Effect::AppletMake { start },
             false => Effect::Notice { text: format!("No app was made: there are {MAX_APPS} already") },
         });
     }
 
-    /// ↵ in it: the app is made. No words: the line stays.
+    /// ↵ in it: the app is made. No words: the line stays; a file's path stays until its app is there, to be put right.
     pub(crate) fn applet_submit(&mut self, effects: &mut Vec<Effect>) {
         let Some(MarkInput::Applet { text }) = &self.mark_input else { return };
         let words = text.text().trim().to_string();
         if !words.is_empty() {
-            self.mark_input = None;
-            self.applet_make(Start::Words { words }, effects);
+            let start = Start::said(words);
+            if matches!(start, Start::Words { .. }) {
+                self.mark_input = None;
+            }
+            self.applet_make(start, effects);
         }
     }
 
@@ -286,6 +290,12 @@ impl Model {
     pub(super) fn applet_made(&mut self, app: App, start: Start, effects: &mut Vec<Effect>) {
         if !self.applets.on {
             return;
+        }
+        // The line that named its file is done.
+        if let (Start::File { path }, Some(MarkInput::Applet { text })) = (&start, &self.mark_input)
+            && text.text().trim() == path
+        {
+            self.mark_input = None;
         }
         let page = Page::App { id: app.id.clone() };
         let mut listed = std::mem::take(&mut self.applets.listed);
@@ -612,7 +622,7 @@ mod tests {
     /// App "wheel" open in a pane and in Design, its draft there with `steps` changes.
     fn designing(steps: usize) -> (Model, PaneId) {
         let mut m = Model::default();
-        let listed = vec![App { id: "wheel".into(), name: "Wheel".into(), why: None }];
+        let listed = vec![App { id: "wheel".into(), name: "Wheel".into(), why: None, about: Default::default() }];
         m.update(Action::SetApplets { on: true, listed }.sent_by(Origin::System));
         m.update(Action::PageOpen { page: Page::App { id: "wheel".into() } });
         let pane = m.focused.unwrap();
@@ -704,7 +714,8 @@ mod tests {
             panic!("{line}")
         };
         let page = Frame::new(100., 100., 400., 300.);
-        let mut parts: Vec<Node> = parts.iter().filter_map(|p| p.node("wheel", pane, &page)).collect();
+        let mut parts: Vec<Node> =
+            parts.iter().filter_map(|p| p.node("~/.ottospace/apps/wheel/index.html", pane, &page)).collect();
         let shown = Node { role: "AXGroup".into(), description: Some(format!("pane {pane}")), ..Node::default() };
         parts.insert(0, Node { frame: Some(page), ..shown });
         let window = Node { role: "AXWindow".into(), frame: Some(own), ..Node::default() };
@@ -727,7 +738,7 @@ mod tests {
         m.update(Action::FieldEdit { edit: Edit::Insert(" a tea timer ".into()) });
         let start = Start::Words { words: "a tea timer".into() };
         assert_eq!(m.update(Action::MarkSubmit), [Effect::AppletMake { start: start.clone() }]);
-        let made = App { id: "tea-timer".into(), name: "a tea timer".into(), why: None };
+        let made = App { id: "tea-timer".into(), name: "a tea timer".into(), why: None, about: Default::default() };
         assert!(m.refusal(&Action::AppletMade { app: made.clone(), start: start.clone() }, Origin::Socket).is_some());
         m.update(Action::AppletMade { app: made, start }.sent_by(Origin::System));
         let design = m.design.as_ref().unwrap();
@@ -752,7 +763,7 @@ mod tests {
         }
 
         // Another made meanwhile takes nothing from it.
-        let made = App { id: "zebra".into(), name: "Zebra".into(), why: None };
+        let made = App { id: "zebra".into(), name: "Zebra".into(), why: None, about: Default::default() };
         let start = Start::Words { words: "a zebra".into() };
         let told = m.update(Action::AppletMade { app: made, start }.sent_by(Origin::System));
         assert!(matches!(&told[..], [Effect::Told { .. }]), "{told:?}");
@@ -770,9 +781,25 @@ mod tests {
         let start = Start::File { path: "/made/up/wheel.html".into() };
         let bring = m.update(Action::AppletBring { path: "/made/up/wheel.html".into() });
         assert!(bring.contains(&Effect::AppletMake { start: start.clone() }));
-        let made = App { id: "wheel-2".into(), name: "Wheel".into(), why: None };
+        let made = App { id: "wheel-2".into(), name: "Wheel".into(), why: None, about: Default::default() };
         m.update(Action::AppletMade { app: made, start }.sent_by(Origin::System));
         assert_eq!(m.design.as_ref().map(|d| (d.app.as_str(), d.waits())), Some(("wheel-2", 1)));
+    }
+
+    #[test]
+    fn a_files_path_stays_in_the_line_until_its_app_is_there() {
+        let mut m = Model::default();
+        m.update(Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::System));
+        m.update(Action::ToggleSection { section: Section::Apps });
+        m.update(Action::AppletNew);
+        m.update(Action::FieldEdit { edit: Edit::Insert("/made/up/wheel.html".into()) });
+        let start = Start::File { path: "/made/up/wheel.html".into() };
+        assert_eq!(m.update(Action::MarkSubmit), [Effect::AppletMake { start: start.clone() }]);
+        assert!(matches!(m.mark_input, Some(MarkInput::Applet { .. })), "not there: to be put right");
+        let made = App { id: "wheel".into(), name: "Wheel".into(), why: None, about: Default::default() };
+        m.update(Action::AppletMade { app: made, start }.sent_by(Origin::System));
+        assert!(matches!(m.mark_input, Some(MarkInput::Design { .. })));
+        assert_eq!(m.design.as_ref().map(|d| d.app.as_str()), Some("wheel"));
     }
 
     #[test]
@@ -782,7 +809,7 @@ mod tests {
         m.update(Action::AppletNew);
         m.update(Action::ToggleSection { section: Section::Tasks }.sent_by(Origin::Socket));
         assert!(m.mark_input.is_none());
-        let app = |n: usize| App { id: format!("a{n}"), name: format!("a{n}"), why: None };
+        let app = |n: usize| App { id: format!("a{n}"), name: format!("a{n}"), why: None, about: Default::default() };
         m.update(Action::SetApplets { on: true, listed: (0..MAX_APPS).map(app).collect() }.sent_by(Origin::System));
         let bring = m.update(Action::AppletBring { path: "/made/up/wheel.html".into() });
         assert!(matches!(&bring[..], [Effect::Notice { .. }]), "{bring:?}");
@@ -932,7 +959,9 @@ mod tests {
     #[test]
     fn words_typed_for_one_app_are_not_lost_to_a_comment_on_another() {
         let (mut m, wheel) = designing(0);
-        let listed = ["wheel", "tea"].map(|id| App { id: id.into(), name: id.into(), why: None }).to_vec();
+        let listed = ["wheel", "tea"]
+            .map(|id| App { id: id.into(), name: id.into(), why: None, about: Default::default() })
+            .to_vec();
         m.update(Action::SetApplets { on: true, listed }.sent_by(Origin::System));
         m.update(Action::FieldEdit { edit: Edit::Insert("red".into()) });
         m.update(Action::PageOpen { page: Page::App { id: "tea".into() } });

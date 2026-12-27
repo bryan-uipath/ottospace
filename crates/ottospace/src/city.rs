@@ -4,6 +4,7 @@
 //! empty place of that folder and size paints it. Where each file stands and the camera are the
 //! core's (`ottospace_core::atlas`, `ottospace_core::scene`). Design: `docs/ai/code-city/plan.md`.
 
+mod arcs;
 mod controls;
 mod motions;
 pub(crate) mod pulls;
@@ -970,6 +971,8 @@ struct Place {
     pulls: Vec<pulls::PullIcon>,
     /// Its agents' reads and searches playing (`glimmer`).
     glimmer: Glimmer,
+    /// A picked function's callers and uses, on the rail's.
+    arcs: std::rc::Rc<std::cell::RefCell<arcs::Arcs>>,
     /// Behind its tab's panes (`city_behind`): no names, no hints, no pointer.
     behind: bool,
     /// While it glides, the whole city's size: its one picture is made at that, not at each size between.
@@ -3943,6 +3946,16 @@ impl Workspace {
         }
     }
 
+    /// The arcs over the rail's city, of file `of`; and in a test run how many it drew.
+    pub(crate) fn city_arcs(&self, of: &str, all: Vec<ottospace_core::model::rail_uses::Arc>) {
+        let mut drawn = self.city_drawn.borrow_mut();
+        drawn.places.entry(Floor::Rail).or_default().arcs.borrow_mut().set(of, all);
+    }
+
+    pub(crate) fn city_arcs_drawn(&self) -> usize {
+        self.city_drawn.borrow().places.get(&Floor::Rail).map_or(0, |place| place.arcs.borrow().drawn)
+    }
+
     /// Whether the city at `at` has a layers menu, and commits behind it: not one behind panes, nor the side
     /// rail's as a map over the files.
     pub(super) fn city_ranges_fit(&self, at: At) -> bool {
@@ -4143,6 +4156,7 @@ fn paint(
     let was = std::mem::take(&mut place.icons);
     place.pulls.clear();
     let mut glimmer = std::mem::take(&mut place.glimmer);
+    let arcs = place.arcs.clone();
     let (waited, mut fade, first_ms, laid) = (place.waited, place.fade.take(), place.first_ms, place.since);
     let drawn = &mut *drawn;
     let made = drawn.places.get(&floor).and_then(|place| drawn.picture(place));
@@ -4494,6 +4508,11 @@ fn paint(
         let colour = status.map_or(crate::look::hex(theme::TEXT), crate::look::change);
         paint_beam(window, foot, end, Hsla::from(rgb(colour)), 1.5, 3., true);
         cursor_beam = Some([foot.x, foot.y, end.x, end.y].map(f32::from));
+    }
+    if !rising && !moved {
+        // On its way into the map it is drawn at the size it goes to.
+        let small = bounds.size.width < px(480.);
+        arcs::paint(&mut arcs.borrow_mut(), made, small, bounds, clear, window, cx, &shape);
     }
     let pins = pin_labels.len();
     for (line, r) in pin_labels {
