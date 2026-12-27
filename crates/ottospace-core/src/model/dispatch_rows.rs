@@ -138,7 +138,10 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
     match &ask.did {
         Did::Held { text, todo } => {
             // The user's own words back: why it asks, not a line that calls them its own.
-            lines.push(if text.trim() == ask.words.trim() { why() } else { its(text, LineLook::Why) });
+            // What a setting is, for no agent: ottospace's words.
+            let theirs = text.trim() == ask.words.trim() || (card && to.is_empty());
+            lines.push(if theirs { why() } else { its(text, LineLook::Why) });
+            lines.extend((card && to.is_empty()).then(|| line("editor", clean(text), "", ask.took)));
             if card {
                 lines.push(Line { time: String::new(), ..line("editor", clean(todo), "once you say yes", 0) });
             }
@@ -375,7 +378,10 @@ impl Model {
             Did::Sent { .. } => ("has it", StepState::Done),
             _ => ("gets it", StepState::Todo),
         };
-        (steps(&ask.did, Step::new(format!("{to} {name}"), state)), lines(ask, to, None, Vec::new()))
+        let mut steps = steps(&ask.did, Step::new(format!("{to} {name}"), state));
+        // A setting, a snooze: no agent gets it.
+        steps.truncate(if to.is_empty() { 2 } else { steps.len() });
+        (steps, lines(ask, to, None, Vec::new()))
     }
 
     /// `run` kept with task `id`, its block open until the user leaves the conversation.

@@ -111,6 +111,7 @@ fn slip_act(view: &View, ask: Option<u64>, act: &str) -> Option<SlipAct> {
         "later" if slip.step == "asking" => Some(SlipAct::Later),
         "reply" if slip.offers.contains(&"reply") => Some(SlipAct::Reply),
         "task" if slip.offers.contains(&"task") => Some(SlipAct::Offer(Offer::Task)),
+        "here" if slip.offers.contains(&"here") => Some(SlipAct::Offer(Offer::Here)),
         "open" if slip.offers.contains(&"open") => Some(SlipAct::Offer(Offer::Open)),
         _ => {
             let task = act.strip_prefix("pick-")?.parse().ok()?;

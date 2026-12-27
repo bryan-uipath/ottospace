@@ -1332,7 +1332,7 @@ pub(super) mod tests {
         let at_once =
             m.remote_say_decide(&answer("atlas", "app"), "build it on atlas", &ask, super::super::ask_bar::USER);
         assert!(!at_once.1, "{at_once:?}");
-        assert_eq!(m.ask_proposal_what(&checked).0, "Start task: Build it in app on atlas");
+        assert_eq!(m.ask_proposal_what(&checked).0, "Start task: Build it in app on atlas, in its checkout");
         // Carried out on the user's Send: filed by the shell, then routed once.
         let mut effects = Vec::new();
         m.ask_bar_carry_for_test(checked, &mut effects);
@@ -1357,10 +1357,10 @@ pub(super) mod tests {
         assert_eq!(m.tasks.get(again).and_then(|t| t.machine), None, "a route is taken once");
     }
 
-    /// A task asked for while this Mac is busy goes to the worker with the most room, at once; the
-    /// words, a free Mac or a worker with no room keep it here.
+    /// A task asked for while this Mac is busy is offered to the worker with the most room; the words,
+    /// a free Mac or a worker with no room start it here at once.
     #[test]
-    fn a_busy_mac_hands_a_dispatched_task_to_a_worker_with_room() {
+    fn a_busy_mac_offers_a_dispatched_task_to_a_worker_with_room() {
         use super::super::remote_say::{Context, Decision};
         let mut m = paired();
         let app = crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
@@ -1378,7 +1378,7 @@ pub(super) mod tests {
             let answer = format!(r#"{{"do":"new_task","title":"{words}","text":"{words}","repo":"app"}}"#);
             let ask = Context { machines: true, ..Context::default() };
             match m.remote_say_decide(&answer, words, &ask, super::super::ask_bar::USER) {
-                (Decision::NewTask { machine, .. }, true) => machine,
+                (Decision::NewTask { machine, .. }, at_once) if at_once == machine.is_none() => machine,
                 other => panic!("{other:?}"),
             }
         };
@@ -1405,11 +1405,11 @@ pub(super) mod tests {
         assert_eq!(went(&m, "fix the build"), None, "its checkout is taken");
         m.tasks.set_state(id, crate::tasks::State::Done);
         let ask = Context { machines: true, ..Context::default() };
-        // A proposal names no machine: it is chosen at its Send.
+        // A proposal for another reason says the machine too, before the yes.
         m.saved_agents = vec![crate::agents::Saved::new("Bob".into(), None, None, "be brief")];
         let picked = r#"{"do":"new_task","title":"fix the build","text":"fix the build","repo":"app","agent":"Bob"}"#;
         let (held, at_once) = m.remote_say_decide(picked, "fix the build", &ask, super::super::ask_bar::USER);
-        assert!(!at_once && matches!(held, Decision::NewTask { machine: None, .. }), "{held:?}");
+        assert!(!at_once && matches!(held, Decision::NewTask { machine: Some(_), .. }), "{held:?}");
         let input = m.remote_say_input("x", &ask, super::super::ask_bar::USER, &|s: &str| s.to_string());
         assert!(input.contains("this Mac: cpu 95%, memory 50%, 0 agents running\n"), "{input}");
         assert!(input.contains("cpu 12%, memory 40%, 1 jobs; folders: app)"), "{input}");
@@ -1425,6 +1425,99 @@ pub(super) mod tests {
         m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
         says(&mut m, 12);
         assert_eq!(went(&m, "fix the build"), None, "the flag off");
+    }
+
+    /// The offer to move is a question: ↵ starts it there, Start here on this Mac in a new worktree; a
+    /// machine that filled up meanwhile starts it here, on the card or kept in Needs you.
+    #[test]
+    fn a_task_moves_to_another_machine_only_on_the_users_yes() {
+        use super::super::ask_bar::{ARM_MS, Offer};
+        let vitals = |cpu| {
+            let (cores, ram, disk) = (vec![], None, None);
+            let said = Said::Vitals(Vitals { cpu, cores, memory: 40, ram, disk, on_battery: false, jobs: 0, at: 5 });
+            Action::WorkerSaid { worker: WorkerId(9), said }.sent_by(Origin::Worker(WorkerId(9)))
+        };
+        let answer = r#"{"do":"new_task","title":"fix the build","text":"fix the build","repo":"app"}"#;
+        let asked = || {
+            let mut m = paired();
+            let repo =
+                crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+            m.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
+            m.repo_dirs.worktrees = Some("/wt".into());
+            m.update(vitals(12));
+            m.update(
+                Action::HereLoad { cpu: Some(95), memory: Some(50), settings: Default::default() }
+                    .sent_by(Origin::System),
+            );
+            m.update(Action::AskBarOpen.sent_by(Origin::User));
+            m.update(Action::AskBarSubmit { text: "fix the build".into() }.sent_by(Origin::User));
+            let given = crate::dispatch::Given::default();
+            let routed = Action::AskBarRouted { id: 1, answer: Ok(answer.into()), given }.sent_by(Origin::System);
+            assert_eq!(m.update(routed), [], "nothing filed yet");
+            m
+        };
+        let armed = |m: &mut Model| {
+            m.update(Action::Tick { now: 1_000 }.sent_by(Origin::System));
+            m.update(Action::Tick { now: 1_000 + ARM_MS }.sent_by(Origin::System));
+        };
+        // Files it, as the shell does; its machine, and whether it is for a new worktree.
+        let filed = |m: &mut Model, effects: Vec<Effect>| {
+            let Some(Effect::AskFile { line, route, .. }) =
+                effects.iter().find(|e| matches!(e, Effect::AskFile { .. }))
+            else {
+                panic!("nothing filed: {effects:?}")
+            };
+            let (line, known) = (line.clone(), Default::default());
+            m.update(Action::TaskFromLine { line, known, open: false, body: None, by: None }.sent_by(Origin::System));
+            m.update(Action::AskRouted { route: *route }.sent_by(Origin::System));
+            let task = m.tasks.list.iter().max_by_key(|t| t.id).expect("filed");
+            (task.machine, task.fresh.is_some())
+        };
+        let here = |m: &mut Model| m.update(Action::AskBarOffer { ask: 1, offer: Offer::Here }.sent_by(Origin::User));
+
+        let mut m = asked();
+        let slip = m.ask_slip().expect("a card");
+        assert_eq!((slip.status.as_str(), slip.verb), ("This Mac is busy. Start it on another?", "Start there"));
+        assert_eq!((slip.held, slip.offers), (true, vec!["here"]));
+        assert_eq!(
+            slip.lines.last().map(|l| l.text.as_str()),
+            Some("Start task: fix the build in app on atlas, in its checkout")
+        );
+        assert_eq!(here(&mut m), [], "not armed: a click on its way");
+        armed(&mut m);
+        let sent = m.update(Action::AskBarConfirm.sent_by(Origin::User));
+        assert_eq!(filed(&mut m, sent), (Some(WorkerId(9)), false));
+
+        let mut m = asked();
+        armed(&mut m);
+        let sent = here(&mut m);
+        assert_eq!(filed(&mut m, sent), (None, true));
+
+        // It filled up before the yes.
+        let mut m = asked();
+        armed(&mut m);
+        m.update(vitals(90));
+        let sent = m.update(Action::AskBarConfirm.sent_by(Origin::User));
+        assert_eq!(filed(&mut m, sent), (None, true));
+
+        // Left alone, it waits in Needs you with the same choice.
+        let mut m = asked();
+        m.update(Action::Tick { now: 1_000 }.sent_by(Origin::System));
+        m.update(Action::Tick { now: 90_000 }.sent_by(Origin::System));
+        let task = m.dispatches.first().expect("kept").task;
+        assert!(m.ask_preamble(task).is_some_and(|p| p.here && p.proposal.is_some()));
+        let sent = here(&mut m);
+        assert_eq!(filed(&mut m, sent), (None, true));
+
+        // Make it a task asks too.
+        let mut m = asked();
+        m.update(Action::AskBarSubmit { text: "fix the build".into() }.sent_by(Origin::User));
+        let none = Ok(r#"{"do":"none","why":"Made up."}"#.into());
+        let given = crate::dispatch::Given::default();
+        m.update(Action::AskBarRouted { id: 2, answer: none, given }.sent_by(Origin::System));
+        m.ask_bar.as_mut().expect("a card").context.repo = Some("app".into());
+        assert_eq!(m.update(Action::AskBarOffer { ask: 2, offer: Offer::Task }.sent_by(Origin::User)), []);
+        assert_eq!(m.ask_slip().expect("a card").offers, ["here"]);
     }
 
     fn kept(state: crate::workers::JobState) -> Option<crate::workers::Job> {

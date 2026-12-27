@@ -15,7 +15,7 @@ use crate::transcript::clean;
 pub const MAX_TEXT: usize = 4000;
 /// The most characters of a context's note; the rest is cut.
 pub const MAX_NOTE: usize = 500;
-/// This Mac's CPU or memory, in percent, from which a dispatched task goes to a worker with room.
+/// This Mac's CPU or memory, in percent, from which a dispatched task is offered to a worker with room.
 const BUSY: u8 = 90;
 /// A worker's, under which it has room.
 const ROOM: u8 = 70;
@@ -432,26 +432,26 @@ impl Model {
         cpu.max(memory).is_some_and(|most| most >= BUSY)
     }
 
-    /// While this Mac is busy, the paired worker with the most room that can take a task in `repo` for
+    /// While this Mac is busy, the paired worker with the most room that has room for a task in `repo` for
     /// `agent`: up, plugged in, its load said. The core's choice from what the workers say, never the
     /// router's.
     fn freer_machine(&self, repo: Option<&str>, agent: Option<&str>, words: &str) -> Option<String> {
-        // In no repository it would have a worker of full access whole: that is the user's to send.
-        if repo.is_none() || !self.here_busy() || !self.features.on(crate::features::Feature::Workers) {
+        if !self.here_busy() {
             return None;
         }
-        let room = |w: &&crate::workers::Worker| {
-            let v = w.vitals.as_ref().filter(|v| !v.on_battery && v.cpu.max(v.memory) < ROOM)?;
-            Some((v.jobs, v.cpu))
-        };
-        let fit = self
-            .workers
-            .iter()
-            .filter(|w| !negated(&w.name, words) && !kept_out(&w.name, words))
-            // It works in the worker's own checkout: never two agents in one.
-            .filter(|w| !repo.is_some_and(|repo| self.works_in(w.id, repo)))
-            .filter(|w| room(w).is_some() && self.worker_takes(w, repo, agent).is_ok());
-        fit.min_by_key(room).map(|w| w.name.clone())
+        let ruled = |w: &crate::workers::Worker| negated(&w.name, words) || kept_out(&w.name, words);
+        let fit = self.workers.iter().filter(|w| !ruled(w)).filter_map(|w| Some((self.has_room(w, repo, agent)?, w)));
+        fit.min_by_key(|(room, _)| *room).map(|(_, w)| w.name.clone())
+    }
+
+    /// Worker `w`'s jobs and CPU, if it can take a task in `repo` for `agent` and has room; none: not now.
+    fn has_room(&self, w: &crate::workers::Worker, repo: Option<&str>, agent: Option<&str>) -> Option<(u32, u8)> {
+        // In no repository it would have a worker of full access whole: that is the user's to send.
+        let repo = repo.filter(|_| self.features.on(crate::features::Feature::Workers))?;
+        let v = w.vitals.as_ref().filter(|v| !v.on_battery && v.cpu.max(v.memory) < ROOM)?;
+        // It works in the worker's own checkout: never two agents in one.
+        let takes = !self.works_in(w.id, repo) && self.worker_takes(w, Some(repo), agent).is_ok();
+        takes.then_some((v.jobs, v.cpu))
     }
 
     /// Worker `w` has an unfinished task in the listed repository `repo`.
@@ -810,11 +810,28 @@ impl Model {
         {
             *text = mine;
         }
-        // A proposal's machine is chosen at its Send, which may be hours away.
-        (if ask && apply { self.balanced(decision, whole) } else { decision }, apply)
+        // Another machine is always a proposal: it works in the checkout there, not a new worktree.
+        let decision = if ask { self.balanced(decision, whole) } else { decision };
+        let apply = apply && !matches!(decision, Decision::NewTask { machine: Some(_), .. });
+        (decision, apply)
     }
 
-    /// Too busy here for one more, a new task about to start runs on a worker with room, unless
+    /// The user's yes to `decision`, which may be hours old: a machine they did not name that has no
+    /// room for it any more is left out, and the task starts here.
+    pub(super) fn still_moves(&self, decision: Decision, words: &str) -> Decision {
+        let there = moves(&decision, words).and_then(|name| self.worker_named(name));
+        match decision {
+            Decision::NewTask { ref repo, ref agent, .. }
+                if moves(&decision, words).is_some()
+                    && !there.is_some_and(|w| self.has_room(w, repo.as_deref(), agent.as_deref()).is_some()) =>
+            {
+                stay(decision)
+            }
+            decision => decision,
+        }
+    }
+
+    /// Too busy here for one more, a new task about to start is offered to a worker with room, unless
     /// `words` keep it here.
     pub(super) fn balanced(&self, decision: Decision, words: &str) -> Decision {
         match decision {
@@ -837,6 +854,22 @@ fn puts_off(words: &str) -> bool {
     let asked =
         ["snooze", "remind", "postpone"].into_iter().any(said) || said_later(&words) || (said("put") && said("off"));
     asked && !["don't", "dont", "not", "no", "never"].into_iter().any(said)
+}
+
+/// The machine `decision` moves a new task to though `words` name none: the user may keep it here.
+pub(super) fn moves<'a>(decision: &'a Decision, words: &str) -> Option<&'a str> {
+    match decision {
+        Decision::NewTask { machine: Some(name), .. } if before_name(name, words).is_empty() => Some(name),
+        _ => None,
+    }
+}
+
+/// `decision` on this Mac.
+pub(super) fn stay(mut decision: Decision) -> Decision {
+    if let Decision::NewTask { machine, .. } = &mut decision {
+        *machine = None;
+    }
+    decision
 }
 
 /// The words keep the work on this Mac: `here`, `locally`, `this Mac`, `not on another machine`.

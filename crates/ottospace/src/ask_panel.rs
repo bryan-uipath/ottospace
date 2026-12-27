@@ -237,11 +237,26 @@ impl Workspace {
             })
         };
         let (on_send, on_drop) = (answer(true), answer(false));
+        // Its task would go to another machine: started on this one instead.
+        let ask = self.model.ask_moved(task).filter(|_| p.here);
+        let here = ask.map(|ask| {
+            let on_here = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
+                let offer = ottospace_core::model::ask_bar::Offer::Here;
+                this.dispatch(Action::AskBarOffer { ask, offer }, this.input, window, cx);
+                cx.notify();
+            });
+            self.talk_button("ask-here", "Start here", "On this Mac, in a new worktree").on_click(on_here)
+        });
         let proposal = p.proposal.map(|line| {
             let send = self.talk_button("ask-send", "Send", "Carry it out as yours").on_click(on_send);
             let drop = self.talk_button("ask-drop", "Drop", "Send nothing").on_click(on_drop);
             // Buttons above the line: a long one never pushes them out of reach.
-            div().flex().flex_col().gap_1().child(div().flex().gap_1().child(send).child(drop)).child(text(line))
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().flex().gap_1().child(send).children(here).child(drop))
+                .child(text(line))
         });
         let target = p.target.map(|(id, name)| {
             let open = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {

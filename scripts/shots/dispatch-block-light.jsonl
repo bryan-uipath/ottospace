@@ -11,7 +11,7 @@
 {"cmd":"ask_bar","text":"fix the made-up login redirect in app, it drops the return path"}
 {"until":"ask_bar.waiting","is":true}
 {"settle":400}
-{"click":{"rect":"ask_rects.close"}}
+{"click":{"rect":"ask_rects.later"}}
 {"until":"state.tasks.list.2.title"}
 {"settle":400}
 {"section":"tasks"}
@@ -33,14 +33,14 @@
 {"cmd":"ask_bar","text":"use the session for the path, not the URL"}
 {"until":"ask_bar.waiting","is":true}
 {"settle":400}
-{"click":{"rect":"ask_rects.close"}}
+{"click":{"rect":"ask_rects.later"}}
 {"until":"drawer.page.rows.says","is":3}
 {"settle":1200}
 {"shot":"sent"}
 {"cmd":"ask_bar","text":"tell it to keep the return path"}
 {"until":"ask_bar.waiting","is":true}
 {"settle":400}
-{"click":{"rect":"ask_rects.close"}}
+{"click":{"rect":"ask_rects.later"}}
 {"until":"state.tasks.list.4.state","is":"needs_you"}
 {"settle":1200}
 {"shot":"held"}
@@ -51,7 +51,7 @@
 {"cmd":"ask_bar","text":"ask it to stop"}
 {"until":"ask_bar.waiting","is":true}
 {"settle":400}
-{"click":{"rect":"ask_rects.close"}}
+{"click":{"rect":"ask_rects.later"}}
 {"until":"state.tasks.list.5.state","is":"needs_you"}
 {"settle":600}
 {"click":"chat-dispatch:3:drop"}
@@ -60,7 +60,7 @@
 {"cmd":"ask_bar","text":"snooze this for an hour"}
 {"until":"ask_bar.waiting","is":true}
 {"settle":400}
-{"click":{"rect":"ask_rects.close"}}
+{"click":{"rect":"ask_rects.later"}}
 {"until":"state.tasks.list.6.state","is":"done"}
 {"settle":1200}
 {"shot":"snoozed"}
