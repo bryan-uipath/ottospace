@@ -144,7 +144,8 @@ impl Workspace {
                 Change::Chord
                     if matches!(self.model.dictation.as_ref().map(|on| on.press), Some(Press::Held { .. })) =>
                 {
-                    self.dispatch(Action::DictateCancel, Origin::User, window, cx);
+                    let end = self.model.dictate_chord(crate::now_ms());
+                    self.dispatch(end, Origin::User, window, cx);
                 }
                 Change::Chord => {}
             }

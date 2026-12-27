@@ -168,7 +168,6 @@ body.still .shimmer { animation: none; color: var(--fg-2); }
 /* Dictated, not yet kept: lit as an input method's words are. */
 .field .text .heard { color: var(--fg); text-decoration: underline; text-decoration-color: var(--err); }
 .field .text .heard i { font-style: normal; color: var(--muted); }
-.field .text.empty .heard { color: var(--fg); }
 .field .text:not(.keys) .heard + .caret { display: inline-block; }
 .field .text.editing { color: var(--muted); font-size: 13px; }
 .field .caret { margin-right: 0; vertical-align: -3px; }

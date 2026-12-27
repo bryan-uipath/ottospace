@@ -1477,8 +1477,11 @@ impl Model {
     /// The task on show as the user speaks: the dispatcher is told it. Its box is one key away.
     fn ask_about(&self) -> Option<String> {
         let task = self.tasks.get(self.ask_context().task?)?;
-        let key =
-            if matches!(self.dictate_target(), Some(Target::Reply(_))) { " · Right ⌥ dictates into it" } else { "" };
+        let key = if self.dictate_target() == Some(Target::Reply(Subject::Task(task.id))) {
+            " · Right ⌥ dictates into it"
+        } else {
+            ""
+        };
         Some(format!("Over “{}”{key}", task.title))
     }
 
@@ -2004,7 +2007,7 @@ mod tests {
             let mut m = with_task();
             submit(&mut m, before);
             routed(&mut m, 1, r#"{"do":"none","why":"Which one?"}"#);
-            m.update(Action::SayToggle { id: "d1".into(), at: 0 }.sent_by(Origin::User));
+            m.update(Action::SayToggle { id: "d1".into(), at: 0, unseen: false }.sent_by(Origin::User));
             submit(&mut m, now);
             let answer = format!(r#"{{"do":"new_task","title":"{title}","text":"{text}"}}"#);
             routed(&mut m, 2, &answer).is_empty() && m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some())
