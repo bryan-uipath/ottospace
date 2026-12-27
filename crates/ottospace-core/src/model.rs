@@ -7082,6 +7082,7 @@ pub mod call_box;
 pub mod crumbs;
 mod cursors;
 pub mod desktop;
+mod diff_caret;
 pub mod displays;
 pub mod drafts;
 mod evidence;

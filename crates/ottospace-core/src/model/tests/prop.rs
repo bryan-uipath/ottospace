@@ -2838,7 +2838,18 @@ const MAKERS: &[Make] = &[
         let stamp = g.rng.coin().then(|| [g.rng.below(3) as u64, 0, 0]);
         // Its real path: its own, or a link's target another path shares.
         let file = if g.rng.one_in(4) { "/w/real.rs".to_string() } else { path.clone() };
-        Action::ViewerText { pane: g.file_pane(), path, file, text, stamp }
+        let pane = g.file_pane();
+        // A diff's: a line for each of its rows, or it takes none.
+        let rows = g.m.viewers.get(&pane).filter(|view| view.diff).map_or(0, |view| view.rows());
+        let text = match rows > 0 && !g.rng.one_in(4) {
+            true => (0..rows)
+                .map(|n| ["fn a() {", "", "    b(c);", "}"][n as usize % 4])
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into(),
+            false => text,
+        };
+        Action::ViewerText { pane, path, file, text, stamp }
     },
     |g| {
         use crate::caret::Input;
@@ -6560,7 +6571,13 @@ fn check_viewers(m: &Model) -> Result<(), String> {
             buffer.is_some()
         );
         if let (Some(c), Some(b)) = (&view.caret, buffer) {
-            ensure!(!view.diff, "viewer {id} has a caret");
+            ensure!(
+                !view.diff || b.lines() == view.rows() as usize,
+                "diff {id}: {} lines, {} rows",
+                b.lines(),
+                view.rows()
+            );
+            ensure!(!view.diff || (!view.types() && !b.dirty() && view.cursors.is_empty()), "diff {id} was typed in");
             for end in [c.anchor, c.head] {
                 ensure!(b.snap(end) == end, "viewer {id}'s caret at {end}, no boundary of {:?}", b.text());
             }
@@ -6571,7 +6588,12 @@ fn check_viewers(m: &Model) -> Result<(), String> {
             );
             // Vim's keys while `editor.vim` is on; out of Insert the caret is on a character, and
             // only Visual mode selects.
-            ensure!(view.vim.is_some() == m.vim, "viewer {id}: vim {:?} with the setting {}", view.vim, m.vim);
+            ensure!(
+                view.vim.is_some() == (m.vim || view.diff),
+                "viewer {id}: vim {:?} with the setting {}",
+                view.vim,
+                m.vim
+            );
             if let Some(mode) = view.vim.as_ref().map(|vim| vim.mode).filter(|mode| !mode.types()) {
                 ensure!(
                     crate::vim_edit::normal_at(b, c.head) == c.head,
