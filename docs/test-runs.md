@@ -12,7 +12,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
 - `OTTOSPACE_RECENT_APPS` (paths of made-up apps, `:` between them, the last used first) is the side rail
   grid's Recent, read only under `OTTOSPACE_E2E`; a test run that names none has none, never the user's.
 - `OTTOSPACE_SYSTEM_USAGE` (made-up JSON: `cpu`, `gpu`, `memory` in percent, `cores` each core's, `ram` `[used, total]`
-  and `disk` `[free, total]` in bytes) is the Mac's load the status bar says, read only under `OTTOSPACE_E2E`; a
+  and `disk` `[free, total]` in bytes, `network` `[down, up]` in bytes a second with the `network_usage` flag) is the Mac's load the status bar says, read only under `OTTOSPACE_E2E`; a
   test run that names none says none, and never samples the real Mac. The state's `status_bar.usage`
   (its `text`, `rect` and `cores`, each dot in a word: `idle`, `working`, `busy`, `pegged`; null left out) is null while
   none shows.
@@ -176,9 +176,6 @@ By one gate (`control::test_refusal`).
 - `repo_add` (`"path"`): the folder the user's picker would give the Repos section's +, as the
   user's own act. Outside a test run only the user adds a directory to their settings, and a
   test run that names no `OTTOSPACE_HOME` writes none.
-- `app_bring` (`"path"`): the HTML file the user's picker (From an HTML file…) would give the Apps section, as
-  the user's own act. Outside a test run only the user makes an app; a test run shows no picker
-  (`counts.folder_picks`).
 - `capture_start`: the user's capture key, pressed by the test (`"pane"` optional). Outside a
   test run only the user starts a capture; the core also refuses a `CaptureStart` of any other
   origin, so a client's key, click or sneak label starts none in a test run either.
@@ -317,9 +314,11 @@ By one gate (`control::test_refusal`).
 - State field `rail_review`: the change read on the side rail's display, while its code backdrop is over a checkout: `page` (`city`,
   `map`: the city small over the files, `files`: hidden), `tree`, `lines` (rows of the files), `read` (how many files), `open` (the
   diff's file), `diff` (its read, as a viewer's), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
-  none picked), `places` (the list of checkouts while shown: `path`, `part`, `lines`, `shown`). Controls: `side-rail:places` (the
+  none picked), `function` (picked over the diff: `name`, `missed`, `callers` and `uses` once found, `arcs` as last drawn;
+  null: none), `places` (the list of checkouts while shown: `path`, `part`, `lines`, `shown`). Controls: `side-rail:places` (the
   name), `side-rail:place-<n>`, `side-rail:keep`, `side-rail:file-<n>` and
-  `side-rail:done-<n>` by row, `side-rail:tree`, `list`, `city-hide`, `city-expand`, `city-show`, `diff-done`. Null outside a test run: a path is the user's data.
+  `side-rail:done-<n>` by row, `side-rail:tree`, `list`, `city-hide`, `city-expand`, `city-show`, `diff-done`,
+  `function-<n>` (a changed function over its diff), `function-close`, `links-both`, `links-callers`, `links-uses`. Null outside a test run: a path is the user's data.
 - State field `curtain_face`: the Curtain's face while it is up or its lift plays: its `phase`
   (`hidden`, `peek`, `prompt` (squinting), `out`, `wink`, `look`: the user's pointer moved, a
   `mouse` `move` with `"as":"user"`), how much of it shows (`alpha`) and of the curtain (`veil`,
@@ -355,7 +354,7 @@ By one gate (`control::test_refusal`).
 - State field `clone`: the clone dialog (From GitHub… of the Repos section's +) while open, its `rows`
   (`owner/name`), `selected`, `destination` (in full) and `said`; and the clone on its way (`repo`,
   `dest`, gh's last `line`, `cancelled`). `counts.folder_picks` counts Local folder…'s folder pickers
-  and From an HTML file…'s (a test run shows none). Null outside a test run: a repository's name is the user's data (the
+  (a test run shows none). Null outside a test run: a repository's name is the user's data (the
   dialog's line is a hidden field, `field_hidden`; a clone's toasts name no repository). Tests
   drive the dialog with the user's keys and clicks, `clone_dir` from their own `OTTOSPACE_HOME`,
   `OTTOSPACE_GH` a stand-in that makes a local repository; no request clones.
@@ -383,6 +382,8 @@ By one gate (`control::test_refusal`).
 - State field `drawer.native.chats[k].transcript.cards[0].proof`: a `task_decision`'s pieces on its
   card, each tile's `n`, its pair's `before`, `old` (verified on older code) and `gone` (its copy
   gone); controls `talk:card-proof:<n>`. Never the agent's words. Absent outside a test run.
+- State field `drawer.page.dispatched`: the page's blocks of what sent the task its words, in order: each one's row
+  (`id`, `at`: how many rows are over it), `open`, `held`, its steps' states and how many `lines`; never words.
 - State fields `drawer.page.card.task` (whose card the page has), `drawer.page.rows.board` (a call's
   board: `open`, its numbered `posts`, a count) and `.asking` (how many of its tabs need you); never a word.
 - State field `theme`: the theme in use (`theme` setting, `themes` flag), its `name` (a file's as the settings

@@ -242,8 +242,12 @@ Next, each a pull request, in this order:
    glide it is an image. The mountain line stays where it is in the picture as the city turns, also about a point panned to.
 2. **Another base** (stacked pull requests): the Changes section's `vs … ▾` menu in the files' head: this one alone, with each
    parent, the whole stack, the last commit. The diffs, ticks and lit buildings follow it.
-3. **What the change touches**: arcs from a changed file to those that use it. By files changed together (one `git log`, any
-   language) or by who names its symbols (truer, a parser a language): to be chosen.
+3. **What the change touches** ([mock](roads.html)). Built for one function: the changed ones are named over a file's diff; one
+   picked shows who calls it (gold) and what it uses (violet), listed in the files' place and as beams over the city, a
+   folder's files sharing one from the lit folder. By name, off each file's tree (`uses.rs`; no compiler): a name several
+   functions have and nothing tells apart is counted as "perhaps", with no beam. Only in languages
+   whose calls it reads (`uses::reads`: not Go, C or C++). Of 400 functions here, 96.9% of the sure
+   ones were rustc's too. Next: a click on one opens it, every function a file changes at once, tests and perhaps listed.
 4. **Colours that tell files apart.** Hot spots mark a file from 10 commits on, a fixed count: in a busy repository most of the
    big ones. Mark the top tenth of the repository's files instead.
 

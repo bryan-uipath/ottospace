@@ -108,6 +108,8 @@ pub enum Act {
     Review(Step),
     /// The diff open there was read. The shell's.
     Read { of: Reads, read: crate::viewer::Read },
+    /// The callers of the function picked there were found (`Model::rail_links_asked`); none: no such one. The shell's.
+    Linked { of: super::rail_uses::Of, change: u64, links: Option<super::rail_uses::Links> },
     /// A checkout's change was read for the list of them (`Model::rail_places_asked`). The shell's.
     Counted { path: String, lines: Option<super::rail_places::Lines> },
     /// An app's window is over the code backdrop, as the shell sees them lie: that is under them all from then on.
@@ -573,9 +575,12 @@ impl Model {
 
     pub(super) fn side_rail_refusal(&self, act: &Act, origin: Origin) -> Option<&'static str> {
         match act {
-            Act::Pointer { .. } | Act::Covered | Act::Seen { .. } | Act::Read { .. } | Act::Counted { .. } => {
-                (origin != Origin::System).then_some(SHELLS_ALONE)
-            }
+            Act::Pointer { .. }
+            | Act::Covered
+            | Act::Seen { .. }
+            | Act::Read { .. }
+            | Act::Linked { .. }
+            | Act::Counted { .. } => (origin != Origin::System).then_some(SHELLS_ALONE),
             Act::Pin
             | Act::Code
             | Act::Review(_)
@@ -619,6 +624,7 @@ impl Model {
             Act::Covered => self.side_rail_under(),
             Act::Review(step) => self.rail_step(step, effects),
             Act::Read { of, read } => self.rail_read(of, read, effects),
+            Act::Linked { of, change, links } => self.rail_linked(&of, change, links),
             Act::Counted { path, lines } => self.rail_counted(path, lines),
             Act::Seen { look } => {
                 let windows = self.side_rail_windows(&look).iter().filter(|s| self.side_rail_lies(s)).count();

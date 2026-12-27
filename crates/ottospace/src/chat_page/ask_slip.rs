@@ -179,6 +179,7 @@ impl Workspace {
                     let action = match act {
                         SlipAct::Send => Action::AskBarAnswer { ask, send: true },
                         SlipAct::Drop => Action::AskBarAnswer { ask, send: false },
+                        SlipAct::Read => Action::AskBarRead { ask },
                         SlipAct::Close => Action::AskBarClose,
                         SlipAct::Later => Action::AskBarLater,
                         SlipAct::Offer(offer) => Action::AskBarOffer { ask, offer },
@@ -212,7 +213,7 @@ impl Workspace {
     }
 
     /// Test runs only: whether the page draws the card, its step, and where its box (`box`), lines and
-    /// controls are, by name (`heard`, `will`, `held`, `send`, `drop`, `close`, `seal`), in window
+    /// controls are, by name (`heard`, `line:0`, `send`, `drop`, `close`), in window
     /// points. Never words.
     pub(crate) fn ask_page_rects(&self) -> Value {
         let shown = self.ask_page_shown();
