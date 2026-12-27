@@ -24,7 +24,7 @@ pub(crate) fn frame(title: String, color: theme::Token, state: String) -> Div {
 }
 
 /// `frame` with a muted line right under its title: a named task's prompt.
-fn frame_with(title: String, under: Option<String>, color: theme::Token, state: String) -> Div {
+pub(crate) fn frame_with(title: String, under: Option<String>, color: theme::Token, state: String) -> Div {
     let under = under.map(|text| div().text_xs().text_color(rgb(theme::MUTED)).child(text));
     div()
         .w(px(330.))

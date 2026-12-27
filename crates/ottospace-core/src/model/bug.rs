@@ -298,6 +298,7 @@ mod tests {
             path: path.into(),
             root: "/home/.ottospace/worktrees".into(),
             fresh: true,
+            there: false,
             restore: false,
             from: None,
         };
@@ -353,6 +354,7 @@ mod tests {
             path: path.into(),
             root: "/home/.ottospace/worktrees".into(),
             fresh: true,
+            there: false,
             restore: false,
             from: None,
         };

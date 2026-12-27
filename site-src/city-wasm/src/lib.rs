@@ -24,13 +24,25 @@ mod city_text {
 /// The app's `look`, on its dark theme.
 mod look {
     use super::Token;
+    use ottospace_core::review::Status;
+    use ottospace_core::theme::Theme;
     pub struct Rgba {
         pub r: f32,
         pub g: f32,
         pub b: f32,
     }
     pub fn hex(token: Token) -> u32 {
-        ottospace_core::theme::Theme::DARK.hex(token)
+        theme().hex(token)
+    }
+    pub fn theme() -> &'static Theme {
+        &Theme::DARK
+    }
+    /// A changed file's colour, and a colour as the theme shows it: as they are, on the dark one.
+    pub fn change(status: Status) -> u32 {
+        status.colour()
+    }
+    pub fn by_day(hex: u32) -> u32 {
+        hex
     }
     pub fn rgb(hex: u32) -> Rgba {
         let c = |shift: u32| (hex >> shift & 0xff) as f32 / 255.;

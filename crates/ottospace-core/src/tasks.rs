@@ -352,6 +352,8 @@ pub enum Moved {
     Snoozed,
     Held,
     Dismissed,
+    /// A task never started, dismissed (`Model::cancels`).
+    Cancelled,
     /// A done task taken off the list (its row's Clear).
     Cleared,
     /// Not a task's: a mark was taken off. The Marks section offers it back.
@@ -364,6 +366,7 @@ impl Moved {
             Moved::Snoozed => "Snoozed",
             Moved::Held => "On hold",
             Moved::Dismissed => "Dismissed",
+            Moved::Cancelled => "Cancelled",
             Moved::Cleared => "Cleared",
             Moved::MarkRemoved => "Mark removed",
         }
@@ -607,6 +610,10 @@ pub struct Task {
         deserialize_with = "crate::handoff::kept"
     )]
     pub handoff: Option<crate::handoff::Handoff>,
+    /// What sent it its words, oldest first: the dispatcher's runs, one agent handing it to the next.
+    /// Its file has their facts, a private one their words (`dispatch.rs`): they quote other tasks.
+    #[serde(default, skip_serializing, deserialize_with = "valid_each")]
+    pub runs: Vec<crate::dispatch::Run>,
     /// Back from a worker with settings an agent here loads by itself: none starts but by the user's own act.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub loads: bool,
@@ -721,7 +728,8 @@ impl Task {
 
     /// The task's file: `for_file`, with its queued messages' words, which nothing else serialises.
     pub fn file_json(&self) -> serde_json::Value {
-        let mut value = serde_json::to_value(self.for_file()).unwrap_or_default();
+        let file = self.for_file();
+        let mut value = serde_json::to_value(&file).unwrap_or_default();
         if let Some(fields) = value.as_object_mut().filter(|_| !self.queued.is_empty()) {
             fields.insert("queued".into(), serde_json::to_value(&self.queued).unwrap_or_default());
         }
@@ -733,6 +741,9 @@ impl Task {
         }
         if let Some((fields, handoff)) = value.as_object_mut().zip(self.handoff.as_ref()) {
             fields.insert("handoff".into(), serde_json::to_value(handoff).unwrap_or_default());
+        }
+        if let Some(fields) = value.as_object_mut().filter(|_| !self.runs.is_empty()) {
+            fields.insert("runs".into(), serde_json::to_value(&file.runs).unwrap_or_default());
         }
         if let Some((fields, said)) = value.as_object_mut().zip(self.said.as_ref()) {
             fields.insert("said".into(), said.as_str().into());
@@ -757,6 +768,8 @@ impl Task {
             asks: false,
             call: None,
             asleep: None,
+            // Their words quote other tasks: in a private file (`dispatch::written`).
+            runs: self.runs.iter().map(crate::dispatch::Run::facts).collect(),
             ..self.clone()
         }
     }
@@ -1293,6 +1306,7 @@ impl Tasks {
             verdict: None,
             report: None,
             handoff: None,
+            runs: Vec::new(),
             notes: None,
             loads: false,
             said: None,
@@ -1618,6 +1632,10 @@ impl Tasks {
             let needs_you = |state: State| state.group() == Some(Group::NeedsYou);
             if needs_you(state) && !needs_you(task.state) {
                 task.unsnooze();
+                // Cancelled, then back by a report, not the user's Undo: it no longer starts by itself.
+                if let Some(later) = task.later.as_mut().filter(|later| task.dismissed && later.then == Then::Start) {
+                    later.missed = true;
+                }
                 task.dismissed = false;
             }
             task.state = state;
@@ -2032,6 +2050,7 @@ mod tests {
             verdict: None,
             report: None,
             handoff: None,
+            runs: Vec::new(),
             notes: None,
             loads: false,
             said: None,

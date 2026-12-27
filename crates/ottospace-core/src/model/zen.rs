@@ -102,6 +102,8 @@ impl Model {
                     self.live = Some(zen);
                     effects.retain(|effect| *effect != Effect::Parked(zen));
                 }
+                // Back from an empty tab: no arrival left for the next step to take in (seed 577).
+                self.settle_place_box(origin, false, effects);
             }
         }
         let shown = self.shown_panes();

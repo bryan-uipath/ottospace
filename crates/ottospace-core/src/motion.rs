@@ -39,6 +39,8 @@ pub enum Anim {
     RailMap,
     RailWait,
     RailDiff,
+    /// A picked function's arcs growing over the city there.
+    RailArcs,
     /// Round each window of a layout just saved.
     Surge,
     /// Where an app's windows would go, coming on over their display.

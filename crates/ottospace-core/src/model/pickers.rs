@@ -44,6 +44,8 @@ pub(super) const NONE: &str = "none";
 pub(super) const PLACE: &str = "place";
 /// A checkout's row in where's Existing branch tab, by its branch; and the row over them, back to the repositories.
 pub(super) const CHECKOUT: &str = "checkout";
+/// A branch with no checkout: its worktree is made.
+const BRANCH: &str = "branch";
 pub const BACK: &str = "back";
 
 /// The box's own menus, by their marks: + (`ADD`), the attachments' "+2", and "…" (`ComposeMore`).
@@ -106,6 +108,11 @@ impl Attached {
             Attached::Image(n) => format!("compose-image:{n}"),
         }
     }
+}
+
+/// A `BRANCH` row's key: no checkout's path.
+fn branch_key(branch: &str) -> String {
+    format!("refs/heads/{branch}")
 }
 
 /// A `PLACE` row's name in `compose_picker`: a line break is in no repository's.
@@ -244,6 +251,9 @@ impl Model {
         let (dir, branch) = self.compose_plan().map_or((None, None), |plan| (plan.dir, plan.branch));
         // Both by the repository, also from a worktree of it: the branch says which checkout.
         match (&choice, &branch) {
+            (Some(choice), _) if choice.there => {
+                return (choice.repo.clone(), Some(Badge::Branch), Some(choice.branch.clone()));
+            }
             (Some(choice), _) if choice.new => return (choice.repo.clone(), Some(Badge::NewBranch), None),
             (Some(choice), Some(_)) => return (choice.repo.clone(), Some(Badge::Branch), branch),
             // Nothing to choose, e.g. a routine's: the checkout its line names.
@@ -336,7 +346,8 @@ impl Model {
 
     /// The tab of where's list, while a worktree can be made: what the box's choice is. None: no tabs.
     pub fn where_tab(&self) -> Option<PlaceTab> {
-        Some(match self.compose_worktree()?.new {
+        self.compose_worktree()?;
+        Some(match self.compose_worktree {
             true => PlaceTab::New,
             false if self.compose_repos => PlaceTab::Repos,
             false => PlaceTab::Checkouts,
@@ -368,7 +379,10 @@ impl Model {
 
     /// The key (`tab_rows`) of the row a tab's list opens on: the box's repository, or its checkout.
     fn tab_current(&self, tab: PlaceTab) -> Option<String> {
-        if tab == PlaceTab::Checkouts { self.place_checkout() } else { self.box_worktree().map(|made| made.repo) }
+        if tab != PlaceTab::Checkouts {
+            return self.box_worktree().map(|made| made.repo);
+        }
+        self.box_branch().map(branch_key).or_else(|| self.place_checkout())
     }
 
     /// Where's rows under its tabs, each with its key, as two may share a name: its path, `""` for none, `BACK`. The
@@ -395,7 +409,18 @@ impl Model {
             };
             row(CHECKOUT, &path, label, what)
         });
-        std::iter::once(row(BACK, BACK, choice.repo, "change repository")).chain(checkouts).collect()
+        // Then its other branches, latest first: one taken gets a worktree.
+        let of = self.box_worktree().map(|made| made.repo).unwrap_or_default();
+        let held = self.branches.iter().filter(|(repo, _)| *repo == of).flat_map(|(_, held)| held);
+        let others = held.filter(|branch| !self.checked_out(&of, &branch.name)).map(|branch| {
+            let what = match &branch.remote {
+                Some(remote) => format!("from {remote} · makes a worktree"),
+                None => "makes a worktree".into(),
+            };
+            row(BRANCH, &branch_key(&branch.name), branch.name.clone(), &what)
+        });
+        let back = row(BACK, BACK, choice.repo, "change repository");
+        std::iter::once(back).chain(checkouts).chain(others).collect()
     }
 
     /// Row `index` of where's list under its tabs, taken.
@@ -410,10 +435,15 @@ impl Model {
             (self.compose_picker, self.compose_repos) = (Some(('>', None)), true);
             return;
         }
-        // A repository by its name, unless another has it too: that one's, should this go.
+        let of = self.box_worktree().map(|made| made.repo);
+        let branch = (row.kind == BRANCH).then_some(row.name);
+        let key = of.filter(|_| branch.is_some()).unwrap_or(key);
+        // A repository by its name, unless another has it too: that one's, should this go. A branch's: always its path.
         let own = self.repos.iter().find(|repo| repo.path == key).map(|repo| repo.name.clone());
+        let own = own.filter(|_| branch.is_none());
         let own = own.filter(|name| self.repo_names().filter(|(n, _)| n.eq_ignore_ascii_case(name)).count() == 1);
         self.compose_pick('>', (row.kind != NONE).then(|| own.unwrap_or(key)));
+        self.compose_picked.branch = branch;
         // Another repository in Existing branch: its checkouts next, its own folder's chosen.
         if tab == PlaceTab::Repos && row.kind != NONE {
             self.compose_picker = Some(('>', None));
