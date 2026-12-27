@@ -1847,7 +1847,13 @@ mod tests {
         assert_eq!(step("fix the test tomorrow", ""), "held");
         assert_eq!(step("fix the test, not now, later", ""), "held");
         assert_eq!(step("don’t start the migration", ""), "held");
-        for off in ["fix the test tomorrow morning", "tomorrow please fix the test", "fix the test an hour later"] {
+        for off in [
+            "fix the test tomorrow morning",
+            "tomorrow please fix the test",
+            "fix the test an hour later",
+            "leave the deploy for tomorrow",
+            "schedule it for tonight",
+        ] {
             assert_eq!(step(off, ""), "held", "{off}");
         }
         for now in ["fix the tomorrow button", "fix the reminder due tomorrow", "add a next week button"] {
@@ -1858,9 +1864,14 @@ mod tests {
             (Context { repo: Some("app".into()), machines: true, ..Context::default() }, "fix it, but not in the app");
         let answer = format!(r#"{{"do":"new_task","title":"{words}","text":"{words}","repo":"app"}}"#);
         assert!(!with_repos().remote_say_decide(&answer, words, &app, USER).1);
-        let words = "fix it, no changes in app";
-        let answer = format!(r#"{{"do":"new_task","title":"{words}","text":"{words}","repo":"app"}}"#);
-        assert!(!with_repos().remote_say_decide(&answer, words, &app, USER).1);
+        for words in [
+            "fix it, no changes in app",
+            "fix it, make sure there are no changes in app",
+            "fix it so there are no tests in app",
+        ] {
+            let answer = format!(r#"{{"do":"new_task","title":"{words}","text":"{words}","repo":"app"}}"#);
+            assert!(!with_repos().remote_say_decide(&answer, words, &app, USER).1, "{words}");
+        }
         let words = "there are no tests in app for login, add some";
         let answer = format!(r#"{{"do":"new_task","title":"{words}","text":"{words}","repo":"app"}}"#);
         assert!(with_repos().remote_say_decide(&answer, words, &app, USER).1, "it rules nothing out");
@@ -1963,6 +1974,17 @@ mod tests {
         let mut m = over("no, leave it");
         let both = r#"{"do":"message","task":1,"text":"what happens later? no, leave it"}"#;
         assert_eq!(routed(&mut m, 2, both), []);
+        // Nor with the task on show, whose agent is told the user's own words at once.
+        let told = |now: &str| {
+            let before = Some(("tell it to deploy".to_string(), "To production?".to_string()));
+            let shown = Context { task: Some(1), before, machines: true, ..Context::default() };
+            let answer = format!(r#"{{"do":"message","task":1,"text":"tell it to deploy {now}"}}"#);
+            with_task().remote_say_decide(&answer, now, &shown, USER).1
+        };
+        assert!(told("yes, do it"));
+        for no in ["no, leave it", "nah, leave it", "cancel that", "forget it"] {
+            assert!(!told(no), "{no}");
+        }
         // A short answer goes on with what it answers.
         let mut m = over("yes, do it");
         let filed = routed(&mut m, 2, r#"{"do":"new_task","title":"Yes, do it","text":"yes, do it"}"#);
