@@ -21,6 +21,7 @@ use crate::model::city::At;
 use crate::model::rail_review::Page;
 use crate::model::start_picks::StartPick;
 use crate::model::{Action, HOME_TAB, Kind, Model, Owner, Section};
+use crate::note_front::{Key, Set};
 use crate::projects::Add;
 use crate::workbook::WorkbookId;
 
@@ -94,6 +95,9 @@ pub enum Item {
     /// A routine's ⋯: its file in the viewer (`OpenDiff` too once changed since armed); or moved to the Trash, after a question.
     RoutineFile,
     DeleteRoutine,
+    /// A project's or area's row: a key of its note typed there (`Model::project_key_edit`); its priorities' menu.
+    NoteSet(Key),
+    NotePriority,
     /// A Projects row the user placed: back among the rest.
     Unpin,
     /// An idea's row: its page becomes a project's note (`Model::idea_promote`).
@@ -281,6 +285,10 @@ impl Item {
             Item::CrumbFile(_) => "crumb_file",
             Item::Back(_) => "back",
             Item::SetProject => "set_project",
+            Item::NoteSet(Key::Icon) => "note_icon",
+            Item::NoteSet(Key::Due) => "note_due",
+            Item::NoteSet(Key::Link) => "note_link",
+            Item::NotePriority => "note_priority",
             Item::Project(..) => "project",
             Item::Priority(_) => "priority",
             Item::DesktopApp(_) => "desktop_app",
@@ -368,6 +376,10 @@ impl Item {
             Item::CrumbFile(_) => "File",
             Item::Back(_) => "Back",
             Item::SetProject => "Set project…",
+            Item::NoteSet(Key::Icon) => "Icon…",
+            Item::NoteSet(Key::Due) => "Due…",
+            Item::NoteSet(Key::Link) => "Add link…",
+            Item::NotePriority => "Priority…",
             Item::Project(..) => "Project",
             Item::Priority(_) => "Priority",
             Item::DesktopApp(_) => "App",
@@ -425,6 +437,8 @@ pub enum MenuOf {
     Task(crate::tasks::TaskId),
     /// That menu's Set project.
     HeadProject(crate::tasks::TaskId),
+    /// A project's priorities, chosen from its row's Priority…, by its path.
+    ProjectPriority(String),
     /// The status bar's ☕.
     Awake,
     /// The layers button of the city an empty place draws.
@@ -545,9 +559,15 @@ impl Model {
                     None => &[Item::RoutineFile, Item::DeleteRoutine],
                 }
             }
-            MenuOf::Row(ListRow::ProjectEntry(path)) if self.projects.placed.contains(path) => {
-                &[Item::Unpin, Item::Archive, Item::DeleteNote]
+            // A resource's front matter is its own: it has no more than a file.
+            MenuOf::Row(ListRow::ProjectEntry(path)) if self.projects.entry(path).is_some() => {
+                let sets =
+                    [Item::NoteSet(Key::Icon), Item::NotePriority, Item::NoteSet(Key::Due), Item::NoteSet(Key::Link)];
+                let unpin = self.projects.placed.contains(path).then_some(Item::Unpin);
+                return sets.into_iter().chain(unpin).chain([Item::Archive, Item::DeleteNote]).collect();
             }
+            // None last, as a task's levels come first.
+            MenuOf::ProjectPriority(_) => return [1, 2, 3, 0].map(Item::Priority).to_vec(),
             MenuOf::Row(ListRow::ProjectFile(path)) if self.projects.is_idea(path) => {
                 &[Item::Promote, Item::Archive, Item::DeleteNote]
             }
@@ -848,6 +868,11 @@ impl Model {
                 to.map(|w| format!("Move to {}", w.name)).unwrap_or_default()
             }
             // Its level, the task's own checked: `✓ P3 · default`.
+            Item::Priority(level) if let MenuOf::ProjectPriority(path) = &menu.row => {
+                let own = self.projects.entry(path).and_then(|p| p.front.priority).unwrap_or(0);
+                let name = if level == 0 { "No priority".into() } else { format!("P{level}") };
+                format!("{}{name}", if own == level { "✓ " } else { "" })
+            }
             Item::Priority(level) => {
                 let Some(id) = Self::menu_task(&menu.row) else { return String::new() };
                 let on = self.tasks.get(id).is_some_and(|task| task.priority == level);
@@ -889,6 +914,9 @@ impl Model {
             MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) => self.list_rows().contains(&ListRow::Task(*id)),
             MenuOf::Task(id) | MenuOf::HeadProject(id) => {
                 self.talk.as_ref().is_some_and(|talk| talk.open && self.hosted(&talk.task).task() == Some(*id))
+            }
+            MenuOf::ProjectPriority(path) => {
+                self.projects.entry(path).is_some() && self.list_rows().contains(&ListRow::ProjectEntry(path.clone()))
             }
             MenuOf::Space(id) => self.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
             MenuOf::Model(_)
@@ -1174,13 +1202,18 @@ impl Model {
                 let keys = menu.selected.is_some();
                 return Some(Action::RowMenu { row: MenuOf::HeadProject(*id), dots: menu.dots, keys });
             }
+            (MenuOf::Row(ListRow::ProjectEntry(path)), Item::NotePriority) => {
+                let keys = menu.selected.is_some();
+                return Some(Action::RowMenu { row: MenuOf::ProjectPriority(path.clone()), dots: menu.dots, keys });
+            }
             // The shell closes it as its × does: asking first while a program runs there.
             (MenuOf::Tab(tab), Item::Close) => {
                 let index = self.tabs.iter().position(|open| open.id == *tab);
                 return Some(Action::CloseTab { index });
             }
             // Moved, or asked about, as the menu closes (`note_put_away`).
-            (_, Item::Unpin | Item::Promote | Item::Archive | Item::DeleteNote) => return Some(Action::RowMenuClose),
+            (_, Item::NoteSet(_) | Item::Unpin | Item::Promote | Item::Archive | Item::DeleteNote)
+            | (MenuOf::ProjectPriority(_), Item::Priority(_)) => return Some(Action::RowMenuClose),
             // Open file: the shell opens its viewer as ≡ did (`RoutineView`: it knows the notes' path). Delete:
             // the question is asked as the menu closes (`routine_delete_ask`). Neither waits.
             (MenuOf::Row(ListRow::Routine(_)), Item::RoutineFile | Item::DeleteRoutine) => {
@@ -1244,9 +1277,18 @@ impl Model {
         }
         if let Some(RowMenu { row: MenuOf::Row(row), selected, items, .. }) = &menu
             && let ListRow::ProjectEntry(path) | ListRow::ProjectFile(path) = row
-            && let Some(item) = index.or(*selected).and_then(|at| items.get(at))
+            && let Some(item) = index.or(*selected).and_then(|at| items.get(at)).filter(|i| **i != Item::NotePriority)
         {
-            return self.note_put_away(path.clone(), *item, effects);
+            return match item {
+                Item::NoteSet(key) => self.project_key_edit(path.clone(), *key, effects),
+                item => self.note_put_away(path.clone(), *item, effects),
+            };
+        }
+        if let Some(RowMenu { row: MenuOf::ProjectPriority(path), selected, items, .. }) = &menu
+            && let Some(Item::Priority(level)) = index.or(*selected).and_then(|at| items.get(at))
+        {
+            self.project_set(path, Set::Priority(Some(*level).filter(|level| *level > 0)), effects);
+            return;
         }
         if let Some(RowMenu { row: MenuOf::Row(ListRow::Agent(key)), selected, items, .. }) = &menu
             && let Some(Item::AgentColour(colour)) = index.or(*selected).and_then(|at| items.get(at))

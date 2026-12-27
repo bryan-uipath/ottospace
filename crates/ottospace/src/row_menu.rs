@@ -89,6 +89,9 @@ impl Workspace {
                 let listed = self.model.list_rows().iter().position(|r| r == row)?;
                 return Some(format!("projects-menu:{listed}"));
             }
+            MenuOf::ProjectPriority(path) => {
+                return self.menu_control(&MenuOf::Row(ListRow::ProjectEntry(path.clone())));
+            }
             _ => {}
         }
         let MenuOf::Row(ListRow::Routine(name)) = row else { return dots_control(row) };

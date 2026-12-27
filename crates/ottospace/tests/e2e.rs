@@ -36893,6 +36893,57 @@ fn an_idea_is_typed_at_once_saves_itself_and_is_listed() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A project's row sets its priority, date and a link from its menu: those lines of its note alone, and its row says them.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_projects_front_matter_is_set_from_its_rows_menu() {
+    let notes = support::temp(&format!("ottospace-e2e-front-set-{}", std::process::id()));
+    let note = notes.join("projects/sync/README.md");
+    std::fs::create_dir_all(note.parent().unwrap()).unwrap();
+    std::fs::write(&note, "---\nowner: me\n---\n# Sync\n").unwrap();
+    let settings = json!({"notes_dir": notes, "repos": [], "restore_layout": false, "sessions": false});
+    let home = user_folder("front-set", &settings.to_string());
+    let otto = Otto::launch_with("front-set", &[("OTTOSPACE_HOME", home.to_str().unwrap()), OVERLAYS[0]]);
+    otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
+    let choose = |index: usize| {
+        let [x, y] = at(otto.wait_for("its row", |o| o.control_opt("projects-row:0")), 0.3, 0.5);
+        for action in ["down", "up"] {
+            otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": x, "y": y, "as": "user"}));
+        }
+        otto.user_click(at(otto.control(&format!("row-menu:{index}")), 0.5, 0.5))
+    };
+    let says = |lines: &str| {
+        otto.wait_for("its note", |_| {
+            let text = std::fs::read_to_string(&note).unwrap_or_default();
+            (text == format!("---\nowner: me\n{lines}---\n# Sync\n")).then_some(())
+        })
+    };
+    let row = |key: &str, value: Value| {
+        otto.wait_for("its row to say it", |o| (o.drawn()["projects_bar"]["rows"][0][key] == value).then_some(()))
+    };
+    choose(1);
+    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    says("priority: 1\n");
+    row("priority", json!(1));
+    choose(2);
+    // What cannot be read stays to fix.
+    otto.user_key("s o o n enter");
+    assert_eq!(otto.drawn()["state"]["mark_input"]["type"], "project");
+    otto.user_key("cmd-a 2 0 2 7 - 0 1 - 1 5 enter");
+    says("priority: 1\ndue: 2027-01-15\n");
+    row("due", json!(20_833));
+    choose(3);
+    otto.user_key("~ / a p p enter");
+    says("priority: 1\ndue: 2027-01-15\nlinks:\n  - ~/app\n");
+    row("links", json!(1));
+    choose(1);
+    otto.user_click(at(otto.control("row-menu:3"), 0.5, 0.5));
+    says("due: 2027-01-15\nlinks:\n  - ~/app\n");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&notes);
+}
+
 /// Promote on an idea's row: its page is the project's note, still open, and the new-task box has the project; Undo
 /// makes it an idea again.
 #[test]
@@ -37103,8 +37154,8 @@ fn a_project_is_archived_with_undo_and_deleted_after_a_question() {
         let menu = press("up", at(row, 0.3, 0.5), true)["row_menu"].clone();
         let labels: Vec<&str> =
             menu["items"].as_array().unwrap().iter().filter_map(|item| item["label"].as_str()).collect();
-        assert_eq!(labels, ["Archive", "Delete…"]);
-        otto.user_click(at(otto.control(&format!("row-menu:{index}")), 0.5, 0.5))
+        assert_eq!(labels, ["Icon…", "Priority…", "Due…", "Add link…", "Archive", "Delete…"]);
+        otto.user_click(at(otto.control(&format!("row-menu:{}", 4 + index)), 0.5, 0.5))
     };
     // A client's right click opens nothing.
     let row = otto.control("projects-row:0");

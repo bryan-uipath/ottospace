@@ -2158,9 +2158,15 @@ links:
 The icon takes the folder's place, `P1` and the due date are on the row (`due Fri`, amber within the week, `3d late`
 in red). With open tasks, a date over a week off is in the row's hover alone. A project with either is never Quiet. Links
 are the first rows of the unfolded project (⇧ opens below; dimmed: nothing is there), at most 20. The row's hover says
-which value could not be read; other keys are yours. ottospace only reads them: edit the note to change one.
+which value could not be read; other keys are yours.
 
-A right click on a row, or its ⋯ on hover, has **Archive** and **Delete…**, for a project, area, resource or idea and any
+Set them in the note, or from a project's or area's menu (a right click on its row, or its ⋯): **Icon…**, **Due…**
+(`2027-01-15`, `fri`, `tomorrow`) and **Add link…** are typed in the row (↵ sets, Esc cancels; an icon or a date left
+empty goes), **Priority…** is a menu. Only that key's lines are written; a folder with no `README.md` gets one. Not while
+the note has unsaved text, nor where its front matter is written in a way ottospace cannot change safely: it says so.
+A link goes by its line in the note. Yours alone.
+
+That menu has **Archive** and **Delete…**, for a project, area, resource or idea and any
 file or folder in one. Archive moves it into your notes' `archives`, at the same place there
 (`projects/offline-sync` → `archives/projects/offline-sync`, `-2` if taken), with Undo for a few seconds. Delete… asks
 (⌘↵), then moves it to the Trash. Neither moves one with unsaved text or a running task. Open tasks keep the

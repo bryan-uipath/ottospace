@@ -6497,6 +6497,11 @@ pub enum Effect {
     NoteArchive {
         path: String,
     },
+    /// `set` in the front matter of the project's note `note`, made if it is not there; the rest as it was.
+    NoteSet {
+        note: String,
+        set: crate::note_front::Set,
+    },
     /// Move the idea at `path` to be the note of a new project, its folder `name`: then `IdeaMoved`, and
     /// the new-task box with it picked.
     IdeaPromote {
@@ -9129,7 +9134,9 @@ impl Model {
             }
             // A notes row's menu moves the user's files.
             Action::RowMenu {
-                row: crate::row_menu::MenuOf::Row(ListRow::ProjectEntry(_) | ListRow::ProjectFile(_)),
+                row:
+                    crate::row_menu::MenuOf::Row(ListRow::ProjectEntry(_) | ListRow::ProjectFile(_))
+                    | crate::row_menu::MenuOf::ProjectPriority(_),
                 ..
             } => Some(crate::projects::USERS_ALONE),
             Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
@@ -9137,6 +9144,7 @@ impl Model {
                     matches!(
                         menu.row,
                         crate::row_menu::MenuOf::Row(ListRow::ProjectEntry(_) | ListRow::ProjectFile(_))
+                            | crate::row_menu::MenuOf::ProjectPriority(_)
                     )
                 }) =>
             {
