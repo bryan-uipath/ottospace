@@ -111,12 +111,73 @@ impl Login {
     }
 }
 
+/// What the user does with a machine's variables: what every task there gets in its environment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VarsDo {
+    /// Opens them: their names are read.
+    List,
+    /// `.env` text from the clipboard, or a file the user picks: set there. The shell's to read, in no state.
+    Paste,
+    Import,
+    Remove(String),
+}
+
+/// A machine's variables, open under its row: names alone, never a value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Vars {
+    pub host: HostId,
+    /// The last ask: an older one's answer is not taken.
+    pub ask: u64,
+    /// `None`: not read yet.
+    pub names: Option<Vec<String>>,
+    pub busy: bool,
+    /// The user picks a file.
+    pub picks: bool,
+    pub why: Option<String>,
+}
+
 /// A machine's `gh`, as it says without asking GitHub: a token revoked there still counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gh {
     In,
     Out,
     Absent,
+}
+
+/// Where GitHub takes a sign-in's code.
+pub const DEVICE_PAGE: &str = "https://github.com/login/device";
+
+/// A sign-in under way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Signing {
+    pub pane: crate::model::PaneId,
+    pub host: HostId,
+    pub login: Login,
+    /// GitHub's one-time code, once its terminal says it. In no state a client reads.
+    pub code: Option<String>,
+    /// It ended with no sign-in: its terminal shows why.
+    pub failed: bool,
+}
+
+/// Why a client neither closes nor moves a sign-in's terminal.
+pub const SIGN_IN_USERS: &str = "this pane is a sign-in: the user's alone";
+/// What a sign-in's terminal says as one fails, a line of its own.
+pub const NOT_SIGNED_IN: &str = "Not signed in. Press return to close.";
+
+/// The one-time code `gh auth login` says in `text`, by its whole line, the first: no other text gives one,
+/// as the user approves what it names.
+pub fn device_code(text: &str) -> Option<String> {
+    // The second: a `gh` set to copy it itself.
+    let said = |l: &str| {
+        let copied = || l.strip_prefix("! One-time code (")?.strip_suffix(") copied to clipboard");
+        l.strip_prefix("! First copy your one-time code: ").or_else(copied).map(String::from)
+    };
+    text.lines().find_map(|l| said(l.trim_end())).filter(|code| is_code(code))
+}
+
+pub(crate) fn is_code(code: &str) -> bool {
+    let half = |h: &str| h.len() == 4 && h.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
+    code.split_once('-').is_some_and(|(a, b)| half(a) && half(b))
 }
 
 /// What is signed in on a machine: the last ask, and the last answers (`None`: none yet).
@@ -148,7 +209,7 @@ pub struct Hosts {
     /// How many asks so far.
     pub sign_asks: u64,
     /// The terminal the user signs in through, and where.
-    pub signing: Option<(crate::model::PaneId, HostId)>,
+    pub signing: Option<Signing>,
     /// The one a repository is being cloned on.
     pub cloning: Option<HostId>,
     /// What the user asked for there: the first is being cloned, the rest wait. Empty with none.
@@ -158,6 +219,12 @@ pub struct Hosts {
     pub unclonable: Option<(HostId, String)>,
     /// The one whose access is being changed.
     pub granting: Option<HostId>,
+    /// The variables on show, and how many asks of any so far.
+    pub vars: Option<Vars>,
+    pub var_asks: u64,
+    /// The change on its way to each, by its ask: closed or not, no other starts there before its end, or an
+    /// older value could land last.
+    pub varying: BTreeMap<HostId, u64>,
     /// The one last tried, and what failed of it.
     pub failed: Option<(HostId, String)>,
 }
@@ -192,6 +259,7 @@ impl Hosts {
         let ssh = |of: &BTreeMap<String, Provider>, id: &HostId| of.get(&id.provider).map(|p| p.ssh.clone());
         self.connecting = self.connecting.take().filter(|(id, _)| ssh(was, id) == ssh(now, id));
         self.signed.retain(|id, _| ssh(was, id) == ssh(now, id));
+        self.vars = self.vars.take().filter(|v| ssh(was, &v.host) == ssh(now, &v.host));
         // The one on its way ends as it began; none waiting is sent to another machine.
         if self.cloning.as_ref().is_some_and(|id| ssh(was, id) != ssh(now, id)) {
             self.drop_waiting("its provider's settings changed");
@@ -324,6 +392,20 @@ mod tests {
         assert!(wrong(&json.replace("linux", "ubuntu")).contains("\"ubuntu\""));
         assert_eq!(parse("own", &provider(own), "[]"), Ok(Vec::new()));
         assert!(parse("own", &provider(own), r#"{"items": []}"#).is_err_and(|why| why.contains("`items`")));
+    }
+
+    #[test]
+    fn a_sign_ins_code_is_read_from_what_gh_says() {
+        let said = "! First copy your one-time code: 1A2B-3C4D\nOpen this URL to continue in your web browser: x\n";
+        assert_eq!(device_code(said).as_deref(), Some("1A2B-3C4D"));
+        let later = format!("{said}! First copy your one-time code: 9Z9Z-9Z9Z");
+        assert_eq!(device_code(&later).as_deref(), Some("1A2B-3C4D"), "the first");
+        let line = "! First copy your one-time code: ";
+        for none in ["", "1A2B-3C4", "1a2b-3c4d", "1A2B-3C4D x"].map(|code| format!("{line}{code}")) {
+            assert_eq!(device_code(&none), None, "{none}");
+        }
+        assert_eq!(device_code(&format!("$ echo '{line}1A2B-3C4D")), None);
+        assert_eq!(device_code("! One-time code (1A2B-3C4D) copied to clipboard \n").as_deref(), Some("1A2B-3C4D"));
     }
 
     #[test]

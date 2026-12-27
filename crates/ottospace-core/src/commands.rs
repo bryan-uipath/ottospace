@@ -109,6 +109,8 @@ commands! {
     NewTask: "New Task", Tasks, "Say what needs doing and start an agent on it";
     QuickNote: "Quick Note", Tasks, "File a thought with what is in front: the meeting, the task";
     NewIdea: "New Idea", Tasks, "A blank page beside this, saved in your notes as you type";
+    NewIdeaBelow: "New Idea Below", Tasks, "A blank page under this, saved in your notes as you type";
+    NewIdeaWorkspace: "New Idea in a Workspace", Tasks, "A blank page alone in a new workspace, saved in your notes as you type";
     NewProject: "New Project", Tasks, "Name it, and its note opens: what the work is for, its tasks beside it";
     // After New Task: a query of a name ranks a later tie lower.
     MoveTabToTask: "Move Tab to…", Tabs, "Send this tab to another task or workspace";
@@ -144,6 +146,7 @@ commands! {
     SneakMode: "Label the Controls", View, "A short label on each control: type it to click";
     VisualMode: "Select with the Keyboard", View, "Select and copy a terminal's text without the mouse";
     FillDisplay: "Fill the Whole Display", View, "Cover the menu bar and the Dock, or restore the window";
+    Zen: "Zen", View, "The focused pane alone on the whole display, or every pane back";
     ShowKeys: "Keys", View, "Every shortcut, the ones you have not learned first";
     ResetKeyCounts: "Reset Key Counts", View, "Forget which shortcuts you have learned";
     CalendarBack: "Previous Day in Calendar", View, "The day before, in the sidebar's calendar";

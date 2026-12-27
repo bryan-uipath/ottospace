@@ -4,7 +4,7 @@
 //! followed, nor more read than the core's limits.
 //! What is listed, under which heading and in which order, is the core's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::UNIX_EPOCH;
 
 use gpui::{
-    AnyElement, AnyView, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*, px,
+    AnyElement, AnyView, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*, px, svg,
 };
 use ottospace_core::list::ListRow;
 use ottospace_core::marks::MarkInput;
@@ -21,7 +21,7 @@ use ottospace_core::note_front::{self, Front, Near, To};
 use ottospace_core::projects::{self, Add, FOLDERS, File, Group, MAX_ENTRIES, MAX_NOTE_BYTES, MAX_PROJECTS, Project};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::tasks::{Group as State, TaskId};
-use ottospace_core::{Action, Origin, Section, theme};
+use ottospace_core::{Action, Axis, Origin, Section, theme};
 
 use ottospace_core::model::reorder::ReorderItem;
 
@@ -146,16 +146,20 @@ impl Workspace {
         }
     }
 
-    /// ⌘⇧I: an empty file made in the notes for an idea, and its page. The user's alone.
-    pub(crate) fn new_idea(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// ⌘I, ⌘⇧I: an empty file made in the notes for an idea, and its page `axis` of the focused pane, or (⌘⌃I) in
+    /// a new workspace of uid `workspace`. The user's alone.
+    pub(crate) fn new_idea(&mut self, axis: Axis, workspace: Option<String>, window: &Window, cx: &mut Context<Self>) {
         let Some((dir, _)) = config::notes_dir().filter(|_| self.input == Origin::User) else { return };
         let now = now_ms();
         match new_page(&dir, now, crate::calendar::zone_offset(now)) {
             Ok((path, stamp)) => {
-                self.dispatch(Action::IdeaOpen { path: path.clone(), stamp }, self.input, window, cx);
+                let open = Action::IdeaOpen { path: path.clone(), stamp, axis, workspace };
+                let why = self.model.refusal(&open, self.input).or(self.model.waits_for(&open, self.input));
+                self.dispatch(open, self.input, window, cx);
                 // Refused, e.g. under an open box: nothing is left behind.
                 if self.model.file_viewers(&path).is_empty() {
                     drop_empty(Path::new(&path));
+                    self.error = why.map(Into::into).or(self.error.take());
                 }
             }
             Err(why) => self.error = Some(format!("No page for an idea: {why}")),
@@ -218,6 +222,39 @@ impl Workspace {
             self.broke(format!("Still in the archive: {}", why.kind()));
         }
         self.projects.last = None;
+    }
+
+    /// Promote to project: the idea's file becomes `projects/<name>/README.md`, and the new-task box asks how to
+    /// start on it.
+    pub(crate) fn idea_promote(&mut self, path: &str, name: &str, window: &Window, cx: &mut Context<Self>) {
+        let Some((dir, _)) = config::notes_dir() else { return };
+        match promote(&dir, Path::new(path), name, |note| self.model.note_unsaved(note).is_some()) {
+            Ok((project, to, text, stamp)) => {
+                let folder = project.path.clone();
+                let moved = Action::IdeaMoved { from: path.into(), to, project: Some(project), text, stamp };
+                self.dispatch(moved, self.input, window, cx);
+                self.project_new_task(folder, window, cx);
+            }
+            Err(why) => self.broke(format!("Still an idea: {}", why.kind())),
+        }
+        self.projects.last = None;
+        cx.notify();
+    }
+
+    /// Undo: the project's `note` is the `idea` it was, never over one there now.
+    pub(crate) fn idea_back(&mut self, note: &str, idea: &str, window: &Window, cx: &mut Context<Self>) {
+        let page = page_at(Path::new(note));
+        match page.and_then(|page| move_new(Path::new(note), Path::new(idea)).map(|()| page)) {
+            Ok((text, stamp)) => {
+                // Not with anything else in it.
+                let _ = Path::new(note).parent().map(fs::remove_dir);
+                let moved = Action::IdeaMoved { from: note.into(), to: idea.into(), project: None, text, stamp };
+                self.dispatch(moved, self.input, window, cx);
+            }
+            Err(why) => self.broke(format!("Still a project: {}", why.kind())),
+        }
+        self.projects.last = None;
+        cx.notify();
     }
 
     /// The user's yes to Delete…: to the Trash. A test run's made-up file is removed instead.
@@ -341,7 +378,7 @@ impl Workspace {
         let say = |text: &'static str| div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(text);
         let rows = [
             ("project", "New project", None, Add::Project),
-            ("idea", "Jot an idea", Some("⌘⇧I"), Add::Idea),
+            ("idea", "Jot an idea", Some("⌘I"), Add::Idea),
             ("folder", "Use my notes folder…", None, Add::Folder),
         ];
         let row = |(id, label, key, add): (&'static str, &'static str, Option<&'static str>, Add)| {
@@ -435,12 +472,8 @@ impl Workspace {
             let drawn = |path: &str| carried.as_ref().is_none_or(|(c, _)| c != path);
             let others: Vec<&str> = projects.iter().map(|p| p.path.as_str()).filter(|path| drawn(path)).collect();
             let before = here.map(|(_, to)| others.get(*to).map(|path| path.to_string()));
-            let placed = projects.iter().filter(|p| self.model.projects.placed.contains(&p.path)).count();
             let mut rows: Vec<AnyElement> = Vec::new();
-            for (place, project) in projects.iter().enumerate() {
-                if place == placed && placed > 0 {
-                    rows.push(div().mx_2().h(px(1.)).flex_none().bg(rgb(theme::BORDER)).into_any_element());
-                }
+            for project in projects {
                 if drawn(&project.path) {
                     let bar = before.as_ref() == Some(&Some(project.path.clone()));
                     rows.push(self.project_row(project, &counts[at], at, listed, bar, cx));
@@ -510,7 +543,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let project = project.clone();
-        let (needs, tasks, open) = (counts.needs_you, counts.tasks, counts.open);
+        let (needs, tasks, open, pinned) = (counts.needs_you, counts.tasks, counts.open, counts.placed);
         // An idea or a resource has no tasks and no place of its own.
         let (idea, page) = (!counts.group.holds_tasks(), counts.group == Group::Ideas);
         let unfolds = unfolds(counts);
@@ -553,6 +586,7 @@ impl Workspace {
             let hovered = hovered.top_0().bottom_0().items_center().children((!idea).then_some(add)).child(dots);
             let mut tip = vec![project.title.clone()];
             tip.extend(project.front.priority.map(|priority| format!("priority {priority}")));
+            tip.extend(pinned.then(|| "pinned".into()));
             tip.extend(project.front.due.map(|due| format!("due {}", note_front::due_day(due))));
             tip.extend(
                 (!project.front.unread.is_empty()).then(|| format!("cannot read {}", project.front.unread.join(", "))),
@@ -574,6 +608,11 @@ impl Workspace {
                 .child(fold)
                 .child(icon)
                 .child(cut_text(project.title.clone()).flex_1())
+                .children(pinned.then(|| {
+                    // Dragged into place by the user: it stays above the rest.
+                    let pin = svg().path("icons/pin.svg").size(px(10.)).flex_none().text_color(rgb(theme::MUTED));
+                    pin.group_hover("project-row", |s| s.invisible())
+                }))
                 .children(priority.map(|p| row_meta(format!("P{p}")).group_hover("project-row", |s| s.invisible())))
                 .children(near.map(|near| near.group_hover("project-row", |s| s.invisible())))
                 .children(meta.map(|meta| meta.group_hover("project-row", |s| s.invisible())))
@@ -813,8 +852,7 @@ fn new_project(
     name: &str,
     title: &str,
 ) -> std::io::Result<(Project, ottospace_core::caret::Stamp)> {
-    let named = |kind: &str| [name.to_string(), format!("{name}.md")].map(|name| dir.join(kind).join(name));
-    if ["projects", "areas"].into_iter().flat_map(named).any(|path| fs::symlink_metadata(path).is_ok()) {
+    if name_taken(dir, name) {
         return Err(std::io::ErrorKind::AlreadyExists.into());
     }
     let kind = dir.join(if area { "areas" } else { "projects" });
@@ -840,6 +878,48 @@ fn new_project(
     })
 }
 
+/// The idea at `idea` moved to be the note of a new project of the notes `dir`, `name` or the first of `-2`, `-3`…
+/// that is free: the project, its note's real path, text and stamp. `held`: unsaved words are kept for that path.
+fn promote(
+    dir: &Path,
+    idea: &Path,
+    name: &str,
+    held: impl Fn(&str) -> bool,
+) -> std::io::Result<(Project, String, String, ottospace_core::caret::Stamp)> {
+    use std::io::ErrorKind::{AlreadyExists, InvalidFilename};
+    let (text, stamp) = page_at(idea)?;
+    let projects = dir.join("projects");
+    fs::create_dir_all(&projects)?;
+    let real = projects.canonicalize()?;
+    let of = |path: &Path| path.to_str().map(str::to_string).ok_or(InvalidFilename);
+    for name in (1..100).map(|n| if n == 1 { name.to_string() } else { format!("{name}-{n}") }) {
+        let (path, note) = (of(&projects.join(&name))?, of(&real.join(&name).join("README.md"))?);
+        if name_taken(dir, &name) || held(&note) {
+            continue;
+        }
+        let title = projects::idea_title(&text).unwrap_or(name);
+        // The last that can fail: until then it is an idea.
+        move_new(idea, Path::new(&note)).inspect_err(|_| {
+            let _ = fs::remove_dir(&path);
+        })?;
+        let project = Project { path, title, note: Some(note.clone()), modified: now_ms(), front: Front::default() };
+        return Ok((project, note, text, stamp));
+    }
+    Err(AlreadyExists.into())
+}
+
+/// A project or an area of the notes `dir` is named `name`, listed yet or not.
+fn name_taken(dir: &Path, name: &str) -> bool {
+    let named = |kind: &str| [name.to_string(), format!("{name}.md")].map(|name| dir.join(kind).join(name));
+    ["projects", "areas"].into_iter().flat_map(named).any(|path| fs::symlink_metadata(path).is_ok())
+}
+
+/// The text of the page `file`, and its stamp.
+fn page_at(file: &Path) -> std::io::Result<(String, ottospace_core::caret::Stamp)> {
+    let text = fs::read_to_string(file)?;
+    Ok((text, crate::editing::stamp_of(&fs::metadata(file)?)))
+}
+
 /// `file` removed if it has no words. Moved aside first and looked at there, so words another program
 /// just wrote are put back, not lost.
 pub(crate) fn drop_empty(file: &Path) {
@@ -862,8 +942,7 @@ fn project(path: &Path, any: bool) -> Option<Project> {
         let at = projects::note_of(&files);
         let titled = at.is_some_and(|at| projects::titles_folder(&files[at].0));
         let note = at.map(|at| path.join(&files[at].0));
-        // Any note in it counts: a log written each day beside an old README.
-        (note, files.iter().map(|(_, at)| *at).fold(ms(&meta), u64::max), titled)
+        (note, changed_in(path).max(ms(&meta)), titled)
     } else if meta.is_file()
         && (projects::md_stem(&name).is_some() || (any && ottospace_core::explorer::listable(&name)))
     {
@@ -931,6 +1010,26 @@ fn markdown_in(dir: &Path, most: usize) -> Vec<(String, u64)> {
     entries.flatten().take(most).filter_map(file).collect()
 }
 
+/// When anything in the folder last changed, e.g. a log beside an old README or an agent's page in `ai/`: of its
+/// first `MAX_ENTRIES` entries, the nearest its top first. Links and hidden names are left out.
+fn changed_in(dir: &Path) -> u64 {
+    let (mut dirs, mut left, mut last) = (VecDeque::from([dir.to_path_buf()]), MAX_ENTRIES, 0);
+    while let Some(dir) = dirs.pop_front() {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten().take(left) {
+            left -= 1;
+            let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue };
+            if meta.is_symlink() || entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            last = last.max(ms(&meta));
+            if meta.is_dir() {
+                dirs.push_back(entry.path());
+            }
+        }
+    }
+    last
+}
+
 /// When it last changed, ms since 1970 (0 if unknown).
 fn ms(meta: &fs::Metadata) -> u64 {
     let since = meta.modified().ok().and_then(|at| at.duration_since(UNIX_EPOCH).ok());
@@ -949,9 +1048,11 @@ mod tests {
         fs::create_dir_all(dir.join("offline-sync")).unwrap();
         fs::write(dir.join("offline-sync/README.md"), "---\nk: v\n---\n# Offline sync\n").unwrap();
         fs::write(dir.join("offline-sync/spike.md"), "# Not the note").unwrap();
-        // A note beside it changed last (2040): the project was.
+        // A file in a folder of it changed last (2040): the project was.
         let last = UNIX_EPOCH + std::time::Duration::from_secs(2_208_988_800);
-        fs::File::options().write(true).open(dir.join("offline-sync/spike.md")).unwrap().set_modified(last).unwrap();
+        fs::create_dir_all(dir.join("offline-sync/ai")).unwrap();
+        let summary = fs::File::create(dir.join("offline-sync/ai/summary.txt")).unwrap();
+        summary.set_modified(last).unwrap();
         fs::create_dir_all(dir.join("hiring-loop")).unwrap();
         fs::write(dir.join("launch-docs.md"), "notes, no heading").unwrap();
         fs::write(dir.join("mock.png"), "").unwrap();
@@ -1072,6 +1173,27 @@ mod tests {
         move_new(Path::new(&folder), &back).unwrap();
         assert!(back.join("mocks").is_dir());
         assert!(archive(dir, Path::new("/etc/hosts")).is_err());
+    }
+
+    #[test]
+    fn an_idea_becomes_a_projects_note_and_never_lands_on_another() {
+        let scratch = Scratch::dir(&format!("ottospace-promote-{}", std::process::id()));
+        let dir: &Path = scratch.as_ref();
+        fs::create_dir_all(dir.join("raw/ideas")).unwrap();
+        fs::create_dir_all(dir.join("areas/health")).unwrap();
+        fs::create_dir_all(dir.join("projects")).unwrap();
+        let idea = dir.join("raw/ideas/a.md");
+        fs::write(&idea, "Less bar\nmore").unwrap();
+        // An area has the name, a link the next, words not saved the third.
+        std::os::unix::fs::symlink("/nowhere", dir.join("projects/health-2")).unwrap();
+        let held = |note: &str| note.ends_with("projects/health-3/README.md");
+        let (project, note, text, stamp) = promote(dir, &idea, "health", held).unwrap();
+        assert_eq!((project.title.as_str(), text.as_str()), ("Less bar", "Less bar\nmore"));
+        assert!(!idea.exists() && note.ends_with("projects/health-4/README.md"));
+        assert_eq!(page_at(Path::new(&note)).unwrap(), (text, stamp), "the stamp moves with it");
+        // One that is no text stays an idea, with no folder made for it.
+        fs::write(&idea, [0xff, 0xfe]).unwrap();
+        assert!(promote(dir, &idea, "odd", |_| false).is_err() && idea.is_file() && !dir.join("projects/odd").exists());
     }
 
     #[test]

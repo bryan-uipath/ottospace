@@ -94,10 +94,14 @@ pub enum Item {
     /// A routine's ⋯: its file in the viewer (`OpenDiff` too once changed since armed); or moved to the Trash, after a question.
     RoutineFile,
     DeleteRoutine,
+    /// A Projects row the user placed: back among the rest.
+    Unpin,
+    /// An idea's row: its page becomes a project's note (`Model::idea_promote`).
+    Promote,
     /// A Projects row: its file or folder into the notes' archive; or moved to the Trash, after a question.
     Archive,
     DeleteNote,
-    /// A routine run's ⋯: a new task to talk about it (`Action::RoutineDiscuss`).
+    /// A routine run's or an app's ⋯: a new task to talk about it (`Action::RoutineDiscuss`, `AppletDiscuss`).
     Discuss,
     /// A page an agent opened (its title's menu): its file in the default browser.
     OpenInBrowser,
@@ -130,6 +134,9 @@ pub enum Item {
     BringBack,
     /// A second agent beside this one: the new-task box, a brief of the task in it (`new_brief`).
     Brief,
+    /// A task row's: off the list, never started (`Model::cancels`); or its running agent stopped.
+    CancelTask,
+    StopAgent,
     /// A choice of the bar over an agent's file: a place in `Model::front_choices`.
     Front(u8),
     /// The ‹ button's list: the space that many places back, 0 the nearest (`SpaceHistory`).
@@ -153,6 +160,8 @@ pub enum Item {
     DeleteMachine,
     /// This Mac's GitHub repositories, or another, cloned there.
     AddRepo,
+    /// What every task on a machine gets in its environment.
+    Variables,
     /// Let its agents do anything there, or ask again: its row confirms.
     FullAccess,
     AskFirst,
@@ -200,6 +209,7 @@ impl Item {
             Item::SetUpAgain => "set_up_again",
             Item::DeleteMachine => "delete_machine",
             Item::AddRepo => "add_repo",
+            Item::Variables => "variables",
             Item::FullAccess => "full_access",
             Item::AskFirst => "ask_first",
             Item::LockWorktree => "lock_worktree",
@@ -237,6 +247,8 @@ impl Item {
             Item::TranscriptShow => "transcript",
             Item::RoutineFile => "routine_file",
             Item::DeleteRoutine => "delete_routine",
+            Item::Unpin => "unpin",
+            Item::Promote => "promote",
             Item::Archive => "archive",
             Item::DeleteNote => "delete_note",
             Item::Discuss => "discuss",
@@ -259,6 +271,8 @@ impl Item {
             Item::MoveTo(_) => "move_to",
             Item::BringBack => "bring_back",
             Item::Brief => "brief",
+            Item::CancelTask => "cancel_task",
+            Item::StopAgent => "stop_agent",
             Item::Front(_) => "front",
             Item::CrumbPart(_) => "crumb_part",
             Item::CrumbFile(_) => "crumb_file",
@@ -281,6 +295,7 @@ impl Item {
             Item::SetUpAgain => "Set up again…",
             Item::DeleteMachine => "Delete…",
             Item::AddRepo => "Add repo…",
+            Item::Variables => "Variables…",
             Item::FullAccess => "Full access…",
             Item::AskFirst => "Ask before acts…",
             Item::LockWorktree => "Lock worktree",
@@ -318,6 +333,8 @@ impl Item {
             Item::TranscriptShow => "Transcript",
             Item::RoutineFile => "Open file",
             Item::DeleteRoutine => "Delete routine…",
+            Item::Unpin => "Unpin",
+            Item::Promote => "Promote to project…",
             Item::Archive => "Archive",
             Item::DeleteNote => "Delete…",
             Item::Discuss => "Discuss",
@@ -340,6 +357,8 @@ impl Item {
             Item::MoveTo(_) => "Move to a machine",
             Item::BringBack => "Bring back to this Mac",
             Item::Brief => "Brief another agent…",
+            Item::CancelTask => "Cancel task",
+            Item::StopAgent => "Stop agent",
             Item::Front(_) => "Front",
             Item::CrumbPart(_) => "Part",
             Item::CrumbFile(_) => "File",
@@ -522,8 +541,15 @@ impl Model {
                     None => &[Item::RoutineFile, Item::DeleteRoutine],
                 }
             }
+            MenuOf::Row(ListRow::ProjectEntry(path)) if self.projects.placed.contains(path) => {
+                &[Item::Unpin, Item::Archive, Item::DeleteNote]
+            }
+            MenuOf::Row(ListRow::ProjectFile(path)) if self.projects.is_idea(path) => {
+                &[Item::Promote, Item::Archive, Item::DeleteNote]
+            }
             MenuOf::Row(ListRow::ProjectEntry(_) | ListRow::ProjectFile(_)) => &[Item::Archive, Item::DeleteNote],
             MenuOf::Row(ListRow::RoutineRun(task)) if self.routine_of_run(*task).is_some() => &[Item::Discuss],
+            MenuOf::Row(ListRow::Applet(id)) if self.applets.listed.iter().any(|app| app.id == *id) => &[Item::Discuss],
             MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id) if let Some(task) = self.tasks.get(*id) => {
                 let own = (task.priority > *PRIORITIES.end()).then_some(task.priority);
                 let levels = PRIORITIES.chain(own).map(Item::Priority);
@@ -533,6 +559,8 @@ impl Model {
                     .chain(project)
                     .chain(levels)
                     .chain(self.move_items(*id))
+                    .chain(self.cancels(*id).then_some(Item::CancelTask))
+                    .chain(self.can_stop(*id).then_some(Item::StopAgent))
                     .collect();
             }
             // None first, then each.
@@ -566,7 +594,9 @@ impl Model {
                     Some((Item::DeleteMachine, Ask::Delete(id.clone()))),
                 ];
                 let acts = acts.into_iter().flatten().filter(|(_, ask)| self.host_may(ask)).map(|(item, _)| item);
-                return self.host_adds(id).then_some(Item::AddRepo).into_iter().chain(acts).collect();
+                let first =
+                    [self.host_adds(id).then_some(Item::AddRepo), self.host_varies(id).then_some(Item::Variables)];
+                return first.into_iter().flatten().chain(acts).collect();
             }
             MenuOf::Machine(_) | MenuOf::Host(_) => &[],
             MenuOf::RailTools => {
@@ -1066,6 +1096,9 @@ impl Model {
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
             (MenuOf::Machine(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Remove(*id)) }),
             (MenuOf::Host(id), Item::AddRepo) => return Some(Action::HostClone { host: id.clone() }),
+            (MenuOf::Host(id), Item::Variables) => {
+                return Some(Action::HostVars { host: id.clone(), does: crate::hosts::VarsDo::List });
+            }
             (MenuOf::Host(id), _) => {
                 let ask = match item {
                     Item::FullAccess | Item::AskFirst => Ask::Access(id.clone(), *item == Item::FullAccess),
@@ -1116,6 +1149,12 @@ impl Model {
             (MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id), Item::Rename) => {
                 return Some(Action::TaskRename { id: *id });
             }
+            (MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id), Item::CancelTask) => {
+                return Some(Action::RowDismiss { id: *id });
+            }
+            (MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id), Item::StopAgent) => {
+                return Some(Action::TaskStop { id: crate::talk::Subject::Task(*id) });
+            }
             // As the apps' menu opens an app's: the keys on it if they were here.
             (MenuOf::Row(ListRow::Task(id)), Item::SetProject) => {
                 let keys = menu.selected.is_some();
@@ -1131,14 +1170,16 @@ impl Model {
                 return Some(Action::CloseTab { index });
             }
             // Moved, or asked about, as the menu closes (`note_put_away`).
-            (_, Item::Archive | Item::DeleteNote) => return Some(Action::RowMenuClose),
+            (_, Item::Unpin | Item::Promote | Item::Archive | Item::DeleteNote) => return Some(Action::RowMenuClose),
             // Open file: the shell opens its viewer as ≡ did (`RoutineView`: it knows the notes' path). Delete:
             // the question is asked as the menu closes (`routine_delete_ask`). Neither waits.
             (MenuOf::Row(ListRow::Routine(_)), Item::RoutineFile | Item::DeleteRoutine) => {
                 return Some(Action::RowMenuClose);
             }
-            // The shell starts it as the menu closes (`RoutineDiscuss`: it knows the files' paths).
-            (MenuOf::Row(ListRow::RoutineRun(_)), Item::Discuss) => return Some(Action::RowMenuClose),
+            // The shell starts it as the menu closes (`RoutineDiscuss`, `AppletDiscuss`: it knows the files' paths).
+            (MenuOf::Row(ListRow::RoutineRun(_) | ListRow::Applet(_)), Item::Discuss) => {
+                return Some(Action::RowMenuClose);
+            }
             // Waits as the row's `diff` does (visual mode).
             (MenuOf::Row(ListRow::Routine(name)), Item::OpenDiff) => {
                 return Some(Action::RoutineDiff { name: name.clone() });
@@ -1314,11 +1355,17 @@ impl Model {
             Action::RowMenu { row, dots, keys } => self.row_menu_open(row, dots, keys),
             // The menu is the user's alone (`Model::refusal`).
             action @ Action::DesktopGrant { .. } => self.desktop_act(action, crate::model::Origin::User, effects),
-            action @ (Action::RailSelect { .. } | Action::RowSnooze { .. }) => self.act(action, effects),
+            action @ (Action::RailSelect { .. } | Action::RowSnooze { .. } | Action::RowDismiss { .. }) => {
+                self.act(action, effects)
+            }
+            // Its members' agents too: a call that is over no longer stops them with its own.
+            Action::TaskStop { id: crate::talk::Subject::Task(id) } => self.stop_call(id, effects),
             Action::HandoffContinue { id, agent } => self.handoff_continue(id, agent, effects),
             Action::TaskMove { task, to } => drop(self.task_move(task, to, effects)),
             Action::TaskBack { task } => self.task_back(task, effects),
-            action @ (Action::HostAsk { .. } | Action::HostClone { .. }) => self.worker_act(action, effects),
+            action @ (Action::HostAsk { .. } | Action::HostClone { .. } | Action::HostVars { .. }) => {
+                self.worker_act(action, effects)
+            }
             // A past notice's words, whole.
             Action::CopyPath { path } => effects.push(crate::model::Effect::Clip { text: path }),
             _ => {}
@@ -1702,6 +1749,58 @@ mod tests {
         m.update(Action::RowMenuChoose { index: None });
         let first = m.tasks.get(1).unwrap();
         assert_eq!((first.project.as_deref(), first.repo.as_deref()), (None, Some("app")));
+    }
+
+    /// A waiting task's row menu cancels it, with Undo; a running one's stops its agent, the task kept.
+    #[test]
+    fn a_tasks_row_menu_cancels_it_or_stops_its_agent() {
+        let mut m = Model::default();
+        let (assign, state) = (crate::tasks::Assign::default(), crate::tasks::State::Captured);
+        m.update(Action::TaskAdd { title: "Later".into(), priority: 3, state, tab: None, assign });
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        let subject = crate::talk::Subject::Task(1);
+        let last = |m: &Model| m.row_menu().and_then(|(_, items)| Some((items.len() - 1, *items.last()?)));
+        m.update(open(ListRow::Task(1).into(), false));
+        let (at, item) = last(&m).unwrap();
+        assert_eq!((item, m.finish(&subject).map(|b| b.cancel)), (Item::CancelTask, Some(true)));
+        m.update(Action::RowMenuChoose { index: Some(at) });
+        assert!(m.row_menu().is_none() && m.tasks.live(1).is_none());
+        assert_eq!(m.undo_offer.map(|offer| offer.moved), Some(crate::tasks::Moved::Cancelled));
+        m.update(Action::TaskUndo);
+        assert!(m.tasks.live(1).is_some());
+        // Its agent up: Stop agent in Cancel's place, and none once asked.
+        m.update(Action::TaskTalk { id: 1 });
+        m.update(Action::TalkStart);
+        assert!(m.agent_runs(&subject) && !m.cancels(1));
+        if m.sidebar() != Some(Section::Tasks) {
+            m.update(Action::ToggleSection { section: Section::Tasks });
+        }
+        m.update(open(ListRow::Task(1).into(), false));
+        let (at, item) = last(&m).unwrap();
+        assert_eq!(item, Item::StopAgent);
+        let effects = m.update(Action::RowMenuChoose { index: Some(at) });
+        assert_eq!(effects, [crate::model::Effect::StopAgent { task: subject }]);
+        assert!(m.tasks.live(1).is_some());
+        m.update(open(ListRow::Task(1).into(), false));
+        assert!(!matches!(last(&m), Some((_, Item::StopAgent | Item::CancelTask))));
+    }
+
+    /// Cancelled with Tasks closed: a toast says how to undo it.
+    #[test]
+    fn a_cancel_with_tasks_closed_says_how_to_undo_it() {
+        let mut m = Model::default();
+        let (assign, state) = (crate::tasks::Assign::default(), crate::tasks::State::Captured);
+        m.update(Action::TaskAdd { title: "Later".into(), priority: 3, state, tab: None, assign });
+        let told = crate::model::Effect::Told { text: "Cancelled, U in Tasks undoes it: Later".into() };
+        assert!(m.sidebar() != Some(Section::Tasks) && m.update(Action::RowDismiss { id: 1 }).contains(&told));
+        // Zen draws no sidebar, a pinned one neither.
+        m.update(Action::TaskUndo);
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        m.sidebar_pinned = true;
+        m.update(Action::Zen);
+        assert!(m.zen.is_some() && m.sidebar() == Some(Section::Tasks));
+        assert!(m.update(Action::RowDismiss { id: 1 }).contains(&told));
     }
 
     /// Review: with the new task open in the drawer, Rename from a menu did nothing (the box held

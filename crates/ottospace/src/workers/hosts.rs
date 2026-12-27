@@ -18,6 +18,7 @@ use ottospace_core::capture::plain;
 use ottospace_core::hosts::{self, Ask, Gh, Host, HostId, Login, Stage};
 use ottospace_core::settings::{Provider, expand_home};
 use ottospace_link::Key;
+use ottospace_worker_core::variables;
 
 use super::keys;
 
@@ -55,12 +56,16 @@ const START: &str = r#"loginctl enable-linger 2>/dev/null; "$b" start-at-login o
 /// that does not know `--no-refresh` renews none.
 const SIGNED: &str = r#""$b" signed-in claude; t() { gh auth token --hostname github.com "$@" >/dev/null 2>&1; }; if ! command -v gh >/dev/null; then echo github:none; elif t --no-refresh || t; then echo github:in; else echo github:out; fi"#;
 const SIGN_IN: &str = r#""$b" login claude"#;
-/// By a code typed on GitHub's page; `gh` then asks whether `git` there may use it too.
-const SIGN_IN_GITHUB: &str = "gh auth login --hostname github.com --git-protocol https --web";
+/// By a code typed on GitHub's page, no key pressed here: it says the code and waits. `git` there then
+/// uses it too, or its terminal stays to say why not.
+const SIGN_IN_GITHUB: &str = "GH_PROMPT_DISABLED=1 gh auth login --hostname github.com --git-protocol https --web && { gh auth setup-git --hostname github.com || { echo; echo 'Signed in, but git there cannot use it. Press return to close.'; read -r _; }; }";
 const CLONE: &str = r#""$b" clone"#;
 /// What agents there may do: its own worker changes its policy, as its user, whom SSH proved.
 const FULL: &str = r#""$b" access full"#;
 const ASK: &str = r#""$b" access ask"#;
+/// What every task there gets in its environment: `.env` text on stdin, never in an argument. Each answers
+/// with the names, a line each: `variable:NAME`.
+const VARS: &str = r#""$b" variables"#;
 const CARRY: &str = r#"exec "$b" carry"#;
 
 pub(crate) enum News {
@@ -70,8 +75,23 @@ pub(crate) enum News {
     Cloned(HostId, Result<(), String>),
     /// Whether Claude, then its `gh`, are signed in there, if it said.
     Signed(HostId, u64, Option<bool>, Option<Gh>),
+    /// The names of a machine's variables now, for that ask.
+    Vars(u64, Result<Vec<String>, String>),
     /// Of a set-up, and the SSH command it runs by: changed since, it is another machine's.
     SetUp(HostId, Vec<String>, SetUp),
+}
+
+/// `why`, unless a program between quoted a value it was given: that is said to nobody.
+fn unquoted(why: String, all: &[variables::Variable]) -> String {
+    let mut parts = all.iter().flat_map(|v| v.value.lines()).map(str::trim).filter(|part| part.len() > 2);
+    if parts.any(|part| why.contains(part)) { "not set: the machine refused them".into() } else { why }
+}
+
+/// What `variables` is asked to do.
+pub(crate) enum Vars {
+    List,
+    Set(Vec<variables::Variable>),
+    Remove(String),
 }
 
 pub(crate) enum SetUp {
@@ -162,6 +182,29 @@ impl Machines {
             let done = ssh(&provider, &host, &alive, CLONE);
             let done = done.and_then(|clone| run_with(clone, ask.as_bytes(), CLONES, MOST, true));
             let _ = tx.send(News::Cloned(host, done.map(drop).map_err(worker_said)));
+            ottospace_mac::wake::post();
+        });
+    }
+
+    /// `host`'s variables: listed, `set` from `.env` text, or one removed.
+    pub(crate) fn variables(&self, host: HostId, ask: u64, does: Vars, provider: Provider) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let (script, all) = match does {
+                Vars::List => (VARS.to_string(), Vec::new()),
+                Vars::Set(all) => (format!("{VARS} set"), all),
+                // A plain name: `refused` checked it.
+                Vars::Remove(name) => (format!("{VARS} remove {name}"), Vec::new()),
+            };
+            let text = variables::write(&all);
+            // As many names as it keeps, each on its line.
+            let said = unattended(&provider, &host, &[], &script)
+                .and_then(|it| run_most(it, text.as_bytes(), TIMEOUT, LIST_MOST));
+            let names = |said: String| {
+                let names = said.lines().filter_map(|l| l.trim().strip_prefix("variable:"));
+                names.filter(|name| variables::refused(name).is_none()).map(String::from).collect()
+            };
+            let _ = tx.send(News::Vars(ask, said.map(names).map_err(|why| unquoted(worker_said(why), &all))));
             ottospace_mac::wake::post();
         });
     }
@@ -595,6 +638,13 @@ mod tests {
         let err = "Warning: no setup yet\nremote port forwarding failed\u{7}\n\n";
         assert_eq!(reason(err).as_deref(), Some("remote port forwarding failed"));
         assert_eq!(reason("Warning: x\n"), None);
+    }
+
+    #[test]
+    fn a_refusal_that_quotes_a_value_is_not_repeated() {
+        let all = variables::parse("KEY='made-up\nsecond line'\nN=1").unwrap();
+        assert_eq!(unquoted("line 1 is refused".into(), &all), "line 1 is refused");
+        assert!(!unquoted("sh: second line: not found".into(), &all).contains("second"));
     }
 
     #[test]

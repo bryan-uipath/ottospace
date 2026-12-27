@@ -174,7 +174,7 @@ impl Model {
         } else {
             parts.push(said)
         }
-        theirs.extend(task.handoff.as_ref().map(|h| format!("Its last checkpoint:\n{}", h.given.told())));
+        theirs.extend(task.handoff.as_ref().map(|h| format!("Its last checkpoint:\n{}", h.said())));
         // Its first message again, as typed or as its session file has it (`agents::prompt`), is no news.
         let first = |text: &str| text.trim() == asked.trim() || text.starts_with("Task: ");
         let mut room = MAX_USERS;

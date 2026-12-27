@@ -80,6 +80,7 @@ pub fn app_menus() -> Vec<Menu> {
                 item("Drive the Bar with the Keyboard", ListMode),
                 item("Label the Controls", SneakMode),
                 item("Fill the Whole Display", FillDisplay),
+                item("Zen", crate::Zen),
                 item("Command Palette…", commands::CommandPalette),
                 item("Go to Place or File…", commands::GoToPlace),
                 item("File Explorer", commands::FileExplorer),
@@ -163,6 +164,8 @@ pub fn app_menus() -> Vec<Menu> {
                 .chain([
                     item("Quick Note", QuickNote),
                     item("New Idea", NewIdea),
+                    item("New Idea Below", NewIdeaBelow),
+                    item("New Idea in a Workspace", NewIdeaWorkspace),
                     item("New Project", NewProject),
                     item("This Week's Focus…", crate::week_focus::WeekFocus),
                     item("Capture the Pane", CapturePane),

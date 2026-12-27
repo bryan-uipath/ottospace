@@ -47,8 +47,8 @@ pub enum Binding {
     NewTask,
     /// ⌘⇧N, the quick note box.
     QuickNote,
-    /// ⌘⇧I, a page for an idea.
-    NewIdea,
+    /// ⌘I, ⌘⇧I, ⌘⌃I: a page for an idea. `new_idea` was ⌘⇧I's alone, to the right: its count is not read.
+    JotIdea,
     /// ⌘J. `next_task` was ⌘⇧N's: its count is of the old key, so it is not read.
     NextNeedsYou,
     TalkFocus,
@@ -74,6 +74,7 @@ pub enum Binding {
     /// `zoom` before ⌃⌘F filled the display: its counts are kept.
     #[serde(alias = "zoom")]
     FillDisplay,
+    Zen,
     Palette,
     ShowKeys,
     EditSettings,
@@ -109,7 +110,7 @@ pub const ALL: &[Binding] = &[
     Binding::ZoomOut,
     Binding::NewTask,
     Binding::QuickNote,
-    Binding::NewIdea,
+    Binding::JotIdea,
     Binding::NextNeedsYou,
     Binding::TalkFocus,
     Binding::DrawerToggle,
@@ -128,6 +129,7 @@ pub const ALL: &[Binding] = &[
     Binding::ListMode,
     Binding::SneakMode,
     Binding::FillDisplay,
+    Binding::Zen,
     Binding::Palette,
     Binding::ShowKeys,
     Binding::EditSettings,
@@ -164,7 +166,7 @@ impl Binding {
             Binding::ZoomOut => &[C::ZoomOut],
             Binding::NewTask => &[C::NewTask],
             Binding::QuickNote => &[C::QuickNote],
-            Binding::NewIdea => &[C::NewIdea],
+            Binding::JotIdea => &[C::NewIdea, C::NewIdeaBelow, C::NewIdeaWorkspace],
             Binding::NextNeedsYou => &[C::NextNeedsYou],
             Binding::TalkFocus => &[C::TalkFocus],
             Binding::DrawerToggle => &[C::DrawerToggle],
@@ -180,6 +182,7 @@ impl Binding {
             Binding::ListMode => &[C::ListMode],
             Binding::SneakMode => &[C::SneakMode],
             Binding::FillDisplay => &[C::FillDisplay],
+            Binding::Zen => &[C::Zen],
             Binding::ShowKeys => &[C::ShowKeys],
             Binding::EditSettings => &[C::EditSettings],
             Binding::Hide => &[C::Hide],
@@ -236,7 +239,7 @@ impl Binding {
             | B::MarkNumber => Group::Tabs,
             B::NewTask
             | B::QuickNote
-            | B::NewIdea
+            | B::JotIdea
             | B::NextNeedsYou
             | B::TalkFocus
             | B::DrawerToggle
@@ -251,6 +254,7 @@ impl Binding {
             | B::ShowKeys
             | B::EditSettings
             | B::FillDisplay
+            | B::Zen
             | B::ReturnKey
             | B::SayAnything
             | B::Hide
@@ -285,7 +289,7 @@ impl Binding {
             B::MarkNumber => "Go to mark",
             B::NewTask => "New task",
             B::QuickNote => "Quick note: filed for later, its context as pills",
-            B::NewIdea => "New idea: a page beside this, saved as you type",
+            B::JotIdea => "New idea, right / below / in a new workspace",
             B::NextNeedsYou => "What needs you next",
             B::TalkFocus => "Type to the agent",
             B::DrawerToggle => "Collapse / open drawer",
@@ -308,6 +312,7 @@ impl Binding {
             B::ShowKeys => "This list",
             B::EditSettings => "Settings",
             B::FillDisplay => "Fill the display, over the menu bar and Dock",
+            B::Zen => "Zen: this pane alone, full screen / back",
             B::ReturnKey => "Back here, from any app",
             B::SayAnything => "Say anything, from any app",
             B::Hide => "Hide",

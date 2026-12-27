@@ -80,6 +80,10 @@ impl Workspace {
                 let at = self.model.host_rows().iter().position(|h| h == id)?;
                 return Some(format!("host-more:{at}"));
             }
+            MenuOf::Row(ListRow::Applet(id)) => {
+                let at = self.model.applets.listed.iter().position(|app| app.id == *id)?;
+                return Some(format!("applet-menu:{at}"));
+            }
             MenuOf::Row(row @ (ListRow::ProjectEntry(_) | ListRow::ProjectFile(_))) => {
                 let listed = self.model.list_rows().iter().position(|r| r == row)?;
                 return Some(format!("projects-menu:{listed}"));
@@ -209,7 +213,7 @@ impl Workspace {
                 // An undo it offers counts its seconds from now.
                 self.tick_now();
                 // A routine's Open file: its viewer, as its ≡ opened it (the shell knows the notes' path).
-                // A run's Discuss: its task (the shell knows the reports' and notes' paths).
+                // A run's or an app's Discuss: its task (the shell knows the reports' and notes' paths).
                 let routine = self.model.row_menu().and_then(|(menu, items)| {
                     match (&menu.row, items.get(index.or(menu.selected)?)) {
                         (MenuOf::Row(ListRow::Routine(name)), Some(Item::RoutineFile)) => {
@@ -218,6 +222,7 @@ impl Workspace {
                         (MenuOf::Row(ListRow::RoutineRun(task)), Some(Item::Discuss)) => {
                             crate::routines::discuss(&self.model, *task)
                         }
+                        (MenuOf::Row(ListRow::Applet(id)), Some(Item::Discuss)) => self.applet_discuss(id),
                         _ => None,
                     }
                 });

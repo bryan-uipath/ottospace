@@ -120,9 +120,9 @@ impl Model {
         effects.push(Effect::WebPaints { pane });
     }
 
-    /// Whether web pane `pane` is on show, or recorded as if it were.
+    /// Whether web pane `pane` is drawn, or recorded as if it were.
     pub fn web_drawn(&self, pane: PaneId) -> bool {
-        self.shown_panes().contains(&pane) || self.recordings.contains_key(&pane)
+        self.drawn_panes().contains(&pane) || self.recordings.contains_key(&pane)
     }
 
     /// Whether web pane `pane`'s page is live (Chromium paints it, it takes input): drawn, or in use
@@ -457,9 +457,13 @@ impl Model {
     }
 
     /// Whether `caller` may read `pane`'s text (`capture`, `wait`, a picture, a recording, the state):
-    /// `pane_access`, and a terminal at See or more.
+    /// `pane_access`, and a terminal at See or more, never the user's sign-in on a machine.
     pub fn pane_reads(&self, pane: PaneId, caller: Caller) -> Result<(), String> {
         self.pane_access(pane, caller)?;
+        // What it says is a code the user then approves on GitHub: no client reads it, or puts one there.
+        if self.hosts.signing.as_ref().is_some_and(|s| s.pane == pane) {
+            return Err(format!("pane {pane} is a sign-in: the user's alone"));
+        }
         let off = self.is_terminal(pane) && self.terminal_level(pane, caller) < Level::See;
         if off { Err(off_at(pane)) } else { Ok(()) }
     }

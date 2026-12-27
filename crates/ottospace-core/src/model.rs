@@ -438,6 +438,8 @@ struct KeptDraft {
 pub(crate) struct Picked {
     pub(crate) project: Option<String>,
     pub(crate) repo: Option<String>,
+    /// A branch of it with no checkout: ↵ makes its worktree (`box_branch`).
+    pub(crate) branch: Option<String>,
     /// The paired worker it runs on: `None`, this Mac.
     pub(crate) machine: Option<String>,
     pub(crate) agent: Option<String>,
@@ -1438,12 +1440,20 @@ pub enum Action {
     AppletBring {
         path: String,
     },
+    /// A new task, in a space of its own, to talk about app `id` (its row's ⋯, Discuss): in its folder `dir`, told
+    /// where its `page` and `data` are (the shell's paths). Only the user's.
+    AppletDiscuss {
+        id: String,
+        dir: String,
+        page: String,
+        data: String,
+    },
     /// The shell made `app` for `start` (`Effect::AppletMake`): it opens in Design, its first change asked.
     AppletMade {
         app: crate::applets::App,
         start: crate::applets::Start,
     },
-    /// The user's move (`design`) on app pane `pane` in Design, or to start it (`design`).
+    /// The user's move (`design`) on app pane `pane`, in Design.
     Design {
         pane: PaneId,
         design: design::DesignAct,
@@ -1532,6 +1542,11 @@ pub enum Action {
         names: Option<compose::Names>,
         paths: Vec<compose::PathFound>,
         entries: Vec<String>,
+    },
+    /// The branches `repo` has, local and remotes' as last fetched, latest commit first (`Effect::ReadBranches`).
+    SetBranches {
+        repo: String,
+        branches: Vec<repos::Branch>,
     },
     /// Each terminal pane's directory and program now: the shell tells it when the new-task
     /// box opens, for `^references`.
@@ -1772,6 +1787,27 @@ pub enum Action {
         ask: u64,
         claude: Option<bool>,
         github: Option<crate::hosts::Gh>,
+    },
+    /// Machine `host`'s variables opened, or changed. The user's alone.
+    HostVars {
+        host: crate::hosts::HostId,
+        does: crate::hosts::VarsDo,
+    },
+    HostVarsClose,
+    /// Their names now, or why not; `None`: the user picked no file. The shell's alone.
+    HostVarsSaid {
+        ask: u64,
+        result: Option<Result<Vec<String>, String>>,
+    },
+    /// The code GitHub asks for, as the open sign-in's terminal says it; `None`: it says it failed. The
+    /// shell's alone.
+    HostSignCode {
+        pane: PaneId,
+        code: Option<String>,
+    },
+    /// The open GitHub sign-in's code copied again (`copy`), or its page opened again. The user's alone.
+    HostSignHelp {
+        copy: bool,
     },
     /// How a making or a deletion ended. The shell's alone.
     HostDone {
@@ -3356,8 +3392,10 @@ pub enum Action {
     },
     /// Put the window over its whole display, the menu bar and the Dock away while ottospace is
     /// in front; again: back as it was (⌃⌘F, the green button). Only the user's. Kept in
-    /// `layout.json`: on at quit, on at start.
+    /// `layout.json`, but one zen made: on at quit, on at start.
     FillDisplay,
+    /// The focused pane alone over the whole display, or every pane back (⌘⇧↵, `zen`). Only the user's.
+    Zen,
     /// The shell saw the window leave the display's frame (dragged, zoomed, a display gone): its
     /// mode is over.
     FillEnded,
@@ -3410,9 +3448,11 @@ pub enum Action {
         text: String,
     },
     /// The dispatcher's answer to ask `id` (`Effect::AskDispatch`), or why none came. Only the shell's.
+    /// `given`: what it was sent, kept with the ask (`dispatch`).
     AskBarRouted {
         id: u64,
         answer: Result<String, String>,
+        given: crate::dispatch::Given,
     },
     /// ↵ on the dispatcher's proposal: carried out as the user's. Only the user's.
     AskBarConfirm,
@@ -3435,9 +3475,14 @@ pub enum Action {
         task: crate::tasks::TaskId,
         send: bool,
     },
-    /// A moved ask's preamble opened or folded (`Model::dispatched`), by its row's click. Only the
-    /// user's.
-    AskPreFold {
+    /// The block of task `task`'s run `run` (`dispatch::Run`) opened or folded, by its click. Only
+    /// the user's.
+    RunFold {
+        task: crate::tasks::TaskId,
+        run: u32,
+    },
+    /// A line of ask `ask`'s card opened: the card waits while it is read. Only the user's.
+    AskBarRead {
         ask: u64,
     },
     /// Undo (`redo` false) or Redo on what moved ask `ask` arranged (a snooze), from its line: one
@@ -3446,11 +3491,10 @@ pub enum Action {
         ask: u64,
         redo: bool,
     },
-    /// The task the dispatcher filed for the ask moved into task `ask` (`Effect::AskFile`) was
-    /// filed as `task`: its preamble names it, and a conversation on the ask goes over to it. Only
-    /// the shell's.
+    /// The task the dispatcher filed for ask `ask` (`Effect::AskFile`) was filed as `task`: its run
+    /// is kept there, and a conversation on the moved ask goes over to it. Only the shell's.
     AskTaskFiled {
-        ask: crate::tasks::TaskId,
+        ask: u64,
         task: crate::tasks::TaskId,
     },
     /// Start the shown conversation's agent, or go on with its session: the drawer's Resume
@@ -3667,23 +3711,26 @@ pub enum Action {
         placed: Vec<String>,
         used: Vec<(String, u64)>,
     },
-    /// Open the file at `path` the Projects section lists, or a folder's note, in a viewer split along `axis`.
-    /// One with none opens nothing.
+    /// Open the file at `path` the Projects section lists, or a folder's note: `Right`, a tab where files show
+    /// (`open_listed`), else a split; `Down`, a split. One with none opens nothing.
     ProjectOpen {
         path: String,
         axis: Axis,
     },
-    /// Open link `at` of the project at `path` (`note_front`): beside, or below. Only the user's.
+    /// Open link `at` of the project at `path` (`note_front`): beside (a file as `ProjectOpen`'s), or below. Only the user's.
     ProjectLink {
         path: String,
         at: usize,
         axis: Axis,
     },
-    /// ⌘⇧I: a page beside the focused pane on `path`, the empty file just made for an idea (its real
-    /// path, its `stamp`): typed into at once, and saved as it is typed. Only the user's.
+    /// ⌘I, ⌘⇧I: a page `axis` of the focused pane on `path`, the empty file just made for an idea (its real
+    /// path, its `stamp`): typed into at once, and saved as it is typed. `workspace` (⌘⌃I): alone in a new
+    /// workspace of this uid (`WorkbookNew`). Only the user's.
     IdeaOpen {
         path: String,
         stamp: crate::caret::Stamp,
+        axis: Axis,
+        workspace: Option<String>,
     },
     /// The Projects section's + (`projects::Add`), or New Project. Only the user's.
     ProjectAdd {
@@ -3701,7 +3748,16 @@ pub enum Action {
         from: String,
         to: String,
     },
-    /// Undo on "Archived", while it is offered: back where it was. Only the user's.
+    /// The shell moved the idea `from` to `to`, `text` in it: `project`'s note now, or (none) Undo's, an idea
+    /// again. Both by real path, `stamp` the file's there.
+    IdeaMoved {
+        from: String,
+        to: String,
+        project: Option<crate::projects::Project>,
+        text: String,
+        stamp: crate::caret::Stamp,
+    },
+    /// Undo on "Archived" or "Made a project", while it is offered: back where it was. Only the user's.
     NoteUndo,
     /// Every idea with words not saved yet is saved now: ottospace is about to quit. The shell's alone.
     IdeasSave,
@@ -4068,7 +4124,7 @@ pub enum Action {
         from: [f64; 2],
         to: [f64; 2],
     },
-    /// The user's click: the block outlined goes into the new-task box.
+    /// The user's click: the block outlined goes into the new-task box, or on an app of theirs opens its Design.
     CommentTake,
     /// Esc: the mode ends, nothing taken.
     CommentEnd,
@@ -4339,6 +4395,7 @@ impl Action {
                 | Action::RoutineRun { .. }
                 | Action::RoutineRunOpen { .. }
                 | Action::RoutineDiscuss { .. }
+                | Action::AppletDiscuss { .. }
                 | Action::SettingsDispatch { .. }
                 | Action::RoutineReport { .. }
                 | Action::PageOpen { .. }
@@ -4593,6 +4650,7 @@ impl Action {
             | Action::RestoreTasks { .. }
             | Action::TaskAdd { .. }
             | Action::SetKnown { .. }
+            | Action::SetBranches { .. }
             | Action::SetTerminals { .. }
             | Action::ComposeEscape
             | Action::ComposeAside
@@ -4783,10 +4841,15 @@ impl Action {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostVars { .. }
+            | Action::HostVarsClose
+            | Action::HostSignHelp { .. }
             | Action::HostDo { .. }
             | Action::HostDone { .. }
             | Action::HostSigned { .. }
+            | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
+            | Action::HostVarsSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
@@ -4835,6 +4898,7 @@ impl Action {
             | Action::TalkBack
             | Action::TalkFaces { .. }
             | Action::FillDisplay
+            | Action::Zen
             | Action::FillEnded
             | Action::SetDisplays { .. }
             | Action::SideRail(_)
@@ -4851,7 +4915,8 @@ impl Action {
             | Action::AskBarKey { .. }
             | Action::AskBarAnswer { .. }
             | Action::AskTaskAnswer { .. }
-            | Action::AskPreFold { .. }
+            | Action::RunFold { .. }
+            | Action::AskBarRead { .. }
             | Action::AskUndo { .. }
             | Action::AskTaskFiled { .. }
             | Action::SetProjects { .. }
@@ -4978,12 +5043,14 @@ impl Action {
             | Action::ProjectOpen { .. }
             | Action::IdeaOpen { .. } | Action::ProjectLink { .. }
             | Action::NoteArchived { .. }
+            | Action::IdeaMoved { .. }
             | Action::NoteUndo
             | Action::ProjectMade { .. }
             | Action::IdeasSave
             | Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
             | Action::RoutineDiscuss { .. }
+            | Action::AppletDiscuss { .. }
             | Action::SettingsDispatch { .. }
             | Action::RoutineReport { .. }
             | Action::PageOpen { .. }
@@ -5146,6 +5213,7 @@ impl Action {
             | Action::Design { .. }
             | Action::AppletNew
             | Action::AppletBring { .. }
+            | Action::AppletDiscuss { .. }
             | Action::AppletMade { .. } => Some(Feature::Apps),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
             Action::CityLayers { .. } => None,
@@ -5167,9 +5235,14 @@ impl Action {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostVars { .. }
+            | Action::HostVarsClose
+            | Action::HostSignHelp { .. }
             | Action::HostDo { .. }
             | Action::HostSigned { .. }
+            | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
+            | Action::HostVarsSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
@@ -5264,7 +5337,8 @@ impl Action {
             | Action::AskBarKey { .. }
             | Action::AskBarAnswer { .. }
             | Action::AskTaskAnswer { .. }
-            | Action::AskPreFold { .. }
+            | Action::RunFold { .. }
+            | Action::AskBarRead { .. }
             | Action::AskUndo { .. }
             | Action::AskTaskFiled { .. }
             | Action::SayToggle { .. }
@@ -5323,6 +5397,7 @@ impl Action {
             | Action::IdeaOpen { .. } | Action::ProjectLink { .. }
             | Action::ProjectAdd { .. }
             | Action::NoteArchived { .. }
+            | Action::IdeaMoved { .. }
             | Action::NoteUndo
             | Action::ProjectMade { .. }
             | Action::IdeasSave
@@ -5552,6 +5627,7 @@ impl Action {
             | Action::RestoreTasks { .. }
             | Action::TaskAdd { .. }
             | Action::SetKnown { .. }
+            | Action::SetBranches { .. }
             | Action::SetTerminals { .. }
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
@@ -5724,6 +5800,7 @@ impl Action {
             | Action::TalkBack
             | Action::TalkFaces { .. }
             | Action::FillDisplay
+            | Action::Zen
             | Action::FillEnded
             | Action::SetDisplays { .. }
             | Action::TalkStart
@@ -5971,6 +6048,12 @@ pub enum Effect {
     HostCreate {
         provider: String,
         by: Box<crate::settings::Provider>,
+    },
+    /// `host`'s variables read or changed over SSH; `HostVarsSaid` answers `ask`.
+    HostVars {
+        host: crate::hosts::HostId,
+        ask: u64,
+        does: crate::hosts::VarsDo,
     },
     /// `host`'s worker told what agents there may do (`Ask::Access`); `HostDone` says how it went.
     HostAccess {
@@ -6327,7 +6410,7 @@ pub enum Effect {
     },
     /// The user asked for a worktree of the repository at `repo` on `branch` (checked) at `path`,
     /// inside `root` (`worktrees_dir`): `git worktree add`, then `Action::WorktreeAdded`.
-    /// `fresh`: a new task's, whose branch must be new (taken: not made). `restore`: a done task's,
+    /// `fresh`: a new task's, whose branch must be new (taken: not made); or, `there`, must be one it has. `restore`: a done task's,
     /// added back where it was: files left in its folder since go into the checkout.
     AddWorktree {
         repo: String,
@@ -6335,9 +6418,14 @@ pub enum Effect {
         path: String,
         root: String,
         fresh: bool,
+        there: bool,
         restore: bool,
         /// A new branch starts from this checkout, its uncommitted tracked work included: not the repository's HEAD.
         from: Option<String>,
+    },
+    /// Read the branches of the listed repository at `repo`, off the main thread: `Action::SetBranches`.
+    ReadBranches {
+        repo: String,
     },
     /// Pane `pane` was just opened for the user's editor on `path`, a viewer's file. Carried out
     /// with the pane's `Opened`: its terminal runs that, not a shell.
@@ -6392,7 +6480,7 @@ pub enum Effect {
     IdeaDrop {
         file: String,
     },
-    /// ⌘⇧I's page, from the section's +.
+    /// ⌘I's page, from the section's +.
     IdeaNew,
     /// The user's choice of another notes folder: the system's picker, then `notes_dir`.
     PickNotesFolder,
@@ -6405,6 +6493,17 @@ pub enum Effect {
     /// Move this file or folder of the notes into their archive, then `NoteArchived`.
     NoteArchive {
         path: String,
+    },
+    /// Move the idea at `path` to be the note of a new project, its folder `name`: then `IdeaMoved`, and
+    /// the new-task box with it picked.
+    IdeaPromote {
+        path: String,
+        name: String,
+    },
+    /// Undo: the project's `note` back to the `idea` it was, its folder gone if empty. Then `IdeaMoved`.
+    IdeaBack {
+        note: String,
+        idea: String,
     },
     /// Undo: move what was archived back, `from` the archive `to` where it was, never over one there now.
     NoteBack {
@@ -6660,8 +6759,8 @@ pub enum Effect {
     /// then filed as the user's (`TaskFromLine`).
     AskFile {
         line: String,
-        /// The ask moved into this task (`Dispatch`), told the new task's id (`AskTaskFiled`).
-        ask: Option<crate::tasks::TaskId>,
+        /// The ask it answers, told the new task's id (`AskTaskFiled`).
+        ask: u64,
         /// The worker the user sent it to, once filed (`AskRouted`).
         route: Option<u64>,
     },
@@ -6995,6 +7094,7 @@ pub mod pane_record;
 pub mod rail;
 pub mod rail_places;
 pub mod rail_review;
+pub mod rail_uses;
 pub mod remote;
 pub mod remote_agents;
 pub mod remote_brief;
@@ -7036,6 +7136,7 @@ mod cookie_import;
 pub mod design;
 mod dictate;
 pub mod diff_comments;
+pub mod dispatch_rows;
 pub mod editing;
 pub mod editor;
 mod explorer;
@@ -7080,6 +7181,7 @@ mod vim_repeat;
 pub mod wins;
 mod workers;
 pub mod worktrees;
+pub mod zen;
 pub mod zoom;
 pub(crate) use worktrees::subagent_path;
 #[cfg(test)]
@@ -7110,6 +7212,8 @@ pub struct Model {
     pub live: Option<PaneId>,
     /// The window fills its display, over the menu bar and the Dock (`Action::FillDisplay`).
     pub fill_display: bool,
+    /// The focused pane alone, while zen is on (`Action::Zen`).
+    pub zen: Option<zen::Zen>,
     /// The displays, in screen order (`displays`). Not in the state: uids name hardware.
     #[serde(skip)]
     pub(crate) displays: Vec<displays::Display>,
@@ -7130,6 +7234,10 @@ pub struct Model {
     /// never in the state: the words are the user's.
     #[serde(skip)]
     pub(crate) dispatches: Vec<ask_bar::Dispatch>,
+    /// Asks whose new task is being filed: each one's id, when it was asked, and what the task keeps
+    /// of it (`AskTaskFiled`).
+    #[serde(skip)]
+    ask_filings: Vec<(u64, u64, crate::dispatch::Asked)>,
     /// The uid of the main window's display.
     #[serde(skip)]
     pub(crate) main_display: Option<String>,
@@ -7227,6 +7335,12 @@ pub struct Model {
     /// Each listed checkout's `HEAD` log as last read, for its dot's pulse (`repo_dots`).
     #[serde(skip)]
     heads: std::collections::BTreeMap<String, repo_dots::Head>,
+    /// The checkouts read for `heads`: the listed ones while Repos is open, else none.
+    #[serde(skip)]
+    heads_of: std::collections::BTreeSet<String>,
+    /// Goes up as one leaves `heads_of` (`heads_forgotten`).
+    #[serde(skip)]
+    heads_forgotten: u64,
     pub tasks: Tasks,
     /// What the new-task box's tags may name, as the shell last read it.
     #[serde(skip)]
@@ -7296,6 +7410,12 @@ pub struct Model {
     /// The picker whose list is open (`#`, `>`, `@`), and the row ↑ ↓ went to, by name.
     #[serde(skip)]
     compose_picker: Option<(char, Option<String>)>,
+    /// The branches of the repository where's list was last open on, while the box is.
+    #[serde(skip)]
+    pub(crate) branches: Option<(String, Vec<repos::Branch>)>,
+    /// Where's Existing branch tab lists the repositories, to change which one's checkouts it has.
+    #[serde(skip)]
+    compose_repos: bool,
     /// The pickers its row had no room for, as the page drew it: the rows of "…" (`ComposeMore`).
     #[serde(skip)]
     compose_over: Vec<char>,
@@ -8038,12 +8158,14 @@ impl Default for Model {
             focused: None,
             live: None,
             fill_display: false,
+            zen: None,
             displays: Vec::new(),
             desktop: desktop::Desktop::default(),
             side_rail: side_rail::SideRail::default(),
             ask_bar: None,
             ask_bar_asks: 0,
             dispatches: Vec::new(),
+            ask_filings: Vec::new(),
             main_display: None,
             on_left: None,
             sidebar_width: crate::sidebar::WIDTH,
@@ -8065,6 +8187,8 @@ impl Default for Model {
             repos_held: Vec::new(),
             prs: Vec::new(),
             heads: Default::default(),
+            heads_of: Default::default(),
+            heads_forgotten: 0,
             tasks: Tasks::default(),
             known: compose::Known::default(),
             known_line: None,
@@ -8087,6 +8211,8 @@ impl Default for Model {
             compose_agent: None,
             compose_comments: Vec::new(),
             compose_picker: None,
+            branches: None,
+            compose_repos: false,
             compose_over: Vec::new(),
             compose_picked: Picked::default(),
             compose_pen: false,
@@ -8712,6 +8838,12 @@ impl Model {
             {
                 Some(listen::SOURCE_ON)
             }
+            // Nor closes a sign-in the user is in the middle of, or moves it.
+            Action::Close { .. } | Action::CloseTab { .. } | Action::MovePane { .. } | Action::DropPane { .. }
+                if origin != Origin::User && origin != Origin::System && self.takes_sign_in(action) =>
+            {
+                Some(crate::hosts::SIGN_IN_USERS)
+            }
             // A slot is the user's: no client's request, key, click or label makes, fills or
             // clears one, and only the shell says what a look found.
             Action::SlotMake { .. }
@@ -8788,6 +8920,7 @@ impl Model {
             | Action::IdeaOpen { .. } | Action::ProjectLink { .. }
             | Action::ProjectAdd { .. }
             | Action::NoteArchived { .. }
+            | Action::IdeaMoved { .. }
             | Action::NoteUndo
             | Action::ProjectMade { .. } => Some(crate::projects::USERS_ALONE),
             Action::FieldEdit { .. }
@@ -9084,6 +9217,7 @@ impl Model {
             Action::Design { .. } => Some(design::USERS_ALONE),
             Action::DesignSaid { .. } if origin == Origin::Socket => Some(design::SHELLS_ALONE),
             Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
+            Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
             Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
             Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
             // A site let onto this Mac's servers: the user's word alone, never a client's or a timer's.
@@ -9244,6 +9378,7 @@ impl Model {
             // The overview covers the user's work: only they zoom, and nothing takes the keyboard under it.
             _ if action.zooms() => Some(zoom::USERS_ALONE),
             action if self.zoom.is_some() && action.takes_keyboard() => Some(zoom::ZOOMED_OUT),
+            action if self.zen.is_some() && zen::intrudes(action) => Some(zen::IN_ZEN),
             // Done, Snooze and Done's Undo are the user's.
             Action::TaskDone { .. }
             | Action::TaskDoneAsked { .. }
@@ -9373,6 +9508,7 @@ impl Model {
                 Some(chat::DRILL_USERS)
             }
             Action::FillDisplay => Some(crate::fill::USERS_ALONE),
+            Action::Zen => Some(zen::USERS_ALONE),
             Action::CityCamera { at, step: city::CameraStep::Visit { caller, .. } }
                 if origin == Origin::Socket && self.can_visit(*at, *caller) =>
             {
@@ -9702,6 +9838,7 @@ impl Model {
             | Action::SpaceHideAsked { .. }
             | Action::SpaceOpen { .. }
             | Action::WorkbookNew { .. }
+            | Action::IdeaOpen { workspace: Some(_), .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::MarkGo { .. }
@@ -9764,6 +9901,7 @@ impl Model {
         }
         let (origin, line) = (sent.origin, self.compose_line().cloned());
         let overlays = self.overlay_before(&sent);
+        let zen = self.zen_before();
         let states: Vec<(TaskId, State)> = self.tasks.all().map(|task| (task.id, task.state)).collect();
         let fronts_were: Vec<TaskId> = self.spaces.iter().filter_map(|space| self.front(&space.of)).collect();
         let task_spaces_held = self.task_spaces_held(origin);
@@ -9803,7 +9941,8 @@ impl Model {
                 crate::notice::Kind::Undo => {
                     self.workbooks.dismiss(text);
                     self.done_dismiss(text);
-                    self.archived = self.archived.take().filter(|_| text != "Archived");
+                    let offered = self.archived_notice().map(|card| card.text);
+                    self.archived = self.archived.take().filter(|_| offered.as_ref() != Some(text));
                 }
                 _ => {}
             }
@@ -9818,7 +9957,6 @@ impl Model {
         let ticked = matches!(sent.action, Action::Tick { .. });
         let space_was = self.space().clone();
         let talk_was = self.talk_open_task();
-        let ended = self.asks_ended();
         self.agent.asker = sent.action.asker().filter(|_| origin != Origin::User);
         let mut effects = self.step(sent);
         let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
@@ -9897,6 +10035,7 @@ impl Model {
         self.settle_tab_name();
         self.settle_task_name();
         self.settle_brief();
+        self.settle_branches(&mut effects);
         self.settle_project_name();
         // The name's typing ended another way (a click elsewhere): the keyboard is not given back.
         if self.mark_input.is_none() {
@@ -9916,6 +10055,7 @@ impl Model {
         self.settle_goto();
         self.settle_theme(&mut effects);
         self.settle_overlays(overlays, &mut effects);
+        self.settle_zen(zen, origin, &mut effects);
         // After the overlays: closing one gives the chat back the keyboard, which hides the transcript (seed 1559).
         self.settle_listen();
         self.settle_program_edits(origin, &mut effects);
@@ -9976,9 +10116,9 @@ impl Model {
         let changed = origin != Origin::User && !dictated && !asked && self.compose_line() != line.as_ref();
         self.compose_theirs = (self.compose_theirs || changed) && self.compose_line().is_some_and(|l| !l.is_empty());
         self.settle_history(space_was);
-        // The conversation left: a dispatcher's preamble shown ended in it folds (`ask_seen`).
+        // The conversation left: its blocks fold (`runs_seen`).
         if self.talk_open_task() != talk_was {
-            self.ask_seen(talk_was, &ended);
+            self.runs_seen(talk_was);
         }
         self.ask_snoozes_watch();
         effects
@@ -10194,6 +10334,7 @@ impl Model {
                 | Action::MovePane { .. }
                 | Action::DropPane { .. }
                 | Action::Enter { .. }
+                | Action::IdeaOpen { .. }
                 | Action::NewTab
                 | Action::NewEmptyTab
                 | Action::EditSettings { .. }
@@ -10639,6 +10780,7 @@ impl Model {
             Action::AppletNew => self.applet_new(),
             Action::AppletBring { path } => self.applet_make(crate::applets::Start::File { path }, effects),
             Action::AppletMade { app, start } => self.applet_made(app, start, effects),
+            Action::AppletDiscuss { id, dir, page, data } => self.applet_discuss(&id, dir, &page, &data, effects),
             Action::Design { pane, design } => self.design_act(pane, design, effects),
             Action::DesignSaid { id, news } => self.design_news(id, news, effects),
             Action::WebAt { pane, url } => self.web_at(pane, &url),
@@ -10720,6 +10862,11 @@ impl Model {
                 let id = self.file(title, priority, state);
                 self.assign(id, assign);
             }
+            Action::SetBranches { repo, branches } => {
+                if let Some((_, held)) = self.branches.as_mut().filter(|(of, _)| *of == repo) {
+                    *held = branches.into_iter().filter(|b| repos::check_branch(&b.name).is_ok()).collect();
+                }
+            }
             Action::SetKnown { line, typing, names, paths, entries } => {
                 if let Some(names) = names {
                     self.known.names = names;
@@ -10760,8 +10907,20 @@ impl Model {
             Action::RowSnooze { id, until } => self.row_move(id, Moved::Snoozed, |tasks| tasks.snooze(id, until)),
             Action::RowHold { id } => self.row_move(id, Moved::Held, |tasks| tasks.hold(id)),
             Action::RowDismiss { id } => {
-                // A done task's row says Clear, and so does its notice.
-                let moved = if self.done_row(id) { Moved::Cleared } else { Moved::Dismissed };
+                // A done task's row says Clear, one never started Cancel, and so does its notice.
+                let moved = match () {
+                    _ if self.done_row(id) => Moved::Cleared,
+                    _ if self.cancels(id) => Moved::Cancelled,
+                    _ => Moved::Dismissed,
+                };
+                // Its Undo is a line in Tasks: with that closed, or under zen, a toast says where.
+                if self.by_user
+                    && moved == Moved::Cancelled
+                    && (self.zen.is_some() || self.sidebar() != Some(Section::Tasks))
+                    && let Some(task) = self.tasks.live(id)
+                {
+                    effects.push(Effect::Told { text: format!("Cancelled, U in Tasks undoes it: {}", task.title) });
+                }
                 self.dismiss(id, Some(moved), effects)
             }
             Action::Tick { now } => {
@@ -11193,6 +11352,12 @@ impl Model {
             Action::ComposeFolderClear => self.compose_folder = None,
             Action::ComposeWorktree { new } if self.composing() && self.compose_where().is_some() => {
                 self.compose_worktree = new.unwrap_or(!self.compose_worktree);
+                self.compose_picked.branch = None;
+                // Where's list, if open, is the other tab's now.
+                self.compose_repos = false;
+                if let Some(('>', moved)) = &mut self.compose_picker {
+                    *moved = None;
+                }
             }
             Action::ComposeWorktree { .. } => {}
             Action::ComposeMove { delta } if self.picker_menu().is_some() => self.picker_move(delta),
@@ -11275,7 +11440,7 @@ impl Model {
                 let untitled = self.draft(&line).title.is_empty();
                 let named = self.capture_title().filter(|_| untitled);
                 // A new worktree only by the user's own ↵, or their ⌘⇧↵: made at its start (`chosen_worktree`).
-                let worktree = self.box_worktree().filter(|_| self.compose_worktree && self.by_user);
+                let worktree = self.box_worktree().filter(|_| self.box_makes() && self.by_user);
                 // A time on the clock (`later`): filed, armed as it is, and started then by itself.
                 let when = self.compose_picked.when;
                 let at =
@@ -12574,7 +12739,9 @@ impl Model {
             Action::ThemesListed { themes } => self.themes_listed(themes),
             Action::SystemLook { light } => self.system_look(light, effects),
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
-            Action::WorkbookNew { uid } => self.workbook_make(uid, effects),
+            Action::WorkbookNew { uid } => {
+                self.workbook_make(uid, effects);
+            }
             Action::WorkbookEdit { workbook } => self.workbook_edit(workbook),
             Action::TabEdit { tab } => self.tab_edit(tab),
             Action::TaskRename { id } => self.task_rename_edit(id),
@@ -13062,6 +13229,7 @@ impl Model {
             Action::TalkWide => self.talk_wide = !self.talk_wide,
             Action::DialToggle => self.dial_toggle(),
             Action::FillDisplay => self.fill_window(effects),
+            Action::Zen => self.zen_toggle(effects),
             Action::FillEnded => self.fill_ended(effects),
             Action::SetDisplays { displays, main } => self.set_displays(displays, main),
             Action::SideRail(act) => self.side_rail_act(act, effects),
@@ -13080,7 +13248,8 @@ impl Model {
             | Action::AskBarKey { .. }
             | Action::AskBarAnswer { .. }
             | Action::AskTaskAnswer { .. }
-            | Action::AskPreFold { .. }
+            | Action::RunFold { .. }
+            | Action::AskBarRead { .. }
             | Action::AskUndo { .. }
             | Action::AskTaskFiled { .. }) => self.ask_bar_act(action, effects),
             Action::SetNotesFiles { resources, files } => {
@@ -13148,10 +13317,13 @@ impl Model {
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
             Action::IdeasSave => self.ideas_now(),
             Action::ProjectLink { path, at, axis } => self.project_link(&path, at, axis, effects),
-            Action::IdeaOpen { path, stamp } => self.idea_open(path, stamp, effects),
+            Action::IdeaOpen { path, stamp, axis, workspace } => self.idea_open(path, stamp, axis, workspace, effects),
             Action::ProjectAdd { add } => self.project_add(add, effects),
             Action::ProjectMade { area, project, stamp } => self.project_made(area, project, stamp, effects),
             Action::NoteArchived { from, to } => self.note_archived(from, to),
+            Action::IdeaMoved { from, to, project, text, stamp } => {
+                self.idea_moved([from, to], project, &text, stamp, effects)
+            }
             Action::NoteUndo => self.note_undo(effects),
             Action::RoutineRun { name } => self.routine_run(&name, effects),
             Action::RoutineView { name, notes, memory } => self.routine_view(&name, notes, memory, effects),
@@ -13225,10 +13397,15 @@ impl Model {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostVars { .. }
+            | Action::HostVarsClose
+            | Action::HostSignHelp { .. }
             | Action::HostDo { .. }
             | Action::HostDone { .. }
             | Action::HostSigned { .. }
+            | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
+            | Action::HostVarsSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
@@ -13436,6 +13613,7 @@ impl Model {
             // An open sign-in's terminal stays: its text is still in no file.
             (self.hosts.signing, self.hosts.sign_asks) = (was.signing, was.sign_asks);
             self.hosts.cloning = was.cloning;
+            (self.hosts.varying, self.hosts.var_asks) = (was.varying, was.var_asks);
             // The one on its way goes on; none after it.
             self.hosts.clones = was.clones.into_iter().take(1).collect();
             self.clone = self.clone.take().filter(|dialog| dialog.on.is_none());
@@ -14453,6 +14631,11 @@ impl Model {
         if draft.repo.is_none() && !draft.title.split_whitespace().any(asked) {
             draft.repo = self.box_machine(draft).and_then(|w| self.machine_folder(w));
         }
+        // A checkout picked here is no folder there: its repository.
+        let path = draft.repo.as_deref().filter(|at| draft.machine.is_some() && self.repo_listed(at));
+        if let Some(of) = path.and_then(|path| self.repo_of(path)) {
+            draft.repo = Some(of.to_string());
+        }
     }
 
     /// What `line` would file, given what was read for it. `captures`: the line is the box's
@@ -14512,6 +14695,8 @@ impl Model {
             (self.compose_picked, self.compose_routine, self.compose_agent) = (kept.picked, kept.routine, kept.agent);
             (self.compose_comments, self.compose_brief) = (kept.comments, kept.brief);
             self.compose_kept = kept.under.map(|under| *under);
+            // A branch picked is in Existing branch.
+            self.compose_worktree = self.compose_picked.branch.is_none();
         }
         // The user's box floats centred over the panes; with nothing open it stays the drawer's.
         self.compose_centred = self.by_user && !self.welcome();
@@ -14548,6 +14733,7 @@ impl Model {
         (self.path_shown, self.compose_folder, self.compose_worktree) = (None, None, true);
         (self.compose_centred, self.quick, self.compose_sheet) = (false, None, false);
         (self.compose_picker, self.compose_pen, self.compose_picked) = (None, false, Picked::default());
+        self.branches = None;
         self.compose_routine = false;
         self.compose_agent = None;
         self.compose_brief = None;
@@ -14754,17 +14940,28 @@ impl Model {
         if !self.by_user && (mark == '%' || self.box_sends()) {
             return;
         }
-        // Only a name its picker lists.
+        // Which checkout an agent works in is the user's too, also while "no repository" hides where's tabs.
+        let existing = !self.compose_worktree && self.repo_dirs.worktrees.is_some();
+        if !self.by_user && mark == '>' && existing {
+            return;
+        }
+        let tab = self.where_tab().filter(|_| mark == '>');
+        // Only a name its picker lists; under where's tabs, a repository's.
         let listed = |name: &String| {
+            if tab.is_some() {
+                return self.repos.iter().any(|repo| repo.name == *name);
+            }
             self.picker_rows(mark).iter().any(|row| {
                 let theirs = !self.by_user && self.notes_alone(row);
                 row.name == *name && !matches!(row.kind, pickers::NONE | pickers::PLACE) && !theirs
             })
         };
-        if name.as_ref().is_some_and(|name| !listed(name)) {
+        // Or a checkout by its path (its row in where's list): a worktree's name may be another's too.
+        let checkout = |name: &str| mark == '>' && self.by_user && self.repo_listed(name);
+        if name.as_ref().is_some_and(|name| !checkout(name) && !listed(name)) {
             return;
         }
-        (self.compose_picker, self.compose_note) = (None, None);
+        (self.compose_picker, self.compose_repos, self.compose_note) = (None, false, None);
         // The clock's choice is no tag: nothing in the line changes.
         if mark == '~' {
             let clock = crate::later::CLOCKS.into_iter().find(|clock| name.as_deref() == Some(clock.name()));
@@ -14787,6 +14984,7 @@ impl Model {
             ('#', Some(quick)) => quick.project = name,
             ('#', None) => self.compose_picked.project = name,
             ('>', _) => {
+                self.compose_picked.branch = None;
                 self.compose_picked.no_repo = name.is_none();
                 // "no repository" is the home folder: a folder taken from the dropdown goes too.
                 if name.is_none() {
@@ -14811,6 +15009,9 @@ impl Model {
                 };
                 if !self.compose_picked.repo.as_ref().is_none_or(has) {
                     self.compose_picked.repo = None;
+                }
+                if name.is_some() {
+                    self.compose_picked.branch = None;
                 }
                 self.compose_picked.machine = name;
             }
@@ -14946,6 +15147,9 @@ impl Model {
             match menu.mark {
                 pickers::ATTACHED_MENU => return Some("↵ removes it · Esc closes the list".into()),
                 pickers::MORE_MENU => return Some("↵ opens it · Esc closes the list".into()),
+                _ if row.is_some_and(|row| row.kind == pickers::BACK) => {
+                    return Some("↵ lists the repositories · Esc closes the list".into());
+                }
                 pickers::ADD_MENU => return Some("↵ takes it · Esc closes the list".into()),
                 _ => {}
             }
@@ -14974,7 +15178,10 @@ impl Model {
         // Terse: the pickers above it say who, where and on which branch.
         if self.quick.is_some() {
             let place = match self.compose_worktree() {
-                Some(choice) if choice.new => format!(" in a new worktree of {}", choice.repo),
+                Some(choice) if choice.new => {
+                    let on = if choice.there { format!(" on {}", choice.branch) } else { String::new() };
+                    format!(" in a new worktree of {}{on}", choice.repo)
+                }
                 Some(_) if self.compose_joined().is_some() && !self.compose_elsewhere() => BINDS_TOO.into(),
                 Some(choice) => format!(" in {}", choice.repo),
                 None => String::new(),
@@ -15817,6 +16024,18 @@ impl Model {
         self.talk_to(Subject::Task(id), true, effects);
     }
 
+    /// Discuss on an app's row: a task about it in its folder, started in a space of its own with the default agent.
+    fn applet_discuss(&mut self, id: &str, dir: String, page: &str, data: &str, effects: &mut Vec<Effect>) {
+        let Some(app) = self.applets.listed.iter().find(|app| app.id == id).cloned() else { return };
+        // Its folder, not its name: the agent reads the title, and a page someone else wrote names itself.
+        let called = crate::repos::name_of(&dir);
+        let task = self.file(format!("Discuss {called}"), 3, State::Captured);
+        self.tasks.set_folder(task, Some(dir));
+        self.tasks.set_body(task, Some(crate::applets::discussing(&app, page, data)));
+        self.assign(task, Assign::default());
+        self.talk_to(Subject::Task(task), true, effects);
+    }
+
     /// Run `task`'s report: a viewer of it in the focused tab focused, else one opened (HTML: its page).
     fn report_open(&mut self, task: TaskId, report: crate::routines::Report, effects: &mut Vec<Effect>) {
         match self.report_viewer(task, report) {
@@ -15880,16 +16099,16 @@ impl Model {
         // One the viewer would refuse is no use either.
         let file = self.project_file(path).filter(|(file, _)| crate::viewer::sound(file));
         let Some((note, used)) = file else { return };
-        // The row selected stays selected where its use moves it.
-        let selected = self.list.and_then(|at| self.list_rows().get(at).cloned());
         self.projects.use_at(&used, self.now);
-        self.list = selected.and_then(|row| self.list_rows().iter().position(|r| *r == row)).or(self.list);
         effects.push(Effect::SaveProjects { kept: self.projects.kept() });
-        if self.projects.is_idea(path) {
-            self.idea_view(note, axis, false, effects);
-            return;
+        let idea = self.projects.is_idea(path);
+        // An idea below is `idea_view`'s own split.
+        if !idea || axis == Axis::Right {
+            self.open_listed(note.clone(), axis, effects);
         }
-        self.open_file(note, axis, None, false, None, false, effects);
+        if idea {
+            self.idea_view(note, axis, false, effects);
+        }
     }
 
     /// A section no longer shown (its setting went): its list closes, and a rail focus on it
@@ -16232,11 +16451,10 @@ impl Model {
         // A quick note with no choice to show gets its own; so does a worker's task: this workspace's
         // folder is not where it runs.
         let own = self.box_sends() || self.quick.is_some() && self.compose_where().is_none();
-        self.joins().filter(|_| !own && !(self.compose_worktree && self.compose_where().is_some()))
+        self.joins().filter(|_| !own && !(self.box_makes() && self.compose_where().is_some()))
     }
 
-    /// The box's choice of where its task goes, as its toggle names it: a new worktree or this
-    /// checkout; with no worktree to offer, a new workspace or this one. None: nothing to choose
+    /// The box's choice of where its task goes: a new worktree or a checkout there is; with no worktree to offer, a new workspace or this one. None: nothing to choose
     /// (nothing starts now, Home, or an empty workspace, which the task takes).
     pub fn compose_where(&self) -> Option<&'static str> {
         // On a worker it runs in the folder shared there.
@@ -17282,15 +17500,17 @@ impl Model {
     }
 
     /// The path of the listed repository or worktree called `name`, whatever the case of the
-    /// letters. Of two with one name, the first listed.
+    /// letters. Of two with one name, the first listed; one picked by its path is that one.
     fn repo_named(&self, name: &str) -> Option<String> {
-        self.repo_names().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, path)| path.to_string())
+        let named = |(n, path): &(&str, &str)| n.eq_ignore_ascii_case(name) || *path == name;
+        self.repo_names().find(named).map(|(_, path)| path.to_string())
     }
 
     /// The name of the repository a `>name` names: its own, or a worktree's repository's.
     pub(crate) fn repo_of(&self, name: &str) -> Option<&str> {
         let named = |r: &&crate::repos::Repo| {
-            r.name.eq_ignore_ascii_case(name) || r.worktrees.iter().any(|w| w.name.eq_ignore_ascii_case(name))
+            let named = |n: &str, path: &str| n.eq_ignore_ascii_case(name) || path == name;
+            named(&r.name, &r.path) || r.worktrees.iter().any(|w| named(&w.name, &w.path))
         };
         self.repos.iter().find(named).map(|r| r.name.as_str())
     }
@@ -18322,7 +18542,16 @@ impl Model {
             return effects.push(Effect::Notice { text: repos::BEING_MADE.into() });
         }
         self.mark_input = None;
-        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: false, restore: false, from: None });
+        effects.push(Effect::AddWorktree {
+            repo,
+            branch,
+            path,
+            root,
+            fresh: false,
+            there: false,
+            restore: false,
+            from: None,
+        });
     }
 
     /// "Remove" on a repository's name or a group's: its entry comes off the settings, or a
@@ -19077,6 +19306,7 @@ mod tests {
         Action::DesignSaid { .. },
         Action::AppletNew,
         Action::AppletBring { .. },
+        Action::AppletDiscuss { .. },
         Action::AppletMade { .. },
         Action::WebAt { .. },
         Action::LocalAsk { .. },
@@ -19089,6 +19319,7 @@ mod tests {
         Action::RestoreTasks { .. },
         Action::TaskAdd { .. },
         Action::SetKnown { .. },
+        Action::SetBranches { .. },
         Action::SetTerminals { .. },
         Action::ComposeEscape,
         Action::ComposeAside,
@@ -19356,6 +19587,7 @@ mod tests {
         Action::TalkBack,
         Action::TalkFaces { .. },
         Action::FillDisplay,
+        Action::Zen,
         Action::FillEnded,
         Action::SetDisplays { .. },
         Action::SideRail(_),
@@ -19373,7 +19605,8 @@ mod tests {
         Action::AskBarKey { .. },
         Action::AskBarAnswer { .. },
         Action::AskTaskAnswer { .. },
-        Action::AskPreFold { .. },
+        Action::RunFold { .. },
+        Action::AskBarRead { .. },
         Action::AskUndo { .. },
         Action::AskTaskFiled { .. },
         Action::TalkStart,
@@ -19394,6 +19627,7 @@ mod tests {
         Action::ProjectAdd { .. },
         Action::ProjectMade { .. },
         Action::NoteArchived { .. },
+        Action::IdeaMoved { .. },
         Action::NoteUndo,
         Action::IdeasSave,
         Action::RoutineRun { .. },
@@ -19445,9 +19679,14 @@ mod tests {
         Action::HostAsk { .. },
         Action::HostSignIn { .. },
         Action::HostClone { .. },
+        Action::HostVars { .. },
+        Action::HostVarsClose,
+        Action::HostVarsSaid { .. },
+        Action::HostSignHelp { .. },
         Action::HostDo { .. },
         Action::HostDone { .. },
         Action::HostSigned { .. },
+        Action::HostSignCode { .. },
         Action::HostCloned { .. },
         Action::HostOffers { .. },
         Action::HostStepped { .. },
@@ -19795,8 +20034,14 @@ mod tests {
             Action::DesignSaid { id: 1, news: design::DesignNews::Kept },
             Action::AppletNew,
             Action::AppletBring { path: text() },
+            Action::AppletDiscuss {
+                id: "wheel".into(),
+                dir: "/a".into(),
+                page: "/a/index.html".into(),
+                data: "/d".into(),
+            },
             Action::AppletMade {
-                app: crate::applets::App { id: "wheel".into(), name: text(), why: None },
+                app: crate::applets::App { id: "wheel".into(), name: text(), why: None, about: Default::default() },
                 start: crate::applets::Start::Words { words: text() },
             },
             Action::WebAt { pane: 1, url: text() },
@@ -19816,6 +20061,7 @@ mod tests {
             Action::CallGo { go: call_rows::Go::Pane(call_rows::Opened::File { path: "/w/a.md".into(), page: false }) },
             Action::RestoreTasks { tasks: Vec::new(), floor: 0 },
             Action::TaskAdd { title: text(), priority: 3, state: State::Running, tab: None, assign: Assign::default() },
+            Action::SetBranches { repo: text(), branches: Vec::new() },
             Action::SetKnown { line: text(), typing: None, names: None, paths: Vec::new(), entries: Vec::new() },
             Action::SetTerminals { terminals: Vec::new(), home: None },
             Action::ComposeEscape,
@@ -20142,6 +20388,7 @@ mod tests {
             Action::TalkBack,
             Action::TalkFaces { open: true },
             Action::FillDisplay,
+            Action::Zen,
             Action::FillEnded,
             Action::SetDisplays { displays: Vec::new(), main: None },
             Action::SideRail(side_rail::Act::Pin),
@@ -20154,12 +20401,13 @@ mod tests {
             Action::AskBarOpen,
             Action::AskBarClose,
             Action::AskBarSubmit { text: "open notes".into() },
-            Action::AskBarRouted { id: 1, answer: Err(text()) },
+            Action::AskBarRouted { id: 1, answer: Err(text()), given: Default::default() },
             Action::AskBarConfirm,
             Action::AskBarKey { enter: true, chord: false },
             Action::AskBarAnswer { ask: 1, send: true },
             Action::AskTaskAnswer { task: 1, send: true },
-            Action::AskPreFold { ask: 1 },
+            Action::RunFold { task: 1, run: 1 },
+            Action::AskBarRead { ask: 1 },
             Action::AskUndo { ask: 1, redo: false },
             Action::AskTaskFiled { ask: 1, task: 2 },
             Action::TalkStart,
@@ -20241,6 +20489,11 @@ mod tests {
             Action::HostCloned { host: host.clone(), result: Err(text()) },
             Action::HostOffers { remotes: Vec::new() },
             Action::HostSigned { host: host.clone(), ask: 1, claude: Some(true), github: None },
+            Action::HostSignCode { pane: 1, code: Some(text()) },
+            Action::HostSignHelp { copy: true },
+            Action::HostVars { host: host.clone(), does: crate::hosts::VarsDo::Remove(text()) },
+            Action::HostVarsClose,
+            Action::HostVarsSaid { ask: 1, result: Some(Err(text())) },
             Action::HostDone { ask: crate::hosts::Ask::Create("p".into()), result: Err(text()) },
             Action::HostStepped { host, step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
             Action::WorkersRestore { workers: vec![sample_worker()], jobs: Vec::new() },
@@ -20269,10 +20522,17 @@ mod tests {
             Action::RoutineVerdict { task: 1, text: None, report: None },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
             Action::ProjectOpen { path: "/p/a".into(), axis: Axis::Right },
-            Action::IdeaOpen { path: "/p/raw/ideas/a.md".into(), stamp: None },
+            Action::IdeaOpen { path: "/p/raw/ideas/a.md".into(), stamp: None, axis: Axis::Right, workspace: None },
             Action::ProjectLink { path: "/p/a".into(), at: 0, axis: Axis::Right },
             Action::ProjectAdd { add: crate::projects::Add::Project },
             Action::NoteArchived { from: "/p/a".into(), to: "/p/archives/a".into() },
+            Action::IdeaMoved {
+                from: "/p/projects/a/README.md".into(),
+                to: "/p/raw/ideas/a.md".into(),
+                project: None,
+                text: text(),
+                stamp: None,
+            },
             Action::NoteUndo,
             Action::ProjectMade {
                 area: false,
@@ -21408,6 +21668,9 @@ mod tests {
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
                     | Action::HostClone { .. }
+                    | Action::HostVars { .. }
+                    | Action::HostVarsClose
+                    | Action::HostSignHelp { .. }
                     | Action::HostDo { .. }
                         if origin != Origin::User =>
                     {
@@ -21417,7 +21680,9 @@ mod tests {
                     | Action::HostsSaid { .. }
                     | Action::HostDone { .. }
                     | Action::HostSigned { .. }
+                    | Action::HostSignCode { .. }
                     | Action::HostCloned { .. }
+                    | Action::HostVarsSaid { .. }
                     | Action::HostOffers { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
@@ -21470,6 +21735,7 @@ mod tests {
                     | Action::ProjectLink { .. }
                     | Action::ProjectAdd { .. }
                     | Action::NoteArchived { .. }
+                    | Action::IdeaMoved { .. }
                     | Action::NoteUndo
                     | Action::ProjectMade { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
@@ -21499,6 +21765,7 @@ mod tests {
                     | Action::TalkFaces { .. }
                     | Action::TalkLane { .. } => Some(chat::DRILL_USERS),
                     Action::FillDisplay => Some(crate::fill::USERS_ALONE),
+                    Action::Zen => Some(zen::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),
                     Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
@@ -21513,7 +21780,8 @@ mod tests {
                     | Action::AskBarKey { .. }
                     | Action::AskBarAnswer { .. }
                     | Action::AskTaskAnswer { .. }
-                    | Action::AskPreFold { .. }
+                    | Action::RunFold { .. }
+                    | Action::AskBarRead { .. }
                     | Action::AskUndo { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } if origin == Origin::Socket => {
                         Some(ask_bar::SHELLS_ALONE)
@@ -21642,6 +21910,7 @@ mod tests {
                     Action::Design { .. } => Some(design::USERS_ALONE),
                     Action::DesignSaid { .. } if origin == Origin::Socket => Some(design::SHELLS_ALONE),
                     Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
+                    Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
                     Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
@@ -22861,14 +23130,31 @@ mod tests {
         assert_eq!(m.web_open_check(task, Some("nowhere")), Err(NO_SUCH_PROFILE.into()));
         open(&mut m, Some("personal"));
         assert_eq!(webs(&m).len(), 1);
+        let drawn = |m: &Model| m.layout.as_ref().map_or(0, |l| l.leaves().len());
+        let before = drawn(&m);
         open(&mut m, Some("Work"));
         let work = webs(&m)[1];
+        assert_eq!((drawn(&m), m.shown_of(page), m.focused), (before, work, focused), "a tab of its last page's pane");
         assert_eq!((m.profile_of(work).as_deref(), m.agent.level(work)), (Some("work"), Level::See));
         // The system never opens one; past the most, refused.
         let refused =
             m.refusal(&Action::WebOpen { task, url: "https://example.com/".into(), profile: None }, Origin::System);
         assert_eq!(refused, Some(crate::agent_mode::AGENTS_OPEN));
-        for _ in 2..OPENED_MOST {
+        // Off screen: a tab there too, its row marked again.
+        let elsewhere = add_task(&mut m, "away", State::Triaged);
+        m.update(Action::SpaceOpen { space: task_space(elsewhere) });
+        assert!(!m.opened_behind(task));
+        open(&mut m, None);
+        let behind = *webs(&m).last().unwrap();
+        assert!(m.opened_behind(task) && m.shown_of(work) == behind);
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        m.update(Action::ComposeEscape);
+        let work = behind;
+        // The user in its page: beside it, their keyboard left there, and kept for when they are back.
+        m.update(Action::Focus { pane: work });
+        open(&mut m, None);
+        assert_eq!((drawn(&m), m.focused), (before + 1, Some(work)));
+        for _ in 4..OPENED_MOST {
             open(&mut m, None);
         }
         assert!(m.web_open_check(task, None).is_err_and(|why| why.contains("close one first")));
@@ -25343,8 +25629,9 @@ mod tests {
         m.update(Action::RepoClick { path: "/code/app".into(), axis: Right });
         m.update(Action::ComposeEscape);
         m.update(Action::OpenCompose { text: "Fix the zoom!".into() });
-        let choice =
-            |new, branch: &str| Some(worktrees::WorktreeChoice { new, repo: "app".into(), branch: branch.into() });
+        let choice = |new, branch: &str| {
+            Some(worktrees::WorktreeChoice { new, repo: "app".into(), branch: branch.into(), there: false })
+        };
         assert_eq!(m.compose_worktree(), choice(true, "swift-robin"), "a new worktree, by default");
         let toggle = Action::ComposeWorktree { new: None };
         for origin in [Origin::Socket, Origin::System] {
@@ -25364,6 +25651,7 @@ mod tests {
             path: path.into(),
             root: root.into(),
             fresh: true,
+            there: false,
             restore: false,
             from: None,
         };
@@ -27178,7 +27466,7 @@ mod tests {
         m.update(Action::ComposePicker { mark: Some('>') });
         let menu = m.picker_menu().expect("the repository list");
         let names: Vec<&str> = menu.rows.iter().map(|row| row.name.as_str()).collect();
-        assert_eq!((&names[2..], menu.selected), (&["no repository", "app", "app-2"][..], Some(4)));
+        assert_eq!((&names[2..], menu.selected), (&["app", "app-2", "no repository"][..], Some(3)));
     }
 
     /// The pickers show the default agent at once and follow a typed tag; their own choice is kept
@@ -27199,11 +27487,11 @@ mod tests {
         let names: Vec<&str> = menu.rows.iter().map(|row| row.name.as_str()).collect();
         assert_eq!(
             (&names[2..], menu.selected),
-            (&["no repository", "app"][..], Some(3)),
+            (&["app", "no repository"][..], Some(2)),
             "repositories, not worktrees"
         );
         // A row taken is the picker's: the typed tag goes from the line; the list closes.
-        m.update(Action::ComposeAccept { index: 2 });
+        m.update(Action::ComposeAccept { index: 3 });
         assert_eq!((line(&m), m.picker_menu()), ("fix zoom #canvas ", None));
         assert_eq!(choices(&m).place.as_deref(), None);
         // A tag typed again wins over the picker's choice.
@@ -27336,7 +27624,7 @@ mod tests {
             (open(&m), m.compose_status().as_deref()),
             (Some('>'), Some("↵ takes no repository · Esc closes the list"))
         );
-        m.update(Action::ComposeMove { delta: 1 });
+        m.update(Action::ComposeMove { delta: -1 });
         assert_eq!(m.compose_status().as_deref(), Some("↵ takes app · Esc closes the list"));
         m.update(Action::ComposeEnter);
         assert_eq!((line(&m), open(&m), m.tasks.list.len()), ("fix zoom", None, 4), "taken, nothing filed");
@@ -27453,24 +27741,11 @@ mod tests {
         assert!(m.compose_shown().iter().any(|s| s.mark == '@' && s.colour.is_some()));
         assert_eq!((of(&m, '%'), of(&m, '#')), (None, None), "no machine paired, no task with a project");
         assert!(row(&m).iter().all(|(.., set)| !set), "{:?}", row(&m));
-        // Its list: this checkout, then the repositories.
-        m.update(Action::ComposePicker { mark: Some('>') });
-        let rows = m.picker_menu().expect("where").rows;
-        let first: Vec<(&str, &str)> = rows.iter().take(2).map(|r| (r.name.as_str(), r.detail.as_str())).collect();
-        assert_eq!(first, [("new worktree", "✓"), ("this checkout", "⌥⌘N")]);
-        // A client's click on it chooses nothing.
-        m.update(Action::ComposeAccept { index: 1 }.sent_by(Origin::Socket));
+        // A client's switch of its list changes nothing; the user's does, and it is the user's choice.
+        m.update(Action::ComposeWorktree { new: Some(false) }.sent_by(Origin::Socket));
         assert_eq!((of(&m, '>'), place(&m)), (Some(("app".into(), false)), new.clone()));
-        m.update(Action::ComposePicker { mark: None });
-        m.update(Action::ComposePicker { mark: Some('>') });
-        // ↑ from the repository's row goes to it, by its place in the list.
-        let at = |m: &Model| m.picker_menu().and_then(|menu| menu.selected);
-        m.update(Action::ComposeMove { delta: -(at(&m).unwrap_or(0) as i32) });
-        m.update(Action::ComposeMove { delta: 1 - at(&m).unwrap_or(0) as i32 });
-        assert_eq!(at(&m), Some(1));
-        m.update(Action::ComposeEnter);
-        assert_eq!((of(&m, '>'), m.picker_menu()), (Some(("app".into(), true)), None));
-        assert_eq!(place(&m), Some((Some(pickers::Badge::Folder), None)));
+        m.update(Action::ComposeWorktree { new: Some(false) });
+        assert_eq!((of(&m, '>'), place(&m)), (Some(("app".into(), true)), Some((Some(pickers::Badge::Folder), None))));
         // An agent picked is by its own name, no longer the default.
         m.update(Action::ComposePick { mark: '@', name: Some("codex".into()) });
         assert_eq!(of(&m, '@'), Some(("codex".into(), true)));
@@ -27499,6 +27774,287 @@ mod tests {
             let place = home.compose_shown().into_iter().find(|s| s.mark == '>').expect("where");
             assert_eq!((home.compose_where(), (place.label.as_str(), place.badge, place.branch)), (None, said));
         }
+    }
+
+    /// Where's list as (name, kind, detail), and its highlighted row.
+    fn wheres(m: &Model) -> (Vec<(String, &'static str, String)>, Option<usize>) {
+        let menu = m.picker_menu().expect("where's list");
+        (menu.rows.into_iter().map(|r| (r.name, r.kind, r.detail)).collect(), menu.selected)
+    }
+
+    /// In `app`'s workspace, two repositories each with a worktree in a folder `fix`, and where's list open.
+    fn two_repos() -> Model {
+        let mut m = in_app();
+        let tree = |of: &str, branch: &str| repos::Worktree {
+            name: "fix".into(),
+            path: format!("/w/{of}/fix"),
+            branch: Some(branch.into()),
+            locked: false,
+        };
+        let repo = |name: &str, branch: &str, tree| Repo {
+            name: name.into(),
+            path: format!("/code/{name}"),
+            branch: Some(branch.into()),
+            worktrees: vec![tree],
+        };
+        let repos =
+            vec![repo("app", "main", tree("app", "fix/login")), repo("web", "develop", tree("web", "fix/menu"))];
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        m.update(Action::OpenCompose { text: "fix it".into() });
+        m.update(Action::ComposePicker { mark: Some('>') });
+        m
+    }
+
+    /// Where's two tabs. New branch: the repositories, then none. Existing branch: one repository's checkouts by
+    /// branch, the workspace's first; its top row changes the repository, the list still open.
+    #[test]
+    fn wheres_list_has_a_tab_for_a_new_branch_and_one_for_those_there_are() {
+        let mut m = two_repos();
+        let row = |name: &str, kind: &'static str, detail: &str| (name.to_string(), kind, detail.to_string());
+        let repos =
+            vec![row("app", "repo", "✓ /code/app"), row("web", "repo", "/code/web"), row("no repository", "none", "")];
+        assert_eq!((m.where_tab(), wheres(&m)), (Some(pickers::PlaceTab::New), (repos, Some(0))));
+        // ⌥⌘N with the list open: the other tab, on the checkout ↵ uses.
+        m.update(Action::ComposeWorktree { new: None });
+        let mine = vec![
+            row("app", "back", "change repository"),
+            row("main", "checkout", "✓ this checkout"),
+            row("fix/login", "checkout", "has a worktree"),
+        ];
+        assert_eq!(wheres(&m), (mine, Some(1)));
+        // ↑ to the top row, ↵: the repositories; another's checkouts next, its own folder's chosen.
+        m.update(Action::ComposeMove { delta: -1 });
+        assert_eq!(wheres(&m).1, Some(0));
+        m.update(Action::ComposeEnter);
+        assert_eq!((m.where_tab(), wheres(&m).1), (Some(pickers::PlaceTab::Repos), Some(0)));
+        m.update(Action::ComposeAccept { index: 1 });
+        let web = vec![
+            row("web", "back", "change repository"),
+            row("develop", "checkout", "✓ main checkout"),
+            row("fix/menu", "checkout", "has a worktree"),
+        ];
+        assert_eq!(wheres(&m), (web, Some(1)));
+        // Its worktree, though `app` has one of that name: the list closes, and ↵ starts there.
+        m.update(Action::ComposeAccept { index: 2 });
+        let place = m.compose_shown().into_iter().find(|s| s.mark == '>').expect("where");
+        assert_eq!((m.picker_menu(), place.label.as_str(), place.branch.as_deref()), (None, "web", Some("fix/menu")));
+        assert_eq!(started_in(&m.update(Action::ComposeEnter), 1), Some(Some("/w/web/fix".into())));
+    }
+
+    /// Which checkout an agent works in is the user's: a client's click on one, or on the way back, chooses nothing.
+    #[test]
+    fn a_client_picks_no_checkout() {
+        for index in [0, 2] {
+            let mut m = two_repos();
+            m.update(Action::ComposeWorktree { new: Some(false) });
+            m.update(Action::ComposeAccept { index }.sent_by(Origin::Socket));
+            m.update(Action::ComposePick { mark: '>', name: Some("/w/app/fix".into()) }.sent_by(Origin::Socket));
+            assert_eq!((m.compose_repo(), m.where_tab()), (None, Some(pickers::PlaceTab::Checkouts)));
+        }
+        // Nor another repository's, while the user chooses which.
+        let mut m = two_repos();
+        m.update(Action::ComposeWorktree { new: Some(false) });
+        m.update(Action::ComposeAccept { index: 0 });
+        m.update(Action::ComposePick { mark: '>', name: Some("web".into()) }.sent_by(Origin::Socket));
+        m.update(Action::ComposeAccept { index: 1 }.sent_by(Origin::Socket));
+        assert_eq!(m.compose_repo(), None);
+        // Nor with "no repository", which has no tabs.
+        m.update(Action::ComposePick { mark: '>', name: None });
+        m.update(Action::ComposePick { mark: '>', name: Some("web".into()) }.sent_by(Origin::Socket));
+        assert_eq!((m.where_tab(), m.compose_repo()), (None, None));
+    }
+
+    /// Sent to a machine, a checkout picked here is its repository there, never a path of this Mac.
+    #[test]
+    fn a_checkout_picked_goes_to_a_machine_as_its_repository() {
+        let mut m = two_repos();
+        m.update(Action::ComposeWorktree { new: Some(false) });
+        m.update(Action::ComposeAccept { index: 2 });
+        assert_eq!(m.compose_repo().as_deref(), Some("/w/app/fix"));
+        m.update(Action::WorkerPaired { worker: workers::tests::atlas() }.sent_by(Origin::User));
+        // The machine typed, or picked.
+        keys(&mut m, " %atlas ");
+        assert_eq!(m.compose_plan().and_then(|plan| plan.dir).as_deref(), Some("app"));
+        m.update(Action::ComposePick { mark: '%', name: Some("atlas".into()) });
+        assert_eq!(m.compose_plan().and_then(|plan| plan.dir).as_deref(), Some("app"));
+    }
+
+    /// Two checkouts detached at one commit, or two repositories of one name: each row is its own, by path.
+    #[test]
+    fn wheres_rows_of_one_name_are_told_apart() {
+        let mut m = two_repos();
+        let tree = |of: &str| repos::Worktree {
+            name: "app".into(),
+            path: format!("/w/{of}/app"),
+            branch: Some("9c1344b".into()),
+            locked: false,
+        };
+        let mut repos = m.repos.clone();
+        repos[0].worktrees = vec![tree("a"), tree("b")];
+        repos[1].name = "app".into();
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        m.update(Action::ComposeWorktree { new: Some(false) });
+        m.update(Action::ComposeMove { delta: 1 });
+        m.update(Action::ComposeMove { delta: 1 });
+        let rows = wheres(&m);
+        assert_eq!((rows.0[2].0.as_str(), rows.0[3].0.as_str(), rows.1), ("/w/a/app", "/w/b/app", Some(3)));
+        m.update(Action::ComposeEnter);
+        assert_eq!(m.compose_repo().as_deref(), Some("/w/b/app"));
+        // Open again: on that one, the only ✓.
+        m.update(Action::ComposePicker { mark: Some('>') });
+        let (rows, at) = wheres(&m);
+        assert_eq!((rows.iter().filter(|row| row.2.starts_with('✓')).count(), at), (1, Some(3)));
+        // The second `app` of the repositories, in either tab.
+        m.update(Action::ComposeAccept { index: 0 });
+        m.update(Action::ComposeAccept { index: 1 });
+        assert_eq!(m.compose_repo().as_deref(), Some("/code/web"));
+        m.update(Action::ComposeWorktree { new: Some(true) });
+        assert_eq!(wheres(&m).1, Some(1));
+        assert_eq!(m.box_worktree().map(|made| made.repo).as_deref(), Some("/code/web"));
+        // The first, picked and then unlisted: never the other of its name.
+        m.update(Action::ComposeAccept { index: 0 });
+        let repos = m.repos[1..].to_vec();
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        assert_eq!(m.compose_repo(), None);
+    }
+
+    /// A checkout picked, then removed: ↵ says so and starts nothing, never in the workspace's.
+    #[test]
+    fn a_picked_checkout_that_is_gone_starts_nowhere() {
+        let mut m = two_repos();
+        m.update(Action::ComposeWorktree { new: Some(false) });
+        m.update(Action::ComposeAccept { index: 2 });
+        let mut repos = m.repos.clone();
+        repos[0].worktrees.clear();
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        m.update(Action::ComposeEnter);
+        assert_eq!((m.tasks.list.len(), m.compose.is_some()), (0, true));
+        assert_eq!(m.compose_note(), Some("the checkout you picked is gone: pick another"));
+    }
+
+    /// ⌥⌘N changes where's list alone: another picker's stays on the row ↑ ↓ went to.
+    #[test]
+    fn the_worktree_key_leaves_another_list_as_it_is() {
+        let mut m = two_repos();
+        m.update(Action::ComposePicker { mark: Some('@') });
+        m.update(Action::ComposeMove { delta: 1 });
+        let at = m.picker_menu().and_then(|menu| menu.selected);
+        m.update(Action::ComposeWorktree { new: None });
+        assert_eq!((at, m.picker_menu().and_then(|menu| menu.selected)), (Some(1), Some(1)));
+    }
+
+    /// Existing branch lists a repository's other branches too: one taken, ↵ makes its worktree, on it.
+    #[test]
+    fn a_branch_with_no_checkout_gets_a_worktree() {
+        let of = |name: &str, remote: Option<&str>| repos::Branch { name: name.into(), remote: remote.map(Into::into) };
+        let read = || Action::SetBranches {
+            repo: "/code/app".into(),
+            branches: vec![of("main", None), of("feat/map", None), of("ann/zoom", Some("origin")), of("-x", None)],
+        };
+        let boxed = || {
+            let mut m = in_app();
+            m.update(Action::SetRepos { repos: two_repos().repos.clone() }.sent_by(Origin::System));
+            m.update(Action::SetRepoDirs { dirs: two_repos().repo_dirs.clone() }.sent_by(Origin::System));
+            m.update(Action::OpenCompose { text: "fix it".into() });
+            // Asked once, when where's list opens.
+            let ask = Effect::ReadBranches { repo: "/code/app".into() };
+            assert!(m.update(Action::ComposePicker { mark: Some('>') }).contains(&ask));
+            assert!(!m.update(Action::ComposeWorktree { new: Some(false) }).contains(&ask));
+            m.update(read().sent_by(Origin::System));
+            m
+        };
+        let mut m = boxed();
+        let row = |name: &str, detail: &str| (name.to_string(), "branch", detail.to_string());
+        let others = [row("feat/map", "makes a worktree"), row("ann/zoom", "from origin · makes a worktree")];
+        assert_eq!((&wheres(&m).0[3..], wheres(&m).1), (&others[..], Some(1)), "not main, which is out, nor -x");
+        // A client's click takes none.
+        m.update(Action::ComposeAccept { index: 3 }.sent_by(Origin::Socket));
+        assert!(m.compose_worktree().is_some_and(|choice| !choice.there && !choice.new));
+        m.update(Action::ComposePicker { mark: Some('>') });
+        m.update(Action::ComposeAccept { index: 3 });
+        let place = m.compose_shown().into_iter().find(|s| s.mark == '>').expect("where");
+        let said = (place.label.as_str(), place.badge, place.branch.as_deref());
+        assert_eq!(said, ("app", Some(pickers::Badge::Branch), Some("feat/map")));
+        // Open again: on it, the tab still Existing branch.
+        m.update(Action::ComposePicker { mark: Some('>') });
+        assert_eq!((m.where_tab(), wheres(&m).1), (Some(pickers::PlaceTab::Checkouts), Some(3)));
+        m.update(Action::ComposePicker { mark: Some('>') });
+        let effects = m.update(Action::ComposeEnter);
+        let made = effects.iter().find_map(|e| match e {
+            Effect::AddWorktree { branch, path, fresh: true, there: true, .. } => Some((branch.clone(), path.clone())),
+            _ => None,
+        });
+        let (branch, asked) = made.expect("its worktree");
+        assert_eq!((branch.as_str(), started_in(&effects, 1)), ("feat/map", None));
+        // Git refused it: never another branch; the task keeps its choice, unstarted.
+        let failed = Action::WorktreeFailed { asked, fresh: true, taken: true, repos: m.repos.clone() };
+        assert!(!m.update(failed.sent_by(Origin::System)).iter().any(|e| matches!(e, Effect::AddWorktree { .. })));
+        let kept = m.tasks.get(1).and_then(|task| task.fresh.as_ref()).and_then(|fresh| fresh.branch.as_deref());
+        assert_eq!(kept, Some("feat/map"));
+        assert!(m.start_picks(1).iter().any(|(_, said)| said == "worktree on feat/map"));
+
+        // A `>repo` typed since, or ⌥⌘N, lets the branch go.
+        let mut m = boxed();
+        m.update(Action::ComposeAccept { index: 3 });
+        keys(&mut m, " >web ");
+        assert_eq!(m.compose_worktree().map(|c| (c.repo, c.there)), Some(("web".into(), false)));
+        let mut m = boxed();
+        m.update(Action::ComposeAccept { index: 3 });
+        m.update(Action::ComposeWorktree { new: None });
+        assert!(m.compose_worktree().is_some_and(|choice| choice.new && !choice.there));
+
+        // Checked out since: said, nothing made.
+        let mut m = boxed();
+        m.update(Action::ComposeAccept { index: 3 });
+        let mut repos = m.repos.clone();
+        repos[0].worktrees[0].branch = Some("feat/map".into());
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        m.update(Action::ComposeEnter);
+        assert_eq!((m.tasks.list.len(), m.compose_note()), (0, Some("feat/map has a checkout now: pick it again")));
+
+        // Put aside and taken back: still on the branch.
+        let mut m = boxed();
+        m.update(Action::ComposeAccept { index: 3 });
+        keys(&mut m, "x");
+        m.update(Action::ComposeAside);
+        assert!(m.compose.is_none());
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!(m.compose_worktree().map(|c| (c.branch, c.there)), Some(("feat/map".into(), true)));
+
+        // Its repository unlisted since: said, never the workspace's.
+        let mut repos = m.repos.clone();
+        repos.remove(0);
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        m.update(Action::ComposeEnter);
+        assert_eq!((m.tasks.list.len(), m.compose_note()), (0, Some("the checkout you picked is gone: pick another")));
+
+        // Its folder holds another branch, listed: the next folder, the same branch. While it is made, no second.
+        let mut m = boxed();
+        let mut repos = m.repos.clone();
+        let root = m.repo_dirs.worktrees.clone().expect("worktrees");
+        repos[0].worktrees[0].path = repos::worktree_dir(&root, "/code/app", &repos, "feat/map");
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        m.update(Action::ComposeAccept { index: 3 });
+        let effects = m.update(Action::ComposeEnter);
+        let to = |e: &Effect| match e {
+            Effect::AddWorktree { branch, path, .. } => Some((branch.clone(), path.clone())),
+            _ => None,
+        };
+        assert_eq!(effects.iter().find_map(to), Some(("feat/map".into(), format!("{root}/app/feat-map-2"))));
+        assert!(m.checked_out("/code/app", "feat/map"));
+        let again = crate::later::Fresh { repo: "/code/app".into(), seed: 1, branch: Some("feat/map".into()) };
+        assert!(m.worktree_of(&again).is_none());
+    }
+
+    /// "no repository" has no branch: no tabs; a repository again, and they are back on the same choice.
+    #[test]
+    fn no_repository_has_no_tabs() {
+        let mut m = two_repos();
+        m.update(Action::ComposeAccept { index: 2 });
+        m.update(Action::ComposePicker { mark: Some('>') });
+        assert_eq!(m.where_tab(), None);
+        m.update(Action::ComposePick { mark: '>', name: Some("web".into()) });
+        assert_eq!(m.where_tab(), Some(pickers::PlaceTab::New));
     }
 
     /// "…": the pickers with no room, each with what it says; its row opens that one's list.
@@ -31156,6 +31712,7 @@ mod tests {
             path: path.into(),
             root: "/home/.ottospace/worktrees".into(),
             fresh: false,
+            there: false,
             restore: false,
             from: None,
         };
@@ -32643,6 +33200,9 @@ mod tests {
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
                     | Action::HostClone { .. }
+                    | Action::HostVars { .. }
+                    | Action::HostVarsClose
+                    | Action::HostSignHelp { .. }
                     | Action::HostDo { .. }
                         if origin != Origin::User =>
                     {
@@ -32652,7 +33212,9 @@ mod tests {
                     | Action::HostsSaid { .. }
                     | Action::HostDone { .. }
                     | Action::HostSigned { .. }
+                    | Action::HostSignCode { .. }
                     | Action::HostCloned { .. }
+                    | Action::HostVarsSaid { .. }
                     | Action::HostOffers { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
@@ -32705,6 +33267,7 @@ mod tests {
                     | Action::ProjectLink { .. }
                     | Action::ProjectAdd { .. }
                     | Action::NoteArchived { .. }
+                    | Action::IdeaMoved { .. }
                     | Action::NoteUndo
                     | Action::ProjectMade { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
@@ -32734,6 +33297,7 @@ mod tests {
                     | Action::TalkFaces { .. }
                     | Action::TalkLane { .. } => Some(chat::DRILL_USERS),
                     Action::FillDisplay => Some(crate::fill::USERS_ALONE),
+                    Action::Zen => Some(zen::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),
                     Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
@@ -32748,7 +33312,8 @@ mod tests {
                     | Action::AskBarKey { .. }
                     | Action::AskBarAnswer { .. }
                     | Action::AskTaskAnswer { .. }
-                    | Action::AskPreFold { .. }
+                    | Action::RunFold { .. }
+                    | Action::AskBarRead { .. }
                     | Action::AskUndo { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } if origin == Origin::Socket => {
                         Some(ask_bar::SHELLS_ALONE)
@@ -32877,6 +33442,7 @@ mod tests {
                     Action::Design { .. } => Some(design::USERS_ALONE),
                     Action::DesignSaid { .. } if origin == Origin::Socket => Some(design::SHELLS_ALONE),
                     Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
+                    Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
                     Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),

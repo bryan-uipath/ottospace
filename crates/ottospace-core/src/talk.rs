@@ -127,10 +127,12 @@ fn is_letter(grapheme: &str) -> bool {
 
 /// The monograms of the tasks, in order: each `monogram`, unless an earlier cell has it;
 /// then the first letter and the first letter (not a space) where this title differs from the
-/// earlier one's, else the first letter and the cell's place.
+/// earlier one's, else the first letter and the lowest number from 2 no cell has (short: it is read in a small disc).
 pub fn monograms(titles: &[&str]) -> Vec<String> {
     // Each badge given, with the first cell that has it: a lookup, not a scan (hundreds of tasks).
     let mut given: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    // The next number of each first letter.
+    let mut next: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut out: Vec<String> = Vec::with_capacity(titles.len());
     for (at, title) in titles.iter().enumerate() {
         let mut mono = monogram(title);
@@ -143,9 +145,14 @@ pub fn monograms(titles: &[&str]) -> Vec<String> {
                 .filter(|(m, t)| t.as_ref() != Some(m))
                 .map(|(m, _)| format!("{first}{m}"))
                 .find(|candidate| !given.contains_key(candidate));
-            // Else its place, or the first number after it no cell has.
-            let numbered =
-                || (at + 1..).map(|n| format!("{first}{n}")).find(|candidate| !given.contains_key(candidate));
+            let numbered = || {
+                let next = next.entry(first.clone()).or_insert(2);
+                std::iter::repeat_with(|| {
+                    *next += 1;
+                    format!("{first}{}", *next - 1)
+                })
+                .find(|candidate| !given.contains_key(candidate))
+            };
             mono = parted.or_else(numbered).unwrap_or_default();
         }
         given.entry(mono.clone()).or_insert(at);
@@ -383,7 +390,7 @@ mod tests {
     fn monograms_that_collide_take_the_first_letter_that_differs() {
         let titles = ["fix the login", "fix the logout", "fix tests", "fix the login", "refactor"];
         // `FT` three times: the later ones take the first letter where their titles part.
-        assert_eq!(monograms(&titles), ["FT", "FO", "FE", "F4", "RE"]);
+        assert_eq!(monograms(&titles), ["FT", "FO", "FE", "F2", "RE"]);
         assert_eq!(monograms(&["été", "étage"]), ["ÉT", "ÉA"]);
         assert_eq!(monograms(&[]), Vec::<String>::new());
         // A pasted quote bar, a list's marks, a bullet, a quote's `>`: no letters of the badge.
@@ -394,8 +401,13 @@ mod tests {
             ["#\u{fe0f}\u{20e3} ship", "\u{203c}\u{fe0f} now"].map(monogram),
             ["#\u{fe0f}\u{20e3}S", "\u{203c}\u{fe0f}N"]
         );
-        // A place already taken as a badge: the next number.
-        assert_eq!(monograms(&["a3", "a", "a"]), ["A3", "A", "A4"]);
+        // A number already taken as a badge: the next.
+        assert_eq!(monograms(&["a2", "a", "a", "a"]), ["A2", "A", "A3", "A4"]);
+        // The four hundredth task's is short, too.
+        let mut many: Vec<String> = (0..400).map(|i| format!("{} {i}", char::from(b'g' + (i % 20) as u8))).collect();
+        many.extend(["fix it", "fix it"].map(String::from));
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert_eq!(monograms(&many)[400..], ["FI", "F2"]);
     }
 
     #[test]

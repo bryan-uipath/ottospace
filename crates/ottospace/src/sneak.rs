@@ -15,7 +15,7 @@ use gpui::{
     Window, canvas, div, point, prelude::*, px,
 };
 use ottospace_core::ax::{Frame, Labelled, Shortcut, Source, Target};
-use ottospace_core::hosts::Ask;
+use ottospace_core::hosts::{Ask, VarsDo};
 use ottospace_core::list::ListRow;
 use ottospace_core::marks::Field;
 use ottospace_core::model::city_card::CardStep;
@@ -452,6 +452,18 @@ impl Workspace {
                     _ => Action::HostDo { ask: Ask::Create(provider) },
                 })
             }
+            ("host-var-done", _) => Some(Action::HostVarsClose),
+            ("host-var-paste" | "host-var-import" | "host-var-remove", _) => {
+                self.model.hosts.vars.as_ref().and_then(|v| {
+                    let does = match kind {
+                        "host-var-paste" => VarsDo::Paste,
+                        "host-var-import" => VarsDo::Import,
+                        _ => VarsDo::Remove(v.names.as_ref()?.get(number? as usize)?.clone()),
+                    };
+                    Some(Action::HostVars { host: v.host.clone(), does })
+                })
+            }
+            ("host-code" | "host-page", _) => Some(Action::HostSignHelp { copy: kind == "host-code" }),
             ("host-cancel" | "host-keep" | "machine-keep", _) => Some(Action::HostAsk { ask: None }),
             ("host-ask" | "host-connect" | "host-delete" | "host-sign-in" | "host-clone" | "host-access", _) => {
                 let host = number.and_then(|at| self.model.host_rows().into_iter().nth(at as usize));
@@ -507,10 +519,6 @@ impl Workspace {
                 if let Some(section) = self.model.sidebar() {
                     self.bar_add(section, window, cx);
                 }
-                None
-            }
-            ("applets", "bring") => {
-                self.pick_applet(window, cx);
                 None
             }
             ("routines-empty", "add") => {
@@ -679,7 +687,7 @@ impl Workspace {
                 }
             }
             // Its ⋯, by the same: its menu, the keys on Archive.
-            ("projects-menu", _) => {
+            ("projects-menu" | "applet-menu", _) => {
                 let row = name.parse().ok().and_then(|at: usize| self.model.list_rows().into_iter().nth(at));
                 if let Some(row) = row {
                     self.open_row_menu(ottospace_core::row_menu::MenuOf::Row(row), true, window, cx);
@@ -759,6 +767,7 @@ impl Workspace {
                 None
             }
             ("top", "fill") => Some(Action::FillDisplay),
+            ("zen", _) => Some(Action::Zen),
             // The bug button's label: a report starts as by its click (the core refuses one not the user's).
             ("top", "bug") => {
                 self.error = self.bug_start(self.input, window, cx).err();

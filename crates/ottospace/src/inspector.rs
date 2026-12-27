@@ -129,7 +129,7 @@ impl Workspace {
     /// live window covers ottospace).
     fn inspector_outline(&self) -> Option<Frame> {
         let inspector = self.model.inspector.as_ref()?;
-        let drawn = self.model.shown_panes().contains(&inspector.pane);
+        let drawn = self.model.drawn_panes().contains(&inspector.pane);
         if !drawn || self.model.live == Some(inspector.pane) {
             return None;
         }

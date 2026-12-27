@@ -8,7 +8,7 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use ottospace_core::complete::{self, Dropdown, Row};
-use ottospace_core::model::pickers::{ATTACHED_MENU, Attached};
+use ottospace_core::model::pickers::{self, ATTACHED_MENU, Attached, PlaceTab};
 use ottospace_core::model::{Pointed, TerminalInfo};
 use ottospace_core::{Action, Origin, theme};
 
@@ -162,7 +162,7 @@ impl Workspace {
             let bounds = self.controls.bounds(&format!("tab:{}", tab.id))?;
             bounds.contains(&position).then_some((Pointed::Tab(tab.id), bounds))
         });
-        let shown = self.model.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
+        let shown = self.model.drawn_panes();
         let pane = shown.into_iter().find_map(|id| {
             let bounds = self.frames.get(&id)?.get();
             bounds.contains(&position).then_some((Pointed::Pane(id), bounds))
@@ -219,7 +219,11 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         // Who: named and coloured as Agents lists it (`worker` for the default runner).
         let agent = menu.mark == '@' && self.model.picker_menu().is_some();
-        let said = if agent { self.model.agent_label(&row.name) } else { row.name.clone() };
+        let said = match row.kind {
+            _ if agent => self.model.agent_label(&row.name),
+            pickers::BACK => format!("‹ {}", row.name),
+            _ => row.name.clone(),
+        };
         // `worker` is its name there: beside it, what it runs.
         let detail = match row.detail.strip_prefix("worker") {
             Some(rest) if said == "worker" => format!("{}{rest}", row.name),
@@ -326,6 +330,7 @@ impl Workspace {
         // projects stays in the window, and ↑ ↓ bring the rest into view.
         let most = complete::MAX_ROWS;
         let from = menu.selected.unwrap_or(0).saturating_sub(most - 1).min(menu.rows.len().saturating_sub(most));
+        let tabs = self.place_tabs(menu, cx);
         let shown = menu.rows.iter().enumerate().skip(from).take(most);
         let rows = shown.flat_map(|(i, row)| {
             let heading = self.model.picker_heading(menu, i).map(|said| {
@@ -361,8 +366,45 @@ impl Workspace {
                     .absolute()
                     .size_full(),
             )
+            .children(tabs)
             .children(rows)
             .children(note)
+    }
+
+    /// Over where's list: New branch or Existing branch, the box's choice; a click changes it, the list still open.
+    fn place_tabs(&self, menu: &Dropdown, cx: &mut Context<Self>) -> Option<Div> {
+        let on = self.model.where_tab().filter(|_| menu.mark == '>' && self.model.picker_menu().is_some())?;
+        let tabs = [(true, "icons/branch-new.svg", "New branch"), (false, "icons/repos.svg", "Existing branch")];
+        let tab = |(new, icon, said): (bool, &'static str, &'static str)| {
+            let lit = new == (on == PlaceTab::New);
+            let colour = rgb(if lit { theme::TEXT } else { theme::MUTED });
+            div()
+                .id(said)
+                .relative()
+                .h(px(ROW))
+                .px_2()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .rounded_sm()
+                .cursor_pointer()
+                .text_color(colour)
+                .when(lit, |d| d.bg(rgb(theme::SELECTED)))
+                .hover(|s| s.bg(rgb(theme::SELECTED)))
+                .child(gpui::svg().path(icon).size(px(14.)).flex_none().text_color(colour))
+                .child(said)
+                .child(self.controls.mark(if new { "place-tab:new" } else { "place-tab:existing" }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        this.dispatch(Action::ComposeWorktree { new: Some(new) }, this.input, window, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+        };
+        let key = div().ml_auto().pr_1().text_color(rgb(theme::MUTED)).opacity(0.7).child("⌥⌘N");
+        let row = div().flex().items_center().gap_1().px_1().pb_1().mb_1().text_xs();
+        Some(row.border_b_1().border_color(rgb(theme::BORDER)).children(tabs.map(tab)).child(key))
     }
 
     fn pill_text(&self, pill: &ottospace_core::model::quick::Pill, at: u64) -> String {

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
 use ottospace_core::features::Feature;
-use ottospace_core::hosts::{Ask, Gh, Host, HostId, Login, Step};
+use ottospace_core::hosts::{Ask, Gh, Host, HostId, Login, Step, VarsDo};
 use ottospace_core::runner::RunnerId;
 use ottospace_core::settings::Provider;
 use ottospace_core::tasks::TaskId;
@@ -28,6 +28,7 @@ use ottospace_link::msg::{ToMain, ToWorker, WorkerHello};
 use ottospace_link::pairing::{MainPairing, Notice, PairingWindow, Pin, PinState, Step as PairingStep, WINDOW_MS};
 use ottospace_link::reconnect::{Accept, Greeted, Greeting, Reconciled};
 use ottospace_link::{Key, Keypair, Session};
+use ottospace_worker_core::variables;
 
 use crate::{Workspace, config, now_ms};
 
@@ -1111,11 +1112,24 @@ impl Workspace {
             }
             _ => self.workers.hosts.drop_forwards(),
         }
+        // A sign-in's code, as its terminal says it, or that it failed.
+        let said = self.model.hosts.signing.as_ref().filter(|s| !s.failed).and_then(|s| {
+            let text = self.terminals.get(&s.pane)?.text(true);
+            let failed = text.lines().any(|l| l.trim_end() == ottospace_core::hosts::NOT_SIGNED_IN);
+            let asks = !failed && s.login == Login::GitHub && s.code.is_none();
+            let code = asks.then(|| ottospace_core::hosts::device_code(&text)).flatten();
+            (failed || code.is_some()).then_some((s.pane, code))
+        });
+        if let Some((pane, code)) = said {
+            self.dispatch(Action::HostSignCode { pane, code }, Origin::System, window, cx);
+            cx.notify();
+        }
         for news in self.workers.hosts.news() {
             let action = match news {
                 hosts::News::Listed(provider, by, result) => Action::HostsSaid { provider, by, result },
                 hosts::News::Signed(host, ask, claude, github) => Action::HostSigned { host, ask, claude, github },
                 hosts::News::Cloned(host, result) => Action::HostCloned { host, result },
+                hosts::News::Vars(ask, result) => Action::HostVarsSaid { ask, result: Some(result) },
                 hosts::News::Done(ask, result) => Action::HostDone { ask, result },
                 hosts::News::SetUp(host, ssh, news) => {
                     // Given up meanwhile (the flag off, its settings changed): no pin is kept.
@@ -1139,6 +1153,66 @@ impl Workspace {
             self.dispatch(action, Origin::System, window, cx);
             cx.notify();
         }
+    }
+
+    /// `Effect::HostVars`: a value goes from the clipboard or the file straight to the machine, once it reads
+    /// as `NAME=value` lines: what else was copied never leaves this Mac.
+    pub(crate) fn host_vars(&mut self, of: (HostId, u64), does: VarsDo, window: &Window, cx: &mut Context<Self>) {
+        let does = match does {
+            VarsDo::List => Ok(hosts::Vars::List),
+            VarsDo::Remove(name) => match variables::refused(&name) {
+                None => Ok(hosts::Vars::Remove(name)),
+                Some(why) => Err(why),
+            },
+            VarsDo::Paste => match self.clipboard.text(cx) {
+                Some(text) => env_text(&text),
+                None => Err("The clipboard has no text".into()),
+            },
+            VarsDo::Import => return self.host_vars_file(of, window, cx),
+        };
+        self.host_vars_go(of, does, window, cx);
+    }
+
+    fn host_vars_go(
+        &mut self,
+        (host, ask): (HostId, u64),
+        does: Result<hosts::Vars, String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let provider = self.model.workers_reach.providers.get(&host.provider).cloned();
+        match does.and_then(|does| Ok((does, provider.ok_or("Its provider is gone")?))) {
+            Ok((does, provider)) => self.workers.hosts.variables(host, ask, does, provider),
+            Err(why) => {
+                self.dispatch(Action::HostVarsSaid { ask, result: Some(Err(why)) }, Origin::System, window, cx);
+            }
+        }
+    }
+
+    /// The system's file picker. Not in a test run: nothing could answer the panel.
+    fn host_vars_file(&mut self, of: (HostId, u64), window: &Window, cx: &mut Context<Self>) {
+        let options =
+            gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Import".into()) };
+        let chosen = std::env::var_os("OTTOSPACE_E2E").is_none().then(|| cx.prompt_for_paths(options));
+        cx.spawn_in(window, async move |this, cx| {
+            let path = match chosen {
+                Some(chosen) => {
+                    chosen.await.ok().and_then(Result::ok).flatten().and_then(|paths| paths.into_iter().next())
+                }
+                None => None,
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Closed, or the machine changed, while the panel was up: nothing is sent.
+                let path = path.filter(|_| this.model.hosts.vars.as_ref().is_some_and(|v| v.ask == of.1));
+                match path {
+                    Some(path) => this.host_vars_go(of, env_file(&path), window, cx),
+                    None => {
+                        this.dispatch(Action::HostVarsSaid { ask: of.1, result: None }, Origin::System, window, cx);
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     /// A machine's worker pinned here, as it pinned this Mac over SSH: a name of its own, or, set up
@@ -1205,12 +1279,14 @@ impl Workspace {
         vars: &[(&str, String)],
     ) -> std::io::Result<crate::Terminal> {
         // The program's folder first on the login shell's `PATH`; each word a parameter.
-        const RUN: &str = r#"export PATH="$1:$PATH"; shift; "$@" || { echo; echo "Not signed in. Press return to close."; read -r _; }"#;
+        const RUN: &str = r#"export PATH="$1:$PATH"; no="$2"; shift 2; "$@" || { echo; echo "$no"; read -r _; }"#;
         let provider = self.model.workers_reach.providers.get(&host.provider);
         let argv =
             provider.ok_or_else(|| "its provider is gone".to_string()).and_then(|p| hosts::sign_in(p, host, login));
         let failed = |why: String| ["/bin", "/bin/sh", "-c", r#"echo "$0"; exit 1"#, &why].map(String::from).to_vec();
-        crate::Terminal::run(RUN, argv.unwrap_or_else(failed), vars, None)
+        let mut argv = argv.unwrap_or_else(failed);
+        argv.insert(1, ottospace_core::hosts::NOT_SIGNED_IN.into());
+        crate::Terminal::run(RUN, argv, vars, None)
     }
 
     /// `Effect::WorkerForget`: revoked now if connected, else at its next connection.
@@ -1417,12 +1493,34 @@ impl Workspace {
                 Ask::Remove(_) => "remove",
             }),
             "deleting": h.deleting.is_some(),
+            // Whether its code is known, never the code.
+            "signing": h.signing.as_ref().map(|s| s.code.is_some()),
             "connecting": h.connecting.as_ref().map(|(_, stage)| stage.words()),
             "cloning": h.cloning.as_ref().and_then(|id| self.model.host_known(id)).map(|a| a.name),
             "failed": h.failed.as_ref().map(|(_, why)| why),
+            // Names alone: no value is ever here.
+            "vars": h.vars.as_ref().map(|v| serde_json::json!({ "names": v.names, "busy": v.busy, "why": v.why })),
             "unclonable": h.unclonable.as_ref().map(|(_, why)| why),
         })
     }
+}
+
+/// What `text` sets, if it is `NAME=value` lines: no comment or replaced value leaves this Mac. Why not never
+/// quotes it.
+fn env_text(text: &str) -> Result<hosts::Vars, String> {
+    match variables::parse(text) {
+        _ if text.len() > variables::TEXT_MOST => Err("Not set: it is too long".into()),
+        Ok(found) if found.is_empty() => Err("No NAME=value line in it".into()),
+        Ok(found) => Ok(hosts::Vars::Set(found)),
+        Err(why) => Err(format!("Not set: {why}")),
+    }
+}
+
+/// A `.env` file's, a link to one followed.
+fn env_file(path: &std::path::Path) -> Result<hosts::Vars, String> {
+    let read = |path: std::path::PathBuf| crate::collect::read_plain(&path, variables::TEXT_MOST as u64);
+    let bytes = path.canonicalize().ok().and_then(read).ok_or("Not set: the file is too large, or cannot be read")?;
+    env_text(&String::from_utf8(bytes).map_err(|_| "Not set: the file is not text")?)
 }
 
 /// Where a machine's forward leads.
@@ -1467,6 +1565,27 @@ fn pair_failure(e: ottospace_link::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_is_set_is_sent_of_a_text_or_a_linked_file() {
+        let set = |of| match of {
+            Ok(hosts::Vars::Set(all)) => variables::write(&all),
+            Err(why) => why,
+            Ok(_) => unreachable!(),
+        };
+        assert_eq!(set(env_text("# TOKEN=old\nA=1\nA=2")), "A=\"2\"\n");
+        assert_eq!(set(env_text("# none")), "No NAME=value line in it");
+        assert!(set(env_text(&"#".repeat(variables::TEXT_MOST + 1))).ends_with("too long"));
+        let dir = std::env::temp_dir().join(format!("ottospace-env-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, link) = (dir.join("app.env"), dir.join(".env"));
+        std::fs::write(&file, "B=3\n").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        let found = (set(env_file(&link)), set(env_file(&dir)));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(found.0, "B=\"3\"\n");
+        assert!(found.1.contains("cannot be read"), "a folder");
+    }
 
     #[test]
     fn the_key_is_loaded_once_and_a_refusal_waits_for_the_user_or_the_retry() {
