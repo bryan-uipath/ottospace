@@ -26,6 +26,10 @@ const PAUSE: usize = RATE * 6 / 10;
 const LONGEST: usize = RATE * 20;
 /// Below this level (RMS) a stretch is silence: under the meter's `SOUND`, so quiet speech still counts.
 const SILENCE: f32 = 0.006;
+/// Speech fainter than `SILENCE` (a word said low, far from the mic): over this level, and this many
+/// times its quietest 20 ms, which steady noise is not. Parakeet still hears it.
+const FAINT: f32 = 0.0015;
+const OVER_NOISE: f32 = 3.;
 
 type Sink = Box<dyn Fn(Heard) + Send + Sync>;
 
@@ -54,6 +58,7 @@ impl Recogniser {
         let language = model.english().then_some("en");
         Self::with(
             || context(model),
+            false,
             rate,
             on,
             move |context| {
@@ -64,9 +69,10 @@ impl Recogniser {
     }
 
     /// A recogniser of what `load` loads (waited on here), decoding with what `decoder` makes of
-    /// it on the worker's thread.
+    /// it on the worker's thread. `faint`: it hears faint speech and makes up no words for silence.
     pub(crate) fn with<T: Send + 'static>(
         load: impl FnOnce() -> Result<T, String>,
+        faint: bool,
         rate: f64,
         on: impl Fn(Heard) + Send + Sync + 'static,
         decoder: impl FnOnce(T) -> Result<Decode, String> + Send + 'static,
@@ -85,7 +91,7 @@ impl Recogniser {
             }
         };
         let shared: Shared = Arc::default();
-        let worker = Worker { shared: shared.clone(), rate, on: Box::new(on) };
+        let worker = Worker { shared: shared.clone(), rate, faint, on: Box::new(on) };
         let spawned = std::thread::Builder::new().name("whisper".into()).spawn(move || {
             worker.run(decoder(loaded));
             WORKERS.fetch_sub(1, Ordering::SeqCst);
@@ -176,6 +182,7 @@ fn context(model: Model) -> Result<Arc<WhisperContext>, String> {
 struct Worker {
     shared: Shared,
     rate: f64,
+    faint: bool,
     on: Sink,
 }
 
@@ -214,14 +221,15 @@ impl Worker {
                 return;
             }
             line.extend(resampler.take(&raw));
-            let step = if !loud(&line) {
+            let level = speech_level(&line, self.faint);
+            let step = if level.is_none() {
                 // Silence alone: Whisper makes up words for it. Kept, a pause's worth, for the next word.
                 let gone = line.len().saturating_sub(PAUSE);
                 line.drain(..gone);
                 line_at += gone;
                 decoded = line.len();
                 Ok(())
-            } else if let Some(cut) = pause_end(&line).filter(|_| !ended) {
+            } else if let Some(cut) = pause_end(&line, level.unwrap_or(SILENCE)).filter(|_| !ended) {
                 // A pause between the decodes ends its line there; the rest waits.
                 self.finals(&mut decode, &line[..cut], line_at, false, &mut guessed).map(|_| {
                     line.drain(..cut);
@@ -290,11 +298,11 @@ impl Worker {
     }
 }
 
-/// Where the first pause after speech ends: a run of `PAUSE` silence after a loud 100 ms.
-fn pause_end(sound: &[f32]) -> Option<usize> {
+/// Where the first pause after speech ends: a run of `PAUSE` under `level` after a louder 100 ms.
+fn pause_end(sound: &[f32], level: f32) -> Option<usize> {
     let (mut spoke, mut quiet) = (false, 0);
     for (n, chunk) in sound.chunks(RATE / 10).enumerate() {
-        if listen_meter::rms(chunk) >= SILENCE {
+        if listen_meter::rms(chunk) >= level {
             (spoke, quiet) = (true, 0);
         } else if spoke {
             quiet += chunk.len();
@@ -358,6 +366,19 @@ fn said(text: &str) -> Option<String> {
 /// Some stretch of 100 ms is louder than `SILENCE`.
 fn loud(sound: &[f32]) -> bool {
     sound.chunks(RATE / 10).any(|chunk| listen_meter::rms(chunk) >= SILENCE)
+}
+
+/// The level under which `sound` pauses; none: no speech in it. Fainter than `SILENCE`, only with
+/// `hears_faint` and standing out of its quietest 20 ms (short: a word filling the whole hold has one
+/// between its sounds). All zeros is no sound yet, not a quiet room.
+fn speech_level(sound: &[f32], hears_faint: bool) -> Option<f32> {
+    if loud(sound) {
+        return Some(SILENCE);
+    }
+    let loudest = sound.chunks_exact(RATE / 10).map(listen_meter::rms).fold(0., f32::max);
+    let quietest =
+        sound.chunks_exact(RATE / 50).map(listen_meter::rms).filter(|level| *level > 1e-5).fold(f32::MAX, f32::min);
+    (hears_faint && loudest >= FAINT && loudest >= quietest * OVER_NOISE).then_some(loudest / OVER_NOISE)
 }
 
 fn samples_ms(samples: usize) -> u64 {
@@ -451,6 +472,24 @@ pub(crate) mod tests {
         assert!(loud(&sound));
     }
 
+    #[test]
+    fn a_word_said_low_is_speech_and_steady_noise_is_not() {
+        let tone = |level: f32, ms: usize| vec![level; RATE * ms / 1_000];
+        // The room, a word at 0.004, a pause, the room: speech, and its pause ends the line.
+        let word = [tone(0.0005, 300), tone(0.004, 500), tone(0.0005, 700)].concat();
+        let level = speech_level(&word, true).expect("speech");
+        assert_eq!(pause_end(&word, level), Some(RATE * 14 / 10));
+        assert_eq!(speech_level(&word, false), None, "a transcript's, as before");
+        // The word fills the hold: 30 ms between its sounds is enough.
+        let filled = [tone(0.004, 210), tone(0.001, 30), tone(0.003, 200)].concat();
+        assert!(speech_level(&filled, true).is_some());
+        // Steady noise, also after a stretch of zeros (a mic warming up), and nothing at all.
+        let warming = [tone(0., 100), tone(0.004, 900)].concat();
+        for none in [tone(0.004, 1_000), warming, tone(0., 1_000), vec![]] {
+            assert_eq!(speech_level(&none, true), None);
+        }
+    }
+
     /// Whisper hears a sentence `say` speaks at 48 kHz, fed in 10 ms buffers as they would come:
     /// volatile lines first, then finals. Run by hand: it
     /// downloads base.en (148 MB) into `OTTOSPACE_HOME/models`, which it needs, and never `~/.ottospace`.
@@ -473,18 +512,8 @@ pub(crate) mod tests {
         let home = std::env::var_os("OTTOSPACE_HOME").filter(|home| !home.is_empty());
         let home = home.expect("OTTOSPACE_HOME: a folder of the test's own, where the model goes");
         model_files::download(&model()).expect("the model");
-        let wav = PathBuf::from(home).join(format!("said-{}.wav", std::process::id()));
         let said = "The quick brown fox jumps over the lazy dog. Then it takes a long nap in the sun.";
-        let spoke = std::process::Command::new("/usr/bin/say")
-            .args(["--data-format=LEF32@48000", "-o"])
-            .arg(&wav)
-            .arg(said)
-            .status();
-        assert!(spoke.is_ok_and(|status| status.success()));
-        let bytes = std::fs::read(&wav).expect("the wav");
-        let data = bytes.windows(4).position(|w| w == b"data").expect("a data chunk") + 8;
-        let samples: Vec<f32> =
-            bytes[data..].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        let samples = spoken(&PathBuf::from(home), "Samantha", said);
         let (send, heard) = std::sync::mpsc::channel();
         let ear = make(48_000., Box::new(move |line| drop(send.send((Instant::now(), line))))).expect("a recogniser");
         let began = std::time::Instant::now();
@@ -515,9 +544,21 @@ pub(crate) mod tests {
             }
         }
         let text = finals.join(" ").to_lowercase();
-        let _ = std::fs::remove_file(&wav);
         assert!(text.contains("quick brown fox") && text.contains("nap"), "{text}");
         assert!(volatile > 0, "no volatile line came before the first final");
+    }
+
+    /// `said` as macOS's `say` speaks it in `voice`, 48 kHz mono.
+    pub(crate) fn spoken(home: &std::path::Path, voice: &str, said: &str) -> Vec<f32> {
+        // Its own: two tests speak at once.
+        let wav = home.join(format!("said-{}-{:?}.wav", std::process::id(), std::thread::current().id()));
+        let mut say = std::process::Command::new("/usr/bin/say");
+        let spoke = say.args(["-v", voice, "--data-format=LEF32@48000", "-o"]).arg(&wav).arg(said).status();
+        assert!(spoke.is_ok_and(|status| status.success()));
+        let bytes = std::fs::read(&wav).expect("the wav");
+        let _ = std::fs::remove_file(&wav);
+        let data = bytes.windows(4).position(|w| w == b"data").expect("a data chunk") + 8;
+        bytes[data..].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect()
     }
 
     #[test]
@@ -530,10 +571,10 @@ pub(crate) mod tests {
         let mut sound = of(&[&speech; 11]);
         sound.extend(of(&[&quiet; 7]));
         sound.extend(of(&[&speech; 3]));
-        assert_eq!(pause_end(&sound), Some(tenth * 17));
+        assert_eq!(pause_end(&sound, SILENCE), Some(tenth * 17));
         // Silence before any word, or a pause too short, is none.
         let short = of(&[&quiet, &quiet, &quiet, &quiet, &quiet, &quiet, &quiet, &speech, &quiet, &speech]);
-        assert_eq!(pause_end(&short), None);
+        assert_eq!(pause_end(&short, SILENCE), None);
     }
 
     #[test]

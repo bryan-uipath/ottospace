@@ -145,7 +145,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌃⌥⌘Space | Capture, from any app: the pane in use (a hosted app you are in, else the focused pane) is frozen as a picture to draw on, and becomes a pill of the new-task box, which opens if it was closed. A live app is parked first; "↩ back to …" in the status bar returns to it, once the box is closed. On the picture: drag circles, ⇧-drag draws a box, ⌥-drag a freehand line, a click places a note to type (↵ keeps it). ⌘Z and ⇧⌘Z go over the steps; a click on a shape's line selects it and ⌫ removes it. ↵ goes to the box with what was drawn, Esc without it; a click on another pane captures that one too. In the box ↵ adds the task and starts its agent, ⌘⇧↵ adds it for later; Esc cancels, after a question if anything was captured (Esc again discards, ↵ keeps it). See [Capture](#capture) |
 | ⌘⌃V | The robot's menu on the focused app, web or terminal pane (Off, See, See and act): what every task may do there (a terminal's: its workspace's tasks). ↓ ↑ move, ↵ takes, any other key closes. Also Agent Mode… and Agent Mode: Off / See / See and Act (the palette). Only yours: a client's key, click or label sets nothing |
 | ⌘⌃T | Stop the transcript that is on, from any pane; else start one of the focused app pane. With focus on no such pane, the status bar says "focus an app pane to transcribe it". Also Start or Stop Transcribing (View, the palette). The app's audio is heard by ScreenCaptureKit (Screen Recording covers it) and transcribed by Apple's on-device recogniser: nothing leaves the Mac. The first start may ask the system for its speech model ("Downloading speech model…"). Below macOS 26 it says "transcripts need macOS 26". While one is on: the header of the pane heard (for an app picked, of each pane of its windows) shows a red dot (a click shows the transcript in the drawer) and ■ (Stop); a red dot on its workspace in the top row and on its tab, selected or not (a click brings the pane back); the drawer's rail has the transcript's red dot; the drawer's transcript header says "Transcribing <app>" with the time, the level, ⏸ (Pause) and ■ (Stop), each saying on hover what it does (paused: "Paused" where the level was, ▶ (Resume) in ⏸'s place; the name, then the level's words and bars, give way in a narrow drawer, the time never); → or ⌘⇧R collapses the drawer into its rail, and it records on. Pause or Resume Transcribing is also in the palette and the View menu, and the menu bar's red dot has Stop, Pause or Resume, and Show. Only yours: a socket client's ⌘⌃T, click or label starts and stops nothing |
-| Right ⌥ | Dictation: hold it and talk; your words go into the new-task box, a reply or a terminal, heard on this Mac |
+| Right ⌥ | Dictation: hold it and talk; your words go into the new-task box, a reply or a terminal, heard on this Mac. At a shell prompt a plain command ("ls", "git status") is typed; anything else is offered as a command. Nothing runs until your ↵ |
 | Mark Pane / Mark Tab | Mark the focused pane / the tab on show (Mark Pane in the Pane menu, Mark Tab in the View menu, both in the palette); on one that is marked, take the mark off (the Marks section offers it back for six seconds, and marking it again within them puts the same mark back). The mark is named for the app, the terminal's directory or the tab's title. It records what to open, not a window or a process: a terminal's directory as it is then, an app's bundle id, name and window title, a tab's title, task and split tree. A marked pane or tab shows ◆ and its letter |
 | ⌘' then a letter | Go to the mark with that letter. The status bar shows `GO TO` while it waits; Esc, or a letter of no mark, ends the wait and nothing else happens. If the mark's pane or tab is open, its tab comes forward and the pane takes focus (an app pane is focused, not entered). Else it is opened: a terminal in the recorded directory, the app's window in a pane (the one with the recorded title, else its only window, else its main one; an app that is not running is started), or the tab with its splits. A tab opens with what can be opened: a pane whose directory is gone or whose window could not be hosted is empty and says why, and going to the tab again tries it again |
 | ⌘⌥1 … ⌘⌥9 | Go to one of the first nine marks, in the order of the Marks section |
@@ -1391,6 +1391,9 @@ else the first pane there showing a file or page. An agent's several summaries s
 - Keys, in a diff, drawn markdown or with vim's: `j`/`k` or ↓/↑ a line, ⌃D/⌃U half a page, Space (not in a Review's diff) or ⌃F/⌃B a page, `gg`/`G` the top and
   the end. A count before a move repeats it (`10j`) or names a line (`3G`, `3gg`); the status bar
   shows it while typed, Esc takes it back, another key drops it.
+- A diff has a caret too, at its first change to start with: vim's motions, `/`, `*`, `f`, marks, `v` and `y` (with
+  `editor.vim` off as well), a click, a drag, ⌘C. Its rows are only read: no key changes one. A diff's own keys come first
+  (`]c`, `za`, `gb`, `c`); folded lines are one to `j`, and open when a search or a jump goes in.
 - At lines: `src/main.rs:12` or `src/main.rs:12-14` ⌘-clicked in a terminal, or `open_file` with
   `line` and `last`, opens the file with those lines marked (a tint and a bar at the left), a few
   lines below the top. Past the end: the last line. A viewer of the file in the tab moves there
@@ -1523,8 +1526,8 @@ says so.
   lists; at most 10,000 rows. D on an unchanged file is a letter. ↵ on it
   shows the file again. The state has the rows and changes, never a line.
 - **Diff comments** in a diff (in a file typed into: the gutter's bubble, or `gm` with vim's keys):
-  **V** selects the top line, moves (`j`, `5k`, `G`, ⌃D) extend it, Esc ends it. **c** writes a
-  comment on it (with none selected: on the change `]c` went to) in a field under its rows (↵ keeps it, no words deletes it; on a comment,
+  **V** selects the caret's line, moves (`j`, `5k`, `}`, `/`) extend it, Esc ends it. **c** writes a
+  comment on it, or on the lines of the text `v` or a drag picked (with none: on the change `]c` went to, else the caret's line) in a field under its rows (↵ keeps it, no words deletes it; on a comment,
   it writes that one again, or answers it once sent); kept, it shows in an inset: the document opens under its rows (on a spring; at once under Reduce Motion), a bracket in the gutter beside them, and moves pass over it. `]n` / `[n` select the next
   and previous comment, `dc` closes the selected one, `o` moves its other end. Each is its workspace's, back after a restart ([Restoring the layout](#restoring-the-layout)).
   One just kept, gone to, or clicked, is a thread in focus: **r** or its box answers it (**⇧↵** a new line, **⌃G** types it in the [editor](#file-viewer), in a bigger box; ⌃G or ⌘S puts it back, where ↵ keeps it; left meanwhile, its words go to the clipboard), **⇥** says who sees it
@@ -1840,6 +1843,7 @@ click between two cards goes to the app.
 | `refused` | warning | the sender: why its step did nothing | no: the reply's `notice` |
 | `told` | information | the sender: what its step did | no |
 | `unsaved` | error | the app: a task, mark, workspace or layout not saved | yes |
+| `unstarted` | error | the app: tasks that did not start at their time, and why, all on one card until dismissed | yes |
 | `settings_problem`, `settings_restart` | error, information | the app: `settings.json` | yes |
 | `start` | error | the app: found at start | yes |
 | `keys` | warning | the app: a global key not registered | yes |
@@ -2168,7 +2172,10 @@ Esc starts nothing: the project stays. An open page stays open and still saves i
 few seconds, not once the project has a task. Yours alone.
 
 A task's agent is told where its project's note is, never the note's text; it reads the note when it
-needs it, and asks `workspace` for the project's links and other open tasks. A task with no repository or folder works in
+needs it, and asks `workspace` for the project's links and other open tasks. A project's + starts the task in the
+first of its `links` that is a repository or worktree in Repos, unless a line kept in the box says where or names
+another project. For a worktree that is a new worktree of its repository, unless you choose the linked one in the box.
+A task with no repository or folder works in
 its project's folder (a lone `.md`: the top of the notes), which the box says as `its notes folder`: its agent may
 change those notes, under its usual permissions.
 
@@ -2432,6 +2439,7 @@ tells it, if connected).
 | `check` | optional: fails, asking nothing, while you are signed out. Run before each link this Mac starts by itself, so no browser opens uninvited |
 | `ssh` | runs `{command}` on `{id}`; `{options}` are OpenSSH's (`-o`, `-R`), so it must pass them on |
 | `create` | optional: makes one and ends once it is made (40 minutes at most), asking nothing; its size and system are arguments here |
+| `desktop` | optional: where a machine serves its desktop as a web page (noVNC, say), on its own loopback: `{"port": 6080, "path": "/vnc.html?autoconnect=1&path={base}websockify"}`; `{base}` is where ottospace serves it from, for a page that must be told |
 | `delete` | optional: deletes `{id}` for good and ends once it is gone (10 minutes at most), asking nothing: ottospace has asked |
 
 Each is a program and its arguments, run by no shell; a program with no `/` is looked for on `PATH`, in Homebrew's
@@ -2469,6 +2477,13 @@ A question an agent has is still asked. A task there needs no repository: `%atla
 machine's home folder, `%atlas fix it >app` in `app`. Only you turn it on, here or there (`ottospace-worker access full`),
 never an agent; **Ask before acts…** turns it back, and stops the tasks running there. An agent there can read all that machine holds, the worker's own key too, so
 keep nothing on it that agents may not have. A worker an older ottospace installed: Set up again… first.
+
+**Open desktop**, in the menu (⋯) of a machine set up and connected whose provider has `desktop`: its screen in a
+pane, to click and type in, over SSH. The pane says so while it connects, and tries again by itself. The page
+reaches that machine alone, at an address of this Mac's nothing else can guess; only you open it, and ottospace
+gives no agent on this Mac a way to see it or act in it. (A program that runs as you, a full-access agent's too, can
+run your provider's SSH itself.) The machine's own agents can use the same screen. Keys ottospace binds (⌘) stay its
+own; the desktop's own page has its clipboard.
 
 **Variables** every task on a machine gets in its environment (a feed's token, a tool's sign-in): **Variables…**, in the
 menu (⋯) of a machine set up and connected, lists their names. Paste (what you copied) and Import .env… take `NAME=value` lines and send
@@ -3084,7 +3099,7 @@ first brainstorm:
 
 [transcripts.md](ai/transcripts.md): an app's audio transcribed on the Mac, live, started and stopped by the user alone. Slice 1 is in: the model, ⌘⌃T, the indicator and the drawer's lines, fed only by a test fixture. Then the file in `transcripts_dir`, heard lines handed over on a fixed tick, and the level meter with its label (Hearing speech, Listening, No sound for 30 s), drawn only. Then the app's real audio (ScreenCaptureKit) and Apple's on-device recogniser, the model's download, the menu bar's dot and the start reminder.
 
-[dictation.md](ai/dictation.md): hold Right Option to dictate into the new-task box, a reply or a terminal, on-device; at a shell prompt the words become a command card you approve (with translation turned on). Built.
+[dictation.md](ai/dictation.md): hold Right Option to dictate into the new-task box, a reply or a terminal, on-device; at a shell prompt a plain command is typed and other words become a command card you approve (with translation turned on). Built.
 
 [slots.md](ai/slots.md): slots, panes that wait for a window (one window selector for slots, `windows` rules and transcripts' `meeting`), offer it, and empty when it closes. In: the selector (`windows` rules take `identifier`) and the model (its states, who may, the record in `layout.json`) and slice 3 on screen: ⋯ and its dialog, a slot's pane, new windows a slot selects. Next: the Zoom measurements, Launch and Close the pane.
 

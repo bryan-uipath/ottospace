@@ -48,7 +48,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
 - A machine provider in a test run is a stand-in its `settings.json` names by a full path (`workers.providers`):
   one named by a word alone is never found, so none is the user's. `OTTOSPACE_WORKER_LINUX` stands for the Linux
   worker it installs, read only under `OTTOSPACE_E2E`. The state's `machines.hosts` (`providers`: each `name`, its
-  `list` (each `name`, `ready`, its `worker`, `signed_in`: Claude there, `github`: its `gh`, each null not known; no `gh`: null), `reading`, `making`, `unmade`, `why`; `asked`: `connect`, `create`, `delete`, `access` or `remove`; `connecting`, `cloning`, `deleting`, `signing` (whether the open sign-in's code is known, never the code), `vars` (the variables open: `names`, never a value, `busy`, `why`), `failed`, `unclonable`: the clones that failed) is null outside a
+  `list` (each `name`, `ready`, its `worker`, `signed_in`: Claude there, `github`: its `gh`, each null not known; no `gh`: null), `reading`, `making`, `unmade`, `why`; `asked`: `connect`, `create`, `delete`, `access` or `remove`; `connecting`, `cloning`, `deleting`, `signing` (whether the open sign-in's code is known, never the code), `vars` (the variables open: `names`, never a value, `busy`, `why`), `desktops` (each desktop's pane: `up`, or why not; never its address), `failed`, `unclonable`: the clones that failed) is null outside a
   test run: a machine's name is the user's data. No provider's name or commands are in the code: they are settings.
 - `OTTOSPACE_HEADS_HOLD` (a file's path) is a slow disk under the Repos section's read of the `HEAD` logs:
   a read ends only once that file is gone. Read only under `OTTOSPACE_E2E`.
@@ -92,7 +92,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   Design (`applets/design.rs`): run in the draft's folder, it reads a change a line on its stdin, edits `index.html` and
   prints a `tool_result` line an edit and a `result` line at its end (`scripts/shots/apps/bin/builder`). A test run
   that names none changes nothing: never the user's `claude`. The state's `apps_bar.design.rects` (null outside a
-  test run) are where its bar's controls are drawn, as sneak mode waits while its line has the keyboard.
+  test run) are where its bar's controls are drawn, as sneak mode waits while its line has the keyboard,
+  and `loads` (null too) how many versions its panes were given.
 - `OTTOSPACE_SAY=<program>` (read only under `OTTOSPACE_E2E`) stands for the router of a remote
   device's `POST say`: given the fenced words, context and candidates on its stdin
   (`Model::remote_say_input`), it prints one decision's line of JSON. A test run that names none

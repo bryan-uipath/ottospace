@@ -1149,6 +1149,23 @@ pub struct Provider {
     /// Deletes `{id}` for good, and ends once it is gone. Asks nothing: the user has confirmed.
     #[serde(default)]
     pub delete: Option<Vec<String>>,
+    /// Where a machine serves its desktop as a web page. None: its menu has no Desktop.
+    #[serde(default)]
+    pub desktop: Option<Desktop>,
+}
+
+/// A desktop's page (noVNC, say) on a machine's own loopback: `{"port": 6080, "path": "/vnc.html"}`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Desktop {
+    pub port: u16,
+    /// `{base}`: where it is served from on this Mac, for a page that must be told (`path={base}websockify`).
+    #[serde(default = "root")]
+    pub path: String,
+}
+
+fn root() -> String {
+    "/".into()
 }
 
 fn running() -> String {
@@ -1176,6 +1193,11 @@ impl Default for Fields {
 impl Provider {
     pub fn title<'a>(&'a self, key: &'a str) -> &'a str {
         self.name.as_deref().unwrap_or(key)
+    }
+
+    /// Whether both reach a machine by the same commands.
+    pub fn reaches_as(&self, other: &Provider) -> bool {
+        (&self.check, &self.ssh) == (&other.check, &other.ssh)
     }
 
     /// `ssh` for the machine `id`: `options` and `command` in their places.
@@ -1213,6 +1235,10 @@ impl Provider {
         }
         if self.delete.as_ref().is_some_and(|argv| !argv.iter().any(|word| word.contains("{id}"))) {
             return Some(format!("{key}.delete needs {{id}}: which one"));
+        }
+        let odd = |c: char| !c.is_ascii_graphic();
+        if self.desktop.as_ref().is_some_and(|d| d.port == 0 || !d.path.starts_with('/') || d.path.contains(odd)) {
+            return Some(format!("{key}.desktop is a port and a path: {{\"port\": 6080, \"path\": \"/vnc.html\"}}"));
         }
         let once = |mark: &str| self.ssh.iter().filter(|word| *word == mark).count() == 1;
         let id = self.ssh.iter().any(|word| word.contains("{id}"));
@@ -2319,6 +2345,9 @@ mod tests {
         assert!(wrong(r#"{"list": ["x"], "ssh": ["{id}", "{options}", "{command}"]}"#).contains("lab.ssh"));
         assert!(wrong(&format!(r#"{{"list": ["x"], "resize": ["x"], {ssh}}}"#)).contains("resize"));
         assert!(wrong(&format!(r#"{{"list": ["x"], "create": [], {ssh}}}"#)).contains("lab.create"));
+        for desktop in [r#"{"port": 0}"#, r#"{"port": 1, "path": "vnc"}"#, r#"{"port": 1, "path": "/a b"}"#] {
+            assert!(wrong(&format!(r#"{{"list": ["x"], "desktop": {desktop}, {ssh}}}"#)).contains("lab.desktop"));
+        }
         assert!(wrong(&format!(r#"{{"list": ["x"], "delete": ["vms", "delete"], {ssh}}}"#)).contains("{id}"));
         // A command may name a secret: a client gets none, right or wrong.
         for list in [r#"["vms", "s3cret"]"#, r#"{"s3cret": 1}"#] {

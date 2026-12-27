@@ -5206,6 +5206,7 @@ impl Action {
             // Not a wait's end: one taken before the flag went off still has its way out.
             Action::ProgramEdit { wait: program_edit::Step::Ask { .. } } => Some(Feature::TerminalEditor),
             Action::ProgramEdit { .. } => None,
+            Action::PageOpen { page: web::Page::Desktop { .. } } => Some(Feature::Workers),
             Action::PageOpen { page: web::Page::App { .. } }
             | Action::Design { .. }
             | Action::AppletNew
@@ -7084,6 +7085,7 @@ pub mod call_box;
 pub mod crumbs;
 mod cursors;
 pub mod desktop;
+mod diff_caret;
 pub mod displays;
 pub mod drafts;
 mod evidence;
@@ -8934,6 +8936,7 @@ impl Model {
                 Some(crate::projects::USERS_ALONE)
             }
             Action::PageOpen { page: web::Page::App { .. } } => Some(crate::applets::USERS_ALONE),
+            Action::PageOpen { page: web::Page::Desktop { .. } } => Some(crate::hosts::USERS_DESKTOP),
             // A run starts an agent: the user's alone, as is arming one to fire by itself. ↵ on a row opens its run.
             Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
@@ -9932,6 +9935,7 @@ impl Model {
             }
             match kind {
                 crate::notice::Kind::Editor => self.editor_note = None,
+                crate::notice::Kind::Unstarted => self.unstarted_dismiss(text),
                 crate::notice::Kind::Undo => {
                     self.workbooks.dismiss(text);
                     self.done_dismiss(text);
@@ -10048,7 +10052,12 @@ impl Model {
         self.settle_goto();
         self.settle_theme(&mut effects);
         self.settle_overlays(overlays, &mut effects);
+        let zenned = zen.is_some();
         self.settle_zen(zen, origin, &mut effects);
+        // Zen took its tab back from another's focus: the place on show is seen now, not at the next step (seed 257).
+        if zenned {
+            self.settle_place_box(origin, placed, &mut effects);
+        }
         // After the overlays: closing one gives the chat back the keyboard, which hides the transcript (seed 1559).
         self.settle_listen();
         self.settle_program_edits(origin, &mut effects);
@@ -10834,6 +10843,9 @@ impl Model {
                     self.city_due.retain(|(id, given)| *given || !unstarted.contains(id));
                     for making in self.making.iter().filter(|m| fresh && m.asked == asked).cloned().collect::<Vec<_>>()
                     {
+                        self.later_unmade(&asked, making.task, making.why.as_deref());
+                        // Its time is over: the next start is the person's.
+                        self.later.fired.retain(|fired| fired.task != making.task);
                         self.call_refused(making.task, making.why.as_deref().unwrap_or("git refused it"));
                     }
                     self.making.retain(|making| !fresh || making.asked != asked);
@@ -14065,11 +14077,22 @@ impl Model {
         self.effort_at(task, task.effort.as_deref())
     }
 
+    /// The name `task`'s agent starts by: its tag, else its persona, else the default.
+    fn starts_as<'a>(&'a self, task: &'a Task) -> &'a str {
+        task.agent.as_deref().or(task.persona.as_deref()).unwrap_or(self.default_agent())
+    }
+
+    /// `task`'s own pick (`picked`), else its persona's effort.
+    fn effort_asked(&self, task: &Task, picked: Option<&str>) -> Option<String> {
+        let persona = || self.agent(task.persona.as_deref()?).effort;
+        picked.map(String::from).or_else(persona)
+    }
+
     /// As `task_effort`, with `picked` for its own pick.
     pub(crate) fn effort_at(&self, task: &Task, picked: Option<&str>) -> (Option<RunnerId>, Option<String>) {
-        let name = task.agent.as_deref().or(task.persona.as_deref()).unwrap_or(self.default_agent());
-        let persona = task.persona.as_deref().and_then(|persona| self.agent(persona).effort);
-        let picked = picked.or(persona.as_deref());
+        let name = self.starts_as(task);
+        let picked = self.effort_asked(task, picked);
+        let picked = picked.as_deref();
         let (default, effort) = (self.default_agent(), self.default_effort.as_deref());
         let level = agents::effort(name, picked, default, effort, &self.models, &self.saved_agents);
         (self.agent(name).runner, level)

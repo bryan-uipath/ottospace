@@ -140,7 +140,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(listen|listen_file|listen_live|listen_meter|speech_helper|transcribe|transcript)(\.rs|/)   transcript|hears|lost_stream|speaks|heard
 /src/model/call_rows\.rs                                                    a_pane_a_call_opened|a_task_a_call_filed
 ^crates/ottospace-core/src/transcript\.rs$                                   conversation|tool_rows|its_group|closed_group
-/src/(.*/)?(dictation|dictate|dictate_live|dictate_card|mic|right_option|spoken|translate)\.rs   dictat
+/src/(.*/)?(dictation|dictate|dictate_live|dictate_card|mic|right_option|spoken|translate)\.rs   dictat|command_card
 /src/(.*/)?ask_(panel|bar)\.rs                                               ask_sends_words|says_anything|ask_steps|an_ask_closed
 /src/remote/say\.rs                                                          ask_sends_words|ask_steps
 /src/(.*/)?(ear|whisper|speech|parakeet|model_files)\.rs   transcript|hears|lost_stream|speaks|heard|dictat
@@ -162,7 +162,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-core/src/model/(sending|returning)\.rs$                      machines|a_handoff|paired_worker
 /src/(model/)?memory\.rs$                                                  saves_its_memory
 /src/(.*/)?evidence(\.rs|/)                                                  task_evidence
-/src/(.*/)?(viewer|program_edit|shell_setup|viewer_picture|unsaved|diff_comments|kept_comments|threads|pr_comments|pr_post|pr_threads|review_post|markdown|highlight|syntax|recolour|text_runs|caret|buffer|editing|glide|insets|outline|crumbs|cursors|moves|vim_change|vim_edit|vim_object|vim_op|vim_places|vim_repeat|wraps)(\.rs|/)|^crates/ottospace/tests/fixtures/(markdown|code)/   runs_editor|a_zsh_terminal_has_the_editor|viewer|markdown|a_code_file|cmd_click|native_conversation|tool_rows|gif|diff|review_threads|review_is_posted|answers_a_comment|comment_comes_back|unsaved_text|breadcrumbs|several_cursors
+/src/(.*/)?(viewer|program_edit|shell_setup|viewer_picture|unsaved|diff_caret|diff_comments|kept_comments|threads|pr_comments|pr_post|pr_threads|review_post|markdown|highlight|syntax|recolour|text_runs|caret|buffer|editing|glide|insets|outline|crumbs|cursors|moves|vim_change|vim_edit|vim_object|vim_op|vim_places|vim_repeat|wraps)(\.rs|/)|^crates/ottospace/tests/fixtures/(markdown|code)/   runs_editor|a_zsh_terminal_has_the_editor|viewer|markdown|a_code_file|cmd_click|native_conversation|tool_rows|gif|diff|review_threads|review_is_posted|answers_a_comment|comment_comes_back|unsaved_text|breadcrumbs|several_cursors
 /src/(.*/)?(wins|all_clear)(\.rs|/)                                          all_clear_once|its_card_and_answers|permission_card|question_card
 /src/(.*/)?quick_look(\.rs|/)                                               picture_shows|viewer|native_conversation
 /src/(.*/)?(displays|display|fill)(\.rs|/)                                   display|draws_on
