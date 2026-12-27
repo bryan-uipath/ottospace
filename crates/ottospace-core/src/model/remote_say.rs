@@ -727,14 +727,22 @@ impl Model {
         let parsed = Decision::parse(answer);
         // A reply's words are all the user said of it: what they asked before, and now. Not of a new
         // request said over an answer: the router's title and text are then of these words alone.
-        let only = matches!(&parsed, Decision::NewTask { title, text, .. } if same_words(text, words) && of_words(title, words));
+        let before = context.before.as_ref().map(|(before, _)| before.as_str());
+        // Told of these words alone, the router may have cut them ("can you …").
+        let alone = |text: &str| {
+            same_words(text, words) || of_words(text, words) && before.is_some_and(|before| !of_words(text, before))
+        };
+        let only = matches!(&parsed, Decision::NewTask { title, text, .. } if alone(text) && of_words(title, words));
         let anew = stands_alone(words) && (only || matches!(&parsed, Decision::Idea { .. }) && !points_back(words));
         // A reply that may not be the go-ahead the router took it for waits for a yes: one it told alone
         // though it answers something ("please", "in web"), a no, or one that drops a "don't start yet".
-        let unsure = context.before.as_ref().is_some_and(|(before, _)| {
-            let put_off = defers(before) && !before.trim_end().ends_with('?') && !defers(words);
+        let refuses = before.is_some() && rejects(words);
+        let unsure = before.is_some_and(|before| {
+            // "What happens later?" puts nothing off; "file it but don't start yet?" does.
+            let asks = before.trim_end().ends_with('?') && !lower_words(before).iter().any(|w| is_no(w));
+            let put_off = defers(before) && !asks && !defers(words);
             let kept = matches!(&parsed, Decision::NewTask { later: false, .. }) && put_off;
-            !anew && (only || lower_words(words).iter().any(|w| is_no(w))) || kept
+            refuses || kept || !anew && (only || lower_words(words).iter().any(|w| is_no(w)))
         });
         let whole = &if anew { words.trim().to_string() } else { context.whole(words).trim().to_string() };
         let theirs = [words, context.before.as_ref().map_or(words, |(said, _)| said), whole];
@@ -761,7 +769,10 @@ impl Model {
                 };
                 // Where the user is, unless the router named another; a worker has its own folders.
                 let repo = repo.or_else(|| context.repo.clone().filter(|_| ask && machine.is_none()));
-                let priority = priority.filter(|p| !ask || ranks(whole, *p));
+                let priority = match ranked(whole).filter(|_| ask) {
+                    Some(said) => Some(said),
+                    None => priority.filter(|_| !ask || ranks(whole)),
+                };
                 Decision::NewTask { title, text, repo, agent, priority, project, machine, later: later && ask }
             }
             Decision::Idea { .. } if !ask => nothing("ideas are kept from ottospace's own Ask"),
@@ -823,7 +834,7 @@ impl Model {
             // The user's words, kept in their notes: nothing runs.
             Decision::Idea { .. } => true,
             here @ (Decision::Setting { .. } | Decision::Windows(_) | Decision::Command { .. }) => {
-                Self::ask_here_applies(here, whole)
+                !refuses && Self::ask_here_applies(here, whole)
             }
             Decision::Reply { .. } | Decision::Ask { .. } | Decision::Nothing { .. } => false,
         };
@@ -931,9 +942,18 @@ fn stands_alone(words: &str) -> bool {
     words.len() > 2 && !answers.contains(&words[0].as_str())
 }
 
-/// The words are about what was said before: "save that as an idea".
+/// The words are about what was said before: "save that as an idea", "make a note of that".
 fn points_back(words: &str) -> bool {
-    lower_words(words).iter().take(3).any(|w| ["that", "this", "it"].contains(&w.as_str()))
+    let words: Vec<String> = lower_words(words).into_iter().filter(|w| !w.is_empty()).collect();
+    words.iter().take(3).chain(words.last()).any(|w| ["that", "this", "it"].contains(&w.as_str()))
+}
+
+/// A reply that turns down what was asked: "no, leave it", "nah", "never mind".
+fn rejects(words: &str) -> bool {
+    let words: Vec<String> = lower_words(words).into_iter().filter(|w| !w.is_empty()).collect();
+    let first = |w: &String| is_no(w) || ["nope", "nah", "stop", "cancel"].contains(&w.as_str());
+    let pairs = [("leave", "it"), ("leave", "that"), ("forget", "it"), ("never", "mind")];
+    words.first().is_some_and(first) || words.windows(2).any(|w| pairs.contains(&(w[0].as_str(), w[1].as_str())))
 }
 
 /// The words ask to start a task another time: `later`, `not yet`, `don't start`, `tomorrow`.
@@ -992,15 +1012,16 @@ fn drops_no(title: &str, words: &str) -> bool {
     no(words) && !no(title) && !defers(words)
 }
 
-/// The words say how much it matters: `urgent`, `high priority`, or the very `priority` (`p1`).
-fn ranks(words: &str, priority: u8) -> bool {
+/// The words say how much it matters: `urgent`, `high priority`.
+fn ranks(words: &str) -> bool {
     let said = ["priority", "urgent", "urgently", "important", "critical", "asap"];
-    let tag = |w: &str| w.len() == 2 && w.starts_with('p') && w.ends_with(|c: char| c.is_ascii_digit());
-    let words = lower_words(words);
-    match words.iter().any(|w| tag(w)) {
-        true => words.contains(&format!("p{priority}")),
-        false => words.iter().any(|w| said.contains(&w.as_str())),
-    }
+    lower_words(words).iter().any(|w| said.contains(&w.as_str()))
+}
+
+/// The priority the words say, the last of them: `p1`.
+fn ranked(words: &str) -> Option<u8> {
+    let tag = |w: &String| w.strip_prefix('p').filter(|n| n.len() == 1)?.parse().ok().filter(|n| *n > 0);
+    lower_words(words).iter().rev().find_map(tag)
 }
 
 /// The words give the work to `agent` (`with codex`, `ask codex`); a mention (`the codex wire`) does not.

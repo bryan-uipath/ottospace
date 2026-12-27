@@ -459,8 +459,7 @@ impl Model {
 
     pub(super) fn ask_bar_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         // A card's next step under a resting pointer: the shell says no hover again.
-        let over = self.ask_bar.as_ref().is_some_and(|bar| bar.over)
-            && !matches!(action, Action::AskBarHover { .. } | Action::AskBarOpen);
+        let over = self.ask_pointed() && !matches!(action, Action::AskBarHover { .. } | Action::AskBarOpen);
         self.ask_bar_acts(action, effects);
         if let Some(bar) = self.ask_bar.as_mut().filter(|_| over) {
             bar.over = true;
@@ -734,24 +733,33 @@ impl Model {
         self.ask_bar_asks += 1;
         let (id, since) = (self.ask_bar_asks, self.now);
         effects.push(Effect::AskDispatch { id, words: words.clone(), context: context.clone() });
-        self.ask_bar =
-            Some(AskBar { asked: Some(Asked { id, words, context, since, voice, here: None }), ..AskBar::default() });
+        // Said by voice, it comes here with no action of the card's own: its pointer kept too.
+        let over = self.ask_pointed();
+        let asked = Some(Asked { id, words, context, since, voice, here: None });
+        self.ask_bar = Some(AskBar { asked, over, ..AskBar::default() });
     }
 
     /// Say anything starts: over the dispatcher's answer it is a reply to it; else it is anew, and
     /// what the card held or waited for goes on in a task.
     pub(super) fn ask_bar_listen(&mut self, effects: &mut Vec<Effect>) {
+        let over = self.ask_pointed();
         let back = self.ask_bar.take_if(|bar| bar.answers()).map(Box::new);
         // A proposal unanswered waits in Needs you, as one timed out.
         self.ask_bar_keep(effects);
         // An ask still waiting goes on in a task of its own.
         self.ask_bar_park(effects);
-        self.ask_bar = Some(AskBar { back, ..AskBar::default() });
+        self.ask_bar = Some(AskBar { back, over, ..AskBar::default() });
     }
 
     /// Say anything ended with nothing to ask: back to the answer it was a reply to, else closed.
     pub(super) fn ask_bar_unsaid(&mut self) {
-        self.ask_bar = self.ask_bar.take().and_then(|bar| bar.back).map(|back| *back);
+        let over = self.ask_pointed();
+        self.ask_bar = self.ask_bar.take().and_then(|bar| bar.back).map(|back| AskBar { over, ..*back });
+    }
+
+    /// The pointer is over the card, as last said (`AskBarHover`).
+    pub fn ask_pointed(&self) -> bool {
+        self.ask_bar.as_ref().is_some_and(|bar| bar.over)
     }
 
     /// Each tick: a proposal's time to arm starts (`ARM_MS`); a card whose time is up (`life_ms`)
@@ -2025,17 +2033,23 @@ mod tests {
         let filed = routed(&mut m, 2, r#"{"do":"new_task","title":"Yes, do it","text":"yes, do it"}"#);
         assert!(!matches!(&filed[..], [Effect::AskFile { line, .. }] if !line.contains("later")), "{filed:?}");
         // A new request in few words, or said politely, is told alone too; an idea as well.
-        for now in ["fix login bug", "please fix the login bug"] {
+        for (now, text) in [
+            ("fix login bug", "fix login bug"),
+            ("please fix the login bug", "please fix the login bug"),
+            ("can you fix the login bug", "fix the login bug"),
+        ] {
             let mut m = over(now);
-            let filed = routed(&mut m, 2, &format!(r#"{{"do":"new_task","title":"Fix login bug","text":"{now}"}}"#));
+            let filed = routed(&mut m, 2, &format!(r#"{{"do":"new_task","title":"Fix login bug","text":"{text}"}}"#));
             assert!(matches!(&filed[..], [Effect::AskFile { line, .. }] if !line.contains("later")), "{filed:?}");
         }
         let mut m = over("a pet for the city");
         let kept = routed(&mut m, 2, r#"{"do":"idea"}"#);
         assert!(matches!(&kept[..], [Effect::AskIdea { text, .. }] if text == "a pet for the city"), "{kept:?}");
-        let mut m = over("save that as an idea");
-        let kept = routed(&mut m, 2, r#"{"do":"idea"}"#);
-        assert!(matches!(&kept[..], [Effect::AskIdea { text, .. }] if text.contains("later")), "{kept:?}");
+        for back in ["save that as an idea", "make a note of that"] {
+            let mut m = over(back);
+            let kept = routed(&mut m, 2, r#"{"do":"idea"}"#);
+            assert!(matches!(&kept[..], [Effect::AskIdea { text, .. }] if text.contains("later")), "{kept:?}");
+        }
     }
 
     /// A reply that says no, or that drops a "don't start yet", starts nothing by itself.
@@ -2053,6 +2067,10 @@ mod tests {
         assert!(waits("Could you fix login?", "No, leave it.", "Fix login", "fix login"));
         let late = "fix the broken login screen";
         assert!(waits("don't start yet, file a task", late, "Fix the broken login screen", late));
+        assert!(waits("can you file a task but don't start yet?", late, "Fix the broken login screen", late));
+        let no = "don't deploy production";
+        assert!(waits("should we deploy?", no, "Don't deploy production", no));
+        assert!(waits("could you fix login", "Nah, leave it", "Fix login", "could you fix login"));
         assert!(!waits("could you fix login", "yes, do it", "Fix login", "could you fix login"));
     }
 
@@ -2066,7 +2084,11 @@ mod tests {
                 other => panic!("{other:?}"),
             }
         };
-        assert_eq!((rank("fix login p9"), rank("fix login p1"), rank("fix login, urgent")), (None, Some(1), Some(1)));
+        assert_eq!(
+            (rank("fix login p9"), rank("fix login p1"), rank("fix login, urgent")),
+            (Some(9), Some(1), Some(1))
+        );
+        assert_eq!(rank("p1, no, make it p3: fix login"), Some(3));
         assert_eq!(rank("fix login"), None);
     }
 

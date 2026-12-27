@@ -118,9 +118,6 @@ impl Model {
                 match press {
                     // While it closes, it ends at once: its mic's last word may never come.
                     Some(Press::Closing) => self.dictation = None,
-                    Some(Press::Held { .. }) if self.dictation.as_ref().is_some_and(|on| on.from_ask) => {
-                        self.dictate_stop(true, effects)
-                    }
                     _ => self.dictate_stop(false, effects),
                 }
             }
@@ -181,6 +178,14 @@ impl Model {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// A held key was a chord's (⌥B): nothing heard is kept, but what was said to Ask before it is.
+    pub fn dictate_chord(&self, at: u64) -> Action {
+        match self.dictation.as_ref().filter(|on| on.from_ask) {
+            Some(on) => Action::DictateToggle { id: on.id.clone(), at },
+            None => Action::DictateCancel,
         }
     }
 
@@ -520,7 +525,7 @@ mod tests {
         m.update(Action::SayToggle { id: "d1".into(), at: 0, unseen: false });
         system(&mut m, heard("please hurry", ""));
         m.update(key(true, 9_000));
-        m.update(Action::DictateCancel);
+        m.update(m.dictate_chord(9_100));
         m.update(closed().sent_by(super::super::Origin::System));
         assert!(m.field().is_some_and(|(_, field)| field.text().contains("hurry")));
     }

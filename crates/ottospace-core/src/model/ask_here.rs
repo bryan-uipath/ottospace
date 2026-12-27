@@ -266,13 +266,19 @@ impl Model {
     /// Whether `decision`, one of ottospace itself, is done with no yes first: apps the user named, moved
     /// (Undo takes it back) or opened; a `quick` command. A setting never.
     pub(super) fn ask_here_applies(decision: &Decision, whole: &str) -> bool {
-        // "Chrome" names Google Chrome.
-        let named = |app: &String| app.split_whitespace().any(|word| super::remote_say::of_words(word, whole));
+        // "Chrome" names Google Chrome; "Microsoft Word" does not name Microsoft Teams.
+        let maker = |word: &&str| ["microsoft", "google", "adobe", "apple"].contains(&word.to_lowercase().as_str());
+        let named = |app: &String| {
+            let bare = app.split_whitespace().filter(|word| !maker(word)).collect::<Vec<_>>().join(" ");
+            super::remote_say::of_words(if bare.is_empty() { app } else { &bare }, whole)
+        };
+        let back =
+            || super::remote_say::lower_words(whole).iter().any(|w| ["undo", "back", "revert"].contains(&w.as_str()));
         match decision {
             Decision::Windows(Intent::Open { app, .. }) => super::remote_say::of_words(app, whole),
             Decision::Windows(Intent::Place { app, .. }) => named(app),
             Decision::Windows(Intent::Tile { apps }) => apps.iter().all(|app| named(app)),
-            Decision::Windows(Intent::Undo) => true,
+            Decision::Windows(Intent::Undo) => back(),
             Decision::Command { command, .. } => quick(*command),
             _ => false,
         }
@@ -557,5 +563,16 @@ mod tests {
         let full = r#"{"do":"windows","act":"place","apps":["Slack"],"side":"full"}"#;
         assert_eq!((asked(&m, "slack full screen", full).1, asked(&m, "what is next?", full).1), (true, false));
         assert!(!asked(&m, "what is next?", tile).1);
+        // A no to what was asked before moves nothing.
+        let before = Some(("could you move slack left?".to_string(), "Left of what?".to_string()));
+        let context = Context { machines: true, before, ..Context::default() };
+        let left = r#"{"do":"windows","act":"place","apps":["Slack"],"side":"left"}"#;
+        assert!(!m.remote_say_decide(left, "no, leave it", &context, USER).1);
+        assert!(m.remote_say_decide(left, "of the screen", &context, USER).1);
+        let windows = vec![window(1, "Microsoft Word"), window(2, "Microsoft Teams")];
+        m.update(Action::DesktopWindows { windows }.sent_by(Origin::System));
+        let place = |app: &str| format!(r#"{{"do":"windows","act":"place","apps":["{app}"],"side":"left"}}"#);
+        let said = "put microsoft word on the left";
+        assert!(asked(&m, said, &place("Microsoft Word")).1 && !asked(&m, said, &place("Microsoft Teams")).1);
     }
 }
