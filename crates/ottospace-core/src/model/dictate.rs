@@ -117,6 +117,9 @@ impl Model {
             // ask's: half a command is never carried out.
             Action::DictateEnded { id, why } if self.dictation.as_ref().is_some_and(|on| on.id == id) => {
                 let ask = self.dictation.as_ref().is_some_and(|on| on.target == Target::Ask);
+                if let Some(on) = &mut self.dictation {
+                    on.excused |= why != dictation::Ended::Silence;
+                }
                 self.dictate_stop(!(ask && why == dictation::Ended::Failed), effects)
             }
             Action::DictateEnded { .. } => {}
@@ -124,6 +127,9 @@ impl Model {
                 let closed = self.dictation.take_if(|on| on.id == id && on.press == Press::Closing);
                 let ask = closed.as_ref().is_some_and(|on| on.target == Target::Ask);
                 if let Some(on) = closed.filter(|on| on.keep) {
+                    if !ask && !on.excused && on.words().trim().is_empty() {
+                        effects.push(Effect::Notice { text: dictation::NOTHING_HEARD.into() });
+                    }
                     self.dictate_insert(&on, effects);
                 }
                 // Nothing heard on say anything: its empty panel goes with the mic.
@@ -561,6 +567,26 @@ mod tests {
         assert_eq!(system(&mut m, failed), [close()]);
         system(&mut m, closed());
         assert_eq!(line(&m), "fix kept");
+    }
+
+    #[test]
+    fn kept_with_nothing_heard_says_so_but_not_over_a_failures_own_words() {
+        let end = |why: Option<Ended>, words: &str| {
+            let mut m = composing();
+            m.update(Action::DictateToggle { id: "d1".into(), at: 0 });
+            system(&mut m, heard(words, ""));
+            match why {
+                Some(why) => drop(system(&mut m, Action::DictateEnded { id: "d1".into(), why })),
+                None => drop(m.update(Action::DictateToggle { id: "d2".into(), at: 1 })),
+            }
+            system(&mut m, closed())
+        };
+        let said = [Effect::Notice { text: dictation::NOTHING_HEARD.into() }];
+        assert_eq!(end(None, ""), said);
+        assert_eq!(end(Some(Ended::Silence), ""), said);
+        assert_eq!(end(Some(Ended::Failed), ""), []);
+        assert_eq!(end(Some(Ended::FocusLost), ""), []);
+        assert_eq!(end(None, "it"), []);
     }
 
     #[test]
