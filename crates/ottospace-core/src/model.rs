@@ -10192,7 +10192,7 @@ impl Model {
         let own_mark = own_mark || (self.editor_keys() && action.edits_comment());
         // Right ⌥ leaves what is typed; the mic's button too, in the editor: it takes the words.
         let own_mark = own_mark
-            || matches!(action, Action::DictateKey { .. } | Action::DictateCancel)
+            || (renaming && matches!(action, Action::DictateKey { .. } | Action::DictateCancel))
             || (self.editor_keys() && matches!(action, Action::DictateToggle { .. }));
         if user && !own_mark {
             self.design_untype();

@@ -8725,6 +8725,10 @@ impl Run {
         let mark_own = mark_own || (typing && shows);
         // Or it is typed in the editor.
         let mark_own = mark_own || (comment_edited && action.edits_comment());
+        // Right ⌥ leaves what is typed; a comment's editor takes the words, its mic button's too.
+        let mark_own = mark_own
+            || (typing && matches!(action, Action::DictateKey { .. } | Action::DictateCancel))
+            || (comment_edited && matches!(action, Action::DictateToggle { .. }));
         // Only the user, or the mode's own keys, end sneak mode, the quit question or a mark's wait.
         // No letter but the user's is typed toward an app's label.
         if let Some(sneak) = m.sneak.as_ref().filter(|_| !user && matches!(action, Action::SneakType { .. })) {
@@ -12125,6 +12129,21 @@ fn idea_typed(text: &str, then: Envelope, refused: Envelope) {
         Action::ViewerInput { input, at: 1546 }.sent_by(Origin::User),
         then,
         refused,
+    ])
+    .unwrap();
+}
+
+/// Right ⌥ ends a mark's wait for a letter, and leaves a branch being typed (seeds 332, 21).
+#[test]
+fn right_option_ends_a_marks_wait_but_no_typed_name() {
+    let dirs = RepoDirs { dirs: vec![], fixed: false, worktrees: Some("/w".into()), clone: None };
+    let app = Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![] };
+    replay(&[Action::MarkPrefix.into(), Action::DictateCancel.into()]).unwrap();
+    replay(&[
+        Action::SetRepoDirs { dirs }.into(),
+        Action::SetRepos { repos: vec![app] }.into(),
+        Action::WorktreeEdit { repo: "/code/app".into() }.into(),
+        Action::DictateKey { down: true, id: "d1".into(), at: 6000, shift: true }.into(),
     ])
     .unwrap();
 }
