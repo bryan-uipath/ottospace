@@ -47,10 +47,11 @@ pub enum Feature {
     Calls,
     Apps,
     TerminalEditor,
+    NetworkUsage,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 18] = [
+pub const ALL: [Feature; 19] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
@@ -69,6 +70,7 @@ pub const ALL: [Feature; 18] = [
     Feature::Calls,
     Feature::Apps,
     Feature::TerminalEditor,
+    Feature::NetworkUsage,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -151,6 +153,7 @@ impl Feature {
             Feature::Calls => "calls",
             Feature::Apps => "apps",
             Feature::TerminalEditor => "terminal_editor",
+            Feature::NetworkUsage => "network_usage",
         }
     }
 
@@ -172,7 +175,8 @@ impl Feature {
             | Feature::Themes
             | Feature::Calls
             | Feature::Apps
-            | Feature::TerminalEditor => Stage::Experimental,
+            | Feature::TerminalEditor
+            | Feature::NetworkUsage => Stage::Experimental,
             Feature::GhostCursor => Stage::Preview,
         }
     }
@@ -203,6 +207,7 @@ impl Feature {
             Feature::Calls => "Several agents on one task",
             Feature::Apps => "Apps",
             Feature::TerminalEditor => "The editor for programs in terminals",
+            Feature::NetworkUsage => "Network use in the status bar",
         }
     }
 
@@ -251,7 +256,7 @@ impl Feature {
                 "With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md)"
             }
             Feature::SideRail => {
-                "With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map; the checkout's name lists your other worktrees and repositories to show instead), your pinned apps (`rail_apps`; right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md)"
+                "With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map; a changed function's name over it shows who calls it and what it uses, as arcs over the city; the checkout's name lists your other worktrees and repositories to show instead), your pinned apps (`rail_apps`; right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md)"
             }
             Feature::UsageLimits => {
                 "The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md)"
@@ -265,8 +270,11 @@ impl Feature {
             Feature::TerminalEditor => {
                 "A program in a terminal that opens `$EDITOR` (`git commit`, `git rebase -i`, `crontab -e`, ⌃G in an agent's CLI) opens its file in ottospace's editor beside it, and waits. Terminals opened from then on have it as `$EDITOR` in zsh, bash and fish. Done, or closing the pane, lets it go on; Cancel ends it with an error, so git aborts (design: docs/ai/editor/terminal-editor.md)"
             }
+            Feature::NetworkUsage => {
+                "Beside the Mac's load, what it receives and sends now; its hover names the three tasks moving the most, each with its programs. Read every 2 seconds from the kernel's counters: no address is kept, nothing is sent"
+            }
             Feature::Apps => {
-                "Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Made there from a sentence or an HTML file, and changed in the pane (design: docs/ai/apps/plan.md)"
+                "Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Made there from a sentence or an HTML file, and changed in the pane; a repository's own are in its `.ottospace/apps` (design: docs/ai/apps/plan.md)"
             }
         }
     }
@@ -296,6 +304,7 @@ impl Feature {
             Feature::Calls => "feature off: calls",
             Feature::Apps => "feature off: apps",
             Feature::TerminalEditor => "feature off: terminal_editor",
+            Feature::NetworkUsage => "feature off: network_usage",
         }
     }
 }
@@ -433,6 +442,7 @@ mod tests {
             Feature::Calls,
             Feature::Apps,
             Feature::TerminalEditor,
+            Feature::NetworkUsage,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -467,6 +477,7 @@ mod tests {
                 Feature::Calls,
                 Feature::Apps,
                 Feature::TerminalEditor,
+                Feature::NetworkUsage,
             ])
         );
         assert_eq!(
@@ -487,10 +498,11 @@ mod tests {
                 .with(Feature::Themes, true)
                 .with(Feature::Calls, true)
                 .with(Feature::Apps, true)
-                .with(Feature::TerminalEditor, true),
+                .with(Feature::TerminalEditor, true)
+                .with(Feature::NetworkUsage, true),
             Features::all()
         );
-        let list = " terminal_editor,apps,calls,themes,usage_limits,side_rail,pr_post,pr_threads,session_send,warm_target,change_dots,ghost_cursor,workers,web_devtools,native_editing,remote,whisper,side_questions ";
+        let list = " network_usage,terminal_editor,apps,calls,themes,usage_limits,side_rail,pr_post,pr_threads,session_send,warm_target,change_dots,ghost_cursor,workers,web_devtools,native_editing,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -545,7 +557,8 @@ mod tests {
                     ("themes", false),
                     ("calls", false),
                     ("apps", false),
-                    ("terminal_editor", false)
+                    ("terminal_editor", false),
+                    ("network_usage", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -580,7 +593,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits, themes, calls, apps, terminal_editor"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits, themes, calls, apps, terminal_editor, network_usage"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

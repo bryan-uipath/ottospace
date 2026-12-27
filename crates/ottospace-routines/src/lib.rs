@@ -63,22 +63,26 @@ struct Spec {
     check_every: Option<String>,
 }
 
+/// Whether `dir` and the folders over it, `levels` in all, are folders themselves, no links: what is read as a
+/// repository's is in it.
+pub fn itself(dir: &Path, levels: usize) -> bool {
+    dir.ancestors().take(levels).all(|at| at.symlink_metadata().is_ok_and(|meta| meta.is_dir()))
+}
+
 /// Every routine of the user's: the global ones in `dir`, each listed repository's (`repos`,
 /// paths) in `dir/<repo_folder>`, then each one's own `IN_REPO`: the user's files first, so a
 /// name a repository brings never takes one of theirs. See `read_in`.
 pub fn read(dir: &Path, repos: &[String], now: u64) -> (Vec<Routine>, Vec<Broken>) {
     let (mut listed, mut broken) = read_in(dir, None, false, now);
-    // A folder itself, not a link: what is read as a repository's is in that folder.
-    let plain = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
     for repo in repos {
         let folder = dir.join(repo_folder(repo));
         // Two listed repositories of one dashed name (`/a/my.app`, `/a/my-app`): read for neither.
         let shared: Vec<&String> = repos.iter().filter(|other| repo_folder(other) == repo_folder(repo)).collect();
-        if shared.len() > 1 && plain(&folder) {
+        if shared.len() > 1 && itself(&folder, 1) {
             let names: Vec<&str> = shared.iter().map(|r| r.as_str()).collect();
             let why = format!("its folder is named for each of {}: rename one", names.join(", "));
             broken.push(Broken { file: folder.to_string_lossy().into_owned(), why, repo: Some(repo.clone()) });
-        } else if plain(&folder) {
+        } else if itself(&folder, 1) {
             let (more, bad) = read_in(&folder, Some(repo), false, now);
             (listed.extend(more), broken.extend(bad));
         }
@@ -86,7 +90,7 @@ pub fn read(dir: &Path, repos: &[String], now: u64) -> (Vec<Routine>, Vec<Broken
     for repo in repos {
         // Its own folder only as itself: `.ottospace` and `routines` no links.
         let own = Path::new(repo).join(IN_REPO);
-        if plain(&own) && own.parent().is_some_and(plain) {
+        if itself(&own, 2) {
             let (more, bad) = read_in(&own, Some(repo), true, now);
             (listed.extend(more), broken.extend(bad));
         }

@@ -548,9 +548,9 @@ impl Model {
 
     /// +: a new workbook, its space after the selected one with one empty tab, selected.
     /// Nothing of the tab on show is taken.
-    pub(crate) fn workbook_make(&mut self, uid: String, effects: &mut Vec<Effect>) {
+    pub(crate) fn workbook_make(&mut self, uid: String, effects: &mut Vec<Effect>) -> bool {
         if !valid_uid(&uid) || self.workbooks.holds(&uid) {
-            return;
+            return false;
         }
         let id = self.workbooks.add(Workbook::new(uid, self.free_name()));
         let after = self.spaces.iter().position(|space| space.of == *self.space());
@@ -558,6 +558,7 @@ impl Model {
         self.spaces.insert(after.map_or(self.spaces.len(), |at| at + 1), space);
         self.list = None;
         self.open_space(Owner::Workbook { id }, effects);
+        true
     }
 
     /// Opens a workbook's space (its task's while bound to one), selected.

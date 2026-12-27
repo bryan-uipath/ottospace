@@ -419,7 +419,10 @@ mod tests {
             let mut m = with("{}");
             m.update(Action::AskBarSubmit { text: "made-up words".into() }.sent_by(Origin::User));
             m.update(Action::AskBarLater.sent_by(Origin::User));
-            let effects = m.update(Action::AskBarRouted { id: 1, answer: Ok(answer.into()) }.sent_by(Origin::System));
+            let effects = m.update(
+                Action::AskBarRouted { id: 1, answer: Ok(answer.into()), given: Default::default() }
+                    .sent_by(Origin::System),
+            );
             let done = |e: &Effect| matches!(e, Effect::WriteSetting { .. } | Effect::RunCommand { .. });
             assert!(!effects.iter().any(done), "{effects:?}");
             assert!(m.dispatches[0].proposal.is_some(), "{answer}");
@@ -452,7 +455,9 @@ mod tests {
         m.routines.paused = false;
         m.update(Action::AskBarSubmit { text: "pause my routines".into() }.sent_by(Origin::User));
         let id = m.ask_bar.as_ref().and_then(|bar| bar.asked.as_ref()).expect("asked").id;
-        m.update(Action::AskBarRouted { id, answer: Ok(pause.into()) }.sent_by(Origin::System));
+        m.update(
+            Action::AskBarRouted { id, answer: Ok(pause.into()), given: Default::default() }.sent_by(Origin::System),
+        );
         m.routines.paused = true;
         let effects = m.update(Action::AskBarConfirm.sent_by(Origin::User));
         assert!(!effects.iter().any(|e| matches!(e, Effect::RunCommand { .. })), "{effects:?}");

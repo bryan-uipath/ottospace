@@ -510,10 +510,6 @@ impl Workspace {
                 }
                 None
             }
-            ("applets", "bring") => {
-                self.pick_applet(window, cx);
-                None
-            }
             ("routines-empty", "add") => {
                 self.bar_add(ottospace_core::Section::Routines, window, cx);
                 None
@@ -680,7 +676,7 @@ impl Workspace {
                 }
             }
             // Its ⋯, by the same: its menu, the keys on Archive.
-            ("projects-menu", _) => {
+            ("projects-menu" | "applet-menu", _) => {
                 let row = name.parse().ok().and_then(|at: usize| self.model.list_rows().into_iter().nth(at));
                 if let Some(row) = row {
                     self.open_row_menu(ottospace_core::row_menu::MenuOf::Row(row), true, window, cx);
