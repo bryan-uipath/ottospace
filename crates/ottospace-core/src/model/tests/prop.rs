@@ -12177,6 +12177,22 @@ fn right_option_leaves_a_draft_in_the_editor_alone() {
     .unwrap();
 }
 
+/// A client's focus showed a slot's tab, zen took its own back, and the slot kept its offer.
+#[test]
+fn a_slot_behind_zen_offers_nothing_after_a_clients_focus() {
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open { kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::SelectTab { index: 1 }.sent_by(Origin::User),
+        adopt("{\"type\":\"app\",\"window\":1,\"title\":\"HOSTEDTITLE general\",\"name\":\"🏳\u{fe0f}\u{200d}🌈p1\u{feff}#\"}", Some(4294967295), "{\"pid\":2,\"window\":1,\"title\":\"SLOTSEEN general\",\"identifier\":null,\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false}").sent_by(Origin::System),
+        Action::WindowGone { pane: 2, app_running: true, at: 6000, was: None }.sent_by(Origin::System),
+        Action::Zen.sent_by(Origin::User),
+        slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":2,\"window\":10,\"title\":\"SLOTSEEN \u{7f}\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":false},{\"pid\":1,\"window\":10,\"title\":\"SLOTSEEN /src/export,\u{200b}\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":true}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":10}").sent_by(Origin::System),
+        Action::Focus { pane: 2 }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
 /// A diff's first read went to its first change, past how far the empty view had been drawn to go.
 #[test]
 fn a_diff_first_read_is_not_held_to_the_empty_views_end() {
