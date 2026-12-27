@@ -9875,10 +9875,14 @@ impl Run {
                         && addressed_before
                             .as_ref()
                             .is_some_and(|to| *to == m.hosted(task) && m.everyone(to).is_some());
-                    // A model or mode picked is the picked tab's agent's, also while another's card is docked.
+                    // A model or mode picked, or a stop, is the picked tab's agent's, also while another's card
+                    // is docked (seed 243).
                     let picked = matches!(
                         action,
-                        Action::TalkModel { .. } | Action::TalkPermission { .. } | Action::RowMenuChoose { .. }
+                        Action::TalkModel { .. }
+                            | Action::TalkPermission { .. }
+                            | Action::RowMenuChoose { .. }
+                            | Action::TalkInterrupt
                     );
                     let to = match picked {
                         true => lane_before.as_ref() == Some(task),
@@ -12192,6 +12196,55 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// A diff's first read went to its first change, past how far the empty view had been drawn to go.
+#[test]
+fn a_diff_first_read_is_not_held_to_the_empty_views_end() {
+    let read = crate::viewer::Read::Diff {
+        rows: 80,
+        hunks: vec![18],
+        ends: vec![],
+        added: 3,
+        removed: 1,
+        cut: false,
+        gone: false,
+        folds: vec![],
+        moved: vec![],
+    };
+    let mut m = Model::default();
+    for step in [
+        Action::OpenDiff { path: "/w/notes.txt".into(), beside: None }.sent_by(Origin::User),
+        Action::ViewerScrolled { pane: 1, top: 205, most: 2, page: 47 }.sent_by(Origin::System),
+        Action::ViewerRead { pane: 1, path: "/w/notes.txt".into(), read }.sent_by(Origin::User),
+    ] {
+        m.update(step);
+    }
+    let view = m.viewer(1).unwrap();
+    assert_eq!((view.top, view.most), (15, None));
+}
+
+/// Another's focus under zen, taken back: the empty place left was still the one seen until the next step.
+#[test]
+fn zen_keeping_its_pane_sees_the_place_on_show_at_once() {
+    replay(&[
+        filed("a").into(),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        asks(1).sent_by(Origin::System),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TaskGo { id: None }.sent_by(Origin::User),
+        Action::Leave.sent_by(Origin::User),
+        Action::CloseTabAsked { index: None, running: vec![] }.sent_by(Origin::System),
+        Action::NewTab.sent_by(Origin::Socket),
+        Action::Zen.sent_by(Origin::User),
+        Action::Focus { pane: 2 }.sent_by(Origin::System),
+        Action::ProfileRulesClose.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
 
 /// An idea typed into, `then` sent: its save, once asked, was still due, and a refused step cleared it.
 fn idea_typed(text: &str, then: Envelope, refused: Envelope) {
