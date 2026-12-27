@@ -10,7 +10,7 @@ use std::borrow::Cow;
 
 /// A view the caret goes in: code or text read as lines, a diff's rows, not markdown drawn.
 pub(super) fn takes_caret(view: &Viewer) -> bool {
-    super::diff_caret::has_rows(view)
+    view.diff && matches!(view.read, Read::Diff { rows, .. } if rows > 0)
         || !view.diff && matches!(view.shows, Shows::Code | Shows::Text) && matches!(view.read, Read::Shown { .. })
 }
 
@@ -196,6 +196,10 @@ impl Model {
         let Some((view, doc)) = self.view_doc(pane) else { return };
         doc.after = None;
         let (Some(was), buffer) = (&view.caret, &doc.buffer) else { return };
+        // A click leaves a diff's thread in focus.
+        if view.diff && matches!(pointer, Pointer::Down { .. }) && view.thread.take().is_some() {
+            view.select = None;
+        }
         // An operator waiting takes no selection made meanwhile (`d`, a double click, `d`).
         if let Some(vim) = view.vim.as_mut() {
             vim.clear();

@@ -943,13 +943,7 @@ fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str, show: Show, who
         (Err(read), _) => return (read, None),
     };
     // One line a row (a hunk's start an empty one), coloured as the file's kind.
-    let text: Vec<&str> = (patch.rows.iter())
-        .map(|row| match row {
-            review::Row::Line { text, .. } => text.as_str(),
-            review::Row::Hunk { .. } => "",
-        })
-        .collect();
-    let text = text.join("\n");
+    let text = patch.text();
     let marks = highlight::by_line(&text, &highlight::marks(extension(path), &text));
     let mut patch = review::Patch { outline: Arc::new(crate::outline::of_patch(path, &patch)), ..patch };
     name_moves(&mut patch.moved, &patch.outline);
@@ -1565,10 +1559,7 @@ impl Workspace {
         };
         for id in self.viewers.iter().filter_map(owed).collect::<Vec<_>>() {
             held.insert(id);
-            let shown = self.space_shown(id);
-            let text = self.viewers.get(&id).filter(|_| shown.is_some());
-            let text = text.and_then(|view| diff_rows_text(id, &view.path, &view.body));
-            actions.extend(shown.into_iter().chain(text));
+            actions.extend(self.space_shown(id));
         }
         // Turned while a comment was typed there: read again now that none is.
         let turned = |(id, view): (&PaneId, &FileView)| {
@@ -3130,29 +3121,34 @@ impl Workspace {
     /// `Effect::CommentsAnchor`: where viewer `pane`'s comments, and its pull request's threads, are
     /// in what it read.
     pub(crate) fn comments_anchor(&mut self, pane: PaneId) -> Vec<Action> {
-        if let Some(shown) = self.space_shown(pane) {
-            return vec![shown];
+        let shown = self.space_shown(pane);
+        if !shown.is_empty() {
+            return shown;
         }
         self.own_anchor(pane).into_iter().chain(self.threads_place(pane)).collect()
     }
 
     /// A comment or thread come since is on a line viewer `pane` hides as white space: its diff whole,
     /// its top line held. Once no lines are selected: they are other lines then.
-    fn space_shown(&mut self, pane: PaneId) -> Option<Action> {
-        let (view, core) = (self.viewers.get_mut(&pane)?, self.model.viewer(pane)?);
-        let Some(Space::Hidden(hidden)) = &mut view.space else { return None };
+    fn space_shown(&mut self, pane: PaneId) -> Vec<Action> {
+        let (Some(view), Some(core)) = (self.viewers.get_mut(&pane), self.model.viewer(pane)) else {
+            return Vec::new();
+        };
+        let Some(Space::Hidden(hidden)) = &mut view.space else { return Vec::new() };
         let few = match &view.body {
             Body::Diff(few, _) => Some(&**few),
             _ => None,
         };
         hidden.owed = commented_space(&self.model, pane, few, &hidden.whole);
         if !hidden.owed || core.select.is_some() {
-            return None;
+            return Vec::new();
         }
         let (read, body) = (hidden.read.clone(), Body::Diff(hidden.whole.clone(), hidden.marks.clone()));
         self.lines_held.extend(top_line(core, &view.body).map(|line| (pane, line)));
         (view.body, view.space, view.place) = (body, Some(Space::Shown(FOR_A_COMMENT)), true);
-        Some(Action::ViewerRead { pane, path: view.path.clone(), read })
+        let read = Action::ViewerRead { pane, path: view.path.clone(), read };
+        // Its rows are others: their text again, for the caret.
+        [read].into_iter().chain(diff_rows_text(pane, &view.path, &view.body)).collect()
     }
 
     /// Where a pull request's threads are on viewer `pane`'s diff, by its line numbers.
@@ -4626,11 +4622,7 @@ impl DiffCaret {
 /// Diff `pane`'s rows as the text its caret is in, a line each: one that says what git left out is empty.
 fn diff_rows_text(pane: PaneId, path: &str, body: &Body) -> Option<Action> {
     let Body::Diff(patch, _) = body else { return None };
-    let text = |row: &review::Row| match row {
-        review::Row::Line { text, .. } => text.clone(),
-        _ => String::new(),
-    };
-    let text = patch.rows.iter().map(text).collect::<Vec<_>>().join("\n").into();
+    let text = patch.text().into();
     Some(Action::ViewerText { pane, path: path.into(), file: path.into(), text, stamp: None })
 }
 

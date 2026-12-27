@@ -7,7 +7,7 @@ use super::{Effect, Model, PaneId};
 use crate::buffer::Buffer;
 use crate::caret::Caret;
 use crate::insets::Insets;
-use crate::viewer::{Read, Viewer};
+use crate::viewer::Viewer;
 use crate::vim_edit::{self, Command, Mode, Motion};
 use crate::vim_op::Op;
 
@@ -39,7 +39,9 @@ impl Model {
     /// the change the diff opens at.
     pub(super) fn diff_text(&mut self, pane: PaneId, text: &str) {
         let Some(view) = self.viewers.get_mut(&pane).filter(|view| super::caret::takes_caret(view)) else { return };
-        let buffer = Buffer::new(text);
+        // An empty last row as a space: vim goes to no empty line after a final break.
+        let text = if text.ends_with('\n') { format!("{text} ") } else { text.to_string() };
+        let buffer = Buffer::new(&text);
         if buffer.lines() != view.rows() as usize {
             return;
         }
@@ -55,7 +57,7 @@ impl Model {
         // A thread in focus is by its caret's place.
         view.thread = view.thread.map(|(id, _)| (id, head));
         (view.caret, view.file, view.on) = (Some(Caret::at(head)), Some(file.clone()), Some(row as u32));
-        self.buffers.insert(file, Doc::new(text, None));
+        self.buffers.insert(file, Doc::new(&text, None));
     }
 
     /// The lines of the characters picked in diff `id` (vim's Visual).
@@ -78,15 +80,16 @@ impl Model {
         let waits = view.vim_waits();
         // Kept by the diff until its next key: `gb` is its own, `gg` vim's.
         let digit = key.len() == 1 && key.as_bytes()[0].is_ascii_digit();
-        if !waits
-            && !view.pending.after_g()
-            && (key == "g" || digit && (key != "0" || view.pending.pending().is_some()))
-        {
+        let after_g = view.pending.pending().is_some_and(|typed| typed.ends_with('g'));
+        // Pages, and the text's ends: the view's.
+        if !waits && matches!(key, "space" | " " | "home" | "end") {
+            return false;
+        }
+        if !waits && !after_g && (key == "g" || digit && (key != "0" || view.pending.pending().is_some())) {
             view.pending.press(key);
             return true;
         }
-        let head = view.caret.as_ref().map(|caret| caret.head);
-        let typed = std::mem::take(&mut view.pending).pending().unwrap_or_default();
+        let typed = std::mem::take(&mut view.pending).pending().filter(|_| key != "escape").unwrap_or_default();
         let wrapped = !view.wraps.is_empty();
         let Some(vim) = view.vim.as_mut() else { return false };
         for c in typed.chars() {
@@ -105,16 +108,6 @@ impl Model {
                 self.diff_vim_run(id, command, effects);
             }
         }
-        let Some((view, doc)) = self.view_doc(id) else { return true };
-        let row = |at: usize| doc.buffer.line_of(at) as u32;
-        let Some(caret) = &view.caret else { return true };
-        let mode = view.vim.as_ref().map_or(Mode::Normal, |vim| vim.mode);
-        // A thread in focus keeps its lines until the caret leaves it.
-        if view.thread.is_some() && !mode.visual() && head == Some(caret.head) {
-            return true;
-        }
-        view.thread = None;
-        view.select = (mode == Mode::VisualLine).then(|| [row(caret.anchor), row(caret.head)]);
         true
     }
 
@@ -122,35 +115,77 @@ impl Model {
     fn diff_vim_run(&mut self, id: PaneId, command: Command, effects: &mut Vec<Effect>) {
         let folds = self.viewer(id).map_or_else(Vec::new, |view| view.insets.folds().to_vec());
         let folds = Insets::default().folding(folds);
-        let steps = match command {
-            Command::Move { motion: Motion::Down | Motion::RowDown, count } => Some(i64::from(count.unwrap_or(1))),
-            Command::Move { motion: Motion::Up | Motion::RowUp, count } => Some(-i64::from(count.unwrap_or(1))),
-            _ => None,
-        };
         let on = self.viewer(id).and_then(|view| view.on);
-        if let (Some(steps), Some(on), false) = (steps, on, folds.folds().is_empty()) {
-            let last = self.viewer(id).map_or(0, Viewer::rows).saturating_sub(1);
-            let shown = i64::from(folds.shown(on)) + steps;
-            let to = folds.row(shown.clamp(0, i64::from(folds.shown(last))) as u32);
-            // By as many lines as that is, so the column stays the one gone from.
-            let by = i64::from(to) - i64::from(on);
-            if by != 0 {
-                let motion = if by > 0 { Motion::Down } else { Motion::Up };
-                let count = Some(by.unsigned_abs() as u32);
-                self.vim_run(id, Command::Move { motion, count }, effects);
+        if let (Command::Move { motion, count }, Some(on), false) = (&command, on, folds.folds().is_empty()) {
+            let (count, last) = (count.unwrap_or(1), self.viewer(id).map_or(0, Viewer::rows).saturating_sub(1));
+            // Picked by the line, the fold that ends the file is picked whole.
+            let whole = self.viewer_mode(id) == Some(Mode::VisualLine);
+            let ends = |row: u32| whole && folds.fold_of(row).is_some_and(|[_, end]| end == last);
+            match motion {
+                Motion::Down | Motion::Up => {
+                    let down = *motion == Motion::Down;
+                    let steps = if down { i64::from(count) } else { -i64::from(count) };
+                    let shown = i64::from(folds.shown(on)) + steps;
+                    let to = folds.row(shown.clamp(0, i64::from(folds.shown(last))) as u32);
+                    let to = if down && ends(to) { last } else { to };
+                    // By as many lines as that is, so the column stays the one gone from.
+                    if to != on {
+                        let motion = if to > on { Motion::Down } else { Motion::Up };
+                        self.vim_run(id, Command::Move { motion, count: Some(to.abs_diff(on)) }, effects);
+                    }
+                    return;
+                }
+                Motion::RowDown | Motion::RowUp => {
+                    let down = *motion == Motion::RowDown;
+                    let clear = self.viewer_clear(id);
+                    let Some((view, doc)) = self.view_doc(id) else { return };
+                    let (Some(caret), buffer) = (view.caret.clone(), &doc.buffer) else { return };
+                    let goal = view.wraps.column(buffer, caret.head, caret.goal);
+                    let line = |head: usize| buffer.line_of(head) as u32;
+                    let mut head = caret.head;
+                    for _ in 0..count {
+                        // Out of a fold from its far end, into one at its first row.
+                        let from = match folds.fold_of(line(head)) {
+                            Some([_, end]) if down => crate::vim_op::line_end(buffer, end as usize),
+                            Some([first, _]) => buffer.line_start(first as usize),
+                            None => head,
+                        };
+                        let by = if down { 1 } else { -1 };
+                        let Some((to, _)) = view.wraps.stepped(buffer, from, Some(goal), by, last as usize) else {
+                            break;
+                        };
+                        head = match folds.fold_of(line(to)) {
+                            Some([first, _]) if first != line(to) => {
+                                view.wraps.at_column(buffer, first as usize, 0, goal)
+                            }
+                            _ => to,
+                        };
+                    }
+                    if down && ends(line(head)) {
+                        head = buffer.line_start(last as usize);
+                    }
+                    let head = vim_edit::normal_at(buffer, head);
+                    let visual = view.vim.as_ref().is_some_and(|vim| vim.mode.visual());
+                    view.caret = Some(Caret::span(if visual { caret.anchor } else { head }, head, Some(goal)));
+                    if let Some(top) = view.follow_caret(buffer, clear) {
+                        effects.push(Effect::ViewerScroll { pane: id, top });
+                    }
+                    return;
+                }
+                _ => {}
             }
-            return;
         }
         self.vim_run(id, command, effects);
         let Some((view, doc)) = self.view_doc(id) else { return };
         let Some(row) = view.caret.as_ref().map(|caret| doc.buffer.line_of(caret.head) as u32) else { return };
         if Some(row) != on && folds.fold_of(row).is_some_and(|[first, _]| first != row) {
-            view.unfold(row);
+            self.diff_fold(id, Some(row));
         }
     }
 
-    /// After every step: a diff's caret where a jump went (`]c`, a click on a change), and its V-LINE
-    /// the rows picked, whoever picked or let go of them.
+    /// After every step: a diff's caret where a jump went (`]c`, a click on a change), and its V-LINE and
+    /// the rows picked the same: the picked ones if they changed since the last step (`]n`, `c`), else the
+    /// caret's, however it moved.
     pub(super) fn settle_diff_carets(&mut self) {
         for view in self.viewers.values_mut().filter(|view| view.diff) {
             let (goes, was) = (view.goes.take(), view.on);
@@ -161,12 +196,17 @@ impl Model {
                 vim.mode = Mode::Normal;
                 *caret = Caret::at(vim_edit::first_non_blank(buffer, row as usize));
             }
+            let row = |at: usize| buffer.line_of(at) as u32;
+            // A thread in focus keeps its lines lit, not picked, until the caret leaves it.
+            let lit = view.thread.is_some_and(|(_, at)| [caret.anchor, caret.head] == [at, at]) && !vim.mode.visual();
             match view.select {
-                // Lit with the thread in focus, not picked.
+                _ if view.select == view.picked && !lit => {
+                    view.thread = None;
+                    view.select = (vim.mode == Mode::VisualLine).then(|| [row(caret.anchor), row(caret.head)]);
+                }
                 Some(_) if view.thread.is_some() => vim.mode = Mode::Normal,
                 Some([from, to]) => {
-                    let picked = [caret.anchor, caret.head].map(|at| buffer.line_of(at) as u32);
-                    if vim.mode != Mode::VisualLine || picked != [from, to] {
+                    if vim.mode != Mode::VisualLine || [row(caret.anchor), row(caret.head)] != [from, to] {
                         vim.mode = Mode::VisualLine;
                         let [from, to] = [from, to].map(|row| vim_edit::first_non_blank(buffer, row as usize));
                         *caret = Caret::span(from, to, None);
@@ -178,6 +218,7 @@ impl Model {
                 }
                 None => {}
             }
+            view.picked = view.select;
             view.on = Some(buffer.line_of(caret.head) as u32);
             // The change gone to is left by a move.
             if goes.is_none() && was.is_some() && view.on != was {
@@ -187,15 +228,13 @@ impl Model {
     }
 }
 
-/// A diff's rows to put a caret in.
-pub(super) fn has_rows(view: &Viewer) -> bool {
-    view.diff && matches!(view.read, Read::Diff { rows, .. } if rows > 0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::caret::Pointer;
     use crate::model::{Action, Origin};
+    use crate::viewer::Read;
+    use crate::wraps::Wrap;
 
     const PATH: &str = "/w/app/src/main.rs";
     // Rows 3 and 4 are a change, 9 another; 5 to 8 fold.
@@ -360,5 +399,81 @@ mod tests {
         keys(&mut m, "y y");
         assert_eq!(m.register.text, "    old();\n");
         assert_eq!(at(&m, id).0, 3);
+    }
+
+    #[test]
+    fn rows_picked_follow_the_caret_however_it_moves() {
+        let select = |m: &Model, id: PaneId| m.viewer(id).unwrap().select;
+        let point = |m: &mut Model, id: PaneId, line: u32, pointer: Pointer| {
+            m.update(Action::ViewerPoint { pane: id, line, column: 0, pointer }.sent_by(Origin::User));
+        };
+        let (mut m, id) = opened();
+        keys(&mut m, "g g V shift-down");
+        assert_eq!(select(&m, id), Some([0, 1]), "an arrow with shift");
+        keys(&mut m, "pagedown");
+        assert_eq!(select(&m, id), Some([0, 10]), "a page");
+        point(&mut m, id, 2, Pointer::Down { clicks: 1, shift: false });
+        assert_eq!((select(&m, id), at(&m, id).0, m.viewer_mode(id)), (None, 2, Some(Mode::Normal)), "a click");
+        keys(&mut m, "V");
+        point(&mut m, id, 4, Pointer::Down { clicks: 1, shift: true });
+        assert_eq!(select(&m, id), Some([2, 4]), "a click with shift");
+        keys(&mut m, "escape cmd-a");
+        assert_eq!(select(&m, id), Some([0, 10]), "all");
+    }
+
+    #[test]
+    fn counts_go_with_gg_and_esc_and_space_pages() {
+        let (mut m, id) = opened();
+        keys(&mut m, "3 g g");
+        assert_eq!(at(&m, id).0, 2);
+        keys(&mut m, "v 3 escape j");
+        assert_eq!((at(&m, id).0, m.viewer_mode(id)), (3, Some(Mode::Normal)), "one row, not three");
+        keys(&mut m, "space");
+        assert_eq!(at(&m, id).0, 10);
+        keys(&mut m, "home");
+        assert_eq!(at(&m, id).0, 0);
+        keys(&mut m, "end");
+        assert_eq!(at(&m, id).0, 10);
+    }
+
+    #[test]
+    fn an_empty_last_row_is_gone_to() {
+        let (mut m, id) = opened();
+        text(&mut m, id, "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n");
+        keys(&mut m, "G");
+        assert_eq!(at(&m, id), (10, 0));
+    }
+
+    #[test]
+    fn a_fold_that_ends_the_file_is_picked_whole_and_wrapped_rows_are_stepped() {
+        let (mut m, id) = opened();
+        let Read::Diff { folds, .. } = &mut m.viewers.get_mut(&id).unwrap().read else { panic!() };
+        *folds = vec![[6, 10]];
+        keys(&mut m, "z M 6 G V j");
+        assert_eq!(m.viewer(id).unwrap().select, Some([5, 10]));
+        keys(&mut m, "k escape");
+        assert_eq!(at(&m, id).0, 5);
+        let wraps = vec![Wrap { line: 4, starts: vec![6], indent: 0 }];
+        m.update(Action::ViewerWraps { pane: id, wraps, size: None, edited: false }.sent_by(Origin::System));
+        keys(&mut m, "g g 4 G down");
+        assert_eq!(at(&m, id).0, 4);
+        keys(&mut m, "down");
+        assert_eq!(at(&m, id).0, 4, "its second row");
+        keys(&mut m, "down down down");
+        assert_eq!(at(&m, id).0, 6, "the fold, and no further");
+        keys(&mut m, "up up up");
+        assert_eq!(at(&m, id).0, 4);
+    }
+
+    #[test]
+    fn a_caret_scrolled_off_is_not_where_the_view_is() {
+        let (mut m, id) = opened();
+        m.update(Action::ViewerScrolled { pane: id, top: 7, most: 8, page: 2 }.sent_by(Origin::System));
+        assert_eq!((at(&m, id).0, m.viewer(id).unwrap().here()), (3, 7));
+        // `c` of a `f c` is the search's, for a client too.
+        for key in ["f", "c"] {
+            assert!(!m.thread_keyed(key), "{key}");
+            m.update(Action::ViewerKey { key: key.into() }.sent_by(Origin::Socket));
+        }
     }
 }

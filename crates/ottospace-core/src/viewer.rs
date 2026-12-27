@@ -373,6 +373,9 @@ pub struct Viewer {
     /// The row a jump takes a diff's caret to (`settle_diff_carets`).
     #[serde(skip)]
     pub(crate) goes: Option<u32>,
+    /// A diff's `select` as the last step left it.
+    #[serde(skip)]
+    pub(crate) picked: Option<[u32; 2]>,
     /// The comment just kept here: once its inset is laid out, the view moves to show its words.
     #[serde(skip)]
     pub(crate) reveal: Option<u32>,
@@ -621,22 +624,17 @@ impl Viewer {
         self.vim.as_ref().is_some_and(|vim| vim.pending().is_some() || vim.search().is_some())
     }
 
-    /// The fold `row` is in opened, that row staying where it is.
-    pub(crate) fn unfold(&mut self, row: u32) {
-        let within = |[first, last]: [u32; 2]| (first..=last).contains(&row);
-        if let Some(n) = self.stretches().iter().position(|rows| within(*rows)) {
-            self.folded.remove(&n);
-        }
-        if let Some(n) = self.moved().iter().position(|half| within(half.rows)) {
-            self.moved_folded.remove(&n);
-        }
-        self.hold = Some(row);
+    /// The row a diff's caret is on, while on show.
+    pub(crate) fn caret_shown(&self) -> Option<u32> {
+        let on_show = |row: &u32| {
+            self.page == 0 || (self.top..=self.top.saturating_add(self.page)).contains(&self.insets.shown(*row))
+        };
+        self.on.filter(|_| self.diff && self.caret.is_some()).filter(on_show)
     }
 
-    /// The row a diff's keys start from: the change gone to, else its caret's, else the first on show.
+    /// The row a diff's keys start from: the change gone to, else its caret's on show, else the first.
     pub(crate) fn here(&self) -> u32 {
-        let caret = self.on.filter(|_| self.diff && self.caret.is_some());
-        self.change_shown().or(caret).unwrap_or(self.insets.row(self.top))
+        self.change_shown().or(self.caret_shown()).unwrap_or(self.insets.row(self.top))
     }
 
     /// `at` marked and put in view, `CONTEXT` lines below the top, fewer when the lines would not

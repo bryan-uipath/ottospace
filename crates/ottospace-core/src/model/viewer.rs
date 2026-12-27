@@ -741,10 +741,7 @@ impl Model {
             _ => &[],
         };
         // From the change it is at, else its caret on show, else from the top.
-        let caret = view.on.filter(|_| view.caret.is_some());
-        let caret =
-            caret.filter(|at| (view.top..=view.top.saturating_add(view.page)).contains(&view.insets.shown(*at)));
-        let at = match view.change_shown().or(caret) {
+        let at = match view.change_shown().or(view.caret_shown()) {
             Some(at) => crate::review::step(hunks, at, forward),
             None if forward => hunks.iter().copied().find(|at| *at >= view.insets.row(view.top)),
             None => crate::review::step(hunks, view.insets.row(view.top), false),
@@ -913,7 +910,10 @@ impl Model {
         let clear = self.viewer_clear(pane);
         // An edit is where the keys are: another view on the file stays where it is.
         let typed = self.keyboard_viewer() == Some(pane);
-        let Some((view, doc)) = self.view_doc(pane) else { return self.diff_wraps(pane, wraps, effects) };
+        if self.viewer(pane).is_some_and(|view| view.diff) {
+            return self.diff_wraps(pane, wraps, effects);
+        }
+        let Some((view, doc)) = self.view_doc(pane) else { return };
         let (was, shown) = (view.top, view.top..view.top.saturating_add(view.page));
         let on = view.caret.as_ref().is_some_and(|caret| shown.contains(&view.caret_row(&doc.buffer, caret.head)));
         let follows = if edited { typed } else { on } || (view.page == 0 && size.is_some());
@@ -1924,6 +1924,11 @@ mod tests {
         m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
         let id = m.focused.unwrap_or_default();
         refold(&mut m, id, vec![]);
+        // Its rows' text come: with a caret too.
+        let (path, text): (String, String) = ("/r/a.rs".into(), vec!["x"; 60].join("\n"));
+        let text = Action::ViewerText { pane: id, path: path.clone(), file: path, text: text.into(), stamp: None };
+        m.update(text.sent_by(Origin::System));
+        assert!(m.viewer(id).is_some_and(|view| view.caret.is_some()));
         wrap(&mut m, id, &[5, 11, 12], 4);
         assert_eq!(m.viewer(id).map(|view| view.insets.shown(13) - view.top), Some(3));
     }

@@ -327,6 +327,8 @@ impl Model {
     pub(super) fn viewer_on(&self, pane: PaneId) -> Option<u32> {
         let view = self.viewers.get(&pane)?;
         let caret = view.caret.as_ref().zip(self.viewer_buffer(pane)).map(|(c, b)| b.line_of(c.head) as u32);
+        // A diff's, scrolled off, is not where its keys start.
+        let caret = if view.diff { view.caret_shown() } else { caret };
         caret.or(view.selected().map(|[first, _]| first))
     }
 

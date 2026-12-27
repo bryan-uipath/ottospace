@@ -138,7 +138,7 @@ impl Model {
                 let picked = view.select.is_some() || view.change_rows().is_some();
                 view.delete || (picked && (view.bracket.is_none() || !view.diff))
             };
-            let comments = key == "c" && self.viewers.get(&id).is_some_and(on);
+            let comments = key == "c" && self.viewers.get(&id).is_some_and(|view| !view.vim_waits() && on(view));
             comments || (key != "escape" && self.thread_takes(id, key))
         })
     }
