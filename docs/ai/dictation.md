@@ -44,7 +44,7 @@ input source and its own Dictation); ⌘⌃D (a chord cannot be held, so toggle 
 ## 2. What it looks like
 
 - **Target**: fixed when the key goes down, where the keyboard is then: the new-task box, a task's
-  reply, or a terminal pane. Focus moving later does not move it.
+  reply, a terminal pane, or a file's editor (also ⌃G's, on a message). Focus moving later does not move it.
 - **The target's ring** in `theme::RECORDING` while the mic is open.
 - **The live strip** in the box's bottom row, where its buttons were: a dot, `Listening`, the time,
   a level meter (five bars: what says it hears you), the words, esc and ✓.
@@ -54,6 +54,9 @@ input source and its own Dictation); ⌘⌃D (a chord cannot be held, so toggle 
   pty: what a shell is sent cannot be taken back.
 - **The target closing ends it**, keeping nothing: the box closed (a new box is a new target),
   the conversation shown changed, the pane closed.
+- **In an editor** the words go in at the caret when kept, as ⌘V puts them there (a selection
+  replaced, one undo step); in vim's Normal mode after the caret's character, as `a`. The chip
+  floats over the pane's foot, in place of the mode's pill.
 - **The status bar**: `● Listening · terminal 2`, so it shows when the chip is out of sight.
 - No menu bar item of our own: macOS's orange microphone dot is there, and dictation lasts
   seconds.
@@ -184,7 +187,7 @@ Effect::MicClose { id }
 Effect::Insert { target, text }                    // a bracketed paste into a terminal
 Effect::Translate { id, words, cwd, shell }
 
-enum Target { Compose, Reply(Subject), Terminal(PaneId) }
+enum Target { Compose, Reply(Subject), Terminal(PaneId), Editor(PaneId) }
 ```
 
 - One at a time; a key while one is closing does nothing.

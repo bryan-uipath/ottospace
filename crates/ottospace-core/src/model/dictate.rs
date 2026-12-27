@@ -3,6 +3,7 @@
 //! `Model::refusal`.
 
 use super::ask_bar::AskBar;
+use super::editor::DRAFT;
 use super::{Action, Effect, Model};
 use crate::dictation::{self, Card, On, Press, Proposal, Stage, Target};
 use crate::edit::{Edit, Field};
@@ -18,7 +19,11 @@ impl Model {
                 .filter(|chat| !chat.answers_other())
                 .map(|chat| Target::Reply(chat.subject.clone())),
             Some(_) => None,
-            None => self.keyboard_terminal().map(Target::Terminal),
+            None => {
+                // The week's focus editor over a file has the keys.
+                let editor = || self.keyboard_editor().filter(|_| self.focus_edit.is_none());
+                self.keyboard_terminal().map(Target::Terminal).or_else(|| editor().map(Target::Editor))
+            }
         }
     }
 
@@ -29,6 +34,10 @@ impl Model {
             Target::Terminal(pane) => {
                 let shown = self.shown_panes().contains(pane);
                 shown && self.pane(*pane).is_some_and(|pane| pane.kind == super::Kind::Terminal)
+            }
+            Target::Editor(pane) => {
+                let shown = if *pane == DRAFT { self.editor_drawn() } else { self.shown_panes().contains(pane) };
+                shown && self.viewer(*pane).is_some_and(|view| view.caret.is_some())
             }
             Target::Ask => self.ask_bar.is_some(),
             field => self.dictate_field(field).is_some(),
@@ -43,7 +52,7 @@ impl Model {
             Target::Reply(subject) => (self.shown_draft_chat())
                 .filter(|chat| chat.subject == *subject && !self.edits(subject))
                 .map(|chat| &chat.draft),
-            Target::Terminal(_) | Target::Ask => None,
+            Target::Terminal(_) | Target::Editor(_) | Target::Ask => None,
         }
     }
 
@@ -209,6 +218,12 @@ impl Model {
             }
             return;
         }
+        if let Target::Editor(pane) = target {
+            if self.dictate_open(target) {
+                self.viewer_dictated(*pane, &words, effects);
+            }
+            return;
+        }
         let words = words.as_str();
         let Some(field) = self.dictate_field(target) else { return };
         let before = field.text()[..field.selection().start].chars().last();
@@ -223,7 +238,7 @@ impl Model {
             }
             // Its draft, not the "Other…" of a card asked meanwhile.
             Target::Reply(subject) => self.chat_mut(subject).map(|chat| &mut chat.draft),
-            Target::Terminal(_) | Target::Ask => None,
+            Target::Terminal(_) | Target::Editor(_) | Target::Ask => None,
         };
         if let Some(field) = field {
             field.apply(Edit::Paste(text));
@@ -573,6 +588,116 @@ mod tests {
         m.update(key(false, 1_000));
         system(&mut m, closed());
         assert_eq!(m.chat(&first).map(|chat| chat.draft.text()), Some("ship it"));
+    }
+
+    const FILE: &str = "/w/notes.txt";
+
+    /// A file open in the editor, vim's keys on or off, its caret at its start.
+    fn editing(text: &str, vim: bool) -> (Model, crate::model::PaneId) {
+        let mut m = Model::default();
+        let settings = if vim { r#"{"editor": {"vim": true}}"# } else { "{}" };
+        system(&mut m, Action::SettingsRead { text: settings.into(), written: false });
+        m.update(Action::OpenFile {
+            path: FILE.into(),
+            axis: crate::layout::Axis::Right,
+            beside: None,
+            reuse: false,
+            at: None,
+            owner: None,
+            tab: false,
+        });
+        let pane = m.focused.unwrap();
+        let read = crate::viewer::Read::Shown { lines: text.lines().count() as u32 };
+        system(&mut m, Action::ViewerRead { pane, path: FILE.into(), read });
+        let (path, file) = (FILE.into(), FILE.into());
+        system(&mut m, Action::ViewerText { pane, path, file, text: text.into(), stamp: None });
+        (m, pane)
+    }
+
+    fn press(m: &mut Model, keys: &[&str]) {
+        for key in keys {
+            m.update(Action::ViewerKey { key: key.to_string() });
+        }
+    }
+
+    /// `words` held, said and let go.
+    fn said(m: &mut Model, words: &str) {
+        assert_eq!(m.update(key(true, 0)), [open()]);
+        system(m, heard(words, ""));
+        assert_eq!(m.update(key(false, 1_000)), [close()]);
+        system(m, closed());
+        assert!(m.dictation.is_none());
+    }
+
+    fn text(m: &Model, pane: crate::model::PaneId) -> &str {
+        m.viewer_buffer(pane).map_or("", |buffer| buffer.text())
+    }
+
+    #[test]
+    fn a_file_takes_the_words_at_its_caret_as_one_undo_step() {
+        let (mut m, pane) = editing("ask\nold end\n", false);
+        press(&mut m, &["cmd-right"]);
+        assert_eq!(m.dictate_target(), Some(Target::Editor(pane)));
+        m.update(key(true, 0));
+        system(&mut m, heard("the owner", ""));
+        assert_eq!(text(&m, pane), "ask\nold end\n", "written while heard");
+        m.update(key(false, 1_000));
+        system(&mut m, closed());
+        assert_eq!(text(&m, pane), "ask the owner\nold end\n");
+        press(&mut m, &["cmd-z"]);
+        assert_eq!(text(&m, pane), "ask\nold end\n");
+        // A selection is replaced; at a line's start, no space before.
+        press(&mut m, &["down", "cmd-left", "shift-alt-right"]);
+        said(&mut m, "new");
+        assert_eq!(text(&m, pane), "ask\nnew end\n");
+        // Esc: the file as it was.
+        m.update(key(true, 0));
+        system(&mut m, heard("dropped", ""));
+        m.update(Action::DictateCancel);
+        system(&mut m, closed());
+        assert_eq!(text(&m, pane), "ask\nnew end\n");
+    }
+
+    #[test]
+    fn vims_modes_take_the_words_and_normal_appends_them() {
+        let (mut m, pane) = editing("ask\n", true);
+        press(&mut m, &["$"]);
+        said(&mut m, "the owner");
+        assert_eq!(text(&m, pane), "ask the owner\n");
+        press(&mut m, &["A"]);
+        said(&mut m, "today");
+        assert_eq!(text(&m, pane), "ask the owner today\n");
+        press(&mut m, &["escape", "0", "v", "e"]);
+        said(&mut m, "tell");
+        assert_eq!(text(&m, pane), "tell the owner today\n");
+        // An empty file, as a new idea is.
+        let (mut m, pane) = editing("", true);
+        said(&mut m, "first words");
+        assert_eq!(text(&m, pane), "first words");
+    }
+
+    #[test]
+    fn a_file_closed_while_listening_takes_none() {
+        let (mut m, pane) = editing("ask\n", false);
+        m.update(key(true, 0));
+        system(&mut m, heard("late", ""));
+        m.update(Action::Close { pane: Some(pane) });
+        assert_eq!(m.dictation.as_ref().map(|on| on.keep), Some(false));
+        system(&mut m, closed());
+        assert!(m.dictation.is_none());
+    }
+
+    #[test]
+    fn the_editor_on_a_message_takes_the_words() {
+        let mut m = two_live();
+        m.update(Action::EditorOpen);
+        assert_eq!(m.dictate_target(), Some(Target::Editor(DRAFT)));
+        said(&mut m, "ship it");
+        assert_eq!(text(&m, DRAFT), "ship it");
+        // Put back while listening: the words are dropped, not put in the draft unseen.
+        m.update(key(true, 0));
+        m.update(Action::EditorOpen);
+        assert_eq!(m.dictation.as_ref().map(|on| on.keep), Some(false));
     }
 
     #[test]

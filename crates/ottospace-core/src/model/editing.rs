@@ -274,6 +274,29 @@ impl Model {
         }
     }
 
+    /// Dictated `words` at each of viewer `id`'s cursors, as ⌘V puts them there, a space before
+    /// them unless one is there. In vim's Normal after the caret's character, as `a`.
+    pub(super) fn viewer_dictated(&mut self, id: PaneId, words: &str, effects: &mut Vec<Effect>) {
+        if words.trim().is_empty() {
+            return;
+        }
+        self.at_each(id, effects, |m, _, effects| {
+            if m.viewer_mode(id) == Some(Mode::Normal)
+                && let Some((view, doc)) = m.view_doc(id)
+                && let Some(caret) = view.caret.as_mut()
+            {
+                *caret = Caret::at(crate::vim_edit::appends_at(&doc.buffer, caret.head));
+            }
+            let Some((at, doc)) = m.viewer_selection(id).zip(m.doc(id)) else { return };
+            let before = doc.buffer.text()[..at.start].chars().last();
+            let text = crate::dictation::joined(before, words, "");
+            m.viewer_input_one(id, Input::Paste { text }, 0, effects);
+        });
+        if id == super::editor::DRAFT {
+            self.editor_typed(effects);
+        }
+    }
+
     /// `input` at viewer `id`'s main cursor.
     pub(super) fn viewer_input_one(&mut self, id: PaneId, input: Input, at: u64, effects: &mut Vec<Effect>) {
         let Some((caret, doc)) = self.viewers.get(&id).and_then(|v| v.caret.clone()).zip(self.doc(id)) else {

@@ -13,7 +13,7 @@ pub const USERS_ALONE: &str = "only the user dictates";
 /// What was heard, and that the mic closed, is ottospace's to say.
 pub const SHELLS_ALONE: &str = "only ottospace says what it heard";
 /// The key went down with no box to take the words.
-pub const NO_TARGET: &str = "focus a terminal, the new-task box or a reply to dictate";
+pub const NO_TARGET: &str = "focus a terminal, a file, the new-task box or a reply to dictate";
 
 /// Shorter is a tap (hands-free); longer is held, and its release inserts.
 pub const HOLD_MS: u64 = 300;
@@ -28,6 +28,8 @@ pub enum Target {
     Reply(Subject),
     /// A terminal pane: its words pasted when kept, never with a ↵.
     Terminal(PaneId),
+    /// A file viewer's editor, or the one on a message (`editor::DRAFT`): its words at the caret.
+    Editor(PaneId),
     /// Ask (⌘⌘, say anything): its words submitted when kept.
     Ask,
 }

@@ -355,7 +355,7 @@ impl Model {
                 let (start, end) = (buffer.line_start(line), buffer.line_start(line) + buffer.line(line).len());
                 let at = match enter {
                     Enter::Before | Enter::Over => was.head,
-                    Enter::After => vim_edit::next(buffer, was.head).min(end).max(was.head),
+                    Enter::After => vim_edit::appends_at(buffer, was.head),
                     Enter::LineFirst => start + vim_edit::blanks(buffer.line(line)),
                     Enter::LineEnd => end,
                     Enter::Last => match vim.places.typed {

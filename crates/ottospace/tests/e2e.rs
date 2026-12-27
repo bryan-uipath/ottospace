@@ -37704,6 +37704,39 @@ fn dictated_words_go_into_a_terminal_only_as_a_paste_it_asked_for_and_never_with
     let _ = std::fs::remove_file(&fixture);
 }
 
+/// Right Option held over a file: ringed, the words in the chip over its foot, in the file's text
+/// only once let go, at the caret; ⌘S writes them.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn dictated_words_go_into_a_file_at_its_caret() {
+    let dir = support::temp(&format!("ottospace-e2e-dictate-file-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (fixture, file, home) = (dir.join("said.jsonl"), dir.join("notes.txt"), dir.join("home"));
+    std::fs::write(&fixture, DICTATE_FIXTURE).unwrap();
+    std::fs::write(&file, "ask\nend\n").unwrap();
+    let env = [("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap()), ("OTTOSPACE_HOME", home.to_str().unwrap())];
+    let otto = Otto::launch_with("dictate-file", &env);
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
+    viewer_read(&otto, 2, 2);
+    otto.user_key("cmd-right");
+    let down = otto.call(json!({"cmd": "option_key", "down": true}));
+    assert_eq!(down["state"]["dictation"]["target"], json!({"editor": 2}), "{}", down["state"]["dictation"]);
+    let on = otto.wait_for("the chip", |o| Some(o.drawn()).filter(|s| !s["dictate_rects"]["strip"].is_null()));
+    assert!(!on["dictate_rects"]["ring"].is_null(), "{}", on["dictate_rects"]);
+    std::thread::sleep(Duration::from_millis(400));
+    let held = otto.call(json!({"cmd": "state"}));
+    assert_eq!(view(&held, 2)["dirty"], Value::Null, "written while heard");
+    otto.call(json!({"cmd": "option_key", "down": false}));
+    otto.wait_for("the words", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        (state["state"]["dictation"].is_null() && view(&state, 2)["dirty"] == true).then_some(())
+    });
+    otto.user_key("cmd-s");
+    otto.wait_for("saved", |o| (view(&o.call(json!({"cmd": "state"})), 2)["dirty"].is_null()).then_some(()));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "ask made-up words\nend\n");
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn words_at_a_shell_prompt_become_a_command_card_that_asks_once_and_inserts_on_enter_never_running_it() {
