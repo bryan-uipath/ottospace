@@ -545,9 +545,26 @@
     for (let i = 0; i < 5; i++) { const b = el("i", i < a.meter ? "on" : null); b.style.height = 4 + 2 * i + "px"; m.appendChild(b); }
     return m;
   }
+  // How long the card still shows (`Life`), its words and its bar: a receipt's runs down, a
+  // proposal's steps each second (half a minute of frames for nothing else).
+  function slipLife(s) {
+    const l = s.life, v = el("span", "life", !l ? "stays until you close it" : l.paused ? "paused"
+      : (l.keeps ? "moves to Needs you" : "closes") + " in " + l.left + " s");
+    if (!l) return [v];
+    const bar = el("i", "lifebar" + (l.keeps ? " warn" : "") + (l.keeps || l.paused || reduced() ? "" : " run"));
+    bar.style.setProperty("--a", l.left / l.of);
+    bar.style.setProperty("--b", Math.max(0, l.left - 1) / l.of);
+    return [slipPart(v, "life"), bar];
+  }
+  let slipDrawn = "";
   function drawSlip(a) {
-    slipBox.textContent = "";
     const s = a && a.slip;
+    // Only its time moved: the rest stays, its scroll too.
+    const drawn = s ? JSON.stringify({ ...a, slip: { ...s, life: !!s.life } }) : "";
+    const old = [".life", ".lifebar"].map(q => slipBox.querySelector(q));
+    if (s && s.life && drawn === slipDrawn && old[0] && old[1]) return slipLife(s).forEach((e, i) => old[i].replaceWith(e));
+    slipDrawn = drawn;
+    slipBox.textContent = "";
     if (!s) return;
     const close = () => slipCtl(el("span", "ib", "×"), s, "close");
     // Waiting for the dispatcher: one line, out of the way.
@@ -558,6 +575,7 @@
       row.appendChild(el("span", "line shimmer", s.line));
       if (s.time) row.appendChild(el("kbd", null, s.time));
       row.appendChild(el("span", "text", "“" + s.heard + "”"));
+      row.appendChild(slipCtl(el("span", "later", "Background"), s, "later"));
       row.appendChild(close());
       pill.appendChild(row);
       slipBox.appendChild(pill);
@@ -583,12 +601,16 @@
       if (s.guess) heard.appendChild(el("i", null, (s.heard ? " " : "") + s.guess));
     }
     if (s.lines.length) card.appendChild(lineList(s.lines, "ask:" + s.id, n => "ask-slip:line:" + n)).dataset.ask = s.id;
-    if (held) card.appendChild(sendOrDrop((e, act) => slipCtl(e, s, act), a.keys || "nothing is sent until you press Send"));
-    else if (a.keys) {
+    if (held) {
+      const acts = card.appendChild(sendOrDrop((e, act) => slipCtl(e, s, act), a.keys || ""));
+      acts.appendChild(slipLife(s)[0]);
+    } else if (a.keys || !listening) {
       const f = el("div", "c8-foot");
-      f.appendChild(el("span", "hint", a.keys));
+      f.appendChild(el("span", "hint", a.keys || ""));
+      if (!listening) f.appendChild(slipLife(s)[0]);
       card.appendChild(f);
     }
+    if (s.life) card.appendChild(slipLife(s)[1]);
     slipBox.appendChild(card);
     if (heard) heard.scrollTop = heard.scrollHeight;
   }

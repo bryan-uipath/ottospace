@@ -1036,6 +1036,8 @@ enum Mark {
     AskPanel,
     /// Its pill's ×.
     AskPillClose,
+    /// Its Background: the ask goes on in a task.
+    AskPillLater,
 }
 
 type Marks = Rc<RefCell<HashMap<Mark, Bounds<Pixels>>>>;
@@ -6941,7 +6943,7 @@ impl Workspace {
             "ask_bar": std::env::var_os("OTTOSPACE_E2E").and_then(|_| {
                 let bar = self.model.ask_bar()?;
                 let keys = self.model.ask_keys();
-                let keys = serde_json::json!({"escape": keys.escape, "enter": keys.enter, "send": keys.send, "hold": keys.hold});
+                let keys = serde_json::json!({"escape": keys.escape, "enter": keys.enter, "send": keys.send, "dismiss": keys.dismiss, "hold": keys.hold});
                 use ottospace_core::model::ask_bar::Step;
                 // The card's step, never its words: `secs` while asking, `here` for a local match.
                 let step = match self.model.ask_step() {
@@ -6951,7 +6953,7 @@ impl Workspace {
                     Some(Step::Outcome { here, .. }) => serde_json::json!({"name": "outcome", "here": here}),
                     None => serde_json::Value::Null,
                 };
-                Some(serde_json::json!({"said": bar.said, "waiting": bar.waiting(), "proposal": bar.proposal, "keys": keys, "step": step}))
+                Some(serde_json::json!({"said": bar.said, "waiting": bar.waiting(), "proposal": bar.proposal, "keys": keys, "step": step, "life": self.model.ask_life()}))
             }),
             // Test runs only: where Ask's card is drawn. Null outside a test run.
             "ask_rects": self.ask_rects(),
