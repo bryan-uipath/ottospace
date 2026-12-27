@@ -89,6 +89,9 @@ impl Workspace {
                 let listed = self.model.list_rows().iter().position(|r| r == row)?;
                 return Some(format!("projects-menu:{listed}"));
             }
+            MenuOf::ProjectPriority(path) => {
+                return self.menu_control(&MenuOf::Row(ListRow::ProjectEntry(path.clone())));
+            }
             _ => {}
         }
         let MenuOf::Row(ListRow::Routine(name)) = row else { return dots_control(row) };
@@ -106,6 +109,9 @@ impl Workspace {
     fn clicked_control(&self, row: &MenuOf) -> Option<String> {
         if let MenuOf::Row(row) = row {
             return self.note_control(row);
+        }
+        if let MenuOf::ProjectPriority(path) = row {
+            return self.note_control(&ListRow::ProjectEntry(path.clone()));
         }
         let MenuOf::Space(id) = row else { return None };
         let of = ottospace_core::model::Owner::Workbook { id: *id };

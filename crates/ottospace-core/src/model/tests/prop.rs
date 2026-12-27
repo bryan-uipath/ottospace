@@ -465,6 +465,7 @@ impl Gen<'_> {
         match self.rng.below(10) {
             0 if self.rng.coin() => MenuOf::RowSnooze(self.task()),
             0 if self.rng.coin() => MenuOf::TaskProject(self.task()),
+            2 if self.rng.one_in(3) => MenuOf::ProjectPriority(self.project_path()),
             1 if self.rng.one_in(3) => MenuOf::Task(self.task()),
             1 if self.rng.one_in(3) => MenuOf::HeadProject(self.task()),
             1 if self.rng.coin() => MenuOf::Machine(self.worker_id()),
@@ -6335,6 +6336,7 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Task(id) | MenuOf::HeadProject(id) => {
                 m.talk.as_ref().is_some_and(|talk| talk.open && m.hosted(&talk.task).task() == Some(*id))
             }
+            MenuOf::ProjectPriority(path) => m.list_rows().contains(&ListRow::ProjectEntry(path.clone())),
             // A workspace's item on the top row: on the row.
             MenuOf::Space(id) => m.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
             // A tab of the row on show.
@@ -9460,6 +9462,12 @@ impl Run {
                 // The notes' files move by the user's choice alone, to the Trash only after a question.
                 Effect::NoteArchive { .. } => {
                     ensure!(user && matches!(action, Action::RowMenuChoose { .. }), "{origin:?}'s {action:?} archives")
+                }
+                // A project's note is changed by the user's choice or typed value alone.
+                Effect::NoteSet { note, .. } => {
+                    let theirs = matches!(action, Action::RowMenuChoose { .. } | Action::MarkSubmit);
+                    ensure!(user && theirs, "{origin:?}'s {action:?} sets a project's key");
+                    ensure!(m.note_unsaved(note).is_none(), "a note with unsaved words is written");
                 }
                 Effect::IdeaPromote { name, .. } => {
                     ensure!(user && matches!(action, Action::RowMenuChoose { .. }), "{origin:?}'s {action:?} promotes");
