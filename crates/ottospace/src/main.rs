@@ -1462,7 +1462,7 @@ struct Workspace {
     breath: ui::Sweep,
     /// The seal of the user's Done, while it plays.
     seals: seal::Seals,
-    /// The ghost cursors' frames and wake (`ghost_cursor`).
+    /// The ghost cursors' frames and wake.
     ghosts: ghost::Ghosts,
     /// The centred new-task box leaving: its ghost while it plays.
     fly: fly::Fly,
@@ -3305,8 +3305,6 @@ impl Workspace {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
                     }
                 }
-                Effect::RailScroll { row } => self.rail_diff_scroll(*row, cx),
-                Effect::RailShift { by } => self.rail_diff_shift(*by, cx),
                 Effect::SaveRailReading { tree, city } => {
                     let both = [("rail_tree", *tree), ("rail_city", *city)];
                     self.save_list(|| both.iter().try_for_each(|(key, on)| config::save_value(key, &(*on).into())));
@@ -3380,6 +3378,7 @@ impl Workspace {
                 Effect::IdeaNew => self.new_idea(Axis::Right, None, window, cx),
                 Effect::ProjectMake { area, name, title } => self.make_project(*area, name, title, window, cx),
                 Effect::NoteArchive { path } => self.note_archive(path, window, cx),
+                Effect::NoteSet { note, set } => self.note_set(note, set),
                 Effect::NoteBack { from, to } => self.note_back(from, to),
                 Effect::IdeaPromote { path, name } => self.idea_promote(path, name, window, cx),
                 Effect::IdeaBack { note, idea } => self.idea_back(note, idea, window, cx),
@@ -3464,6 +3463,7 @@ impl Workspace {
                         self.workers.hosts.access(host.clone(), *full, provider.clone());
                     }
                 }
+                Effect::HostVars { host, ask, does } => self.host_vars((host.clone(), *ask), does.clone(), window, cx),
                 Effect::HostConnect { host } => self.host_connect(host.clone(), window, cx),
                 Effect::WorkerJobDrop(task) => self.workers.jobs.drop_task(*task),
                 Effect::WorkSend { task, worker, alias, dir, name } => {
@@ -4043,7 +4043,7 @@ impl Workspace {
         let keys = self.kept_keys.due.filter(|_| self.kept_keys.writing);
         let instants = [layout, keys, self.toast.next_look(), self.unsaved_texts.due, self.task_store.due];
         let walls = [model.next_due(), self.sessions.as_ref().and_then(sessions::Poller::next_ask)];
-        let due = instants.into_iter().chain([self.viewers_due()]).flatten().map(soon);
+        let due = instants.into_iter().chain([self.viewers_due(), self.rail_links_due()]).flatten().map(soon);
         let due = due.chain(walls.into_iter().flatten().map(wall)).min();
         cadence::Load { busy, slow, due }
     }
@@ -6494,11 +6494,17 @@ impl Workspace {
         if std::env::var_os("OTTOSPACE_E2E").is_none()
             && let Some(viewers) = model.get_mut("viewers").and_then(serde_json::Value::as_object_mut)
         {
-            viewers.remove(&ottospace_core::model::editor::DRAFT.to_string());
+            for own in [ottospace_core::model::editor::DRAFT, ottospace_core::model::rail_review::RAIL] {
+                viewers.remove(&own.to_string());
+            }
         }
         // What the user types in Go to may be an address with a token (`Model::field_hidden`).
         if self.model.palette.as_ref().is_some_and(|palette| palette.goto.is_some()) {
             model["palette"]["query"] = "".into();
+        }
+        // A brief in the new-task box is an agent's words, whatever has the keyboard.
+        if self.model.brief_boxed() {
+            model["compose"] = "".into();
         }
         let bar = self.model.bar_tabs();
         if let Some(tabs) = model.get_mut("tabs").and_then(serde_json::Value::as_array_mut) {
@@ -6981,7 +6987,7 @@ impl Workspace {
                 };
                 marks.iter().filter_map(named).collect::<BTreeMap<_, _>>()
             }),
-            // Test runs only: each pane's ghost cursor drawn this frame (`ghost_cursor`): its tip,
+            // Test runs only: each pane's ghost cursor drawn this frame: its tip,
             // its act's target, where it is bound, its mark, how much of it shows, its task's number and
             // whether a status is said. Null outside a test run.
             "act_rects": std::env::var_os("OTTOSPACE_E2E").map(|_| {
@@ -7944,7 +7950,10 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
-        if self.model.keyboard_viewer().is_some() && self.viewer_key(event, window, cx) {
+        // The rail's diff has its keys from its own window; in a test run there is but this one.
+        let elsewhere =
+            !ask_panel::test_run() && self.model.keyboard_viewer() == Some(ottospace_core::model::rail_review::RAIL);
+        if self.model.keyboard_viewer().is_some() && !elsewhere && self.viewer_key(event, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -9420,6 +9429,17 @@ impl Workspace {
         let made: Vec<worktree::Made> = self.worktrees.1.try_iter().collect();
         for worktree::Made { repo, asked, fresh, taken, left, result } in made {
             let repos = repos::scan();
+            // Made from a repository listed only as a worktree of another: not in the list to open.
+            // A bug report's repository need not be listed (`developer.ottospace_repo`): made
+            // where it was asked, in `worktrees_dir`.
+            let result = result.and_then(|path| {
+                let listed = repos.iter().any(|r| r.worktrees.iter().any(|w| w.path == path));
+                if listed || (self.model.bug_worktree(&asked) && path == asked) {
+                    Ok(path)
+                } else {
+                    Err(format!("Made {path}: its repository is not listed"))
+                }
+            });
             // What a call's member is told of its worktree, or its call why it has none.
             let why = result.as_ref().err().cloned();
             if why.is_some() || !left.is_empty() {
@@ -9427,23 +9447,13 @@ impl Workspace {
                 self.dispatch(said, Origin::System, window, cx);
             }
             match result {
-                // Made from a repository listed only as a worktree of another: not in the list to open.
-                // A bug report's repository need not be listed (`developer.ottospace_repo`): made
-                // where it was asked, in `worktrees_dir`.
-                Ok(path)
-                    if !(self.model.bug_worktree(&asked) && path == asked)
-                        && !repos.iter().any(|r| r.worktrees.iter().any(|w| w.path == path)) =>
-                {
-                    self.error = Some(format!("Made {path}: its repository is not listed"));
-                    self.dispatch(Action::WorktreeFailed { asked, fresh, taken, repos }, Origin::System, window, cx);
-                }
                 Ok(path) => {
                     let made = Action::WorktreeAdded { repo, path, asked, fresh, repos };
                     drop(self.dispatch(made, Origin::System, window, cx))
                 }
-                // Taken: the core asks for the next pair, unsaid; past its tries it says why.
+                // Taken: the core asks for the next pair, unsaid; past its tries it says why. A timed start's: the core says it.
                 Err(why) => {
-                    if !(taken && self.model.retries_worktree(&asked, &repos)) {
+                    if !(taken && self.model.retries_worktree(&asked, &repos) || self.model.times_worktree(&asked)) {
                         self.error = Some(why);
                     }
                     self.dispatch(Action::WorktreeFailed { asked, fresh, taken, repos }, Origin::System, window, cx);
@@ -9725,7 +9735,7 @@ impl Workspace {
                 run.and_then(|run| routines::report_path(run, ottospace_core::routines::Report::Html))
             }
             ottospace_core::model::web::Page::App { id } => self.applet_page(id),
-            ottospace_core::model::web::Page::File { .. } => None,
+            ottospace_core::model::web::Page::File { .. } | ottospace_core::model::web::Page::Desktop { .. } => None,
         };
         // Only a file found is kept: one written later is found then. Kept, it stays its page's while an
         // editor puts a new one in its place.
@@ -11179,6 +11189,8 @@ impl Workspace {
                 Some(card) => div().relative().size_full().child(body).child(card).into_any_element(),
                 None => body,
             }
+        } else if let Kind::Page { page: ottospace_core::model::web::Page::Desktop { host } } = &pane.kind {
+            self.desktop_body(id, host, cx)
         } else if let Kind::Page { page } = &pane.kind {
             match self.page_path(page).map(|path| web::local_url(&path)) {
                 // Its renderer ended: why, and Reload after a crash.
@@ -11424,7 +11436,7 @@ impl Workspace {
                 let border = div().absolute().inset_0().border_2().border_color(color.opacity(ring));
                 d.child(border.when(tint, |b| b.bg(color.opacity(ring * 0.1))))
             })
-            // An agent's act replayed over the pane (`ghost_cursor`): under the overlays, taking no click.
+            // An agent's act replayed over the pane: under the overlays, taking no click.
             .children(self.ghosts.layers.borrow_mut().remove(&id))
             .on_drop(cx.listener(move |this, dragged: &DraggedPane, window, cx| {
                 let zone = this.drop_zone(dragged.0, window.mouse_position()).filter(|(target, _)| *target == id);
@@ -12319,6 +12331,7 @@ impl Workspace {
                 Some(MarkInput::SetKey { .. }) => ("LETTER", "a letter for the mark · ⌫ for none · esc cancels"),
                 Some(MarkInput::Worktree { .. }) => ("", "↵ add · esc cancels"),
                 Some(MarkInput::Applet { .. }) => ("", "↵ make · esc cancels"),
+                Some(MarkInput::Project { set: Some(_), .. }) => ("", "↵ set · esc cancels"),
                 Some(MarkInput::Project { .. }) => ("", "↵ make · esc cancels"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
                 Some(MarkInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),
@@ -13463,7 +13476,11 @@ impl Render for Workspace {
             .iter()
             .map(|(id, page)| (*id, self.page_path(page), shown.contains(id), keyboard == Some(*id), page.clone()));
         let local = local.collect();
-        self.web.sync(webs.collect(), tools.collect(), local);
+        let desks = self.model.desktop_panes().filter_map(|(id, host)| match self.workers.desks.shown(host)? {
+            workers::desktop::Shown::Up(url) => Some((id, url, shown.contains(&id))),
+            workers::desktop::Shown::Opening(_) => None,
+        });
+        self.web.sync(webs.collect(), tools.collect(), local, desks.collect());
         for pane in self.model.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })) {
             let opened = self.model.agent.opened.contains_key(&pane.id);
             self.web.guard(pane.id, (self.model.web_guard(pane.id), opened));

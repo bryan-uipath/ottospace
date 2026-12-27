@@ -2172,7 +2172,7 @@ mod tests {
         // Closed with a proposal: dropped, and ↵ after it sends nothing.
         submit(&mut m, "tell the rebase to hurry");
         routed(&mut m, 2, r#"{"do":"message","task":1,"text":"hurry up"}"#);
-        m.update(Action::AskBarClose.sent_by(Origin::User));
+        m.update(Action::AskBarLater.sent_by(Origin::User));
         assert_eq!(m.update(Action::AskBarConfirm.sent_by(Origin::User)), []);
     }
 

@@ -128,7 +128,8 @@ impl Model {
     pub(super) fn tour_left(&self, key: &str) -> Option<PaneId> {
         let id = self.keyboard_viewer().filter(|_| key == "escape")?;
         let view = self.viewers.get(&id)?;
-        let free = view.marked.is_none() && view.select.is_none() && view.bracket.is_none();
+        let vim = view.vim_waits() || view.vim.as_ref().is_some_and(|vim| vim.mode.visual());
+        let free = view.marked.is_none() && view.select.is_none() && view.bracket.is_none() && !vim;
         let (list, touring) = self.diff_tour(id)?;
         (free && !view.pending.takes(key) && matches!(touring, Touring::At(..))).then_some(list)
     }

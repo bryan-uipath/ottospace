@@ -32,6 +32,7 @@ pub enum Level {
 /// | `failed` | error | the app: a step of the user's or a timer's that failed; of a client's, a shell or agent not started, a file not written, a window of the user's it moved | yes, never over the user's (`replaces`) |
 /// | `refused` | warning | the sender: why its step did nothing | no |
 /// | `unsaved` | error | the app | yes |
+/// | `unstarted` | error | the app: timed starts refused, all not dismissed yet | yes |
 /// | `told` | info | the sender: what its step did | no |
 /// | `settings_problem`, `settings_restart` | error, info | the app | yes |
 /// | `start` | error | the app | yes |
@@ -48,6 +49,8 @@ pub enum Kind {
     Refused,
     /// A task, mark, workbook or layout that could not be saved.
     Unsaved,
+    /// Starts their time did not make, and why (`Model::unstarted_notice`): one for all, so none is lost.
+    Unstarted,
     /// What the user's own step did (`Effect::Told`).
     Told,
     /// `settings.json` has a problem: the last good settings stay.
@@ -69,7 +72,7 @@ pub enum Kind {
 impl Kind {
     pub fn level(self) -> Level {
         match self {
-            Kind::Failed | Kind::Unsaved | Kind::SettingsProblem | Kind::Start => Level::Error,
+            Kind::Failed | Kind::Unsaved | Kind::Unstarted | Kind::SettingsProblem | Kind::Start => Level::Error,
             Kind::Refused | Kind::Keys => Level::Warning,
             Kind::Told | Kind::SettingsRestart | Kind::Editor | Kind::Undo => Level::Info,
             Kind::Meeting => Level::Meeting,
@@ -431,6 +434,7 @@ mod tests {
             (Failed, Level::Error, None, true),
             (Refused, Level::Warning, None, true),
             (Unsaved, Level::Error, None, true),
+            (Unstarted, Level::Error, None, true),
             (Told, Level::Info, None, true),
             (SettingsProblem, Level::Error, Some(Offer::OpenSettings), false),
             (SettingsRestart, Level::Info, None, false),
@@ -552,7 +556,7 @@ mod tests {
         for kind in [Refused, Keys] {
             assert_eq!(kind.lasts(), Some(WARNING_MS), "{kind:?}");
         }
-        for kind in [Failed, Unsaved, SettingsProblem, Start, Meeting, Undo] {
+        for kind in [Failed, Unsaved, Unstarted, SettingsProblem, Start, Meeting, Undo] {
             assert_eq!(kind.lasts(), None, "{kind:?}");
         }
         assert_eq!(
