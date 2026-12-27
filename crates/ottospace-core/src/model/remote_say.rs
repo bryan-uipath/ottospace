@@ -798,7 +798,8 @@ impl Model {
                 // What they said before, alone, is not what they say now ("no, leave it").
                 context.task == Some(*task)
                     && mine.as_ref().is_some_and(|mine| {
-                        mine == words.trim() || (mine == whole && !lower_words(words).iter().any(|w| is_no(w)))
+                        mine == words.trim()
+                            || (mine == whole && !refuses && !lower_words(words).iter().any(|w| is_no(w)))
                     })
             }
             // Its title enters the agent's prompt: the user's own words too.
@@ -930,7 +931,7 @@ fn said_later(words: &[String]) -> bool {
 fn said_day(words: &[String]) -> bool {
     let words: Vec<&str> = words.iter().map(String::as_str).filter(|w| !w.is_empty()).collect();
     let days: [&[&str]; 4] = [&["tomorrow"], &["tonight"], &["next", "week"], &["next", "month"]];
-    let names = |w: &str| ["the", "a", "an", "due", "for", "from", "not"].contains(&w);
+    let names = |w: &str| ["the", "a", "an", "due", "not"].contains(&w);
     (0..words.len()).any(|at| days.iter().any(|d| words[at..].starts_with(d)) && !(at > 0 && names(words[at - 1])))
 }
 
@@ -989,11 +990,15 @@ fn kept_out(name: &str, words: &str) -> bool {
         let mut back = before.iter().rev().map(String::as_str).skip_while(|w| *w == "the");
         match back.next() {
             Some("off" | "outside") => true,
-            // "there are no tests in app" says what is there: it rules nothing out.
+            // "there are no tests in app" says what is there: it rules nothing out. "make sure there are
+            // no changes in app" does.
             Some("in" | "into" | "on" | "to" | "touch") => {
                 let near: Vec<&str> = back.take(4).collect();
+                let told = ["sure", "ensure", "so", "that", "should", "must", "keep"];
+                let work = ["change", "changes", "edit", "edits", "commit", "commits", "work", "task", "tasks"];
+                let orders = before.iter().any(|w| told.contains(&w.as_str())) || near.iter().any(|w| work.contains(w));
                 let there = |at: usize| near.get(at + 1).is_some_and(|w| ["is", "are", "has", "have"].contains(w));
-                near.iter().take(3).enumerate().any(|(at, w)| is_no(w) && !(*w == "no" && there(at)))
+                near.iter().take(3).enumerate().any(|(at, w)| is_no(w) && (orders || *w != "no" || !there(at)))
             }
             _ => false,
         }
