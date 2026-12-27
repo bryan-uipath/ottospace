@@ -5,6 +5,7 @@ use super::{Effect, Model, Subject};
 use crate::agents;
 use crate::call::Phase;
 use crate::later::{AT_ONCE, Fired, Later, Runs, Starts, Then, Who};
+use crate::notice::{Kind, Notice};
 use crate::runner::RunnerId;
 use crate::tasks::{Task, TaskId};
 
@@ -13,8 +14,8 @@ use crate::tasks::{Task, TaskId};
 enum Due {
     /// Armed as it is, its runner free: it starts.
     Start(RunnerId),
-    /// Passed while ottospace was closed, or not armed as it is, said if what of it changed is known (`bob's
-    /// model`): it waits for the person.
+    /// Passed while ottospace was closed, or not to start as it was armed, said if why is known (`bob's model
+    /// changed since you set its time`): it waits for the person.
     Missed(Option<String>),
 }
 
@@ -129,7 +130,7 @@ impl Model {
             Err(None) => return,
             Err(Some(what)) => {
                 self.later.disarm(id);
-                let text = format!("{} will not start by itself: {what} changed since you set its time", task.title);
+                let text = format!("{} will not start by itself: {}", task.title, changed(&what));
                 effects.push(Effect::Notice { text });
             }
             Ok(()) => self.later_arm(&task),
@@ -160,9 +161,28 @@ impl Model {
             let missed = Later { missed: true, ..Later::start_at(at, task.fresh.clone()) };
             task.later.get_or_insert(missed);
         }
-        let text = unstarted(&task.title, &what);
-        effects.push(Effect::Failed { text });
+        let line = unstarted(&task.title, &changed(&what));
+        self.unsay(line);
         false
+    }
+
+    fn unsay(&mut self, line: String) {
+        if !self.later.unsaid.contains(&line) {
+            self.later.unsaid.push(line);
+        }
+    }
+
+    /// The starts refused at their time, not dismissed yet: one card for all, that no other line takes the place of.
+    pub fn unstarted_notice(&self) -> Option<Notice> {
+        let text = self.later.unsaid.join(" · ");
+        (!text.is_empty()).then_some(Notice { kind: Kind::Unstarted, text })
+    }
+
+    /// The user dismissed the card that said `text`: one that says more by now stays.
+    pub(super) fn unstarted_dismiss(&mut self, text: &str) {
+        if self.unstarted_notice().is_some_and(|card| card.text == text) {
+            self.later.unsaid.clear();
+        }
     }
 
     /// `fired`'s call began, each of `members` a task of its own: each keeps who was armed for it.
@@ -195,7 +215,7 @@ impl Model {
                 continue;
             }
             if let Err(what) = self.later_armed(task) {
-                due.push((task.id, Due::Missed(what)));
+                due.push((task.id, Due::Missed(what.map(|what| changed(&what)))));
                 continue;
             }
             // An agent it cannot start (a saved agent's, a draft untold how): missed, never silent.
@@ -204,8 +224,8 @@ impl Model {
                 continue;
             };
             // A fresh worktree it cannot have now: missed, never dropped unsaid.
-            if self.later_stuck(task) {
-                due.push((task.id, Due::Missed(None)));
+            if let Some(why) = self.later_stuck(task) {
+                due.push((task.id, Due::Missed(Some(why))));
                 continue;
             }
             if busy.iter().filter(|r| **r == runner).count() < AT_ONCE {
@@ -216,10 +236,10 @@ impl Model {
         due
     }
 
-    /// The new worktree `task` was filed with cannot be made now.
-    fn later_stuck(&self, task: &Task) -> bool {
+    /// Why the new worktree `task` was filed with cannot be made now. None: it can.
+    fn later_stuck(&self, task: &Task) -> Option<String> {
         let fresh = task.later.as_ref().and_then(|later| later.worktree.as_ref());
-        fresh.is_some_and(|fresh| self.worktree_of(fresh).is_none())
+        fresh.filter(|fresh| self.worktree_of(fresh).is_none()).map(|fresh| self.stuck_why(fresh))
     }
 
     /// A task's time has come and something happens: `later_fires` would change the model.
@@ -260,7 +280,6 @@ impl Model {
         for (id, _) in &due {
             self.later.disarm(*id);
         }
-        let mut unsaid = Vec::new();
         effects.push(self.save_later());
         for (id, due) in due {
             let Some(was) = self.tasks.get(id).cloned() else { continue };
@@ -269,11 +288,13 @@ impl Model {
             let Some(task) = self.tasks.get_mut(id) else { continue };
             let Some(later) = task.later.as_mut() else { continue };
             let runner = match due {
-                Due::Start(runner) if !stuck => runner,
+                Due::Start(runner) if stuck.is_none() => runner,
                 due => {
                     later.missed = true;
-                    if let Due::Missed(Some(what)) = due {
-                        unsaid.push(unstarted(&task.title, &what));
+                    let why = if let Due::Missed(why) = due { why } else { stuck };
+                    if let Some(why) = why {
+                        let line = unstarted(&task.title, &why);
+                        self.unsay(line);
                     }
                     continue;
                 }
@@ -305,10 +326,6 @@ impl Model {
                 }
             }
         }
-        // One for all: the toast has one. Failed, so it stays until dismissed: the person may be away.
-        if !unsaid.is_empty() {
-            effects.push(Effect::Failed { text: unsaid.join(" · ") });
-        }
     }
 
     /// The runners of tasks a time started that are at work: starting, their worktree being made,
@@ -332,8 +349,12 @@ impl Model {
 }
 
 /// Why the task titled `title` did not start at its time.
-fn unstarted(title: &str, what: &str) -> String {
-    format!("{title} did not start: {what} changed since you set its time")
+fn unstarted(title: &str, why: &str) -> String {
+    format!("{title} did not start: {why}")
+}
+
+fn changed(what: &str) -> String {
+    format!("{what} changed since you set its time")
 }
 
 /// `task` waits to start at a time not after `now`: filed, never started, not missed.
@@ -349,6 +370,7 @@ mod tests {
     use crate::later::{Later, Runs};
     use crate::model::rounds::tests as rounds;
     use crate::model::{Action, Effect, Model, Origin};
+    use crate::notice::Kind;
     use crate::tasks::{State, TaskId};
 
     fn tick(m: &mut Model, now: u64) -> Vec<Effect> {
@@ -560,7 +582,7 @@ mod tests {
         assert!(!starts(&effects, 1), "{effects:?}");
         assert!(m.tasks.get(1).and_then(|t| t.later.as_ref()).is_some_and(|l| l.missed), "waits for the person");
         let text = format!("tidy did not start: {why} changed since you set its time");
-        assert!(effects.contains(&Effect::Failed { text }), "{effects:?}");
+        assert_eq!(m.later.unsaid, [text], "{effects:?}");
     }
 
     #[test]
@@ -771,7 +793,7 @@ mod tests {
         agents(&mut m, pushes());
         let effects = made(&mut m, &path);
         assert!(!started(&effects), "{effects:?}");
-        assert!(effects.contains(&Effect::Failed { text: format!("tidy did not start: {EDITED}") }), "{effects:?}");
+        assert_eq!(m.later.unsaid, [format!("tidy did not start: {EDITED}")], "{effects:?}");
         // The person's own start is theirs.
         m.update(Action::TaskTalk { id: 1 });
         assert!(started(&m.update(Action::TalkStart)));
@@ -779,7 +801,8 @@ mod tests {
         let (mut m, path) = timed_fresh();
         m.update(Action::SetSavedAgents { saved: Vec::new(), dir: None }.sent_by(Origin::System));
         let text = "tidy did not start: bob's runner changed since you set its time".to_string();
-        assert!(made(&mut m, &path).contains(&Effect::Failed { text }));
+        made(&mut m, &path);
+        assert_eq!(m.later.unsaid, [text]);
     }
 
     /// The user's effort pick, or another agent, while git makes its worktree or its members work: theirs, and starts;
@@ -815,8 +838,8 @@ mod tests {
                 }
                 effects.extend(made(&mut m, &path));
                 assert_eq!(started(&effects), edited.is_none(), "{edited:?}: {effects:?}");
-                let said = |e: &&Effect| matches!(e, Effect::Failed { text } if text.ends_with(EDITED));
-                assert_eq!(effects.iter().filter(said).count(), usize::from(edited.is_some()), "{effects:?}");
+                let said = m.later.unsaid.iter().filter(|line| line.ends_with(EDITED)).count();
+                assert_eq!(said, usize::from(edited.is_some()), "{effects:?}");
                 let missed = m.tasks.get(1).unwrap().later.as_ref().is_some_and(|later| later.missed);
                 assert_eq!(missed, edited.is_some());
                 assert!(!started(&tick(&mut m, 6_000)));
@@ -950,8 +973,7 @@ mod tests {
         let effects = made(&mut m, &paths[0]);
         assert!(!started(&effects), "{effects:?}");
         assert!(effects.contains(&Effect::StopAgent { task: rounds::ALICE }), "{effects:?}");
-        let said = |e: &Effect| matches!(e, Effect::Failed { text } if text.ends_with(EDITED));
-        assert_eq!(effects.iter().filter(|e| said(e)).count(), 1, "{effects:?}");
+        assert_eq!(m.later.unsaid.iter().filter(|line| line.ends_with(EDITED)).count(), 1, "{effects:?}");
         assert_eq!(phase(&m), crate::call::Phase::Over);
         assert!(!started(&rounds::gone(&mut m, rounds::ALICE)), "nor its mediator");
         // Two changed, or the call stopped by the user first: said once, or not at all.
@@ -963,7 +985,7 @@ mod tests {
                 m.call_stop(1, &mut Vec::new());
             }
             let effects: Vec<Effect> = paths.iter().flat_map(|path| made(&mut m, path)).collect();
-            let notices = effects.iter().filter(|e| matches!(e, Effect::Failed { .. })).count();
+            let notices = m.later.unsaid.len();
             assert_eq!((notices, started(&effects)), (usize::from(!stopped), false), "{effects:?}");
         }
         assert_eq!(m.tasks.get(1).map(|task| task.shown()), Some(State::NeedsYou));
@@ -990,10 +1012,44 @@ mod tests {
             }
             effects.extend(tick(&mut m, 5_000 + crate::call::CLOSE_MS * 2));
             assert_eq!(started(&effects), !edited, "{effects:?}");
-            let said = |e: &Effect| matches!(e, Effect::Failed { text } if text.ends_with(EDITED));
-            assert_eq!(effects.iter().any(said), edited, "{effects:?}");
+            assert_eq!(m.later.unsaid.iter().any(|line| line.ends_with(EDITED)), edited, "{effects:?}");
             assert_eq!(m.tasks.get(1).map(|task| task.shown()) == Some(State::NeedsYou), edited);
         }
+    }
+
+    /// A refusal is said until the user dismisses it: neither a later one nor another line takes its place.
+    #[test]
+    fn a_refusal_is_said_until_dismissed() {
+        let mut m = armed("bob", &[]);
+        let id = m.tasks.add("sweep".into(), 3, State::Captured);
+        m.assign(id, crate::tasks::Assign { agent: Some("bob".into()), ..Default::default() });
+        m.by_user = true;
+        m.later_file(id, Later::start_at(6_000, None), &mut Vec::new());
+        m.by_user = false;
+        agents(&mut m, pushes());
+        let card = |m: &Model| m.unstarted_notice().map(|card| card.text).unwrap_or_default();
+        let dismiss = |m: &mut Model, text: &str, by| {
+            m.update(Action::NoticeDismiss { notice: Kind::Unstarted, text: text.into() }.sent_by(by))
+        };
+        tick(&mut m, 5_000);
+        let first = card(&m);
+        assert_eq!(first, format!("tidy did not start: {EDITED}"));
+        tick(&mut m, 6_000);
+        let both = card(&m);
+        assert_eq!(both, format!("{first} · sweep did not start: {EDITED}"));
+        // Its time never ends it, nor a client, nor a click on the card before the second came.
+        dismiss(&mut m, &both, Origin::System);
+        dismiss(&mut m, &both, Origin::Socket);
+        dismiss(&mut m, &first, Origin::User);
+        assert_eq!(card(&m), both);
+        dismiss(&mut m, &both, Origin::User);
+        assert_eq!(m.unstarted_notice(), None);
+        // Refused as the user picks: never in the step's line, which what the pick says takes.
+        let (mut m, _) = timed_fresh();
+        agents(&mut m, pushes());
+        let mut effects = Vec::new();
+        assert_eq!(m.later_was(1, &mut effects), Err(None));
+        assert_eq!((card(&m), effects), (first, Vec::new()));
     }
 
     /// The toast has one place: two that did not start at one time are one notice.
@@ -1006,8 +1062,9 @@ mod tests {
         m.later_file(id, Later::start_at(5_000, None), &mut Vec::new());
         m.by_user = false;
         agents(&mut m, pushes());
+        tick(&mut m, 5_000);
         let text = format!("tidy did not start: {EDITED} · sweep did not start: {EDITED}");
-        assert!(tick(&mut m, 5_000).contains(&Effect::Failed { text }));
+        assert_eq!(m.unstarted_notice().map(|card| card.text), Some(text));
     }
 
     /// Bob's file edited, then the user's pick: not armed again unseen, and said then, not at its time.
@@ -1312,6 +1369,9 @@ mod tests {
         for id in [second, third] {
             assert!(m.tasks.get(id).and_then(|t| t.later.as_ref()).is_some_and(|l| l.missed));
         }
+        // Said, whether taken in the same tick or before it, as a start by hand says it.
+        let why = |title: &str| format!("{title} did not start: feat/map has a checkout now");
+        assert_eq!(m.later.unsaid, [why("second"), why("third")]);
     }
 
     #[test]

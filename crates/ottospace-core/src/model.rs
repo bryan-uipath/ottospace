@@ -9907,6 +9907,7 @@ impl Model {
             }
             match kind {
                 crate::notice::Kind::Editor => self.editor_note = None,
+                crate::notice::Kind::Unstarted => self.unstarted_dismiss(text),
                 crate::notice::Kind::Undo => {
                     self.workbooks.dismiss(text);
                     self.done_dismiss(text);

@@ -320,6 +320,8 @@ pub struct Arms {
     /// Starts their time fired whose agent waits, for git or its call's members (`Model::later_holds`). Never on
     /// disk: after a restart nothing of them starts.
     pub fired: Vec<Fired>,
+    /// Why each start its time did not make was refused, until the user dismisses them (`Model::unstarted_notice`).
+    pub unsaid: Vec<String>,
     /// The first tick's time: a time before it passed while ottospace was closed (missed).
     pub since: Option<u64>,
     /// `later.json` was read: this instance keeps it (one a home). Unread, no time fires.

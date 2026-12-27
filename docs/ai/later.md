@@ -12,7 +12,8 @@ the `later` flag (retired 2026-12-20: stable):
   nothing. Beside it, who starts (`later::Who`), the task's agent and its call's: runner, model, the
   effort asked for and a SHA-256 of a saved agent's instructions, never their words. Changed since,
   it does not start, and a notice says what (`tidy did not start: bob's instructions changed since
-  you set its time`). Looked at again as an agent starts later than its time (its worktree made, its
+  you set its time`), as when its branch has a checkout by then; every one said stays on one toast
+  card until dismissed. Looked at again as an agent starts later than its time (its worktree made, its
   call's members through), the user's own picks since taken in: changed by then, nothing more of it
   starts, a call at work stops. A handoff on a task never started is a change too. An arm from
   before `Who` holds without it. Not in it: the agent's own memory, which it writes itself. A time

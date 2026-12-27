@@ -10,8 +10,7 @@ use crate::agents;
 use crate::later::Fresh;
 use crate::tasks::{Task, TaskId};
 
-const NO_WORKTREE: &str =
-    "Not started: its new worktree cannot be made (no `worktrees_dir`, or its repository is not listed)";
+const NO_WORKTREE: &str = "its new worktree cannot be made (no `worktrees_dir`, or its repository is not listed)";
 
 /// Which of a task's choices a chip, and its menu, changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -239,6 +238,14 @@ impl Model {
         self.chosen(id).is_some_and(|fresh| self.worktree_of(fresh).is_none())
     }
 
+    /// Why `fresh`'s worktree cannot be made now.
+    pub(super) fn stuck_why(&self, fresh: &Fresh) -> String {
+        match fresh.branch.as_ref().filter(|branch| self.checked_out(&fresh.repo, branch)) {
+            Some(branch) => format!("{branch} has a checkout now"),
+            None => NO_WORKTREE.into(),
+        }
+    }
+
     /// The user's start of task `id` with a new worktree chosen: git makes it first, in the
     /// workspace the task has, and its agent starts there (`worktree_made`). Git failing leaves the
     /// choice, for the next Start. One that cannot be made starts nothing, and says so: never in the
@@ -249,12 +256,7 @@ impl Model {
             return false;
         }
         let Some(new) = self.worktree_of(&fresh) else {
-            let out = fresh.branch.filter(|branch| self.checked_out(&fresh.repo, branch));
-            let text = match out {
-                Some(branch) => format!("Not started: {branch} has a checkout now"),
-                None => NO_WORKTREE.into(),
-            };
-            effects.push(Effect::Notice { text });
+            effects.push(Effect::Notice { text: format!("Not started: {}", self.stuck_why(&fresh)) });
             return true;
         };
         // Its time goes with the start; its choice stays until the worktree is made.
@@ -446,7 +448,7 @@ mod tests {
         let repos = m.repos.iter().filter(|repo| repo.name != "app").cloned().collect();
         m.update(Action::SetRepos { repos }.sent_by(Origin::System));
         let effects = m.update(Action::TalkStart);
-        assert!(effects.contains(&Effect::Notice { text: NO_WORKTREE.into() }), "{effects:?}");
+        assert!(effects.contains(&Effect::Notice { text: format!("Not started: {NO_WORKTREE}") }), "{effects:?}");
         assert_eq!((worktree_asked(&effects), started(&effects)), (None, None));
         assert_eq!(labels(&m, id), ["claude", "/r/app", "new worktree"]);
         pick(&mut m, id, StartPick::Worktree, "this checkout");

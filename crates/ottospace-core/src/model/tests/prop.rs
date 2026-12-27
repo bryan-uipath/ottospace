@@ -1760,9 +1760,11 @@ const MAKERS: &[Make] = &[
     |_| Action::KeysKnown,
     |g| {
         use crate::notice::Kind::*;
-        let kinds = [Failed, Refused, Unsaved, Told, SettingsProblem, SettingsRestart, Start, Keys, Meeting, Undo];
+        let kinds =
+            [Failed, Refused, Unsaved, Unstarted, Told, SettingsProblem, SettingsRestart, Start, Keys, Meeting, Undo];
         let offered = g.m.workbooks.notice().map(|notice| notice.text);
-        let said = g.m.settings_line().or(offered).filter(|_| g.rng.coin());
+        let unstarted = g.m.unstarted_notice().map(|notice| notice.text);
+        let said = unstarted.or(g.m.settings_line()).or(offered).filter(|_| g.rng.coin());
         Action::NoticeDismiss { notice: g.rng.pick(&kinds), text: said.unwrap_or_else(|| g.text()) }
     },
     |g| {
@@ -7072,6 +7074,7 @@ impl Run {
         let making_before = m.making.clone();
         let later_before = m.later.arms.clone();
         let fired_before = m.later.fired.clone();
+        let unsaid_before = m.later.unsaid.clone();
         let routines_before = (m.routines.arms.clone(), m.routines.paused);
         let (deleting_before, delete_asked) = (m.deleting.clone(), m.confirm.as_ref().and_then(|c| c.delete.clone()));
         let discard_asked = m.confirm.as_ref().and_then(|c| c.discard.as_ref()).map(|d| d.task);
@@ -8958,6 +8961,9 @@ impl Run {
                 "{action:?} started terminal {pane:?}, its tab's checkout or space's default {default:?}"
             );
         }
+        // A refused start is said until the user dismisses it.
+        let read = user && matches!(&action, Action::NoticeDismiss { notice: crate::notice::Kind::Unstarted, .. });
+        ensure!(read || m.later.unsaid.starts_with(&unsaid_before), "{action:?} lost one of {unsaid_before:?}");
         // A start its time fired is looked at until it starts: no change, the user's pick neither, lets it go.
         for fired in &fired_before {
             let id = fired.task;
