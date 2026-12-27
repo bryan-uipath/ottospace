@@ -4099,52 +4099,41 @@ mod cef_pages {
     /// A context, and whether its network is shut (`shut`): no page opens in it before.
     type Shutting = (Live<RequestContext>, std::sync::Arc<std::sync::atomic::AtomicBool>);
 
+    /// A context in memory whose network is shut but for `but`.
+    fn shut_context(but: String) -> Option<Shutting> {
+        let done = std::sync::Arc::<std::sync::atomic::AtomicBool>::default();
+        let settings = RequestContextSettings {
+            size: std::mem::size_of::<sys::cef_request_context_settings_t>(),
+            ..Default::default()
+        };
+        let mut ready = Ready::new(Host, Some((but, done.clone())));
+        Some((Live::new(request_context_create_context(Some(&settings), Some(&mut ready))?), done))
+    }
+
+    /// `context`, once its network is shut (`Ready` rings then; the caller tries again at the next draw).
+    fn once_shut((context, shut): &Shutting) -> Option<RequestContext> {
+        shut.load(std::sync::atomic::Ordering::Relaxed).then(|| Clone::clone(&**context))
+    }
+
     /// A desktop's page (`Page::Desktop`), in a context of its own; None until its network is shut but for it.
     fn open_desk(url: &str) -> Option<Page> {
         let (_, port) = super::desk_base(url)?;
-        let made = DESKS.with_borrow(|all| all.get(url).map(|(c, shut)| (Clone::clone(&**c), shut.clone())));
-        let (context, shut) = match made {
-            Some(made) => made,
-            None => {
-                let done = std::sync::Arc::<std::sync::atomic::AtomicBool>::default();
-                let settings = RequestContextSettings {
-                    size: std::mem::size_of::<sys::cef_request_context_settings_t>(),
-                    ..Default::default()
-                };
-                let but = format!("127.0.0.1:{port}");
-                let mut ready = Ready::new(Host, Some((but, std::sync::Arc::clone(&done))));
-                let made = request_context_create_context(Some(&settings), Some(&mut ready))?;
-                let kept = (Live::new(Clone::clone(&made)), done.clone());
-                DESKS.with_borrow_mut(|all| all.insert(url.to_string(), kept));
-                (made, done)
-            }
-        };
-        shut.load(std::sync::atomic::Ordering::Relaxed)
-            .then(|| open_in(url, Some(context), None, Opened::Desktop(url.to_string())))?
+        if !DESKS.with_borrow(|all| all.contains_key(url)) {
+            let made = shut_context(format!("127.0.0.1:{port}"))?;
+            DESKS.with_borrow_mut(|all| all.insert(url.to_string(), made));
+        }
+        let context = DESKS.with_borrow(|all| all.get(url).and_then(once_shut))?;
+        open_in(url, Some(context), None, Opened::Desktop(url.to_string()))
     }
 
-    /// Our pages' context, made once; None until its network is shut (`Ready` rings then; the caller
-    /// tries again at the next draw).
+    /// Our pages' context, made once; None until its network is shut.
     fn local_context() -> Option<RequestContext> {
-        let made = LOCAL.with_borrow(|local| local.as_ref().map(|(c, shut)| (Clone::clone(&**c), shut.clone())));
-        let (context, shut) = match made {
-            Some(made) => made,
-            None => {
-                let done = std::sync::Arc::<std::sync::atomic::AtomicBool>::default();
-                let settings = RequestContextSettings {
-                    size: std::mem::size_of::<sys::cef_request_context_settings_t>(),
-                    ..Default::default()
-                };
-                let made = request_context_create_context(
-                    Some(&settings),
-                    Some(&mut Ready::new(Host, Some(("https://*:443".into(), done.clone())))),
-                )?;
-                made.register_scheme_handler_factory(Some(&"ottospace".into()), None, Some(&mut Served::new()));
-                LOCAL.with_borrow_mut(|local| *local = Some((Live::new(Clone::clone(&made)), done.clone())));
-                (made, done)
-            }
-        };
-        shut.load(std::sync::atomic::Ordering::Relaxed).then_some(context)
+        if LOCAL.with_borrow(Option::is_none) {
+            let made = shut_context("https://*:443".into())?;
+            made.0.register_scheme_handler_factory(Some(&"ottospace".into()), None, Some(&mut Served::new()));
+            LOCAL.set(Some(made));
+        }
+        LOCAL.with_borrow(|local| local.as_ref().and_then(once_shut))
     }
 
     /// What a page is opened as.

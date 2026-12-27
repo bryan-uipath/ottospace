@@ -13448,12 +13448,9 @@ impl Render for Workspace {
             .iter()
             .map(|(id, page)| (*id, self.page_path(page), shown.contains(id), keyboard == Some(*id), page.clone()));
         let local = local.collect();
-        let desks = pages.iter().filter_map(|(id, page)| match page {
-            ottospace_core::model::web::Page::Desktop { host } => match self.workers.desks.shown(host)? {
-                workers::desktop::Shown::Up(url) => Some((*id, url, shown.contains(id))),
-                workers::desktop::Shown::Opening(_) => None,
-            },
-            _ => None,
+        let desks = self.model.desktop_panes().filter_map(|(id, host)| match self.workers.desks.shown(host)? {
+            workers::desktop::Shown::Up(url) => Some((id, url, shown.contains(&id))),
+            workers::desktop::Shown::Opening(_) => None,
         });
         self.web.sync(webs.collect(), tools.collect(), local, desks.collect());
         for pane in self.model.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })) {

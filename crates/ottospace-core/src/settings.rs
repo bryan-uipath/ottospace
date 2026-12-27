@@ -1195,6 +1195,11 @@ impl Provider {
         self.name.as_deref().unwrap_or(key)
     }
 
+    /// Whether both reach a machine by the same commands.
+    pub fn reaches_as(&self, other: &Provider) -> bool {
+        (&self.check, &self.ssh) == (&other.check, &other.ssh)
+    }
+
     /// `ssh` for the machine `id`: `options` and `command` in their places.
     pub fn ssh_argv(&self, id: &str, options: &[&str], command: &str) -> Vec<String> {
         let word = |word: &String| match word.as_str() {

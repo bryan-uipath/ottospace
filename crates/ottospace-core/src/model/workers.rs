@@ -580,6 +580,11 @@ impl Model {
         }
     }
 
+    /// What the user calls machine `id`; gone from the lists, its id.
+    pub fn host_name(&self, id: &HostId) -> String {
+        self.host_known(id).map_or_else(|| id.id.clone(), |h| h.name)
+    }
+
     /// The machine `id`, if it can be set up now (`hosts::unfit`).
     fn host_fits(&self, id: &HostId) -> Option<crate::hosts::Host> {
         if self.hosts.deleting.as_ref().is_some_and(|going| going.id == id.id) {
@@ -2201,6 +2206,8 @@ pub(super) mod tests {
         m.update(Action::RowMenuChoose { index: Some(0) }.sent_by(Origin::User));
         let pane = m.page_pane(&page).unwrap();
         assert_eq!(m.focused, Some(pane));
+        let state = serde_json::to_string(&m.panes).unwrap();
+        assert!(state.contains("desktop") && !state.contains("lab"), "never which: {state}");
         assert!(!crate::agent_mode::grantable(&m.pane(pane).unwrap().kind), "no agent sees it");
     }
 

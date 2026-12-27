@@ -6,17 +6,16 @@
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ottospace_core::hosts::HostId;
 use ottospace_core::settings::{Desktop as At, Provider};
 
-/// How long a caller has to say what it asks for, and a machine to answer.
+/// How long a caller has to say all it asks for, and a machine to answer.
 const ASKS: Duration = Duration::from_secs(5);
 const ANSWERS: Duration = Duration::from_secs(30);
 /// The longest request head passed on.
@@ -27,7 +26,7 @@ const HERE: &str = "echo desktop:up; exec cat >/dev/null";
 /// Each open desktop's socket file, by its secret.
 type Doors = Arc<Mutex<HashMap<String, PathBuf>>>;
 
-/// The listener, from the first desktop opened to the app's end.
+/// The listener, from the first desktop opened to the app's end, whatever is turned off meanwhile.
 struct Gate {
     port: u16,
     doors: Doors,
@@ -52,8 +51,8 @@ impl Gate {
 
 /// A request's head from `from`, to its blank line, and what came after it.
 fn head(from: &mut impl Read) -> std::io::Result<(String, Vec<u8>)> {
-    let (mut said, mut some) = (Vec::new(), [0; 4096]);
-    loop {
+    let (mut said, mut some, until) = (Vec::new(), [0; 4096], Instant::now() + ASKS);
+    while Instant::now() < until {
         if let Some(end) = said.windows(4).position(|w| w == b"\r\n\r\n") {
             let after = said.split_off(end + 4);
             let head = String::from_utf8(said).map_err(|_| ErrorKind::InvalidData)?;
@@ -65,6 +64,7 @@ fn head(from: &mut impl Read) -> std::io::Result<(String, Vec<u8>)> {
             n => said.extend_from_slice(&some[..n]),
         }
     }
+    Err(ErrorKind::TimedOut.into())
 }
 
 /// The secret `head` asks by, and the head as the machine is given it: the path without the secret, one
@@ -135,7 +135,8 @@ fn pass(mut caller: TcpStream, doors: &Mutex<HashMap<String, PathBuf>>) -> std::
 pub(crate) enum Shown {
     /// Its SSH session starts, or starts again: why the last ended.
     Opening(Option<String>),
-    /// The page at this address, its secret in it.
+    /// The page at this address, its secret in it: never drawn or in a state. Its session gone, the page goes
+    /// too, and opens again with the next.
     Up(String),
 }
 
@@ -143,7 +144,6 @@ pub(crate) enum Shown {
 struct Desk {
     host: HostId,
     provider: Provider,
-    at: At,
     secret: String,
     doors: Doors,
     stop: Arc<AtomicBool>,
@@ -161,31 +161,27 @@ impl Desk {
     fn start(gate: &Gate, host: HostId, provider: Provider, at: At) -> Option<Self> {
         let secret = crate::collect::new_word()?;
         // Its own folder, this user's alone. Short: a socket's path has 104 bytes.
-        let dir = std::env::temp_dir().join(format!("otto-desk-{}", crate::collect::new_word()?));
-        std::fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;
-        let door = dir.join("s");
+        let dir = crate::dictate_card::Fresh::new("otto-desk").ok()?;
+        let door = dir.0.join("s");
         gate.doors.lock().unwrap_or_else(PoisonError::into_inner).insert(secret.clone(), door.clone());
         let url =
             format!("http://127.0.0.1:{}/{secret}{}", gate.port, at.path.replace("{base}", &format!("{secret}/")));
         let (stop, shown) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Shown::Opening(None))));
-        let (id, by, to, stopped, says) = (host.clone(), provider.clone(), at.clone(), stop.clone(), shown.clone());
+        let (id, by, stopped, says) = (host.clone(), provider.clone(), stop.clone(), shown.clone());
         std::thread::spawn(move || {
+            let _dir = dir;
             super::hosts::again(&stopped.clone(), || {
-                let why = carry(&by, &id, &to, &door, &url, &stopped, &says);
+                let why = carry(&by, &id, &at, &door, &url, &stopped, &says);
                 say(&says, Shown::Opening(Some(why)));
             });
-            let _ = std::fs::remove_dir_all(&dir);
         });
-        Some(Self { host, provider, at, secret, doors: gate.doors.clone(), stop, shown })
+        Some(Self { host, provider, secret, doors: gate.doors.clone(), stop, shown })
     }
 }
 
-/// `shown` from now on; once up, its page is left to connect again by itself.
+/// `shown` from now on.
 fn say(shown: &Mutex<Shown>, now: Shown) {
-    let mut shown = shown.lock().unwrap_or_else(PoisonError::into_inner);
-    if !matches!(*shown, Shown::Up(_)) {
-        *shown = now;
-    }
+    *shown.lock().unwrap_or_else(PoisonError::into_inner) = now;
     ottospace_mac::wake::post();
 }
 
@@ -203,23 +199,38 @@ fn carry(
     let _ = std::fs::remove_file(door);
     let forward = format!("{}:127.0.0.1:{}", door.display(), at.port);
     let (door, path, port, url) = (door.to_path_buf(), at.path.clone(), at.port, url.to_string());
-    let (stopped, says) = (stop.clone(), shown.clone());
-    super::hosts::hold(provider, host, &["-L", &forward], HERE, None, stop, move |line| {
+    // `over`: this session ended, its forward with it.
+    let (says, over) = (shown.clone(), Arc::new(AtomicBool::new(false)));
+    let ended = over.clone();
+    let why = super::hosts::hold(provider, host, &["-L", &forward], HERE, None, stop, move |line| {
         if line != "desktop:up" {
             return;
         }
-        // It may start after the machine: asked for a while.
-        for _ in 0..30 {
-            if stopped.load(Ordering::Relaxed) {
+        // It may start long after the machine: asked until then, less often after a minute.
+        for tried in 0.. {
+            let up = answers(&door, &path);
+            let now = match up {
+                true => Shown::Up(url.clone()),
+                false => Shown::Opening(Some(format!("nothing answers on its port {port}"))),
+            };
+            // Under its lock: the end's word comes after this one.
+            let mut shown = says.lock().unwrap_or_else(PoisonError::into_inner);
+            if ended.load(Ordering::Relaxed) {
                 return;
             }
-            if answers(&door, &path) {
-                return say(&says, Shown::Up(url.clone()));
+            *shown = now;
+            drop(shown);
+            ottospace_mac::wake::post();
+            if up {
+                return;
             }
-            say(&says, Shown::Opening(Some(format!("nothing answers on its port {port}"))));
-            std::thread::sleep(Duration::from_secs(2));
+            std::thread::sleep(Duration::from_secs(if tried < 30 { 2 } else { 10 }));
         }
-    })
+    });
+    let last = shown.lock().unwrap_or_else(PoisonError::into_inner);
+    over.store(true, Ordering::Relaxed);
+    // SSH's last words are why it did not start, not why it dropped.
+    if matches!(*last, Shown::Up(_)) { "its SSH session ended".into() } else { why }
 }
 
 /// Whether the machine's page is served, whatever it says.
@@ -241,14 +252,16 @@ fn answers(door: &Path, path: &str) -> bool {
 pub(crate) struct Desks {
     gate: Option<Gate>,
     desks: Vec<Desk>,
+    /// As the last `keep` left them.
+    drawn: Vec<(HostId, Shown)>,
 }
 
 impl Desks {
-    /// One for each of `wanted`, started only while `may` says so; the rest end.
-    pub(crate) fn keep(&mut self, wanted: Vec<(HostId, Provider)>, may: impl Fn(&HostId) -> bool) {
+    /// One for each of `wanted`, started only while `may` says so; the rest end. Whether any is shown another
+    /// way since the last call: draw again.
+    pub(crate) fn keep(&mut self, wanted: Vec<(HostId, Provider)>, may: impl Fn(&HostId) -> bool) -> bool {
         let same = |d: &Desk, (host, provider): &(HostId, Provider)| {
-            let of = |p: &Provider| (p.check.clone(), p.ssh.clone());
-            d.host == *host && of(&d.provider) == of(provider) && provider.desktop.as_ref() == Some(&d.at)
+            d.host == *host && d.provider.reaches_as(provider) && d.provider.desktop == provider.desktop
         };
         self.desks.retain(|d| wanted.iter().any(|w| same(d, w)));
         for (host, provider) in wanted {
@@ -261,6 +274,9 @@ impl Desks {
             }
             self.desks.extend(self.gate.as_ref().and_then(|gate| Desk::start(gate, host, provider, at)));
         }
+        let shown = self.desks.iter().filter_map(|d| Some((d.host.clone(), self.shown(&d.host)?))).collect();
+        let was = std::mem::replace(&mut self.drawn, shown);
+        was != self.drawn
     }
 
     /// `host`'s; `None`: not started, its machine not connected.
@@ -274,22 +290,6 @@ impl Desks {
 mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;
-
-    /// Against a machine of the user's, by hand: `OTTOSPACE_TEST_DESKTOP` is a provider's settings (its
-    /// `ssh` and `desktop`), `OTTOSPACE_TEST_MACHINE` its id. Prints where the page is, for two minutes.
-    #[test]
-    #[ignore = "needs a machine"]
-    fn a_real_machines_desktop_opens() {
-        let provider: Provider = serde_json::from_str(&std::env::var("OTTOSPACE_TEST_DESKTOP").unwrap()).unwrap();
-        let host = HostId { provider: "lab".into(), id: std::env::var("OTTOSPACE_TEST_MACHINE").unwrap() };
-        let mut desks = Desks::default();
-        desks.keep(vec![(host.clone(), provider)], |_| true);
-        let began = std::time::Instant::now();
-        while began.elapsed() < Duration::from_secs(120) {
-            println!("{:?} {:?}", began.elapsed(), desks.shown(&host));
-            std::thread::sleep(Duration::from_secs(3));
-        }
-    }
 
     #[test]
     fn a_request_is_passed_on_without_its_secret_and_alone() {

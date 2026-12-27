@@ -2467,8 +2467,9 @@ keep nothing on it that agents may not have. A worker an older ottospace install
 
 **Open desktop**, in the menu (⋯) of a machine set up and connected whose provider has `desktop`: its screen in a
 pane, to click and type in, over SSH. The pane says so while it connects, and tries again by itself. The page
-reaches that machine alone, at an address of this Mac's nothing else can guess; only you open it, and no agent on
-this Mac sees it or acts in it. The machine's own agents can use the same screen. Keys ottospace binds (⌘) stay its
+reaches that machine alone, at an address of this Mac's nothing else can guess; only you open it, and ottospace
+gives no agent on this Mac a way to see it or act in it. (A program that runs as you, a full-access agent's too, can
+run your provider's SSH itself.) The machine's own agents can use the same screen. Keys ottospace binds (⌘) stay its
 own; the desktop's own page has its clipboard.
 
 **Variables** every task on a machine gets in its environment (a feed's token, a tool's sign-in): **Variables…**, in the

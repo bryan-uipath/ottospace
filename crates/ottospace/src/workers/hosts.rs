@@ -261,9 +261,8 @@ impl Machines {
 
     /// One forward for each of `wanted`, to `port` here for the main `main`; the rest end.
     pub(crate) fn keep(&mut self, wanted: &[(HostId, Provider)], port: u16, main: Key) {
-        let same = |f: &Forward, (host, provider): &(HostId, Provider)| {
-            f.host == *host && (&f.provider.check, &f.provider.ssh) == (&provider.check, &provider.ssh)
-        };
+        let same =
+            |f: &Forward, (host, provider): &(HostId, Provider)| f.host == *host && f.provider.reaches_as(provider);
         self.forwards.retain(|f| f.port == port && f.main == main && wanted.iter().any(|w| same(f, w)));
         for want in wanted {
             if !self.forwards.iter().any(|f| same(f, want)) {
@@ -588,20 +587,12 @@ pub(super) fn hold(
     stop: &AtomicBool,
     heard: impl FnMut(&str) + Send + 'static,
 ) -> String {
-    // Signed out, `ssh` might open a browser to sign in, uninvited: `check` only says so.
-    if let Some(Err(why)) = provider.check.as_ref().map(|check| run(command(check)?, &[], TIMEOUT)) {
-        return why;
-    }
+    let kept = ["-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"];
+    let ssh = unattended(provider, host, &[&kept[..], forward].concat(), script);
     // Dropped as it was checked: another may have its place, so its port is never said.
     if stop.load(Ordering::Relaxed) {
         return String::new();
     }
-    let kept = ["-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"];
-    // Signed out since: `CI` says nobody is there to answer.
-    let ssh = ssh(provider, host, &[&kept[..], forward].concat(), script).map(|mut ssh| {
-        ssh.env("CI", "1");
-        ssh
-    });
     let mut child = match ssh.and_then(Group::spawn) {
         Ok(child) => child,
         Err(why) => return why,
