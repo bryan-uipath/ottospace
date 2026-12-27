@@ -1,5 +1,5 @@
 # The new-task box's place (the web bundle: `--bin`), with a machine and a project in its row: a new branch, its
-# list's two tabs, another repository's checkouts, and a branch with a worktree taken. Made-up names.
+# list's two tabs, another repository's checkouts, and a branch with a worktree and one with none taken. Made-up names.
 {"env": {"OTTOSPACE_E2E_WEB": "1", "OTTOSPACE_INTERFACES": "[{\"name\":\"en0\",\"ip\":\"192.0.2.10\",\"kind\":\"Wi-Fi\"}]"}}
 {"commit": "repos/lighthouse"}
 {"commit": "repos/quay"}
@@ -8,7 +8,7 @@
 {"click": "repo:{ROOT}/repos/lighthouse"}
 {"cmd": "key", "keys": "escape", "as": "user"}
 {"cmd": "key", "keys": "cmd-d", "as": "user"}
-{"cmd": "type", "text": "clear; git worktree add -q -b fix-login ../trees/login; git worktree add -q -b feat/lamp ../trees/lamp\r"}
+{"cmd": "type", "text": "clear; git worktree add -q -b fix-login ../trees/login; git worktree add -q -b feat/lamp ../trees/lamp; git branch docs/tides; git update-ref refs/remotes/origin/ann/fog-horn HEAD\r"}
 {"sleep_ms": 3000}
 {"cmd": "repos"}
 {"until": "state.repos.0.worktrees.1"}
@@ -26,3 +26,11 @@
 {"cmd": "key", "keys": "down enter", "as": "user"}
 {"settle": 600}
 {"shot": "checkout"}
+{"click": {"rect": "compose_rects.picker:>"}}
+{"settle": 600}
+{"cmd": "key", "keys": "down down", "as": "user"}
+{"settle": 300}
+{"shot": "branches"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"settle": 600}
+{"shot": "branch"}

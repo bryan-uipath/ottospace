@@ -139,7 +139,7 @@ impl Model {
         let choice = self.box_worktree().filter(|_| self.by_user);
         let shares = !self.compose_picked.no_repo;
         let permission = self.chosen_permission();
-        let (fresh, joins) = (self.compose_worktree, self.compose_joined());
+        let (fresh, joins) = (self.box_makes(), self.compose_joined());
         let Some(id) = self.file_titled(&line, None, named, false) else { return };
         // Its project, unless the line names one: the line is filed as typed.
         let task = self.tasks.get(id).filter(|task| task.project.is_none()).map(|task| task.repo.clone());

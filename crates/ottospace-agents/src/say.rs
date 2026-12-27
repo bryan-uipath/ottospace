@@ -40,7 +40,8 @@ computer restart\", \"how does the login work\") is new work, its agent finds ou
 reply that you cannot know. Asking back is \
 the last resort: the user is shown what you chose and can stop it. If a <before> is given, it is what the user \
 said and what you said back: the words may answer it (then do what both together ask, the text the user's own \
-words from both) or be a new request. Answer from what you were given before using a \
+words from both) or be a new request. Each of the others has a \"why\" too, last: one short \
+sentence telling the user why you chose it. Answer from what you were given before using a \
 tool. Never name a task, repository, agent or project that is not listed.";
 
 /// What the kept router is told besides: its earlier says stay in its context.
