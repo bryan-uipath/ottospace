@@ -92,9 +92,11 @@ impl Model {
     /// True if the conversation offers a btw: `side_questions` on, its agent runs here, natively,
     /// and its runner takes side questions. Never for a watched one, nor a runner whose spec says no (Codex).
     pub fn btw_offered(&self, subject: &Subject) -> bool {
-        if !self.features.on(crate::features::Feature::SideQuestions) {
-            return false;
-        }
+        self.features.on(crate::features::Feature::SideQuestions) && self.side_answers(subject)
+    }
+
+    /// `subject`'s agent runs here and answers beside its turn (Brief… asks it so, whatever the flag).
+    pub(super) fn side_answers(&self, subject: &Subject) -> bool {
         let runs = self.chat(subject).is_some_and(|chat| chat.transcript.live && !chat.transcript.watched);
         runs && self.runner_of(subject).is_some_and(|runner| runner.spec().structured.side_question)
     }
@@ -164,6 +166,10 @@ impl Model {
             }
             // The shell's runner alone reports: a key or click of the user's is none.
             Action::BtwAnswered { .. } | Action::BtwFailed { .. } if self.by_user => {}
+            // Brief…'s own: an API error is no brief.
+            Action::BtwAnswered { task, id, text, synthetic, .. }
+                if self.brief_answered(&task, id, (!synthetic).then(|| text.text())) => {}
+            Action::BtwFailed { task, id } if self.brief_answered(&task, id, None) => {}
             Action::BtwAnswered { task, id, text, plain, synthetic } => {
                 self.btw_reply(&task, id, Reply::Answer { text, plain, synthetic });
             }

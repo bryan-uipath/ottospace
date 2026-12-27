@@ -54,6 +54,15 @@ pub struct Patch {
 const MIN_FOLD: u32 = 4;
 
 impl Patch {
+    /// One line a row, a hunk's start an empty one.
+    pub fn text(&self) -> String {
+        let text = |row: &Row| match row {
+            Row::Line { text, .. } => text.clone(),
+            Row::Hunk { .. } => String::new(),
+        };
+        self.rows.iter().map(text).collect::<Vec<_>>().join("\n")
+    }
+
     /// The first row of each change (lines added or removed in a row), in order: what `]c` and `[c`
     /// step between.
     pub fn hunks(&self) -> Vec<u32> {

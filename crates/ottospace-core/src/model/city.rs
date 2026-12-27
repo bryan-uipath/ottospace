@@ -507,7 +507,11 @@ impl Model {
 
     pub(super) fn own_folder(&self, at: At) -> Option<&str> {
         let tab_id = self.tab_at(at)?;
-        let tab = self.tabs.iter().find(|tab| tab.id == tab_id)?;
+        self.tab_folder(self.tabs.iter().find(|tab| tab.id == tab_id)?)
+    }
+
+    /// The listed checkout `tab` is about.
+    pub(super) fn tab_folder<'a>(&'a self, tab: &'a super::Tab) -> Option<&'a str> {
         let own = tab.folder.as_deref().filter(|path| self.repo_listed(path));
         own.or_else(|| match &tab.space {
             Owner::Task { id } => self.task_worktree(*id),

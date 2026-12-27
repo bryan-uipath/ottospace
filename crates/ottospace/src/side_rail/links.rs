@@ -1,17 +1,16 @@
-//! A function of the change picked over its diff: who calls it and what it uses, in the files' place
+//! The function the open diff's caret is in: who calls it and what it uses, in the files' place
 //! (`ottospace_core::model::rail_uses`). Their arcs are the city's (`city/arcs.rs`).
 
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, Context, UniformListScrollHandle, Window, div, prelude::*, px, svg, uniform_list};
 use ottospace_core::model::rail_review::Step;
-use ottospace_core::model::rail_uses::{CALLERS, End, LinkLine, Links, Of, Show, USES};
+use ottospace_core::model::rail_uses::{CALLERS, End, LinkLine, Links, Of, Picked, Show, USES};
 use ottospace_core::model::side_rail::Act;
-use ottospace_core::review::{Patch, Row};
-use ottospace_core::uses::What;
+use ottospace_core::uses::reads;
 use ottospace_core::{Action, Origin, theme};
 
 use crate::look::rgb;
@@ -22,8 +21,8 @@ use crate::uses::{self, Kept};
 use crate::{Workspace, cut_text};
 
 const ROW: f32 = 26.;
-/// The functions a file's change is in shown over it, at most.
-const FUNCTIONS: usize = 24;
+/// How long the caret rests in a function before its callers are looked for.
+const REST: Duration = Duration::from_millis(150);
 
 /// One at a time, off the main thread: the next begins once it ends.
 struct Finding {
@@ -36,22 +35,12 @@ struct Finding {
 #[derive(Default)]
 pub(super) struct Asked {
     now: Option<Finding>,
+    /// The function to find next, and since when the caret is in it.
+    next: Option<(Of, Instant)>,
     /// The checkout's files, each parsed once.
     kept: Arc<Mutex<Kept>>,
     list: UniformListScrollHandle,
     bars: Bars,
-}
-
-/// The functions a change is in, each with the line it starts on now (from 0), in the file's order.
-fn changed(patch: &Patch) -> Vec<(String, u32)> {
-    let outline = &patch.outline[0];
-    let parts = (0..outline.len()).filter_map(|at| outline.get(at));
-    let line = |row: u32| match patch.rows.get(row as usize)? {
-        Row::Line { new, .. } => new.map(|n| n.saturating_sub(1)),
-        Row::Hunk { .. } => None,
-    };
-    let changed = parts.filter(|part| uses::what(part.kind) == Some(What::Function) && part.changed != [0, 0]);
-    changed.filter_map(|part| Some((part.name.clone(), line(part.at)?))).collect()
 }
 
 pub(crate) fn hue(uses: bool) -> gpui::Rgba {
@@ -59,7 +48,7 @@ pub(crate) fn hue(uses: bool) -> gpui::Rgba {
 }
 
 impl Workspace {
-    /// Each tick: who calls the picked function, found off the main thread, again once the change moved.
+    /// Each tick: who calls the caret's function, found off the main thread, again once the change moved.
     pub(super) fn rail_links_tick(&mut self, window: &Window, cx: &mut Context<Self>) {
         if let Some(now) = &self.side_rail.links.now {
             let links = match now.found.try_recv() {
@@ -72,12 +61,24 @@ impl Workspace {
             let count = links.as_ref().map_or(0, |links| links.callers.len() + links.uses.len());
             let ms = since.elapsed().as_millis() as u64;
             crate::event_log::event("rail_links", serde_json::json!({ "ms": ms, "links": count }));
-            // Another picked meanwhile: the model takes it not.
+            // The caret in another meanwhile: the model takes it not.
             self.dispatch(Action::SideRail(Act::Linked { of, change, links }), Origin::System, window, cx);
             cx.notify();
         }
-        let Some((of, change)) = self.model.rail_links_asked() else { return };
+        let Some((of, change)) = self.model.rail_links_asked() else {
+            self.side_rail.links.next = None;
+            return;
+        };
         let asked = &mut self.side_rail.links;
+        // The caret on its way past: only where it rests.
+        match &asked.next {
+            Some((next, since)) if *next == of && since.elapsed() >= REST => asked.next = None,
+            Some((next, _)) if *next == of => return,
+            _ => {
+                asked.next = Some((of, Instant::now()));
+                return;
+            }
+        }
         // Found again as the change moves, the list stays where it is.
         if self.model.rail_function().is_some_and(|picked| picked.links.is_none()) {
             asked.list = Default::default();
@@ -91,47 +92,53 @@ impl Workspace {
         asked.now = Some(Finding { of, change, found, since: Instant::now() });
     }
 
-    /// The functions the open diff changes, over it: a click picks one, again lets it go.
-    pub(super) fn rail_functions_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let (patch, _) = self.side_rail.diff.rows.as_ref()?;
-        let functions = changed(patch);
-        if functions.is_empty() || !self.model.rail_diff().is_some_and(|(path, _)| uses::reads(path)) {
-            return None;
-        }
-        let picked = self.model.rail_function().map(|picked| (picked.of.name.clone(), picked.of.line));
-        let more = functions.len().saturating_sub(FUNCTIONS);
-        let chips = functions.into_iter().take(FUNCTIONS).enumerate().map(|(n, of)| {
-            let on = picked.as_ref() == Some(&of);
-            let chip = div().id(("side-rail-function", n)).flex_none().h(px(20.)).px_2().rounded(px(5.));
-            let chip = chip.flex().items_center().cursor_pointer().font_family(crate::terminal::font_family());
-            let chip = if on {
-                chip.bg(rgb(theme::SELECTED)).text_color(rgb(theme::TEXT))
-            } else {
-                chip.text_color(rgb(theme::MUTED)).hover(|s| s.bg(rgb(theme::RAISED)).text_color(rgb(theme::TEXT)))
-            };
-            chip.child(of.0.clone())
-                .children(self.rail_mark(format!("function-{n}")))
-                .tooltip(|_, cx| {
-                    gpui::AnyView::from(cx.new(|_| crate::Tooltip("Who calls it, and what it uses".into())))
-                })
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.rail_step(Step::Function { of: Some(of.clone()) }, window, cx)
-                }))
-        });
-        let row = div().id("side-rail-functions").flex_none().h(px(30.)).px_3().flex().items_center().gap_1().text_xs();
-        let row = row.overflow_x_scroll().border_b_1().border_color(rgb(theme::BORDER));
-        let more = (more > 0).then(|| div().flex_none().text_color(rgb(theme::MUTED)).child(format!("+{more}")));
-        Some(row.children(chips).children(more))
+    /// When the caret has rested in its function: the main loop sleeps until then.
+    pub(crate) fn rail_links_due(&self) -> Option<Instant> {
+        let asked = &self.side_rail.links;
+        asked.next.as_ref().filter(|_| asked.now.is_none()).map(|(_, since)| *since + REST)
     }
 
-    /// The picked function, and who calls it and what it uses: in the files' place while one is picked.
+    /// The function the diff's caret is in, over the files: how many call it and how many it uses, the arcs' legend
+    /// and a way to their list (listed, its head says it). A line there as long as such a diff is open: nothing moves as the
+    /// caret does.
+    pub(super) fn rail_function_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let (picked, reads) = (self.model.rail_function(), self.model.rail_diff().map(|(path, _)| reads(path)));
+        if self.model.rail_callers_listed() || picked.is_none() && reads != Some(true) {
+            return None;
+        }
+        let line = div().id("side-rail-function").flex_none().h(px(28.)).px_3().flex().items_center().gap_2();
+        let line = line.text_xs().text_color(rgb(theme::MUTED)).border_b_1().border_color(rgb(theme::BORDER));
+        let Some(picked) = picked else { return Some(line.child("No function at the cursor")) };
+        let name = div().flex_1().min_w_0().truncate().font_family(crate::terminal::font_family());
+        let name = name.text_color(rgb(theme::TEXT)).child(picked.of.name.clone());
+        let says = |uses: bool, words: String| div().flex_none().text_color(hue(uses)).child(words);
+        let found = picked.links.as_ref().map(|links| {
+            let [callers, used] = [&links.callers, &links.uses].map(|ends| listed(ends));
+            let noun = if callers == 1 { "caller" } else { "callers" };
+            [says(false, format!("{callers} {noun}")), says(true, format!("uses {used}"))]
+        });
+        let waits = picked.links.is_none().then_some(if picked.missed { "not found" } else { "…" });
+        let line = line.cursor_pointer().hover(|s| s.bg(rgb(theme::BORDER))).child(name);
+        let line = line.children(found.into_iter().flatten()).children(waits);
+        let line = line.children(self.rail_mark("function".into())).tooltip(|_, cx| {
+            gpui::AnyView::from(cx.new(|_| crate::Tooltip("List who calls it, and what it uses".into())))
+        });
+        Some(line.on_click(cx.listener(|this, _, window, cx| this.rail_step(Step::Callers { on: true }, window, cx))))
+    }
+
+    /// The caret's function, and who calls it and what it uses: in the files' place while listed.
     pub(super) fn rail_links_view(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let picked = self.model.rail_function()?;
-        let (name, at) = (picked.of.name.clone(), format!("{}:{}", file_name(&picked.of.path), picked.of.line + 1));
-        let (missed, links) = (picked.missed, picked.links.is_some());
+        if !self.model.rail_callers_listed() {
+            return None;
+        }
+        let picked = self.model.rail_function();
+        let at = |picked: &Picked| format!("{}:{}", file_name(&picked.of.path), picked.of.line + 1);
+        let (name, at) = picked.map(|picked| (picked.of.name.clone(), at(picked))).unwrap_or_default();
+        let (none, missed) = (picked.is_none(), picked.is_some_and(|picked| picked.missed));
+        let links = picked.and_then(|picked| picked.links.as_ref());
         let show = self.model.rail_links_shown();
-        let sure = |ends: &[End]| ends.iter().filter(|end| end.listed()).count();
-        let counts = picked.links.as_ref().map(|links| [sure(&links.callers), sure(&links.uses)]);
+        let counts = links.map(|links| [listed(&links.callers), listed(&links.uses)]);
+        let links = links.is_some();
         let [callers, uses] = counts.map_or([None; 2], |counts| counts.map(Some));
         let close = div().id("side-rail-function-close").flex_none().size(px(22.)).rounded(px(5.));
         let close = close.flex().items_center().justify_center().cursor_pointer().hover(|s| s.bg(rgb(theme::BORDER)));
@@ -139,7 +146,7 @@ impl Workspace {
             .child(svg().path("icons/dismiss.svg").size(px(11.)).text_color(rgb(theme::MUTED)))
             .children(self.rail_mark("function-close".into()))
             .tooltip(|_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip("Back to the files".into()))))
-            .on_click(cx.listener(|this, _, window, cx| this.rail_step(Step::Function { of: None }, window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.rail_step(Step::Callers { on: false }, window, cx)));
         let head = div().flex_none().h(px(34.)).px_3().flex().items_center().gap_2().text_sm();
         let mono = div().flex_none().max_w(gpui::relative(0.65)).truncate().font_family(crate::terminal::font_family());
         let head = head
@@ -162,6 +169,7 @@ impl Workspace {
             div().px_3().py_2().text_sm().text_color(rgb(theme::MUTED)).child(says).into_any_element()
         };
         let body = match links {
+            false if none => said("No function at the cursor"),
             false if missed => said("Not found in this checkout's files as they are now"),
             false => said("Finding who calls it…"),
             true => {
@@ -180,6 +188,11 @@ impl Workspace {
         };
         Some(div().size_full().flex().flex_col().child(head).child(options).child(body).into_any_element())
     }
+}
+
+/// How many of `ends` are listed, and have an arc.
+fn listed(ends: &[End]) -> usize {
+    ends.iter().filter(|end| end.listed()).count()
 }
 
 /// `● rail_step ×2   review.rs:61`: the dot full where the change leaves its file alone.

@@ -186,6 +186,8 @@ impl Workspace {
         let when = m.compose_choices().and_then(|c| c.when);
         let images = m.compose_images();
         let call = m.compose_call();
+        // How a brief comes is news, a line of the box's; the note is what it could not do.
+        let briefs = m.brief_says();
         // Said in the note: the hint goes where there is no room.
         let asks = m.compose_asks();
         Foot {
@@ -202,12 +204,16 @@ impl Workspace {
             task: Some(TaskBox {
                 idle: false,
                 native_height: native.then(|| self.drawer.task_field_height.get().max(LINE)),
-                lines: self.box_says().into_iter().collect(),
+                lines: self
+                    .box_says()
+                    .into_iter()
+                    .chain(m.compose_note().filter(|_| briefs).map(String::from))
+                    .collect(),
                 picks: picks.collect(),
                 chips: chips.collect(),
                 caps: if m.compose_hint().is_some() { m.tag_keys().collect() } else { Vec::new() },
                 goes,
-                note: asks.or_else(|| m.compose_note().map(str::to_string)),
+                note: asks.or_else(|| m.compose_note().filter(|_| !briefs).map(str::to_string)),
                 tags: if native {
                     Vec::new()
                 } else {
