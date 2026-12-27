@@ -26704,8 +26704,7 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn agent_mode_ghost_cursor_shows_acts_on_an_app() {
     let (root, record, env) = native_setup("ghost-app", &[], &[("FAKE_SAY_PASS", "1")]);
-    let mut env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let otto = Otto::launch_with("ghost-app", &env);
+    let otto = launch_env("ghost-app", &env);
     otto.call(json!({"cmd": "task_new", "line": "first >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);

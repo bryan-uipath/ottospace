@@ -1,7 +1,6 @@
 # The ghost cursor
 
-One cursor for every agent's act on a pane, a web page's or an app's. Always on (its
-flag `ghost_cursor` is retired). Built 2026-12-23, after flow-workbench #7418's `AgentCursor` (a coloured
+One cursor for every agent's act on a pane, a web page's or an app's. Built 2026-12-23, after flow-workbench #7418's `AgentCursor` (a coloured
 pointer, a name, a status under it). `ottospace_core::act` decides where it is; `ghost.rs` draws it.
 
 ## Why it jumped
