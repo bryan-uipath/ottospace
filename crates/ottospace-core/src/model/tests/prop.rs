@@ -3641,7 +3641,7 @@ const MAKERS: &[Make] = &[
     |g| {
         use super::super::ask_bar::Offer;
         let ask = g.m.ask_bar.as_ref().map_or(0, |bar| bar.id);
-        Action::AskBarOffer { ask, offer: g.rng.pick(&[Offer::Open, Offer::Task, Offer::Pick(1)]) }
+        Action::AskBarOffer { ask, offer: g.rng.pick(&[Offer::Open, Offer::Task, Offer::Here, Offer::Pick(1)]) }
     },
     |g| Action::AskIdeaFiled {
         text: "a made-up idea".into(),
@@ -9567,8 +9567,10 @@ impl Run {
                     let confirmed = origin == Origin::User
                         && matches!(
                             action,
-                            Action::AskBarOffer { offer: super::super::ask_bar::Offer::Task, .. }
-                                | Action::AskBarConfirm
+                            Action::AskBarOffer {
+                                offer: super::super::ask_bar::Offer::Task | super::super::ask_bar::Offer::Here,
+                                ..
+                            } | Action::AskBarConfirm
                                 | Action::AskBarKey { enter: true, .. }
                                 | Action::AskBarAnswer { send: true, .. }
                                 | Action::AskTaskAnswer { send: true, .. }

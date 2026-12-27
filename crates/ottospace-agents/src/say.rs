@@ -19,7 +19,7 @@ words as said when they are the message, else the message they asked you to pass
 go on with that task (the one looked at, most likely); {\"do\": \"new_task\", \"title\": a short \
 title of the user's own words, \"text\": what the agent is asked, in the user's words, \"repo\": a listed repository or \
 null, \"agent\": a listed agent or null, \"priority\": 1 to 9 or null, \"project\": a listed project or null, \
-\"machine\": a listed machine the user asked it to run on, else null (ottospace itself sends work to a free one when \
+\"machine\": a listed machine the user asked it to run on, else null (ottospace itself offers a free one when \
 this Mac is busy), \"later\": true only when \
 they ask to file it and not start it yet (it starts at once otherwise), else false} when they ask for new work; \
 {\"do\": \"idea\"} when they want a thought, an idea or a note kept and no work done on it, only if the lines say \

@@ -114,6 +114,8 @@ pub enum Offer {
     Open,
     /// Its words made a task after all, no dispatcher: whatever it answered.
     Task,
+    /// A proposal that moves its task to another machine: a yes, but on this Mac.
+    Here,
     /// Which task it meant (`Decision::Ask`): its words said again, that one looked at.
     Pick(TaskId),
 }
@@ -309,6 +311,8 @@ pub struct Preamble {
     pub waiting: bool,
     /// What it proposes, for Send or Drop: `Send to Rebase it: “hurry up”`.
     pub proposal: Option<String>,
+    /// It moves the task to another machine: `Start here` too.
+    pub here: bool,
     pub outcome: Option<String>,
     /// The task it went on in, and its name.
     pub target: Option<(TaskId, String)>,
@@ -509,7 +513,7 @@ impl Model {
             // Checked again: the model may have moved since it was proposed.
             let Some(AskBar { heard, id, at, to, context, ask: Some(ask), .. }) = self.ask_bar.take() else { return };
             let words = context.whole(heard.as_deref().unwrap_or_default());
-            let checked = self.balanced(self.remote_say_check(decision, USER), &words);
+            let checked = self.remote_say_check(self.still_moves(decision, &words), USER);
             let (said, ask) = self.ask_bar_carry(checked, (id, at, ask), By::Sent, effects);
             let (said, ask) = (Some(said), Some(ask));
             self.ask_bar = Some(AskBar { said, heard, id, at, to, context, ask, ..AskBar::default() });
@@ -605,6 +609,9 @@ impl Model {
     /// What the card of ask `ask` offers, clicked: only while it shows it.
     fn ask_bar_offer(&mut self, ask: u64, offer: Offer, effects: &mut Vec<Effect>) {
         let shows = self.curtain.is_none() && self.ask_listening().is_none();
+        if offer == Offer::Here {
+            return self.ask_stay(ask, effects);
+        }
         let Some(bar) = self.ask_bar.clone().filter(|bar| shows && bar.id == ask && bar.asked.is_none()) else {
             return;
         };
@@ -625,7 +632,15 @@ impl Model {
                 let decision = self.remote_say_check(super::remote_say::task_of(&words, &bar.context), USER);
                 let decision = self.balanced(decision, &words);
                 let to = self.decided_agent(&decision);
-                let AskBar { heard, context, at, ask: Some(record), .. } = bar else { return };
+                let AskBar { heard, context, at, ask: Some(mut record), .. } = bar else { return };
+                // To another machine only on their yes to that.
+                if remote_say::moves(&decision, &words).is_some() {
+                    record.did = self.held(&decision);
+                    let (proposal, ask_) = (Some(decision), Some(record));
+                    self.ask_bar =
+                        Some(AskBar { proposal, heard, id: ask, at, to, context, ask: ask_, ..AskBar::default() });
+                    return;
+                }
                 let (said, record) = self.ask_bar_carry(decision, (ask, at, record), By::Yours, effects);
                 let (said, record) = (Some(said), Some(record));
                 self.ask_bar = Some(AskBar { said, heard, id: ask, at, to, context, ask: record, ..AskBar::default() });
@@ -635,7 +650,27 @@ impl Model {
                 let voice = bar.ask.is_some_and(|ask| ask.voice);
                 self.ask_dispatch(bar.heard.unwrap_or_default(), context, voice, effects);
             }
-            Offer::Task | Offer::Pick(_) => {}
+            Offer::Task | Offer::Pick(_) | Offer::Here => {}
+        }
+    }
+
+    /// `Start here` on ask `ask`'s proposal to move its task, on the card or in the task it waits in:
+    /// Send, on this Mac.
+    fn ask_stay(&mut self, ask: u64, effects: &mut Vec<Effect>) {
+        if let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.id == ask && bar.proposal.is_some()) {
+            let words = bar.context.whole(bar.heard.as_deref().unwrap_or_default());
+            let armed = bar.shown.is_some_and(|at| at.saturating_add(ARM_MS) <= self.now);
+            if armed && bar.proposal.as_ref().is_some_and(|d| remote_say::moves(d, &words).is_some()) {
+                bar.proposal = bar.proposal.take().map(remote_say::stay);
+                self.ask_bar_answer(ask, true, effects);
+            }
+            return;
+        }
+        let Some(d) = self.dispatches.iter_mut().find(|d| d.id == ask) else { return };
+        if d.proposal.as_ref().is_some_and(|p| remote_say::moves(p, &d.words).is_some()) {
+            d.proposal = d.proposal.take().map(remote_say::stay);
+            let task = d.task;
+            self.ask_task_answer(task, true, effects);
         }
     }
 
@@ -1078,7 +1113,8 @@ impl Model {
         match send {
             true => {
                 let words = self.dispatches.iter().find(|d| d.task == task).map(|d| d.words.clone());
-                let decision = self.balanced(self.remote_say_check(decision, USER), &words.unwrap_or_default());
+                let decision = self.still_moves(decision, &words.unwrap_or_default());
+                let decision = self.remote_say_check(decision, USER);
                 self.ask_task_carry(task, decision, ask, By::Sent, effects)
             }
             false => {
@@ -1156,6 +1192,11 @@ impl Model {
         }
     }
 
+    /// The ask (`Asked::id`) moved into `task`.
+    pub fn ask_moved(&self, task: TaskId) -> Option<u64> {
+        self.dispatches.iter().find(|d| d.task == task).map(|d| d.id)
+    }
+
     /// What the task a moved ask went into shows first: the words, the dispatcher's step, its
     /// proposal or outcome, the task it went on in. None: no ask's.
     pub fn ask_preamble(&self, task: TaskId) -> Option<Preamble> {
@@ -1174,6 +1215,7 @@ impl Model {
             asking,
             waiting: d.asked.is_some(),
             proposal,
+            here: d.proposal.as_ref().is_some_and(|p| remote_say::moves(p, &d.words).is_some()),
             outcome: d.outcome.clone(),
             target,
         })
@@ -1190,7 +1232,8 @@ impl Model {
             _ => String::new(),
         };
         let repo = match decision {
-            Decision::NewTask { machine: Some(machine), .. } => format!("{repo} on {machine}"),
+            // It works in the folder shared there, not a new worktree: said before the yes.
+            Decision::NewTask { machine: Some(machine), .. } => format!("{repo} on {machine}, in its checkout"),
             _ => repo,
         };
         let what = match shown.action {
@@ -1323,14 +1366,21 @@ impl Model {
                 s
             }
             Step::Proposal { words, decision } => {
+                let heard = bar.context.whole(bar.heard.as_deref().unwrap_or_default());
+                let moves = remote_say::moves(decision, &heard).is_some();
                 let (status, verb) = match decision {
+                    Decision::NewTask { .. } if moves && self.here_busy() => {
+                        ("This Mac is busy. Start it on another?", "Start there")
+                    }
+                    Decision::NewTask { .. } if moves => ("Start it on another machine?", "Start there"),
                     Decision::NewTask { later: true, .. } => ("File this task for later?", "File task"),
                     Decision::NewTask { .. } => ("Start this task?", "Start task"),
                     Decision::Message { .. } => ("Send this message?", "Send message"),
                     Decision::Snooze { .. } => ("Snooze it?", "Snooze"),
                     _ => ("Do this?", "Do it"),
                 };
-                AskSlip { held: true, verb, ..answered("held", status, words) }
+                let offers = if moves { vec!["here"] } else { Vec::new() };
+                AskSlip { held: true, verb, offers, ..answered("held", status, words) }
             }
             Step::Outcome { words, said, here: true } => {
                 let mut s = slip("done", said, words);
