@@ -9415,6 +9415,17 @@ impl Workspace {
         let made: Vec<worktree::Made> = self.worktrees.1.try_iter().collect();
         for worktree::Made { repo, asked, fresh, taken, left, result } in made {
             let repos = repos::scan();
+            // Made from a repository listed only as a worktree of another: not in the list to open.
+            // A bug report's repository need not be listed (`developer.ottospace_repo`): made
+            // where it was asked, in `worktrees_dir`.
+            let result = result.and_then(|path| {
+                let listed = repos.iter().any(|r| r.worktrees.iter().any(|w| w.path == path));
+                if listed || (self.model.bug_worktree(&asked) && path == asked) {
+                    Ok(path)
+                } else {
+                    Err(format!("Made {path}: its repository is not listed"))
+                }
+            });
             // What a call's member is told of its worktree, or its call why it has none.
             let why = result.as_ref().err().cloned();
             if why.is_some() || !left.is_empty() {
@@ -9422,23 +9433,13 @@ impl Workspace {
                 self.dispatch(said, Origin::System, window, cx);
             }
             match result {
-                // Made from a repository listed only as a worktree of another: not in the list to open.
-                // A bug report's repository need not be listed (`developer.ottospace_repo`): made
-                // where it was asked, in `worktrees_dir`.
-                Ok(path)
-                    if !(self.model.bug_worktree(&asked) && path == asked)
-                        && !repos.iter().any(|r| r.worktrees.iter().any(|w| w.path == path)) =>
-                {
-                    self.error = Some(format!("Made {path}: its repository is not listed"));
-                    self.dispatch(Action::WorktreeFailed { asked, fresh, taken, repos }, Origin::System, window, cx);
-                }
                 Ok(path) => {
                     let made = Action::WorktreeAdded { repo, path, asked, fresh, repos };
                     drop(self.dispatch(made, Origin::System, window, cx))
                 }
-                // Taken: the core asks for the next pair, unsaid; past its tries it says why.
+                // Taken: the core asks for the next pair, unsaid; past its tries it says why. A timed start's: the core says it.
                 Err(why) => {
-                    if !(taken && self.model.retries_worktree(&asked, &repos)) {
+                    if !(taken && self.model.retries_worktree(&asked, &repos) || self.model.times_worktree(&asked)) {
                         self.error = Some(why);
                     }
                     self.dispatch(Action::WorktreeFailed { asked, fresh, taken, repos }, Origin::System, window, cx);

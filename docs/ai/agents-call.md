@@ -154,6 +154,7 @@ the call began, so another's note does not reach it.
 | What | Then |
 |---|---|
 | A worktree refused | That member is out, with why. None left: the mediator starts alone and says so |
+| It started at a set time, and an agent of it changed since (runner, model, effort, instructions) | Before that agent starts: the call stops as by Stop, a notice says what changed |
 | A member crashes or hits its limit | Out for the round; its posts stay; its tab offers Resume |
 | The mediator's process ends before it said anything | The task needs the user. Start agent, or a message, starts it in a new session, told the task, the posts and the user's words again, then sent what the user wrote to it; no member runs again |
 | No post | Its last reply, marked `from its reply`; none: out |

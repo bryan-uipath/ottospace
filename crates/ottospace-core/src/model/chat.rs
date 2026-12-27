@@ -2531,7 +2531,9 @@ impl Model {
                     return;
                 }
                 let (id, now) = (task.id, self.effort_now(&subject) && !runs);
+                let was = self.later_was(id, effects);
                 self.tasks.set_effort(id, effort);
+                self.later_rearm(id, was, effects);
                 // Idle, on its session: it goes on at the new level now, as `TalkRestart` does; a
                 // message written meanwhile goes to the new process.
                 if now && !self.switching.contains(&subject) {
