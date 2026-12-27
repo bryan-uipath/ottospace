@@ -10,11 +10,11 @@
 {"click":"projects-row:3","button":"right"}
 {"settle":400}
 {"shot":"menu"}
-{"click":"row-menu:0"}
+{"click":"row-menu:4"}
 {"settle":900}
 {"shot":"archived"}
 {"click":"projects-row:0","button":"right"}
 {"settle":400}
-{"click":"row-menu:1"}
+{"click":"row-menu:5"}
 {"settle":600}
 {"shot":"delete"}

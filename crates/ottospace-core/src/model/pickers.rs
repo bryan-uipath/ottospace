@@ -283,6 +283,19 @@ impl Model {
         (label, folder.then_some(Badge::Folder), None)
     }
 
+    /// What picks the checkout at `path`: a repository's name, unless another has it too; else the path.
+    pub(crate) fn place_key(&self, path: &str) -> String {
+        let own = self.repos.iter().find(|repo| repo.path == path).map(|repo| &repo.name);
+        let alone = |name: &&String| self.repo_names().filter(|(n, _)| n.eq_ignore_ascii_case(name)).count() == 1;
+        own.filter(alone).map_or_else(|| path.to_string(), String::clone)
+    }
+
+    /// The box says where: a place or a machine chosen, or any `>word` in its line (a pick would remove it).
+    pub(crate) fn compose_place_said(&self) -> bool {
+        let tagged = self.compose_untagged('>').is_some_and(|text| self.compose_line() != Some(&text));
+        tagged || self.compose_draft().is_some_and(|draft| draft.machine.is_some() || self.place_set(&draft))
+    }
+
     /// Where it goes is the user's choice, not the box's default.
     fn place_set(&self, draft: &compose::Draft) -> bool {
         let stays = self.compose_where().is_some() && !self.compose_worktree;
@@ -439,10 +452,8 @@ impl Model {
         let branch = (row.kind == BRANCH).then_some(row.name);
         let key = of.filter(|_| branch.is_some()).unwrap_or(key);
         // A repository by its name, unless another has it too: that one's, should this go. A branch's: always its path.
-        let own = self.repos.iter().find(|repo| repo.path == key).map(|repo| repo.name.clone());
-        let own = own.filter(|_| branch.is_none());
-        let own = own.filter(|name| self.repo_names().filter(|(n, _)| n.eq_ignore_ascii_case(name)).count() == 1);
-        self.compose_pick('>', (row.kind != NONE).then(|| own.unwrap_or(key)));
+        let place = if branch.is_none() { self.place_key(&key) } else { key };
+        self.compose_pick('>', (row.kind != NONE).then_some(place));
         self.compose_picked.branch = branch;
         // Another repository in Existing branch: its checkouts next, its own folder's chosen.
         if tab == PlaceTab::Repos && row.kind != NONE {

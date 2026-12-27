@@ -8,14 +8,15 @@ use crate::caret::{self, Caret, Pointer};
 use crate::viewer::{Read, Shows, Viewer};
 use std::borrow::Cow;
 
-/// A view the caret goes in: code or text read as lines, not a diff, not markdown drawn.
+/// A view the caret goes in: code or text read as lines, a diff's rows, not markdown drawn.
 pub(super) fn takes_caret(view: &Viewer) -> bool {
-    !view.diff && matches!(view.shows, Shows::Code | Shows::Text) && matches!(view.read, Read::Shown { .. })
+    view.diff && matches!(view.read, Read::Diff { rows, .. } if rows > 0)
+        || !view.diff && matches!(view.shows, Shows::Code | Shows::Text) && matches!(view.read, Read::Shown { .. })
 }
 
 /// A view typed into in place: one that takes the caret, or is being read to.
 pub(super) fn typed_in_place(view: &Viewer) -> bool {
-    takes_caret(view) || (!view.diff && matches!(view.shows, Shows::Code | Shows::Text) && view.read == Read::Reading)
+    !view.diff && (takes_caret(view) || (matches!(view.shows, Shows::Code | Shows::Text) && view.read == Read::Reading))
 }
 
 impl Model {
@@ -30,6 +31,7 @@ impl Model {
         let edge = Some(u32::MAX);
         match self.wrap_turned {
             _ if pane == super::editor::DRAFT => edge,
+            _ if pane == super::rail_review::RAIL => None,
             Some(false) => None,
             // On, though the setting is off: at the edge.
             Some(true) => self.wrap.columns().or(edge),
@@ -108,6 +110,10 @@ impl Model {
     pub(super) fn caret_key(&mut self, id: PaneId, key: &str, effects: &mut Vec<Effect>) -> bool {
         let Some(view) = self.viewers.get_mut(&id).filter(|view| Self::caret_takes(view, key)) else { return false };
         if let Some(below) = super::cursors::adds(key) {
+            // One caret in a diff.
+            if view.diff {
+                return true;
+            }
             self.cursor_beside(id, below, effects);
         } else if key == "escape" && !view.cursors.is_empty() {
             view.cursors.others.clear();
@@ -177,6 +183,10 @@ impl Model {
         pointer: Pointer,
         effects: &mut Vec<Effect>,
     ) {
+        // One caret in a diff.
+        if matches!(pointer, Pointer::Another | Pointer::Column) && self.viewer(pane).is_some_and(|view| view.diff) {
+            return;
+        }
         // ⇧-click, and a drag from it: a block's corner.
         if matches!(pointer, Pointer::Down { shift: true, .. } | Pointer::Drag | Pointer::Up)
             && let Some(was) = self.block_alone(pane)
@@ -187,6 +197,10 @@ impl Model {
         let Some((view, doc)) = self.view_doc(pane) else { return };
         doc.after = None;
         let (Some(was), buffer) = (&view.caret, &doc.buffer) else { return };
+        // A click leaves a diff's thread in focus.
+        if view.diff && matches!(pointer, Pointer::Down { .. }) && view.thread.take().is_some() {
+            view.select = None;
+        }
         // An operator waiting takes no selection made meanwhile (`d`, a double click, `d`).
         if let Some(vim) = view.vim.as_mut() {
             vim.clear();
@@ -237,7 +251,10 @@ impl Model {
     pub(super) fn settle_carets(&mut self) {
         let buffers = &self.buffers;
         for view in self.viewers.values_mut() {
-            if takes_caret(view) && view.file.as_ref().is_some_and(|file| buffers.contains_key(file)) {
+            // A diff's rows read again are others until their text comes.
+            let text = view.file.as_ref().and_then(|file| buffers.get(file));
+            let fits = text.is_some_and(|doc| !view.diff || doc.buffer.lines() == view.rows() as usize);
+            if takes_caret(view) && fits {
                 view.caret.get_or_insert_default();
             } else {
                 // Nor is it on the text another pane still types in (seed 79656).
@@ -696,7 +713,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reload_keeps_the_caret_within_and_a_diff_takes_none() {
+    fn a_reload_keeps_the_caret_within_and_a_diff_takes_no_files_text() {
         let (mut m, id) = opened(3);
         text(&mut m, id, TEXT);
         keys(&mut m, &["cmd-a"]);
@@ -709,7 +726,7 @@ mod tests {
             Action::ViewerRead { pane: id, path: PATH.into(), read: Read::Shown { lines: 3 } }.sent_by(Origin::System),
         );
         text(&mut m, id, TEXT);
-        // A diff view takes none.
+        // Nor does a diff view take a file's.
         m.update(Action::OpenDiff { path: PATH.into(), beside: None });
         let diff = m.focused.unwrap_or_default();
         m.update(
