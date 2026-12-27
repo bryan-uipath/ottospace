@@ -1117,7 +1117,12 @@ impl Model {
             // A folder taken wins over it (`compose_plan`).
             let picked = draft.repo.as_ref().filter(|_| self.compose_folder().is_none());
             let gone = picked.filter(|at| at.starts_with('/') && !self.repo_listed(at));
-            return gone.map(|_| "the checkout you picked is gone: pick another".into());
+            if gone.is_some() {
+                return Some("the checkout you picked is gone: pick another".into());
+            }
+            // Its branch checked out since, e.g. by another task: git would refuse a second.
+            let made = self.box_worktree().filter(|made| made.there && self.checked_out(&made.repo, &made.branch));
+            return made.map(|made| format!("{} has a checkout now: pick it again", made.branch));
         };
         // A client's words, or its ↵: only the user's own line goes to another machine.
         if !self.by_user || self.compose_theirs {
@@ -2951,6 +2956,7 @@ pub(super) mod tests {
             from: None,
             tail: String::new(),
             why: None,
+            there: false,
         };
         m.making.push(making);
         m.update(Action::TaskMachine { task: id, machine: Some(WorkerId(9)) }.sent_by(Origin::User));

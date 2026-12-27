@@ -1111,6 +1111,11 @@ impl Gen<'_> {
         self.one_of(&real, |g| g.name(DIRS))
     }
 
+    /// A branch a task may be kept on: one there, one git refuses, or none.
+    fn branch(&mut self) -> Option<String> {
+        self.rng.pick(&[None, Some("feat/map"), Some("fix"), Some("-x")]).map(String::from)
+    }
+
     fn assign(&mut self) -> Assign {
         let most = if self.rng.one_in(8) { 30 } else { 2 };
         let paths = self.names(DIRS, most);
@@ -1137,8 +1142,11 @@ impl Gen<'_> {
 
     /// A time to start at, in a new worktree of a repository or not, missed or not.
     fn later(&mut self) -> crate::later::Later {
-        let worktree =
-            self.rng.coin().then(|| crate::later::Fresh { repo: self.name(DIRS), seed: self.rng.below(4) as u64 });
+        let worktree = self.rng.coin().then(|| crate::later::Fresh {
+            repo: self.name(DIRS),
+            seed: self.rng.below(4) as u64,
+            branch: self.branch(),
+        });
         crate::later::Later { missed: self.rng.one_in(4), ..crate::later::Later::start_at(self.time(), worktree) }
     }
 
@@ -1229,7 +1237,11 @@ impl Gen<'_> {
             routine_draft: self.rng.one_in(8),
             agent_draft: self.rng.one_in(8).then(|| self.name(AGENTS)),
             bug_saved: self.rng.one_in(8),
-            fresh: self.rng.one_in(8).then(|| crate::later::Fresh { repo: self.name(DIRS), seed: self.time() }),
+            fresh: self.rng.one_in(8).then(|| crate::later::Fresh {
+                repo: self.name(DIRS),
+                seed: self.time(),
+                branch: self.branch(),
+            }),
             dispatched: self.rng.one_in(8),
             verdict: self.rng.one_in(4).then(|| crate::routines::Verdict {
                 level: {
@@ -1791,6 +1803,13 @@ const MAKERS: &[Make] = &[
         asked: g.asked(),
         fresh: g.rng.pick(&[true, false]),
         repos: g.repos(),
+    },
+    |g| Action::SetBranches {
+        repo: g.repo_path(),
+        branches: (0..g.rng.below(4))
+            .filter_map(|_| g.branch())
+            .map(|name| crate::repos::Branch { name, remote: None })
+            .collect(),
     },
     |g| Action::WorktreeFailed {
         asked: g.asked(),
@@ -3944,6 +3963,19 @@ const MAKERS: &[Make] = &[
         Action::NoteArchived { to: format!("/n/archives{from}"), from }
     },
     |_| Action::NoteUndo,
+    |g| {
+        let (idea, folder) = (format!("/raw/ideas/{}.md", g.rng.below(3)), g.project_path());
+        let (note, back) = (format!("{folder}/README.md"), g.rng.one_in(3));
+        let project = crate::projects::Project {
+            path: folder,
+            title: g.text(),
+            note: Some(note.clone()),
+            modified: g.time(),
+            front: front(g),
+        };
+        let (from, to) = if back { (note, idea) } else { (idea, note) };
+        Action::IdeaMoved { from, to, project: (!back).then_some(project), text: g.text(), stamp: Some([2, 0, 1]) }
+    },
     |g| {
         let resources = (0..g.rng.below(3)).map(|i| format!("/n/resources/{i}"));
         let resource = |path: String| crate::projects::Project {
@@ -7146,7 +7178,7 @@ impl Run {
         let box_no_repo = m.compose_picked.no_repo;
         let box_shared = m.box_shared_place().0;
         // The repository of the new worktree the box asks for, while that is chosen.
-        let box_fresh = m.box_worktree().filter(|_| m.compose_worktree).map(|new| new.fresh().repo);
+        let box_fresh = m.box_worktree().filter(|_| m.box_makes()).map(|new| new.fresh().repo);
         // Each pane's kind before: a terminal made now with no folder given starts in its space's default.
         let kinds_before: Vec<(PaneId, Kind)> = m.panes.iter().map(|p| (p.id, p.kind.clone())).collect();
         // The transcript on, while it hears the mic: its id.
@@ -9357,6 +9389,13 @@ impl Run {
                 Effect::NoteArchive { .. } => {
                     ensure!(user && matches!(action, Action::RowMenuChoose { .. }), "{origin:?}'s {action:?} archives")
                 }
+                Effect::IdeaPromote { name, .. } => {
+                    ensure!(user && matches!(action, Action::RowMenuChoose { .. }), "{origin:?}'s {action:?} promotes");
+                    ensure!(crate::compose::taggable('#', name), "a project no task can name: {name:?}");
+                }
+                Effect::IdeaBack { .. } => {
+                    ensure!(user && matches!(action, Action::NoteUndo), "{origin:?}'s {action:?} takes back a project")
+                }
                 Effect::NoteTrash { .. } => {
                     ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} trashed a note")
                 }
@@ -10410,6 +10449,14 @@ impl Run {
                 Effect::ListFiles { folder } => {
                     let goto = matches!(action, Action::PaletteGoTo | Action::GoToDrill | Action::FieldEdit { .. });
                     ensure!(user && goto && m.repo_listed(folder), "{origin:?}'s {action:?} listed {folder:?}")
+                }
+                // A listed repository's branches, only while the box's where list is open on it.
+                Effect::ReadBranches { repo } => {
+                    ensure!(
+                        m.compose.is_some() && m.branches.as_ref().is_some_and(|(of, _)| of == repo),
+                        "read {repo}"
+                    );
+                    ensure!(m.repos.iter().any(|r| r.path == *repo), "branches of {repo}, not listed");
                 }
                 // The list is read again only for a folder an agent's session moved into, and a while after.
                 Effect::ReadRepos => {
@@ -17873,6 +17920,23 @@ fn a_sleeping_task_is_an_open_one_of_its_project() {
         Action::TalkStart.sent_by(Origin::User),
         Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
         Action::AgentEvents { task: Subject::Task(1), events, at: 5000 }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A member with the card on show ended: the composer went to one that takes no words, after the keyboard was settled.
+#[test]
+fn a_call_members_end_leaves_no_keyboard_behind() {
+    replay(&[
+        Action::SetRepoDirs { dirs: RepoDirs { dirs: vec![], fixed: false, worktrees: Some("/w".into()), clone: None } }.sent_by(Origin::User),
+        Action::SetRepos { repos: vec![Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![] }] }.sent_by(Origin::User),
+        restore_tasks("[{\"id\":1,\"title\":\"host\",\"state\":\"triaged\",\"priority\":2,\"dismissed\":false,\"project\":null,\"repo\":\"/code/app\",\"agent\":null,\"paths\":[],\"resolved\":[],\"skills\":[],\"board\":{\"phase\":\"filed\",\"members\":[{\"name\":\"claude\",\"seat\":\"making\",\"spent\":0},{\"name\":\"codex\",\"seat\":\"making\",\"spent\":0}],\"posts\":[],\"no_builds\":false,\"shared\":false,\"began\":0,\"ended\":null,\"answered\":false},\"created\":null,\"session\":null,\"title_generated\":false,\"materials\":[],\"refs\":[],\"colour\":0}]", 0).sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::WorktreeAdded { repo: "/code/app".into(), path: "/w/app/steady-badger-codex".into(), asked: "/w/app/steady-badger-codex".into(), fresh: true, repos: vec![Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![Worktree { name: "app".into(), path: "/w/app/steady-badger-claude".into(), branch: Some("steady-badger-claude".into()), locked: false }, Worktree { name: "app".into(), path: "/w/app/steady-badger-codex".into(), branch: Some("steady-badger-codex".into()), locked: false }] }] }.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(3), session: None, at: 1 }.sent_by(Origin::System),
+        Action::TaskCard { id: 3, ticket: Some(1) }.sent_by(Origin::User),
+        Action::AgentExited { task: Subject::Task(3) }.sent_by(Origin::System),
     ])
     .unwrap();
 }

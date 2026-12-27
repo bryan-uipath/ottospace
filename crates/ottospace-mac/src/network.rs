@@ -236,6 +236,8 @@ mod tests {
             ours.retain(|s| s.pid == own && s.bytes >= SENT as u64);
             assert!(ours.len() >= 2, "both ends: {ours:?}");
             assert!(ours.iter().all(|s| s.local), "{ours:?}");
+            // Two looks within 1 ms give no rates.
+            std::thread::sleep(std::time::Duration::from_millis(1));
             assert!(sampler.sample(true).processes.get(&own).is_some_and(|rate| *rate > 0));
         }
         let (a, b) = (UdpSocket::bind("127.0.0.1:0").expect("a port"), UdpSocket::bind("127.0.0.1:0").expect("a port"));

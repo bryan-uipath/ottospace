@@ -12301,6 +12301,7 @@ fn the_new_task_box_starts_a_task_on_a_branch_that_has_a_worktree() {
     git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
     let tree = root.join("trees/fix");
     git(&app, &["worktree", "add", "-q", "-b", "fix/login", tree.to_str().unwrap()]);
+    git(&app, &["branch", "feat/map"]);
     let (app, tree) = (app.canonicalize().unwrap(), tree.canonicalize().unwrap().to_string_lossy().into_owned());
     let settings = json!({"repos": repos_in(&root.join("repos")), "session_dirs": {"claude": [sessions.join("claude")]}, "conversation_view": "terminal"});
     let home = user_folder("box-existing", &settings.to_string());
@@ -12336,13 +12337,31 @@ fn the_new_task_box_starts_a_task_on_a_branch_that_has_a_worktree() {
     };
     assert_eq!(
         (names(&chosen), &chosen["compose_worktree"]["new"]),
-        (vec!["app".into(), "main".into(), "fix/login".into()], &json!(false))
+        (vec!["app".into(), "main".into(), "fix/login".into(), "feat/map".into()], &json!(false))
     );
     otto.user_key("down enter");
     otto.user_key("enter");
     otto.wait_for("the agent, in the branch's worktree", |_| {
         agent_argv(&bin, "claude").filter(|argv| argv.first() == Some(&tree)).map(|_| ())
     });
+    // A branch with no checkout: read from git, last in the list; its worktree is made, on it, and the agent there.
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
+    otto.user_click(at(otto.control(&format!("repo:{}", app.display())), 0.5, 0.5));
+    otto.user_key("cmd-n");
+    otto.user_key("M a p");
+    otto.user_click(drawn("picker:>"));
+    otto.user_click(drawn("place-tab:existing"));
+    otto.wait_for("the branch", |o| (names(&o.drawn()).last()? == "feat/map").then_some(()));
+    otto.user_key("up up enter");
+    assert_eq!(otto.drawn()["compose_worktree"]["there"], true);
+    otto.user_key("enter");
+    let made = home.join("worktrees/app/feat-map");
+    let made = otto.wait_for("its worktree", |_| made.canonicalize().ok()).to_string_lossy().into_owned();
+    otto.wait_for("the agent, in the made worktree", |_| {
+        agent_argv(&bin, "claude").filter(|argv| argv.first() == Some(&made)).map(|_| ())
+    });
+    let head = std::fs::read_to_string(app.join(".git/worktrees/feat-map/HEAD")).unwrap();
+    assert_eq!(head.trim(), "ref: refs/heads/feat/map");
 }
 
 /// The owner's canvas: "the new-task box offers a new worktree as the other choice". In a
@@ -12382,7 +12401,7 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     // A word pair, not the prompt's words (`brisk-otter`).
     let branch = typed["compose_worktree"]["branch"].as_str().unwrap_or_default().to_owned();
     assert!(branch.split('-').count() == 2 && !branch.contains("zoom"), "{}", typed["compose_worktree"]);
-    assert_eq!(typed["compose_worktree"], json!({"new": true, "repo": "app", "branch": branch}));
+    assert_eq!(typed["compose_worktree"], json!({"new": true, "repo": "app", "branch": branch, "there": false}));
     let made = home.canonicalize().unwrap().join("worktrees/app").join(&branch).to_string_lossy().into_owned();
     // A client's key changes nothing; the user's does.
     let reply = otto.call(json!({"cmd": "key", "keys": "cmd-alt-n"}));
@@ -36777,6 +36796,49 @@ fn an_idea_is_typed_at_once_saves_itself_and_is_listed() {
     otto.user_key("b");
     otto.raw(&json!({"cmd": "quit"}).to_string());
     otto.wait_for("the quit", |_| (files() == ["a bcity\nbigs"]).then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Promote on an idea's row: its page is the project's note, still open, and the new-task box has the project; Undo
+/// makes it an idea again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_idea_is_promoted_to_a_project_and_back() {
+    let notes = support::temp(&format!("ottospace-e2e-promote-{}", std::process::id()));
+    std::fs::create_dir_all(&notes).unwrap();
+    let settings = json!({"notes_dir": notes, "repos": [], "restore_layout": false, "sessions": false});
+    let home = user_folder("promote", &settings.to_string());
+    let otto = Otto::launch_with("promote", &[("OTTOSPACE_HOME", home.to_str().unwrap()), OVERLAYS[0]]);
+    otto.call(json!({"cmd": "split"}));
+    otto.user_key("cmd-i");
+    otto.user_key("l e s s space b a r");
+    let ideas = || std::fs::read_dir(notes.join("raw/ideas")).into_iter().flatten().flatten().count();
+    let note = notes.join("projects/less-bar/README.md");
+    let read = || std::fs::read_to_string(&note).unwrap_or_default();
+    otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
+    let row = otto.wait_for("its row", |o| o.control_opt("projects-row:0"));
+    let press = |action: &str| {
+        let [x, y] = at(row, 0.3, 0.5);
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": x, "y": y, "as": "user"}))
+    };
+    press("down");
+    assert_eq!(press("up")["row_menu"]["items"][0]["label"], "Promote to project…");
+    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    otto.wait_for("the project's note", |_| (read() == "# less bar" && ideas() == 0).then_some(()));
+    // The box asks how to start; its project is this one.
+    let state = otto.wait_for("the box", |o| {
+        let drawn = o.drawn();
+        drawn["state"]["compose"].is_string().then_some(drawn)
+    });
+    assert_eq!(state["state"]["panes"].as_array().unwrap().len(), 2, "its page stays");
+    let undo = otto.wait_for("Undo offered", |o| {
+        let cards = o.drawn()["toast"]["cards"].as_array()?.clone();
+        let card = cards.iter().find(|card| card["text"] == "Made a project")?;
+        card["offer_rect"].is_array().then(|| rect(&card["offer_rect"]))
+    });
+    otto.user_click(at(undo, 0.5, 0.5));
+    otto.wait_for("an idea again", |_| (ideas() == 1 && !note.parent().unwrap().exists()).then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
 }
