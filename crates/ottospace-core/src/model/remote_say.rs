@@ -420,8 +420,9 @@ impl Model {
         takes.then_some((v.jobs, v.cpu))
     }
 
-    /// Worker `w` has an unfinished task in the listed repository `repo`.
-    fn works_in(&self, w: crate::workers::WorkerId, repo: &str) -> bool {
+    /// Worker `w` has an unfinished task in the listed repository `repo` (or a worktree of it).
+    pub(super) fn works_in(&self, w: crate::workers::WorkerId, repo: &str) -> bool {
+        let repo = self.repo_of(repo).unwrap_or(repo);
         let Some(repo) = self.repos.iter().find(|r| r.name.eq_ignore_ascii_case(repo)) else { return false };
         let there = |path: &String| super::worktrees::paths(repo).any(|p| p == path);
         self.tasks.list.iter().any(|t| t.undone() && t.machine == Some(w) && t.repo.as_ref().is_some_and(there))
@@ -659,6 +660,20 @@ impl Model {
     /// Words the router wrote, or a message to any other task, are a proposal the device shows
     /// and confirms: a router steered by a title or a conversation must not act unseen.
     pub fn remote_say_decide(&self, answer: &str, words: &str, context: &Context, grants: Grants) -> (Decision, bool) {
+        let (decision, apply, _) = self.say_decided(answer, words, context, grants);
+        (decision, apply)
+    }
+
+    /// `remote_say_decide` for the user's own Ask, and whether ottospace itself offers another machine
+    /// for its task (`balanced`): then a proposal.
+    pub(super) fn ask_decide(&self, answer: &str, words: &str, context: &Context) -> (Decision, bool, bool) {
+        let (decision, apply, whole) = self.say_decided(answer, words, context, super::ask_bar::USER);
+        let (decision, offered) = self.balanced(decision, &whole);
+        (decision, apply && !offered, offered)
+    }
+
+    /// `remote_say_decide`, and the words it judged by: a reply's with what it answers.
+    fn say_decided(&self, answer: &str, words: &str, context: &Context, grants: Grants) -> (Decision, bool, String) {
         let parsed = Decision::parse(answer);
         // A reply's words are all the user said of it: what they asked before, and now. Not of a new
         // request said over an answer: the router's title and text are then of these words alone.
@@ -699,7 +714,7 @@ impl Model {
         if let Decision::NewTask { machine: Some(_), .. } = &decision
             && !context.machines
         {
-            return (nothing("no machine of that name"), false);
+            return (nothing("no machine of that name"), false, whole.clone());
         }
         let mut decision = self.remote_say_check(decision, grants);
         let apply = match &decision {
@@ -747,39 +762,44 @@ impl Model {
         {
             *text = mine;
         }
-        // Another machine is always a proposal: it works in the checkout there, not a new worktree.
-        let decision = if ask { self.balanced(decision, whole) } else { decision };
-        let apply = apply && !matches!(decision, Decision::NewTask { machine: Some(_), .. });
-        (decision, apply)
+        (decision, apply, whole.clone())
     }
 
-    /// The user's yes to `decision`, which may be hours old: a machine they did not name that has no
-    /// room for it any more is left out, and the task starts here.
-    pub(super) fn still_moves(&self, decision: Decision, words: &str) -> Decision {
-        let there = moves(&decision, words).and_then(|name| self.worker_named(name));
-        match decision {
-            Decision::NewTask { ref repo, ref agent, .. }
-                if moves(&decision, words).is_some()
-                    && !there.is_some_and(|w| self.has_room(w, repo.as_deref(), agent.as_deref()).is_some()) =>
+    /// The user's yes to `decision`, which may be hours old: a machine ottospace `offered` that has no
+    /// room for it any more is left out, and the task starts here. One the router named stays: its
+    /// refusal is said, never another place taken.
+    pub(super) fn still_moves(&self, decision: Decision, offered: bool) -> Decision {
+        match &decision {
+            Decision::NewTask { machine: Some(name), repo, agent, .. }
+                if offered
+                    && !self
+                        .worker_named(name)
+                        .is_some_and(|w| self.has_room(w, repo.as_deref(), agent.as_deref()).is_some()) =>
             {
                 stay(decision)
             }
-            decision => decision,
+            _ => decision,
         }
     }
 
     /// Too busy here for one more, a new task about to start is offered to a worker with room, unless
-    /// `words` keep it here.
-    pub(super) fn balanced(&self, decision: Decision, words: &str) -> Decision {
-        match decision {
-            Decision::NewTask { title, text, repo, agent, priority, project, machine: None, later: false }
-                if !stays(words) =>
-            {
-                let machine = self.freer_machine(repo.as_deref(), agent.as_deref(), words);
-                Decision::NewTask { title, text, repo, agent, priority, project, machine, later: false }
-            }
-            decision => decision,
+    /// `words` keep it here; whether it is.
+    pub(super) fn balanced(&self, mut decision: Decision, words: &str) -> (Decision, bool) {
+        let mut offered = false;
+        if let Decision::NewTask { repo, agent, machine: machine @ None, later: false, .. } = &mut decision
+            && !stays(words)
+        {
+            *machine = self.freer_machine(repo.as_deref(), agent.as_deref(), words);
+            offered = machine.is_some();
         }
+        (decision, offered)
+    }
+
+    /// `decision` moves a new task to a machine ottospace `offered`, or the router chose though
+    /// `words` name none, and it can start on this Mac too: the user may keep it here.
+    pub(super) fn stays_too(&self, decision: &Decision, words: &str, offered: bool) -> bool {
+        (offered || moves(decision, words))
+            && matches!(self.remote_say_check(stay(decision.clone()), super::ask_bar::USER), Decision::NewTask { .. })
     }
 }
 
@@ -792,12 +812,9 @@ fn puts_off(words: &str) -> bool {
     asked && !["don't", "dont", "not", "no", "never"].into_iter().any(said)
 }
 
-/// The machine `decision` moves a new task to though `words` name none: the user may keep it here.
-pub(super) fn moves<'a>(decision: &'a Decision, words: &str) -> Option<&'a str> {
-    match decision {
-        Decision::NewTask { machine: Some(name), .. } if before_name(name, words).is_empty() => Some(name),
-        _ => None,
-    }
+/// `decision` moves a new task to a machine `words` do not name.
+fn moves(decision: &Decision, words: &str) -> bool {
+    matches!(decision, Decision::NewTask { machine: Some(name), .. } if before_name(name, words).is_empty())
 }
 
 /// `decision` on this Mac.
