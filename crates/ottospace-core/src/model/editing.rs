@@ -164,9 +164,9 @@ impl Model {
         self.doc(pane).is_some_and(|doc| doc.buffer.dirty())
     }
 
-    /// The focused viewer, if its text can be edited.
+    /// The focused viewer, if its text can be edited: never a diff.
     pub fn keyboard_editor(&self) -> Option<PaneId> {
-        self.keyboard_viewer().filter(|id| self.viewers.get(id).is_some_and(|view| view.caret.is_some()))
+        self.keyboard_viewer().filter(|id| self.viewers.get(id).is_some_and(Viewer::types))
     }
 
     /// True if `key` changes the focused viewer's text or saves it, or is vim's there (`editor.vim`):
@@ -800,6 +800,9 @@ impl Model {
     /// caret kept. Changed under unsaved changes (or a save on its way): kept, and the foot asks.
     pub(super) fn viewer_text(&mut self, pane: PaneId, path: &str, file: &str, text: &str, stamp: Stamp) {
         let shows = self.pane(pane).is_some_and(|open| open.kind == Kind::File { path: path.to_string() });
+        if shows && self.viewers.get(&pane).is_some_and(|view| view.diff) {
+            return self.diff_text(pane, text);
+        }
         // Its real path moved (a link changed) under unsaved text only it holds: kept.
         let moved = self.viewers.get(&pane).and_then(|view| view.file.as_deref()).is_some_and(|was| was != file);
         if moved && self.viewer_unsaved(pane) {

@@ -57,7 +57,7 @@ impl Model {
             return true;
         }
         // Editable: letters are typed (`ViewerInput`); its keys, ⌃ moves, pages and ⌃G are its.
-        if let Some(view) = view.filter(|view| view.caret.is_some()) {
+        if let Some(view) = view.filter(|view| view.types()) {
             return key == "ctrl-g"
                 || self.keyboard_viewer().is_some_and(|id| self.next_takes(id, key))
                 || Self::vim_takes(view, key)
@@ -74,6 +74,7 @@ impl Model {
                 || (key == "tab" && view.routine.is_some())
                 || view.pending.takes(key)
                 || Self::caret_takes(view, key)
+                || (view.caret.is_some() && Self::vim_takes(view, key))
                 || (key == "escape" && view.marked.is_some())
                 // A diff's hunk steps: `]c`, `[c`; a review's file steps, `]f`, `[f`.
                 // `gw`: its changes of white space; `gb`: its other side; `gs`: its breadcrumbs; `go`:
@@ -91,7 +92,10 @@ impl Model {
     /// Whether `key` in the focused viewer says its file is read (`review_read`): Space, in a diff a
     /// review list opened.
     pub fn viewer_reads(&self, key: &str) -> bool {
-        matches!(key, "space" | " ") && self.keyboard_viewer().is_some_and(|id| self.review_page(id).is_some())
+        // Not a search's or `f`'s own space.
+        let waits = |id| self.viewer(id).is_some_and(Viewer::vim_waits);
+        matches!(key, "space" | " ")
+            && self.keyboard_viewer().is_some_and(|id| self.review_page(id).is_some() && !waits(id))
     }
 
     /// What is typed of a move in the focused viewer (`10`, `g`), for the status bar.
@@ -514,7 +518,7 @@ impl Model {
         // `d` waits for `c` alone: any other key drops it.
         view.delete &= key == "c";
         // Editable: its editing keys and the caret's; of the rest only ⌃ moves, pages and Esc.
-        if view.caret.is_some() {
+        if view.types() {
             if self.cursor_next(id, key, effects)
                 || self.vim_key(id, key, effects)
                 || self.viewers.get(&id).is_some_and(|v| Self::vim_blocks(v, key))
@@ -543,8 +547,19 @@ impl Model {
             }
         }
         let Some(view) = self.viewers.get_mut(&id) else { return };
-        if view.selectable() && view.caret.is_none() {
+        // The rest of a command of vim's (`f`, `/`, `y`) is no key of the diff's.
+        if view.vim_waits() && self.diff_vim_key(id, key, effects) {
+            return;
+        }
+        let Some(view) = self.viewers.get_mut(&id) else { return };
+        if view.selectable() && !view.types() {
             match (std::mem::take(&mut view.fold), key) {
+                // `zz`, `zt`, `zb`: vim's.
+                (true, "z" | "t" | "b") if let Some(vim) = view.vim.as_mut() => {
+                    vim.press("z");
+                    self.diff_vim_key(id, key, effects);
+                    return;
+                }
                 (false, "z") => {
                     view.drop_typed();
                     view.fold = true;
@@ -603,7 +618,7 @@ impl Model {
             effects.extend(more);
             return;
         }
-        if self.caret_key(id, key, effects) {
+        if self.diff_vim_key(id, key, effects) || self.caret_key(id, key, effects) {
             return;
         }
         // With a caret, the view's top stays on a line: the spare rows under the last never fill it.
@@ -725,8 +740,11 @@ impl Model {
             Read::Diff { hunks, .. } => hunks,
             _ => &[],
         };
-        // From the change it is at, else from the top.
-        let at = match view.change_shown() {
+        // From the change it is at, else its caret on show, else from the top.
+        let caret = view.on.filter(|_| view.caret.is_some());
+        let caret =
+            caret.filter(|at| (view.top..=view.top.saturating_add(view.page)).contains(&view.insets.shown(*at)));
+        let at = match view.change_shown().or(caret) {
             Some(at) => crate::review::step(hunks, at, forward),
             None if forward => hunks.iter().copied().find(|at| *at >= view.insets.row(view.top)),
             None => crate::review::step(hunks, view.insets.row(view.top), false),
@@ -1257,6 +1275,7 @@ impl Model {
         }
         self.settle_ideas(effects);
         self.settle_carets();
+        self.settle_diff_carets();
         self.settle_vim();
         self.settle_cursors();
     }

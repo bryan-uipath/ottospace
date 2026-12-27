@@ -29897,6 +29897,61 @@ fn v_selects_a_diffs_lines_c_comments_on_them_and_bracket_n_goes_between() {
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("SECRET"), "a comment's words in the state");
 }
 
+/// A diff's caret: it starts at the first change, vim's keys move it with `editor.vim` off, a drag and `v`
+/// pick text ⌘C copies, a click puts it there, and no key changes a row.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_diffs_caret_moves_by_vims_keys_and_clicks_and_changes_nothing() {
+    let dir = support::temp(&format!("ottospace-e2e-diff-caret-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("lib.rs");
+    std::fs::write(&file, "fn one() {\n    old();\n}\n\nfn two() {}\n").unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "."]);
+    git(&dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one"]);
+    let after = "fn one() {\n    new(x);\n}\n\nfn two() {}\n";
+    std::fs::write(&file, after).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let home = user_folder("diff-caret", &json!({"repos": [&dir], "restore_layout": false}).to_string());
+    let env = [("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")];
+    let otto = Otto::launch_with("diff-caret", &[&[("OTTOSPACE_HOME", home.to_str().unwrap())], &env[..]].concat());
+    let checkout = dir.to_str().unwrap();
+    otto.wait_for("the checkout listed", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["repos"][0]["path"] == checkout).then_some(())
+    });
+    otto.call(json!({"cmd": "open_repo", "path": checkout}));
+    otto.call(json!({"cmd": "close"}));
+    otto.user_key("cmd-o");
+    otto.wait_for("git's marks", |o| (o.call(json!({"cmd": "state"}))["explorers"]["2"]["marked"] == 1).then_some(()));
+    otto.user_key("shift-d");
+    let (pane, caret) = otto.wait_for("the diff's caret drawn", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        let (id, v) = s["state"]["viewers"].as_object()?.iter().next()?;
+        let at = rect_opt(&s["viewers"][id]["caret_rect"])?;
+        (v["read"]["status"] == "diff").then(|| (id.parse::<u64>().unwrap(), at))
+    });
+    // Rows: `fn one`, `old`, `new`, `}`, an empty one, `fn two`.
+    let cursor = |state: &Value| view(state, pane)["cursor"].as_u64();
+    let state = otto.call(json!({"cmd": "state"}));
+    assert_eq!(cursor(&state), Some(15), "on the first change's first letter: {}", view(&state, pane));
+    assert_eq!(cursor(&otto.user_key("j w")), Some(29), "a row down, a word on");
+    assert_eq!(cursor(&otto.user_key("g g")), Some(0));
+    // A click where the caret started.
+    let click = |action: &str| {
+        let at = json!({"cmd": "mouse", "action": action, "x": caret[0] + 1., "y": caret[1] + 6., "as": "user"});
+        otto.call(at)
+    };
+    click("down");
+    assert_eq!(cursor(&click("up")), Some(15));
+    assert_eq!(otto.user_key("v e cmd-c")["copied"], "old");
+    otto.user_key("escape");
+    // Nothing that edits does.
+    let rows = view(&otto.call(json!({"cmd": "state"})), pane)["read"].clone();
+    otto.user_key("x d d i z z escape p cmd-s");
+    assert_eq!(view(&otto.call(json!({"cmd": "state"})), pane)["read"], rows);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), after);
+}
+
 /// `gw` in a diff hides its changes of white space, says how many, and shows them again, the line at
 /// the top staying there; a comment on one shows them whatever `gw` says.
 #[test]

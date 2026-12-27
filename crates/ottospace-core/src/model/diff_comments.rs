@@ -350,6 +350,7 @@ impl Model {
     /// A key of the focused viewer `id`: `V`, a move of its selection, Esc,
     /// `c`, `d` `c`. `None`: not a comment's key.
     pub(super) fn viewer_comment_key(&mut self, id: PaneId, key: &str) -> Option<Vec<Effect>> {
+        let characters = self.diff_picked(id);
         let view = self.viewers.get_mut(&id).filter(|view| view.selectable())?;
         let last = view.rows().saturating_sub(1);
         if std::mem::take(&mut view.delete) && key == "c" {
@@ -361,8 +362,18 @@ impl Model {
             }
             return Some(effects);
         }
+        // With a caret vim's `V`, Esc, `o` and moves pick the rows.
+        if view.caret.is_some() && !matches!(key, "c" | "d") {
+            return None;
+        }
         let mut effects = Vec::new();
         match (key, view.select) {
+            ("d", None) if view.thread.is_some() => view.delete = true,
+            // Characters picked (`v`, a drag): their lines.
+            ("c", None) if let Some(rows) = characters => {
+                (view.select, view.pending) = (Some(rows), vim::Keys::default());
+                effects = self.comment_open(id, false);
+            }
             ("V", Some(_)) => view.select = None,
             ("V", None) => {
                 let at = view.here().min(last);
@@ -677,7 +688,9 @@ impl Model {
         let comments = self.drawn_comments(id);
         // From the thread in focus, by its place: others may start on its row.
         let focused = self.focused_thread(id).and_then(|on| comments.iter().position(|c| c.id == on.id));
-        let (at, picked) = self.viewer_on(id).map_or((view.here(), false), |row| (row, true));
+        // A diff opens with its caret on a change: a comment there is still the next.
+        let picked = |row| (row, !view.diff || view.select.is_some());
+        let (at, picked) = self.viewer_on(id).map_or((view.here(), false), picked);
         let next = comments.partition_point(|c| c.rows[0] < at || (picked && c.rows[0] == at));
         let before = comments.partition_point(|c| c.rows[0] < at);
         let count = count.max(1) as usize;
@@ -968,7 +981,7 @@ impl Model {
             MarkInput::Comment { pane, .. } => Some(*pane),
             _ => None,
         });
-        for (_, view) in self.viewers.iter_mut().filter(|(pane, v)| v.caret.is_some() && Some(**pane) != typing) {
+        for (_, view) in self.viewers.iter_mut().filter(|(pane, v)| v.types() && Some(**pane) != typing) {
             view.select = None;
         }
         let spaces = &self.spaces;

@@ -1506,6 +1506,7 @@ impl Workspace {
                 }
                 view.place = true;
                 actions.push(Action::ViewerRead { pane: *id, path: path.clone(), read });
+                actions.extend(diff_rows_text(*id, path, &view.body));
                 // Read again by `gw`: the line that was at the top is there still.
                 let held_line = self.diffs_held.remove(id).filter(|(of, _)| of == path);
                 self.lines_held.extend(held_line.map(|(_, line)| line).or(line).map(|line| (*id, line)));
@@ -1564,7 +1565,10 @@ impl Workspace {
         };
         for id in self.viewers.iter().filter_map(owed).collect::<Vec<_>>() {
             held.insert(id);
-            actions.extend(self.space_shown(id));
+            let shown = self.space_shown(id);
+            let text = self.viewers.get(&id).filter(|_| shown.is_some());
+            let text = text.and_then(|view| diff_rows_text(id, &view.path, &view.body));
+            actions.extend(shown.into_iter().chain(text));
         }
         // Turned while a comment was typed there: read again now that none is.
         let turned = |(id, view): (&PaneId, &FileView)| {
@@ -2003,7 +2007,12 @@ impl Workspace {
             cx.notify();
             return true;
         }
-        let Some(key) = wrap_key(event, false).or_else(|| key_name(event)) else { return false };
+        // A diff's caret: ⇧ arrows, and what a search takes (⌫, a letter of ⌥).
+        let caret = self.model.keyboard_viewer().filter(|id| self.model.viewer_mode(*id).is_some());
+        let searches = caret.is_some_and(|id| self.model.viewer_search(id).is_some());
+        let named = searches.then(|| crate::editing::edit_name(event).or_else(|| alt_typed(event))).flatten();
+        let named = named.or_else(|| caret.and_then(|_| arrow_name(event)));
+        let Some(key) = named.or_else(|| wrap_key(event, false)).or_else(|| key_name(event)) else { return false };
         // Not the viewer's (a shortcut such as ⌃Tab): it goes on to its binding, and drops a count.
         let takes = self.model.viewer_takes(&key);
         // Held, it would resolve a thread and reopen it, over and over, for all to see; Space, read a
@@ -2015,6 +2024,10 @@ impl Workspace {
             return false;
         }
         self.dispatch(Action::ViewerKey { key }, self.input, window, cx);
+        // As a file's caret: followed into sight again.
+        if let Some(view) = caret.and_then(|id| self.viewers.get(&id)) {
+            view.motion.keyed.set(true);
+        }
         cx.notify();
         takes
     }
@@ -2514,7 +2527,11 @@ impl Workspace {
             }
             Some(Body::Diff(patch, marks)) => {
                 let spare = spare_rows(&self.model, id);
-                // As a file's: no line shown unwrapped for a frame.
+                // As a file's: its caret, and no line shown unwrapped for a frame.
+                let plus = self.model.viewer(id).is_some_and(|view| view.caret.is_some());
+                if std::env::var_os("OTTOSPACE_E2E").is_some() {
+                    self.marks.borrow_mut().remove(&crate::Mark::ViewerCaret(id));
+                }
                 let wraps = self.model.viewer_columns(id).is_some();
                 let unwrapped = wraps && view.is_some_and(|view| view.wrapped.is_none());
                 let list = {
@@ -2546,6 +2563,11 @@ impl Workspace {
                         change,
                         folds,
                         core.is_some_and(|view| view.before),
+                        plus.then(|| DiffCaret {
+                            workspace: cx.weak_entity(),
+                            motion: view.map(|view| view.motion.clone()).unwrap_or_default(),
+                            list: view.map(FileView::handle).unwrap_or_default(),
+                        }),
                     )
                 }
                 .with_decoration(self.threads_over(id, cx))
@@ -2553,7 +2575,15 @@ impl Workspace {
                 .size_full()
                 .font_family(crate::terminal::font_family())
                 .text_xs()
-                .when(unwrapped, |list| list.opacity(0.));
+                .when(unwrapped, |list| list.opacity(0.))
+                .when(plus, |list| {
+                    let mut list =
+                        list.on_scroll_wheel(cx.listener(move |this, e: &gpui::ScrollWheelEvent, window, cx| {
+                            this.viewer_wheel_across(id, e, window, cx)
+                        }));
+                    list.style().restrict_scroll_to_axis = Some(true);
+                    list
+                });
                 list.into_any_element()
             }
             _ => return self.viewer_loading(id, view, cx),
@@ -2728,6 +2758,9 @@ impl Workspace {
             true => crate::ui::Pill::Mode,
             false => crate::ui::Pill::ModeAway,
         };
+        // A diff is always in Normal: said once it is not.
+        let diff = self.model.viewer(id).is_some_and(|view| view.diff);
+        let mode = mode.filter(|mode| !diff || *mode != Mode::Normal);
         let pill = mode.map(|mode| crate::ui::pill(mode.word(), kind(colour(mode))));
         Some(foot.children(search).children(several).children(nexts).children(pill))
     }
@@ -3320,6 +3353,9 @@ impl Workspace {
                     Some(Space::Hidden(hidden)) => hidden.lines,
                     _ => Some(0),
                 },
+                // A test run's, as a file's.
+                "caret_rect": (std::env::var_os("OTTOSPACE_E2E").is_some() && drawn_panes.contains(&id))
+                    .then(|| self.marks.borrow().get(&crate::Mark::ViewerCaret(id)).copied().map(crate::rect)),
             }),
             // `frame`: the frame on show (an animation's), never its pixels.
             Body::Picture(picture) => serde_json::json!({
@@ -4511,8 +4547,91 @@ pub(crate) fn rail_rows(
         None,
         folds,
         matches!(view.read, Read::Diff { gone: true, .. }),
+        None,
     );
     rows.size_full().font_family(crate::terminal::font_family()).text_xs()
+}
+
+/// What draws a diff's caret and takes the pointer to it. The rail's diff has none.
+struct DiffCaret {
+    workspace: gpui::WeakEntity<Workspace>,
+    motion: Rc<Motion>,
+    list: ScrollHandle,
+}
+
+impl DiffCaret {
+    /// What the caret of diff `id` lights on row `part` of line `at`, drawn under its text.
+    fn lit(
+        &self,
+        id: PaneId,
+        (at, part): (usize, u32),
+        insets: &InsetsDrawn,
+        layout: &gpui::TextLayout,
+        cx: &gpui::App,
+    ) -> Option<impl IntoElement + use<>> {
+        let this = self.workspace.upgrade()?;
+        let model = &this.read(cx).model;
+        let (view, buffer) = model.viewer(id).zip(model.viewer_buffer(id))?;
+        let caret = view.caret.as_ref().filter(|_| at < buffer.lines())?;
+        let row = view.wraps.span(buffer, at, part);
+        let goes_on = row.end < buffer.line_start(at) + buffer.line(at).len();
+        // Lines picked are lit by `RowNotes`, whole.
+        let visual = model.viewer_visual(id).map(|(picked, lines)| (if lines { 0..0 } else { picked }, lines));
+        let lit = lit_row(buffer, caret, row, goes_on, visual.as_ref());
+        let y = (insets.insets.shown(at as u32) + part) as f32 * LINE + insets.shift(at as u32);
+        let rides = insets.shift(self.motion.line.get());
+        let focused = model.keyboard_viewer() == Some(id);
+        Some(lit_canvas(lit, layout.clone(), focused, [y, rides], self.motion.clone(), self.list.clone()))
+    }
+
+    /// `row` of line `at` takes a press and its drag, as a file's row. `from`: where it starts in its
+    /// line; `goes_on`: its line wraps on.
+    fn points(
+        &self,
+        row: gpui::Div,
+        id: PaneId,
+        [at, from]: [usize; 2],
+        goes_on: bool,
+        (layout, line): (gpui::TextLayout, Rc<str>),
+    ) -> gpui::Div {
+        let most = if goes_on { line.char_indices().next_back().map_or(0, |(at, _)| at) } else { line.len() };
+        let column = Rc::new(move |at: Point<Pixels>, near: bool| {
+            (from + (column_at(&layout, &line, at, near) as usize).min(most)) as u32
+        });
+        let send = {
+            let workspace = self.workspace.clone();
+            Rc::new(move |column: u32, pointer: Pointer, window: &mut Window, cx: &mut gpui::App| {
+                let _ = workspace.update(cx, |this, cx| this.viewer_point(id, at, column, pointer, window, cx));
+            })
+        };
+        let left = gpui::MouseButton::Left;
+        let (press, drag, up, out) = (send.clone(), send.clone(), send.clone(), send);
+        let along = column.clone();
+        row.on_mouse_down(left, move |e, window, cx| {
+            if !e.modifiers.platform && !e.modifiers.alt {
+                let clicks = e.click_count.clamp(1, 3) as u8;
+                press(column(e.position, clicks == 1), Pointer::Down { clicks, shift: e.modifiers.shift }, window, cx);
+            }
+        })
+        .on_mouse_move(move |e, window, cx| {
+            let pointer = if e.pressed_button == Some(left) { Pointer::Drag } else { Pointer::Up };
+            drag(along(e.position, true), pointer, window, cx);
+        })
+        .on_mouse_up(left, move |_, window, cx| up(0, Pointer::Up, window, cx))
+        // Let go off the rows: a later press there drags nothing.
+        .on_mouse_up_out(left, move |_, window, cx| out(0, Pointer::Up, window, cx))
+    }
+}
+
+/// Diff `pane`'s rows as the text its caret is in, a line each: one that says what git left out is empty.
+fn diff_rows_text(pane: PaneId, path: &str, body: &Body) -> Option<Action> {
+    let Body::Diff(patch, _) = body else { return None };
+    let text = |row: &review::Row| match row {
+        review::Row::Line { text, .. } => text.clone(),
+        _ => String::new(),
+    };
+    let text = patch.rows.iter().map(text).collect::<Vec<_>>().join("\n").into();
+    Some(Action::ViewerText { pane, path: path.into(), file: path.into(), text, stamp: None })
 }
 
 /// The first row of each unchanged stretch and moved block open in `view`.
@@ -4540,6 +4659,7 @@ fn diff_rows(
     change: Option<u32>,
     folds: Folds,
     before: bool,
+    caret: Option<DiffCaret>,
 ) -> gpui::UniformList {
     let width = px(diff_numbers(&patch));
     // The change `]c` went to: a bar beside its rows.
@@ -4674,9 +4794,18 @@ fn diff_rows(
                                 _ => (" ", None),
                             };
                             let number = page_number(*old, *new, before).map(|n| n.to_string()).unwrap_or_default();
+                            let goes_on = part < wraps.more(at);
+                            let drawn: Rc<str> = Rc::from(line.as_str());
+                            let said = StyledText::new(SharedString::from(line)).with_highlights(styles);
+                            let layout = said.layout().clone();
+                            let lit = caret.as_ref().and_then(|c| c.lit(id, (at, part), &insets, &layout, cx));
+                            let left = caret.as_ref().map_or(0., |c| c.motion.shown_left.get());
                             div()
                                 .h(px(LINE))
                                 .min_w(gpui::relative(1.))
+                                .when_some(caret.as_ref(), |row, caret| {
+                                    caret.points(row.w_full(), id, [at, from], goes_on, (layout, drawn))
+                                })
                                 .when(label.is_some(), |row| row.w_full())
                                 .flex()
                                 .gap_2()
@@ -4702,14 +4831,25 @@ fn diff_rows(
                                 )
                                 .child(
                                     div()
-                                        .ml(px(wraps.indent(at, part) as f32 * cell))
-                                        .text_color(rgb(theme::TEXT))
-                                        .when(under(at), |text| text.opacity(0.8))
-                                        .when(quiet, |text| text.opacity(0.62))
-                                        .when(label.is_some(), |text| text.min_w_0().overflow_hidden())
-                                        .child(StyledText::new(SharedString::from(line)).with_highlights(styles)),
+                                        .relative()
+                                        .h_full()
+                                        .flex()
+                                        .when(caret.is_some(), |area| area.flex_1().overflow_hidden())
+                                        .when(caret.is_some() || label.is_some(), |area| area.min_w_0())
+                                        .children(lit)
+                                        .child(
+                                            div()
+                                                .relative()
+                                                .left(px(-left))
+                                                .ml(px(wraps.indent(at, part) as f32 * cell))
+                                                .text_color(rgb(theme::TEXT))
+                                                .when(under(at), |text| text.opacity(0.8))
+                                                .when(quiet, |text| text.opacity(0.62))
+                                                .when(label.is_some(), |text| text.min_w_0().overflow_hidden())
+                                                .child(said),
+                                        )
+                                        .children(label),
                                 )
-                                .children(label)
                         }
                     },
                 },

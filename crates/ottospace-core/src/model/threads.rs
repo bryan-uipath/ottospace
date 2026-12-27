@@ -114,9 +114,10 @@ impl Model {
     fn thread_keys(&self, pane: PaneId) -> Option<&DiffComment> {
         let view = self.viewers.get(&pane)?;
         let vim = |vim: &vim_edit::Vim| vim.mode == Mode::Normal && vim.pending().is_none() && vim.search().is_none();
+        let idle = view.bracket.is_none() && !view.delete && !view.fold && view.pending == Default::default();
         let free = match (&view.caret, &view.vim) {
-            (None, _) => view.bracket.is_none() && !view.delete && !view.fold && view.pending == Default::default(),
-            (Some(_), keys) => keys.as_ref().is_some_and(vim),
+            (None, _) => idle,
+            (Some(_), keys) => keys.as_ref().is_some_and(vim) && (idle || !view.diff),
         };
         self.focused_thread(pane).filter(|_| free)
     }
@@ -331,7 +332,8 @@ impl Model {
         match (&mut view.caret, head) {
             (Some(caret), Some(head)) => {
                 *caret = Caret::at(head);
-                view.select = None;
+                // A diff's lines stay lit with it.
+                view.select = view.diff.then_some(rows);
             }
             _ => view.select = Some(rows),
         }
@@ -387,7 +389,7 @@ impl Model {
         for pane in gone {
             if let Some(view) = self.viewers.get_mut(&pane) {
                 let closed = view.thread.is_some_and(|(id, _)| self.diff_comments.iter().all(|c| c.id != id));
-                if closed && view.caret.is_none() {
+                if view.diff && view.caret.is_some() || closed && view.caret.is_none() {
                     view.select = None;
                 }
                 view.thread = None;

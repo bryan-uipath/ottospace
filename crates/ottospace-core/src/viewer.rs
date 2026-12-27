@@ -320,8 +320,8 @@ pub struct Viewer {
     /// A routine's viewer: its file and its notes, a tab each (Tab switches).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub routine: Option<RoutineTabs>,
-    /// The editor's caret and selection in the file's text (code and text read, no
-    /// diff): in the state `cursor` and `selection`, bytes.
+    /// The editor's caret and selection in the file's text, or a diff's rows (only read:
+    /// `types`): in the state `cursor` and `selection`, bytes.
     #[serde(flatten)]
     pub caret: Option<crate::caret::Caret>,
     /// Its cursors beside that one.
@@ -367,6 +367,12 @@ pub struct Viewer {
     /// `z` typed where vim's keys are not: `a`, `M` or `R` folds.
     #[serde(skip)]
     pub(crate) fold: bool,
+    /// The row a diff's caret is on, kept while its rows are read again.
+    #[serde(skip)]
+    pub(crate) on: Option<u32>,
+    /// The row a jump takes a diff's caret to (`settle_diff_carets`).
+    #[serde(skip)]
+    pub(crate) goes: Option<u32>,
     /// The comment just kept here: once its inset is laid out, the view moves to show its words.
     #[serde(skip)]
     pub(crate) reveal: Option<u32>,
@@ -596,16 +602,41 @@ impl Viewer {
     }
 
     /// The rows `c` comments on with none selected: the change gone to, or the row gone to when the page
-    /// does not hold it.
+    /// does not hold it; else a diff's caret's.
     pub(crate) fn change_rows(&self) -> Option<[u32; 2]> {
-        let at = self.change_shown()?;
+        let Some(at) = self.change_shown() else {
+            return self.on.filter(|_| self.diff && self.caret.is_some()).map(|row| [row, row]);
+        };
         let change = self.changes().into_iter().find(|[first, last]| (*first..=*last).contains(&at))?;
         Some(if change[1] - change[0] < self.page { change } else { [at, at] })
     }
 
-    /// The row a diff's keys start from: the change gone to, else the first on show.
+    /// The text at its caret can be typed in: a diff's is only read.
+    pub fn types(&self) -> bool {
+        self.caret.is_some() && !self.diff
+    }
+
+    /// Vim waits for the rest of a command, or a search is typed.
+    pub(crate) fn vim_waits(&self) -> bool {
+        self.vim.as_ref().is_some_and(|vim| vim.pending().is_some() || vim.search().is_some())
+    }
+
+    /// The fold `row` is in opened, that row staying where it is.
+    pub(crate) fn unfold(&mut self, row: u32) {
+        let within = |[first, last]: [u32; 2]| (first..=last).contains(&row);
+        if let Some(n) = self.stretches().iter().position(|rows| within(*rows)) {
+            self.folded.remove(&n);
+        }
+        if let Some(n) = self.moved().iter().position(|half| within(half.rows)) {
+            self.moved_folded.remove(&n);
+        }
+        self.hold = Some(row);
+    }
+
+    /// The row a diff's keys start from: the change gone to, else its caret's, else the first on show.
     pub(crate) fn here(&self) -> u32 {
-        self.change_shown().unwrap_or(self.insets.row(self.top))
+        let caret = self.on.filter(|_| self.diff && self.caret.is_some());
+        self.change_shown().or(caret).unwrap_or(self.insets.row(self.top))
     }
 
     /// `at` marked and put in view, `CONTEXT` lines below the top, fewer when the lines would not
@@ -727,7 +758,7 @@ impl Viewer {
 
     /// At the change that starts at `row`: marked, and led to (`lead`). What was selected is left.
     pub(crate) fn change_at(&mut self, row: u32) -> Option<u32> {
-        (self.change, self.past) = (Some(row), None);
+        (self.change, self.past, self.goes) = (Some(row), None, Some(row));
         (self.select, self.thread) = (None, None);
         self.lead(row)
     }
