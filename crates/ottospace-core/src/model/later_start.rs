@@ -4,6 +4,7 @@
 use super::{Effect, Model, Subject};
 use crate::agents;
 use crate::call::Phase;
+use crate::capture::plain;
 use crate::later::{AT_ONCE, Fired, Later, Runs, Starts, Then, Who};
 use crate::notice::{Kind, Notice};
 use crate::runner::RunnerId;
@@ -162,13 +163,23 @@ impl Model {
             task.later.get_or_insert(missed);
         }
         let line = unstarted(&task.title, &changed(&what));
-        self.unsay(line);
+        self.later.unsaid.push(line);
         false
     }
 
-    fn unsay(&mut self, line: String) {
-        if !self.later.unsaid.contains(&line) {
-            self.later.unsaid.push(line);
+    /// The worktree asked for at `asked` is a timed start's own: refused by git, its task's card says it, not a line.
+    /// A call's member is not: its call says so.
+    pub fn times_worktree(&self, asked: &str) -> bool {
+        let timed = |id: TaskId| self.later.fired.iter().any(|fired| fired.task == id && fired.who.is_some());
+        let of = self.making.iter().find(|making| making.asked == asked).map(|making| making.task);
+        of.is_some_and(|id| self.tasks.host(id) == id && timed(id))
+    }
+
+    /// Git refused the worktree at `asked`, for `why`: said, if a time asked for it.
+    pub(crate) fn later_unmade(&mut self, asked: &str, id: TaskId, why: Option<&str>) {
+        if let Some(task) = self.tasks.get(id).filter(|_| self.times_worktree(asked)) {
+            let why = plain(why.unwrap_or("its new worktree could not be made"), 200);
+            self.later.unsaid.push(unstarted(&task.title, &why));
         }
     }
 
@@ -284,18 +295,15 @@ impl Model {
         for (id, due) in due {
             let Some(was) = self.tasks.get(id).cloned() else { continue };
             // Asked again: one started just now may be on the same branch.
-            let stuck = self.later_stuck(&was);
+            let stuck = if let Due::Start(_) = due { self.later_stuck(&was) } else { None };
+            let due = stuck.map_or(due, |why| Due::Missed(Some(why)));
             let Some(task) = self.tasks.get_mut(id) else { continue };
             let Some(later) = task.later.as_mut() else { continue };
             let runner = match due {
-                Due::Start(runner) if stuck.is_none() => runner,
-                due => {
+                Due::Start(runner) => runner,
+                Due::Missed(why) => {
                     later.missed = true;
-                    let why = if let Due::Missed(why) = due { why } else { stuck };
-                    if let Some(why) = why {
-                        let line = unstarted(&task.title, &why);
-                        self.unsay(line);
-                    }
+                    self.later.unsaid.extend(why.map(|why| unstarted(&task.title, &why)));
                     continue;
                 }
             };
@@ -904,6 +912,13 @@ mod tests {
         let repos = m.repos.clone();
         m.update(Action::WorktreeFailed { asked, fresh: true, taken: false, repos }.sent_by(Origin::System));
         assert!(m.later.fired.is_empty());
+        assert_eq!(m.later.unsaid, ["tidy did not start: its new worktree could not be made"]);
+        // Git's own words, where it gave some.
+        let (mut m, asked) = timed_fresh();
+        let (repos, why) = (m.repos.clone(), Some("fatal: 'feat/map' is already used".to_string()));
+        m.update(Action::CallWorktree { asked: asked.clone(), left: Vec::new(), why }.sent_by(Origin::System));
+        m.update(Action::WorktreeFailed { asked, fresh: true, taken: false, repos }.sent_by(Origin::System));
+        assert_eq!(m.later.unsaid, ["tidy did not start: fatal: 'feat/map' is already used"]);
         // Nor is one marked done while git made it still its time's.
         let (mut m, path) = timed_fresh();
         m.update(Action::TaskDismiss { id: 1 });
@@ -1052,19 +1067,21 @@ mod tests {
         assert_eq!((card(&m), effects), (first, Vec::new()));
     }
 
-    /// The toast has one place: two that did not start at one time are one notice.
+    /// The toast has one place: two that did not start at one time are one notice, of one title too.
     #[test]
     fn two_that_did_not_start_are_said_together() {
-        let mut m = armed("bob", &[]);
-        let id = m.tasks.add("sweep".into(), 3, State::Captured);
-        m.assign(id, crate::tasks::Assign { agent: Some("bob".into()), ..Default::default() });
-        m.by_user = true;
-        m.later_file(id, Later::start_at(5_000, None), &mut Vec::new());
-        m.by_user = false;
-        agents(&mut m, pushes());
-        tick(&mut m, 5_000);
-        let text = format!("tidy did not start: {EDITED} · sweep did not start: {EDITED}");
-        assert_eq!(m.unstarted_notice().map(|card| card.text), Some(text));
+        for title in ["sweep", "tidy"] {
+            let mut m = armed("bob", &[]);
+            let id = m.tasks.add(title.into(), 3, State::Captured);
+            m.assign(id, crate::tasks::Assign { agent: Some("bob".into()), ..Default::default() });
+            m.by_user = true;
+            m.later_file(id, Later::start_at(5_000, None), &mut Vec::new());
+            m.by_user = false;
+            agents(&mut m, pushes());
+            tick(&mut m, 5_000);
+            let text = format!("tidy did not start: {EDITED} · {title} did not start: {EDITED}");
+            assert_eq!(m.unstarted_notice().map(|card| card.text), Some(text));
+        }
     }
 
     /// Bob's file edited, then the user's pick: not armed again unseen, and said then, not at its time.

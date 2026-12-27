@@ -9435,9 +9435,9 @@ impl Workspace {
                     let made = Action::WorktreeAdded { repo, path, asked, fresh, repos };
                     drop(self.dispatch(made, Origin::System, window, cx))
                 }
-                // Taken: the core asks for the next pair, unsaid; past its tries it says why.
+                // Taken: the core asks for the next pair, unsaid; past its tries it says why. A timed start's: the core says it.
                 Err(why) => {
-                    if !(taken && self.model.retries_worktree(&asked, &repos)) {
+                    if !(taken && self.model.retries_worktree(&asked, &repos) || self.model.times_worktree(&asked)) {
                         self.error = Some(why);
                     }
                     self.dispatch(Action::WorktreeFailed { asked, fresh, taken, repos }, Origin::System, window, cx);

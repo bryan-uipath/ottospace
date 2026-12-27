@@ -10810,6 +10810,7 @@ impl Model {
                     self.city_due.retain(|(id, given)| *given || !unstarted.contains(id));
                     for making in self.making.iter().filter(|m| fresh && m.asked == asked).cloned().collect::<Vec<_>>()
                     {
+                        self.later_unmade(&asked, making.task, making.why.as_deref());
                         // Its time is over: the next start is the person's.
                         self.later.fired.retain(|fired| fired.task != making.task);
                         self.call_refused(making.task, making.why.as_deref().unwrap_or("git refused it"));
