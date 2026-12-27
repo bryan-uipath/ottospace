@@ -29535,6 +29535,8 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
 
     // ⌘⌘ on a proposal listens at once in its place: the proposal waits in Needs you.
     double(30_000);
+    // Heard first: pressed again with nothing heard, it goes on listening.
+    std::thread::sleep(Duration::from_millis(300));
     double(32_000);
     otto.wait_for("another proposal", |o| Some(ask(o)).filter(|a| !a["proposal"].is_null()));
     let listening = double(40_000);
