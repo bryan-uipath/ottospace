@@ -377,18 +377,31 @@ pub fn saved_command(args: &[String]) -> Option<String> {
     (!name.is_empty()).then(|| command_line(args))
 }
 
+/// The shell is the foreground group's leader: the child itself, or a child of the child `login`.
+/// Its jobs behind it do not count. Unknown: no.
+pub fn shell_in_front(p: &Processes) -> bool {
+    let wrapped = p.child.name.as_deref() == Some("login") && p.leader_parent == Some(p.child.pid);
+    p.foreground.is_some_and(|foreground| foreground == p.child.pid || wrapped)
+}
+
+/// `shell_in_front`, and it is still a shell: a program the shell became (`exec tmux`) keeps its pid
+/// and parent, not its name. `users`: `$SHELL`, for one not known here.
+pub fn at_shell(p: &Processes, users: &str) -> bool {
+    const SHELLS: [&str; 10] = ["zsh", "bash", "sh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "xonsh"];
+    let users = users.rsplit('/').next().unwrap_or(users);
+    shell_in_front(p) && p.leader.as_deref().is_some_and(|name| SHELLS.contains(&name) || name == users)
+}
+
 /// What a terminal runs besides its shell; `None` at an idle prompt.
 ///
-/// The shell is the foreground group's leader when that is the child itself, or a child of the
-/// child `login`. In front: idle unless it has children (`sleep 100 &`, a stopped vim), which
+/// The shell in front (`shell_in_front`): idle unless it has children (`sleep 100 &`, a stopped vim), which
 /// quitting ends too. Anything else in front is a program. Unknown counts: better to ask than
 /// to lose work.
 pub fn running(p: &Processes) -> Option<Work> {
-    let Some(foreground) = p.foreground else {
+    if p.foreground.is_none() {
         return Some(Work { program: None, background: false });
-    };
-    let wrapped = p.child.name.as_deref() == Some("login") && p.leader_parent == Some(p.child.pid);
-    if foreground != p.child.pid && !wrapped {
+    }
+    if !shell_in_front(p) {
         return Some(Work { program: p.leader.clone(), background: false });
     }
     let job = p.children.first()?;
@@ -398,6 +411,23 @@ pub fn running(p: &Processes) -> Option<Work> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_the_shell_became_is_not_a_shell() {
+        let at = |leader: Option<&str>, users: &str| {
+            let child = Proc { pid: 40, name: Some("login".into()) };
+            let leader = leader.map(String::from);
+            at_shell(
+                &Processes { child, foreground: Some(41), leader, leader_parent: Some(40), children: vec![] },
+                users,
+            )
+        };
+        assert!(at(Some("zsh"), "/bin/zsh") && at(Some("elvish"), "/opt/bin/elvish"));
+        for became in ["tmux", "nvim", "ssh", "claude"] {
+            assert!(!at(Some(became), "/bin/zsh"), "{became}");
+        }
+        assert!(!at(None, "/bin/zsh") && !at(None, ""));
+    }
 
     #[test]
     fn a_terminal_runs_something_unless_its_shell_is_in_front_with_no_jobs() {

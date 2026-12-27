@@ -562,6 +562,7 @@ impl Model {
     /// default with it, if it is its one task), and its agent starts, unless it went or runs.
     pub(crate) fn worktree_made(&mut self, id: TaskId, path: String, effects: &mut Vec<Effect>) {
         if self.tasks.there(id).is_none() {
+            self.later.fired.retain(|fired| fired.task != id);
             return;
         }
         // A member's brief is its task's.
@@ -570,7 +571,12 @@ impl Model {
         let subject = super::Subject::Task(id);
         // Nor one the user marked done or put away while git made it.
         let busy = self.talk_live(&subject) || self.starting.iter().any(|(of, _)| *of == subject) || self.put_away(id);
-        if let Some(start) = self.agent_start(&subject).filter(|_| !busy) {
+        if busy {
+            // Its time's start is over with it: the next is the person's.
+            self.later.fired.retain(|fired| fired.task != id);
+        } else if self.later_holds(id, effects)
+            && let Some(start) = self.agent_start(&subject)
+        {
             self.launch(subject, start, brief, effects);
         }
     }
@@ -583,6 +589,10 @@ impl Model {
         }
         if let Some(task) = self.tasks.get_mut(id) {
             (task.repo, task.folder, task.bug_saved, task.fresh) = (Some(path), None, false, None);
+            // A time missed as git made it: it has its worktree.
+            if let Some(later) = &mut task.later {
+                later.worktree = None;
+            }
         }
     }
 

@@ -138,7 +138,8 @@ pub(crate) type Local = (PaneId, Option<std::path::PathBuf>, bool, bool, OurPage
 fn page_url(page: &OurPage, path: &std::path::Path) -> String {
     match page {
         OurPage::App { id } => format!("{APP}{id}/index.html"),
-        OurPage::Report { .. } | OurPage::File { .. } => local_url(path),
+        // A desktop has no file: `sync` is given its address.
+        OurPage::Report { .. } | OurPage::File { .. } | OurPage::Desktop { .. } => local_url(path),
     }
 }
 
@@ -263,6 +264,23 @@ pub(crate) fn really_beside(allowed: &str, image: &std::path::Path) -> bool {
 pub(crate) fn local_allows(allowed: &str, url: &str) -> bool {
     let own = url.split('#').next() == Some(allowed);
     own || url.get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
+}
+
+/// A desktop's page (`Page::Desktop`): its pane, its address (`http://127.0.0.1:<port>/<secret>/…`), on show.
+pub(crate) type Desk = (PaneId, String, bool);
+
+/// Where desktop page `page` is, up to its secret, and its port: all it loads is under it.
+fn desk_base(page: &str) -> Option<(String, u16)> {
+    let url = url::Url::parse(page).ok()?;
+    let (port, secret) = (url.port()?, url.path_segments()?.next().filter(|s| !s.is_empty())?);
+    Some((format!("127.0.0.1:{port}/{secret}/"), port))
+}
+
+/// Whether desktop page `page` may load `url`: what is under its secret, or its own `data:` and `blob:`.
+pub(crate) fn desk_allows(page: &str, url: &str) -> bool {
+    let Some((base, port)) = desk_base(page) else { return false };
+    let under = ["http://", "ws://"].iter().any(|s| url.strip_prefix(s).is_some_and(|rest| rest.starts_with(&base)));
+    under || url.starts_with("data:") || url.starts_with(&format!("blob:http://127.0.0.1:{port}/"))
 }
 
 /// Whether a report page may load `url`: `local_allows`, or, as a `part` of it (an image, a font, a
@@ -770,51 +788,48 @@ mod cef_pages {
     }
 
     wrap_request_context_handler! {
-        struct Ready { host: Host, local: bool }
+        struct Ready { host: Host, shuts: Option<(String, std::sync::Arc<std::sync::atomic::AtomicBool>)> }
 
         impl RequestContextHandler {
             // A new profile's folder is made after its context: a page opens only then, at the
             // next draw this asks for (`sync` tries again).
             fn on_request_context_initialized(&self, request_context: Option<&mut RequestContext>) {
-                if self.local && let Some(context) = request_context {
-                    shut(context);
+                if let (Some((but, done)), Some(context)) = (&self.shuts, request_context) {
+                    done.store(shut(context, but), std::sync::atomic::Ordering::Relaxed);
                 }
                 super::PAINTED.ring();
             }
         }
     }
 
-    /// Our pages' context shut (`shut`): no page of ours opens before.
-    static NETWORK_SHUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
     /// Our pages' context: WebRTC sends no UDP, Chromium preconnects nowhere, and every connection
     /// (WebRTC's TCP, WebSocket) goes through a proxy that is not there, so it reaches nothing;
-    /// loopback too (`<-loopback>`: Chromium otherwise skips the proxy for it). But `https:` on 443,
-    /// so a report's public images load (`super::report_loads` refuses the rest). WebRTC's TCP would
+    /// loopback too (`<-loopback>`: Chromium otherwise skips the proxy for it). `but`: `https:` on 443,
+    /// so a report's public images load, or a desktop's own port (`super::report_loads` refuses the rest). WebRTC's TCP would
     /// pass there too, so a page of ours has no WebRTC (`web_scheme::OURS`).
-    fn shut(context: &RequestContext) {
+    /// Whether it took.
+    fn shut(context: &RequestContext, but: &str) -> bool {
         let policy = value_create();
         let proxy = value_create();
         let predict = value_create();
         let dead = dictionary_value_create();
         let (Some(policy), Some(proxy), Some(predict), Some(mut dead)) = (policy, proxy, predict, dead) else {
-            return;
+            return false;
         };
         policy.set_string(Some(&"disable_non_proxied_udp".into()));
         // 2: never (a report's `<link rel=preconnect>` and Chromium's own guesses).
         predict.set_int(2);
         dead.set_string(Some(&"mode".into()), Some(&"fixed_servers".into()));
         dead.set_string(Some(&"server".into()), Some(&"127.0.0.1:9".into()));
-        dead.set_string(Some(&"bypass_list".into()), Some(&"<-loopback>;https://*:443".into()));
+        dead.set_string(Some(&"bypass_list".into()), Some(&format!("<-loopback>;{but}").as_str().into()));
         proxy.set_dictionary(Some(&mut dead));
         let prefs =
             [("webrtc.ip_handling_policy", policy), ("proxy", proxy), ("net.network_prediction_options", predict)];
-        let set = prefs.into_iter().all(|(name, mut value)| {
+        prefs.into_iter().all(|(name, mut value)| {
             // Not empty: the binding passes an empty string as a null `error`, and CEF then sets nothing.
             let mut error = CefString::from(" ");
             context.set_preference(Some(&name.into()), Some(&mut value), Some(&mut error)) == 1
-        });
-        NETWORK_SHUT.store(set, std::sync::atomic::Ordering::Relaxed);
+        })
     }
 
     /// A page of ours as its file was, and where a sheet of ours goes: before a marked report's own.
@@ -1412,7 +1427,7 @@ mod cef_pages {
                 _extra_info: Option<&mut Option<DictionaryValue>>,
                 _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
             ) -> ::std::os::raw::c_int {
-                // DevTools' own links (a source's site) open nothing, nor an app's: it has no way out.
+                // DevTools' own links (a source's site) open nothing, nor an app's or a desktop's: it has no way out.
                 if self.tools || self.app {
                     return 1;
                 }
@@ -1850,7 +1865,7 @@ mod cef_pages {
         [ResourceType::IMAGE, ResourceType::FONT_RESOURCE, ResourceType::STYLESHEET, ResourceType::MEDIA];
 
     wrap_resource_request_handler! {
-        struct Shut { allowed: String, report: bool, images: bool }
+        struct Shut { allowed: String, report: bool, images: bool, desk: bool }
 
         impl ResourceRequestHandler {
             // A page of ours: every request but its own file and `data:` refused, on Chromium's IO thread;
@@ -1865,7 +1880,9 @@ mod cef_pages {
             ) -> ReturnValue {
                 let Some(request) = request else { return ReturnValue::CANCEL };
                 let url = CefString::from(&request.url()).to_string();
-                let allows = if self.report {
+                let allows = if self.desk {
+                    super::desk_allows(&self.allowed, &url)
+                } else if self.report {
                     let image = self.images && request.resource_type() == ResourceType::IMAGE;
                     let video = self.images && request.resource_type() == ResourceType::MEDIA;
                     super::report_loads(&self.allowed, &url, REPORT_PARTS.contains(&request.resource_type()))
@@ -1880,7 +1897,7 @@ mod cef_pages {
     }
 
     wrap_request_handler! {
-        struct Local { allowed: String, report: bool, images: bool, painter: Painter }
+        struct Local { allowed: String, report: bool, images: bool, desk: bool, painter: Painter }
 
         impl RequestHandler {
             // Its renderer ended: also the helper's own exit when it could not confirm WebRTC gone
@@ -1897,6 +1914,7 @@ mod cef_pages {
                 // Names and numbers only: never the page's address or content.
                 let page = match self.report {
                     _ if super::is_app(&self.allowed) => "app",
+                    _ if self.desk => "desktop",
                     true => "report",
                     false => "conversation",
                 };
@@ -1916,6 +1934,10 @@ mod cef_pages {
                 _is_redirect: ::std::os::raw::c_int,
             ) -> ::std::os::raw::c_int {
                 let url = request.map(|request| CefString::from(&request.url()).to_string()).unwrap_or_default();
+                // A desktop's page goes nowhere else, and opens nothing on this Mac.
+                if self.desk {
+                    return (!super::desk_allows(&self.allowed, &url)).into();
+                }
                 if super::local_allows(&self.allowed, &url) {
                     return 0;
                 }
@@ -1937,7 +1959,7 @@ mod cef_pages {
                 _request_initiator: Option<&CefString>,
                 _disable_default_handling: Option<&mut ::std::os::raw::c_int>,
             ) -> Option<ResourceRequestHandler> {
-                Some(Shut::new(self.allowed.clone(), self.report, self.images))
+                Some(Shut::new(self.allowed.clone(), self.report, self.images, self.desk))
             }
         }
     }
@@ -2270,6 +2292,7 @@ mod cef_pages {
             panes: Vec<(PaneId, &str, Option<&str>, bool, super::Seen, bool)>,
             tools: Vec<super::Tools>,
             local: Vec<super::Local>,
+            desks: Vec<super::Desk>,
         ) {
             let Pages::Running(pages) = self else { return };
             pages.retain(|pane, page| {
@@ -2279,9 +2302,11 @@ mod cef_pages {
                 }
                 // A page of ours: kept while its pane is there on the same file.
                 let kept = match &page.local {
-                    Some(url) => local.iter().any(|(id, of, .., page)| {
-                        id == pane && of.as_deref().map(|path| super::page_url(page, path)).as_ref() == Some(url)
-                    }),
+                    Some(url) => {
+                        local.iter().any(|(id, of, .., page)| {
+                            id == pane && of.as_deref().map(|path| super::page_url(page, path)).as_ref() == Some(url)
+                        }) || desks.iter().any(|(id, of, _)| id == pane && of == url)
+                    }
                     None => panes.iter().any(|(id, _, profile, ..)| id == pane && *profile == page.profile.as_deref()),
                 };
                 if !kept && let Some(host) = page.browser.host() {
@@ -2292,6 +2317,7 @@ mod cef_pages {
                 }
                 kept
             });
+            DESKS.with_borrow_mut(|all| all.retain(|url, _| desks.iter().any(|(_, of, _)| of == url)));
             // A page of ours closed: its bytes go (opened again, it reads its file again).
             if let Ok(mut served) = SERVED.lock()
                 && let Some(served) = served.as_mut()
@@ -2328,6 +2354,14 @@ mod cef_pages {
                     && *shown
                     && let Some(path) = path
                     && let Some(page) = open_local(path, of)
+                {
+                    pages.insert(*pane, page);
+                }
+            }
+            for (pane, url, shown) in &desks {
+                if *shown
+                    && !pages.contains_key(pane)
+                    && let Some(page) = open_desk(url)
                 {
                     pages.insert(*pane, page);
                 }
@@ -3682,6 +3716,7 @@ mod cef_pages {
                 if closed {
                     // The profiles' contexts let go while Chromium runs.
                     drop(CONTEXTS.take());
+                    drop(DESKS.take());
                     // Its work run out first (as CEF's sample's external pump does: ten turns, 50 ms
                     // apart): shut down with work still posted, Chromium waited for its watchdog.
                     for _ in 0..10 {
@@ -3872,7 +3907,9 @@ mod cef_pages {
         /// Each profile's request context (its cookies and storage), made once.
         static CONTEXTS: RefCell<HashMap<String, Live<RequestContext>>> = RefCell::new(HashMap::new());
         /// The context of ottospace's own pages, in memory, made once.
-        static LOCAL: RefCell<Option<Live<RequestContext>>> = const { RefCell::new(None) };
+        static LOCAL: RefCell<Option<Shutting>> = const { RefCell::new(None) };
+        /// Each open desktop's, by its page's address: in memory, reaching its own port alone.
+        static DESKS: RefCell<HashMap<String, Shutting>> = RefCell::new(HashMap::new());
         /// The conversation pages (`chat_page`), by where each is drawn: the shown conversation's,
         /// opened warm with the flag on, and one for each other conversation pane on show.
         static CHAT: RefCell<HashMap<ChatHost, Page>> = RefCell::new(HashMap::new());
@@ -4025,7 +4062,7 @@ mod cef_pages {
             persist_session_cookies: PERSIST.load(std::sync::atomic::Ordering::Relaxed).into(),
             ..Default::default()
         };
-        let made = request_context_create_context(Some(&settings), Some(&mut Ready::new(Host, false)))?;
+        let made = request_context_create_context(Some(&settings), Some(&mut Ready::new(Host, None)))?;
         CONTEXTS.with_borrow_mut(|all| all.insert(name.to_string(), Live::new(Clone::clone(&made))));
         Some(made)
     }
@@ -4059,23 +4096,44 @@ mod cef_pages {
         open_in(url, Some(context), None, opened)
     }
 
-    /// Our pages' context, made once; None until its network is shut (`Ready` rings then; the caller
-    /// tries again at the next draw).
-    fn local_context() -> Option<RequestContext> {
-        let context = match LOCAL.with_borrow(|local| local.as_ref().map(|c| Clone::clone(&**c))) {
-            Some(made) => made,
-            None => {
-                let settings = RequestContextSettings {
-                    size: std::mem::size_of::<sys::cef_request_context_settings_t>(),
-                    ..Default::default()
-                };
-                let made = request_context_create_context(Some(&settings), Some(&mut Ready::new(Host, true)))?;
-                made.register_scheme_handler_factory(Some(&"ottospace".into()), None, Some(&mut Served::new()));
-                LOCAL.with_borrow_mut(|local| *local = Some(Live::new(Clone::clone(&made))));
-                made
-            }
+    /// A context, and whether its network is shut (`shut`): no page opens in it before.
+    type Shutting = (Live<RequestContext>, std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+    /// A context in memory whose network is shut but for `but`.
+    fn shut_context(but: String) -> Option<Shutting> {
+        let done = std::sync::Arc::<std::sync::atomic::AtomicBool>::default();
+        let settings = RequestContextSettings {
+            size: std::mem::size_of::<sys::cef_request_context_settings_t>(),
+            ..Default::default()
         };
-        NETWORK_SHUT.load(std::sync::atomic::Ordering::Relaxed).then_some(context)
+        let mut ready = Ready::new(Host, Some((but, done.clone())));
+        Some((Live::new(request_context_create_context(Some(&settings), Some(&mut ready))?), done))
+    }
+
+    /// `context`, once its network is shut (`Ready` rings then; the caller tries again at the next draw).
+    fn once_shut((context, shut): &Shutting) -> Option<RequestContext> {
+        shut.load(std::sync::atomic::Ordering::Relaxed).then(|| Clone::clone(&**context))
+    }
+
+    /// A desktop's page (`Page::Desktop`), in a context of its own; None until its network is shut but for it.
+    fn open_desk(url: &str) -> Option<Page> {
+        let (_, port) = super::desk_base(url)?;
+        if !DESKS.with_borrow(|all| all.contains_key(url)) {
+            let made = shut_context(format!("127.0.0.1:{port}"))?;
+            DESKS.with_borrow_mut(|all| all.insert(url.to_string(), made));
+        }
+        let context = DESKS.with_borrow(|all| all.get(url).and_then(once_shut))?;
+        open_in(url, Some(context), None, Opened::Desktop(url.to_string()))
+    }
+
+    /// Our pages' context, made once; None until its network is shut.
+    fn local_context() -> Option<RequestContext> {
+        if LOCAL.with_borrow(Option::is_none) {
+            let made = shut_context("https://*:443".into())?;
+            made.0.register_scheme_handler_factory(Some(&"ottospace".into()), None, Some(&mut Served::new()));
+            LOCAL.set(Some(made));
+        }
+        LOCAL.with_borrow(|local| local.as_ref().and_then(once_shut))
     }
 
     /// What a page is opened as.
@@ -4086,6 +4144,8 @@ mod cef_pages {
         Local(String, bool, bool),
         /// The conversation's page: a page of ours that speaks to the app.
         Chat(String),
+        /// A machine's desktop: what is under its address alone.
+        Desktop(String),
     }
 
     /// A page of `url`; `tools`: a DevTools pane's, whose links open nothing.
@@ -4103,7 +4163,9 @@ mod cef_pages {
         if QUIT.get().is_some() {
             return None;
         }
+        let desk = matches!(opened, Opened::Desktop(_));
         let (tools, local, chat, clear) = match opened {
+            Opened::Desktop(url) => (false, Some((url, false)), false, false),
             Opened::Web(tools) => (tools, None, false, false),
             Opened::Local(url, images, clear) => (false, Some((url, images)), false, clear),
             Opened::Chat(url) => (false, Some((url, false)), true, true),
@@ -4169,13 +4231,13 @@ mod cef_pages {
         let app = local.as_ref().is_some_and(|(url, _)| super::is_app(url));
         let mut client = PageClient::new(
             PainterHandler::new(painter.clone()),
-            Lives::new(Host, tools, local.is_some(), app),
+            Lives::new(Host, tools, local.is_some(), app || desk),
             Shapes::new(painter.clone(), chat, app),
             Menus::new(painter.clone()),
             Keys::new(Host),
             Files::new(painter.clone()),
             Some(match local.clone() {
-                Some((url, images)) => Local::new(url, !chat && !app, images, painter.clone()),
+                Some((url, images)) => Local::new(url, !chat && !app && !desk, images, desk, painter.clone()),
                 None => Certs::new(painter.clone()),
             }),
             Permissions::new(painter, local.is_none() && !tools),
@@ -4249,6 +4311,25 @@ mod cef_pages {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_desktops_page_loads_what_is_under_its_secret_alone() {
+        let page = "http://127.0.0.1:5000/s3/vnc.html?path=s3/ws";
+        for own in [page, "http://127.0.0.1:5000/s3/app/ui.js", "ws://127.0.0.1:5000/s3/s3/ws", "data:image/png,x"] {
+            assert!(desk_allows(page, own), "{own}");
+        }
+        for other in [
+            "http://127.0.0.1:5000/vnc.html",
+            "http://127.0.0.1:5000/s4/",
+            "http://127.0.0.1:5001/s3/",
+            "http://127.0.0.1:5000@example.com/s3/",
+            "https://example.com/",
+            "file:///etc/hosts",
+        ] {
+            assert!(!desk_allows(page, other), "{other}");
+        }
+        assert!(!desk_allows("http://127.0.0.1:5000/", "http://127.0.0.1:5000/"), "no secret");
+    }
 
     #[test]
     fn a_local_page_loads_its_own_file_and_data_alone() {

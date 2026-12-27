@@ -35,7 +35,6 @@ pub enum Feature {
     NativeEditing,
     WebDevtools,
     Workers,
-    GhostCursor,
     ChangeDots,
     WarmTarget,
     SessionSend,
@@ -51,14 +50,13 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 19] = [
+pub const ALL: [Feature; 18] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
     Feature::NativeEditing,
     Feature::WebDevtools,
     Feature::Workers,
-    Feature::GhostCursor,
     Feature::ChangeDots,
     Feature::WarmTarget,
     Feature::SessionSend,
@@ -120,6 +118,7 @@ pub const RETIRED: &[&str] = &[
     "ask",
     "cookie_import",
     "editor",
+    "ghost_cursor",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
@@ -141,7 +140,6 @@ impl Feature {
             Feature::NativeEditing => "native_editing",
             Feature::WebDevtools => "web_devtools",
             Feature::Workers => "workers",
-            Feature::GhostCursor => "ghost_cursor",
             Feature::ChangeDots => "change_dots",
             Feature::WarmTarget => "warm_target",
             Feature::SessionSend => "session_send",
@@ -177,7 +175,6 @@ impl Feature {
             | Feature::Apps
             | Feature::TerminalEditor
             | Feature::NetworkUsage => Stage::Experimental,
-            Feature::GhostCursor => Stage::Preview,
         }
     }
 
@@ -195,7 +192,6 @@ impl Feature {
             Feature::NativeEditing => "Native editing",
             Feature::WebDevtools => "Web DevTools for agents",
             Feature::Workers => "Remote workers",
-            Feature::GhostCursor => "Ghost cursor",
             Feature::ChangeDots => "Change dots in the city",
             Feature::WarmTarget => "Warm Cargo target in new worktrees",
             Feature::SessionSend => "Messages between agents",
@@ -237,9 +233,6 @@ impl Feature {
             Feature::Workers => {
                 "Other machines paired with this Mac run its tasks; a %name tag picks one. Machines pairs a worker by its code and shows it online; a task tagged for it runs there, its approvals answered here. Unfinished: no Run here yet (design: docs/ai/remote-workers/plan.md)"
             }
-            Feature::GhostCursor => {
-                "A cursor in the task's colour glides to what an agent clicked, typed into, keyed, scrolled, pressed or set in a web or app pane, and marks it, tagged with the agent's icon, the task's number and what it is doing. It waits there for the next act and fades after 4 s. A replay: never your pointer or keyboard (design: docs/ai/ghost-cursor.md)"
-            }
             Feature::ChangeDots => {
                 "In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it"
             }
@@ -256,7 +249,7 @@ impl Feature {
                 "With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md)"
             }
             Feature::SideRail => {
-                "With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map; a changed function's name over it shows who calls it and what it uses, as arcs over the city; the checkout's name lists your other worktrees and repositories to show instead), your pinned apps (`rail_apps`; right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md)"
+                "With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map; click it for vim's keys and comments; the function the caret is in shows who calls it and what it uses, as arcs over the city; the checkout's name lists your other worktrees and repositories to show instead), your pinned apps (`rail_apps`; right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md)"
             }
             Feature::UsageLimits => {
                 "The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md)"
@@ -292,7 +285,6 @@ impl Feature {
             Feature::NativeEditing => "feature off: native_editing",
             Feature::WebDevtools => "feature off: web_devtools",
             Feature::Workers => "feature off: workers",
-            Feature::GhostCursor => "feature off: ghost_cursor",
             Feature::ChangeDots => "feature off: change_dots",
             Feature::WarmTarget => "feature off: warm_target",
             Feature::SessionSend => "feature off: session_send",
@@ -454,9 +446,11 @@ mod tests {
             Features::from_settings(&set(&[("whisper", true)])),
             Features::default().with(Feature::Whisper, true)
         );
-        // A preview flag: on unnamed, off when the settings say so.
-        assert!(Features::from_settings(&set(&[])).on(Feature::GhostCursor));
-        assert!(!Features::from_settings(&set(&[("ghost_cursor", false)])).on(Feature::GhostCursor));
+        // Each preview flag, if any: on unnamed, off when the settings say so.
+        for preview in ALL.into_iter().filter(|f| f.default_on()) {
+            assert!(Features::from_settings(&set(&[])).on(preview));
+            assert!(!Features::from_settings(&set(&[(preview.name(), false)])).on(preview));
+        }
         assert_eq!(
             Features::all().with(Feature::Whisper, false),
             Features(vec![
@@ -465,7 +459,6 @@ mod tests {
                 Feature::NativeEditing,
                 Feature::WebDevtools,
                 Feature::Workers,
-                Feature::GhostCursor,
                 Feature::ChangeDots,
                 Feature::WarmTarget,
                 Feature::SessionSend,
@@ -502,7 +495,7 @@ mod tests {
                 .with(Feature::NetworkUsage, true),
             Features::all()
         );
-        let list = " network_usage,terminal_editor,apps,calls,themes,usage_limits,side_rail,pr_post,pr_threads,session_send,warm_target,change_dots,ghost_cursor,workers,web_devtools,native_editing,remote,whisper,side_questions ";
+        let list = " network_usage,terminal_editor,apps,calls,themes,usage_limits,side_rail,pr_post,pr_threads,session_send,warm_target,change_dots,workers,web_devtools,native_editing,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -546,7 +539,6 @@ mod tests {
                     ("native_editing", false),
                     ("web_devtools", false),
                     ("workers", false),
-                    ("ghost_cursor", true),
                     ("change_dots", false),
                     ("warm_target", false),
                     ("session_send", false),
@@ -593,7 +585,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits, themes, calls, apps, terminal_editor, network_usage"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits, themes, calls, apps, terminal_editor, network_usage"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

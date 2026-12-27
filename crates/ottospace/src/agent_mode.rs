@@ -13,7 +13,6 @@ use std::sync::mpsc::Sender;
 use gpui::{AnyElement, AnyView, Context, MouseDownEvent, Window, actions, div, prelude::*, px, svg};
 use ottospace_core::agent_mode::{self, AppUse, Level, Turn, WebReach, menu_key};
 use ottospace_core::ax::{Frame, Limits, Pick, Tree};
-use ottospace_core::features::Feature;
 use ottospace_core::tasks::{Caller, TaskId};
 use ottospace_core::web_steps::Button;
 use ottospace_core::{Action, Origin, PaneId, theme};
@@ -717,7 +716,7 @@ impl Workspace {
         .detach();
     }
 
-    /// The ghost cursor of `task`'s act number `act` on `pane` (`ghost_cursor`), over by now: it glides
+    /// The ghost cursor of `task`'s act number `act` on `pane`, over by now: it glides
     /// from now, not from a send long past.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn ghost_act(
@@ -730,9 +729,6 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.model.features.on(Feature::GhostCursor) {
-            return;
-        }
         let at = now_ms();
         let started = Action::ActStarted { pane, act, task, what, right, target, typed, status, at };
         self.dispatch(started, Origin::System, window, cx);
@@ -1723,11 +1719,6 @@ fn quad_box(quad: &[f64]) -> Option<[f64; 4]> {
     (quad.len() == 8).then_some([left, top, right - left, bottom - top])
 }
 
-/// Whether the ghost cursor is on: only then is a box asked for it.
-fn ghost_on(this: &gpui::WeakEntity<Workspace>, cx: &mut gpui::AsyncApp) -> bool {
-    this.update(cx, |this, _| this.model.features.on(Feature::GhostCursor)).unwrap_or(false)
-}
-
 /// `node`'s first content quad (`DOM.getContentQuads`): eight numbers, or none when not drawn.
 async fn node_quad(
     this: &gpui::WeakEntity<Workspace>,
@@ -1771,7 +1762,7 @@ pub(crate) struct Tells {
     pub(crate) status: Option<String>,
 }
 
-/// The ghost cursor of an act that reached the page (`ghost_cursor`), done (`ok`) or not.
+/// The ghost cursor of an act that reached the page, done (`ok`) or not.
 async fn ghost(
     this: &gpui::WeakEntity<Workspace>,
     cx: &mut gpui::AsyncWindowContext,
@@ -1781,7 +1772,7 @@ async fn ghost(
     sent: Option<Sent>,
     ok: bool,
 ) {
-    let Some(sent) = sent.filter(|_| ghost_on(this, cx)) else { return };
+    let Some(sent) = sent else { return };
     let target = aimed(this, cx, pane, (task, pass, Level::Act), sent.aim).await;
     let _ = this.update_in(cx, |this, window, cx| {
         this.ghost_act(pane, (task, sent.act), tells, target, ok, window, cx);

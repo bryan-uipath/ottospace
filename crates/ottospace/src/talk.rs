@@ -746,6 +746,10 @@ impl Workspace {
                 self.done(id, window, cx);
                 return true;
             }
+            ("talk", "talk-more", _) if let Some(id) = place => {
+                self.open_row_menu(MenuOf::Task(id), false, window, cx);
+                return true;
+            }
             ("talk", "talk-cancel", _) if let Some(id) = place => Action::RowDismiss { id },
             ("talk", "talk-snooze", _) if let Some(id) = place => {
                 self.snooze(id, window, cx);

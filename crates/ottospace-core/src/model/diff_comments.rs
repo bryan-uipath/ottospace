@@ -8,7 +8,7 @@ use serde::Serialize;
 use super::pr_post::{Reply, Spot, counted};
 use super::spaces::Owner;
 use super::threads::Audience;
-use super::{Effect, Kind, Model, PaneId};
+use super::{Effect, Kind, Mode, Model, PaneId};
 use crate::buffer::{Splice, moved_rows};
 use crate::edit::Field;
 use crate::insets::Insets;
@@ -311,7 +311,7 @@ impl Model {
     /// The comments of the workspace on show not sent yet, by file and row: what the tray holds
     /// and ⌘↵ sends.
     pub fn space_comments(&self) -> Vec<&DiffComment> {
-        let space = self.space();
+        let space = self.comments_space();
         let mut on: Vec<_> = self.diff_comments.iter().filter(|c| c.space == *space && c.waits()).collect();
         on.sort_by(|a, b| (&a.path, a.rows).cmp(&(&b.path, b.rows)));
         on
@@ -327,6 +327,8 @@ impl Model {
     pub(super) fn viewer_on(&self, pane: PaneId) -> Option<u32> {
         let view = self.viewers.get(&pane)?;
         let caret = view.caret.as_ref().zip(self.viewer_buffer(pane)).map(|(c, b)| b.line_of(c.head) as u32);
+        // A diff's, scrolled off, is not where its keys start.
+        let caret = if view.diff { view.caret_shown() } else { caret };
         caret.or(view.selected().map(|[first, _]| first))
     }
 
@@ -341,8 +343,31 @@ impl Model {
         on.min_by_key(|c| (c.github.is_some(), Some(c.id) != focused, c.rows != rows)).copied()
     }
 
-    /// The workspace of the tab that holds `pane`.
+    /// The rail's diff has a window of its own: what is open in ottospace's keeps none there from starting.
+    pub(super) fn comment_may_start(&self, pane: PaneId) -> bool {
+        let asks = matches!(self.mode(), Mode::Confirm | Mode::Sneak | Mode::Annotate);
+        self.mark_input_may_start() || (pane == super::rail_review::RAIL && !asks)
+    }
+
+    /// The workspace whose comments the tray and ⌘↵ are about: the one on show, or the rail's diff's while it
+    /// has the keyboard.
+    pub(super) fn comments_space(&self) -> &Owner {
+        if self.rail_keys() { self.rail_space() } else { self.space() }
+    }
+
+    /// The workspace the rail's diff is of: the one on show unless its checkout is another's.
+    fn rail_space(&self) -> &Owner {
+        let at = super::city::At::Rail;
+        let root = self.empty_folder(at).filter(|root| self.own_folder(at) != Some(root));
+        let of = root.and_then(|root| self.tabs.iter().find(|tab| self.tab_folder(tab) == Some(root)));
+        of.map_or(self.space(), |tab| &tab.space)
+    }
+
+    /// The workspace of the tab that holds `pane`; the rail's diff is in none.
     pub(super) fn pane_space(&self, pane: PaneId) -> Option<&Owner> {
+        if pane == super::rail_review::RAIL {
+            return Some(self.rail_space());
+        }
         let tab = self.tab_of(pane)?;
         self.tabs.iter().find(|open| open.id == tab).map(|open| &open.space)
     }
@@ -350,6 +375,7 @@ impl Model {
     /// A key of the focused viewer `id`: `V`, a move of its selection, Esc,
     /// `c`, `d` `c`. `None`: not a comment's key.
     pub(super) fn viewer_comment_key(&mut self, id: PaneId, key: &str) -> Option<Vec<Effect>> {
+        let characters = self.diff_picked(id);
         let view = self.viewers.get_mut(&id).filter(|view| view.selectable())?;
         let last = view.rows().saturating_sub(1);
         if std::mem::take(&mut view.delete) && key == "c" {
@@ -361,8 +387,18 @@ impl Model {
             }
             return Some(effects);
         }
+        // With a caret vim's `V`, Esc, `o` and moves pick the rows.
+        if view.caret.is_some() && !matches!(key, "c" | "d") {
+            return None;
+        }
         let mut effects = Vec::new();
         match (key, view.select) {
+            ("d", None) if view.thread.is_some() => view.delete = true,
+            // Characters picked (`v`, a drag): their lines.
+            ("c", None) if let Some(rows) = characters => {
+                (view.select, view.pending) = (Some(rows), vim::Keys::default());
+                effects = self.comment_open(id, false);
+            }
             ("V", Some(_)) => view.select = None,
             ("V", None) => {
                 let at = view.here().min(last);
@@ -457,7 +493,7 @@ impl Model {
             view.select = on;
         }
         let Some(rows) = self.viewers.get(&id).and_then(Viewer::selected) else { return Vec::new() };
-        if !self.mark_input_may_start() {
+        if !self.comment_may_start(id) {
             return Vec::new();
         }
         self.mark_input = Some(MarkInput::Comment { pane: id, comment, reply: false, to, tall: false, text });
@@ -677,7 +713,9 @@ impl Model {
         let comments = self.drawn_comments(id);
         // From the thread in focus, by its place: others may start on its row.
         let focused = self.focused_thread(id).and_then(|on| comments.iter().position(|c| c.id == on.id));
-        let (at, picked) = self.viewer_on(id).map_or((view.here(), false), |row| (row, true));
+        // A diff opens with its caret on a change: a comment there is still the next.
+        let picked = |row| (row, !view.diff || view.select.is_some());
+        let (at, picked) = self.viewer_on(id).map_or((view.here(), false), picked);
         let next = comments.partition_point(|c| c.rows[0] < at || (picked && c.rows[0] == at));
         let before = comments.partition_point(|c| c.rows[0] < at);
         let count = count.max(1) as usize;
@@ -727,7 +765,7 @@ impl Model {
     /// The conversation the workspace on show's comments go to: its session's, or its front
     /// task's, while its agent runs. A watched or ended one takes none.
     pub(super) fn comments_agent(&self) -> Option<Subject> {
-        let subject = match self.space().clone() {
+        let subject = match self.comments_space().clone() {
             Owner::Session { runner, id } => Subject::Session { runner, id },
             space => Subject::Task(self.front(&space)?),
         };
@@ -763,7 +801,7 @@ impl Model {
         // A session's agent, and a worker's, has no `comment_reply`.
         let answers = draft.is_some() || agent.as_ref().is_none_or(|to| self.has_tools(to));
         let (text, n) = (message(&comments, answers), comments.len());
-        let space = self.space().clone();
+        let space = self.comments_space().clone();
         let asked = agent.as_ref().and_then(Subject::task);
         match agent.filter(|_| draft.is_none()) {
             Some(subject) => {
@@ -818,7 +856,10 @@ impl Model {
         c.agents.push(c.sent);
         c.sent += 1;
         // The new-task box counts the words it holds, put aside or not.
-        let kept = self.compose_kept.iter_mut().flat_map(|kept| &mut kept.comments);
+        let kept = self.compose_kept.iter_mut().flat_map(|kept| {
+            let under = kept.under.iter_mut().flat_map(|under| &mut under.comments);
+            kept.comments.iter_mut().chain(under)
+        });
         let boxed = self.compose_comments.iter_mut().chain(kept);
         boxed.filter(|(on, _)| *on == id).for_each(|(_, said)| *said += 1);
     }
@@ -853,7 +894,7 @@ impl Model {
 
     /// The tray's ×: what the workspace has not sent gone, Undo offered for a toast's while.
     pub(super) fn comments_discard(&mut self) {
-        let space = self.space().clone();
+        let space = self.comments_space().clone();
         let gone: Vec<_> = self.space_comments().into_iter().cloned().collect();
         // A thread sent before keeps what was.
         for c in self.diff_comments.iter_mut().filter(|c| c.space == space && c.waits()) {
@@ -892,7 +933,7 @@ impl Model {
 
     /// The tray's Undo: the workspace on show's comments discarded back.
     pub(super) fn comments_undo(&mut self, effects: &mut Vec<Effect>) {
-        if let Some(at) = self.comments_discarded.iter().position(|gone| gone.space == *self.space()) {
+        if let Some(at) = self.comments_discarded.iter().position(|gone| gone.space == *self.comments_space()) {
             let was = self.comments_discarded.remove(at);
             // Answered again since: that answer stays.
             for reply in was.replies {
@@ -914,7 +955,7 @@ impl Model {
 
     /// The workspace on show's × a moment ago, while Undo brings it back.
     pub fn space_discarded(&self) -> Option<&Discarded> {
-        self.comments_discarded.iter().find(|gone| gone.space == *self.space())
+        self.comments_discarded.iter().find(|gone| gone.space == *self.comments_space())
     }
 
     /// Each viewer with comments found again by their quotes: a read may have come meanwhile
@@ -968,7 +1009,7 @@ impl Model {
             MarkInput::Comment { pane, .. } => Some(*pane),
             _ => None,
         });
-        for (_, view) in self.viewers.iter_mut().filter(|(pane, v)| v.caret.is_some() && Some(**pane) != typing) {
+        for (_, view) in self.viewers.iter_mut().filter(|(pane, v)| v.types() && Some(**pane) != typing) {
             view.select = None;
         }
         let spaces = &self.spaces;

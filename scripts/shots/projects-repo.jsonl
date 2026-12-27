@@ -1,0 +1,13 @@
+# A project's +: the new-task box starts in the first repository it links. Made-up names.
+{"commit":"repos/lighthouse"}
+{"cmd":"split","kind":"empty"}
+{"write":"home/notes/projects/night-shift/README.md","text":"---\nicon: 🌙\nlinks:\n  - https://example.com/spec\n  - {ROOT}/repos/lighthouse\n---\n# Night shift\n"}
+{"settle":300}
+{"cmd":"section","section":"projects","as":"user"}
+{"until":"projects_bar.rows","len":1}
+{"settle":500}
+{"hover":"projects-row:0"}
+{"settle":300}
+{"click":"project-new:0"}
+{"settle":1500}
+{"shot":"box"}

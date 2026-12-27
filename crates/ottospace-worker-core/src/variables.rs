@@ -3,6 +3,8 @@
 
 /// The most kept, all names and values together.
 pub const MOST: usize = 64 * 1024;
+/// The longest text read for them: names, quotes and comments apart, no more than is kept.
+pub const TEXT_MOST: usize = 4 * MOST;
 /// What the worker, or the runner it confines, is found and held by.
 const HELD: [&str; 11] = [
     "HOME",
@@ -63,10 +65,8 @@ pub fn parse(text: &str) -> Result<Vec<Variable>, String> {
         if let Some(why) = refused(name) {
             return Err(bad(&why));
         }
-        // So may one with no value: base64 ends in `=`.
-        let mixed = name.contains(|c: char| c.is_ascii_lowercase()) && name.contains(|c: char| c.is_ascii_uppercase());
-        if value.trim_matches('=').is_empty() && name.len() >= 16 && mixed && !name.contains('_') {
-            return Err(bad("a value alone? It needs NAME= before it"));
+        if value_alone(name, value.trim()) {
+            return Err(bad("a value alone? It needs NAME= before it (an empty one: NAME=\"\")"));
         }
         let (value, rest) = match value.trim_start().chars().next().filter(|c| matches!(c, '"' | '\'')) {
             Some(quote) => {
@@ -88,6 +88,31 @@ pub fn parse(text: &str) -> Result<Vec<Variable>, String> {
         set(&mut found, Variable { name: name.into(), value });
     }
     Ok(found)
+}
+
+/// Whether `name=value` reads as a secret copied with no name: base64 and base32 end in `=`.
+fn value_alone(name: &str, value: &str) -> bool {
+    let has = |is: fn(&char) -> bool| name.chars().any(|c| is(&c));
+    let mixed = has(char::is_ascii_lowercase) && has(char::is_ascii_uppercase);
+    let looks = (mixed && has(char::is_ascii_digit)) || (name.len() >= 16 && (mixed || !name.contains('_')));
+    value.trim_matches('=').is_empty() && (!value.is_empty() || looks)
+}
+
+/// `all` as text `parse` reads back the same: no comment, and nothing a later line replaced.
+pub fn write(all: &[Variable]) -> String {
+    let escaped = |value: &str| {
+        let mut out = String::new();
+        for c in value.chars() {
+            match c {
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '"' | '\\' => out.extend(['\\', c]),
+                c => out.push(c),
+            }
+        }
+        out
+    };
+    all.iter().map(|v| format!("{}=\"{}\"\n", v.name, escaped(&v.value))).collect()
 }
 
 /// A value in no quotes: a `#` after a space begins a comment, one in a word does not.
@@ -154,7 +179,10 @@ mod tests {
             .into_iter()
             .chain([("G", ""), ("H", "#h"), ("I", "x"), ("J", "-- a\nb --"), ("K", "$X\n"), ("L", "l")])
             .map(|(n, v)| (n.to_string(), v.to_string()));
-        assert_eq!(read(text), want.collect::<Vec<_>>());
+        let want: Vec<_> = want.collect();
+        assert_eq!(read(text), want);
+        assert_eq!(read(&write(&parse(text).unwrap())), want, "written, it reads the same");
+        assert_eq!(write(&parse("# T=old\nA=1\nA='2'").unwrap()), "A=\"2\"\n");
     }
 
     /// Why not, by its line; what was pasted is never in it.
@@ -167,6 +195,10 @@ mod tests {
             "A=1\nB='s3cret' more",
             "A=1\nB=s3cret\0",
             "A=1\nczNjcmV0VG9rZW4s3==",
+            "A=1\ns3cREt=",
+            "A=1\nJBSWY3DPEHPK3PXPs3==",
+            "A=1\nJBSWY3DPEHPK3PXP=",
+            "A=1\ns3_aB_cret_of_a_Fernet=",
         ] {
             let why = parse(text).unwrap_err();
             assert!(why.starts_with("line 2: ") && !why.contains("s3"), "{why}");

@@ -7,11 +7,10 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, Context, Pixels, StyledText, UniformListScrollHandle, Window, div, point, prelude::*, px, svg,
-    uniform_list,
+    AnyElement, Context, Pixels, StyledText, UniformListScrollHandle, Window, div, prelude::*, px, svg, uniform_list,
 };
 use ottospace_core::model::city::At;
-use ottospace_core::model::rail_review::{Line, Page, Reads, Step};
+use ottospace_core::model::rail_review::{Line, Page, RAIL, Reads, Step};
 use ottospace_core::model::side_rail::{Act, Side, WIDTH};
 use ottospace_core::motion::{Anim, Why};
 use ottospace_core::review::{File, Listing, Status};
@@ -21,7 +20,7 @@ use ottospace_core::{Action, Origin, theme};
 use crate::ask_panel::test_run;
 use crate::look::rgb;
 use crate::motion::{Clock, Slide};
-use crate::scrollbar::{Bars, Fade};
+use crate::scrollbar::Fade;
 use crate::ui::{self, dialog};
 use crate::viewer::{self, Drawn, LINE, RailRead, Whole};
 use crate::{Workspace, cut_text};
@@ -39,8 +38,8 @@ pub(super) struct Diff {
     of: Option<Reads>,
     reading: Option<Reading>,
     pub(super) rows: Option<Drawn>,
+    /// Where its viewer was scrolled as last drawn.
     list: UniformListScrollHandle,
-    bars: Bars,
     /// Files likely next, read ahead of their click, the newest last.
     ahead: Vec<Ahead>,
     /// The last one asked for that has to wait its turn; whether the open one was read ahead.
@@ -100,7 +99,7 @@ fn read_of(of: Reads, roots: Vec<String>, whole: Whole, busy: Arc<()>) -> Readin
     let (send, read) = channel();
     std::thread::spawn(move || {
         let start = Instant::now();
-        let read = viewer::read_rail(&of.path, &of.base, &roots, &whole);
+        let read = viewer::read_rail(&of, &roots, &whole);
         let _ = send.send((read, start.elapsed()));
         drop(busy);
         ottospace_mac::wake::post();
@@ -186,7 +185,7 @@ impl Workspace {
                 if let Some((view, rows)) = diff.view.take().zip(diff.rows.take()) {
                     diff.was = Some((view, rows, std::mem::take(&mut diff.list)));
                 }
-                (diff.list, diff.bars) = Default::default();
+                diff.list = Default::default();
                 let mut wait = Clock::new(Anim::RailWait, None, WAIT);
                 wait.begin(Instant::now());
                 diff.asked = Some(Instant::now());
@@ -223,7 +222,12 @@ impl Workspace {
             come.begin(Instant::now());
             (diff.come, diff.was) = (Some(come), None);
         }
+        let rows = diff.rows.clone();
+        let tells = self.rail_viewer(&of.path, rows);
         self.dispatch(Action::SideRail(Act::Read { of, read }), Origin::System, window, cx);
+        for told in tells {
+            self.dispatch(told, Origin::System, window, cx);
+        }
         if let Some(next) = self.model.rail_next().map(String::from) {
             self.rail_ahead(next);
         }
@@ -250,19 +254,10 @@ impl Workspace {
         }
     }
 
-    /// `Effect::RailScroll`.
-    pub(crate) fn rail_diff_scroll(&self, row: u32, cx: &mut Context<Self>) {
-        let handle = self.side_rail.diff.list.0.borrow().base_handle.clone();
-        handle.set_offset(point(px(0.), px(row as f32 * -LINE)));
-        cx.notify();
-    }
-
-    /// `Effect::RailShift`.
-    pub(crate) fn rail_diff_shift(&self, by: i64, cx: &mut Context<Self>) {
-        let handle = self.side_rail.diff.list.0.borrow().base_handle.clone();
-        let at = handle.offset();
-        handle.set_offset(point(at.x, (at.y - px(by as f32 * LINE)).min(px(0.))));
-        cx.notify();
+    /// Its rows are on show.
+    pub(crate) fn rail_diff_drawn(&self) -> bool {
+        self.side_rail.diff.rows.is_some()
+            && self.model.rail_diff().is_some_and(|(_, view)| matches!(view.read, Read::Diff { .. }))
     }
 
     /// Test runs: what is read there.
@@ -299,6 +294,7 @@ impl Workspace {
                 "arcs": self.city_arcs_drawn(),
             })),
             "diff": view.map(|view| &view.read),
+            "keys": self.model.rail_keys(),
             "drawn": self.side_rail.diff.rows.is_some(),
         }))
     }
@@ -413,7 +409,11 @@ impl Workspace {
         let list = div().flex_1().min_h_0().child(list);
         // The map's room stays open: a live layer shows through it.
         let below = div().flex_1().min_h_0().flex().flex_col().bg(rgb(theme::RAISED));
-        let below = below.child(self.rail_head(dir, page, cx)).children(counts).child(list);
+        let below = below
+            .children(self.rail_function_view(cx))
+            .child(self.rail_head(dir, page, cx))
+            .children(counts)
+            .child(list);
         let column = column.children(map.is_some().then(|| div().flex_none().h(px(MAP * share)))).child(below);
         let page = div().absolute().inset_0().flex();
         let page = if side == Side::Left { page.flex_row_reverse() } else { page };
@@ -570,6 +570,7 @@ impl Workspace {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let diff = Action::CityDiff { at: At::Rail, id: path.clone(), hunk: None };
                         this.dispatch(diff, this.input, window, cx);
+                        this.rail_take(window, cx);
                         cx.notify();
                     }))
             }
@@ -612,24 +613,16 @@ impl Workspace {
             .child(cut_text(dir.to_string()).flex_1().text_xs().text_color(rgb(theme::MUTED)))
             .children(lines)
             .child(tick);
-        let functions = self.rail_functions_view(cx);
-        let body = match (&view.read, self.side_rail.diff.rows.clone()) {
-            (Read::Diff { .. }, Some(rows)) => {
-                let act = |of: fn(u32) -> Step| -> Rc<dyn Fn(u32, &mut Window, &mut gpui::App)> {
-                    let ws = cx.weak_entity();
-                    Rc::new(move |at, window, cx| drop(ws.update(cx, |this, cx| this.rail_step(of(at), window, cx))))
-                };
-                let (turn, go) = (act(|at| Step::Fold { at }), act(|at| Step::Moved { at }));
-                // Another window's places: never labels of sneak mode in ottospace's.
-                let controls = if test_run() { self.controls.clone() } else { Default::default() };
+        let body = match (&view.read, self.side_rail.diff.rows.is_some()) {
+            (Read::Diff { .. }, true) => {
+                let list = self.rail_list();
                 let diff = &mut self.side_rail.diff;
                 let shown = diff.come.as_mut().and_then(|come| come.frame(window)).unwrap_or(1.);
-                diff.view = Some(view.clone());
-                let list = viewer::rail_rows(&view, rows, turn, go, controls).track_scroll(diff.list.clone());
-                let handle = diff.list.0.borrow().base_handle.clone();
-                diff.bars.begin();
-                let list = diff.bars.tracked_fade("side-rail-diff", list, &handle, Fade::to(theme::BACKGROUND));
-                div().flex_1().min_h_0().flex().flex_col().opacity(shown).child(list)
+                (diff.view, diff.list) = (Some(view.clone()), list);
+                let body = self.viewer_body(RAIL, &path, cx);
+                let body = div().relative().flex_1().min_h_0().opacity(shown).child(body);
+                // Whatever in it is clicked: a comment's button too.
+                body.capture_any_mouse_down(cx.listener(|this, _, window, cx| this.rail_take(window, cx)))
             }
             (Read::Reading | Read::Diff { .. }, _) => {
                 let diff = &mut self.side_rail.diff;
@@ -645,10 +638,7 @@ impl Workspace {
                     // Read within a blink, most often: nothing says so before it takes longer.
                     Some(ms) => {
                         let was = was.filter(|_| ms < FADE_MS).map(|(was, rows, list)| {
-                            let nothing: Rc<dyn Fn(u32, &mut Window, &mut gpui::App)> = Rc::new(|_, _, _| ());
-                            viewer::rail_rows(&was, rows, nothing.clone(), nothing, Default::default())
-                                .track_scroll(list)
-                                .opacity(1. - ms / FADE_MS)
+                            viewer::rail_rows(&was, rows).track_scroll(list).opacity(1. - ms / FADE_MS)
                         });
                         let rain = (ms >= RAIN_MS).then(|| rain((ms - RAIN_MS) / 1000., window));
                         div().flex_1().min_h_0().overflow_hidden().children(was).children(rain)
@@ -660,6 +650,6 @@ impl Workspace {
             (Read::TooLarge { .. }, _) => said("Too large to show here"),
             _ => said("git could not read its change"),
         };
-        pane.child(head).children(functions).child(body).into_any_element()
+        pane.child(head).child(body).into_any_element()
     }
 }
