@@ -103,20 +103,18 @@ impl Model {
         {
             dispatcher.detail = format!("{} · dictation {}", dispatcher.detail, dictation.model);
         }
-        // Ask alone: `codex gpt-6-luna · low · Ask alone`.
-        if let (Ok(ask), Err(_)) = (self.ask_dispatcher(), self.dispatcher(false)) {
-            let effort = ask.effort.as_deref().map(|effort| format!(" · {effort}")).unwrap_or_default();
-            (dispatcher.detail, dispatcher.broken) =
-                (format!("{} {}{effort} · Ask alone", ask.runner.name(), ask.model), false);
-        }
         // A mode looser than its default said: `· acceptEdits`, `· your Claude mode`.
         use crate::settings::PermissionMode;
         match self.dispatcher_mode {
             PermissionMode::Default => {}
-            // Its rules are for the jobs it does not run.
-            _ if self.dispatcher(false).is_err() => {}
             PermissionMode::AcceptEdits => dispatcher.detail.push_str(" · acceptEdits"),
             PermissionMode::Inherit => dispatcher.detail.push_str(" · your Claude mode"),
+        }
+        // Ask alone: `codex gpt-6-luna · low · Ask alone`, no mode of the jobs it does not run.
+        if let (Ok(ask), Err(_)) = (self.ask_dispatcher(), self.dispatcher(false)) {
+            let effort = ask.effort.as_deref().map(|effort| format!(" · {effort}")).unwrap_or_default();
+            (dispatcher.detail, dispatcher.broken) =
+                (format!("{} {}{effort} · Ask alone", ask.runner.name(), ask.model), false);
         }
         let briefer = one_shot(BRIEFER, Kind::Briefer, self.briefer());
         // `dispatcher.md` and `briefer.md` are theirs; a `worker.md` is a saved agent of its own.

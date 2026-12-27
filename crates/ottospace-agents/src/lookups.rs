@@ -120,16 +120,16 @@ pub(crate) fn wanted(name: &Value, arguments: &Value) -> Option<Want> {
     }
 }
 
-pub(crate) fn tools() -> Value {
+pub(crate) fn tools() -> [Value; 2] {
     let read = json!({ "readOnlyHint": true });
-    json!([
-        {
+    [
+        json!({
             "name": TASKS,
             "description": "Every task, open ones first: id, title, state, repository, project, agent. Reads only.",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
             "annotations": read,
-        },
-        {
+        }),
+        json!({
             "name": BRIEF,
             "description": "One task's brief: what it was asked, its last summary, its handoff. Reads only.",
             "inputSchema": {
@@ -139,8 +139,8 @@ pub(crate) fn tools() -> Value {
                 "additionalProperties": false,
             },
             "annotations": read,
-        },
-    ])
+        }),
+    ]
 }
 
 /// A JSON-RPC answer (`part`: `result` or `error`) in the control line that carries it. A notification

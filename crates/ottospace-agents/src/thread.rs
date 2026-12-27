@@ -17,7 +17,7 @@ const ITEMS: [&str; 4] = ["userMessage", "reasoning", "agentMessage", "dynamicTo
 
 /// Why an older Codex, or one that changed, is not run.
 pub const NOT_HELD: &str = "this Codex cannot be held to the two look-ups: update it";
-pub const SIGNED_OUT: &str = "Codex is not signed in: run `codex login`";
+const SIGNED_OUT: &str = "Codex is not signed in: run `codex login`";
 
 /// What a line asks of the host.
 #[derive(Debug, PartialEq)]
@@ -52,12 +52,7 @@ pub struct Threads {
 }
 
 /// `codex app-server`, its asks, and the lines it is sent at once: a thread is ready when the words come.
-/// `None`: `model` or `effort` is no name.
-pub fn asked(model: &str, effort: Option<&str>) -> Option<(crate::Argv, Threads, Vec<String>)> {
-    let named = ottospace_core::agents::is_name;
-    if !named(model) || !effort.is_none_or(named) {
-        return None;
-    }
+pub fn asked(model: &str, effort: Option<&str>) -> (crate::Argv, Threads, Vec<String>) {
     let mut threads = Threads {
         model: model.into(),
         effort: effort.map(String::from),
@@ -69,16 +64,15 @@ pub fn asked(model: &str, effort: Option<&str>) -> Option<(crate::Argv, Threads,
         said: String::new(),
         heard: false,
     };
-    let client = json!({ "name": "ottospace", "version": env!("CARGO_PKG_VERSION") });
-    let hello = json!({ "clientInfo": client, "capabilities": { "experimentalApi": true } });
+    let mut hello = crate::codex::client_info();
+    hello["capabilities"] = json!({ "experimentalApi": true });
     let opening = vec![
         request(INITIALIZE, "initialize", hello),
         json!({ "method": "initialized" }).to_string(),
         request(ACCOUNT, "account/read", json!({})),
         threads.open(),
     ];
-    let program = RunnerId::Codex.spec().terminal.program;
-    Some((crate::Argv { program, args: vec!["app-server".into()] }, threads, opening))
+    (crate::codex::argv(), threads, opening)
 }
 
 fn request(id: u64, method: &str, params: Value) -> String {
@@ -95,14 +89,10 @@ impl Threads {
     pub fn open(&mut self) -> String {
         let id = self.next();
         self.opening = Some(id);
-        let tools = lookups::tools().as_array().cloned().unwrap_or_default();
-        let tools: Vec<Value> = tools
-            .into_iter()
-            .map(|tool| {
-                json!({ "type": "function", "name": tool["name"], "description": tool["description"],
-                        "inputSchema": tool["inputSchema"] })
-            })
-            .collect();
+        let tools = lookups::tools().map(|tool| {
+            json!({ "type": "function", "name": tool["name"], "description": tool["description"],
+                    "inputSchema": tool["inputSchema"] })
+        });
         let params = json!({
             "model": self.model,
             "baseInstructions": crate::say::asked_system(),
@@ -127,10 +117,8 @@ impl Threads {
 
     fn start(&mut self) -> Option<String> {
         // Neither is taken until both are there.
-        if self.ready.is_none() || self.waiting.is_none() {
-            return None;
-        }
-        let (thread, input) = (self.ready.take()?, self.waiting.take()?);
+        let thread = self.ready.take_if(|_| self.waiting.is_some())?;
+        let input = self.waiting.take()?;
         let id = self.next();
         let mut params = json!({ "threadId": thread, "input": [{ "type": "text", "text": input }] });
         if let Some(effort) = &self.effort {
@@ -152,6 +140,8 @@ impl Threads {
                 // A name of another namespace is another's tool.
                 let named = if params["namespace"].is_null() { &params["tool"] } else { &Value::Null };
                 let want = lookups::wanted(named, &params["arguments"]);
+                // What it wrote before it looked is no answer.
+                self.said.clear();
                 return Step::Look(Call { want, back: Back::Rpc { id: record["id"].clone() } });
             }
             let error = json!({ "code": -32601, "message": "refused: this host answers its two look-ups alone" });
@@ -225,6 +215,9 @@ fn failed(error: &Value) -> String {
     if info.as_str().is_some_and(|kind| limited.contains(&kind)) {
         return "Codex's usage limit is reached".into();
     }
+    if info == "unauthorized" {
+        return SIGNED_OUT.into();
+    }
     let status = info.as_object().into_iter().flat_map(|kinds| kinds.values());
     match status.filter_map(|kind| kind["httpStatusCode"].as_u64()).next() {
         Some(401) => SIGNED_OUT.into(),
@@ -240,7 +233,7 @@ mod tests {
     use super::*;
 
     fn threads() -> Threads {
-        asked("gpt-6-luna", Some("low")).unwrap().1
+        asked("gpt-6-luna", Some("low")).1
     }
 
     fn opened(id: u64, thread: &str) -> String {
@@ -264,7 +257,7 @@ mod tests {
 
     #[test]
     fn asks_thread_is_isolated_with_its_two_look_ups_alone() {
-        let (argv, _, opening) = asked("gpt-6-luna", Some("low")).unwrap();
+        let (argv, _, opening) = asked("gpt-6-luna", Some("low"));
         assert_eq!((argv.program, argv.args), ("codex", vec!["app-server".to_string()]));
         let start: Value = serde_json::from_str(opening.last().unwrap()).unwrap();
         let params = &start["params"];
@@ -274,7 +267,6 @@ mod tests {
         let tools: Vec<&str> =
             params["dynamicTools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
         assert_eq!(tools, ["tasks", "brief"]);
-        assert!(asked("a b", None).is_none() && asked("gpt-6-luna", Some("x y")).is_none());
     }
 
     #[test]
@@ -307,6 +299,18 @@ mod tests {
             threads.heard(&said("turn/completed", "t2", done)),
             Step::Answered(Err("Codex gave no answer".into()))
         );
+    }
+
+    /// Words before a look-up, then an empty final message: no answer, not the words.
+    #[test]
+    fn what_it_wrote_before_a_look_up_is_not_its_answer() {
+        let mut threads = asking();
+        threads.heard(&said("item/completed", "t1", json!({ "item": { "type": "agentMessage", "text": "a guess" } })));
+        let call = json!({ "id": 9, "method": "item/tool/call",
+                           "params": { "tool": "tasks", "arguments": {}, "threadId": "t1" } });
+        assert!(matches!(threads.heard(&call.to_string()), Step::Look(_)));
+        let done = said("turn/completed", "t1", json!({ "turn": { "status": "completed" } }));
+        assert_eq!(threads.heard(&done), Step::Answered(Err("Codex gave no answer".into())));
     }
 
     #[test]
@@ -371,6 +375,7 @@ mod tests {
         }
         for (info, why) in [
             (json!("usageLimitExceeded"), "Codex's usage limit is reached"),
+            (json!("unauthorized"), SIGNED_OUT),
             (json!({ "httpConnectionFailed": { "httpStatusCode": 401 } }), SIGNED_OUT),
             (json!({ "httpConnectionFailed": { "httpStatusCode": 503 } }), "Codex's request failed (HTTP 503)"),
             (json!("other"), "Codex's turn failed"),

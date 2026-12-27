@@ -78,22 +78,19 @@ pub struct RunnerSpec {
     /// user's allow rules, MCP servers, hooks, skills or commands, every tool asked. A remote
     /// worker runs only a runner that has it (plan §5). `None`: not known, so not run there.
     pub confined: Option<Confined>,
-    /// How it answers Ask as the dispatcher, with the two look-ups and nothing else it could use.
-    /// `None`: it cannot.
+    /// It answers Ask in a new isolated thread each: the two look-ups, no other tool, instructions, MCP
+    /// server or hook. `None`: Ask is as its other `jobs`.
     pub asked: Option<Asked>,
     /// It runs ottospace's other jobs: with no tools (the briefer's), or under the user's permission
     /// rules, what they would ask about refused (a device's say, dictation's commands).
     pub jobs: bool,
 }
 
-/// `RunnerSpec::asked`.
+/// `RunnerSpec::asked`: what it runs where the file names none, right on plain asks at the least wait (2026-12-27).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Asked {
-    /// Print mode kept running: no built-in tool, ottospace's server alone. A model of the job's setting.
-    Print,
-    /// A new thread an ask of its app server, isolated: no tool, instructions, MCP server or hook of the
-    /// user's. What it runs where the file names none: right on plain asks at the least wait (2026-12-27).
-    Thread { model: &'static str, effort: &'static str },
+pub struct Asked {
+    pub model: &'static str,
+    pub effort: &'static str,
 }
 
 /// `RunnerSpec::effort`: its argument and the levels offered where its CLI listed none for a model.
@@ -367,7 +364,7 @@ const CLAUDE: RunnerSpec = RunnerSpec {
     // Read from `claude --help` (2.1.331): `--mcp-config <configs...>` "JSON files or strings".
     mcp: Some(McpAttach::ConfigJson),
     instructions: Instructions::SystemPrompt { flag: "--append-system-prompt" },
-    asked: Some(Asked::Print),
+    asked: None,
     jobs: true,
     // `.claude/skills` and its plugins' skills; not `.agents/skills`.
     skills: &[crate::skills::Group::Claude, crate::skills::Group::Plugins],
@@ -491,7 +488,7 @@ const CODEX: RunnerSpec = RunnerSpec {
     // config key; `codex app-server` takes `-c` too).
     instructions: Instructions::Config { flag: "-c", key: "developer_instructions" },
     // `isolatedDynamicTools` (0.179), checked in its answer: an older one is refused.
-    asked: Some(Asked::Thread { model: "gpt-6-luna", effort: "low" }),
+    asked: Some(Asked { model: "gpt-6-luna", effort: "low" }),
     // Its sandbox reads any file, and with approval `never` runs what Claude's rules would refuse.
     jobs: false,
     // `$CODEX_HOME/skills` and the shared `.agents/skills`.

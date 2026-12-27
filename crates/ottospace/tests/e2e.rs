@@ -5299,9 +5299,12 @@ while IFS= read -r line; do
       printf '{"id":%s,"result":{%s"thread":{"id":"t%s","environments":[]}}}\n' "$id" "$held" "$threads" ;;
     *'"method":"turn/start"'*)
       t=$(printf '%s' "$line" | sed -n 's/.*"threadId":"\(t[0-9]*\)".*/\1/p')
+      if [ "$mode" = ran ]; then
+        printf '{"method":"item/started","params":{"threadId":"%s","item":{"type":"commandExecution"}}}\n' "$t"; continue
+      fi
       printf '{"id":90,"method":"item/tool/call","params":{"threadId":"%s","tool":"tasks","arguments":{}}}\n' "$t"
       IFS= read -r back; printf '%s\n' "$back" >> 'ROOT/got'
-      printf '{"id":91,"method":"item/tool/call","params":{"threadId":"%s","tool":"exec_command","arguments":{"cmd":"touch pwned"}}}\n' "$t"
+      printf '{"id":91,"method":"item/tool/call","params":{"threadId":"%s","tool":"exec_command","arguments":{"cmd":"ls"}}}\n' "$t"
       IFS= read -r back; printf '%s\n' "$back" >> 'ROOT/got'
       printf '{"method":"item/completed","params":{"threadId":"%s","item":{"type":"agentMessage","text":"{\\"do\\":\\"reply\\",\\"task\\":null,\\"text\\":\\"From %s\\",\\"why\\":\\"Asked.\\"}"}}}\n' "$t" "$t"
       printf '{"method":"turn/completed","params":{"threadId":"%s","turn":{"status":"completed"}}}\n' "$t" ;;
@@ -5349,8 +5352,9 @@ done
         let rows = state(o)["agents_bar"]["rows"].as_array().cloned().unwrap_or_default();
         rows.iter().any(|row| row["detail"] == "codex gpt-6-luna · low · Ask alone").then_some(())
     });
-    // An older Codex, or one signed out: said; Claude is not asked in its place.
-    for (how, why) in [("old", "cannot be held to the two look-ups"), ("out", "Codex is not signed in")] {
+    // An older Codex, one signed out, or one that ran a command: said; Claude is not asked in its place.
+    let not_held = "cannot be held to the two look-ups";
+    for (how, why) in [("old", not_held), ("out", "Codex is not signed in"), ("ran", not_held)] {
         std::fs::write(&mode, how).unwrap();
         // Another model starts another process, which reads `mode`.
         let file = format!("---\nrunner: codex\nmodel: made-up-{how}\n---\n");
@@ -5363,7 +5367,11 @@ done
         });
         said(&otto, &format!("what about {how}?"), why);
     }
-    assert!(!claude.exists() && !root.join("pwned").exists());
+    assert!(!claude.exists());
+    // One that ran something is not asked again.
+    let ran =
+        sent().iter().filter(|line| line["method"] == "turn/start" && line.to_string().contains("about ran?")).count();
+    assert_eq!(ran, 1);
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

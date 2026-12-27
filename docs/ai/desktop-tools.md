@@ -320,13 +320,13 @@ come first.
    **On Codex.** A `dispatcher.md` with `runner: codex` answers Ask (`agents::asker`, `thread.rs`): one
    `codex app-server` kept warm, a new ephemeral thread an ask, opened ahead, so no ask hears an earlier one.
    Held three times: `isolatedDynamicTools` and no environment as the thread starts, refused unless its answer
-   says so; every request but the two look-ups refused here; an item of any other kind ends the ask. Checked
+   says so; every request but the two look-ups refused here; an item of any other kind ends the ask, not tried again. Checked
    2026-12-27 with codex-cli 0.179.0-alpha.3 against a stand-in API, in a home whose config was full access
    with an `AGENTS.md`, a skill, hooks, an MCP server and a `notify` program: none was read or run, and 15
    calls the stand-in made up (shell, patch, files, web, MCP, agents) were refused. The mode is experimental.
-   Real asks over made-up tasks, once each, median (range): `claude-haiku-5-5` 6 of 6 plain in 1.18 s (0.90 to
-   1.27), 6 of 8 that need a look-up; `gpt-6-luna` at `low` 6 of 6 in 1.91 s (1.22 to 2.16), 5 of 8. The
-   misses looked nothing up and said they could not tell.
+   The config's model provider still counts: it is how the user signs in, and where the words go.
+   Real asks over made-up tasks, once each, median (range): `gpt-6-luna` at `low` 6 of 6 plain in 1.91 s
+   (1.22 to 2.16), 5 of 8 that need a look-up; `claude-haiku-5-5` 6 of 8. The misses looked nothing up.
 
    **What is shown is what is sent.** `remote_say_check` writes a message's text, and a new task's title and
    text, as they are drawn (`transcript::clean`: no escape or control character, hidden and reordering

@@ -388,7 +388,7 @@ pub(crate) fn dispatcher(saved: &[Saved], legacy: &str) -> Result<OneShot, Strin
 pub(crate) fn asker(saved: &[Saved], legacy: &str) -> Result<OneShot, String> {
     let file = find(DISPATCHER, saved);
     match file.and_then(|file| Some((file, file.runner?, file.runner?.spec().asked?))) {
-        Some((file, runner, Asked::Thread { model, effort })) => Ok(OneShot {
+        Some((file, runner, Asked { model, effort })) => Ok(OneShot {
             runner,
             model: file.model.clone().unwrap_or_else(|| model.to_string()),
             effort: Some(file.effort.clone().unwrap_or_else(|| effort.to_string())),

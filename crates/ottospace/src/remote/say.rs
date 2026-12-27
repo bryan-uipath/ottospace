@@ -14,10 +14,11 @@
 //! words find it warm. An ask never waits behind a device's say: busy, it starts a router of its
 //! own. That one is started with the dispatcher's two look-ups (`ottospace_agents::lookups`), answered by
 //! the model on the main thread as they come; a device's, and a router started for one ask, have none.
-//! On a runner that asks by threads (Codex, `ottospace_agents::thread`) it has a new one an ask, and one
-//! it fails goes to a second process of the same kind: never to another runner.
 //! Its key differs from any device's, so one never hears the other's context: a turn from the
 //! other side starts it again.
+//!
+//! On a runner that asks by threads (`RunnerSpec::asked`, `ottospace_agents::thread`) each ask has a new
+//! one; one it fails may go to a second process of the same kind, never to another runner.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
@@ -37,7 +38,6 @@ use crate::Workspace;
 use crate::child::Lined;
 use crate::dictate_card::{Fresh, Job, answer, dispatcher_answer, in_folder, one_shot_answer, stand_in_answer};
 use ottospace_core::agents::OneShot;
-use ottospace_core::runner::Asked;
 
 /// A router runs: another `say` is refused at once, never queued.
 static ROUTING: AtomicBool = AtomicBool::new(false);
@@ -77,7 +77,7 @@ fn timed_out(why: &str) -> bool {
 /// The kept router: its process (a group of its own), and what it was started for.
 struct Kept {
     router: Lined,
-    /// Its asks, where they are threads of their own (`Asked::Thread`); else print mode's lines.
+    /// Its asks, where they are threads of their own (`RunnerSpec::asked`); else print mode's lines.
     threads: Option<Threads>,
     unwanted: u64,
     /// The model, the grants and the token it was started under: another, and its context
@@ -96,17 +96,16 @@ struct Kept {
 static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
 
 impl Kept {
-    /// Run by the dispatcher `by` (`Model::dispatcher`), as a say's router started for it is.
+    /// Run by the dispatcher `by` (`Model::dispatcher`, Ask's `ask_dispatcher`), as a say's router started for it is.
     fn start(key: &str, by: &OneShot) -> Result<Kept, String> {
         let unwanted = UNWANTED.load(SeqCst);
         let (asks, bare) = (key.ends_with(ASK), !BARE_FAILED.load(SeqCst));
-        const NO_MODEL: &str = "the dispatcher's model is no model";
         let (argv, threads, opening) = if threaded(by) {
-            let (argv, threads, opening) = thread::asked(&by.model, by.effort.as_deref()).ok_or(NO_MODEL)?;
+            let (argv, threads, opening) = thread::asked(&by.model, by.effort.as_deref());
             (argv, Some(threads), opening)
         } else {
             let start = if asks { ottospace_agents::say::asked } else { ottospace_agents::say::kept };
-            (start(&by.model, bare).ok_or(NO_MODEL)?, None, Vec::new())
+            (start(&by.model, bare).ok_or("the dispatcher's model is no model")?, None, Vec::new())
         };
         let (command, folder) = if std::env::var_os("OTTOSPACE_E2E").is_some() {
             let stand_in = std::env::var("OTTOSPACE_SAY_WARM").map_err(|_| "no kept router in a test run")?;
@@ -189,7 +188,7 @@ impl Kept {
 
 /// `by` answers each ask in a thread of its own.
 fn threaded(by: &OneShot) -> bool {
-    matches!(by.runner.spec().asked, Some(Asked::Thread { .. }))
+    by.runner.spec().asked.is_some()
 }
 
 /// Answers one look-up of a kept router's (`Want` none: refused).
@@ -227,6 +226,7 @@ fn look_up(
 
 /// How long an ask waits for the kept router: a start under way (`warm`) takes less, a say more.
 const BUSY: Duration = Duration::from_millis(500);
+const IS_BUSY: &str = "the kept router is busy";
 
 /// The end of Ask's key for the kept router: the user's, never a device's (its grants and token are in its).
 const ASK: &str = " ask";
@@ -253,7 +253,7 @@ fn route_kept(
             Ok(kept) => break kept,
             Err(std::sync::TryLockError::Poisoned(poisoned)) => break poisoned.into_inner(),
             Err(_) if Instant::now() < waits => std::thread::sleep(Duration::from_millis(10)),
-            Err(_) => return Err("the kept router is busy".into()),
+            Err(_) => return Err(IS_BUSY.into()),
         }
     };
     // Its time gone while it waited: nothing started for an answer nobody waits for.
@@ -399,13 +399,26 @@ impl Workspace {
                     Ok((answer, earlier)) => (Ok(answer), "kept", earlier),
                     // Its whole time gone: no time for another.
                     Err(why) if timed_out(&why) => (Err(why), "kept", 0),
-                    Err(_) => {
+                    // Codex left its two look-ups, or made some (a second would have its own eight): the ask's end.
+                    Err(why)
+                        if why == thread::NOT_HELD || !looks.list.is_empty() && by.as_ref().is_ok_and(threaded) =>
+                    {
+                        (Err(why), "kept", 0)
+                    }
+                    Err(first) => {
                         // The one that answers saw none of them.
                         looks = Looks::default();
                         let answer = match by {
                             // The same runner again, its look-ups too: never another's one-shot.
                             Ok(by) if threaded(&by) => Kept::start(&warm, &by).and_then(|mut router| {
-                                router.ask(&input, until, &mut |want| look_up(&mut looks, started, &asks, want, until))
+                                let look = &mut |want| look_up(&mut looks, started, &asks, want, until);
+                                // Out of time: why the first failed says more.
+                                router.ask(&input, until, look).map_err(|why| {
+                                    match timed_out(&why) && first != IS_BUSY {
+                                        true => first,
+                                        false => why,
+                                    }
+                                })
                             }),
                             by => route_ask(&input, by),
                         };
