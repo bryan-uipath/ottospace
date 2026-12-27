@@ -36,6 +36,7 @@ anything, `ask`: dictation into Ask, `Target::Ask`) is heard in ottospace's own 
 | ⇧ held as it starts | As said: no translation (§4) |
 | Esc | Stop, insert nothing |
 | Another key while held | Cancels, nothing kept, and the key goes on as it was pressed: ⌥B in a terminal (Meta) or ⌥E for an accent work as before. The mic opens as the key goes down, so its dot may flash; nothing heard is kept |
+| ⌥ click in a file while held | Cancels too: it adds a cursor |
 
 A setting, `dictate_key` (`"right_option"`, `"off"`), for keyboards without one in reach. Each box
 also has a mic button that does the same by mouse. Rejected: 🌐 fn (macOS claims it for emoji,
@@ -44,7 +45,7 @@ input source and its own Dictation); ⌘⌃D (a chord cannot be held, so toggle 
 ## 2. What it looks like
 
 - **Target**: fixed when the key goes down, where the keyboard is then: the new-task box, a task's
-  reply, or a terminal pane. Focus moving later does not move it.
+  reply, a terminal pane, or a file's editor (also ⌃G's, on a message). Focus moving later does not move it.
 - **The target's ring** in `theme::RECORDING` while the mic is open.
 - **The live strip** in the box's bottom row, where its buttons were: a dot, `Listening`, the time,
   a level meter (five bars: what says it hears you), the words, esc and ✓.
@@ -57,6 +58,9 @@ input source and its own Dictation); ⌘⌃D (a chord cannot be held, so toggle 
 - **Nothing heard is said**: words kept with none heard show a notice, never silence.
 - **The target closing ends it**, keeping nothing: the box closed (a new box is a new target),
   the conversation shown changed, the pane closed.
+- **In an editor** the words go in at the caret when kept, as ⌘V puts them there (a selection
+  replaced, one undo step); in vim's Normal mode after the caret's character, as `a`. The chip
+  floats over the pane's foot, in place of the mode's pill.
 - **The status bar**: `● Listening · terminal 2`, so it shows when the chip is out of sight.
 - No menu bar item of our own: macOS's orange microphone dot is there, and dictation lasts
   seconds.
@@ -190,7 +194,7 @@ Effect::MicClose { id }
 Effect::Insert { target, text }                    // a bracketed paste into a terminal
 Effect::Translate { id, words, cwd, shell }
 
-enum Target { Compose, Reply(Subject), Terminal(PaneId) }
+enum Target { Compose, Reply(Subject), Terminal(PaneId), Editor(PaneId) }
 ```
 
 - One at a time; a key while one is closing does nothing.

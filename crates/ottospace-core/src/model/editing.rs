@@ -274,6 +274,39 @@ impl Model {
         }
     }
 
+    /// Dictated `words` at each of viewer `id`'s cursors, as ⌘V puts them there, a space before
+    /// them unless one is there. In vim's Normal after the caret's character, as `a`.
+    pub(super) fn viewer_dictated(&mut self, id: PaneId, words: &str, effects: &mut Vec<Effect>) {
+        if words.trim().is_empty() {
+            return;
+        }
+        let commands = self.viewer_mode(id).is_some_and(|mode| !mode.types());
+        if self.viewer_mode(id) == Some(Mode::Normal) {
+            let heads = self.cursor_heads(id);
+            let Some((view, doc)) = self.view_doc(id) else { return };
+            // All before any types: one's words then move the next. Undo goes back to where they were.
+            view.cursors.before = heads;
+            for caret in view.cursors.others.iter_mut().map(|cursor| &mut cursor.caret).chain(&mut view.caret) {
+                *caret = Caret::at(crate::vim_edit::appends_at(&doc.buffer, caret.head));
+            }
+        }
+        self.at_each(id, effects, |m, _, effects| {
+            let Some((at, doc)) = m.viewer_selection(id).zip(m.doc(id)) else { return };
+            let before = doc.buffer.text()[..at.start].chars().last();
+            let text = crate::dictation::joined(before, words, "");
+            m.viewer_input_one(id, Input::Paste { text }, 0, effects);
+            // Onto the last character said, as Esc after `a`: the next words go on from it.
+            if commands
+                && let Some((view, doc)) = m.view_doc(id)
+                && let Some(caret) = view.caret.as_mut()
+            {
+                let left = crate::vim_edit::Motion::Left;
+                *caret = Caret::at(crate::vim_edit::moved(&doc.buffer, caret.head, None, left, None).0);
+            }
+        });
+        self.editor_typed(effects);
+    }
+
     /// `input` at viewer `id`'s main cursor.
     pub(super) fn viewer_input_one(&mut self, id: PaneId, input: Input, at: u64, effects: &mut Vec<Effect>) {
         let Some((caret, doc)) = self.viewers.get(&id).and_then(|v| v.caret.clone()).zip(self.doc(id)) else {

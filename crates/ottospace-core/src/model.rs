@@ -10222,6 +10222,10 @@ impl Model {
                 && matches!(action, Action::Thread { act: threads::ThreadAct::To(_) | threads::ThreadAct::Tall, .. }));
         // Or it is typed in the editor.
         let own_mark = own_mark || (self.editor_keys() && action.edits_comment());
+        // Right ⌥ leaves what is typed; the mic's button too, in the editor: it takes the words.
+        let own_mark = own_mark
+            || (renaming && matches!(action, Action::DictateKey { .. } | Action::DictateCancel))
+            || (self.editor_keys() && matches!(action, Action::DictateToggle { .. }));
         if user && !own_mark {
             self.design_untype();
             self.mark_input = None;
@@ -12702,6 +12706,12 @@ impl Model {
             Action::ViewerConflict { pane, choice } => self.viewer_conflict(pane, choice, effects),
             Action::ViewerComment { pane, line } => self.viewer_comment(pane, line, effects),
             Action::ViewerPoint { pane, line, column, pointer } => {
+                // Right ⌥ was held for this click: a chord, no dictation.
+                let held =
+                    self.dictation.as_ref().is_some_and(|on| matches!(on.press, crate::dictation::Press::Held { .. }));
+                if held && pointer == crate::caret::Pointer::Another {
+                    self.dictate_stop(false, effects);
+                }
                 self.viewer_point(pane, line, column, pointer, effects)
             }
             Action::ViewerRead { pane, path, read } => {

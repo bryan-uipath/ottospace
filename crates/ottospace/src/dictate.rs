@@ -42,7 +42,7 @@ pub(crate) enum Sound {
     Closing(Closing),
 }
 
-/// Where dictation is drawn: a box, or a terminal pane.
+/// Where dictation is drawn: a box, or a terminal's or editor's pane.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Spot {
     Compose,
@@ -54,7 +54,7 @@ impl Spot {
     fn holds(self, target: &Target) -> bool {
         match (self, target) {
             (Spot::Compose, Target::Compose) | (Spot::Reply, Target::Reply(_)) => true,
-            (Spot::Pane(pane), Target::Terminal(into)) => pane == *into,
+            (Spot::Pane(pane), Target::Terminal(into) | Target::Editor(into)) => pane == *into,
             _ => false,
         }
     }
@@ -591,8 +591,8 @@ impl Workspace {
         )
     }
 
-    /// The chip floating over a terminal pane's foot while dictating into it: the strip, the
-    /// words never in the pty until kept (what a shell is sent cannot be taken back).
+    /// The chip floating over a terminal's or editor's foot while dictating into it: the strip, the
+    /// words in neither until kept (what a shell is sent cannot be taken back).
     pub(crate) fn dictate_chip(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let strip = self.dictate_strip(Spot::Pane(pane), cx)?;
         let chip = div().id("dictate-chip").absolute().left_3().right_3().bottom_3().h(px(36.)).flex().rounded_md();
@@ -612,6 +612,7 @@ impl Workspace {
             Target::Compose => "new task",
             Target::Reply(_) => "reply",
             Target::Terminal(_) => "terminal",
+            Target::Editor(_) => "editor",
             Target::Ask => "Ask",
         };
         Some(format!("● {} · {into}", on.press.says(self.dictate_opening(on))))

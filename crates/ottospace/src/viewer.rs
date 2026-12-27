@@ -2625,7 +2625,11 @@ impl Workspace {
         let motion = view.map(|view| self.motion_canvas(id, view));
         let front = self.front_bar(id, cx);
         let mode = self.vim_foot(id, foot.is_some());
-        pane.children(ime).child(body).children(motion).children(front).children(mode).children(foot).into_any_element()
+        // Dictating into it: the chip over its foot, in place of what is there.
+        let chip = self.dictate_chip(id, cx);
+        let (mode, foot) = if chip.is_some() { (None, None) } else { (mode, foot) };
+        let pane = pane.children(ime).child(body).children(motion).children(front).children(mode).children(foot);
+        pane.children(self.dictate_ring(crate::dictate::Spot::Pane(id))).children(chip).into_any_element()
     }
 
     /// Over viewer `id`'s rows, after them: its caret where it is drawn and its trail, clipped to
