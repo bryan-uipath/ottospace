@@ -36,6 +36,7 @@ anything, `ask`: dictation into Ask, `Target::Ask`) is heard in ottospace's own 
 | ⇧ held as it starts | As said: no translation (§4) |
 | Esc | Stop, insert nothing |
 | Another key while held | Cancels, nothing kept, and the key goes on as it was pressed: ⌥B in a terminal (Meta) or ⌥E for an accent work as before. The mic opens as the key goes down, so its dot may flash; nothing heard is kept |
+| ⌥ click in a file while held | Cancels too: it adds a cursor |
 
 A setting, `dictate_key` (`"right_option"`, `"off"`), for keyboards without one in reach. Each box
 also has a mic button that does the same by mouse. Rejected: 🌐 fn (macOS claims it for emoji,

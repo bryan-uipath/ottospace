@@ -20,14 +20,18 @@ impl Model {
                 .map(|chat| Target::Reply(chat.subject.clone())),
             Some(_) => None,
             None => {
-                // The week's focus editor over a file has the keys.
-                let editor = || self.keyboard_editor().filter(|_| self.focus_edit.is_none());
+                // Never a file under a dialog, a menu or Quick Look: they have the keys.
+                let bare = |id| match id {
+                    DRAFT => self.profile_rules.is_none() && self.quick_look.is_none(),
+                    _ => self.keys_to_pane(),
+                };
+                let editor = || self.keyboard_editor().filter(|id| bare(*id));
                 self.keyboard_terminal().map(Target::Terminal).or_else(|| editor().map(Target::Editor))
             }
         }
     }
 
-    /// Whether `target` can still take the words: its box open, its terminal pane there and on
+    /// Whether `target` can still take the words: its box open, its terminal or editor there and on
     /// show (another tab chosen ends it, as another conversation shown ends a reply's).
     pub(super) fn dictate_open(&self, target: &Target) -> bool {
         match target {
@@ -36,7 +40,7 @@ impl Model {
                 shown && self.pane(*pane).is_some_and(|pane| pane.kind == super::Kind::Terminal)
             }
             Target::Editor(pane) => {
-                let shown = if *pane == DRAFT { self.editor_drawn() } else { self.shown_panes().contains(pane) };
+                let shown = if *pane == DRAFT { self.editor_drawn() } else { self.drawn_panes().contains(pane) };
                 shown && self.viewer(*pane).is_some_and(|view| view.caret.is_some())
             }
             Target::Ask => self.ask_bar.is_some(),
@@ -298,6 +302,7 @@ impl Model {
 mod tests {
     use super::super::chat::tests::two_live;
     use super::*;
+    use crate::caret::Pointer;
     use crate::dictation::Ended;
     use crate::model::Kind;
     use crate::model::Origin;
@@ -670,6 +675,16 @@ mod tests {
         press(&mut m, &["escape", "0", "v", "e"]);
         said(&mut m, "tell");
         assert_eq!(text(&m, pane), "tell the owner today\n");
+        // Again, mid-line: after what was said last, as `a` would go on.
+        let (mut m, pane) = editing("ask end\n", true);
+        press(&mut m, &["e"]);
+        said(&mut m, "the");
+        said(&mut m, "owner");
+        assert_eq!(text(&m, pane), "ask the owner end\n");
+        press(&mut m, &["0", "v", "e"]);
+        said(&mut m, "tell");
+        said(&mut m, "me");
+        assert_eq!(text(&m, pane), "tell me the owner end\n");
         // An empty file, as a new idea is.
         let (mut m, pane) = editing("", true);
         said(&mut m, "first words");
@@ -685,6 +700,72 @@ mod tests {
         assert_eq!(m.dictation.as_ref().map(|on| on.keep), Some(false));
         system(&mut m, closed());
         assert!(m.dictation.is_none());
+    }
+
+    #[test]
+    fn each_cursor_takes_the_words_where_it_was() {
+        let another = |m: &mut Model, pane, column| {
+            m.update(Action::ViewerPoint { pane, line: 0, column, pointer: Pointer::Another });
+        };
+        // Side by side, in Normal: the first's words move the second.
+        let (mut m, pane) = editing("ab\n", true);
+        another(&mut m, pane, 1);
+        said(&mut m, "yes");
+        assert_eq!(text(&m, pane), "a yesb yes\n");
+        press(&mut m, &["cmd-z"]);
+        assert_eq!(text(&m, pane), "ab\n");
+        assert_eq!(m.viewer(pane).map(|view| view.cursors.others.len()), Some(1), "both back");
+        // Right ⌥ held for that click is no dictation, nor is its release.
+        let (mut m, pane) = editing("ab\n", false);
+        m.update(key(true, 0));
+        another(&mut m, pane, 1);
+        assert_eq!(m.dictation.as_ref().map(|on| (on.press, on.keep)), Some((Press::Closing, false)));
+        m.update(key(false, 50));
+        system(&mut m, heard("noise", ""));
+        system(&mut m, closed());
+        assert!(m.dictation.is_none() && text(&m, pane) == "ab\n");
+    }
+
+    #[test]
+    fn a_file_out_of_sight_or_under_a_dialog_takes_none() {
+        let (mut m, file) = editing("ask\n", false);
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
+        let page = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap();
+        m.update(Action::Focus { pane: file });
+        assert_eq!(m.dictate_target(), Some(Target::Editor(file)));
+        m.update(Action::ProfileRulesOpen { pane: page });
+        assert!(m.profile_rules.is_some());
+        assert_eq!(m.dictate_target(), None);
+        m.update(Action::ProfileRulesClose);
+        // Hands-free, then another pane alone in zen: the file and its chip are gone from view.
+        m.update(Action::DictateToggle { id: "d1".into(), at: 0 });
+        m.update(Action::Open { kind: Kind::Terminal, axis: crate::layout::Axis::Right, beside: None });
+        assert_eq!(m.dictation.as_ref().map(|on| on.keep), Some(true));
+        m.update(Action::Zen);
+        assert_eq!(m.dictation.as_ref().map(|on| on.keep), Some(false));
+    }
+
+    #[test]
+    fn a_comment_being_typed_stays_and_its_editor_takes_the_words() {
+        let (mut m, pane) = editing("ask\n", false);
+        m.update(Action::ViewerComment { pane, line: 0 });
+        m.update(Action::FieldEdit { edit: Edit::Insert("why".into()) });
+        // Its small field takes none, and keeps what is typed; nor does the file under it.
+        assert!(m.update(key(true, 0)).is_empty() && m.dictation.is_none());
+        m.update(key(false, 50));
+        assert_eq!(m.field().map(|(of, field)| (of, field.text())), Some(("comment", "why")));
+        let thread = m.typed_comment(pane).unwrap().id;
+        m.update(Action::Thread { pane, thread, act: crate::model::threads::ThreadAct::Tall });
+        assert!(m.edits_comment());
+        said(&mut m, "this one");
+        assert_eq!((text(&m, DRAFT), text(&m, pane)), ("why this one", "ask\n"));
+        // Hands-free too: ↵ keeps the words.
+        m.update(key(true, 0));
+        m.update(key(false, 50));
+        system(&mut m, heard("now", ""));
+        m.update(Action::DictateToggle { id: "d2".into(), at: 60 });
+        system(&mut m, closed());
+        assert_eq!(text(&m, DRAFT), "why this one now");
     }
 
     #[test]
