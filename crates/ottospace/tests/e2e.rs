@@ -39027,9 +39027,10 @@ echo $! > "$D/run"
     let desk = std::fs::read_to_string(vm.0.join("desks")).unwrap();
     let (door, to) = desk.trim().split_once(':').unwrap();
     assert_eq!(to, "127.0.0.1:6080");
-    let state = otto.drawn();
-    assert!(!state.to_string().contains("vnc.html"), "its address");
-    let pane = state["focused"].as_u64().unwrap();
+    let reply = otto.call(json!({"cmd": "state"}));
+    let said = format!("{reply}{}", otto.drawn());
+    assert!(!said.contains("vnc.html") && !said.contains("\"a-1\""), "neither its address nor its id: {said}");
+    let pane = reply["state"]["focused"].as_u64().unwrap();
     let read = otto.raw(&json!({"cmd": "capture", "pane": pane}).to_string());
     assert!(!read.to_string().contains("made up"), "{read}");
     otto.call(json!({"cmd": "close", "pane": pane}));
