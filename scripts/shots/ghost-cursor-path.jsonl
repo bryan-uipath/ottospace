@@ -1,4 +1,4 @@
-{"env":{"OTTOSPACE_E2E_WEB":"1","FAKE_SAY_PASS":"1","OTTOSPACE_FEATURES":"ghost_cursor"}}
+{"env":{"OTTOSPACE_E2E_WEB":"1","FAKE_SAY_PASS":"1"}}
 # The ghost cursor over a run of acts (--record): a read of the page, then one path from act to act, never back to the robot,
 # also when a click takes its own button away; then it waits, and fades.
 {"cmd":"task_new","line":"book the flight"}

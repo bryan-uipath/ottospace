@@ -305,8 +305,7 @@ impl Workspace {
     /// `Effect::TypeCommand`: into `pane` only while its shell is still in front (a program
     /// started meanwhile would take it as its input).
     pub(crate) fn dictate_type_command(&mut self, pane: PaneId, text: &str) {
-        let at_prompt =
-            self.terminals.get(&pane).is_some_and(|terminal| terminal.is_shell && terminal.front_pid().is_none());
+        let at_prompt = self.terminals.get(&pane).is_some_and(|terminal| terminal.at_shell());
         match at_prompt {
             true => self.dictate_paste(pane, text),
             false => self.error = Some("not typed: the shell is no longer at its prompt".into()),

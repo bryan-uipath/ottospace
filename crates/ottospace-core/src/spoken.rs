@@ -103,9 +103,10 @@ pub fn as_typed(words: &str) -> String {
         };
         if !word.is_empty() {
             put(&mut out, &word, false, glued, &mut variable);
-            let word = if variable { word.to_uppercase() } else { word };
-            out.truncate(out.len() - word.len());
-            out.push_str(&word);
+            if variable {
+                out.truncate(out.len() - word.len());
+                out.push_str(&word.to_uppercase());
+            }
             (glued, command_only) = (false, first);
         }
         i += 1;
@@ -114,6 +115,85 @@ pub fn as_typed(words: &str) -> String {
         out.push('"');
     }
     one_line(&out)
+}
+
+/// git's subcommands that only read, said bare or with a flag of `GIT_FLAGS`.
+const GIT: [&str; 5] = ["status", "log", "diff", "show", "branch"];
+const GIT_FLAGS: [&str; 6] = ["-s", "-v", "--oneline", "--stat", "--staged", "--cached"];
+/// Said after `ls` or `cd`, a request, not a folder's name: "cd back"; so is an adverb, "ls recursively".
+const REQUESTS: [&str; 24] = [
+    "back",
+    "up",
+    "home",
+    "down",
+    "out",
+    "in",
+    "into",
+    "inside",
+    "to",
+    "here",
+    "there",
+    "again",
+    "everything",
+    "all",
+    "it",
+    "this",
+    "that",
+    "them",
+    "files",
+    "folders",
+    "hidden",
+    "details",
+    "parent",
+    "root",
+];
+
+/// `words` when they are a plain command said as itself, as the recogniser hears one: "LS" and
+/// "L. S." are `ls`, "Get status." is `git status`, "LS dash LA" is `ls -la`. Typed with no card, so
+/// only these forms, all harmless run as they are: `ls` and `cd` with one name or path, `pwd`,
+/// `clear`, a git that reads. Else none: "list all files", "git diff dash dash output equals x".
+pub fn plain(words: &str) -> Option<String> {
+    let mut words = as_typed(words).split(' ').map(String::from).collect::<Vec<_>>();
+    // Letters spelled out at the start: "C D src", "P. W. D.".
+    let spelled = words.iter().take_while(|word| bare(word).chars().count() == 1).count();
+    if spelled > 1 {
+        let command = words.drain(..spelled).map(|letter| bare(&letter)).collect();
+        words.insert(0, command);
+    }
+    // Flags in lower case, as the rest: capitals are the recogniser's.
+    for word in words.iter_mut().filter(|word| word.starts_with('-')) {
+        *word = word.to_lowercase();
+    }
+    let (command, rest) = words.split_first()?;
+    let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+    let git = rest.first().map(|sub| sub.to_lowercase()).filter(|sub| GIT.contains(&sub.as_str()));
+    // Misheard, only where nothing else fits (Parakeet, of `say`'s voices).
+    let command = match command.to_lowercase().as_str() {
+        "ellis" | "else" | "els" | "l's" if rest.is_empty() => "ls".to_string(),
+        "get" | "jit" if git.is_some() => "git".to_string(),
+        command => command.to_string(),
+    };
+    // One name or path, of no character a shell expands but `~` and `*`.
+    let place = |word: &str| {
+        !word.starts_with('-')
+            && word.chars().all(|c| c.is_alphanumeric() || "_-./~*".contains(c))
+            && !REQUESTS.contains(&word.to_lowercase().as_str())
+            && !word.to_lowercase().ends_with("ly")
+    };
+    let ls_flag =
+        |word: &str| word.strip_prefix('-').is_some_and(|f| !f.is_empty() && f.chars().all(|c| "alhtr1".contains(c)));
+    let typed = |args: &[&str]| Some([&[command.as_str()], args].concat().join(" "));
+    match (command.as_str(), rest.as_slice()) {
+        ("pwd" | "clear" | "ls" | "cd", []) | ("cd", ["-"]) => typed(&rest),
+        ("ls" | "cd", [at]) if place(at) => typed(&rest),
+        ("ls", [flag]) if ls_flag(flag) => typed(&rest),
+        ("ls", [flag, at]) if ls_flag(flag) && place(at) => typed(&rest),
+        ("git", [_, flags @ ..]) if flags.iter().all(|flag| GIT_FLAGS.contains(flag)) => {
+            let sub = git?;
+            typed(&[&[sub.as_str()], flags].concat())
+        }
+        _ => None,
+    }
 }
 
 /// One line of printable characters: line breaks and control characters out, as dictated words
@@ -159,8 +239,79 @@ mod tests {
     }
 
     #[test]
+    fn a_plain_command_is_known_as_the_recogniser_hears_it_and_a_request_is_not() {
+        let cases = [
+            ("LS", "ls"),
+            ("Ls.", "ls"),
+            ("L. S.", "ls"),
+            ("L S", "ls"),
+            ("Ellis", "ls"),
+            ("L's.", "ls"),
+            ("Els.", "ls"),
+            ("Else.", "ls"),
+            ("C D", "cd"),
+            ("C D dot dot", "cd .."),
+            ("cd tilde slash code", "cd ~/code"),
+            ("cd src", "cd src"),
+            ("PWD.", "pwd"),
+            ("P. W. D.", "pwd"),
+            ("Clear.", "clear"),
+            ("ls dash la", "ls -la"),
+            ("Git status", "git status"),
+            ("Get Status.", "git status"),
+            ("JIT diff", "git diff"),
+            ("git log dash dash oneline", "git log --oneline"),
+            ("LS dash LA", "ls -la"),
+            ("ls dash la src", "ls -la src"),
+            ("ls star dot rs", "ls *.rs"),
+            ("cd dash", "cd -"),
+        ];
+        for (said, typed) in cases {
+            assert_eq!(plain(said).as_deref(), Some(typed), "{said}");
+        }
+        for request in [
+            "List all files",
+            "list all files.",
+            "cd into the source folder",
+            "ls all the files",
+            "clear the build folder",
+            "date of the last commit",
+            "get the status",
+            "git commit everything",
+            "git diff against main",
+            "Ellis called",
+            "history of this file",
+            "find big files",
+            "cd back",
+            "cd up",
+            "cd home",
+            "ls everything",
+            "ls recursively",
+            // Not harmless as typed, or not known to be: the card's.
+            "git diff dash dash output equals main dot rs",
+            "git fetch dash p",
+            "git push",
+            "git branch dash D main",
+            "git branch main",
+            "git stash",
+            "history dash c",
+            "tmux kill-server",
+            "ls greater than out",
+            "ls semicolon rm star",
+            "cd $(x)",
+            "pwd greater than out",
+            "a b",
+            "",
+        ] {
+            assert_eq!(plain(request), None, "{request}");
+        }
+    }
+
+    #[test]
     fn a_line_break_or_control_character_never_comes_out() {
         assert_eq!(one_line("rm -rf x\nrm -rf y\r\x1b[A\t"), "rm -rf x rm -rf y [A");
         assert_eq!(as_typed("ls\npwd"), "ls pwd");
+        // Upper case of another byte length: "ﬁﬁ" is 6 bytes, "FIFI" 4.
+        assert_eq!(as_typed("echo dollar ﬁﬁ"), "echo $FIFI");
     }
 }

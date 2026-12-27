@@ -2767,7 +2767,6 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
         "OTTOSPACE_SOCKET",
         &[
             ("OTTOSPACE_E2E", "1"),
-            ("OTTOSPACE_FEATURES", "ghost_cursor"),
             ("OTTOSPACE_HOST_ONLY", &canary.child.id().to_string()),
             ("OTTOSPACE_RETURN_KEY", "f19"),
             ("OTTOSPACE_HOME", &home_s),
