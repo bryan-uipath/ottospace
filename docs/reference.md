@@ -2019,7 +2019,6 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `native_editing` | Experimental | off | Native editing: Draw the New Task text field in the app while Chromium draws the surrounding controls |
 | `web_devtools` | Experimental | off | Web DevTools for agents: A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md) |
 | `workers` | Experimental | off | Remote workers: Other machines paired with this Mac run its tasks; a %name tag picks one. Machines pairs a worker by its code and shows it online; a task tagged for it runs there, its approvals answered here. Unfinished: no Run here yet (design: docs/ai/remote-workers/plan.md) |
-| `ghost_cursor` | Preview | on | Ghost cursor: A cursor in the task's colour glides to what an agent clicked, typed into, keyed, scrolled, pressed or set in a web or app pane, and marks it, tagged with the agent's icon, the task's number and what it is doing. It waits there for the next act and fades after 4 s. A replay: never your pointer or keyboard (design: docs/ai/ghost-cursor.md) |
 | `change_dots` | Experimental | off | Change dots in the city: In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it |
 | `warm_target` | Experimental | off | Warm Cargo target in new worktrees: A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md) |
 | `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent, or to a session, in any repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md) |
@@ -2751,7 +2750,9 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   `app_read` answers with the page's accessibility tree from the browser (and its address), or
   one subtree (`root`: a node's `ref`; `query`: part of a node's name), `app_look` with a picture of the page. At See and act a task acts on the page: `web_click` (left, or right for the page's own menu, never the browser's),
   `web_type` (never a password field), `web_key`, `web_scroll`, `web_go` (also MCP tools; the
-  agent's CLI asks you before each, as its permission mode says). With `web_devtools`, also at See and act,
+  agent's CLI asks you before each, as its permission mode says). A cursor in the task's colour glides
+  to each act on a web or app pane and marks it, tagged with the agent's icon, the task's number and what it is doing;
+  it fades after 4 s, and is never your pointer or keyboard ([design](ai/ghost-cursor.md)). With `web_devtools`, also at See and act,
   `web_console` reads the page's errors and warnings (addresses without their query), `web_network`
   lists the requests it made while a task held it (method, type, status, size, time; addresses
   without their query; never a header; what each sent, at most 8 KB, only under Develop, until the page goes elsewhere or the grant changes; the agent's CLI asks first), and at See

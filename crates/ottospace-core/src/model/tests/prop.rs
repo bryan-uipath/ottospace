@@ -4987,7 +4987,7 @@ fn check_page_uses(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
-/// An act shows only on a pane at See and act, with the flag on; its cursor, at any moment and
+/// An act shows only on a pane at See and act; its cursor, at any moment and
 /// either way of motion, is somewhere real, marks only once there, and asks for no frames under Reduce Motion.
 fn check_acts(m: &Model) -> Result<(), String> {
     let spots = crate::act::Spots {
@@ -4997,7 +4997,6 @@ fn check_acts(m: &Model) -> Result<(), String> {
     };
     for (pane, act) in &m.acts {
         let at = m.agent.panes.get(pane).map(|grant| grant.level);
-        ensure!(m.features.on(Feature::GhostCursor), "an act on pane {pane} with ghost_cursor off");
         ensure!(at == Some(Level::Act), "an act on pane {pane} at {at:?}");
         ensure!(act.kind.acts() || act.kind.whole(), "a {:?} replayed on pane {pane}", act.kind);
         ensure!(crate::act::aimable(act.target) == act.target, "pane {pane}'s act aims at {:?}", act.target);

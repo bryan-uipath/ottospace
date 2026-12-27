@@ -4,7 +4,6 @@ use super::{Action, Model};
 use crate::Rect;
 use crate::act::{self, Act, Place};
 use crate::agent_mode::{AppUse, Level};
-use crate::features::Feature;
 
 impl Model {
     /// The shell's news of an act; anyone else's is ignored. An act only on a pane at See and act.
@@ -46,7 +45,7 @@ impl Model {
         let seen = self.acts.get(&pane).is_none_or(|last| {
             last.task != task || last.kind.whole() || last.marked_until().is_none_or(|until| at >= until)
         });
-        if self.features.on(Feature::GhostCursor) && what.whole() && !told && seen && self.acts_on(pane) {
+        if what.whole() && !told && seen && self.acts_on(pane) {
             // The last act's number: the next one told is newer.
             let id = self.acts.get(&pane).map_or(0, |last| last.id);
             self.act_new(pane, (id, task), (what, false), (None, None), None, at);
@@ -147,11 +146,10 @@ impl Model {
         self.agent.panes.get(&pane).is_some_and(|grant| grant.level == Level::Act)
     }
 
-    /// After every step: an act lasts while its pane is at See and act and the flag is on.
+    /// After every step: an act lasts while its pane is at See and act.
     pub(super) fn settle_acts(&mut self) {
-        let on = self.features.on(Feature::GhostCursor);
         let acts = std::mem::take(&mut self.acts);
-        self.acts = acts.into_iter().filter(|(pane, _)| on && self.acts_on(*pane)).collect();
+        self.acts = acts.into_iter().filter(|(pane, _)| self.acts_on(*pane)).collect();
         let mut met = std::mem::take(&mut self.acts_met);
         met.retain(|(pane, _)| self.pane(*pane).is_some());
         self.acts_met = met;
@@ -163,7 +161,6 @@ mod tests {
     use crate::Rect;
     use crate::act::{Float, LINGER_MS, Mark, Place};
     use crate::agent_mode::{AppUse, Level};
-    use crate::features::Feature;
     use crate::model::{Action, Kind, Model, Origin};
 
     const ZERO: crate::act::Point = crate::act::Point { x: 0., y: 0. };
@@ -381,13 +378,6 @@ mod tests {
         assert!(m.acts.contains_key(&pane));
         // See only: its act goes.
         m.update(Action::AgentLevel { pane: Some(pane), level: Level::See });
-        assert!(m.acts.is_empty());
-        m.update(Action::AgentLevel { pane: Some(pane), level: Level::Act });
-        m.update(started(pane, 2).sent_by(Origin::System));
-        // The flag off: gone, and none comes.
-        m.update(Action::SetFeatures { features: m.features.clone().with(Feature::GhostCursor, false) });
-        assert!(m.acts.is_empty());
-        m.update(started(pane, 3).sent_by(Origin::System));
         assert!(m.acts.is_empty());
     }
 }
