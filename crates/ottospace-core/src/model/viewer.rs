@@ -29,7 +29,9 @@ impl Model {
 
     /// True if viewer `pane`'s file opens in an editor: not a picture by its name, read or not.
     pub fn viewer_editable(&self, pane: PaneId) -> bool {
-        matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::File { .. }))
+        // The rail's has no place in the layout to open one beside.
+        pane != super::rail_review::RAIL
+            && matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::File { .. }))
             && self.viewer(pane).is_none_or(|view| view.shows != Shows::Image && !view.is_brief())
     }
 
@@ -42,6 +44,10 @@ impl Model {
 
     /// The viewer whose keys move it: the focused one, while ottospace has the keyboard.
     pub fn keyboard_viewer(&self) -> Option<PaneId> {
+        // The rail's diff has a window of its own, whatever is open in ottospace's.
+        if self.rail_keys() && !self.rail_writing() {
+            return Some(super::rail_review::RAIL);
+        }
         // The editor on a message is one, of no pane.
         if self.editor_keys() {
             return Some(super::editor::DRAFT);
@@ -853,7 +859,10 @@ impl Model {
             if let Some(view) = self.viewers.get_mut(&pane) {
                 (view.select, view.delete, view.pending) = (None, false, vim::Keys::default());
             }
-            effects.push(Effect::DiffAgain { pane });
+            // The rail reads its own again: what it is to read says how.
+            if pane != super::rail_review::RAIL {
+                effects.push(Effect::DiffAgain { pane });
+            }
         }
     }
 
@@ -962,7 +971,8 @@ impl Model {
 
     /// ⌥Z is viewer `pane`'s: its lines are drawn as rows, not a message's (those always wrap).
     fn wrap_turns(&self, pane: PaneId, key: &str) -> bool {
-        key == "alt-z" && pane != super::editor::DRAFT && self.viewer(pane).is_some_and(Viewer::selectable)
+        let own = pane == super::editor::DRAFT || pane == super::rail_review::RAIL;
+        key == "alt-z" && !own && self.viewer(pane).is_some_and(Viewer::selectable)
     }
 
     /// A comment's field was typed in: on show again, had the view been scrolled off it.
@@ -1065,7 +1075,7 @@ impl Model {
         let Some(view) = self.viewers.get(&pane) else { return };
         let Some(half) = view.moved_near(at).map(|n| view.moved()[n].clone()) else { return };
         let to = (half.to, !half.away);
-        let Some(path) = half.file else {
+        let Some(path) = half.file.clone() else {
             let other = view.moved().iter().find(|other| (other.line, other.away) == to);
             if let Some(row) = other.map(|other| other.rows[0]) {
                 self.row_go(pane, row, effects);
@@ -1074,6 +1084,9 @@ impl Model {
         };
         if !viewer::sound(&path) {
             return;
+        }
+        if pane == super::rail_review::RAIL {
+            return self.rail_moved(&path, half.from, to);
         }
         // Of a review's list: as picked there, its cursor on the file.
         let list = self.review_shown(pane).map(|(list, _)| list);
@@ -1260,7 +1273,9 @@ impl Model {
             })
             .collect();
         let editing = self.editing.is_some();
-        let kept = |id: PaneId| (editing && id == super::editor::DRAFT) || files.iter().any(|(file, _)| *file == id);
+        let rail = self.side_rail.reading.pane.is_some();
+        let own = |id| editing && id == super::editor::DRAFT || rail && id == super::rail_review::RAIL;
+        let kept = |id: PaneId| own(id) || files.iter().any(|(file, _)| *file == id);
         self.viewers.retain(|id, _| kept(*id));
         for (id, path) in &files {
             if !self.viewers.contains_key(id) {

@@ -3596,8 +3596,7 @@ const MAKERS: &[Make] = &[
                     3 => Step::Folder { path },
                     4 => Step::Done { path, folder: g.rng.coin() },
                     7 => Step::DoneShown,
-                    5 => Step::Fold { at },
-                    _ => Step::Moved { at },
+                    _ => Step::Keys { on: g.rng.coin() },
                 })
             }
             22 => {
@@ -3610,6 +3609,7 @@ const MAKERS: &[Make] = &[
                     path: "/x".into(),
                     base: Default::default(),
                     seen: String::new(),
+                    spaceless: false,
                 });
                 Act::Read { of, read: g.rng.pick(&[R::NoChange, R::Binary, diff]) }
             }
@@ -6561,6 +6561,10 @@ fn check_viewers(m: &Model) -> Result<(), String> {
         m.editing.is_some() == m.viewers.contains_key(&editor::DRAFT),
         "{:?} edited, its view says otherwise",
         m.editing
+    );
+    ensure!(
+        m.pane(rail_review::RAIL).is_some() == m.viewers.contains_key(&rail_review::RAIL),
+        "the rail's diff and its view are two"
     );
     ensure!(!m.unsaved_texts().any(|(file, ..)| file.is_empty()), "a message kept as a file's text");
     for pane in &m.panes {
@@ -10459,11 +10463,6 @@ impl Run {
                     origin == Origin::User && apps.len() <= crate::model::side_rail::APPS && apps == m.side_rail_apps(),
                     "{origin:?}'s {action:?} wrote rail_apps"
                 ),
-                Effect::RailScroll { row } => ensure!(
-                    m.rail_diff().is_some_and(|(_, view)| *row < view.rows()),
-                    "{action:?} scrolled the rail's diff to {row}, past it"
-                ),
-                Effect::RailShift { .. } => ensure!(m.rail_diff().is_some(), "{action:?} moved no diff"),
                 Effect::SaveRailReading { .. } => ensure!(origin == Origin::User, "{origin:?} wrote rail_tree"),
                 Effect::Surge { .. } => ensure!(origin == Origin::User, "{origin:?} lit windows"),
                 Effect::SaveWindowLayout { .. } => ensure!(origin == Origin::User, "{origin:?} wrote window_layouts"),

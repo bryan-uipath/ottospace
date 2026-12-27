@@ -575,6 +575,8 @@ impl Model {
 
     pub(super) fn side_rail_refusal(&self, act: &Act, origin: Origin) -> Option<&'static str> {
         match act {
+            // The window system's word: its window has the keyboard, or no longer.
+            Act::Review(super::rail_review::Step::Keys { .. }) => (origin == Origin::Socket).then_some(USERS_ALONE),
             Act::Pointer { .. }
             | Act::Covered
             | Act::Seen { .. }
@@ -623,7 +625,7 @@ impl Model {
             }
             Act::Covered => self.side_rail_under(),
             Act::Review(step) => self.rail_step(step, effects),
-            Act::Read { of, read } => self.rail_read(of, read, effects),
+            Act::Read { of, read } => self.rail_read(of, read),
             Act::Linked { of, change, links } => self.rail_linked(&of, change, links),
             Act::Counted { path, lines } => self.rail_counted(path, lines),
             Act::Seen { look } => {

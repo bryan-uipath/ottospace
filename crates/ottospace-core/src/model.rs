@@ -6186,14 +6186,6 @@ pub enum Effect {
         over: crate::ax::Frame,
         windows: Vec<crate::ax::Frame>,
     },
-    /// The rail's diff at row `row`, as shown, from the top.
-    RailScroll {
-        row: u32,
-    },
-    /// The rail's diff moves by this many rows: some above folded or opened.
-    RailShift {
-        by: i64,
-    },
     /// Write how the rail's code backdrop shows a change (`rail_tree`, `rail_city`).
     SaveRailReading {
         tree: bool,
@@ -8523,7 +8515,7 @@ pub(crate) fn short_title(title: &str) -> String {
 
 impl Model {
     pub fn pane(&self, id: PaneId) -> Option<&Pane> {
-        self.panes.iter().find(|p| p.id == id)
+        self.panes.iter().chain(&self.side_rail.reading.pane).find(|p| p.id == id)
     }
 
     /// What the right drawer shows, and whether it has the keyboard.
@@ -10073,7 +10065,7 @@ impl Model {
         // After the overlays: an opened sidebar's list takes the keyboard, a viewer's count goes.
         self.settle_viewers(&mut effects);
         self.settle_folds(&mut effects);
-        self.settle_rail();
+        self.settle_rail(&mut effects);
         self.settle_explorers(&mut effects);
         self.settle_reviews();
         // After the lists: one closed this step ended its tour.
@@ -17679,7 +17671,8 @@ impl Model {
             Mode::Talk if self.talk_typing() => "talk",
             _ => return None,
         };
-        self.field_of(of).filter(|_| !self.keys).map(|field| (of, field))
+        // The key reference is over ottospace's window, not the rail's.
+        self.field_of(of).filter(|_| !self.keys || self.rail_writing()).map(|field| (of, field))
     }
 
     /// The line in the new-task box.
@@ -18817,7 +18810,8 @@ impl Model {
     /// Focusing any pane but the live one takes the keyboard back.
     pub(crate) fn focus(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
         // Only the user's step goes to a closing workspace: its Undo brings it back as it was.
-        if self.pane(id).is_none() || (!self.by_user && self.in_closing(id)) {
+        // The rail's diff is in no tab.
+        if id == rail_review::RAIL || self.pane(id).is_none() || (!self.by_user && self.in_closing(id)) {
             return;
         }
         self.show_tab_of(id, effects);
