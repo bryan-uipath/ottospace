@@ -38351,6 +38351,7 @@ fn apps_section_design_changes_an_app_in_its_pane_and_keeps_or_undoes_it() {
         v.oninput = say;
         b.onclick = () => { b.value = "Pressed"; say(); };
         await otto.ready();
+        await otto.store.set("loads", (await otto.store.get("loads") ?? 0) + 1);
         await say();
     </script>"##;
     std::fs::write(dir.join("index.html"), page).unwrap();
@@ -38459,6 +38460,9 @@ done
     });
     typed.set("");
     shows("the draft, what was typed gone with the page that hung", "Big");
+    // Opened, bigger, and the good one once over each that did not draw.
+    let text = std::fs::read_to_string(home.join("app-data/made-up-page/store.json")).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&text).unwrap()["loads"], 4);
 
     // The line's 💬, then a click on the button: the comment is about it, and the button is not pressed.
     press("comment");

@@ -592,9 +592,12 @@ impl Workspace {
                 }
                 Told::Built { heard: Err(said), .. } => DesignNews::Ended { said },
                 Told::Back(bytes) => {
+                    // A broken draft taken back is loaded over already: twice, what is typed there may be lost.
+                    let trying = self.applets.designs.loading.get(&pane).is_some_and(|loading| loading.tried.is_some());
+                    let there = shown.draft == bytes && !trying;
                     (shown.draft, shown.tried) = (bytes.clone(), bytes.clone());
                     // Before pressed meanwhile: the kept version stays.
-                    if !self.model.design.as_ref().is_some_and(|design| design.before) {
+                    if !there && !self.model.design.as_ref().is_some_and(|design| design.before) {
                         self.design_load(pane, bytes, false, false, window, cx);
                     }
                     continue;
