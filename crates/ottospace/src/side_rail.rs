@@ -101,16 +101,6 @@ fn apps_high(height: f32, apps: usize) -> f32 {
     (apps as f32 * STEP - GAP).min(height - APPS_TOP - rest).max(CELL)
 }
 
-/// `count` apps as drawn while the one at `from` is carried over place `to`: each its place in the list.
-fn carried_order(count: usize, carried: Option<(usize, usize)>) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..count).collect();
-    if let Some((from, to)) = carried {
-        let app = order.remove(from);
-        order.insert(to, app);
-    }
-    order
-}
-
 /// A pinned app under the pressed button: a click, or carried to another place once it has moved.
 struct Carry {
     app: String,
@@ -120,6 +110,8 @@ struct Carry {
     moved: bool,
     /// Let go: the next tick moves it.
     dropped: bool,
+    /// The last tick saw the button up, its release not heard yet.
+    up: bool,
 }
 
 impl Press {
@@ -357,6 +349,7 @@ impl Workspace {
             self.side_rail.surge = None;
             cx.notify();
         }
+        self.side_rail_carry_lost();
         self.side_rail_carry_scrolls(cx);
         if let Some(carry) = self.side_rail.carry.take_if(|carry| carry.dropped)
             && let Some((_, to)) = self.side_rail_carried(&carry)
@@ -417,6 +410,10 @@ impl Workspace {
             self.side_rail.pressed.extend(waited);
             self.side_rail.drawn.clear();
             cx.notify();
+        }
+        if came {
+            // The top ones first, wherever it was left.
+            self.side_rail.apps_scroll.set_offset(point(px(0.), px(0.)));
         }
         let other = !self.side_rail.apps.iter().map(|app| &app.app).eq(named);
         if came || out && other {
@@ -1203,8 +1200,23 @@ impl Workspace {
     fn side_rail_carried(&self, carry: &Carry) -> Option<(usize, usize)> {
         let apps = &self.side_rail.apps;
         let from = apps.iter().position(|pin| pin.app == carry.app).filter(|_| carry.moved)?;
-        let down = carry.y - f32::from(self.side_rail.apps_scroll.bounds().top()) + self.side_rail_scrolled();
-        Some((from, ((down / STEP).max(0.) as usize).min(apps.len() - 1)))
+        // Past the icons shown it is at the last of them: never at a place out of sight.
+        let room = self.side_rail.apps_scroll.bounds();
+        let (top, high) = (f32::from(room.top()), f32::from(room.size.height));
+        let down = (carry.y - top).clamp(0., (high - 1.).max(0.)) + self.side_rail_scrolled();
+        Some((from, ((down / STEP) as usize).min(apps.len() - 1)))
+    }
+
+    /// A carry whose release never comes (⌃ held, the rail gone in, no app left) ends: else the rail would
+    /// wait on it for good. A tick later than the button is seen up: its release may be on its way.
+    fn side_rail_carry_lost(&mut self) {
+        let shown = self.model.side_rail().is_some_and(|rail| rail.out) && !self.side_rail.apps.is_empty();
+        let up = !test_run() && !input::left_button_down();
+        self.side_rail.carry.take_if(|_| !shown);
+        if let Some(carry) = &mut self.side_rail.carry {
+            carry.dropped |= up && carry.up;
+            carry.up = up;
+        }
     }
 
     /// An app carried near an end of a longer list scrolls it.
@@ -1237,13 +1249,16 @@ impl Workspace {
         }
         let handle = self.side_rail.apps_scroll.clone();
         let carried = self.side_rail.carry.as_ref().and_then(|carry| self.side_rail_carried(carry));
-        let cells: Vec<AnyElement> = carried_order(count, carried)
-            .into_iter()
-            .map(|at| {
+        let mut cells: Vec<AnyElement> = (self.side_rail.apps.iter().enumerate())
+            .map(|(at, app)| {
                 let lit = carried.is_some_and(|(from, _)| from == at);
-                self.side_rail_app(at, &self.side_rail.apps[at], lit, cx).into_any_element()
+                self.side_rail_app(at, app, lit, cx).into_any_element()
             })
             .collect();
+        if let Some((from, to)) = carried {
+            let cell = cells.remove(from);
+            cells.insert(to, cell);
+        }
         let list = div().id("side-rail-apps").size_full().flex().flex_col().items_center().gap(px(GAP));
         let list = list.overflow_y_scroll().track_scroll(&handle).children(cells);
         // The words beside the rail are in another panel: a scroll moves them too.
@@ -1260,10 +1275,11 @@ impl Workspace {
             window.on_mouse_event(move |e: &gpui::MouseMoveEvent, phase, window, cx| {
                 if phase == gpui::DispatchPhase::Capture {
                     let _ = moves.update(cx, |this, _| {
-                        let held = e.pressed_button == Some(MouseButton::Left);
-                        // Let go where no release was seen.
-                        this.side_rail.carry.take_if(|carry| !held && !carry.dropped);
-                        if let Some(carry) = this.side_rail.carry.as_mut().filter(|carry| !carry.dropped) {
+                        // The user's alone, as the press: never a client's move or release.
+                        let user = this.input == Origin::User;
+                        if let Some(carry) = this.side_rail.carry.as_mut().filter(|carry| user && !carry.dropped) {
+                            // Let go where no release was seen.
+                            carry.dropped = e.pressed_button != Some(MouseButton::Left);
                             carry.y = f32::from(e.position.y);
                             carry.moved |= f64::from((carry.y - carry.from).abs()) >= DRAG;
                             window.refresh();
@@ -1274,7 +1290,8 @@ impl Workspace {
             window.on_mouse_event(move |e: &gpui::MouseUpEvent, phase, _, cx| {
                 if phase == gpui::DispatchPhase::Capture && e.button == MouseButton::Left {
                     let _ = ups.update(cx, |this, _| {
-                        if let Some(carry) = this.side_rail.carry.as_mut() {
+                        let user = this.input == Origin::User;
+                        if let Some(carry) = this.side_rail.carry.as_mut().filter(|_| user) {
                             (carry.y, carry.dropped) = (f32::from(e.position.y), true);
                             ottospace_mac::wake::post();
                         }
@@ -1330,7 +1347,7 @@ impl Workspace {
             cx.listener(move |this, e: &gpui::MouseDownEvent, _, _| {
                 // The user's alone, as a press.
                 let (app, y) = (named.clone(), f32::from(e.position.y));
-                let carry = Carry { app, from: y, y, moved: false, dropped: false };
+                let carry = Carry { app, from: y, y, moved: false, dropped: false, up: false };
                 this.side_rail.carry = (this.input == Origin::User).then_some(carry);
             }),
         )
@@ -1440,7 +1457,7 @@ mod tests {
 
     #[test]
     fn apps_take_the_room_the_buttons_leave_and_scroll_under_it() {
-        let middle = |press: Press, height, apps, scrolled| press.middle(height, apps, scrolled);
+        let middle = Press::middle;
         // Room for all: each right under the one before.
         assert_eq!(middle(Press::Grid, 1000., 4, 0.) - middle(Press::App(3), 1000., 4, 0.), STEP);
         assert_eq!(middle(Press::Grid, 1000., 0, 0.) - middle(Press::Code, 1000., 0, 0.), STEP);
@@ -1449,13 +1466,6 @@ mod tests {
         assert!(pin - new >= STEP, "{new} {pin}");
         let most = 40. * STEP - GAP - apps_high(600., 40);
         assert!(middle(Press::App(39), 600., 40, most) < middle(Press::Grid, 600., 40, most));
-    }
-
-    #[test]
-    fn a_carried_app_is_drawn_where_it_would_go() {
-        assert_eq!(carried_order(4, None), [0, 1, 2, 3]);
-        assert_eq!(carried_order(4, Some((3, 0))), [3, 0, 1, 2]);
-        assert_eq!(carried_order(4, Some((0, 2))), [1, 2, 0, 3]);
     }
 
     #[test]

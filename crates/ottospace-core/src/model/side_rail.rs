@@ -752,6 +752,8 @@ impl Model {
                 if to != from {
                     let app = apps.remove(from);
                     apps.insert(to, app);
+                    // Its icon may be elsewhere now.
+                    self.side_rail.menu = None;
                     effects.push(Effect::SaveRailApps { apps: apps.clone() });
                 }
             }
