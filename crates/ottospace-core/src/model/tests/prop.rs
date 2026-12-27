@@ -2286,6 +2286,20 @@ const MAKERS: &[Make] = &[
         code: g.rng.pick(&[Some("1A2B-3C4D".into()), Some("no code".into()), None]),
     },
     |g| Action::HostSignHelp { copy: g.rng.coin() },
+    |g| Action::HostVars {
+        host: g.m.hosts.vars.as_ref().filter(|_| g.rng.coin()).map(|v| v.host.clone()).unwrap_or_else(|| g.host_id()),
+        does: g.rng.pick(&[
+            crate::hosts::VarsDo::List,
+            crate::hosts::VarsDo::Paste,
+            crate::hosts::VarsDo::Import,
+            crate::hosts::VarsDo::Remove("TOKEN".into()),
+        ]),
+    },
+    |_| Action::HostVarsClose,
+    |g| Action::HostVarsSaid {
+        ask: g.m.hosts.var_asks,
+        result: g.rng.pick(&[None, Some(Ok(vec!["TOKEN".into()])), Some(Err("no".into()))]),
+    },
     |g| Action::HostDo { ask: g.m.hosts.asked.clone().unwrap_or_else(|| g.host_ask()) },
     |g| Action::HostDone { ask: g.host_ask(), result: if g.rng.coin() { Ok(()) } else { Err("no".into()) } },
     |g| Action::HostStepped { host: g.host_id(), step: g.host_step() },
@@ -8981,6 +8995,14 @@ impl Run {
                     let opened = effects.contains(&Effect::Opened(*pane));
                     let asked = user && matches!(action, Action::HostSignIn { .. });
                     ensure!(asked && opened && m.host_worker(host).is_some(), "{origin:?}'s {action:?} signed in")
+                }
+                Effect::HostVars { host, ask, .. } => {
+                    let asked = user && matches!(action, Action::HostVars { .. } | Action::RowMenuChoose { .. });
+                    let open = m.hosts.vars.as_ref().is_some_and(|v| v.host == *host && v.ask == *ask && v.busy);
+                    ensure!(
+                        asked && open && m.host_worker(host).is_some(),
+                        "{origin:?}'s {action:?} asked its variables"
+                    )
                 }
                 Effect::HostClone { host, .. } => {
                     // The user's choice, or the next they queued once one ended.
