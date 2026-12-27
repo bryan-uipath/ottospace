@@ -221,6 +221,8 @@ pub enum Step<'a> {
 pub struct Dispatch {
     pub(crate) task: TaskId,
     pub(crate) words: String,
+    /// `words` with those they replied to (`Context::whole`).
+    pub(crate) whole: String,
     /// Still waiting for the dispatcher: its answer lands here (`AskBarRouted`).
     pub(crate) asked: Option<Asked>,
     pub(crate) since: u64,
@@ -249,6 +251,7 @@ impl Dispatch {
     fn new(task: TaskId, words: String, id: u64, since: u64) -> Self {
         Dispatch {
             task,
+            whole: words.clone(),
             words,
             asked: None,
             since,
@@ -453,6 +456,15 @@ impl Model {
     }
 
     pub(super) fn ask_bar_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
+        // A card's next step under a resting pointer: the shell says no hover again.
+        let over = self.ask_pointed() && !matches!(action, Action::AskBarHover { .. } | Action::AskBarOpen);
+        self.ask_bar_acts(action, effects);
+        if let Some(bar) = self.ask_bar.as_mut().filter(|_| over) {
+            bar.over = true;
+        }
+    }
+
+    fn ask_bar_acts(&mut self, action: Action, effects: &mut Vec<Effect>) {
         match action {
             Action::AskBarOpen => {
                 self.ask_bar = Some(AskBar::default());
@@ -689,7 +701,7 @@ impl Model {
 
     /// `card_stays`, of a proposal kept in a task.
     fn kept_stays(&self, d: &Dispatch) -> bool {
-        d.proposal.as_ref().is_some_and(|p| self.stays_too(p, &d.words, d.offered))
+        d.proposal.as_ref().is_some_and(|p| self.stays_too(p, &d.whole, d.offered))
     }
 
     /// The tasks the card's question may mean, still open, each with its name.
@@ -704,24 +716,33 @@ impl Model {
         self.ask_bar_asks += 1;
         let (id, since) = (self.ask_bar_asks, self.now);
         effects.push(Effect::AskDispatch { id, words: words.clone(), context: context.clone() });
-        self.ask_bar =
-            Some(AskBar { asked: Some(Asked { id, words, context, since, voice, here: None }), ..AskBar::default() });
+        // Said by voice, it comes here with no action of the card's own: its pointer kept too.
+        let over = self.ask_pointed();
+        let asked = Some(Asked { id, words, context, since, voice, here: None });
+        self.ask_bar = Some(AskBar { asked, over, ..AskBar::default() });
     }
 
     /// Say anything starts: over the dispatcher's answer it is a reply to it; else it is anew, and
     /// what the card held or waited for goes on in a task.
     pub(super) fn ask_bar_listen(&mut self, effects: &mut Vec<Effect>) {
+        let over = self.ask_pointed();
         let back = self.ask_bar.take_if(|bar| bar.answers()).map(Box::new);
         // A proposal unanswered waits in Needs you, as one timed out.
         self.ask_bar_keep(effects);
         // An ask still waiting goes on in a task of its own.
         self.ask_bar_park(effects);
-        self.ask_bar = Some(AskBar { back, ..AskBar::default() });
+        self.ask_bar = Some(AskBar { back, over, ..AskBar::default() });
     }
 
     /// Say anything ended with nothing to ask: back to the answer it was a reply to, else closed.
     pub(super) fn ask_bar_unsaid(&mut self) {
-        self.ask_bar = self.ask_bar.take().and_then(|bar| bar.back).map(|back| *back);
+        let over = self.ask_pointed();
+        self.ask_bar = self.ask_bar.take().and_then(|bar| bar.back).map(|back| AskBar { over, ..*back });
+    }
+
+    /// The pointer is over the card, as last said (`AskBarHover`).
+    pub fn ask_pointed(&self) -> bool {
+        self.ask_bar.as_ref().is_some_and(|bar| bar.over)
     }
 
     /// Each tick: a proposal's time to arm starts (`ARM_MS`); a card whose time is up (`life_ms`)
@@ -1068,7 +1089,8 @@ impl Model {
         self.tasks.mark_dispatched(task);
         effects.push(Effect::Told { text: format!("Still asking: the answer goes to its task, “{title}”") });
         let (words, since, id) = (asked.words.clone(), asked.since, asked.id);
-        self.dispatches.push(Dispatch { asked: Some(asked), ..Dispatch::new(task, words, id, since) });
+        let whole = asked.context.whole(&words);
+        self.dispatches.push(Dispatch { asked: Some(asked), whole, ..Dispatch::new(task, words, id, since) });
     }
 
     /// The proposal on the card, unanswered, kept in a task of its own that needs you: sent only by
@@ -1079,6 +1101,7 @@ impl Model {
         let (words, id, since, ask) = (bar.heard.take().unwrap_or_default(), bar.id, bar.at, bar.ask.take());
         let offered = bar.offered;
         let answered = ask.as_ref().map(|ask| since.saturating_add(ask.took));
+        let whole = bar.context.whole(&words);
         let title = ask_quote(&words);
         let task = self.file(title.clone(), 3, State::NeedsYou);
         self.tasks.mark_dispatched(task);
@@ -1087,6 +1110,7 @@ impl Model {
             answered,
             to: proposal.task(),
             proposal: Some(proposal),
+            whole,
             offered,
             ask,
             ..Dispatch::new(task, words, id, since)
@@ -1809,6 +1833,8 @@ mod tests {
         let filed = r#"{"do":"new_task","title":"Fix the flaky test","text":"fix the flaky test","repo":"web"}"#;
         assert_eq!(routed(&mut m, 1, filed), []);
         assert_eq!(slip(&m).step, "held");
+        // Their own words: never called the dispatcher's.
+        assert_eq!(slip(&m).lines[1].text, "It gave no reason.");
     }
 
     #[test]
@@ -1829,11 +1855,25 @@ mod tests {
         assert_eq!(step("fix the test", r#","later":true"#), "held");
         assert_eq!(step("fix the test now, not later", ""), "sent");
         assert_eq!(step("fix the test tomorrow", ""), "held");
+        assert_eq!(step("fix the test, not now, later", ""), "held");
+        assert_eq!(step("don’t start the migration", ""), "held");
+        for off in ["fix the test tomorrow morning", "tomorrow please fix the test", "fix the test an hour later"] {
+            assert_eq!(step(off, ""), "held", "{off}");
+        }
+        for now in ["fix the tomorrow button", "fix the reminder due tomorrow", "add a next week button"] {
+            assert_eq!(step(now, ""), "sent", "{now}");
+        }
         // The repository in view, ruled out.
         let (app, words) =
             (Context { repo: Some("app".into()), machines: true, ..Context::default() }, "fix it, but not in the app");
         let answer = format!(r#"{{"do":"new_task","title":"{words}","text":"{words}","repo":"app"}}"#);
         assert!(!with_repos().remote_say_decide(&answer, words, &app, USER).1);
+        let words = "fix it, no changes in app";
+        let answer = format!(r#"{{"do":"new_task","title":"{words}","text":"{words}","repo":"app"}}"#);
+        assert!(!with_repos().remote_say_decide(&answer, words, &app, USER).1);
+        let words = "there are no tests in app for login, add some";
+        let answer = format!(r#"{{"do":"new_task","title":"{words}","text":"{words}","repo":"app"}}"#);
+        assert!(with_repos().remote_say_decide(&answer, words, &app, USER).1, "it rules nothing out");
         // A priority they did not say is left out; a title that drops their no is not used.
         let line = |words: &str, answer: &str| {
             let mut m = with_repos();
@@ -1916,6 +1956,7 @@ mod tests {
     fn a_new_request_over_an_answer_is_told_alone_and_a_correction_never_sends_what_was_said_before() {
         let over = |now: &str| {
             let mut m = with_task();
+            m.projects.on = true;
             submit(&mut m, "what happens later?");
             routed(&mut m, 1, r#"{"do":"reply","task":null,"text":"Nothing planned."}"#);
             m.update(Action::SayToggle { id: "d1".into(), at: 0, unseen: false }.sent_by(Origin::User));
@@ -1929,6 +1970,87 @@ mod tests {
         let mut m = over("no, leave it");
         assert_eq!(routed(&mut m, 2, r#"{"do":"message","task":1,"text":"what happens later?"}"#), []);
         assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some()), "it waits for a yes");
+        let mut m = over("no, leave it");
+        let both = r#"{"do":"message","task":1,"text":"what happens later? no, leave it"}"#;
+        assert_eq!(routed(&mut m, 2, both), []);
+        // A short answer goes on with what it answers.
+        let mut m = over("yes, do it");
+        let filed = routed(&mut m, 2, r#"{"do":"new_task","title":"Yes, do it","text":"yes, do it"}"#);
+        assert!(!matches!(&filed[..], [Effect::AskFile { line, .. }] if !line.contains("later")), "{filed:?}");
+        // A new request in few words, or said politely, is told alone too; an idea as well.
+        for (now, text) in [
+            ("fix login bug", "fix login bug"),
+            ("please fix the login bug", "please fix the login bug"),
+            ("can you fix the login bug", "fix the login bug"),
+        ] {
+            let mut m = over(now);
+            let filed = routed(&mut m, 2, &format!(r#"{{"do":"new_task","title":"Fix login bug","text":"{text}"}}"#));
+            assert!(matches!(&filed[..], [Effect::AskFile { line, .. }] if !line.contains("later")), "{filed:?}");
+        }
+        let mut m = over("a pet for the city");
+        let kept = routed(&mut m, 2, r#"{"do":"idea"}"#);
+        assert!(matches!(&kept[..], [Effect::AskIdea { text, .. }] if text == "a pet for the city"), "{kept:?}");
+        for back in ["save that as an idea", "make a note of that"] {
+            let mut m = over(back);
+            let kept = routed(&mut m, 2, r#"{"do":"idea"}"#);
+            assert!(matches!(&kept[..], [Effect::AskIdea { text, .. }] if text.contains("later")), "{kept:?}");
+        }
+    }
+
+    /// A reply that says no, or that drops a "don't start yet", starts nothing by itself.
+    #[test]
+    fn a_reply_never_starts_what_it_rejects_or_what_was_put_off() {
+        let waits = |before: &str, now: &str, title: &str, text: &str| {
+            let mut m = with_task();
+            submit(&mut m, before);
+            routed(&mut m, 1, r#"{"do":"none","why":"Which one?"}"#);
+            m.update(Action::SayToggle { id: "d1".into(), at: 0 }.sent_by(Origin::User));
+            submit(&mut m, now);
+            let answer = format!(r#"{{"do":"new_task","title":"{title}","text":"{text}"}}"#);
+            routed(&mut m, 2, &answer).is_empty() && m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some())
+        };
+        assert!(waits("Could you fix login?", "No, leave it.", "Fix login", "fix login"));
+        let late = "fix the broken login screen";
+        assert!(waits("don't start yet, file a task", late, "Fix the broken login screen", late));
+        assert!(waits("can you file a task but don't start yet?", late, "Fix the broken login screen", late));
+        let no = "don't deploy production";
+        assert!(waits("should we deploy?", no, "Don't deploy production", no));
+        assert!(waits("could you fix login", "Nah, leave it", "Fix login", "could you fix login"));
+        assert!(!waits("could you fix login", "yes, do it", "Fix login", "could you fix login"));
+    }
+
+    #[test]
+    fn a_priority_said_is_the_one_kept() {
+        let rank = |words: &str| {
+            let answer = format!(r#"{{"do":"new_task","title":"fix login","text":"{words}","priority":1}}"#);
+            let ask = Context { machines: true, ..Context::default() };
+            match with_task().remote_say_decide(&answer, words, &ask, USER).0 {
+                Decision::NewTask { priority, .. } => priority,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(
+            (rank("fix login p9"), rank("fix login p1"), rank("fix login, urgent")),
+            (Some(9), Some(1), Some(1))
+        );
+        assert_eq!(rank("p1, no, make it p3: fix login"), Some(3));
+        assert_eq!(rank("fix login"), None);
+    }
+
+    /// The card's next step comes under a pointer that never moved: its time still stands.
+    #[test]
+    fn a_step_under_a_resting_pointer_waits() {
+        let mut m = with_task();
+        submit_open(&mut m, "what is next?");
+        hover(&mut m, true);
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"rebase it"}"#);
+        tick(&mut m, 1_000);
+        tick(&mut m, 900_000);
+        assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some()), "still on the card");
+        hover(&mut m, false);
+        tick(&mut m, 901_000);
+        tick(&mut m, 2_000_000);
+        assert_eq!(m.ask_bar, None, "its time went on once the pointer left");
     }
 
     #[test]
