@@ -2962,4 +2962,30 @@ pub(super) mod tests {
         m.update(Action::TaskMachine { task: id, machine: Some(WorkerId(9)) }.sent_by(Origin::User));
         assert_eq!(m.tasks.get(id).and_then(|t| t.machine), None);
     }
+
+    /// The folder typed for a machine is the user's: a project's + puts no linked repository over it.
+    #[test]
+    fn a_projects_plus_keeps_the_machine_and_folder_a_kept_line_names() {
+        use crate::note_front::{Front, NoteLink, To};
+        let mut m = paired();
+        m.repos =
+            vec![crate::repos::Repo { path: "/code/web".into(), name: "web".into(), branch: None, worktrees: vec![] }];
+        let links = vec![NoteLink { text: "~/code/web".into(), place: To::Folder("/code/web".into()) }];
+        let project = crate::projects::Project {
+            path: "/n/projects/sync".into(),
+            title: "Sync".into(),
+            note: None,
+            modified: 1,
+            front: Front { links, ..Default::default() },
+        };
+        let set = Action::SetProjects { on: true, listed: vec![project], areas: vec![], ideas: None };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::OpenCompose { text: "fix zoom >app %atlas".into() });
+        m.put_compose_aside();
+        m.update(Action::ProjectNewTask { path: "/n/projects/sync".into() });
+        let draft = m.compose_draft().unwrap();
+        let of = (draft.repo.as_deref(), draft.machine.as_deref(), draft.project.as_deref());
+        assert_eq!(of, (Some("app"), Some("atlas"), Some("sync")));
+        assert_eq!(m.compose_line().map(String::as_str), Some("fix zoom >app %atlas"));
+    }
 }
