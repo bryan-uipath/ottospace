@@ -163,21 +163,21 @@ impl Feature {
             | Feature::Whisper
             | Feature::Remote
             | Feature::NativeEditing
-            | Feature::WebDevtools
+            | Feature::SideRail
+            | Feature::NetworkUsage => Stage::Experimental,
+            Feature::WebDevtools
             | Feature::Workers
+            | Feature::GhostCursor
             | Feature::ChangeDots
             | Feature::WarmTarget
             | Feature::SessionSend
             | Feature::PrThreads
             | Feature::PrPost
-            | Feature::SideRail
             | Feature::UsageLimits
             | Feature::Themes
             | Feature::Calls
             | Feature::Apps
-            | Feature::TerminalEditor
-            | Feature::NetworkUsage => Stage::Experimental,
-            Feature::GhostCursor => Stage::Preview,
+            | Feature::TerminalEditor => Stage::Preview,
         }
     }
 
@@ -235,7 +235,7 @@ impl Feature {
                 "A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md)"
             }
             Feature::Workers => {
-                "Other machines paired with this Mac run its tasks; a %name tag picks one. Machines pairs a worker by its code and shows it online; a task tagged for it runs there, its approvals answered here. Unfinished: no Run here yet (design: docs/ai/remote-workers/plan.md)"
+                "Other machines paired with this Mac run its tasks; a %name tag picks one. Machines pairs a worker by its code and shows it online; a task tagged for it runs there, its approvals answered here (design: docs/ai/remote-workers/plan.md)"
             }
             Feature::GhostCursor => {
                 "A cursor in the task's colour glides to what an agent clicked, typed into, keyed, scrolled, pressed or set in a web or app pane, and marks it, tagged with the agent's icon, the task's number and what it is doing. It waits there for the next act and fades after 4 s. A replay: never your pointer or keyboard (design: docs/ai/ghost-cursor.md)"
@@ -429,19 +429,7 @@ mod tests {
             Feature::Whisper,
             Feature::Remote,
             Feature::NativeEditing,
-            Feature::WebDevtools,
-            Feature::Workers,
-            Feature::ChangeDots,
-            Feature::WarmTarget,
-            Feature::SessionSend,
-            Feature::PrThreads,
-            Feature::PrPost,
             Feature::SideRail,
-            Feature::UsageLimits,
-            Feature::Themes,
-            Feature::Calls,
-            Feature::Apps,
-            Feature::TerminalEditor,
             Feature::NetworkUsage,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
@@ -486,19 +474,7 @@ mod tests {
                 .with(Feature::Whisper, true)
                 .with(Feature::Remote, true)
                 .with(Feature::NativeEditing, true)
-                .with(Feature::WebDevtools, true)
-                .with(Feature::Workers, true)
-                .with(Feature::ChangeDots, true)
-                .with(Feature::WarmTarget, true)
-                .with(Feature::SessionSend, true)
-                .with(Feature::PrThreads, true)
-                .with(Feature::PrPost, true)
                 .with(Feature::SideRail, true)
-                .with(Feature::UsageLimits, true)
-                .with(Feature::Themes, true)
-                .with(Feature::Calls, true)
-                .with(Feature::Apps, true)
-                .with(Feature::TerminalEditor, true)
                 .with(Feature::NetworkUsage, true),
             Features::all()
         );
@@ -544,20 +520,20 @@ mod tests {
                     ("whisper", false),
                     ("remote", false),
                     ("native_editing", false),
-                    ("web_devtools", false),
-                    ("workers", false),
+                    ("web_devtools", true),
+                    ("workers", true),
                     ("ghost_cursor", true),
-                    ("change_dots", false),
-                    ("warm_target", false),
-                    ("session_send", false),
-                    ("pr_threads", false),
-                    ("pr_post", false),
+                    ("change_dots", true),
+                    ("warm_target", true),
+                    ("session_send", true),
+                    ("pr_threads", true),
+                    ("pr_post", true),
                     ("side_rail", false),
-                    ("usage_limits", false),
-                    ("themes", false),
-                    ("calls", false),
-                    ("apps", false),
-                    ("terminal_editor", false),
+                    ("usage_limits", true),
+                    ("themes", true),
+                    ("calls", true),
+                    ("apps", true),
+                    ("terminal_editor", true),
                     ("network_usage", false)
                 ]
             );
