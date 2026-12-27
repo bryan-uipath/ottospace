@@ -8,6 +8,7 @@ use serde::Serialize;
 use super::{Action, Effect, Model};
 use crate::agents::{self, BRIEFER, DISPATCHER};
 use crate::list::ListRow;
+use crate::runner::RunnerId;
 use crate::tasks::TaskId;
 
 /// The most of the dispatcher's jobs its row lists.
@@ -103,18 +104,17 @@ impl Model {
         {
             dispatcher.detail = format!("{} · dictation {}", dispatcher.detail, dictation.model);
         }
-        // A mode looser than its default said: `· acceptEdits`, `· your Claude mode`.
+        // Whose settings its jobs run under, where not Claude's by default: `codex gpt-6-luna · low · your
+        // Codex settings`; a looser `dispatcher.permission_mode` (Claude's alone): `· acceptEdits`.
         use crate::settings::PermissionMode;
-        match self.dispatcher_mode {
-            PermissionMode::Default => {}
-            PermissionMode::AcceptEdits => dispatcher.detail.push_str(" · acceptEdits"),
-            PermissionMode::Inherit => dispatcher.detail.push_str(" · your Claude mode"),
-        }
-        // Ask alone: `codex gpt-6-luna · low · Ask alone`, no mode of the jobs it does not run.
-        if let (Ok(ask), Err(_)) = (self.ask_dispatcher(), self.dispatcher(false)) {
-            let effort = ask.effort.as_deref().map(|effort| format!(" · {effort}")).unwrap_or_default();
-            (dispatcher.detail, dispatcher.broken) =
-                (format!("{} {}{effort} · Ask alone", ask.runner.name(), ask.model), false);
+        match (self.dispatcher(false), self.dispatcher_mode) {
+            (Ok(one), _) if one.runner.spec().asked.is_some() => {
+                let effort = one.effort.map(|effort| format!(" · {effort}")).unwrap_or_default();
+                dispatcher.detail.push_str(&format!("{effort} · your {} settings", one.runner.spec().display));
+            }
+            (_, PermissionMode::Default) => {}
+            (_, PermissionMode::AcceptEdits) => dispatcher.detail.push_str(" · acceptEdits"),
+            (_, PermissionMode::Inherit) => dispatcher.detail.push_str(" · your Claude mode"),
         }
         let briefer = one_shot(BRIEFER, Kind::Briefer, self.briefer());
         // `dispatcher.md` and `briefer.md` are theirs; a `worker.md` is a saved agent of its own.
@@ -334,9 +334,9 @@ impl Model {
         Some(format!("---\nrunner: {}\n{model}---\n", one.runner.name()))
     }
 
-    /// `DispatcherJob`: a done task in the Dispatcher group, Claude's session `session` in `folder`
+    /// `DispatcherJob`: a done task in the Dispatcher group, `runner`'s session `session` in `folder`
     /// its conversation, filed for the dispatcher. A session or folder that is no id or path: none.
-    pub(super) fn dispatcher_job(&mut self, title: String, session: String, folder: String) {
+    pub(super) fn dispatcher_job(&mut self, runner: RunnerId, title: String, session: String, folder: String) {
         if !crate::agents::is_uuid(&session) || !crate::viewer::sound(&folder) {
             return;
         }
@@ -344,9 +344,10 @@ impl Model {
         let title = if title.is_empty() { "Dispatcher job".to_string() } else { title };
         let task = self.file(title, 3, crate::tasks::State::Done);
         self.tasks.set_folder(task, Some(folder));
-        // Gone on with, Claude's own default: the job's model was for a quick answer.
-        self.tasks.assign(task, crate::tasks::Assign { agent: Some("claude".into()), ..Default::default() });
-        self.tasks.link(task, crate::sessions::Link { runner: "claude".into(), id: session, state: None });
+        // Gone on with, the runner's own default: the job's model was for a quick answer.
+        let runner = runner.name().to_string();
+        self.tasks.assign(task, crate::tasks::Assign { agent: Some(runner.clone()), ..Default::default() });
+        self.tasks.link(task, crate::sessions::Link { runner, id: session, state: None });
         self.tasks.set_dispatched(task, self.now);
     }
 
@@ -474,10 +475,10 @@ mod tests {
         // A looser permission mode is said.
         m.dispatcher_mode = crate::settings::PermissionMode::Inherit;
         assert_eq!(detail(&m).as_deref(), Some("claude opus · your Claude mode"));
-        // On Codex it answers Ask, not its other jobs: said, not broken; Claude's mode is not its.
+        // On Codex its jobs run under the user's Codex settings: Claude's mode is not its.
         let file = vec![Saved::new("dispatcher".into(), Some("codex"), None, "")];
         m.update(Action::SetSavedAgents { saved: file, dir: None }.sent_by(Origin::System));
-        assert_eq!(detail(&m).as_deref(), Some("codex gpt-6-luna · low · Ask alone"));
+        assert_eq!(detail(&m).as_deref(), Some("codex gpt-6-luna · low · your Codex settings"));
         assert!(m.personas().iter().all(|p| p.kind != Kind::Dispatcher || !p.broken));
     }
 
@@ -789,6 +790,7 @@ mod tests {
     fn a_dispatcher_job_is_a_done_task_of_its_own_group_and_the_dispatchers_row() {
         let mut m = Model::default();
         let job = |title: &str| Action::DispatcherJob {
+            runner: RunnerId::Claude,
             title: title.into(),
             session: "0f1e2d3c-aaaa-bbbb-cccc-1234567890ab".into(),
             folder: "/h/dispatcher/job".into(),
@@ -814,13 +816,35 @@ mod tests {
         assert_eq!(m.personas()[1].tasks, [] as [TaskId; 0]);
         // No session id, or no path: nothing filed.
         m.update(
-            Action::DispatcherJob { title: "x".into(), session: "../x".into(), folder: "/h/d".into() }
-                .sent_by(Origin::System),
+            Action::DispatcherJob {
+                runner: RunnerId::Claude,
+                title: "x".into(),
+                session: "../x".into(),
+                folder: "/h/d".into(),
+            }
+            .sent_by(Origin::System),
         );
         m.update(
-            Action::DispatcherJob { title: "x".into(), session: "abc".into(), folder: "/h/d".into() }
-                .sent_by(Origin::System),
+            Action::DispatcherJob {
+                runner: RunnerId::Claude,
+                title: "x".into(),
+                session: "abc".into(),
+                folder: "/h/d".into(),
+            }
+            .sent_by(Origin::System),
         );
         assert_eq!(m.tasks.list.len(), 1);
+        // Codex's goes on as Codex's.
+        let session = "0f1e2d3c-aaaa-bbbb-cccc-1234567890ac".to_string();
+        let codex = Action::DispatcherJob {
+            runner: RunnerId::Codex,
+            title: "x".into(),
+            session: session.clone(),
+            folder: "/h/d".into(),
+        };
+        m.update(codex.sent_by(Origin::System));
+        let task = &m.tasks.list[1];
+        assert_eq!(task.agent.as_deref(), Some("codex"));
+        assert_eq!(task.session.as_ref().map(|s| (s.runner.as_str(), s.id.clone())), Some(("codex", session)));
     }
 }

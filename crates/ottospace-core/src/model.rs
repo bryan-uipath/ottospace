@@ -3632,6 +3632,7 @@ pub enum Action {
     /// its conversation, to read or go on with. `title`: what the user said. Only the shell's
     /// (`Origin::System`).
     DispatcherJob {
+        runner: crate::runner::RunnerId,
         title: String,
         session: String,
         folder: String,
@@ -10699,7 +10700,9 @@ impl Model {
             Action::AgentFold { name, fold } => self.agent_fold(&name, fold),
             Action::AgentOpen { .. } if self.agents_dir.is_none() => {}
             Action::AgentOpen { name, memory } => self.agent_open(&name, memory, effects),
-            Action::DispatcherJob { title, session, folder } => self.dispatcher_job(title, session, folder),
+            Action::DispatcherJob { runner, title, session, folder } => {
+                self.dispatcher_job(runner, title, session, folder)
+            }
             Action::WorktreeEdit { repo } => self.worktree_edit(repo, effects),
             Action::SetHeads { heads, at, calm } => self.set_heads(heads, at, calm),
             Action::CitySmall { panes } => self.city_small = panes,
@@ -14123,11 +14126,6 @@ impl Model {
     pub fn dispatcher(&self, translate: bool) -> Result<agents::OneShot, String> {
         let (summarize, dictation) = &self.legacy_models;
         agents::dispatcher(&self.saved_agents, if translate { dictation } else { summarize })
-    }
-
-    /// Who answers Ask (`agents::asker`).
-    pub fn ask_dispatcher(&self) -> Result<agents::OneShot, String> {
-        agents::asker(&self.saved_agents, &self.legacy_models.0)
     }
 
     /// What `name` is, for its dropdown row: `runner`, `claude model`, or a saved agent with what
@@ -20521,7 +20519,12 @@ mod tests {
             Action::CalendarRetry,
             Action::CopyPath { path: "/code/app".into() },
             Action::AgentEvents { task: Subject::Task(1), events: Vec::new(), at: 0 },
-            Action::DispatcherJob { title: text(), session: text(), folder: text() },
+            Action::DispatcherJob {
+                runner: crate::runner::RunnerId::Codex,
+                title: text(),
+                session: text(),
+                folder: text(),
+            },
             Action::TalkSend,
             Action::TalkSendNow,
             Action::QueueRemove { id: 1 },

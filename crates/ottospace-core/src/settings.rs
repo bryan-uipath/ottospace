@@ -203,7 +203,7 @@ pub struct Settings {
     /// The briefer's names and briefs: `{"model": "haiku", "task_summaries": false}`.
     #[serde(default)]
     pub summarize: Option<Summarize>,
-    /// The dispatcher (a device's say, dictation): `{"permission_mode": "default"}`. Yours alone:
+    /// The dispatcher (a device's say, dictation) on Claude, no effect on Codex: `{"permission_mode": "default"}`. Yours alone:
     /// never in `dispatcher.md`, which an agent may write.
     #[serde(default, alias = "assistant")]
     pub dispatcher: Option<Dispatcher>,
@@ -1044,7 +1044,7 @@ pub struct Dictation {
     pub translate_tools: Option<bool>,
 }
 
-/// The dispatcher's call under your Claude Code permission rules (`docs/ai/agents.md`, step 3b).
+/// The dispatcher's call on Claude, under your Claude Code permission rules (`docs/ai/agents.md`, step 3b).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Dispatcher {

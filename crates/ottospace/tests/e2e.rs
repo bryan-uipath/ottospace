@@ -5346,11 +5346,11 @@ done
     assert_eq!(turn["params"]["effort"], "low");
     let answers = |id: u64| all.iter().find(|line| line["id"] == id && !line["result"].is_null()).unwrap();
     assert_eq!((&answers(90)["result"]["success"], &answers(91)["result"]["success"]), (&json!(true), &json!(false)));
-    // Its row: what it runs, and that its other jobs are not Codex's.
+    // Its row: what it runs, and whose settings its other jobs run under.
     otto.call(json!({"cmd": "section", "section": "agents", "as": "user"}));
     otto.wait_for("the row", |o| {
         let rows = state(o)["agents_bar"]["rows"].as_array().cloned().unwrap_or_default();
-        rows.iter().any(|row| row["detail"] == "codex gpt-6-luna · low · Ask alone").then_some(())
+        rows.iter().any(|row| row["detail"] == "codex gpt-6-luna · low · your Codex settings").then_some(())
     });
     // An older Codex, one signed out, or one that ran a command: said; Claude is not asked in its place.
     let not_held = "cannot be held to the two look-ups";
@@ -5634,6 +5634,104 @@ echo "$reply"
     let (status, ran) = device.post("say", &json!({"text": "what is on main"})).unwrap();
     assert_eq!((status, &ran["show"]["text"]), (200, &json!("Three commits.")), "{ran}");
     assert_eq!((jobs(&otto), kept()), (Some(json!(1)), 1));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The same on Codex: a thread in the job's folder under the user's own settings, every approval refused,
+/// kept as Codex's session when a tool ran, else deleted by Codex; words with the pass are never written.
+/// With no tools, an isolated thread with none.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_codex_dispatcher_runs_a_devices_say_under_its_own_settings() {
+    use ottospace_remote::client::Client;
+    use std::os::unix::fs::PermissionsExt;
+    let (root, _record, mut env) = native_setup("codex-jobs", &[], &[]);
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings_file = root.join("home/settings.json");
+    let mut settings: Value = serde_json::from_str(&std::fs::read_to_string(&settings_file).unwrap()).unwrap();
+    (settings["features"], settings["remote"]) = (json!({"remote": true}), json!({"port": port, "control": true}));
+    settings["dispatcher"] = json!({"permission_mode": "acceptEdits"});
+    std::fs::write(&settings_file, settings.to_string()).unwrap();
+    std::fs::create_dir_all(root.join("home/agents")).unwrap();
+    std::fs::write(root.join("home/agents/dispatcher.md"), "---\nrunner: codex\n---\n").unwrap();
+    let (codex, got) = (root.join("codex"), root.join("got"));
+    // `codex app-server`: "what is on main" asks to leave the sandbox, then runs a command.
+    let script = r#"#!/bin/sh
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> 'ROOT/got'
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\),"method".*/\1/p')
+  t=0f1e2d3c-aaaa-bbbb-cccc-1234567890ab
+  case "$line" in
+    *'"method":"account/read"'*) printf '{"id":%s,"result":{"account":{"type":"made-up"}}}\n' "$id" ;;
+    *'"method":"thread/start"'*) printf '{"id":%s,"result":{"isolatedDynamicTools":true,"thread":{"id":"%s","environments":[]}}}\n' "$id" "$t" ;;
+    *'"method":"thread/delete"'*) printf '{"id":%s,"result":{}}\n' "$id" ;;
+    *'"method":"turn/start"'*)
+      case "$line" in *'what is on main'*)
+        printf '{"id":90,"method":"item/commandExecution/requestApproval","params":{"threadId":"%s","command":"git fetch"}}\n' "$t"
+        IFS= read -r back; printf '%s\n' "$back" >> 'ROOT/got'
+        printf '{"method":"item/completed","params":{"threadId":"%s","item":{"type":"commandExecution","id":"c","command":"git log"}}}\n' "$t" ;;
+      esac
+      printf '{"method":"item/completed","params":{"threadId":"%s","item":{"type":"agentMessage","text":"{\\"do\\":\\"reply\\",\\"task\\":null,\\"text\\":\\"Three commits.\\"}"}}}\n' "$t"
+      printf '{"method":"turn/completed","params":{"threadId":"%s","turn":{"status":"completed"}}}\n' "$t" ;;
+  esac
+done
+"#;
+    std::fs::write(&codex, script.replace("ROOT", root.to_str().unwrap())).unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for name in ["OTTOSPACE_SAY", "OTTOSPACE_SAY_WARM"] {
+        env.push((name.into(), codex.to_str().unwrap().into()));
+    }
+    let otto = launch_env("codex-jobs", &env);
+    let token_file = root.join("home/remote/token");
+    let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
+    let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    listening(&otto, &device);
+    let say = |path: &str, words: &str| {
+        let _ = std::fs::remove_file(&got);
+        let asked = Instant::now();
+        let (status, said) = device.post(path, &json!({"text": words})).unwrap();
+        println!("POST {path}: {} ms", asked.elapsed().as_millis());
+        assert_eq!((status, &said["show"]["text"]), (200, &json!("Three commits.")), "{said}");
+    };
+    let sent = || -> Vec<Value> {
+        let got = std::fs::read_to_string(&got).unwrap_or_default();
+        got.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
+    };
+    let start = |all: &[Value]| all.iter().find(|line| line["method"] == "thread/start").unwrap()["params"].clone();
+    let deleted = |o: &Otto| {
+        o.wait_for("Codex's delete", |_| sent().iter().any(|line| line["method"] == "thread/delete").then_some(()))
+    };
+    let kept = || std::fs::read_dir(root.join("home/dispatcher")).map_or(0, |dir| dir.count());
+    let jobs = |o: &Otto| {
+        let list = o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().cloned().unwrap_or_default();
+        list.into_iter().map(|task| (task["agent"].clone(), task["title"].clone())).collect::<Vec<_>>()
+    };
+
+    // No tool: nothing kept, its thread deleted by Codex. Its settings are the user's: none of ours sent.
+    say("say", "hello there");
+    deleted(&otto);
+    let params = start(&sent());
+    let mut keys: Vec<&str> = params.as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["cwd", "developerInstructions", "ephemeral", "model"], "{params}");
+    assert_eq!((&params["model"], &params["ephemeral"]), (&json!("gpt-6-luna"), &json!(false)));
+    assert!(params["cwd"].as_str().is_some_and(|cwd| cwd.contains("/home/dispatcher/")), "{params}");
+    assert_eq!((jobs(&otto), kept()), (vec![], 0));
+    // Words that hold the pass: no session written.
+    say("say", &format!("what is on main {}", token.trim()));
+    assert_eq!(start(&sent())["ephemeral"], true);
+    assert_eq!((jobs(&otto), kept()), (vec![], 0));
+    // A tool ran: what it asked for refused, Codex's session kept as a done task.
+    say("say", "what is on main");
+    let all = sent();
+    assert!(all.iter().any(|line| line["id"] == 90 && !line["error"].is_null()), "{all:?}");
+    assert_eq!((jobs(&otto), kept()), (vec![(json!("codex"), json!("what is on main"))], 1));
+    assert!(!sent().iter().any(|line| line["method"] == "thread/delete"));
+    // A preview has no tools: isolated, none offered.
+    say("say?propose=1", "hello there");
+    let params = start(&sent());
+    assert_eq!((&params["isolatedDynamicTools"], &params["dynamicTools"]), (&json!(true), &json!([])));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -1,8 +1,11 @@
-//! Ask's router on Codex: its app server (JSON-RPC lines, pure here), a new isolated thread an ask, so
+//! The dispatcher on Codex. Ask's router: its app server (JSON-RPC lines, pure here), a new isolated thread an ask, so
 //! none hears an earlier one. Held to the two look-ups three times: `isolatedDynamicTools` leaves the
 //! model no other tool and reads no instructions, MCP server or hook of the user's (refused unless the
 //! answer says it is on: an older Codex ignores it); here every other request is refused; and an item
 //! of any other kind ends the ask. Wire checked with codex-cli 0.179.0-alpha.3 (`docs/ai/desktop-tools.md`).
+//!
+//! A job with tools (`job`) is one thread as a task's agent has it (`codex.rs`): the user's own settings, no
+//! sandbox or approval policy of ours, and what they would ask about refused, as nobody is there to answer.
 
 use ottospace_core::runner::RunnerId;
 use serde_json::{Value, json};
@@ -19,6 +22,15 @@ const ITEMS: [&str; 4] = ["userMessage", "reasoning", "agentMessage", "dynamicTo
 pub const NOT_HELD: &str = "this Codex cannot be held to the two look-ups: update it";
 const SIGNED_OUT: &str = "Codex is not signed in: run `codex login`";
 
+/// What its threads are.
+#[derive(Clone, Debug, PartialEq)]
+enum Kind {
+    /// Isolated: the two look-ups (`looks`), or no tool at all.
+    Held { looks: bool },
+    /// The user's own settings, in `folder`, told `system`; `kept` on disk, to go on with.
+    Job { folder: String, system: String, kept: bool },
+}
+
 /// What a line asks of the host.
 #[derive(Debug, PartialEq)]
 pub enum Step {
@@ -33,6 +45,7 @@ pub enum Step {
 /// One app server's asks, one at a time.
 #[derive(Debug)]
 pub struct Threads {
+    kind: Kind,
     model: String,
     effort: Option<String>,
     /// The last request's id.
@@ -49,11 +62,33 @@ pub struct Threads {
     said: String,
     /// It wrote a line: it is there.
     heard: bool,
+    /// A tool was called.
+    ran: bool,
+    /// A kept job's thread.
+    session: Option<String>,
 }
 
 /// `codex app-server`, its asks, and the lines it is sent at once: a thread is ready when the words come.
-pub fn asked(model: &str, effort: Option<&str>) -> (crate::Argv, Threads, Vec<String>) {
+/// `looks`: the two look-ups (Ask's), else no tool at all (a say's).
+pub fn asked(model: &str, effort: Option<&str>, looks: bool) -> (crate::Argv, Threads, Vec<String>) {
+    opened(Kind::Held { looks }, model, effort)
+}
+
+/// `asked`, for one job with tools in `folder`, told `system`: under the user's Codex settings. `kept`: a
+/// session on disk; else none is written.
+pub fn job(
+    model: &str,
+    effort: Option<&str>,
+    folder: &str,
+    system: &str,
+    kept: bool,
+) -> (crate::Argv, Threads, Vec<String>) {
+    opened(Kind::Job { folder: folder.into(), system: system.into(), kept }, model, effort)
+}
+
+fn opened(kind: Kind, model: &str, effort: Option<&str>) -> (crate::Argv, Threads, Vec<String>) {
     let mut threads = Threads {
+        kind,
         model: model.into(),
         effort: effort.map(String::from),
         id: ACCOUNT,
@@ -63,6 +98,8 @@ pub fn asked(model: &str, effort: Option<&str>) -> (crate::Argv, Threads, Vec<St
         turn: None,
         said: String::new(),
         heard: false,
+        ran: false,
+        session: None,
     };
     let mut hello = crate::codex::client_info();
     hello["capabilities"] = json!({ "experimentalApi": true });
@@ -85,17 +122,31 @@ impl Threads {
         self.id
     }
 
-    /// Opens the next ask's thread.
-    pub fn open(&mut self) -> String {
+    /// Opens the next ask's thread, before its words come. A job has the one.
+    pub fn ahead(&mut self) -> Option<String> {
+        matches!(self.kind, Kind::Held { .. }).then(|| self.open())
+    }
+
+    fn open(&mut self) -> String {
         let id = self.next();
         self.opening = Some(id);
+        let looks = match &self.kind {
+            Kind::Held { looks } => *looks,
+            Kind::Job { folder, system, kept } => {
+                // As `codex.rs` starts a task's: its sandbox and approvals are the user's, never named here.
+                let params = json!({ "cwd": folder, "model": self.model, "developerInstructions": system,
+                                     "ephemeral": !kept });
+                return request(id, "thread/start", params);
+            }
+        };
         let tools = lookups::tools().map(|tool| {
             json!({ "type": "function", "name": tool["name"], "description": tool["description"],
                     "inputSchema": tool["inputSchema"] })
         });
+        let tools = if looks { tools.to_vec() } else { Vec::new() };
         let params = json!({
             "model": self.model,
-            "baseInstructions": crate::say::asked_system(),
+            "baseInstructions": crate::say::asked_system(looks),
             "developerInstructions": "",
             "ephemeral": true,
             "isolatedDynamicTools": true,
@@ -135,8 +186,9 @@ impl Threads {
         let params = &record["params"];
         let ours = |params: &Value| self.turn.as_ref().is_some_and(|(thread, _)| params["threadId"] == thread.as_str());
         let Some(method) = record["method"].as_str() else { return self.answered(&record) };
+        let held = matches!(self.kind, Kind::Held { .. });
         if !record["id"].is_null() {
-            if method == "item/tool/call" && ours(params) {
+            if held && method == "item/tool/call" && ours(params) {
                 // A name of another namespace is another's tool.
                 let named = if params["namespace"].is_null() { &params["tool"] } else { &Value::Null };
                 let want = lookups::wanted(named, &params["arguments"]);
@@ -144,7 +196,7 @@ impl Threads {
                 self.said.clear();
                 return Step::Look(Call { want, back: Back::Rpc { id: record["id"].clone() } });
             }
-            let error = json!({ "code": -32601, "message": "refused: this host answers its two look-ups alone" });
+            let error = json!({ "code": -32601, "message": "refused: nobody is there to allow it" });
             return Step::Send(json!({ "id": record["id"], "error": error }).to_string());
         }
         if !ours(params) {
@@ -154,8 +206,12 @@ impl Threads {
             "item/started" | "item/completed" => {
                 let item = &params["item"];
                 let kind = item["type"].as_str().unwrap_or_default();
-                if !ITEMS.contains(&kind) {
+                if held && !ITEMS.contains(&kind) {
                     return Step::Answered(Err(NOT_HELD.into()));
+                }
+                if !held && crate::codex::describe(item).is_some() {
+                    self.ran = true;
+                    self.said.clear();
                 }
                 // Its answer may come as commentary, an empty final message after it (gpt-6-luna).
                 let text = item["text"].as_str().filter(|text| !text.trim().is_empty());
@@ -189,9 +245,16 @@ impl Threads {
             self.opening = None;
             let none = |list: &Value| list.as_array().is_some_and(Vec::is_empty);
             let held = result["isolatedDynamicTools"] == true && none(&result["thread"]["environments"]);
-            let Some(thread) = result["thread"]["id"].as_str().filter(|_| held) else {
-                return Step::Answered(Err(NOT_HELD.into()));
+            let (held, why) = match self.kind {
+                Kind::Held { .. } => (held, NOT_HELD),
+                Kind::Job { .. } => (true, "Codex opened no thread"),
             };
+            let Some(thread) = result["thread"]["id"].as_str().filter(|_| held) else {
+                return Step::Answered(Err(why.into()));
+            };
+            if let Kind::Job { kept: true, .. } = self.kind {
+                self.session = Some(thread.to_string());
+            }
             self.ready = Some(thread.to_string());
             return self.start().map_or(Step::Nothing, Step::Send);
         }
@@ -200,6 +263,22 @@ impl Threads {
             true => Step::Answered(Err("Codex refused the request".into())),
             false => Step::Nothing,
         }
+    }
+
+    /// A kept job's session, and whether it called a tool.
+    pub fn session(&self) -> Option<(&str, bool)> {
+        self.session.as_deref().map(|session| (session, self.ran))
+    }
+
+    /// Codex's own delete of a kept job's thread: its file, and its rows. `deleted` reads the answer.
+    pub fn delete(&mut self) -> Option<String> {
+        let thread = self.session.take()?;
+        let id = self.next();
+        Some(request(id, "thread/delete", json!({ "threadId": thread })))
+    }
+
+    pub fn deleted(&self, line: &str) -> bool {
+        serde_json::from_str::<Value>(line).is_ok_and(|record| record["method"].is_null() && record["id"] == self.id)
     }
 
     /// Why it ended with no answer.
@@ -233,7 +312,7 @@ mod tests {
     use super::*;
 
     fn threads() -> Threads {
-        asked("gpt-6-luna", Some("low")).1
+        asked("gpt-6-luna", Some("low"), true).1
     }
 
     fn opened(id: u64, thread: &str) -> String {
@@ -257,7 +336,7 @@ mod tests {
 
     #[test]
     fn asks_thread_is_isolated_with_its_two_look_ups_alone() {
-        let (argv, _, opening) = asked("gpt-6-luna", Some("low"));
+        let (argv, _, opening) = asked("gpt-6-luna", Some("low"), true);
         assert_eq!((argv.program, argv.args), ("codex", vec!["app-server".to_string()]));
         let start: Value = serde_json::from_str(opening.last().unwrap()).unwrap();
         let params = &start["params"];
@@ -267,6 +346,13 @@ mod tests {
         let tools: Vec<&str> =
             params["dynamicTools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
         assert_eq!(tools, ["tasks", "brief"]);
+        // A say with no tools: as isolated, nothing offered, no look-up told of.
+        let bare: Value = serde_json::from_str(asked("gpt-6-luna", None, false).2.last().unwrap()).unwrap();
+        assert_eq!(
+            (&bare["params"]["dynamicTools"], &bare["params"]["isolatedDynamicTools"]),
+            (&json!([]), &json!(true))
+        );
+        assert!(!bare["params"]["baseInstructions"].as_str().unwrap().contains(lookups::TOLD));
     }
 
     #[test]
@@ -292,7 +378,7 @@ mod tests {
             Step::Answered(Ok(r#"{"do":"none"}"#.into()))
         );
         // The next has its own, opened ahead; the last's answer is not its.
-        let open: Value = serde_json::from_str(&threads.open()).unwrap();
+        let open: Value = serde_json::from_str(&threads.ahead().unwrap()).unwrap();
         threads.heard(&opened(open["id"].as_u64().unwrap(), "t2"));
         assert!(threads.ask("more").unwrap().contains(r#""threadId":"t2""#));
         assert_eq!(
@@ -363,6 +449,48 @@ mod tests {
             let step = asking().heard(&said("item/started", "t1", item));
             assert_eq!(step, Step::Answered(Err(NOT_HELD.into())), "{kind}");
         }
+    }
+
+    /// A job names no sandbox or approval policy (the user's own hold), and every ask of it is refused.
+    #[test]
+    fn a_job_runs_under_the_users_settings_with_every_approval_refused() {
+        let job = |kept| job("gpt-6-luna", Some("low"), "/h/dispatcher/x", "be brief", kept);
+        let (_, mut threads, opening) = job(true);
+        let start: Value = serde_json::from_str(opening.last().unwrap()).unwrap();
+        assert_eq!(
+            start["params"],
+            json!({ "cwd": "/h/dispatcher/x", "model": "gpt-6-luna", "developerInstructions": "be brief", "ephemeral": false })
+        );
+        assert_eq!(threads.ask("the words"), None);
+        let opened = json!({ "id": 3, "result": { "thread": { "id": "t1", "environments": [{}] } } }).to_string();
+        assert!(matches!(threads.heard(&opened), Step::Send(line) if line.contains(r#""effort":"low""#)));
+        assert_eq!(threads.session(), Some(("t1", false)));
+        for method in crate::codex::SERVER_REQUESTS.iter().chain(&["item/tool/call"]) {
+            let asks =
+                json!({ "id": 9, "method": method, "params": { "threadId": "t1", "tool": "tasks" } }).to_string();
+            assert!(matches!(threads.heard(&asks), Step::Send(line) if line.contains("-32601")), "{method}");
+        }
+        for item in [json!({ "type": "agentMessage", "text": "looking" }), json!({ "type": "commandExecution" })] {
+            assert_eq!(threads.heard(&said("item/completed", "t1", json!({ "item": item }))), Step::Nothing);
+        }
+        assert_eq!(threads.session(), Some(("t1", true)));
+        let answer = json!({ "item": { "type": "agentMessage", "text": "done" } });
+        threads.heard(&said("item/completed", "t1", answer));
+        let done = said("turn/completed", "t1", json!({ "turn": { "status": "completed" } }));
+        assert_eq!(threads.heard(&done), Step::Answered(Ok("done".into())));
+        assert_eq!(threads.ahead(), None);
+        let delete: Value = serde_json::from_str(&threads.delete().unwrap()).unwrap();
+        assert_eq!((&delete["method"], &delete["params"]), (&json!("thread/delete"), &json!({ "threadId": "t1" })));
+        assert!(threads.deleted(&json!({ "id": delete["id"], "result": {} }).to_string()) && !threads.deleted("{}"));
+        // One not kept writes no session, so has none.
+        let (_, mut gone, opening) = job(false);
+        assert!(opening.last().unwrap().contains(r#""ephemeral":true"#));
+        gone.heard(&opened_job());
+        assert!(gone.session().is_none() && gone.delete().is_none());
+    }
+
+    fn opened_job() -> String {
+        json!({ "id": 3, "result": { "thread": { "id": "t1" } } }).to_string()
     }
 
     #[test]

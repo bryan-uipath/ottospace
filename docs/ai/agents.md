@@ -68,8 +68,14 @@ take the old name; the setting is `dispatcher.permission_mode`, `assistant` stil
      config, and a canary probe before each job: a refused probe keeps Claude and says why. Verified on
      codex-cli 0.177.4; version-fragile (an untrusted hook is skipped silently).
      Ask needs no hook: `RunnerSpec::asked` (codex-cli 0.179's `isolatedDynamicTools`, `docs/ai/desktop-tools.md`).
-     The dispatcher's other jobs stay Claude's (`RunnerSpec::jobs`): they run under the user's allow and deny
-     lists, and Codex has no equal. Its sandbox reads any file, and with approval `never` it runs what those lists refuse.
+     The dispatcher's other jobs run on Codex as a task's agent does (`thread::job`; the user's choice, 2026-12-27):
+     `thread/start` with the job's folder, the model and our prompt, no sandbox or approval policy named, every
+     request refused. Measured 2026-12-27 (codex-cli 0.179.0-alpha.3, a stand-in API, a throwaway home) in a
+     folder nobody trusted, with neither set: `read-only`, `on-request`. It read a file outside the folder; writes to the
+     folder, home and `$TMPDIR`, localhost and a Unix socket all failed; an escalation, and an MCP tool not marked
+     read-only, were refused; a rule's `allow` ran outside the sandbox, a read-only MCP tool ran. A trusted
+     parent changes nothing; only that very folder trusted gives `workspace-write` (it and temp). `codex exec` is not used: it never asks, so an
+     `untrusted` policy would run what it should ask about. The briefer stays Claude's (`RunnerSpec::no_tools`).
 4. `feat(agents): an Agents section in the rail`, behind the `agents` flag (retired 2026-12-20: stable). Adds
    `Model::personas`: each persona and its undone tasks (by `@agent` until step 5's `Task.persona`).
    The briefer's jobs in flight are not shown yet.

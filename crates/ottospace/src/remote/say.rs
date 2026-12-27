@@ -18,7 +18,8 @@
 //! other side starts it again.
 //!
 //! On a runner that asks by threads (`RunnerSpec::asked`, `ottospace_agents::thread`) each ask has a new
-//! one; one it fails may go to a second process of the same kind, never to another runner.
+//! one, a say with no tools too; one it fails may go to a second process of the same kind, never to another
+//! runner. A job with tools is a process and thread of its own there (`thread_job`).
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
@@ -75,7 +76,7 @@ fn timed_out(why: &str) -> bool {
 }
 
 /// The kept router: its process (a group of its own), and what it was started for.
-struct Kept {
+pub(crate) struct Kept {
     router: Lined,
     /// Its asks, where they are threads of their own (`RunnerSpec::asked`); else print mode's lines.
     threads: Option<Threads>,
@@ -96,12 +97,12 @@ struct Kept {
 static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
 
 impl Kept {
-    /// Run by the dispatcher `by` (`Model::dispatcher`, Ask's `ask_dispatcher`), as a say's router started for it is.
+    /// Run by the dispatcher `by` (`Model::dispatcher`), as a say's router started for it is.
     fn start(key: &str, by: &OneShot) -> Result<Kept, String> {
         let unwanted = UNWANTED.load(SeqCst);
         let (asks, bare) = (key.ends_with(ASK), !BARE_FAILED.load(SeqCst));
         let (argv, threads, opening) = if threaded(by) {
-            let (argv, threads, opening) = thread::asked(&by.model, by.effort.as_deref());
+            let (argv, threads, opening) = thread::asked(&by.model, by.effort.as_deref(), asks);
             (argv, Some(threads), opening)
         } else {
             let start = if asks { ottospace_agents::say::asked } else { ottospace_agents::say::kept };
@@ -115,6 +116,19 @@ impl Kept {
             (in_folder(&argv, "ottospace-say", &empty.0)?, Some(empty))
         };
         // The server's own lines are answered as they come: its start is not held up until an ask.
+        let bare = bare && threads.is_none();
+        Kept::run(command, threads, opening, folder, key, bare, unwanted)
+    }
+
+    fn run(
+        command: std::process::Command,
+        threads: Option<Threads>,
+        opening: Vec<String>,
+        folder: Option<Fresh>,
+        key: &str,
+        bare: bool,
+        unwanted: u64,
+    ) -> Result<Kept, String> {
         let router = Lined::start_answering(command, |line| match lookups::heard(line) {
             Some(lookups::Heard::Reply(reply)) => Some(reply),
             _ => None,
@@ -123,8 +137,21 @@ impl Kept {
         for line in opening {
             router.asks.send(line).map_err(|_| "the router ended")?;
         }
-        let (key, asked, bare) = (key.into(), Instant::now(), bare && threads.is_none());
+        let (key, asked) = (key.into(), Instant::now());
         Ok(Kept { router, threads, unwanted, key, says: 0, looks: 0, asked, bare, _folder: folder })
+    }
+
+    /// A kept job's thread deleted, by Codex itself: its file and its rows. Waits: off the main thread.
+    pub(crate) fn forget(mut self) {
+        let Some(threads) = &mut self.threads else { return };
+        let Some(line) = threads.delete() else { return };
+        let until = Instant::now() + Duration::from_secs(5);
+        let sent = self.router.asks.send(line).is_ok();
+        while sent && let Ok(line) = self.router.lines.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            if threads.deleted(&line) {
+                return;
+            }
+        }
     }
 
     /// Still the router for `key`: alive, not full, not idle too long.
@@ -176,8 +203,8 @@ impl Kept {
                 Step::Answered(answer) => {
                     (self.says, self.asked) = (self.says + 1, Instant::now());
                     // The next ask's thread, open before its words come.
-                    if let (Ok(_), Some(threads)) = (&answer, &mut self.threads) {
-                        let _ = self.router.asks.send(threads.open());
+                    if let (Ok(_), Some(line)) = (&answer, self.threads.as_mut().and_then(Threads::ahead)) {
+                        let _ = self.router.asks.send(line);
                     }
                     return answer;
                 }
@@ -186,8 +213,64 @@ impl Kept {
     }
 }
 
+/// No look-up: a router with none, and a job, which has tools of its own.
+fn no_look(_: Option<Want>) -> Result<String, String> {
+    Err(lookups::REFUSED.into())
+}
+
+/// A dispatcher job on a runner that asks by threads: `by`'s app server in the job's folder, under the
+/// user's own settings, told `system` and `input`; its answer, and its job when it called a tool. `keep`:
+/// false for words kept nowhere (a pass in them): no session is written. In a test run `stand_in` is it.
+pub(crate) fn thread_job(
+    by: &OneShot,
+    system: &str,
+    input: &str,
+    name: &str,
+    stand_in: &str,
+    keep: bool,
+) -> Result<(String, Option<Job>), String> {
+    let until = Instant::now() + crate::dictate_card::TIMEOUT;
+    let mut job = Job::new(by.runner).ok_or("no folder of its own for the job")?;
+    let start = |folder: &std::path::Path| {
+        let cwd = folder.to_str().ok_or("the job's folder has no plain name")?;
+        let (argv, threads, opening) = thread::job(&by.model, by.effort.as_deref(), cwd, system, keep);
+        let command = if std::env::var_os("OTTOSPACE_E2E").is_some() {
+            let program = std::env::var(stand_in).map_err(|_| "no dispatcher in a test run")?;
+            crate::task_names::stand_in_for(program, by)
+        } else {
+            in_folder(&argv, name, folder)?
+        };
+        Kept::run(command, Some(threads), opening, None, "", false, 0)
+    };
+    let mut router = match start(&job.folder) {
+        Ok(router) => router,
+        Err(why) => {
+            job.dropped();
+            return Err(why);
+        }
+    };
+    let answer = router.ask(input, until, &mut no_look);
+    let ran = match router.threads.as_ref().and_then(Threads::session).map(|(id, ran)| (id.to_string(), ran)) {
+        Some((session, ran)) => {
+            (job.session, job.live) = (session, Some(router));
+            ran
+        }
+        None => false,
+    };
+    match answer {
+        Ok(answer) if ran => Ok((answer, Some(job))),
+        answer => {
+            job.dropped();
+            answer.map(|answer| (answer, None)).map_err(|why| match timed_out(&why) {
+                true => "the agent CLI took too long".into(),
+                false => why,
+            })
+        }
+    }
+}
+
 /// `by` answers each ask in a thread of its own.
-fn threaded(by: &OneShot) -> bool {
+pub(crate) fn threaded(by: &OneShot) -> bool {
     by.runner.spec().asked.is_some()
 }
 
@@ -302,7 +385,7 @@ fn route_ask(input: &str, by: Result<OneShot, String>) -> Result<String, String>
             if failed.is_some() {
                 BARE_FAILED.store(true, SeqCst);
             }
-            route(input, by, None, false).map(|(answer, _)| answer)
+            route(input, by, None, false, false).map(|(answer, _)| answer)
         }
     }
 }
@@ -333,14 +416,22 @@ pub(super) fn sweep(on: bool, devices: bool) {
 /// The router's raw answer to `input`, from the dispatcher `by` in `mode` (`--permission-mode`).
 /// Waits: off the main thread.
 /// `tools`: the user's rules apply (`as_a_task`), else none (`no_tools`).
-/// With tools, its job too when one ran (`dispatcher_answer`).
+/// With tools, its job too when one ran (`dispatcher_answer`). `keep` as `thread_job`'s.
 fn route(
     input: &str,
     by: Result<OneShot, String>,
     mode: Option<&str>,
     tools: bool,
+    keep: bool,
 ) -> Result<(String, Option<Job>), String> {
     let by = by?;
+    if threaded(&by) {
+        if tools {
+            return thread_job(&by, ottospace_agents::say::SYSTEM, input, "ottospace-say", "OTTOSPACE_SAY", keep);
+        }
+        let until = Instant::now() + crate::dictate_card::TIMEOUT;
+        return Kept::start("", &by)?.ask(input, until, &mut no_look).map(|answer| (answer, None));
+    }
     if std::env::var_os("OTTOSPACE_E2E").is_some() {
         let stand_in = std::env::var("OTTOSPACE_SAY").map_err(|_| "no router in a test run")?;
         let command = crate::task_names::stand_in_for(stand_in, &by);
@@ -384,7 +475,7 @@ impl Workspace {
         self.model.update(Action::SetRepos { repos: crate::repos::scan() }.sent_by(Origin::System));
         let clean = |row: &str| crate::pass::hide(row).into_owned();
         let input = self.model.remote_say_input(words, context, ottospace_core::model::ask_bar::USER, &clean);
-        let by = self.model.ask_dispatcher();
+        let by = self.model.dispatcher(false);
         let warm = ask_key(&by);
         let (asks, asked) = std::sync::mpsc::channel::<Asks>();
         cx.spawn_in(window, async move |this, cx| {
@@ -464,7 +555,7 @@ impl Workspace {
 
     /// `Effect::AskWarm`: the kept router started off the main thread, for the words to come.
     pub(crate) fn ask_warm(&self, cx: &mut Context<Self>) {
-        let by = self.model.ask_dispatcher();
+        let by = self.model.dispatcher(false);
         cx.background_executor().spawn(async move { warm(&ask_key(&by), &by) }).detach();
     }
 
@@ -495,6 +586,8 @@ impl Workspace {
         self.model.update(Action::SetRepos { repos: crate::repos::scan() }.sent_by(Origin::System));
         let token = self.remote.running.as_ref().map_or("", |running| running.token.as_str());
         let input = self.model.remote_say_input(&text, &context, grants, &|row| super::hidden(row, token));
+        let said = format!("{text}\n{}", context.note.as_deref().unwrap_or_default());
+        let keep = super::hidden(&said, token) == said;
         let reply = call.reply;
         let (by, mode) = (self.model.dispatcher(false), self.model.dispatcher_mode().flag());
         // The kept router's key: what its context was gathered under, and which listener's.
@@ -517,12 +610,14 @@ impl Workspace {
                     let kept = (!tools).then(|| {
                         let until = until.ok_or("no time left for the kept router")?;
                         // Started with no look-up: none is given.
-                        route_kept(&input, &warm, &by, until, true, &mut |_| Err(lookups::REFUSED.into()))
+                        route_kept(&input, &warm, &by, until, true, &mut no_look)
                     });
                     match kept {
                         Some(Ok((answer, _))) => Ok((answer, None)),
                         Some(Err(_)) if Instant::now() >= gives_up => Err("the device stopped waiting".into()),
-                        _ => route(&input, by, mode, tools),
+                        // A Codex that broke its limits is not asked again.
+                        Some(Err(why)) if why == thread::NOT_HELD => Err(why),
+                        _ => route(&input, by, mode, tools, keep),
                     }
                 })
                 .await;
@@ -533,7 +628,6 @@ impl Workspace {
                 };
                 // Words or a note holding the device's pass are kept nowhere: neither title nor session.
                 let token = this.remote.running.as_ref().map_or("", |running| running.token.as_str());
-                let said = format!("{text}\n{}", context.note.as_deref().unwrap_or_default());
                 match job {
                     Some(job) if super::hidden(&said, token) != said => job.dropped(),
                     Some(job) => drop(this.dispatch(job.filed(&text), Origin::System, window, cx)),
