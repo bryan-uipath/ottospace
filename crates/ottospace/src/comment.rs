@@ -752,8 +752,9 @@ impl Workspace {
                 if page.contains(px, py) && !covered {
                     // Asked what is there, for the next look (`comment_parts`).
                     self.web.applet_run(id, &format!("window.__ottoAt?.({}, {})", px - page.x, py - page.y));
+                    let file = self.applet_file(app);
                     let said = self.comments.parts.as_ref().filter(|(of, _)| *of == id);
-                    inside.extend(said.into_iter().flat_map(|(_, said)| said).filter_map(|p| p.node(app, id, &page)));
+                    inside.extend(said.into_iter().flat_map(|(_, said)| said).filter_map(|p| p.node(&file, id, &page)));
                 }
             }
             let viewed = self.viewer_parts(id).into_iter().filter(|(_, b, _)| shows(b));

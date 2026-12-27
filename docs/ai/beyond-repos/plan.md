@@ -158,7 +158,8 @@ nail" it. The test: from anywhere in ottospace to the first word typed, one key 
 **Today** ⌘⇧N files a line as a task for later. An idea is no to-do: it lands among them, has no page to grow on,
 and becomes nothing else.
 
-1. **Start: ⌘⇧I.** A blank page opens beside what you are in, the cursor in it. No title, place or project is asked.
+1. **Start: ⌘I.** A blank page opens beside what you are in (⌘⇧I below, ⌘⌃I alone in a new workspace), the cursor
+   in it. No title, place or project is asked.
    It is saved as you type; ⌘W closes it and gives the keyboard back. An empty one is never kept. **Built.**
 2. **It is a file**: `raw/ideas/<date>-<time>.md` in the notes, so a terminal, a phone's sync or an agent can read it.
    A folder of its own: `raw/` holds others' files. No words in the name: it would change as you type. **Built.**
@@ -167,15 +168,16 @@ and becomes nothing else.
    untouched for 30 days folded; ⌘P finds them. No reminder, ever: an idea may just sit.
 4. **Think with an agent** (⌘↵ on the page): a conversation beside it, told the idea's path. It runs in a
    scratch folder. It changes the page only if asked, under its normal permissions.
-5. **Make it a project** (the page's header, the row's ⋯, ⌘P): one act, nothing asked.
-   - `raw/ideas/<it>.md` becomes `projects/<title>/README.md`, its images with it.
-   - Its conversations and tasks get the project. Their sessions stay where they are.
+5. **Make it a project** (the row's ⋯, **Promote to project…**; later the page's header and ⌘P): one act. **Built**, then
+   the new-task box opens with it picked (asked by the owner), to say how to start; Esc keeps the project.
+   - `raw/ideas/<it>.md` becomes `projects/<title>/README.md`; later its images with it.
+   - Later: its conversations and tasks get the project. Their sessions stay where they are.
    - The project is at the top of Active, unfolded, its + ready for the first task. The page stays open, the
      cursor where it was: you go on writing.
-   - Undo puts all of it back. A name taken gets a number; the title is the first line, still yours to change.
+   - Undo puts all of it back, until it has a task. A name taken gets a number; the title is the first line, still yours to change.
 6. **Or not a project**: Make it an area; Add to a project… (it moves into that folder as one more note); Archive.
 
-- ⌘⇧N stays for a to-do. In its box ⌘⇧I takes the words typed so far to a page: the wrong key costs nothing.
+- ⌘⇧N stays for a to-do. In its box ⌘I takes the words typed so far to a page: the wrong key costs nothing.
 - The other way in: "idea: …" said to Ask (⌘⌘, from another app) files one, with a toast that opens it.
 - On the canvas, a note typed on an empty board is an idea as well; Make it a project keeps the board.
 - ottospace writes only the user's typed words, and moves files on the user's act alone. That settles New project's
@@ -383,7 +385,7 @@ The owner's priority: 1, 2, 4 and 5.
 3. *Deferred (owner)*. **The overview**: the same rows in a pane, with their actions. New project and Archive on their own after it.
    Then, each its own, in this order: a project's files, icons and Resources; Archive and Delete; front matter and
    links; capture onto a page; `ai/`, its robot, then the routine.
-4. **Ideas**: ⌘⇧I, the page, the Ideas heading, Make it a project. New project comes with it.
+4. **Ideas**: ⌘I, the page, the Ideas heading, Make it a project. New project comes with it.
 5. **The dispatcher files them**, and File Tasks into Projects.
 6. **The canvas**: the project's files on it. Thinking on it is a pull request of its own after.
 7. **Check-ins**: routines linked to a project or area, their verdicts, + for a new one.

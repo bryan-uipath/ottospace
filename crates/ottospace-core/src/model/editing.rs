@@ -568,7 +568,7 @@ impl Model {
             Saved::Written { stamp } => {
                 doc.buffer.saved_as(revision);
                 (doc.base, doc.disk) = (stamp, stamp);
-                if doc.idea {
+                if self.projects.is_idea(file) {
                     let title = crate::projects::idea_title(doc.buffer.text());
                     self.projects.idea_saved(file, title, self.now);
                 }
@@ -593,17 +593,39 @@ impl Model {
         }
     }
 
-    /// ⌘⇧I: a page on the empty file `path`, typed into before the shell has read it.
-    pub(super) fn idea_open(&mut self, path: String, stamp: Stamp, effects: &mut Vec<Effect>) {
+    /// ⌘I: a page on the empty file `path`, typed into before the shell has read it; in a new workspace of uid
+    /// `workspace` if given.
+    pub(super) fn idea_open(
+        &mut self,
+        path: String,
+        stamp: Stamp,
+        axis: Axis,
+        workspace: Option<String>,
+        effects: &mut Vec<Effect>,
+    ) {
+        // A path the viewer refuses makes no workspace: `open_file` says why.
+        if let Some(uid) = workspace.filter(|_| crate::viewer::sound(&path))
+            && !self.workbook_make(uid, effects)
+        {
+            return;
+        }
         self.projects.ideas_dir = path.rsplit_once('/').map(|(dir, _)| dir.to_string());
-        self.text_open(path, "", stamp, true, effects);
+        self.text_open(path, "", stamp, axis, true, effects);
     }
 
-    /// A page beside the focused pane on the file `path` just made with `text`: the caret after it.
-    pub(crate) fn text_open(&mut self, path: String, text: &str, stamp: Stamp, idea: bool, effects: &mut Vec<Effect>) {
+    /// A page `axis` of the focused pane on the file `path` just made with `text`: the caret after it.
+    pub(crate) fn text_open(
+        &mut self,
+        path: String,
+        text: &str,
+        stamp: Stamp,
+        axis: Axis,
+        idea: bool,
+        effects: &mut Vec<Effect>,
+    ) {
         // Never over words still held for a file of that name that went.
         self.buffers.entry(path.clone()).or_insert_with(|| Doc { idea, ..Doc::new(text, stamp) });
-        let Some(id) = self.idea_view(path, Axis::Right, false, effects) else { return };
+        let Some(id) = self.idea_view(path, axis, false, effects) else { return };
         let Some(view) = self.viewers.get_mut(&id) else { return };
         // The page's own text: open already, it may be on the file `path` links to (seed 51391).
         let doc = view.file.as_ref().and_then(|file| self.buffers.get(file));
@@ -646,6 +668,55 @@ impl Model {
         Some(id)
     }
 
+    /// An idea's file is at `to` now, `text` in it: the text held for `from`, its history and its panes follow,
+    /// and it still saves itself.
+    pub(super) fn page_moved(&mut self, from: &str, to: &str, text: &str, stamp: Stamp, effects: &mut Vec<Effect>) {
+        // Written by another since it was read: theirs, or for unsaved words a save that finds it changed and asks.
+        let held = self.buffers.remove(from).filter(|doc| doc.buffer.dirty() || doc.buffer.text() == text);
+        let mut doc = held.unwrap_or_else(|| Doc::new(text, stamp));
+        doc.idea = true;
+        if !doc.buffer.dirty() {
+            (doc.base, doc.disk) = (stamp, stamp);
+        }
+        self.diff_comments.iter_mut().filter(|c| c.path == from).for_each(|c| {
+            (c.path, c.shown) = (to.to_string(), to.to_string());
+        });
+        for view in self.viewers.values_mut() {
+            // One on a file `to` was before shows this one.
+            if view.file.as_deref().is_some_and(|file| file == from || file == to) {
+                view.file = Some(to.to_string());
+                view.caret = view.caret.as_ref().map(|c| c.within(&doc.buffer));
+                recounted(view, &doc.buffer);
+            }
+        }
+        self.buffers.insert(to.to_string(), doc);
+        for pane in &mut self.panes {
+            if let Kind::File { path } = &mut pane.kind
+                && path == from
+            {
+                *path = to.to_string();
+                effects.push(Effect::ViewFile { pane: pane.id });
+            }
+        }
+    }
+
+    /// The page `file`'s first line made a heading, if it is none: one undo step, saved now.
+    pub(super) fn page_titled(&mut self, file: &str, effects: &mut Vec<Effect>) {
+        let Some(doc) = self.buffers.get_mut(file) else { return };
+        let Some(at) = crate::projects::untitled_at(doc.buffer.text()) else { return };
+        doc.buffer.seal();
+        doc.buffer.replace(at..at, "# ");
+        (doc.run, doc.after) = (Run::Alone, None);
+        doc.buffer.seal();
+        let shift = |byte: usize| if byte >= at { byte + 2 } else { byte };
+        let mut panes = self.file_viewers(file).into_iter();
+        let moved = panes.find_map(|id| Some((id, self.viewers.get(&id)?.caret.as_ref()?.shifted_by(&shift))));
+        if let Some((id, now)) = moved {
+            self.caret_after(id, now, effects);
+        }
+        self.save_text(file.to_string(), false, effects);
+    }
+
     /// Every idea's text due now (`Action::IdeasSave`): `settle_ideas` saves it.
     pub(super) fn ideas_now(&mut self) {
         self.buffers.values_mut().filter(|doc| doc.idea).for_each(|doc| doc.due = Some(0));
@@ -661,7 +732,8 @@ impl Model {
                 continue;
             }
             let gone = !self.viewers.values().any(|view| view.file.as_deref() == Some(file));
-            if gone && doc.settled() && doc.buffer.text().trim().is_empty() {
+            // Not a project's note it became (`page_moved`).
+            if gone && doc.settled() && doc.buffer.text().trim().is_empty() && self.projects.is_idea(file) {
                 effects.push(Effect::IdeaDrop { file: file.clone() });
             }
             if !(doc.buffer.dirty() && doc.saving.is_none() && doc.saves_itself()) {
@@ -1501,7 +1573,7 @@ mod tests {
 
     fn idea(m: &mut Model) -> PaneId {
         m.update(Action::Tick { now: 1_000 }.sent_by(Origin::System));
-        m.update(Action::IdeaOpen { path: IDEA.into(), stamp: MADE });
+        m.update(Action::IdeaOpen { path: IDEA.into(), stamp: MADE, axis: Axis::Right, workspace: None });
         m.focused.unwrap()
     }
 
@@ -1605,8 +1677,55 @@ mod tests {
         typed(&mut m, "Big ", 1_000);
         assert!(!m.viewer_unsaved(id) && tick(&mut m, 9_000).is_some(), "it saves itself too");
         let count = m.panes.len();
-        m.update(Action::IdeaOpen { path: "/n/raw/ideas/b.md".into(), stamp: MADE }.sent_by(Origin::Socket));
+        m.update(
+            Action::IdeaOpen { path: "/n/raw/ideas/b.md".into(), stamp: MADE, axis: Axis::Right, workspace: None }
+                .sent_by(Origin::Socket),
+        );
         assert_eq!(m.panes.len(), count);
+    }
+
+    /// ⌘⇧I: below. ⌘⌃I: alone in a new workspace, typed into there; the one it came from is as it was.
+    #[test]
+    fn an_idea_opens_below_or_in_a_workspace_of_its_own() {
+        let mut m = Model::default();
+        m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
+        let open = |file: &str, axis, workspace| Action::IdeaOpen { path: file.into(), stamp: MADE, axis, workspace };
+        m.update(open("/n/raw/ideas/a.md", Axis::Down, None));
+        assert!(matches!(&m.layout, Some(crate::Node::Split { axis: Axis::Down, .. })), "{:?}", m.layout);
+        let (from, layout) = (m.space().clone(), m.layout.clone());
+        m.update(open(IDEA, Axis::Right, Some("9f3a61c2d4e5b708".into())));
+        assert_eq!(m.layout.as_ref().map(crate::Node::leaves), Some(vec![m.focused.unwrap()]));
+        assert!(*m.space() != from && m.keyboard_editor() == m.focused);
+        m.update(Action::SpaceOpen { space: from });
+        assert_eq!(m.layout, layout);
+        // A workspace there already, or a path no viewer takes: nothing moves.
+        for (file, uid) in [("/n/raw/ideas/c.md", "9f3a61c2d4e5b708"), ("/n\n/c.md", "1b7c0e9a55d2f346")] {
+            m.update(open(file, Axis::Right, Some(uid.into())));
+            assert_eq!((&m.layout, m.spaces().len()), (&layout, 3), "{file:?}");
+        }
+    }
+
+    /// xreview: with the keys on the rail, or in ⌘N's box, the page opened (or not) and the letters went elsewhere.
+    #[test]
+    fn an_ideas_page_takes_the_keyboard_from_the_rail_and_the_new_task_box() {
+        let open = || Action::IdeaOpen {
+            path: IDEA.into(),
+            stamp: MADE,
+            axis: Axis::Right,
+            workspace: Some("9f3a61c2d4e5b708".into()),
+        };
+        let mut m = Model::default();
+        m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
+        m.rail_focus = Some(crate::model::zones::RailFocus::Left(crate::Section::Tasks));
+        m.update(open());
+        assert!(m.keyboard_editor().is_some() && m.rail_focus.is_none());
+        let mut m = Model::default();
+        m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
+        m.update(Action::OpenCompose { text: "half".into() });
+        m.update(open());
+        assert_eq!((m.keyboard_editor(), m.compose.is_none()), (m.focused, true));
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!(m.compose_line().map(String::as_str), Some("half"), "its line is kept");
     }
 
     /// xreview: a page closed before its save went wrong comes back to ask, the keyboard left alone.

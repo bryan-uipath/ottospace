@@ -44,11 +44,13 @@ pub enum Then {
 }
 
 /// A new worktree of `repo` (a listed repository's path), its branch the pair of `seed`, free when
-/// it starts. Its folder is the worktrees folder then, never one read from a file.
+/// it starts; or, `branch`, on that one, there already. Its folder is the worktrees folder then, never one read from a file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fresh {
     pub repo: String,
     pub seed: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
 }
 
 impl Later {
@@ -339,7 +341,7 @@ mod tests {
 
     #[test]
     fn a_later_is_kept_by_name() {
-        let later = Later::start_at(5_000, Some(Fresh { repo: "/r/app".into(), seed: 7 }));
+        let later = Later::start_at(5_000, Some(Fresh { repo: "/r/app".into(), seed: 7, branch: None }));
         let json = serde_json::to_value(&later).unwrap();
         assert_eq!(
             json,
