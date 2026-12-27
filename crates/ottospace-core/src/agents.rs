@@ -376,7 +376,7 @@ pub(crate) fn briefer(saved: &[Saved], legacy: &str) -> Result<OneShot, String> 
 
 /// Who runs what the user asked for (Ask, a device's say, dictation's commands): `dispatcher.md` if there
 /// is one, else the briefer. Its jobs with tools run as a task's agent, under the user's settings for that
-/// runner: Claude's permission rules (`translate::as_a_task`), Codex's own (`thread::job`).
+/// runner: Claude's permission rules (`translate::as_a_task`), Codex's above a floor of ours (`thread::job`).
 pub(crate) fn dispatcher(saved: &[Saved], legacy: &str) -> Result<OneShot, String> {
     let Some(file) = find(DISPATCHER, saved) else { return briefer(saved, legacy) };
     match file.runner.and_then(|runner| Some((runner, runner.spec().asked?))) {
@@ -558,7 +558,9 @@ pub(crate) fn authoring(dir: &str, name: &str, file: Option<&str>, now: Option<&
     let dispatcher = "The dispatcher answers Ask (⌘⌘), routes what the user says from a remote device and turns \
                      dictation into commands. On `runner: claude` the last two run under the user's Claude Code \
                      permission rules; on `runner: codex` (no model: gpt-6-luna at low effort; `effort:` sets \
-                     another) under their own Codex settings, which know nothing of Claude's deny list: say so. \
+                     another) in a sandbox whatever their Codex config says: any file read but Codex's sign-in, \
+                     nothing written outside the job's own folder, no network, no MCP server. It knows nothing of \
+                     Claude's deny list: say so. \
                      Its body is used only when a task is tagged @dispatcher.";
     let briefer = match name {
         _ if name.eq_ignore_ascii_case(BRIEFER) => briefer,

@@ -3942,12 +3942,12 @@ pub enum Action {
     DictateClosed {
         id: String,
     },
-    /// The shell's: words kept at `pane`'s shell prompt go to a command card, `ask`ing first
-    /// whether they may go to the translator (`dictation::route`).
+    /// The shell's: words kept at `pane`'s shell prompt go to a command card, asking first whether they may
+    /// go to the translator, unless the user said `yes` to the runner it is now (`Dictation::translate_for`).
     DictateCard {
         pane: PaneId,
         words: String,
-        ask: bool,
+        yes: Option<RunnerId>,
     },
     /// The user's ↵ (`enter`) or Esc on the command card: yes or no to the question, insert or
     /// drop the command, type as said after a failure.
@@ -6644,20 +6644,24 @@ pub enum Effect {
         input: String,
         suggest: bool,
     },
-    /// Translate the `words` kept at `pane`'s prompt: `DictateTranslated` with the answer.
+    /// Translate the `words` kept at `pane`'s prompt: `DictateTranslated` with the answer. `by`: who the user
+    /// said yes to, never read again.
     Translate {
         pane: PaneId,
         card: u64,
         words: String,
+        by: crate::agents::OneShot,
     },
     /// A command the user took from the card, into `pane` as a paste: never with a ↵.
     TypeCommand {
         pane: PaneId,
         text: String,
     },
-    /// The user's answer to the card's question, kept in `settings.json` as `dictation.translate`.
+    /// The user's answer to the card's question, asked for `runner`, kept in `settings.json` as
+    /// `dictation.translate` and `translate_for`.
     SaveTranslate {
         on: bool,
+        runner: RunnerId,
     },
     /// Start the streams of transcript `id`, then `ListenBegan` (or `ListenFailed`).
     ListenOpen {
@@ -20621,7 +20625,7 @@ mod tests {
             Action::DictateHeard { id: text(), settled: text(), volatile: text() },
             Action::DictateEnded { id: text(), why: crate::dictation::Ended::Silence },
             Action::DictateClosed { id: text() },
-            Action::DictateCard { pane: 1, words: text(), ask: true },
+            Action::DictateCard { pane: 1, words: text(), yes: None },
             Action::DictateCardKey { enter: true },
             Action::DictateCardDrop,
             Action::DictateTranslated { pane: 1, card: 0, answer: Err(text()) },

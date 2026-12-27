@@ -1042,6 +1042,10 @@ pub struct Dictation {
     /// step 3b). A yes from before, to "no tools", asks again (`Dictation::translate_now`).
     #[serde(default)]
     pub translate_tools: Option<bool>,
+    /// The runner that yes was to (`claude`, `codex`): the words go to no other without asking again. Unset, a
+    /// yes from before it was kept: `claude`.
+    #[serde(default)]
+    pub translate_for: Option<String>,
 }
 
 /// The dispatcher's call on Claude, under your Claude Code permission rules (`docs/ai/agents.md`, step 3b).
@@ -1296,6 +1300,13 @@ impl Dictation {
         }
     }
 
+    /// The runner the user said yes to. A name that is none: nobody.
+    pub fn translate_for(&self) -> Option<crate::runner::RunnerId> {
+        let said = self.translate_now() == Some(true);
+        let name = self.translate_for.as_deref().unwrap_or("claude");
+        crate::runner::RunnerId::named(name).filter(|_| said)
+    }
+
     /// The model to translate with.
     pub fn model(&self) -> &str {
         self.translate_model.as_deref().unwrap_or("haiku")
@@ -1512,9 +1523,9 @@ pub fn with_theme(text: &str, new: &crate::model::themes::Choice, light: bool) -
     with_value(text, "theme", &theme)
 }
 
-/// `text` with `dictation.translate` set to `on`: the other `dictation` keys, and every other key,
+/// `text` with `dictation.translate` set to `on`, a yes to `runner`: the other `dictation` keys, and every other key,
 /// as the file has them now.
-pub fn with_dictation_translate(text: &str, on: bool) -> Result<String, String> {
+pub fn with_dictation_translate(text: &str, on: bool, runner: crate::runner::RunnerId) -> Result<String, String> {
     let mut keys = match object(text)?.remove("dictation") {
         None => serde_json::Map::new(),
         Some(serde_json::Value::Object(keys)) => keys,
@@ -1524,6 +1535,7 @@ pub fn with_dictation_translate(text: &str, on: bool) -> Result<String, String> 
     // A yes is to the card as it reads now: the translator under the user's rules.
     if on {
         keys.insert("translate_tools".into(), true.into());
+        keys.insert("translate_for".into(), runner.name().into());
     }
     with_value(text, "dictation", &serde_json::Value::Object(keys))
 }
@@ -2280,8 +2292,27 @@ mod tests {
         let now = |text: &str| Settings::read(text).0.dictation.unwrap_or_default().translate_now();
         assert_eq!(now(r#"{"dictation": {"translate": true}}"#), None);
         assert_eq!(now(r#"{"dictation": {"translate": false}}"#), Some(false));
-        let said = with_dictation_translate(r#"{"dictation": {"translate": true}}"#, true).unwrap();
+        let said =
+            with_dictation_translate(r#"{"dictation": {"translate": true}}"#, true, crate::runner::RunnerId::Claude)
+                .unwrap();
         assert_eq!(now(&said), Some(true));
+    }
+
+    /// A yes is to one runner; one from before that was kept is Claude's.
+    #[test]
+    fn a_yes_to_translate_names_its_runner() {
+        use crate::runner::RunnerId;
+        let to = |text: &str| Settings::read(text).0.dictation.unwrap_or_default().translate_for();
+        assert_eq!(to(r#"{"dictation": {"translate": true, "translate_tools": true}}"#), Some(RunnerId::Claude));
+        assert_eq!(to(r#"{"dictation": {"translate": true}}"#), None);
+        for runner in RunnerId::ALL {
+            let yes = with_dictation_translate("{}", true, runner).unwrap();
+            assert_eq!(to(&yes), Some(runner), "{yes}");
+            // A no keeps none, and leaves the last yes nothing to answer.
+            assert_eq!(to(&with_dictation_translate(&yes, false, runner).unwrap()), None);
+        }
+        let odd = r#"{"dictation": {"translate": true, "translate_tools": true, "translate_for": "other"}}"#;
+        assert_eq!(to(odd), None);
     }
 
     #[test]

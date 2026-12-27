@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::{fs, io};
 
 use ottospace_core::repos::{RepoDir, RepoDirs};
+use ottospace_core::runner::RunnerId;
 use ottospace_core::settings::{Settings, expand_home, repos_of, with_repos};
 use ottospace_core::tasks::Task;
 use ottospace_sessions::ConfigDirs;
@@ -609,9 +610,10 @@ pub fn save_theme(theme: &ottospace_core::model::themes::Choice, light: bool) ->
     save_settings(|text| ottospace_core::settings::with_theme(text, theme, light))
 }
 
-/// Sets `dictation.translate` in `settings.json` as the file is now: a model set by hand since stays.
-pub fn save_dictation_translate(on: bool) -> Result<(), String> {
-    save_settings(|text| ottospace_core::settings::with_dictation_translate(text, on))
+/// Sets `dictation.translate`, an answer about `runner`, in `settings.json` as the file is now: a model set by
+/// hand since stays.
+pub fn save_dictation_translate(on: bool, runner: RunnerId) -> Result<(), String> {
+    save_settings(|text| ottospace_core::settings::with_dictation_translate(text, on, runner))
 }
 
 /// Sets `window_layouts.<app>` in `settings.json` as the file is now: other apps' stay.

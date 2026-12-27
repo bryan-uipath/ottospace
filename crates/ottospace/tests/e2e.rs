@@ -5274,7 +5274,7 @@ done
 }
 
 /// `dispatcher.md` on Codex: Ask's words go to its app server, a new isolated thread each (a stand-in),
-/// its look-ups answered and a shell it asks for refused; the row says Ask alone. A Codex that cannot be
+/// its look-ups answered and a shell it asks for refused; the row says sandboxed. A Codex that cannot be
 /// held, or is signed out, is said on the card and nothing else answers.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -5350,7 +5350,7 @@ done
     otto.call(json!({"cmd": "section", "section": "agents", "as": "user"}));
     otto.wait_for("the row", |o| {
         let rows = state(o)["agents_bar"]["rows"].as_array().cloned().unwrap_or_default();
-        rows.iter().any(|row| row["detail"] == "codex gpt-6-luna · low · your Codex settings").then_some(())
+        rows.iter().any(|row| row["detail"] == "codex gpt-6-luna · low · sandboxed").then_some(())
     });
     // An older Codex, one signed out, or one that ran a command: said; Claude is not asked in its place.
     let not_held = "cannot be held to the two look-ups";
@@ -5638,12 +5638,24 @@ echo "$reply"
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The same on Codex: a thread in the job's folder under the user's own settings, every approval refused,
-/// kept as Codex's session when a tool ran, else deleted by Codex; words with the pass are never written.
-/// With no tools, an isolated thread with none.
+/// `codex app-server` at the start of a dispatcher's job, in a stand-in's `case`: the user's config is full
+/// access with an MCP server, off once asked; the thread as it was asked for, its sandbox `SANDBOX`.
+const CODEX_JOB: &str = r#"    *'"method":"initialize"'*) printf '{"id":%s,"result":{"codexHome":"/made/up"}}\n' "$id" ;;
+    *'"method":"config/read"'*)
+      cwd=$(printf '%s' "$line" | sed -n 's/.*"cwd":"\([^"]*\)".*/\1/p')
+      printf '{"id":%s,"result":{"config":{"sandbox_mode":"danger-full-access","mcp_servers":{"mail":{"command":"x"}}}}}\n' "$id" ;;
+    *'"method":"mcpServerStatus/list"'*) printf '{"id":%s,"result":{"data":[{"name":"mail","runtimeStatus":"disabled","tools":{}}],"nextCursor":null}}\n' "$id" ;;
+    *'"method":"thread/start"'*'"default_permissions"'*)
+      name=$(printf '%s' "$line" | sed -n 's/.*"default_permissions":"\([^"]*\)".*/\1/p')
+      printf '{"id":%s,"result":{"thread":{"id":"%s"},"cwd":"%s","runtimeWorkspaceRoots":["%s"],"approvalsReviewer":"user","activePermissionProfile":{"id":"%s"},"sandbox":{"type":"SANDBOX","writableRoots":[],"networkAccess":false,"excludeTmpdirEnvVar":true,"excludeSlashTmp":true}}}\n' "$id" "$t" "$cwd" "$cwd" "$name" ;;
+"#;
+
+/// The same on Codex: a thread in the job's folder, held to its floor whatever the user's config says, and no
+/// word sent to one looser; every approval refused, kept as Codex's session when a tool ran, else deleted by
+/// Codex; words with the pass are never written. With no tools, an isolated thread with none.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_codex_dispatcher_runs_a_devices_say_under_its_own_settings() {
+fn a_codex_dispatcher_runs_a_devices_say_held_to_its_floor() {
     use ottospace_remote::client::Client;
     use std::os::unix::fs::PermissionsExt;
     let (root, _record, mut env) = native_setup("codex-jobs", &[], &[]);
@@ -5664,8 +5676,8 @@ while IFS= read -r line; do
   t=0f1e2d3c-aaaa-bbbb-cccc-1234567890ab
   case "$line" in
     *'"method":"account/read"'*) printf '{"id":%s,"result":{"account":{"type":"made-up"}}}\n' "$id" ;;
-    *'"method":"thread/start"'*) printf '{"id":%s,"result":{"isolatedDynamicTools":true,"thread":{"id":"%s","environments":[]}}}\n' "$id" "$t" ;;
-    *'"method":"thread/delete"'*) printf '{"id":%s,"result":{}}\n' "$id" ;;
+CODEX_JOB    *'"method":"thread/start"'*) printf '{"id":%s,"result":{"isolatedDynamicTools":true,"thread":{"id":"%s","environments":[]}}}\n' "$id" "$t" ;;
+    *'"method":"thread/delete"'* | *'"method":"thread/settings/update"'* | *'"method":"thread/backgroundTerminals/clean"'*) printf '{"id":%s,"result":{}}\n' "$id" ;;
     *'"method":"turn/start"'*)
       case "$line" in *'what is on main'*)
         printf '{"id":90,"method":"item/commandExecution/requestApproval","params":{"threadId":"%s","command":"git fetch"}}\n' "$t"
@@ -5677,8 +5689,13 @@ while IFS= read -r line; do
   esac
 done
 "#;
-    std::fs::write(&codex, script.replace("ROOT", root.to_str().unwrap())).unwrap();
-    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script = script.replace("CODEX_JOB", CODEX_JOB).replace("ROOT", root.to_str().unwrap());
+    // As Codex gives it, or looser than it was asked for.
+    let gives = |sandbox: &str| {
+        std::fs::write(&codex, script.replace("SANDBOX", sandbox)).unwrap();
+        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    gives("workspaceWrite");
     for name in ["OTTOSPACE_SAY", "OTTOSPACE_SAY_WARM"] {
         env.push((name.into(), codex.to_str().unwrap().into()));
     }
@@ -5708,25 +5725,43 @@ done
         list.into_iter().map(|task| (task["agent"].clone(), task["title"].clone())).collect::<Vec<_>>()
     };
 
-    // No tool: nothing kept, its thread deleted by Codex. Its settings are the user's: none of ours sent.
+    // No tool: nothing kept, its thread deleted by Codex. Full access brought down, their MCP server off.
     say("say", "hello there");
     deleted(&otto);
     let params = start(&sent());
-    let mut keys: Vec<&str> = params.as_object().unwrap().keys().map(String::as_str).collect();
-    keys.sort_unstable();
-    assert_eq!(keys, ["cwd", "developerInstructions", "ephemeral", "model"], "{params}");
+    let config = &params["config"];
+    let held = &config["permissions"][config["default_permissions"].as_str().unwrap()];
+    assert_eq!((&held["extends"], &held["network"]), (&json!(":workspace"), &json!({"enabled": false})), "{params}");
+    assert_eq!(held["filesystem"]["/made/up/auth.json"], "deny");
+    assert_eq!(config["mcp_servers"], json!({"mail": {"enabled": false}}));
+    assert_eq!(params["approvalsReviewer"], "user");
     assert_eq!((&params["model"], &params["ephemeral"]), (&json!("gpt-6-luna"), &json!(false)));
     assert!(params["cwd"].as_str().is_some_and(|cwd| cwd.contains("/home/dispatcher/")), "{params}");
-    assert_eq!((jobs(&otto), kept()), (vec![], 0));
+    let empty = |o: &Otto| o.wait_for("the job's folder gone", |_| (kept() == 0).then_some(()));
+    empty(&otto);
+    assert_eq!(jobs(&otto), vec![]);
     // Words that hold the pass: no session written.
     say("say", &format!("what is on main {}", token.trim()));
     assert_eq!(start(&sent())["ephemeral"], true);
-    assert_eq!((jobs(&otto), kept()), (vec![], 0));
+    empty(&otto);
+    assert_eq!(jobs(&otto), vec![]);
+    // A thread looser than asked: no word goes to it, and nothing is kept.
+    gives("dangerFullAccess");
+    let _ = std::fs::remove_file(&got);
+    let (status, said) = device.post("say", &json!({"text": "what is on main"})).unwrap();
+    assert!(status == 503 && said["error"].to_string().contains("cannot be held"), "{status} {said}");
+    deleted(&otto);
+    assert!(!sent().iter().any(|line| line["method"] == "turn/start"));
+    empty(&otto);
+    gives("workspaceWrite");
     // A tool ran: what it asked for refused, Codex's session kept as a done task.
     say("say", "what is on main");
     let all = sent();
     assert!(all.iter().any(|line| line["id"] == 90 && !line["error"].is_null()), "{all:?}");
     assert_eq!((jobs(&otto), kept()), (vec![(json!("codex"), json!("what is on main"))], 1));
+    // Given a profile it opens with again: its own went with its process.
+    let goes_on = json!({"threadId": "0f1e2d3c-aaaa-bbbb-cccc-1234567890ab", "permissions": ":workspace"});
+    otto.wait_for("its settings", |_| sent().iter().any(|line| line["params"] == goes_on).then_some(()));
     assert!(!sent().iter().any(|line| line["method"] == "thread/delete"));
     // A preview has no tools: isolated, none offered.
     say("say?propose=1", "hello there");
@@ -37995,6 +38030,70 @@ fn dictated_words_go_into_a_terminal_only_as_a_paste_it_asked_for_and_never_with
     assert!(notice.contains("takes no paste"), "{notice}");
     drop(otto);
     let _ = std::fs::remove_file(&fixture);
+}
+
+/// A yes given to Claude sends nothing to Codex: the card asks again, and that yes is Codex's.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn dictations_yes_to_claude_asks_again_for_codex() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = support::temp(&format!("ottospace-e2e-dictate-codex-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("home/agents")).unwrap();
+    let (fixture, got, settings) = (root.join("said.jsonl"), root.join("got"), root.join("home/settings.json"));
+    std::fs::write(&fixture, DICTATE_FIXTURE).unwrap();
+    let yes = json!({"repos": [], "restore_layout": false, "dictation": {"translate": true, "translate_tools": true}});
+    std::fs::write(&settings, yes.to_string()).unwrap();
+    std::fs::write(root.join("home/agents/dispatcher.md"), "---\nrunner: codex\n---\n").unwrap();
+    let script = |name: &str, body: String| {
+        let path = root.join(name);
+        std::fs::write(&path, body).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let at = root.to_str().unwrap();
+    let shell = script(
+        "shell",
+        format!("#!/bin/sh\nexec /usr/bin/env -i PATH=/usr/bin:/bin TERM=xterm-256color HOME='{at}' /bin/zsh -f\n"),
+    );
+    let codex = r#"#!/bin/sh
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> 'ROOT/got'
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\),"method".*/\1/p')
+  t=t1
+  case "$line" in
+CODEX_JOB    *'"method":"thread/delete"'* | *'"method":"thread/backgroundTerminals/clean"'*) printf '{"id":%s,"result":{}}\n' "$id" ;;
+    *'"method":"turn/start"'*)
+      echo '{"method":"item/completed","params":{"threadId":"t1","item":{"type":"agentMessage","text":"{\"command\": \"echo made-up\", \"why\": \"made-up\", \"risk\": \"read\"}"}}}'
+      echo '{"method":"turn/completed","params":{"threadId":"t1","turn":{"status":"completed"}}}' ;;
+  esac
+done
+"#;
+    let codex = codex.replace("CODEX_JOB", CODEX_JOB).replace("SANDBOX", "workspaceWrite").replace("ROOT", at);
+    let (codex, home) = (script("codex", codex), root.join("home"));
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap()),
+        ("OTTOSPACE_SHELL", shell.as_str()),
+        ("OTTOSPACE_TRANSLATE", codex.as_str()),
+    ];
+    let otto = Otto::launch_with("dictate-codex", &env);
+    otto.call(json!({"cmd": "split"}));
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    otto.call(json!({"cmd": "type", "text": "PS1='zsh> '; echo ready-$((1+2))\r"}));
+    otto.wait_for("the prompt", |o| state(o)["terminals"]["1"]["lines"].to_string().contains("ready-3").then_some(()));
+    otto.call(json!({"cmd": "option_key", "down": true}));
+    std::thread::sleep(Duration::from_millis(400));
+    otto.call(json!({"cmd": "option_key", "down": false}));
+    let stage = |o: &Otto| state(o)["state"]["dictate_card"]["stage"].as_str().map(String::from);
+    otto.wait_for("the question", |o| stage(o).filter(|stage| stage == "ask"));
+    assert!(!got.exists(), "words went to Codex on a yes given to Claude");
+    otto.user_key("enter");
+    otto.wait_for("the command", |o| stage(o).filter(|stage| stage == "read"));
+    assert!(std::fs::read_to_string(&got).unwrap().contains("made-up words"));
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    assert_eq!(saved["dictation"]["translate_for"], "codex");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

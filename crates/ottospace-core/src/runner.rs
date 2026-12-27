@@ -80,7 +80,7 @@ pub struct RunnerSpec {
     pub confined: Option<Confined>,
     /// It runs the dispatcher by threads of its app server: Ask, and a say with no tools, in an isolated
     /// one (no tool but the look-ups given, no instructions, MCP server or hook); the jobs with tools as a
-    /// task's agent, under the user's own settings for it. `None`: by print mode (`no_tools`).
+    /// task's agent, its settings held to a floor of ours. `None`: by print mode (`no_tools`).
     pub asked: Option<Asked>,
     /// Its print mode runs with no tools by a flag: the briefer's jobs.
     pub no_tools: bool,

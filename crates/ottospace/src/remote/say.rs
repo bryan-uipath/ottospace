@@ -1,6 +1,6 @@
 //! A device's `POST say`, routed on the Mac: the core writes the router's input
-//! (`Model::remote_say_input`), the router (the dispatcher's `claude -p`: under the user's rules for
-//! a device as strong as the user, else with no tools; `ottospace_agents::say`) answers off the main thread, and the core checks its decision
+//! (`Model::remote_say_input`), the router (the dispatcher's: with tools for a device as strong as the user,
+//! else with none; on Claude `claude -p`, `ottospace_agents::say`) answers off the main thread, and the core checks its decision
 //! (`remote_say_decide`). The transport then carries it out as the device's own request. In a test
 //! run, the stand-in `OTTOSPACE_SAY` names answers, or none. Neither words nor answer are logged.
 //!
@@ -141,16 +141,33 @@ impl Kept {
         Ok(Kept { router, threads, unwanted, key, says: 0, looks: 0, asked, bare, _folder: folder })
     }
 
-    /// A kept job's thread deleted, by Codex itself: its file and its rows. Waits: off the main thread.
-    pub(crate) fn forget(mut self) {
-        let Some(threads) = &mut self.threads else { return };
-        let Some(line) = threads.delete() else { return };
-        let until = Instant::now() + Duration::from_secs(5);
-        let sent = self.router.asks.send(line).is_ok();
-        while sent && let Ok(line) = self.router.lines.recv_timeout(until.saturating_duration_since(Instant::now())) {
-            if threads.deleted(&line) {
-                return;
+    /// A job's end: what it left running ended, its session made one to go on with (`kept`) or deleted by
+    /// Codex itself; then its `folder` removed, unless kept. Waits, 5 s at most: off the main thread.
+    fn end(mut self, kept: bool, folder: std::path::PathBuf) {
+        const LONGEST: Duration = Duration::from_secs(5);
+        // Codex ends a job's commands, in groups of their own, just after it says it did.
+        const GRACE: Duration = Duration::from_millis(300);
+        let last = self.threads.as_mut().map(|threads| threads.close(kept)).unwrap_or_default();
+        let until = Instant::now() + LONGEST;
+        let mut done = last.is_empty();
+        for line in last {
+            let _ = self.router.asks.send(line);
+        }
+        while !done && Instant::now() < until {
+            let left = until.saturating_duration_since(Instant::now());
+            let Ok(line) = self.router.lines.recv_timeout(left) else { break };
+            if let Some(closed) = self.threads.as_ref().and_then(|threads| threads.closed(&line)) {
+                done = closed;
+                break;
             }
+        }
+        if !done {
+            crate::event_log::event("dispatcher_job_not_closed", json!({ "kept": kept }));
+        }
+        std::thread::sleep(GRACE);
+        drop(self);
+        if !kept {
+            let _ = std::fs::remove_dir_all(folder);
         }
     }
 
@@ -218,8 +235,8 @@ fn no_look(_: Option<Want>) -> Result<String, String> {
     Err(lookups::REFUSED.into())
 }
 
-/// A dispatcher job on a runner that asks by threads: `by`'s app server in the job's folder, under the
-/// user's own settings, told `system` and `input`; its answer, and its job when it called a tool. `keep`:
+/// A dispatcher job on a runner that asks by threads: `by`'s app server in the job's folder, held to its
+/// floor (`thread::job`), told `system` and `input`; its answer, and its job when it called a tool. `keep`:
 /// false for words kept nowhere (a pass in them): no session is written. In a test run `stand_in` is it.
 pub(crate) fn thread_job(
     by: &OneShot,
@@ -232,7 +249,9 @@ pub(crate) fn thread_job(
     let until = Instant::now() + crate::dictate_card::TIMEOUT;
     let mut job = Job::new(by.runner).ok_or("no folder of its own for the job")?;
     let start = |folder: &std::path::Path| {
-        let cwd = folder.to_str().ok_or("the job's folder has no plain name")?;
+        // As Codex names it back (`/tmp` is `/private/tmp`).
+        let real = std::fs::canonicalize(folder).map_err(|why| format!("the job's folder: {why}"))?;
+        let cwd = real.to_str().ok_or("the job's folder has no plain name")?;
         let (argv, threads, opening) = thread::job(&by.model, by.effort.as_deref(), cwd, system, keep);
         let command = if std::env::var_os("OTTOSPACE_E2E").is_some() {
             let program = std::env::var(stand_in).map_err(|_| "no dispatcher in a test run")?;
@@ -250,23 +269,22 @@ pub(crate) fn thread_job(
         }
     };
     let answer = router.ask(input, until, &mut no_look);
-    let ran = match router.threads.as_ref().and_then(Threads::session).map(|(id, ran)| (id.to_string(), ran)) {
-        Some((session, ran)) => {
-            (job.session, job.live) = (session, Some(router));
-            ran
-        }
-        None => false,
-    };
-    match answer {
-        Ok(answer) if ran => Ok((answer, Some(job))),
-        answer => {
-            job.dropped();
-            answer.map(|answer| (answer, None)).map_err(|why| match timed_out(&why) {
-                true => "the agent CLI took too long".into(),
-                false => why,
-            })
-        }
-    }
+    let ran = router.threads.as_ref().and_then(Threads::session).filter(|(_, ran)| *ran).map(|(id, _)| id.to_string());
+    let session = ran.filter(|_| answer.is_ok());
+    let (kept, folder) = (session.is_some(), job.folder.clone());
+    // Its end holds no answer up.
+    std::thread::spawn(move || router.end(kept, folder));
+    let answer = answer.map_err(|why| match timed_out(&why) {
+        true => "the agent CLI took too long".into(),
+        false => why,
+    })?;
+    Ok((
+        answer,
+        session.map(|session| {
+            job.session = session;
+            job
+        }),
+    ))
 }
 
 /// `by` answers each ask in a thread of its own.

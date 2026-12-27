@@ -2,7 +2,7 @@
 //! to the translator, once the user said they may, and come back as one command to insert with ↵
 //! (a red one on a second ↵) or drop with Esc. Never run: inserted at the prompt, as typed. The
 //! translator is the dispatcher's: `claude -p` under the user's permission rules (`ottospace_agents::translate`),
-//! or Codex under their Codex settings (`remote::say::thread_job`); in a test run, the stand-in `OTTOSPACE_TRANSLATE` names, or none.
+//! or Codex in a sandbox (`remote::say::thread_job`); in a test run, the stand-in `OTTOSPACE_TRANSLATE` names, or none.
 
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
@@ -16,7 +16,7 @@ use ottospace_core::runner::RunnerId;
 use ottospace_core::{Action, Origin, theme};
 
 use crate::look::rgb;
-use crate::remote::say::{Kept, thread_job, threaded};
+use crate::remote::say::{thread_job, threaded};
 use crate::{Mark, Workspace, config, mark};
 
 /// The translator gets this long to answer.
@@ -83,19 +83,19 @@ fn translate(
     words: &str,
     folder: &str,
     shell: &str,
-    by: Result<OneShot, String>,
+    by: &OneShot,
     mode: Option<&str>,
 ) -> Result<(String, Option<Job>), String> {
-    let by = by?;
     let input = ottospace_agents::translate::input(words, folder, shell);
-    if threaded(&by) {
-        let keep = crate::pass::hide(words) == words;
+    if threaded(by) {
+        // As sent too: a pass whole only once `input` took a bracket out of it.
+        let keep = [words, input.as_str()].iter().all(|text| crate::pass::hide(text) == *text);
         let system = ottospace_agents::translate::SYSTEM;
-        return thread_job(&by, system, &input, "ottospace-translate", "OTTOSPACE_TRANSLATE", keep);
+        return thread_job(by, system, &input, "ottospace-translate", "OTTOSPACE_TRANSLATE", keep);
     }
     if std::env::var_os("OTTOSPACE_E2E").is_some() {
         let stand_in = std::env::var("OTTOSPACE_TRANSLATE").map_err(|_| "no translator in a test run")?;
-        return stand_in_answer(crate::task_names::stand_in_for(stand_in, &by), &input);
+        return stand_in_answer(crate::task_names::stand_in_for(stand_in, by), &input);
     }
     let argv = ottospace_agents::translate::claude(&by.model, mode).ok_or("the dispatcher's model is no model")?;
     // The pane's folder goes as a fact in the input.
@@ -108,8 +108,6 @@ pub(crate) struct Job {
     runner: RunnerId,
     pub(crate) session: String,
     pub(crate) folder: std::path::PathBuf,
-    /// Codex's, still running: it deletes its own thread (`dropped`).
-    pub(crate) live: Option<Kept>,
 }
 
 impl Job {
@@ -121,11 +119,11 @@ impl Job {
         let session = crate::talk::new_uuid()?;
         let folder = home.join("dispatcher").join(&session);
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).ok()?;
-        Some(Job { runner, session, folder, live: None })
+        Some(Job { runner, session, folder })
     }
 
     /// Not kept: its folder removed, and the transcript Claude Code wrote of it
-    /// (`<config>/projects/<slug>/<session>.jsonl`, its folder too once empty), or Codex's thread.
+    /// (`<config>/projects/<slug>/<session>.jsonl`, its folder too once empty). Codex deletes its own (`Kept::end`).
     pub(crate) fn dropped(self) {
         let config = std::env::var_os("CLAUDE_CONFIG_DIR")
             .map(std::path::PathBuf::from)
@@ -133,12 +131,9 @@ impl Job {
         // As Claude Code names it: from the folder's real path (`/tmp` is `/private/tmp`).
         let real = std::fs::canonicalize(&self.folder).unwrap_or_else(|_| self.folder.clone());
         let _ = std::fs::remove_dir_all(&self.folder);
-        if self.runner.spec().asked.is_some() {
-            self.live.map(|live| std::thread::spawn(move || live.forget()));
-            return;
-        }
         // A test run starts no Claude: nothing of the user's is touched.
-        let Some(config) = config.filter(|_| std::env::var_os("OTTOSPACE_E2E").is_none()) else { return };
+        let claudes = self.runner.spec().asked.is_none() && std::env::var_os("OTTOSPACE_E2E").is_none();
+        let Some(config) = config.filter(|_| claudes) else { return };
         let project = config.join("projects").join(ottospace_sessions::claude::slug(&real));
         let _ = std::fs::remove_file(project.join(format!("{}.jsonl", self.session)));
         let _ = std::fs::remove_dir(project);
@@ -237,30 +232,31 @@ fn badge(risk: Risk) -> (theme::Token, &'static str) {
 }
 
 impl Workspace {
-    /// Words kept at `pane`'s shell prompt: to the card, asking first if the user never said.
+    /// Words kept at `pane`'s shell prompt: to the card, asking first if the user never said `yes` to its runner.
     pub(crate) fn dictate_card_open(
         &mut self,
         pane: PaneId,
         words: String,
-        ask: bool,
+        yes: Option<RunnerId>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
         let words = ottospace_core::spoken::one_line(&words);
         cx.spawn_in(window, async move |this, cx| {
             let _ = this.update_in(cx, |this, window, cx| {
-                this.dispatch(Action::DictateCard { pane, words, ask }, Origin::System, window, cx);
+                this.dispatch(Action::DictateCard { pane, words, yes }, Origin::System, window, cx);
             });
         })
         .detach();
     }
 
-    /// `Effect::Translate`: the words to the translator, off the main thread; its answer to the card.
+    /// `Effect::Translate`: the words to the translator `by`, off the main thread; its answer to the card.
     pub(crate) fn dictate_translate(
         &mut self,
         pane: PaneId,
         card: u64,
         words: String,
+        by: OneShot,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
@@ -268,11 +264,11 @@ impl Workspace {
         let folder = terminal.and_then(|terminal| terminal.cwd()).unwrap_or_else(|| "~".into());
         let shell = std::env::var("SHELL").ok();
         let shell = shell.as_deref().and_then(|shell| shell.rsplit('/').next()).unwrap_or("sh").to_string();
-        let (by, mode) = (self.model.dispatcher(true), self.model.dispatcher_mode().flag());
+        let mode = self.model.dispatcher_mode().flag();
         cx.spawn_in(window, async move |this, cx| {
             let said = words.clone();
             let answer =
-                cx.background_executor().spawn(async move { translate(&words, &folder, &shell, by, mode) }).await;
+                cx.background_executor().spawn(async move { translate(&words, &folder, &shell, &by, mode) }).await;
             let (answer, job) = match answer {
                 Ok((answer, job)) => (Ok(answer), job),
                 Err(why) => (Err(why), None),
@@ -291,10 +287,10 @@ impl Workspace {
         .detach();
     }
 
-    /// `Effect::SaveTranslate`: the user's answer kept as `dictation.translate`, the rest of
+    /// `Effect::SaveTranslate`: the user's answer about `runner` kept as `dictation.translate`, the rest of
     /// `dictation` as it is.
-    pub(crate) fn dictate_save_translate(&mut self, on: bool) {
-        if let Err(why) = config::save_dictation_translate(on) {
+    pub(crate) fn dictate_save_translate(&mut self, on: bool, runner: RunnerId) {
+        if let Err(why) = config::save_dictation_translate(on, runner) {
             self.broke(format!("{}{why}", Self::NOT_WRITTEN));
         }
     }
@@ -337,7 +333,7 @@ impl Workspace {
         let keys = |text: &'static str| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
         let heard = muted(format!("“{}”", card.words));
         let body = match &card.stage {
-            Stage::Ask => div()
+            Stage::Ask(_) => div()
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -346,10 +342,18 @@ impl Workspace {
                     |why| why,
                     |by| {
                         let who = by.runner.spec().display;
+                        let held = match threaded(&by) {
+                            true => "It may run commands that read your files, in a sandbox: no network, nothing \
+                                     written outside a folder of its own, what would need your approval refused."
+                                .to_string(),
+                            false => format!(
+                                "It runs under your own {who} settings: what they allow it may run, what they \
+                                 would ask about is refused."
+                            ),
+                        };
                         format!(
-                            "Your words, this folder's path and your shell go to {who} ({}), under your own {who} \
-                             settings: what they allow it may run, what they would ask about is refused. Its \
-                             command runs only when you press ↵ at the prompt.",
+                            "Your words, this folder's path and your shell go to {who} ({}). {held} Its command \
+                             runs only when you press ↵ at the prompt.",
                             by.model
                         )
                     },

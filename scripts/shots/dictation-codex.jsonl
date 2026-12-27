@@ -9,8 +9,8 @@
 {"cmd": "option_key", "down": true}
 {"sleep_ms": 500}
 {"cmd": "option_key", "down": false}
-{"settle": 1500}
+{"until": "state.dictate_card.stage", "is": "ask"}
 {"shot": "ask"}
 {"cmd": "key", "keys": "enter", "as": "user"}
-{"settle": 1500}
+{"until": "state.dictate_card.stage", "is": "read"}
 {"shot": "proposed"}

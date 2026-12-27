@@ -317,7 +317,7 @@ come first.
    after it was last written once its task's file is gone (at a start). Without it (gone, or another machine) the lines stay and say
    their text is not kept here. The dispatcher's standing instructions are not kept, and the line says so.
 
-   **On Codex.** A `dispatcher.md` with `runner: codex` answers Ask (`agents::asker`, `thread.rs`): one
+   **On Codex.** A `dispatcher.md` with `runner: codex` answers Ask (`agents::dispatcher`, `thread.rs`): one
    `codex app-server` kept warm, a new ephemeral thread an ask, opened ahead, so no ask hears an earlier one.
    Held three times: `isolatedDynamicTools` and no environment as the thread starts, refused unless its answer
    says so; every request but the two look-ups refused here; an item of any other kind ends the ask, not tried again. Checked

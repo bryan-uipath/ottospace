@@ -104,13 +104,13 @@ impl Model {
         {
             dispatcher.detail = format!("{} · dictation {}", dispatcher.detail, dictation.model);
         }
-        // Whose settings its jobs run under, where not Claude's by default: `codex gpt-6-luna · low · your
-        // Codex settings`; a looser `dispatcher.permission_mode` (Claude's alone): `· acceptEdits`.
+        // What holds its jobs, where not Claude's rules by default: `codex gpt-6-luna · low · sandboxed` (its floor,
+        // `thread::job`); a looser `dispatcher.permission_mode` (Claude's alone): `· acceptEdits`.
         use crate::settings::PermissionMode;
         match (self.dispatcher(false), self.dispatcher_mode) {
             (Ok(one), _) if one.runner.spec().asked.is_some() => {
                 let effort = one.effort.map(|effort| format!(" · {effort}")).unwrap_or_default();
-                dispatcher.detail.push_str(&format!("{effort} · your {} settings", one.runner.spec().display));
+                dispatcher.detail.push_str(&format!("{effort} · sandboxed"));
             }
             (_, PermissionMode::Default) => {}
             (_, PermissionMode::AcceptEdits) => dispatcher.detail.push_str(" · acceptEdits"),
@@ -475,10 +475,10 @@ mod tests {
         // A looser permission mode is said.
         m.dispatcher_mode = crate::settings::PermissionMode::Inherit;
         assert_eq!(detail(&m).as_deref(), Some("claude opus · your Claude mode"));
-        // On Codex its jobs run under the user's Codex settings: Claude's mode is not its.
+        // On Codex its jobs are held by a sandbox: Claude's mode is not its.
         let file = vec![Saved::new("dispatcher".into(), Some("codex"), None, "")];
         m.update(Action::SetSavedAgents { saved: file, dir: None }.sent_by(Origin::System));
-        assert_eq!(detail(&m).as_deref(), Some("codex gpt-6-luna · low · your Codex settings"));
+        assert_eq!(detail(&m).as_deref(), Some("codex gpt-6-luna · low · sandboxed"));
         assert!(m.personas().iter().all(|p| p.kind != Kind::Dispatcher || !p.broken));
     }
 

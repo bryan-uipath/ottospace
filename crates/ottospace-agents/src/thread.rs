@@ -4,8 +4,9 @@
 //! answer says it is on: an older Codex ignores it); here every other request is refused; and an item
 //! of any other kind ends the ask. Wire checked with codex-cli 0.179.0-alpha.3 (`docs/ai/desktop-tools.md`).
 //!
-//! A job with tools (`job`) is one thread as a task's agent has it (`codex.rs`): the user's own settings, no
-//! sandbox or approval policy of ours, and what they would ask about refused, as nobody is there to answer.
+//! A job with tools (`job`) is one thread under the user's settings, held to a floor they cannot lower (`floor`,
+//! `floored`): at most its own folder written, no network, none of their MCP servers. What their approval
+//! policy would ask about is refused, as nobody is there to answer. One Codex cannot confirm is not run.
 
 use ottospace_core::runner::RunnerId;
 use serde_json::{Value, json};
@@ -20,6 +21,15 @@ const ITEMS: [&str; 4] = ["userMessage", "reasoning", "agentMessage", "dynamicTo
 
 /// Why an older Codex, or one that changed, is not run.
 pub const NOT_HELD: &str = "this Codex cannot be held to the two look-ups: update it";
+/// Why a job's thread, not confirmed held to the floor, is not run.
+const NOT_FLOORED: &str = "this Codex cannot be held to a dispatcher job's limits: update it";
+/// A permission profile of the user's own may deny more than ours, which would take its place.
+const OWN_PROFILE: &str =
+    "your Codex config has a permission profile of its own: a dispatcher job cannot be held to it";
+/// Codex's own profiles, which deny nothing more than ours.
+const BUILT_IN: [&str; 3] = [":read-only", ":workspace", ":danger-full-access"];
+/// Said in a kept job's instructions, which its session keeps as the user goes on with it.
+const ONCE: &str = "All this is for the first message alone: what comes after it is the user's own, answered as usual.";
 const SIGNED_OUT: &str = "Codex is not signed in: run `codex login`";
 
 /// What its threads are.
@@ -27,8 +37,20 @@ const SIGNED_OUT: &str = "Codex is not signed in: run `codex login`";
 enum Kind {
     /// Isolated: the two look-ups (`looks`), or no tool at all.
     Held { looks: bool },
-    /// The user's own settings, in `folder`, told `system`; `kept` on disk, to go on with.
+    /// The user's settings above the floor, in `folder`, told `system`; `kept` on disk, to go on with.
     Job { folder: String, system: String, kept: bool },
+}
+
+/// What a request of ours, not answered yet, is for.
+#[derive(Clone, Debug, PartialEq)]
+enum Await {
+    /// A job's `config/read`: what the user set, for its floor.
+    Config,
+    Thread,
+    /// A job's MCP servers, once its thread is open: none may run.
+    Servers {
+        thread: String,
+    },
 }
 
 /// What a line asks of the host.
@@ -50,8 +72,12 @@ pub struct Threads {
     effort: Option<String>,
     /// The last request's id.
     id: u64,
-    /// The `thread/start` not answered yet.
-    opening: Option<u64>,
+    /// The thread's request not answered yet.
+    opening: Option<(u64, Await)>,
+    /// Codex's own folder, as it says; a job's sign-in there is not for its commands to read.
+    home: Option<String>,
+    /// A job's built-in permission profile, once its config is read.
+    base: Option<&'static str>,
     /// A thread opened ahead, for the next ask.
     ready: Option<String>,
     /// An ask that came before its thread.
@@ -64,8 +90,8 @@ pub struct Threads {
     heard: bool,
     /// A tool was called.
     ran: bool,
-    /// A kept job's thread.
-    session: Option<String>,
+    /// A job's thread, and whether it is on disk.
+    session: Option<(String, bool)>,
 }
 
 /// `codex app-server`, its asks, and the lines it is sent at once: a thread is ready when the words come.
@@ -74,8 +100,8 @@ pub fn asked(model: &str, effort: Option<&str>, looks: bool) -> (crate::Argv, Th
     opened(Kind::Held { looks }, model, effort)
 }
 
-/// `asked`, for one job with tools in `folder`, told `system`: under the user's Codex settings. `kept`: a
-/// session on disk; else none is written.
+/// `asked`, for one job with tools in `folder` (its real path), told `system`: under the user's Codex settings,
+/// above the floor. `kept`: a session on disk; else none is written.
 pub fn job(
     model: &str,
     effort: Option<&str>,
@@ -93,6 +119,8 @@ fn opened(kind: Kind, model: &str, effort: Option<&str>) -> (crate::Argv, Thread
         effort: effort.map(String::from),
         id: ACCOUNT,
         opening: None,
+        home: None,
+        base: None,
         ready: None,
         waiting: None,
         turn: None,
@@ -107,13 +135,99 @@ fn opened(kind: Kind, model: &str, effort: Option<&str>) -> (crate::Argv, Thread
         request(INITIALIZE, "initialize", hello),
         json!({ "method": "initialized" }).to_string(),
         request(ACCOUNT, "account/read", json!({})),
-        threads.open(),
+        threads.begin(),
     ];
     (crate::codex::argv(), threads, opening)
 }
 
 fn request(id: u64, method: &str, params: Value) -> String {
     json!({ "id": id, "method": method, "params": params }).to_string()
+}
+
+/// `thread/start` for an ask: the look-ups or nothing.
+fn isolated(model: &str, looks: bool) -> Value {
+    let tools = lookups::tools().map(|tool| {
+        json!({ "type": "function", "name": tool["name"], "description": tool["description"],
+                "inputSchema": tool["inputSchema"] })
+    });
+    let tools = if looks { tools.to_vec() } else { Vec::new() };
+    json!({
+        "model": model,
+        "baseInstructions": crate::say::asked_system(looks),
+        "developerInstructions": "",
+        "ephemeral": true,
+        "isolatedDynamicTools": true,
+        "dynamicTools": tools,
+        // No environment: nothing for a shell or a file tool to run in, were there one.
+        "environments": [],
+        "sandbox": "read-only",
+        "approvalPolicy": "never",
+    })
+}
+
+/// `thread/start` for a job of `config` (`config/read`'s): a permission profile of ours in place of the user's,
+/// never looser than Codex's own default, and its built-in base. Measured with codex-cli 0.179.0-alpha.3:
+/// - a read denied (`home`'s sign-in) keeps what a rule of theirs allows in the sandbox too, else run outside it;
+/// - `mcp_servers = {}` turns none off: each is, by name.
+fn floor(config: &Value, home: &str, folder: &str) -> Result<(Value, &'static str), &'static str> {
+    let (sandbox, own) = (config["sandbox_mode"].as_str(), config["default_permissions"].as_str());
+    let base = match (own, sandbox) {
+        (Some(own), _) if !BUILT_IN.contains(&own) => return Err(OWN_PROFILE),
+        (Some(":read-only"), _) | (_, Some("read-only")) | (None, None) => ":read-only",
+        (Some(_), None) | (_, Some("workspace-write" | "danger-full-access")) => ":workspace",
+        _ => return Err(NOT_FLOORED),
+    };
+    let servers = config["mcp_servers"].as_object().into_iter().flat_map(|servers| servers.keys());
+    let off: serde_json::Map<String, Value> = servers.map(|name| (name.clone(), json!({ "enabled": false }))).collect();
+    let name = profile(folder);
+    let denied = format!("{}/auth.json", home.trim_end_matches('/'));
+    let ours = json!({
+        "extends": base,
+        "filesystem": { ":tmpdir": "read", ":slash_tmp": "read", denied: "deny" },
+        "network": { "enabled": false },
+    });
+    let config = json!({
+        "default_permissions": name,
+        "permissions": { name.clone(): ours },
+        "mcp_servers": off,
+        // Their other ways out: a search, an account's apps, a plugin's servers.
+        "web_search": "disabled",
+        "features": { "apps": false, "plugins": false },
+    });
+    // A reviewer that is a model could allow what the policy asks about.
+    Ok((json!({ "cwd": folder, "approvalsReviewer": "user", "config": config }), base))
+}
+
+/// The job's own name for its profile: one of the user's of that name would add to it.
+fn profile(folder: &str) -> String {
+    format!("ottospace-job-{}", folder.rsplit('/').next().unwrap_or_default())
+}
+
+/// The thread as Codex says it opened it is no looser than `floor` asked.
+fn floored(result: &Value, base: &str, folder: &str) -> bool {
+    let sandbox = &result["sandbox"];
+    let writes = match sandbox["type"].as_str() {
+        Some("readOnly") => true,
+        Some("workspaceWrite") => {
+            let no_more = sandbox["writableRoots"].as_array().is_some_and(Vec::is_empty);
+            let temp = sandbox["excludeTmpdirEnvVar"] == true && sandbox["excludeSlashTmp"] == true;
+            base == ":workspace" && no_more && temp && result["runtimeWorkspaceRoots"] == json!([folder])
+        }
+        _ => false,
+    };
+    writes
+        && sandbox["networkAccess"] == false
+        && result["activePermissionProfile"]["id"] == profile(folder)
+        && result["approvalsReviewer"] == "user"
+        && result["cwd"] == folder
+}
+
+/// None of the user's MCP servers runs (`mcpServerStatus/list`).
+fn no_servers(result: &Value) -> bool {
+    let off = |server: &Value| {
+        server["runtimeStatus"] == "disabled" && server["tools"].as_object().is_some_and(serde_json::Map::is_empty)
+    };
+    result["data"].as_array().is_some_and(|servers| servers.iter().all(off)) && result["nextCursor"].is_null()
 }
 
 impl Threads {
@@ -124,39 +238,28 @@ impl Threads {
 
     /// Opens the next ask's thread, before its words come. A job has the one.
     pub fn ahead(&mut self) -> Option<String> {
-        matches!(self.kind, Kind::Held { .. }).then(|| self.open())
+        matches!(self.kind, Kind::Held { .. }).then(|| self.begin())
     }
 
-    fn open(&mut self) -> String {
-        let id = self.next();
-        self.opening = Some(id);
-        let looks = match &self.kind {
-            Kind::Held { looks } => *looks,
-            Kind::Job { folder, system, kept } => {
-                // As `codex.rs` starts a task's: its sandbox and approvals are the user's, never named here.
-                let params = json!({ "cwd": folder, "model": self.model, "developerInstructions": system,
-                                     "ephemeral": !kept });
-                return request(id, "thread/start", params);
+    /// The first request of a thread: a job's floor is of what the user set, read first.
+    fn begin(&mut self) -> String {
+        match &self.kind {
+            Kind::Held { looks } => self.open(isolated(&self.model, *looks)),
+            Kind::Job { folder, .. } => {
+                let params = json!({ "cwd": folder });
+                self.awaits(Await::Config, "config/read", params)
             }
-        };
-        let tools = lookups::tools().map(|tool| {
-            json!({ "type": "function", "name": tool["name"], "description": tool["description"],
-                    "inputSchema": tool["inputSchema"] })
-        });
-        let tools = if looks { tools.to_vec() } else { Vec::new() };
-        let params = json!({
-            "model": self.model,
-            "baseInstructions": crate::say::asked_system(looks),
-            "developerInstructions": "",
-            "ephemeral": true,
-            "isolatedDynamicTools": true,
-            "dynamicTools": tools,
-            // No environment: nothing for a shell or a file tool to run in, were there one.
-            "environments": [],
-            "sandbox": "read-only",
-            "approvalPolicy": "never",
-        });
-        request(id, "thread/start", params)
+        }
+    }
+
+    fn open(&mut self, params: Value) -> String {
+        self.awaits(Await::Thread, "thread/start", params)
+    }
+
+    fn awaits(&mut self, what: Await, method: &str, params: Value) -> String {
+        let id = self.next();
+        self.opening = Some((id, what));
+        request(id, method, params)
     }
 
     /// An ask's `input`: its line, or `None` until its thread is open (`heard` sends it then).
@@ -211,7 +314,10 @@ impl Threads {
                 }
                 if !held && crate::codex::describe(item).is_some() {
                     self.ran = true;
-                    self.said.clear();
+                    // What it wrote before is no answer; a command that ends late takes none back.
+                    if method == "item/started" {
+                        self.said.clear();
+                    }
                 }
                 // Its answer may come as commentary, an empty final message after it (gpt-6-luna).
                 let text = item["text"].as_str().filter(|text| !text.trim().is_empty());
@@ -241,22 +347,14 @@ impl Threads {
             let out = result["account"].is_null() && result["requiresOpenaiAuth"] == true;
             return if out { Step::Answered(Err(SIGNED_OUT.into())) } else { Step::Nothing };
         }
-        if id.is_some() && id == self.opening {
-            self.opening = None;
-            let none = |list: &Value| list.as_array().is_some_and(Vec::is_empty);
-            let held = result["isolatedDynamicTools"] == true && none(&result["thread"]["environments"]);
-            let (held, why) = match self.kind {
-                Kind::Held { .. } => (held, NOT_HELD),
-                Kind::Job { .. } => (true, "Codex opened no thread"),
+        if id == Some(INITIALIZE) && !error {
+            self.home = result["codexHome"].as_str().map(String::from);
+        }
+        if let Some((_, what)) = self.opening.take_if(|(opening, _)| id == Some(*opening)) {
+            return match self.opened(what, result) {
+                Ok(line) => line.map_or(Step::Nothing, Step::Send),
+                Err(why) => Step::Answered(Err(why.into())),
             };
-            let Some(thread) = result["thread"]["id"].as_str().filter(|_| held) else {
-                return Step::Answered(Err(why.into()));
-            };
-            if let Kind::Job { kept: true, .. } = self.kind {
-                self.session = Some(thread.to_string());
-            }
-            self.ready = Some(thread.to_string());
-            return self.start().map_or(Step::Nothing, Step::Send);
         }
         let turn = self.turn.as_ref().map(|(_, id)| *id);
         match error && (id == Some(INITIALIZE) || id.is_some() && id == turn) {
@@ -265,20 +363,67 @@ impl Threads {
         }
     }
 
+    /// The next step to an open thread, or its turn's start.
+    fn opened(&mut self, what: Await, result: &Value) -> Result<Option<String>, &'static str> {
+        let thread = result["thread"]["id"].as_str().map(String::from);
+        let ready = match (&self.kind, what) {
+            (Kind::Held { .. }, _) => {
+                let alone = result["thread"]["environments"].as_array().is_some_and(Vec::is_empty);
+                thread.filter(|_| alone && result["isolatedDynamicTools"] == true).ok_or(NOT_HELD)?
+            }
+            (Kind::Job { folder, system, kept }, Await::Config) => {
+                let home = self.home.as_deref().ok_or(NOT_FLOORED)?;
+                let config = result["config"].is_object().then(|| &result["config"]).ok_or(NOT_FLOORED)?;
+                let (mut params, base) = floor(config, home, folder)?;
+                params["model"] = self.model.as_str().into();
+                params["developerInstructions"] = format!("{system}\n\n{ONCE}").into();
+                params["ephemeral"] = (!kept).into();
+                self.base = Some(base);
+                return Ok(Some(self.open(params)));
+            }
+            (Kind::Job { folder, kept, .. }, Await::Thread) => {
+                let thread = thread.ok_or("Codex opened no thread")?;
+                self.session = Some((thread.clone(), *kept));
+                if !self.base.is_some_and(|base| floored(result, base, folder)) {
+                    return Err(NOT_FLOORED);
+                }
+                let params = json!({ "threadId": thread, "detail": "toolsAndAuthOnly" });
+                return Ok(Some(self.awaits(Await::Servers { thread }, "mcpServerStatus/list", params)));
+            }
+            (Kind::Job { .. }, Await::Servers { thread }) => {
+                if !no_servers(result) {
+                    return Err(NOT_FLOORED);
+                }
+                thread
+            }
+        };
+        self.ready = Some(ready);
+        Ok(self.start())
+    }
+
     /// A kept job's session, and whether it called a tool.
     pub fn session(&self) -> Option<(&str, bool)> {
-        self.session.as_deref().map(|session| (session, self.ran))
+        self.session.as_ref().filter(|(_, kept)| *kept).map(|(session, _)| (session.as_str(), self.ran))
     }
 
-    /// Codex's own delete of a kept job's thread: its file, and its rows. `deleted` reads the answer.
-    pub fn delete(&mut self) -> Option<String> {
-        let thread = self.session.take()?;
-        let id = self.next();
-        Some(request(id, "thread/delete", json!({ "threadId": thread })))
+    /// A job's last requests: the commands it left ended, then its session deleted by Codex itself (its file
+    /// and its rows), or, `kept`, given a profile it opens with again: ours goes with this process.
+    pub fn close(&mut self, kept: bool) -> Vec<String> {
+        let Some((thread, on_disk)) = self.session.clone() else { return Vec::new() };
+        let clean = request(self.next(), "thread/backgroundTerminals/clean", json!({ "threadId": thread }));
+        let last = match self.base.filter(|_| kept) {
+            _ if !on_disk => None,
+            Some(base) => Some(("thread/settings/update", json!({ "threadId": thread, "permissions": base }))),
+            None => Some(("thread/delete", json!({ "threadId": thread }))),
+        };
+        let last = last.map(|(method, params)| request(self.next(), method, params));
+        std::iter::once(clean).chain(last).collect()
     }
 
-    pub fn deleted(&self, line: &str) -> bool {
-        serde_json::from_str::<Value>(line).is_ok_and(|record| record["method"].is_null() && record["id"] == self.id)
+    /// The answer to the last of `close`: done, or refused.
+    pub fn closed(&self, line: &str) -> Option<bool> {
+        let record = serde_json::from_str::<Value>(line).ok()?;
+        (record["method"].is_null() && record["id"] == self.id).then(|| record["error"].is_null())
     }
 
     /// Why it ended with no answer.
@@ -451,46 +596,202 @@ mod tests {
         }
     }
 
-    /// A job names no sandbox or approval policy (the user's own hold), and every ask of it is refused.
+    const FOLDER: &str = "/h/dispatcher/0a1b";
+
+    fn line(id: u64, result: Value) -> String {
+        json!({ "id": id, "result": result }).to_string()
+    }
+
+    /// A job whose user set `config`: with its `thread/start`, or why it is not run.
+    fn started(config: Value, kept: bool) -> Result<(Threads, Value), String> {
+        let (_, mut threads, opening) = job("gpt-6-luna", Some("low"), FOLDER, "be brief", kept);
+        let read: Value = serde_json::from_str(opening.last().unwrap()).unwrap();
+        assert_eq!((&read["method"], &read["params"]), (&json!("config/read"), &json!({ "cwd": FOLDER })));
+        assert_eq!(threads.ask("the words"), None);
+        threads.heard(&line(1, json!({ "codexHome": "/h/.codex" })));
+        match threads.heard(&line(3, json!({ "config": config }))) {
+            Step::Send(start) => Ok((threads, serde_json::from_str(&start).unwrap())),
+            Step::Answered(Err(why)) => Err(why),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// `thread/start`'s answer, a sandbox `sandbox`, as Codex 0.179 gives it.
+    fn held(sandbox: Value) -> Value {
+        json!({ "thread": { "id": "t1" }, "cwd": FOLDER, "runtimeWorkspaceRoots": [FOLDER], "sandbox": sandbox,
+                "approvalsReviewer": "user", "activePermissionProfile": { "id": "ottospace-job-0a1b" } })
+    }
+
+    fn read_only() -> Value {
+        json!({ "type": "readOnly", "networkAccess": false })
+    }
+
+    fn own_folder() -> Value {
+        json!({ "type": "workspaceWrite", "writableRoots": [], "networkAccess": false,
+                "excludeTmpdirEnvVar": true, "excludeSlashTmp": true })
+    }
+
+    fn no_server() -> Value {
+        let off = json!({ "name": "mail", "runtimeStatus": "disabled", "tools": {} });
+        json!({ "data": [off], "nextCursor": null })
+    }
+
+    /// Whatever the user's config says: a read denied, no network, each of their servers off by name, no model
+    /// to approve; at most the job's folder written, and a stricter read-only of theirs stays.
     #[test]
-    fn a_job_runs_under_the_users_settings_with_every_approval_refused() {
-        let job = |kept| job("gpt-6-luna", Some("low"), "/h/dispatcher/x", "be brief", kept);
-        let (_, mut threads, opening) = job(true);
-        let start: Value = serde_json::from_str(opening.last().unwrap()).unwrap();
+    fn a_jobs_floor_is_named_whatever_the_users_config_says() {
+        let wide = json!({ "sandbox_mode": "danger-full-access", "approval_policy": "never", "web_search": "live",
+                           "approvals_reviewer": "auto_review",
+                           "sandbox_workspace_write": { "network_access": true, "writable_roots": ["/h"] },
+                           "mcp_servers": { "mail": { "command": "x" }, "we.ird": { "url": "y" } } });
+        let (_, start) = started(wide, true).unwrap();
+        let ours = json!({ "extends": ":workspace", "network": { "enabled": false },
+                           "filesystem": { ":tmpdir": "read", ":slash_tmp": "read", "/h/.codex/auth.json": "deny" } });
+        assert_eq!(start["method"], "thread/start");
         assert_eq!(
             start["params"],
-            json!({ "cwd": "/h/dispatcher/x", "model": "gpt-6-luna", "developerInstructions": "be brief", "ephemeral": false })
+            json!({
+                "cwd": FOLDER, "model": "gpt-6-luna", "ephemeral": false, "approvalsReviewer": "user",
+                "developerInstructions": format!("be brief\n\n{ONCE}"),
+                "config": {
+                    "default_permissions": "ottospace-job-0a1b",
+                    "permissions": { "ottospace-job-0a1b": ours },
+                    "mcp_servers": { "mail": { "enabled": false }, "we.ird": { "enabled": false } },
+                    "web_search": "disabled",
+                    "features": { "apps": false, "plugins": false },
+                },
+            })
         );
-        assert_eq!(threads.ask("the words"), None);
-        let opened = json!({ "id": 3, "result": { "thread": { "id": "t1", "environments": [{}] } } }).to_string();
-        assert!(matches!(threads.heard(&opened), Step::Send(line) if line.contains(r#""effort":"low""#)));
+        for (config, base) in [
+            (json!({}), ":read-only"),
+            (json!({ "sandbox_mode": "read-only" }), ":read-only"),
+            (json!({ "sandbox_mode": "read-only", "default_permissions": ":workspace" }), ":read-only"),
+            (json!({ "default_permissions": ":read-only", "sandbox_mode": "danger-full-access" }), ":read-only"),
+            (json!({ "sandbox_mode": "workspace-write" }), ":workspace"),
+            (json!({ "default_permissions": ":danger-full-access" }), ":workspace"),
+        ] {
+            let (_, start) = started(config.clone(), true).unwrap();
+            let ours = &start["params"]["config"]["permissions"]["ottospace-job-0a1b"];
+            assert_eq!(ours["extends"], base, "{config}");
+        }
+        // A profile of their own may deny more than ours; a mode not known may allow more.
+        for (config, why) in [
+            (json!({ "default_permissions": "mine" }), OWN_PROFILE),
+            (json!({ "default_permissions": "mine", "sandbox_mode": "read-only" }), OWN_PROFILE),
+            (json!({ "sandbox_mode": "a new one" }), NOT_FLOORED),
+            (Value::Null, NOT_FLOORED),
+        ] {
+            assert_eq!(started(config, true).map(|_| ()), Err(why.to_string()));
+        }
+    }
+
+    /// No words go out before Codex says the job is held as asked.
+    #[test]
+    fn a_job_codex_does_not_confirm_is_not_run() {
+        let workspace = || started(json!({ "sandbox_mode": "workspace-write" }), true).unwrap().0;
+        for sandbox in [read_only(), own_folder()] {
+            let Step::Send(list) = workspace().heard(&line(4, held(sandbox))) else { panic!() };
+            assert!(list.contains("mcpServerStatus/list") && !list.contains("the words"), "{list}");
+        }
+        let with = |mut value: Value, at: &str, to: Value| {
+            *value.pointer_mut(at).unwrap_or_else(|| panic!("{at}")) = to;
+            value
+        };
+        for looser in [
+            held(json!({ "type": "dangerFullAccess" })),
+            held(json!({ "type": "externalSandbox", "networkAccess": false })),
+            held(with(own_folder(), "/writableRoots", json!(["/h"]))),
+            held(with(own_folder(), "/networkAccess", json!(true))),
+            held(with(own_folder(), "/excludeSlashTmp", json!(false))),
+            held(with(own_folder(), "/excludeTmpdirEnvVar", json!(false))),
+            with(held(own_folder()), "/runtimeWorkspaceRoots", json!([FOLDER, "/h"])),
+            with(held(own_folder()), "/approvalsReviewer", json!("auto_review")),
+            with(held(own_folder()), "/activePermissionProfile", Value::Null),
+            with(held(own_folder()), "/cwd", json!("/h")),
+            json!({ "thread": { "id": "t1" } }),
+        ] {
+            let step = workspace().heard(&line(4, looser.clone()));
+            assert_eq!(step, Step::Answered(Err(NOT_FLOORED.into())), "{looser}");
+        }
+        // The user's read-only is not widened either.
+        let mut strict = started(json!({}), true).unwrap().0;
+        assert_eq!(strict.heard(&line(4, held(own_folder()))), Step::Answered(Err(NOT_FLOORED.into())));
+        // A server that runs, has a tool, or is on a page not read; or a Codex that does not say.
+        for servers in [
+            json!({ "data": [{ "name": "mail", "runtimeStatus": "ready", "tools": {} }] }),
+            json!({ "data": [{ "name": "mail", "runtimeStatus": "disabled", "tools": { "send": {} } }] }),
+            json!({ "data": [{ "name": "mail", "tools": {} }] }),
+            json!({ "data": [], "nextCursor": "more" }),
+            Value::Null,
+        ] {
+            let mut job = workspace();
+            job.heard(&line(4, held(own_folder())));
+            assert_eq!(job.heard(&line(5, servers.clone())), Step::Answered(Err(NOT_FLOORED.into())), "{servers}");
+        }
+    }
+
+    /// A job under way: its words sent.
+    fn working(kept: bool) -> Threads {
+        let mut threads = started(json!({}), kept).unwrap().0;
+        threads.heard(&line(4, held(read_only())));
+        let step = threads.heard(&line(5, no_server()));
+        assert!(matches!(step, Step::Send(line) if line.contains("the words") && line.contains(r#""effort":"low""#)));
+        threads
+    }
+
+    #[test]
+    fn a_job_is_refused_every_approval_and_its_answer_is_its_last_message() {
+        let mut threads = working(true);
         assert_eq!(threads.session(), Some(("t1", false)));
         for method in crate::codex::SERVER_REQUESTS.iter().chain(&["item/tool/call"]) {
             let asks =
                 json!({ "id": 9, "method": method, "params": { "threadId": "t1", "tool": "tasks" } }).to_string();
             assert!(matches!(threads.heard(&asks), Step::Send(line) if line.contains("-32601")), "{method}");
         }
-        for item in [json!({ "type": "agentMessage", "text": "looking" }), json!({ "type": "commandExecution" })] {
-            assert_eq!(threads.heard(&said("item/completed", "t1", json!({ "item": item }))), Step::Nothing);
-        }
+        let item = |item: Value| json!({ "item": item });
+        let message = |text: &str| item(json!({ "type": "agentMessage", "text": text }));
+        let command = || item(json!({ "type": "commandExecution" }));
+        let done = || said("turn/completed", "t1", json!({ "turn": { "status": "completed" } }));
+        threads.heard(&said("item/completed", "t1", message("looking")));
+        threads.heard(&said("item/started", "t1", command()));
         assert_eq!(threads.session(), Some(("t1", true)));
-        let answer = json!({ "item": { "type": "agentMessage", "text": "done" } });
-        threads.heard(&said("item/completed", "t1", answer));
-        let done = said("turn/completed", "t1", json!({ "turn": { "status": "completed" } }));
-        assert_eq!(threads.heard(&done), Step::Answered(Ok("done".into())));
+        threads.heard(&said("item/completed", "t1", message("done")));
+        // A command that ends after its answer leaves it.
+        threads.heard(&said("item/completed", "t1", command()));
+        assert_eq!(threads.heard(&done()), Step::Answered(Ok("done".into())));
         assert_eq!(threads.ahead(), None);
-        let delete: Value = serde_json::from_str(&threads.delete().unwrap()).unwrap();
-        assert_eq!((&delete["method"], &delete["params"]), (&json!("thread/delete"), &json!({ "threadId": "t1" })));
-        assert!(threads.deleted(&json!({ "id": delete["id"], "result": {} }).to_string()) && !threads.deleted("{}"));
-        // One not kept writes no session, so has none.
-        let (_, mut gone, opening) = job(false);
-        assert!(opening.last().unwrap().contains(r#""ephemeral":true"#));
-        gone.heard(&opened_job());
-        assert!(gone.session().is_none() && gone.delete().is_none());
+        // Words before a command alone are no answer.
+        let mut quiet = working(true);
+        quiet.heard(&said("item/completed", "t1", message("looking")));
+        quiet.heard(&said("item/started", "t1", command()));
+        assert_eq!(quiet.heard(&done()), Step::Answered(Err("Codex gave no answer".into())));
     }
 
-    fn opened_job() -> String {
-        json!({ "id": 3, "result": { "thread": { "id": "t1" } } }).to_string()
+    /// Its commands ended first; then its session deleted, or, kept, given a profile that outlives this process.
+    #[test]
+    fn a_job_ends_what_it_ran_and_its_session_unless_kept() {
+        let last = |threads: &mut Threads, kept| -> Vec<(String, Value)> {
+            let sent = threads.close(kept).into_iter().map(|line| serde_json::from_str::<Value>(&line).unwrap());
+            sent.map(|line| (line["method"].as_str().unwrap().into(), line["params"].clone())).collect()
+        };
+        let thread = || json!({ "threadId": "t1" });
+        let clean = || ("thread/backgroundTerminals/clean".to_string(), thread());
+        let mut gone = working(true);
+        assert_eq!(last(&mut gone, false), [clean(), ("thread/delete".into(), thread())]);
+        let id = gone.id;
+        assert_eq!(gone.closed(&line(id, json!({}))), Some(true));
+        assert_eq!(gone.closed(&json!({ "id": id, "error": { "code": -32601 } }).to_string()), Some(false));
+        assert_eq!((gone.closed(&line(id - 1, json!({}))), gone.closed("{}")), (None, None));
+        let goes_on = json!({ "threadId": "t1", "permissions": ":read-only" });
+        assert_eq!(last(&mut working(true), true), [clean(), ("thread/settings/update".into(), goes_on)]);
+        // One not kept wrote no session.
+        let mut unwritten = working(false);
+        assert!(unwritten.session().is_none());
+        assert_eq!(last(&mut unwritten, false), [clean()]);
+        // A thread refused by its floor is on disk already.
+        let mut refused = started(json!({}), true).unwrap().0;
+        refused.heard(&line(4, held(own_folder())));
+        assert_eq!(last(&mut refused, false).len(), 2);
     }
 
     #[test]

@@ -5,6 +5,7 @@
 use serde::Serialize;
 
 use crate::model::PaneId;
+use crate::runner::RunnerId;
 use crate::spoken;
 use crate::talk::Subject;
 
@@ -213,8 +214,8 @@ impl Proposal {
 /// Where a card has got to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stage {
-    /// The one-time question: may words go to the translator?
-    Ask,
+    /// The question, once a runner: may words go to this one?
+    Ask(RunnerId),
     Translating,
     Proposed(Proposal),
     /// A red command after the first ↵: the second inserts it.
@@ -240,7 +241,7 @@ pub struct Card {
 /// The state says where the card is, never its words or command.
 fn stage_name<S: serde::Serializer>(stage: &Stage, s: S) -> Result<S::Ok, S::Error> {
     s.serialize_str(match stage {
-        Stage::Ask => "ask",
+        Stage::Ask(_) => "ask",
         Stage::Translating => "translating",
         Stage::Proposed(Proposal { risk: Risk::Read, .. }) => "read",
         Stage::Proposed(Proposal { risk: Risk::Change, .. }) => "change",
