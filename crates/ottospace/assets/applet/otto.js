@@ -112,8 +112,8 @@
   });
   // Drawn: taken up again, each where it still is, the app told of a value as if typed.
   const resume = () => {
-    // It stays there: two versions close behind each other, the first may be gone before it is asked what it holds.
     const held = sessionStorage.getItem(view);
+    sessionStorage.removeItem(view);
     if (!held) return;
     const { page, kept } = JSON.parse(held);
     for (const of of kept) {

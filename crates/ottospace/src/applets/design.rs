@@ -77,6 +77,8 @@ struct Shown {
     draft: Vec<u8>,
     /// The last one tried: the same again is not.
     tried: Vec<u8>,
+    /// What its pane was given last: the kept version, under Before.
+    up: Vec<u8>,
     /// Stops so far: a builder of before says nothing now.
     turn: u64,
 }
@@ -450,7 +452,8 @@ impl Workspace {
         match job {
             DesignJob::Open { pane, .. } => {
                 let (kept, draft, tried) = Default::default();
-                self.applets.designs.shown = Some(Shown { id, pane: *pane, kept, draft, tried, turn: 0 });
+                self.applets.designs.shown =
+                    Some(Shown { id, pane: *pane, kept, draft, tried, up: Vec::new(), turn: 0 });
             }
             DesignJob::Show { kept } => {
                 if let Some(shown) = &self.applets.designs.shown {
@@ -494,6 +497,9 @@ impl Workspace {
         let designs = &mut self.applets.designs;
         designs.loads += 1;
         let n = designs.loads;
+        if let Some(shown) = designs.shown.as_mut().filter(|shown| shown.pane == pane) {
+            shown.up = bytes.clone();
+        }
         designs.loading.insert(pane, Loading { n, tried: tried.then(|| bytes.clone()) });
         self.applet_reopened(pane);
         self.web.applet_show(pane, bytes, n, anew);
@@ -575,6 +581,7 @@ impl Workspace {
                 Told::Open { kept, draft, steps } => {
                     // First opened, the pane shows the kept version already.
                     let load = (!shown.kept.is_empty() || draft != kept).then(|| draft.clone());
+                    shown.up = draft.clone();
                     (shown.kept, shown.tried, shown.draft) = (kept, draft.clone(), draft);
                     if let Some(draft) = load {
                         self.design_load(pane, draft, false, false, window, cx);
@@ -594,7 +601,7 @@ impl Workspace {
                 Told::Back(bytes) => {
                     // A broken draft taken back is loaded over already: twice, what is typed there may be lost.
                     let trying = self.applets.designs.loading.get(&pane).is_some_and(|loading| loading.tried.is_some());
-                    let there = shown.draft == bytes && !trying;
+                    let there = shown.up == bytes && !trying;
                     (shown.draft, shown.tried) = (bytes.clone(), bytes.clone());
                     // Before pressed meanwhile: the kept version stays.
                     if !there && !self.model.design.as_ref().is_some_and(|design| design.before) {
@@ -737,7 +744,7 @@ impl Workspace {
                 .collect::<std::collections::BTreeMap<_, _>>()
         });
         Some(serde_json::json!({
-            "rects": rects,
+            "rects": rects, "loads": rects.as_ref().map(|_| self.applets.designs.loads),
             "pane": design.pane, "open": design.open, "steps": design.steps, "making": design.is_making(),
             "waiting": design.waits(), "before": design.before, "about": design.spot.is_some(), "loading": self.applets.designs.loading.contains_key(&design.pane),
         }))
