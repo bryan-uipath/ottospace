@@ -2439,6 +2439,7 @@ tells it, if connected).
 | `check` | optional: fails, asking nothing, while you are signed out. Run before each link this Mac starts by itself, so no browser opens uninvited |
 | `ssh` | runs `{command}` on `{id}`; `{options}` are OpenSSH's (`-o`, `-R`), so it must pass them on |
 | `create` | optional: makes one and ends once it is made (40 minutes at most), asking nothing; its size and system are arguments here |
+| `desktop` | optional: where a machine serves its desktop as a web page (noVNC, say), on its own loopback: `{"port": 6080, "path": "/vnc.html?autoconnect=1&path={base}websockify"}`; `{base}` is where ottospace serves it from, for a page that must be told |
 | `delete` | optional: deletes `{id}` for good and ends once it is gone (10 minutes at most), asking nothing: ottospace has asked |
 
 Each is a program and its arguments, run by no shell; a program with no `/` is looked for on `PATH`, in Homebrew's
@@ -2476,6 +2477,13 @@ A question an agent has is still asked. A task there needs no repository: `%atla
 machine's home folder, `%atlas fix it >app` in `app`. Only you turn it on, here or there (`ottospace-worker access full`),
 never an agent; **Ask before acts…** turns it back, and stops the tasks running there. An agent there can read all that machine holds, the worker's own key too, so
 keep nothing on it that agents may not have. A worker an older ottospace installed: Set up again… first.
+
+**Open desktop**, in the menu (⋯) of a machine set up and connected whose provider has `desktop`: its screen in a
+pane, to click and type in, over SSH. The pane says so while it connects, and tries again by itself. The page
+reaches that machine alone, at an address of this Mac's nothing else can guess; only you open it, and ottospace
+gives no agent on this Mac a way to see it or act in it. (A program that runs as you, a full-access agent's too, can
+run your provider's SSH itself.) The machine's own agents can use the same screen. Keys ottospace binds (⌘) stay its
+own; the desktop's own page has its clipboard.
 
 **Variables** every task on a machine gets in its environment (a feed's token, a tool's sign-in): **Variables…**, in the
 menu (⋯) of a machine set up and connected, lists their names. Paste (what you copied) and Import .env… take `NAME=value` lines and send

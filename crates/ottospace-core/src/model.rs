@@ -5206,6 +5206,7 @@ impl Action {
             // Not a wait's end: one taken before the flag went off still has its way out.
             Action::ProgramEdit { wait: program_edit::Step::Ask { .. } } => Some(Feature::TerminalEditor),
             Action::ProgramEdit { .. } => None,
+            Action::PageOpen { page: web::Page::Desktop { .. } } => Some(Feature::Workers),
             Action::PageOpen { page: web::Page::App { .. } }
             | Action::Design { .. }
             | Action::AppletNew
@@ -8933,6 +8934,7 @@ impl Model {
                 Some(crate::projects::USERS_ALONE)
             }
             Action::PageOpen { page: web::Page::App { .. } } => Some(crate::applets::USERS_ALONE),
+            Action::PageOpen { page: web::Page::Desktop { .. } } => Some(crate::hosts::USERS_DESKTOP),
             // A run starts an agent: the user's alone, as is arming one to fire by itself. ↵ on a row opens its run.
             Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
