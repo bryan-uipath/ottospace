@@ -38521,6 +38521,8 @@ done
     outlined("the button in the page", "AXTextField");
     input(json!({"at": [button[0], button[1] + 50.]}));
     outlined("a disabled one", "AXButton");
+    // Bigger, broken, hangs, and the good one once over each of the two.
+    assert_eq!(design(&otto)["loads"], 5);
     let state = input(json!({"click": "left"}));
     assert_eq!((&state["state"]["comment"], &state["mode"]), (&Value::Null, &json!("mark")), "back in the line");
     assert_eq!(design(&otto)["about"], true);
