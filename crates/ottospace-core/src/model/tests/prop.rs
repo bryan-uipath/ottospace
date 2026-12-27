@@ -465,6 +465,8 @@ impl Gen<'_> {
         match self.rng.below(10) {
             0 if self.rng.coin() => MenuOf::RowSnooze(self.task()),
             0 if self.rng.coin() => MenuOf::TaskProject(self.task()),
+            1 if self.rng.one_in(3) => MenuOf::Task(self.task()),
+            1 if self.rng.one_in(3) => MenuOf::HeadProject(self.task()),
             1 if self.rng.coin() => MenuOf::Machine(self.worker_id()),
             1 if self.rng.coin() => MenuOf::Host(self.host_id()),
             0 if self.rng.coin() => {
@@ -819,6 +821,13 @@ impl Gen<'_> {
     /// A card's ticket: mostly the one shown, else another (one withdrawn, or none).
     /// A side question: mostly the one waiting in the shown conversation's btw.
     fn btw(&mut self) -> (Subject, u64) {
+        // A brief the box waits for.
+        if let Some(b) = self.m.compose_brief.clone()
+            && let Some(ask) = b.waits
+            && self.rng.coin()
+        {
+            return (Subject::Task(b.task), ask);
+        }
         let shown = self.m.shown_chat().map(|chat| chat.subject.clone());
         let pairs =
             self.m.shown_btw().map(|btw| btw.pairs.iter().map(|p| p.id).collect::<Vec<_>>()).unwrap_or_default();
@@ -1224,6 +1233,7 @@ impl Gen<'_> {
             notes: None,
             loads: self.rng.one_in(8),
             said: self.rng.one_in(8).then(|| "done there".into()),
+            brief: self.rng.one_in(8).then(|| "a made-up brief".into()),
             refs: Vec::new(),
             title_generated: self.rng.one_in(4),
             name: self.rng.one_in(4).then(|| self.name(WORDS)),
@@ -1760,9 +1770,11 @@ const MAKERS: &[Make] = &[
     |_| Action::KeysKnown,
     |g| {
         use crate::notice::Kind::*;
-        let kinds = [Failed, Refused, Unsaved, Told, SettingsProblem, SettingsRestart, Start, Keys, Meeting, Undo];
+        let kinds =
+            [Failed, Refused, Unsaved, Unstarted, Told, SettingsProblem, SettingsRestart, Start, Keys, Meeting, Undo];
         let offered = g.m.workbooks.notice().map(|notice| notice.text);
-        let said = g.m.settings_line().or(offered).filter(|_| g.rng.coin());
+        let unstarted = g.m.unstarted_notice().map(|notice| notice.text);
+        let said = unstarted.or(g.m.settings_line()).or(offered).filter(|_| g.rng.coin());
         Action::NoticeDismiss { notice: g.rng.pick(&kinds), text: said.unwrap_or_else(|| g.text()) }
     },
     |g| {
@@ -2838,7 +2850,18 @@ const MAKERS: &[Make] = &[
         let stamp = g.rng.coin().then(|| [g.rng.below(3) as u64, 0, 0]);
         // Its real path: its own, or a link's target another path shares.
         let file = if g.rng.one_in(4) { "/w/real.rs".to_string() } else { path.clone() };
-        Action::ViewerText { pane: g.file_pane(), path, file, text, stamp }
+        let pane = g.file_pane();
+        // A diff's: a line for each of its rows, or it takes none.
+        let rows = g.m.viewers.get(&pane).filter(|view| view.diff).map_or(0, |view| view.rows());
+        let text = match rows > 0 && !g.rng.one_in(4) {
+            true => (0..rows)
+                .map(|n| ["fn a() {", "", "    b(c);", "}"][n as usize % 4])
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into(),
+            false => text,
+        };
+        Action::ViewerText { pane, path, file, text, stamp }
     },
     |g| {
         use crate::caret::Input;
@@ -3573,8 +3596,7 @@ const MAKERS: &[Make] = &[
                     3 => Step::Folder { path },
                     4 => Step::Done { path, folder: g.rng.coin() },
                     7 => Step::DoneShown,
-                    5 => Step::Fold { at },
-                    _ => Step::Moved { at },
+                    _ => Step::Keys { on: g.rng.coin() },
                 })
             }
             22 => {
@@ -3587,6 +3609,7 @@ const MAKERS: &[Make] = &[
                     path: "/x".into(),
                     base: Default::default(),
                     seen: String::new(),
+                    spaceless: false,
                 });
                 Act::Read { of, read: g.rng.pick(&[R::NoChange, R::Binary, diff]) }
             }
@@ -3817,7 +3840,8 @@ const MAKERS: &[Make] = &[
             .map(|_| {
                 let (name, runner, model) =
                     (g.name(AGENTS), g.rng.pick(&[None, Some("claude"), Some("codex")]), g.rng.pick(&models));
-                crate::agents::Saved::new(name, runner, model, &g.text())
+                let saved = crate::agents::Saved::new(name, runner, model, &g.text());
+                crate::agents::Saved { hash: saved.instructions.clone(), ..saved }
             })
             .collect();
         Action::SetSavedAgents { saved, dir: g.rng.coin().then(|| "/home/agents".into()) }
@@ -3874,9 +3898,10 @@ const MAKERS: &[Make] = &[
     |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(5)] },
     |g| Action::ProjectUnfold { path: g.project_path() },
     |g| Action::PageOpen {
-        page: match g.rng.coin() {
-            true => crate::model::web::Page::Report { task: g.task() },
-            false => crate::model::web::Page::App { id: g.name(&["wheel", "notes", "draw"]) },
+        page: match g.rng.below(3) {
+            0 => crate::model::web::Page::Report { task: g.task() },
+            1 => crate::model::web::Page::Desktop { host: g.host_id() },
+            _ => crate::model::web::Page::App { id: g.name(&["wheel", "notes", "draw"]) },
         },
     },
     |g| {
@@ -3908,7 +3933,16 @@ const MAKERS: &[Make] = &[
         // Arms of tasks as made up, some for a task as the model may hold it.
         let arm = |g: &mut Gen| {
             let task = g.kept_task();
-            crate::later::Arm { task: task.id, at: g.time(), runs: crate::later::Runs::of(&task) }
+            let starts = |g: &mut Gen| crate::later::Starts {
+                name: g.name(AGENTS),
+                runner: g.rng.coin().then(|| "codex".into()),
+                model: g.rng.coin().then(|| "gpt-6-astra".into()),
+                efforts: g.effort().into_iter().collect(),
+                instructions: g.rng.coin().then(|| g.text()),
+            };
+            let who =
+                g.rng.coin().then(|| crate::later::Who { agents: (0..g.rng.below(3)).map(|_| starts(g)).collect() });
+            crate::later::Arm { task: task.id, at: g.time(), runs: crate::later::Runs::of(&task), who }
         };
         Action::SetLaterArms { arms: (0..g.rng.below(3)).map(|_| arm(g)).collect() }
     },
@@ -4987,7 +5021,7 @@ fn check_page_uses(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
-/// An act shows only on a pane at See and act, with the flag on; its cursor, at any moment and
+/// An act shows only on a pane at See and act; its cursor, at any moment and
 /// either way of motion, is somewhere real, marks only once there, and asks for no frames under Reduce Motion.
 fn check_acts(m: &Model) -> Result<(), String> {
     let spots = crate::act::Spots {
@@ -4997,7 +5031,6 @@ fn check_acts(m: &Model) -> Result<(), String> {
     };
     for (pane, act) in &m.acts {
         let at = m.agent.panes.get(pane).map(|grant| grant.level);
-        ensure!(m.features.on(Feature::GhostCursor), "an act on pane {pane} with ghost_cursor off");
         ensure!(at == Some(Level::Act), "an act on pane {pane} at {at:?}");
         ensure!(act.kind.acts() || act.kind.whole(), "a {:?} replayed on pane {pane}", act.kind);
         ensure!(crate::act::aimable(act.target) == act.target, "pane {pane}'s act aims at {:?}", act.target);
@@ -5284,7 +5317,7 @@ fn check(m: &Model) -> Result<(), String> {
         }
     }
     // A btw answer's words ("Redis": only its maker's) in the composer are never in the state.
-    if let Some(("talk", field)) = m.field() {
+    if let Some(("talk" | "compose", field)) = m.field() {
         ensure!(!field.text().contains("Redis") || m.field_hidden(), "a btw answer in the state: {:?}", field.text());
     }
     // An owned pane holds an app's window; only an owned pane's unsaved changes are kept.
@@ -6296,6 +6329,10 @@ fn check(m: &Model) -> Result<(), String> {
         let listed = match &menu.row {
             MenuOf::Row(row) => m.list_rows().contains(row),
             MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) => m.list_rows().contains(&ListRow::Task(*id)),
+            // The header's ⋯: of the conversation on show.
+            MenuOf::Task(id) | MenuOf::HeadProject(id) => {
+                m.talk.as_ref().is_some_and(|talk| talk.open && m.hosted(&talk.task).task() == Some(*id))
+            }
             // A workspace's item on the top row: on the row.
             MenuOf::Space(id) => m.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
             // A tab of the row on show.
@@ -6525,6 +6562,10 @@ fn check_viewers(m: &Model) -> Result<(), String> {
         "{:?} edited, its view says otherwise",
         m.editing
     );
+    ensure!(
+        m.pane(rail_review::RAIL).is_some() == m.viewers.contains_key(&rail_review::RAIL),
+        "the rail's diff and its view are two"
+    );
     ensure!(!m.unsaved_texts().any(|(file, ..)| file.is_empty()), "a message kept as a file's text");
     for pane in &m.panes {
         if let Kind::File { path } = &pane.kind {
@@ -6560,7 +6601,13 @@ fn check_viewers(m: &Model) -> Result<(), String> {
             buffer.is_some()
         );
         if let (Some(c), Some(b)) = (&view.caret, buffer) {
-            ensure!(!view.diff, "viewer {id} has a caret");
+            ensure!(
+                !view.diff || b.lines() == view.rows() as usize,
+                "diff {id}: {} lines, {} rows",
+                b.lines(),
+                view.rows()
+            );
+            ensure!(!view.diff || (!view.types() && !b.dirty() && view.cursors.is_empty()), "diff {id} was typed in");
             for end in [c.anchor, c.head] {
                 ensure!(b.snap(end) == end, "viewer {id}'s caret at {end}, no boundary of {:?}", b.text());
             }
@@ -6571,7 +6618,12 @@ fn check_viewers(m: &Model) -> Result<(), String> {
             );
             // Vim's keys while `editor.vim` is on; out of Insert the caret is on a character, and
             // only Visual mode selects.
-            ensure!(view.vim.is_some() == m.vim, "viewer {id}: vim {:?} with the setting {}", view.vim, m.vim);
+            ensure!(
+                view.vim.is_some() == (m.vim || view.diff),
+                "viewer {id}: vim {:?} with the setting {}",
+                view.vim,
+                m.vim
+            );
             if let Some(mode) = view.vim.as_ref().map(|vim| vim.mode).filter(|mode| !mode.types()) {
                 ensure!(
                     crate::vim_edit::normal_at(b, c.head) == c.head,
@@ -7075,6 +7127,8 @@ impl Run {
         let awaiting = m.awaiting.clone();
         let making_before = m.making.clone();
         let later_before = m.later.arms.clone();
+        let fired_before = m.later.fired.clone();
+        let unsaid_before = m.later.unsaid.clone();
         let routines_before = (m.routines.arms.clone(), m.routines.paused);
         let (deleting_before, delete_asked) = (m.deleting.clone(), m.confirm.as_ref().and_then(|c| c.delete.clone()));
         let discard_asked = m.confirm.as_ref().and_then(|c| c.discard.as_ref()).map(|d| d.task);
@@ -8965,6 +9019,22 @@ impl Run {
                 "{action:?} started terminal {pane:?}, its tab's checkout or space's default {default:?}"
             );
         }
+        // A refused start is said until the user dismisses it.
+        let read = user && matches!(&action, Action::NoticeDismiss { notice: crate::notice::Kind::Unstarted, .. });
+        ensure!(read || m.later.unsaid.starts_with(&unsaid_before), "{action:?} lost one of {unsaid_before:?}");
+        // A start its time fired is looked at until it starts: no change, the user's pick neither, lets it go.
+        for fired in &fired_before {
+            let id = fired.task;
+            let kept = m.later.fired.iter().any(|f| f.task == id && (fired.who.is_some() || f.who.is_none()));
+            let starts = effects.iter().any(|effect| match effect {
+                Effect::StartAgent { task, .. } => task.task() == Some(id),
+                Effect::AddWorktree { .. } => true,
+                _ => false,
+            });
+            let over = matches!(action, Action::WorktreeFailed { .. }) || m.tasks.get(id).is_none();
+            let picks = matches!(action, Action::TalkEffort { .. });
+            ensure!(kept || starts || over || (origin != Origin::System && !picks), "{action:?} let {fired:?} go");
+        }
         // The effects: each names what is there, and after them the shell holds what the model does.
         for effect in &effects {
             match effect {
@@ -9658,6 +9728,27 @@ impl Run {
                             later_before.iter().any(|arm| arm.task == id)
                                 && m.later.started.iter().any(|(of, _)| *of == id)
                         });
+                    // Who starts is who was armed: runner, model, effort and instructions (a hash is the words here).
+                    // Its time's, or one its time fired that waited for its worktree.
+                    if let agents::Start::New(launch) = start
+                        && origin == Origin::System
+                    {
+                        let arm = later_before.iter().find(|arm| timed && subject.task() == Some(arm.task));
+                        let fired = fired_before.iter().find(|fired| subject.task() == Some(fired.task));
+                        let armed = arm
+                            .and_then(|arm| arm.who.as_ref())
+                            .or(fired.and_then(|fired| fired.who.as_ref()))
+                            .and_then(|who| who.agents.first());
+                        let as_armed = armed.is_none_or(|armed| {
+                            let effort = m.models.takes(launch.runner, armed.model.as_deref(), &armed.efforts);
+                            let said = launch.instructions.as_deref().unwrap_or_default();
+                            armed.runner.as_deref() == Some(launch.runner.name())
+                                && armed.model == launch.model
+                                && effort == launch.effort
+                                && said.ends_with(armed.instructions.as_deref().unwrap_or_default())
+                        });
+                        ensure!(as_armed, "{action:?} started {launch:?}, not as armed: {armed:?}");
+                    }
                     // And a task the user started on a worker, its kept job taken up again after a quit;
                     // or the user's Run here, once its worker's conversation ended.
                     let task = subject.task().and_then(|id| m.tasks.get(id));
@@ -9805,10 +9896,14 @@ impl Run {
                         && addressed_before
                             .as_ref()
                             .is_some_and(|to| *to == m.hosted(task) && m.everyone(to).is_some());
-                    // A model or mode picked is the picked tab's agent's, also while another's card is docked.
+                    // A model or mode picked, or a stop, is the picked tab's agent's, also while another's card
+                    // is docked (seed 243).
                     let picked = matches!(
                         action,
-                        Action::TalkModel { .. } | Action::TalkPermission { .. } | Action::RowMenuChoose { .. }
+                        Action::TalkModel { .. }
+                            | Action::TalkPermission { .. }
+                            | Action::RowMenuChoose { .. }
+                            | Action::TalkInterrupt
                     );
                     let to = match picked {
                         true => lane_before.as_ref() == Some(task),
@@ -9850,6 +9945,12 @@ impl Run {
                 }
                 // A side question: the user's ↵ in the btw of the conversation shown, whose runner takes one.
                 Effect::AgentSideQuestion { task, id, .. } => {
+                    // Or the user's Brief…: the new box waits for it.
+                    if matches!(action, Action::RowMenuChoose { .. }) {
+                        let waits = m.compose_brief.as_ref().is_some_and(|b| b.waits == Some(*id));
+                        ensure!(user && waits && m.agent_runs(task), "{origin:?} asked {task:?} for a brief");
+                        continue;
+                    }
                     let shown = m.shown_chat().is_some_and(|chat| chat.subject == *task);
                     ensure!(
                         user && shown && matches!(action, Action::BtwAsk) && m.btw_offered(task),
@@ -10366,11 +10467,6 @@ impl Run {
                     origin == Origin::User && apps.len() <= crate::model::side_rail::APPS && apps == m.side_rail_apps(),
                     "{origin:?}'s {action:?} wrote rail_apps"
                 ),
-                Effect::RailScroll { row } => ensure!(
-                    m.rail_diff().is_some_and(|(_, view)| *row < view.rows()),
-                    "{action:?} scrolled the rail's diff to {row}, past it"
-                ),
-                Effect::RailShift { .. } => ensure!(m.rail_diff().is_some(), "{action:?} moved no diff"),
                 Effect::SaveRailReading { .. } => ensure!(origin == Origin::User, "{origin:?} wrote rail_tree"),
                 Effect::Surge { .. } => ensure!(origin == Origin::User, "{origin:?} lit windows"),
                 Effect::SaveWindowLayout { .. } => ensure!(origin == Origin::User, "{origin:?} wrote window_layouts"),
@@ -11270,6 +11366,8 @@ fn code(sent: &Envelope) -> String {
         "ScreenWindow",
         "Arm",
         "Runs",
+        "Who",
+        "Starts",
         "Later",
         "Fresh",
         "Made",
@@ -12120,6 +12218,55 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// A diff's first read went to its first change, past how far the empty view had been drawn to go.
+#[test]
+fn a_diff_first_read_is_not_held_to_the_empty_views_end() {
+    let read = crate::viewer::Read::Diff {
+        rows: 80,
+        hunks: vec![18],
+        ends: vec![],
+        added: 3,
+        removed: 1,
+        cut: false,
+        gone: false,
+        folds: vec![],
+        moved: vec![],
+    };
+    let mut m = Model::default();
+    for step in [
+        Action::OpenDiff { path: "/w/notes.txt".into(), beside: None }.sent_by(Origin::User),
+        Action::ViewerScrolled { pane: 1, top: 205, most: 2, page: 47 }.sent_by(Origin::System),
+        Action::ViewerRead { pane: 1, path: "/w/notes.txt".into(), read }.sent_by(Origin::User),
+    ] {
+        m.update(step);
+    }
+    let view = m.viewer(1).unwrap();
+    assert_eq!((view.top, view.most), (15, None));
+}
+
+/// Another's focus under zen, taken back: the empty place left was still the one seen until the next step.
+#[test]
+fn zen_keeping_its_pane_sees_the_place_on_show_at_once() {
+    replay(&[
+        filed("a").into(),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        asks(1).sent_by(Origin::System),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TaskGo { id: None }.sent_by(Origin::User),
+        Action::Leave.sent_by(Origin::User),
+        Action::CloseTabAsked { index: None, running: vec![] }.sent_by(Origin::System),
+        Action::NewTab.sent_by(Origin::Socket),
+        Action::Zen.sent_by(Origin::User),
+        Action::Focus { pane: 2 }.sent_by(Origin::System),
+        Action::ProfileRulesClose.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
 
 /// An idea typed into, `then` sent: its save, once asked, was still due, and a refused step cleared it.
 fn idea_typed(text: &str, then: Envelope, refused: Envelope) {

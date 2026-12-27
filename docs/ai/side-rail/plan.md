@@ -236,6 +236,10 @@ works in or needs you in, those with changes (+/− from their base), the other 
 committed. Its order is set as it opens; one listed later goes last. A pick changes the second display alone; it gives way to the next workspace
 with a checkout of its own, unless pinned.
 
+The diff there is the native viewer (Bryan, 2026-12-27: "we can reuse our native editor"): its caret, vim's keys, and its
+comments, to an agent, as a note or on the pull request. It is a view with no pane (`rail_review::RAIL`), so every rule of a
+diff in a pane holds there. A click gives its window the keyboard; Esc gives it back to the app it came from.
+
 Next, each a pull request, in this order:
 
 1. **Faster and steadier.** Built: the rail's city draws straight to a live layer under its window, as the main window's; for its

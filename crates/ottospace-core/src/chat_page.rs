@@ -2970,10 +2970,10 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("head") => {
             let name = value["id"].as_str().ok_or("no control")?;
             let head = view.head.as_ref().ok_or("no header")?;
-            // Collapsed, only its ⌄, Snooze, Cancel and Done show; Terminal greyed (`view` false) is not pressed.
+            // Collapsed, only its ⌄, Snooze, Cancel, Done and ⋯ show; Terminal greyed (`view` false) is not pressed.
             let pressable = !matches!(name, "head" | "matrix" | "strip" | "spent")
                 && (!head.collapsed
-                    || matches!(name, "dial" | "talk-snooze" | "talk-cancel" | "talk-done")
+                    || matches!(name, "dial" | "talk-snooze" | "talk-cancel" | "talk-done" | "talk-more")
                     || name.starts_with("lane:"))
                 && !(name == "view-terminal" && head.view == Some(false));
             // A face or list row names its sub-agent too: one that moved since it was drawn is refused.

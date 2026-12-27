@@ -128,7 +128,7 @@ impl Model {
             sets.push((Field::Effort, None));
         }
         // An editable viewer: into its text, unsaved, one undo step. Else the shell writes it.
-        let text = self.doc(pane).filter(|_| self.viewers.get(&pane).is_some_and(|v| v.caret.is_some()));
+        let text = self.doc(pane).filter(|_| self.viewers.get(&pane).is_some_and(|v| v.types()));
         match text.map(|doc| &doc.buffer) {
             Some(buffer) => {
                 let now = front::apply(buffer.text(), &sets);

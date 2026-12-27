@@ -289,7 +289,7 @@ impl Model {
         if !self.posts() {
             return None;
         }
-        let space = self.space();
+        let space = self.comments_space();
         let mut fresh: Vec<(&DiffComment, &Of)> = (self.diff_comments.iter())
             .filter(|c| c.space == *space && c.for_pr())
             .filter_map(|c| Some((c, &c.spot.as_ref()?.of)))
@@ -404,7 +404,7 @@ impl Model {
         let Some(drafts) = self.review_drafts() else { return };
         let fresh: Vec<DiffComment> = drafts.fresh.into_iter().cloned().collect();
         let replies: Vec<Reply> = drafts.replies.into_iter().cloned().collect();
-        let space = self.space().clone();
+        let space = self.comments_space().clone();
         self.diff_comments.retain(|c| fresh.iter().all(|gone| gone.id != c.id));
         self.pr_replies.retain(|reply| !replies.contains(reply));
         self.redraw_replies();

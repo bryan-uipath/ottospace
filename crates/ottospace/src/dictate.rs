@@ -213,7 +213,7 @@ impl Workspace {
                 }
                 match self.dictate_sound.take() {
                     Some(Sound::Open(live)) if live.id == *id && dropped => {
-                        drop(live.close(cx));
+                        drop(live.close(false, cx));
                         self.dictate_ears = None;
                         self.dictate_later(Action::DictateClosed { id: id.clone() }, window, cx);
                     }
@@ -238,10 +238,10 @@ impl Workspace {
     fn dictate_type(&mut self, pane: PaneId, words: &str, as_said: bool, window: &Window, cx: &mut Context<Self>) {
         let Some(terminal) = self.terminals.get(&pane) else { return };
         // Its own shell in front: not an editor or a program the pane was started as.
-        let runs = if terminal.is_shell && terminal.front_pid().is_none() { Runs::Shell } else { Runs::Program };
+        let runs = if terminal.at_shell() { Runs::Shell } else { Runs::Program };
         let translate = crate::config::live().dictation.as_ref().and_then(|dictation| dictation.translate_now());
-        match dictation::route(runs, as_said, translate) {
-            Route::Type => self.dictate_paste(pane, &dictation::typed_for(words, runs)),
+        match dictation::route(words, runs, as_said, translate) {
+            Route::Type => self.dictate_paste(pane, &dictation::typed_for(words, runs, as_said)),
             route => self.dictate_card_open(pane, words.to_string(), route == Route::Ask, window, cx),
         }
     }
@@ -281,7 +281,7 @@ impl Workspace {
         // Let go of already: closed, nothing waits for it.
         if !matches!(&self.dictate_sound, Some(Sound::Starting(starting, _)) if *starting == id) {
             if let Ok(live) = opened {
-                drop(live.close(cx));
+                drop(live.close(false, cx));
             }
             return;
         }
@@ -298,15 +298,19 @@ impl Workspace {
             // Closed while it opened: what it heard before, then the close.
             Ok(live) => self.dictate_closing(live, window, cx),
             Err(why) => {
-                if why != dictate_live::STOPPED {
+                let failed = why != dictate_live::STOPPED;
+                if failed {
                     self.error = Some(why);
                 }
                 self.dictate_ears = None;
-                let next = match listening {
-                    true => Action::DictateEnded { id, why: Ended::Failed },
-                    false => Action::DictateClosed { id },
-                };
-                self.dispatch(next, Origin::System, window, cx);
+                // Let go while it opened is no failure: nothing heard, and the close says so.
+                if listening || failed {
+                    let ended = Action::DictateEnded { id: id.clone(), why: Ended::Failed };
+                    self.dispatch(ended, Origin::System, window, cx);
+                }
+                if !listening {
+                    self.dispatch(Action::DictateClosed { id }, Origin::System, window, cx);
+                }
             }
         }
         cx.notify();
@@ -330,7 +334,7 @@ impl Workspace {
     /// Closes `live`; its words wait for the recogniser's last: at most `CLOSE_WAIT` after it is
     /// made (a cold model's load, at most `LOAD_WAIT`), and as long again as what it heard meanwhile.
     fn dictate_closing(&mut self, live: LiveMic, window: &Window, cx: &mut Context<Self>) {
-        let closing = live.close(cx);
+        let closing = live.close(true, cx);
         let id = closing.id.clone();
         let making = closing.making.clone();
         self.dictate_sound = Some(Sound::Closing(closing));
@@ -408,7 +412,7 @@ impl Workspace {
             if taken.finished
                 && let Some(Sound::Open(live)) = self.dictate_sound.take()
             {
-                drop(live.close(cx));
+                drop(live.close(false, cx));
             }
             self.dispatch(Action::DictateEnded { id, why: Ended::Failed }, Origin::System, window, cx);
         } else if open && quiet && hands_free {
@@ -529,11 +533,16 @@ impl Workspace {
         }
     }
 
+    /// The mic of `on` is not open yet.
+    fn dictate_opening(&self, on: &On) -> bool {
+        matches!(&self.dictate_sound, Some(Sound::Starting(id, _)) if *id == on.id)
+    }
+
     pub(crate) fn dictate_listening_row(&self, on: &On) -> Div {
         let closing = on.press == Press::Closing;
         let dot = div().flex_none().size(px(8.)).rounded_full().bg(rgb(theme::RECORDING));
         let label = div().flex_none().text_xs().text_color(rgb(theme::RECORDING));
-        let state = if closing { "Finishing" } else { "Listening" };
+        let state = on.press.says(self.dictate_opening(on));
         let label = label.child(match self.dictate_loading(on) {
             Some(model) => format!("{state} · loading {model}"),
             None => state.to_string(),
@@ -606,7 +615,7 @@ impl Workspace {
             Target::Editor(_) => "editor",
             Target::Ask => "Ask",
         };
-        Some(format!("● Listening · {into}"))
+        Some(format!("● {} · {into}", on.press.says(self.dictate_opening(on))))
     }
 
     /// Where dictation's parts were drawn, by name: the mic, the strip, its esc and ✓, the ring,

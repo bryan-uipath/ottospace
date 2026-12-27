@@ -7,7 +7,7 @@ use ottospace_core::load::{cores_text, ram_text};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::status_bar::bytes_text;
 use ottospace_core::workers::{Os, Pairing, Peer, State, Worker};
-use ottospace_core::{Action, progress, theme};
+use ottospace_core::{Action, PaneId, progress, theme};
 use ottospace_worker_core::policy::folds;
 
 use crate::look::rgb;
@@ -743,6 +743,25 @@ impl Workspace {
         let why = hosts.unclonable.as_ref().filter(|(at, _)| at == id && under.is_none());
         rows.extend(why.map(|(_, why)| failed(why)));
         HostParts { ends, dots, under: rows }
+    }
+
+    /// A machine's desktop in its pane, or why it is not there yet.
+    pub(crate) fn desktop_body(&self, id: PaneId, host: &HostId, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use crate::workers::desktop::Shown;
+        let name = self.model.host_name(host);
+        let words = match self.workers.desks.shown(host) {
+            // Its address is not said, should no page be drawn: its secret is in it.
+            Some(Shown::Up(_)) => {
+                return match self.web.stopped(id) {
+                    Some(stop) => self.page_stop_body(Some(id), None, stop, cx),
+                    None => self.web_body(id, "", cx),
+                };
+            }
+            Some(Shown::Opening(None)) => format!("Opening {name}'s desktop…"),
+            Some(Shown::Opening(Some(why))) => format!("{name}'s desktop: {why}. Trying again…"),
+            None => format!("{name} is not connected: its desktop opens once it is."),
+        };
+        div().p_3().text_sm().text_color(rgb(theme::MUTED)).child(words).into_any_element()
     }
 
     /// A machine's variables under its row: each name with Remove, and the ways to add more.
