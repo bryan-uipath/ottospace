@@ -163,10 +163,11 @@ impl Feature {
             | Feature::Whisper
             | Feature::Remote
             | Feature::NativeEditing
+            | Feature::WebDevtools
             | Feature::SideRail
+            | Feature::TerminalEditor
             | Feature::NetworkUsage => Stage::Experimental,
-            Feature::WebDevtools
-            | Feature::Workers
+            Feature::Workers
             | Feature::GhostCursor
             | Feature::ChangeDots
             | Feature::WarmTarget
@@ -176,8 +177,7 @@ impl Feature {
             | Feature::UsageLimits
             | Feature::Themes
             | Feature::Calls
-            | Feature::Apps
-            | Feature::TerminalEditor => Stage::Preview,
+            | Feature::Apps => Stage::Preview,
         }
     }
 
@@ -429,7 +429,9 @@ mod tests {
             Feature::Whisper,
             Feature::Remote,
             Feature::NativeEditing,
+            Feature::WebDevtools,
             Feature::SideRail,
+            Feature::TerminalEditor,
             Feature::NetworkUsage,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
@@ -474,7 +476,9 @@ mod tests {
                 .with(Feature::Whisper, true)
                 .with(Feature::Remote, true)
                 .with(Feature::NativeEditing, true)
+                .with(Feature::WebDevtools, true)
                 .with(Feature::SideRail, true)
+                .with(Feature::TerminalEditor, true)
                 .with(Feature::NetworkUsage, true),
             Features::all()
         );
@@ -520,7 +524,7 @@ mod tests {
                     ("whisper", false),
                     ("remote", false),
                     ("native_editing", false),
-                    ("web_devtools", true),
+                    ("web_devtools", false),
                     ("workers", true),
                     ("ghost_cursor", true),
                     ("change_dots", true),
@@ -533,7 +537,7 @@ mod tests {
                     ("themes", true),
                     ("calls", true),
                     ("apps", true),
-                    ("terminal_editor", true),
+                    ("terminal_editor", false),
                     ("network_usage", false)
                 ]
             );

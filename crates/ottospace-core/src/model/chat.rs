@@ -5611,12 +5611,8 @@ pub(in crate::model) mod tests {
         // A new process, perhaps another account.
         m.chat_started(&one, false, &mut Vec::new());
         assert_eq!(figures(&m, 1), ["–", "–"]);
-        m.update(
-            Action::SetFeatures {
-                features: crate::features::Features::all().with(crate::features::Feature::UsageLimits, false),
-            }
-            .sent_by(Origin::System),
-        );
+        let off = m.features.clone().with(crate::features::Feature::UsageLimits, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
         assert_eq!((m.limits_shown(1), m.limits_wanted(u64::MAX)), (None, false), "the flag off");
     }
 
