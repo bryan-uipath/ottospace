@@ -5,6 +5,8 @@
 //! proposal sends on ⌘↵ (`Model::ask_keys`); ⌘⌘ listens anew in its place. In a test run the window draws
 //! it: no panel opens on the user's screen. The words are drawn, never in the state.
 
+use std::rc::Rc;
+
 use gpui::{AnyElement, Context, Div, Window, div, prelude::*, px};
 use ottospace_core::ax::Frame;
 use ottospace_core::dictation::{Press, Target};
@@ -216,10 +218,14 @@ impl Workspace {
     /// `card` telling the core when the user's pointer is over it: its time stands still.
     fn ask_hover(&self, card: impl IntoElement, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let hover = cx.listener(|this: &mut Self, over: &bool, window, cx| {
+            // Said at each move of the pointer.
+            if this.model.ask_pointed() == *over {
+                return;
+            }
             this.dispatch(Action::AskBarHover { over: *over }, this.input, window, cx);
             cx.notify();
         });
-        div().id("ask-hover").on_hover(hover).child(card)
+        div().id("ask-hover").relative().child(card).child(crate::toast::pointed(Rc::new(hover)))
     }
 
     /// A moved ask's task, in its conversation's place (`Model::ask_preamble`): the words, the
