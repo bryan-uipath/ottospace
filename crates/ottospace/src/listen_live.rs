@@ -270,7 +270,8 @@ fn hear_mic(
         Ok(Fed::Waiting(kept)) => kept.extend_from_slice(samples),
         Err(_) => {}
     };
-    let again = |rate: f64| event_log::event("listen_mic_again", serde_json::json!({ "rate": rate as u64 }));
+    let again =
+        |rate: f64, ms: u64| event_log::event("listen_mic_again", serde_json::json!({ "rate": rate as u64, "ms": ms }));
     // Its input changed and none opened: it hears no more; the app's lines go on.
     let into = taken.clone();
     let gone = move || lose_mic(&into, MicLost::Changed);

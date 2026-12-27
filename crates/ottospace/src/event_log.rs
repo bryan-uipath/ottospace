@@ -236,8 +236,8 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "listen_failed" => &["why", "up_min", "ports"],
         // Why the mic stopped (`MicLost`); `listen_mic_failed` has none (it may name a path).
         "listen_mic_lost" => &["why"],
-        // Its input changed (a headset to call mode) and it hears again: the new input's rate.
-        "listen_mic_again" => &["rate"],
+        // Its input changed (a headset to call mode) and it hears again: the new input's rate, the ms without.
+        "listen_mic_again" => &["rate", "ms"],
         // Dictation's mic: `step` open, again, lost or failed (`why`, a `NotOpened`); never a word.
         "dictate_mic" => &["step", "rate", "ms", "why"],
         // A speech model's name; never why (its error may name a path).
@@ -578,7 +578,7 @@ mod tests {
             ("ask_routed", json!({ "ms": 812, "router": "kept", "ok": true })),
             ("dictate_mic", json!({ "step": "open", "rate": 16_000, "ms": 180 })),
             ("dictate_mic", json!({ "step": "failed", "why": "NoInput" })),
-            ("listen_mic_again", json!({ "rate": 16_000 })),
+            ("listen_mic_again", json!({ "rate": 16_000, "ms": 640 })),
             ("calendar_fetch", json!({ "try": 1 })),
             ("calendar_read", json!({ "bytes": 1_557_023, "vevents": 1858, "held": 150, "ms": 4137, "parse_ms": 5 })),
             (

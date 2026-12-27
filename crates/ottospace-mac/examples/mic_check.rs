@@ -20,7 +20,7 @@ fn main() {
             let mut level = into.lock().unwrap();
             *level = (level.0.max(rms), level.1 + 1);
         },
-        |rate| println!("the input changed: heard again, from {rate} Hz"),
+        |rate, ms| println!("the input changed: heard again after {ms} ms, from {rate} Hz"),
         || println!("the input was lost"),
     )
     .expect("the microphone");

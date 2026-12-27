@@ -162,7 +162,7 @@ impl LiveMic {
                     ottospace_mac::wake::post();
                 }
             },
-            |rate| mic_event(json!({ "step": "again", "rate": rate as u64 })),
+            |rate, ms| mic_event(json!({ "step": "again", "rate": rate as u64, "ms": ms })),
             move || {
                 mic_event(json!({ "step": "lost" }));
                 if let Ok(mut taken) = gone.lock() {
