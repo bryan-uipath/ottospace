@@ -108,7 +108,7 @@ pub enum Act {
     Review(Step),
     /// The diff open there was read. The shell's.
     Read { of: Reads, read: crate::viewer::Read },
-    /// The callers of the function picked there were found (`Model::rail_links_asked`); none: no such one. The shell's.
+    /// The callers of its caret's function were found (`Model::rail_links_asked`); none: no such one. The shell's.
     Linked { of: super::rail_uses::Of, change: u64, links: Option<super::rail_uses::Links> },
     /// A checkout's change was read for the list of them (`Model::rail_places_asked`). The shell's.
     Counted { path: String, lines: Option<super::rail_places::Lines> },

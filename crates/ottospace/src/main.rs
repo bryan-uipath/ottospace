@@ -4038,7 +4038,7 @@ impl Workspace {
         let keys = self.kept_keys.due.filter(|_| self.kept_keys.writing);
         let instants = [layout, keys, self.toast.next_look(), self.unsaved_texts.due, self.task_store.due];
         let walls = [model.next_due(), self.sessions.as_ref().and_then(sessions::Poller::next_ask)];
-        let due = instants.into_iter().chain([self.viewers_due()]).flatten().map(soon);
+        let due = instants.into_iter().chain([self.viewers_due(), self.rail_links_due()]).flatten().map(soon);
         let due = due.chain(walls.into_iter().flatten().map(wall)).min();
         cadence::Load { busy, slow, due }
     }

@@ -24879,11 +24879,11 @@ fn the_side_rail_comes_out_at_the_far_edge_and_swaps_displays_with_ottospace() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// A changed function picked over its diff on the rail: who calls it and what it uses, listed and as arcs over the
-/// city, each way alone too; picked again, the files are back.
+/// The function the caret of the rail's diff is in: who calls it and what it uses, as arcs over the city, listed at
+/// a click, each way alone too; the caret out of it, none.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_function_picked_on_the_side_rail_shows_who_calls_it_and_what_it_uses() {
+fn the_carets_function_on_the_side_rail_shows_who_calls_it_and_what_it_uses() {
     let root = support::temp("side-rail-links");
     let commit = |message: &str| {
         git(&root, &["add", "-A"]);
@@ -24934,11 +24934,16 @@ fn a_function_picked_on_the_side_rail_shows_who_calls_it_and_what_it_uses() {
     let arcs = |n: u64| move |f: &Value| f["arcs"] == n;
     press("side-rail:code");
     press("side-rail:file-1");
-    press("side-rail:function-0");
-    // `ui`'s two files share an arc.
-    function("its two callers and the one it uses, an arc each way", &|f| {
+    // At its first change; `ui`'s two files share an arc.
+    let hold = |f: &Value| {
         (&f["name"], &f["callers"], &f["uses"], &f["arcs"]) == (&json!("hold"), &json!(2), &json!(1), &json!(2))
-    });
+    };
+    function("its two callers and the one it uses, an arc each way", &hold);
+    otto.user_key("g g");
+    function("at the top of the file, none", &Value::is_null);
+    otto.user_key("shift-g");
+    function("in it again", &hold);
+    press("side-rail:function");
     press("side-rail:links-callers");
     function("the callers' arc alone", &arcs(1));
     press("side-rail:links-both");

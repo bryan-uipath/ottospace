@@ -3549,7 +3549,13 @@ const MAKERS: &[Make] = &[
         Action::SideRail(match g.rng.below(27) {
             26 => {
                 use crate::model::rail_uses::{End, Links, Of};
-                let of = Of { root: g.checkout(), path: "src/a.rs".into(), name: "go".into(), line: 3, owner: None };
+                let of = Of {
+                    root: g.checkout(),
+                    path: "src/a.rs".into(),
+                    name: "go".into(),
+                    line: 3,
+                    owner: String::new(),
+                };
                 let (of, change) = g.m.rail_links_asked().unwrap_or((of, 1));
                 let mut end = |path: &str| End {
                     path: path.into(),
@@ -3559,12 +3565,7 @@ const MAKERS: &[Make] = &[
                     sure: g.rng.coin(),
                     test: false,
                 };
-                let links = Links {
-                    owner: "Rail".into(),
-                    line: 4,
-                    callers: vec![end("src/b.rs"), end("x/c.rs")],
-                    uses: vec![end("x/d.rs")],
-                };
+                let links = Links { callers: vec![end("src/b.rs"), end("x/c.rs")], uses: vec![end("x/d.rs")] };
                 Act::Linked { of, change, links: (!g.rng.one_in(4)).then_some(links) }
             }
             24 => {
@@ -3586,9 +3587,8 @@ const MAKERS: &[Make] = &[
                 let of = |line: Line| if let Line::Folder { path, .. } = line { Some(path) } else { None };
                 let folders: Vec<String> = g.m.rail_lines().into_iter().filter_map(of).collect();
                 let path = g.one_of(&folders, |g| g.rng.pick(&["src/a.rs", "src", "", "x"]).to_string());
-                let at = g.rng.below(40) as u32;
                 Act::Review(match g.rng.below(10) {
-                    8 => Step::Function { of: g.rng.coin().then(|| (g.rng.pick(&["go", "", "a\n"]).into(), at)) },
+                    8 => Step::Callers { on: g.rng.coin() },
                     9 => Step::Links { show: g.rng.pick(&[Links::Both, Links::Callers, Links::Uses]) },
                     0 => Step::City { on: g.rng.coin() },
                     1 => Step::Tree { on: g.rng.coin() },

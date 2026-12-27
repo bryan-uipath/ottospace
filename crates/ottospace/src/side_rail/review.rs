@@ -223,10 +223,10 @@ impl Workspace {
             (diff.come, diff.was) = (Some(come), None);
         }
         let rows = diff.rows.clone();
-        let text = self.rail_viewer(&of.path, rows);
+        let tells = self.rail_viewer(&of.path, rows);
         self.dispatch(Action::SideRail(Act::Read { of, read }), Origin::System, window, cx);
-        if let Some(text) = text {
-            self.dispatch(text, Origin::System, window, cx);
+        for told in tells {
+            self.dispatch(told, Origin::System, window, cx);
         }
         if let Some(next) = self.model.rail_next().map(String::from) {
             self.rail_ahead(next);
@@ -409,7 +409,11 @@ impl Workspace {
         let list = div().flex_1().min_h_0().child(list);
         // The map's room stays open: a live layer shows through it.
         let below = div().flex_1().min_h_0().flex().flex_col().bg(rgb(theme::RAISED));
-        let below = below.child(self.rail_head(dir, page, cx)).children(counts).child(list);
+        let below = below
+            .children(self.rail_function_view(cx))
+            .child(self.rail_head(dir, page, cx))
+            .children(counts)
+            .child(list);
         let column = column.children(map.is_some().then(|| div().flex_none().h(px(MAP * share)))).child(below);
         let page = div().absolute().inset_0().flex();
         let page = if side == Side::Left { page.flex_row_reverse() } else { page };
@@ -609,7 +613,6 @@ impl Workspace {
             .child(cut_text(dir.to_string()).flex_1().text_xs().text_color(rgb(theme::MUTED)))
             .children(lines)
             .child(tick);
-        let functions = self.rail_functions_view(cx);
         let body = match (&view.read, self.side_rail.diff.rows.is_some()) {
             (Read::Diff { .. }, true) => {
                 let list = self.rail_list();
@@ -647,6 +650,6 @@ impl Workspace {
             (Read::TooLarge { .. }, _) => said("Too large to show here"),
             _ => said("git could not read its change"),
         };
-        pane.child(head).children(functions).child(body).into_any_element()
+        pane.child(head).child(body).into_any_element()
     }
 }
