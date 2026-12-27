@@ -311,6 +311,9 @@ pub struct On {
     pub keep: bool,
     /// Started with ⇧: into a terminal, typed as said, never translated.
     pub as_said: bool,
+    /// Taken over from Ask by a key still held: a chord then keeps the words, said before it.
+    #[serde(skip)]
+    pub from_ask: bool,
     /// Words the recogniser will not change again.
     #[serde(skip)]
     settled: String,
@@ -321,7 +324,8 @@ pub struct On {
 
 impl On {
     pub fn new(id: String, target: Target, press: Press, started: u64) -> Self {
-        On { id, target, press, started, keep: true, as_said: false, settled: String::new(), volatile: String::new() }
+        let (settled, volatile) = Default::default();
+        On { id, target, press, started, keep: true, as_said: false, from_ask: false, settled, volatile }
     }
 
     /// A result: `settled` words join those before; `volatile` replaces the last guess.

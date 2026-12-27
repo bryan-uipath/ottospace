@@ -1377,8 +1377,12 @@ pub(super) mod tests {
         let went = |m: &Model, words: &str| {
             let answer = format!(r#"{{"do":"new_task","title":"{words}","text":"{words}","repo":"app"}}"#);
             let ask = Context { machines: true, ..Context::default() };
-            match m.remote_say_decide(&answer, words, &ask, super::super::ask_bar::USER) {
-                (Decision::NewTask { machine, .. }, at_once) if at_once == machine.is_none() => machine,
+            match m.ask_decide(&answer, words, &ask) {
+                (Decision::NewTask { machine, .. }, at_once, offered)
+                    if at_once == machine.is_none() && offered == machine.is_some() =>
+                {
+                    machine
+                }
                 other => panic!("{other:?}"),
             }
         };
@@ -1408,7 +1412,7 @@ pub(super) mod tests {
         // A proposal for another reason says the machine too, before the yes.
         m.saved_agents = vec![crate::agents::Saved::new("Bob".into(), None, None, "be brief")];
         let picked = r#"{"do":"new_task","title":"fix the build","text":"fix the build","repo":"app","agent":"Bob"}"#;
-        let (held, at_once) = m.remote_say_decide(picked, "fix the build", &ask, super::super::ask_bar::USER);
+        let (held, at_once, _) = m.ask_decide(picked, "fix the build", &ask);
         assert!(!at_once && matches!(held, Decision::NewTask { machine: Some(_), .. }), "{held:?}");
         let input = m.remote_say_input("x", &ask, super::super::ask_bar::USER, &|s: &str| s.to_string());
         assert!(input.contains("this Mac: cpu 95%, memory 50%, 0 agents running\n"), "{input}");
@@ -1416,7 +1420,7 @@ pub(super) mod tests {
         // In no repository: never by itself on a worker of full access.
         m.workers[0].full = true;
         let answer = r#"{"do":"new_task","title":"plan it","text":"plan it"}"#;
-        let (decision, _) = m.remote_say_decide(answer, "plan it", &ask, super::super::ask_bar::USER);
+        let (decision, ..) = m.ask_decide(answer, "plan it", &ask);
         assert!(matches!(decision, Decision::NewTask { machine: None, .. }), "{decision:?}");
         m.workers[0].full = false;
         says(&mut m, 80);
@@ -1518,6 +1522,61 @@ pub(super) mod tests {
         m.ask_bar.as_mut().expect("a card").context.repo = Some("app".into());
         assert_eq!(m.update(Action::AskBarOffer { ask: 2, offer: Offer::Task }.sent_by(Origin::User)), []);
         assert_eq!(m.ask_slip().expect("a card").offers, ["here"]);
+
+        // Words that only mention the machine ask for no move: the same question, and the same room check.
+        let mention = "fix the atlas config in app";
+        let mut m = asked();
+        m.update(Action::AskBarSubmit { text: mention.into() }.sent_by(Origin::User));
+        let given = crate::dispatch::Given::default();
+        let none = Ok(r#"{"do":"reply","text":"Made up."}"#.into());
+        m.update(Action::AskBarRouted { id: 2, answer: none, given: given.clone() }.sent_by(Origin::System));
+        m.ask_bar.as_mut().expect("a card").context.repo = Some("app".into());
+        assert_eq!(m.update(Action::AskBarOffer { ask: 2, offer: Offer::Task }.sent_by(Origin::User)), []);
+        assert_eq!(m.ask_slip().expect("a card").offers, ["here"]);
+        armed(&mut m);
+        m.update(vitals(90));
+        let sent = m.update(Action::AskBarConfirm.sent_by(Origin::User));
+        assert_eq!(filed(&mut m, sent), (None, true), "it filled up");
+
+        // The router's machine: its yes is never this Mac's, and no Start here where it cannot start.
+        let routed = |repo: &str| {
+            let mut m = asked();
+            m.workers[0].full = true;
+            m.workers[0].aliases.push("infra".into());
+            m.update(vitals(90));
+            m.update(Action::AskBarSubmit { text: "clean up on the Windows box".into() }.sent_by(Origin::User));
+            let answer = format!(
+                r#"{{"do":"new_task","title":"clean up","text":"clean up on the Windows box","machine":"atlas"{repo}}}"#
+            );
+            let given = crate::dispatch::Given::default();
+            m.update(Action::AskBarRouted { id: 2, answer: Ok(answer), given }.sent_by(Origin::System));
+            armed(&mut m);
+            m
+        };
+        let mut m = routed("");
+        let slip = m.ask_slip().expect("a card");
+        assert_eq!((slip.status.as_str(), slip.offers), ("Start it on another machine?", vec!["here"]));
+        let sent = m.update(Action::AskBarConfirm.sent_by(Origin::User));
+        assert_eq!(filed(&mut m, sent).0, Some(WorkerId(9)), "busy, but asked for");
+        let mut m = routed(r#","repo":"infra""#);
+        assert_eq!(m.ask_slip().expect("a card").offers, Vec::<&str>::new(), "only atlas has it");
+        let stay = Action::AskBarOffer { ask: 2, offer: Offer::Here }.sent_by(Origin::User);
+        assert_eq!(m.update(stay), []);
+        assert!(m.ask_bar().is_some_and(|bar| bar.proposal.is_some()), "still there to send");
+    }
+
+    /// A repository named by its worktree is that repository's checkout on the worker: taken is taken.
+    #[test]
+    fn a_worktrees_name_finds_the_workers_checkout_taken() {
+        let mut m = paired();
+        let worktrees =
+            vec![crate::repos::Worktree { name: "feature".into(), path: "/wt/f".into(), branch: None, locked: false }];
+        let app = crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees };
+        m.update(Action::SetRepos { repos: vec![app] }.sent_by(Origin::System));
+        let id = m.tasks.add("Made-up".into(), 3, crate::tasks::State::Triaged);
+        m.tasks.get_mut(id).expect("made").repo = Some("/code/app".into());
+        m.tasks.set_machine(id, Some(WorkerId(9)));
+        assert!(m.works_in(WorkerId(9), "feature") && m.works_in(WorkerId(9), "app"));
     }
 
     fn kept(state: crate::workers::JobState) -> Option<crate::workers::Job> {

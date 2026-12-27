@@ -118,6 +118,9 @@ impl Model {
                 match press {
                     // While it closes, it ends at once: its mic's last word may never come.
                     Some(Press::Closing) => self.dictation = None,
+                    Some(Press::Held { .. }) if self.dictation.as_ref().is_some_and(|on| on.from_ask) => {
+                        self.dictate_stop(true, effects)
+                    }
                     _ => self.dictate_stop(false, effects),
                 }
             }
@@ -186,7 +189,7 @@ impl Model {
         let target = self.dictate_target().filter(|target| matches!(target, Target::Reply(_)));
         let on = self.dictation.as_mut().filter(|on| on.target == Target::Ask);
         let (Some(target), Some(on)) = (target, on) else { return false };
-        on.target = target;
+        (on.target, on.from_ask) = (target, true);
         self.ask_bar_unsaid();
         true
     }
@@ -509,6 +512,16 @@ mod tests {
         m.update(key(false, 9_000 + dictation::HOLD_MS));
         let asked = m.update(closed().sent_by(super::super::Origin::System));
         assert!(!asked.iter().any(|e| matches!(e, Effect::AskDispatch { .. })), "{asked:?}");
+        assert!(m.field().is_some_and(|(_, field)| field.text().contains("hurry")));
+
+        // The key was a chord's after all: what was said to Ask before it is not lost.
+        let mut m = two_live();
+        m.update(Action::TalkKeys { on: false });
+        m.update(Action::SayToggle { id: "d1".into(), at: 0, unseen: false });
+        system(&mut m, heard("please hurry", ""));
+        m.update(key(true, 9_000));
+        m.update(Action::DictateCancel);
+        m.update(closed().sent_by(super::super::Origin::System));
         assert!(m.field().is_some_and(|(_, field)| field.text().contains("hurry")));
     }
 

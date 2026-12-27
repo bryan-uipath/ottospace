@@ -263,12 +263,16 @@ impl Model {
         }
     }
 
-    /// Whether `decision`, one of ottospace itself, is done with no yes first: a move, which Undo takes
-    /// back; an app the user named; a `quick` command. A setting never.
+    /// Whether `decision`, one of ottospace itself, is done with no yes first: apps the user named, moved
+    /// (Undo takes it back) or opened; a `quick` command. A setting never.
     pub(super) fn ask_here_applies(decision: &Decision, whole: &str) -> bool {
+        // "Chrome" names Google Chrome.
+        let named = |app: &String| app.split_whitespace().any(|word| super::remote_say::of_words(word, whole));
         match decision {
             Decision::Windows(Intent::Open { app, .. }) => super::remote_say::of_words(app, whole),
-            Decision::Windows(_) => true,
+            Decision::Windows(Intent::Place { app, .. }) => named(app),
+            Decision::Windows(Intent::Tile { apps }) => apps.iter().all(|app| named(app)),
+            Decision::Windows(Intent::Undo) => true,
             Decision::Command { command, .. } => quick(*command),
             _ => false,
         }
@@ -549,5 +553,9 @@ mod tests {
         // An app the user did not name opens only on a yes.
         let open = r#"{"do":"windows","act":"open","apps":["Slack"]}"#;
         assert_eq!((asked(&m, "open slack please", open).1, asked(&m, "open my chat", open).1), (true, false));
+        // Nor is one moved.
+        let full = r#"{"do":"windows","act":"place","apps":["Slack"],"side":"full"}"#;
+        assert_eq!((asked(&m, "slack full screen", full).1, asked(&m, "what is next?", full).1), (true, false));
+        assert!(!asked(&m, "what is next?", tile).1);
     }
 }

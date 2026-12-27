@@ -454,8 +454,9 @@ impl Model {
         takes.then_some((v.jobs, v.cpu))
     }
 
-    /// Worker `w` has an unfinished task in the listed repository `repo`.
-    fn works_in(&self, w: crate::workers::WorkerId, repo: &str) -> bool {
+    /// Worker `w` has an unfinished task in the listed repository `repo` (or a worktree of it).
+    pub(super) fn works_in(&self, w: crate::workers::WorkerId, repo: &str) -> bool {
+        let repo = self.repo_of(repo).unwrap_or(repo);
         let Some(repo) = self.repos.iter().find(|r| r.name.eq_ignore_ascii_case(repo)) else { return false };
         let there = |path: &String| super::worktrees::paths(repo).any(|p| p == path);
         self.tasks.list.iter().any(|t| t.undone() && t.machine == Some(w) && t.repo.as_ref().is_some_and(there))
@@ -709,10 +710,32 @@ impl Model {
     /// Words the router wrote, or a message to any other task, are a proposal the device shows
     /// and confirms: a router steered by a title or a conversation must not act unseen.
     pub fn remote_say_decide(&self, answer: &str, words: &str, context: &Context, grants: Grants) -> (Decision, bool) {
+        let (decision, apply, _) = self.say_decided(answer, words, context, grants);
+        (decision, apply)
+    }
+
+    /// `remote_say_decide` for the user's own Ask, and whether ottospace itself offers another machine
+    /// for its task (`balanced`): then a proposal.
+    pub(super) fn ask_decide(&self, answer: &str, words: &str, context: &Context) -> (Decision, bool, bool) {
+        let (decision, apply, whole) = self.say_decided(answer, words, context, super::ask_bar::USER);
+        let (decision, offered) = self.balanced(decision, &whole);
+        (decision, apply && !offered, offered)
+    }
+
+    /// `remote_say_decide`, and the words it judged by: a reply's with what it answers.
+    fn say_decided(&self, answer: &str, words: &str, context: &Context, grants: Grants) -> (Decision, bool, String) {
         let parsed = Decision::parse(answer);
         // A reply's words are all the user said of it: what they asked before, and now. Not of a new
         // request said over an answer: the router's title and text are then of these words alone.
-        let anew = matches!(&parsed, Decision::NewTask { title, text, .. } if stands_alone(words) && same_words(text, words) && of_words(title, words));
+        let only = matches!(&parsed, Decision::NewTask { title, text, .. } if same_words(text, words) && of_words(title, words));
+        let anew = stands_alone(words) && (only || matches!(&parsed, Decision::Idea { .. }) && !points_back(words));
+        // A reply that may not be the go-ahead the router took it for waits for a yes: one it told alone
+        // though it answers something ("please", "in web"), a no, or one that drops a "don't start yet".
+        let unsure = context.before.as_ref().is_some_and(|(before, _)| {
+            let put_off = defers(before) && !before.trim_end().ends_with('?') && !defers(words);
+            let kept = matches!(&parsed, Decision::NewTask { later: false, .. }) && put_off;
+            !anew && (only || lower_words(words).iter().any(|w| is_no(w))) || kept
+        });
         let whole = &if anew { words.trim().to_string() } else { context.whole(words).trim().to_string() };
         let theirs = [words, context.before.as_ref().map_or(words, |(said, _)| said), whole];
         // Which of the user's own words a text is, exactly as they said them.
@@ -738,7 +761,7 @@ impl Model {
                 };
                 // Where the user is, unless the router named another; a worker has its own folders.
                 let repo = repo.or_else(|| context.repo.clone().filter(|_| ask && machine.is_none()));
-                let priority = priority.filter(|_| !ask || ranks(whole));
+                let priority = priority.filter(|p| !ask || ranks(whole, *p));
                 Decision::NewTask { title, text, repo, agent, priority, project, machine, later: later && ask }
             }
             Decision::Idea { .. } if !ask => nothing("ideas are kept from ottospace's own Ask"),
@@ -756,7 +779,7 @@ impl Model {
         if let Decision::NewTask { machine: Some(_), .. } = &decision
             && !context.machines
         {
-            return (nothing("no machine of that name"), false);
+            return (nothing("no machine of that name"), false, whole.clone());
         }
         let mut decision = self.remote_say_check(decision, grants);
         let apply = match &decision {
@@ -779,10 +802,11 @@ impl Model {
                 let here = |repo: &String| {
                     self.repos.len() == 1 || context.repo.as_ref().is_some_and(|at| at.eq_ignore_ascii_case(repo))
                 };
-                (!ask
-                    || repo.as_ref().is_none_or(|repo| {
-                        !kept_out(repo, whole) && (here(repo) || (of_words(repo, whole) && !negated(repo, whole)))
-                    }))
+                !(ask && unsure)
+                    && (!ask
+                        || repo.as_ref().is_none_or(|repo| {
+                            !kept_out(repo, whole) && (here(repo) || (of_words(repo, whole) && !negated(repo, whole)))
+                        }))
                     && (!ask || agent.as_ref().is_none_or(|agent| asked_of(agent, whole)))
                     && (!ask || *later == defers(whole))
                     && mine.as_ref() == Some(whole)
@@ -810,39 +834,44 @@ impl Model {
         {
             *text = mine;
         }
-        // Another machine is always a proposal: it works in the checkout there, not a new worktree.
-        let decision = if ask { self.balanced(decision, whole) } else { decision };
-        let apply = apply && !matches!(decision, Decision::NewTask { machine: Some(_), .. });
-        (decision, apply)
+        (decision, apply, whole.clone())
     }
 
-    /// The user's yes to `decision`, which may be hours old: a machine they did not name that has no
-    /// room for it any more is left out, and the task starts here.
-    pub(super) fn still_moves(&self, decision: Decision, words: &str) -> Decision {
-        let there = moves(&decision, words).and_then(|name| self.worker_named(name));
-        match decision {
-            Decision::NewTask { ref repo, ref agent, .. }
-                if moves(&decision, words).is_some()
-                    && !there.is_some_and(|w| self.has_room(w, repo.as_deref(), agent.as_deref()).is_some()) =>
+    /// The user's yes to `decision`, which may be hours old: a machine ottospace `offered` that has no
+    /// room for it any more is left out, and the task starts here. One the router named stays: its
+    /// refusal is said, never another place taken.
+    pub(super) fn still_moves(&self, decision: Decision, offered: bool) -> Decision {
+        match &decision {
+            Decision::NewTask { machine: Some(name), repo, agent, .. }
+                if offered
+                    && !self
+                        .worker_named(name)
+                        .is_some_and(|w| self.has_room(w, repo.as_deref(), agent.as_deref()).is_some()) =>
             {
                 stay(decision)
             }
-            decision => decision,
+            _ => decision,
         }
     }
 
     /// Too busy here for one more, a new task about to start is offered to a worker with room, unless
-    /// `words` keep it here.
-    pub(super) fn balanced(&self, decision: Decision, words: &str) -> Decision {
-        match decision {
-            Decision::NewTask { title, text, repo, agent, priority, project, machine: None, later: false }
-                if !stays(words) =>
-            {
-                let machine = self.freer_machine(repo.as_deref(), agent.as_deref(), words);
-                Decision::NewTask { title, text, repo, agent, priority, project, machine, later: false }
-            }
-            decision => decision,
+    /// `words` keep it here; whether it is.
+    pub(super) fn balanced(&self, mut decision: Decision, words: &str) -> (Decision, bool) {
+        let mut offered = false;
+        if let Decision::NewTask { repo, agent, machine: machine @ None, later: false, .. } = &mut decision
+            && !stays(words)
+        {
+            *machine = self.freer_machine(repo.as_deref(), agent.as_deref(), words);
+            offered = machine.is_some();
         }
+        (decision, offered)
+    }
+
+    /// `decision` moves a new task to a machine ottospace `offered`, or the router chose though
+    /// `words` name none, and it can start on this Mac too: the user may keep it here.
+    pub(super) fn stays_too(&self, decision: &Decision, words: &str, offered: bool) -> bool {
+        (offered || moves(decision, words))
+            && matches!(self.remote_say_check(stay(decision.clone()), super::ask_bar::USER), Decision::NewTask { .. })
     }
 }
 
@@ -856,12 +885,9 @@ fn puts_off(words: &str) -> bool {
     asked && !["don't", "dont", "not", "no", "never"].into_iter().any(said)
 }
 
-/// The machine `decision` moves a new task to though `words` name none: the user may keep it here.
-pub(super) fn moves<'a>(decision: &'a Decision, words: &str) -> Option<&'a str> {
-    match decision {
-        Decision::NewTask { machine: Some(name), .. } if before_name(name, words).is_empty() => Some(name),
-        _ => None,
-    }
+/// `decision` moves a new task to a machine `words` do not name.
+fn moves(decision: &Decision, words: &str) -> bool {
+    matches!(decision, Decision::NewTask { machine: Some(name), .. } if before_name(name, words).is_empty())
 }
 
 /// `decision` on this Mac.
@@ -899,9 +925,15 @@ fn said_day(words: &[String]) -> bool {
 
 /// A request of its own, not a short answer to what was said before: "yes, do it", "in web".
 fn stands_alone(words: &str) -> bool {
-    let words: Vec<String> = lower_words(words).into_iter().filter(|w| !w.is_empty()).collect();
-    let answers = ["yes", "yeah", "yep", "no", "ok", "okay", "sure", "please", "in", "the", "that", "it", "do"];
-    words.len() > 3 && !answers.contains(&words[0].as_str())
+    let words = lower_words(words).into_iter().filter(|w| !w.is_empty());
+    let words: Vec<String> = words.skip_while(|w| w == "please").collect();
+    let answers = ["yes", "yeah", "yep", "no", "ok", "okay", "sure", "in", "the", "that", "it", "do"];
+    words.len() > 2 && !answers.contains(&words[0].as_str())
+}
+
+/// The words are about what was said before: "save that as an idea".
+fn points_back(words: &str) -> bool {
+    lower_words(words).iter().take(3).any(|w| ["that", "this", "it"].contains(&w.as_str()))
 }
 
 /// The words ask to start a task another time: `later`, `not yet`, `don't start`, `tomorrow`.
@@ -960,11 +992,15 @@ fn drops_no(title: &str, words: &str) -> bool {
     no(words) && !no(title) && !defers(words)
 }
 
-/// The words say how much it matters: `p1`, `urgent`, `high priority`.
-fn ranks(words: &str) -> bool {
+/// The words say how much it matters: `urgent`, `high priority`, or the very `priority` (`p1`).
+fn ranks(words: &str, priority: u8) -> bool {
     let said = ["priority", "urgent", "urgently", "important", "critical", "asap"];
     let tag = |w: &str| w.len() == 2 && w.starts_with('p') && w.ends_with(|c: char| c.is_ascii_digit());
-    lower_words(words).iter().any(|w| said.contains(&w.as_str()) || tag(w))
+    let words = lower_words(words);
+    match words.iter().any(|w| tag(w)) {
+        true => words.contains(&format!("p{priority}")),
+        false => words.iter().any(|w| said.contains(&w.as_str())),
+    }
 }
 
 /// The words give the work to `agent` (`with codex`, `ask codex`); a mention (`the codex wire`) does not.
