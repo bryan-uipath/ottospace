@@ -288,8 +288,12 @@ impl Workspace {
 
     /// A row's ⋯ (`projects-menu:<listed>`), and whether its menu is open: its words stay then.
     fn note_dots(&self, row: ListRow, listed: usize, cx: &mut Context<Self>) -> (AnyElement, bool) {
+        // Its priorities' menu hangs from the same ⋯.
+        let open = self.model.row_menu_of().is_some_and(|menu| match menu {
+            MenuOf::ProjectPriority(path) => row == ListRow::ProjectEntry(path.clone()),
+            menu => *menu == MenuOf::Row(row.clone()),
+        });
         let menu = MenuOf::Row(row);
-        let open = self.model.row_menu_of() == Some(&menu);
         let dots = self.row_dots(("projects-menu", listed), format!("projects-menu:{listed}"), menu, cx);
         (dots.into_any_element(), open)
     }
@@ -623,7 +627,16 @@ impl Workspace {
                     // A key of its note being typed (its menu's): the field in its title's place.
                     Some(MarkInput::Project { set: Some((of, key)), .. }) if *of == path => {
                         let field = div().flex().flex_1().min_w_0().text_color(rgb(theme::MARK));
-                        field.child(this.render_field(key.hint(), cx)).into_any_element()
+                        let field = field.child(this.render_field(key.hint(), cx));
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap_1p5()
+                            .child(row_meta(key.label()))
+                            .child(field)
+                            .into_any_element()
                     }
                     _ => cut_text(project.title.clone()).flex_1().into_any_element(),
                 })
@@ -1162,6 +1175,12 @@ mod tests {
         fs::write(&note, odd).unwrap();
         assert!(note_set(path, &Set::Link("~/c".into())).is_err());
         assert_eq!(fs::read_to_string(&note).unwrap(), odd);
+        // Nor what a link names, listed nowhere.
+        let (away, link) = (scratch.as_ref().join("away.md"), scratch.as_ref().join("link.md"));
+        fs::write(&away, "# Away\n").unwrap();
+        std::os::unix::fs::symlink(&away, &link).unwrap();
+        assert!(note_set(link.to_str().unwrap(), &Set::Priority(Some(1))).is_err());
+        assert_eq!(fs::read_to_string(&away).unwrap(), "# Away\n");
     }
 
     #[test]

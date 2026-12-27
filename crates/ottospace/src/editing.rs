@@ -53,13 +53,24 @@ fn rewrite(path: &str, text: &str, expect: caret::Stamp) -> Result<(), String> {
 
 /// `Effect::NoteSet`: `set` in the project's note at `path`, made if it is not there. `Err`: why not, no path in it.
 pub(crate) fn note_set(path: &str, set: &ottospace_core::note_front::Set) -> Result<(), String> {
-    let (text, stamp) = match fs::metadata(path) {
+    // Never through a link: a project's note is no link (`markdown_in`), and what one names is not the notes'.
+    let (text, stamp) = match fs::symlink_metadata(path) {
+        Ok(meta) if !meta.is_file() => return Err("its README.md is a link or a folder: set it there".into()),
         Ok(meta) => (fs::read_to_string(path).map_err(|err| err.kind().to_string())?, stamp_of(&meta)),
         Err(err) if err.kind() == io::ErrorKind::NotFound => (String::new(), None),
         Err(err) => return Err(err.kind().to_string()),
     };
     let now = set.apply(&text)?;
-    if now == text { Ok(()) } else { rewrite(path, &now, stamp) }
+    if now == text {
+        return Ok(());
+    }
+    rewrite(path, &now, stamp).map_err(|why| match why.contains('/') {
+        true => {
+            eprintln!("note not set: {why}");
+            "it could not be written".into()
+        }
+        false => why,
+    })
 }
 
 /// Writes `text` to `path` if its file is as `expect` says (none: no file there). Through a

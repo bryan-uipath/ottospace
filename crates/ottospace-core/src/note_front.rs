@@ -54,6 +54,23 @@ pub enum Key {
 }
 
 impl Key {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Key::Icon => "icon",
+            Key::Due => "due",
+            Key::Link => "links",
+        }
+    }
+
+    /// What is being typed, before its field.
+    pub fn label(self) -> &'static str {
+        match self {
+            Key::Icon => "Icon",
+            Key::Due => "Due",
+            Key::Link => "Link",
+        }
+    }
+
     pub fn hint(self) -> &'static str {
         match self {
             Key::Icon => "One emoji",
@@ -81,9 +98,10 @@ impl Key {
 fn day_typed(text: &str, today: i64) -> Option<i64> {
     let word = text.to_lowercase();
     let named = |day: &i64| {
-        let short = weekday_name(*day).to_lowercase();
-        let full = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
-        word == short || full.iter().any(|name| *name == word && name.starts_with(&short))
+        // Day 0 was a Thursday.
+        let days = ["thursday", "friday", "saturday", "sunday", "monday", "tuesday", "wednesday"];
+        let name = days[day.rem_euclid(7) as usize];
+        word == name || word == name[..3]
     };
     match word.as_str() {
         "today" => Some(today),
@@ -118,9 +136,15 @@ impl Set {
     /// `text` with this set, or why it is left as it is. Only the key's own lines change: a note without front matter
     /// gets some, one whose last key goes loses it.
     pub fn apply(&self, text: &str) -> Result<String, &'static str> {
-        let was = read(text);
-        let mut front = was.clone();
-        front.unread.retain(|key| *key != self.key());
+        // A byte order mark hides the first `---`: a second block would go before it.
+        if text.starts_with('\u{feff}') {
+            return Err(BY_HAND);
+        }
+        let mut front = read(text);
+        // What could not be read is written over; an item of the links that could not stays.
+        if !matches!(self, Set::Link(_)) {
+            front.unread.retain(|key| *key != self.key());
+        }
         let value = match self {
             Set::Icon(icon) => {
                 front.icon = icon.clone();
@@ -135,41 +159,45 @@ impl Set {
                 due.map(iso)
             }
             Set::Link(link) => {
-                if was.links.iter().any(|kept| kept.text == *link) {
+                if front.links.iter().any(|kept| kept.text == *link) {
                     return Ok(text.into());
                 }
-                if was.links.len() >= MAX_LINKS {
+                if front.links.len() >= MAX_LINKS {
                     return Err("A project has 20 links at most");
                 }
                 front.links.extend(self::link(link));
-                front.unread = was.unread.clone();
                 quoted(link)
             }
         };
-        let after = self.lines(text, value);
+        let after = self.lines(text, value).ok_or(BY_HAND)?;
         // Read back: what it says is what was asked, and nothing else of it changed.
         if read(&after) == front { Ok(after) } else { Err(BY_HAND) }
     }
 
-    fn lines(&self, text: &str, value: Option<String>) -> String {
-        let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    /// `text` with its key's lines as `value`. None: that value goes on over lines a reader of one line would leave behind.
+    fn lines(&self, text: &str, value: Option<String>) -> Option<String> {
+        let first = text.split_inclusive('\n').next().unwrap_or_default();
+        let end = if first.ends_with("\r\n") { "\r\n" } else { "\n" };
         let new = |value: &str| match self {
             Set::Link(_) => format!("links:{end}  - {value}{end}"),
             _ => format!("{}: {value}{end}", self.key()),
         };
         let Some(block) = block(text) else {
-            return value.map_or(text.into(), |value| format!("---{end}{}---{end}{text}", new(&value)));
+            return Some(value.map_or(text.into(), |value| format!("---{end}{}---{end}{text}", new(&value))));
         };
         let (mut out, mut put, mut at) = (String::new(), value, block.start);
-        let lines: Vec<&str> = text[block.clone()].split_inclusive('\n').collect();
         while at < block.end {
-            let line = &text[at..][..text[at..].find('\n').map_or(text.len() - at, |i| i + 1)];
+            let line = text[at..].split_inclusive('\n').next().unwrap_or_default();
             at += line.len();
             if line.split_once(':').is_none_or(|(key, _)| key != self.key()) {
                 out.push_str(line);
                 continue;
             }
+            let under = &text[at..block.end];
             if !matches!(self, Set::Link(_)) {
+                if under.lines().next().is_some_and(|line| goes_on(line) || line.starts_with("- ")) {
+                    return None;
+                }
                 // Of two, the first is set and the other goes. Its comment stays.
                 if let Some(value) = put.take() {
                     out.push_str(&format!("{}: {value}{}{end}", self.key(), comment(line)));
@@ -177,12 +205,13 @@ impl Set {
                 continue;
             }
             // The list's own lines, as they are; one on the key's line, an item a line.
-            let under = &text[at..block.end];
             let (mut last, mut len, mut dash) = (0, 0, "  - ");
             for item in under.split_inclusive('\n') {
                 let bare = item.trim();
                 if let Some(at) = item.find("- ").filter(|at| item[..*at].trim().is_empty()) {
                     (last, dash) = (len + item.len(), &item[..at + 2]);
+                } else if goes_on(item) {
+                    return None;
                 } else if !(bare.is_empty() || bare == "-" || bare.starts_with('#')) {
                     break;
                 }
@@ -211,12 +240,17 @@ impl Set {
             out.push_str(&new(&value));
         }
         // Its last key gone: the block too.
-        if out.is_empty() && !lines.is_empty() {
+        if out.is_empty() && !block.is_empty() {
             let rest = &text[block.end..];
-            return rest[rest.find('\n').map_or(rest.len(), |at| at + 1)..].into();
+            return Some(rest[rest.find('\n').map_or(rest.len(), |at| at + 1)..].into());
         }
-        format!("{}{out}{}", &text[..block.start], &text[block.end..])
+        Some(format!("{}{out}{}", &text[..block.start], &text[block.end..]))
     }
+}
+
+/// `line` goes on the value above it: indented, and more than a comment.
+fn goes_on(line: &str) -> bool {
+    line.starts_with([' ', '\t']) && !line.trim().is_empty() && !line.trim_start().starts_with('#')
 }
 
 /// The bytes of `text`'s front matter, its `---` lines left out: what `read` reads.
@@ -268,19 +302,8 @@ pub enum Near {
 
 /// `text`'s front matter: the lines between a first line `---` and the next one. Not closed: none, its `---` is a rule.
 pub fn read(text: &str) -> Front {
-    let mut lines = text.lines().map(str::trim_end);
-    let opened = lines.next() == Some("---");
-    let mut block: Vec<&str> = Vec::new();
-    if !opened
-        || !lines.any(|line| {
-            line == "---" || {
-                block.push(line);
-                false
-            }
-        })
-    {
-        return Front::default();
-    }
+    let Some(range) = block(text) else { return Front::default() };
+    let block: Vec<&str> = text[range].lines().map(str::trim_end).collect();
     let mut front = Front::default();
     for (at, line) in block.iter().enumerate() {
         let Some((key, value)) = line.split_once(':') else { continue };
@@ -477,6 +500,18 @@ mod tests {
         assert_eq!(set(Set::Icon(Some("#".into())), "").as_deref(), Ok("---\nicon: \"#\"\n---\n"));
         assert_eq!(set(Set::Link("~/a #1".into()), "").as_deref(), Ok("---\nlinks:\n  - \"~/a #1\"\n---\n"));
         assert_eq!(set(Set::Link("~/c".into()), "---\nlinks: [~/a,\n  ~/b]\n---\n"), Err(BY_HAND));
+        // A value over more than its line, or a byte order mark before the first: left as it is.
+        let due = Set::Due(Some(day));
+        for (set, text) in [
+            (Set::Priority(Some(2)), "---\npriority:\n  - 1\nowner: me\n---\n"),
+            (Set::Priority(Some(2)), "---\npriority:\n- 1\n---\n"),
+            (Set::Due(None), "---\nowner: me\ndue:\n  2027-01-15\n---\n"),
+            (due.clone(), "---\ndue: |\n  2027-01-15\n---\n"),
+            (Set::Link("~/c".into()), "---\nlinks:\n  - name: spec\n    url: https://x\n---\n"),
+            (due, "\u{feff}---\nowner: me\n---\n"),
+        ] {
+            assert_eq!(set.apply(text), Err(BY_HAND), "{text:?}");
+        }
         let full = format!("---\nlinks:\n{}---\n", "- ~/a\n".repeat(MAX_LINKS));
         assert!(set(Set::Link("~/c".into()), &full).is_err());
     }

@@ -2162,7 +2162,8 @@ which value could not be read; other keys are yours.
 
 Set them in the note, or from a project's or area's menu (a right click on its row, or its ⋯): **Icon…**, **Due…**
 (`2027-01-15`, `fri`, `tomorrow`) and **Add link…** are typed in the row (↵ sets, Esc cancels; an icon or a date left
-empty goes), **Priority…** is a menu. Only that key's lines are written; a folder with no `README.md` gets one. Not while
+empty goes), **Priority…** is a menu. Only that key's lines are written; a folder with no
+`README.md` gets one, unless the page it goes by has such lines already. Not while
 the note has unsaved text, nor where its front matter is written in a way ottospace cannot change safely: it says so.
 A link goes by its line in the note. Yours alone.
 

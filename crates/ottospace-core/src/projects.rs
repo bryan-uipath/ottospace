@@ -765,7 +765,9 @@ impl crate::model::Model {
 
     /// ↵ on it: written in the note. What cannot be read stays to fix; no link typed ends it.
     pub(crate) fn project_key_submit(&mut self, path: &str, key: Key, typed: &str, effects: &mut Vec<crate::Effect>) {
-        if key == Key::Link && typed.trim().is_empty() {
+        // Nor one its note says that could not be read: the field did not show it.
+        let unread = self.projects.entry(path).is_some_and(|p| p.front.unread.contains(&key.key()));
+        if typed.trim().is_empty() && (key == Key::Link || unread) {
             self.mark_input = None;
             return;
         }
@@ -1117,6 +1119,12 @@ mod tests {
         choose(&mut m, 3);
         assert_eq!(name_it(&mut m, "~/code/app"), [write(Set::Link("~/code/app".into()))]);
         choose(&mut m, 3);
+        assert!(m.update(Action::MarkSubmit).is_empty() && m.mark_input.is_none());
+        // One its note says that could not be read is not taken for none.
+        let mut odd = sync.clone();
+        odd.front = Front { unread: vec!["due"], ..Front::default() };
+        m.update(set(vec![odd]));
+        choose(&mut m, 2);
         assert!(m.update(Action::MarkSubmit).is_empty() && m.mark_input.is_none());
         // Its row gone: so is the field.
         choose(&mut m, 0);

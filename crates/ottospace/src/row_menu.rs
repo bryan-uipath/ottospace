@@ -110,6 +110,9 @@ impl Workspace {
         if let MenuOf::Row(row) = row {
             return self.note_control(row);
         }
+        if let MenuOf::ProjectPriority(path) = row {
+            return self.note_control(&ListRow::ProjectEntry(path.clone()));
+        }
         let MenuOf::Space(id) = row else { return None };
         let of = ottospace_core::model::Owner::Workbook { id: *id };
         let place = self.model.shown_spaces().iter().position(|space| space.of == of)?;
