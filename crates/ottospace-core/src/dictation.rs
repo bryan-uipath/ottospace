@@ -47,18 +47,15 @@ pub enum Runs {
 pub enum Route {
     /// Typed as said (`typed_for`).
     Type,
-    /// The card asks once whether words may go to the translator.
-    Ask,
-    /// To the translator: a command card.
-    Translate,
+    /// A command card, which asks first unless the user said yes to its runner (`Action::DictateCard`).
+    Card,
 }
 
-/// The shell in front and not said with ⇧: translated, once the user said yes (`translate`
-/// `Some(true)`), asked first when they never said (`None`). Anything else, typed as said.
+/// The shell in front and not said with ⇧: a card, unless the user said no (`translate` `Some(false)`).
+/// Anything else, typed as said.
 pub fn route(runs: Runs, as_said: bool, translate: Option<bool>) -> Route {
     match (runs, as_said, translate) {
-        (Runs::Shell, false, Some(true)) => Route::Translate,
-        (Runs::Shell, false, None) => Route::Ask,
+        (Runs::Shell, false, None | Some(true)) => Route::Card,
         _ => Route::Type,
     }
 }
@@ -359,8 +356,8 @@ mod tests {
 
     #[test]
     fn only_a_shell_translates_never_with_shift_and_asks_once() {
-        assert_eq!(route(Runs::Shell, false, None), Route::Ask);
-        assert_eq!(route(Runs::Shell, false, Some(true)), Route::Translate);
+        assert_eq!(route(Runs::Shell, false, None), Route::Card);
+        assert_eq!(route(Runs::Shell, false, Some(true)), Route::Card);
         assert_eq!(route(Runs::Shell, false, Some(false)), Route::Type);
         assert_eq!(route(Runs::Shell, true, Some(true)), Route::Type);
         assert_eq!(route(Runs::Program, false, Some(true)), Route::Type);

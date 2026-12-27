@@ -610,10 +610,10 @@ pub fn save_theme(theme: &ottospace_core::model::themes::Choice, light: bool) ->
     save_settings(|text| ottospace_core::settings::with_theme(text, theme, light))
 }
 
-/// Sets `dictation.translate`, an answer about `runner`, in `settings.json` as the file is now: a model set by
+/// Sets `dictation.translate`, a `yes` to that runner or a no, in `settings.json` as the file is now: a model set by
 /// hand since stays.
-pub fn save_dictation_translate(on: bool, runner: RunnerId) -> Result<(), String> {
-    save_settings(|text| ottospace_core::settings::with_dictation_translate(text, on, runner))
+pub fn save_dictation_translate(yes: Option<RunnerId>) -> Result<(), String> {
+    save_settings(|text| ottospace_core::settings::with_dictation_translate(text, yes))
 }
 
 /// Sets `window_layouts.<app>` in `settings.json` as the file is now: other apps' stay.

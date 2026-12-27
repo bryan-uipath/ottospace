@@ -76,7 +76,7 @@ fn timed_out(why: &str) -> bool {
 }
 
 /// The kept router: its process (a group of its own), and what it was started for.
-pub(crate) struct Kept {
+struct Kept {
     router: Lined,
     /// Its asks, where they are threads of their own (`RunnerSpec::asked`); else print mode's lines.
     threads: Option<Threads>,
@@ -141,14 +141,12 @@ impl Kept {
         Ok(Kept { router, threads, unwanted, key, says: 0, looks: 0, asked, bare, _folder: folder })
     }
 
-    /// A job's end: what it left running ended, its session made one to go on with (`kept`) or deleted by
-    /// Codex itself; then its `folder` removed, unless kept. Waits, 5 s at most: off the main thread.
-    fn end(mut self, kept: bool, folder: std::path::PathBuf) {
+    /// A job's last words with Codex (`Threads::close`): done. Waits, 5 s at most: off the main thread.
+    fn close(&mut self, kept: bool) -> bool {
         const LONGEST: Duration = Duration::from_secs(5);
-        // Codex ends a job's commands, in groups of their own, just after it says it did.
-        const GRACE: Duration = Duration::from_millis(300);
-        let last = self.threads.as_mut().map(|threads| threads.close(kept)).unwrap_or_default();
         let until = Instant::now() + LONGEST;
+        let Some(threads) = &mut self.threads else { return true };
+        let last = threads.close(kept);
         let mut done = last.is_empty();
         for line in last {
             let _ = self.router.asks.send(line);
@@ -156,7 +154,7 @@ impl Kept {
         while !done && Instant::now() < until {
             let left = until.saturating_duration_since(Instant::now());
             let Ok(line) = self.router.lines.recv_timeout(left) else { break };
-            if let Some(closed) = self.threads.as_ref().and_then(|threads| threads.closed(&line)) {
+            if let Some(closed) = threads.closed(&line) {
                 done = closed;
                 break;
             }
@@ -164,11 +162,7 @@ impl Kept {
         if !done {
             crate::event_log::event("dispatcher_job_not_closed", json!({ "kept": kept }));
         }
-        std::thread::sleep(GRACE);
-        drop(self);
-        if !kept {
-            let _ = std::fs::remove_dir_all(folder);
-        }
+        done
     }
 
     /// Still the router for `key`: alive, not full, not idle too long.
@@ -269,22 +263,29 @@ pub(crate) fn thread_job(
         }
     };
     let answer = router.ask(input, until, &mut no_look);
-    let ran = router.threads.as_ref().and_then(Threads::session).filter(|(_, ran)| *ran).map(|(id, _)| id.to_string());
-    let session = ran.filter(|_| answer.is_ok());
-    let (kept, folder) = (session.is_some(), job.folder.clone());
-    // Its end holds no answer up.
-    std::thread::spawn(move || router.end(kept, folder));
+    let session = router.threads.as_ref().and_then(Threads::session).map(String::from).filter(|_| answer.is_ok());
+    // Filed only once it can be gone on with.
+    let session = session.filter(|_| router.close(true));
+    let gone = session.is_none().then(|| job.folder.clone());
+    // The rest holds no answer up.
+    std::thread::spawn(move || {
+        if gone.is_some() {
+            router.close(false);
+        }
+        // Codex ends a job's commands, in groups of their own, just after it says it did.
+        std::thread::sleep(Duration::from_millis(300));
+        drop(router);
+        gone.map(std::fs::remove_dir_all)
+    });
     let answer = answer.map_err(|why| match timed_out(&why) {
         true => "the agent CLI took too long".into(),
         false => why,
     })?;
-    Ok((
-        answer,
-        session.map(|session| {
-            job.session = session;
-            job
-        }),
-    ))
+    let filed = session.map(|session| {
+        job.session = session;
+        job
+    });
+    Ok((answer, filed))
 }
 
 /// `by` answers each ask in a thread of its own.
@@ -433,7 +434,7 @@ pub(super) fn sweep(on: bool, devices: bool) {
 
 /// The router's raw answer to `input`, from the dispatcher `by` in `mode` (`--permission-mode`).
 /// Waits: off the main thread.
-/// `tools`: the user's rules apply (`as_a_task`), else none (`no_tools`).
+/// `tools`: held by the user's rules (`as_a_task`) or a floor (`thread_job`), else none (`no_tools`).
 /// With tools, its job too when one ran (`dispatcher_answer`). `keep` as `thread_job`'s.
 fn route(
     input: &str,
@@ -605,7 +606,8 @@ impl Workspace {
         let token = self.remote.running.as_ref().map_or("", |running| running.token.as_str());
         let input = self.model.remote_say_input(&text, &context, grants, &|row| super::hidden(row, token));
         let said = format!("{text}\n{}", context.note.as_deref().unwrap_or_default());
-        let keep = super::hidden(&said, token) == said;
+        // The titles it is given too: a pass in one is in the session as well.
+        let keep = [&said, &input].iter().all(|text| super::hidden(text, token) == **text);
         let reply = call.reply;
         let (by, mode) = (self.model.dispatcher(false), self.model.dispatcher_mode().flag());
         // The kept router's key: what its context was gathered under, and which listener's.

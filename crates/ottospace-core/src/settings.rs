@@ -1523,17 +1523,17 @@ pub fn with_theme(text: &str, new: &crate::model::themes::Choice, light: bool) -
     with_value(text, "theme", &theme)
 }
 
-/// `text` with `dictation.translate` set to `on`, a yes to `runner`: the other `dictation` keys, and every other key,
+/// `text` with `dictation.translate` set, a `yes` to that runner or a no: the other `dictation` keys, and every other key,
 /// as the file has them now.
-pub fn with_dictation_translate(text: &str, on: bool, runner: crate::runner::RunnerId) -> Result<String, String> {
+pub fn with_dictation_translate(text: &str, yes: Option<crate::runner::RunnerId>) -> Result<String, String> {
     let mut keys = match object(text)?.remove("dictation") {
         None => serde_json::Map::new(),
         Some(serde_json::Value::Object(keys)) => keys,
         Some(_) => return Err("`dictation` is not an object: { \"translate\": true }".into()),
     };
-    keys.insert("translate".into(), on.into());
+    keys.insert("translate".into(), yes.is_some().into());
     // A yes is to the card as it reads now: the translator under the user's rules.
-    if on {
+    if let Some(runner) = yes {
         keys.insert("translate_tools".into(), true.into());
         keys.insert("translate_for".into(), runner.name().into());
     }
@@ -2293,7 +2293,7 @@ mod tests {
         assert_eq!(now(r#"{"dictation": {"translate": true}}"#), None);
         assert_eq!(now(r#"{"dictation": {"translate": false}}"#), Some(false));
         let said =
-            with_dictation_translate(r#"{"dictation": {"translate": true}}"#, true, crate::runner::RunnerId::Claude)
+            with_dictation_translate(r#"{"dictation": {"translate": true}}"#, Some(crate::runner::RunnerId::Claude))
                 .unwrap();
         assert_eq!(now(&said), Some(true));
     }
@@ -2306,10 +2306,10 @@ mod tests {
         assert_eq!(to(r#"{"dictation": {"translate": true, "translate_tools": true}}"#), Some(RunnerId::Claude));
         assert_eq!(to(r#"{"dictation": {"translate": true}}"#), None);
         for runner in RunnerId::ALL {
-            let yes = with_dictation_translate("{}", true, runner).unwrap();
+            let yes = with_dictation_translate("{}", Some(runner)).unwrap();
             assert_eq!(to(&yes), Some(runner), "{yes}");
             // A no keeps none, and leaves the last yes nothing to answer.
-            assert_eq!(to(&with_dictation_translate(&yes, false, runner).unwrap()), None);
+            assert_eq!(to(&with_dictation_translate(&yes, None).unwrap()), None);
         }
         let odd = r#"{"dictation": {"translate": true, "translate_tools": true, "translate_for": "other"}}"#;
         assert_eq!(to(odd), None);

@@ -123,7 +123,7 @@ impl Job {
     }
 
     /// Not kept: its folder removed, and the transcript Claude Code wrote of it
-    /// (`<config>/projects/<slug>/<session>.jsonl`, its folder too once empty). Codex deletes its own (`Kept::end`).
+    /// (`<config>/projects/<slug>/<session>.jsonl`, its folder too once empty). Codex deletes its own (`thread_job`).
     pub(crate) fn dropped(self) {
         let config = std::env::var_os("CLAUDE_CONFIG_DIR")
             .map(std::path::PathBuf::from)
@@ -132,8 +132,7 @@ impl Job {
         let real = std::fs::canonicalize(&self.folder).unwrap_or_else(|_| self.folder.clone());
         let _ = std::fs::remove_dir_all(&self.folder);
         // A test run starts no Claude: nothing of the user's is touched.
-        let claudes = self.runner.spec().asked.is_none() && std::env::var_os("OTTOSPACE_E2E").is_none();
-        let Some(config) = config.filter(|_| claudes) else { return };
+        let Some(config) = config.filter(|_| std::env::var_os("OTTOSPACE_E2E").is_none()) else { return };
         let project = config.join("projects").join(ottospace_sessions::claude::slug(&real));
         let _ = std::fs::remove_file(project.join(format!("{}.jsonl", self.session)));
         let _ = std::fs::remove_dir(project);
@@ -287,10 +286,10 @@ impl Workspace {
         .detach();
     }
 
-    /// `Effect::SaveTranslate`: the user's answer about `runner` kept as `dictation.translate`, the rest of
+    /// `Effect::SaveTranslate`: the user's answer (`yes`, to whom) kept as `dictation.translate`, the rest of
     /// `dictation` as it is.
-    pub(crate) fn dictate_save_translate(&mut self, on: bool, runner: RunnerId) {
-        if let Err(why) = config::save_dictation_translate(on, runner) {
+    pub(crate) fn dictate_save_translate(&mut self, yes: Option<RunnerId>) {
+        if let Err(why) = config::save_dictation_translate(yes) {
             self.broke(format!("{}{why}", Self::NOT_WRITTEN));
         }
     }

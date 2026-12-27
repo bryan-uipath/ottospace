@@ -244,8 +244,7 @@ impl Workspace {
         let translate = dictation.and_then(|dictation| dictation.translate_now());
         match dictation::route(runs, as_said, translate) {
             Route::Type => self.dictate_paste(pane, &dictation::typed_for(words, runs)),
-            // The core asks again if the yes was to another runner.
-            Route::Ask | Route::Translate => {
+            Route::Card => {
                 let yes = dictation.and_then(|dictation| dictation.translate_for());
                 self.dictate_card_open(pane, words.to_string(), yes, window, cx)
             }

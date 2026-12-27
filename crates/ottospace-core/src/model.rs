@@ -6657,11 +6657,10 @@ pub enum Effect {
         pane: PaneId,
         text: String,
     },
-    /// The user's answer to the card's question, asked for `runner`, kept in `settings.json` as
+    /// The user's answer to the card's question, a `yes` to that runner or a no, kept in `settings.json` as
     /// `dictation.translate` and `translate_for`.
     SaveTranslate {
-        on: bool,
-        runner: RunnerId,
+        yes: Option<RunnerId>,
     },
     /// Start the streams of transcript `id`, then `ListenBegan` (or `ListenFailed`).
     ListenOpen {

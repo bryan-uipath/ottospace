@@ -90,8 +90,12 @@ pub struct Threads {
     heard: bool,
     /// A tool was called.
     ran: bool,
-    /// A job's thread, and whether it is on disk.
-    session: Option<(String, bool)>,
+    /// The running turn's own id: an interrupt names it.
+    running: Option<String>,
+    /// A job's thread.
+    session: Option<String>,
+    /// The requests of `close` not answered yet.
+    closing: Vec<u64>,
 }
 
 /// `codex app-server`, its asks, and the lines it is sent at once: a thread is ready when the words come.
@@ -127,7 +131,9 @@ fn opened(kind: Kind, model: &str, effort: Option<&str>) -> (crate::Argv, Thread
         said: String::new(),
         heard: false,
         ran: false,
+        running: None,
         session: None,
+        closing: Vec::new(),
     };
     let mut hello = crate::codex::client_info();
     hello["capabilities"] = json!({ "experimentalApi": true });
@@ -327,7 +333,7 @@ impl Threads {
                 Step::Nothing
             }
             "turn/completed" => {
-                self.turn = None;
+                (self.turn, self.running) = (None, None);
                 let turn = &params["turn"];
                 Step::Answered(match turn["status"] == "completed" {
                     true if self.said.is_empty() => Err("Codex gave no answer".into()),
@@ -357,6 +363,9 @@ impl Threads {
             };
         }
         let turn = self.turn.as_ref().map(|(_, id)| *id);
+        if id.is_some() && id == turn {
+            self.running = result["turn"]["id"].as_str().map(String::from);
+        }
         match error && (id == Some(INITIALIZE) || id.is_some() && id == turn) {
             true => Step::Answered(Err("Codex refused the request".into())),
             false => Step::Nothing,
@@ -381,9 +390,9 @@ impl Threads {
                 self.base = Some(base);
                 return Ok(Some(self.open(params)));
             }
-            (Kind::Job { folder, kept, .. }, Await::Thread) => {
+            (Kind::Job { folder, .. }, Await::Thread) => {
                 let thread = thread.ok_or("Codex opened no thread")?;
-                self.session = Some((thread.clone(), *kept));
+                self.session = Some(thread.clone());
                 if !self.base.is_some_and(|base| floored(result, base, folder)) {
                     return Err(NOT_FLOORED);
                 }
@@ -401,29 +410,52 @@ impl Threads {
         Ok(self.start())
     }
 
-    /// A kept job's session, and whether it called a tool.
-    pub fn session(&self) -> Option<(&str, bool)> {
-        self.session.as_ref().filter(|(_, kept)| *kept).map(|(session, _)| (session.as_str(), self.ran))
+    fn on_disk(&self) -> bool {
+        matches!(self.kind, Kind::Job { kept: true, .. })
     }
 
-    /// A job's last requests: the commands it left ended, then its session deleted by Codex itself (its file
-    /// and its rows), or, `kept`, given a profile it opens with again: ours goes with this process.
+    /// The session of a job that called a tool, unless none is written.
+    pub fn session(&self) -> Option<&str> {
+        self.session.as_deref().filter(|_| self.ran && self.on_disk())
+    }
+
+    /// A job's last requests: its turn stopped and the commands it left ended, then its session deleted by Codex
+    /// itself (its file and its rows), or, `kept`, given a profile it opens with again: ours goes with this process.
     pub fn close(&mut self, kept: bool) -> Vec<String> {
-        let Some((thread, on_disk)) = self.session.clone() else { return Vec::new() };
-        let clean = request(self.next(), "thread/backgroundTerminals/clean", json!({ "threadId": thread }));
-        let last = match self.base.filter(|_| kept) {
-            _ if !on_disk => None,
-            Some(base) => Some(("thread/settings/update", json!({ "threadId": thread, "permissions": base }))),
-            None => Some(("thread/delete", json!({ "threadId": thread }))),
+        let Some(thread) = self.session.clone() else { return Vec::new() };
+        let of = |more: Value| {
+            let mut params = more;
+            params["threadId"] = thread.as_str().into();
+            params
         };
-        let last = last.map(|(method, params)| request(self.next(), method, params));
-        std::iter::once(clean).chain(last).collect()
+        let stop = self.running.take().map(|turn| ("turn/interrupt", of(json!({ "turnId": turn }))));
+        let clean = ("thread/backgroundTerminals/clean", of(json!({})));
+        let last = match self.base.filter(|_| kept) {
+            _ if !self.on_disk() => None,
+            Some(base) => Some(("thread/settings/update", of(json!({ "permissions": base })))),
+            None => Some(("thread/delete", of(json!({})))),
+        };
+        let asked = stop.into_iter().chain([clean]).chain(last);
+        let lines = asked.map(|(method, params)| {
+            let id = self.next();
+            // A turn that ended meanwhile is none to stop: the others say whether it is done.
+            if method != "turn/interrupt" {
+                self.closing.push(id);
+            }
+            request(id, method, params)
+        });
+        lines.collect()
     }
 
-    /// The answer to the last of `close`: done, or refused.
-    pub fn closed(&self, line: &str) -> Option<bool> {
+    /// An answer to `close`: all done, or one refused. `None`: more to come.
+    pub fn closed(&mut self, line: &str) -> Option<bool> {
         let record = serde_json::from_str::<Value>(line).ok()?;
-        (record["method"].is_null() && record["id"] == self.id).then(|| record["error"].is_null())
+        let at = self.closing.iter().position(|id| record["method"].is_null() && record["id"] == *id)?;
+        self.closing.remove(at);
+        match record["error"].is_null() {
+            true => self.closing.is_empty().then_some(true),
+            false => Some(false),
+        }
     }
 
     /// Why it ended with no answer.
@@ -742,7 +774,7 @@ mod tests {
     #[test]
     fn a_job_is_refused_every_approval_and_its_answer_is_its_last_message() {
         let mut threads = working(true);
-        assert_eq!(threads.session(), Some(("t1", false)));
+        assert_eq!(threads.session(), None);
         for method in crate::codex::SERVER_REQUESTS.iter().chain(&["item/tool/call"]) {
             let asks =
                 json!({ "id": 9, "method": method, "params": { "threadId": "t1", "tool": "tasks" } }).to_string();
@@ -754,7 +786,7 @@ mod tests {
         let done = || said("turn/completed", "t1", json!({ "turn": { "status": "completed" } }));
         threads.heard(&said("item/completed", "t1", message("looking")));
         threads.heard(&said("item/started", "t1", command()));
-        assert_eq!(threads.session(), Some(("t1", true)));
+        assert_eq!(threads.session(), Some("t1"));
         threads.heard(&said("item/completed", "t1", message("done")));
         // A command that ends after its answer leaves it.
         threads.heard(&said("item/completed", "t1", command()));
@@ -778,16 +810,28 @@ mod tests {
         let clean = || ("thread/backgroundTerminals/clean".to_string(), thread());
         let mut gone = working(true);
         assert_eq!(last(&mut gone, false), [clean(), ("thread/delete".into(), thread())]);
+        // Done once each is answered; one refused says so.
         let id = gone.id;
-        assert_eq!(gone.closed(&line(id, json!({}))), Some(true));
-        assert_eq!(gone.closed(&json!({ "id": id, "error": { "code": -32601 } }).to_string()), Some(false));
-        assert_eq!((gone.closed(&line(id - 1, json!({}))), gone.closed("{}")), (None, None));
+        assert_eq!((gone.closed(&line(id, json!({}))), gone.closed("{}")), (None, None));
+        assert_eq!(gone.closed(&line(id - 1, json!({}))), Some(true));
+        let mut refused = working(true);
+        refused.close(false);
+        let error = json!({ "id": refused.id - 1, "error": { "code": -32601 } }).to_string();
+        assert_eq!(refused.closed(&error), Some(false));
         let goes_on = json!({ "threadId": "t1", "permissions": ":read-only" });
         assert_eq!(last(&mut working(true), true), [clean(), ("thread/settings/update".into(), goes_on)]);
         // One not kept wrote no session.
         let mut unwritten = working(false);
         assert!(unwritten.session().is_none());
         assert_eq!(last(&mut unwritten, false), [clean()]);
+        // Out of time in its turn: stopped first, so it starts no other command.
+        for kept in [true, false] {
+            let mut late = working(kept);
+            late.heard(&line(late.id, json!({ "turn": { "id": "u1" } })));
+            let sent = last(&mut late, false);
+            assert_eq!(sent[0], ("turn/interrupt".into(), json!({ "threadId": "t1", "turnId": "u1" })));
+            assert_eq!(sent[1], clean());
+        }
         // A thread refused by its floor is on disk already.
         let mut refused = started(json!({}), true).unwrap().0;
         refused.heard(&line(4, held(own_folder())));

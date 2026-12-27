@@ -243,15 +243,15 @@ impl Model {
                     // Another since it asked: a yes to one is none to the other.
                     Ok(by) if by.runner != asked => Stage::Ask(by.runner),
                     Ok(by) => {
-                        effects.push(Effect::SaveTranslate { on: true, runner: asked });
+                        effects.push(Effect::SaveTranslate { yes: Some(asked) });
                         effects.push(Effect::Translate { pane, card: id, words: words.clone(), by });
                         Stage::Translating
                     }
                 };
                 self.dictate_card = Some(Card { id, pane, words, stage });
             }
-            (Stage::Ask(runner), false) => {
-                effects.push(Effect::SaveTranslate { on: false, runner });
+            (Stage::Ask(_), false) => {
+                effects.push(Effect::SaveTranslate { yes: None });
                 effects.push(Effect::DictateType { pane, words, as_said: true });
             }
             // A red one asks again: a stray ↵ inserts nothing that deletes.
@@ -477,7 +477,7 @@ mod tests {
         assert_eq!(stage(&m), Some(Stage::Ask(RunnerId::Claude)));
         let by = m.dispatcher(true).unwrap();
         let translate = |card| Effect::Translate { pane: 1, card, words: "show the log".into(), by: by.clone() };
-        let saved = |on| Effect::SaveTranslate { on, runner: RunnerId::Claude };
+        let saved = |on: bool| Effect::SaveTranslate { yes: on.then_some(RunnerId::Claude) };
         assert_eq!(m.update(enter.clone()), [saved(true), translate(0)]);
         // A client's answer is refused; the shell's is the card's.
         let answer = |card, command: &str, risk: &str| Action::DictateTranslated {
@@ -540,7 +540,7 @@ mod tests {
         // Its yes is Codex's, and the call is what was said yes to.
         let by = m.dispatcher(true).unwrap();
         let sent = Effect::Translate { pane: 1, card: 0, words: "show the log".into(), by };
-        assert_eq!(m.update(enter), [Effect::SaveTranslate { on: true, runner: RunnerId::Codex }, sent]);
+        assert_eq!(m.update(enter), [Effect::SaveTranslate { yes: Some(RunnerId::Codex) }, sent]);
         assert!(matches!(
             &system(&mut m, card(Some(RunnerId::Codex)))[..],
             [Effect::Translate { by, .. }] if by.runner == RunnerId::Codex
