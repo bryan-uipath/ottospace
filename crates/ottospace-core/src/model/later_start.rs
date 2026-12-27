@@ -131,8 +131,8 @@ impl Model {
             Err(None) => return,
             Err(Some(what)) => {
                 self.later.disarm(id);
-                let text = format!("{} will not start by itself: {}", task.title, changed(&what));
-                effects.push(Effect::Notice { text });
+                let line = format!("{} will not start by itself: {}", task.title, changed(&what));
+                self.later.unsaid.push(line);
             }
             Ok(()) => self.later_arm(&task),
         }
@@ -183,7 +183,8 @@ impl Model {
         }
     }
 
-    /// The starts refused at their time, not dismissed yet: one card for all, that no other line takes the place of.
+    /// The starts refused, at their time or by the user's own edit before it, not dismissed yet: one card
+    /// for all, that no other line takes the place of.
     pub fn unstarted_notice(&self) -> Option<Notice> {
         let text = self.later.unsaid.join(" · ");
         (!text.is_empty()).then_some(Notice { kind: Kind::Unstarted, text })
@@ -913,12 +914,16 @@ mod tests {
         m.update(Action::WorktreeFailed { asked, fresh: true, taken: false, repos }.sent_by(Origin::System));
         assert!(m.later.fired.is_empty());
         assert_eq!(m.later.unsaid, ["tidy did not start: its new worktree could not be made"]);
-        // Git's own words, where it gave some.
+        // With the reason, where one was given.
         let (mut m, asked) = timed_fresh();
-        let (repos, why) = (m.repos.clone(), Some("fatal: 'feat/map' is already used".to_string()));
-        m.update(Action::CallWorktree { asked: asked.clone(), left: Vec::new(), why }.sent_by(Origin::System));
+        let repos = m.repos.clone();
+        // The last it said, not an earlier try's.
+        for why in ["it is there already", "Made /w/fix: its repository is not listed"] {
+            let said = Action::CallWorktree { asked: asked.clone(), left: Vec::new(), why: Some(why.into()) };
+            m.update(said.sent_by(Origin::System));
+        }
         m.update(Action::WorktreeFailed { asked, fresh: true, taken: false, repos }.sent_by(Origin::System));
-        assert_eq!(m.later.unsaid, ["tidy did not start: fatal: 'feat/map' is already used"]);
+        assert_eq!(m.later.unsaid, ["tidy did not start: Made /w/fix: its repository is not listed"]);
         // Nor is one marked done while git made it still its time's.
         let (mut m, path) = timed_fresh();
         m.update(Action::TaskDismiss { id: 1 });
@@ -1091,7 +1096,7 @@ mod tests {
         agents(&mut m, pushes());
         m.update(Action::TaskTalk { id: 1 });
         let effects = m.update(Action::TalkEffort { effort: Some("high".into()) }.sent_by(Origin::User));
-        assert!(effects.contains(&Effect::Notice { text: format!("tidy will not start by itself: {EDITED}") }));
+        assert_eq!(m.later.unsaid, [format!("tidy will not start by itself: {EDITED}")], "{effects:?}");
         assert!(!starts(&tick(&mut m, 5_000), 1));
     }
 
