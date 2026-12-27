@@ -111,6 +111,31 @@ impl Login {
     }
 }
 
+/// What the user does with a machine's variables: what every task there gets in its environment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VarsDo {
+    /// Opens them: their names are read.
+    List,
+    /// `.env` text from the clipboard, or a file the user picks: set there. The shell's to read, in no state.
+    Paste,
+    Import,
+    Remove(String),
+}
+
+/// A machine's variables, open under its row: names alone, never a value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Vars {
+    pub host: HostId,
+    /// The last ask: an older one's answer is not taken.
+    pub ask: u64,
+    /// `None`: not read yet.
+    pub names: Option<Vec<String>>,
+    pub busy: bool,
+    /// The user picks a file.
+    pub picks: bool,
+    pub why: Option<String>,
+}
+
 /// A machine's `gh`, as it says without asking GitHub: a token revoked there still counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gh {
@@ -194,6 +219,12 @@ pub struct Hosts {
     pub unclonable: Option<(HostId, String)>,
     /// The one whose access is being changed.
     pub granting: Option<HostId>,
+    /// The variables on show, and how many asks of any so far.
+    pub vars: Option<Vars>,
+    pub var_asks: u64,
+    /// The change on its way to each, by its ask: closed or not, no other starts there before its end, or an
+    /// older value could land last.
+    pub varying: BTreeMap<HostId, u64>,
     /// The one last tried, and what failed of it.
     pub failed: Option<(HostId, String)>,
 }
@@ -228,6 +259,7 @@ impl Hosts {
         let ssh = |of: &BTreeMap<String, Provider>, id: &HostId| of.get(&id.provider).map(|p| p.ssh.clone());
         self.connecting = self.connecting.take().filter(|(id, _)| ssh(was, id) == ssh(now, id));
         self.signed.retain(|id, _| ssh(was, id) == ssh(now, id));
+        self.vars = self.vars.take().filter(|v| ssh(was, &v.host) == ssh(now, &v.host));
         // The one on its way ends as it began; none waiting is sent to another machine.
         if self.cloning.as_ref().is_some_and(|id| ssh(was, id) != ssh(now, id)) {
             self.drop_waiting("its provider's settings changed");

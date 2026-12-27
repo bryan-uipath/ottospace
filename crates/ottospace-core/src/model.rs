@@ -1785,6 +1785,17 @@ pub enum Action {
         claude: Option<bool>,
         github: Option<crate::hosts::Gh>,
     },
+    /// Machine `host`'s variables opened, or changed. The user's alone.
+    HostVars {
+        host: crate::hosts::HostId,
+        does: crate::hosts::VarsDo,
+    },
+    HostVarsClose,
+    /// Their names now, or why not; `None`: the user picked no file. The shell's alone.
+    HostVarsSaid {
+        ask: u64,
+        result: Option<Result<Vec<String>, String>>,
+    },
     /// The code GitHub asks for, as the open sign-in's terminal says it; `None`: it says it failed. The
     /// shell's alone.
     HostSignCode {
@@ -4827,12 +4838,15 @@ impl Action {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostVars { .. }
+            | Action::HostVarsClose
             | Action::HostSignHelp { .. }
             | Action::HostDo { .. }
             | Action::HostDone { .. }
             | Action::HostSigned { .. }
             | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
+            | Action::HostVarsSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
@@ -5218,11 +5232,14 @@ impl Action {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostVars { .. }
+            | Action::HostVarsClose
             | Action::HostSignHelp { .. }
             | Action::HostDo { .. }
             | Action::HostSigned { .. }
             | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
+            | Action::HostVarsSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
@@ -6028,6 +6045,12 @@ pub enum Effect {
     HostCreate {
         provider: String,
         by: Box<crate::settings::Provider>,
+    },
+    /// `host`'s variables read or changed over SSH; `HostVarsSaid` answers `ask`.
+    HostVars {
+        host: crate::hosts::HostId,
+        ask: u64,
+        does: crate::hosts::VarsDo,
     },
     /// `host`'s worker told what agents there may do (`Ask::Access`); `HostDone` says how it went.
     HostAccess {
@@ -13359,12 +13382,15 @@ impl Model {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostVars { .. }
+            | Action::HostVarsClose
             | Action::HostSignHelp { .. }
             | Action::HostDo { .. }
             | Action::HostDone { .. }
             | Action::HostSigned { .. }
             | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
+            | Action::HostVarsSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
@@ -13572,6 +13598,7 @@ impl Model {
             // An open sign-in's terminal stays: its text is still in no file.
             (self.hosts.signing, self.hosts.sign_asks) = (was.signing, was.sign_asks);
             self.hosts.cloning = was.cloning;
+            (self.hosts.varying, self.hosts.var_asks) = (was.varying, was.var_asks);
             // The one on its way goes on; none after it.
             self.hosts.clones = was.clones.into_iter().take(1).collect();
             self.clone = self.clone.take().filter(|dialog| dialog.on.is_none());
@@ -19611,6 +19638,9 @@ mod tests {
         Action::HostAsk { .. },
         Action::HostSignIn { .. },
         Action::HostClone { .. },
+        Action::HostVars { .. },
+        Action::HostVarsClose,
+        Action::HostVarsSaid { .. },
         Action::HostSignHelp { .. },
         Action::HostDo { .. },
         Action::HostDone { .. },
@@ -20420,6 +20450,9 @@ mod tests {
             Action::HostSigned { host: host.clone(), ask: 1, claude: Some(true), github: None },
             Action::HostSignCode { pane: 1, code: Some(text()) },
             Action::HostSignHelp { copy: true },
+            Action::HostVars { host: host.clone(), does: crate::hosts::VarsDo::Remove(text()) },
+            Action::HostVarsClose,
+            Action::HostVarsSaid { ask: 1, result: Some(Err(text())) },
             Action::HostDone { ask: crate::hosts::Ask::Create("p".into()), result: Err(text()) },
             Action::HostStepped { host, step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
             Action::WorkersRestore { workers: vec![sample_worker()], jobs: Vec::new() },
@@ -21594,6 +21627,8 @@ mod tests {
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
                     | Action::HostClone { .. }
+                    | Action::HostVars { .. }
+                    | Action::HostVarsClose
                     | Action::HostSignHelp { .. }
                     | Action::HostDo { .. }
                         if origin != Origin::User =>
@@ -21606,6 +21641,7 @@ mod tests {
                     | Action::HostSigned { .. }
                     | Action::HostSignCode { .. }
                     | Action::HostCloned { .. }
+                    | Action::HostVarsSaid { .. }
                     | Action::HostOffers { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
@@ -33123,6 +33159,8 @@ mod tests {
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
                     | Action::HostClone { .. }
+                    | Action::HostVars { .. }
+                    | Action::HostVarsClose
                     | Action::HostSignHelp { .. }
                     | Action::HostDo { .. }
                         if origin != Origin::User =>
@@ -33135,6 +33173,7 @@ mod tests {
                     | Action::HostSigned { .. }
                     | Action::HostSignCode { .. }
                     | Action::HostCloned { .. }
+                    | Action::HostVarsSaid { .. }
                     | Action::HostOffers { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
