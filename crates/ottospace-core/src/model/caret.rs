@@ -31,6 +31,7 @@ impl Model {
         let edge = Some(u32::MAX);
         match self.wrap_turned {
             _ if pane == super::editor::DRAFT => edge,
+            _ if pane == super::rail_review::RAIL => None,
             Some(false) => None,
             // On, though the setting is off: at the edge.
             Some(true) => self.wrap.columns().or(edge),

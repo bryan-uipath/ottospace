@@ -136,7 +136,9 @@ impl Model {
 
     /// `key` is a diff's `gs`: the user's alone. (A file typed into: `edit_keyed`.)
     pub(super) fn crumbs_keyed(&self, key: &str) -> bool {
-        let view = self.keyboard_viewer().and_then(|id| self.viewers.get(&id));
+        // The rail's diff has no breadcrumbs.
+        let id = self.keyboard_viewer().filter(|id| *id != super::rail_review::RAIL);
+        let view = id.and_then(|id| self.viewers.get(&id));
         key == "s" && view.is_some_and(|view| view.diff && view.pending.after_g())
     }
 

@@ -18765,7 +18765,8 @@ impl Model {
     /// Focusing any pane but the live one takes the keyboard back.
     pub(crate) fn focus(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
         // Only the user's step goes to a closing workspace: its Undo brings it back as it was.
-        if self.pane(id).is_none() || (!self.by_user && self.in_closing(id)) {
+        // The rail's diff is in no tab.
+        if id == rail_review::RAIL || self.pane(id).is_none() || (!self.by_user && self.in_closing(id)) {
             return;
         }
         self.show_tab_of(id, effects);

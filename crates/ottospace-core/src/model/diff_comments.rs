@@ -8,7 +8,7 @@ use serde::Serialize;
 use super::pr_post::{Reply, Spot, counted};
 use super::spaces::Owner;
 use super::threads::Audience;
-use super::{Effect, Kind, Model, PaneId};
+use super::{Effect, Kind, Mode, Model, PaneId};
 use crate::buffer::{Splice, moved_rows};
 use crate::edit::Field;
 use crate::insets::Insets;
@@ -311,7 +311,7 @@ impl Model {
     /// The comments of the workspace on show not sent yet, by file and row: what the tray holds
     /// and ⌘↵ sends.
     pub fn space_comments(&self) -> Vec<&DiffComment> {
-        let space = self.space();
+        let space = self.comments_space();
         let mut on: Vec<_> = self.diff_comments.iter().filter(|c| c.space == *space && c.waits()).collect();
         on.sort_by(|a, b| (&a.path, a.rows).cmp(&(&b.path, b.rows)));
         on
@@ -343,11 +343,30 @@ impl Model {
         on.min_by_key(|c| (c.github.is_some(), Some(c.id) != focused, c.rows != rows)).copied()
     }
 
-    /// The workspace of the tab that holds `pane`.
-    /// The rail's diff: the one on show.
+    /// The rail's diff has a window of its own: what is open in ottospace's keeps none there from starting.
+    pub(super) fn comment_may_start(&self, pane: PaneId) -> bool {
+        let asks = matches!(self.mode(), Mode::Confirm | Mode::Sneak | Mode::Annotate);
+        self.mark_input_may_start() || (pane == super::rail_review::RAIL && !asks)
+    }
+
+    /// The workspace whose comments the tray and ⌘↵ are about: the one on show, or the rail's diff's while it
+    /// has the keyboard.
+    fn comments_space(&self) -> &Owner {
+        if self.rail_keys() { self.rail_space() } else { self.space() }
+    }
+
+    /// The workspace the rail's diff is of: the one on show unless its checkout is another's.
+    fn rail_space(&self) -> &Owner {
+        let at = super::city::At::Rail;
+        let root = self.empty_folder(at).filter(|root| self.own_folder(at) != Some(root));
+        let of = root.and_then(|root| self.tabs.iter().find(|tab| self.tab_folder(tab) == Some(root)));
+        of.map_or(self.space(), |tab| &tab.space)
+    }
+
+    /// The workspace of the tab that holds `pane`; the rail's diff is in none.
     pub(super) fn pane_space(&self, pane: PaneId) -> Option<&Owner> {
         if pane == super::rail_review::RAIL {
-            return Some(self.space());
+            return Some(self.rail_space());
         }
         let tab = self.tab_of(pane)?;
         self.tabs.iter().find(|open| open.id == tab).map(|open| &open.space)
@@ -474,7 +493,7 @@ impl Model {
             view.select = on;
         }
         let Some(rows) = self.viewers.get(&id).and_then(Viewer::selected) else { return Vec::new() };
-        if !self.mark_input_may_start() {
+        if !self.comment_may_start(id) {
             return Vec::new();
         }
         self.mark_input = Some(MarkInput::Comment { pane: id, comment, reply: false, to, tall: false, text });
@@ -746,7 +765,7 @@ impl Model {
     /// The conversation the workspace on show's comments go to: its session's, or its front
     /// task's, while its agent runs. A watched or ended one takes none.
     pub(super) fn comments_agent(&self) -> Option<Subject> {
-        let subject = match self.space().clone() {
+        let subject = match self.comments_space().clone() {
             Owner::Session { runner, id } => Subject::Session { runner, id },
             space => Subject::Task(self.front(&space)?),
         };
@@ -782,7 +801,7 @@ impl Model {
         // A session's agent, and a worker's, has no `comment_reply`.
         let answers = draft.is_some() || agent.as_ref().is_none_or(|to| self.has_tools(to));
         let (text, n) = (message(&comments, answers), comments.len());
-        let space = self.space().clone();
+        let space = self.comments_space().clone();
         let asked = agent.as_ref().and_then(Subject::task);
         match agent.filter(|_| draft.is_none()) {
             Some(subject) => {

@@ -223,7 +223,7 @@ impl Model {
             return;
         }
         // A click on one takes the keyboard there, as one on a line does.
-        if self.keyboard_viewer() != Some(pane) {
+        if self.keyboard_viewer() != Some(pane) && pane != super::rail_review::RAIL {
             self.act(Action::Focus { pane }, effects);
         }
         let Some(at) = self.diff_comments.iter().position(|c| c.id == id) else { return };
@@ -247,7 +247,7 @@ impl Model {
         match act {
             ThreadAct::Focus => self.thread_focus(pane, id),
             ThreadAct::Reply => {
-                if !self.mark_input_may_start() {
+                if !self.comment_may_start(pane) {
                     return;
                 }
                 self.thread_focus(pane, id);
@@ -270,7 +270,7 @@ impl Model {
                 if words.chars().count() > MAX_COMMENT {
                     return effects.push(Effect::Notice { text: TOO_LONG.into() });
                 }
-                if !self.mark_input_may_start() {
+                if !self.comment_may_start(pane) {
                     return;
                 }
                 self.thread_focus(pane, id);

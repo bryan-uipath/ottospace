@@ -72,6 +72,8 @@ pub struct Reads {
     pub path: String,
     pub base: Base,
     pub seen: String,
+    /// White space alone is no change (`editor.ignore_whitespace`, `gw`).
+    pub spaceless: bool,
 }
 
 /// The diff open on it.
@@ -264,13 +266,15 @@ impl Model {
         let seen = self.rail_seen(&open.path);
         let pinned = open.pinned.as_ref() == Some(&seen);
         let now = self.city_diff_base(At::Rail, &open.path).filter(|_| !pinned);
-        Some(Reads { path: joined(&open.root, &open.path), base: now.or(self.viewer(RAIL)?.base.clone())?, seen })
+        let base = now.or(self.viewer(RAIL)?.base.clone())?;
+        Some(Reads { path: joined(&open.root, &open.path), base, seen, spaceless: self.whitespace_ignored() })
     }
 
     /// What `rail_reads` would be with file `path` opened: read ahead of the click.
     pub fn rail_reads_of(&self, path: &str) -> Option<Reads> {
         let base = self.city_diff_base(At::Rail, path)?;
-        Some(Reads { path: joined(&base.root, path), base, seen: self.rail_seen(path) })
+        let (seen, spaceless) = (self.rail_seen(path), self.whitespace_ignored());
+        Some(Reads { path: joined(&base.root, path), base, seen, spaceless })
     }
 
     /// The whole change as listed, as a number: a diff's moved code is found over all of it.
@@ -409,17 +413,17 @@ impl Model {
         self.viewer_read(RAIL, &of.path, read);
     }
 
-    /// `go` to the half of a move in another file of the checkout: that file's diff, between the same commits.
-    pub(super) fn rail_moved(&mut self, half: &crate::moves::Moved) {
+    /// `go` to the half of a move `to` in file `file` of the checkout (`from`: its own rename, never this one's):
+    /// that file's diff, between the same commits.
+    pub(super) fn rail_moved(&mut self, file: &str, from: Option<String>, to: (u32, bool)) {
         let Some((root, pinned)) = self.rail_open().map(|open| (open.root.clone(), open.pinned.is_some())) else {
             return;
         };
-        let rel = half.file.as_deref().and_then(|path| path.strip_prefix(root.trim_end_matches('/')));
+        let rel = file.strip_prefix(root.trim_end_matches('/'));
         let rel = rel.and_then(|rel| rel.strip_prefix('/')).map(String::from);
         let Some((path, base)) = rel.zip(self.viewer(RAIL).and_then(|view| view.base.clone())) else { return };
-        // The other file's own rename, never this one's.
-        let mut view = Viewer::diff(&path, None, Some(Base { from: half.from.clone(), ..base }));
-        view.start_move = Some((half.to, !half.away));
+        let mut view = Viewer::diff(&path, None, Some(Base { from, ..base }));
+        view.start_move = Some(to);
         let pinned = pinned.then(|| self.rail_seen(&path));
         self.rail_set(Open { root, path, pinned, seen: None }, view);
     }
@@ -478,7 +482,14 @@ impl Model {
                     self.turn_done(tick);
                 }
             }
-            Step::Keys { on } => self.side_rail.reading.keys = on,
+            Step::Keys { on } => {
+                // A comment there ends as the keyboard goes to ottospace's window, as one in a pane does.
+                if !on && self.rail_writing() {
+                    self.mark_input = None;
+                    self.settle_editor(effects);
+                }
+                self.side_rail.reading.keys = on;
+            }
         }
     }
 }
@@ -883,6 +894,78 @@ mod tests {
         assert!(m.mark_input.is_none() && !m.rail_writing() && m.keyboard_viewer() == Some(RAIL));
         step(&mut m, Step::Expand);
         assert!(m.viewer(RAIL).is_none() && m.pane(RAIL).is_none() && m.keyboard_viewer() != Some(RAIL));
+    }
+
+    /// Whatever ottospace's window has open, the diff's keys are its own, and none of them reaches that window.
+    #[test]
+    fn the_diffs_keys_leave_ottospaces_window_as_it_is() {
+        use crate::model::threads::ThreadAct;
+        let mut m = reading();
+        open(&mut m, "z.md");
+        let of = m.rail_reads().unwrap();
+        read(&mut m, of.clone(), diff(90));
+        let text = vec!["fn a() {"; 90].join("\n").into();
+        let text = Action::ViewerText { pane: RAIL, path: of.path.clone(), file: of.path.clone(), text, stamp: None };
+        m.update(text.sent_by(Origin::System));
+        let key = |m: &mut Model, key: &str| m.update(Action::ViewerKey { key: key.into() }.sent_by(Origin::User));
+        let keys =
+            |m: &mut Model, on| m.update(Action::SideRail(Act::Review(Step::Keys { on })).sent_by(Origin::System));
+        m.update(Action::PaletteOpen.sent_by(Origin::User));
+        assert!(m.palette.is_some());
+        keys(&mut m, true);
+        assert_eq!(m.keyboard_viewer(), Some(RAIL));
+        let at = m.rail_diff().unwrap().1.on;
+        key(&mut m, "j");
+        assert_eq!(m.rail_diff().unwrap().1.on, at.map(|at| at + 1));
+        // No pane opens beside it, no line of it wraps, no breadcrumbs open.
+        let panes = (m.panes.clone(), m.focused);
+        for of in ["ctrl-g", "alt-z", "g", "s"] {
+            key(&mut m, of);
+        }
+        m.update(Action::ViewerEdit { pane: Some(RAIL) }.sent_by(Origin::User));
+        m.update(Action::Focus { pane: RAIL }.sent_by(Origin::User));
+        assert_eq!((&m.panes, m.focused, m.viewer_columns(RAIL)), (&panes.0, panes.1, None));
+        assert!(m.row_menu().is_none());
+        // White space hidden, it is read again so, by the rail.
+        key(&mut m, "escape");
+        key(&mut m, "g");
+        assert!(!key(&mut m, "w").contains(&Effect::DiffAgain { pane: RAIL }));
+        assert_eq!(m.rail_reads(), Some(Reads { spaceless: true, ..of }));
+        // A comment kept, and clicked with the keyboard elsewhere: no pane is focused.
+        key(&mut m, "c");
+        for edit in ["o", "k"] {
+            m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert(edit.into()) }.sent_by(Origin::User));
+        }
+        m.update(Action::MarkSubmit.sent_by(Origin::User));
+        let id = m.diff_comments[0].id;
+        assert!(m.comments_send_takes());
+        keys(&mut m, false);
+        m.update(Action::Thread { pane: RAIL, thread: id, act: ThreadAct::Fold }.sent_by(Origin::User));
+        assert_eq!(m.focused, panes.1);
+        // One half typed ends as the keyboard goes.
+        keys(&mut m, true);
+        key(&mut m, "j");
+        key(&mut m, "c");
+        assert!(m.rail_writing());
+        keys(&mut m, false);
+        assert!(m.mark_input.is_none());
+    }
+
+    /// Another checkout picked there: a comment on its diff is its own workspace's, whatever is on show.
+    #[test]
+    fn a_comment_there_is_its_checkouts_workspaces() {
+        let mut m = reading();
+        let first = m.space().clone();
+        let repo =
+            |path: &str| crate::repos::Repo { name: path.into(), path: path.into(), branch: None, worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![repo(APP), repo("/code/web")] }.sent_by(Origin::System));
+        m.update(Action::RepoClick { path: "/code/web".into(), axis: crate::Axis::Right });
+        assert_ne!(*m.space(), first);
+        assert_eq!(m.pane_space(RAIL), Some(m.space()));
+        step(&mut m, Step::Places { on: true });
+        step(&mut m, Step::Show { path: APP.into() });
+        assert_eq!(m.empty_folder(At::Rail), Some(APP));
+        assert_eq!(m.pane_space(RAIL), Some(&first));
     }
 
     /// Its change still being listed as it opens, and in a closed folder: opened all the same.

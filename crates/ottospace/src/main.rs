@@ -7939,7 +7939,10 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
-        if self.model.keyboard_viewer().is_some() && self.viewer_key(event, window, cx) {
+        // The rail's diff has its keys from its own window; in a test run there is but this one.
+        let elsewhere =
+            !ask_panel::test_run() && self.model.keyboard_viewer() == Some(ottospace_core::model::rail_review::RAIL);
+        if self.model.keyboard_viewer().is_some() && !elsewhere && self.viewer_key(event, window, cx) {
             cx.stop_propagation();
             return;
         }

@@ -7,8 +7,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, Context, MouseButton, Pixels, StyledText, UniformListScrollHandle, Window, div, prelude::*, px, svg,
-    uniform_list,
+    AnyElement, Context, Pixels, StyledText, UniformListScrollHandle, Window, div, prelude::*, px, svg, uniform_list,
 };
 use ottospace_core::model::city::At;
 use ottospace_core::model::rail_review::{Line, Page, RAIL, Reads, Step};
@@ -100,7 +99,7 @@ fn read_of(of: Reads, roots: Vec<String>, whole: Whole, busy: Arc<()>) -> Readin
     let (send, read) = channel();
     std::thread::spawn(move || {
         let start = Instant::now();
-        let read = viewer::read_rail(&of.path, &of.base, &roots, &whole);
+        let read = viewer::read_rail(&of, &roots, &whole);
         let _ = send.send((read, start.elapsed()));
         drop(busy);
         ottospace_mac::wake::post();
@@ -611,15 +610,16 @@ impl Workspace {
             .children(lines)
             .child(tick);
         let functions = self.rail_functions_view(cx);
-        let body = match (&view.read, self.side_rail.diff.rows.clone()) {
-            (Read::Diff { .. }, Some(rows)) => {
+        let body = match (&view.read, self.side_rail.diff.rows.is_some()) {
+            (Read::Diff { .. }, true) => {
                 let list = self.rail_list();
                 let diff = &mut self.side_rail.diff;
                 let shown = diff.come.as_mut().and_then(|come| come.frame(window)).unwrap_or(1.);
-                (diff.view, diff.rows, diff.list) = (Some(view.clone()), Some(rows), list);
+                (diff.view, diff.list) = (Some(view.clone()), list);
                 let body = self.viewer_body(RAIL, &path, cx);
                 let body = div().relative().flex_1().min_h_0().opacity(shown).child(body);
-                body.on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.rail_take(window, cx)))
+                // Whatever in it is clicked: a comment's button too.
+                body.capture_any_mouse_down(cx.listener(|this, _, window, cx| this.rail_take(window, cx)))
             }
             (Read::Reading | Read::Diff { .. }, _) => {
                 let diff = &mut self.side_rail.diff;
@@ -635,10 +635,7 @@ impl Workspace {
                     // Read within a blink, most often: nothing says so before it takes longer.
                     Some(ms) => {
                         let was = was.filter(|_| ms < FADE_MS).map(|(was, rows, list)| {
-                            let nothing: Rc<dyn Fn(u32, &mut Window, &mut gpui::App)> = Rc::new(|_, _, _| ());
-                            viewer::rail_rows(&was, rows, nothing.clone(), nothing, Default::default())
-                                .track_scroll(list)
-                                .opacity(1. - ms / FADE_MS)
+                            viewer::rail_rows(&was, rows).track_scroll(list).opacity(1. - ms / FADE_MS)
                         });
                         let rain = (ms >= RAIN_MS).then(|| rain((ms - RAIN_MS) / 1000., window));
                         div().flex_1().min_h_0().overflow_hidden().children(was).children(rain)

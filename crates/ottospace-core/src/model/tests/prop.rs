@@ -3599,6 +3599,7 @@ const MAKERS: &[Make] = &[
                     path: "/x".into(),
                     base: Default::default(),
                     seen: String::new(),
+                    spaceless: false,
                 });
                 Act::Read { of, read: g.rng.pick(&[R::NoChange, R::Binary, diff]) }
             }

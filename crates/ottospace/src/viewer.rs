@@ -27,7 +27,7 @@ use ottospace_core::insets::{Inset, Insets, Shown};
 use ottospace_core::model::diff_comments::DiffComment;
 use ottospace_core::model::editor::DRAFT;
 use ottospace_core::model::pr_post::counted;
-use ottospace_core::model::rail_review::RAIL;
+use ottospace_core::model::rail_review::{RAIL, Reads};
 use ottospace_core::model::threads::{Audience, ThreadAct, Typed};
 use ottospace_core::moves;
 use ottospace_core::pr_threads::Side;
@@ -509,11 +509,6 @@ impl FileView {
         view
     }
 
-    /// The side rail's diff, given its rows by the rail (`rail_viewer`): never read here.
-    fn rail(path: String) -> Self {
-        FileView { diff: true, ..FileView::empty(path) }
-    }
-
     fn read(&mut self, shows: Shows) {
         self.asked = Instant::now();
         let (send, read) = channel();
@@ -770,10 +765,9 @@ fn read_base_diff(path: &str, base: &review::Base, roots: &[String], space: bool
 /// A diff's rows, and each one's coloured runs.
 pub(crate) type Drawn = (Rc<review::Patch>, Rc<Vec<Vec<Mark>>>);
 
-/// `path`'s diff from `base` for the side rail, its white space shown: read off the main thread. `whole`: the
-/// change's, shared by its files.
-pub(crate) fn read_rail(path: &str, base: &review::Base, roots: &[String], whole: &Whole) -> (Read, Option<RailRead>) {
-    let (read, loaded) = read_base(path, base, roots, Show { space: true, whole: true }, whole);
+/// The side rail's diff: read off the main thread. `whole`: the change's, shared by its files.
+pub(crate) fn read_rail(of: &Reads, roots: &[String], whole: &Whole) -> (Read, Option<RailRead>) {
+    let (read, loaded) = read_base(&of.path, &of.base, roots, Show { space: !of.spaceless, whole: true }, whole);
     let read_as = |loaded| if let Loaded::Diff(patch, marks) = loaded { Some((patch, marks)) } else { None };
     (read, loaded.and_then(read_as))
 }
@@ -1337,10 +1331,14 @@ impl Workspace {
 
     /// The rail's diff of file `path`, read: `rows` as its viewer has them. The actions tell the core.
     pub(crate) fn rail_viewer(&mut self, path: &str, rows: Option<Drawn>) -> Option<Action> {
-        let view = self.viewers.entry(RAIL).or_insert_with(|| FileView::rail(path.into()));
-        if view.path != path {
-            *view = FileView::rail(path.into());
+        if self.viewers.get(&RAIL).is_none_or(|view| view.path != path) {
+            self.viewers.insert(RAIL, FileView { diff: true, ..FileView::empty(path.into()) });
         }
+        let view = self.viewers.get_mut(&RAIL)?;
+        // Lines folded: the one at its top is there still, as in `sync_viewers`.
+        let core = self.model.viewer(RAIL).filter(|core| core.folds_any());
+        let core = core.filter(|core| core.start_hunk.is_none() && !core.start_last);
+        self.lines_held.extend(core.and_then(|core| top_line(core, &view.body)).map(|line| (RAIL, line)));
         view.body = rows.map_or(Body::None, |(patch, marks)| Body::Diff(patch, marks));
         view.place = true;
         let text = diff_rows_text(RAIL, path, &view.body);
@@ -1592,7 +1590,8 @@ impl Workspace {
         }
         // Turned while a comment was typed there: read again now that none is.
         let turned = |(id, view): (&PaneId, &FileView)| {
-            (view.diff && view.spaceless != spaceless && self.model.typed_comment(*id).is_none()).then_some(*id)
+            (*id != RAIL && view.diff && view.spaceless != spaceless && self.model.typed_comment(*id).is_none())
+                .then_some(*id)
         };
         for id in self.viewers.iter().filter_map(turned).collect::<Vec<_>>() {
             self.diff_again(id);
@@ -3425,8 +3424,8 @@ impl Workspace {
         let all: serde_json::Map<String, serde_json::Value> = self
             .viewers
             .iter()
-            // A message's: a test run's alone.
-            .filter(|(id, _)| **id != DRAFT || std::env::var_os("OTTOSPACE_E2E").is_some())
+            // A message's, and the rail's diff's: a test run's alone.
+            .filter(|(id, _)| ![DRAFT, RAIL].contains(id) || std::env::var_os("OTTOSPACE_E2E").is_some())
             .map(|(id, view)| {
                 let mut shape = drawn(*id, view);
                 shape["tray"] = serde_json::json!(tray(*id));
@@ -4096,7 +4095,8 @@ fn draft_rows(model: &ottospace_core::model::Model, next: u32) -> usize {
 
 /// The least and most rows of the comment's field being typed in: ⌃G's is the bigger.
 pub(crate) fn comment_rows(model: &ottospace_core::model::Model) -> [usize; 2] {
-    let tall = model.panes.iter().any(|pane| model.typed_comment(pane.id).is_some_and(|typed| typed.tall));
+    let mut panes = model.panes.iter().map(|pane| pane.id).chain([RAIL]);
+    let tall = panes.any(|pane| model.typed_comment(pane).is_some_and(|typed| typed.tall));
     if tall { [10, 16] } else { [REPLY_ROWS, crate::field::ROWS] }
 }
 
@@ -4555,16 +4555,10 @@ fn moved_row(half: &moves::Moved) -> String {
     format!("▸ {} lines{name}{edited}", half.lines)
 }
 
-/// The side rail's diff, drawn as a pane's: no comments, no caret. `turn` and `go`: a click on a fold, and on
-/// a moved block's label, by row.
-pub(crate) fn rail_rows(
-    view: &viewer::Viewer,
-    (patch, marks): Drawn,
-    turn: Rc<dyn Fn(u32, &mut Window, &mut gpui::App)>,
-    go: Rc<dyn Fn(u32, &mut Window, &mut gpui::App)>,
-    controls: crate::sneak::Controls,
-) -> gpui::UniformList {
-    let folds = Folds { open: open_folds(view), turn, go, controls };
+/// The side rail's diff of the file before, on its way out: its rows alone, no click taken.
+pub(crate) fn rail_rows(view: &viewer::Viewer, (patch, marks): Drawn) -> gpui::UniformList {
+    let nothing: Rc<dyn Fn(u32, &mut Window, &mut gpui::App)> = Rc::new(|_, _, _| ());
+    let folds = Folds { open: open_folds(view), turn: nothing.clone(), go: nothing, controls: Default::default() };
     let notes = RowNotes { picked: None, noted: Rc::default(), edge: 0. };
     let insets = Rc::new(InsetsDrawn { insets: view.insets.clone(), ..InsetsDrawn::default() });
     // No pane has this id.
@@ -4584,7 +4578,7 @@ pub(crate) fn rail_rows(
     rows.size_full().font_family(crate::terminal::font_family()).text_xs()
 }
 
-/// What draws a diff's caret and takes the pointer to it. The rail's diff has none.
+/// What draws a diff's caret and takes the pointer to it.
 struct DiffCaret {
     workspace: gpui::WeakEntity<Workspace>,
     motion: Rc<Motion>,
@@ -5535,8 +5529,13 @@ mod tests {
         let root = top.to_string_lossy().into_owned();
         let base = review::Base { root: root.clone(), base: "main".into(), from: None, head: None };
         let whole = Whole::default();
-        let moved = |name: &str| match read_rail(&format!("{root}/{name}"), &base, std::slice::from_ref(&root), &whole)
-        {
+        let of = |name: &str| Reads {
+            path: format!("{root}/{name}"),
+            base: base.clone(),
+            seen: String::new(),
+            spaceless: false,
+        };
+        let moved = |name: &str| match read_rail(&of(name), std::slice::from_ref(&root), &whole) {
             (Read::Diff { moved, .. }, _) => moved.iter().map(|half| (half.away, half.lines)).collect::<Vec<_>>(),
             (read, _) => panic!("{read:?}"),
         };
