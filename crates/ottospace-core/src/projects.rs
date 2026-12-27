@@ -49,14 +49,14 @@ pub enum Add {
     /// A name is typed, and its folder and note are made (`Effect::ProjectMake`).
     Project,
     Area,
-    /// ⌘⇧I's page.
+    /// ⌘I's page.
     Idea,
     /// Another notes folder, from the system's picker.
     Folder,
 }
 
 /// The folder of a project called `title`: `Offline sync!` → `offline-sync`. None: no tag (`#offline-sync`).
-fn folder_of(title: &str) -> Option<String> {
+pub(crate) fn folder_of(title: &str) -> Option<String> {
     let plain: String = title.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
     let name = plain.split('-').filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-");
     Some(name).filter(|name| crate::compose::taggable('#', name))
@@ -79,7 +79,7 @@ pub enum Group {
     Areas,
     /// What may help with any of them: folded until opened.
     Resources,
-    /// Pages jotted down (⌘⇧I), no project yet.
+    /// Pages jotted down (⌘I), no project yet.
     Ideas,
 }
 
@@ -370,6 +370,16 @@ impl Projects {
         {
             files.retain(|file| file.name != name);
         }
+    }
+
+    /// A project (an `area`) just made: listed, unfolded, its heading too.
+    pub(crate) fn add(&mut self, area: bool, project: Project) {
+        let list = if area { &mut self.areas } else { &mut self.listed };
+        list.retain(|p| p.path != project.path);
+        list.truncate(MAX_PROJECTS - 1);
+        self.turned.remove(&if area { Group::Areas } else { Group::Active });
+        self.open.insert(project.path.clone());
+        list.push(project);
     }
 
     /// The project or area at `path`, if listed.
@@ -708,14 +718,9 @@ impl crate::model::Model {
         effects: &mut Vec<crate::Effect>,
     ) {
         let Some(note) = project.note.clone() else { return };
-        let (path, text) = (project.path.clone(), first_note(&project.title));
-        let list = if area { &mut self.projects.areas } else { &mut self.projects.listed };
-        list.retain(|p| p.path != path);
-        list.truncate(MAX_PROJECTS - 1);
-        list.push(project);
-        self.projects.turned.remove(&if area { Group::Areas } else { Group::Active });
-        self.projects.open.insert(path);
-        self.text_open(note, &text, stamp, false, effects);
+        let text = first_note(&project.title);
+        self.projects.add(area, project);
+        self.text_open(note, &text, stamp, crate::Axis::Right, false, effects);
     }
 
     /// The section closed under the name being typed: the typing ends.
@@ -872,6 +877,12 @@ pub fn md_stem(name: &str) -> Option<&str> {
     (name.is_char_boundary(at) && name[at..].eq_ignore_ascii_case(".md")).then(|| &name[..at])
 }
 
+/// Where a `# ` makes the first line with words of `text` a heading. None: it is one, or there is none.
+pub(crate) fn untitled_at(text: &str) -> Option<usize> {
+    let line = past_front(text).find(|line| !line.trim().is_empty())?;
+    heading(line.trim_start()).is_none().then(|| line.as_ptr() as usize - text.as_ptr() as usize)
+}
+
 /// `text`'s lines past a front matter block (`---` … `---` at the top).
 fn past_front(text: &str) -> impl Iterator<Item = &str> {
     let mut lines = text.lines().peekable();
@@ -899,13 +910,19 @@ fn first_heading(text: &str) -> Option<String> {
         if fence.is_some() || run >= 3 {
             continue;
         }
-        let hashes = line.chars().take_while(|c| *c == '#').count();
-        let rest = &line[hashes..];
-        if (1..=6).contains(&hashes) && (rest.is_empty() || rest.starts_with([' ', '\t'])) {
-            return Some(closing_hashes_off(rest.trim()).to_string());
+        if let Some(words) = heading(line) {
+            return Some(words.to_string());
         }
     }
     None
+}
+
+/// `line`'s words if it is an ATX heading, `# ` to `###### `.
+fn heading(line: &str) -> Option<&str> {
+    let hashes = line.chars().take_while(|c| *c == '#').count();
+    let rest = &line[hashes..];
+    let heads = (1..=6).contains(&hashes) && (rest.is_empty() || rest.starts_with([' ', '\t']));
+    heads.then(|| closing_hashes_off(rest.trim()))
 }
 
 /// A heading's text without its closing `#`s, which count only after a space: `C# ##` → `C#`.

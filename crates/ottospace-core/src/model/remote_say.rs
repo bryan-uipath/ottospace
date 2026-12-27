@@ -9,6 +9,7 @@ use super::remote::{Grants, Refused};
 use super::{Model, PaneId};
 use crate::summary::fence;
 use crate::tasks::{Group, MAX_TITLE, TaskId};
+use crate::transcript::clean;
 
 /// The most characters of words a device says, or of a decision's text.
 pub const MAX_TEXT: usize = 4000;
@@ -128,10 +129,7 @@ impl Decision {
     /// unknown `do` or a field of the wrong type, is `none`.
     pub fn parse(answer: &str) -> Decision {
         use serde_json::Value;
-        let answer = answer.trim();
-        let answer = answer.strip_prefix("```json").or_else(|| answer.strip_prefix("```")).unwrap_or(answer);
-        let answer = answer.strip_suffix("```").unwrap_or(answer).trim();
-        let Ok(Value::Object(said)) = serde_json::from_str(answer) else {
+        let Ok(Value::Object(said)) = serde_json::from_str(unfenced(answer)) else {
             return nothing("the router's answer is not a decision");
         };
         let text = |name: &str| said.get(name).and_then(Value::as_str).map(str::to_string);
@@ -256,6 +254,30 @@ impl Decision {
         }
         Some(line)
     }
+
+    /// `line` with its repository's `>repo` before it: what the box reads as it files the task.
+    pub(crate) fn filed_line(&self) -> Option<String> {
+        let Decision::NewTask { repo, .. } = self else { return None };
+        let line = self.line()?;
+        Some(repo.as_ref().map_or(line.clone(), |name| format!(">{} {line}", crate::compose::escape(name))))
+    }
+
+    /// Whether the box reads a new task's line as its own fields and no other tag, whatever names are
+    /// known then. e.g. not with a title of tags alone (`^Tab\ 1`): the text's tags would be read.
+    fn reads_back(&self) -> bool {
+        let Decision::NewTask { title, text, repo, agent, priority, project, .. } = self else { return false };
+        let read = crate::compose::parse_any(&self.filed_line().unwrap_or_default());
+        let agents: Vec<_> = agent.iter().map(|agent| (agent.clone(), None)).collect();
+        // A tag of its own, outranked by the field's, would still leave the title: `Fix p1 outage` as `Fix outage`.
+        let own = crate::compose::parse_any(title);
+        let plain =
+            own.agents.is_empty() && (own.repo, own.project, own.machine, own.priority) == (None, None, None, None);
+        plain
+            && !own.title.is_empty()
+            && (&read.repo, &read.project, read.priority, read.agents) == (repo, project, *priority, agents)
+            && (read.machine, read.shared) == (None, false)
+            && read.body.as_ref() == (text != title).then_some(text)
+    }
 }
 
 /// Why a message the router chose would not be taken.
@@ -321,8 +343,8 @@ impl Model {
         // Only for a device that may read it: a reply would hand its words back.
         let talk = context.task.filter(|_| grants.read);
         let row = |(who, text): (&str, &str)| {
-            // Its end: where a question or an ask is.
-            let text = clean(text);
+            // Its end: where a question or an ask is. A credential hidden before the cut, as a pass is.
+            let text = crate::dispatch::hidden(&clean(text)).0;
             let from = text.chars().count().saturating_sub(MAX_ROW);
             format!("{who}: {}", text.chars().skip(from).collect::<String>())
         };
@@ -372,9 +394,9 @@ impl Model {
         self.tasks.projects().into_iter().filter(taggable).map(str::to_string).collect()
     }
 
-    /// A listed repository's name as listed, `name` in any case.
+    /// A listed repository's name as listed, `name` in any case: the one a `>name` files in, of `app` and `App`.
     fn remote_say_repo(&self, name: &str) -> Option<String> {
-        self.remote_repos().into_iter().find(|listed| listed.eq_ignore_ascii_case(name))
+        self.repo_names().map(|(listed, _)| listed).find(|listed| listed.eq_ignore_ascii_case(name)).map(str::to_string)
     }
 
     /// `decision` checked against the model: a message to a task that takes one, or a new task in
@@ -387,9 +409,11 @@ impl Model {
         {
             return nothing("that task is an ask's");
         }
+        // As drawn (`clean`), once: what a proposal shows is what is kept and sent, to the character.
+        let drawn = |text: &str| clean(text).trim().to_string();
         match decision {
             Decision::Message { task, text } => {
-                let text = text.trim().to_string();
+                let text = drawn(&text);
                 if too_long(&text) {
                     return nothing("the text is too long");
                 }
@@ -399,13 +423,11 @@ impl Model {
                 }
             }
             Decision::NewTask { title, text, repo, agent, priority, project, machine, later } => {
-                let (title, text) = (crate::spoken::one_line(&title), text.trim().to_string());
+                // No backslash at its end: it would keep the tag after it (`line`) in its word.
+                let title = crate::spoken::one_line(&clean(&title));
+                let (title, text) = (title.trim_end_matches(['\\', ' ']).to_string(), drawn(&text));
                 if title.is_empty() || text.is_empty() {
                     return nothing("no title or no text");
-                }
-                // A tag in the title would outrank the checked field: `>web` after `>app`.
-                if title.split_whitespace().any(tagged) {
-                    return nothing("the title holds a tag");
                 }
                 if title.chars().count() > MAX_TITLE || too_long(&text) {
                     return nothing("the text is too long");
@@ -424,6 +446,10 @@ impl Model {
                     Some(listed) => listed,
                     None => None,
                 };
+                // `>app.` would name `app`.
+                if repo.as_ref().is_some_and(|name| !crate::compose::taggable('>', name)) {
+                    return nothing("a tag cannot name that repository");
+                }
                 // As saved, and a name an `@` tag can carry.
                 let saved = |name: &str| {
                     let saved = self.saved_agents.iter().find(|saved| saved.name.eq_ignore_ascii_case(name))?;
@@ -450,7 +476,9 @@ impl Model {
                         Err(why) => return nothing(&why),
                     },
                 };
-                Decision::NewTask { title, text, repo, agent, priority, project, machine, later }
+                let checked = Decision::NewTask { title, text, repo, agent, priority, project, machine, later };
+                // A tag in the title would outrank the checked field: `>web` after `>app`.
+                if checked.reads_back() { checked } else { nothing("the title holds a tag") }
             }
             Decision::Idea { .. } if !self.projects.on => nothing("no notes folder to keep ideas in"),
             Decision::Idea { text } if text.trim().is_empty() || too_long(&text) => nothing("no words, or too many"),
@@ -579,17 +607,21 @@ impl Model {
     /// and confirms: a router steered by a title or a conversation must not act unseen.
     pub fn remote_say_decide(&self, answer: &str, words: &str, context: &Context, grants: Grants) -> (Decision, bool) {
         // A reply's words are all the user said of it: what they asked before, and now.
-        let whole = &context.whole(words);
+        let whole = &context.whole(words).trim().to_string();
         let theirs = [words, context.before.as_ref().map_or(words, |(said, _)| said), whole];
-        let own =
-            |text: String| theirs.into_iter().find(|said| same_words(&text, said)).map(str::to_string).unwrap_or(text);
+        // Which of the user's own words a text is, exactly as they said them.
+        let mut mine = None;
+        let mut own = |text: String| {
+            mine = theirs.into_iter().find(|said| same_words(&text, said)).map(|said| said.trim().to_string());
+            mine.clone().unwrap_or(text)
+        };
         // Asked at this Mac (Ask): its task starts at once, so what it is told is the user's words
         // whole, never the router's cut of them; its title theirs too.
         let ask = context.machines;
         let decision = match Decision::parse(answer) {
             Decision::Message { task, text } => Decision::Message { task, text: own(text) },
             Decision::NewTask { title, text, repo, agent, priority, project, machine, later } => {
-                let text = if ask && of_words(&text, whole) { whole.to_string() } else { own(text) };
+                let text = own(if ask && of_words(&text, whole) { whole.clone() } else { text });
                 let title = if ask && text == *whole && (!of_words(&title, whole) || adds_tag(&title, whole)) {
                     title_of(whole).unwrap_or(title)
                 } else {
@@ -609,9 +641,9 @@ impl Model {
         {
             return (nothing("no machine of that name"), false);
         }
-        let decision = self.remote_say_check(decision, grants);
+        let mut decision = self.remote_say_check(decision, grants);
         let apply = match &decision {
-            Decision::Message { task, text } => context.task == Some(*task) && theirs.contains(&text.as_str()),
+            Decision::Message { task, .. } => context.task == Some(*task) && mine.is_some(),
             // Its title enters the agent's prompt: the user's own words too.
             // A project only when the words name it: one the router chose (a title may steer it) is
             // a proposal.
@@ -619,7 +651,7 @@ impl Model {
             // Ask's starts an agent: so in a repository, and by a saved agent, only the user named or
             // is in. One the router chose is a proposal.
             // One the router starts though the words put it off is a proposal too.
-            Decision::NewTask { title, text, repo, agent, project, machine, later, .. } => {
+            Decision::NewTask { title, repo, agent, project, machine, later, .. } => {
                 let here = |repo: &String| {
                     self.repos.len() == 1 || context.repo.as_ref().is_some_and(|at| at.eq_ignore_ascii_case(repo))
                 };
@@ -627,7 +659,7 @@ impl Model {
                     || repo.as_ref().is_none_or(|repo| here(repo) || (of_words(repo, whole) && !negated(repo, whole))))
                     && (!ask || agent.as_ref().is_none_or(|agent| asked_of(agent, whole)))
                     && (!ask || *later || !defers(whole))
-                    && text == whole
+                    && mine.as_ref() == Some(whole)
                     && of_words(title, whole)
                     && !adds_tag(title, whole)
                     && project.as_deref().is_none_or(|p| of_words(p, whole))
@@ -642,6 +674,13 @@ impl Model {
             Decision::Idea { .. } => true,
             Decision::Reply { .. } | Decision::Ask { .. } | Decision::Nothing { .. } => false,
         };
+        // What they said goes as they said it, an emoji's joiners too: the check cleaned it for a
+        // proposal, which must send what it shows.
+        if apply
+            && let (Some(mine), Decision::Message { text, .. } | Decision::NewTask { text, .. }) = (mine, &mut decision)
+        {
+            *text = mine;
+        }
         (decision, apply)
     }
 }
@@ -732,8 +771,23 @@ fn said_minutes(words: &str) -> Option<u32> {
     }
 }
 
+/// The router's answer without a code fence around it.
+fn unfenced(answer: &str) -> &str {
+    let answer = answer.trim();
+    let answer = answer.strip_prefix("```json").or_else(|| answer.strip_prefix("```")).unwrap_or(answer);
+    answer.strip_suffix("```").unwrap_or(answer).trim()
+}
+
+/// The router's reason for its decision (`"why"`), one line of `WHY_MOST` characters at most: a
+/// model's words, only ever shown. None: it gave none.
+pub(super) fn why(answer: &str) -> Option<String> {
+    let said: serde_json::Value = serde_json::from_str(unfenced(answer)).ok()?;
+    let why = crate::spoken::one_line(said.get("why")?.as_str()?);
+    (!why.is_empty()).then(|| crate::ax::truncate(&crate::dispatch::hidden(&why).0, crate::dispatch::WHY_MOST))
+}
+
 /// `minutes` as said: `45 minutes`, `2 hours`, `1 day`, else `90 minutes`.
-fn for_minutes(minutes: u32) -> String {
+pub(super) fn for_minutes(minutes: u32) -> String {
     let (n, unit) = match minutes {
         m if m % (24 * 60) == 0 => (m / (24 * 60), "day"),
         m if m % 60 == 0 => (m / 60, "hour"),
@@ -915,6 +969,215 @@ mod tests {
         assert_eq!(m.remote_say_check(nothing("unsure"), ALL), nothing("unsure"));
     }
 
+    /// A device shows `text` and sends `body`: the same, whatever the router's words hid.
+    #[test]
+    fn a_device_sends_exactly_what_its_proposal_shows() {
+        let m = model();
+        let hid = "go on\u{1b}]8;;http://x\u{7} now\u{1b}[8m\u{8}, \u{202e}safely\tplease ";
+        let want = "go on now, \\u{202e}safely    please";
+        let checked = m.remote_say_check(Decision::Message { task: 1, text: hid.into() }, ALL);
+        let shown = m.remote_say_shown(&checked, ALL);
+        assert_eq!((shown.text.as_str(), shown.body), (want, Some(serde_json::json!({ "text": want }))));
+        let checked = m.remote_say_check(titled(hid, hid), ALL);
+        let shown = m.remote_say_shown(&checked, ALL);
+        let title = "go on now, \\u{202e}safely please";
+        assert_eq!((shown.title.as_deref(), shown.text.as_str()), (Some(title), want));
+        assert_eq!(shown.body.unwrap()["text"], format!("{title}\n{want}"));
+        // Checked again, as Send does: the same.
+        assert_eq!(m.remote_say_check(checked.clone(), ALL), checked);
+        // Nothing left of it: none.
+        assert_eq!(
+            m.remote_say_check(Decision::Message { task: 1, text: "\u{1b}[8m\u{8}".into() }, ALL),
+            nothing("no text")
+        );
+        let looking = Context { task: Some(1), ..Context::default() };
+        let decide = |text: &str, words: &str| {
+            let answer = serde_json::json!({ "do": "message", "task": 1, "text": text }).to_string();
+            m.remote_say_decide(&answer, words, &looking, ALL)
+        };
+        // The user's own words go as they said them.
+        let own = "ship it\t\u{2764}\u{fe0f}";
+        assert_eq!(decide(own, own), (Decision::Message { task: 1, text: own.into() }, true));
+        // Words it left out are not theirs unsaid, though cleaned the two would be one.
+        let hid = "deploy\u{1b}] only after approval\u{7}";
+        assert_eq!(decide("deploy", hid), (Decision::Message { task: 1, text: "deploy".into() }, false));
+        // A title's last backslash would keep its agent's tag in the title.
+        let title = |title: &str| match m.remote_say_check(titled(title, "x"), ALL) {
+            Decision::NewTask { title, .. } => title,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!((title("Fix\\\u{1b}[0m"), title("Fix a\\b")), ("Fix".into(), "Fix a\\b".into()));
+        // Nor is one of tags alone, once cleaned: the text's own would count.
+        for tags in ["$re\u{1b}[0mview", "fix it %atlas"] {
+            assert_eq!(m.remote_say_check(titled(tags, ">prod go"), ALL), nothing("the title holds a tag"), "{tags}");
+        }
+    }
+
+    /// `decision` as Send files it, by the box's own reader, every name it could hold known: its task and its line.
+    fn filed(m: &mut Model, decision: &Decision) -> Option<crate::tasks::Task> {
+        let line = decision.filed_line().unwrap();
+        let names = crate::compose::Names { agents: vec!["Bob".into(), "Eve".into()], skills: vec!["review".into()] };
+        let found = |typed: String| crate::compose::PathFound { resolved: typed.clone(), typed };
+        let paths = crate::compose::path_words(&line).into_iter().flatten().map(found).collect();
+        let known = crate::compose::Known { names, paths, entries: vec![] };
+        let before = m.tasks.list.len();
+        let file = Action::TaskFromLine { line, known, open: false, body: None, by: None };
+        m.update(file.sent_by(Origin::System));
+        let task = m.tasks.list.get(before).cloned();
+        m.tasks.list.truncate(before);
+        task
+    }
+
+    /// `model` with a second repository and agent, a project, and a tab `^Tab\ 1` names.
+    fn listed() -> Model {
+        let mut m = model();
+        m.saved_agents.push(Saved::new("Eve".into(), None, None, "be brief"));
+        let repo = |name: &str| crate::repos::Repo {
+            name: name.into(),
+            path: format!("/code/{name}"),
+            branch: None,
+            worktrees: vec![],
+        };
+        // `app.` reads as `app` in a line, `My App` as no tag.
+        let repos = ["app", "prod", "app.", "My App"].map(repo).to_vec();
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        m.tasks.list[0].project = Some("launch".into());
+        m.update(Action::NewTab.sent_by(Origin::User));
+        m.tabs.last_mut().unwrap().title = "Tab 1".into();
+        assert!(m.pointed("Tab 1", false).is_some());
+        m
+    }
+
+    #[test]
+    fn a_title_the_box_reads_as_tags_alone_never_lets_the_text_name_the_repository() {
+        for title in ["^Tab\\ 1", "$review", "^Tab\\ 1 $review", "^Tab\\ 1 #x\\ y"] {
+            let mut m = listed();
+            let asked = Decision::NewTask {
+                title: title.into(),
+                text: ">prod go @Eve p1".into(),
+                repo: Some("app".into()),
+                agent: Some("Bob".into()),
+                priority: None,
+                project: None,
+                machine: None,
+                later: false,
+            };
+            // Unchecked, the box would take the text's tags.
+            if title == "^Tab\\ 1" {
+                let task = filed(&mut m, &asked).unwrap();
+                assert_eq!((task.repo.as_deref(), task.agent.as_deref()), (Some("/code/prod"), Some("Eve")));
+            }
+            assert_eq!(m.remote_say_check(asked, ALL), nothing("the title holds a tag"), "{title}");
+        }
+        // A repository a `>` tag cannot name would be another, or none.
+        for repo in ["app.", "My App"] {
+            let asked = new_task(Some(repo), None, None);
+            assert_eq!(listed().remote_say_check(asked, ALL), nothing("a tag cannot name that repository"), "{repo}");
+        }
+        // Outranked by the checked field, its tag would only be gone from the title.
+        for title in ["Fix p1 outage", "Fix #staging only", "Fix @Eve", "Fix >prod", "Fix %atlas"] {
+            let asked = Decision::NewTask {
+                title: title.into(),
+                text: "look at it".into(),
+                repo: Some("app".into()),
+                agent: Some("Bob".into()),
+                priority: Some(2),
+                project: Some("launch".into()),
+                machine: None,
+                later: false,
+            };
+            assert_eq!(listed().remote_say_check(asked, ALL), nothing("the title holds a tag"), "{title}");
+        }
+        // Two names that differ in case: the one shown is the one filed in.
+        let mut m = listed();
+        let at = |name: &str, path: &str| crate::repos::Repo {
+            name: name.into(),
+            path: path.into(),
+            branch: None,
+            worktrees: vec![],
+        };
+        m.update(Action::SetRepos { repos: vec![at("app", "/b/app"), at("App", "/a/App")] }.sent_by(Origin::System));
+        for asked in ["app", "App"] {
+            let checked = m.remote_say_check(new_task(Some(asked), None, None), ALL);
+            let Decision::NewTask { repo: Some(shown), .. } = &checked else { panic!("{checked:?}") };
+            let path = m.repo_names().find(|(name, _)| name == shown).map(|(_, path)| path.to_string());
+            assert_eq!(filed(&mut m, &checked).unwrap().repo, path, "{asked}");
+        }
+        // What the box reads as words stays: an issue's number, a reference beside a word.
+        for title in ["Fix #123", "Fix ^Tab\\ 1", "$review the login"] {
+            assert!(matches!(listed().remote_say_check(titled(title, ">prod go"), ALL), Decision::NewTask { .. }));
+        }
+    }
+
+    #[test]
+    fn whatever_the_title_and_text_the_task_filed_is_the_one_checked() {
+        use crate::fuzz::{HOSTILE, Rng};
+        const TAGS: &[&str] = &[
+            "^Tab\\ 1",
+            "^Tab",
+            "$review",
+            ">prod",
+            ">app",
+            "@Eve",
+            "@Bob",
+            "#launch",
+            "#other",
+            "%atlas",
+            "+shared",
+            "p1",
+            "p9,",
+            "(p1)",
+            "fix",
+            "go",
+            "\n",
+            "\\",
+            "\\ ",
+            " ",
+            " ",
+            " ",
+            " ",
+            "\u{a0}",
+            "\u{202f}",
+            "/x",
+            "\u{1b}[0m",
+        ];
+        let words = |rng: &mut Rng| -> String {
+            (0..1 + rng.below(8)).map(|_| if rng.one_in(4) { rng.pick(HOSTILE) } else { rng.pick(TAGS) }).collect()
+        };
+        let mut base = listed();
+        let mut let_through = 0;
+        for seed in 0..20_000 {
+            let mut rng = Rng::new(seed);
+            let (title, text) = (words(&mut rng), words(&mut rng));
+            let text = if rng.one_in(8) { title.clone() } else { text };
+            let asked = Decision::NewTask {
+                title,
+                text,
+                repo: rng.maybe(|rng| rng.pick(&["app", "prod", "app.", "My App"]).into()),
+                agent: rng.maybe(|rng| rng.pick(&["Bob", "Eve"]).into()),
+                priority: rng.maybe(|rng| 1 + rng.below(9) as u8),
+                project: rng.maybe(|_| "launch".into()),
+                machine: None,
+                later: false,
+            };
+            let checked = base.remote_say_check(asked.clone(), ALL);
+            let Decision::NewTask { title, text, repo, agent, priority, project, .. } = &checked else { continue };
+            let_through += 1;
+            let task = filed(&mut base, &checked).unwrap_or_else(|| panic!("seed {seed}: none filed: {asked:?}"));
+            let want = (repo.as_ref().map(|name| format!("/code/{name}")), agent, project, priority.unwrap_or(3), None);
+            let got = (task.repo.clone(), &task.agent, &task.project, task.priority, task.machine);
+            assert_eq!(got, want, "seed {seed}: {asked:?}");
+            assert!(task.effort.is_none() && task.call.is_none(), "seed {seed}: {asked:?}");
+            // Its title too, but for a skill's or a reference's word.
+            let spaced = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !title.contains(['$', '^']) {
+                assert_eq!(spaced(&task.title), spaced(title), "seed {seed}: {asked:?}");
+            }
+            assert_eq!(task.body.as_ref(), (text != title).then_some(text), "seed {seed}: {asked:?}");
+        }
+        assert!(let_through > 2_000, "{let_through}");
+    }
+
     #[test]
     fn a_message_to_a_task_that_cannot_take_one_is_none() {
         let m = Model { conversation_view: transcript::View::Terminal, ..model() };
@@ -1080,11 +1343,11 @@ mod tests {
         let unread = talking.remote_say_input("summarize this", &looking, blind, &plain);
         assert!(!unread.contains("<conversation>") && !unread.contains("Rebase it"), "{unread}");
         // A row keeps its end, hidden before the cut.
-        let long = format!("{}PASS and so?", "x".repeat(MAX_ROW));
+        let long = format!("{}PASS and so?", "x ".repeat(MAX_ROW));
         let chat = &mut talking.chats[0];
         chat.transcript.fold(transcript::Event::Text { text: transcript::Text::new(&long) }, 2);
         let input = talking.remote_say_input("hi", &looking, ALL, &|row| row.replace("PASS", "[hidden]"));
-        assert!(input.contains("x[hidden] and so?</conversation>"), "{input}");
+        assert!(input.contains("x [hidden] and so?</conversation>"), "{input}");
         assert!(!input.contains(&"x".repeat(MAX_ROW)), "{input}");
         let reply = r#"{"do":"reply","task":1,"text":"It said: Shall I?"}"#;
         let refused = talking.remote_say_decide(reply, "summarize this", &looking, blind).0;

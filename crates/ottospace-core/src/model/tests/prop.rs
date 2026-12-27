@@ -1111,6 +1111,11 @@ impl Gen<'_> {
         self.one_of(&real, |g| g.name(DIRS))
     }
 
+    /// A branch a task may be kept on: one there, one git refuses, or none.
+    fn branch(&mut self) -> Option<String> {
+        self.rng.pick(&[None, Some("feat/map"), Some("fix"), Some("-x")]).map(String::from)
+    }
+
     fn assign(&mut self) -> Assign {
         let most = if self.rng.one_in(8) { 30 } else { 2 };
         let paths = self.names(DIRS, most);
@@ -1137,8 +1142,11 @@ impl Gen<'_> {
 
     /// A time to start at, in a new worktree of a repository or not, missed or not.
     fn later(&mut self) -> crate::later::Later {
-        let worktree =
-            self.rng.coin().then(|| crate::later::Fresh { repo: self.name(DIRS), seed: self.rng.below(4) as u64 });
+        let worktree = self.rng.coin().then(|| crate::later::Fresh {
+            repo: self.name(DIRS),
+            seed: self.rng.below(4) as u64,
+            branch: self.branch(),
+        });
         crate::later::Later { missed: self.rng.one_in(4), ..crate::later::Later::start_at(self.time(), worktree) }
     }
 
@@ -1212,6 +1220,7 @@ impl Gen<'_> {
             created: self.rng.coin().then(|| self.time()),
             session: self.rng.one_in(4).then(|| self.link()),
             handoff: None,
+            runs: Vec::new(),
             notes: None,
             loads: self.rng.one_in(8),
             said: self.rng.one_in(8).then(|| "done there".into()),
@@ -1228,7 +1237,11 @@ impl Gen<'_> {
             routine_draft: self.rng.one_in(8),
             agent_draft: self.rng.one_in(8).then(|| self.name(AGENTS)),
             bug_saved: self.rng.one_in(8),
-            fresh: self.rng.one_in(8).then(|| crate::later::Fresh { repo: self.name(DIRS), seed: self.time() }),
+            fresh: self.rng.one_in(8).then(|| crate::later::Fresh {
+                repo: self.name(DIRS),
+                seed: self.time(),
+                branch: self.branch(),
+            }),
             dispatched: self.rng.one_in(8),
             verdict: self.rng.one_in(4).then(|| crate::routines::Verdict {
                 level: {
@@ -1791,6 +1804,13 @@ const MAKERS: &[Make] = &[
         fresh: g.rng.pick(&[true, false]),
         repos: g.repos(),
     },
+    |g| Action::SetBranches {
+        repo: g.repo_path(),
+        branches: (0..g.rng.below(4))
+            .filter_map(|_| g.branch())
+            .map(|name| crate::repos::Branch { name, remote: None })
+            .collect(),
+    },
     |g| Action::WorktreeFailed {
         asked: g.asked(),
         fresh: g.rng.pick(&[true, false]),
@@ -1881,9 +1901,18 @@ const MAKERS: &[Make] = &[
     |g| Action::AppletBring { path: g.text() },
     |g| {
         use crate::applets::{App, Start};
-        let app = App { id: g.rng.pick(&["wheel", "stand-up", "Not An Id"]).into(), name: g.text(), why: None };
+        let app = App {
+            id: g.rng.pick(&["wheel", "stand-up", "Not An Id"]).into(),
+            name: g.text(),
+            why: None,
+            about: Default::default(),
+        };
         let start = if g.rng.coin() { Start::Words { words: g.text() } } else { Start::File { path: g.text() } };
         Action::AppletMade { app, start }
+    },
+    |g| {
+        let (dir, page, data) = ("/a".into(), "/a/index.html".into(), "/d".into());
+        Action::AppletDiscuss { id: g.name(&["wheel", "stand-up"]), dir, page, data }
     },
     |g| {
         use crate::model::design::DesignAct::{Before, Comment, Discard, Keep, Type, Undo, Whole};
@@ -3480,7 +3509,27 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(26) {
+        Action::SideRail(match g.rng.below(27) {
+            26 => {
+                use crate::model::rail_uses::{End, Links, Of};
+                let of = Of { root: g.checkout(), path: "src/a.rs".into(), name: "go".into(), line: 3, owner: None };
+                let (of, change) = g.m.rail_links_asked().unwrap_or((of, 1));
+                let mut end = |path: &str| End {
+                    path: path.into(),
+                    name: None,
+                    line: 0,
+                    times: 2,
+                    sure: g.rng.coin(),
+                    test: false,
+                };
+                let links = Links {
+                    owner: "Rail".into(),
+                    line: 4,
+                    callers: vec![end("src/b.rs"), end("x/c.rs")],
+                    uses: vec![end("x/d.rs")],
+                };
+                Act::Linked { of, change, links: (!g.rng.one_in(4)).then_some(links) }
+            }
             24 => {
                 let lines =
                     crate::model::rail_places::Lines { files: g.rng.below(3), added: 4, removed: 1, cut: g.rng.coin() };
@@ -3496,11 +3545,14 @@ const MAKERS: &[Make] = &[
             }
             18..=21 => {
                 use crate::model::rail_review::{Line, Step};
+                use crate::model::rail_uses::Show as Links;
                 let of = |line: Line| if let Line::Folder { path, .. } = line { Some(path) } else { None };
                 let folders: Vec<String> = g.m.rail_lines().into_iter().filter_map(of).collect();
                 let path = g.one_of(&folders, |g| g.rng.pick(&["src/a.rs", "src", "", "x"]).to_string());
                 let at = g.rng.below(40) as u32;
-                Act::Review(match g.rng.below(8) {
+                Act::Review(match g.rng.below(10) {
+                    8 => Step::Function { of: g.rng.coin().then(|| (g.rng.pick(&["go", "", "a\n"]).into(), at)) },
+                    9 => Step::Links { show: g.rng.pick(&[Links::Both, Links::Callers, Links::Uses]) },
                     0 => Step::City { on: g.rng.coin() },
                     1 => Step::Tree { on: g.rng.coin() },
                     2 => Step::Expand,
@@ -3617,6 +3669,7 @@ const MAKERS: &[Make] = &[
         };
         Action::AskBarRouted {
             id,
+            given: crate::dispatch::Given { text: g.text(), earlier: 0 },
             answer: match g.rng.below(7) {
                 0 => Err("it took too long".into()),
                 1 => Ok(r#"{"do":"new_task","title":"What is next","text":"what is next?"}"#.into()),
@@ -3643,9 +3696,14 @@ const MAKERS: &[Make] = &[
         Action::AskTaskAnswer { task, send: g.rng.coin() }
     },
     |g| {
-        // Mostly a moved ask's, else a made-up one.
-        let ask = g.m.dispatches.iter().map(|d| d.id).last().filter(|_| g.rng.below(4) > 0);
-        Action::AskPreFold { ask: ask.unwrap_or_else(|| g.rng.below(4) as u64) }
+        // Mostly a task's that has one, else a made-up one.
+        let task = g.m.tasks.list.iter().find(|task| !task.runs.is_empty()).map(|task| task.id);
+        let task = task.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.task());
+        Action::RunFold { task, run: g.rng.below(4) as u32 }
+    },
+    |g| {
+        let ask = g.m.ask_bar.as_ref().map(|bar| bar.id).filter(|_| g.rng.below(4) > 0);
+        Action::AskBarRead { ask: ask.unwrap_or_else(|| g.rng.below(4) as u64) }
     },
     |g| {
         // Mostly a moved ask that snoozed, so its Undo and Redo run.
@@ -3654,8 +3712,8 @@ const MAKERS: &[Make] = &[
         Action::AskUndo { ask, redo: g.rng.below(2) == 0 }
     },
     |g| {
-        let moved = g.m.dispatches.iter().map(|d| d.task).last();
-        Action::AskTaskFiled { ask: moved.unwrap_or_else(|| g.task()), task: g.task() }
+        let filing = g.m.ask_filings.iter().map(|(ask, ..)| *ask).last();
+        Action::AskTaskFiled { ask: filing.unwrap_or_else(|| g.rng.below(4) as u64), task: g.task() }
     },
     |g| {
         // A few made-up projects, a path sometimes twice.
@@ -3824,6 +3882,7 @@ const MAKERS: &[Make] = &[
             id: g.name(&["wheel", "notes", "draw", "Not One"]),
             name: g.text(),
             why: g.rng.coin().then(|| g.text()),
+            about: crate::applets::About { repo: g.rng.coin().then(|| g.text()), ..Default::default() },
         };
         Action::SetApplets { on: g.rng.coin(), listed: (0..g.rng.below(4)).map(|_| app(g)).collect() }
     },
@@ -3880,7 +3939,12 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ProjectOpen { path: g.project_path(), axis: g.axis() },
     |g| Action::ProjectLink { path: g.project_path(), at: g.rng.below(3) as usize, axis: g.axis() },
-    |g| Action::IdeaOpen { path: format!("/raw/ideas/{}.md", g.rng.below(3)), stamp: Some([1, 0, 1]) },
+    |g| Action::IdeaOpen {
+        path: format!("/raw/ideas/{}.md", g.rng.below(3)),
+        stamp: Some([1, 0, 1]),
+        axis: g.axis(),
+        workspace: g.rng.one_in(3).then(|| g.rng.pick(BOOK_UIDS).to_string()),
+    },
     |g| {
         use crate::projects::Add;
         Action::ProjectAdd { add: g.rng.pick(&[Add::Project, Add::Area, Add::Idea, Add::Folder]) }
@@ -3896,6 +3960,19 @@ const MAKERS: &[Make] = &[
         Action::NoteArchived { to: format!("/n/archives{from}"), from }
     },
     |_| Action::NoteUndo,
+    |g| {
+        let (idea, folder) = (format!("/raw/ideas/{}.md", g.rng.below(3)), g.project_path());
+        let (note, back) = (format!("{folder}/README.md"), g.rng.one_in(3));
+        let project = crate::projects::Project {
+            path: folder,
+            title: g.text(),
+            note: Some(note.clone()),
+            modified: g.time(),
+            front: front(g),
+        };
+        let (from, to) = if back { (note, idea) } else { (idea, note) };
+        Action::IdeaMoved { from, to, project: (!back).then_some(project), text: g.text(), stamp: Some([2, 0, 1]) }
+    },
     |g| {
         let resources = (0..g.rng.below(3)).map(|i| format!("/n/resources/{i}"));
         let resource = |path: String| crate::projects::Project {
@@ -4352,6 +4429,11 @@ macro_rules! ensure {
     };
 }
 
+/// ⌘I's page on `path`, right of the focused pane.
+fn idea_at(path: &str) -> Action {
+    Action::IdeaOpen { path: path.into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None }
+}
+
 /// The moves that may change the tab on show: selecting, cycling or closing a tab, a new tab,
 /// selecting, opening or hiding a space (a task's by its row, `TaskGo`, a conversation shown or
 /// started), the user's drag of a pane or a click into one, and what goes to a mark, a
@@ -4391,6 +4473,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::DoneUndo
             | Action::DoneBack { .. }
             | Action::WorkbookNew { .. }
+            | Action::IdeaOpen { workspace: Some(_), .. }
             // A moved ask's Send, and the task it filed: its conversation goes over to the target.
             | Action::AskTaskAnswer { .. }
             | Action::AskTaskFiled { .. }
@@ -4400,6 +4483,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
             | Action::RoutineDiscuss { .. }
+            | Action::AppletDiscuss { .. }
             | Action::SettingsDispatch { .. }
             | Action::TaskCard { .. }
             | Action::SessionOpen { .. }
@@ -5058,6 +5142,17 @@ fn check_members(m: &Model) -> Result<(), String> {
 
 fn check(m: &Model) -> Result<(), String> {
     check_members(m)?;
+    // A task's runs are few and in order, each shown once in its conversation.
+    for task in m.tasks.list.iter().filter(|t| !t.runs.is_empty()) {
+        let mut rows = Vec::new();
+        m.dispatch_rows(&Subject::Task(task.id), &Default::default(), &mut rows);
+        let ids: std::collections::BTreeSet<_> = (rows.iter())
+            .filter_map(|row| if let crate::chat_page::Row::Board { id, .. } = row { Some(*id) } else { None })
+            .collect();
+        ensure!(task.runs.len() <= crate::dispatch::RUNS_MOST, "task {} keeps {} runs", task.id, task.runs.len());
+        ensure!(task.runs.is_sorted_by(|a, b| a.n < b.n), "task {}'s runs are out of order", task.id);
+        ensure!(ids.len() == rows.len() && rows.len() >= task.runs.len(), "task {} shows a run twice or not", task.id);
+    }
     // Another theme than the one in use is drawn only while Color Theme… is open.
     if m.theme_previewed() && m.palette.as_ref().is_none_or(|p| p.themes.is_none()) {
         return Err("a theme's preview outlived its list".into());
@@ -7081,7 +7176,7 @@ impl Run {
         let box_no_repo = m.compose_picked.no_repo;
         let box_shared = m.box_shared_place().0;
         // The repository of the new worktree the box asks for, while that is chosen.
-        let box_fresh = m.box_worktree().filter(|_| m.compose_worktree).map(|new| new.fresh().repo);
+        let box_fresh = m.box_worktree().filter(|_| m.box_makes()).map(|new| new.fresh().repo);
         // Each pane's kind before: a terminal made now with no folder given starts in its space's default.
         let kinds_before: Vec<(PaneId, Kind)> = m.panes.iter().map(|p| (p.id, p.kind.clone())).collect();
         // The transcript on, while it hears the mic: its id.
@@ -8195,7 +8290,9 @@ impl Run {
         }
         // + makes at most one workbook, with a new empty tab on show in its space; it changes no
         // other, and no tab there was changes space (above).
-        if let Action::WorkbookNew { .. } = action {
+        // ⌘⌃I's is one too, an idea's page in that tab.
+        let idea = matches!(action, Action::IdeaOpen { workspace: Some(_), .. });
+        if idea || matches!(action, Action::WorkbookNew { .. }) {
             let books: Vec<String> = m.workbooks.list.iter().map(|book| format!("{book:?}")).collect();
             let new: Vec<&Workbook> =
                 m.workbooks.list.iter().filter(|book| !books_before.contains(&format!("{book:?}"))).collect();
@@ -8203,7 +8300,7 @@ impl Run {
             ensure!(kept && new.len() <= 1, "{origin:?}'s + changed a workbook there was, or made {}", new.len());
             for book in new {
                 ensure!(origin == Origin::User, "{origin:?}'s + made workbook {:?}", book.name);
-                let shown = *m.space() == Owner::Workbook { id: book.id } && m.layout.is_none();
+                let shown = *m.space() == Owner::Workbook { id: book.id } && (idea || m.layout.is_none());
                 ensure!(shown && !tabs_before.contains(&m.tabs[m.active].id), "+ did not show a new empty tab");
             }
         }
@@ -9282,6 +9379,13 @@ impl Run {
                 Effect::NoteArchive { .. } => {
                     ensure!(user && matches!(action, Action::RowMenuChoose { .. }), "{origin:?}'s {action:?} archives")
                 }
+                Effect::IdeaPromote { name, .. } => {
+                    ensure!(user && matches!(action, Action::RowMenuChoose { .. }), "{origin:?}'s {action:?} promotes");
+                    ensure!(crate::compose::taggable('#', name), "a project no task can name: {name:?}");
+                }
+                Effect::IdeaBack { .. } => {
+                    ensure!(user && matches!(action, Action::NoteUndo), "{origin:?}'s {action:?} takes back a project")
+                }
                 Effect::NoteTrash { .. } => {
                     ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} trashed a note")
                 }
@@ -10359,6 +10463,14 @@ impl Run {
                     let goto = matches!(action, Action::PaletteGoTo | Action::GoToDrill | Action::FieldEdit { .. });
                     ensure!(user && goto && m.repo_listed(folder), "{origin:?}'s {action:?} listed {folder:?}")
                 }
+                // A listed repository's branches, only while the box's where list is open on it.
+                Effect::ReadBranches { repo } => {
+                    ensure!(
+                        m.compose.is_some() && m.branches.as_ref().is_some_and(|(of, _)| of == repo),
+                        "read {repo}"
+                    );
+                    ensure!(m.repos.iter().any(|r| r.path == *repo), "branches of {repo}, not listed");
+                }
                 // The list is read again only for a folder an agent's session moved into, and a while after.
                 Effect::ReadRepos => {
                     // A tick is anyone's: the retry is for the folder the session said.
@@ -11265,6 +11377,7 @@ fn code(sent: &Envelope) -> String {
         // An app's `applets::App`, a struct whose name a pane's kind also has.
         ("listed", "crate::applets"),
         ("app", "crate::applets"),
+        ("about", "crate::applets"),
         ("start", "crate::applets::Start"),
         ("end", "RendererEnd"),
         ("design", "crate::model::design::DesignAct"),
@@ -11476,7 +11589,7 @@ fn code(sent: &Envelope) -> String {
     if let Action::SideRail(act) = &sent.action {
         use crate::model::side_rail::Act;
         if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. } | Act::Shape { .. } | Act::Seen { .. })
-            || matches!(act, Act::Review(_) | Act::Read { .. })
+            || matches!(act, Act::Review(_) | Act::Read { .. } | Act::Linked { .. })
         {
             let act = serde_json::to_string(act).unwrap_or_default();
             return format!("side_rail({act:?}).sent_by(Origin::{:?})", sent.origin);
@@ -11571,6 +11684,7 @@ fn code(sent: &Envelope) -> String {
             _ if matches!(token.as_str(), "Moved" | "Work" | "Back") && text.get(end + 1) == Some(&'{') => {
                 out += &format!("crate::workers::{token}")
             }
+            _ if token == "Given" => out += "crate::dispatch::Given",
             // A worker's id: a tuple struct, never a variant.
             _ if token == "WorkerId" => out += "WorkerId",
             // `mode` is Stay awake's elsewhere.
@@ -11935,10 +12049,10 @@ fn every_action_can_be_written_as_code() {
          PickItem::Terminal] }.sent_by(Origin::User)"
     );
     // A file's stamp and an input's range are arrays, not lists.
-    let idea = Action::IdeaOpen { path: "/a".into(), stamp: Some([1, 0, 1]) };
+    let idea = Action::IdeaOpen { path: "/a".into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None };
     assert_eq!(
         code(&idea.sent_by(Origin::User)),
-        "Action::IdeaOpen { path: \"/a\".into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User)"
+        "Action::IdeaOpen { path: \"/a\".into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None }.sent_by(Origin::User)"
     );
     // A viewer's lines are no `TabAt`, though their field is `at`.
     let lines = crate::viewer::Lines { first: 3, last: 9 };
@@ -12070,7 +12184,7 @@ fn zen_keeping_its_pane_sees_the_place_on_show_at_once() {
 fn idea_typed(text: &str, then: Envelope, refused: Envelope) {
     let input = crate::caret::Input::Paste { text: text.into() };
     replay(&[
-        Action::IdeaOpen { path: "/raw/ideas/1.md".into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        idea_at("/raw/ideas/1.md").sent_by(Origin::User),
         Action::ViewerInput { input, at: 1546 }.sent_by(Origin::User),
         then,
         refused,
@@ -12096,7 +12210,7 @@ fn an_idea_saved_at_its_time_is_due_no_more() {
 fn an_idea_typed_into_at_the_end_of_time_is_saved_once() {
     let input = crate::caret::Input::Type { text: "\n".into(), over: None, mark: false };
     replay(&[
-        Action::IdeaOpen { path: "/raw/ideas/2.md".into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        idea_at("/raw/ideas/2.md").sent_by(Origin::User),
         Action::Tick { now: u64::MAX }.sent_by(Origin::User),
         Action::ViewerInput { input, at: 1302 }.sent_by(Origin::User),
         Action::AskBarOpen.sent_by(Origin::System),
@@ -12148,7 +12262,7 @@ fn a_conflicts_diff_shows_its_viewers_tab() {
     let file = "/raw/ideas/1.md";
     replay(&[
         Action::Split { axis: Axis::Down, kind: Kind::Terminal }.sent_by(Origin::User),
-        Action::IdeaOpen { path: file.into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        idea_at(file).sent_by(Origin::User),
         Action::SpaceHide { index: None }.sent_by(Origin::User),
         Action::ViewerRecovered { file: file.into(), text: "x".into(), stamp: Some([0, 1, 0]) }.sent_by(Origin::User),
         Action::ViewerConflict { pane: 2, choice: crate::caret::Choice::Diff }.sent_by(Origin::User),
@@ -12161,7 +12275,7 @@ fn a_conflicts_diff_shows_its_viewers_tab() {
 fn an_unsaved_idea_closed_asks_about_its_text() {
     let file = "/raw/ideas/1.md";
     replay(&[
-        Action::IdeaOpen { path: file.into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        idea_at(file).sent_by(Origin::User),
         Action::ViewerRecovered { file: file.into(), text: "x".into(), stamp: Some([2, 1, 0]) }.sent_by(Origin::User),
         Action::Close { pane: None }.sent_by(Origin::User),
     ])
@@ -12208,7 +12322,7 @@ fn a_client_starts_no_agent() {
 fn a_comment_started_ends_the_typing_of_a_name() {
     let path = "/raw/ideas/0.md";
     replay(&[
-        Action::IdeaOpen { path: path.into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
+        idea_at(path).sent_by(Origin::User),
         Action::ViewerText { pane: 1, path: path.into(), file: path.into(), text: "a\nb\n".into(), stamp: None }
             .sent_by(Origin::User),
         Action::WorkbookEdit { workbook: 1 }.sent_by(Origin::User),
@@ -12312,7 +12426,7 @@ fn a_device_messages_no_cleaned_task() {
 #[test]
 fn a_viewer_of_no_text_leaves_the_text_another_types_in() {
     let path = "/raw/ideas/2.md";
-    let open = || Action::IdeaOpen { path: path.into(), stamp: Some([1, 0, 1]) }.sent_by(Origin::User);
+    let open = || idea_at(path).sent_by(Origin::User);
     replay(&[
         Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
         open(),
@@ -12391,7 +12505,7 @@ fn a_text_read_again_shorter_keeps_its_view_within() {
 /// user's own step to say so (seed 3122).
 #[test]
 fn a_design_that_cannot_open_says_why() {
-    let app = |id: &str| crate::applets::App { id: id.into(), name: "x".into(), why: None };
+    let app = |id: &str| crate::applets::App { id: id.into(), name: "x".into(), why: None, about: Default::default() };
     let start = crate::applets::Start::Words { words: "a timer".into() };
     let shut = crate::model::design::DesignNews::Shut { why: "no room".into() };
     replay(&[
@@ -12406,7 +12520,7 @@ fn a_design_that_cannot_open_says_why() {
 /// takes the keyboard. The rule wanted nothing typed in after it (seed 16500).
 #[test]
 fn an_app_made_ends_a_marks_wait_and_types_in_design() {
-    let app = crate::applets::App { id: "wheel".into(), name: "x".into(), why: None };
+    let app = crate::applets::App { id: "wheel".into(), name: "x".into(), why: None, about: Default::default() };
     let start = crate::applets::Start::Words { words: "a wheel".into() };
     replay(&[
         Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::User),
@@ -12420,7 +12534,7 @@ fn an_app_made_ends_a_marks_wait_and_types_in_design() {
 /// does. The rule did not know the action (seed 3189).
 #[test]
 fn an_app_made_shows_the_tab_that_has_it() {
-    let app = || crate::applets::App { id: "wheel".into(), name: "x".into(), why: None };
+    let app = || crate::applets::App { id: "wheel".into(), name: "x".into(), why: None, about: Default::default() };
     let start = crate::applets::Start::Words { words: "a wheel".into() };
     let tree = |name: &str, path: &str| Worktree { name: name.into(), path: path.into(), branch: None, locked: false };
     let repo = Repo {
@@ -12466,7 +12580,7 @@ fn a_projects_link_shows_the_tab_that_has_its_page() {
 /// (seed 19498).
 #[test]
 fn a_page_opened_again_shows_the_tab_that_has_it() {
-    let app = || crate::applets::App { id: "wheel".into(), name: "x".into(), why: None };
+    let app = || crate::applets::App { id: "wheel".into(), name: "x".into(), why: None, about: Default::default() };
     let tree = |name: &str, path: &str| Worktree { name: name.into(), path: path.into(), branch: None, locked: false };
     let repo = Repo {
         name: "canvas".into(),
@@ -12667,7 +12781,7 @@ fn a_client_restores_no_tasks() {
 #[test]
 fn a_saved_idea_is_due_no_more() {
     replay(&[
-        Action::IdeaOpen { path: "/raw/ideas/0.md".into(), stamp: Some([1, 0, 1]) }.into(),
+        idea_at("/raw/ideas/0.md").into(),
         Action::ViewerInput { input: crate::caret::Input::Paste { text: "é".into() }, at: 2962 }.into(),
         Action::IdeasSave.sent_by(Origin::System),
         Action::RoutineArm { name: "routine-1".into(), on: true }.sent_by(Origin::System),
@@ -12711,7 +12825,7 @@ fn esc_in_the_sidebar_over_a_new_empty_tab_keeps_the_keyboard_on_show() {
 fn a_recovered_notes_close_asks_about_its_text() {
     let file = "/raw/ideas/0.md";
     replay(&[
-        Action::IdeaOpen { path: file.into(), stamp: Some([1, 0, 1]) }.into(),
+        idea_at(file).into(),
         Action::ViewerRecovered { file: file.into(), text: "x".into(), stamp: None }.sent_by(Origin::System),
         Action::Close { pane: None }.into(),
     ])
@@ -12723,7 +12837,7 @@ fn a_recovered_notes_close_asks_about_its_text() {
 #[test]
 fn an_app_made_behind_another_says_where_it_waits() {
     let made = |id: &str| {
-        let app = crate::applets::App { id: id.into(), name: id.into(), why: None };
+        let app = crate::applets::App { id: id.into(), name: id.into(), why: None, about: Default::default() };
         Action::AppletMade { app, start: crate::applets::Start::Words { words: id.into() } }.sent_by(Origin::System)
     };
     let on = Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::System);
@@ -13008,7 +13122,7 @@ fn a_moved_asks_answer_of_any_origin_but_a_client_tells() {
     replay(&[
         Action::AskBarSubmit { text: "zoom left".into() }.sent_by(Origin::User),
         Action::AskBarClose.sent_by(Origin::User),
-        Action::AskBarRouted { id: 1, answer: Ok("prose".into()) }.sent_by(Origin::User),
+        Action::AskBarRouted { id: 1, answer: Ok("prose".into()), given: Default::default() }.sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -17050,7 +17164,9 @@ fn seed_840_an_open_onto_an_owned_empty_pane_keeps_its_folder() {
 fn asks_message_and_snooze_reach_the_task_shown() {
     let mut run = Run::default();
     let said = |run: &Run| run.m.ask_bar().and_then(|bar| bar.said.clone());
-    let routed = |id, answer: &str| Action::AskBarRouted { id, answer: Ok(answer.into()) }.sent_by(Origin::System);
+    let routed = |id, answer: &str| {
+        Action::AskBarRouted { id, answer: Ok(answer.into()), given: Default::default() }.sent_by(Origin::System)
+    };
     // Its turn over: a message is sent at once.
     let idle = || {
         let events = vec![Said::TurnFinished { outcome: Outcome::Completed }];
@@ -17237,7 +17353,8 @@ fn seed_791_a_routed_failure_is_told() {
     replay(&[
         Action::AskBarSubmit { text: "tile slack and zoom".into() }.sent_by(Origin::User),
         Action::SayToggle { id: "d".into(), at: 60000 }.sent_by(Origin::User),
-        Action::AskBarRouted { id: 1, answer: Err("it took too long".into()) }.sent_by(Origin::User),
+        Action::AskBarRouted { id: 1, answer: Err("it took too long".into()), given: Default::default() }
+            .sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -17321,8 +17438,12 @@ fn seed_262_a_tick_keeps_an_unanswered_proposal_with_its_notice() {
         Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: assign() }
             .sent_by(Origin::User),
         Action::AskBarSubmit { text: "open slack".into() }.sent_by(Origin::User),
-        Action::AskBarRouted { id: 1, answer: Ok("{\"do\":\"message\",\"task\":2,\"text\":\"what is next?\"}".into()) }
-            .sent_by(Origin::User),
+        Action::AskBarRouted {
+            id: 1,
+            answer: Ok("{\"do\":\"message\",\"task\":2,\"text\":\"what is next?\"}".into()),
+            given: Default::default(),
+        }
+        .sent_by(Origin::User),
         Action::Tick { now: u64::MAX }.sent_by(Origin::Socket),
     ])
     .unwrap();
@@ -17862,6 +17983,23 @@ fn a_sleeping_task_is_an_open_one_of_its_project() {
         Action::TalkStart.sent_by(Origin::User),
         Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
         Action::AgentEvents { task: Subject::Task(1), events, at: 5000 }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A member with the card on show ended: the composer went to one that takes no words, after the keyboard was settled.
+#[test]
+fn a_call_members_end_leaves_no_keyboard_behind() {
+    replay(&[
+        Action::SetRepoDirs { dirs: RepoDirs { dirs: vec![], fixed: false, worktrees: Some("/w".into()), clone: None } }.sent_by(Origin::User),
+        Action::SetRepos { repos: vec![Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![] }] }.sent_by(Origin::User),
+        restore_tasks("[{\"id\":1,\"title\":\"host\",\"state\":\"triaged\",\"priority\":2,\"dismissed\":false,\"project\":null,\"repo\":\"/code/app\",\"agent\":null,\"paths\":[],\"resolved\":[],\"skills\":[],\"board\":{\"phase\":\"filed\",\"members\":[{\"name\":\"claude\",\"seat\":\"making\",\"spent\":0},{\"name\":\"codex\",\"seat\":\"making\",\"spent\":0}],\"posts\":[],\"no_builds\":false,\"shared\":false,\"began\":0,\"ended\":null,\"answered\":false},\"created\":null,\"session\":null,\"title_generated\":false,\"materials\":[],\"refs\":[],\"colour\":0}]", 0).sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::WorktreeAdded { repo: "/code/app".into(), path: "/w/app/steady-badger-codex".into(), asked: "/w/app/steady-badger-codex".into(), fresh: true, repos: vec![Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![Worktree { name: "app".into(), path: "/w/app/steady-badger-claude".into(), branch: Some("steady-badger-claude".into()), locked: false }, Worktree { name: "app".into(), path: "/w/app/steady-badger-codex".into(), branch: Some("steady-badger-codex".into()), locked: false }] }] }.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(3), session: None, at: 1 }.sent_by(Origin::System),
+        Action::TaskCard { id: 3, ticket: Some(1) }.sent_by(Origin::User),
+        Action::AgentExited { task: Subject::Task(3) }.sent_by(Origin::System),
     ])
     .unwrap();
 }

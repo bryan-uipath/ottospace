@@ -3,6 +3,7 @@
 //! sliver until the pointer calls it: nothing is resized as it slides. In a test run the window
 //! draws it: no panel opens on the user's screen, and ottospace's window is never moved.
 
+pub(crate) mod links;
 mod panel;
 mod places;
 mod review;
@@ -232,6 +233,7 @@ pub(crate) struct SideRail {
     code_bars: Bars,
     code_list: UniformListScrollHandle,
     diff: review::Diff,
+    links: links::Asked,
     counts: places::Counts,
     /// Some of them are still to be read.
     icons_due: bool,
@@ -338,6 +340,7 @@ impl Workspace {
         self.side_rail_apps_seen(cx);
         self.side_rail_icons(cx);
         self.rail_diff_tick(window, cx);
+        self.rail_links_tick(window, cx);
         self.rail_places_tick(window, cx);
         if test_run() {
             return;
