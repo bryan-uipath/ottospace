@@ -3,6 +3,7 @@
 //! when it closes are the core's (`ottospace_core::row_menu`).
 
 use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, Window, div, prelude::*, px, rems, svg};
+use ottospace_core::city_layers::{Pick, REST};
 use ottospace_core::layout::Rect;
 use ottospace_core::list::ListRow;
 use ottospace_core::model::city::At;
@@ -444,14 +445,30 @@ impl Workspace {
     /// beside them closes them.
     pub(crate) fn rail_layers_view(&self, off: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (menu, items) = self.model.row_menu().filter(|(menu, _)| menu.row == MenuOf::CityLayers(At::Rail))?;
-        let rows = items.iter().enumerate().map(|(index, item)| {
+        let layers = self.model.city_layers;
+        let picks = items.iter().filter_map(|item| match item {
+            Item::CityLayer(pick) => Some(*pick),
+            _ => None,
+        });
+        let first = |pick| layers.picks().find(|pick| matches!(pick, Pick::Rest(_))) == Some(pick);
+        let rows = picks.enumerate().map(|(index, pick)| {
+            // How the rest looks: its four under one heading.
+            let heading = first(pick).then(|| {
+                let line = div().mt_1().pt_1().border_t_1().border_color(rgb(theme::BORDER));
+                line.px_2().text_xs().text_color(rgb(theme::MUTED)).child(REST)
+            });
+            // A check's room on every row: the names line up.
+            let check = div().flex_none().w(px(18.)).children(layers.has(pick).then_some("✓"));
             let row = div().id(("rail-layer", index)).relative().h(px(ITEM)).px_2().flex().items_center().rounded_sm();
-            row.cursor_pointer()
+            let row = row
+                .cursor_pointer()
                 .when(menu.selected == Some(index), |d| d.bg(rgb(theme::SELECTED)))
                 .hover(|s| s.bg(rgb(theme::SELECTED)))
-                .child(self.model.menu_label(*item))
+                .child(check)
+                .child(pick.name())
                 .child(self.controls.mark(item_control(index)))
-                .on_click(cx.listener(move |this, _, window, cx| this.row_menu_choose(Some(index), window, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| this.row_menu_choose(Some(index), window, cx)));
+            div().children(heading).child(row)
         });
         let list = dialog::floating(WIDTH).absolute().right(px(off)).bottom(px(42.)).p_1().text_sm().occlude();
         let list = list.children(rows);
