@@ -42,6 +42,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Start(_, pick) => Some(format!("talk:{}", pick.control())),
         MenuOf::Permission(_) => Some("talk:talk-mode".into()),
         MenuOf::Snooze(_) => Some("talk:talk-snooze".into()),
+        MenuOf::Task(_) | MenuOf::HeadProject(_) => Some("talk:talk-more".into()),
         MenuOf::RowSnooze(id) => Some(format!("task-snooze:{id}")),
         MenuOf::ChangesBase => Some("changes:base".into()),
         MenuOf::ChangesPr => Some("changes:pr".into()),

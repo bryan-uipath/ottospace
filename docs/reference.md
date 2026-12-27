@@ -2499,6 +2499,15 @@ A task on any worker takes its `@agent`'s model, effort and instructions with it
 command as it loads, what is over 24 KB in all, and images stay on this Mac, and the task's chat says which. A worker an
 older ottospace installed gets the model alone: update it first.
 
+**Brief another agent.** **Brief another agent…** in a task's menu (a right click on its row, or ⋯ in its
+conversation's header, which has the same items) puts a second agent on it without ending the first, as a handover
+would. The new-task box opens at once. A running Claude Code agent writes the brief into it, asked beside its turn as a
+side question is, whether or not `side_questions` is on; with no answer, for Codex or an agent that is not running, it
+is made from the conversation: the last handoff, your last messages, the last reply. ↵ while it is being written takes
+the conversation's, for you to read first. The brief says which task it is from and where that agent works. Nothing
+starts until your ↵: edit it, copy it, pick another agent (the other runner's first model is set) or place. A new
+worktree has none of the first agent's changes that are not committed.
+
 **Move to a machine.** A task started here goes on on a worker that shares its repository: **Move to atlas** in the
 task's menu (its ⋯ or a right click), or `%atlas` in its conversation, with a message or alone. Its agent saves a
 handoff as its turn ends, then stops; its work goes over the same link; the agent there starts from the handoff. The

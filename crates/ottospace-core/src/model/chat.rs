@@ -481,6 +481,8 @@ impl Model {
     pub fn field_hidden(&self) -> bool {
         match self.field() {
             Some(("btw" | "card", _)) => true,
+            // A task's brief is an agent's words.
+            Some(("compose", _)) => self.compose_brief.is_some(),
             // A repository's name may be a private one's: drawn, never in the state.
             Some(("clone", _)) => true,
             // The cookie import's filter names the user's sites: drawn, never in the state.
@@ -2788,7 +2790,7 @@ impl Model {
         let held: std::collections::BTreeSet<Pasted> = self
             .compose_images
             .iter()
-            .chain(self.compose_kept.iter().flat_map(|kept| kept.images.iter()))
+            .chain(self.kept_lines().flat_map(|kept| kept.images.iter()))
             .chain(self.chats.iter().flat_map(|chat| chat.images.iter().chain(chat.transcript.images())))
             .chain(tasks.flat_map(|task| task.images.iter()))
             .chain(queued)

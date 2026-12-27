@@ -833,7 +833,10 @@ impl Model {
         c.agents.push(c.sent);
         c.sent += 1;
         // The new-task box counts the words it holds, put aside or not.
-        let kept = self.compose_kept.iter_mut().flat_map(|kept| &mut kept.comments);
+        let kept = self.compose_kept.iter_mut().flat_map(|kept| {
+            let under = kept.under.iter_mut().flat_map(|under| &mut under.comments);
+            kept.comments.iter_mut().chain(under)
+        });
         let boxed = self.compose_comments.iter_mut().chain(kept);
         boxed.filter(|(on, _)| *on == id).for_each(|(_, said)| *said += 1);
     }

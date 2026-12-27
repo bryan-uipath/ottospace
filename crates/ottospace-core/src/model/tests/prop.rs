@@ -465,6 +465,8 @@ impl Gen<'_> {
         match self.rng.below(10) {
             0 if self.rng.coin() => MenuOf::RowSnooze(self.task()),
             0 if self.rng.coin() => MenuOf::TaskProject(self.task()),
+            1 if self.rng.one_in(3) => MenuOf::Task(self.task()),
+            1 if self.rng.one_in(3) => MenuOf::HeadProject(self.task()),
             1 if self.rng.coin() => MenuOf::Machine(self.worker_id()),
             1 if self.rng.coin() => MenuOf::Host(self.host_id()),
             0 if self.rng.coin() => {
@@ -819,6 +821,13 @@ impl Gen<'_> {
     /// A card's ticket: mostly the one shown, else another (one withdrawn, or none).
     /// A side question: mostly the one waiting in the shown conversation's btw.
     fn btw(&mut self) -> (Subject, u64) {
+        // A brief the box waits for.
+        if let Some(b) = self.m.compose_brief.clone()
+            && let Some(ask) = b.waits
+            && self.rng.coin()
+        {
+            return (Subject::Task(b.task), ask);
+        }
         let shown = self.m.shown_chat().map(|chat| chat.subject.clone());
         let pairs =
             self.m.shown_btw().map(|btw| btw.pairs.iter().map(|p| p.id).collect::<Vec<_>>()).unwrap_or_default();
@@ -1224,6 +1233,7 @@ impl Gen<'_> {
             notes: None,
             loads: self.rng.one_in(8),
             said: self.rng.one_in(8).then(|| "done there".into()),
+            brief: self.rng.one_in(8).then(|| "a made-up brief".into()),
             refs: Vec::new(),
             title_generated: self.rng.one_in(4),
             name: self.rng.one_in(4).then(|| self.name(WORDS)),
@@ -5308,7 +5318,7 @@ fn check(m: &Model) -> Result<(), String> {
         }
     }
     // A btw answer's words ("Redis": only its maker's) in the composer are never in the state.
-    if let Some(("talk", field)) = m.field() {
+    if let Some(("talk" | "compose", field)) = m.field() {
         ensure!(!field.text().contains("Redis") || m.field_hidden(), "a btw answer in the state: {:?}", field.text());
     }
     // An owned pane holds an app's window; only an owned pane's unsaved changes are kept.
@@ -6320,6 +6330,10 @@ fn check(m: &Model) -> Result<(), String> {
         let listed = match &menu.row {
             MenuOf::Row(row) => m.list_rows().contains(row),
             MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) => m.list_rows().contains(&ListRow::Task(*id)),
+            // The header's ⋯: of the conversation on show.
+            MenuOf::Task(id) | MenuOf::HeadProject(id) => {
+                m.talk.as_ref().is_some_and(|talk| talk.open && m.hosted(&talk.task).task() == Some(*id))
+            }
             // A workspace's item on the top row: on the row.
             MenuOf::Space(id) => m.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
             // A tab of the row on show.
@@ -9924,6 +9938,12 @@ impl Run {
                 }
                 // A side question: the user's ↵ in the btw of the conversation shown, whose runner takes one.
                 Effect::AgentSideQuestion { task, id, .. } => {
+                    // Or the user's Brief…: the new box waits for it.
+                    if matches!(action, Action::RowMenuChoose { .. }) {
+                        let waits = m.compose_brief.as_ref().is_some_and(|b| b.waits == Some(*id));
+                        ensure!(user && waits && m.agent_runs(task), "{origin:?} asked {task:?} for a brief");
+                        continue;
+                    }
                     let shown = m.shown_chat().is_some_and(|chat| chat.subject == *task);
                     ensure!(
                         user && shown && matches!(action, Action::BtwAsk) && m.btw_offered(task),

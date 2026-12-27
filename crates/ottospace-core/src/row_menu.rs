@@ -132,6 +132,8 @@ pub enum Item {
     MoveTo(u8),
     /// A worker's task goes on here, its work with it.
     BringBack,
+    /// A second agent beside this one: the new-task box, a brief of the task in it (`new_brief`).
+    Brief,
     /// A task row's: off the list, never started (`Model::cancels`); or its running agent stopped.
     CancelTask,
     StopAgent,
@@ -271,6 +273,7 @@ impl Item {
             Item::Persona(_) => "agent",
             Item::MoveTo(_) => "move_to",
             Item::BringBack => "bring_back",
+            Item::Brief => "brief",
             Item::CancelTask => "cancel_task",
             Item::StopAgent => "stop_agent",
             Item::Front(_) => "front",
@@ -357,6 +360,7 @@ impl Item {
             Item::Persona(_) => "Agent",
             Item::MoveTo(_) => "Move to a machine",
             Item::BringBack => "Bring back to this Mac",
+            Item::Brief => "Brief another agent…",
             Item::CancelTask => "Cancel task",
             Item::StopAgent => "Stop agent",
             Item::Front(_) => "Front",
@@ -417,6 +421,10 @@ pub enum MenuOf {
     RowSnooze(crate::tasks::TaskId),
     /// A task row's projects, chosen from its menu's Set project…, while its row is listed.
     TaskProject(crate::tasks::TaskId),
+    /// A task's conversation header's ⋯: what its row's right click offers.
+    Task(crate::tasks::TaskId),
+    /// That menu's Set project.
+    HeadProject(crate::tasks::TaskId),
     /// The status bar's ☕.
     Awake,
     /// The layers button of the city an empty place draws.
@@ -546,11 +554,12 @@ impl Model {
             MenuOf::Row(ListRow::ProjectEntry(_) | ListRow::ProjectFile(_)) => &[Item::Archive, Item::DeleteNote],
             MenuOf::Row(ListRow::RoutineRun(task)) if self.routine_of_run(*task).is_some() => &[Item::Discuss],
             MenuOf::Row(ListRow::Applet(id)) if self.applets.listed.iter().any(|app| app.id == *id) => &[Item::Discuss],
-            MenuOf::Row(ListRow::Task(id)) if let Some(task) = self.tasks.get(*id) => {
+            MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id) if let Some(task) = self.tasks.get(*id) => {
                 let own = (task.priority > *PRIORITIES.end()).then_some(task.priority);
                 let levels = PRIORITIES.chain(own).map(Item::Priority);
                 let project = (!self.project_picks().is_empty()).then_some(Item::SetProject);
                 return std::iter::once(Item::Rename)
+                    .chain(self.briefable(*id).then_some(Item::Brief))
                     .chain(project)
                     .chain(levels)
                     .chain(self.move_items(*id))
@@ -559,14 +568,14 @@ impl Model {
                     .collect();
             }
             // None first, then each.
-            MenuOf::TaskProject(_) => {
+            MenuOf::TaskProject(_) | MenuOf::HeadProject(_) => {
                 let picks = self.project_picks();
                 let keys = picks.iter().map(|name| pick_key(name));
                 let rows = std::iter::once(0).filter(|_| !picks.is_empty()).chain(keys);
                 return (0..=u16::MAX).zip(rows).map(|(at, key)| Item::Project(at, key)).collect();
             }
             MenuOf::Row(ListRow::Agent(_)) => return (0..crate::tasks::COLOURS).map(Item::AgentColour).collect(),
-            MenuOf::Row(_) => &[],
+            MenuOf::Row(_) | MenuOf::Task(_) => &[],
             // On the top row: Rename.
             MenuOf::Space(_) => &[Item::Rename],
             MenuOf::Tab(_) => &[Item::Rename, Item::Close],
@@ -840,8 +849,8 @@ impl Model {
             }
             // Its level, the task's own checked: `✓ P3 · default`.
             Item::Priority(level) => {
-                let MenuOf::Row(ListRow::Task(id)) = &menu.row else { return String::new() };
-                let on = self.tasks.get(*id).is_some_and(|task| task.priority == level);
+                let Some(id) = Self::menu_task(&menu.row) else { return String::new() };
+                let on = self.tasks.get(id).is_some_and(|task| task.priority == level);
                 let note = match level {
                     1 => " · urgent",
                     3 => " · default",
@@ -851,7 +860,7 @@ impl Model {
             }
             // Its name, the task's own checked: `✓ atlas`.
             Item::Project(at, _) => {
-                let MenuOf::TaskProject(id) = &menu.row else { return String::new() };
+                let (MenuOf::TaskProject(id) | MenuOf::HeadProject(id)) = &menu.row else { return String::new() };
                 let own = self.tasks.get(*id).and_then(|task| task.project.as_deref()).map(str::to_lowercase);
                 let name = usize::from(at).checked_sub(1).and_then(|at| self.project_picks().into_iter().nth(at));
                 let on = own == name.as_deref().map(str::to_lowercase);
@@ -878,6 +887,9 @@ impl Model {
         let there = match of {
             MenuOf::Row(row) => self.list_rows().contains(row),
             MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) => self.list_rows().contains(&ListRow::Task(*id)),
+            MenuOf::Task(id) | MenuOf::HeadProject(id) => {
+                self.talk.as_ref().is_some_and(|talk| talk.open && self.hosted(&talk.task).task() == Some(*id))
+            }
             MenuOf::Space(id) => self.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
             MenuOf::Model(_)
             | MenuOf::Effort(_)
@@ -991,7 +1003,9 @@ impl Model {
     /// The task a menu is of: its row's, or its conversation's.
     fn menu_task(row: &MenuOf) -> Option<crate::tasks::TaskId> {
         match row {
-            MenuOf::Row(ListRow::Task(id)) | MenuOf::Model(crate::talk::Subject::Task(id)) => Some(*id),
+            MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id) | MenuOf::Model(crate::talk::Subject::Task(id)) => {
+                Some(*id)
+            }
             _ => None,
         }
     }
@@ -1140,15 +1154,25 @@ impl Model {
             (MenuOf::Pane(pane), Item::ProfileRules) => return Some(Action::ProfileRulesOpen { pane: *pane }),
             (MenuOf::Pane(pane), Item::LocalForget) => return Some(Action::LocalForget { pane: *pane }),
             (MenuOf::Tab(tab), Item::Rename) => return Some(Action::TabEdit { tab: Some(*tab) }),
-            (MenuOf::Row(ListRow::Task(id)), Item::Rename) => return Some(Action::TaskRename { id: *id }),
-            (MenuOf::Row(ListRow::Task(id)), Item::CancelTask) => return Some(Action::RowDismiss { id: *id }),
-            (MenuOf::Row(ListRow::Task(id)), Item::StopAgent) => {
+            // As the box opened: it waits for what the box waits for (`new_brief`).
+            (_, Item::Brief) => return Some(Action::OpenCompose { text: String::new() }),
+            (MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id), Item::Rename) => {
+                return Some(Action::TaskRename { id: *id });
+            }
+            (MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id), Item::CancelTask) => {
+                return Some(Action::RowDismiss { id: *id });
+            }
+            (MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id), Item::StopAgent) => {
                 return Some(Action::TaskStop { id: crate::talk::Subject::Task(*id) });
             }
             // As the apps' menu opens an app's: the keys on it if they were here.
             (MenuOf::Row(ListRow::Task(id)), Item::SetProject) => {
                 let keys = menu.selected.is_some();
                 return Some(Action::RowMenu { row: MenuOf::TaskProject(*id), dots: menu.dots, keys });
+            }
+            (MenuOf::Task(id), Item::SetProject) => {
+                let keys = menu.selected.is_some();
+                return Some(Action::RowMenu { row: MenuOf::HeadProject(*id), dots: menu.dots, keys });
             }
             // The shell closes it as its × does: asking first while a program runs there.
             (MenuOf::Tab(tab), Item::Close) => {
@@ -1175,8 +1199,8 @@ impl Model {
             // Its frontmatter set as the menu closes (`front_pick`).
             (MenuOf::Front(..), Item::Front(_)) => return Some(Action::RowMenuClose),
             // Taken as the menu closes (`row_menu_choose`).
-            (MenuOf::Row(ListRow::Task(_)), Item::Priority(_))
-            | (MenuOf::TaskProject(_), Item::Project(..))
+            (MenuOf::Row(ListRow::Task(_)) | MenuOf::Task(_), Item::Priority(_))
+            | (MenuOf::TaskProject(_) | MenuOf::HeadProject(_), Item::Project(..))
             | (MenuOf::Start(..), Item::Start(..)) => {
                 return Some(Action::RowMenuClose);
             }
@@ -1234,12 +1258,17 @@ impl Model {
         {
             return self.front_pick(*pane, *field, *at, effects);
         }
-        if let Some(RowMenu { row: MenuOf::Row(ListRow::Task(id)), selected, items, .. }) = &menu
+        if let Some(RowMenu { row, selected, items, .. }) = &menu
+            && let Some(Item::Brief) = index.or(*selected).and_then(|at| items.get(at))
+        {
+            return Self::menu_task(row).into_iter().for_each(|id| self.new_brief(id, effects));
+        }
+        if let Some(RowMenu { row: MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id), selected, items, .. }) = &menu
             && let Some(Item::Priority(level)) = index.or(*selected).and_then(|at| items.get(at))
         {
             return self.tasks.set_priority(*id, *level);
         }
-        if let Some(RowMenu { row: MenuOf::TaskProject(id), selected, .. }) = &menu {
+        if let Some(RowMenu { row: MenuOf::TaskProject(id) | MenuOf::HeadProject(id), selected, .. }) = &menu {
             if let Some(at) = index.or(*selected) {
                 let name = at.checked_sub(1).and_then(|at| self.project_picks().into_iter().nth(at));
                 // A client's pick would put a name of the notes' in the state.
@@ -1263,6 +1292,15 @@ impl Model {
                 Target::File(path) | Target::Page(path) => path.clone(),
             };
             effects.push(crate::model::Effect::CopyText { text });
+        }
+        // Typed in its row: from the header, the Tasks list opens for it.
+        if let (Some(MenuOf::Task(id)), Action::TaskRename { .. }) = (menu.as_ref().map(|menu| &menu.row), &action) {
+            if self.sidebar() != Some(Section::Tasks) {
+                self.open_section(Section::Tasks, effects);
+            }
+            if !self.list_rows().contains(&ListRow::Task(*id)) {
+                return effects.push(crate::model::Effect::Notice { text: "Its row is folded away in Tasks".into() });
+            }
         }
         // A name typed from the menu takes the keyboard from the new task: its line goes aside,
         // as for the same act by a click (`beside_box`). A project's name and an idea's page too: other items stay as they were.
