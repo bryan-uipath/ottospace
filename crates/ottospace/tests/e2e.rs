@@ -39062,6 +39062,8 @@ echo $! > "$D/run"
     assert!(Command::new("/bin/kill").args(["-9", &format!("-{}", first.0)]).status().unwrap().success());
     let second = otto.wait_for("another forward", |_| forwards().get(1).cloned());
     assert_ne!(first.1, second.1, "a port of its own");
+    // Its menu is shorter until its link is back.
+    otto.wait_for("its link back", online);
     // Set up again, in its one row's menu: the same worker.
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
     otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
