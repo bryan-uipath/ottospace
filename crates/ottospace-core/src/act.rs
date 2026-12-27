@@ -1,4 +1,4 @@
-//! The ghost cursor (`ghost_cursor` flag; docs/ai/ghost-cursor.md): a replay of an agent's act on a
+//! The ghost cursor (docs/ai/ghost-cursor.md): a replay of an agent's act on a
 //! pane. The shell sends `ActStarted` and `ActEnded` once the act is over (a script's as it starts and ends); the model keeps one act a pane, a newer one replacing it. Where the cursor is and what it
 //! marks at a moment is `ghost`, pure: the shell passes the time and where it drew the robot and
 //! the header's address, in the pane's points (the page's top left at 0, 0).

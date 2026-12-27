@@ -18529,7 +18529,7 @@ fn a_tasks_web_steps_run_in_order_in_chromium() {
 fn tasks_page(name: &str, body: &'static str) -> (Otto, u64, String, PathBuf) {
     let port = page_server(body);
     let (root, record, mut env) = native_setup(name, &[], &[("FAKE_SAY_PASS", "1")]);
-    env.push(("OTTOSPACE_FEATURES".into(), "web_devtools,ghost_cursor".into()));
+    env.push(("OTTOSPACE_FEATURES".into(), "web_devtools".into()));
     let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let otto = Otto::launch_with(name, &pairs);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -26604,7 +26604,7 @@ fn page_server_seen(body: impl Into<String>) -> (u16, std::sync::Arc<std::sync::
     (port, seen)
 }
 
-/// The ghost cursor (`ghost_cursor`; in Chromium): a
+/// The ghost cursor (in Chromium): a
 /// task's click on a page glides from the robot to the button's box, as the page drew it, and
 /// rings it, its task's number and status beside it; it waits there and fades, with frames only
 /// while it moves. A second click goes on from the first. Typing into a field
@@ -26622,7 +26622,7 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         let name = if calm { "ghost-calm" } else { "ghost" };
         let (root, record, env) = native_setup(name, &[], &[("FAKE_SAY_PASS", "1")]);
         let mut env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        env.extend([("OTTOSPACE_FEATURES", "ghost_cursor,web_devtools")]);
+        env.extend([("OTTOSPACE_FEATURES", "web_devtools")]);
         if calm {
             env.push(("OTTOSPACE_REDUCE_MOTION", "1"));
         }
@@ -26744,9 +26744,7 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn agent_mode_ghost_cursor_shows_acts_on_an_app() {
     let (root, record, env) = native_setup("ghost-app", &[], &[("FAKE_SAY_PASS", "1")]);
-    let mut env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    env.push(("OTTOSPACE_FEATURES", "ghost_cursor"));
-    let otto = Otto::launch_with("ghost-app", &env);
+    let otto = launch_env("ghost-app", &env);
     otto.call(json!({"cmd": "task_new", "line": "first >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);

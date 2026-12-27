@@ -1460,7 +1460,7 @@ struct Workspace {
     breath: ui::Sweep,
     /// The seal of the user's Done, while it plays.
     seals: seal::Seals,
-    /// The ghost cursors' frames and wake (`ghost_cursor`).
+    /// The ghost cursors' frames and wake.
     ghosts: ghost::Ghosts,
     /// The centred new-task box leaving: its ghost while it plays.
     fly: fly::Fly,
@@ -6980,7 +6980,7 @@ impl Workspace {
                 };
                 marks.iter().filter_map(named).collect::<BTreeMap<_, _>>()
             }),
-            // Test runs only: each pane's ghost cursor drawn this frame (`ghost_cursor`): its tip,
+            // Test runs only: each pane's ghost cursor drawn this frame: its tip,
             // its act's target, where it is bound, its mark, how much of it shows, its task's number and
             // whether a status is said. Null outside a test run.
             "act_rects": std::env::var_os("OTTOSPACE_E2E").map(|_| {
@@ -11426,7 +11426,7 @@ impl Workspace {
                 let border = div().absolute().inset_0().border_2().border_color(color.opacity(ring));
                 d.child(border.when(tint, |b| b.bg(color.opacity(ring * 0.1))))
             })
-            // An agent's act replayed over the pane (`ghost_cursor`): under the overlays, taking no click.
+            // An agent's act replayed over the pane: under the overlays, taking no click.
             .children(self.ghosts.layers.borrow_mut().remove(&id))
             .on_drop(cx.listener(move |this, dragged: &DraggedPane, window, cx| {
                 let zone = this.drop_zone(dragged.0, window.mouse_position()).filter(|(target, _)| *target == id);

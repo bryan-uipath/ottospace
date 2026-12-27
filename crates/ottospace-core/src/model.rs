@@ -4034,7 +4034,7 @@ pub enum Action {
         pane: PaneId,
         at: u64,
     },
-    /// The shell's (`ghost_cursor`): `task`'s act number `act` on `pane` was sent at `at`, aimed at
+    /// The shell's: `task`'s act number `act` on `pane` was sent at `at`, aimed at
     /// `target` in the pane's points (none: nothing to aim at). It replaces an older one
     /// (`crate::act`). `right`: a click of the right button. `typed`: the text it typed or set. `status`: what its agent says it is doing;
     /// empty: no more, none: as it last said.
@@ -5255,7 +5255,6 @@ impl Action {
             | Action::WorkSent { .. }
             | Action::TaskBack { .. }
             | Action::WorkBack { .. } => Some(Feature::Workers),
-            Action::ActStarted { .. } | Action::ActEnded { .. } | Action::ActKept { .. } => Some(Feature::GhostCursor),
             Action::ReviewSubmit | Action::ReviewDiscard => Some(Feature::PrPost),
             Action::SessionSendDraft { .. } | Action::SessionSendDecide { .. } => Some(Feature::SessionSend),
             Action::RemoteAnswer { .. }
@@ -5490,6 +5489,9 @@ impl Action {
             | Action::AgentMenuMove { .. }
             | Action::AgentMenuChoose { .. }
             | Action::AgentMenuClose
+            | Action::ActStarted { .. }
+            | Action::ActEnded { .. }
+            | Action::ActKept { .. }
             | Action::AppUsed { .. }
             | Action::AppPictured { .. }
             | Action::PageUsed { .. }
@@ -7717,7 +7719,7 @@ pub struct Model {
     /// starts here once it has.
     #[serde(skip)]
     pub runs_here: Vec<TaskId>,
-    /// Each pane's last act, replayed by the ghost cursor (`ghost_cursor`).
+    /// Each pane's last act, replayed by the ghost cursor.
     #[serde(skip)]
     pub acts: std::collections::BTreeMap<PaneId, crate::act::Act>,
     /// Each open pane's tasks whose cursor has been there: it says hello once.

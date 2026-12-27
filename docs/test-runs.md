@@ -149,7 +149,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   `counts.shimmer_frames` for a working line's sweep (`ui::shimmer`): none at rest;
   `counts.space_pulse_frames` for a working space's mark breathing on the top row (none while none
   works); `counts.breath_frames` for a waiting task's dot breathing (a background task runs, its turn over;
-  not the page's: none once none waits); `counts.ghost_frames` for the ghost cursor's glides (`ghost.rs`, `ghost_cursor`: none at
+  not the page's: none once none waits); `counts.ghost_frames` for the ghost cursor's glides (`ghost.rs`: none at
   rest). The state's `act_rects` (null outside a test run) gives each pane's ghost cursor drawn:
   its tip (`cursor`), its act's `target` (null: the header, or a use of the whole page), where it is bound (`to`: `target`, `header`, `corner`),
   its `mark` (`whole`: the page's outline), how much of that shows (`lit`), whether its `trail` shows, the last act's still going (`left`), whether another
