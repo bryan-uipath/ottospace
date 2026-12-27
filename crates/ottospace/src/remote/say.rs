@@ -78,6 +78,8 @@ struct Kept {
     /// (titles, conversation rows) is no longer this device's to hear from.
     key: String,
     says: u32,
+    /// What it looked up: in its context as its says are.
+    looks: u32,
     asked: Instant,
     /// Run with no settings files (`BARE_FAILED`).
     bare: bool,
@@ -108,13 +110,13 @@ impl Kept {
         });
         let router = router.map_err(|why| format!("the router did not start: {why}"))?;
         let (key, asked, bare) = (key.into(), Instant::now(), !BARE_FAILED.load(SeqCst));
-        Ok(Kept { router, unwanted, key, says: 0, asked, bare, _folder: folder })
+        Ok(Kept { router, unwanted, key, says: 0, looks: 0, asked, bare, _folder: folder })
     }
 
     /// Still the router for `key`: alive, not full, not idle too long.
     fn fits(&self, key: &str) -> bool {
-        let wanted = self.unwanted == UNWANTED.load(SeqCst);
-        self.router.alive() && wanted && self.key == key && self.says < KEPT_SAYS && self.asked.elapsed() < KEPT_IDLE
+        let wanted = self.unwanted == UNWANTED.load(SeqCst) && self.key == key;
+        self.router.alive() && wanted && self.says + self.looks < KEPT_SAYS && self.asked.elapsed() < KEPT_IDLE
     }
 
     /// Its answer to `input`, by `gives_up`. `look` answers what it looks up on the way.
@@ -131,7 +133,8 @@ impl Kept {
                 std::sync::mpsc::RecvTimeoutError::Disconnected => "the router ended",
             })?;
             if let Some(lookups::Heard::Look(call)) = lookups::heard(&line) {
-                let said = look(call.want, gives_up);
+                self.looks += 1;
+                let said = look(call.want);
                 self.router.asks.send(lookups::told(&call, &said)).map_err(|_| "the router ended")?;
             }
             if let Some(answer) = ottospace_agents::say::answered(&line) {
@@ -142,8 +145,8 @@ impl Kept {
     }
 }
 
-/// Answers one look-up of a kept router's by its deadline (`Want` none: refused).
-type LookUp<'a> = &'a mut dyn FnMut(Option<Want>, Instant) -> Result<String, String>;
+/// Answers one look-up of a kept router's (`Want` none: refused).
+type LookUp<'a> = &'a mut dyn FnMut(Option<Want>) -> Result<String, String>;
 
 /// How often an ask under way is looked at for a look-up.
 const LOOKED: Duration = Duration::from_millis(20);
@@ -342,39 +345,47 @@ impl Workspace {
                 let mut looks = Looks::default();
                 let until = started + crate::dictate_card::TIMEOUT;
                 // The kept router; busy with a say, or failed but for time, one started for this ask.
-                let (answer, how, earlier) =
-                    match route_kept(&input, &warm, &by, until, false, &mut |want, gives_up| {
-                        look_up(&mut looks, started, &asks, want, gives_up)
-                    }) {
-                        Ok((answer, earlier)) => (Ok(answer), "kept", earlier),
-                        // Its whole time gone: no time for another.
-                        Err(why) if timed_out(&why) => (Err(why), "kept", 0),
-                        Err(_) => {
-                            // The one that answers saw none of them.
-                            looks = Looks::default();
-                            (route_ask(&input, by), "one_shot", 0)
-                        }
-                    };
+                let (answer, how, earlier) = match route_kept(&input, &warm, &by, until, false, &mut |want| {
+                    look_up(&mut looks, started, &asks, want, until)
+                }) {
+                    Ok((answer, earlier)) => (Ok(answer), "kept", earlier),
+                    // Its whole time gone: no time for another.
+                    Err(why) if timed_out(&why) => (Err(why), "kept", 0),
+                    Err(_) => {
+                        // The one that answers saw none of them.
+                        looks = Looks::default();
+                        (route_ask(&input, by), "one_shot", 0)
+                    }
+                };
                 let ms = started.elapsed().as_millis() as u64;
                 let log = json!({ "ms": ms, "router": how, "ok": answer.is_ok(), "looks": looks.list.len() });
                 crate::event_log::event("ask_routed", log);
                 (answer, ottospace_core::dispatch::Given { text: input, earlier, looks })
             });
-            // Until the router is done: its end of the channel goes with it.
-            loop {
-                match asked.try_recv() {
-                    Ok((want, reply)) => {
-                        let fence = crate::collect::new_word().unwrap_or_default();
-                        let clean = |text: &str| crate::pass::hide(text).into_owned();
-                        let said = this.read_with(cx, |this, _| this.model.look_up(want, &fence, &clean));
-                        let Ok(said) = said else { break };
-                        let _ = reply.send(said);
+            // Beside it, so an answer waits for no timer; ends as the router's end of the channel goes.
+            let looks = cx.spawn({
+                let this = this.clone();
+                async move |cx| {
+                    loop {
+                        match asked.try_recv() {
+                            Ok((want, reply)) => {
+                                let fence = crate::collect::new_word().unwrap_or_default();
+                                let said = this.read_with(cx, |this, _| {
+                                    let token =
+                                        this.remote.running.as_ref().map_or("", |running| running.token.as_str());
+                                    this.model.look_up(want, &fence, &|text| super::hidden(text, token))
+                                });
+                                let Ok(said) = said else { break };
+                                let _ = reply.send(said);
+                            }
+                            Err(TryRecvError::Empty) => cx.background_executor().timer(LOOKED).await,
+                            Err(TryRecvError::Disconnected) => break,
+                        }
                     }
-                    Err(TryRecvError::Empty) => cx.background_executor().timer(LOOKED).await,
-                    Err(TryRecvError::Disconnected) => break,
                 }
-            }
+            });
             let (answer, given) = routed.await;
+            drop(looks);
             let _ = this.update_in(cx, |this, window, cx| {
                 this.dispatch(Action::AskBarRouted { id, answer, given }, Origin::System, window, cx);
                 cx.notify();
@@ -438,7 +449,7 @@ impl Workspace {
                     let kept = (!tools).then(|| {
                         let until = until.ok_or("no time left for the kept router")?;
                         // Started with no look-up: none is given.
-                        route_kept(&input, &warm, &by, until, true, &mut |_, _| Err(lookups::REFUSED.into()))
+                        route_kept(&input, &warm, &by, until, true, &mut |_| Err(lookups::REFUSED.into()))
                     });
                     match kept {
                         Some(Ok((answer, _))) => Ok((answer, None)),

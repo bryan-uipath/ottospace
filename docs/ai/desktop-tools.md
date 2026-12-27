@@ -242,7 +242,7 @@ come first.
    Each ask's time, router and count of look-ups go to the event log (`ask_routed`), never its words.
 
    **Its two look-ups.** Ask's kept router, and it alone (never a device's, nor a router started for one
-   ask), may look up `tasks` (every task, open first) and `brief` (what one was asked, its last summary,
+   ask), may look up `tasks` (every task, open first, the snoozed too) and `brief` (what one was asked, its last summary,
    its handoff) when what it was given is not enough; its prompt says so (`lookups::TOLD`). They are a tool
    server of the app's own (`ottospace-agents/src/lookups.rs`), not a filtered copy of an agent's: MCP over
    the pipes the app already holds to the CLI (an `sdk` server in `--mcp-config`, `mcp_message` control
@@ -251,10 +251,12 @@ come first.
    these two allowed (`--tools ""`, `--strict-mcp-config`, `--allowedTools`), and the server answers any
    other tool, argument, method or server with a refusal. The answer is the core's (`Model::look_up`), which
    changes nothing: quoted behind a made-up fence and labelled as data, passes and credentials hidden, 8,000
-   bytes at most, saying what it left out. Never given: a pane, a capture, a call's members, what a call's
+   bytes of it at most, saying what it left out. Never given: a pane, a capture, a call's members, what a call's
    agents came to while they work apart, or what a quick note's agent wrote (it may name a meeting). Eight
    an ask at most, inside the ask's own 30 s. A router that failed after looking something up is
    replaced by a one-shot that saw none of it: its block shows none.
+
+   A look-up counts as a say towards the router's end (its context grows with both).
 
    Each is a line of the block, in its order, with its time, and opens to exactly what it was told: `Listed
    the tasks`, `Read the brief of <title>`, or `Asked for something it was not given`. A tool the CLI itself

@@ -11340,6 +11340,7 @@ fn code(sent: &Envelope) -> String {
         ("page", "crate::model::web::Page"),
         // An app's `applets::App`, a struct whose name a pane's kind also has.
         ("listed", "crate::applets"),
+        ("looks", "crate::dispatch"),
         ("app", "crate::applets"),
         ("about", "crate::applets"),
         ("start", "crate::applets::Start"),

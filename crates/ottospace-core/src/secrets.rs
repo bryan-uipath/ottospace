@@ -99,6 +99,10 @@ pub(crate) fn named(word: &str) -> bool {
 
 /// One word with its secret part hidden. `before`: the words before it on the line.
 fn hide_word(word: &str, before: &[&str]) -> String {
+    // A run of spaces: nothing to look back for, once each.
+    if word.is_empty() {
+        return String::new();
+    }
     let bare = word.trim_matches(|c| c == '\'' || c == '"');
     // `Bearer  x`: two spaces make an empty word between.
     let previous = before.iter().rev().find(|word| !word.is_empty());

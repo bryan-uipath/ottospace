@@ -370,8 +370,7 @@ impl Model {
     /// A filed task as its line opens to it: its title then, and where it works.
     fn filed_facts(&self, ask: &Asked, task: &crate::tasks::Task) -> Vec<(&'static str, String)> {
         let Did::Filed { title } = &ask.did else { return Vec::new() };
-        let repo = task.repo.as_deref().and_then(|path| self.repo_name(path)).or_else(|| task.alias.clone());
-        let mut place = repo.unwrap_or_else(|| "no repository".into());
+        let mut place = self.lookup_repo(task).unwrap_or_else(|| "no repository".into());
         if task.fresh.is_some() || task.made.is_some() {
             place.push_str(", in a new worktree");
         }

@@ -97,12 +97,8 @@ pub struct Look {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Looks {
     pub list: Vec<Look>,
-    #[serde(default, skip_serializing_if = "is_none")]
-    pub over: u32,
-}
-
-fn is_none(n: &u32) -> bool {
-    *n == 0
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub over: usize,
 }
 
 impl Looks {
@@ -113,7 +109,7 @@ impl Looks {
     /// Why no more is looked up, once `LOOKS_MOST` were.
     pub fn full(&mut self) -> Option<String> {
         let full = self.list.len() >= LOOKS_MOST;
-        self.over += u32::from(full);
+        self.over += usize::from(full);
         full.then(|| format!("no more look-ups for this request: {LOOKS_MOST} at most. Answer from what you have"))
     }
 

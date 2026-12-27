@@ -84,7 +84,8 @@ pub fn told(call: &Call, said: &Result<String, String>) -> String {
         Ok(said) => (said, false),
         Err(why) => (why, true),
     };
-    answer(&call.request, &call.id, "result", text(said, failed))
+    let result = json!({ "content": [{ "type": "text", "text": said }], "isError": failed });
+    answer(&call.request, &call.id, "result", result)
 }
 
 /// The look-up a `tools/call` names, its arguments exactly its own.
@@ -122,10 +123,6 @@ fn tools() -> Value {
             "annotations": read,
         },
     ])
-}
-
-fn text(said: &str, failed: bool) -> Value {
-    json!({ "content": [{ "type": "text", "text": said }], "isError": failed })
 }
 
 /// A JSON-RPC answer (`part`: `result` or `error`) in the control line that carries it. A notification

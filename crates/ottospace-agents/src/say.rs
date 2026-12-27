@@ -37,16 +37,17 @@ const KEPT: &str = " Each message is one request: earlier ones are context, neve
 /// a login or provider set in the user's settings), a line of JSON in for each
 /// say and lines of JSON out, so one process answers many. `None`: `model` is no model name.
 pub fn kept(model: &str, as_bare: bool) -> Option<crate::Argv> {
-    let system = format!("{SYSTEM}{KEPT}");
+    kept_told(model, as_bare, "")
+}
+
+fn kept_told(model: &str, as_bare: bool, more: &str) -> Option<crate::Argv> {
+    let system = format!("{SYSTEM}{KEPT}{more}");
     lined(if as_bare { crate::translate::bare(model, &system)? } else { crate::translate::no_tools(model, &system)? })
 }
 
 /// `kept`, for Ask alone: with the dispatcher's two look-ups (`lookups`), and no other tool.
 pub fn asked(model: &str, as_bare: bool) -> Option<crate::Argv> {
-    let mut argv = kept(model, as_bare)?;
-    let system = argv.args.iter().position(|arg| arg == "--system-prompt")? + 1;
-    argv.args[system].push_str(crate::lookups::TOLD);
-    Some(crate::lookups::allow(argv))
+    kept_told(model, as_bare, crate::lookups::TOLD).map(crate::lookups::allow)
 }
 
 /// `argv` (a `translate` one) kept between turns: a line of JSON in for each, lines of JSON out.
