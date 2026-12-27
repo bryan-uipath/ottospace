@@ -410,6 +410,13 @@ body.ask #slip { display: flex; justify-content: center; }
 .slip.here { border-color: color-mix(in srgb, var(--brand-hi) 55%, var(--border-2)); }
 .slip.here.wait { border-color: color-mix(in srgb, var(--warn) 70%, transparent); }
 .slip-head { display: flex; align-items: center; gap: 10px; padding: 12px 12px 0 16px; min-height: 40px; }
+/* What the card did: ✓ in a round seal, × not done. */
+.seal { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; margin-right: 6px; vertical-align: -3px;
+  font: 700 10px/1 var(--mono); color: var(--surface); background: var(--ok); }
+.seal.no { background: var(--subtle); }
+.seal.in { animation: seal .5s cubic-bezier(.2,1.4,.4,1); }
+@keyframes seal { 0% { transform: scale(.3); box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 90%, transparent); } 60% { box-shadow: 0 0 0 9px transparent; } 100% { transform: scale(1); box-shadow: 0 0 0 9px transparent; } }
+body.still .seal.in { animation: none; }
 .slip-head .seal { width: 20px; height: 20px; margin: 0; font-size: 12px; flex: none; }
 .slip-what { min-width: 0; font: 500 14px/20px var(--sans); color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slip-side { flex: none; display: inline-flex; align-items: center; gap: 8px; font: 11px var(--mono); color: var(--muted); }
