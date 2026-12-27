@@ -134,12 +134,13 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
         exact(&mut l, ask.answer.as_ref(), bare, Vec::new());
         l
     };
-    let whose = if ask.own { "your words, unchanged" } else { "you pressed Send" };
+    let whose = if ask.own { "your words, unchanged" } else { "you said yes" };
     match &ask.did {
         Did::Held { text, todo } => {
-            lines.push(its(text, LineLook::Why));
+            // The user's own words back: why it asks, not a line that calls them its own.
+            lines.push(if text.trim() == ask.words.trim() { why() } else { its(text, LineLook::Why) });
             if card {
-                lines.push(Line { time: String::new(), ..line("editor", clean(todo), "once you press Send", 0) });
+                lines.push(Line { time: String::new(), ..line("editor", clean(todo), "once you say yes", 0) });
             }
         }
         Did::Dropped { text } => {
@@ -163,7 +164,8 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
         }
         Did::Doing { said } | Did::Done { said } => {
             lines.push(why());
-            lines.push(line("editor", clean(said), whose, ask.done));
+            // Nobody was sent the words: only a yes is worth saying.
+            lines.push(line("editor", clean(said), if ask.own { "" } else { whose }, ask.done));
         }
         Did::Said { text, .. } => {
             let mut l = line("robot", clean(text), "", ask.took);

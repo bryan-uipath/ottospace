@@ -1802,6 +1802,8 @@ mod tests {
         let filed = r#"{"do":"new_task","title":"Fix the flaky test","text":"fix the flaky test","repo":"web"}"#;
         assert_eq!(routed(&mut m, 1, filed), []);
         assert_eq!(slip(&m).step, "held");
+        // Their own words: never called the dispatcher's.
+        assert_eq!(slip(&m).lines[1].text, "It gave no reason.");
     }
 
     #[test]
@@ -2470,7 +2472,7 @@ mod tests {
         assert_eq!((slip.step, slip.status.as_str(), slip.held), ("done", "Sent to Rebase it", false));
         assert_eq!(steps(&m), ["Heard", "Sent", "claude has it"]);
         assert_eq!(lines(&m), ["“tell the rebase to h”", "“hurry up”", "Sent to claude"]);
-        assert_eq!(slip.lines[2].quiet, "you pressed Send");
+        assert_eq!(slip.lines[2].quiet, "you said yes");
         // A local match: done here, no dispatcher.
         submit(&mut m, "tile slack and zoom");
         let slip = m.ask_slip().unwrap();
