@@ -35,7 +35,8 @@ jobs:
   macos:
     # Apple Silicon. The build links macOS frameworks (ScreenCaptureKit, AppKit) and runs Swift.
     runs-on: macos-26
-    # A full run takes about 100: setup 20 (more with no cache), e2e 75 (628 tests), app windows 5.
+    # A full run takes about 110: setup 20 to 23, e2e 73 to 83 (685 tests), app windows 6. A VM loses
+    # its GPU at about 2 h (reliability.yml): once e2e nears 95, split it, do not raise the limit.
     timeout-minutes: 135
     permissions:
       contents: read
@@ -101,8 +102,8 @@ jobs:
       - name: E2E
         id: e2e
         continue-on-error: true
-        # Should nextest's own limit (80) fail: the report, the app windows and the verdict still run.
-        timeout-minutes: 85
+        # Should nextest's own limit (95) fail: the report, the app windows and the verdict still run.
+        timeout-minutes: 100
         env:
           OTTOSPACE_E2E_OUT: ${{ runner.temp }}/e2e
           SUBSET: ${{ inputs.subset }}
