@@ -185,7 +185,7 @@ Key Counts forgets it.
 | Set an agent's effort | `@claude-opus-5-6@high` in the line, or the effort picker beside the agent's; in a conversation, the chip beside the model's. The worker's: `default_effort` |
 | Set an agent's permission mode | Claude Code's `manual`, `accept edits`, `plan` or `auto`: the mode picker in the new-task box, or the mode chip in a conversation (at once, also mid-turn) |
 | Start a task in a new worktree | ⌘N in a repository's workspace, type a line, ↵ (`New branch` is the default; ⌥⌘N for the checkout you are in, which joins your workspace, its tabs kept): the task opens in a new workspace, git makes a branch with a two-word name (`brisk-otter`) and its agent starts there. A name a branch has already: the next pair |
-| Start a task on a branch that has a checkout | ⌘N, click where (the repository's name), `Existing branch`, the branch; its top row changes the repository |
+| Start a task on a branch that is there | ⌘N, click where (the repository's name), `Existing branch`, the branch: in its checkout, or a worktree made for it; its top row changes the repository |
 | Add a task for later | ⌘N, type a line, ⌘⇧↵. It keeps the worktree choice for when you start it |
 | Show the agent a picture | Copy it (⌘⌃⇧4 for a screenshot), then ⌘V in the new-task box or the conversation's box: a chip; ↵ sends it with the message |
 | Say more than a title | ⌘N, the title, then ⇧↵ or ⌥↵ and more lines: its agent is asked them after the title |
@@ -228,6 +228,7 @@ Key Counts forgets it.
 | Start a project | Projects ▸ + ▸ New project (or ⌘P, New Project): its name, ↵, and its note opens to write in. New area is beside it |
 | Give a project an icon, a priority, a due date or links | At the top of its `README.md`, between `---` lines: `icon: 🛰️`, `priority: 1`, `due: 2027-01-15`, `links:` with `- ~/code/app` under it. Links are rows under the project: click to open |
 | Jot down an idea | ⌘I (⌘⇧I below, ⌘⌃I in a new workspace), type: a page beside you, saved in your notes as you type; ⌘W closes it. Find it under Projects ▸ Ideas |
+| Make an idea a project | Right click it under Ideas, Promote to project…: its page is the project's note, and the new-task box asks how to start |
 | Go through what waits on me | ⌘J: each task whose agent asks first, answered in its conversation (a question: 1–9 pick, ↵ send; a message, a setting or a move: its buttons at the foot), then the rest of Needs you |
 | Set this week's focus | Tasks ▸ This Week's Focus…: tick up to four projects, ↵; what is in them comes first in Needs you and for ⌘J |
 

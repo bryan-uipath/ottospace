@@ -1564,6 +1564,9 @@ struct Workspace {
     told_day: u64,
     /// Done's removals of a task's own worktree, off the main thread.
     removals: (Sender<worktree::Removed>, Receiver<worktree::Removed>),
+    /// A repository's branches, read off the main thread for where's list (`Effect::ReadBranches`).
+    branches:
+        (Sender<(String, Vec<ottospace_core::repos::Branch>)>, Receiver<(String, Vec<ottospace_core::repos::Branch>)>),
     /// The user's locks and unlocks of a worktree, off the main thread: why one failed.
     locks: (Sender<Result<(), String>>, Receiver<Result<(), String>>),
     /// What the user's last step did, said for a few seconds as information (`Effect::Told`).
@@ -2527,6 +2530,7 @@ impl Workspace {
             tags_repo: None,
             worktrees: std::sync::mpsc::channel(),
             removals: std::sync::mpsc::channel(),
+            branches: std::sync::mpsc::channel(),
             locks: std::sync::mpsc::channel(),
             told_day: 0,
             told: None,
@@ -3369,6 +3373,8 @@ impl Workspace {
                 Effect::ProjectMake { area, name, title } => self.make_project(*area, name, title, window, cx),
                 Effect::NoteArchive { path } => self.note_archive(path, window, cx),
                 Effect::NoteBack { from, to } => self.note_back(from, to),
+                Effect::IdeaPromote { path, name } => self.idea_promote(path, name, window, cx),
+                Effect::IdeaBack { note, idea } => self.idea_back(note, idea, window, cx),
                 Effect::NoteTrash { path } => self.note_trash(path),
                 // A test run's made-up file is removed, never put in the user's Trash. Then read again.
                 Effect::TrashRoutine { file } => {
@@ -3465,13 +3471,14 @@ impl Workspace {
                     Some(_) => self.link_opens += 1,
                     None => drop(ottospace_mac::meeting::open_url(url)),
                 },
-                Effect::AddWorktree { repo, branch, path, root, fresh, restore, from } => {
+                Effect::ReadBranches { repo } => worktree::start_branches(repo.clone(), self.branches.0.clone()),
+                Effect::AddWorktree { repo, branch, path, root, fresh, there, restore, from } => {
                     let done = self.worktrees.0.clone();
                     // Only in the folder the settings name now, whatever the core was told.
                     let root = Some(root.clone()).filter(|root| config::worktrees_dir().as_ref() == Some(root));
                     let warm = self.model.features.on(Feature::WarmTarget);
                     let (repo, branch, path, from) = (repo.clone(), branch.clone(), path.clone(), from.clone());
-                    worktree::start(repo, branch, path, root, *fresh, *restore, from, warm, done);
+                    worktree::start(repo, branch, path, root, *fresh, *there, *restore, from, warm, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
                 Effect::StopStray { group, started } => self.strays.stop(*group, *started),
@@ -9393,6 +9400,11 @@ impl Workspace {
         for said in locked {
             self.error = said.err().or(self.error.take());
             self.dispatch(Action::SetRepos { repos: repos::scan() }, Origin::System, window, cx);
+            cx.notify();
+        }
+        let read: Vec<_> = self.branches.1.try_iter().collect();
+        for (repo, branches) in read {
+            self.dispatch(Action::SetBranches { repo, branches }, Origin::System, window, cx);
             cx.notify();
         }
         let removed: Vec<worktree::Removed> = self.removals.1.try_iter().collect();
