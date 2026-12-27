@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use ottospace_mac::mic::Mic;
 use ottospace_mac::speech;
+use serde_json::json;
 
 use crate::ear::{Ear, Recogniser};
 use crate::{listen_live, listen_meter};
@@ -121,6 +122,11 @@ pub(crate) enum Fed {
     To(Arc<Recogniser>),
 }
 
+/// Dictation's mic in the event log: opened, heard again after its input changed, lost or not opened. Never a word.
+fn mic_event(fields: serde_json::Value) {
+    crate::event_log::event("dictate_mic", fields);
+}
+
 impl LiveMic {
     /// Opens the mic for dictation `id`, or says why not, and starts its recogniser (`hear`). The
     /// model missing: the system is asked to download it, and this start fails saying so. `stop`
@@ -136,6 +142,7 @@ impl LiveMic {
             return Err(STOPPED.into());
         }
         let stopped = stop.clone();
+        let asked = std::time::Instant::now();
         let mic = Mic::open(
             move |samples, _| {
                 if stopped.load(Ordering::Relaxed) {
@@ -155,14 +162,21 @@ impl LiveMic {
                     ottospace_mac::wake::post();
                 }
             },
+            |rate| mic_event(json!({ "step": "again", "rate": rate as u64 })),
             move || {
+                mic_event(json!({ "step": "lost" }));
                 if let Ok(mut taken) = gone.lock() {
                     taken.failed = Some("the microphone changed: dictate again".into());
                 }
                 ottospace_mac::wake::post();
             },
         )
-        .map_err(|why| why.to_string())?;
+        .map_err(|why| {
+            mic_event(json!({ "step": "failed", "why": format!("{why:?}") }));
+            why.to_string()
+        })?;
+        let ms = asked.elapsed().as_millis() as u64;
+        mic_event(json!({ "step": "open", "rate": mic.rate as u64, "ms": ms }));
         // After the mic: it hears while the model is checked.
         model_in(&stop, ear)?;
         let into = taken.clone();
