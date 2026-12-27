@@ -36927,8 +36927,7 @@ fn a_projects_front_matter_is_set_from_its_rows_menu() {
     row("priority", json!(1));
     choose(2);
     // What cannot be read stays to fix.
-    otto.user_key("s o o n enter");
-    assert_eq!(otto.drawn()["state"]["mark_input"]["type"], "project");
+    assert_eq!(otto.user_key("s o o n enter")["state"]["mark_input"]["type"], "project");
     otto.user_key("cmd-a 2 0 2 7 - 0 1 - 1 5 enter");
     says("priority: 1\ndue: 2027-01-15\n");
     row("due", json!(20_833));
