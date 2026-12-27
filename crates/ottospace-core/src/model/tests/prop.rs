@@ -3586,9 +3586,8 @@ const MAKERS: &[Make] = &[
                 let of = |line: Line| if let Line::Folder { path, .. } = line { Some(path) } else { None };
                 let folders: Vec<String> = g.m.rail_lines().into_iter().filter_map(of).collect();
                 let path = g.one_of(&folders, |g| g.rng.pick(&["src/a.rs", "src", "", "x"]).to_string());
-                let at = g.rng.below(40) as u32;
                 Act::Review(match g.rng.below(10) {
-                    8 => Step::Function { of: g.rng.coin().then(|| (g.rng.pick(&["go", "", "a\n"]).into(), at)) },
+                    8 => Step::Callers { on: g.rng.coin() },
                     9 => Step::Links { show: g.rng.pick(&[Links::Both, Links::Callers, Links::Uses]) },
                     0 => Step::City { on: g.rng.coin() },
                     1 => Step::Tree { on: g.rng.coin() },

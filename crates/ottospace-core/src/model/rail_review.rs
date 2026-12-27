@@ -41,9 +41,8 @@ pub enum Step {
     Show { path: String },
     /// That pick kept as the workspace changes, or no longer.
     Keep { on: bool },
-    /// A function of the open diff, by name and the line it starts on (from 0): its callers and what it uses
-    /// (`rail_uses`). Again, or none: no longer.
-    Function { of: Option<(String, u32)> },
+    /// Who calls the function the caret is in and what it uses, listed in the files' place (`rail_uses`).
+    Callers { on: bool },
     /// Its callers, what it uses, or both.
     Links { show: super::rail_uses::Show },
 }
@@ -106,6 +105,8 @@ pub(super) struct Reading {
     pub(super) places: super::rail_places::Places,
     pub(super) function: Option<super::rail_uses::Picked>,
     pub(super) links: super::rail_uses::Show,
+    /// They are listed.
+    pub(super) listed: bool,
 }
 
 impl Default for Reading {
@@ -122,6 +123,7 @@ impl Default for Reading {
             places: Default::default(),
             function: None,
             links: Default::default(),
+            listed: false,
         }
     }
 }
@@ -400,6 +402,7 @@ impl Model {
         if self.rail_open().is_none() {
             self.rail_write_end(effects);
         }
+        self.settle_rail_function();
         if self.side_rail.reading.city || self.side_rail_code_frame().is_none() || self.rail_open().is_some() {
             return;
         }
@@ -452,7 +455,7 @@ impl Model {
         let Some(root) = self.rail_page().and_then(|_| self.empty_folder(At::Rail)).map(String::from) else { return };
         match step {
             Step::Places { .. } | Step::Show { .. } | Step::Keep { .. } => {}
-            Step::Function { of } => self.rail_pick(of),
+            Step::Callers { on } => self.rail_callers(on),
             Step::Links { show } => self.side_rail.reading.links = show,
             Step::City { on } | Step::Tree { on } => {
                 let reading = &mut self.side_rail.reading;
@@ -572,16 +575,31 @@ mod tests {
         m.update(Action::SideRail(Act::Read { of, read }).sent_by(Origin::System))
     }
 
-    /// A function picked in the open diff has its arcs, over the whole city too, until another file is opened.
+    /// The function the open diff's caret is in has its arcs, over the whole city too, until it is in another.
     #[test]
-    fn a_function_picked_shows_who_calls_it_and_what_it_uses() {
+    fn the_carets_function_shows_who_calls_it_and_what_it_uses() {
         use crate::model::rail_uses::{End, Links, Of, Show};
         let mut m = reading();
-        let pick = |m: &mut Model, name: &str| step(m, Step::Function { of: Some((name.into(), 4)) });
-        pick(&mut m, "go");
-        assert!(m.rail_function().is_none(), "no diff open");
-        open(&mut m, "z.md");
-        pick(&mut m, "go");
+        // Rows 30 to 50 of its diff are `go`, from line 4 of its file; its type's method `run` is in rows 60 to 70.
+        let read_there = |m: &mut Model| {
+            open(m, "z.md");
+            let of = m.rail_reads().unwrap();
+            read(m, of.clone(), diff(90));
+            let text = vec!["a line"; 90].join("\n").into();
+            let text = Action::ViewerText { pane: RAIL, path: of.path.clone(), file: of.path, text, stamp: None };
+            m.update(text.sent_by(Origin::System));
+            let mut outline = crate::outline::Outline::default();
+            outline.push("fn", "go".into(), [4, 9], None);
+            let of = Some(outline.push("impl", "Rail".into(), [20, 40], None));
+            outline.push("fn", "run".into(), [22, 30], of);
+            let rows: Vec<u32> = (0..50).map(|line| if line < 10 { 26 + line } else { 38 + line }).collect();
+            let outline = outline.on_rows(&rows, |[from, to]| ([from, to.max(from + 15)], [0; 2]));
+            let of = std::sync::Arc::new([outline, Default::default()]);
+            m.update(Action::ViewerOutline { pane: RAIL, of }.sent_by(Origin::System));
+        };
+        assert!(m.rail_function().is_none() && m.rail_diff().is_none());
+        read_there(&mut m);
+        assert_eq!(m.rail_diff().unwrap().1.on, Some(40));
         let (of, change) = m.rail_links_asked().unwrap();
         assert_eq!((of.path.as_str(), of.name.as_str(), of.line), ("z.md", "go", 4));
         let end = |path: &str| End { path: path.into(), name: None, line: 0, times: 1, sure: true, test: false };
@@ -621,11 +639,26 @@ mod tests {
         let change = m.rail_change_id();
         linked(&mut m, of, change, None);
         assert_eq!((m.rail_links_asked(), m.rail_function().map(|p| p.missed), arcs(&m).len()), (None, Some(true), 0));
-        // The same again: no longer. Another file: gone too.
-        open(&mut m, "z.md");
-        assert!(m.rail_function().is_none());
-        pick(&mut m, "go");
-        pick(&mut m, "go");
+        // Its list closed over the whole city, the arcs go too.
+        step(&mut m, Step::Callers { on: true });
+        assert!(m.rail_callers_listed());
+        step(&mut m, Step::Callers { on: false });
+        assert!(!m.rail_callers_listed() && m.rail_function().is_none());
+        // The caret moved: between two, none; in a type's method, that.
+        read_there(&mut m);
+        step(&mut m, Step::Keys { on: true });
+        let mut at = |keys: &str| {
+            for key in keys.split(' ') {
+                m.update(Action::ViewerKey { key: key.into() }.sent_by(Origin::User));
+            }
+            m.rail_function().map(|p| (p.of.name.clone(), p.of.line))
+        };
+        assert_eq!(at("j"), Some(("go".into(), 4)));
+        assert_eq!(at("5 2 G"), None);
+        assert_eq!(at("6 3 G"), Some(("run".into(), 22)));
+        // Another file: none until its own are known.
+        listed(&mut m, vec![file("a.rs"), file("z.md")]);
+        open(&mut m, "a.rs");
         assert!(m.rail_function().is_none());
     }
 

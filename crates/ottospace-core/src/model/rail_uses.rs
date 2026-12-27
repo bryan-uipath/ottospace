@@ -1,5 +1,5 @@
-//! Who calls a function of the change and what it uses, on the side rail's display: in the files' place, and
-//! as arcs over the city. The shell finds them (`uses.rs`). Design: `docs/ai/side-rail/roads.html`.
+//! Who calls the function the open diff's caret is in and what it uses, on the side rail's display: as arcs over
+//! the city, and listed in the files' place. The shell finds them (`uses.rs`). Design: `docs/ai/side-rail/roads.html`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use super::Model;
 use super::city::At;
+use super::rail_review::RAIL;
+use crate::outline::Part;
+use crate::uses::{What, what};
 
 /// The most of each kept, and the longest name.
 const MOST: usize = 2000;
@@ -35,12 +38,6 @@ pub struct Of {
     pub line: u32,
     /// The type or module it is in, once found (empty: in none): another by its name is not it.
     pub owner: Option<String>,
-}
-
-impl Of {
-    fn is(&self, of: &Of) -> bool {
-        (&self.root, &self.path, &self.name, self.line) == (&of.root, &of.path, &of.name, of.line)
-    }
 }
 
 /// The other end of a call.
@@ -73,10 +70,12 @@ pub struct Links {
     pub uses: Vec<End>,
 }
 
-/// The function picked. `links`: none yet read; `missed`: it was not found.
+/// The function the caret is in. `links`: none yet read; `missed`: it was not found.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Picked {
     pub of: Of,
+    /// Where the diff says it starts: `of` takes the line it is found on.
+    line: u32,
     pub links: Option<Links>,
     pub missed: bool,
     /// The change they were read of (`Model::rail_change_id`).
@@ -133,7 +132,7 @@ fn arcs_of(of: &str, ends: &[End], uses: bool) -> Vec<Arc> {
 }
 
 impl Model {
-    /// The function picked there, while its checkout is on show.
+    /// The function the caret there is in, while its checkout is on show; over the whole city, the last one's.
     pub fn rail_function(&self) -> Option<&Picked> {
         self.rail_page()?;
         let root = self.empty_folder(At::Rail)?;
@@ -186,19 +185,43 @@ impl Model {
         lines
     }
 
-    /// The user picks function `name` on `line` of the open diff's file; again, or none: no longer.
-    pub(super) fn rail_pick(&mut self, function: Option<(String, u32)>) {
-        let open = self.rail_diff().map(|(path, _)| path.to_string());
-        let of = function.zip(open).zip(self.empty_folder(At::Rail)).and_then(|(((name, line), path), root)| {
-            let plain = !name.is_empty() && name.len() <= NAME && !name.contains(char::is_control);
-            plain.then(|| Of { root: root.to_string(), path, name, line, owner: None })
-        });
-        let was = self.side_rail.reading.function.take();
-        let of = of.filter(|of| was.is_none_or(|was| !was.of.is(of)));
-        self.side_rail.reading.function = of.map(|of| Picked { of, links: None, missed: false, change: 0 });
+    /// They are listed, in the files' place; still with the caret between two functions.
+    pub fn rail_callers_listed(&self) -> bool {
+        self.side_rail.reading.listed && (self.rail_function().is_some() || self.rail_diff().is_some())
     }
 
-    /// The shell found them, of change `change`; none: no such function there. Another picked meanwhile: not taken.
+    /// The list, open or closed; closed over the whole city, its arcs go too: no caret is there to change them.
+    pub(super) fn rail_callers(&mut self, on: bool) {
+        let whole = self.rail_diff().is_none();
+        let reading = &mut self.side_rail.reading;
+        reading.listed = on;
+        if !on && whole {
+            reading.function = None;
+        }
+    }
+
+    /// After every step: the innermost function the open diff's caret is in, else the first line on show.
+    pub(super) fn settle_rail_function(&mut self) {
+        let Some((path, _)) = self.rail_diff() else { return };
+        // Its outline is not here yet: read again, it keeps the one it had.
+        let Some((outline, on)) = self.crumb_parts(RAIL) else { return };
+        let is_function = |part: &&Part| what(part.kind) == Some(What::Function) && part.name.len() <= NAME;
+        let here = on.iter().rev().filter_map(|at| outline.get(*at)).find(is_function);
+        let was = self.side_rail.reading.function.as_ref();
+        let same = |part: &Part| was.is_some_and(|was| (&was.of.name, was.line) == (&part.name, part.line));
+        if here.map_or(was.is_none(), same) {
+            return;
+        }
+        let Some(root) = self.empty_folder(At::Rail) else { return };
+        let picked = here.map(|part| {
+            let (path, name) = (path.to_string(), part.name.clone());
+            let of = Of { root: root.to_string(), path, name, line: part.line, owner: None };
+            Picked { of, line: part.line, links: None, missed: false, change: 0 }
+        });
+        self.side_rail.reading.function = picked;
+    }
+
+    /// The shell found them, of change `change`; none: no such function there. The caret in another meanwhile: not taken.
     /// The change moved since: shown, and asked again.
     pub(super) fn rail_linked(&mut self, of: &Of, change: u64, links: Option<Links>) {
         if self.rail_links_asked().is_none_or(|(asked, _)| asked != *of) {

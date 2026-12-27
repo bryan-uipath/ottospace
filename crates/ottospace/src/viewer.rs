@@ -1346,6 +1346,11 @@ impl Workspace {
         text
     }
 
+    /// What its rows are in, once read (`sync_viewers` tells the other views').
+    pub(crate) fn rail_outline(&self) -> Option<Action> {
+        Some(Action::ViewerOutline { pane: RAIL, of: self.viewers.get(&RAIL)?.outline() })
+    }
+
     /// Where the rail's diff is scrolled.
     pub(crate) fn rail_list(&self) -> UniformListScrollHandle {
         self.viewers.get(&RAIL).map(|view| view.lines.clone()).unwrap_or_default()

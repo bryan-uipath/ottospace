@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use ottospace_core::city_kinds::{self, FileKind};
 use ottospace_core::model::rail_uses::{End, Links, Of};
-use ottospace_core::uses::{Def, File, How, Index, Link, Parsed, Use, What};
+use ottospace_core::uses::{Def, File, How, Index, Link, Parsed, Use, What, what};
 use ottospace_core::viewer::{Lang, lang_of};
 use tree_sitter::Node;
 
@@ -26,14 +26,6 @@ pub(crate) fn reads(path: &str) -> bool {
     use Lang::*;
     lang_of(path)
         .is_some_and(|lang| matches!(lang, Rust | TypeScript | Tsx | JavaScript | Python | Java | CSharp | Ruby | Php))
-}
-
-pub(crate) fn what(kind: &str) -> Option<What> {
-    match kind {
-        "fn" | "function" | "method" | "constructor" => Some(What::Function),
-        "struct" | "enum" | "union" | "trait" | "class" | "interface" | "record" | "type" => Some(What::Type),
-        _ => None,
-    }
 }
 
 /// `path` is a test's.

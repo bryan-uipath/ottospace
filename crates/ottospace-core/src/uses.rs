@@ -10,6 +10,15 @@ pub enum What {
     Type,
 }
 
+/// What the part of a file an outline calls `kind` is to a call.
+pub fn what(kind: &str) -> Option<What> {
+    match kind {
+        "fn" | "function" | "method" | "constructor" => Some(What::Function),
+        "struct" | "enum" | "union" | "trait" | "class" | "interface" | "record" | "type" => Some(What::Type),
+        _ => None,
+    }
+}
+
 /// A function or type of a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Def {

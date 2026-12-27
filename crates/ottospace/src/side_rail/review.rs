@@ -225,8 +225,8 @@ impl Workspace {
         let rows = diff.rows.clone();
         let text = self.rail_viewer(&of.path, rows);
         self.dispatch(Action::SideRail(Act::Read { of, read }), Origin::System, window, cx);
-        if let Some(text) = text {
-            self.dispatch(text, Origin::System, window, cx);
+        for told in text.into_iter().chain(self.rail_outline()) {
+            self.dispatch(told, Origin::System, window, cx);
         }
         if let Some(next) = self.model.rail_next().map(String::from) {
             self.rail_ahead(next);
@@ -405,11 +405,14 @@ impl Workspace {
         let places = self.rail_places_view(theme::RAISED, cx);
         let links = if places.is_none() { self.rail_links_view(cx) } else { None };
         let counts = (places.is_none() && links.is_none()).then(|| self.rail_counts(&files));
-        let list = places.or(links).unwrap_or_else(|| self.rail_files(files.clone(), lines, cx));
+        let (list, links) = (places.or(links), self.model.rail_callers_listed());
+        let list = list.unwrap_or_else(|| self.rail_files(files.clone(), lines, cx));
         let list = div().flex_1().min_h_0().child(list);
         // The map's room stays open: a live layer shows through it.
         let below = div().flex_1().min_h_0().flex().flex_col().bg(rgb(theme::RAISED));
-        let below = below.child(self.rail_head(dir, page, cx)).children(counts).child(list);
+        // Listed, their own head says it.
+        let function = if links { None } else { self.rail_function_view(cx) };
+        let below = below.children(function).child(self.rail_head(dir, page, cx)).children(counts).child(list);
         let column = column.children(map.is_some().then(|| div().flex_none().h(px(MAP * share)))).child(below);
         let page = div().absolute().inset_0().flex();
         let page = if side == Side::Left { page.flex_row_reverse() } else { page };
@@ -609,7 +612,6 @@ impl Workspace {
             .child(cut_text(dir.to_string()).flex_1().text_xs().text_color(rgb(theme::MUTED)))
             .children(lines)
             .child(tick);
-        let functions = self.rail_functions_view(cx);
         let body = match (&view.read, self.side_rail.diff.rows.is_some()) {
             (Read::Diff { .. }, true) => {
                 let list = self.rail_list();
@@ -647,6 +649,6 @@ impl Workspace {
             (Read::TooLarge { .. }, _) => said("Too large to show here"),
             _ => said("git could not read its change"),
         };
-        pane.child(head).children(functions).child(body).into_any_element()
+        pane.child(head).child(body).into_any_element()
     }
 }
