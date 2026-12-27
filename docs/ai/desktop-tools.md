@@ -266,8 +266,9 @@ come first.
    max; 20 routers each way): an ask that looks nothing up, its router warmed 3 s before: 11 ms (10 to 19)
    without the two, 11 ms (10 to 30) with; a later one 4 ms (3 to 14), then 5 ms (3 to 51); the first of a cold
    router 72 ms (70 to 123), then 78 ms (73 to 96). The model is sent 938 bytes more (2,899 to 3,837).
-   The model's own time with the longer prompt, a real look-up, and what `why` adds are not measured: they
-   need the owner's signed-in CLI.
+   With the real model (`claude-haiku-5-5`, 2026-12-27, made-up tasks) an ask that looked something up took
+   3.12 s (1.92 to 4.72, 6 asks), a plain one 1.18 s (0.90 to 1.27, 6). What the 938 bytes and `why` add is
+   too small to see in three runs each.
 
    **Dismissed, it goes on in a task.** Closing the card while it asks (Esc in ottospace, the
    pill's ×, ⌘⌘ to say something else) never drops the ask: `Model::ask_bar_park` files a task of
@@ -315,6 +316,17 @@ come first.
    so no agent, device or client reads it there. The file goes when the task is dismissed, or 30 days
    after it was last written once its task's file is gone (at a start). Without it (gone, or another machine) the lines stay and say
    their text is not kept here. The dispatcher's standing instructions are not kept, and the line says so.
+
+   **On Codex.** A `dispatcher.md` with `runner: codex` answers Ask (`agents::asker`, `thread.rs`): one
+   `codex app-server` kept warm, a new ephemeral thread an ask, opened ahead, so no ask hears an earlier one.
+   Held three times: `isolatedDynamicTools` and no environment as the thread starts, refused unless its answer
+   says so; every request but the two look-ups refused here; an item of any other kind ends the ask. Checked
+   2026-12-27 with codex-cli 0.179.0-alpha.3 against a stand-in API, in a home whose config was full access
+   with an `AGENTS.md`, a skill, hooks, an MCP server and a `notify` program: none was read or run, and 15
+   calls the stand-in made up (shell, patch, files, web, MCP, agents) were refused. The mode is experimental.
+   Real asks over made-up tasks, once each, median (range): `claude-haiku-5-5` 6 of 6 plain in 1.18 s (0.90 to
+   1.27), 6 of 8 that need a look-up; `gpt-6-luna` at `low` 6 of 6 in 1.91 s (1.22 to 2.16), 5 of 8. The
+   misses looked nothing up and said they could not tell.
 
    **What is shown is what is sent.** `remote_say_check` writes a message's text, and a new task's title and
    text, as they are drawn (`transcript::clean`: no escape or control character, hidden and reordering

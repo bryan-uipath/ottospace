@@ -2,7 +2,7 @@
 //! `codex-gpt-6-astra`), or a saved agent. `read` is the one reading of a tag; `resolve` reads a
 //! saved agent's too.
 
-use crate::runner::{EffortArg, Instructions, Introduced, McpAttach, RunnerId, SessionId};
+use crate::runner::{Asked, EffortArg, Instructions, Introduced, McpAttach, RunnerId, SessionId};
 use crate::settings::AgentModels;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -360,6 +360,8 @@ pub const BUILTIN: [&str; 2] = [DISPATCHER, BRIEFER];
 pub struct OneShot {
     pub runner: RunnerId,
     pub model: String,
+    /// `None`: the CLI's own.
+    pub effort: Option<String>,
 }
 
 /// Who runs a short job: `briefer.md` if there is one, else `legacy` (the job's own setting,
@@ -367,14 +369,14 @@ pub struct OneShot {
 /// untrusted text: Claude (`--tools ""`). A file with no model: `legacy`'s.
 pub(crate) fn briefer(saved: &[Saved], legacy: &str) -> Result<OneShot, String> {
     let Some(file) = find(BRIEFER, saved) else {
-        return Ok(OneShot { runner: RunnerId::Claude, model: legacy.to_string() });
+        return Ok(OneShot { runner: RunnerId::Claude, model: legacy.to_string(), effort: None });
     };
     one_shot(file, legacy)
 }
 
 /// Who runs a job the user asked for: `dispatcher.md` if there is one, else the briefer
 /// (`briefer(saved, legacy)`): as a task's agent, under the user's permission rules
-/// (`translate::as_a_task`). Claude alone until Codex's rules can be held (step 3d).
+/// (`translate::as_a_task`): a runner with `RunnerSpec::jobs`.
 pub(crate) fn dispatcher(saved: &[Saved], legacy: &str) -> Result<OneShot, String> {
     match find(DISPATCHER, saved) {
         Some(file) => one_shot(file, legacy),
@@ -382,13 +384,31 @@ pub(crate) fn dispatcher(saved: &[Saved], legacy: &str) -> Result<OneShot, Strin
     }
 }
 
-/// `file`'s runner and model for a job with no tools: Claude's, a file with no model `legacy`'s.
+/// Who answers Ask: `dispatcher.md`'s runner by its `RunnerSpec::asked`, else as `dispatcher`.
+pub(crate) fn asker(saved: &[Saved], legacy: &str) -> Result<OneShot, String> {
+    let file = find(DISPATCHER, saved);
+    match file.and_then(|file| Some((file, file.runner?, file.runner?.spec().asked?))) {
+        Some((file, runner, Asked::Thread { model, effort })) => Ok(OneShot {
+            runner,
+            model: file.model.clone().unwrap_or_else(|| model.to_string()),
+            effort: Some(file.effort.clone().unwrap_or_else(|| effort.to_string())),
+        }),
+        _ => dispatcher(saved, legacy),
+    }
+}
+
+/// `file`'s runner and model for a job other than Ask: a file with no model `legacy`'s.
 fn one_shot(file: &Saved, legacy: &str) -> Result<OneShot, String> {
     match file.runner {
-        Some(RunnerId::Claude) => {
+        Some(runner) if runner.spec().jobs => {
             let model = file.model.clone().unwrap_or_else(|| legacy.to_string());
-            Ok(OneShot { runner: RunnerId::Claude, model })
+            Ok(OneShot { runner, model, effort: None })
         }
+        Some(runner) if file.name.eq_ignore_ascii_case(DISPATCHER) && runner.spec().asked.is_some() => Err(format!(
+            "{}.md: {} answers Ask alone; this needs your Claude Code rules, so only claude runs it",
+            file.name,
+            runner.name()
+        )),
         Some(runner) => {
             Err(format!("{}.md: {} cannot run with no tools yet; only claude can", file.name, runner.name()))
         }
@@ -549,8 +569,9 @@ pub(crate) fn authoring(dir: &str, name: &str, file: Option<&str>, now: Option<&
     let briefer = "The briefer names and briefs tasks from untrusted text, so it runs only on `runner: \
                      claude` (with no tools); its body is used only when a task is tagged @briefer.";
     let dispatcher = "The dispatcher routes what the user says from a remote device and turns dictation into \
-                     commands, under the user's Claude Code permission rules; for now it runs only on `runner: \
-                     claude`; its body is used only when a task is tagged @dispatcher.";
+                     commands, under the user's Claude Code permission rules: those two jobs run only on `runner: claude`. It also \
+                     answers Ask (⌘⌘), on `runner: claude` or `runner: codex` (no model: gpt-6-luna at low \
+                     effort; `effort:` sets another). With codex the other two are refused, so say so. Its body is used only when a task is tagged @dispatcher.";
     let briefer = match name {
         _ if name.eq_ignore_ascii_case(BRIEFER) => briefer,
         _ if name.eq_ignore_ascii_case(DISPATCHER) => dispatcher,
@@ -1653,7 +1674,7 @@ mod tests {
 
     #[test]
     fn the_briefer_is_its_file_else_the_jobs_setting_and_only_a_runner_with_no_tools() {
-        let one = |model: &str| Ok(OneShot { runner: RunnerId::Claude, model: model.into() });
+        let one = |model: &str| Ok(OneShot { runner: RunnerId::Claude, model: model.into(), effort: None });
         assert_eq!(briefer(&[], "haiku"), one("haiku"));
         let file = |runner, model| [Saved::new("Briefer".into(), runner, model, "")];
         assert_eq!(briefer(&file(Some("claude"), Some("sonnet")), "haiku"), one("sonnet"));
@@ -1668,7 +1689,7 @@ mod tests {
 
     #[test]
     fn the_dispatcher_is_its_file_else_the_briefer_and_claude_alone() {
-        let one = |model: &str| Ok(OneShot { runner: RunnerId::Claude, model: model.into() });
+        let one = |model: &str| Ok(OneShot { runner: RunnerId::Claude, model: model.into(), effort: None });
         let briefer = Saved::new("briefer".into(), Some("claude"), Some("sonnet"), "");
         assert_eq!(dispatcher(&[], "haiku"), one("haiku"));
         assert_eq!(dispatcher(std::slice::from_ref(&briefer), "haiku"), one("sonnet"));
@@ -1677,6 +1698,27 @@ mod tests {
         // Its own refusal, never the briefer in its place.
         let codex = Saved::new("dispatcher".into(), Some("codex"), None, "");
         assert!(dispatcher(&[briefer, codex], "haiku").is_err_and(|why| why.starts_with("dispatcher.md: codex")));
+    }
+
+    /// Codex answers Ask on the file's model and effort, or its own; its other jobs never fall to Claude.
+    #[test]
+    fn a_codex_dispatcher_answers_ask_alone() {
+        let file = |model, effort: Option<&str>| Saved {
+            effort: effort.map(String::from),
+            ..Saved::new("Dispatcher".into(), Some("codex"), model, "")
+        };
+        let runs = |file: Saved| asker(&[file], "haiku").map(|one| (one.runner, one.model, one.effort));
+        let codex = |model: &str, effort: &str| Ok((RunnerId::Codex, model.to_string(), Some(effort.to_string())));
+        assert_eq!(runs(file(None, None)), codex("gpt-6-luna", "low"));
+        assert_eq!(runs(file(Some("gpt-6.2-sol"), Some("medium"))), codex("gpt-6.2-sol", "medium"));
+        assert!(dispatcher(&[file(None, None)], "haiku").is_err_and(|why| why.contains("answers Ask alone")));
+        // On Claude, or with no file, as the other jobs.
+        let claude = Saved::new("dispatcher".into(), Some("claude"), Some("opus"), "");
+        for saved in [vec![claude], vec![], vec![Saved::new("dispatcher".into(), None, None, "")]] {
+            assert_eq!(asker(&saved, "haiku"), dispatcher(&saved, "haiku"));
+        }
+        // The briefer's file gives no Codex to Ask: its jobs run with no tools.
+        assert!(asker(&[Saved::new("briefer".into(), Some("codex"), None, "")], "haiku").is_err());
     }
 
     #[test]

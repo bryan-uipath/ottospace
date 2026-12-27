@@ -14125,6 +14125,11 @@ impl Model {
         agents::dispatcher(&self.saved_agents, if translate { dictation } else { summarize })
     }
 
+    /// Who answers Ask (`agents::asker`).
+    pub fn ask_dispatcher(&self) -> Result<agents::OneShot, String> {
+        agents::asker(&self.saved_agents, &self.legacy_models.0)
+    }
+
     /// What `name` is, for its dropdown row: `runner`, `claude model`, or a saved agent with what
     /// it starts: `saved agent · codex gpt-6-astra`, `saved agent · no runner`.
     pub(crate) fn agent_kind(&self, name: &str) -> String {

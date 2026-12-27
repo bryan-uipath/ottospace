@@ -14,6 +14,8 @@
 //! words find it warm. An ask never waits behind a device's say: busy, it starts a router of its
 //! own. That one is started with the dispatcher's two look-ups (`ottospace_agents::lookups`), answered by
 //! the model on the main thread as they come; a device's, and a router started for one ask, have none.
+//! On a runner that asks by threads (Codex, `ottospace_agents::thread`) it has a new one an ask, and one
+//! it fails goes to a second process of the same kind: never to another runner.
 //! Its key differs from any device's, so one never hears the other's context: a turn from the
 //! other side starts it again.
 
@@ -24,6 +26,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
 use ottospace_agents::lookups;
+use ottospace_agents::thread::{self, Step, Threads};
 use ottospace_core::dispatch::{Looks, Sought, Want};
 use ottospace_core::model::remote_say;
 use ottospace_core::{Action, Origin};
@@ -34,6 +37,7 @@ use crate::Workspace;
 use crate::child::Lined;
 use crate::dictate_card::{Fresh, Job, answer, dispatcher_answer, in_folder, one_shot_answer, stand_in_answer};
 use ottospace_core::agents::OneShot;
+use ottospace_core::runner::Asked;
 
 /// A router runs: another `say` is refused at once, never queued.
 static ROUTING: AtomicBool = AtomicBool::new(false);
@@ -73,6 +77,8 @@ fn timed_out(why: &str) -> bool {
 /// The kept router: its process (a group of its own), and what it was started for.
 struct Kept {
     router: Lined,
+    /// Its asks, where they are threads of their own (`Asked::Thread`); else print mode's lines.
+    threads: Option<Threads>,
     unwanted: u64,
     /// The model, the grants and the token it was started under: another, and its context
     /// (titles, conversation rows) is no longer this device's to hear from.
@@ -93,13 +99,19 @@ impl Kept {
     /// Run by the dispatcher `by` (`Model::dispatcher`), as a say's router started for it is.
     fn start(key: &str, by: &OneShot) -> Result<Kept, String> {
         let unwanted = UNWANTED.load(SeqCst);
+        let (asks, bare) = (key.ends_with(ASK), !BARE_FAILED.load(SeqCst));
+        const NO_MODEL: &str = "the dispatcher's model is no model";
+        let (argv, threads, opening) = if threaded(by) {
+            let (argv, threads, opening) = thread::asked(&by.model, by.effort.as_deref()).ok_or(NO_MODEL)?;
+            (argv, Some(threads), opening)
+        } else {
+            let start = if asks { ottospace_agents::say::asked } else { ottospace_agents::say::kept };
+            (start(&by.model, bare).ok_or(NO_MODEL)?, None, Vec::new())
+        };
         let (command, folder) = if std::env::var_os("OTTOSPACE_E2E").is_some() {
             let stand_in = std::env::var("OTTOSPACE_SAY_WARM").map_err(|_| "no kept router in a test run")?;
             (crate::task_names::stand_in_for(stand_in, by), None)
         } else {
-            let start = if key.ends_with(ASK) { ottospace_agents::say::asked } else { ottospace_agents::say::kept };
-            let argv = start(&by.model, !BARE_FAILED.load(SeqCst));
-            let argv = argv.ok_or("the dispatcher's model is no model")?;
             let empty = Fresh::new("ottospace-say")?;
             (in_folder(&argv, "ottospace-say", &empty.0)?, Some(empty))
         };
@@ -109,8 +121,11 @@ impl Kept {
             _ => None,
         });
         let router = router.map_err(|why| format!("the router did not start: {why}"))?;
-        let (key, asked, bare) = (key.into(), Instant::now(), !BARE_FAILED.load(SeqCst));
-        Ok(Kept { router, unwanted, key, says: 0, looks: 0, asked, bare, _folder: folder })
+        for line in opening {
+            router.asks.send(line).map_err(|_| "the router ended")?;
+        }
+        let (key, asked, bare) = (key.into(), Instant::now(), bare && threads.is_none());
+        Ok(Kept { router, threads, unwanted, key, says: 0, looks: 0, asked, bare, _folder: folder })
     }
 
     /// Still the router for `key`: alive, not full, not idle too long.
@@ -121,7 +136,13 @@ impl Kept {
 
     /// Its answer to `input`, by `gives_up`. `look` answers what it looks up on the way.
     fn ask(&mut self, input: &str, gives_up: Instant, look: LookUp) -> Result<String, String> {
-        self.router.asks.send(ottospace_agents::say::turn(input)).map_err(|_| "the router ended")?;
+        let turn = match &mut self.threads {
+            Some(threads) => threads.ask(input),
+            None => Some(ottospace_agents::say::turn(input)),
+        };
+        if let Some(turn) = turn {
+            self.router.asks.send(turn).map_err(|_| "the router ended")?;
+        }
         loop {
             // Checked each line: a router that writes without end still gives up on time.
             if Instant::now() >= gives_up {
@@ -130,22 +151,45 @@ impl Kept {
             let left = gives_up.saturating_duration_since(Instant::now());
             let line = self.router.lines.recv_timeout(left).map_err(|why| match why {
                 std::sync::mpsc::RecvTimeoutError::Timeout => "the router took too long",
-                std::sync::mpsc::RecvTimeoutError::Disconnected => "the router ended",
-            })?;
-            if let Some(lookups::Heard::Look(call)) = lookups::heard(&line) {
-                self.looks += 1;
-                let said = look(call.want);
-                if gives_up <= Instant::now() {
-                    return Err("the router took too long".into());
+                std::sync::mpsc::RecvTimeoutError::Disconnected => {
+                    self.threads.as_ref().map_or("the router ended", Threads::ended)
                 }
-                self.router.asks.send(lookups::told(&call, &said)).map_err(|_| "the router ended")?;
-            }
-            if let Some(answer) = ottospace_agents::say::answered(&line) {
-                (self.says, self.asked) = (self.says + 1, Instant::now());
-                return answer;
+            })?;
+            let step = match &mut self.threads {
+                Some(threads) => threads.heard(&line),
+                None => match (lookups::heard(&line), ottospace_agents::say::answered(&line)) {
+                    (Some(lookups::Heard::Look(call)), _) => Step::Look(call),
+                    (_, Some(answer)) => Step::Answered(answer),
+                    _ => Step::Nothing,
+                },
+            };
+            match step {
+                Step::Nothing => {}
+                Step::Send(line) => self.router.asks.send(line).map_err(|_| "the router ended")?,
+                Step::Look(call) => {
+                    self.looks += 1;
+                    let said = look(call.want);
+                    if gives_up <= Instant::now() {
+                        return Err("the router took too long".into());
+                    }
+                    self.router.asks.send(lookups::told(&call, &said)).map_err(|_| "the router ended")?;
+                }
+                Step::Answered(answer) => {
+                    (self.says, self.asked) = (self.says + 1, Instant::now());
+                    // The next ask's thread, open before its words come.
+                    if let (Ok(_), Some(threads)) = (&answer, &mut self.threads) {
+                        let _ = self.router.asks.send(threads.open());
+                    }
+                    return answer;
+                }
             }
         }
     }
+}
+
+/// `by` answers each ask in a thread of its own.
+fn threaded(by: &OneShot) -> bool {
+    matches!(by.runner.spec().asked, Some(Asked::Thread { .. }))
 }
 
 /// Answers one look-up of a kept router's (`Want` none: refused).
@@ -220,7 +264,8 @@ fn route_kept(
         Some((true, router)) => router,
         _ => Kept::start(key, by)?,
     };
-    let earlier = u32::try_from(router.says).unwrap_or(u32::MAX);
+    // A thread of its own has none before it.
+    let earlier = if router.threads.is_some() { 0 } else { router.says };
     let answer = router.ask(input, until, look);
     if let Err(why) = &answer
         && router.bare
@@ -339,7 +384,7 @@ impl Workspace {
         self.model.update(Action::SetRepos { repos: crate::repos::scan() }.sent_by(Origin::System));
         let clean = |row: &str| crate::pass::hide(row).into_owned();
         let input = self.model.remote_say_input(words, context, ottospace_core::model::ask_bar::USER, &clean);
-        let by = self.model.dispatcher(false);
+        let by = self.model.ask_dispatcher();
         let warm = ask_key(&by);
         let (asks, asked) = std::sync::mpsc::channel::<Asks>();
         cx.spawn_in(window, async move |this, cx| {
@@ -357,7 +402,14 @@ impl Workspace {
                     Err(_) => {
                         // The one that answers saw none of them.
                         looks = Looks::default();
-                        (route_ask(&input, by), "one_shot", 0)
+                        let answer = match by {
+                            // The same runner again, its look-ups too: never another's one-shot.
+                            Ok(by) if threaded(&by) => Kept::start(&warm, &by).and_then(|mut router| {
+                                router.ask(&input, until, &mut |want| look_up(&mut looks, started, &asks, want, until))
+                            }),
+                            by => route_ask(&input, by),
+                        };
+                        (answer, "one_shot", 0)
                     }
                 };
                 let ms = started.elapsed().as_millis() as u64;
@@ -399,7 +451,7 @@ impl Workspace {
 
     /// `Effect::AskWarm`: the kept router started off the main thread, for the words to come.
     pub(crate) fn ask_warm(&self, cx: &mut Context<Self>) {
-        let by = self.model.dispatcher(false);
+        let by = self.model.ask_dispatcher();
         cx.background_executor().spawn(async move { warm(&ask_key(&by), &by) }).detach();
     }
 

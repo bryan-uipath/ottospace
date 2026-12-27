@@ -44,8 +44,16 @@ pub enum Heard {
 #[derive(Debug, PartialEq)]
 pub struct Call {
     pub want: Option<Want>,
-    request: Value,
-    id: Value,
+    pub(crate) back: Back,
+}
+
+/// How a call's answer goes back.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Back {
+    /// In the control line that asked (Claude Code).
+    Control { request: Value, id: Value },
+    /// As its JSON-RPC request's result (`thread`).
+    Rpc { id: Value },
 }
 
 /// What `line` asks, if it asks anything. Everything but the two look-ups is refused here.
@@ -69,7 +77,9 @@ pub fn heard(line: &str) -> Option<Heard> {
         "ping" => reply(json!({})),
         method if method.starts_with("notifications/") => reply(json!({})),
         "tools/call" => {
-            Some(Heard::Look(Call { want: wanted(&message["params"]), request: request.clone(), id: id.clone() }))
+            let params = &message["params"];
+            let back = Back::Control { request: request.clone(), id: id.clone() };
+            Some(Heard::Look(Call { want: wanted(&params["name"], &params["arguments"]), back }))
         }
         _ => {
             let error = json!({ "code": -32601, "message": "no such method" });
@@ -84,15 +94,23 @@ pub fn told(call: &Call, said: &Result<String, String>) -> String {
         Ok(said) => (said, false),
         Err(why) => (why, true),
     };
-    let result = json!({ "content": [{ "type": "text", "text": said }], "isError": failed });
-    answer(&call.request, &call.id, "result", result)
+    match &call.back {
+        Back::Control { request, id } => {
+            let result = json!({ "content": [{ "type": "text", "text": said }], "isError": failed });
+            answer(request, id, "result", result)
+        }
+        Back::Rpc { id } => {
+            let content = json!([{ "type": "inputText", "text": said }]);
+            json!({ "id": id, "result": { "contentItems": content, "success": !failed } }).to_string()
+        }
+    }
 }
 
-/// The look-up a `tools/call` names, its arguments exactly its own.
-fn wanted(params: &Value) -> Option<Want> {
-    let given = params["arguments"].as_object();
+/// The look-up a tool's `name` is, its `arguments` exactly its own.
+pub(crate) fn wanted(name: &Value, arguments: &Value) -> Option<Want> {
+    let given = arguments.as_object();
     let count = given.map_or(0, |given| given.len());
-    match params["name"].as_str()? {
+    match name.as_str()? {
         TASKS if count == 0 => Some(Want::Tasks),
         BRIEF if count == 1 => {
             let id = given?.get("id")?.as_u64()?;
@@ -102,7 +120,7 @@ fn wanted(params: &Value) -> Option<Want> {
     }
 }
 
-fn tools() -> Value {
+pub(crate) fn tools() -> Value {
     let read = json!({ "readOnlyHint": true });
     json!([
         {

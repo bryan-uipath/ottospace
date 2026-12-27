@@ -5273,6 +5273,101 @@ done
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// `dispatcher.md` on Codex: Ask's words go to its app server, a new isolated thread each (a stand-in),
+/// its look-ups answered and a shell it asks for refused; the row says Ask alone. A Codex that cannot be
+/// held, or is signed out, is said on the card and nothing else answers.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_codex_dispatcher_answers_ask_held_to_its_look_ups() {
+    use std::os::unix::fs::PermissionsExt;
+    let (root, _record, mut env) = native_setup("ask-codex", &[], &[]);
+    let (codex, got, mode) = (root.join("codex"), root.join("got"), root.join("mode"));
+    // One line in, its answer out; `mode` says what goes wrong.
+    let script = r#"#!/bin/sh
+threads=0
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> 'ROOT/got'
+  mode=$(cat 'ROOT/mode' 2>/dev/null)
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\),"method".*/\1/p')
+  case "$line" in
+    *'"method":"account/read"'*)
+      [ "$mode" = out ] && account='null' || account='{"type":"made-up"}'
+      printf '{"id":%s,"result":{"account":%s,"requiresOpenaiAuth":true}}\n' "$id" "$account" ;;
+    *'"method":"thread/start"'*)
+      threads=$((threads + 1))
+      [ "$mode" = old ] && held='' || held='"isolatedDynamicTools":true,'
+      printf '{"id":%s,"result":{%s"thread":{"id":"t%s","environments":[]}}}\n' "$id" "$held" "$threads" ;;
+    *'"method":"turn/start"'*)
+      t=$(printf '%s' "$line" | sed -n 's/.*"threadId":"\(t[0-9]*\)".*/\1/p')
+      printf '{"id":90,"method":"item/tool/call","params":{"threadId":"%s","tool":"tasks","arguments":{}}}\n' "$t"
+      IFS= read -r back; printf '%s\n' "$back" >> 'ROOT/got'
+      printf '{"id":91,"method":"item/tool/call","params":{"threadId":"%s","tool":"exec_command","arguments":{"cmd":"touch pwned"}}}\n' "$t"
+      IFS= read -r back; printf '%s\n' "$back" >> 'ROOT/got'
+      printf '{"method":"item/completed","params":{"threadId":"%s","item":{"type":"agentMessage","text":"{\\"do\\":\\"reply\\",\\"task\\":null,\\"text\\":\\"From %s\\",\\"why\\":\\"Asked.\\"}"}}}\n' "$t" "$t"
+      printf '{"method":"turn/completed","params":{"threadId":"%s","turn":{"status":"completed"}}}\n' "$t" ;;
+  esac
+done
+"#;
+    std::fs::write(&codex, script.replace("ROOT", root.to_str().unwrap())).unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.push(("OTTOSPACE_SAY_WARM".into(), codex.to_str().unwrap().into()));
+    // Claude's one-shot router: it must never be asked.
+    let claude = root.join("claude-asked");
+    let router = root.join("router");
+    std::fs::write(&router, format!("#!/bin/sh\ntouch '{}'\n", claude.display())).unwrap();
+    std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.push(("OTTOSPACE_SAY".into(), router.to_str().unwrap().into()));
+    std::fs::create_dir_all(root.join("home/agents")).unwrap();
+    std::fs::write(root.join("home/agents/dispatcher.md"), "---\nrunner: codex\n---\n").unwrap();
+    let otto = launch_env("ask-codex", &env);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let said = |o: &Otto, words: &str, answer: &str| {
+        o.call(json!({"cmd": "ask_bar", "text": words}));
+        o.wait_for(answer, |o| {
+            state(o)["ask_bar"]["said"].as_str().is_some_and(|said| said.contains(answer)).then_some(())
+        });
+    };
+    let sent = || -> Vec<Value> {
+        let got = std::fs::read_to_string(&got).unwrap_or_default();
+        got.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
+    };
+    // Each ask in a thread of its own.
+    said(&otto, "what is next?", "From t1");
+    said(&otto, "and then?", "From t2");
+    let all = sent();
+    let started: Vec<&Value> = all.iter().filter(|line| line["method"] == "thread/start").collect();
+    let params = &started[0]["params"];
+    assert_eq!((&params["model"], &params["isolatedDynamicTools"]), (&json!("gpt-6-luna"), &json!(true)));
+    assert_eq!((&params["environments"], &params["sandbox"]), (&json!([]), &json!("read-only")));
+    let turn = all.iter().find(|line| line["method"] == "turn/start").unwrap();
+    assert_eq!(turn["params"]["effort"], "low");
+    let answers = |id: u64| all.iter().find(|line| line["id"] == id && !line["result"].is_null()).unwrap();
+    assert_eq!((&answers(90)["result"]["success"], &answers(91)["result"]["success"]), (&json!(true), &json!(false)));
+    // Its row: what it runs, and that its other jobs are not Codex's.
+    otto.call(json!({"cmd": "section", "section": "agents", "as": "user"}));
+    otto.wait_for("the row", |o| {
+        let rows = state(o)["agents_bar"]["rows"].as_array().cloned().unwrap_or_default();
+        rows.iter().any(|row| row["detail"] == "codex gpt-6-luna · low · Ask alone").then_some(())
+    });
+    // An older Codex, or one signed out: said; Claude is not asked in its place.
+    for (how, why) in [("old", "cannot be held to the two look-ups"), ("out", "Codex is not signed in")] {
+        std::fs::write(&mode, how).unwrap();
+        // Another model starts another process, which reads `mode`.
+        let file = format!("---\nrunner: codex\nmodel: made-up-{how}\n---\n");
+        std::fs::write(root.join("home/agents/dispatcher.md"), file).unwrap();
+        otto.wait_for("the file read again", |o| {
+            let rows = state(o)["agents_bar"]["rows"].as_array().cloned().unwrap_or_default();
+            rows.iter()
+                .any(|row| row["detail"].as_str().is_some_and(|d| d.contains(&format!("made-up-{how}"))))
+                .then_some(())
+        });
+        said(&otto, &format!("what about {how}?"), why);
+    }
+    assert!(!claude.exists() && !root.join("pwned").exists());
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// In Chromium Ask's card is the page's slip: ⌘⌘ listens (the words heard), asking is a one-line pill, the dispatcher's words
 /// are held with Send and Drop, which only the user's click sends; a line opens and the card grows.
 #[test]

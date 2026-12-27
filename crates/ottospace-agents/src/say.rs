@@ -37,17 +37,21 @@ const KEPT: &str = " Each message is one request: earlier ones are context, neve
 /// a login or provider set in the user's settings), a line of JSON in for each
 /// say and lines of JSON out, so one process answers many. `None`: `model` is no model name.
 pub fn kept(model: &str, as_bare: bool) -> Option<crate::Argv> {
-    kept_told(model, as_bare, "")
+    kept_told(model, as_bare, &format!("{SYSTEM}{KEPT}"))
 }
 
-fn kept_told(model: &str, as_bare: bool, more: &str) -> Option<crate::Argv> {
-    let system = format!("{SYSTEM}{KEPT}{more}");
-    lined(if as_bare { crate::translate::bare(model, &system)? } else { crate::translate::no_tools(model, &system)? })
+fn kept_told(model: &str, as_bare: bool, system: &str) -> Option<crate::Argv> {
+    lined(if as_bare { crate::translate::bare(model, system)? } else { crate::translate::no_tools(model, system)? })
+}
+
+/// What Ask's router is told, whichever runner it is.
+pub(crate) fn asked_system() -> String {
+    format!("{SYSTEM}{KEPT}{}", crate::lookups::TOLD)
 }
 
 /// `kept`, for Ask alone: with the dispatcher's two look-ups (`lookups`), and no other tool.
 pub fn asked(model: &str, as_bare: bool) -> Option<crate::Argv> {
-    kept_told(model, as_bare, crate::lookups::TOLD).map(crate::lookups::allow)
+    kept_told(model, as_bare, &asked_system()).map(crate::lookups::allow)
 }
 
 /// `argv` (a `translate` one) kept between turns: a line of JSON in for each, lines of JSON out.

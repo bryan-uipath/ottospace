@@ -103,10 +103,18 @@ impl Model {
         {
             dispatcher.detail = format!("{} · dictation {}", dispatcher.detail, dictation.model);
         }
+        // Ask alone: `codex gpt-6-luna · low · Ask alone`.
+        if let (Ok(ask), Err(_)) = (self.ask_dispatcher(), self.dispatcher(false)) {
+            let effort = ask.effort.as_deref().map(|effort| format!(" · {effort}")).unwrap_or_default();
+            (dispatcher.detail, dispatcher.broken) =
+                (format!("{} {}{effort} · Ask alone", ask.runner.name(), ask.model), false);
+        }
         // A mode looser than its default said: `· acceptEdits`, `· your Claude mode`.
         use crate::settings::PermissionMode;
         match self.dispatcher_mode {
             PermissionMode::Default => {}
+            // Its rules are for the jobs it does not run.
+            _ if self.dispatcher(false).is_err() => {}
             PermissionMode::AcceptEdits => dispatcher.detail.push_str(" · acceptEdits"),
             PermissionMode::Inherit => dispatcher.detail.push_str(" · your Claude mode"),
         }
@@ -468,6 +476,11 @@ mod tests {
         // A looser permission mode is said.
         m.dispatcher_mode = crate::settings::PermissionMode::Inherit;
         assert_eq!(detail(&m).as_deref(), Some("claude opus · your Claude mode"));
+        // On Codex it answers Ask, not its other jobs: said, not broken; Claude's mode is not its.
+        let file = vec![Saved::new("dispatcher".into(), Some("codex"), None, "")];
+        m.update(Action::SetSavedAgents { saved: file, dir: None }.sent_by(Origin::System));
+        assert_eq!(detail(&m).as_deref(), Some("codex gpt-6-luna · low · Ask alone"));
+        assert!(m.personas().iter().all(|p| p.kind != Kind::Dispatcher || !p.broken));
     }
 
     /// `default_agent` may name a saved agent: a task with no `@agent` starts it, with its
