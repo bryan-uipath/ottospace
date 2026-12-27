@@ -223,9 +223,9 @@ impl Workspace {
             (diff.come, diff.was) = (Some(come), None);
         }
         let rows = diff.rows.clone();
-        let text = self.rail_viewer(&of.path, rows);
+        let tells = self.rail_viewer(&of.path, rows);
         self.dispatch(Action::SideRail(Act::Read { of, read }), Origin::System, window, cx);
-        for told in text.into_iter().chain(self.rail_outline()) {
+        for told in tells {
             self.dispatch(told, Origin::System, window, cx);
         }
         if let Some(next) = self.model.rail_next().map(String::from) {
@@ -405,14 +405,15 @@ impl Workspace {
         let places = self.rail_places_view(theme::RAISED, cx);
         let links = if places.is_none() { self.rail_links_view(cx) } else { None };
         let counts = (places.is_none() && links.is_none()).then(|| self.rail_counts(&files));
-        let (list, links) = (places.or(links), self.model.rail_callers_listed());
-        let list = list.unwrap_or_else(|| self.rail_files(files.clone(), lines, cx));
+        let list = places.or(links).unwrap_or_else(|| self.rail_files(files.clone(), lines, cx));
         let list = div().flex_1().min_h_0().child(list);
         // The map's room stays open: a live layer shows through it.
         let below = div().flex_1().min_h_0().flex().flex_col().bg(rgb(theme::RAISED));
-        // Listed, their own head says it.
-        let function = if links { None } else { self.rail_function_view(cx) };
-        let below = below.children(function).child(self.rail_head(dir, page, cx)).children(counts).child(list);
+        let below = below
+            .children(self.rail_function_view(cx))
+            .child(self.rail_head(dir, page, cx))
+            .children(counts)
+            .child(list);
         let column = column.children(map.is_some().then(|| div().flex_none().h(px(MAP * share)))).child(below);
         let page = div().absolute().inset_0().flex();
         let page = if side == Side::Left { page.flex_row_reverse() } else { page };

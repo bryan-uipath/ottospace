@@ -1330,25 +1330,21 @@ impl Workspace {
     }
 
     /// The rail's diff of file `path`, read: `rows` as its viewer has them. The actions tell the core.
-    pub(crate) fn rail_viewer(&mut self, path: &str, rows: Option<Drawn>) -> Option<Action> {
+    pub(crate) fn rail_viewer(&mut self, path: &str, rows: Option<Drawn>) -> Vec<Action> {
         if self.viewers.get(&RAIL).is_none_or(|view| view.path != path) {
             self.viewers.insert(RAIL, FileView { diff: true, ..FileView::empty(path.into()) });
         }
-        let view = self.viewers.get_mut(&RAIL)?;
+        let Some(view) = self.viewers.get_mut(&RAIL) else { return Vec::new() };
         // Lines folded: the one at its top is there still, as in `sync_viewers`.
         let core = self.model.viewer(RAIL).filter(|core| core.folds_any());
         let core = core.filter(|core| core.start_hunk.is_none() && !core.start_last);
         self.lines_held.extend(core.and_then(|core| top_line(core, &view.body)).map(|line| (RAIL, line)));
         view.body = rows.map_or(Body::None, |(patch, marks)| Body::Diff(patch, marks));
         view.place = true;
-        let text = diff_rows_text(RAIL, path, &view.body);
+        let outline = Action::ViewerOutline { pane: RAIL, of: view.outline() };
+        let told = diff_rows_text(RAIL, path, &view.body).into_iter().chain([outline]).collect();
         self.diff_reread(RAIL);
-        text
-    }
-
-    /// What its rows are in, once read (`sync_viewers` tells the other views').
-    pub(crate) fn rail_outline(&self) -> Option<Action> {
-        Some(Action::ViewerOutline { pane: RAIL, of: self.viewers.get(&RAIL)?.outline() })
+        told
     }
 
     /// Where the rail's diff is scrolled.

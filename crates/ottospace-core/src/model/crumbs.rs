@@ -29,6 +29,9 @@ impl Model {
         if let Some(view) = self.viewers.get_mut(&pane) {
             view.outline = of;
         }
+        if pane == super::rail_review::RAIL {
+            self.rail_outlined();
+        }
     }
 
     pub fn crumbs(&self, pane: PaneId) -> Crumbs {

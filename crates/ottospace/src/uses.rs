@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use ottospace_core::city_kinds::{self, FileKind};
 use ottospace_core::model::rail_uses::{End, Links, Of};
-use ottospace_core::uses::{Def, File, How, Index, Link, Parsed, Use, What, what};
+use ottospace_core::uses::{Def, File, How, Index, Link, Parsed, Use, What, owner, plain, reads, what};
 use ottospace_core::viewer::{Lang, lang_of};
 use tree_sitter::Node;
 
@@ -20,13 +20,6 @@ use crate::{outline, syntax};
 const BUDGET: Duration = Duration::from_secs(4);
 /// Nodes deeper in one another are not read: a file nested without end (`((((`) would run the stack out.
 const DEEP: usize = 300;
-
-/// Whether calls in it are read: of another's, none found would not mean that none are.
-pub(crate) fn reads(path: &str) -> bool {
-    use Lang::*;
-    lang_of(path)
-        .is_some_and(|lang| matches!(lang, Rust | TypeScript | Tsx | JavaScript | Python | Java | CSharp | Ruby | Php))
-}
 
 /// `path` is a test's.
 fn is_test(path: &str) -> bool {
@@ -329,16 +322,18 @@ impl<'t> Walk<'_, 't> {
             }
             if what(kind) != Some(What::Function) {
                 let (does, of) = name.split_once(" for ").map_or((None, name.as_str()), |(a, b)| (Some(a), b));
-                let plain = |name: &str| {
-                    let name = name.split('<').next().unwrap_or(name);
-                    name.rsplit("::").next().unwrap_or(name).trim_start_matches('&').to_string()
-                };
                 let tests = kind == "mod" && matches!(of, "tests" | "test");
-                // A test module's own functions are free ones.
-                let owner = (!tests).then(|| plain(of));
+                let owner = owner(kind, &name);
                 let shared = does.is_some() || kind == "trait";
                 let in_mod = kind == "mod";
-                inner = Within { owner, in_mod, of_trait: does.map(plain), by: within.by, test: test || tests, shared };
+                inner = Within {
+                    owner,
+                    in_mod,
+                    of_trait: does.map(|does| plain(does).to_string()),
+                    by: within.by,
+                    test: test || tests,
+                    shared,
+                };
             }
         } else if let Some(by) = within.by {
             self.binds(node, by);
@@ -503,8 +498,7 @@ impl Kept {
 /// Who calls `of` and what it uses; none: it is not there. Slow the first time: not for the main thread.
 pub(crate) fn linked(of: &Of, roots: &[String], kept: &Mutex<Kept>) -> Option<Links> {
     let index = kept.lock().unwrap_or_else(|held| held.into_inner()).read(&of.root, roots)?;
-    let at = index.named(&of.path, &of.name, of.line, of.owner.as_deref())?;
-    let def = index.def(at)?;
+    let at = index.named(&of.path, &of.name, of.line, Some(&of.owner))?;
     let end = |link: Link| {
         let file = &index.files()[link.file];
         let def = link.def.and_then(|def| file.parsed.defs.get(def));
@@ -518,8 +512,7 @@ pub(crate) fn linked(of: &Of, roots: &[String], kept: &Mutex<Kept>) -> Option<Li
         }
     };
     let ends = |links: Vec<Link>| links.into_iter().map(end).collect();
-    let owner = def.owner.clone().unwrap_or_default();
-    Some(Links { owner, line: def.lines[0], callers: ends(index.callers(at)), uses: ends(index.calls(at)) })
+    Some(Links { callers: ends(index.callers(at)), uses: ends(index.calls(at)) })
 }
 
 #[cfg(test)]
@@ -540,6 +533,22 @@ mod tests {
         assert_eq!(said, [("open", 4, Some(0)), ("shut", 5, Some(0)), ("open", 12, Some(2))]);
         assert_eq!(calls[0].how, How::Plain(Some("rail".into())));
         assert!(matches!(calls[1].how, How::Method { own: true, .. }));
+    }
+
+    /// The caret's function, by its outline, is the one the index has.
+    #[test]
+    fn a_functions_owner_is_the_same_by_its_outline() {
+        let rust = "fn a() {}\nmod m {\n    impl<T> Go for x::S<T> {\n        fn b() { fn c() {} }\n    }\n    fn d() {}\n}\nmod tests {\n    fn e() {}\n}\n";
+        for (path, text) in [("a.rs", rust), ("a.ts", "class A { go() { const f = () => 1; } }\nfunction g() {}\n")] {
+            let tree = syntax::parse(lang_of(path).unwrap(), text, syntax::deadline(BUDGET)).unwrap();
+            let outline = outline::outline(&tree, text);
+            let parts = (0..outline.len()).filter_map(|at| outline.get(at));
+            let parts = parts.filter(|part| what(part.kind) == Some(What::Function));
+            let by_outline: Vec<_> =
+                parts.map(|part| (part.name.clone(), ottospace_core::uses::owner_in(path, &outline, part))).collect();
+            let defs = parsed(path, text).unwrap().defs.into_iter().filter(|def| def.what == What::Function);
+            assert_eq!(by_outline, defs.map(|def| (def.name, def.owner)).collect::<Vec<_>>(), "{path}");
+        }
     }
 
     #[test]

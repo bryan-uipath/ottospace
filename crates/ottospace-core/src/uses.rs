@@ -4,6 +4,9 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::outline::{Outline, Part};
+use crate::viewer::{Lang, lang_of};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum What {
     Function,
@@ -17,6 +20,36 @@ pub fn what(kind: &str) -> Option<What> {
         "struct" | "enum" | "union" | "trait" | "class" | "interface" | "record" | "type" => Some(What::Type),
         _ => None,
     }
+}
+
+/// Whether calls in it are read: of another's, none found would not mean that none are.
+pub fn reads(path: &str) -> bool {
+    use Lang::*;
+    lang_of(path)
+        .is_some_and(|lang| matches!(lang, Rust | TypeScript | Tsx | JavaScript | Python | Java | CSharp | Ruby | Php))
+}
+
+/// A type's own name: `S` of `&m::S<T>`.
+pub fn plain(name: &str) -> &str {
+    let name = name.split('<').next().unwrap_or(name);
+    name.rsplit("::").next().unwrap_or(name).trim_start_matches('&')
+}
+
+/// What a type or module of an outline is to the functions in it (`Def::owner`): `Rail` of `impl Go for Rail<T>`;
+/// none of a test module, its own are free ones.
+pub fn owner(kind: &str, name: &str) -> Option<String> {
+    let of = name.split_once(" for ").map_or(name, |(_, of)| of);
+    (kind != "mod" || !matches!(of, "tests" | "test")).then(|| plain(of).to_string())
+}
+
+/// `Def::owner` of function `part` of file `path`'s outline.
+pub fn owner_in(path: &str, outline: &Outline, part: &Part) -> Option<String> {
+    let mut up = outline.get(part.up?)?;
+    while what(up.kind) == Some(What::Function) {
+        // One inside a Rust method is a free one.
+        up = outline.get(up.up.filter(|_| lang_of(path) != Some(Lang::Rust))?)?;
+    }
+    owner(up.kind, &up.name)
 }
 
 /// A function or type of a file.

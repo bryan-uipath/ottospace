@@ -10,6 +10,7 @@ use gpui::{AnyElement, Context, UniformListScrollHandle, Window, div, prelude::*
 use ottospace_core::model::rail_review::Step;
 use ottospace_core::model::rail_uses::{CALLERS, End, LinkLine, Links, Of, Picked, Show, USES};
 use ottospace_core::model::side_rail::Act;
+use ottospace_core::uses::reads;
 use ottospace_core::{Action, Origin, theme};
 
 use crate::look::rgb;
@@ -75,10 +76,6 @@ impl Workspace {
             Some((next, _)) if *next == of => return,
             _ => {
                 asked.next = Some((of, Instant::now()));
-                std::thread::spawn(|| {
-                    std::thread::sleep(REST);
-                    ottospace_mac::wake::post();
-                });
                 return;
             }
         }
@@ -95,11 +92,18 @@ impl Workspace {
         asked.now = Some(Finding { of, change, found, since: Instant::now() });
     }
 
+    /// When the caret has rested in its function: the main loop sleeps until then.
+    pub(crate) fn rail_links_due(&self) -> Option<Instant> {
+        let asked = &self.side_rail.links;
+        asked.next.as_ref().filter(|_| asked.now.is_none()).map(|(_, since)| *since + REST)
+    }
+
     /// The function the diff's caret is in, over the files: how many call it and how many it uses, the arcs' legend
-    /// and a way to their list. A line there as long as a diff is open: nothing moves as the caret does.
+    /// and a way to their list (listed, its head says it). A line there as long as such a diff is open: nothing moves as the
+    /// caret does.
     pub(super) fn rail_function_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let (picked, reads) = (self.model.rail_function(), self.model.rail_diff().map(|(path, _)| uses::reads(path)));
-        if picked.is_none() && reads != Some(true) {
+        let (picked, reads) = (self.model.rail_function(), self.model.rail_diff().map(|(path, _)| reads(path)));
+        if self.model.rail_callers_listed() || picked.is_none() && reads != Some(true) {
             return None;
         }
         let line = div().id("side-rail-function").flex_none().h(px(28.)).px_3().flex().items_center().gap_2();
