@@ -27,7 +27,9 @@ impl Model {
     fn dictate_unfocused(&self) -> Option<Target> {
         let open = self.talk.as_ref().is_some_and(|talk| talk.open);
         let free = open && self.mode() == super::Mode::Normal && !self.keys && self.keyboard_web().is_none();
-        self.shown_draft_chat().filter(|_| free).map(|chat| Target::Reply(chat.subject.clone()))
+        let reply = self.shown_draft_chat().filter(|_| free).map(|chat| Target::Reply(chat.subject.clone()));
+        // Not while its draft is in the editor: the box takes no words then.
+        reply.filter(|target| self.dictate_open(target))
     }
 
     /// Whether `target` can still take the words: its box open, its terminal pane there and on
