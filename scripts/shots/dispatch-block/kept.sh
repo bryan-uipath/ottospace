@@ -3,7 +3,7 @@
 # task 1's brief, then its answer, its own words to task 1 (held for Send).
 ask() {
   printf '{"type":"control_request","request_id":"%s","request":{"subtype":"mcp_message","server_name":"ottospace","message":{"jsonrpc":"2.0","id":1,"method":"tools/call","params":%s}}}\n' "$1" "$2"
-  IFS= read -r -t 2 back # a build with no look-ups never answers
+  IFS= read -r back
 }
 while IFS= read -r line; do
   sleep 0.9

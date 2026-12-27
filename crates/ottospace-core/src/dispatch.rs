@@ -51,11 +51,13 @@ impl Exact {
 
 /// What the router was sent for one ask, as the shell wrote it. `earlier`: the asks before it still
 /// in a kept router's context. `looks`: what it looked up besides.
+/// `ms`: how long it took by the clock its look-ups are timed by (0: not told; the model's own ticks once a second).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Given {
     pub text: String,
     pub earlier: u32,
     pub looks: Looks,
+    pub ms: u64,
 }
 
 /// The most look-ups of one ask: each makes it slower.

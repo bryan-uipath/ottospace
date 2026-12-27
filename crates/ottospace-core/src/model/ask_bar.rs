@@ -349,7 +349,7 @@ impl Model {
                     if let Did::Filing { title } = done.did {
                         done.did = Did::Filed { title };
                     }
-                    done.done = self.now.saturating_sub(at);
+                    done.done = self.now.saturating_sub(at).max(done.took);
                     self.run_keep(task, at, Some(0), What::Ask(done));
                 }
                 if let Some(at) = self.dispatches.iter().position(|d| d.id == ask && d.target.is_none()) {
@@ -568,7 +568,7 @@ impl Model {
 
     /// What is kept of an ask as its answer comes: what it was told and what it said, nothing done yet.
     fn ask_record(&self, asked: &Asked, given: &Given, answer: Option<&str>) -> dispatch::Asked {
-        let took = self.now.saturating_sub(asked.since);
+        let took = if given.ms > 0 { given.ms } else { self.now.saturating_sub(asked.since) };
         dispatch::Asked {
             words: truncate(&dispatch::hidden(&asked.words).0, remote_say::MAX_TEXT),
             voice: asked.voice,
@@ -602,7 +602,7 @@ impl Model {
         effects: &mut Vec<Effect>,
     ) -> (String, dispatch::Asked) {
         let named = |m: &Model, task| m.named(&Subject::Task(task));
-        (ask.own, ask.done) = (by == By::Yours, self.now.saturating_sub(at));
+        (ask.own, ask.done) = (by == By::Yours, self.now.saturating_sub(at).max(ask.took));
         let said = match decision {
             Decision::Message { task, text } => {
                 let before = self.messages_before(task);
@@ -732,7 +732,7 @@ impl Model {
             true => self.ask_task_carry(task, self.remote_say_check(decision, USER), ask, By::Sent, effects),
             false => {
                 if let (Some(to), Did::Held { text, .. }) = (to, ask.did) {
-                    (ask.did, ask.done) = (Did::Dropped { text }, self.now.saturating_sub(since));
+                    (ask.did, ask.done) = (Did::Dropped { text }, self.now.saturating_sub(since).max(ask.took));
                     self.run_keep(to, since, self.messages_before(to), What::Ask(ask));
                 }
                 self.ask_task_end(task, "Dropped: nothing sent".into(), State::Done)
@@ -1172,6 +1172,16 @@ mod tests {
     /// What the shell says the router was sent.
     fn given() -> Given {
         Given { text: "every open task, and the words".into(), earlier: 1, ..Given::default() }
+    }
+
+    /// Its lines' times go up: the answer is timed by its look-ups' clock, not the model's, which ticks.
+    #[test]
+    fn an_answer_is_never_timed_before_its_look_ups() {
+        let m = Model::default();
+        let asked = Asked { id: 0, words: "x".into(), context: m.ask_context(), since: 0, voice: false, here: None };
+        let ask = m.ask_record(&asked, &Given { ms: 2_300, ..given() }, None);
+        assert_eq!((ask.took, ask.done), (2_300, 2_300));
+        assert_eq!(m.ask_record(&asked, &given(), None).took, 0);
     }
 
     /// The blocks of `task`'s conversation while nothing was said in it: each one's name for the

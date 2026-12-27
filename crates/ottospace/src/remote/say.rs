@@ -363,7 +363,7 @@ impl Workspace {
                 let ms = started.elapsed().as_millis() as u64;
                 let log = json!({ "ms": ms, "router": how, "ok": answer.is_ok(), "looks": looks.list.len() });
                 crate::event_log::event("ask_routed", log);
-                (answer, ottospace_core::dispatch::Given { text: input, earlier, looks })
+                (answer, ottospace_core::dispatch::Given { text: input, earlier, looks, ms })
             });
             // Beside it, so an answer waits for no timer; ends as the router's end of the channel goes.
             let looks = cx.spawn({

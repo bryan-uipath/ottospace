@@ -21,7 +21,7 @@
 {"click":"task:1","at":[0.3,0.3]}
 {"settle":700}
 {"click":"talk:talk-start"}
-{"until":"drawer.page.rows.says","is":1}
+{"until":"drawer.page.rows.says","is":2}
 {"until":"drawer.page.ready","is":true}
 {"cmd":"ask_bar","text":"tell the one about the crate to finish"}
 {"until":"ask_bar.waiting","is":true}
