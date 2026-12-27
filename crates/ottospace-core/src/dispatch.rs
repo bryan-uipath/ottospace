@@ -39,8 +39,13 @@ impl Exact {
     /// Hidden before it is cut: half a credential has no shape to know it by.
     pub fn new(text: &str, most: usize) -> Self {
         let (text, hid) = hidden(text);
+        Self { hid, ..Self::told(&text, most) }
+    }
+
+    /// What was hidden as it was made (`Model::look_up`): kept as it was told.
+    fn told(text: &str, most: usize) -> Self {
         let kept = &text[..text.floor_char_boundary(most)];
-        Self { text: kept.to_string(), cut: text.len() - kept.len(), hid }
+        Self { text: kept.to_string(), cut: text.len() - kept.len(), hid: 0 }
     }
 }
 
@@ -114,7 +119,7 @@ impl Looks {
     }
 
     pub fn add(&mut self, sought: Sought, at: u64, said: &str) {
-        self.list.push(Look { sought, at, said: Some(Exact::new(said, LOOK_MOST)) });
+        self.list.push(Look { sought, at, said: Some(Exact::told(said, LOOK_MOST)) });
     }
 
     /// Every word in them another wrote but the exact answers.

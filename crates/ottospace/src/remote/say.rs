@@ -135,6 +135,9 @@ impl Kept {
             if let Some(lookups::Heard::Look(call)) = lookups::heard(&line) {
                 self.looks += 1;
                 let said = look(call.want);
+                if gives_up <= Instant::now() {
+                    return Err("the router took too long".into());
+                }
                 self.router.asks.send(lookups::told(&call, &said)).map_err(|_| "the router ended")?;
             }
             if let Some(answer) = ottospace_agents::say::answered(&line) {

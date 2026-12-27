@@ -285,15 +285,10 @@ fn text(text: &str) -> String {
     text.split(' ').map(word).collect::<Vec<_>>().join(" ")
 }
 
-/// `text` with its `&`, `<` and `>` written out: no tag of a prompt's.
-pub(crate) fn escaped(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-}
-
 /// `text` fenced as data for the summarizer: `<tag>…</tag>`, its own `&`, `<`, `>` escaped so it
 /// cannot close the fence.
 pub fn fence(tag: &str, text: &str) -> String {
-    let text = escaped(text);
+    let text = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     format!("<{tag}>{text}</{tag}>\n")
 }
 
