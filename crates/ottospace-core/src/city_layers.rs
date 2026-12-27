@@ -156,7 +156,7 @@ impl Layers {
     pub fn label(self, pick: Pick) -> String {
         let (check, name) = (if self.has(pick) { "✓ " } else { "" }, pick.name());
         match pick {
-            Pick::Rest(_) => format!("{check}{REST}: {name}"),
+            Pick::Rest(_) => format!("{check}{REST}: {}", name.to_lowercase()),
             _ => format!("{check}{name}"),
         }
     }
@@ -192,8 +192,8 @@ mod tests {
         let off = layers.picked(Pick::Changes);
         assert_eq!((off.changes, rests(off), off.picked(Pick::Changes)), (false, 0, layers));
         let lines = layers.picked(Pick::Rest(Rest::Outlines));
-        assert_eq!(lines.label(Pick::Rest(Rest::Outlines)), "✓ Unchanged files: Outlines");
-        assert_eq!(lines.label(Pick::Rest(Rest::Faint)), "Unchanged files: Faint");
+        assert_eq!(lines.label(Pick::Rest(Rest::Outlines)), "✓ Unchanged files: outlines");
+        assert_eq!(lines.label(Pick::Rest(Rest::Faint)), "Unchanged files: faint");
         let read = |json: &str| Layers::from_settings(&serde_json::from_str(json).unwrap());
         assert_eq!(read("{}"), layers);
         assert_eq!(

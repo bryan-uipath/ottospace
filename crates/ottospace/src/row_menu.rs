@@ -3,7 +3,7 @@
 //! when it closes are the core's (`ottospace_core::row_menu`).
 
 use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, Window, div, prelude::*, px, rems, svg};
-use ottospace_core::city_layers::{Pick, REST};
+use ottospace_core::city_layers::{Pick, REST, Rest};
 use ottospace_core::layout::Rect;
 use ottospace_core::list::ListRow;
 use ottospace_core::model::city::At;
@@ -444,16 +444,11 @@ impl Workspace {
     /// The side rail's city's layers, over its own page above their button, `off` from its right; a press
     /// beside them closes them.
     pub(crate) fn rail_layers_view(&self, off: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (menu, items) = self.model.row_menu().filter(|(menu, _)| menu.row == MenuOf::CityLayers(At::Rail))?;
+        let (menu, _) = self.model.row_menu().filter(|(menu, _)| menu.row == MenuOf::CityLayers(At::Rail))?;
         let layers = self.model.city_layers;
-        let picks = items.iter().filter_map(|item| match item {
-            Item::CityLayer(pick) => Some(*pick),
-            _ => None,
-        });
-        let first = |pick| layers.picks().find(|pick| matches!(pick, Pick::Rest(_))) == Some(pick);
-        let rows = picks.enumerate().map(|(index, pick)| {
+        let rows = layers.picks().enumerate().map(|(index, pick)| {
             // How the rest looks: its four under one heading.
-            let heading = first(pick).then(|| {
+            let heading = (pick == Pick::Rest(Rest::Solid)).then(|| {
                 let line = div().mt_1().pt_1().border_t_1().border_color(rgb(theme::BORDER));
                 line.px_2().text_xs().text_color(rgb(theme::MUTED)).child(REST)
             });
