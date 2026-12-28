@@ -198,6 +198,8 @@ mod slot_panes;
 mod sneak;
 mod sneak_apps;
 mod speech_helper;
+mod stack_fetch;
+mod stack_strip;
 mod stall;
 mod status_bar;
 mod strays;
@@ -1292,7 +1294,9 @@ struct Workspace {
     /// Frames of pictures whose viewer went: out of GPUI's atlas at the next tick.
     retired_pictures: Vec<std::sync::Arc<gpui::RenderImage>>,
     /// The line at the top of each diff being read again (`viewer::diff_again`), and its path.
-    diffs_held: std::collections::HashMap<PaneId, (String, u32)>,
+    diffs_held: std::collections::HashMap<PaneId, (String, u32, String)>,
+    /// How wide each stack strip was last drawn, by its control: what fits on its row.
+    strips_wide: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
     /// Lines to be at the top of their views once their new rows are taken.
     lines_held: Vec<(PaneId, u32)>,
     /// Windows the picker's second step asked to host (`Effect::HostPicked`).
@@ -1628,6 +1632,7 @@ struct Workspace {
     explorer_shown: RefCell<HashMap<PaneId, usize>>,
     /// Review lists' changes, read off the main thread; each one's list scroll and the row it last showed.
     review_reader: review_pane::Reader,
+    stack_fetcher: stack_fetch::Fetcher,
     review_scroll: RefCell<HashMap<PaneId, gpui::UniformListScrollHandle>>,
     review_shown: RefCell<HashMap<PaneId, usize>>,
     city_drawn: city::Shared,
@@ -2052,6 +2057,7 @@ impl Workspace {
                     this.take_files(window, cx);
                     this.take_explorer_reads(window, cx);
                     this.take_review_reads(window, cx);
+                    this.take_stacks(window, cx);
                     this.store_layout(false);
                     this.store_key_use(false);
                     if ticks.every(15, 0) {
@@ -2409,6 +2415,7 @@ impl Workspace {
             editor_frames: Rc::default(),
             retired_pictures: Vec::new(),
             diffs_held: Default::default(),
+            strips_wide: Default::default(),
             lines_held: Vec::new(),
             window_picks: 0,
             new_window_asks: [0; 3],
@@ -2566,6 +2573,7 @@ impl Workspace {
             explorer_scroll: RefCell::default(),
             explorer_shown: RefCell::default(),
             review_reader: review_pane::Reader::new(),
+            stack_fetcher: stack_fetch::Fetcher::new(),
             review_scroll: RefCell::default(),
             review_shown: RefCell::default(),
             city_drawn: city::Shared::default(),
@@ -3659,6 +3667,10 @@ impl Workspace {
                 Effect::CommentsAnchor { pane } => agents.extend(self.comments_anchor(*pane)),
                 Effect::ThreadResolve { of, thread, resolved } => {
                     self.pr_threads.resolve(of.clone(), thread.clone(), *resolved)
+                }
+                Effect::StackFetch { root, stack, keep } => {
+                    let roots = self.model.checkout_roots();
+                    self.stack_fetcher.fetch(root.clone(), stack.clone(), keep.clone(), roots)
                 }
                 Effect::ReviewPost { submission, left } => self.pr_threads.post(submission.clone(), left.clone()),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
@@ -9489,6 +9501,10 @@ impl Workspace {
             for repo in self.model.prs.iter().map(|(repo, ..)| repo.clone()).collect::<Vec<_>>() {
                 let none = Action::SetPrs { repo, prs: Vec::new(), branches: Vec::new() };
                 self.dispatch(none, Origin::System, window, cx);
+            }
+            // None to pick from, and no strip to leave one by.
+            for root in self.model.picked_roots() {
+                self.dispatch(Action::ChangesPr { root, number: None }, Origin::System, window, cx);
             }
             self.pr_note = None;
             return;

@@ -135,12 +135,7 @@ impl Files {
         git.env("GIT_DIR", self.repo.join(".git")).env("GIT_WORK_TREE", &self.app);
         // A missing object is an error, never fetched by a program the repository's config names.
         git.env("GIT_NO_LAZY_FETCH", "1").args(["-c", "protocol.allow=never"]);
-        // By the environment: a hook's name may hold a `=`.
-        git.env("GIT_CONFIG_COUNT", self.hooks.len().to_string());
-        for (n, hook) in self.hooks.iter().enumerate() {
-            git.env(format!("GIT_CONFIG_KEY_{n}"), format!("{hook}.enabled"));
-            git.env(format!("GIT_CONFIG_VALUE_{n}"), "false");
-        }
+        child::hooks_off(&mut git, &self.hooks);
         for who in ["AUTHOR", "COMMITTER"] {
             git.env(format!("GIT_{who}_NAME"), "ottospace").env(format!("GIT_{who}_EMAIL"), "ottospace@localhost");
         }
@@ -228,8 +223,7 @@ impl Files {
             std::fs::create_dir_all(&self.repo).map_err(|why| format!("its versions have no folder: {why}"))?;
             self.run(child::git_read(&self.repo), &["init", "-q", "--template="], "")?;
         }
-        self.hooks = ottospace_moves::git::programs(&self.repo, WITHIN)?;
-        self.hooks.retain(|name| name.starts_with("hook."));
+        self.hooks = child::config_hooks(&self.repo, WITHIN)?;
         let (head, steps) = (self.at("HEAD^{commit}"), self.steps()?);
         if steps == 0 && !head.as_ref().is_some_and(|head| self.file_at(head).is_ok_and(|bytes| bytes == kept)) {
             let about = crate::collect::read_plain(&self.app.join("app.json"), 1 << 20).unwrap_or_default();

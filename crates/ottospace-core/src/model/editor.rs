@@ -410,6 +410,7 @@ mod tests {
             shown: "a.rs".into(),
             diff: false,
             base: None,
+            compared: None,
             rows: [0, 0],
             said: vec!["why?".into()],
             sent: 0,
