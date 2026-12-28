@@ -292,6 +292,11 @@ impl Model {
         }
         let branch = self.checkout_branch_name(root);
         self.picks.insert(root.to_string(), Pick { branch, pr, base, whole, gone: false, fresh: true });
+        // Its commits are others: none picked, until they are read.
+        if let Some(change) = self.changes.get_mut(root) {
+            let change = std::sync::Arc::make_mut(change);
+            (change.commits, change.commits_of) = (None, None);
+        }
     }
 
     /// The change at `root` is read again.

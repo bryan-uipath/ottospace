@@ -3598,7 +3598,38 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(29) {
+        Action::SideRail(match g.rng.below(30) {
+            29 => {
+                use crate::review::{Commit, File, Status};
+                let reading: Vec<String> = g.m.changes.keys().cloned().collect();
+                let root = g.one_of(&reading, |g| g.checkout());
+                let asking = g.m.rail_commits_asked().map_or(1, |(.., asking)| asking);
+                let commit = |n: usize, g: &mut Gen| {
+                    let id = n.to_string().repeat(40);
+                    let paths = ["src/a.rs", "src/main.rs", "../x"];
+                    let file = |path: &str| File {
+                        path: path.into(),
+                        from: None,
+                        status: Status::Modified,
+                        added: 2,
+                        removed: 1,
+                        commits: 0,
+                        seen: id.clone(),
+                        binary: false,
+                    };
+                    let files = paths[..g.rng.below(4)].iter().map(|path| file(path)).collect();
+                    Commit {
+                        id: id.clone(),
+                        parent: "0".repeat(40),
+                        subject: "made up".into(),
+                        at: 1,
+                        files,
+                        cut: false,
+                    }
+                };
+                let commits = (0..g.rng.below(4)).map(|n| commit(n + 1, g)).collect();
+                Act::Commits { root, asking, commits: (!g.rng.one_in(4)).then_some(commits), cut: g.rng.coin() }
+            }
             28 => {
                 use crate::review::{File, Status};
                 let reading: Vec<String> = g.m.changes.keys().cloned().collect();
@@ -3663,7 +3694,11 @@ const MAKERS: &[Make] = &[
                 let of = |line: Line| if let Line::Folder { path, .. } = line { Some(path) } else { None };
                 let folders: Vec<String> = g.m.rail_lines().into_iter().filter_map(of).collect();
                 let path = g.one_of(&folders, |g| g.rng.pick(&["src/a.rs", "src", "", "x"]).to_string());
-                Act::Review(match g.rng.below(10) {
+                Act::Review(match g.rng.below(13) {
+                    10 | 11 => Step::Commit {
+                        id: g.rng.pick(&[None, Some(1), Some(2), Some(9)]).map(|n: u32| n.to_string().repeat(40)),
+                    },
+                    12 => Step::Commits { on: g.rng.coin() },
                     8 => Step::Callers { on: g.rng.coin() },
                     9 => Step::Links { show: g.rng.pick(&[Links::Both, Links::Callers, Links::Uses]) },
                     0 => Step::City { on: g.rng.coin() },
@@ -11925,7 +11960,10 @@ fn code(sent: &Envelope) -> String {
     if let Action::SideRail(act) = &sent.action {
         use crate::model::side_rail::Act;
         if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. } | Act::Seen { .. })
-            || matches!(act, Act::Review(_) | Act::Read { .. } | Act::Local { .. } | Act::Linked { .. })
+            || matches!(
+                act,
+                Act::Review(_) | Act::Read { .. } | Act::Local { .. } | Act::Commits { .. } | Act::Linked { .. }
+            )
         {
             let act = serde_json::to_string(act).unwrap_or_default();
             return format!("side_rail({act:?}).sent_by(Origin::{:?})", sent.origin);
