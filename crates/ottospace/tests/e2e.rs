@@ -19137,7 +19137,8 @@ fn a_tasks_script_after_the_users_reload_is_still_held_to_its_reach_in_chromium(
     let before = loads();
     let reload = (1..20).find(|step| {
         press(*step);
-        std::thread::sleep(Duration::from_millis(250));
+        // Long enough for a slow load: seen a step late, it would name a spot past ↻.
+        std::thread::sleep(Duration::from_millis(1000));
         loads() > before
     });
     let reload = reload.expect("no ↻ in the header");
