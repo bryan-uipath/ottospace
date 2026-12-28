@@ -115,7 +115,7 @@ window, correct drift without fighting, and coexist with other window managers. 
 Each a pull request of its own.
 
 1. **The rail.** Sliver, slide, pin, far edge, drag and swap; Comment and New task.
-2. **Apps.** Up to four pinned icons, then the grid. A click opens the app, brings it to the front and fills
+2. **Apps.** Pinned icons, as many as the user pins, then the grid. A click opens the app, brings it to the front and fills
    the display's usable area.
 3. **Layouts.** Snap, unsnap, the map, for any app: ranked windows, see `layouts.md`. Not yet: the key, changing a filter, mixed
    apps.
@@ -210,7 +210,9 @@ The map is the progress: how much is read is how much of it is lit, so there is 
 
 ## Decided
 
-1. Up to four pinned icons, then the grid.
+1. Pinned icons, then the grid. Four at most until 2026-12-27 (Bryan: "maybe no limit for pinned apps? but have an overflow
+   experience and a way to drag/reorder priority"): now no limit. More than the rail has room for scroll between the Code
+   button and the grid's, fading at the edge; an icon dragged up or down takes that place, so the top ones always show.
 2. On a swap, apps the rail placed stay.
 3. A city pane can still be opened by hand.
 
@@ -239,6 +241,12 @@ with a checkout of its own, unless pinned.
 The diff there is the native viewer (Bryan, 2026-12-27: "we can reuse our native editor"): its caret, vim's keys, and its
 comments, to an agent, as a note or on the pull request. It is a view with no pane (`rail_review::RAIL`), so every rule of a
 diff in a pane holds there. A click gives its window the keyboard; Esc gives it back to the app it came from.
+
+With one display (Bryan, 2026-12-27: "in the title bar we could have a button for the diff city view, so we could flip between
+it"; [options](one-display.html), the flip chosen): the top row's Code button turns the workspace's panes over to the same view
+and back. The split tree is untouched, as under zen. With a second display it is the rail's own Code button. A long task title
+is cut before the button is; with little room the button is its icon alone. Next there: uncommitted files; "Open in Code" from
+Changes; Review folded in.
 
 Next, each a pull request, in this order:
 

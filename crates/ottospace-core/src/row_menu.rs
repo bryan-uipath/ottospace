@@ -226,6 +226,7 @@ impl Item {
             Item::ProjectsAdd(Add::Project) => "new_project",
             Item::ProjectsAdd(Add::Area) => "new_area",
             Item::ProjectsAdd(Add::Idea) => "new_idea",
+            Item::ProjectsAdd(Add::Todo) => "new_todo",
             Item::ProjectsAdd(Add::Folder) => "notes_folder",
             Item::SlotKeep => "slot_keep",
             Item::SlotEdit => "slot_edit",
@@ -317,6 +318,7 @@ impl Item {
             Item::ProjectsAdd(Add::Project) => "New project",
             Item::ProjectsAdd(Add::Area) => "New area",
             Item::ProjectsAdd(Add::Idea) => "New idea",
+            Item::ProjectsAdd(Add::Todo) => "New to-do",
             Item::ProjectsAdd(Add::Folder) => "Change notes folder…",
             Item::SlotKeep => "Create slot…",
             Item::SlotEdit => "Edit slot…",
@@ -601,7 +603,7 @@ impl Model {
             MenuOf::Tab(_) => &[Item::Rename, Item::Close],
             MenuOf::ReposAdd => &[Item::LocalFolder, Item::FromGitHub],
             MenuOf::ProjectsAdd => {
-                return [Add::Project, Add::Area, Add::Idea, Add::Folder].map(Item::ProjectsAdd).to_vec();
+                return [Add::Project, Add::Area, Add::Idea, Add::Todo, Add::Folder].map(Item::ProjectsAdd).to_vec();
             }
             // None over a question its row asks: its ⋯ is not drawn then.
             MenuOf::Machine(id) if self.hosts.asked != Some(Ask::Remove(*id)) => &[Item::RemoveMachine],
@@ -1348,7 +1350,7 @@ impl Model {
         // as for the same act by a click (`beside_box`). A project's name and an idea's page too: other items stay as they were.
         let renames =
             matches!(action, Action::TaskRename { .. } | Action::TabEdit { .. } | Action::WorkbookEdit { .. });
-        let makes = matches!(action, Action::ProjectAdd { add: Add::Project | Add::Area | Add::Idea });
+        let makes = matches!(action, Action::ProjectAdd { add: Add::Project | Add::Area | Add::Idea | Add::Todo });
         if (renames || makes) && self.beside_box(&action) == Some(true) {
             self.put_compose_aside();
         }

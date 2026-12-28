@@ -53,20 +53,25 @@ fn rewrite(path: &str, text: &str, expect: caret::Stamp) -> Result<(), String> {
 
 /// `Effect::NoteSet`: `set` in the project's note at `path`, made if it is not there. `Err`: why not, no path in it.
 pub(crate) fn note_set(path: &str, set: &ottospace_core::note_front::Set) -> Result<(), String> {
+    note_change(path, |text| set.apply(text))
+}
+
+/// `change` made to the text of the note at `path`, made if it is not there. `Err`: why not, no path in it.
+pub(crate) fn note_change(path: &str, change: impl FnOnce(&str) -> Result<String, &'static str>) -> Result<(), String> {
     // Never through a link: a project's note is no link (`markdown_in`), and what one names is not the notes'.
     let (text, stamp) = match fs::symlink_metadata(path) {
-        Ok(meta) if !meta.is_file() => return Err("its README.md is a link or a folder: set it there".into()),
+        Ok(meta) if !meta.is_file() => return Err("its note is a link or a folder: change it there".into()),
         Ok(meta) => (fs::read_to_string(path).map_err(|err| err.kind().to_string())?, stamp_of(&meta)),
         Err(err) if err.kind() == io::ErrorKind::NotFound => (String::new(), None),
         Err(err) => return Err(err.kind().to_string()),
     };
-    let now = set.apply(&text)?;
+    let now = change(&text)?;
     if now == text {
         return Ok(());
     }
     rewrite(path, &now, stamp).map_err(|why| match why.contains('/') {
         true => {
-            eprintln!("note not set: {why}");
+            eprintln!("note not written: {why}");
             "it could not be written".into()
         }
         false => why,

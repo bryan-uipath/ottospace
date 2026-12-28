@@ -105,6 +105,7 @@ commands! {
     FileExplorerBelow: "File Explorer Below", Panes, "Browse this checkout's files, under this pane";
     ReviewChanges: "Review Changes", Panes, "This checkout's changes from its base branch, file by file";
     ShowChanges: "Show Changes", View, "Show or hide the sidebar's list of this checkout's changed files";
+    ShowCode: "Show Code", View, "This checkout's city and changes, over the panes or on display two";
     ZoomOut: "Zoom Out or In", View, "Every tab of this workspace as tiles, or back to one";
     NewTask: "New Task", Tasks, "Say what needs doing and start an agent on it";
     QuickNote: "Quick Note", Tasks, "File a thought with what is in front: the meeting, the task";
@@ -112,6 +113,7 @@ commands! {
     NewIdeaBelow: "New Idea Below", Tasks, "A blank page under this, saved in your notes as you type";
     NewIdeaWorkspace: "New Idea in a Workspace", Tasks, "A blank page alone in a new workspace, saved in your notes as you type";
     NewProject: "New Project", Tasks, "Name it, and its note opens: what the work is for, its tasks beside it";
+    NewTodo: "New To-Do", Tasks, "Type a line into your to-do note, and the next";
     // After New Task: a query of a name ranks a later tie lower.
     MoveTabToTask: "Move Tab to…", Tabs, "Send this tab to another task or workspace";
     NextNeedsYou: "Next Task", Tasks, "Open the next task that needs you";
