@@ -33,6 +33,8 @@ pub struct Later {
 pub enum When {
     /// At or after this time (milliseconds since 1970).
     At(u64),
+    /// Once fewer tasks run than may at once (`model::room`).
+    Room,
 }
 
 /// What happens at its When.
@@ -61,6 +63,11 @@ impl Later {
         Later { when: When::At(at), then: Then::Start, worktree, missed: false }
     }
 
+    /// To start once there is room, in a new worktree or not.
+    pub fn room(worktree: Option<Fresh>) -> Self {
+        Later { when: When::Room, then: Then::Start, worktree, missed: false }
+    }
+
     /// Snoozed until `at`: back in view then.
     pub fn back_at(at: u64) -> Self {
         Later { when: When::At(at), then: Then::Back, worktree: None, missed: false }
@@ -70,6 +77,7 @@ impl Later {
     pub fn at(&self) -> Option<u64> {
         match self.when {
             When::At(at) => Some(at),
+            When::Room => None,
         }
     }
 }
@@ -321,6 +329,8 @@ pub struct Arms {
     /// Tasks started by their When since ottospace started, each with its runner: `AT_ONCE` of a
     /// runner at work at most.
     pub started: Vec<(TaskId, RunnerId)>,
+    /// Of those, the ones that waited for room: `AT_ONCE` is for the others.
+    pub roomy: Vec<TaskId>,
     /// Starts their time fired whose agent waits, for git or its call's members (`Model::later_holds`). Never on
     /// disk: after a restart nothing of them starts.
     pub fired: Vec<Fired>,

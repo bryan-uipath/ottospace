@@ -1,11 +1,12 @@
 //! A task filed to start at a time starts then, by ottospace's clock: see
 //! `crate::later` and `docs/ai/later.md` (Waking).
 
+use super::room::waits_for_room;
 use super::{Effect, Model, Subject};
 use crate::agents;
 use crate::call::Phase;
 use crate::capture::plain;
-use crate::later::{AT_ONCE, Fired, Later, Runs, Starts, Then, Who};
+use crate::later::{AT_ONCE, Fired, Later, Runs, Starts, Then, When, Who};
 use crate::notice::{Kind, Notice};
 use crate::runner::RunnerId;
 use crate::tasks::{Task, TaskId};
@@ -24,9 +25,13 @@ impl Model {
     /// The person's ↵ with a time on the clock: task `id` starts by itself then, armed as it is
     /// now. Theirs alone.
     pub(crate) fn later_file(&mut self, id: TaskId, later: Later, effects: &mut Vec<Effect>) {
-        if !self.by_user {
-            return;
+        if self.by_user {
+            self.later_set(id, later, effects);
         }
+    }
+
+    /// `later_file`, for a start the user asked for in words too (`ask_filed`).
+    pub(super) fn later_set(&mut self, id: TaskId, later: Later, effects: &mut Vec<Effect>) {
         let default = self.default_agent().to_string();
         let Some(task) = self.tasks.get_mut(id) else { return };
         task.later = Some(later);
@@ -216,12 +221,18 @@ impl Model {
             return Vec::new();
         }
         let mut busy = self.later_at_work();
+        let mut room = None;
         let mut due = Vec::new();
         // By priority, then oldest: a runner's slot goes to the most urgent.
         let mut waiting: Vec<&Task> = self.tasks.list.iter().filter(|task| waits(task, now)).collect();
         waiting.sort_by_key(|task| (task.priority, task.id));
         for task in waiting {
-            let passed = self.later.since.is_none_or(|since| task.later.as_ref().and_then(Later::at) < Some(since));
+            // Read once, and only if one waits: `due` asks on each pass of the shell's loop.
+            let room = room.get_or_insert_with(|| self.room());
+            let passed = self
+                .later
+                .since
+                .is_none_or(|since| task.later.as_ref().and_then(Later::at).is_some_and(|at| at < since));
             if passed {
                 due.push((task.id, Due::Missed(None)));
                 continue;
@@ -240,10 +251,22 @@ impl Model {
                 due.push((task.id, Due::Missed(Some(why))));
                 continue;
             }
-            if busy.iter().filter(|r| **r == runner).count() < AT_ONCE {
-                busy.push(runner);
-                due.push((task.id, Due::Start(runner)));
+            let roomy = waits_for_room(task);
+            if !roomy && busy.iter().filter(|r| **r == runner).count() >= AT_ONCE {
+                continue;
             }
+            // A worker's runs elsewhere: it takes no place of this Mac's.
+            if !self.on_worker(&Subject::Task(task.id)) {
+                match room {
+                    Some(0) => continue,
+                    Some(left) => *left -= 1,
+                    None => {}
+                }
+            }
+            if !roomy {
+                busy.push(runner);
+            }
+            due.push((task.id, Due::Start(runner)));
         }
         due
     }
@@ -268,7 +291,8 @@ impl Model {
         let ahead = ats.iter().copied().find(|at| *at > self.now);
         // Due already (a client's tick passed it unfired): since the first time that is due.
         let now = ats.iter().copied().take_while(|at| *at <= self.now).find(|at| self.later_due(*at));
-        now.or(ahead).filter(|_| self.later.read)
+        let room = || self.tasks.list.iter().any(waits_for_room) && self.later_due(self.now);
+        now.or_else(|| room().then_some(self.now)).or(ahead).filter(|_| self.later.read)
     }
 
     /// The soonest time after `now` of a task armed to start by itself. One whose time passed
@@ -308,7 +332,7 @@ impl Model {
                     continue;
                 }
             };
-            let later_at = later.at();
+            let (later_at, roomy) = (later.at(), later.when == When::Room);
             let fresh = later.worktree.clone().filter(|_| task.machine.is_none());
             task.later = None;
             // Kept until git makes it (`worktree_made`): failing, the next Start makes it.
@@ -322,6 +346,7 @@ impl Model {
                 self.later.fired.push(Fired { task: id, at, who });
             }
             self.later.started.push((id, runner));
+            self.later.roomy.extend(roomy.then_some(id));
             match fresh {
                 Some(fresh) => {
                     self.start_fresh(id, &fresh, effects);
@@ -348,7 +373,12 @@ impl Model {
                 || self.making.iter().any(|making| making.task == *id)
                 || (self.agents.contains(&subject) && turn)
         };
-        self.later.started.iter().filter(|(id, _)| at_work(id)).map(|(_, runner)| *runner).collect()
+        self.later
+            .started
+            .iter()
+            .filter(|(id, _)| !self.later.roomy.contains(id) && at_work(id))
+            .map(|(_, runner)| *runner)
+            .collect()
     }
 
     /// The runner task `id`'s agent would start on.
@@ -366,10 +396,10 @@ fn changed(what: &str) -> String {
     format!("{what} changed since you set its time")
 }
 
-/// `task` waits to start at a time not after `now`: filed, never started, not missed.
-fn waits(task: &Task, now: u64) -> bool {
-    let at = task.later.as_ref().filter(|later| later.then == Then::Start && !later.missed).and_then(Later::at);
-    at.is_some_and(|at| at <= now) && super::unstarted(task)
+/// `task` waits to start at a time not after `now`, or for room: filed, never started, not missed.
+pub(super) fn waits(task: &Task, now: u64) -> bool {
+    let later = task.later.as_ref().filter(|later| later.then == Then::Start && !later.missed);
+    later.is_some_and(|later| later.at().is_none_or(|at| at <= now)) && super::unstarted(task)
 }
 
 #[cfg(test)]

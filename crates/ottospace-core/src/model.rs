@@ -1684,6 +1684,10 @@ pub enum Action {
         heavy: Vec<(u32, spaces::Owner)>,
         busy: bool,
     },
+    /// The settings' `max_running_tasks` (`model::room`). The shell's alone.
+    MaxRunning {
+        limits: room::Limits,
+    },
     /// The user's push of slowed work to full speed, or its end (`full_speed::Work::id`).
     WorkPush {
         work: u32,
@@ -4940,6 +4944,7 @@ impl Action {
             | Action::CallHeard { .. }
             | Action::WorkHeard { .. }
             | Action::WorkPush { .. }
+            | Action::MaxRunning { .. }
             | Action::CurtainStir { .. }
             | Action::CurtainPoint { .. }
             | Action::CurtainAnswer { .. }
@@ -5351,7 +5356,7 @@ impl Action {
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
             Action::CallMode { .. } | Action::CallHeard { .. } => None,
             // The flag is the ranking's alone: a call's slowed work is listed and pushed without it.
-            Action::WorkHeard { .. } | Action::WorkPush { .. } => None,
+            Action::WorkHeard { .. } | Action::WorkPush { .. } | Action::MaxRunning { .. } => None,
             Action::CityLayers { .. } | Action::LimitsAsk { .. } => None,
             // A command begun ends, the flag on or off.
             Action::HostDone { .. } => None,
@@ -7305,6 +7310,7 @@ pub mod remote_city;
 pub mod remote_prs;
 pub mod remote_routines;
 pub mod remote_say;
+pub mod room;
 pub mod shelve;
 pub mod side_rail;
 mod space_history;
@@ -8151,6 +8157,9 @@ pub struct Model {
     /// Whether agents' commands give way to a call (`call_mode`).
     #[serde(skip)]
     pub call_mode: crate::call_mode::CallMode,
+    /// The most tasks that run at once (`room`): none until the settings say.
+    #[serde(skip)]
+    pub limits: room::Limits,
     /// The work that loads the Mac, and what the user pushed (`full_speed`).
     #[serde(skip)]
     pub full_speed: crate::full_speed::FullSpeed,
@@ -8651,6 +8660,7 @@ impl Default for Model {
             awake: crate::awake::Awake::default(),
             call_mode: crate::call_mode::CallMode::default(),
             full_speed: crate::full_speed::FullSpeed::default(),
+            limits: room::Limits::NONE,
             limits_seen: None,
             curtain: None,
             curtain_noted: false,
@@ -9229,6 +9239,7 @@ impl Model {
             Action::SetPower { .. } if origin != Origin::System => Some(crate::awake::POWER_SHELLS),
             Action::CallMode { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
             Action::CallHeard { .. } if origin != Origin::System => Some(crate::call_mode::CALL_SHELLS),
+            Action::MaxRunning { .. } if origin != Origin::System => Some(room::LIMITS_SETTINGS),
             Action::WorkHeard { .. } if origin != Origin::System => Some(crate::full_speed::LOAD_SHELLS),
             Action::WorkPush { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
             Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
@@ -13735,6 +13746,7 @@ impl Model {
             Action::CallHeard { .. } => {}
             Action::WorkHeard { heavy, busy } => self.work_heard(crate::full_speed::Heard { heavy, busy }),
             Action::WorkPush { work } => self.push_work(work),
+            Action::MaxRunning { limits } => self.limits = limits,
             Action::CurtainDraw { now, seed } => self.curtain_draw(now, seed, effects),
             Action::CurtainStir { now } => self.curtain_stir(now, effects),
             Action::CurtainPoint { now, dx, dy } => self.curtain_point(now, dx, dy),
@@ -14576,7 +14588,7 @@ impl Model {
     /// Opens a conversation's space and the drawer on it, with the keyboard if its agent runs.
     /// `start`: and starts its agent (or goes on with its session) if it does not run; selecting
     /// a conversation never does. A session's opens while it is listed, its agent runs or its space is open.
-    fn talk_to(&mut self, subject: Subject, start: bool, effects: &mut Vec<Effect>) {
+    pub(crate) fn talk_to(&mut self, subject: Subject, start: bool, effects: &mut Vec<Effect>) {
         // The user goes on to a conversation: its card in a city closes, the request waiting there.
         if self.by_user {
             self.city_card = None;
@@ -16712,6 +16724,9 @@ impl Model {
         // Only the user's own ↵ starts an agent, in the drawer. A client's "open" starts nothing,
         // and a new task has no tab to go to.
         if open && self.by_user {
+            if self.hold_for_room(id, shares, None, effects) {
+                return;
+            }
             self.later_drop(id, effects);
             if self.agent_start(&Subject::Task(id)).is_some() {
                 // A worker's takes no folder of this Mac's (Run here would run it there).
@@ -17007,8 +17022,11 @@ impl Model {
         }
         // Stable: within a heading the inbox's order (this week's focus first under Needs you).
         // Under Later, by When: a time (soonest first), then when it needs you, then someday.
+        // One waiting for room first, in its line.
+        let line = self.room_line();
         let when = |place: &TaskPlace| match self.back_at(place.task) {
             _ if place.heading != Heading::Later => (0, 0),
+            None if let Some(at) = line.iter().position(|id| *id == place.task.id) => (0, at as u64),
             Some(until) => (0, until),
             None if self.snoozed(place.task.id) => (1, 0),
             None => (2, 0),
@@ -17160,6 +17178,7 @@ impl Model {
         let mut sections: Vec<TaskSection> = Vec::new();
         let places = self.task_places();
         let folds = self.run_folds_of(&places);
+        let line = self.room_line();
         for TaskPlace { heading, group, task } in places {
             if sections.last().is_none_or(|s| s.heading != heading) {
                 let collapsed = self.collapsed.contains(&heading);
@@ -17173,6 +17192,7 @@ impl Model {
                     // Captured and on hold keep their age: the heading says they wait.
                     row.fact = Some(tasks::when(self.back_at(task), now));
                 }
+                row.fact = Self::line_fact(&line, task.id).or(row.fact);
                 row.fold = folds.fold(task.id);
                 section.rows.push(row);
             }
@@ -19973,6 +19993,7 @@ mod tests {
         Action::CallHeard { .. },
         Action::WorkHeard { .. },
         Action::WorkPush { .. },
+        Action::MaxRunning { .. },
         Action::CurtainDraw { .. },
         Action::CurtainStir { .. },
         Action::CurtainPoint { .. },
@@ -20789,6 +20810,7 @@ mod tests {
             Action::CallHeard { in_call: true },
             Action::WorkHeard { heavy: Vec::new(), busy: true },
             Action::WorkPush { work: 1 },
+            Action::MaxRunning { limits: room::Limits::default() },
             Action::CurtainDraw { now: 0, seed: 0 },
             Action::CurtainStir { now: 0 },
             Action::CurtainPoint { now: 0, dx: 0, dy: 0 },
@@ -22222,6 +22244,7 @@ mod tests {
                     Action::CallMode { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
                     Action::CallHeard { .. } if origin == Origin::Socket => Some(crate::call_mode::CALL_SHELLS),
                     Action::WorkHeard { .. } if origin == Origin::Socket => Some(crate::full_speed::LOAD_SHELLS),
+                    Action::MaxRunning { .. } if origin == Origin::Socket => Some(crate::model::room::LIMITS_SETTINGS),
                     Action::WorkPush { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
                     Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
                     Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
@@ -33796,6 +33819,7 @@ mod tests {
                     Action::CallMode { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
                     Action::CallHeard { .. } if origin == Origin::Socket => Some(crate::call_mode::CALL_SHELLS),
                     Action::WorkHeard { .. } if origin == Origin::Socket => Some(crate::full_speed::LOAD_SHELLS),
+                    Action::MaxRunning { .. } if origin == Origin::Socket => Some(crate::model::room::LIMITS_SETTINGS),
                     Action::WorkPush { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
                     Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
                     Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),

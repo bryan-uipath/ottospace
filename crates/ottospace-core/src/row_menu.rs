@@ -145,6 +145,8 @@ pub enum Item {
     /// A task row's: off the list, never started (`Model::cancels`); or its running agent stopped.
     CancelTask,
     StopAgent,
+    /// A task that waits to start by itself, at a time or for room: started now.
+    StartNow,
     /// A choice of the bar over an agent's file: a place in `Model::front_choices`.
     Front(u8),
     /// The ‹ button's list: the space that many places back, 0 the nearest (`SpaceHistory`).
@@ -287,6 +289,7 @@ impl Item {
             Item::Brief => "brief",
             Item::CancelTask => "cancel_task",
             Item::StopAgent => "stop_agent",
+            Item::StartNow => "start_now",
             Item::Front(_) => "front",
             Item::CrumbPart(_) => "crumb_part",
             Item::CrumbFile(_) => "crumb_file",
@@ -381,6 +384,7 @@ impl Item {
             Item::Brief => "Brief another agent…",
             Item::CancelTask => "Cancel task",
             Item::StopAgent => "Stop agent",
+            Item::StartNow => "Start now",
             Item::Front(_) => "Front",
             Item::CrumbPart(_) => "Part",
             Item::CrumbFile(_) => "File",
@@ -594,7 +598,8 @@ impl Model {
                 let own = (task.priority > *PRIORITIES.end()).then_some(task.priority);
                 let levels = PRIORITIES.chain(own).map(Item::Priority);
                 let project = (!self.project_picks().is_empty()).then_some(Item::SetProject);
-                return std::iter::once(Item::Rename)
+                return (self.waits_to_start(*id).then_some(Item::StartNow).into_iter())
+                    .chain([Item::Rename])
                     .chain(self.briefable(*id).then_some(Item::Brief))
                     .chain(self.full_speed.listed.iter().map(|work| Item::FullSpeed(*work)))
                     .chain(project)
@@ -1299,7 +1304,7 @@ impl Model {
             // Its frontmatter set as the menu closes (`front_pick`).
             (MenuOf::Front(..), Item::Front(_)) => return Some(Action::RowMenuClose),
             // Taken as the menu closes (`row_menu_choose`).
-            (MenuOf::Row(ListRow::Task(_)) | MenuOf::Task(_), Item::Priority(_))
+            (MenuOf::Row(ListRow::Task(_)) | MenuOf::Task(_), Item::Priority(_) | Item::StartNow)
             | (MenuOf::TaskProject(_) | MenuOf::HeadProject(_), Item::Project(..))
             | (MenuOf::Start(..), Item::Start(..)) => {
                 return Some(Action::RowMenuClose);
@@ -1376,6 +1381,11 @@ impl Model {
             && let Some(Item::Priority(level)) = index.or(*selected).and_then(|at| items.get(at))
         {
             return self.tasks.set_priority(*id, *level);
+        }
+        if let Some(RowMenu { row: MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id), selected, items, .. }) = &menu
+            && let Some(Item::StartNow) = index.or(*selected).and_then(|at| items.get(at))
+        {
+            return self.start_over(*id, effects);
         }
         if let Some(RowMenu { row: MenuOf::TaskProject(id) | MenuOf::HeadProject(id), selected, .. }) = &menu {
             if let Some(at) = index.or(*selected) {

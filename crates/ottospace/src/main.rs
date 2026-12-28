@@ -2326,6 +2326,8 @@ impl Workspace {
         if let Some(action) = call_mode::from_settings(&config::get().settings, &model.call_mode) {
             model.update(action.sent_by(Origin::System));
         }
+        let limits = config::get().settings.max_running_tasks.unwrap_or_default();
+        model.update(Action::MaxRunning { limits }.sent_by(Origin::System));
         let layers = ottospace_core::city_layers::Layers::from_settings(&config::get().settings);
         model.update(Action::CityLayers { layers }.sent_by(Origin::System));
         let range = config::get().settings.sessions_range.unwrap_or_default();
@@ -3715,6 +3717,7 @@ impl Workspace {
                     agents.push(Action::BugRepo { facts: bug::repo_facts(settings) });
                     agents.extend(awake::from_settings(settings, &self.model.awake));
                     agents.extend(call_mode::from_settings(settings, &self.model.call_mode));
+                    agents.push(Action::MaxRunning { limits: settings.max_running_tasks.unwrap_or_default() });
                     let layers = ottospace_core::city_layers::Layers::from_settings(settings);
                     agents.push(Action::CityLayers { layers });
                     config::set_live(settings.as_ref().clone())

@@ -1,0 +1,26 @@
+# At most so many tasks at once
+
+The owner (2026-12-28): "a max_running_tasks - maybe 5 when machine is occupied, and 10 when machine is not
+occupied. Anything else gets queued/later"; occupied: "5 while working, 10 when Curtain is up".
+
+A start over the limit is a Later (`later.md`) with a new When, `When::Room`: same arm, same clock, same checks.
+Rules: `crates/ottospace-core/src/model/room.rs`.
+
+| | |
+|---|---|
+| The limit | `working` (5); `curtain` (10) while the Curtain is up, a call apart. `0`: none |
+| Counts | a task whose agent starts or works on this Mac, a routine's too; a call of several is one |
+| Does not count | one that waits for you, sleeps or is done; a worker's; a session of your own in a terminal |
+| Waits | your ⌘↵ (new task, quick note), Ask's start, a timed start whose time came |
+| Never waits | a message or Resume, Start in a conversation, a routine, a phone's start |
+| Order | priority, then oldest; a new start does not pass those in line |
+
+- **Seen**: under Later, first, `next in line`. The word is not "queued": that is a message waiting for an agent.
+- **Pushed**: Start now in the task's menu, the user's alone.
+- One per runner at a time (`AT_ONCE`) is for timed starts: those for room neither wait for it nor take its place.
+- A limit that falls (the Curtain opened) stops nothing.
+- One held starts in a workspace of its own, in the folder it was asked for, not as a tab of the one on show.
+
+## Not built
+
+Room by memory in use, and a queue for heavy commands (`full-speed.md`).
