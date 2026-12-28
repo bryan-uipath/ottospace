@@ -90,10 +90,18 @@ impl Workspace {
             "links-callers" => Step::Links { show: Show::Callers },
             "links-uses" => Step::Links { show: Show::Uses },
             "diff-done" => Step::DoneShown,
+            "commits" => Step::Commits { on: !self.model.rail_commits_open() },
+            "commit-0" => Step::Commit { id: None },
+            "commit-before" | "commit-after" => match self.model.rail_commit_next(name == "commit-after") {
+                Some(id) => Step::Commit { id: Some(id.into()) },
+                None => return,
+            },
             _ => {
                 let done = at("done-").and_then(line).map(|(path, folder, local)| Step::Done { path, folder, local });
                 let place = || Some(self.model.rail_places()?.into_iter().nth(at("place-")?)?.path);
-                match done.or_else(|| place().map(|path| Step::Show { path })) {
+                let commit = || self.model.rail_commits().get(at("commit-")?.checked_sub(1)?);
+                let commit = commit().map(|commit| Step::Commit { id: Some(commit.id.clone()) });
+                match done.or(commit).or_else(|| place().map(|path| Step::Show { path })) {
                     Some(step) => step,
                     None => return,
                 }
@@ -120,10 +128,20 @@ impl Workspace {
         let places = self.model.rail_places().unwrap_or_default().into_iter().map(|place| place.path).collect();
         let apps = self.side_rail.apps.iter().map(|app| app.app.clone()).collect();
         let grid = self.model.side_rail_grid().iter().map(|(app, _)| app.path.clone()).collect();
+        // The first is the whole change.
+        let commits = self.model.rail_commits().iter().map(|commit| commit.id.clone());
+        let commits = std::iter::once(String::new()).chain(commits).collect();
         let root = self.model.empty_folder(At::Rail);
         let stack = root.map(|root| self.model.stack_strip(root)).unwrap_or_default();
         let stack = root.map(String::from).into_iter().chain(stack.iter().map(|chip| format!("{:?}", chip.number)));
-        vec![("file", files), ("place", places), ("app", apps), ("grid", grid), ("stack", stack.collect())]
+        vec![
+            ("file", files),
+            ("place", places),
+            ("app", apps),
+            ("grid", grid),
+            ("commit", commits),
+            ("stack", stack.collect()),
+        ]
     }
 
     /// Sneak mode starts: its labels are for these.

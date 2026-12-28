@@ -30,7 +30,7 @@ use crate::{Workspace, cut_text};
 pub(super) const COLUMN: f32 = 360.;
 const MAP: f32 = 250.;
 const HEAD: f32 = 34.;
-const ROW: f32 = 26.;
+pub(super) const ROW: f32 = 26.;
 
 /// The diff drawn there.
 #[derive(Default)]
@@ -296,6 +296,8 @@ impl Workspace {
             "lines": self.model.rail_lines().len(),
             "read": self.model.rail_done(),
             "uncommitted": self.model.city_change(At::Rail).map(|change| change.local_files().len()),
+            "commits": self.model.rail_commits().len(),
+            "commit": self.model.rail_commit().map(|commit| &commit.subject),
             "last": self.model.rail_is_last(),
             "kept": self.model.rail_pick_kept(),
             "open": path,
@@ -430,6 +432,7 @@ impl Workspace {
         let strip = counts.is_some().then(|| self.stack_strip(dir, At::Rail, cx)).flatten();
         let list = places.or(links).unwrap_or_else(|| self.rail_files(dir, files.clone(), lines, moves, cx));
         let list = div().flex_1().min_h_0().child(list);
+        let commits = counts.is_some().then(|| self.rail_commits_view(cx)).flatten();
         // The map's room stays open: a live layer shows through it.
         let below = div().flex_1().min_h_0().flex().flex_col().bg(rgb(theme::RAISED));
         let below = below
@@ -437,7 +440,8 @@ impl Workspace {
             .child(self.rail_head(dir, page, cx))
             .children(strip)
             .children(counts)
-            .child(list);
+            .child(list)
+            .children(commits);
         let column = column.children(map.is_some().then(|| div().flex_none().h(px(MAP * share)))).child(below);
         let page = div().absolute().inset_0().flex();
         let page = if side == Side::Left { page.flex_row_reverse() } else { page };
@@ -495,9 +499,13 @@ impl Workspace {
         let listing = change.map(|change| &change.listing);
         let cut = matches!(listing, Some(Listing::Read { cut: true, .. }))
             || change.is_some_and(|change| change.head.is_none() && matches!(change.local, Some((_, true))));
+        let cut = self.model.rail_commit().map_or(cut, |commit| commit.cut);
         let says = match listing {
             None | Some(Listing::Reading | Listing::Unlisted) => "Reading the change…".to_string(),
             Some(Listing::Unread) => self.model.unread_why(dir),
+            Some(_) if files.is_empty() && self.model.rail_commit().is_some() => {
+                "No file changed in this commit".into()
+            }
             // With no base, what is not committed is there all the same.
             Some(_) if !files.is_empty() => {
                 let (n, more) = (files.len(), if cut { "+" } else { "" });
@@ -660,6 +668,7 @@ impl Workspace {
             .child(div().flex_none().max_w(gpui::relative(0.6)).truncate().child(name.to_string()))
             .child(cut_text(dir.to_string()).flex_1().text_xs().text_color(rgb(theme::MUTED)))
             .children(self.model.rail_is_local().then(|| count("uncommitted".into(), theme::MUTED)))
+            .children(self.model.rail_commit().map(|commit| count(commit.id[..7].to_string(), theme::MUTED)))
             .children(lines)
             .child(tick);
         // Its rows, threads' buttons and foot too; the file before's the same, so nothing shifts.

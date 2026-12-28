@@ -87,7 +87,8 @@ impl Model {
             }
         };
         let change = std::sync::Arc::make_mut(change);
-        (change.listing, change.moved) = (listing, false);
+        (change.listing, change.listed_of, change.moved) = (listing, Some(change.asking), false);
+        change.commits.take_if(|_| !matches!(change.listing, Listing::Read { .. }));
         change.relight();
         self.review_followed(&root, effects);
     }
@@ -460,6 +461,10 @@ impl Model {
             // Another commit's files are not this one's.
             if change.listing == Listing::Unlisted || change.head != head || fresh {
                 change.listing = Listing::Reading;
+            }
+            // Pushed to, its commits stay until they are read again; another's go.
+            if change.head.is_some() != head.is_some() {
+                change.commits = None;
             }
             (change.asked, change.pr, change.head, change.asking) = (asked, from_pr, head, self.change_asks);
             change.relight();

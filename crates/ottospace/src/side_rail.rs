@@ -3,6 +3,7 @@
 //! sliver until the pointer calls it: nothing is resized as it slides. In a test run the window
 //! draws it: no panel opens on the user's screen, and ottospace's window is never moved.
 
+mod commits;
 mod here;
 pub(crate) mod links;
 mod local;
@@ -295,6 +296,7 @@ pub(crate) struct SideRail {
     links: links::Asked,
     counts: places::Counts,
     local: local::Reader,
+    commits: commits::Commits,
     /// Some of them are still to be read.
     icons_due: bool,
     /// The box's panel has the keyboard, taken from this app (its pid; none: ottospace's).
@@ -439,6 +441,7 @@ impl Workspace {
         self.rail_links_tick(window, cx);
         self.rail_places_tick(window, cx);
         self.rail_local_tick(window, cx);
+        self.rail_commits_tick(window, cx);
         if test_run() {
             return;
         }
