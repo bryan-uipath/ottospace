@@ -15512,6 +15512,53 @@ fn call_mode_slows_what_agents_run_and_puts_it_back() {
     otto.wait_for("it put back", |o| (call(o)["slowed"] == 0 && !slowed(agents)).then_some(()));
 }
 
+/// In a call, heavy work is listed in the phone's menu; the user's pick runs it at full speed, the
+/// call still on, and a second pick slows it again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn call_mode_lists_heavy_work_and_a_push_gives_it_full_speed() {
+    if ottospace_mac::process::in_background(std::process::id() as i32) {
+        return eprintln!("skipped: call mode slows this test run");
+    }
+    let home = user_folder("full-speed", "").canonicalize().unwrap();
+    // A stand-in agent whose command spins on a fifth of the Mac, 90 s at most.
+    let spinners = std::thread::available_parallelism().map_or(1, |n| n.get().div_ceil(5));
+    let spin = format!("fork || last for 2..{spinners}; alarm 90; 1 while 1");
+    let agent = home.join("agent.sh");
+    std::fs::write(&agent, format!("perl -e '{spin}' & echo agent-command=$!; wait\n")).unwrap();
+    let otto = Otto::launch("full-speed");
+    otto.call(json!({"cmd": "split"}));
+    let line = format!("(exec -a claude /bin/bash '{}')\r", agent.display());
+    otto.call(json!({"cmd": "type", "text": line}));
+    let command = otto.wait_for("the agent's command", |o| {
+        let text = o.call(json!({"cmd": "capture", "pane": 1}))["text"].as_str()?.to_string();
+        text.lines().find_map(|l| l.trim().strip_prefix("agent-command=")?.parse::<i32>().ok())
+    });
+    let slowed = || ottospace_mac::process::in_background(command);
+    let call = |o: &Otto| o.drawn()["status_bar"]["call"].clone();
+    let shown = otto.wait_for("the phone", |o| Some(call(o)).filter(|c| c["rect"].is_array()));
+    let p = at(rect(&shown["rect"]), 0.5, 0.5);
+    let pick = |row: usize| {
+        otto.user_click(p);
+        let menu = otto.drawn()["row_menu"].clone();
+        otto.user_click(at(rect(&menu["items"][row]["rect"]), 0.5, 0.5));
+    };
+    assert_eq!(shown["paced"], json!([]), "at full speed by the rules");
+    pick(2);
+    otto.wait_for("it slowed", |o| (call(o)["paced"] == json!(["slowed"]) && slowed()).then_some(()));
+    pick(3);
+    otto.wait_for("it pushed", |o| (call(o)["paced"] == json!(["pushed"]) && !slowed()).then_some(()));
+    assert_eq!(call(&otto)["on"], true);
+    pick(3);
+    otto.wait_for("it slowed again", |o| (call(o)["paced"] == json!(["slowed"]) && slowed()).then_some(()));
+    unsafe extern "C" {
+        fn killpg(group: i32, signal: i32) -> i32;
+    }
+    let group = ottospace_mac::process::group(command).unwrap();
+    // SAFETY: plain integers; the group is this test's own.
+    unsafe { killpg(group, 9) };
+}
+
 /// Auto keeps the Mac awake for an armed routine's run within 12 hours, no agent at work; its
 /// menu says when the run is.
 #[test]
