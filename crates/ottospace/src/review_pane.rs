@@ -7,10 +7,9 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use gpui::{AnyElement, Context, ElementId, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list};
+use ottospace_core::model::city::At;
 use ottospace_core::model::tour::Touring;
-use ottospace_core::review::{
-    self, BRIEF_NAME, Entry, File, LAST_COMMIT, Listing, Page, commit_id, parse_change, ref_name,
-};
+use ottospace_core::review::{self, BRIEF_NAME, Entry, File, LAST_COMMIT, Listing, Page, commit_id, parse_change};
 use ottospace_core::{Action, Origin, PaneId, theme};
 
 use crate::Workspace;
@@ -70,7 +69,7 @@ pub struct Read {
 pub struct Reader {
     jobs: Sender<Job>,
     reads: Receiver<Read>,
-    /// The asks sent, by number (`Model::changes_asked`): a checkout may have two, the Changes section's own.
+    /// The asks sent, by number (`Model::changes_asked`).
     sent: std::collections::HashSet<u64>,
 }
 
@@ -128,7 +127,7 @@ fn read_change(
     };
     // Each base as read to that commit: the last commit's is its parent.
     let moved = |base: &String| if head == "HEAD" { base.clone() } else { review::moved_base(base, &head) };
-    let found = bases.iter().filter(|base| ref_name(base) || *base == LAST_COMMIT).find(|b| has(&moved(b)));
+    let found = bases.iter().filter(|base| review::base_ref(base) || *base == LAST_COMMIT).find(|b| has(&moved(b)));
     let Some(base) = found else { return (None, None, false) };
     let from = moved(base);
     let mut diff = crate::child::git_read(&top);
@@ -409,12 +408,14 @@ impl Workspace {
         let selected = review.selected_at(&rows);
         let said = match &review.change.listing {
             Listing::Reading => Some("Reading the change…".to_string()),
-            Listing::Unread => Some("git could not read the change".into()),
+            Listing::Unread => Some(self.model.unread_why(root)),
             Listing::NoBase => {
                 Some("No base to compare with: no pull request base, origin/HEAD, main or master".into())
             }
             Listing::Unlisted => Some("Not a checkout Repos lists: add it to Repos to review it".into()),
-            Listing::Read { files, base, .. } if files.is_empty() => Some(format!("No change from {base}")),
+            Listing::Read { files, base, .. } if files.is_empty() => {
+                Some(format!("No change from {}", review::base_name(base)))
+            }
             Listing::Read { .. } => None,
         };
         let handle: UniformListScrollHandle = self.review_scroll.borrow_mut().entry(id).or_default().clone();
@@ -432,7 +433,11 @@ impl Workspace {
                     0 => String::new(),
                     n => format!(" · {n} done"),
                 };
-                format!("{name} · from {base} · {}{more} files · +{added} −{removed}{done}", files.len())
+                format!(
+                    "{name} · from {} · {}{more} files · +{added} −{removed}{done}",
+                    review::base_name(base),
+                    files.len()
+                )
             }
             _ => name,
         };
@@ -551,6 +556,7 @@ impl Workspace {
             .flex_col()
             .bg(rgb(theme::BACKGROUND))
             .child(header)
+            .children(self.stack_strip(root, At::Pane(id), cx))
             .child(progress)
             .child(body)
             .into_any_element()
@@ -572,7 +578,7 @@ impl Workspace {
             };
             // The base by where it came from, never its name: the pull request's or the default branch's.
             let base = match &review.change.listing {
-                Listing::Read { .. } => Some(if review.from_pr() { "pr" } else { "default" }),
+                Listing::Read { .. } => Some(if review.change.from_pr() { "pr" } else { "default" }),
                 _ => None,
             };
             let row = |row: &Entry| match row {
@@ -602,6 +608,10 @@ impl Workspace {
                 "rows": rows.iter().map(row).collect::<Vec<_>>(),
                 "selected": review.selected_at(&rows),
                 "done": done.len(),
+                "stack": match self.model.pane(id).map(|pane| &pane.kind) {
+                    Some(ottospace_core::Kind::Review { root }) => self.stack_json(root, At::Pane(id)),
+                    _ => serde_json::Value::Null,
+                },
                 "tour": (review.tour.touring() != Touring::None).then(|| serde_json::json!({
                     "asked": review.tour.asked, "stops": review.tour.stops.len(), "at": review.tour.at.map(|at| at + 1),
                 })),

@@ -387,11 +387,44 @@ impl Workspace {
             ("city-card", "open") => return self.city_card_talk(window, cx),
             ("city-card", "close") => Some(Action::CityCard { step: CardStep::Close }),
             ("done-undo", _) => number.map(|pane| Action::DoneBack { pane }),
+            ("changes", "fetch") => self.model.changes_root().map(|root| Action::StackFetch { root: root.to_string() }),
             ("changes", "base") => {
                 return self.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesBase, true, window, cx);
             }
             ("changes", "pr") => {
                 return self.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesPr, true, window, cx);
+            }
+            // A review list's stack: `stack:3:pr:2` (by place), `stack:3:fold:1:5`, `stack:3:base`.
+            ("stack", part) => {
+                let Some((id, part)) = part.split_once(':').and_then(|(id, part)| Some((id.parse().ok()?, part)))
+                else {
+                    return;
+                };
+                let Some(ottospace_core::Kind::Review { root }) = self.model.pane(id).map(|pane| pane.kind.clone())
+                else {
+                    return;
+                };
+                if part == "base" {
+                    let menu = ottospace_core::row_menu::MenuOf::ReviewBase(ottospace_core::model::city::At::Pane(id));
+                    return self.open_row_menu(menu, true, window, cx);
+                }
+                if part == "fetch" {
+                    self.dispatch(Action::StackFetch { root }, self.input, window, cx);
+                    return;
+                }
+                if let Some((from, to)) = part.strip_prefix("fold:").and_then(|run| run.split_once(':')) {
+                    let (Ok(from), Ok(to)) = (from.parse(), to.parse()) else { return };
+                    let at = ottospace_core::model::city::At::Pane(id);
+                    return self.open_row_menu(
+                        ottospace_core::row_menu::MenuOf::ReviewStack(at, from, to),
+                        true,
+                        window,
+                        cx,
+                    );
+                }
+                let at = part.strip_prefix("pr:").and_then(|at| at.parse::<usize>().ok());
+                let chip = at.and_then(|at| self.model.stack_strip(&root).into_iter().nth(at));
+                chip.and_then(|chip| chip.number).map(|number| Action::ChangesPr { root, number: Some(number) })
             }
             ("bar", "pin") => Some(Action::SidebarPin),
             ("city", "read:tab") => return self.read_roof(crate::home::Floor::Main, window, cx),
