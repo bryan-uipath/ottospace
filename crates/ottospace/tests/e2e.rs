@@ -12942,8 +12942,8 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     let books = state["workbooks"].as_array().cloned().unwrap_or_default();
     assert!(books.iter().any(|b| b["name"] == "Fix the zoom"), "{books:?}");
     let spaces = state["spaces"].as_array().cloned().unwrap_or_default();
-    let stays = spaces.iter().any(|s| s["of"] == was && s["selected"] == false && s["worktree"] == json!(app));
-    assert!(stays, "the repository's workspace stays as it was: {spaces:?}");
+    // Empty and left, it closes.
+    assert!(!spaces.iter().any(|s| s["of"] == was), "the repository's workspace closed: {spaces:?}");
     let listed = state["state"]["repos"][0]["worktrees"].as_array().cloned().unwrap_or_default();
     assert!(listed.iter().any(|w| w["path"] == made && w["branch"] == json!(branch)), "{listed:?}");
 
