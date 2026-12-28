@@ -20,6 +20,14 @@
 {"cmd":"key","keys":"] c","as":"user"}
 {"settle":300}
 {"shot":"next-hunk"}
+# Its caret: vim's keys move it, a word picked, then lines to comment on.
+{"cmd":"key","keys":"j w v e","as":"user"}
+{"settle":400}
+{"shot":"caret"}
+{"cmd":"key","keys":"escape shift-v j","as":"user"}
+{"settle":400}
+{"shot":"caret-lines"}
+{"cmd":"key","keys":"escape","as":"user"}
 # Its Edit: the file's after beside it, to type into.
 {"click":"viewer-edit:3"}
 {"settle":800}

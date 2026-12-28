@@ -101,7 +101,7 @@ impl Model {
     }
 
     /// Where viewer `id`'s cursors are, the main one's last: Visual's at its start.
-    fn cursor_heads(&self, id: PaneId) -> Vec<usize> {
+    pub(super) fn cursor_heads(&self, id: PaneId) -> Vec<usize> {
         let visual = self.viewer_mode(id).is_some_and(Mode::visual);
         let at = |c: &Caret| if visual { c.anchor.min(c.head) } else { c.head };
         let Some(view) = self.viewer(id) else { return Vec::new() };

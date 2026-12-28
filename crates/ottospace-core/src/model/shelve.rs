@@ -181,12 +181,12 @@ mod tests {
         m
     }
 
-    /// The menu of the project's row, its item at `index` chosen.
+    /// The menu of the project's row, its item at `index` past those that set a key of its note chosen.
     fn choose(m: &mut Model, index: usize) -> Vec<Effect> {
         let row = MenuOf::Row(ListRow::ProjectEntry(SYNC.into()));
         m.update(Action::RowMenu { row, dots: None, keys: false });
-        assert_eq!(m.row_menu().map(|(_, items)| items), Some(vec![Item::Archive, Item::DeleteNote]));
-        m.update(Action::RowMenuChoose { index: Some(index) })
+        assert_eq!(m.row_menu().map(|(_, items)| items[4..].to_vec()), Some(vec![Item::Archive, Item::DeleteNote]));
+        m.update(Action::RowMenuChoose { index: Some(4 + index) })
     }
 
     #[test]
@@ -208,7 +208,7 @@ mod tests {
         assert!(m.archived_notice().is_none() && m.update(Action::NoteUndo).is_empty());
     }
 
-    /// The menu of a row dragged into place says Unpin, first; of any other, never.
+    /// The menu of a row dragged into place says Unpin; of any other, never.
     #[test]
     fn unpin_puts_a_placed_project_back_among_the_rest() {
         let mut m = model();
@@ -223,8 +223,8 @@ mod tests {
         let row = ListRow::ProjectEntry(SYNC.into());
         assert_eq!(m.list_row(), Some(row.clone()));
         m.update(Action::RowMenu { row: row.into(), dots: None, keys: false });
-        assert_eq!(m.row_menu().map(|(_, items)| items[0]), Some(Item::Unpin));
-        let effects = m.update(Action::RowMenuChoose { index: Some(0) });
+        assert_eq!(m.row_menu().map(|(_, items)| items[4]), Some(Item::Unpin));
+        let effects = m.update(Action::RowMenuChoose { index: Some(4) });
         assert_eq!(effects, [Effect::SaveProjects { kept: m.projects.kept() }]);
         assert!(m.projects.placed.is_empty() && m.projects.lists(SYNC) && m.row_menu().is_none());
         assert_eq!(m.list_row(), Some(ListRow::ProjectGroup(Group::Quiet)));

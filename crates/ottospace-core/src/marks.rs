@@ -221,10 +221,13 @@ pub enum MarkInput {
     /// A new worktree's branch is being typed in the rows of the repository at `repo`, as a
     /// workbook's name is. The user's alone.
     Worktree { repo: String, text: crate::edit::Field },
-    /// A new project's (or area's) name is being typed in the Projects section. The user's alone. Its
-    /// text is never in the state, as a project's title.
+    /// A new project's (or area's) name is being typed in the Projects section; or `set`: a key of the
+    /// project at that path, in its row. The user's alone. Its text and path are never in the state, as a
+    /// project's title.
     Project {
         area: bool,
+        #[serde(skip)]
+        set: Option<(String, crate::note_front::Key)>,
         #[serde(skip)]
         text: crate::edit::Field,
     },
@@ -1593,7 +1596,11 @@ impl Model {
                 let (repo, branch) = (repo.clone(), text.text().trim().to_string());
                 self.worktree_submit(repo, branch, effects);
             }
-            Some(MarkInput::Project { area, text }) => {
+            Some(MarkInput::Project { set: Some((path, key)), text, .. }) => {
+                let (path, key, typed) = (path.clone(), *key, text.text().to_string());
+                self.project_key_submit(&path, key, &typed, effects);
+            }
+            Some(MarkInput::Project { area, text, .. }) => {
                 let (area, title) = (*area, text.text().to_string());
                 self.project_submit(area, &title, effects);
             }

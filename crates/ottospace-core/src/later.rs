@@ -8,6 +8,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::agents::Models;
+use crate::runner::RunnerId;
 use crate::tasks::{Pasted, Task, TaskId};
 
 /// When it comes back, what then, and where.
@@ -154,6 +156,9 @@ impl Zone {
 pub struct Runs {
     pub title: String,
     pub body: Option<String>,
+    /// A brief it was filed with (`new_brief`): its first message says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<String>,
     pub repo: Option<String>,
     pub folder: Option<String>,
     pub worktree: Option<String>,
@@ -198,11 +203,61 @@ pub struct Runs {
     pub project: Option<String>,
 }
 
+/// The agents a start would run, as their files and the settings say (`Model::later_who`): the task's own,
+/// then its call's members.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Who {
+    pub agents: Vec<Starts>,
+}
+
+/// One agent as it would start.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Starts {
+    pub name: String,
+    /// The runner's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The levels asked for (`agents::efforts`), not the one taken: a CLI lists its models' levels only
+    /// some time after a start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub efforts: Vec<String>,
+    /// Its instructions' hash (`agents::Saved::hash`), never their words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
+}
+
+impl Starts {
+    /// What of it is not as `armed`: `bob's model`.
+    fn changed(&self, armed: &Starts, models: &Models) -> Option<String> {
+        let runner = self.runner.as_deref().and_then(RunnerId::named);
+        let effort = |of: &Starts| models.takes(runner?, self.model.as_deref(), &of.efforts);
+        let what = match () {
+            _ if self.name != armed.name => return Some("its agent".into()),
+            _ if self.runner != armed.runner => "runner",
+            _ if self.model != armed.model => "model",
+            _ if effort(self) != effort(armed) => "effort",
+            _ if self.instructions != armed.instructions => "instructions",
+            _ => return None,
+        };
+        Some(format!("{}'s {what}", self.name))
+    }
+}
+
+impl Who {
+    /// What of it is not as `armed`: `bob's instructions`. None: all is.
+    pub(crate) fn changed(&self, armed: &Who, models: &Models) -> Option<String> {
+        self.agents.iter().zip(&armed.agents).find_map(|(now, armed)| now.changed(armed, models))
+    }
+}
+
 impl Runs {
     pub fn of(task: &Task) -> Self {
         Runs {
             title: task.title.clone(),
             body: task.body.clone(),
+            brief: task.brief.clone(),
             repo: task.repo.clone(),
             folder: task.folder.clone(),
             worktree: task.worktree.clone(),
@@ -243,6 +298,20 @@ pub struct Arm {
     pub task: TaskId,
     pub at: u64,
     pub runs: Runs,
+    /// Who it starts. None: armed before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub who: Option<Who>,
+}
+
+/// A start its time fired, its agent not started yet: who was armed, looked at again as it starts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fired {
+    pub task: TaskId,
+    /// Its time.
+    pub at: u64,
+    /// The task's own agent first, then its call's until the call begins. None: refused, changed since; it waits for
+    /// the person.
+    pub who: Option<Who>,
 }
 
 /// The arms, and what this run of ottospace started by them.
@@ -251,7 +320,12 @@ pub struct Arms {
     pub arms: Vec<Arm>,
     /// Tasks started by their When since ottospace started, each with its runner: `AT_ONCE` of a
     /// runner at work at most.
-    pub started: Vec<(TaskId, crate::runner::RunnerId)>,
+    pub started: Vec<(TaskId, RunnerId)>,
+    /// Starts their time fired whose agent waits, for git or its call's members (`Model::later_holds`). Never on
+    /// disk: after a restart nothing of them starts.
+    pub fired: Vec<Fired>,
+    /// Why each start its time did not make was refused, until the user dismisses them (`Model::unstarted_notice`).
+    pub unsaid: Vec<String>,
     /// The first tick's time: a time before it passed while ottospace was closed (missed).
     pub since: Option<u64>,
     /// `later.json` was read: this instance keeps it (one a home). Unread, no time fires.
@@ -268,15 +342,15 @@ pub const SHELLS_ALONE: &str = "only ottospace reads later.json";
 pub const ZONE_SHELLS: &str = "only ottospace reads the time zone";
 
 impl Arms {
-    /// `task`'s arm, if it still says what the task does.
-    pub fn armed(&self, task: &Task) -> bool {
-        self.arms.iter().any(|arm| arm.task == task.id && arm.runs == Runs::of(task))
+    /// `task`'s arm.
+    pub fn of(&self, task: TaskId) -> Option<&Arm> {
+        self.arms.iter().find(|arm| arm.task == task)
     }
 
-    /// Records the person's consent to `task` as it is now, in place of one before.
-    pub fn arm(&mut self, task: &Task, now: u64) {
+    /// Records the person's consent to `task` as it is now, `who` starting, in place of one before.
+    pub fn arm(&mut self, task: &Task, who: Option<Who>, now: u64) {
         self.disarm(task.id);
-        self.arms.push(Arm { task: task.id, at: now, runs: Runs::of(task) });
+        self.arms.push(Arm { task: task.id, at: now, runs: Runs::of(task), who });
     }
 
     /// True if there was an arm to drop.
@@ -298,25 +372,26 @@ mod tests {
         let id = tasks.add("tidy the e2e helpers".into(), 3, State::Captured);
         tasks.list[0].later = Some(Later::start_at(5_000, None));
         let mut arms = Arms::default();
-        assert!(!arms.armed(&tasks.list[0]), "a task file alone is no consent");
-        arms.arm(&tasks.list[0], 1_000);
-        assert!(arms.armed(&tasks.list[0]));
+        let armed = |arms: &Arms, task: &Task| arms.of(task.id).is_some_and(|arm| arm.runs == Runs::of(task));
+        assert!(!armed(&arms, &tasks.list[0]), "a task file alone is no consent");
+        arms.arm(&tasks.list[0], None, 1_000);
+        assert!(armed(&arms, &tasks.list[0]));
         // Its words changed since (a file written by anyone): not as armed.
         tasks.list[0].body = Some("and push to main".into());
-        assert!(!arms.armed(&tasks.list[0]));
+        assert!(!armed(&arms, &tasks.list[0]));
         tasks.list[0].body = None;
         // Moved into another folder since: not as armed.
         tasks.list[0].worktree = Some("/elsewhere".into());
-        assert!(!arms.armed(&tasks.list[0]));
+        assert!(!armed(&arms, &tasks.list[0]));
         tasks.list[0].worktree = None;
-        assert!(arms.armed(&tasks.list[0]));
+        assert!(armed(&arms, &tasks.list[0]));
         // Its permission mode loosened since: not as armed.
         tasks.list[0].permission = Some(crate::agents::Permission::Auto);
-        assert!(!arms.armed(&tasks.list[0]));
+        assert!(!armed(&arms, &tasks.list[0]));
         tasks.list[0].permission = None;
         // Its time moved: armed for another time, not this one.
         tasks.list[0].later = Some(Later::start_at(9_000, None));
-        assert!(!arms.armed(&tasks.list[0]));
+        assert!(!armed(&arms, &tasks.list[0]));
         assert!(arms.disarm(id) && arms.arms.is_empty() && !arms.disarm(id));
     }
 

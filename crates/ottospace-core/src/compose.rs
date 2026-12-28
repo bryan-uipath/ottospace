@@ -256,6 +256,20 @@ fn tag(word: &str, known: &impl Fn(char, &str) -> bool) -> Option<(char, String)
     tag.or_else(pointed).or_else(|| priority.map(|digit| ('p', digit.to_string())))
 }
 
+/// `title` with no word a line reads as a tag, for a line opened with it: `%atlas` becomes `atlas`, `p1` `"p1"`.
+pub(crate) fn untagged(title: &str) -> String {
+    let word = |mut word: &str| {
+        loop {
+            match tag(word, &|_, _| true) {
+                Some(('p', _)) => return format!("\"{word}\""),
+                Some((mark, _)) if mark != '/' => word = &word[mark.len_utf8()..],
+                _ => return word.to_string(),
+            }
+        }
+    };
+    title.split_whitespace().map(word).collect::<Vec<_>>().join(" ")
+}
+
 /// The word that lets a call's agents see each other's panes.
 const SHARED: &str = "+shared";
 
@@ -659,6 +673,14 @@ mod tests {
             '/' => ["/src/export", "~/notes"].contains(&name),
             _ => false,
         }
+    }
+
+    #[test]
+    fn an_untagged_title_reads_back_whole() {
+        let title = untagged("fix %atlas on >app, P1 as #12 ^2 costs $5 @bob ^@ana");
+        assert_eq!(title, "fix atlas on app, \"P1\" as #12 2 costs $5 bob ana");
+        let read = parse(&title, |_, _| true);
+        assert_eq!((read.title, read.priority, read.refs.len()), (title, None, 0));
     }
 
     #[test]

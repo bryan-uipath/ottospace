@@ -481,6 +481,8 @@ impl Model {
     pub fn field_hidden(&self) -> bool {
         match self.field() {
             Some(("btw" | "card", _)) => true,
+            // A task's brief is an agent's words.
+            Some(("compose", _)) => self.compose_brief.is_some(),
             // A repository's name may be a private one's: drawn, never in the state.
             Some(("clone", _)) => true,
             // The cookie import's filter names the user's sites: drawn, never in the state.
@@ -2531,7 +2533,9 @@ impl Model {
                     return;
                 }
                 let (id, now) = (task.id, self.effort_now(&subject) && !runs);
+                let was = self.later_was(id, effects);
                 self.tasks.set_effort(id, effort);
+                self.later_rearm(id, was, effects);
                 // Idle, on its session: it goes on at the new level now, as `TalkRestart` does; a
                 // message written meanwhile goes to the new process.
                 if now && !self.switching.contains(&subject) {
@@ -2786,7 +2790,7 @@ impl Model {
         let held: std::collections::BTreeSet<Pasted> = self
             .compose_images
             .iter()
-            .chain(self.compose_kept.iter().flat_map(|kept| kept.images.iter()))
+            .chain(self.kept_lines().flat_map(|kept| kept.images.iter()))
             .chain(self.chats.iter().flat_map(|chat| chat.images.iter().chain(chat.transcript.images())))
             .chain(tasks.flat_map(|task| task.images.iter()))
             .chain(queued)

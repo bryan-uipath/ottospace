@@ -113,7 +113,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘P | [Go to](#go-to): a task, workspace or checkout (↵ goes there; ↵ at once: the one before); ⌘P again or `/` for the files of the checkout on show, Tab for the highlighted one's (↵ opens, ⌘↵ below); `>` for the commands |
 | ⌘, | Open Settings: `settings.json` in the [editor](#file-viewer), in a tab of its own (see [Settings](#settings)) |
 | F18 | From any app: take the keyboard back and bring ottospace forward (a click on ottospace does too) |
-| ⌘⌘ | Say anything, from any app or ottospace: Ask's card shows what it hears (hands-free, on this Mac); ⌘⌘ again, ↵, or a pause, asks your words, as typed into Ask; Esc cancels. While it listens the card takes the keyboard, even from another app (ottospace stays where it is), and gives it back to that app once it stops listening. The card says the answer, then closes by itself; a proposal (words the dispatcher wrote) waits up to 30 s for ↵ to send it, Esc to drop it; from another app ⌘↵ sends it. ⌘⌘ always listens at once, in place of what the card shows (a proposal left unanswered is said dropped). Esc while it listens drops your words. "Clear the card" or "never mind" closes it, no dispatcher. While the dispatcher answers, the card is a one-line pill: `Asking the dispatcher…` and its seconds; the answer shows under `You said: …`. Esc, the pill's × or ⌘⌘ closes it without dropping the ask: it goes on in a task of the dispatcher's, titled with your words (a toast says so), whose conversation shows what the dispatcher heard, did or proposes; a proposal there needs you (⌘J) and is sent only by its Send. The card shows a step bar and a line for each thing that happened; a click on a line opens its exact text (what the dispatcher was given, what it answered). The task it went on in has the same as a block right above the message it sent, folded to one row once you leave; words the dispatcher wrote wait there with Send and Drop; a snooze leaves one line with Undo. One agent handing a task to the next leaves such a block too. ⌘⌘ starts the dispatcher's kept router as it listens, so the answer comes in about a second. The card floats on the display with the pointer, over any app, and ottospace stays where it is: no plain key is taken from another app but while it listens |
+| ⌘⌘ | Say anything, from any app or ottospace: Ask's card shows what it hears (hands-free, on this Mac); ⌘⌘ again, ↵, or a pause, asks your words, as typed into Ask; Esc cancels. While it listens the card takes the keyboard, even from another app (ottospace stays where it is), and gives it back to that app once it stops listening. An answer, a question or a failure stays until you close it (Esc, ×, or ⌥Esc from another app or a terminal); what was done (sent, filed, snoozed) closes by itself in 4 s. A proposal (words the dispatcher wrote) waits 30 s for ↵ to send it, Esc to drop it (from another app ⌘↵, ⌥Esc), then moves to Needs you (⌘J). The card says how long it stays, with a bar; your pointer over it stops the time. ⌘⌘ always listens at once, in place of what the card shows (a proposal left unanswered moves to Needs you). Esc while it listens drops your words. "Clear the card" or "never mind" closes it, no dispatcher. While the dispatcher answers, the card is a one-line pill: `Asking the dispatcher…` and its seconds; the answer shows under `You said: …`. Esc or the pill's × cancels the ask; its Background, or ⌘⌘, puts it away without dropping it: it goes on in a task of the dispatcher's, titled with your words (a toast says so), whose conversation shows what the dispatcher heard, did or proposes; a proposal there needs you (⌘J) and is sent only by its Send. The card shows a step bar and a line for each thing that happened; a click on a line opens its exact text (what the dispatcher was given, what it answered), and the card then stays longer (what was done, 2 minutes; a proposal, its 30 s again). The task it went on in has the same as a block right above the message it sent, folded to one row once you leave; words the dispatcher wrote wait there with Send and Drop; a snooze leaves one line with Undo. One agent handing a task to the next leaves such a block too. ⌘⌘ starts the dispatcher's kept router as it listens, so the answer comes in about a second. The card floats on the display with the pointer, over any app, and ottospace stays where it is: no plain key is taken from another app but while it listens |
 | ⌘T | New tab in the focused pane, empty: ⌘E picks what goes in it; what the pane showed is kept behind it. On Welcome: a new, empty workspace |
 | ⌘1 … ⌘9 | Select a tab of the focused pane |
 | ⌘⇧] / ⌘⇧[ or ⌃Tab / ⌃⇧Tab | Next / previous tab of the focused pane |
@@ -145,7 +145,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌃⌥⌘Space | Capture, from any app: the pane in use (a hosted app you are in, else the focused pane) is frozen as a picture to draw on, and becomes a pill of the new-task box, which opens if it was closed. A live app is parked first; "↩ back to …" in the status bar returns to it, once the box is closed. On the picture: drag circles, ⇧-drag draws a box, ⌥-drag a freehand line, a click places a note to type (↵ keeps it). ⌘Z and ⇧⌘Z go over the steps; a click on a shape's line selects it and ⌫ removes it. ↵ goes to the box with what was drawn, Esc without it; a click on another pane captures that one too. In the box ↵ adds the task and starts its agent, ⌘⇧↵ adds it for later; Esc cancels, after a question if anything was captured (Esc again discards, ↵ keeps it). See [Capture](#capture) |
 | ⌘⌃V | The robot's menu on the focused app, web or terminal pane (Off, See, See and act): what every task may do there (a terminal's: its workspace's tasks). ↓ ↑ move, ↵ takes, any other key closes. Also Agent Mode… and Agent Mode: Off / See / See and Act (the palette). Only yours: a client's key, click or label sets nothing |
 | ⌘⌃T | Stop the transcript that is on, from any pane; else start one of the focused app pane. With focus on no such pane, the status bar says "focus an app pane to transcribe it". Also Start or Stop Transcribing (View, the palette). The app's audio is heard by ScreenCaptureKit (Screen Recording covers it) and transcribed by Apple's on-device recogniser: nothing leaves the Mac. The first start may ask the system for its speech model ("Downloading speech model…"). Below macOS 26 it says "transcripts need macOS 26". While one is on: the header of the pane heard (for an app picked, of each pane of its windows) shows a red dot (a click shows the transcript in the drawer) and ■ (Stop); a red dot on its workspace in the top row and on its tab, selected or not (a click brings the pane back); the drawer's rail has the transcript's red dot; the drawer's transcript header says "Transcribing <app>" with the time, the level, ⏸ (Pause) and ■ (Stop), each saying on hover what it does (paused: "Paused" where the level was, ▶ (Resume) in ⏸'s place; the name, then the level's words and bars, give way in a narrow drawer, the time never); → or ⌘⇧R collapses the drawer into its rail, and it records on. Pause or Resume Transcribing is also in the palette and the View menu, and the menu bar's red dot has Stop, Pause or Resume, and Show. Only yours: a socket client's ⌘⌃T, click or label starts and stops nothing |
-| Right ⌥ | Dictation: hold it and talk; your words go into the new-task box, a reply or a terminal, heard on this Mac |
+| Right ⌥ | Dictation: hold it and talk; your words go into the new-task box, a reply, a terminal or a file at its caret, heard on this Mac. At a shell prompt a plain command ("ls", "git status") is typed; anything else is offered as a command. Nothing runs until your ↵ |
 | Mark Pane / Mark Tab | Mark the focused pane / the tab on show (Mark Pane in the Pane menu, Mark Tab in the View menu, both in the palette); on one that is marked, take the mark off (the Marks section offers it back for six seconds, and marking it again within them puts the same mark back). The mark is named for the app, the terminal's directory or the tab's title. It records what to open, not a window or a process: a terminal's directory as it is then, an app's bundle id, name and window title, a tab's title, task and split tree. A marked pane or tab shows ◆ and its letter |
 | ⌘' then a letter | Go to the mark with that letter. The status bar shows `GO TO` while it waits; Esc, or a letter of no mark, ends the wait and nothing else happens. If the mark's pane or tab is open, its tab comes forward and the pane takes focus (an app pane is focused, not entered). Else it is opened: a terminal in the recorded directory, the app's window in a pane (the one with the recorded title, else its only window, else its main one; an app that is not running is started), or the tab with its splits. A tab opens with what can be opened: a pane whose directory is gone or whose window could not be hosted is empty and says why, and going to the tab again tries it again |
 | ⌘⌥1 … ⌘⌥9 | Go to one of the first nine marks, in the order of the Marks section |
@@ -1391,6 +1391,9 @@ else the first pane there showing a file or page. An agent's several summaries s
 - Keys, in a diff, drawn markdown or with vim's: `j`/`k` or ↓/↑ a line, ⌃D/⌃U half a page, Space (not in a Review's diff) or ⌃F/⌃B a page, `gg`/`G` the top and
   the end. A count before a move repeats it (`10j`) or names a line (`3G`, `3gg`); the status bar
   shows it while typed, Esc takes it back, another key drops it.
+- A diff has a caret too, at its first change to start with: vim's motions, `/`, `*`, `f`, marks, `v` and `y` (with
+  `editor.vim` off as well), a click, a drag, ⌘C. Its rows are only read: no key changes one. A diff's own keys come first
+  (`]c`, `za`, `gb`, `c`); folded lines are one to `j`, and open when a search or a jump goes in.
 - At lines: `src/main.rs:12` or `src/main.rs:12-14` ⌘-clicked in a terminal, or `open_file` with
   `line` and `last`, opens the file with those lines marked (a tint and a bar at the left), a few
   lines below the top. Past the end: the last line. A viewer of the file in the tab moves there
@@ -1523,8 +1526,8 @@ says so.
   lists; at most 10,000 rows. D on an unchanged file is a letter. ↵ on it
   shows the file again. The state has the rows and changes, never a line.
 - **Diff comments** in a diff (in a file typed into: the gutter's bubble, or `gm` with vim's keys):
-  **V** selects the top line, moves (`j`, `5k`, `G`, ⌃D) extend it, Esc ends it. **c** writes a
-  comment on it (with none selected: on the change `]c` went to) in a field under its rows (↵ keeps it, no words deletes it; on a comment,
+  **V** selects the caret's line, moves (`j`, `5k`, `}`, `/`) extend it, Esc ends it. **c** writes a
+  comment on it, or on the lines of the text `v` or a drag picked (with none: on the change `]c` went to, else the caret's line) in a field under its rows (↵ keeps it, no words deletes it; on a comment,
   it writes that one again, or answers it once sent); kept, it shows in an inset: the document opens under its rows (on a spring; at once under Reduce Motion), a bracket in the gutter beside them, and moves pass over it. `]n` / `[n` select the next
   and previous comment, `dc` closes the selected one, `o` moves its other end. Each is its workspace's, back after a restart ([Restoring the layout](#restoring-the-layout)).
   One just kept, gone to, or clicked, is a thread in focus: **r** or its box answers it (**⇧↵** a new line, **⌃G** types it in the [editor](#file-viewer), in a bigger box; ⌃G or ⌘S puts it back, where ↵ keeps it; left meanwhile, its words go to the clipboard), **⇥** says who sees it
@@ -1840,6 +1843,7 @@ click between two cards goes to the app.
 | `refused` | warning | the sender: why its step did nothing | no: the reply's `notice` |
 | `told` | information | the sender: what its step did | no |
 | `unsaved` | error | the app: a task, mark, workspace or layout not saved | yes |
+| `unstarted` | error | the app: tasks that did not start at their time, and why, all on one card until dismissed | yes |
 | `settings_problem`, `settings_restart` | error, information | the app: `settings.json` | yes |
 | `start` | error | the app: found at start | yes |
 | `keys` | warning | the app: a global key not registered | yes |
@@ -2019,13 +2023,12 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `native_editing` | Experimental | off | Native editing: Draw the New Task text field in the app while Chromium draws the surrounding controls |
 | `web_devtools` | Experimental | off | Web DevTools for agents: A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md) |
 | `workers` | Experimental | off | Remote workers: Other machines paired with this Mac run its tasks; a %name tag picks one. Machines pairs a worker by its code and shows it online; a task tagged for it runs there, its approvals answered here. Unfinished: no Run here yet (design: docs/ai/remote-workers/plan.md) |
-| `ghost_cursor` | Preview | on | Ghost cursor: A cursor in the task's colour glides to what an agent clicked, typed into, keyed, scrolled, pressed or set in a web or app pane, and marks it, tagged with the agent's icon, the task's number and what it is doing. It waits there for the next act and fades after 4 s. A replay: never your pointer or keyboard (design: docs/ai/ghost-cursor.md) |
 | `change_dots` | Experimental | off | Change dots in the city: In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it |
 | `warm_target` | Experimental | off | Warm Cargo target in new worktrees: A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md) |
 | `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent, or to a session, in any repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md) |
 | `pr_threads` | Experimental | off | Pull request threads in diffs: A pull request's review threads on GitHub shown in its diffs, between the lines they are on, and its description as the first page of Review: read with gh while such a diff or its Review is open, every minute; a settled thread folded. Answering them is `pr_post` (design: docs/ai/editor/plan.md) |
 | `pr_post` | Experimental | off | Pull request reviews from diffs: With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md) |
-| `side_rail` | Experimental | off | Side rail on a second display: With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map; a changed function's name over it shows who calls it and what it uses, as arcs over the city; the checkout's name lists your other worktrees and repositories to show instead), your pinned apps (`rail_apps`; right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md) |
+| `side_rail` | Experimental | off | Side rail on a second display: With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map; click it for vim's keys and comments; the function the caret is in shows who calls it and what it uses, as arcs over the city; the checkout's name lists your other worktrees and repositories to show instead), your pinned apps (`rail_apps`; right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md) |
 | `usage_limits` | Experimental | off | Usage limits in the status bar: The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md) |
 | `themes` | Experimental | off | Colour themes: The `theme` setting changes the app's colours: ottospace light, Dark Modern, Dracula, GitHub Light, an installed VS Code theme or a theme's file, dark or light, switched as the settings are saved. What a colour means stays the same (design: docs/ai/theming.md) |
 | `calls` | Experimental | off | Several agents on one task: Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md) |
@@ -2155,9 +2158,16 @@ links:
 The icon takes the folder's place, `P1` and the due date are on the row (`due Fri`, amber within the week, `3d late`
 in red). With open tasks, a date over a week off is in the row's hover alone. A project with either is never Quiet. Links
 are the first rows of the unfolded project (⇧ opens below; dimmed: nothing is there), at most 20. The row's hover says
-which value could not be read; other keys are yours. ottospace only reads them: edit the note to change one.
+which value could not be read; other keys are yours.
 
-A right click on a row, or its ⋯ on hover, has **Archive** and **Delete…**, for a project, area, resource or idea and any
+Set them in the note, or from a project's or area's menu (a right click on its row, or its ⋯): **Icon…**, **Due…**
+(`2027-01-15`, `fri`, `tomorrow`) and **Add link…** are typed in the row (↵ sets, Esc cancels; an icon or a date left
+empty goes), **Priority…** is a menu. Only that key's lines are written; a folder with no
+`README.md` gets one, unless the page it goes by has such lines already. Not while
+the note has unsaved text, nor where its front matter is written in a way ottospace cannot change safely: it says so.
+A link goes by its line in the note. Yours alone.
+
+That menu has **Archive** and **Delete…**, for a project, area, resource or idea and any
 file or folder in one. Archive moves it into your notes' `archives`, at the same place there
 (`projects/offline-sync` → `archives/projects/offline-sync`, `-2` if taken), with Undo for a few seconds. Delete… asks
 (⌘↵), then moves it to the Trash. Neither moves one with unsaved text or a running task. Open tasks keep the
@@ -2169,7 +2179,10 @@ Esc starts nothing: the project stays. An open page stays open and still saves i
 few seconds, not once the project has a task. Yours alone.
 
 A task's agent is told where its project's note is, never the note's text; it reads the note when it
-needs it, and asks `workspace` for the project's links and other open tasks. A task with no repository or folder works in
+needs it, and asks `workspace` for the project's links and other open tasks. A project's + starts the task in the
+first of its `links` that is a repository or worktree in Repos, unless a line kept in the box says where or names
+another project. For a worktree that is a new worktree of its repository, unless you choose the linked one in the box.
+A task with no repository or folder works in
 its project's folder (a lone `.md`: the top of the notes), which the box says as `its notes folder`: its agent may
 change those notes, under its usual permissions.
 
@@ -2433,6 +2446,7 @@ tells it, if connected).
 | `check` | optional: fails, asking nothing, while you are signed out. Run before each link this Mac starts by itself, so no browser opens uninvited |
 | `ssh` | runs `{command}` on `{id}`; `{options}` are OpenSSH's (`-o`, `-R`), so it must pass them on |
 | `create` | optional: makes one and ends once it is made (40 minutes at most), asking nothing; its size and system are arguments here |
+| `desktop` | optional: where a machine serves its desktop as a web page (noVNC, say), on its own loopback: `{"port": 6080, "path": "/vnc.html?autoconnect=1&path={base}websockify"}`; `{base}` is where ottospace serves it from, for a page that must be told |
 | `delete` | optional: deletes `{id}` for good and ends once it is gone (10 minutes at most), asking nothing: ottospace has asked |
 
 Each is a program and its arguments, run by no shell; a program with no `/` is looked for on `PATH`, in Homebrew's
@@ -2471,6 +2485,13 @@ machine's home folder, `%atlas fix it >app` in `app`. Only you turn it on, here 
 never an agent; **Ask before acts…** turns it back, and stops the tasks running there. An agent there can read all that machine holds, the worker's own key too, so
 keep nothing on it that agents may not have. A worker an older ottospace installed: Set up again… first.
 
+**Open desktop**, in the menu (⋯) of a machine set up and connected whose provider has `desktop`: its screen in a
+pane, to click and type in, over SSH. The pane says so while it connects, and tries again by itself. The page
+reaches that machine alone, at an address of this Mac's nothing else can guess; only you open it, and ottospace
+gives no agent on this Mac a way to see it or act in it. (A program that runs as you, a full-access agent's too, can
+run your provider's SSH itself.) The machine's own agents can use the same screen. Keys ottospace binds (⌘) stay its
+own; the desktop's own page has its clipboard.
+
 **Variables** every task on a machine gets in its environment (a feed's token, a tool's sign-in): **Variables…**, in the
 menu (⋯) of a machine set up and connected, lists their names. Paste (what you copied) and Import .env… take `NAME=value` lines and send
 them over SSH: a value is never shown, kept on this Mac or put in an argument, and what is not `NAME=value`, a comment too, is not sent.
@@ -2483,6 +2504,15 @@ A task on any worker takes its `@agent`'s model, effort and instructions with it
 `SKILL.md`, as words: they go to that machine and are kept there with the job. A skill with more files, one that runs a
 command as it loads, what is over 24 KB in all, and images stay on this Mac, and the task's chat says which. A worker an
 older ottospace installed gets the model alone: update it first.
+
+**Brief another agent.** **Brief another agent…** in a task's menu (a right click on its row, or ⋯ in its
+conversation's header, which has the same items) puts a second agent on it without ending the first, as a handover
+would. The new-task box opens at once. A running Claude Code agent writes the brief into it, asked beside its turn as a
+side question is, whether or not `side_questions` is on; with no answer, for Codex or an agent that is not running, it
+is made from the conversation: the last handoff, your last messages, the last reply. ↵ while it is being written takes
+the conversation's, for you to read first. The brief says which task it is from and where that agent works. Nothing
+starts until your ↵: edit it, copy it, pick another agent (the other runner's first model is set) or place. A new
+worktree has none of the first agent's changes that are not committed.
 
 **Move to a machine.** A task started here goes on on a worker that shares its repository: **Move to atlas** in the
 task's menu (its ⋯ or a right click), or `%atlas` in its conversation, with a message or alone. Its agent saves a
@@ -2751,7 +2781,9 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   `app_read` answers with the page's accessibility tree from the browser (and its address), or
   one subtree (`root`: a node's `ref`; `query`: part of a node's name), `app_look` with a picture of the page. At See and act a task acts on the page: `web_click` (left, or right for the page's own menu, never the browser's),
   `web_type` (never a password field), `web_key`, `web_scroll`, `web_go` (also MCP tools; the
-  agent's CLI asks you before each, as its permission mode says). With `web_devtools`, also at See and act,
+  agent's CLI asks you before each, as its permission mode says). A cursor in the task's colour glides
+  to each act on a web or app pane and marks it, tagged with the agent's icon, the task's number and what it is doing;
+  it fades after 4 s, and is never your pointer or keyboard ([design](ai/ghost-cursor.md)). With `web_devtools`, also at See and act,
   `web_console` reads the page's errors and warnings (addresses without their query), `web_network`
   lists the requests it made while a task held it (method, type, status, size, time; addresses
   without their query; never a header; what each sent, at most 8 KB, only under Develop, until the page goes elsewhere or the grant changes; the agent's CLI asks first), and at See
@@ -2872,7 +2904,7 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `remote_listening` | Remote devices' listener started or its addresses moved (`remote` flag): how many `addresses`, the `port`, whether `control` is on, how many did not bind (`missing`, tried again in 5 s). Never an address or the token |
 | `remote_failed` | It could not start: the `error`'s kind (`AddrInUse`) |
 | `rail_diff` | A file's diff opened over the side rail's code view: `ms` from the click until its rows were there, `read_ms` its read took, `ahead` whether that began before the click, `rows` |
-| `rail_links` | Who calls a function picked on the side rail, and what it uses, were found: `ms` it took, `links` how many |
+| `rail_links` | Who calls the function the caret is in on the side rail, and what it uses, were found: `ms` it took, `links` how many |
 | `slot_miss` | A waiting slot offers nothing, and why changed: `pane`, `bundle`, `why` (each reason's count: `rules`, `no_id`, `other_id`, `other_title`, `other_kind`, `other_display`, `in_pane`, `passed_over`, `bigger_pane`, `other_slot`). Never a title or id |
 | `place` | A new window of a hosted app was judged: `bundle`, `subrole`, `modal`, `sheet`, `size`, `pane` (its app pane's size), `min_width` (the least width that pane's window kept), `place` (`split`, `offer`, `float`, `leave`), `why` (`no_slot`, `dialog`, `modal`, `tiny`, `sheet`, `kind`, `rule`) and `rule` (`windows[2]: manage`, `built-in rule 3: ignore`, or null). Never the title |
 | `pick_list` | The picker listed an app's windows (⌘E, then the app): `bundle`, `listed` (how many) and `skipped`, each window it left out with `why` (`minimised`, `sheet`, `tiny`, `no_id`, or the rule: `built-in rule 0: ignore`) and `subrole` (an `AX` word, else `other`). Never a title |
@@ -3083,7 +3115,7 @@ first brainstorm:
 
 [transcripts.md](ai/transcripts.md): an app's audio transcribed on the Mac, live, started and stopped by the user alone. Slice 1 is in: the model, ⌘⌃T, the indicator and the drawer's lines, fed only by a test fixture. Then the file in `transcripts_dir`, heard lines handed over on a fixed tick, and the level meter with its label (Hearing speech, Listening, No sound for 30 s), drawn only. Then the app's real audio (ScreenCaptureKit) and Apple's on-device recogniser, the model's download, the menu bar's dot and the start reminder.
 
-[dictation.md](ai/dictation.md): hold Right Option to dictate into the new-task box, a reply or a terminal, on-device; at a shell prompt the words become a command card you approve (with translation turned on). Built.
+[dictation.md](ai/dictation.md): hold Right Option to dictate into the new-task box, a reply, a terminal or a file, on-device; at a shell prompt a plain command is typed and other words become a command card you approve (with translation turned on). Built.
 
 [slots.md](ai/slots.md): slots, panes that wait for a window (one window selector for slots, `windows` rules and transcripts' `meeting`), offer it, and empty when it closes. In: the selector (`windows` rules take `identifier`) and the model (its states, who may, the record in `layout.json`) and slice 3 on screen: ⋯ and its dialog, a slot's pane, new windows a slot selects. Next: the Zoom measurements, Launch and Close the pane.
 
