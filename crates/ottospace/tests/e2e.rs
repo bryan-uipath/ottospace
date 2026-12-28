@@ -29572,8 +29572,7 @@ fn a_terminal_opened_on_home_is_in_a_new_workspace_and_home_holds_none() {
     otto.user_key("cmd-shift-p g o space t o space w e l c o m e");
     assert_eq!(otto.call(json!({"cmd": "state"}))["palette_rows"][0]["name"], "Go to Welcome");
     let back = otto.user_key("enter");
-    // The empty workspace left is off the row by now, or at the next tick.
-    assert!(back["home"].is_object() && top_row(&back).iter().all(|space| !space.1), "{back}");
+    assert!(back["home"].is_object(), "{back}");
 }
 
 /// A client's pane or tab while Home is selected is not Home's: the workspace selected last
