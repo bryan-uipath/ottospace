@@ -5027,10 +5027,8 @@ done
         json!({"escape": true, "enter": false, "send": false, "dismiss": true, "hold": false})
     );
     // The page's card, not the native one that stands in for it: the answer waits for it.
-    let width = |s: &Value, step: &str| {
-        let rects = &s["ask_rects"];
-        rects["panel"][2].as_f64().filter(|_| rects["slip"]["step"] == step)
-    };
+    let width =
+        |s: &Value, step: &str| (s["ask_rects"]["slip"]["step"] == step).then(|| rect(&s["ask_rects"]["panel"])[2]);
     let asking = otto.wait_for("the card drawn", |o| {
         let s = state(o);
         width(&s, "asking").filter(|_| s["ask_bar"]["step"]["secs"].as_u64() >= Some(1))
@@ -5111,9 +5109,9 @@ esac
     let press = |o: &Otto, control: &str| {
         let drawn = o.wait_for("the page's card", |o| {
             let rects = state(o)["ask_rects"].clone();
-            Some(rects[control].clone()).filter(|at| at.is_array() && rects["slip"]["step"] == "asking")
+            (rects["slip"]["step"] == "asking").then(|| rect(&rects[control]))
         });
-        o.user_click(at(rect(&drawn), 0.5, 0.5));
+        o.user_click(at(drawn, 0.5, 0.5));
         o.wait_for("the card gone", |o| state(o)["ask_bar"].is_null().then_some(()));
     };
     otto.call(json!({"cmd": "ask_bar", "text": "never mind this"}));

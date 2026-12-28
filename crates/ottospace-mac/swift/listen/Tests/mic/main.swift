@@ -67,11 +67,10 @@ mic.fails = 4
 let first = mic.turn
 mic.queue.sync { mic.reopen(first); mic.reopen(first) }
 wait(mic) { mic.begins >= 6 }
-// Time for a second chain's try, were there one.
-Thread.sleep(forTimeInterval: 0.2)
+// Time for a seventh try, were it early: the sixth has `silentFor` to be heard. A second chain's come at once.
+Thread.sleep(forTimeInterval: 0.5)
 let opens = mic.queue.sync { mic.opens }
-// Each a wait after the last, however slow the machine: no two chains, and no seventh try while the sixth has its
-// time to be heard.
+// Each a whole wait after the last, however slow the machine.
 let waits = zip(opens.dropFirst(), opens.dropFirst(2)).map { $1 - $0 }
 let least = waits.indices.map { $0 < 4 ? Mic.retryEvery : Mic.silentFor }
 check(opens.count >= 6 && zip(waits, least).allSatisfy { $0 >= $1 - 0.005 }, "one chain of tries: \(waits)")
@@ -104,6 +103,7 @@ mic = opened()
 mic.heard -= 60
 change(mic)
 check(notes.isEmpty && mic.begins == 2, "tried at least once")
+check(mic.queue.sync { mic.until ?? .infinity } <= Mic.now() + Mic.giveUp, "gives up in time")
 wait(mic) { !mic.active }
 Thread.sleep(forTimeInterval: 0.3)
 check(notes == [-1] && !mic.active, "given up once: \(notes)")
