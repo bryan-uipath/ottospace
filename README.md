@@ -1,15 +1,15 @@
 <img src="crates/ottospace/assets/icon.svg" width="80" alt="">
 
-# ottospace
+<h1><picture><source media="(prefers-color-scheme: dark)" srcset="site/word.svg"><img src="site/word-light.svg" width="300" alt="Taloplex"></picture></h1>
 
 **The command center for your software factory**
 
 Your coding agents, terminals, browser and Mac apps in one workspace. It shows you which agent needs
 you next.
 
-**[Try the live demos](https://bryan-uipath.github.io/ottospace/)** · [Install](#get-started) · [Docs](https://bryan-uipath.github.io/ottospace/docs.html)
+**[Try the live demos](https://bryan-uipath.github.io/taloplex/)** · [Install](#get-started) · [Docs](https://bryan-uipath.github.io/taloplex/docs.html)
 
-[![A city of code where every building is a file. Agents float over the files they work on; one waits, and its question is open beside it: allow git push, or deny.](site/shots/hero.jpg)](https://bryan-uipath.github.io/ottospace/)
+[![A city of code where every building is a file. Agents float over the files they work on; one waits, and its question is open beside it: allow git push, or deny.](site/shots/hero.jpg)](https://bryan-uipath.github.io/taloplex/)
 
 ## Reproduce a bug side by side
 
@@ -79,7 +79,7 @@ For macOS 15 or later on Apple silicon. Bring your own Claude Code or Codex.
 **1. Install**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/bryan-uipath/ottospace/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/bryan-uipath/taloplex/main/install.sh | sh
 ```
 
 No `sudo`: it goes into `~/Applications` and `~/.local/bin`. If your terminal then says `command not
@@ -88,11 +88,11 @@ found`, add the second to your `PATH`; the installer prints the line.
 `osi update` gets the newest build, `osi rollback` goes back one. Builds are self-signed, not notarized:
 [what that means, and other ways to install](docs/install.md).
 
-**2. Run `ottospace` in a terminal**
+**2. Run `taloplex` in a terminal**
 
 macOS asks for two permissions, once, for that terminal (System Settings › Privacy & Security):
 **Accessibility**, to move app windows, and **Screen & System Audio Recording**, to show them in
-panes. ottospace does not start without the first: grant it, then run it again.
+panes. Taloplex does not start without the first: grant it, then run it again.
 
 **3. Give an agent something to do**
 
@@ -105,12 +105,12 @@ the line.
 | **⌘N** | New task |
 | **⌘J** | The next agent that needs you |
 | **⌘D** | Split, with a new terminal |
-| **F18** | Take the keyboard back from a Mac app's pane (or click ottospace) |
+| **F18** | Take the keyboard back from a Mac app's pane (or click Taloplex) |
 | **⌘/** | Every key |
 
 ## Learn more
 
-- **Use it:** [docs](https://bryan-uipath.github.io/ottospace/docs.html) · [cheat sheet](docs/cheat-sheet.md) · [full reference](docs/reference.md) · [what is built and what is planned](docs/reference.md#roadmap-designed-not-built)
+- **Use it:** [docs](https://bryan-uipath.github.io/taloplex/docs.html) · [cheat sheet](docs/cheat-sheet.md) · [full reference](docs/reference.md) · [what is built and what is planned](docs/reference.md#roadmap-designed-not-built)
 - **Work on it:** [development](DEVELOPMENT.md) · [architecture](ARCHITECTURE.md)
 
 Early software, built in the open. The pictures are the site's demos, with made-up data.
