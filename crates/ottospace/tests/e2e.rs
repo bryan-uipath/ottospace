@@ -2980,12 +2980,7 @@ fn a_repository_folds_and_the_users_plus_makes_a_worktree_there() {
     // New worktrees go in `<home>/worktrees/<repo>/<branch>`; git reads none of the user's settings.
     let otto = Otto::launch_with(
         "worktrees",
-        &[
-            ("OTTOSPACE_HOME", home.to_str().unwrap()),
-            ("OTTOSPACE_FEATURES", "warm_target"),
-            ("GIT_CONFIG_GLOBAL", "/dev/null"),
-            ("GIT_CONFIG_NOSYSTEM", "1"),
-        ],
+        &[("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")],
     );
     let worktree =
         |name: &str| home.canonicalize().unwrap().join("worktrees/app").join(name).to_string_lossy().into_owned();
@@ -3072,6 +3067,16 @@ fn a_repository_folds_and_the_users_plus_makes_a_worktree_there() {
     let listed = reply["state"]["repos"][0]["worktrees"].as_array().unwrap().clone();
     assert!(listed.iter().any(|w| w["branch"] == "feat/map"), "{listed:?}");
     assert_eq!(built("feat-map"), None, "a branch with no Cargo.toml has a target/");
+    // `warm_target` off: a new one starts cold. (The list, one shorter, says the file was read.)
+    let settings = json!({"repos": [&app], "restore_layout": false, "warm_target": false}).to_string();
+    std::fs::write(home.join("settings.json"), settings).unwrap();
+    otto.wait_for("the settings read", |o| {
+        Some(o.drawn()).filter(|s| s["repos_bar"].as_array().is_some_and(|bar| bar.len() == 1))
+    });
+    open_field();
+    otto.user_key("c o l d enter");
+    otto.wait_for("the cold worktree", made(worktree("cold")));
+    assert_eq!(built("cold"), None, "`warm_target` is off, and it has a target/");
 
     // A name git does not take is said, and the field stays to fix it.
     open_field();
@@ -3088,7 +3093,7 @@ fn a_repository_folds_and_the_users_plus_makes_a_worktree_there() {
         s["notice"].as_str().is_some_and(|n| n.ends_with("is there already")).then_some(s)
     };
     let reply = otto.wait_for("the refusal", said);
-    assert_eq!(reply["state"]["repos"][0]["worktrees"].as_array().map(Vec::len), Some(2));
+    assert_eq!(reply["state"]["repos"][0]["worktrees"].as_array().map(Vec::len), Some(3));
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
 }
