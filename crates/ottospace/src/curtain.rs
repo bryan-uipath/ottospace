@@ -101,8 +101,8 @@ pub struct Answers {
     told_lost: Option<Instant>,
     /// Times brought back in front (`counts.curtain_fronts`); a test run brings none.
     pub fronts: u64,
-    /// What the windows last drew: the counts and prompt, which has them, the blur, the rest, and the board.
-    drawn: Option<(String, bool, Vec<bool>, bool, Shows, Vec<rules::board::Row>)>,
+    /// What the windows last drew: the counts and prompt, which has them, the blur, and the rest.
+    drawn: Option<(String, bool, Vec<bool>, bool, Shows)>,
     /// What the window's own curtain last drew besides the counts and prompt.
     shown: Option<Shows>,
     /// The windows last wanted over the displays: a lift fades them.
@@ -150,12 +150,6 @@ impl Default for Answers {
             held_point: None,
             point_timer: false,
         }
-    }
-}
-
-impl Answers {
-    fn board_rows(&self) -> Vec<rules::board::Row> {
-        self.board.rows().to_vec()
     }
 }
 
@@ -308,9 +302,8 @@ impl Workspace {
             self.curtain.shown = shown;
             cx.notify();
         }
-        let before = self.curtain.board_rows();
-        let rows = self.curtain_board_count().to_vec();
-        if rows != before {
+        if self.curtain_board_count() {
+            self.curtain.drawn = None;
             cx.notify();
         }
         self.curtain_name(cx);
@@ -335,7 +328,7 @@ impl Workspace {
         let curtain = self.model.curtain.filter(|_| !want.is_empty());
         let drawn = curtain.map(|c| {
             let prompts = want.iter().map(|cover| cover.prompt).collect();
-            (self.model.agents().text(false), c.prompt(now_ms()), prompts, blurred(), self.curtain_shows(&c), rows)
+            (self.model.agents().text(false), c.prompt(now_ms()), prompts, blurred(), self.curtain_shows(&c))
         });
         let redraw = drawn != self.curtain.drawn;
         self.curtain.drawn = drawn;
@@ -369,7 +362,7 @@ impl Workspace {
         self.curtain.covers.iter().any(|panel| panel.frame().is_some())
     }
 
-    /// The window over display `at`: dark over the blur, the counts and prompt (or a city) on the main one's.
+    /// The window over display `at`: dark over the blur, the counts and prompt (or a city) on the main one's, its board on the others.
     /// A click anywhere opens the prompt.
     fn draw_cover(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.model.curtain.is_none() {
@@ -388,9 +381,11 @@ impl Workspace {
         if self.cover_city(at) {
             return self.cover_with_city(base, &curtain, window, cx);
         }
-        if !cover.prompt && self.curtain_has_board() {
+        if !cover.prompt && !self.curtain.board.rows.is_empty() {
             window.set_background_appearance(WindowBackgroundAppearance::Opaque);
-            return self.curtain_board_drawn(base, &curtain, cover.frame.w as f32, cx).into_any_element();
+            return self
+                .curtain_board_drawn(base, &curtain, (cover.frame.w as f32, cover.frame.h as f32), cx)
+                .into_any_element();
         }
         // GPUI's behind-window blur; dropped again if Reduce Transparency comes on while drawn.
         let blur = self.curtain.drawn.as_ref().is_none_or(|drawn| drawn.3);
@@ -421,8 +416,9 @@ impl Workspace {
         if let Some((curtain, _)) = self.curtain_lifting_city().filter(|_| cover.prompt) {
             return self.cover_with_city(div().size_full(), curtain, window, cx);
         }
-        if let Some((curtain, _)) = self.curtain_lifting_city().filter(|_| self.curtain_has_board()) {
-            return self.curtain_board_drawn(div().size_full(), curtain, cover.frame.w as f32, cx).into_any_element();
+        if let Some((curtain, _)) = self.curtain_lifting_city().filter(|_| !self.curtain.board.rows.is_empty()) {
+            let size = (cover.frame.w as f32, cover.frame.h as f32);
+            return self.curtain_board_drawn(div().size_full(), curtain, size, cx).into_any_element();
         }
         let bg = if blurred() { rgba(OVER_BLUR) } else { rgb(GROUND) };
         let base = div().size_full().bg(bg);
@@ -490,8 +486,11 @@ impl Workspace {
                 this.curtain.face_due = None;
                 this.curtain.frames += 1;
                 cx.notify();
-                for handle in this.curtain.covers.iter().filter_map(float_panel::Panel::handle) {
-                    cx.defer(move |cx| drop(handle.update(cx, |_, window, _| window.refresh())));
+                // Not a board's: it has its own (`curtain_board_wake`), but for a lift's fade.
+                let boards = this.model.curtain.is_some() && !this.curtain.board.rows.is_empty();
+                let covers = this.curtain.covers.iter().zip(&this.curtain.wanted);
+                for (panel, _) in covers.filter(|(_, cover)| cover.prompt || !boards) {
+                    panel.redraw(cx);
                 }
                 this.curtain_face_wake(cx);
             });
@@ -571,13 +570,15 @@ impl Workspace {
                     serde_json::json!({ "name": name, "working": city.working, "needs_you": city.needs_you,
                         "typed": turn.typed, "dark": turn.dark })
                 });
-                let look = rules::board::look(c.since, c.turn.since, now_ms(), crate::dial::calm());
+                let look = rules::board::look(c.listed, c.turn.since, now_ms(), crate::dial::calm());
                 let row = |row: &rules::board::Row| {
                     let name = self.curtain.names.get(&row.dir);
                     serde_json::json!({ "name": name, "working": row.working, "needs_you": row.needs_you, "here": row.here })
                 };
-                let rows: Vec<_> = self.curtain.board.rows().iter().map(row).collect();
-                let board = serde_json::json!({ "typed": look.typed, "typing": look.typing, "in": look.rows, "cursor": look.cursor, "rows": rows });
+                let listed = &self.curtain.board.rows;
+                let rows: Vec<_> = listed.iter().map(row).collect();
+                let shown = look.rows.min(rules::board::page(listed).len());
+                let board = (!rows.is_empty()).then(|| serde_json::json!({ "typed": look.typed, "typing": look.rows == 0, "in": shown, "cursor": look.cursor, "rows": rows }));
                 serde_json::json!({ "board": board, "note": shows.note, "low_battery": shows.low, "drift": [shows.drift.0, shows.drift.1], "city": city })
             }
             None => serde_json::Value::Null,
@@ -633,12 +634,11 @@ impl Workspace {
 
     /// Reads the remote of the shown city's repository, and of each on the board, once, off the main thread.
     fn curtain_name(&mut self, cx: &mut Context<Self>) {
-        let listed = self.curtain.board_rows().into_iter().map(|row| row.dir);
-        let dirs: Vec<String> = self.model.curtain_dir().map(String::from).into_iter().chain(listed).collect();
-        for dir in dirs {
-            if !self.curtain.names.contains_key(&dir) {
-                self.curtain_name_of(dir, cx);
-            }
+        let listed = self.curtain.board.rows.iter().map(|row| row.dir.as_str());
+        let dirs = self.model.curtain_dir().into_iter().chain(listed);
+        let new: Vec<_> = dirs.filter(|dir| !self.curtain.names.contains_key(*dir)).map(String::from).collect();
+        for dir in new {
+            self.curtain_name_of(dir, cx);
         }
     }
 
@@ -807,7 +807,7 @@ impl Workspace {
     pub(crate) fn render_curtain(
         &self,
         curtain: &Curtain,
-        wide: f32,
+        size: (f32, f32),
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let moved = cx.listener(|ws, e: &gpui::MouseMoveEvent, window, cx| ws.curtain_moved(None, e, window, cx));
@@ -825,7 +825,7 @@ impl Workspace {
             let veil = face::veil(curtain.since, now_ms(), crate::dial::calm());
             let all = div().size_full();
             base.bg(rgb(GROUND)).opacity(veil).child(match self.model.curtain_dir() {
-                Some(_) if self.curtain_boards_window() => self.curtain_board_drawn(all, curtain, wide, cx),
+                Some(_) if board::in_window() => self.curtain_board_drawn(all, curtain, size, cx),
                 Some(_) => self.curtain_city(all.bg(crate::look::rgb(theme::BACKGROUND)), curtain, cx),
                 None => self.curtain_words(all, curtain),
             })
@@ -836,10 +836,13 @@ impl Workspace {
 
     /// A lifted Curtain fading over the window, when it had no windows of its own: no click or key
     /// stops at it, the workspace under it already takes them.
-    pub(crate) fn render_curtain_lift(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_curtain_lift(&self, size: (f32, f32), cx: &mut Context<Self>) -> Option<AnyElement> {
         let (veil, face, shows) = self.lift_now().filter(|_| !self.covered())?;
         let base = div().absolute().inset_0().bg(rgb(GROUND)).opacity(veil);
         let lifted = match self.curtain_lifting_city() {
+            Some((curtain, _)) if board::in_window() => {
+                base.child(self.curtain_board_drawn(div().size_full(), curtain, size, cx))
+            }
             Some((curtain, _)) => {
                 let all = div().size_full().bg(crate::look::rgb(theme::BACKGROUND));
                 base.child(self.curtain_city(all, curtain, cx))

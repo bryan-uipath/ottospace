@@ -9,65 +9,64 @@ use ottospace_core::curtain::board::{self, Row};
 use ottospace_core::theme;
 
 use crate::look::rgb;
-use crate::{Workspace, float_panel, now_ms};
+use crate::{Workspace, now_ms};
 
 const COUNTED: Duration = Duration::from_secs(1);
 /// A working agent's block, a shade each blink: green, as the cursor alone is blue.
 const SHADES: [f32; 4] = [1., 0.7, 0.4, 0.7];
 
-/// The rows last counted, for which city, when.
+/// The rows last counted, and the time then: for which city, when.
 #[derive(Default)]
 pub(super) struct Board {
-    rows: Vec<Row>,
+    pub(super) rows: Vec<Row>,
+    clock: String,
     at: Option<(Instant, String)>,
     /// Its next frame is on a timer.
     waits: std::cell::Cell<bool>,
 }
 
-impl Board {
-    pub(super) fn rows(&self) -> &[Row] {
-        &self.rows
-    }
-}
-
 /// A test run opens no window over a display: this draws the board in its own, in place of the city.
-fn in_window() -> bool {
+pub(super) fn in_window() -> bool {
     let set = |name| std::env::var_os(name).is_some();
     set("OTTOSPACE_E2E") && set("OTTOSPACE_CURTAIN_BOARD")
 }
 
 impl Workspace {
-    /// Its rows counted again: each second, and as the city changes. Kept once lifted: they fade as drawn.
-    pub(super) fn curtain_board_count(&mut self) -> &[Row] {
+    /// Its rows and clock read again: each second, and as the city changes. Whether they changed; kept once
+    /// lifted: they fade as drawn.
+    pub(super) fn curtain_board_count(&mut self) -> bool {
         let Some(city) = self.model.curtain_dir() else {
-            if self.model.curtain.is_some() {
+            let gone = self.model.curtain.is_some() && !self.curtain.board.rows.is_empty();
+            if gone {
                 self.curtain.board = Board::default();
             }
-            return &self.curtain.board.rows;
+            return gone;
         };
         let kept = self.curtain.board.at.as_ref().is_some_and(|(at, of)| of == city && at.elapsed() < COUNTED);
-        if !kept && (in_window() || self.model.curtain_covers().len() > 1) {
-            let city = city.to_string();
-            self.curtain.board.rows = self.model.curtain_board(&city);
-            self.curtain.board.at = Some((Instant::now(), city));
+        if kept || !(in_window() || self.model.curtain_covers().len() > 1) {
+            return false;
         }
-        &self.curtain.board.rows
+        let (city, now) = (city.to_string(), now_ms());
+        let rows = self.model.curtain_board(&city);
+        let clock = ottospace_core::calendar::clock(now, crate::calendar::zone_offset(now));
+        let board = &mut self.curtain.board;
+        let changed = (&board.rows, &board.clock) != (&rows, &clock);
+        (board.rows, board.clock, board.at) = (rows, clock, Some((Instant::now(), city)));
+        changed
     }
 
-    /// Whether the window's own curtain draws the board (`in_window`).
-    pub(super) fn curtain_boards_window(&self) -> bool {
-        in_window() && !self.curtain.board.rows.is_empty()
-    }
-
-    pub(super) fn curtain_has_board(&self) -> bool {
-        !self.curtain.board.rows.is_empty()
-    }
-
-    /// Every repository with an agent over all of `base`, `wide` points: sized by it, read from afar.
-    pub(super) fn curtain_board_drawn(&self, base: Div, curtain: &Curtain, wide: f32, cx: &mut Context<Self>) -> Div {
+    /// Every repository with an agent over all of `base`, sized by its display's `size` (`board::wide`): read from afar.
+    pub(super) fn curtain_board_drawn(
+        &self,
+        base: Div,
+        curtain: &Curtain,
+        size: (f32, f32),
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let wide = board::wide(size.0, size.1);
         let calm = crate::dial::calm();
         let now = now_ms();
-        let look = board::look(curtain.since, curtain.turn.since, now, calm);
+        let look = board::look(curtain.listed, curtain.turn.since, now, calm);
         self.curtain_board_wake(curtain, cx);
         let rows = &self.curtain.board.rows;
         let of = |share: f32| px(wide * share / 100.);
@@ -80,7 +79,7 @@ impl Workspace {
             .text_size(of(2.9))
             .text_color(rgb(theme::TEXT))
             .child(typed)
-            .children(look.typing.then(|| div().w(of(1.75)).h(of(3.2)).bg(rgb(theme::PRIMARY))));
+            .children((look.rows == 0).then(|| div().w(of(1.75)).h(of(3.2)).bg(rgb(theme::PRIMARY))));
         let line = |at: usize, row: &Row| {
             let name = self.curtain.names.get(&row.dir).cloned().unwrap_or_default();
             let (owner, repo) = name.split_at(name.rfind('/').map_or(0, |at| at + 1));
@@ -137,13 +136,14 @@ impl Workspace {
                         .child(format!("{needs} {}", if needs == 1 { "needs you" } else { "need you" })),
                 ),
             )
-            .child(ottospace_core::calendar::clock(now, crate::calendar::zone_offset(now)));
-        let drift = ottospace_core::curtain::drift(curtain.since, now, calm);
+            .child(self.curtain.board.clock.clone());
+        // Lifted: where it was last drawn.
+        let drift = self.lift_now().map_or_else(|| self.curtain_shows(curtain), |(_, _, shows)| shows).drift;
         let all = div()
             .absolute()
             .left(of(6.) + px(drift.0))
             .top(of(5.) + px(drift.1))
-            .w(of(88.))
+            .right(of(6.) - px(drift.0))
             .bottom(of(4.) - px(drift.1))
             .flex()
             .flex_col()
@@ -158,7 +158,7 @@ impl Workspace {
 
     /// Its next frame (`board::wake`) on a timer, in its own windows alone. None once lifted: the fade's draw it.
     fn curtain_board_wake(&self, curtain: &Curtain, cx: &mut Context<Self>) {
-        let due = board::wake(curtain.since, curtain.turn.since, now_ms(), crate::dial::calm());
+        let due = board::wake(curtain.listed, curtain.turn.since, now_ms(), crate::dial::calm());
         let Some(at) = due.filter(|_| self.model.curtain.is_some()) else { return };
         if self.curtain.board.waits.replace(true) {
             return;
@@ -172,8 +172,8 @@ impl Workspace {
                 }
                 let covers = this.model.curtain_covers();
                 let boards = this.curtain.covers.iter().zip(covers).filter(|(_, cover)| !cover.prompt);
-                for handle in boards.filter_map(|(panel, _)| float_panel::Panel::handle(panel)) {
-                    cx.defer(move |cx| drop(handle.update(cx, |_, window, _| window.refresh())));
+                for (panel, _) in boards {
+                    panel.redraw(cx);
                 }
             });
         })

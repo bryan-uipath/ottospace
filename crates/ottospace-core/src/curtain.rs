@@ -75,6 +75,9 @@ pub struct Curtain {
     /// Its city's turn.
     #[serde(skip)]
     pub turn: turn::Turn,
+    /// Since when it has shown a city, turn after turn: its board's start (`board`).
+    #[serde(skip)]
+    pub listed: u64,
 }
 
 /// The city it shows: whose, and its agents, counted as they are drawn.
@@ -131,6 +134,7 @@ impl Model {
                 city: false,
                 picked: since,
                 turn: turn::Turn::default(),
+                listed: since,
             });
             self.curtain_pick(since);
             if note {
@@ -230,6 +234,9 @@ impl Model {
             // The first listed of equals.
             None => active.iter().rev().max_by_key(|(_, (working, needs))| (*needs, *working)),
         };
+        if !curtain.city {
+            curtain.listed = now;
+        }
         curtain.city = next.is_some();
         curtain.turn = turn::Turn { since: now, ends: (active.len() > 1).then(|| now.saturating_add(turn::TURN_MS)) };
         self.curtain_city = next.map(|(at, _)| self.repos[*at].path.clone());

@@ -54,7 +54,7 @@
 {"until": "curtain_drawn.board.typing", "is": true}
 {"sleep_ms": 1050}
 {"shot": "typing"}
-{"until": "curtain_drawn.board.in", "is": 8}
+{"until": "curtain_drawn.board.in", "is": 3}
 {"sleep_ms": 1100}
 {"until": "curtain_drawn.board.cursor", "is": true}
 {"until": "curtain_drawn.board.cursor", "is": false}

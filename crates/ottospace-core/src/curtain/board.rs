@@ -47,9 +47,8 @@ pub fn page(rows: &[Row]) -> &[Row] {
 /// The board at a moment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Look {
-    /// Letters of `COMMAND` typed, and whether its cursor is still there.
+    /// Letters of `COMMAND` typed: its cursor stays until the first row is in.
     pub typed: usize,
-    pub typing: bool,
     /// Rows in.
     pub rows: usize,
     /// The city's row's cursor is lit.
@@ -67,18 +66,23 @@ fn all_in() -> u64 {
     typed_by() + ROWS as u64 * ROW_MS
 }
 
-/// How it looks `now`: drawn `since`, its city's turn begun at `turn`. Under Reduce Motion (`still`) all of
+/// The width it is sized by on a display of `w` by `h`: 16:9's at most, or a wider one would cut its rows.
+pub fn wide(w: f32, h: f32) -> f32 {
+    w.min(h * 16. / 9.)
+}
+
+/// How it looks `now`: begun `since` (`Curtain::listed`), its city's turn begun at `turn`. Under Reduce Motion (`still`) all of
 /// it at once, the cursor lit.
 pub fn look(since: u64, turn: u64, now: u64, still: bool) -> Look {
     if still {
-        return Look { typed: COMMAND.len(), typing: false, rows: ROWS, cursor: true, beat: 0 };
+        return Look { typed: COMMAND.len(), rows: ROWS, cursor: true, beat: 0 };
     }
     let t = now.saturating_sub(since);
     let typed = (t.saturating_sub(TYPE_AT) / KEY_MS).min(COMMAND.len() as u64) as usize;
     let rows = t.checked_sub(typed_by()).map_or(0, |t| (t / ROW_MS + 1).min(ROWS as u64) as usize);
     // From the turn, or once the rows are in: lit as it comes to a row.
     let beat = now.saturating_sub(turn.max(since.saturating_add(all_in()))) / BLINK_MS;
-    Look { typed, typing: rows == 0, rows, cursor: beat.is_multiple_of(2), beat }
+    Look { typed, rows, cursor: beat.is_multiple_of(2), beat }
 }
 
 /// Its next frame: each `face::FRAME_MS` while it comes, then each blink. None under Reduce Motion.
@@ -118,14 +122,14 @@ mod tests {
     #[test]
     fn the_command_is_typed_then_its_cursor_goes_and_the_rows_come() {
         let at = |t: u64| look(1_000, 1_000, 1_000 + t, false);
-        assert_eq!((at(0).typed, at(0).typing, at(0).rows), (0, true, 0));
+        assert_eq!((at(0).typed, at(0).rows), (0, 0));
         assert_eq!(at(TYPE_AT + 3 * KEY_MS).typed, 3);
         let run = typed_by();
-        assert_eq!((at(run - 1).typed, at(run - 1).typing, at(run - 1).rows), (COMMAND.len(), true, 0));
-        assert_eq!((at(run).typing, at(run).rows), (false, 1), "one cursor at a time");
+        assert_eq!((at(run - 1).typed, at(run - 1).rows, at(run).rows), (COMMAND.len(), 0, 1));
         assert_eq!(at(all_in()).rows, ROWS);
         let calm = look(1_000, 1_000, 1_000, true);
-        assert_eq!((calm.typed, calm.typing, calm.rows, calm.cursor), (COMMAND.len(), false, ROWS, true));
+        assert_eq!((calm.typed, calm.rows, calm.cursor), (COMMAND.len(), ROWS, true));
+        assert_eq!([wide(1600., 1000.), wide(5120., 1440.), wide(1080., 1920.)], [1600., 2560., 1080.]);
     }
 
     #[test]
