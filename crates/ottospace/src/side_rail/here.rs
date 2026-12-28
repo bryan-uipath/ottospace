@@ -11,6 +11,7 @@ use ottospace_core::model::rail_review::{Line, Step};
 use ottospace_core::model::rail_uses::Show;
 use ottospace_core::{Action, Origin, theme};
 
+use super::panel::menu_id;
 use super::review::counts;
 use super::{Act, Press, Rows};
 use crate::look::rgb;
@@ -52,6 +53,16 @@ impl Workspace {
         };
         if let Some(press) = press {
             return self.side_rail_pressed(press);
+        }
+        // Its grid's: `grid-3`, `grid-pin-3`; an app's menu's: `menu-keep`.
+        if let Some(app) = name.strip_prefix("grid-") {
+            let (at, pin) = app.strip_prefix("pin-").map_or((app, false), |at| (at, true));
+            return at.parse().into_iter().for_each(|at| self.side_rail_choose(at, pin));
+        }
+        if let Some(name) = name.strip_prefix("menu-") {
+            let rows = self.model.side_rail_menu().map(|(_, rows)| rows).unwrap_or_default();
+            let row = rows.into_iter().find(|row| menu_id(*row) == name);
+            return row.into_iter().for_each(|row| self.side_rail_pressed(Press::Row(row)));
         }
         if let Some(part) = name.strip_prefix("stack:") {
             let root = self.model.empty_folder(At::Rail).map(String::from);
@@ -105,7 +116,8 @@ impl Workspace {
     fn side_rail_rows(&self) -> Rows {
         let places = self.model.rail_places().unwrap_or_default().into_iter().map(|place| place.path);
         let apps = self.side_rail.apps.iter().map(|app| app.app.clone());
-        (self.rail_row_paths(), places.collect(), apps.collect())
+        let grid = self.model.side_rail_grid().iter().map(|(app, _)| app.path.clone());
+        (self.rail_row_paths(), [places.collect(), apps.collect(), grid.collect()])
     }
 
     /// Sneak mode starts: its labels are for these.
