@@ -5268,6 +5268,62 @@ esac
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A brief read for one ask is in its answer, and a reply takes that answer to the next router: neither router
+/// answers a plain ask after it. One that heard only plain asks is kept.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_router_told_what_a_brief_said_answers_no_later_ask() {
+    let (root, _record, mut env) = native_setup("ask-brief-kept", &[], &[]);
+    // Each ask's process, and whether the answer that read the brief came with it.
+    let script = r#"#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in *'Its brief said so.'*) told=told ;; *) told=plain ;; esac
+  case "$told $line" in
+    plain*'what does it need'*)
+      printf '%s\n' '{"type":"control_request","request_id":"r1","request":{"subtype":"mcp_message","server_name":"ottospace","message":{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"brief","arguments":{"id":1}}}}}'
+      IFS= read -r back; text='Its brief said so.' ;;
+    *) text="Answered $(wc -l < 'ROOT/asks' | tr -d ' ')." ;;
+  esac
+  echo "$$ $told" >> 'ROOT/asks'
+  printf '{"type":"result","is_error":false,"result":"{\\"do\\":\\"reply\\",\\"task\\":null,\\"text\\":\\"%s\\"}"}\n' "$text"
+done
+"#;
+    let kept = executable(&root, "kept", &script.replace("ROOT", root.to_str().unwrap()));
+    env.push(("OTTOSPACE_SAY_WARM".into(), kept));
+    let heard = root.join("heard");
+    std::fs::write(&heard, "{\"after_ms\":50,\"settled\":\"go on\"}\n").unwrap();
+    env.push(("OTTOSPACE_DICTATE_FIXTURE".into(), heard.to_str().unwrap().into()));
+    std::fs::create_dir_all(root.join("home/tasks")).unwrap();
+    let task = json!({ "id": 1, "title": "Bump the auth crate", "state": "captured", "body": "Move it to 3.1." });
+    std::fs::write(root.join("home/tasks/1.json"), task.to_string()).unwrap();
+    let otto = launch_env("ask-brief-kept", &env);
+    let said = |o: &Otto, text: &str| {
+        o.wait_for(text, |o| (o.call(json!({"cmd": "state"}))["ask_bar"]["said"] == text).then_some(()));
+    };
+    let double = |at: u64| {
+        let taps = json!([{"at": at, "cmd": true}, {"at": at + 80, "cmd": false}, {"at": at + 200, "cmd": true}, {"at": at + 270, "cmd": false}]);
+        otto.call(json!({"cmd": "modifier_flags", "changes": taps}))
+    };
+    otto.call(json!({"cmd": "ask_bar", "text": "what does it need?"}));
+    said(&otto, "Its brief said so.");
+    // Said over the answer: a reply, which takes it along.
+    double(1000);
+    std::thread::sleep(Duration::from_millis(300));
+    otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
+    said(&otto, "Answered 1.");
+    for (n, words) in [(2, "a plain one"), (3, "another")] {
+        otto.call(json!({"cmd": "ask_bar", "text": words}));
+        said(&otto, &format!("Answered {n}."));
+    }
+    let asks = std::fs::read_to_string(root.join("asks")).unwrap();
+    let asks: Vec<(&str, &str)> = asks.lines().filter_map(|line| line.split_once(' ')).collect();
+    assert_eq!(asks.iter().map(|ask| ask.1).collect::<Vec<_>>(), ["plain", "told", "plain", "plain"], "{asks:?}");
+    assert!(asks[0].0 != asks[1].0 && asks[1].0 != asks[2].0, "a router that held the brief's words: {asks:?}");
+    assert_eq!(asks[2].0, asks[3].0, "a plain ask's router is kept");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The kept router's look-ups (a stand-in that speaks as the CLI does): its tool server lists two and answers before any
 /// ask; the tasks, one's brief and a tool it has not are each a line of the block, which opens to what it was told, by
 /// the user's click. None of it is in the state or the task's own file; a refused tool does nothing. It read a brief,
@@ -5434,8 +5490,11 @@ done
     let params = &started[0]["params"];
     assert_eq!((&params["model"], &params["isolatedDynamicTools"]), (&json!("gpt-6-luna"), &json!(true)));
     assert_eq!((&params["environments"], &params["sandbox"]), (&json!([]), &json!("read-only")));
-    let turn = all.iter().find(|line| line["method"] == "turn/start").unwrap();
-    assert_eq!(turn["params"]["effort"], "low");
+    let turns: Vec<&Value> = all.iter().filter(|line| line["method"] == "turn/start").collect();
+    assert_eq!(turns[0]["params"]["effort"], "low");
+    // So a process kept after an ask that read a brief tells none of it to the next (`Kept::read`).
+    let (first, next) = (&turns[0]["params"]["threadId"], &turns[1]["params"]);
+    assert!(*first != next["threadId"] && !next["input"].to_string().contains("From t1"), "{turns:?}");
     let answers = |id: u64| all.iter().find(|line| line["id"] == id && !line["result"].is_null()).unwrap();
     assert_eq!((&answers(90)["result"]["success"], &answers(91)["result"]["success"]), (&json!(true), &json!(false)));
     // Its row: what it runs, and that its other jobs are not Codex's.

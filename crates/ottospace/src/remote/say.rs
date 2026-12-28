@@ -86,7 +86,8 @@ struct Kept {
     says: u32,
     /// What it looked up: in its context as its says are.
     looks: u32,
-    /// It read a brief, now in its context: not kept, or a plain ask after it could be steered by it.
+    /// A brief's words are in its context, read by it or in an answer it was told (`Context::read`): not kept,
+    /// or a plain ask after it could be steered by them.
     read: bool,
     asked: Instant,
     /// Run with no settings files (`BARE_FAILED`).
@@ -241,7 +242,7 @@ fn ask_key(by: &Result<OneShot, String>) -> String {
 }
 
 /// The kept router's answer to `input` by `until`, one started if none fits `key`. A failure ends
-/// it. With it, how many asks before this one its context has. `wait`: for a turn before it, up to `until` (a device's); else for a start under way alone
+/// it, and so does a brief's words in `input` (`read`). With it, how many asks before this one its context has. `wait`: for a turn before it, up to `until` (a device's); else for a start under way alone
 /// (`BUSY`), never a say (an ask's).
 fn route_kept(
     input: &str,
@@ -249,6 +250,7 @@ fn route_kept(
     by: &Result<OneShot, String>,
     until: Instant,
     wait: bool,
+    read: bool,
     look: LookUp,
 ) -> Result<(String, u32), String> {
     let by = by.as_ref().map_err(Clone::clone)?;
@@ -271,6 +273,7 @@ fn route_kept(
     };
     // A thread of its own has none before it.
     let earlier = if router.threads.is_some() { 0 } else { router.says };
+    router.read |= read && router.threads.is_none();
     let answer = router.ask(input, until, look);
     if let Err(why) = &answer
         && router.bare
@@ -395,7 +398,7 @@ impl Workspace {
         let clean = |row: &str| crate::pass::hide(row).into_owned();
         let input = self.model.remote_say_input(words, context, ottospace_core::model::ask_bar::USER, &clean);
         let by = self.model.ask_dispatcher();
-        let warm = ask_key(&by);
+        let (warm, read) = (ask_key(&by), context.read);
         let (asks, asked) = std::sync::mpsc::channel::<Asks>();
         cx.spawn_in(window, async move |this, cx| {
             let routed = cx.background_executor().spawn(async move {
@@ -403,7 +406,7 @@ impl Workspace {
                 let mut looks = Looks::default();
                 let until = started + crate::dictate_card::TIMEOUT;
                 // The kept router; busy with a say, or failed but for time, one started for this ask.
-                let (answer, how, earlier) = match route_kept(&input, &warm, &by, until, false, &mut |want| {
+                let (answer, how, earlier) = match route_kept(&input, &warm, &by, until, false, read, &mut |want| {
                     look_up(&mut looks, started, &asks, want, until)
                 }) {
                     Ok((answer, earlier)) => (Ok(answer), "kept", earlier),
@@ -529,7 +532,7 @@ impl Workspace {
                     let kept = (!tools).then(|| {
                         let until = until.ok_or("no time left for the kept router")?;
                         // Started with no look-up: none is given.
-                        route_kept(&input, &warm, &by, until, true, &mut |_| Err(lookups::REFUSED.into()))
+                        route_kept(&input, &warm, &by, until, true, false, &mut |_| Err(lookups::REFUSED.into()))
                     });
                     match kept {
                         Some(Ok((answer, _))) => Ok((answer, None)),
