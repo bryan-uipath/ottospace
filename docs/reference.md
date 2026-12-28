@@ -1072,6 +1072,7 @@ its setting and the control socket still say `workbook`.)
   number no listed workspace has): its space goes after the selected one on the top row, with one empty tab,
   selected, ready for ⌘E or ⌘D. It never takes the tab on show. A Repos click, a task started on
   Home and what you open on Home make one too.
+- **Empty**: one with nothing in it closes by itself once you leave it, named or not.
 - **Close**: × on its space (⌘⌃W), or its last tab closed or moved away, closes it: it leaves the
   list at once, and `Workspace closed` shows on a [toast](#toasts) for six seconds with Undo, which
   brings it back on the row as it was; its terminals and apps run until then, and close when its
