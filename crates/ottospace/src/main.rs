@@ -3331,8 +3331,8 @@ impl Workspace {
                 Effect::SaveRailApps { apps } => {
                     self.save_list(|| config::save_value("rail_apps", &serde_json::json!(apps)));
                 }
-                Effect::SaveWindowLayout { app, layout } => {
-                    self.side_rail.saved = self.save_list(|| config::save_window_layout(app, layout.as_ref()));
+                Effect::SaveWindowLayouts { app, layouts } => {
+                    self.side_rail.saved = self.save_list(|| config::save_window_layouts(app, layouts));
                 }
                 Effect::Surge { over, windows } if self.side_rail.saved => self.side_rail_surge(*over, windows, cx),
                 // The save it is of failed, and said so.
@@ -3587,14 +3587,14 @@ impl Workspace {
                 Effect::MicOpen { .. } | Effect::MicClose { .. } | Effect::DictateType { .. } => {
                     self.dictate_effect(effect, window, cx)
                 }
-                Effect::Translate { pane, card, words } => {
-                    self.dictate_translate(*pane, *card, words.clone(), window, cx)
+                Effect::Translate { pane, card, words, by } => {
+                    self.dictate_translate(*pane, *card, words.clone(), by.clone(), window, cx)
                 }
                 Effect::NameTask { .. } | Effect::SummarizeNeeds { .. } | Effect::SummarizeTask { .. } => {
                     self.summarize_effect(effect, window, cx)
                 }
                 Effect::TypeCommand { pane, text } => self.dictate_type_command(*pane, text),
-                Effect::SaveTranslate { on } => self.dictate_save_translate(*on),
+                Effect::SaveTranslate { yes } => self.dictate_save_translate(*yes),
                 Effect::NoticeDismissed { kind } => self.notice_dismissed(*kind),
                 Effect::Told { text } => self.told = Some((text.clone(), Instant::now())),
                 // A picture of the pane is asked for: the cursor's going scrolls the terminal to

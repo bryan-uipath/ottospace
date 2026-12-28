@@ -3735,6 +3735,7 @@ pub enum Action {
     /// its conversation, to read or go on with. `title`: what the user said. Only the shell's
     /// (`Origin::System`).
     DispatcherJob {
+        runner: crate::runner::RunnerId,
         title: String,
         session: String,
         folder: String,
@@ -4044,12 +4045,12 @@ pub enum Action {
     DictateClosed {
         id: String,
     },
-    /// The shell's: words kept at `pane`'s shell prompt go to a command card, `ask`ing first
-    /// whether they may go to the translator (`dictation::route`).
+    /// The shell's: words kept at `pane`'s shell prompt go to a command card, asking first whether they may
+    /// go to the translator, unless the user said `yes` to the runner it is now (`Dictation::translate_for`).
     DictateCard {
         pane: PaneId,
         words: String,
-        ask: bool,
+        yes: Option<RunnerId>,
     },
     /// The user's ↵ (`enter`) or Esc on the command card: yes or no to the question, insert or
     /// drop the command, type as said after a failure.
@@ -6316,10 +6317,10 @@ pub enum Effect {
     },
     /// The Curtain's first-use note was shown: write `curtain_noted` in the settings file.
     SaveCurtainNoted,
-    /// Write `app`'s window layout (`window_layouts`); none: forgotten.
-    SaveWindowLayout {
+    /// Write `app`'s window layouts (`window_layouts`); none: forgotten.
+    SaveWindowLayouts {
         app: String,
-        layout: Option<crate::window_layout::Layout>,
+        layouts: Vec<crate::window_layout::Layout>,
     },
     /// A layout of these windows was saved: a surge of light round each, over display `over`.
     Surge {
@@ -6814,20 +6815,23 @@ pub enum Effect {
         input: String,
         suggest: bool,
     },
-    /// Translate the `words` kept at `pane`'s prompt: `DictateTranslated` with the answer.
+    /// Translate the `words` kept at `pane`'s prompt: `DictateTranslated` with the answer. `by`: who the user
+    /// said yes to, never read again.
     Translate {
         pane: PaneId,
         card: u64,
         words: String,
+        by: crate::agents::OneShot,
     },
     /// A command the user took from the card, into `pane` as a paste: never with a ↵.
     TypeCommand {
         pane: PaneId,
         text: String,
     },
-    /// The user's answer to the card's question, kept in `settings.json` as `dictation.translate`.
+    /// The user's answer to the card's question, a `yes` to that runner or a no, kept in `settings.json` as
+    /// `dictation.translate` and `translate_for`.
     SaveTranslate {
-        on: bool,
+        yes: Option<RunnerId>,
     },
     /// Start the streams of transcript `id`, then `ListenBegan` (or `ListenFailed`).
     ListenOpen {
@@ -10998,7 +11002,9 @@ impl Model {
             Action::AgentFold { name, fold } => self.agent_fold(&name, fold),
             Action::AgentOpen { .. } if self.agents_dir.is_none() => {}
             Action::AgentOpen { name, memory } => self.agent_open(&name, memory, effects),
-            Action::DispatcherJob { title, session, folder } => self.dispatcher_job(title, session, folder),
+            Action::DispatcherJob { runner, title, session, folder } => {
+                self.dispatcher_job(runner, title, session, folder)
+            }
             Action::WorktreeEdit { repo } => self.worktree_edit(repo, effects),
             Action::SetHeads { heads, at, calm } => self.set_heads(heads, at, calm),
             Action::CitySmall { panes } => self.city_small = panes,
@@ -14475,11 +14481,6 @@ impl Model {
     pub fn dispatcher(&self, translate: bool) -> Result<agents::OneShot, String> {
         let (summarize, dictation) = &self.legacy_models;
         agents::dispatcher(&self.saved_agents, if translate { dictation } else { summarize })
-    }
-
-    /// Who answers Ask (`agents::asker`).
-    pub fn ask_dispatcher(&self) -> Result<agents::OneShot, String> {
-        agents::asker(&self.saved_agents, &self.legacy_models.0)
     }
 
     /// What `name` is, for its dropdown row: `runner`, `claude model`, or a saved agent with what
@@ -18485,7 +18486,7 @@ impl Model {
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
             self.side_rail.pin_apps(&started.rail_apps);
             self.side_rail.read_as(started);
-            self.side_rail.layouts = crate::window_layout::read(started.window_layouts.as_ref());
+            self.side_rail.layouts = crate::window_layout::read(started.window_layouts.as_ref(), &Default::default());
             self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
             self.vim = started.editor.vim;
@@ -18543,7 +18544,7 @@ impl Model {
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
         self.side_rail.pin_apps(&settings.rail_apps);
         self.side_rail.read_as(&settings);
-        self.side_rail.layouts = crate::window_layout::read(settings.window_layouts.as_ref());
+        self.side_rail.layouts = crate::window_layout::read(settings.window_layouts.as_ref(), &self.side_rail.layouts);
         self.desktop.grants = desktop::grants_read(settings.desktop_grants.as_ref());
         // The models are read only at start (`agent_models`).
         let (claude, codex) = (self.models_named.claude.clone(), self.models_named.codex.clone());
@@ -20964,7 +20965,12 @@ mod tests {
             Action::CalendarRetry,
             Action::CopyPath { path: "/code/app".into() },
             Action::AgentEvents { task: Subject::Task(1), events: Vec::new(), at: 0 },
-            Action::DispatcherJob { title: text(), session: text(), folder: text() },
+            Action::DispatcherJob {
+                runner: crate::runner::RunnerId::Codex,
+                title: text(),
+                session: text(),
+                folder: text(),
+            },
             Action::TalkSend,
             Action::TalkSendNow,
             Action::QueueRemove { id: 1 },
@@ -21063,7 +21069,7 @@ mod tests {
             Action::DictateHeard { id: text(), settled: text(), volatile: text() },
             Action::DictateEnded { id: text(), why: crate::dictation::Ended::Silence },
             Action::DictateClosed { id: text() },
-            Action::DictateCard { pane: 1, words: text(), ask: true },
+            Action::DictateCard { pane: 1, words: text(), yes: None },
             Action::DictateCardKey { enter: true },
             Action::DictateCardDrop,
             Action::DictateTranslated { pane: 1, card: 0, answer: Err(text()) },

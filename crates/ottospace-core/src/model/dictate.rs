@@ -167,18 +167,18 @@ impl Model {
                 }
             }
             // A card over a terminal still there; one before it gives way.
-            Action::DictateCard { pane, words, ask } => {
+            Action::DictateCard { pane, words, yes } => {
                 if self.dictate_open(&Target::Terminal(pane)) {
-                    let (id, stage) = (self.dictate_cards, if ask { Stage::Ask } else { Stage::Translating });
+                    let id = self.dictate_cards;
                     self.dictate_cards += 1;
                     // A dispatcher that cannot translate: why, never a question or a call.
                     let stage = match self.dispatcher(true) {
                         Err(why) => Stage::Failed(why),
-                        Ok(_) if !ask => {
-                            effects.push(Effect::Translate { pane, card: id, words: words.clone() });
-                            stage
+                        Ok(by) if yes == Some(by.runner) => {
+                            effects.push(Effect::Translate { pane, card: id, words: words.clone(), by });
+                            Stage::Translating
                         }
-                        Ok(_) => stage,
+                        Ok(by) => Stage::Ask(by),
                     };
                     self.dictate_card = Some(Card { id, pane, words, stage });
                 }
@@ -302,16 +302,21 @@ impl Model {
         let Some(card) = self.dictate_card.take() else { return };
         let (id, pane, words) = (card.id, card.pane, card.words.clone());
         match (card.stage, enter) {
-            (Stage::Ask, true) if let Err(why) = self.dispatcher(true) => {
-                self.dictate_card = Some(Card { id, pane, words, stage: Stage::Failed(why) })
+            (Stage::Ask(asked), true) => {
+                let stage = match self.dispatcher(true) {
+                    Err(why) => Stage::Failed(why),
+                    // Another since it asked: a yes to one is none to the other.
+                    Ok(by) if by != asked => Stage::Ask(by),
+                    Ok(by) => {
+                        effects.push(Effect::SaveTranslate { yes: Some(asked.runner) });
+                        effects.push(Effect::Translate { pane, card: id, words: words.clone(), by });
+                        Stage::Translating
+                    }
+                };
+                self.dictate_card = Some(Card { id, pane, words, stage });
             }
-            (Stage::Ask, true) => {
-                effects.push(Effect::SaveTranslate { on: true });
-                effects.push(Effect::Translate { pane, card: id, words: words.clone() });
-                self.dictate_card = Some(Card { id, pane, words, stage: Stage::Translating });
-            }
-            (Stage::Ask, false) => {
-                effects.push(Effect::SaveTranslate { on: false });
+            (Stage::Ask(_), false) => {
+                effects.push(Effect::SaveTranslate { yes: None });
                 effects.push(Effect::DictateType { pane, words, as_said: true });
             }
             // A red one asks again: a stray ↵ inserts nothing that deletes.
@@ -352,6 +357,7 @@ mod tests {
     use crate::dictation::Ended;
     use crate::model::Kind;
     use crate::model::Origin;
+    use crate::runner::RunnerId;
     use crate::talk::Subject;
 
     fn key(down: bool, at: u64) -> Action {
@@ -580,9 +586,9 @@ mod tests {
         m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal });
         let briefer = crate::agents::Saved::new("briefer".into(), Some("codex"), Some("gpt-6-luna"), "");
         system(&mut m, Action::SetSavedAgents { saved: vec![briefer], dir: None });
-        for ask in [true, false] {
+        for yes in [None, Some(RunnerId::Claude), Some(RunnerId::Codex)] {
             // No question (its yes would be kept), no call: the card says why; ↵ types as said.
-            assert_eq!(system(&mut m, Action::DictateCard { pane: 1, words: "show the log".into(), ask }), []);
+            assert_eq!(system(&mut m, Action::DictateCard { pane: 1, words: "show the log".into(), yes }), []);
             let stage = m.dictate_card.as_ref().map(|card| card.stage.clone());
             assert!(matches!(&stage, Some(Stage::Failed(why)) if why.contains("codex")), "{stage:?}");
             let typed = m.update(Action::DictateCardKey { enter: true });
@@ -594,14 +600,20 @@ mod tests {
     fn the_card_asks_once_then_its_enter_inserts_a_command_and_a_red_one_on_a_second_enter() {
         let mut m = Model::default();
         m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal });
-        let card = |ask| Action::DictateCard { pane: 1, words: "show the log".into(), ask };
+        let card = |ask: bool| Action::DictateCard {
+            pane: 1,
+            words: "show the log".into(),
+            yes: (!ask).then_some(RunnerId::Claude),
+        };
         let enter = Action::DictateCardKey { enter: true };
         let stage = |m: &Model| m.dictate_card.as_ref().map(|card| card.stage.clone());
         // Never asked: the question, nothing sent until yes.
         assert_eq!(system(&mut m, card(true)), []);
-        assert_eq!(stage(&m), Some(Stage::Ask));
-        let translate = |card| Effect::Translate { pane: 1, card, words: "show the log".into() };
-        assert_eq!(m.update(enter.clone()), [Effect::SaveTranslate { on: true }, translate(0)]);
+        assert!(matches!(stage(&m), Some(Stage::Ask(by)) if by.runner == RunnerId::Claude));
+        let by = m.dispatcher(true).unwrap();
+        let translate = |card| Effect::Translate { pane: 1, card, words: "show the log".into(), by: by.clone() };
+        let saved = |on: bool| Effect::SaveTranslate { yes: on.then_some(RunnerId::Claude) };
+        assert_eq!(m.update(enter.clone()), [saved(true), translate(0)]);
         // A client's answer is refused; the shell's is the card's.
         let answer = |card, command: &str, risk: &str| Action::DictateTranslated {
             pane: 1,
@@ -631,12 +643,49 @@ mod tests {
         let as_said = Effect::DictateType { pane: 1, words: "show the log".into(), as_said: true };
         assert_eq!(m.update(enter.clone()), [as_said.clone()]);
         system(&mut m, card(true));
-        assert_eq!(m.update(Action::DictateCardKey { enter: false }), [Effect::SaveTranslate { on: false }, as_said]);
+        assert_eq!(m.update(Action::DictateCardKey { enter: false }), [saved(false), as_said]);
         // Only the user's keys work the card; its terminal closing takes it away.
         system(&mut m, card(true));
         assert!(m.update(enter.clone().sent_by(Origin::Socket)).is_empty());
         m.update(Action::Close { pane: Some(1) });
         assert!(m.dictate_card.is_none());
+    }
+
+    /// A yes to Claude sends no words to Codex: asked again, also when it changed under the card.
+    #[test]
+    fn a_yes_to_one_runner_is_none_to_another() {
+        let mut m = Model::default();
+        m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal });
+        let on = |m: &mut Model, runner: &str| {
+            let agents = vec![crate::agents::Saved::new("dispatcher".into(), Some(runner), None, "")];
+            system(m, Action::SetSavedAgents { saved: agents, dir: None });
+        };
+        let card = |yes| Action::DictateCard { pane: 1, words: "show the log".into(), yes };
+        let enter = Action::DictateCardKey { enter: true };
+        let stage = |m: &Model| m.dictate_card.as_ref().map(|card| card.stage.clone());
+        on(&mut m, "codex");
+        assert_eq!(system(&mut m, card(Some(RunnerId::Claude))), []);
+        assert!(matches!(stage(&m), Some(Stage::Ask(by)) if by.runner == RunnerId::Codex));
+        // Asked for Codex, on Claude by the ↵: nothing sent or kept, asked for Claude.
+        on(&mut m, "claude");
+        assert_eq!(m.update(enter.clone()), []);
+        assert!(matches!(stage(&m), Some(Stage::Ask(by)) if by.runner == RunnerId::Claude));
+        on(&mut m, "codex");
+        assert_eq!(m.update(enter.clone()), []);
+        // Another model since it asked: the card names what it asked of, so that is asked first.
+        let luna = crate::agents::Saved::new("dispatcher".into(), Some("codex"), Some("gpt-6-luna"), "");
+        system(&mut m, Action::SetSavedAgents { saved: vec![luna], dir: None });
+        assert_eq!(m.update(enter.clone()), []);
+        on(&mut m, "codex");
+        assert_eq!(m.update(enter.clone()), []);
+        // Its yes is Codex's, and the call is what was said yes to.
+        let by = m.dispatcher(true).unwrap();
+        let sent = Effect::Translate { pane: 1, card: 0, words: "show the log".into(), by };
+        assert_eq!(m.update(enter), [Effect::SaveTranslate { yes: Some(RunnerId::Codex) }, sent]);
+        assert!(matches!(
+            &system(&mut m, card(Some(RunnerId::Codex)))[..],
+            [Effect::Translate { by, .. }] if by.runner == RunnerId::Codex
+        ));
     }
 
     #[test]

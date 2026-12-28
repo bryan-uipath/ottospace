@@ -150,7 +150,8 @@ card shows, nothing is typed until ↵). A red command is inserted on a second �
 does not make it inert (zsh's prompt takes no comments by default, and `# a; rm b` still runs
 `rm`). The command's own words can only raise its risk (`dictation::floor`: `rm`, `sudo`, `push`,
 `--force`, `reset --hard` are red; `;`, `|`, `$(`, a redirect at least amber). `⇧` + Right ⌥ types
-as said. `translate_runner` other than `claude` is refused: Codex's wire cannot turn tools off.
+as said. Codex translates too, held to its job floor (`ottospace-agents`' `thread.rs`); a yes is one
+runner's (`translate_for`): given to Claude, Codex's first card asks again.
 The translator runs from an empty folder of its own with `--setting-sources user`: no repository's
 hooks or `CLAUDE.md` load. Its answer must be exactly one JSON object (a code fence round it is
 allowed); its command is kept as given, refused if it holds a line break. Green only for a known
@@ -158,10 +159,10 @@ reader with nothing joined; anything unknown is amber. The card takes ↵ and Es
 terminal has the keyboard and no dictation is on; any other key drops it; a held ↵'s repeats reach
 nothing; a program in front of the shell gets no command.
 
-**The translator**: one call of an agent CLI through `ottospace-agents`, a fixed argv, with its
-tools off: it answers in text and can run nothing. A runner whose wire cannot turn tools off does
-not translate. The model goes to the runner's wire, which encodes it as that runner takes it
-(Claude Code's `--model`; Codex's `thread/start`, `codex.rs`), never a match on its name.
+**The translator**: one call of an agent CLI through `ottospace-agents`, a fixed argv, with tools:
+Claude Code under the user's permission rules, as a task's agent (`translate.rs`); Codex, when
+`dispatcher.md` says `runner: codex`, in a sandbox (`thread.rs`). The card asks once per runner
+(`translate_for`). The model goes to the runner's wire, which encodes it as that runner takes it.
 
 ```json
 "dictation": {
@@ -170,8 +171,8 @@ not translate. The model goes to the runner's wire, which encodes it as that run
 }
 ```
 
-Haiku by default: the card about a second after release. `sonnet`, or a Codex model with
-`"translate_runner": "codex"`, when it is not good enough. Unset runner: the one tasks use.
+Haiku by default: the card about a second after release. `sonnet`, or a `dispatcher.md` on Codex,
+when it is not good enough. `translate_runner` takes only `claude`, its default.
 
 ## 5. Vocabulary
 

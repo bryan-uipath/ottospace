@@ -22,7 +22,7 @@ use crate::collect::random_hex;
 use crate::{Workspace, config, event_log, tags};
 
 mod changes;
-mod say;
+pub(crate) mod say;
 mod voice;
 
 /// How often the interfaces' addresses are read again: a new Wi-Fi address moves the listener.
