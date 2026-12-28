@@ -6,7 +6,6 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, point, px, svg,
 };
 use ottospace_core::ax::Shortcut;
-use ottospace_core::model::city::At;
 use ottospace_core::model::rail_review::{Line, Step};
 use ottospace_core::model::rail_uses::Show;
 use ottospace_core::{Action, Origin, theme};
@@ -47,13 +46,14 @@ impl Workspace {
         }
         let at = |kind: &str| name.strip_prefix(kind)?.parse::<usize>().ok();
         let line = |at: usize| match self.model.rail_lines().into_iter().nth(at)? {
-            Line::Folder { path, .. } => Some((path, true)),
-            Line::File { at, .. } => Some((self.model.city_change(At::Rail)?.files().get(at)?.path.clone(), false)),
+            Line::Folder { path, local, .. } => Some((path, true, local)),
+            Line::File { at, local, .. } => Some((self.model.rail_files().get(at)?.path.clone(), false, local)),
+            Line::Group { .. } => None,
         };
-        if let Some((path, folder)) = at("file-").and_then(line) {
+        if let Some((path, folder, local)) = at("file-").and_then(line) {
             return match folder {
-                true => self.rail_step(Step::Folder { path }, window, cx),
-                false => self.rail_file(path, window, cx),
+                true => self.rail_step(Step::Folder { path, local }, window, cx),
+                false => self.rail_file(path, local, window, cx),
             };
         }
         let step = match name {
@@ -71,7 +71,7 @@ impl Workspace {
             "links-uses" => Step::Links { show: Show::Uses },
             "diff-done" => Step::DoneShown,
             _ => {
-                let done = at("done-").and_then(line).map(|(path, folder)| Step::Done { path, folder });
+                let done = at("done-").and_then(line).map(|(path, folder, local)| Step::Done { path, folder, local });
                 let place = || Some(self.model.rail_places()?.into_iter().nth(at("place-")?)?.path);
                 match done.or_else(|| place().map(|path| Step::Show { path })) {
                     Some(step) => step,

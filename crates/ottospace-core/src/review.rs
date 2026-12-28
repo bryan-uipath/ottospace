@@ -563,6 +563,8 @@ pub const STAGED: &str = ":staged";
 pub const UNSTAGED: &str = ":unstaged";
 /// A conflicted file's: the working tree from `HEAD` (`git diff HEAD`), markers and all.
 pub const CONFLICTED: &str = ":conflicted";
+/// A file's whole uncommitted change, staged or not, untracked too: the working tree from `HEAD`.
+pub const UNCOMMITTED: &str = ":uncommitted";
 /// A routine's file from its text as the user armed it: the copy kept under `Base::from`, its hash.
 pub const ARMED: &str = ":armed";
 /// The Changes section's pick of the last commit: no ref's name (`~`), read as one.
@@ -573,7 +575,7 @@ pub const BRIEF: &str = ":brief";
 pub const BRIEF_NAME: &str = "The brief";
 
 /// Where a diff view's change starts: a checkout's merge base with `base`, to its `HEAD`; or
-/// `STAGED`, `UNSTAGED`, `CONFLICTED`, `ARMED`.
+/// `STAGED`, `UNSTAGED`, `CONFLICTED`, `UNCOMMITTED`, `ARMED`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Base {
     pub root: String,
@@ -656,11 +658,30 @@ pub struct Change {
     /// Counts its asks: the shell reads it again for each (`changes` is what it reads, by pull,
     /// as the city's files are).
     pub asking: u64,
+    /// The checkout's uncommitted files, one a path, once read for the code view; `true`: more than are kept.
+    pub local: Option<(Vec<File>, bool)>,
+    /// The commit checked out then.
+    pub(crate) local_head: Option<String>,
+    /// Another commit is checked out since `listing` was read: it is being read again.
+    pub(crate) moved: bool,
+    /// What the code view's city lights: `files`, and `local` with them.
+    pub(crate) lit: Vec<File>,
 }
 
 impl Default for Change {
     fn default() -> Self {
-        Change { listing: Listing::Unlisted, asked: Vec::new(), pr: false, head: None, layers: Vec::new(), asking: 0 }
+        Change {
+            listing: Listing::Unlisted,
+            asked: Vec::new(),
+            pr: false,
+            head: None,
+            layers: Vec::new(),
+            asking: 0,
+            local: None,
+            local_head: None,
+            moved: false,
+            lit: Vec::new(),
+        }
     }
 }
 
@@ -677,6 +698,32 @@ impl Change {
             Listing::Read { files, .. } => files,
             _ => &[],
         }
+    }
+
+    /// Not committed yet; none of another pull request's change: they are on what is checked out.
+    pub fn local_files(&self) -> &[File] {
+        self.local.as_ref().filter(|_| self.head.is_none()).map_or(&[], |(files, _)| files)
+    }
+
+    /// `lit` again, after either half changed: a file in both once, its lines added up, its `seen` both.
+    pub(crate) fn relight(&mut self) {
+        let mut lit = self.files().to_vec();
+        let at: std::collections::HashMap<String, usize> =
+            lit.iter().enumerate().map(|(at, file)| (file.path.clone(), at)).collect();
+        for file in self.local_files() {
+            let Some(both) = at.get(&file.path).map(|at| &mut lit[*at]) else {
+                lit.push(file.clone());
+                continue;
+            };
+            both.added = both.added.saturating_add(file.added);
+            both.removed = both.removed.saturating_add(file.removed);
+            both.seen = format!("{}\n{}", both.seen, file.seen);
+            // New on the branch, it still is.
+            if both.status != Status::Added || file.status == Status::Removed {
+                both.status = file.status;
+            }
+        }
+        self.lit = lit;
     }
 
     /// What `file`'s diff is read from: this change's `base`, at the commit it ends at.

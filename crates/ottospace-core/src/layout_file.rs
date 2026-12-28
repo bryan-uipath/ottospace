@@ -845,7 +845,7 @@ impl Model {
             let id = saved.tab.and_then(|at| built.get(at)).map(|(id, _)| *id);
             let id = id.filter(|id| self.tabs.iter().any(|tab| tab.id == *id && tab.space == *of));
             if let Some(space) = self.spaces.iter_mut().find(|space| space.of == *of).filter(|_| id.is_some()) {
-                space.last = id;
+                (space.last, space.seen) = (id, true);
             }
         }
         self.restore_selected(layout.selected.filter(|_| !layout.home), &built, effects);

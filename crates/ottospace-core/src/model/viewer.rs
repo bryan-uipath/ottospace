@@ -588,9 +588,11 @@ impl Model {
                     return;
                 }
                 (Some(forward), "c") if view.diff => return self.change_step(id, forward, effects),
-                // The next or previous file of the review list that opened it, from the one on show.
+                // The next or previous file of the review list that opened it, or of the rail's, from the one on show.
                 (Some(forward), "f") if view.is_page() => {
-                    if let Some(list) = self.review_of(id) {
+                    if id == super::rail_review::RAIL {
+                        self.rail_file_step(forward);
+                    } else if let Some(list) = self.review_of(id) {
                         self.review_step(list, forward, effects);
                     }
                     return;

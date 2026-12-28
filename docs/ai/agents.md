@@ -67,6 +67,9 @@ take the old name; the setting is `dispatcher.permission_mode`, `assistant` stil
      (`onFailure="block"`, the hook trusted per run, a gate that denies by default), web search off in
      config, and a canary probe before each job: a refused probe keeps Claude and says why. Verified on
      codex-cli 0.177.4; version-fragile (an untrusted hook is skipped silently).
+     Ask needs no hook: `RunnerSpec::asked` (codex-cli 0.179's `isolatedDynamicTools`, `docs/ai/desktop-tools.md`).
+     The dispatcher's other jobs stay Claude's (`RunnerSpec::jobs`): they run under the user's allow and deny
+     lists, and Codex has no equal. Its sandbox reads any file, and with approval `never` it runs what those lists refuse.
 4. `feat(agents): an Agents section in the rail`, behind the `agents` flag (retired 2026-12-20: stable). Adds
    `Model::personas`: each persona and its undone tasks (by `@agent` until step 5's `Task.persona`).
    The briefer's jobs in flight are not shown yet.

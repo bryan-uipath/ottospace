@@ -3305,7 +3305,7 @@ impl Workspace {
                 Effect::KeepAwake { .. } => self.keep_awake(),
                 Effect::CurtainAsk { since } => self.curtain_ask(*since),
                 Effect::CurtainFront => self.curtain_front(window, cx),
-                Effect::CurtainLift { since } => self.curtain_lift(*since, cx),
+                Effect::CurtainLift { curtain, city } => self.curtain_lift(*curtain, city.clone(), cx),
                 Effect::SaveCityLayers { layers } => self.save_city_layers(*layers),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
                 Effect::SaveDesktopGrant { app, level } => {
@@ -5994,7 +5994,9 @@ impl Workspace {
         // A session's space on show lists them as Tasks does: its watch and the counts need them.
         let tasks = self.model.sidebar() == Some(Section::Tasks) || self.model.shows_session();
         let city = self.model.empty_places().into_iter().any(|at| self.model.city_at(at).is_some())
-            || self.model.behind_tab().is_some();
+            || self.model.behind_tab().is_some()
+            // The Curtain picks its city by them.
+            || self.model.curtain.is_some();
         // And the side rail's list of checkouts, its agents first.
         let open = tasks || self.model.sidebar() == Some(Section::Repos) || city || self.model.rail_places_shown();
         // The agent CLIs our panes run, by their processes alone: a city's agents, no setting
@@ -6881,6 +6883,7 @@ impl Workspace {
                 "auth_asks": self.curtain.asks,
                 "curtain_fronts": self.curtain.fronts,
                 "curtain_frames": self.curtain.frames,
+                "curtain_steps": self.curtain.steps.get(),
                 // Test runs only: the times a drop would have moved ottospace's window.
                 "main_moves": self.side_rail.main_moves,
                 "surges": self.side_rail.surges,
@@ -7759,14 +7762,15 @@ impl Workspace {
         }
         // While dictating, Esc drops the words and goes no further; hands-free, ↵ keeps them, and
         // never reaches the box or the shell under them.
-        // A ↵ the card took, held: its repeats reach nothing (a red one's second ↵, then the shell).
+        // A ↵ or Esc the card took, held: its repeats reach nothing (a red one's second ↵, then the
+        // shell; what Ask went back to).
         if self.dictate_card_spent && event.is_held {
             return cx.stop_propagation();
         }
         self.dictate_card_spent = false;
-        // Ask's panel first: its Esc and ↵ while it has something to answer; a ↵ held reaches nothing.
+        // Ask's panel first: its Esc and ↵ while it has something to answer; one held reaches nothing.
         if key.modifiers == Modifiers::default() && self.ask_key(&key.key, window, cx) {
-            self.dictate_card_spent = key.key == "enter";
+            self.dictate_card_spent = true;
             return cx.stop_propagation();
         }
         // The command card over the terminal with the keyboard takes ↵ and Esc; another key drops it.
@@ -13657,7 +13661,7 @@ impl Render for Workspace {
         self.caps_drawn.set(held);
         self.home.borrow_mut().keep_floors(|floor| match floor {
             home::Floor::Main => true,
-            home::Floor::Rail => false,
+            home::Floor::Rail | home::Floor::Curtain => false,
             // An empty pane's alone: one filled since (a city pane) keeps no hints' bounds.
             home::Floor::Pane(id) => self.model.pane(id).is_some_and(|p| p.kind == Kind::Empty),
         });
@@ -13703,6 +13707,7 @@ impl Render for Workspace {
         let normal = drawer;
         let pulled = self.model.talk_pulled();
         let window_width = f32::from(window.viewport_size().width);
+        let window_size = (window_width, f32::from(window.viewport_size().height));
         let shown_left = left + if self.model.sidebar().is_some() { self.slides.sidebar } else { 0. };
         let to = if pulled {
             ottospace_core::model::overlay::pulled_width(window_width, shown_left, drawer)
@@ -13907,8 +13912,8 @@ impl Render for Workspace {
             .children(self.render_bug(window, cx))
             .children(self.model.confirm.as_ref().map(|confirm| self.render_confirm(confirm, cx)))
             // Over everything: nothing under it takes a click.
-            .children(self.model.curtain.as_ref().map(|curtain| self.render_curtain(curtain, cx)))
-            .children(self.render_curtain_lift())
+            .children(self.model.curtain.as_ref().map(|curtain| self.render_curtain(curtain, window_size, cx)))
+            .children(self.render_curtain_lift(window_size, cx))
             .children(self.gallery.map(ui::gallery::view))
             .children(seal)
             .child(self.hold_bar())

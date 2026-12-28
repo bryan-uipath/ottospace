@@ -300,6 +300,7 @@ impl Model {
             let change = std::sync::Arc::make_mut(change);
             change.asked.clear();
             change.listing = Listing::Reading;
+            change.relight();
         }
         self.pick_fresh(root);
     }
@@ -421,7 +422,10 @@ impl Model {
             (!matches!(change.listing, Listing::Reading | Listing::Unlisted)).then(|| (root.clone(), change.clone()))
         };
         for (root, change) in self.picks.iter().filter_map(landed).collect::<Vec<_>>() {
-            if self.change_diffs(&root).any(|(id, ..)| self.typed_comment(id).is_some()) {
+            // The code view's may be of what is not committed.
+            let rail = self.rail_open().filter(|open| open.root == root).map(|_| super::rail_review::RAIL);
+            let typed = |id| self.typed_comment(id).is_some();
+            if self.change_diffs(&root).any(|(id, ..)| typed(id)) || rail.is_some_and(typed) {
                 continue;
             }
             if let Some(pick) = self.picks.get_mut(&root) {

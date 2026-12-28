@@ -561,11 +561,17 @@
   // new one, its top edge and width where they were. `slipWrap` is what the panel shows (`ask-slip`): the
   // card and room round it for its glow, never smaller than the card while it moves.
   let slipWrap = null, slipCard = null;
+  // The height it eases to; null at rest.
+  let slipTo = null;
   function slipFit(was) {
+    // Its own height, whatever it eases through: drawn again on the way, it goes on.
+    const now = Math.round(slipCard.lastFlow.offsetTop + slipCard.lastFlow.offsetHeight + 2 * slipCard.clientTop);
+    if (slipTo !== null && Math.abs(now - slipTo) < 2) return;
     slipCard.style.cssText = "";
     slipWrap.style.height = "";
-    const now = slipCard.offsetHeight;
+    slipTo = null;
     if (!was || reduced() || Math.abs(now - was) < 2) return;
+    slipTo = now;
     slipWrap.style.height = slipWrap.offsetHeight + Math.max(0, was - now) + "px";
     slipCard.style.height = was + "px";
     slipCard.offsetHeight;
@@ -574,6 +580,7 @@
   }
   const slipFitted = e => {
     if (e.target !== slipCard || e.propertyName !== "height") return;
+    slipTo = null;
     slipCard.style.cssText = "";
     slipWrap.style.height = "";
     report();
@@ -596,16 +603,30 @@
   }
   // Where typing goes, always said in one place: to the card, the app in front, or ottospace's pane.
   const AT = { here: "keys here", app: "keys in your app", pane: "keys in your pane" };
+  // What moves while a step stays: its time left, its seconds, the meter as you talk.
+  function slipMoves(a) {
+    const s = a.slip, parts = s.life ? slipLife(s) : [];
+    if (s.step === "asking") parts.push(el("span", "slip-time", s.time));
+    if (s.step === "listening" && a.meter != null) parts.push(slipMeter(a), el("span", "slip-time", a.clock));
+    return parts;
+  }
   function drawSlip(a) {
     const s = a && a.slip;
-    // Only its time moved: the rest stays, its scroll too.
-    const drawn = s ? JSON.stringify({ ...a, slip: { ...s, life: !!s.life } }) : "";
-    const old = [".life", ".lifebar"].map(q => slipBox.querySelector(q));
-    if (s && s.life && drawn === slipDrawn && old[0] && old[1]) return slipLife(s).forEach((e, i) => old[i].replaceWith(e));
+    // Only those moved: the rest stays, its scroll and shimmer too.
+    const drawn = s ? JSON.stringify({ ...a, meter: a.meter != null, clock: 0, slip: { ...s, life: !!s.life, time: 0 } }) : "";
+    if (s && drawn === slipDrawn) {
+      const moves = slipMoves(a), old = moves.map(e => slipBox.querySelector("." + e.classList[0]));
+      if (old.every(Boolean)) {
+        moves.forEach((e, i) => old[i].replaceWith(e));
+        if (s.step === "listening") slipBox.querySelector(".dmark").style.setProperty("--loud", (a.meter || 0) / 5);
+        return;
+      }
+    }
     slipDrawn = drawn;
-    if (!s) { slipBox.textContent = ""; slipWrap = slipCard = null; return; }
+    if (!s) { slipBox.textContent = ""; slipWrap = slipCard = slipTo = null; return; }
     if (!slipWrap || !slipWrap.isConnected) {
       slipBox.textContent = "";
+      slipTo = null;
       slipWrap = slipPart(el("div", "slip-wrap"));
       slipCard = el("div");
       slipCard.addEventListener("transitionend", slipFitted);
@@ -628,8 +649,7 @@
     head.appendChild(el("span", "slip-what" + (asking || s.step === "sent" ? " shimmer" : ""), asking ? s.line : s.status));
     if (a.loading) head.appendChild(el("span", "slip-side", "loading " + a.loading));
     const more = el("span", "slip-side end");
-    if (listening && a.meter != null) { more.appendChild(slipMeter(a)); if (a.clock) more.appendChild(el("span", null, a.clock)); }
-    if (asking && s.time) more.appendChild(el("span", null, s.time));
+    if (listening || asking) more.append(...slipMoves(a));
     if (keys.at) more.appendChild(el("span", "keys-at " + keys.at, AT[keys.at]));
     more.appendChild(slipCtl(el("span", "ib", "×"), s, "close"));
     head.appendChild(more);
@@ -663,7 +683,7 @@
     if (listening && keys.go) hint(keys.go, "ask");
     if (!held && keys.close) hint(keys.close, listening || asking ? "cancel" : "close");
     if (!listening && !asking) f.appendChild(slipLife(s)[0]);
-    if (f.childElementCount) slipCard.appendChild(f);
+    slipCard.lastFlow = slipCard.appendChild(f);
     if (s.life) slipCard.appendChild(slipLife(s)[1]);
     // Its newest words in view while it listens (the line scrolls past its cap).
     if (heard) heard.scrollTop = heard.scrollHeight;

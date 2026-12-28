@@ -553,6 +553,30 @@ fn frame(blocks: &[Block], aspect: f32, lower: f32, [head, foot]: [f32; 2]) -> O
     Some(Fit { distance: far, target, lower })
 }
 
+/// `fit` at the least distance from which every corner of `blocks` is inside its margins, at each of
+/// 24 turns all round. A corner's place in the picture is over its depth, so each asks one distance.
+fn closest(blocks: &[Block], fit: Fit, aspect: f32, [head, foot]: [f32; 2]) -> Option<Fit> {
+    let tall = 1. / (FOV.to_radians() / 2.).tan();
+    let mut distance = 0f32;
+    for turn in 0..24 {
+        let camera = fit.camera(&View { yaw: YAW + turn as f32 * 15., ..View::default() }, aspect);
+        let (right, up, forward) = camera.axes();
+        // How far from the middle a corner may be, as shares of half the picture: down, up.
+        let end = |y: f32| 1. - 2. * y + 2. * camera.shift;
+        let (down, above) = (end(1. - MARGIN - foot), end(MARGIN + head));
+        if down >= 0. || above <= 0. {
+            return None;
+        }
+        for p in blocks.iter().flat_map(Block::corners) {
+            let p = sub(p, fit.target);
+            let (x, y) = (tall / aspect * dot(p, right).abs() / (1. - 2. * MARGIN), tall * dot(p, up));
+            let depth = x.max(y / if y > 0. { above } else { down });
+            distance = distance.max(depth - dot(p, forward));
+        }
+    }
+    (distance > 0.).then_some(Fit { distance, ..fit })
+}
+
 /// How far below the picture's middle the city's is (`lower`), its middle `middle` of the way
 /// down the room between `head` and `foot` (shares of the height kept clear), and that room. Both
 /// together keep at most 0.8, the head first: the city always has somewhere to stand.
@@ -631,6 +655,13 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// The same city as near as all of it stays in the picture whichever way it turns: by its own boxes,
+    /// where the fitted view keeps the corners of the box round them all, mostly empty.
+    pub fn close(self) -> Layout {
+        let fit = self.fit.and_then(|fit| closest(&self.blocks, fit, self.aspect, self.room)).or(self.fit);
+        Layout { fit, ..self }
+    }
+
     /// The city seen from `view`: its boxes as laid out, cut down only for the fitted view, lifted
     /// or not (a moved one cuts nothing: `clear_sight`). Nothing is laid out again.
     pub fn scene(&self, view: &View) -> Scene {
@@ -1880,6 +1911,27 @@ mod tests {
 
     /// With room kept over the top (a tall tab's hints) and bottom (the new-task box), the fitted
     /// city stands between them, whole: the picture, its grid, still takes all of the floor.
+    #[test]
+    fn a_close_city_is_nearer_and_whole_whichever_way_it_turns() {
+        // A lone tower fills the box round it: nothing to gain, nothing cut off.
+        let mut one = plan(&[("only.rs".into(), 9_000)]);
+        one.places.iter_mut().for_each(|place| place.height = Some(1.));
+        for (atlas, aspect) in [(&many(), 16. / 9.), (&many(), 1.6), (&one, 1.6), (&many(), 0.7)] {
+            let laid = layout(atlas, &[], aspect, -0.05);
+            let far = laid.fit.unwrap().distance;
+            let close = laid.close();
+            let near = close.fit.unwrap().distance;
+            assert!(atlas.places.len() < 9 || near < far, "{near} of {far}");
+            for yaw in 0..36 {
+                let s = close.scene(&View::default().orbited(yaw as f32 * 10., 0.));
+                for b in &s.blocks {
+                    let [x, y, w, h] = s.camera.unwrap().bounds(b).unwrap();
+                    assert!(x > 0. && y > 0. && x + w < 1. && y + h < 1., "{yaw}: {x} {y} {w} {h}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_fitted_city_keeps_clear_of_its_room() {
         // A wide tab over the box; tall panes under their hints (0.55 of the height), with the

@@ -119,11 +119,11 @@ impl Workspace {
         self.dispatch(Action::DictateKey { down, id: new_id(at), at, shift }, Origin::User, window, cx);
     }
 
-    /// ⌘⌘: Ask listens, or stops and asks (`Action::SayToggle`). The user's own key.
+    /// ⌘⌘: Ask listens (`Action::SayToggle`). The user's own key.
     pub(crate) fn dictate_say(&mut self, at: u64, window: &Window, cx: &mut Context<Self>) {
         let state = |this: &Self| this.model.dictation.as_ref().map(|on| (on.id.clone(), on.press));
         let (was, unseen) = (state(self), !self.ask_seen());
-        self.dispatch(Action::SayToggle { id: new_id(at), at, unseen }, Origin::User, window, cx);
+        self.dispatch(Action::SayToggle { id: new_id(at), at }, Origin::User, window, cx);
         // What the press did, for a card that never came up.
         let did = match (was, state(self)) {
             (None, Some(_)) => "opened",
