@@ -182,8 +182,7 @@ impl AskBar {
 
     /// The dispatcher's answer, question or no: the user may reply to it.
     pub(crate) fn answers(&self) -> bool {
-        let words =
-            self.ask.as_ref().is_some_and(|ask| matches!(ask.did, Did::Said { .. } | Did::Not { .. } | Did::NoAnswer));
+        let words = self.ask.as_ref().is_some_and(|ask| ask.did.answers());
         words && self.asked.is_none() && self.proposal.is_none() && self.went.is_none() && self.heard.is_some()
     }
 
@@ -208,8 +207,7 @@ impl AskBar {
         if self.proposal.is_some() {
             return Some(PROPOSAL_MS);
         }
-        let words = |did: &Did| matches!(did, Did::Said { .. } | Did::Not { .. } | Did::NoAnswer);
-        let done = self.ask.as_ref().is_some_and(|ask| !words(&ask.did));
+        let done = self.ask.as_ref().is_some_and(|ask| !ask.did.answers());
         (self.said.is_some() && self.asked.is_none() && (self.here || done)).then_some(if self.read {
             READ_MS
         } else {
@@ -3019,6 +3017,34 @@ mod tests {
                 assert!(held && !filed, "{words}, behind: {behind}");
             }
         }
+    }
+
+    /// However many times it asks back, and whatever an answer to it looks like; a place it cannot file in
+    /// is no reason to say something else.
+    #[test]
+    fn a_question_starts_nothing_after_two_more_and_an_answer_is_no_new_question() {
+        let turns = |says: &[&str], repo: Option<&str>| {
+            let mut m = with_task();
+            for (n, words) in says.iter().enumerate() {
+                if n > 0 {
+                    m.ask_bar_listen();
+                }
+                submit(&mut m, words);
+                let answer = match n + 1 == says.len() {
+                    true => {
+                        serde_json::json!({ "do": "new_task", "title": words, "text": says.join("\n"), "repo": repo })
+                    }
+                    false => serde_json::json!({ "do": "reply", "text": "Which one?" }),
+                };
+                routed(&mut m, n as u64 + 1, &answer.to_string());
+            }
+            let bar = m.ask_bar.as_ref().unwrap();
+            (bar.proposal.is_some(), bar.ask.as_ref().unwrap().did == Did::NoAnswer)
+        };
+        assert_eq!(turns(&["what time does it run?", "the backup one", "the nightly one"], None), (true, false));
+        assert_eq!(turns(&["is there a way to undo it?", "the tasks one"], None), (true, false));
+        assert_eq!(turns(&["add a snapshot test", "is web ok?"], None), (true, false));
+        assert_eq!(turns(&["why did it restart?"], Some("missing")), (false, true));
     }
 
     /// Said to a question's answer: no plain go-ahead to start work, unless it is a request of its own.

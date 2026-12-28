@@ -5472,7 +5472,7 @@ printf '{"do":"reply","task":null,"text":"One-shot: %s"}\n' "$text"
     assert_eq!(asks.len(), 2, "{all}");
     let after = &all[all.find(asks[0]).unwrap() + asks[0].len()..];
     assert!(after.contains("start") && !after.contains("02:30"), "{all}");
-    let tasks = |o: &Otto| state(o)["tasks"].as_array().map_or(0, Vec::len);
+    let tasks = |o: &Otto| state(o)["state"]["tasks"]["list"].as_array().map_or(0, Vec::len);
     assert_eq!(tasks(&otto), 1, "nothing filed");
     let make = otto.wait_for("Make it a task", |o| {
         let rects = state(o)["ask_rects"].clone();
@@ -30629,7 +30629,7 @@ fn a_double_tap_of_cmd_counts_and_a_shortcut_does_not() {
 fn a_double_tap_of_cmd_says_anything_into_ask() {
     use std::os::unix::fs::PermissionsExt;
     let fixture = support::temp(&format!("ottospace-e2e-say-fixture-{}", std::process::id()));
-    std::fs::write(&fixture, "{\"after_ms\":50,\"settled\":\"what is next?\"}\n").unwrap();
+    std::fs::write(&fixture, "{\"after_ms\":50,\"settled\":\"mend the sign-in\"}\n").unwrap();
     let router = support::temp(&format!("ottospace-e2e-say-router-{}", std::process::id()));
     let count = support::temp(&format!("ottospace-e2e-say-count-{}", std::process::id()));
     // The first ask a reply; the next, a task in the router's words: a proposal.
@@ -30664,7 +30664,10 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
         (card[2].as_f64() > Some(300.)).then_some(())
     });
     std::thread::sleep(Duration::from_millis(300));
-    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("what is next"), "the words reached the state");
+    assert!(
+        !otto.call(json!({"cmd": "state"})).to_string().contains("mend the sign-in"),
+        "the words reached the state"
+    );
     // ⌘⌘ while it listens goes on listening: ↵ asks.
     let still = double(3000);
     assert_eq!(still["state"]["dictation"]["press"], "hands_free", "{}", still["state"]["dictation"]);
@@ -30728,7 +30731,7 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     assert!(listening["ask_bar"]["proposal"].is_null(), "{}", listening["ask_bar"]);
     let back = otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
     assert!(!back["ask_bar"]["proposal"].is_null(), "{}", back["ask_bar"]);
-    assert!(!tasks(&otto).iter().any(|t| t["title"] == "what is next?"), "the proposal was parked");
+    assert!(!tasks(&otto).iter().any(|t| t["title"] == "mend the sign-in"), "the proposal was parked");
     let closed = otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
     assert!(closed["ask_bar"].is_null(), "{}", closed["ask_bar"]);
     drop(otto);

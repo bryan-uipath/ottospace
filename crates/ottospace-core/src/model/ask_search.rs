@@ -3,25 +3,24 @@
 //! two share, by their stems. The closest titles go with the ask; brief text, others' words that may
 //! steer it, only when a task matches strongly and the user asks something or speaks of a task.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::LazyLock;
 
 use super::Model;
-use super::lookups::Hides;
+use super::lookups::{GIVES, Hides, PARTS, TEXTS, TITLE_PART as TITLE, safe, titled};
 use super::question::{self, Form};
-use super::remote_say::Context;
-use crate::dispatch::{Look, Looks, Sought};
+use super::remote_say::{self, Context};
+use crate::dispatch::{self, Look, Looks};
 use crate::tasks::Task;
 
-/// The most titles and briefs given, and the most bytes of all the briefs together.
+/// The most titles given, and briefs: these share `GIVES`.
 const TITLES: usize = 5;
 const BRIEFS: usize = 2;
-const GIVES: usize = 8_000;
 /// More tasks than this that match as well as the best one: the words tell none of them apart.
 const ALIKE: usize = 4;
-/// The most words looked for, and the most bytes read of each part of a task.
+/// The most words looked for, and the most bytes read of each part of a task: what a brief alone shows.
 const WORDS: usize = 40;
-const READ: usize = 2_000;
+const READ: usize = GIVES / PARTS;
 
 /// Words that say nothing of what a task is about.
 const STOP: &str = " a about after again all already also an and any app are as at back be because been before being \
@@ -63,7 +62,7 @@ fn stem(word: &str) -> String {
 /// The words of `text`, in lower case, that say something, in order.
 fn telling(text: &str) -> impl Iterator<Item = &str> {
     static STOPS: LazyLock<HashSet<&str>> = LazyLock::new(|| STOP.split_whitespace().collect());
-    let words = text.split(|c: char| !c.is_alphanumeric() && c != '\'');
+    let words = text.split(|c: char| !c.is_alphanumeric() && c != '\'').map(|word| word.trim_matches('\''));
     words.filter(|word| word.len() > 1 && !STOPS.contains(word))
 }
 
@@ -71,20 +70,83 @@ fn lower(text: &str) -> String {
     text.to_lowercase().replace('’', "'")
 }
 
-/// What `task` has of the words looked for, by their place among them.
-struct Match<'a> {
-    task: &'a Task,
-    words: HashSet<usize>,
-    title: HashSet<usize>,
-    /// Two of them side by side in it as in the ask, either way round.
-    pairs: HashSet<usize>,
+/// What is looked for: the stems of an ask's words, each once, whether each says what a task is about
+/// (not only work), and which stand side by side.
+struct Sought {
+    stems: Vec<String>,
+    about: Vec<bool>,
+    pairs: Vec<(usize, usize)>,
 }
 
-impl Match<'_> {
-    fn strong(&self, about: &[bool]) -> bool {
-        let of = |all: &HashSet<usize>| all.iter().filter(|at| about[**at]).count();
-        let (all, words, title) = (about.iter().filter(|about| **about).count(), of(&self.words), of(&self.title));
-        !self.pairs.is_empty() || words >= 3 && words * 3 >= all * 2 || all == 2 && title == 2
+/// What a task has of them, by their place among the stems and the pairs.
+#[derive(Default)]
+struct Match {
+    words: BTreeSet<usize>,
+    title: BTreeSet<usize>,
+    pairs: BTreeSet<usize>,
+}
+
+impl Sought {
+    fn new(words: &str) -> Self {
+        let words = lower(words);
+        let mut sought = Sought { stems: Vec::new(), about: Vec::new(), pairs: Vec::new() };
+        let mut last = None;
+        for word in telling(&words) {
+            let stem = stem(word);
+            let at = sought.place(&stem).unwrap_or_else(|| {
+                sought.stems.push(stem);
+                sought.about.push(!WORK.split_whitespace().any(|work| work == word));
+                sought.stems.len() - 1
+            });
+            sought.pairs.extend(last.filter(|last| *last != at).map(|last| (last, at)));
+            last = Some(at);
+            if sought.stems.len() == WORDS {
+                break;
+            }
+        }
+        sought
+    }
+
+    fn place(&self, stem: &str) -> Option<usize> {
+        self.stems.iter().position(|sought| sought == stem)
+    }
+
+    /// What `parts` have of them in the first `most` bytes of each.
+    fn within(&self, parts: &[(&str, String)], most: usize) -> Match {
+        // Every form of a word begins so (a stem's last `i` may be a `y`): most texts hold none, and are
+        // never split into words.
+        let begins: Vec<&str> = self.stems.iter().map(|stem| stem.strip_suffix('i').unwrap_or(stem)).collect();
+        let mut m = Match::default();
+        for (name, text) in parts {
+            let text = lower(&text[..text.floor_char_boundary(most)]);
+            if !begins.iter().any(|begin| text.contains(begin)) {
+                continue;
+            }
+            let known = |word: &&str| begins.iter().any(|begin| word.starts_with(begin));
+            let places: Vec<Option<usize>> =
+                telling(&text).map(|word| Some(word).filter(known).and_then(|word| self.place(&stem(word)))).collect();
+            m.words.extend(places.iter().flatten());
+            if *name == TITLE {
+                m.title.extend(places.iter().flatten());
+            }
+            for near in places.windows(2) {
+                let (Some(a), Some(b)) = (near[0], near[1]) else { continue };
+                // Either way round: "expired certificate", "its certificate has expired".
+                let pair = self.pairs.iter().position(|pair| [(a, b), (b, a)].contains(pair));
+                m.pairs.extend(pair.filter(|_| self.about[a] && self.about[b]));
+            }
+        }
+        m
+    }
+
+    fn close(&self, m: &Match) -> bool {
+        m.words.len() >= 2 && m.words.len() * 2 >= self.stems.len() || self.strong(m)
+    }
+
+    fn strong(&self, m: &Match) -> bool {
+        let of = |all: &BTreeSet<usize>| all.iter().filter(|at| self.about[**at]).count();
+        let (all, words) = (self.about.iter().filter(|about| **about).count(), of(&m.words));
+        !m.pairs.is_empty() || words >= 3 && words * 3 >= all * 2 || all == 2 && of(&m.title) == 2
     }
 }
 
@@ -98,92 +160,64 @@ pub struct Found {
 impl Model {
     /// The tasks `words`, said with `context`, are about. `fence` and `clean`: as `look_up`'s.
     pub fn ask_search(&self, words: &str, context: &Context, fence: &str, clean: Hides) -> Found {
-        let words = context.whole(words);
+        // A new request over an answer is about its own words; a reply, about what it answers too.
+        let whole = if remote_say::alone(words) { words.to_string() } else { context.whole(words) };
+        let sought = Sought::new(&whole);
         let mut found = Found::default();
-        // Each word's stem, and whether it is only work.
-        let work = |word: &str| WORK.split_whitespace().any(|work| work == word);
-        let mut sought: Vec<(String, bool)> = telling(&lower(&words)).map(|word| (stem(word), work(word))).collect();
-        let mut seen = HashSet::new();
-        let next: Vec<(String, String)> = sought.windows(2).map(|w| (w[0].0.clone(), w[1].0.clone())).collect();
-        sought.retain(|(stem, _)| seen.insert(stem.clone()));
-        sought.truncate(WORDS);
         // One word is no telling: "open slack".
-        if sought.len() < 2 {
+        if sought.stems.len() < 2 {
             return found;
         }
-        let place = |stem: &str| sought.iter().position(|(sought, _)| sought == stem);
-        let about: Vec<bool> = sought.iter().map(|(_, work)| !work).collect();
-        let pairs: Vec<(usize, usize)> = next.iter().filter_map(|(a, b)| Some((place(a)?, place(b)?))).collect();
-        // Every form of a word begins so (a stem's last `i` may be a `y`): most tasks hold none of
-        // them, and are never split into words.
-        let begins: Vec<&str> = sought.iter().map(|(stem, _)| stem.strip_suffix('i').unwrap_or(stem)).collect();
-        let all: Vec<Match> = self
-            .lookup_tasks()
-            .into_iter()
-            .map(|task| {
-                let mut m = Match { task, words: HashSet::new(), title: HashSet::new(), pairs: HashSet::new() };
-                for (name, text) in self.lookup_parts(task).0 {
-                    if !["Title", "Asked", "Last summary", "Handoff"].contains(&name) {
-                        continue;
-                    }
-                    let text = lower(&text[..text.floor_char_boundary(READ)]);
-                    if !begins.iter().any(|begin| text.contains(begin)) {
-                        continue;
-                    }
-                    let known = |word: &str| begins.iter().any(|begin| word.starts_with(begin));
-                    let places: Vec<Option<usize>> =
-                        telling(&text).map(|word| known(word).then(|| place(&stem(word))).flatten()).collect();
-                    m.words.extend(places.iter().flatten());
-                    if name == "Title" {
-                        m.title.extend(places.iter().flatten());
-                    }
-                    for near in places.windows(2) {
-                        let (Some(a), Some(b)) = (near[0], near[1]) else { continue };
-                        let pair = pairs.iter().position(|pair| [(a, b), (b, a)].contains(pair));
-                        m.pairs.extend(pair.filter(|_| a != b && about[a] && about[b]));
-                    }
-                }
-                m
-            })
-            .collect();
+        let parts = |task: &Task| {
+            let mut parts = self.lookup_parts(task).0;
+            parts.retain(|(name, _)| TEXTS.contains(name));
+            parts
+        };
+        let all: Vec<(&Task, Match)> =
+            self.lookup_tasks().into_iter().map(|task| (task, sought.within(&parts(task), READ))).collect();
         // A word few tasks have tells more; in a title, twice as much.
-        let rare: Vec<f64> = (0..sought.len())
+        let rare: Vec<f64> = (0..sought.stems.len())
             .map(|at| {
-                let has = all.iter().filter(|m| m.words.contains(&at)).count();
+                let has = all.iter().filter(|(_, m)| m.words.contains(&at)).count();
                 (1. + all.len() as f64 / has.max(1) as f64).ln()
             })
             .collect();
-        let sum = |all: &HashSet<usize>, worth: &dyn Fn(usize) -> f64| {
-            let mut all: Vec<usize> = all.iter().copied().collect();
-            all.sort_unstable();
-            all.into_iter().map(worth).sum::<f64>()
-        };
         let score = |m: &Match| {
-            let word = |at: usize| rare[at];
-            sum(&m.words, &word) + sum(&m.title, &word) + sum(&m.pairs, &|at| rare[pairs[at].0] + rare[pairs[at].1])
+            let words: f64 = m.words.iter().chain(&m.title).map(|at| rare[*at]).sum();
+            let pairs = m.pairs.iter().map(|at| sought.pairs[*at]);
+            words + pairs.map(|(a, b)| rare[a] + rare[b]).sum::<f64>()
         };
-        let close = |m: &Match| m.words.len() >= 2 && m.words.len() * 2 >= sought.len() || m.strong(&about);
-        let mut close: Vec<(f64, Match)> = all.into_iter().filter(close).map(|m| (score(&m), m)).collect();
+        let close = all.into_iter().filter(|(_, m)| sought.close(m));
+        let mut close: Vec<(f64, &Task, bool)> = close.map(|(task, m)| (score(&m), task, sought.strong(&m))).collect();
         // As they were listed when alike: open ones first.
         close.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let seeks = question::form(&words) != Form::Request || question::points_at_task(&words);
-        let strong: Vec<&(f64, Match)> = close.iter().filter(|(_, m)| seeks && m.strong(&about)).collect();
-        let alike = strong.iter().filter(|(score, _)| *score == strong[0].0).count();
-        let told: Vec<&Task> = match alike > ALIKE {
-            true => Vec::new(),
-            false => strong.iter().take(BRIEFS).map(|(_, m)| m.task).collect(),
+        let seeks = question::form(&whole) != Form::Request || question::points_at_task(&whole);
+        let mut told: Vec<&(f64, &Task, bool)> = close.iter().filter(|(.., strong)| seeks && *strong).collect();
+        if told.iter().filter(|(score, ..)| *score == told[0].0).count() > ALIKE {
+            told.clear();
+        }
+        // Only for what the brief will show: not a hidden password, nor what its cut leaves out.
+        let shows = |task: &Task, most: usize| {
+            let shown = parts(task).into_iter().map(|(name, text)| (name, safe(&text, clean))).collect::<Vec<_>>();
+            sought.strong(&sought.within(&shown, most))
         };
-        let rows: Vec<&Task> =
-            close.iter().map(|(_, m)| m.task).filter(|task| !told.iter().any(|t| t.id == task.id)).collect();
+        let mut told: Vec<&Task> = told.into_iter().take(ALIKE).map(|(_, task, _)| *task).collect();
+        told.retain(|task| shows(task, READ));
+        told.truncate(BRIEFS);
+        if told.len() > 1 && !told.iter().all(|task| shows(task, READ / told.len())) {
+            told.truncate(1);
+        }
+        let rows = close.iter().map(|(_, task, _)| *task).filter(|task| !told.iter().any(|t| t.id == task.id));
+        let rows: Vec<&Task> = rows.take(TITLES).collect();
         for task in &told {
             let said = self.lookup_brief(task, fence, clean, GIVES / told.len());
-            let sought = Sought::Found { task: task.id, name: super::lookups::titled(task, clean) };
+            let sought = dispatch::Sought::Found { task: task.id, name: titled(task, clean) };
             found.looks.found.push(Look::new(sought, 0, &said));
             found.text.push_str(&said);
         }
         if !rows.is_empty() {
-            let (listed, said) = self.lookup_rows(rows.into_iter().take(TITLES), fence, clean);
-            found.looks.found.push(Look::new(Sought::Matched { found: listed }, 0, &said));
+            let (listed, said) = self.lookup_rows(&rows, fence, clean);
+            found.looks.found.push(Look::new(dispatch::Sought::Matched { found: listed }, 0, &said));
             found.text.push_str(&said);
         }
         if !found.text.is_empty() {
@@ -200,6 +234,7 @@ their question, reply with that; if it only shares their words, leave it.\n";
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dispatch::Sought;
     use crate::handoff::{Given, Handoff};
     use crate::tasks::State;
 
@@ -303,7 +338,44 @@ mod tests {
         let m = model();
         let before = Some(("what about the image".to_string(), "Which one?".to_string()));
         let context = Context { before, ..Context::default() };
-        assert_eq!(briefs(&m.ask_search("proxy, how long does it keep one?", &context, "f1", &|t| t.into())), [10]);
+        assert_eq!(briefs(&m.ask_search("the proxy one", &context, "f1", &|t| t.into())), [10]);
+    }
+
+    /// The answer before it is not what a new request is about: it starts as it would alone.
+    #[test]
+    fn a_new_request_over_an_answer_is_searched_alone() {
+        let m = model();
+        let before = Some(("what time does the database backup run".to_string(), "At 02:30.".to_string()));
+        let context = Context { before, ..Context::default() };
+        for words in ["fix the login", "add a dark mode to the site"] {
+            assert!(briefs(&m.ask_search(words, &context, "f1", &|t| t.into())).is_empty(), "{words}");
+        }
+        assert_eq!(briefs(&m.ask_search("how many days does it keep?", &context, "f1", &|t| t.into())), [7]);
+    }
+
+    /// A match on what the brief hides, or past where it is cut, brings none.
+    #[test]
+    fn a_brief_is_given_only_for_what_it_shows() {
+        let mut m = Model::default();
+        let words = "what time does the database backup run";
+        let id = m.tasks.add("Rotate credentials".into(), 3, State::Triaged);
+        m.tasks.get_mut(id).unwrap().body = Some("password=database-backup".into());
+        assert!(briefs(&found(&m, words)).is_empty());
+        // Two share the bytes: what only the second's longer brief would show leaves the first alone, whole.
+        let (first, late) = (m.tasks.add("Database backup".into(), 3, State::Triaged), "x ".repeat(700));
+        let second = m.tasks.add("Nightly jobs".into(), 3, State::Triaged);
+        m.tasks.get_mut(second).unwrap().body = Some(format!("{late} the database backup"));
+        assert_eq!(briefs(&found(&m, words)), [first]);
+    }
+
+    #[test]
+    fn quoted_words_are_found() {
+        let mut m = model();
+        for words in ["the one about the 'token cache'", "the one about the ‘token cache’"] {
+            assert_eq!(briefs(&found(&m, words)), [2], "{words}");
+        }
+        m.tasks.get_mut(10).unwrap().title = "Fix the 'image proxy'".into();
+        assert_eq!(briefs(&found(&m, "how long does the image proxy keep a picture")), [10]);
     }
 
     #[test]

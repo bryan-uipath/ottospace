@@ -1,6 +1,6 @@
 #!/bin/sh
-# The kept router's stand-in, which answers from what the search found for it, else as a router that
-# has nothing does: a question is new work.
+# The kept router's stand-in: it answers from what the search found for it, else as a router that has nothing
+# (an older build's) does: a question is new work.
 say() { sleep 1.2; printf '{"type":"result","is_error":false,"result":"%s"}\n' "$1"; }
 while IFS= read -r line; do
   case "$line" in

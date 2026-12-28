@@ -279,7 +279,8 @@ come first.
    of them is close: up to 5 titles go with the ask. A brief goes only when the user asks something or speaks of
    a task (`question.rs`) and the match is strong: two of the words side by side in it too, three of them and two
    thirds of all, or both of two in its title; "fix", "add" and the like count for none of these. Two briefs, 8,000
-   bytes in all, fenced as `brief`'s; more than four tasks that match alike: titles alone. "What time does the
+   bytes in all, fenced as `brief`'s; more than four tasks that match alike: titles alone. It must
+   match in what the brief will show, its credentials hidden and its cut made. "What time does the
    database backup run" and "the one about the token cache" bring one; "split the pane right", "open slack" and
    "fix the login" none. All that is given is in the ask itself, so the one-shot asked in a failed router's place
    has it too. A brief given so is a brief read (`Looks::read_brief`), titles are not. A line each: `Found
@@ -289,7 +290,7 @@ come first.
    **A question starts nothing** (`question.rs`, `say_decided`). `new_task` for the user's question is `No answer`
    (`Did::NoAnswer`) with Make it a task, on the card or in its task in the background. A request in a question's
    form ("can you", "what about", "why don't we") starts as before; what may be either ("is there a way to", a
-   question and an order, a few words said to a question) is a proposal. By the words' form, in English: other
+   question and an order, words said to a question that asks back) is a proposal. By the words' form, in English: other
    languages read as requests but for a `?`, which waits for ↵. On a device a question's new task, and one that may be
    a question's, comes back as a proposal, no longer carried out at once.
 

@@ -212,6 +212,11 @@ pub enum Did {
 }
 
 impl Did {
+    /// Words for the user, or why there are none: nothing was done.
+    pub fn answers(&self) -> bool {
+        matches!(self, Did::Said { .. } | Did::Not { .. } | Did::NoAnswer)
+    }
+
     fn texts(&mut self) -> Vec<&mut String> {
         match self {
             Did::Held { text, todo } => vec![text, todo],

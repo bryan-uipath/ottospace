@@ -859,6 +859,16 @@ impl Model {
             },
             decision => decision,
         };
+        // A question starts no work: at Ask it is said, on a device it waits for a yes. So does what may be
+        // one, what is said to one ("the backup one"), and an answer that only sounds like one.
+        let form = match (question::form(words), before.map(question::form)) {
+            (Form::Request, Some(Form::Question | Form::Unsure)) if !anew => Form::Unsure,
+            (Form::Question, Some(Form::Request)) if !anew => Form::Unsure,
+            (form, _) => form,
+        };
+        if ask && form == Form::Question && matches!(decision, Decision::NewTask { .. }) {
+            return (nothing(NO_ANSWER), false, whole.clone());
+        }
         // A machine only where the router was told them: a device's task runs on this Mac.
         if let Decision::NewTask { machine: Some(_), .. } = &decision
             && !context.machines
@@ -880,17 +890,6 @@ impl Model {
         let mut decision = self.remote_say_check(decision, grants);
         if let (Some(quoted), Decision::Todo { text }) = (quoted, &mut decision) {
             *text = quoted;
-        }
-        // A question starts no work: at Ask it is said, on a device it waits for a yes. So does what may
-        // be one, and what is said to one ("the backup one").
-        let form = match question::form(words) {
-            Form::Request if !anew && before.is_some_and(|before| question::form(before) == Form::Question) => {
-                Form::Unsure
-            }
-            form => form,
-        };
-        if ask && form == Form::Question && matches!(decision, Decision::NewTask { .. }) {
-            return (nothing(NO_ANSWER), false, whole.clone());
         }
         let apply = match &decision {
             Decision::Message { task, .. } => {
@@ -1076,6 +1075,12 @@ fn stands_alone(words: &str) -> bool {
     let words: Vec<String> = words.skip_while(|w| w == "please").collect();
     let answers = ["yes", "yeah", "yep", "no", "ok", "okay", "sure", "in", "the", "that", "it", "do"];
     words.len() > 2 && !answers.contains(&words[0].as_str())
+}
+
+/// Over an answer the words are a new request, or question, of their own: nothing in them points back.
+pub(super) fn alone(words: &str) -> bool {
+    let back = ["it", "its", "that", "this", "them", "those", "these", "one", "they"];
+    stands_alone(words) && !lower_words(words).iter().any(|w| back.contains(&w.as_str()))
 }
 
 /// The words are about what was said before: "save that as an idea", "make a note of that".
@@ -1425,7 +1430,6 @@ mod tests {
         assert_eq!(m.remote_say_check(nothing("unsure"), ALL), nothing("unsure"));
     }
 
-    /// A device shows `text` and sends `body`: the same, whatever the router's words hid.
     /// A device's question is searched for nothing and refused nothing: its new task waits for a yes there.
     #[test]
     fn a_devices_question_is_a_proposal_and_its_request_is_carried_out() {
@@ -1440,6 +1444,7 @@ mod tests {
         }
     }
 
+    /// A device shows `text` and sends `body`: the same, whatever the router's words hid.
     #[test]
     fn a_device_sends_exactly_what_its_proposal_shows() {
         let m = model();

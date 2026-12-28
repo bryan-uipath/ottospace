@@ -542,7 +542,7 @@ impl Workspace {
                     }
                     Err(first) => {
                         // The one that answers saw none of them, but what was found is in its ask.
-                        looks = Looks { found: std::mem::take(&mut looks.found), ..Looks::default() };
+                        (looks.list, looks.over) = (Vec::new(), 0);
                         let answer = match by {
                             // The same runner again, its look-ups too: never another's one-shot.
                             Ok(by) if threaded(&by) => Kept::start(&warm, &by).and_then(|mut router| {
