@@ -46,30 +46,12 @@ impl Model {
 
     /// The call the box's line makes, as the box says it.
     pub fn compose_call(&self) -> Option<BoxCall> {
-        let draft = self.compose_draft().filter(|draft| self.box_calls(draft) && !self.compose_theirs)?;
-        let names: Vec<&str> = draft.agents.iter().map(|(name, _)| name.as_str()).collect();
-        let mediator = draft.agent.as_deref().unwrap_or(self.default_agent());
-        let agents = names.len() + 1;
-        let sees = if draft.shared { "; they see each other's terminals and pages" } else { "" };
-        let shared = if draft.shared { " · shared" } else { "" };
-        let builds = if self.low_disk() { " · no builds" } else { "" };
-        let plans = self.compose_picked.permission == Some(Permission::Plan) && self.takes_mode(mediator);
-        let does = if plans { "plans the change for you to approve, then makes it" } else { "makes the change" };
-        Some(BoxCall {
-            steps: [
-                ("1 Apart", format!("{} each answer alone, in their own worktree{sees}", and(&names))),
-                ("2 Answer", format!("{mediator} {does} and gives you one answer")),
-            ],
-            cost: format!(
-                "{agents} agents · up to {agents} turns, not 1{shared}{builds}{}",
-                self.call_mode(&names, mediator)
-            ),
-        })
+        self.box_read().compose_call()
     }
 
     /// The mode the user picked, who starts in it and who has none: ` · bob in auto, acting unasked; codex keeps its
     /// own rules`.
-    fn call_mode(&self, members: &[&str], mediator: &str) -> String {
+    pub(super) fn call_mode(&self, members: &[&str], mediator: &str) -> String {
         let Some(mode) = self.compose_picked.permission else { return String::new() };
         let mut all = members.to_vec();
         let same =
