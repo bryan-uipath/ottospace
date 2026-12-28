@@ -2339,12 +2339,6 @@ pub(super) mod tests {
         assert_eq!(says(&mut m, "hello", "at: \u{1b}[1mReceiving objects:  45%"), at);
         assert_eq!(says(&mut m, "other", "at: late"), at);
         assert_eq!(says(&mut m, "hello", "cloned"), at);
-        // The feature off and on: the command is said once, so it is kept with its clone.
-        let mut off = m.clone();
-        for on in [false, true] {
-            shell(&mut off, Action::SetFeatures { features: Features::all().with(Feature::Workers, on) });
-        }
-        assert_eq!((&off.hosts.cloning, &off.hosts.clone_said), (&m.hosts.cloning, &m.hosts.clone_said));
         // The one on its way is not taken off, one waiting is, by the user alone.
         let other = crate::clone::Remote::new("octo", "other").unwrap();
         m.hosts.clones.push(other.clone());
@@ -2366,6 +2360,13 @@ pub(super) mod tests {
         assert_eq!(m.hosts.unclonable, Some((id.clone(), "hello not cloned: no gh".into())));
         assert!(shell(&mut m, done(Ok(()))).is_empty(), "ended once");
         assert!(may(&m, HostAsk::Delete(id.clone())) && m.host_clones(&id));
+        // The feature off and on: the command is said once, so it is kept with its clone.
+        m.hosts.cloning = Some(id.clone());
+        m.hosts.clone_said.command = "gh".into();
+        for on in [false, true] {
+            shell(&mut m, Action::SetFeatures { features: Features::all().with(Feature::Workers, on) });
+        }
+        assert_eq!((&m.hosts.cloning, m.hosts.clone_said.command.as_str()), (&Some(id), "gh"));
     }
 
     /// Set up, a machine is one row with all it offers, its provider's never listed; one whose listing says it
