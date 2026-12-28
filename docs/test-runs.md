@@ -73,6 +73,9 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   device sends (`POST voice`) says: the file's text. With none, a clip fails with "no recogniser in
   a test run": never Apple's recogniser — unless `OTTOSPACE_VOICE_REAL=1` asks for it (a private instance
   a person talks to from a headset).
+- `OTTOSPACE_MEDIA=<program>` (read only under `OTTOSPACE_E2E`) stands for what pauses the user's player
+  (`dictation.pause_media`): run once dictation's mic is open 300 ms, its stdin closed when the mic closes. A
+  test run that names none pauses nothing.
 - `OTTOSPACE_TRANSLATE=<program>` (read only under `OTTOSPACE_E2E`) stands for dictation's translator:
   given `<words>…</words>`, the folder and the shell on its stdin, it prints one JSON line
   (`{"command","why","risk"}`). A test run that names none translates nothing: never the user's

@@ -37861,6 +37861,47 @@ fn dictated_words_go_into_the_new_task_box_only_when_the_user_lets_go() {
     let _ = std::fs::remove_file(&fixture);
 }
 
+/// `dictation.pause_media`: a stand-in for the user's player, told to pause once a hold is no chord, and
+/// to play again as the mic closes. Off, it never runs.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn dictating_pauses_what_plays_only_when_the_setting_says_and_plays_it_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = support::temp(&format!("ottospace-e2e-dictate-media-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let (fixture, player, log) = (root.join("words.jsonl"), root.join("player"), root.join("log"));
+    std::fs::write(&fixture, DICTATE_FIXTURE).unwrap();
+    let script = format!("#!/bin/sh\necho paused >> '{0}'\ncat > /dev/null\necho played >> '{0}'\n", log.display());
+    std::fs::write(&player, script).unwrap();
+    std::fs::set_permissions(&player, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let said = || std::fs::read_to_string(&log).unwrap_or_default();
+    for (on, name) in [(false, "dictate-media-off"), (true, "dictate-media-on")] {
+        let home = user_folder(name, &format!(r#"{{"repos": [], "dictation": {{"pause_media": {on}}}}}"#));
+        let env = [
+            ("OTTOSPACE_HOME", home.to_str().unwrap()),
+            ("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap()),
+            ("OTTOSPACE_MEDIA", player.to_str().unwrap()),
+        ];
+        let otto = Otto::launch_with(name, &env);
+        assert_eq!(otto.user_key("cmd-n")["mode"], "compose");
+        otto.call(json!({"cmd": "option_key", "down": true}));
+        if on {
+            otto.wait_for("the pause", |_| (said() == "paused\n").then_some(()));
+        } else {
+            std::thread::sleep(Duration::from_millis(800));
+        }
+        otto.call(json!({"cmd": "option_key", "down": false}));
+        otto.wait_for("the mic closed", |o| {
+            o.call(json!({"cmd": "state"}))["state"]["dictation"].is_null().then_some(())
+        });
+        if on {
+            otto.wait_for("it played again", |_| (said() == "paused\nplayed\n").then_some(()));
+        } else {
+            assert_eq!(said(), "", "paused with the setting off");
+        }
+    }
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_mic_button_listens_inside_a_red_ring_and_its_check_keeps_the_words() {
