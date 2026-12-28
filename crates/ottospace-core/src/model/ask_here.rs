@@ -338,7 +338,7 @@ impl Model {
                 let was = self.here_settings.get(key).map(String::as_str);
                 let value = &self.setting_then(key, value).unwrap_or_else(|| value.clone());
                 let start = crate::settings::at_restart(key, was, value);
-                let start = if start { "\nIt takes effect the next time ottospace starts." } else { "" };
+                let start = if start { "\nIt takes effect the next time Taloplex starts." } else { "" };
                 let (now, then) = (said_value(was), said_value(Some(value)));
                 (format!("{key}: {now} → {then}"), format!("{}{start}", brief(key)))
             }
@@ -423,7 +423,7 @@ mod tests {
         let mut m = m;
         let mut effects = Vec::new();
         let shown = m.ask_here_shown(&hide);
-        let start = "The Dock is hidden while ottospace runs.\nIt takes effect the next time ottospace starts.";
+        let start = "The Dock is hidden while Taloplex runs.\nIt takes effect the next time Taloplex starts.";
         assert_eq!(shown, ("hide_dock: default → on".into(), start.into()));
         let opacity = Decision::Setting { key: "opacity".into(), value: "0.8".into() };
         assert_eq!(m.ask_here_shown(&opacity).0, "opacity: default → 0.8");

@@ -1,6 +1,6 @@
 #!/bin/sh
 # ottospace-installer
-# osi: installs builds of ottospace and switches between them. No sudo.
+# osi: installs builds of Taloplex (once ottospace: its files and assets keep that name) and switches between them. No sudo.
 #   osi install main         the latest build of the main branch
 #   osi install pr 30        the build of a pull request (needs gh, signed in)
 #   osi install v0.1.0       a release; `osi install stable` is the latest release
@@ -30,7 +30,7 @@ has_label='([.labels[].name] | index("'"$build_label"'") != null | tostring)'
 marker="# ottospace-installer"
 # Bump on every change to this file: an install replaces an older installed osi with the one
 # its build carries, never with an older or equal one.
-OSI_VERSION=9
+OSI_VERSION=10
 # The oldest macOS the app runs on (LSMinimumSystemVersion).
 min_macos=15
 
@@ -63,16 +63,17 @@ usage: osi <command>
   current                    what is installed: channel, version, commit, date
   update [--check]           install the channel's newer build, if there is one (--no-wait, --force too)
   rollback                   put the previous build back (again: undo the rollback)
-  uninstall                  remove ottospace and osi; settings and tasks are kept
+  uninstall                  remove Taloplex and osi; settings and tasks are kept
   self-update                replace osi with the one on main
   --version                  osi's version, and the build it installed
 
-  A build is ottospace.app in ~/Applications, and the command ottospace that runs it.
+  A build is ottospace.app in ~/Applications, and the command taloplex that runs it (ottospace
+  too). `taloplex install`, `update`, `rollback` and `uninstall` are osi's.
   --force        replace an `ottospace` command or app that osi did not install
   --allow-fork   allow a pull request from a fork (asks you to type its commit)
   --no-wait      do not wait for a pull request build (a missing one is still requested)
 
-Run `ottospace` from a terminal: it uses that terminal's Accessibility and Screen Recording
+Run `taloplex` from a terminal: it uses that terminal's Accessibility and Screen Recording
 permissions, so an update does not ask for them again. Undo an install: osi rollback.
 A pull request build runs that pull request's code with your terminal's permissions.
 EOF
@@ -142,10 +143,10 @@ verify() {
 }
 
 setup() {
-  [ "$(uname -s)" = Darwin ] || die "ottospace runs on macOS only."
+  [ "$(uname -s)" = Darwin ] || die "Taloplex runs on macOS only."
   # hw.optional.arm64 is 1 on Apple Silicon, also under Rosetta where uname -m says x86_64.
   [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ] ||
-    die "ottospace builds are for Apple Silicon only. Build from source on Intel Macs."
+    die "Taloplex builds are for Apple Silicon only. Build from source on Intel Macs."
   case "${HOME:-}" in
     /*) ;;
     *) die "HOME must be an absolute path" ;;
@@ -158,6 +159,7 @@ setup() {
   releases="${OSI_RELEASES_URL:-https://github.com/$repo/releases}"
   self_url="${OSI_SELF_URL:-https://raw.githubusercontent.com/$repo/main/scripts/osi}"
   cmd="$bin_dir/ottospace"
+  new_cmd="$bin_dir/taloplex"
   app="$app_dir/ottospace.app"
   trap cleanup EXIT
   trap 'spin_clear; exit 1' HUP INT TERM
@@ -172,7 +174,7 @@ need_macos() {
   macos="${OSI_MACOS_VERSION:-$(sw_vers -productVersion)}"
   major="${macos%%.*}"
   is_number "$major" && [ "$major" -ge "$min_macos" ] ||
-    die "ottospace needs macOS $min_macos or later; this Mac has $macos."
+    die "Taloplex needs macOS $min_macos or later; this Mac has $macos."
 }
 
 # Finds gh on the caller's PATH. OSI_GH names another program, for tests.
@@ -469,7 +471,7 @@ resolved() { printf '%s/%s' "$(cd -P "$(dirname "$1")" 2>/dev/null && pwd)" "$(b
 
 # After a swap: $was_running, asked before it.
 note_running() {
-  if [ "$was_running" = 1 ]; then say "ottospace is running the old build: quit it and start it again."; fi
+  if [ "$was_running" = 1 ]; then say "Taloplex is running the old build: quit it and start it again."; fi
 }
 
 # Writes $1 to stdout, asked for as $2 (an Accept type), within 5 seconds: for a lookup that never
@@ -653,6 +655,7 @@ install_build() {
     die "could not write $cmd. Nothing was changed."
   fi
   staged=""
+  place_new_cmd
 
   # The swap is done: now the records.
   if [ "$keep" = 1 ]; then
@@ -685,23 +688,43 @@ install_build() {
     if [ -d "$web_app" ] && [ ! -L "$web_app" ]; then rm -rf "$web_app"; fi
     if [ -f "$web_cmd" ] || [ -L "$web_cmd" ]; then rm -f "$web_cmd"; fi
     rm -f "$state_dir/web"
-    say "Removed $web_app and $web_cmd: the web build is now ottospace."
+    say "Removed $web_app and $web_cmd: the web build is now Taloplex."
   fi
 
-  say "Installed ottospace $b_version ($(printf '%.7s' "$b_commit")) from $(describe "$channel" "$ref")"
+  say "Installed Taloplex $b_version ($(printf '%.7s' "$b_commit")) from $(describe "$channel" "$ref")"
   if [ "$channel" = main ]; then note_new_commits "$was_commit" "$b_commit"; fi
   case ":$user_path:" in
     *":$bin_dir:"*) ;;
     *) say "$bin_dir is not on your PATH. Add it, e.g. in ~/.zshrc: export PATH=\"$bin_dir:\$PATH\"" ;;
   esac
   if [ "$first" = 1 ]; then
-    say "Run \`ottospace\` from a terminal: it uses that terminal's Accessibility and Screen Recording permissions."
+    say "Run \`taloplex\` from a terminal: it uses that terminal's Accessibility and Screen Recording permissions."
   fi
   if [ "$channel" = main ]; then note_behind "$b_commit"; fi
   note_running
   # Not from a pull request: two branches can carry one OSI_VERSION with different code, and
   # a PR's osi would then outstay main's. Run that PR's scripts/osi directly to try it.
   if [ "$channel" != pr ]; then update_self "$dl/osi"; fi
+}
+
+# Second line of the `taloplex` command: one without it is not osi's, and is left alone.
+new_marker="# taloplex: starts Taloplex from a terminal (osi installs it)."
+new_cmd_owned() { [ -f "$new_cmd" ] && [ "$(sed -n 2p "$new_cmd")" = "$new_marker" ]; }
+
+# The command by its new name: osi's own words go to osi, the rest to $cmd, whichever build it is.
+place_new_cmd() {
+  if { [ -e "$new_cmd" ] || [ -L "$new_cmd" ]; } && ! new_cmd_owned; then
+    say "$new_cmd exists and osi did not install it: left as it is. Run \`ottospace\`."
+    return 0
+  fi
+  quote() { printf '%s' "$1" | sed "s/'/'\\\\''/g"; }
+  staged="$bin_dir/.taloplex.new.$$"
+  # shellcheck disable=SC2016 # the written script expands these, not osi
+  printf '#!/bin/sh\n%s\ncase "${1:-}" in install | update | rollback | uninstall) exec '"'%s'"' "$@" ;; esac\nexec '"'%s'"' "$@"\n' \
+    "$new_marker" "$(quote "$bin_dir/osi")" "$(quote "$cmd")" >"$staged"
+  chmod 755 "$staged"
+  mv -f "$staged" "$new_cmd"
+  staged=""
 }
 
 # Where the web build went before it was ottospace (osi 4): web_app, web_cmd.
@@ -872,7 +895,7 @@ cmd_list() {
 cmd_version() {
   setup
   say "osi $OSI_VERSION"
-  if [ -f "$state_dir/current" ]; then say "ottospace $(state_line "$state_dir/current")"; fi
+  if [ -f "$state_dir/current" ]; then say "Taloplex $(state_line "$state_dir/current")"; fi
 }
 
 cmd_current() {
@@ -883,7 +906,7 @@ cmd_current() {
     [ -f "$state_dir/current" ] || return 0
   fi
   [ -f "$state_dir/current" ] || die "nothing is installed by osi (osi install main)"
-  say "ottospace $(state_line "$state_dir/current")"
+  say "Taloplex $(state_line "$state_dir/current")"
   if is_lite; then say "  kind:      lite, no longer built (osi update moves it to ottospace.app)"; fi
   say "  installed: $(get installed "$state_dir/current")"
   say "  osi:       version $OSI_VERSION"
@@ -1023,7 +1046,7 @@ cmd_rollback() {
     fi
   fi
 
-  say "Rolled back to ottospace $(state_line "$state_dir/current")"
+  say "Rolled back to Taloplex $(state_line "$state_dir/current")"
   say "Undo: osi rollback"
   note_running
 }
@@ -1053,6 +1076,10 @@ cmd_uninstall() {
   if [ -f "$state_dir/current" ]; then
     rm -f "$cmd"
     say "Removed $cmd"
+    if new_cmd_owned; then
+      rm -f "$new_cmd"
+      say "Removed $new_cmd"
+    fi
   fi
   if app_owned && [ -d "$app" ]; then
     rm -rf "$app"
@@ -1066,7 +1093,7 @@ cmd_uninstall() {
   fi
   say "Kept: settings and tasks in $(dirname "$state_dir")."
   if [ "$was_running" = 1 ]; then
-    say "ottospace is still running. Quit it: use its window, or the control socket request {\"cmd\":\"quit\"}."
+    say "Taloplex is still running. Quit it: use its window, or the control socket request {\"cmd\":\"quit\"}."
   fi
 }
 

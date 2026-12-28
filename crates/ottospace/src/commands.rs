@@ -815,7 +815,7 @@ fn palette_items(palette: &Palette, keymap: &Keymap) -> Vec<Item> {
 
 /// Opens the user's folder, or a file in it, as Finder would. A test run that named no folder has none.
 fn open_in_user_folder(file: Option<&str>) -> Result<(), String> {
-    let Some(home) = config::get().home.as_ref() else { return Err("no ottospace folder in this run".into()) };
+    let Some(home) = config::get().home.as_ref() else { return Err("no Taloplex folder in this run".into()) };
     let path = file.map_or_else(|| home.clone(), |file| home.join(file));
     if !path.exists() {
         return Err(format!("{} does not exist yet", path.display()));

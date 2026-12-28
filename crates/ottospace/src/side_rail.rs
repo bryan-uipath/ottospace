@@ -728,7 +728,7 @@ impl Workspace {
     fn draw_side_rail(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if at == 1 {
             let target = self.side_rail.held.and_then(|[x, y]| self.model.side_rail_target(x, y));
-            let says = if target.is_some_and(|t| t.swap) { "Swap with ottospace" } else { "Move the rail here" };
+            let says = if target.is_some_and(|t| t.swap) { "Swap with Taloplex" } else { "Move the rail here" };
             let area = div().size_full().flex().items_center().justify_center().border_2();
             let area = area.border_color(rgb(theme::PRIMARY)).bg(gpui::Hsla::from(rgb(theme::PRIMARY)).opacity(0.15));
             let says = div().px_4().py_2().rounded_md().bg(rgb(theme::RAISED)).text_color(rgb(theme::TEXT)).child(says);
@@ -1007,7 +1007,7 @@ impl Workspace {
     fn side_rail_chip(&self) -> AnyElement {
         let target = self.side_rail.held.and_then(|[x, y]| self.model.side_rail_target(x, y));
         let says = match target {
-            Some(target) if target.swap => "Swap with ottospace",
+            Some(target) if target.swap => "Swap with Taloplex",
             Some(_) => "Move the rail here",
             None => "Drag to the other display",
         };

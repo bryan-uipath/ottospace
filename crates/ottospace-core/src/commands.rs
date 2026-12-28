@@ -165,19 +165,19 @@ commands! {
     AxInspector: "Accessibility Inspector", Developer, "The focused app's accessibility tree, in a panel at the right";
     InspectorFilter: "Filter the Accessibility Inspector", Developer, "Find an element in the inspector's tree";
     InspectorRefresh: "Read the Inspected App Again", Developer, "Update the inspector's tree";
-    CopyState: "Copy State as JSON", Developer, "What ottospace tells agents about itself, to the clipboard";
+    CopyState: "Copy State as JSON", Developer, "What Taloplex tells agents about itself, to the clipboard";
     CitySpin: "Spin the City and Time Its Frames", Developer, "Turn the code city once round and report its frame times";
     TypingTime: "Time Typing in This Terminal", Developer, "Measure the delay from a key to its letter on screen";
     // Before the Developer one: a tie of "Open Settings" goes to the earlier.
     EditSettings: "Open Settings", App, "Edit settings.json in a tab here";
     OpenSettings: "Open the Settings File", Developer, "Open settings.json in the Mac's text editor";
-    OpenFolder: "Open the ottospace Folder", Developer, "Show ottospace's own folder in the Finder";
+    OpenFolder: "Open the Taloplex Folder", Developer, "Show Taloplex's own folder in the Finder";
     BringBack: "Bring All Windows Back", Developer, "Move app windows stranded off screen to the main display";
-    About: "About ottospace", App, "Its version and build";
+    About: "About Taloplex", App, "Its version and build";
     DrawCurtain: "Draw the Curtain", App, "Cover every display while agents work; Touch ID or password lifts it";
-    ShowNotices: "Past Notices", View, "The last messages ottospace showed, newest first";
-    Hide: "Hide ottospace", App, "Hide its windows, as any Mac app's";
-    Quit: "Quit ottospace", App, "End ottospace; asks first while something runs";
+    ShowNotices: "Past Notices", View, "The last messages Taloplex showed, newest first";
+    Hide: "Hide Taloplex", App, "Hide its windows, as any Mac app's";
+    Quit: "Quit Taloplex", App, "End Taloplex; asks first while something runs";
 }
 
 /// The open palette: a filter, and the row it highlights.
@@ -428,7 +428,7 @@ mod tests {
         assert_eq!(names("tri")[0], "Terminal Right");
         assert_eq!(names("acov")[0], "Accessibility Overlay");
         assert_eq!(names("next")[..2], ["Next Pane", "Next Tab"]);
-        assert_eq!(names("quit")[0], "Quit ottospace");
+        assert_eq!(names("quit")[0], "Quit Taloplex");
     }
 
     #[test]

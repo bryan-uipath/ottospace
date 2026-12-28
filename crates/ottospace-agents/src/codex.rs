@@ -42,7 +42,7 @@ pub(crate) fn models_ask() -> crate::ModelsAsk {
 
 /// `initialize`'s params: who asks.
 pub(crate) fn client_info() -> Value {
-    json!({"clientInfo": {"name": "ottospace", "title": "ottospace", "version": env!("CARGO_PKG_VERSION")}})
+    json!({"clientInfo": {"name": "ottospace", "title": "Taloplex", "version": env!("CARGO_PKG_VERSION")}})
 }
 
 /// The models' `model/list` request id.

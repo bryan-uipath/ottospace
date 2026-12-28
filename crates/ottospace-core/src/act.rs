@@ -9,7 +9,7 @@ use crate::seal::ease_out;
 use crate::tasks::TaskId;
 
 /// Who may say an act started or ended.
-pub(crate) const SHELLS_ALONE: &str = "only ottospace shows an agent's act";
+pub(crate) const SHELLS_ALONE: &str = "only Taloplex shows an agent's act";
 
 /// The glide from where the cursor was to the target, the mark's stay once the act ended, how
 /// long the cursor then waits there for the task's next use of the pane, and its fade, in ms.

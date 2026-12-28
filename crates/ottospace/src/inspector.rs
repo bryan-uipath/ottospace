@@ -25,7 +25,7 @@ const REFRESH: Duration = Duration::from_secs(2);
 /// What the panel says of an app that exposes almost nothing.
 pub fn sparse_note(nodes: usize) -> String {
     format!(
-        "This app exposes {nodes} elements. Electron/Chromium apps build their full tree only when an assistive app asks; ottospace does not switch that on."
+        "This app exposes {nodes} elements. Electron/Chromium apps build their full tree only when an assistive app asks; Taloplex does not switch that on."
     )
 }
 

@@ -11,7 +11,7 @@ use crate::talk::Subject;
 /// A client neither opens the user's microphone nor ends what they are saying.
 pub const USERS_ALONE: &str = "only the user dictates";
 /// What was heard, and that the mic closed, is ottospace's to say.
-pub const SHELLS_ALONE: &str = "only ottospace says what it heard";
+pub const SHELLS_ALONE: &str = "only Taloplex says what it heard";
 /// The key went down with no box to take the words.
 pub const NO_TARGET: &str = "focus a terminal, a file, the new-task box or a reply to dictate";
 

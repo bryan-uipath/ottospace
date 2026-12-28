@@ -785,7 +785,7 @@ mod tests {
         let dir = |m: &Model| m.city_at(At::Rail).map(|city| city.dir.to_string());
         assert_eq!((dir(&m).as_deref(), m.rail_is_last()), (Some(APP), true));
         assert_eq!(m.rail_diff().map(|(path, _)| path), Some("z.md"));
-        assert!(m.city_at(At::Tab(crate::model::HOME_TAB)).is_none(), "ottospace's own window: none, as before");
+        assert!(m.city_at(At::Tab(crate::model::HOME_TAB)).is_none(), "Taloplex's own window: none, as before");
         m.update(Action::SelectTab { index: m.tabs.iter().position(|tab| tab.id == city).unwrap() });
         assert_eq!((dir(&m).as_deref(), m.rail_is_last()), (Some(APP), false));
         // A repository's routine: its own, whatever was last.
@@ -939,7 +939,7 @@ mod tests {
         assert_eq!(page(&m), (Some(Page::City), None));
         open(&mut m, "z.md");
         assert_eq!(page(&m), (Some(Page::Files { map: true }), Some("z.md")));
-        assert_eq!((m.panes.len(), m.focused), panes, "ottospace's window is as it was");
+        assert_eq!((m.panes.len(), m.focused), panes, "Taloplex's window is as it was");
         let of = m.rail_reads().unwrap();
         assert_eq!((of.path.as_str(), of.base.base.as_str(), of.seen.as_str()), ("/code/app/z.md", "main", "1"));
         // Its change moved: read again.

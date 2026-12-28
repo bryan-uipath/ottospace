@@ -13,7 +13,7 @@ use crate::transcript::Text;
 /// Why a client's open, ask, use or close of a btw is refused.
 pub const USERS_ALONE: &str = "only the user asks, uses or closes a side question";
 /// Why a client's report of a side answer is refused.
-pub const RUNNERS_ALONE: &str = "only ottospace's own runner reports a side answer";
+pub const RUNNERS_ALONE: &str = "only Taloplex's own runner reports a side answer";
 
 /// The most questions a thread keeps: past it the oldest go, and leave its history.
 pub const MAX_PAIRS: usize = 40;

@@ -839,11 +839,11 @@ impl Model {
                 };
                 Decision::NewTask { title, text, repo, agent, priority, project, machine, later: later && ask }
             }
-            Decision::Idea { .. } if !ask => nothing("ideas are kept from ottospace's own Ask"),
+            Decision::Idea { .. } if !ask => nothing("ideas are kept from Taloplex's own Ask"),
             Decision::Idea { .. } => Decision::Idea { text: whole.to_string() },
-            Decision::Todo { .. } if !ask => nothing("to-dos are added from ottospace's own Ask"),
+            Decision::Todo { .. } if !ask => nothing("to-dos are added from Taloplex's own Ask"),
             Decision::Setting { .. } | Decision::Windows(_) | Decision::Command { .. } if !ask => {
-                nothing("ottospace itself changes only from its own Ask")
+                nothing("Taloplex itself changes only from its own Ask")
             }
             Decision::Command { command, .. } => match self.ask_here_stands(command, words) {
                 Some(stands) => Decision::Reply { task: None, text: stands.into() },

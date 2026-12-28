@@ -1569,7 +1569,7 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
         Request::AppActivated => {
             Some("app_activated is for tests (OTTOSPACE_E2E): only macOS says which app is in front")
         }
-        Request::Unhide => Some("unhide is for tests (OTTOSPACE_E2E): only the user brings ottospace back"),
+        Request::Unhide => Some("unhide is for tests (OTTOSPACE_E2E): only the user brings Taloplex back"),
         Request::TypingTime { .. } => {
             Some("typing_time is for tests (OTTOSPACE_E2E): only the user times typing, with the Developer command")
         }
@@ -1586,7 +1586,7 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
             Some("comment_fixture and comment_input are for tests (OTTOSPACE_E2E): only the user points at a window")
         }
         Request::CalendarCall { .. } => {
-            Some("calendar_call is for tests (OTTOSPACE_E2E): ottospace looks whether a call is on itself")
+            Some("calendar_call is for tests (OTTOSPACE_E2E): Taloplex looks whether a call is on itself")
         }
         Request::RecordStart { .. } | Request::RecordStop => {
             Some("record_start and record_stop are for tests (OTTOSPACE_E2E): scripts/shot films its own instance")
@@ -1596,22 +1596,20 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
         }
         Request::AppFixture { .. } => Some("app_fixture is for tests (OTTOSPACE_E2E): app panes hold real windows"),
         Request::DesktopFixture { .. } => {
-            Some("desktop_fixture is for tests (OTTOSPACE_E2E): only ottospace reads the desktop")
+            Some("desktop_fixture is for tests (OTTOSPACE_E2E): only Taloplex reads the desktop")
         }
         Request::ActFixture { .. } => {
-            Some("act_fixture is for tests (OTTOSPACE_E2E): only ottospace shows an agent's act")
+            Some("act_fixture is for tests (OTTOSPACE_E2E): only Taloplex shows an agent's act")
         }
         Request::AxModeFixture { .. } => {
-            Some("ax_mode_fixture is for tests (OTTOSPACE_E2E): ottospace reads what an app is itself")
+            Some("ax_mode_fixture is for tests (OTTOSPACE_E2E): Taloplex reads what an app is itself")
         }
-        Request::SlotWindows { .. } => {
-            Some("slot_windows is for tests (OTTOSPACE_E2E): only ottospace reports windows")
-        }
+        Request::SlotWindows { .. } => Some("slot_windows is for tests (OTTOSPACE_E2E): only Taloplex reports windows"),
         Request::SlotMake { .. } => {
             Some("slot_make is for tests (OTTOSPACE_E2E): only the user makes a slot, with ⋯ on an app pane's header")
         }
         Request::WindowFixture { .. } | Request::WindowFixtureClose { .. } => {
-            Some("window_fixture is for tests (OTTOSPACE_E2E): ottospace sees an app's new windows itself")
+            Some("window_fixture is for tests (OTTOSPACE_E2E): Taloplex sees an app's new windows itself")
         }
         Request::AudioProbeStart | Request::AudioProbeStop => {
             Some("audio_probe_start and audio_probe_stop are for tests (OTTOSPACE_E2E): no client hears an app")
@@ -1638,7 +1636,7 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
             Some("side_rail is for tests (OTTOSPACE_E2E): only the user's own hand calls or moves the rail")
         }
         Request::DisplaysSet { .. } => {
-            Some("displays_set is for tests (OTTOSPACE_E2E): ottospace reads the displays itself")
+            Some("displays_set is for tests (OTTOSPACE_E2E): Taloplex reads the displays itself")
         }
         _ => None,
     }
@@ -1715,7 +1713,7 @@ pub fn serve() -> io::Result<Receiver<Call>> {
     // gap where two instances starting together each take the other's socket for a stale one.
     let lock = fs::File::create(path.with_extension("lock"))?;
     if lock.try_lock().is_err() || UnixStream::connect(&path).is_ok() {
-        return Err(io::Error::new(io::ErrorKind::AddrInUse, "another ottospace owns the socket"));
+        return Err(io::Error::new(io::ErrorKind::AddrInUse, "another Taloplex owns the socket"));
     }
     // The lock is ours from here: a failure below removes its file, which nobody else holds.
     let listener = bind(&path).inspect_err(|_| drop(fs::remove_file(path.with_extension("lock"))))?;
@@ -1771,7 +1769,7 @@ fn handle(stream: UnixStream, calls: Sender<Call>) {
                     return;
                 }
                 ottospace_mac::wake::post();
-                let reply = answer.recv().unwrap_or_else(|_| error("ottospace is closing"));
+                let reply = answer.recv().unwrap_or_else(|_| error("Taloplex is closing"));
                 // Top-level keys only: text inside the reply has its quotes escaped.
                 let (failed, stale) = (reply.contains(r#""ok":false"#), reply.contains(r#""stale":true"#));
                 let took = received.elapsed().as_millis() as u64;

@@ -12,7 +12,7 @@ use crate::review::{BRIEF, Base, Entry, File, Listing, Page, Pick, Review, Seen}
 use crate::viewer::Read;
 
 /// Why a client's report of a change is refused: only the shell reads it.
-pub(crate) const SHELLS_ALONE: &str = "only ottospace reads a checkout's change";
+pub(crate) const SHELLS_ALONE: &str = "only Taloplex reads a checkout's change";
 /// The brief's piece of the progress bar is as wide as a change of this many lines.
 const BRIEF_SIZE: u32 = 20;
 /// Said when Review finds no checkout to show.

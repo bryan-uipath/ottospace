@@ -1382,9 +1382,9 @@ impl Workspace {
             .text_xs()
             .text_color(rgb(theme::MUTED))
             .child(div().size(px(6.)).rounded_full().bg(rgb(theme::MUTED)))
-            .child(format!("ottospace context · {count}"))
+            .child(format!("Taloplex context · {count}"))
             .child(self.controls.mark(control))
-            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("What ottospace added for the agent".into()))))
+            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("What Taloplex added for the agent".into()))))
             .on_click(cx.listener({
                 let subject = subject.clone();
                 move |this, _, _, cx| this.toggle_context(&subject, cx)
@@ -1600,8 +1600,8 @@ impl Workspace {
         let (line, tip) = match (ready, held) {
             // No terminal to quit it in: Take over stops it.
             _ if self.model.stray(subject).is_some() => (
-                "Read-only: an earlier ottospace left its agent running. Take over stops it and goes on here.",
-                "Stop the agent an earlier ottospace left running, and go on with it here",
+                "Read-only: an earlier Taloplex left its agent running. Take over stops it and goes on here.",
+                "Stop the agent an earlier Taloplex left running, and go on with it here",
             ),
             (true, _) => (
                 "Read-only: from another terminal. Take over to go on here.",
@@ -1662,7 +1662,7 @@ impl Workspace {
                 "Another process holds this session: each reply shows here once that message is complete",
             ),
             (None, false) => {
-                ("Not updating".into(), "ottospace cannot read this session's file now: what shows is as last read")
+                ("Not updating".into(), "Taloplex cannot read this session's file now: what shows is as last read")
             }
         };
         Some(
@@ -2833,7 +2833,7 @@ impl Workspace {
         };
         let checked: Vec<(String, String)> = pictures.iter().filter_map(inside).collect();
         let Some(place) = checked.iter().position(|(shown, _)| *shown == path) else {
-            self.error = Some("that picture is not in the task's repository or ottospace's shared folder".into());
+            self.error = Some("that picture is not in the task's repository or Taloplex's shared folder".into());
             return cx.notify();
         };
         // Each drawn under its checked path too: what Quick Look draws.

@@ -24,7 +24,7 @@ const FULL: &str = "The new task has all the captures it takes: send it, or take
 /// Why a client's comment action is refused: it would see or take what is on the user's screen.
 pub const USERS_ALONE: &str = "only the user comments: starts, points, sizes, takes or ends one";
 /// Why a client's tree is refused: only ottospace reads a window's tree.
-pub const SHELLS_ALONE: &str = "only ottospace reads the tree of the window under the pointer";
+pub const SHELLS_ALONE: &str = "only Taloplex reads the tree of the window under the pointer";
 
 /// How far the pointer goes with the button down, across or down, before it draws a box: less is a click.
 const DRAG_FROM: f64 = 6.;
