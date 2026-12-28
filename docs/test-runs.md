@@ -26,6 +26,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   percent, optional) is what powers the Mac for Stay awake and the Curtain's battery floor,
   read only under `OTTOSPACE_E2E`; a test run never reads the real power source and holds no power
   assertion: `counts.awake_holds` counts the holds asked for.
+- `OTTOSPACE_CURTAIN_BOARD` draws in the window what the Curtain's other displays show beside a city (a test
+  run covers none): each repository with an agent, read only under `OTTOSPACE_E2E`.
 - `OTTOSPACE_SKILLS_HOME` (a made-up home) stands for the user's home whose skills folders the Skills
   section and `$skill` read, read only under `OTTOSPACE_E2E`; a test run that names none reads none, never the user's.
 - `OTTOSPACE_SYSTEM_LOOK` (a file that says `light` or `dark`) is macOS's appearance, for a `theme` that
@@ -69,6 +71,9 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   the status bar's `status` and the command `card` were drawn; never the words. `dictate_card` (pane,
   stage: `ask`, `translating`, the command's risk `read`/`change`/`delete`, `confirm`, `failed`)
   never carries the words or the command. `option_key` takes `"shift": true` (⇧: as said).
+- `OTTOSPACE_SPEECH_FIXTURE=<json>` (read only under `OTTOSPACE_E2E`) is what each engine heard in Compare
+  Speech Engines: `{"apple": {"text": "made-up words", "ms": 180}}`; one it leaves out has no model. No
+  microphone opens. The state's `speech_compare` (null outside a test run) says where each engine is, never the words.
 - `OTTOSPACE_VOICE_FIXTURE=<file>` (read only under `OTTOSPACE_E2E`) is what every clip a remote
   device sends (`POST voice`) says: the file's text. With none, a clip fails with "no recogniser in
   a test run": never Apple's recogniser — unless `OTTOSPACE_VOICE_REAL=1` asks for it (a private instance
@@ -104,8 +109,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   kept between says: each line it reads (a say, as JSON) it answers with a
   `{"type":"result","result":"<the decision>"}` line; Ask's may first look something up as the CLI does, a
   `control_request` line (`mcp_message`, `scripts/shots/dispatch-block/kept.sh`) answered by one on its stdin; `OTTOSPACE_BRIEFER_MODEL` names the dispatcher's model.
-  With a `dispatcher.md` on Codex it stands for `codex app-server`, Ask's alone: its JSON-RPC lines (`thread.rs`,
-  `scripts/shots/dispatch-codex/codex.sh`). With none, a test run keeps no router.
+  With a `dispatcher.md` on Codex it stands for `codex app-server`: its JSON-RPC lines (`thread.rs`,
+  `scripts/shots/dispatch-codex/codex.sh`); so do `OTTOSPACE_SAY` and `OTTOSPACE_TRANSLATE`, for a job with tools. With none, a test run keeps no router.
 - `OTTOSPACE_LISTEN_FIXTURE=<file.jsonl>` (read only under `OTTOSPACE_E2E`) is a transcript's sound:
   timed lines (`{"after_ms":300,"from":"them","text":"made-up words","final":true}`) replayed as
   what was heard, and a terminal pane may then be a source (a test run hosts no app);
@@ -320,7 +325,9 @@ By one gate (`control::test_refusal`).
   its first-use `note` (once ever, `curtain_noted` in the settings), the `low_battery` line (on
   battery below 20% its hold is let go) and its words' `drift` from the middle (points; a jump each
   minute, none under `OTTOSPACE_REDUCE_MOTION`), and its `city` (the repository's `name`, `working`,
-  `needs_you`, the letters of its name `typed` and how `dark` its turn has it; null with none, the face instead). Null outside a test run and while it is down.
+  `needs_you`, the letters of its name `typed` and how `dark` its turn has it; null with none, the face instead), and its `board`, the other displays' list
+  (the letters of its command `typed`, whether it is still `typing`, how many rows are `in`, whether its `cursor`
+  is lit, and `rows`: `name`, `working`, `needs_you`, `here` for the city's; null with none). Null outside a test run and while it is down.
 - State field `rail_review`: the change read on the side rail's display, while its code backdrop is over a checkout: `page` (`city`,
   `map`: the city small over the files, `files`: hidden), `tree`, `lines` (rows of the files), `read` (how many files), `uncommitted` (how many files are), `commits` (how many are listed), `commit` (the picked one's subject; null: the whole change),
   `open` (the diff's file), `open_uncommitted` (its uncommitted change is open), `diff` (its read, as a viewer's), `keys` (whether it has the keyboard; its view is the highest id in `viewers`), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:

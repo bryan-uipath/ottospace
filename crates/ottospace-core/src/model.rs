@@ -1405,6 +1405,8 @@ pub enum Action {
     ProfileRulesSave,
     /// Esc or Cancel.
     ProfileRulesClose,
+    /// Compare Speech Engines (`speech_compare`): the user's steps in it, and the shell's news.
+    SpeechCompare(crate::speech_compare::Act),
     /// The user's ↗ in web pane `pane`'s header: its page in the default browser
     /// (`Effect::OpenWeb`), the pane kept. A picture's viewer: its file there.
     WebPopOut {
@@ -3725,6 +3727,7 @@ pub enum Action {
     /// its conversation, to read or go on with. `title`: what the user said. Only the shell's
     /// (`Origin::System`).
     DispatcherJob {
+        runner: crate::runner::RunnerId,
         title: String,
         session: String,
         folder: String,
@@ -4034,12 +4037,12 @@ pub enum Action {
     DictateClosed {
         id: String,
     },
-    /// The shell's: words kept at `pane`'s shell prompt go to a command card, `ask`ing first
-    /// whether they may go to the translator (`dictation::route`).
+    /// The shell's: words kept at `pane`'s shell prompt go to a command card, asking first whether they may
+    /// go to the translator, unless the user said `yes` to the runner it is now (`Dictation::translate_for`).
     DictateCard {
         pane: PaneId,
         words: String,
-        ask: bool,
+        yes: Option<RunnerId>,
     },
     /// The user's ↵ (`enter`) or Esc on the command card: yes or no to the question, insert or
     /// drop the command, type as said after a failure.
@@ -4623,6 +4626,8 @@ impl Action {
             | Action::BtwOpen
             | Action::BtwKeys { on: true }
             | Action::FocusEditOpen => true,
+            // The shell's news of it lands whatever has the keys.
+            Action::SpeechCompare(act) => act.users(),
             Action::Split { .. }
             | Action::WebTools { .. }
             | Action::Open { .. }
@@ -5486,6 +5491,7 @@ impl Action {
             | Action::ViewerRecovered { .. }
             | Action::ViewerConflict { .. }
             | Action::ViewerComment { .. }
+            | Action::SpeechCompare(_)
             | Action::ProfileRulesClose => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
             Action::MarkType { .. }
@@ -6300,10 +6306,10 @@ pub enum Effect {
     },
     /// The Curtain's first-use note was shown: write `curtain_noted` in the settings file.
     SaveCurtainNoted,
-    /// Write `app`'s window layout (`window_layouts`); none: forgotten.
-    SaveWindowLayout {
+    /// Write `app`'s window layouts (`window_layouts`); none: forgotten.
+    SaveWindowLayouts {
         app: String,
-        layout: Option<crate::window_layout::Layout>,
+        layouts: Vec<crate::window_layout::Layout>,
     },
     /// A layout of these windows was saved: a surge of light round each, over display `over`.
     Surge {
@@ -6472,6 +6478,8 @@ pub enum Effect {
         profile: String,
         change: crate::profile_rules::Change,
     },
+    /// Compare Speech Engines: record, stop, hear, download or forget.
+    SpeechCompare(crate::speech_compare::Do),
     /// Say `text` in the toast as information: what the user's own step did.
     Told {
         text: String,
@@ -6792,20 +6800,23 @@ pub enum Effect {
         input: String,
         suggest: bool,
     },
-    /// Translate the `words` kept at `pane`'s prompt: `DictateTranslated` with the answer.
+    /// Translate the `words` kept at `pane`'s prompt: `DictateTranslated` with the answer. `by`: who the user
+    /// said yes to, never read again.
     Translate {
         pane: PaneId,
         card: u64,
         words: String,
+        by: crate::agents::OneShot,
     },
     /// A command the user took from the card, into `pane` as a paste: never with a ↵.
     TypeCommand {
         pane: PaneId,
         text: String,
     },
-    /// The user's answer to the card's question, kept in `settings.json` as `dictation.translate`.
+    /// The user's answer to the card's question, a `yes` to that runner or a no, kept in `settings.json` as
+    /// `dictation.translate` and `translate_for`.
     SaveTranslate {
-        on: bool,
+        yes: Option<RunnerId>,
     },
     /// Start the streams of transcript `id`, then `ListenBegan` (or `ListenFailed`).
     ListenOpen {
@@ -7337,6 +7348,7 @@ mod review;
 mod rounds;
 mod sending;
 pub mod slots;
+mod speech_compare;
 pub mod themes;
 pub mod threads;
 pub mod tour;
@@ -7855,6 +7867,9 @@ pub struct Model {
     /// The Agent Permissions… dialog, while open. Never in the state: a profile's name is the user's.
     #[serde(skip)]
     pub profile_rules: Option<crate::profile_rules::Dialog>,
+    /// Compare Speech Engines, while open. Never in the state: it holds what the user said.
+    #[serde(skip)]
+    pub speech_compare: Option<crate::speech_compare::Compare>,
     /// The paired workers (`workers` flag), in pairing order.
     #[serde(skip)]
     pub workers: Vec<crate::workers::Worker>,
@@ -8500,6 +8515,7 @@ impl Default for Model {
             design: None,
             designs: 0,
             profile_rules: None,
+            speech_compare: None,
             workers: Vec::new(),
             pairing: None,
             hosts: Default::default(),
@@ -8777,7 +8793,8 @@ impl Model {
 
     pub fn keyboard_terminal(&self) -> Option<PaneId> {
         // The week's focus editor or Agent Permissions… over it has the keys: ⌘V types into no terminal under it.
-        let over = self.keys || self.focus_edit.is_some() || self.profile_rules.is_some();
+        let over =
+            self.keys || self.focus_edit.is_some() || self.profile_rules.is_some() || self.speech_compare.is_some();
         let id = self.focused.filter(|_| self.mode() == Mode::Normal && !over)?;
         self.pane(id).filter(|p| p.kind == Kind::Terminal).map(|p| p.id)
     }
@@ -8804,7 +8821,7 @@ impl Model {
     fn holds_keyboard(&self) -> bool {
         let boxed = self.compose_keys() || self.picker.is_some() || self.keys || self.annotated().is_some();
         let boxed = boxed || self.palette.is_some() || self.clone.is_some() || self.quick_look.is_some();
-        let boxed = boxed || self.profile_rules.is_some();
+        let boxed = boxed || self.profile_rules.is_some() || self.speech_compare.is_some();
         let boxed = boxed || self.inspector.as_ref().is_some_and(|i| i.filtering);
         let menu = self.row_menu.is_some();
         let bug = self.bug.is_some();
@@ -9445,6 +9462,9 @@ impl Model {
             | Action::ProfileRulesPick { .. }
             | Action::ProfileRulesSave
             | Action::ProfileRulesClose => Some(crate::profile_rules::USERS_ALONE),
+            Action::SpeechCompare(act) if act.users() || origin == Origin::Socket => {
+                Some(crate::speech_compare::USERS_ALONE)
+            }
             Action::CookieImportListed { .. }
             | Action::CookieImportRows { .. }
             | Action::CookieImportWritten { .. }
@@ -9915,6 +9935,9 @@ impl Model {
         if self.profile_rules.is_some() && !named_close && (for_panes || picker || boxes) {
             return Some(crate::profile_rules::OPEN);
         }
+        if self.speech_compare.is_some() && !named_close && (for_panes || picker || boxes) {
+            return Some(crate::speech_compare::OPEN);
+        }
         // The key reference covers the workspace, so pane actions wait behind it, and the
         // picker cannot open under it. Visual mode holds the keyboard on its terminal the same way.
         if self.keys && (for_panes || picker) {
@@ -9930,7 +9953,7 @@ impl Model {
         // The past notices open from the menu bar too: under what covers the window they would take its keys.
         let covered = self.picker.is_some() || self.palette.is_some() || self.clone.is_some() || self.keys;
         let covered = covered || self.quick_look.is_some() || self.profile_rules.is_some();
-        let covered = covered || self.cookie_import.is_some();
+        let covered = covered || self.cookie_import.is_some() || self.speech_compare.is_some();
         if covered && matches!(action, Action::RowMenu { row: crate::row_menu::MenuOf::Notices, .. }) {
             return Some("something else has the keyboard");
         }
@@ -9957,7 +9980,14 @@ impl Model {
         }
         // So does the clone dialog, but from the +'s own menu, which closes as it opens.
         let held = (self.holds_keyboard() && self.row_menu.is_none()) || self.mark_input.is_some();
-        if matches!(action, Action::CloneOpen | Action::HostClone { .. } | Action::ProfileRulesOpen { .. }) && held {
+        if matches!(
+            action,
+            Action::CloneOpen
+                | Action::HostClone { .. }
+                | Action::ProfileRulesOpen { .. }
+                | Action::SpeechCompare(crate::speech_compare::Act::Open { .. })
+        ) && held
+        {
             return Some("something else has the keyboard");
         }
         let boxed = self.picker.is_some() || modal || self.palette.is_some() || self.clone.is_some();
@@ -10333,6 +10363,7 @@ impl Model {
         // After the overlays: one this step closed drops the heads now, not at the next step (seed 527).
         self.heads_listed();
         // Last: a step above may have closed its box or conversation.
+        self.settle_speech_compare(&mut effects);
         self.settle_dictation(&mut effects);
         // A line anyone but the user changed is theirs until it is empty or gone. Dictated words
         // and their editor's are the user's own.
@@ -10944,7 +10975,9 @@ impl Model {
             Action::AgentFold { name, fold } => self.agent_fold(&name, fold),
             Action::AgentOpen { .. } if self.agents_dir.is_none() => {}
             Action::AgentOpen { name, memory } => self.agent_open(&name, memory, effects),
-            Action::DispatcherJob { title, session, folder } => self.dispatcher_job(title, session, folder),
+            Action::DispatcherJob { runner, title, session, folder } => {
+                self.dispatcher_job(runner, title, session, folder)
+            }
             Action::WorktreeEdit { repo } => self.worktree_edit(repo, effects),
             Action::SetHeads { heads, at, calm } => self.set_heads(heads, at, calm),
             Action::CitySmall { panes } => self.city_small = panes,
@@ -10992,6 +11025,7 @@ impl Model {
             | Action::ProfileRulesPick { .. }
             | Action::ProfileRulesSave
             | Action::ProfileRulesClose) => self.profile_rules_act(action, effects),
+            Action::SpeechCompare(act) => self.speech_compare_act(act, effects),
             // A page by its address; a local file (`file:///…`) by its path.
             Action::WebPopOut { pane } => match self.pane(pane).map(|p| &p.kind) {
                 Some(Kind::Web { url, .. }) if let Some(url) = web::web_url(url) => {
@@ -14417,11 +14451,6 @@ impl Model {
     pub fn dispatcher(&self, translate: bool) -> Result<agents::OneShot, String> {
         let (summarize, dictation) = &self.legacy_models;
         agents::dispatcher(&self.saved_agents, if translate { dictation } else { summarize })
-    }
-
-    /// Who answers Ask (`agents::asker`).
-    pub fn ask_dispatcher(&self) -> Result<agents::OneShot, String> {
-        agents::asker(&self.saved_agents, &self.legacy_models.0)
     }
 
     /// What `name` is, for its dropdown row: `runner`, `claude model`, or a saved agent with what
@@ -18427,7 +18456,7 @@ impl Model {
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
             self.side_rail.pin_apps(&started.rail_apps);
             self.side_rail.read_as(started);
-            self.side_rail.layouts = crate::window_layout::read(started.window_layouts.as_ref());
+            self.side_rail.layouts = crate::window_layout::read(started.window_layouts.as_ref(), &Default::default());
             self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
             self.vim = started.editor.vim;
@@ -18485,7 +18514,7 @@ impl Model {
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
         self.side_rail.pin_apps(&settings.rail_apps);
         self.side_rail.read_as(&settings);
-        self.side_rail.layouts = crate::window_layout::read(settings.window_layouts.as_ref());
+        self.side_rail.layouts = crate::window_layout::read(settings.window_layouts.as_ref(), &self.side_rail.layouts);
         self.desktop.grants = desktop::grants_read(settings.desktop_grants.as_ref());
         // The models are read only at start (`agent_models`).
         let (claude, codex) = (self.models_named.claude.clone(), self.models_named.codex.clone());
@@ -19604,6 +19633,7 @@ mod tests {
         Action::ProfileRulesPick { .. },
         Action::ProfileRulesSave,
         Action::ProfileRulesClose,
+        Action::SpeechCompare(_),
         Action::WebPopOut { .. },
         Action::WebNew { .. },
         Action::WebTools { .. },
@@ -20348,6 +20378,7 @@ mod tests {
             Action::ProfileRulesPick { row: crate::profile_rules::Row::Agents, option: 0 },
             Action::ProfileRulesSave,
             Action::ProfileRulesClose,
+            Action::SpeechCompare(crate::speech_compare::Act::Close),
             Action::WebPopOut { pane: 1 },
             Action::WebNew { axis: Axis::Down },
             Action::WebTools { axis: Axis::Down },
@@ -20900,7 +20931,12 @@ mod tests {
             Action::CalendarRetry,
             Action::CopyPath { path: "/code/app".into() },
             Action::AgentEvents { task: Subject::Task(1), events: Vec::new(), at: 0 },
-            Action::DispatcherJob { title: text(), session: text(), folder: text() },
+            Action::DispatcherJob {
+                runner: crate::runner::RunnerId::Codex,
+                title: text(),
+                session: text(),
+                folder: text(),
+            },
             Action::TalkSend,
             Action::TalkSendNow,
             Action::QueueRemove { id: 1 },
@@ -20999,7 +21035,7 @@ mod tests {
             Action::DictateHeard { id: text(), settled: text(), volatile: text() },
             Action::DictateEnded { id: text(), why: crate::dictation::Ended::Silence },
             Action::DictateClosed { id: text() },
-            Action::DictateCard { pane: 1, words: text(), ask: true },
+            Action::DictateCard { pane: 1, words: text(), yes: None },
             Action::DictateCardKey { enter: true },
             Action::DictateCardDrop,
             Action::DictateTranslated { pane: 1, card: 0, answer: Err(text()) },
@@ -22288,6 +22324,9 @@ mod tests {
                     | Action::ProfileRulesPick { .. }
                     | Action::ProfileRulesSave
                     | Action::ProfileRulesClose => Some(crate::profile_rules::USERS_ALONE),
+                    Action::SpeechCompare(act) if act.users() || origin == Origin::Socket => {
+                        Some(crate::speech_compare::USERS_ALONE)
+                    }
                     Action::CookieImportListed { .. }
                     | Action::CookieImportRows { .. }
                     | Action::CookieImportWritten { .. }
@@ -33838,6 +33877,9 @@ mod tests {
                     | Action::ProfileRulesPick { .. }
                     | Action::ProfileRulesSave
                     | Action::ProfileRulesClose => Some(crate::profile_rules::USERS_ALONE),
+                    Action::SpeechCompare(act) if act.users() || origin == Origin::Socket => {
+                        Some(crate::speech_compare::USERS_ALONE)
+                    }
                     Action::CookieImportListed { .. }
                     | Action::CookieImportRows { .. }
                     | Action::CookieImportWritten { .. }
