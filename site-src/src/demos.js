@@ -45,7 +45,7 @@ class Chat {
   // At rest the header says the last call or message, and when; over, how many calls it took.
   last() {
     const all = this.rows.flatMap(r => r.calls ?? [r]), c = all.findLast(r => ['call', 'answer', 'you'].includes(r.kind)), icon = { read: 'files', edit: 'files', search: 'files', shell: 'shell', web: 'network' }[c?.icon] ?? 'you';
-    const n = all.filter(r => r.kind === 'call').length, what = c?.icon === 'ask' ? 'AskUserQuestion' : icon === 'shell' ? short(c.code ?? c.what ?? c.words) : c?.file ? c.words.split('/').pop() : c?.words;
+    const n = all.filter(r => r.kind === 'call').length, what = c?.icon === 'ask' ? 'AskUserQuestion' : icon === 'shell' ? short(c.code ?? c.what ?? c.words) : c?.file ? c.words.split('/').slice(-2).join('/') : c?.words;
     return { icon, text: this.over ? `Done · ${n} call${n === 1 ? '' : 's'}` : [icon[0].toUpperCase() + icon.slice(1), what, 'just now'].filter(Boolean).join(' · ') };
   }
   foot() {
