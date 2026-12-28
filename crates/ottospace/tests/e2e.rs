@@ -25247,6 +25247,70 @@ fn a_pinned_app_on_the_side_rail_fills_the_rails_display() {
     });
 }
 
+/// More pinned apps than the side rail has room for scroll between its buttons; one dragged takes another's
+/// place, in the settings too, and opens nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn many_pinned_apps_scroll_on_the_side_rail_and_a_drag_reorders_them() {
+    let root = support::temp("side-rail-many");
+    std::fs::create_dir_all(root.join("home")).unwrap();
+    let file = root.join("home/settings.json");
+    let names: Vec<String> = (0..30).map(|n| format!("Made Up {n}")).collect();
+    std::fs::write(&file, json!({"rail_apps": names}).to_string()).unwrap();
+    let otto = Otto::launch_with(
+        "side-rail-many",
+        &[
+            ("OTTOSPACE_FEATURES", "side_rail"),
+            ("OTTOSPACE_REDUCE_MOTION", "1"),
+            ("OTTOSPACE_HOME", root.join("home").to_str().unwrap()),
+        ],
+    );
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
+    let right = json!({"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
+    for now in [1000, 1200] {
+        otto.call(json!({"cmd": "side_rail", "at": [3519.0, 500.0], "now": now}));
+    }
+    let middle = |id: &str| {
+        let [x, y, w, h] = otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id)).1;
+        [x + w / 2., y + h / 2.]
+    };
+    let fades = |top: bool, bottom: bool| {
+        otto.wait_for("the apps' edges", |o| {
+            let edges = o.call(json!({"cmd": "state"}))["overflow"]["side-rail-apps"].clone();
+            (edges == json!({"top": top, "bottom": bottom})).then_some(())
+        })
+    };
+    let saved =
+        || serde_json::from_str::<Value>(&std::fs::read_to_string(&file).unwrap()).unwrap()["rail_apps"].clone();
+    fades(false, true);
+    assert!(middle("side-rail:grid")[1] < middle("side-rail:pin")[1], "the buttons stay on the rail");
+    // A client's drag moves nothing; the user's third goes first.
+    let (from, to) = (middle("side-rail:app-2"), middle("side-rail:app-0"));
+    otto.call(json!({"cmd": "drag", "from": from, "to": to}));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(saved(), json!(names));
+    // Nor does its release end the user's: that drops the third first.
+    let mouse = |action: &str, [x, y]: [f64; 2]| json!({"cmd": "mouse", "action": action, "x": x, "y": y});
+    let user = |mut request: Value| {
+        request["as"] = json!("user");
+        otto.call(request)
+    };
+    user(mouse("down", from));
+    user(mouse("move", to));
+    otto.call(mouse("up", to));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(saved(), json!(names));
+    user(mouse("up", to));
+    let mut moved = names.clone();
+    moved[..3].rotate_right(1);
+    otto.wait_for("the third first", |_| (saved() == json!(moved)).then_some(()));
+    let [x, y] = to;
+    otto.call(json!({"cmd": "mouse", "action": "wheel", "x": x, "y": y, "dy": -500, "as": "user"}));
+    fades(true, false);
+    assert!(middle("side-rail:app-29")[1] < middle("side-rail:grid")[1], "the last is above the grid's button");
+}
+
 /// An app's windows arranged on the rail's display are saved from its icon's menu (the settings file too);
 /// a click on the icon puts them back there, and the menu where they were before.
 #[test]

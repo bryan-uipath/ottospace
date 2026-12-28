@@ -231,7 +231,7 @@ pub struct Settings {
     #[serde(default)]
     pub desktop_arrange: Option<bool>,
     /// The apps with an icon on the side rail (`side_rail` flag), top first, by name or bundle id: `["zoom.us", "Slack"]`.
-    /// Four at most. A click opens the app and fills the rail's display with its front window.
+    /// More than fit scroll there. A click opens the app and fills the rail's display with its front window.
     #[serde(default)]
     pub rail_apps: Vec<String>,
     /// Whether the side rail's code view lists a change's files as a tree (default) or, `false`, a list.
