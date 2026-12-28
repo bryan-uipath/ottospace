@@ -168,12 +168,13 @@ and becomes nothing else.
    untouched for 30 days folded; ⌘P finds them. No reminder, ever: an idea may just sit.
 4. **Think with an agent** (⌘↵ on the page): a conversation beside it, told the idea's path. It runs in a
    scratch folder. It changes the page only if asked, under its normal permissions.
-5. **Make it a project** (the page's header, the row's ⋯, ⌘P): one act, nothing asked.
-   - `raw/ideas/<it>.md` becomes `projects/<title>/README.md`, its images with it.
-   - Its conversations and tasks get the project. Their sessions stay where they are.
+5. **Make it a project** (the row's ⋯, **Promote to project…**; later the page's header and ⌘P): one act. **Built**, then
+   the new-task box opens with it picked (asked by the owner), to say how to start; Esc keeps the project.
+   - `raw/ideas/<it>.md` becomes `projects/<title>/README.md`; later its images with it.
+   - Later: its conversations and tasks get the project. Their sessions stay where they are.
    - The project is at the top of Active, unfolded, its + ready for the first task. The page stays open, the
      cursor where it was: you go on writing.
-   - Undo puts all of it back. A name taken gets a number; the title is the first line, still yours to change.
+   - Undo puts all of it back, until it has a task. A name taken gets a number; the title is the first line, still yours to change.
 6. **Or not a project**: Make it an area; Add to a project… (it moves into that folder as one more note); Archive.
 
 - ⌘⇧N stays for a to-do. In its box ⌘I takes the words typed so far to a page: the wrong key costs nothing.
@@ -230,7 +231,7 @@ links:
 
 - **The row**: the icon in the folder's place; `due Fri`, amber in its last week, red once past. By priority, then
   due, under those you placed by hand. No ping: a date is not an interruption.
-- In first: reading and showing all four. Next: setting them from the row's menu, and tasks starting in the first link.
+- In: reading and showing all four, tasks starting in the first link, the row's menu.
 - **Links** are rows of the unfolded project, above its files: a repository opens a terminal there, a file its pane,
   an address a web pane. + and the row's menu add one; a link whose place is gone is dimmed, and says so.
 - Set from the row's menu (Icon…, Priority, Due…, Link…): only that key's lines are written, the rest left byte for

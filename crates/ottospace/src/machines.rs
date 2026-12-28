@@ -2,12 +2,12 @@
 //! machines, remote UIs and trusted networks, drawn from the model. Its controls are the user's.
 
 use gpui::{Context, IntoElement, MouseButton, ParentElement, SharedString, Styled, div, prelude::*, px};
-use ottospace_core::hosts::{Ask, HostId, Login};
+use ottospace_core::hosts::{Ask, HostId, Login, Vars, VarsDo};
 use ottospace_core::load::{cores_text, ram_text};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::status_bar::bytes_text;
 use ottospace_core::workers::{Os, Pairing, Peer, State, Worker};
-use ottospace_core::{Action, progress, theme};
+use ottospace_core::{Action, PaneId, progress, theme};
 use ottospace_worker_core::policy::folds;
 
 use crate::look::rgb;
@@ -731,7 +731,11 @@ impl Workspace {
             };
             acts.push(button("host-sign-in", look, Action::HostSignIn { host: id.clone(), login }, cx));
         }
-        if !acts.is_empty() && free {
+        let vars = hosts.vars.as_ref().filter(|v| free && v.host == *id);
+        if let Some(vars) = vars {
+            rows.extend(self.render_vars(vars, name, at, cx));
+        }
+        if !acts.is_empty() && free && vars.is_none() {
             rows.push(div().flex().flex_wrap().justify_end().gap_1().px_2().pb_1().children(acts).into_any_element());
         }
         let why = hosts.failed.as_ref().filter(|(at, _)| at == id && under.is_none());
@@ -739,6 +743,58 @@ impl Workspace {
         let why = hosts.unclonable.as_ref().filter(|(at, _)| at == id && under.is_none());
         rows.extend(why.map(|(_, why)| failed(why)));
         HostParts { ends, dots, under: rows }
+    }
+
+    /// A machine's desktop in its pane, or why it is not there yet.
+    pub(crate) fn desktop_body(&self, id: PaneId, host: &HostId, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use crate::workers::desktop::Shown;
+        let name = self.model.host_name(host);
+        let words = match self.workers.desks.shown(host) {
+            // Its address is not said, should no page be drawn: its secret is in it.
+            Some(Shown::Up(_)) => {
+                return match self.web.stopped(id) {
+                    Some(stop) => self.page_stop_body(Some(id), None, stop, cx),
+                    None => self.web_body(id, "", cx),
+                };
+            }
+            Some(Shown::Opening(None)) => format!("Opening {name}'s desktop…"),
+            Some(Shown::Opening(Some(why))) => format!("{name}'s desktop: {why}. Trying again…"),
+            None => format!("{name} is not connected: its desktop opens once it is."),
+        };
+        div().p_3().text_sm().text_color(rgb(theme::MUTED)).child(words).into_any_element()
+    }
+
+    /// A machine's variables under its row: each name with Remove, and the ways to add more.
+    fn render_vars(&self, vars: &Vars, name: &str, at: usize, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let act = |does| Action::HostVars { host: vars.host.clone(), does };
+        let mut rows = vec![hint(format!(
+            "Variables: every task started on {name} from now on gets them, and its agent can read them."
+        ))];
+        for (n, var) in vars.names.iter().flatten().enumerate() {
+            let remove = act(VarsDo::Remove(var.clone()));
+            let row = div().flex().items_center().gap_1().px_2().text_xs().child(crate::cut_text(var.clone()).flex_1());
+            let remove =
+                (!vars.busy).then(|| self.machine_act("host-var-remove", n, ghost_label("Remove"), remove, cx));
+            rows.push(row.children(remove).into_any_element());
+        }
+        let said = match (&vars.names, vars.busy) {
+            // The panel hides them by itself.
+            (_, true) if vars.picks => Some("Choose a file (⌘⇧. shows hidden ones, as .env): it is sent at once."),
+            (None, true) => Some("Reading them…"),
+            (_, true) => Some("Changing them…"),
+            (Some(names), false) if names.is_empty() => Some("None yet. Copy NAME=value lines, then paste them here."),
+            _ => None,
+        };
+        rows.extend(said.map(|said| hint(said.to_string())));
+        rows.extend(vars.why.as_ref().map(|why| failed(why)));
+        let mut acts = Vec::new();
+        if !vars.busy {
+            acts.push(self.machine_act("host-var-paste", at, ghost_label("Paste"), act(VarsDo::Paste), cx));
+            acts.push(self.machine_act("host-var-import", at, ghost_label("Import .env…"), act(VarsDo::Import), cx));
+        }
+        acts.push(self.machine_act("host-var-done", at, ghost_label("Done"), Action::HostVarsClose, cx));
+        rows.push(div().flex().flex_wrap().justify_end().gap_1().px_2().pb_1().children(acts).into_any_element());
+        rows
     }
 
     /// A machine row's button: its act alone, never the row's click too.

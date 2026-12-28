@@ -1,4 +1,4 @@
-# Ask dismissed while it waits: Esc on the pill, the ask goes on in a task of its own (a
+# Ask put in the background while it waits: Background on the pill, the ask goes on in a task of its own (a
 # toast says so); its proposal makes that task need you, and ⌘J opens its Dispatcher preamble.
 {"env":{"OTTOSPACE_SAY":"{ROOT}/router.sh"}}
 {"cmd":"split","kind":"empty"}
@@ -7,7 +7,7 @@
 {"cmd":"ask_bar","text":"tell the login fix to hurry"}
 {"sleep_ms":600}
 {"shot":"pill"}
-{"cmd":"key","keys":"escape","as":"user"}
+{"click":{"rect":"ask_rects.later"}}
 {"sleep_ms":400}
 {"shot":"moved"}
 {"sleep_ms":2600}

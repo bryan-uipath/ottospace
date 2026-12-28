@@ -352,7 +352,7 @@ pub fn identity(colour: Option<u8>) -> Token {
 /// The one colour that changes with the mode. It marks the status pill and the focused pane.
 pub fn accent(mode: Mode) -> Token {
     match mode {
-        Mode::Normal => Token::ModeNormal,
+        Mode::Normal | Mode::Code => Token::ModeNormal,
         Mode::App => APP,
         Mode::Pick => PICK,
         Mode::Palette | Mode::Clone => COMMAND,

@@ -4,6 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
+/// The most open pull requests of a repository that are listed.
+pub const MOST_OPEN: usize = 100;
 /// Why a client's click opens no pull request: a link opens in the user's browser.
 pub const USERS_ALONE: &str = "only the user opens a pull request";
 /// The most of gh's answer read, in bytes, and the most pull requests kept of a repository.

@@ -44,6 +44,7 @@ impl Workspace {
             "repos-empty:clone" => self.row_menu_act(Action::CloneOpen, window, cx),
             "projects-empty:project" => self.row_menu_act(Action::ProjectAdd { add: Add::Project }, window, cx),
             "projects-empty:idea" => self.row_menu_act(Action::ProjectAdd { add: Add::Idea }, window, cx),
+            "projects-empty:todo" => self.row_menu_act(Action::ProjectAdd { add: Add::Todo }, window, cx),
             "routines-empty:add" => self.bar_add(Section::Routines, window, cx),
             "applets-empty:add" => self.bar_add(Section::Apps, window, cx),
             "marks-empty:pane" => self.toggle_mark(MarkOf::Pane(None), window, cx),

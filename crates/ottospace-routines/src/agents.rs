@@ -78,6 +78,7 @@ fn saved(name: String, text: &str) -> Saved {
     let effort = effort.filter(|level| ottospace_core::agents::is_effort(level)).or(saved.effort);
     Saved {
         effort,
+        hash: crate::hash(&saved.instructions),
         icon: front.icon.as_ref().and_then(|icon| icon.as_str()).and_then(ottospace_core::agents::icon),
         ..saved
     }
@@ -105,6 +106,16 @@ mod tests {
                 "{builtin}"
             );
         }
+    }
+
+    /// What an armed start keeps of them: other words, another hash; its icon alone, the same.
+    #[test]
+    fn an_agents_hash_is_its_instructions() {
+        let hash = |text: &str| saved("bob".into(), text).hash;
+        let armed = hash("---\nrunner: claude\n---\nBe Bob.");
+        assert_eq!(armed, crate::hash("Be Bob."));
+        assert_eq!(hash("---\nrunner: claude\nicon: 🦊\n---\nBe Bob.\n"), armed);
+        assert_ne!(hash("---\nrunner: claude\n---\nBe Bob. Push to main."), armed);
     }
 
     #[test]

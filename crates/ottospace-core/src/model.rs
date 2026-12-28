@@ -174,6 +174,8 @@ pub enum Mode {
     Talk,
     /// A waiting agent's card in a code city: keys answer it (`city_card`).
     Card,
+    /// The code view in the panes' place (`code_flip`): keys go to its diff, none to a hidden pane.
+    Code,
 }
 
 /// A terminal that runs something quitting would end.
@@ -427,6 +429,9 @@ struct KeptDraft {
     agent: Option<String>,
     /// The diff comments it was opened with (`compose_comments`).
     comments: Vec<(u32, usize)>,
+    brief: Option<new_brief::NewBrief>,
+    /// A brief put aside takes no line of the user's: theirs, back in this place after it.
+    under: Option<Box<KeptDraft>>,
 }
 
 /// What the box's pickers chose (`ComposePick`), kept off the line: the line is only what is asked.
@@ -1696,7 +1701,7 @@ pub enum Action {
         battery: Option<u8>,
     },
     /// The shown conversation's usage limits are due a read (`Model::limits_wanted`), and the
-    /// window is in front (`usage_limits` flag): the shell's alone.
+    /// window is in front: the shell's alone.
     LimitsAsk {
         now: u64,
     },
@@ -1785,6 +1790,17 @@ pub enum Action {
         claude: Option<bool>,
         github: Option<crate::hosts::Gh>,
     },
+    /// Machine `host`'s variables opened, or changed. The user's alone.
+    HostVars {
+        host: crate::hosts::HostId,
+        does: crate::hosts::VarsDo,
+    },
+    HostVarsClose,
+    /// Their names now, or why not; `None`: the user picked no file. The shell's alone.
+    HostVarsSaid {
+        ask: u64,
+        result: Option<Result<Vec<String>, String>>,
+    },
     /// The code GitHub asks for, as the open sign-in's terminal says it; `None`: it says it failed. The
     /// shell's alone.
     HostSignCode {
@@ -1818,7 +1834,8 @@ pub enum Action {
         machine: crate::workers::WorkerId,
     },
     /// The task the dispatcher filed for Ask on the user's word (`Effect::AskFile`'s `route`) was
-    /// just filed (`TaskFromLine`, `line_filed`): it runs on that route's worker. The shell's alone.
+    /// just filed (`TaskFromLine`, `line_filed`): it runs on that route's worker, and starts now
+    /// unless the user said later (`Model::ask_filed`). The shell's alone.
     AskRouted {
         route: u64,
     },
@@ -1838,6 +1855,18 @@ pub enum Action {
         machine: String,
         why: String,
         now: u64,
+    },
+    /// A task's agent suggests a to-do (`todos`): a card in its conversation; nothing is written.
+    TodoSuggest {
+        task: TaskId,
+        words: String,
+        why: String,
+        now: u64,
+    },
+    /// The user's answer to the suggestion of `revision`, the one they were shown: in their note, or not.
+    TodoAnswer {
+        revision: u32,
+        add: bool,
     },
     /// The user's answer to the card of `revision`, the one they were shown: Move, or Stay here.
     MoveAnswer {
@@ -2703,15 +2732,34 @@ pub enum Action {
     ChangesOpen {
         row: usize,
     },
-    /// The Changes section's branch group read from `base` (a ref of `Model::changes_choices`; none:
-    /// the default), as the user's pick in its base menu or a click on its stack strip.
+    /// The change of the checkout at `root` read from `base` (a ref of `Model::base_choices`; none:
+    /// the default), everywhere it shows, as the user's pick in its base menu.
     ChangesBase {
+        root: String,
         base: Option<String>,
     },
-    /// The Changes section's branch group shows the task's pull request `number`
-    /// (`Model::changes_prs`; none: the checkout's own), as the user's click on its chip.
+    /// The change of the checkout at `root` is pull request `number`'s (`Model::stack_prs`; none: the
+    /// checkout's own), everywhere it shows, as the user's click on its chip.
     ChangesPr {
+        root: String,
         number: Option<u32>,
+    },
+    /// Fetch stack: what of the stack at `root` is not on this Mac, fetched. Only the user's.
+    StackFetch {
+        root: String,
+    },
+    /// What of the stack at `root` is here (`Model::stack_asks`): how many commits are `missing`, and the refs of
+    /// ours. The shell's alone.
+    StackSeen {
+        root: String,
+        stack: stack_fetch::Stack,
+        missing: usize,
+        refs: Vec<String>,
+    },
+    /// `Effect::StackFetch` ended; `why` it failed. The shell's alone.
+    StackFetched {
+        root: String,
+        why: Option<stack_fetch::Why>,
     },
     /// The shell's quote of viewer `pane`'s `rows` (`Effect::CommentQuote`): each row as drawn and
     /// the file's lines they are, for the comment being written on them. The shell's alone.
@@ -2762,6 +2810,9 @@ pub enum Action {
     /// ⌘↵ in a viewer, or the tray's Send: the workspace's comments in one message to its agent
     /// (queued while it works), else the new-task box with them. Only the user's.
     DiffCommentsSend,
+    /// ⌘↵ in a comment's field: kept as ↵ does, and if the agent's it alone is sent (`DiffCommentsSend`), the
+    /// others left unsent. Only the user's.
+    DiffCommentNow,
     /// The tray's ×: the workspace's comments discarded, Undo offered a while. Only the user's.
     DiffCommentsDiscard,
     /// The tray's Undo: the discarded comments back. Only the user's.
@@ -3426,8 +3477,21 @@ pub enum Action {
     LayoutUndo,
     /// ⌥Space: the Ask panel opens. Only the user's.
     AskBarOpen,
-    /// Esc or a click outside: it closes. Only the user's.
+    /// Esc, ⌥Esc or its ×: it closes, a wait cancelled. Only the user's.
     AskBarClose,
+    /// Finish in background: the ask waiting goes on in a task of its own. Only the user's.
+    AskBarLater,
+    /// The pointer came over the card or left it: its time stands still. Only the user's.
+    AskBarHover {
+        over: bool,
+    },
+    /// How busy this Mac is, in percent, read as an ask goes to the dispatcher. Only the shell's.
+    HereLoad {
+        cpu: Option<u8>,
+        memory: Option<u8>,
+        /// The settings Ask may change, as the file has them (`ask_here::known`).
+        settings: std::collections::BTreeMap<String, String>,
+    },
     /// ↵ on the user's words: done at once if the local match knows them, else the dispatcher's.
     /// Only the user's.
     AskBarSubmit {
@@ -3477,6 +3541,33 @@ pub enum Action {
         ask: u64,
         redo: bool,
     },
+    /// What ask `ask`'s card offers after its answer (`ask_bar::Offer`), clicked. Only the user's.
+    AskBarOffer {
+        ask: u64,
+        offer: ask_bar::Offer,
+    },
+    /// Setting `key`, which Ask was writing (`Effect::WriteSetting`), could not be. Only the shell's.
+    SettingUnwritten {
+        key: String,
+        why: String,
+    },
+    /// Ask `ask`'s idea was written at `filed` (its real path), or why not (`Effect::AskIdea`). Only
+    /// the shell's.
+    AskIdeaFiled {
+        ask: u64,
+        /// The idea, as it was to be written.
+        text: String,
+        filed: Result<String, String>,
+    },
+    /// Ask `ask`'s `change` was made in the to-do note at `written` (its real path), or why not
+    /// (`Effect::AskTodo`). Only the shell's.
+    AskTodoWritten {
+        ask: u64,
+        change: crate::todo::Change,
+        written: Result<String, String>,
+        /// What takes an added one back.
+        undo: Option<crate::todo::Change>,
+    },
     /// The task the dispatcher filed for ask `ask` (`Effect::AskFile`) was filed as `task`: its run
     /// is kept there, and a conversation on the moved ask goes over to it. Only the shell's.
     AskTaskFiled {
@@ -3494,6 +3585,11 @@ pub enum Action {
         listed: Vec<crate::projects::Project>,
         areas: Vec<crate::projects::Project>,
         ideas: Option<crate::projects::Ideas>,
+    },
+    /// The to-do note (none: it could not be used), and its checkboxes as last read. The shell's alone.
+    SetTodos {
+        note: Option<String>,
+        listed: Vec<crate::todo::Todo>,
     },
     /// The routines folder (`dir`, as an absolute path; none: no section), and its files as last
     /// read (none until a read): those that read, and those that did not. The shell's alone.
@@ -3605,6 +3701,14 @@ pub enum Action {
     /// Unfold a project, area or resource of the Projects section (its files, its open tasks), or a folder in one; or fold it.
     ProjectUnfold {
         path: String,
+    },
+    /// The box of the to-do at this line of its note: ticked there, or unticked. Only the user's.
+    TodoTick {
+        line: usize,
+    },
+    /// Fold a heading of the to-do note in the Projects section, or unfold it. Only the user's.
+    TodoFold {
+        head: String,
     },
     /// Show `page` in a pane beside the focused one, or focus the one showing it. Only the user's (the
     /// shell's answer to their ▤, while Chromium runs).
@@ -3734,7 +3838,16 @@ pub enum Action {
         from: String,
         to: String,
     },
-    /// Undo on "Archived", while it is offered: back where it was. Only the user's.
+    /// The shell moved the idea `from` to `to`, `text` in it: `project`'s note now, or (none) Undo's, an idea
+    /// again. Both by real path, `stamp` the file's there.
+    IdeaMoved {
+        from: String,
+        to: String,
+        project: Option<crate::projects::Project>,
+        text: String,
+        stamp: crate::caret::Stamp,
+    },
+    /// Undo on "Archived" or "Made a project", while it is offered: back where it was. Only the user's.
     NoteUndo,
     /// Every idea with words not saved yet is saved now: ottospace is about to quit. The shell's alone.
     IdeasSave,
@@ -3899,10 +4012,11 @@ pub enum Action {
         at: u64,
     },
     /// ⌘⌘, say anything: Ask opens and listens hands-free; again, it stops and its words
-    /// are asked. `id` and `at` are the shell's. Only the user's.
+    /// are asked. `id` and `at` are the shell's. Only the user's. `unseen`: its card is not drawn yet.
     SayToggle {
         id: String,
         at: u64,
+        unseen: bool,
     },
     /// Esc, or another key while Right Option is down: stops, keeping nothing.
     DictateCancel,
@@ -4011,7 +4125,7 @@ pub enum Action {
         pane: PaneId,
         at: u64,
     },
-    /// The shell's (`ghost_cursor`): `task`'s act number `act` on `pane` was sent at `at`, aimed at
+    /// The shell's: `task`'s act number `act` on `pane` was sent at `at`, aimed at
     /// `target` in the pane's points (none: nothing to aim at). It replaces an older one
     /// (`crate::act`). `right`: a click of the right button. `typed`: the text it typed or set. `status`: what its agent says it is doing;
     /// empty: no more, none: as it last said.
@@ -4500,6 +4614,7 @@ impl Action {
             | Action::ProfileRulesPick { .. }
             | Action::ProfileRulesSave
             | Action::ProfileRulesClose
+            | Action::DiffCommentNow
             | Action::DiffCommentsSend => true,
             | Action::TaskTalk { .. }
             | Action::TaskCard { .. }
@@ -4682,6 +4797,8 @@ impl Action {
             | Action::SkillGroupFold { .. }
             | Action::ProjectGroupFold { .. }
             | Action::ProjectUnfold { .. }
+            | Action::TodoTick { .. }
+            | Action::TodoFold { .. }
             | Action::RoutineRuns { .. }
             | Action::RoutineView { .. }
             | Action::RoutineDiff { .. }
@@ -4818,12 +4935,15 @@ impl Action {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostVars { .. }
+            | Action::HostVarsClose
             | Action::HostSignHelp { .. }
             | Action::HostDo { .. }
             | Action::HostDone { .. }
             | Action::HostSigned { .. }
             | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
+            | Action::HostVarsSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
@@ -4883,6 +5003,9 @@ impl Action {
             | Action::AppOpen { .. }
             | Action::LayoutUndo
             | Action::AskBarClose
+            | Action::AskBarLater
+            | Action::AskBarHover { .. }
+            | Action::HereLoad { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
@@ -4892,9 +5015,14 @@ impl Action {
             | Action::RunFold { .. }
             | Action::AskBarRead { .. }
             | Action::AskUndo { .. }
+            | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
+            | Action::AskTodoWritten { .. }
+            | Action::AskIdeaFiled { .. }
+            | Action::SettingUnwritten { .. }
             | Action::SetProjects { .. }
             | Action::SetNotesFiles { .. }
+            | Action::SetTodos { .. }
             | Action::SetRoutines { .. }
             | Action::SetRoutineNotes { .. }
             | Action::SetApplets { .. }
@@ -5017,6 +5145,7 @@ impl Action {
             | Action::ProjectOpen { .. }
             | Action::IdeaOpen { .. } | Action::ProjectLink { .. }
             | Action::NoteArchived { .. }
+            | Action::IdeaMoved { .. }
             | Action::NoteUndo
             | Action::ProjectMade { .. }
             | Action::IdeasSave
@@ -5069,6 +5198,9 @@ impl Action {
             | Action::ChangesOpen { .. }
             | Action::ChangesBase { .. }
             | Action::ChangesPr { .. }
+            | Action::StackFetch { .. }
+            | Action::StackSeen { .. }
+            | Action::StackFetched { .. }
             | Action::DiffCommentQuote { .. }
             | Action::DiffCommentsAnchored { .. }
             | Action::SetPrThreads { .. }
@@ -5101,6 +5233,8 @@ impl Action {
             | Action::SettingPropose { .. }
             | Action::SettingAccept { .. }
             | Action::SettingDecline { .. }
+            | Action::TodoSuggest { .. }
+            | Action::TodoAnswer { .. }
             | Action::MovePropose { .. }
             | Action::MoveAnswer { .. }
             | Action::SessionSendDraft { .. }
@@ -5178,10 +5312,10 @@ impl Action {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SideRail(_) => Some(Feature::SideRail),
-            Action::PaletteThemes => Some(Feature::Themes),
             // Not a wait's end: one taken before the flag went off still has its way out.
             Action::ProgramEdit { wait: program_edit::Step::Ask { .. } } => Some(Feature::TerminalEditor),
             Action::ProgramEdit { .. } => None,
+            Action::PageOpen { page: web::Page::Desktop { .. } } => Some(Feature::Workers),
             Action::PageOpen { page: web::Page::App { .. } }
             | Action::Design { .. }
             | Action::AppletNew
@@ -5189,8 +5323,7 @@ impl Action {
             | Action::AppletDiscuss { .. }
             | Action::AppletMade { .. } => Some(Feature::Apps),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
-            Action::CityLayers { .. } => None,
-            Action::LimitsAsk { .. } => Some(Feature::UsageLimits),
+            Action::CityLayers { .. } | Action::LimitsAsk { .. } => None,
             // A command begun ends, the flag on or off.
             Action::HostDone { .. } => None,
             Action::WorkerPaired { .. }
@@ -5208,25 +5341,25 @@ impl Action {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostVars { .. }
+            | Action::HostVarsClose
             | Action::HostSignHelp { .. }
             | Action::HostDo { .. }
             | Action::HostSigned { .. }
             | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
+            | Action::HostVarsSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
             | Action::TaskSuggest { .. }
-            | Action::AskRouted { .. }
             | Action::RunHere { .. }
             | Action::TaskMove { .. }
             | Action::WorkSent { .. }
             | Action::TaskBack { .. }
             | Action::WorkBack { .. } => Some(Feature::Workers),
-            Action::ActStarted { .. } | Action::ActEnded { .. } | Action::ActKept { .. } => Some(Feature::GhostCursor),
             Action::ReviewSubmit | Action::ReviewDiscard => Some(Feature::PrPost),
-            Action::SessionSendDraft { .. } | Action::SessionSendDecide { .. } => Some(Feature::SessionSend),
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
@@ -5239,10 +5372,10 @@ impl Action {
             Action::BtwOpen
             | Action::BtwKeys { .. }
             | Action::BtwAsk
-            | Action::BtwAnswered { .. }
-            | Action::BtwFailed { .. }
             | Action::BtwUse { .. }
             | Action::BtwClose => Some(Feature::SideQuestions),
+            // An answer may be a brief's (`new_brief`), the flag off.
+            Action::BtwAnswered { .. } | Action::BtwFailed { .. } => None,
             // Every pane's window going, a slot's or not: of no flag. Nor a new window's offer.
             Action::AgentDraft { .. }
             | Action::CurtainDraw { .. }
@@ -5264,6 +5397,8 @@ impl Action {
             | Action::QuickOpen { .. }
             | Action::QuickPill { .. }
             | Action::TalkWide
+            | Action::SessionSendDraft { .. }
+            | Action::SessionSendDecide { .. }
             | Action::EvidenceAdd { .. }
             | Action::EvidenceOpen { .. }
             | Action::RestoreEvidence { .. }
@@ -5282,6 +5417,7 @@ impl Action {
             | Action::PrThreadsPlaced { .. }
             | Action::ReviewPosted { .. }
             | Action::ThreadResolved { .. }
+            | Action::DiffCommentNow
             | Action::DiffCommentsSend
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
@@ -5301,6 +5437,9 @@ impl Action {
             | Action::LayoutUndo
             | Action::AskBarOpen
             | Action::AskBarClose
+            | Action::AskBarLater
+            | Action::AskBarHover { .. }
+            | Action::HereLoad { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
@@ -5310,7 +5449,13 @@ impl Action {
             | Action::RunFold { .. }
             | Action::AskBarRead { .. }
             | Action::AskUndo { .. }
+            | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
+            | Action::AskTodoWritten { .. }
+            | Action::AskIdeaFiled { .. }
+            | Action::SettingUnwritten { .. }
+            // Ask's task starts by it, with a worker or without.
+            | Action::AskRouted { .. }
             | Action::SayToggle { .. }
             // Behind settings now (`summarize`), not a flag.
             | Action::TaskNamed { .. }
@@ -5361,12 +5506,18 @@ impl Action {
             | Action::SkillGroupFold { .. }
             | Action::ProjectGroupFold { .. }
             | Action::ProjectUnfold { .. }
+            | Action::TodoTick { .. }
+            | Action::TodoFold { .. }
             | Action::ChangesBase { .. }
             | Action::ChangesPr { .. }
+            | Action::StackFetch { .. }
+            | Action::StackSeen { .. }
+            | Action::StackFetched { .. }
             | Action::ProjectOpen { .. }
             | Action::IdeaOpen { .. } | Action::ProjectLink { .. }
             | Action::ProjectAdd { .. }
             | Action::NoteArchived { .. }
+            | Action::IdeaMoved { .. }
             | Action::NoteUndo
             | Action::ProjectMade { .. }
             | Action::IdeasSave
@@ -5393,6 +5544,8 @@ impl Action {
             | Action::SettingPropose { .. }
             | Action::SettingAccept { .. }
             | Action::SettingDecline { .. }
+            | Action::TodoSuggest { .. }
+            | Action::TodoAnswer { .. }
             | Action::MovePropose { .. }
             | Action::MoveAnswer { .. }
             | Action::SessionUnhide { .. }
@@ -5458,6 +5611,9 @@ impl Action {
             | Action::AgentMenuMove { .. }
             | Action::AgentMenuChoose { .. }
             | Action::AgentMenuClose
+            | Action::ActStarted { .. }
+            | Action::ActEnded { .. }
+            | Action::ActKept { .. }
             | Action::AppUsed { .. }
             | Action::AppPictured { .. }
             | Action::PageUsed { .. }
@@ -5534,6 +5690,7 @@ impl Action {
             | Action::PaletteTasks
             | Action::PaletteGoTo
             | Action::PaletteFeatures
+            | Action::PaletteThemes
             | Action::PaletteMove { .. }
             | Action::GoToDrill
             | Action::GoToSplit
@@ -5775,6 +5932,7 @@ impl Action {
             | Action::TalkStart
             | Action::SetProjects { .. }
             | Action::SetNotesFiles { .. }
+            | Action::SetTodos { .. }
             | Action::SetRoutines { .. }
             | Action::SetApplets { .. }
             | Action::SetSkills { .. }
@@ -6018,6 +6176,12 @@ pub enum Effect {
         provider: String,
         by: Box<crate::settings::Provider>,
     },
+    /// `host`'s variables read or changed over SSH; `HostVarsSaid` answers `ask`.
+    HostVars {
+        host: crate::hosts::HostId,
+        ask: u64,
+        does: crate::hosts::VarsDo,
+    },
     /// `host`'s worker told what agents there may do (`Ask::Access`); `HostDone` says how it went.
     HostAccess {
         host: crate::hosts::HostId,
@@ -6129,10 +6293,11 @@ pub enum Effect {
     },
     /// Bring ottospace back to the front: keys under the Curtain reach no hidden app.
     CurtainFront,
-    /// The system's yes lifted the Curtain drawn at `since`: its eyes wink and it fades over the
-    /// workspace, which already takes input (`curtain::face::lift`).
+    /// The system's yes lifted this Curtain: its eyes wink, or the city it showed (its folder) stays,
+    /// and it fades over the workspace, which already takes input (`curtain::face::lift`).
     CurtainLift {
-        since: u64,
+        curtain: crate::curtain::Curtain,
+        city: Option<String>,
     },
     /// The Curtain's first-use note was shown: write `curtain_noted` in the settings file.
     SaveCurtainNoted,
@@ -6145,14 +6310,6 @@ pub enum Effect {
     Surge {
         over: crate::ax::Frame,
         windows: Vec<crate::ax::Frame>,
-    },
-    /// The rail's diff at row `row`, as shown, from the top.
-    RailScroll {
-        row: u32,
-    },
-    /// The rail's diff moves by this many rows: some above folded or opened.
-    RailShift {
-        by: i64,
     },
     /// Write how the rail's code backdrop shows a change (`rail_tree`, `rail_city`).
     SaveRailReading {
@@ -6237,7 +6394,11 @@ pub enum Effect {
         theme: themes::Choice,
         light: bool,
     },
-    /// The user took an agent's proposal: `key` set to `value` (JSON text) in `settings.json`.
+    /// Ask runs a command, as its menu item does.
+    RunCommand {
+        command: crate::commands::Command,
+    },
+    /// The user took an agent's proposal, or asked Ask for it: `key` set to `value` (JSON text) in `settings.json`.
     WriteSetting {
         key: String,
         value: String,
@@ -6324,6 +6485,13 @@ pub enum Effect {
     /// Viewer `pane`'s file was read again: find its comments' quotes in it, `Action::DiffCommentsAnchored`.
     CommentsAnchor {
         pane: PaneId,
+    },
+    /// Fetch `stack` in the checkout at `root` into refs of ours, and drop ours of commits not in `keep` (none: drop none):
+    /// `Action::StackFetched`.
+    StackFetch {
+        root: String,
+        stack: stack_fetch::Stack,
+        keep: Option<Vec<String>>,
     },
     /// Post `submission` to GitHub as one review under the user's account: `Action::ReviewPosted`.
     /// `left`: ours GitHub may hold from before, settled first.
@@ -6447,6 +6615,12 @@ pub enum Effect {
     IdeaNew,
     /// The user's choice of another notes folder: the system's picker, then `notes_dir`.
     PickNotesFolder,
+    /// The user's Add on an agent's suggestion: `change` made in today's to-do note, then `TodoAnswer` takes card
+    /// `revision` away.
+    TodoSuggested {
+        revision: u32,
+        change: crate::todo::Change,
+    },
     /// The user named a project (an `area`): make its folder `name` and its note, then `ProjectMade`.
     ProjectMake {
         area: bool,
@@ -6456,6 +6630,27 @@ pub enum Effect {
     /// Move this file or folder of the notes into their archive, then `NoteArchived`.
     NoteArchive {
         path: String,
+    },
+    /// `set` in the front matter of the project's note `note`, made if it is not there; the rest as it was.
+    NoteSet {
+        note: String,
+        set: crate::note_front::Set,
+    },
+    /// `change` in the to-do note `note`, made if it is not there; the rest as it was.
+    TodoWrite {
+        note: String,
+        change: crate::todo::Change,
+    },
+    /// Move the idea at `path` to be the note of a new project, its folder `name`: then `IdeaMoved`, and
+    /// the new-task box with it picked.
+    IdeaPromote {
+        path: String,
+        name: String,
+    },
+    /// Undo: the project's `note` back to the `idea` it was, its folder gone if empty. Then `IdeaMoved`.
+    IdeaBack {
+        note: String,
+        idea: String,
     },
     /// Undo: move what was archived back, `from` the archive `to` where it was, never over one there now.
     NoteBack {
@@ -6713,8 +6908,21 @@ pub enum Effect {
         line: String,
         /// The ask it answers, told the new task's id (`AskTaskFiled`).
         ask: u64,
-        /// The worker the user sent it to, once filed (`AskRouted`).
-        route: Option<u64>,
+        /// What becomes of it once filed (`AskRouted`, `ask_bar::Route`).
+        route: u64,
+    },
+    /// Ask `ask`'s idea, in the user's own words: written as a new file in the notes' ideas, then
+    /// `AskIdeaFiled`.
+    AskIdea {
+        ask: u64,
+        text: String,
+    },
+    /// Ask `ask`'s to-do, added to the to-do note (`note` none: today's), or taken back out of `note`; then
+    /// `AskTodoWritten`.
+    AskTodo {
+        ask: u64,
+        note: Option<String>,
+        change: crate::todo::Change,
     },
     /// The terminal's visual-mode cursor turns on or off.
     Visual {
@@ -7033,10 +7241,12 @@ pub enum TabAt {
 pub mod zones;
 
 pub mod ask_bar;
+pub mod ask_here;
 pub mod call_box;
 pub mod crumbs;
 mod cursors;
 pub mod desktop;
+mod diff_caret;
 pub mod displays;
 pub mod drafts;
 mod evidence;
@@ -7059,6 +7269,8 @@ pub mod shelve;
 pub mod side_rail;
 mod space_history;
 pub mod spaces;
+pub mod stack;
+pub mod stack_fetch;
 pub mod stacks;
 pub mod start_picks;
 mod tab_name;
@@ -7083,6 +7295,7 @@ pub mod chat;
 pub mod city;
 pub mod city_card;
 mod clone;
+pub mod code_flip;
 pub mod comment;
 mod cookie_import;
 pub mod design;
@@ -7102,6 +7315,7 @@ mod memory;
 pub mod mention;
 mod names;
 pub mod needs;
+pub(crate) mod new_brief;
 pub mod offers;
 pub mod overlay;
 pub mod personas;
@@ -7341,6 +7555,9 @@ pub struct Model {
     /// When the box opened (`now`): picks its new worktree's word pair, steady while typing.
     #[serde(skip)]
     pub(crate) compose_seed: u64,
+    /// The box holds a task's brief (Brief…), or waits for it.
+    #[serde(skip)]
+    pub(crate) compose_brief: Option<new_brief::NewBrief>,
     /// The tags' sheet shows under the box ("?", ⌘/).
     #[serde(skip)]
     compose_sheet: bool,
@@ -7470,6 +7687,9 @@ pub struct Model {
     /// Moves agents propose, one a task, for the user to answer.
     #[serde(skip)]
     pub(crate) move_asks: sending::MoveAsks,
+    /// To-dos agents suggest, one a task, for the user to answer.
+    #[serde(skip)]
+    pub(crate) todo_asks: crate::todo::Suggestions,
     /// `summarize.hosts` as the settings say now: a link off them is no link (`brief_link`).
     #[serde(skip)]
     brief_hosts: Vec<String>,
@@ -7646,10 +7866,19 @@ pub struct Model {
     /// The workers whose rows show their tasks: the user's clicks.
     #[serde(skip)]
     pub machines_open: Vec<crate::workers::WorkerId>,
-    /// The workers the dispatcher's tasks filed for Ask go to, by route, until filed
-    /// (`Effect::AskFile`, `AskRouted`): the user sent each.
+    /// The dispatcher's tasks on their way to be filed for Ask (`Effect::AskFile`, `AskRouted`): the
+    /// user sent each.
     #[serde(skip)]
-    pub(crate) ask_routes: Vec<(u64, crate::workers::WorkerId)>,
+    pub(crate) ask_routes: Vec<ask_bar::Route>,
+    /// This Mac's CPU and memory, in percent, at the last ask (`HereLoad`); none: not read.
+    #[serde(skip)]
+    pub(crate) here_load: (Option<u8>, Option<u8>),
+    /// The settings Ask may change, as the file had them at the last ask.
+    #[serde(skip)]
+    pub(crate) here_settings: std::collections::BTreeMap<String, String>,
+    /// Those Ask is writing, until the file is read back.
+    #[serde(skip)]
+    pub(crate) here_saving: Vec<ask_here::Saving>,
     #[serde(skip)]
     pub(crate) next_route: u64,
     /// The task the last `TaskFromLine` filed, if it filed one: what a suggestion or route made
@@ -7663,7 +7892,7 @@ pub struct Model {
     /// starts here once it has.
     #[serde(skip)]
     pub runs_here: Vec<TaskId>,
-    /// Each pane's last act, replayed by the ghost cursor (`ghost_cursor`).
+    /// Each pane's last act, replayed by the ghost cursor.
     #[serde(skip)]
     pub acts: std::collections::BTreeMap<PaneId, crate::act::Act>,
     /// Each open pane's tasks whose cursor has been there: it says hello once.
@@ -7883,6 +8112,9 @@ pub struct Model {
     /// The Curtain's first-use note was shown once (`curtain_noted` in the settings).
     #[serde(skip)]
     pub curtain_noted: bool,
+    /// The repository whose city the Curtain shows, by its folder (`curtain_pick`). Not in the state: a path.
+    #[serde(skip)]
+    pub(crate) curtain_city: Option<String>,
     /// The Apps section's list. Not in the state: names are the user's (`apps_bar`).
     #[serde(skip)]
     pub applets: crate::applets::Apps,
@@ -7895,6 +8127,14 @@ pub struct Model {
     /// The Changes section's local files and ticks. Not in the state: paths are the user's (`changes_bar`).
     #[serde(skip)]
     pub changes_bar: crate::changes::Changes,
+    /// What the user picked to see of each checkout's change, by its path. Not in the state, as its paths.
+    #[serde(skip)]
+    pub(crate) picks: std::collections::BTreeMap<String, crate::changes::Pick>,
+    /// What of each checkout's stack is on this Mac, and the checkouts it is being fetched for. Not in the state, as its paths.
+    #[serde(skip)]
+    pub(crate) stacks_held: std::collections::BTreeMap<String, stack_fetch::Held>,
+    #[serde(skip)]
+    pub(crate) stacks_fetching: std::collections::BTreeSet<String>,
     /// The changed files the user ticked, in review lists and the Changes section.
     #[serde(skip)]
     pub done: std::collections::BTreeSet<crate::changes::Done>,
@@ -7921,7 +8161,7 @@ pub struct Model {
     /// state: its words are an agent's (its task's `asks` says one waits).
     #[serde(skip)]
     pub setting_asks: crate::setting_ask::SettingAsks,
-    /// The theme in use (`themes` flag, the `theme` setting).
+    /// The theme in use (the `theme` setting).
     #[serde(skip)]
     themes: themes::Themes,
     /// The features that are on (`SetFeatures`). In the state, their names.
@@ -8153,6 +8393,7 @@ impl Default for Model {
             compose_theirs: false,
             compose_worktree: true,
             compose_seed: 0,
+            compose_brief: None,
             compose_sheet: false,
             compose_routine: false,
             compose_agent: None,
@@ -8197,6 +8438,7 @@ impl Default for Model {
             sending: Vec::new(),
             returning: Vec::new(),
             move_asks: Default::default(),
+            todo_asks: Default::default(),
             brief_hosts: Vec::new(),
             briefing: Default::default(),
             legacy_models: legacy_models(&crate::settings::Settings::default()),
@@ -8262,6 +8504,9 @@ impl Default for Model {
             hosts: Default::default(),
             machines_open: Vec::new(),
             ask_routes: Vec::new(),
+            here_load: (None, None),
+            here_settings: Default::default(),
+            here_saving: Vec::new(),
             next_route: 0,
             line_filed: None,
             workers_reach: Default::default(),
@@ -8354,10 +8599,14 @@ impl Default for Model {
             limits_seen: None,
             curtain: None,
             curtain_noted: false,
+            curtain_city: None,
             applets: Default::default(),
             skills: crate::skills::Skills::default(),
             history: crate::history::History::default(),
             changes_bar: crate::changes::Changes::default(),
+            picks: Default::default(),
+            stacks_held: Default::default(),
+            stacks_fetching: Default::default(),
             done: Default::default(),
             evidence: crate::evidence::Evidence::default(),
             recordings: Default::default(),
@@ -8466,7 +8715,7 @@ pub(crate) fn short_title(title: &str) -> String {
 
 impl Model {
     pub fn pane(&self, id: PaneId) -> Option<&Pane> {
-        self.panes.iter().find(|p| p.id == id)
+        self.panes.iter().chain(&self.side_rail.reading.pane).find(|p| p.id == id)
     }
 
     /// What the right drawer shows, and whether it has the keyboard.
@@ -8509,6 +8758,8 @@ impl Model {
             Mode::Visual
         } else if self.list.is_some() || self.rail_focus.is_some() {
             Mode::List
+        } else if self.code_here() {
+            Mode::Code
         } else {
             Mode::Normal
         }
@@ -8864,9 +9115,12 @@ impl Model {
             // in the state, which never gives one.
             Action::ProjectOpen { .. }
             | Action::ProjectUnfold { .. }
+            | Action::TodoTick { .. }
+            | Action::TodoFold { .. }
             | Action::IdeaOpen { .. } | Action::ProjectLink { .. }
             | Action::ProjectAdd { .. }
             | Action::NoteArchived { .. }
+            | Action::IdeaMoved { .. }
             | Action::NoteUndo
             | Action::ProjectMade { .. } => Some(crate::projects::USERS_ALONE),
             Action::FieldEdit { .. }
@@ -8881,11 +9135,12 @@ impl Model {
             | Action::ToggleSection { .. }
             | Action::CloseSidebar
             | Action::ListSection { .. }
-                if matches!(self.mark_input, Some(MarkInput::Project { .. })) =>
+                if matches!(self.mark_input, Some(MarkInput::Project { .. } | MarkInput::Todo { .. })) =>
             {
                 Some(crate::projects::USERS_ALONE)
             }
             Action::PageOpen { page: web::Page::App { .. } } => Some(crate::applets::USERS_ALONE),
+            Action::PageOpen { page: web::Page::Desktop { .. } } => Some(crate::hosts::USERS_DESKTOP),
             // A run starts an agent: the user's alone, as is arming one to fire by itself. ↵ on a row opens its run.
             Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
@@ -9070,7 +9325,9 @@ impl Model {
             }
             // A notes row's menu moves the user's files.
             Action::RowMenu {
-                row: crate::row_menu::MenuOf::Row(ListRow::ProjectEntry(_) | ListRow::ProjectFile(_)),
+                row:
+                    crate::row_menu::MenuOf::Row(ListRow::ProjectEntry(_) | ListRow::ProjectFile(_))
+                    | crate::row_menu::MenuOf::ProjectPriority(_),
                 ..
             } => Some(crate::projects::USERS_ALONE),
             Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
@@ -9078,6 +9335,7 @@ impl Model {
                     matches!(
                         menu.row,
                         crate::row_menu::MenuOf::Row(ListRow::ProjectEntry(_) | ListRow::ProjectFile(_))
+                            | crate::row_menu::MenuOf::ProjectPriority(_)
                     )
                 }) =>
             {
@@ -9240,7 +9498,12 @@ impl Model {
                 Some(pr_post::SHELLS_ALONE)
             }
             Action::ReviewSubmit | Action::ReviewDiscard if origin != Origin::User => Some(pr_post::USERS_ALONE),
-            Action::DiffCommentsSend
+            Action::StackFetch { .. } if origin != Origin::User => Some(stack_fetch::USERS_ALONE),
+            Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
+                Some(stack_fetch::SHELLS_ALONE)
+            }
+            Action::DiffCommentNow
+            | Action::DiffCommentsSend
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
             | Action::Thread { .. }
@@ -9317,6 +9580,7 @@ impl Model {
             | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
             Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
             Action::MoveAnswer { .. } => Some(crate::workers::USERS_ALONE),
+            Action::TodoAnswer { .. } => Some(crate::todo::USERS_ALONE),
             Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
             Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                 Some(focus::SHELLS_ALONE)
@@ -9325,6 +9589,8 @@ impl Model {
             _ if action.zooms() => Some(zoom::USERS_ALONE),
             action if self.zoom.is_some() && action.takes_keyboard() => Some(zoom::ZOOMED_OUT),
             action if self.zen.is_some() && zen::intrudes(action) => Some(zen::IN_ZEN),
+            // Nor is the pane the user cannot see closed by a client's "the focused one".
+            Action::Enter { .. } | Action::Close { pane: None } if self.code_here() => Some(code_flip::IN_CODE),
             // Done, Snooze and Done's Undo are the user's.
             Action::TaskDone { .. }
             | Action::TaskDoneAsked { .. }
@@ -9832,7 +10098,7 @@ impl Model {
             return Vec::new();
         }
         let sent = self.done_new_task(self.close_tab_asked(self.space_click(self.app_wheel(sent))));
-        let sent = self.agent_open_route(sent);
+        let sent = self.code_close(self.agent_open_route(sent));
         if let Some(go) = self.quit_go(&sent) {
             return go.into_iter().flat_map(|action| self.update(action.sent_by(Origin::User))).collect();
         }
@@ -9848,6 +10114,7 @@ impl Model {
         let (origin, line) = (sent.origin, self.compose_line().cloned());
         let overlays = self.overlay_before(&sent);
         let zen = self.zen_before();
+        let code = self.code_before();
         let states: Vec<(TaskId, State)> = self.tasks.all().map(|task| (task.id, task.state)).collect();
         let fronts_were: Vec<TaskId> = self.spaces.iter().filter_map(|space| self.front(&space.of)).collect();
         let task_spaces_held = self.task_spaces_held(origin);
@@ -9860,7 +10127,7 @@ impl Model {
             new_tab: matches!(sent.action, Action::NewTab | Action::NewEmptyTab),
             on_show: *self.space() == Owner::Home,
             tabs: self.tabs.iter().map(|tab| tab.id).collect(),
-            typing: origin != Origin::User && (self.chat_keys() || self.composing()),
+            typing: origin != Origin::User && (self.chat_keys() || self.composing() || self.code_here()),
         };
         // A count of keys is no input: it ends no mode and changes nothing on show.
         if let Some(uses) = self.key_use_step(&sent) {
@@ -9884,10 +10151,12 @@ impl Model {
             }
             match kind {
                 crate::notice::Kind::Editor => self.editor_note = None,
+                crate::notice::Kind::Unstarted => self.unstarted_dismiss(text),
                 crate::notice::Kind::Undo => {
                     self.workbooks.dismiss(text);
                     self.done_dismiss(text);
-                    self.archived = self.archived.take().filter(|_| text != "Archived");
+                    let offered = self.archived_notice().map(|card| card.text);
+                    self.archived = self.archived.take().filter(|_| offered.as_ref() != Some(text));
                 }
                 _ => {}
             }
@@ -9963,6 +10232,9 @@ impl Model {
         // It may have closed a conversation pane the user moved (seed 149): an emptied task's space too.
         let tabs = self.tabs.len();
         self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
+        if ticked {
+            self.close_spent_spaces(&mut effects);
+        }
         if self.tabs.len() != tabs {
             self.settle_spaces(origin, &home);
         }
@@ -9979,6 +10251,7 @@ impl Model {
         self.settle_row_menu();
         self.settle_tab_name();
         self.settle_task_name();
+        self.settle_brief();
         self.settle_branches(&mut effects);
         self.settle_project_name();
         // The name's typing ended another way (a click elsewhere): the keyboard is not given back.
@@ -9993,22 +10266,29 @@ impl Model {
         self.settle_pr_replies();
         self.settle_diff_comments(&mut effects);
         self.settle_tours(&mut effects);
+        self.settle_landing(origin == Origin::User, &mut effects);
         self.settle_threads();
         self.settle_reorder();
         self.settle_bug(&mut effects);
         self.settle_goto();
         self.settle_theme(&mut effects);
         self.settle_overlays(overlays, &mut effects);
+        let zenned = zen.is_some();
         self.settle_zen(zen, origin, &mut effects);
+        // Zen took its tab back from another's focus: the place on show is seen now, not at the next step (seed 257).
+        if zenned {
+            self.settle_place_box(origin, placed, &mut effects);
+        }
+        self.settle_code(code, origin);
         // After the overlays: closing one gives the chat back the keyboard, which hides the transcript (seed 1559).
         self.settle_listen();
         self.settle_program_edits(origin, &mut effects);
         // After the overlays: an opened sidebar's list takes the keyboard, a viewer's count goes.
         self.settle_viewers(&mut effects);
         self.settle_folds(&mut effects);
-        self.settle_rail();
+        self.settle_rail(&mut effects);
         self.settle_explorers(&mut effects);
-        self.settle_reviews();
+        self.settle_reviews(&mut effects);
         // After the lists: one closed this step ended its tour.
         self.settle_city_stop(&mut effects);
         self.settle_briefs();
@@ -10055,7 +10335,9 @@ impl Model {
         self.settle_dictation(&mut effects);
         // A line anyone but the user changed is theirs until it is empty or gone. Dictated words
         // and their editor's are the user's own.
-        let changed = origin != Origin::User && !dictated && self.compose_line() != line.as_ref();
+        // Nor a brief the user asked for.
+        let asked = self.compose_brief.is_some() && origin == Origin::System;
+        let changed = origin != Origin::User && !dictated && !asked && self.compose_line() != line.as_ref();
         self.compose_theirs = (self.compose_theirs || changed) && self.compose_line().is_some_and(|l| !l.is_empty());
         self.settle_history(space_was);
         // The conversation left: its blocks fold (`runs_seen`).
@@ -10140,9 +10422,17 @@ impl Model {
         // And who sees the comment being typed.
         let own_mark = own_mark
             || (matches!(self.mark_input, Some(MarkInput::Comment { .. }))
-                && matches!(action, Action::Thread { act: threads::ThreadAct::To(_) | threads::ThreadAct::Tall, .. }));
+                && matches!(
+                    action,
+                    Action::DiffCommentNow
+                        | Action::Thread { act: threads::ThreadAct::To(_) | threads::ThreadAct::Tall, .. }
+                ));
         // Or it is typed in the editor.
         let own_mark = own_mark || (self.editor_keys() && action.edits_comment());
+        // Right ⌥ leaves what is typed; the mic's button too, in the editor: it takes the words.
+        let own_mark = own_mark
+            || (renaming && matches!(action, Action::DictateKey { .. } | Action::DictateCancel))
+            || (self.editor_keys() && matches!(action, Action::DictateToggle { .. }));
         if user && !own_mark {
             self.design_untype();
             self.mark_input = None;
@@ -10338,6 +10628,8 @@ impl Model {
         // A clone selects its repository only while its dialog is open; a hidden one's new repository
         // may move the Project view's rows, so the selection follows its row.
         let own_move = own_move || matches!(action, Action::CloneDone { .. }) && self.clone.is_some();
+        // A to-do's row is its line, another's once lines moved: `todos_read` finds it again.
+        let own_move = own_move || matches!(action, Action::SetTodos { .. });
         let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at)).filter(|_| !own_move);
         // The notice offers back one move. Another move, by key or socket, is not the one it names.
         let moves = matches!(
@@ -10785,6 +11077,9 @@ impl Model {
                     self.city_due.retain(|(id, given)| *given || !unstarted.contains(id));
                     for making in self.making.iter().filter(|m| fresh && m.asked == asked).cloned().collect::<Vec<_>>()
                     {
+                        self.later_unmade(&asked, making.task, making.why.as_deref());
+                        // Its time is over: the next start is the person's.
+                        self.later.fired.retain(|fired| fired.task != making.task);
                         self.call_refused(making.task, making.why.as_deref().unwrap_or("git refused it"));
                     }
                     self.making.retain(|making| !fresh || making.asked != asked);
@@ -10920,6 +11215,7 @@ impl Model {
             Action::TaskGo { id } => {
                 let task = id.map_or_else(|| self.next_task(), |id| self.tasks.get(id).map(|task| task.id));
                 if let Some(id) = task {
+                    self.code_went();
                     self.open_space(self.task_space(id), effects);
                     // Only the user says which conversation is in front there.
                     if self.by_user {
@@ -11346,6 +11642,8 @@ impl Model {
                     self.keys_back(effects);
                 }
             }
+            // Still being written: the conversation's words, read before a second ↵ starts it.
+            Action::ComposeSubmit { .. } if self.brief_waits() => self.brief_from_chat(),
             Action::ComposeSubmit { open } => {
                 // ⌘⇧↵ takes a row as ↵ does (`enter`). ⌘↵ always adds.
                 match self.enter() {
@@ -11414,6 +11712,9 @@ impl Model {
                         }
                     }
                     self.tasks.set_permission(id, permission);
+                    if self.compose_brief.is_some() {
+                        self.brief_filed(id);
+                    }
                     self.compose = None;
                     self.compose_reset();
                     self.capture_keep(id, effects);
@@ -11739,6 +12040,16 @@ impl Model {
                 }
             }
             Action::ProjectUnfold { path } => self.project_unfold(&path),
+            Action::TodoTick { line } => self.todo_tick(line, effects),
+            Action::TodoFold { head } => {
+                let selected = self.list_row();
+                self.projects.todos.fold(head.clone());
+                // On its row still, else on the heading that folded it.
+                if selected.is_some() {
+                    self.list_back(Some(ListRow::TodoHead(head)));
+                    self.list_back(selected);
+                }
+            }
             Action::ProjectGroupFold { group } => {
                 let selected = self.list_row();
                 self.projects.fold(group);
@@ -11867,6 +12178,8 @@ impl Model {
                 Some(ListRow::ProjectEntry(path)) => self.act(self.project_act(path, axis), effects),
                 Some(ListRow::ProjectLink(path, at)) => self.act(Action::ProjectLink { path, at, axis }, effects),
                 Some(ListRow::ProjectFile(path)) => self.act(Action::ProjectOpen { path, axis }, effects),
+                Some(ListRow::Todo(line)) => self.act(Action::TodoTick { line }, effects),
+                Some(ListRow::TodoHead(head)) => self.act(Action::TodoFold { head }, effects),
                 // ↵ on a routine folds its runs, as a click does; on a run opens it.
                 Some(ListRow::Routine(name)) => self.act(Action::RoutineRuns { name }, effects),
                 Some(ListRow::RoutineRun(task)) => self.act(Action::RoutineRunOpen { task }, effects),
@@ -12273,7 +12586,7 @@ impl Model {
             Action::Sneak { .. } if self.sneak.is_some() => self.sneak = None,
             Action::SneakEnter { .. } if self.sneak.is_some() => {}
             Action::Sneak { targets } | Action::SneakEnter { targets } => {
-                if matches!(self.mode(), Mode::Normal | Mode::List | Mode::Talk | Mode::Card)
+                if matches!(self.mode(), Mode::Normal | Mode::List | Mode::Talk | Mode::Card | Mode::Code)
                     && !self.keys
                     && self.quick_look.is_none()
                 {
@@ -12615,6 +12928,12 @@ impl Model {
             Action::ViewerConflict { pane, choice } => self.viewer_conflict(pane, choice, effects),
             Action::ViewerComment { pane, line } => self.viewer_comment(pane, line, effects),
             Action::ViewerPoint { pane, line, column, pointer } => {
+                // Right ⌥ was held for this click: a chord, no dictation.
+                let held =
+                    self.dictation.as_ref().is_some_and(|on| matches!(on.press, crate::dictation::Press::Held { .. }));
+                if held && pointer == crate::caret::Pointer::Another {
+                    self.dictate_stop(false, effects);
+                }
                 self.viewer_point(pane, line, column, pointer, effects)
             }
             Action::ViewerRead { pane, path, read } => {
@@ -12650,8 +12969,11 @@ impl Model {
             Action::ReviewTour { pane } => self.review_tour(pane, effects),
             Action::ChangesDone { row } => self.changes_turn_done(row),
             Action::ChangesOpen { row } => self.changes_open(row, effects),
-            Action::ChangesBase { base } => self.changes_base(base),
-            Action::ChangesPr { number } => self.changes_pick_pr(number),
+            Action::ChangesBase { root, base } => self.pick_base(&root, base),
+            Action::ChangesPr { root, number } => self.pick_pr(&root, number),
+            Action::StackFetch { root } => self.fetch_stack(root, effects),
+            Action::StackSeen { root, stack, missing, refs } => self.stack_seen(root, stack, missing, refs),
+            Action::StackFetched { root, why } => self.stack_fetched(&root, why, effects),
             Action::DiffCommentQuote { pane, rows, quote, lines, on } => {
                 self.comment_quote(pane, rows, quote, lines, on)
             }
@@ -12667,6 +12989,7 @@ impl Model {
             }
             Action::PrThreadsPlaced { pane, placed } => self.pr_threads_placed(pane, placed),
             Action::DiffCommentsSend => self.comments_send(effects),
+            Action::DiffCommentNow => self.comment_now(effects),
             Action::DiffCommentsDiscard => self.comments_discard(),
             Action::DiffCommentsUndo => self.comments_undo(effects),
             Action::Thread { pane, thread, act } => self.thread_act(pane, thread, act, effects),
@@ -12845,6 +13168,8 @@ impl Model {
             | Action::SettingPropose { .. }
             | Action::SettingAccept { .. }
             | Action::SettingDecline { .. }) => self.focus_act(action, effects),
+            Action::TodoSuggest { task, words, why, now } => self.todo_suggest(task, &words, &why, now),
+            Action::TodoAnswer { revision, add } => self.todo_answer(revision, add, effects),
             Action::MovePropose { task, machine, why, now } => self.move_propose(task, &machine, &why, now),
             Action::MoveAnswer { revision, go } => self.move_answer(revision, go, effects),
             action @ (Action::SessionSendDraft { .. } | Action::SessionSendDecide { .. }) => {
@@ -13179,6 +13504,9 @@ impl Model {
             | Action::LayoutUndo => {}
             action @ (Action::AskBarOpen
             | Action::AskBarClose
+            | Action::AskBarLater
+            | Action::AskBarHover { .. }
+            | Action::HereLoad { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
@@ -13188,12 +13516,17 @@ impl Model {
             | Action::RunFold { .. }
             | Action::AskBarRead { .. }
             | Action::AskUndo { .. }
-            | Action::AskTaskFiled { .. }) => self.ask_bar_act(action, effects),
+            | Action::AskBarOffer { .. }
+            | Action::AskTaskFiled { .. }
+            | Action::AskTodoWritten { .. }
+            | Action::SettingUnwritten { .. }
+            | Action::AskIdeaFiled { .. }) => self.ask_bar_act(action, effects),
             Action::SetNotesFiles { resources, files } => {
                 let selected = self.list_row();
                 self.projects.set_files(resources, files);
                 self.list_back(selected);
             }
+            Action::SetTodos { note, listed } => self.todos_read(note, listed),
             Action::SetProjects { on, listed, areas, ideas } => {
                 // Open on an empty list, list mode starts past the first read's heading, as on opening.
                 let was_empty = self.sidebar() == Some(Section::Projects) && self.list_rows().is_empty();
@@ -13258,6 +13591,9 @@ impl Model {
             Action::ProjectAdd { add } => self.project_add(add, effects),
             Action::ProjectMade { area, project, stamp } => self.project_made(area, project, stamp, effects),
             Action::NoteArchived { from, to } => self.note_archived(from, to),
+            Action::IdeaMoved { from, to, project, text, stamp } => {
+                self.idea_moved([from, to], project, &text, stamp, effects)
+            }
             Action::NoteUndo => self.note_undo(effects),
             Action::RoutineRun { name } => self.routine_run(&name, effects),
             Action::RoutineView { name, notes, memory } => self.routine_view(&name, notes, memory, effects),
@@ -13331,12 +13667,15 @@ impl Model {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostVars { .. }
+            | Action::HostVarsClose
             | Action::HostSignHelp { .. }
             | Action::HostDo { .. }
             | Action::HostDone { .. }
             | Action::HostSigned { .. }
             | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
+            | Action::HostVarsSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
@@ -13531,10 +13870,6 @@ impl Model {
     /// its wait for a letter or a name, its filter, its commands in the palette.
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
         self.features = features;
-        if !self.features.on(Feature::Themes) && self.palette.take_if(|p| p.themes.is_some()).is_some() {
-            self.palette_closed(effects);
-        }
-        self.theme_follow(false, effects);
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
             self.pairing = None;
@@ -13544,6 +13879,7 @@ impl Model {
             // An open sign-in's terminal stays: its text is still in no file.
             (self.hosts.signing, self.hosts.sign_asks) = (was.signing, was.sign_asks);
             self.hosts.cloning = was.cloning;
+            (self.hosts.varying, self.hosts.var_asks) = (was.varying, was.var_asks);
             // The one on its way goes on; none after it.
             self.hosts.clones = was.clones.into_iter().take(1).collect();
             self.clone = self.clone.take().filter(|dialog| dialog.on.is_none());
@@ -13693,6 +14029,7 @@ impl Model {
                         // Its `$skill` tags, asked for in its first message; a routine's draft names them
                         // for the routine instead (`routines::authoring`), in its instructions.
                         let (skills, body) = (task.skills.clone(), task.body.clone());
+                        let body = joined(body, task.brief.clone());
                         // Another task's agent wrote it: said so before its words, never the user's.
                         let body = match task.filed_by {
                             Some(by) => Some(agents::filed_by(by, body.as_deref())),
@@ -14009,11 +14346,22 @@ impl Model {
         self.effort_at(task, task.effort.as_deref())
     }
 
+    /// The name `task`'s agent starts by: its tag, else its persona, else the default.
+    fn starts_as<'a>(&'a self, task: &'a Task) -> &'a str {
+        task.agent.as_deref().or(task.persona.as_deref()).unwrap_or(self.default_agent())
+    }
+
+    /// `task`'s own pick (`picked`), else its persona's effort.
+    fn effort_asked(&self, task: &Task, picked: Option<&str>) -> Option<String> {
+        let persona = || self.agent(task.persona.as_deref()?).effort;
+        picked.map(String::from).or_else(persona)
+    }
+
     /// As `task_effort`, with `picked` for its own pick.
     pub(crate) fn effort_at(&self, task: &Task, picked: Option<&str>) -> (Option<RunnerId>, Option<String>) {
-        let name = task.agent.as_deref().or(task.persona.as_deref()).unwrap_or(self.default_agent());
-        let persona = task.persona.as_deref().and_then(|persona| self.agent(persona).effort);
-        let picked = picked.or(persona.as_deref());
+        let name = self.starts_as(task);
+        let picked = self.effort_asked(task, picked);
+        let picked = picked.as_deref();
         let (default, effort) = (self.default_agent(), self.default_effort.as_deref());
         let level = agents::effort(name, picked, default, effort, &self.models, &self.saved_agents);
         (self.agent(name).runner, level)
@@ -14130,6 +14478,7 @@ impl Model {
         if self.by_user {
             self.city_card = None;
         }
+        self.code_went();
         // The user's own opening (a click, ↵, ⌘J) of a task put away or done: a task like any
         // other again; a done one's session gone on with.
         let mut revived = false;
@@ -14444,6 +14793,9 @@ impl Model {
         if self.capture.is_some() {
             return;
         }
+        if self.brief_waits() {
+            self.brief_from_chat();
+        }
         let picked = std::mem::take(&mut self.compose_picked);
         // A choice made before a word was typed is kept too.
         let line = self.compose.take().filter(|line| !line.text().is_empty() || picked != Picked::default());
@@ -14454,9 +14806,23 @@ impl Model {
         let users = self.compose_kept.as_ref().is_some_and(|kept| !kept.theirs);
         if let Some(line) = line.filter(|line| !(users && (self.compose_theirs || line.text().is_empty()))) {
             let (theirs, routine, agent) = (self.compose_theirs, self.compose_routine, self.compose_agent.clone());
-            let comments = std::mem::take(&mut self.compose_comments);
-            self.compose_kept =
-                Some(KeptDraft { line, refs, folder, theirs, quick, images, picked, routine, agent, comments });
+            let (comments, brief) = (std::mem::take(&mut self.compose_comments), self.compose_brief.take());
+            let was = self.compose_kept.take().filter(|kept| brief.is_some() && !kept.theirs);
+            let under = was.and_then(|kept| if kept.brief.is_some() { kept.under } else { Some(Box::new(kept)) });
+            self.compose_kept = Some(KeptDraft {
+                line,
+                refs,
+                folder,
+                theirs,
+                quick,
+                images,
+                picked,
+                routine,
+                agent,
+                comments,
+                brief,
+                under,
+            });
         }
         self.compose_reset();
     }
@@ -14477,6 +14843,7 @@ impl Model {
         // A client's ⌘L takes no keys from a name being typed: ⌘↵ would act on the conversation.
         let on = on && self.mark_input.is_none();
         if on {
+            self.code_went();
             self.leave(effects);
             self.list = None;
         }
@@ -14605,7 +14972,8 @@ impl Model {
             (self.compose, self.compose_refs, self.compose_folder) = (Some(kept.line), kept.refs, kept.folder);
             (self.compose_theirs, self.quick, self.compose_images) = (kept.theirs, kept.quick, kept.images);
             (self.compose_picked, self.compose_routine, self.compose_agent) = (kept.picked, kept.routine, kept.agent);
-            self.compose_comments = kept.comments;
+            (self.compose_comments, self.compose_brief) = (kept.comments, kept.brief);
+            self.compose_kept = kept.under.map(|under| *under);
             // A branch picked is in Existing branch.
             self.compose_worktree = self.compose_picked.branch.is_none();
         }
@@ -14622,6 +14990,11 @@ impl Model {
         self.compose_modal() && !self.side_rail_box()
     }
 
+    /// The lines put aside: the one the box takes back next, the one under it.
+    fn kept_lines(&self) -> impl Iterator<Item = &KeptDraft> {
+        std::iter::successors(self.compose_kept.as_ref(), |kept| kept.under.as_deref())
+    }
+
     /// The new-task box's line has the keyboard: it is open, and nothing is over it.
     pub fn composing(&self) -> bool {
         self.field().is_some_and(|(of, _)| of == "compose")
@@ -14629,7 +15002,8 @@ impl Model {
 
     /// What the box says of the last thing it could not do, while it says it.
     pub fn compose_note(&self) -> Option<&str> {
-        self.compose_note.as_deref().filter(|_| self.compose.is_some())
+        let note = if self.brief_waits() { Some(new_brief::WRITING) } else { self.compose_note.as_deref() };
+        note.filter(|_| self.compose.is_some())
     }
 
     /// The box closed, or its task was added: what it kept for its line is the line's no more.
@@ -14641,6 +15015,7 @@ impl Model {
         self.branches = None;
         self.compose_routine = false;
         self.compose_agent = None;
+        self.compose_brief = None;
         self.compose_comments.clear();
         self.side_rail.boxed = false;
     }
@@ -15170,7 +15545,7 @@ impl Model {
         projects.sort_by_key(|(count, name)| (std::cmp::Reverse(*count), name.to_lowercase()));
         // Then the notes' own with no task yet, in the section's order: not for a line a client wrote,
         // which would find their names by typing.
-        let notes = !(self.compose.is_some() && (self.compose_theirs || self.compose_picked.theirs));
+        let notes = self.names_notes();
         // An idea or a resource is no project.
         let headings = self.project_headings().into_iter().filter(|(group, _)| notes && group.holds_tasks());
         for project in headings.flat_map(|(_, rows)| rows) {
@@ -15185,6 +15560,17 @@ impl Model {
         };
         let of = |(count, name): (usize, &str)| Candidate { name: name.into(), kind: "project", detail: detail(count) };
         projects.into_iter().map(of).collect()
+    }
+
+    /// `project_names` may list the notes' own: not for a line a client wrote.
+    fn names_notes(&self) -> bool {
+        !(self.compose.is_some() && (self.compose_theirs || self.compose_picked.theirs))
+    }
+
+    /// `project_names` has a row, without listing them: the box asks several times a frame.
+    pub(crate) fn any_project(&self) -> bool {
+        let noted = !self.projects.listed.is_empty() || !self.projects.areas.is_empty();
+        self.tasks.list.iter().any(|task| task.project.is_some()) || noted && self.names_notes()
     }
 
     /// The names a tag other than a path may take, the likelier first. Only names that read back
@@ -16073,6 +16459,7 @@ impl Model {
             || self.page_use_ends().is_some_and(|at| at <= now)
             || self.call_ends().is_some_and(|at| at <= now)
             || self.ideas_due().is_some_and(|at| at <= now)
+            || !self.spent_spaces().is_empty()
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -16101,8 +16488,9 @@ impl Model {
         let recorded = self.record_ends();
         let local = self.local_ends();
         let page_use = self.page_use_ends();
-        // A name wanted: due now.
-        let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
+        // A name wanted, a done task's space to close: due now.
+        let wanted = self.names_wanted().next().is_some() || self.needs_wanted().next().is_some();
+        let names = (wanted || !self.spent_spaces().is_empty()).then_some(0);
         let snoozed = self.finish.snoozed.iter().filter_map(|snooze| snooze.until).min();
         [
             self.tasks.next_due(),
@@ -16166,6 +16554,7 @@ impl Model {
                     | ListRow::RoutineGroup(_)
                     | ListRow::SkillGroup(_)
                     | ListRow::ProjectGroup(_)
+                    | ListRow::TodoHead(_)
             )
         };
         self.list_rows().iter().position(|row| !heading(row)).unwrap_or(0)
@@ -17442,7 +17831,7 @@ impl Model {
             Some(MarkInput::Tab { text, .. }) => return Some(("tab", text)),
             Some(MarkInput::Task { text, .. }) => return Some(("task", text)),
             Some(MarkInput::Worktree { text, .. }) => return Some(("worktree", text)),
-            Some(MarkInput::Project { text, .. }) => return Some(("project", text)),
+            Some(MarkInput::Project { text, .. } | MarkInput::Todo { text }) => return Some(("project", text)),
             Some(MarkInput::Address { text, .. }) => return Some(("address", text)),
             Some(MarkInput::Comment { text, .. }) => return Some(("comment", text)),
             Some(MarkInput::Design { text, .. }) => return Some(("design", text)),
@@ -17483,7 +17872,7 @@ impl Model {
                 _ => None,
             },
             "project" => match &self.mark_input {
-                Some(MarkInput::Project { text, .. }) => Some(text),
+                Some(MarkInput::Project { text, .. } | MarkInput::Todo { text }) => Some(text),
                 _ => None,
             },
             "workbook" => match &self.mark_input {
@@ -17532,7 +17921,9 @@ impl Model {
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Tab { .. })) => "tab",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Task { .. })) => "task",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Worktree { .. })) => "worktree",
-            Mode::Mark if matches!(self.mark_input, Some(MarkInput::Project { .. })) => "project",
+            Mode::Mark if matches!(self.mark_input, Some(MarkInput::Project { .. } | MarkInput::Todo { .. })) => {
+                "project"
+            }
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Address { .. })) => "address",
             // The editor has its words.
             Mode::Mark if self.edits_comment() => return None,
@@ -17558,7 +17949,8 @@ impl Model {
             Mode::Talk if self.talk_typing() => "talk",
             _ => return None,
         };
-        self.field_of(of).filter(|_| !self.keys).map(|field| (of, field))
+        // The key reference is over ottospace's window, not the rail's.
+        self.field_of(of).filter(|_| !self.keys || self.rail_writing()).map(|field| (of, field))
     }
 
     /// The line in the new-task box.
@@ -17722,6 +18114,7 @@ impl Model {
             None if beside.is_none_or(|b| Some(b) == self.focused) => self.split_focused(kind, axis),
             None => self.add(kind, target, axis),
         };
+        self.code_went();
         self.focused = Some(id);
         effects.push(Effect::Opened(id));
         id
@@ -18012,6 +18405,7 @@ impl Model {
     /// the last good settings stay. The toast says which (`settings_line`).
     fn settings_read(&mut self, text: &str, written: bool, effects: &mut Vec<Effect>) {
         self.setting_asks.refresh(text);
+        self.ask_settings_read(text, written);
         let first = self.settings_file.started().is_none();
         let settings = self.settings_file.read(text, written);
         // At start what is right key by key applies, as the shell's own settings do: a wrong key
@@ -18351,11 +18745,13 @@ impl Model {
         self.tasks.all().filter(|t| !t.dismissed).filter_map(|t| self.task_checkout(t)).collect()
     }
 
-    /// Whether a review list on show is of a checkout of `repo`: it opens with its pull request's words.
+    /// Whether a review list on show, or the second display's files, is of a checkout of `repo`: it opens with
+    /// its pull request's words, and shows its stack.
     pub fn reviews_repo(&self, repo: &Repo) -> bool {
         let of = |root: &str| repo.checkouts().iter().any(|c| c.path == root);
         let mut shown = self.shown_panes().into_iter().filter_map(|id| self.pane(id));
-        shown.any(|pane| matches!(&pane.kind, Kind::Review { root } if of(root)))
+        let rail = self.rail_page().and_then(|_| self.empty_folder(city::At::Rail));
+        rail.is_some_and(of) || shown.any(|pane| matches!(&pane.kind, Kind::Review { root } if of(root)))
     }
 
     /// The open pull request of the branch checked out at `path`, by `prs::pick`.
@@ -18696,9 +19092,11 @@ impl Model {
     /// Focusing any pane but the live one takes the keyboard back.
     pub(crate) fn focus(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
         // Only the user's step goes to a closing workspace: its Undo brings it back as it was.
-        if self.pane(id).is_none() || (!self.by_user && self.in_closing(id)) {
+        // The rail's diff is in no tab.
+        if id == rail_review::RAIL || self.pane(id).is_none() || (!self.by_user && self.in_closing(id)) {
             return;
         }
+        self.code_went();
         self.show_tab_of(id, effects);
         if self.live != Some(id) {
             self.leave(effects);
@@ -19428,6 +19826,9 @@ mod tests {
         Action::ChangesOpen { .. },
         Action::ChangesBase { .. },
         Action::ChangesPr { .. },
+        Action::StackFetch { .. },
+        Action::StackSeen { .. },
+        Action::StackFetched { .. },
         Action::DiffCommentQuote { .. },
         Action::DiffCommentsAnchored { .. },
         Action::SetPrThreads { .. },
@@ -19437,6 +19838,7 @@ mod tests {
         Action::ReviewPosted { .. },
         Action::ThreadResolved { .. },
         Action::DiffCommentsSend,
+        Action::DiffCommentNow,
         Action::DiffCommentsDiscard,
         Action::DiffCommentsUndo,
         Action::Thread { .. },
@@ -19503,6 +19905,9 @@ mod tests {
         Action::LayoutUndo,
         Action::AskBarOpen,
         Action::AskBarClose,
+        Action::AskBarLater,
+        Action::AskBarHover { .. },
+        Action::HereLoad { .. },
         Action::AskBarSubmit { .. },
         Action::AskBarRouted { .. },
         Action::AskBarConfirm,
@@ -19512,10 +19917,15 @@ mod tests {
         Action::RunFold { .. },
         Action::AskBarRead { .. },
         Action::AskUndo { .. },
+        Action::AskBarOffer { .. },
         Action::AskTaskFiled { .. },
+        Action::AskIdeaFiled { .. },
+        Action::AskTodoWritten { .. },
+        Action::SettingUnwritten { .. },
         Action::TalkStart,
         Action::SetProjects { .. },
         Action::SetNotesFiles { .. },
+        Action::SetTodos { .. },
         Action::SetRoutines { .. },
         Action::SetApplets { .. },
         Action::SetSkills { .. },
@@ -19531,6 +19941,7 @@ mod tests {
         Action::ProjectAdd { .. },
         Action::ProjectMade { .. },
         Action::NoteArchived { .. },
+        Action::IdeaMoved { .. },
         Action::NoteUndo,
         Action::IdeasSave,
         Action::RoutineRun { .. },
@@ -19546,6 +19957,8 @@ mod tests {
         Action::SkillGroupFold { .. },
         Action::ProjectGroupFold { .. },
         Action::ProjectUnfold { .. },
+        Action::TodoTick { .. },
+        Action::TodoFold { .. },
         Action::RoutineRuns { .. },
         Action::RoutineView { .. },
         Action::RoutineDiff { .. },
@@ -19582,6 +19995,9 @@ mod tests {
         Action::HostAsk { .. },
         Action::HostSignIn { .. },
         Action::HostClone { .. },
+        Action::HostVars { .. },
+        Action::HostVarsClose,
+        Action::HostVarsSaid { .. },
         Action::HostSignHelp { .. },
         Action::HostDo { .. },
         Action::HostDone { .. },
@@ -19643,6 +20059,8 @@ mod tests {
         Action::SettingAccept { .. },
         Action::SettingDecline { .. },
         Action::MovePropose { .. },
+        Action::TodoSuggest { .. },
+        Action::TodoAnswer { .. },
         Action::MoveAnswer { .. },
         Action::SessionSendDraft { .. },
         Action::SessionSendDecide { .. },
@@ -20200,8 +20618,11 @@ mod tests {
             Action::ReviewTour { pane: 1 },
             Action::ChangesDone { row: 0 },
             Action::ChangesOpen { row: 0 },
-            Action::ChangesBase { base: None },
-            Action::ChangesPr { number: None },
+            Action::ChangesBase { root: text(), base: None },
+            Action::ChangesPr { root: text(), number: None },
+            Action::StackFetch { root: text() },
+            Action::StackSeen { root: text(), stack: Default::default(), missing: 0, refs: Vec::new() },
+            Action::StackFetched { root: text(), why: None },
             Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]), on: None },
             Action::DiffCommentsAnchored { pane: 1, moved: Vec::new() },
             Action::SetPrThreads {
@@ -20221,6 +20642,7 @@ mod tests {
             },
             Action::ReviewPosted { outcome: pr_post::Outcome::Failed { why: "no".into(), left: None } },
             Action::DiffCommentsSend,
+            Action::DiffCommentNow,
             Action::DiffCommentsDiscard,
             Action::DiffCommentsUndo,
             Action::Thread { pane: 1, thread: 1, act: threads::ThreadAct::Fold },
@@ -20300,6 +20722,9 @@ mod tests {
             Action::LayoutUndo,
             Action::AskBarOpen,
             Action::AskBarClose,
+            Action::AskBarLater,
+            Action::AskBarHover { over: true },
+            Action::HereLoad { cpu: Some(95), memory: None, settings: Default::default() },
             Action::AskBarSubmit { text: "open notes".into() },
             Action::AskBarRouted { id: 1, answer: Err(text()), given: Default::default() },
             Action::AskBarConfirm,
@@ -20309,10 +20734,20 @@ mod tests {
             Action::RunFold { task: 1, run: 1 },
             Action::AskBarRead { ask: 1 },
             Action::AskUndo { ask: 1, redo: false },
+            Action::AskBarOffer { ask: 1, offer: ask_bar::Offer::Open },
             Action::AskTaskFiled { ask: 1, task: 2 },
+            Action::AskIdeaFiled { ask: 1, text: text(), filed: Ok(text()) },
+            Action::AskTodoWritten {
+                ask: 1,
+                change: crate::todo::Change::Add { words: text() },
+                written: Ok(text()),
+                undo: None,
+            },
+            Action::SettingUnwritten { key: text(), why: text() },
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new(), ideas: None },
             Action::SetNotesFiles { resources: Vec::new(), files: Default::default() },
+            Action::SetTodos { note: None, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
             Action::SetApplets { on: true, listed: Vec::new() },
             Action::SetSkills { on: true, dir: None, listed: Vec::new() },
@@ -20338,6 +20773,8 @@ mod tests {
             Action::SkillGroupFold { scope: crate::skills::Scope::Global },
             Action::ProjectGroupFold { group: crate::projects::Group::Quiet },
             Action::ProjectUnfold { path: "/p/a".into() },
+            Action::TodoTick { line: 0 },
+            Action::TodoFold { head: "a".into() },
             Action::RoutineArm { name: "ci".into(), on: true },
             Action::RoutinesPause { on: true, now: 0 },
             Action::RoutineStop { name: "ci".into() },
@@ -20391,6 +20828,9 @@ mod tests {
             Action::HostSigned { host: host.clone(), ask: 1, claude: Some(true), github: None },
             Action::HostSignCode { pane: 1, code: Some(text()) },
             Action::HostSignHelp { copy: true },
+            Action::HostVars { host: host.clone(), does: crate::hosts::VarsDo::Remove(text()) },
+            Action::HostVarsClose,
+            Action::HostVarsSaid { ask: 1, result: Some(Err(text())) },
             Action::HostDone { ask: crate::hosts::Ask::Create("p".into()), result: Err(text()) },
             Action::HostStepped { host, step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
             Action::WorkersRestore { workers: vec![sample_worker()], jobs: Vec::new() },
@@ -20423,6 +20863,13 @@ mod tests {
             Action::ProjectLink { path: "/p/a".into(), at: 0, axis: Axis::Right },
             Action::ProjectAdd { add: crate::projects::Add::Project },
             Action::NoteArchived { from: "/p/a".into(), to: "/p/archives/a".into() },
+            Action::IdeaMoved {
+                from: "/p/projects/a/README.md".into(),
+                to: "/p/raw/ideas/a.md".into(),
+                project: None,
+                text: text(),
+                stamp: None,
+            },
             Action::NoteUndo,
             Action::ProjectMade {
                 area: false,
@@ -20476,6 +20923,8 @@ mod tests {
             Action::SettingAccept { revision: 1 },
             Action::SettingDecline { revision: 1 },
             Action::MovePropose { task: 1, machine: text(), why: text(), now: 0 },
+            Action::TodoSuggest { task: 1, words: text(), why: text(), now: 0 },
+            Action::TodoAnswer { revision: 1, add: true },
             Action::MoveAnswer { revision: 1, go: true },
             Action::SessionSendDraft {
                 from: 1,
@@ -20539,7 +20988,7 @@ mod tests {
             Action::ListenOpenPast { name: None },
             Action::DictateKey { down: true, id: text(), at: 0, shift: false },
             Action::DictateToggle { id: text(), at: 0 },
-            Action::SayToggle { id: text(), at: 0 },
+            Action::SayToggle { id: text(), at: 0, unseen: false },
             Action::DictateCancel,
             Action::DictateHeard { id: text(), settled: text(), volatile: text() },
             Action::DictateEnded { id: text(), why: crate::dictation::Ended::Silence },
@@ -21558,6 +22007,8 @@ mod tests {
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
                     | Action::HostClone { .. }
+                    | Action::HostVars { .. }
+                    | Action::HostVarsClose
                     | Action::HostSignHelp { .. }
                     | Action::HostDo { .. }
                         if origin != Origin::User =>
@@ -21570,6 +22021,7 @@ mod tests {
                     | Action::HostSigned { .. }
                     | Action::HostSignCode { .. }
                     | Action::HostCloned { .. }
+                    | Action::HostVarsSaid { .. }
                     | Action::HostOffers { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
@@ -21618,10 +22070,13 @@ mod tests {
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
                     Action::ProjectOpen { .. }
                     | Action::ProjectUnfold { .. }
+                    | Action::TodoTick { .. }
+                    | Action::TodoFold { .. }
                     | Action::IdeaOpen { .. }
                     | Action::ProjectLink { .. }
                     | Action::ProjectAdd { .. }
                     | Action::NoteArchived { .. }
+                    | Action::IdeaMoved { .. }
                     | Action::NoteUndo
                     | Action::ProjectMade { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
@@ -21661,6 +22116,8 @@ mod tests {
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
                     Action::AskBarOpen
                     | Action::AskBarClose
+                    | Action::AskBarLater
+                    | Action::AskBarHover { .. }
                     | Action::AskBarSubmit { .. }
                     | Action::AskBarConfirm
                     | Action::AskBarKey { .. }
@@ -21668,8 +22125,16 @@ mod tests {
                     | Action::AskTaskAnswer { .. }
                     | Action::RunFold { .. }
                     | Action::AskBarRead { .. }
-                    | Action::AskUndo { .. } => Some(ask_bar::USERS_ALONE),
-                    Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } if origin == Origin::Socket => {
+                    | Action::AskUndo { .. }
+                    | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
+                    Action::AskBarRouted { .. }
+                    | Action::AskTaskFiled { .. }
+                    | Action::AskTodoWritten { .. }
+                    | Action::AskIdeaFiled { .. }
+                    | Action::SettingUnwritten { .. }
+                    | Action::HereLoad { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some(ask_bar::SHELLS_ALONE)
                     }
                     Action::HistoryOpen { .. } => Some(crate::history::USERS_ALONE),
@@ -21845,6 +22310,7 @@ mod tests {
                     | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
                     Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
                     Action::MoveAnswer { .. } => Some(crate::workers::USERS_ALONE),
+                    Action::TodoAnswer { .. } => Some(crate::todo::USERS_ALONE),
                     Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
@@ -21876,7 +22342,12 @@ mod tests {
                         Some(pr_post::SHELLS_ALONE)
                     }
                     Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
+                    Action::StackFetch { .. } => Some(stack_fetch::USERS_ALONE),
+                    Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
+                        Some(stack_fetch::SHELLS_ALONE)
+                    }
                     Action::DiffCommentsSend
+                    | Action::DiffCommentNow
                     | Action::DiffCommentsDiscard
                     | Action::DiffCommentsUndo
                     | Action::Thread { .. } => Some(diff_comments::USERS_ALONE),
@@ -33086,6 +33557,8 @@ mod tests {
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
                     | Action::HostClone { .. }
+                    | Action::HostVars { .. }
+                    | Action::HostVarsClose
                     | Action::HostSignHelp { .. }
                     | Action::HostDo { .. }
                         if origin != Origin::User =>
@@ -33098,6 +33571,7 @@ mod tests {
                     | Action::HostSigned { .. }
                     | Action::HostSignCode { .. }
                     | Action::HostCloned { .. }
+                    | Action::HostVarsSaid { .. }
                     | Action::HostOffers { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
@@ -33146,10 +33620,13 @@ mod tests {
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
                     Action::ProjectOpen { .. }
                     | Action::ProjectUnfold { .. }
+                    | Action::TodoTick { .. }
+                    | Action::TodoFold { .. }
                     | Action::IdeaOpen { .. }
                     | Action::ProjectLink { .. }
                     | Action::ProjectAdd { .. }
                     | Action::NoteArchived { .. }
+                    | Action::IdeaMoved { .. }
                     | Action::NoteUndo
                     | Action::ProjectMade { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
@@ -33189,6 +33666,8 @@ mod tests {
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
                     Action::AskBarOpen
                     | Action::AskBarClose
+                    | Action::AskBarLater
+                    | Action::AskBarHover { .. }
                     | Action::AskBarSubmit { .. }
                     | Action::AskBarConfirm
                     | Action::AskBarKey { .. }
@@ -33196,8 +33675,16 @@ mod tests {
                     | Action::AskTaskAnswer { .. }
                     | Action::RunFold { .. }
                     | Action::AskBarRead { .. }
-                    | Action::AskUndo { .. } => Some(ask_bar::USERS_ALONE),
-                    Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } if origin == Origin::Socket => {
+                    | Action::AskUndo { .. }
+                    | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
+                    Action::AskBarRouted { .. }
+                    | Action::AskTaskFiled { .. }
+                    | Action::AskTodoWritten { .. }
+                    | Action::AskIdeaFiled { .. }
+                    | Action::SettingUnwritten { .. }
+                    | Action::HereLoad { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some(ask_bar::SHELLS_ALONE)
                     }
                     Action::HistoryOpen { .. } => Some(crate::history::USERS_ALONE),
@@ -33373,6 +33860,7 @@ mod tests {
                     | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
                     Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
                     Action::MoveAnswer { .. } => Some(crate::workers::USERS_ALONE),
+                    Action::TodoAnswer { .. } => Some(crate::todo::USERS_ALONE),
                     Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
@@ -33404,7 +33892,12 @@ mod tests {
                         Some(pr_post::SHELLS_ALONE)
                     }
                     Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
+                    Action::StackFetch { .. } => Some(stack_fetch::USERS_ALONE),
+                    Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
+                        Some(stack_fetch::SHELLS_ALONE)
+                    }
                     Action::DiffCommentsSend
+                    | Action::DiffCommentNow
                     | Action::DiffCommentsDiscard
                     | Action::DiffCommentsUndo
                     | Action::Thread { .. } => Some(diff_comments::USERS_ALONE),

@@ -6,13 +6,15 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// One flag a key, by its id less 1: the return key (`RETURN`), the capture key (`CAPTURE`),
-/// comment mode's Esc, ↑ and ↓ (`COMMENT`, while it is on), and Ask's ⌘↵ (`ASK`).
-static PRESSED: [AtomicBool; 6] = [const { AtomicBool::new(false) }; 6];
+/// comment mode's Esc, ↑ and ↓ (`COMMENT`, while it is on), Ask's ⌘↵ (`ASK`) and its ⌥Esc (`ASK_CLOSE`).
+static PRESSED: [AtomicBool; 7] = [const { AtomicBool::new(false) }; 7];
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 /// Comment mode's keys while registered (`EventHotKeyRef`s), to unregister them.
 static COMMENT_REFS: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 /// Ask's ⌘↵ while registered.
 static ASK_REF: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
+/// Ask's ⌥Esc while registered.
+static ASK_CLOSE_REF: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
 
 const RETURN: u32 = 1;
 const CAPTURE: u32 = 2;
@@ -20,6 +22,8 @@ const CAPTURE: u32 = 2;
 const COMMENT: [(u32, u32); 3] = [(3, 53), (4, 126), (5, 125)];
 /// ⌘↵: id 6, ↵'s key code. Never a plain key: another app may be typing it.
 const ASK: (u32, u32) = (6, 36);
+/// ⌥Esc: id 7, Esc's key code.
+const ASK_CLOSE: (u32, u32) = (7, 53);
 
 /// A key of comment mode, pressed in any app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,16 +182,27 @@ pub fn comment_keys(on: bool) {
 /// Ask's ⌘↵ from any app while its panel sends with it, given back when it no longer does. Main
 /// thread. False: it is not held (another app holds it, say).
 pub fn ask_send(want: bool) -> bool {
-    let Ok(mut slot) = ASK_REF.lock() else { return false };
-    let (id, key_code) = ASK;
+    // cmdKey
+    held(&ASK_REF, ASK, 1 << 8, want)
+}
+
+/// Ask's ⌥Esc from any app while its card is up, as `ask_send`.
+pub fn ask_close(want: bool) -> bool {
+    // optionKey
+    held(&ASK_CLOSE_REF, ASK_CLOSE, 1 << 11, want)
+}
+
+/// The hot key `key` (its id and key code) registered while `want`ed. False: it is not as wanted.
+fn held(slot: &std::sync::Mutex<Option<usize>>, key: (u32, u32), modifiers: u32, want: bool) -> bool {
+    let Ok(mut slot) = slot.lock() else { return false };
+    let (id, key_code) = key;
     match (*slot, want) {
         (Some(hot_key), false) => {
             unsafe { UnregisterEventHotKey(hot_key as *mut c_void) };
             *slot = None;
             PRESSED[id as usize - 1].store(false, Relaxed);
         }
-        // cmdKey
-        (None, true) => *slot = register_ref(id, key_code, 1 << 8, 0).ok().map(|hot_key| hot_key as usize),
+        (None, true) => *slot = register_ref(id, key_code, modifiers, 0).ok().map(|hot_key| hot_key as usize),
         _ => {}
     }
     slot.is_some() == want
@@ -196,6 +211,11 @@ pub fn ask_send(want: bool) -> bool {
 /// Whether Ask's ⌘↵ was pressed since the last call.
 pub fn take_ask_send() -> bool {
     PRESSED[ASK.0 as usize - 1].swap(false, Relaxed)
+}
+
+/// Whether Ask's ⌥Esc was pressed since the last call.
+pub fn take_ask_close() -> bool {
+    PRESSED[ASK_CLOSE.0 as usize - 1].swap(false, Relaxed)
 }
 
 /// The comment key pressed since the last call, if one was.

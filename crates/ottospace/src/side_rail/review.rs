@@ -7,11 +7,10 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, Context, Pixels, StyledText, UniformListScrollHandle, Window, div, point, prelude::*, px, svg,
-    uniform_list,
+    AnyElement, Context, Pixels, StyledText, UniformListScrollHandle, Window, div, prelude::*, px, svg, uniform_list,
 };
 use ottospace_core::model::city::At;
-use ottospace_core::model::rail_review::{Line, Page, Reads, Step};
+use ottospace_core::model::rail_review::{Line, Page, RAIL, Reads, Step};
 use ottospace_core::model::side_rail::{Act, Side, WIDTH};
 use ottospace_core::motion::{Anim, Why};
 use ottospace_core::review::{File, Listing, Status};
@@ -21,7 +20,7 @@ use ottospace_core::{Action, Origin, theme};
 use crate::ask_panel::test_run;
 use crate::look::rgb;
 use crate::motion::{Clock, Slide};
-use crate::scrollbar::{Bars, Fade};
+use crate::scrollbar::Fade;
 use crate::ui::{self, dialog};
 use crate::viewer::{self, Drawn, LINE, RailRead, Whole};
 use crate::{Workspace, cut_text};
@@ -39,8 +38,10 @@ pub(super) struct Diff {
     of: Option<Reads>,
     reading: Option<Reading>,
     pub(super) rows: Option<Drawn>,
+    /// The checkout and its open file whose row the list last scrolled to: another (`]f`), and it scrolls again.
+    pub(super) listed: Option<(String, String)>,
+    /// Where its viewer was scrolled as last drawn.
     list: UniformListScrollHandle,
-    bars: Bars,
     /// Files likely next, read ahead of their click, the newest last.
     ahead: Vec<Ahead>,
     /// The last one asked for that has to wait its turn; whether the open one was read ahead.
@@ -100,7 +101,7 @@ fn read_of(of: Reads, roots: Vec<String>, whole: Whole, busy: Arc<()>) -> Readin
     let (send, read) = channel();
     std::thread::spawn(move || {
         let start = Instant::now();
-        let read = viewer::read_rail(&of.path, &of.base, &roots, &whole);
+        let read = viewer::read_rail(&of, &roots, &whole);
         let _ = send.send((read, start.elapsed()));
         drop(busy);
         ottospace_mac::wake::post();
@@ -186,7 +187,7 @@ impl Workspace {
                 if let Some((view, rows)) = diff.view.take().zip(diff.rows.take()) {
                     diff.was = Some((view, rows, std::mem::take(&mut diff.list)));
                 }
-                (diff.list, diff.bars) = Default::default();
+                diff.list = Default::default();
                 let mut wait = Clock::new(Anim::RailWait, None, WAIT);
                 wait.begin(Instant::now());
                 diff.asked = Some(Instant::now());
@@ -223,7 +224,12 @@ impl Workspace {
             come.begin(Instant::now());
             (diff.come, diff.was) = (Some(come), None);
         }
+        let rows = diff.rows.clone();
+        let tells = self.rail_viewer(&of.path, rows);
         self.dispatch(Action::SideRail(Act::Read { of, read }), Origin::System, window, cx);
+        for told in tells {
+            self.dispatch(told, Origin::System, window, cx);
+        }
         if let Some(next) = self.model.rail_next().map(String::from) {
             self.rail_ahead(next);
         }
@@ -250,19 +256,10 @@ impl Workspace {
         }
     }
 
-    /// `Effect::RailScroll`.
-    pub(crate) fn rail_diff_scroll(&self, row: u32, cx: &mut Context<Self>) {
-        let handle = self.side_rail.diff.list.0.borrow().base_handle.clone();
-        handle.set_offset(point(px(0.), px(row as f32 * -LINE)));
-        cx.notify();
-    }
-
-    /// `Effect::RailShift`.
-    pub(crate) fn rail_diff_shift(&self, by: i64, cx: &mut Context<Self>) {
-        let handle = self.side_rail.diff.list.0.borrow().base_handle.clone();
-        let at = handle.offset();
-        handle.set_offset(point(at.x, (at.y - px(by as f32 * LINE)).min(px(0.))));
-        cx.notify();
+    /// Its rows are on show.
+    pub(crate) fn rail_diff_drawn(&self) -> bool {
+        self.side_rail.diff.rows.is_some()
+            && self.model.rail_diff().is_some_and(|(_, view)| matches!(view.read, Read::Diff { .. }))
     }
 
     /// Test runs: what is read there.
@@ -299,17 +296,26 @@ impl Workspace {
                 "arcs": self.city_arcs_drawn(),
             })),
             "diff": view.map(|view| &view.read),
+            "keys": self.model.rail_keys(),
+            "stack": self.model.empty_folder(At::Rail).map(|root| self.stack_json(root, At::Rail)),
             "drawn": self.side_rail.diff.rows.is_some(),
         }))
     }
 
-    pub(super) fn rail_step(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn rail_step(&mut self, step: Step, window: &Window, cx: &mut Context<Self>) {
         self.dispatch(Action::SideRail(Act::Review(step)), self.input, window, cx);
         cx.notify();
     }
 
+    /// A changed file's diff there, with the keyboard.
+    pub(super) fn rail_file(&mut self, path: String, window: &Window, cx: &mut Context<Self>) {
+        self.dispatch(Action::CityDiff { at: At::Rail, id: path, hunk: None }, self.input, window, cx);
+        self.rail_take(window, cx);
+        cx.notify();
+    }
+
     pub(super) fn rail_mark(&self, id: String) -> Option<impl IntoElement + use<>> {
-        test_run().then(|| self.controls.mark(format!("side-rail:{id}")))
+        (test_run() || self.model.code_here()).then(|| self.controls.mark(format!("side-rail:{id}")))
     }
 
     /// The files' column, far from the rail, and beside it the city; or a file's diff, the city a map over the
@@ -408,12 +414,18 @@ impl Workspace {
         // Opened by the checkout's name, the others are in the files' place.
         let places = self.rail_places_view(theme::RAISED, cx);
         let links = if places.is_none() { self.rail_links_view(cx) } else { None };
-        let counts = (places.is_none() && links.is_none()).then(|| self.rail_counts(&files));
-        let list = places.or(links).unwrap_or_else(|| self.rail_files(files.clone(), lines, cx));
+        let counts = (places.is_none() && links.is_none()).then(|| self.rail_counts(dir, &files));
+        let strip = counts.is_some().then(|| self.stack_strip(dir, At::Rail, cx)).flatten();
+        let list = places.or(links).unwrap_or_else(|| self.rail_files(dir, files.clone(), lines, moves, cx));
         let list = div().flex_1().min_h_0().child(list);
         // The map's room stays open: a live layer shows through it.
         let below = div().flex_1().min_h_0().flex().flex_col().bg(rgb(theme::RAISED));
-        let below = below.child(self.rail_head(dir, page, cx)).children(counts).child(list);
+        let below = below
+            .children(self.rail_function_view(cx))
+            .child(self.rail_head(dir, page, cx))
+            .children(strip)
+            .children(counts)
+            .child(list);
         let column = column.children(map.is_some().then(|| div().flex_none().h(px(MAP * share)))).child(below);
         let page = div().absolute().inset_0().flex();
         let page = if side == Side::Left { page.flex_row_reverse() } else { page };
@@ -465,12 +477,12 @@ impl Workspace {
             .children((!open).then(|| dialog::segments(shapes, false)))
     }
 
-    fn rail_counts(&self, files: &[File]) -> impl IntoElement + use<> {
+    fn rail_counts(&self, dir: &str, files: &[File]) -> impl IntoElement + use<> {
         let (added, removed) = files.iter().fold((0, 0), |(a, r), f| (a + f.added, r + f.removed));
         let says = match self.model.city_change(At::Rail).map(|change| &change.listing) {
             None | Some(Listing::Reading | Listing::Unlisted) => "Reading the change…".to_string(),
             Some(Listing::NoBase) => "No base branch to compare with".into(),
-            Some(Listing::Unread) => "git could not read the change".into(),
+            Some(Listing::Unread) => self.model.unread_why(dir),
             Some(Listing::Read { .. }) if files.is_empty() => "No changes from the base".into(),
             Some(Listing::Read { cut, .. }) => {
                 let (n, more) = (files.len(), if *cut { "+" } else { "" });
@@ -482,8 +494,28 @@ impl Workspace {
         line.text_xs().text_color(rgb(theme::MUTED)).child(says)
     }
 
-    fn rail_files(&mut self, files: Rc<[File]>, lines: Rc<[Line]>, cx: &mut Context<Self>) -> AnyElement {
+    /// `moves`: the list's room changes, the city on its way.
+    fn rail_files(
+        &mut self,
+        dir: &str,
+        files: Rc<[File]>,
+        lines: Rc<[Line]>,
+        moves: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let open = self.model.rail_diff().map(|(path, _)| path.to_string());
+        let shown = open.clone().map(|path| (dir.to_string(), path));
+        if self.side_rail.diff.listed != shown {
+            let at = |line: &Line| matches!(line, Line::File { at, .. } if Some(&files[*at].path) == open.as_ref());
+            let row = lines.iter().position(at);
+            if let Some(at) = row {
+                self.side_rail.code_list.scroll_to_item(at, gpui::ScrollStrategy::Center);
+            }
+            // Not listed yet, or the map still taking the list's room: again at the next frame.
+            if row.is_some() && !moves {
+                self.side_rail.diff.listed = shown;
+            }
+        }
         let rows = {
             let lines = lines.clone();
             cx.processor(move |this: &mut Self, range: std::ops::Range<usize>, _, cx| {
@@ -567,11 +599,7 @@ impl Workspace {
                             }
                         }
                     }))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let diff = Action::CityDiff { at: At::Rail, id: path.clone(), hunk: None };
-                        this.dispatch(diff, this.input, window, cx);
-                        cx.notify();
-                    }))
+                    .on_click(cx.listener(move |this, _, window, cx| this.rail_file(path.clone(), window, cx)))
             }
         }
     }
@@ -602,7 +630,8 @@ impl Workspace {
             .children(self.rail_mark("diff-done".into()))
             .on_click(cx.listener(move |this, _, window, cx| this.rail_step(Step::DoneShown, window, cx)));
         // Clear of the rail, out over it.
-        let clear = px(if self.model.side_rail().is_some_and(|rail| rail.pinned) { 16. } else { WIDTH as f32 + 12. });
+        let over = self.model.side_rail().is_some_and(|rail| !rail.pinned);
+        let clear = px(if over { WIDTH as f32 + 12. } else { 16. });
         let head = div().flex_none().h(px(HEAD + 6.)).px_4().flex().items_center().gap_2().text_sm();
         let head = head
             .border_b_1()
@@ -612,24 +641,19 @@ impl Workspace {
             .child(cut_text(dir.to_string()).flex_1().text_xs().text_color(rgb(theme::MUTED)))
             .children(lines)
             .child(tick);
-        let functions = self.rail_functions_view(cx);
-        let body = match (&view.read, self.side_rail.diff.rows.clone()) {
-            (Read::Diff { .. }, Some(rows)) => {
-                let act = |of: fn(u32) -> Step| -> Rc<dyn Fn(u32, &mut Window, &mut gpui::App)> {
-                    let ws = cx.weak_entity();
-                    Rc::new(move |at, window, cx| drop(ws.update(cx, |this, cx| this.rail_step(of(at), window, cx))))
-                };
-                let (turn, go) = (act(|at| Step::Fold { at }), act(|at| Step::Moved { at }));
-                // Another window's places: never labels of sneak mode in ottospace's.
-                let controls = if test_run() { self.controls.clone() } else { Default::default() };
+        // Its rows, threads' buttons and foot too; the file before's the same, so nothing shifts.
+        let inset =
+            |body: gpui::Div| body.when(over, |body| if side == Side::Left { body.ml(clear) } else { body.mr(clear) });
+        let body = match (&view.read, self.side_rail.diff.rows.is_some()) {
+            (Read::Diff { .. }, true) => {
+                let list = self.rail_list();
                 let diff = &mut self.side_rail.diff;
                 let shown = diff.come.as_mut().and_then(|come| come.frame(window)).unwrap_or(1.);
-                diff.view = Some(view.clone());
-                let list = viewer::rail_rows(&view, rows, turn, go, controls).track_scroll(diff.list.clone());
-                let handle = diff.list.0.borrow().base_handle.clone();
-                diff.bars.begin();
-                let list = diff.bars.tracked_fade("side-rail-diff", list, &handle, Fade::to(theme::BACKGROUND));
-                div().flex_1().min_h_0().flex().flex_col().opacity(shown).child(list)
+                (diff.view, diff.list) = (Some(view.clone()), list);
+                let body = self.viewer_body(RAIL, &path, cx);
+                let body = inset(div()).relative().flex_1().min_h_0().opacity(shown).child(body);
+                // Whatever in it is clicked: a comment's button too.
+                body.capture_any_mouse_down(cx.listener(|this, _, window, cx| this.rail_take(window, cx)))
             }
             (Read::Reading | Read::Diff { .. }, _) => {
                 let diff = &mut self.side_rail.diff;
@@ -645,13 +669,10 @@ impl Workspace {
                     // Read within a blink, most often: nothing says so before it takes longer.
                     Some(ms) => {
                         let was = was.filter(|_| ms < FADE_MS).map(|(was, rows, list)| {
-                            let nothing: Rc<dyn Fn(u32, &mut Window, &mut gpui::App)> = Rc::new(|_, _, _| ());
-                            viewer::rail_rows(&was, rows, nothing.clone(), nothing, Default::default())
-                                .track_scroll(list)
-                                .opacity(1. - ms / FADE_MS)
+                            viewer::rail_rows(&was, rows).track_scroll(list).opacity(1. - ms / FADE_MS)
                         });
                         let rain = (ms >= RAIN_MS).then(|| rain((ms - RAIN_MS) / 1000., window));
-                        div().flex_1().min_h_0().overflow_hidden().children(was).children(rain)
+                        inset(div()).flex_1().min_h_0().overflow_hidden().children(was).children(rain)
                     }
                 }
             }
@@ -660,6 +681,6 @@ impl Workspace {
             (Read::TooLarge { .. }, _) => said("Too large to show here"),
             _ => said("git could not read its change"),
         };
-        pane.child(head).children(functions).child(body).into_any_element()
+        pane.child(head).child(body).into_any_element()
     }
 }

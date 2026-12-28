@@ -29,7 +29,9 @@ impl Model {
 
     /// True if viewer `pane`'s file opens in an editor: not a picture by its name, read or not.
     pub fn viewer_editable(&self, pane: PaneId) -> bool {
-        matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::File { .. }))
+        // The rail's has no place in the layout to open one beside.
+        pane != super::rail_review::RAIL
+            && matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::File { .. }))
             && self.viewer(pane).is_none_or(|view| view.shows != Shows::Image && !view.is_brief())
     }
 
@@ -42,6 +44,10 @@ impl Model {
 
     /// The viewer whose keys move it: the focused one, while ottospace has the keyboard.
     pub fn keyboard_viewer(&self) -> Option<PaneId> {
+        // The rail's diff has a window of its own, whatever is open in ottospace's.
+        if self.rail_keys() && !self.rail_writing() {
+            return Some(super::rail_review::RAIL);
+        }
         // The editor on a message is one, of no pane.
         if self.editor_keys() {
             return Some(super::editor::DRAFT);
@@ -57,7 +63,7 @@ impl Model {
             return true;
         }
         // Editable: letters are typed (`ViewerInput`); its keys, ⌃ moves, pages and ⌃G are its.
-        if let Some(view) = view.filter(|view| view.caret.is_some()) {
+        if let Some(view) = view.filter(|view| view.types()) {
             return key == "ctrl-g"
                 || self.keyboard_viewer().is_some_and(|id| self.next_takes(id, key))
                 || Self::vim_takes(view, key)
@@ -74,13 +80,14 @@ impl Model {
                 || (key == "tab" && view.routine.is_some())
                 || view.pending.takes(key)
                 || Self::caret_takes(view, key)
+                || (view.caret.is_some() && Self::vim_takes(view, key))
                 || (key == "escape" && view.marked.is_some())
-                // A diff's hunk steps: `]c`, `[c`; a review's file steps, `]f`, `[f`.
+                // A diff's hunk steps: `]c`, `[c`; a review's file steps, `]f`, `[f`; its stack's, `]s`, `[s`.
                 // `gw`: its changes of white space; `gb`: its other side; `gs`: its breadcrumbs; `go`:
                 // where its moved code came from, or went.
                 || (view.diff && matches!(key, "w" | "b" | "s" | "o") && view.pending.after_g())
-                || (view.is_page() && (matches!(key, "]" | "[") || (key == "f" && view.bracket.is_some())))
-                || (view.diff && key == "c" && view.bracket.is_some())
+                || (view.is_page() && (matches!(key, "]" | "[") || (matches!(key, "f" | "s") && view.bracket.is_some())))
+                || (view.diff && matches!(key, "c" | "n") && view.bracket.is_some())
                 // Comments': `V`, a selection's keys, `]n`, `[n`.
                 || Self::viewer_comment_takes(view, key)
                 || (view.selectable() && (key == "z" || (view.fold && matches!(key, "a" | "M" | "R"))))
@@ -91,7 +98,10 @@ impl Model {
     /// Whether `key` in the focused viewer says its file is read (`review_read`): Space, in a diff a
     /// review list opened.
     pub fn viewer_reads(&self, key: &str) -> bool {
-        matches!(key, "space" | " ") && self.keyboard_viewer().is_some_and(|id| self.review_page(id).is_some())
+        // Not a search's or `f`'s own space.
+        let waits = |id| self.viewer(id).is_some_and(Viewer::vim_waits);
+        matches!(key, "space" | " ")
+            && self.keyboard_viewer().is_some_and(|id| self.review_page(id).is_some() && !waits(id))
     }
 
     /// What is typed of a move in the focused viewer (`10`, `g`), for the status bar.
@@ -514,7 +524,7 @@ impl Model {
         // `d` waits for `c` alone: any other key drops it.
         view.delete &= key == "c";
         // Editable: its editing keys and the caret's; of the rest only ⌃ moves, pages and Esc.
-        if view.caret.is_some() {
+        if view.types() {
             if self.cursor_next(id, key, effects)
                 || self.vim_key(id, key, effects)
                 || self.viewers.get(&id).is_some_and(|v| Self::vim_blocks(v, key))
@@ -543,8 +553,19 @@ impl Model {
             }
         }
         let Some(view) = self.viewers.get_mut(&id) else { return };
-        if view.selectable() && view.caret.is_none() {
+        // The rest of a command of vim's (`f`, `/`, `y`) is no key of the diff's.
+        if view.vim_waits() && self.diff_vim_key(id, key, effects) {
+            return;
+        }
+        let Some(view) = self.viewers.get_mut(&id) else { return };
+        if view.selectable() && !view.types() {
             match (std::mem::take(&mut view.fold), key) {
+                // `zz`, `zt`, `zb`: vim's.
+                (true, "z" | "t" | "b") if let Some(vim) = view.vim.as_mut() => {
+                    vim.press("z");
+                    self.diff_vim_key(id, key, effects);
+                    return;
+                }
                 (false, "z") => {
                     view.drop_typed();
                     view.fold = true;
@@ -561,15 +582,23 @@ impl Model {
                     return;
                 }
                 // The next or previous comment, selected.
-                (Some(forward), "n") => {
+                (Some(forward), "n") if !view.is_brief() => {
                     effects.extend(self.comment_step(id, forward, 1));
                     return;
                 }
                 (Some(forward), "c") if view.diff => return self.change_step(id, forward, effects),
-                // The next or previous file of the review list that opened it, from the one on show.
+                // The next or previous file of the review list that opened it, or of the rail's, from the one on show.
                 (Some(forward), "f") if view.is_page() => {
-                    if let Some(list) = self.review_of(id) {
+                    if id == super::rail_review::RAIL {
+                        self.rail_file_step(forward);
+                    } else if let Some(list) = self.review_of(id) {
                         self.review_step(list, forward, effects);
+                    }
+                    return;
+                }
+                (Some(forward), "s") if view.is_page() => {
+                    if let Some(root) = view.base.as_ref().map(|base| base.root.clone()) {
+                        self.stack_step(&root, forward, effects);
                     }
                     return;
                 }
@@ -603,7 +632,7 @@ impl Model {
             effects.extend(more);
             return;
         }
-        if self.caret_key(id, key, effects) {
+        if self.diff_vim_key(id, key, effects) || self.caret_key(id, key, effects) {
             return;
         }
         // With a caret, the view's top stays on a line: the spare rows under the last never fill it.
@@ -725,8 +754,8 @@ impl Model {
             Read::Diff { hunks, .. } => hunks,
             _ => &[],
         };
-        // From the change it is at, else from the top.
-        let at = match view.change_shown() {
+        // From the change it is at, else its caret on show, else from the top.
+        let at = match view.change_shown().or(view.caret_shown()) {
             Some(at) => crate::review::step(hunks, at, forward),
             None if forward => hunks.iter().copied().find(|at| *at >= view.insets.row(view.top)),
             None => crate::review::step(hunks, view.insets.row(view.top), false),
@@ -838,7 +867,10 @@ impl Model {
             if let Some(view) = self.viewers.get_mut(&pane) {
                 (view.select, view.delete, view.pending) = (None, false, vim::Keys::default());
             }
-            effects.push(Effect::DiffAgain { pane });
+            // The rail reads its own again: what it is to read says how.
+            if pane != super::rail_review::RAIL {
+                effects.push(Effect::DiffAgain { pane });
+            }
         }
     }
 
@@ -895,7 +927,10 @@ impl Model {
         let clear = self.viewer_clear(pane);
         // An edit is where the keys are: another view on the file stays where it is.
         let typed = self.keyboard_viewer() == Some(pane);
-        let Some((view, doc)) = self.view_doc(pane) else { return self.diff_wraps(pane, wraps, effects) };
+        if self.viewer(pane).is_some_and(|view| view.diff) {
+            return self.diff_wraps(pane, wraps, effects);
+        }
+        let Some((view, doc)) = self.view_doc(pane) else { return };
         let (was, shown) = (view.top, view.top..view.top.saturating_add(view.page));
         let on = view.caret.as_ref().is_some_and(|caret| shown.contains(&view.caret_row(&doc.buffer, caret.head)));
         let follows = if edited { typed } else { on } || (view.page == 0 && size.is_some());
@@ -944,7 +979,8 @@ impl Model {
 
     /// ⌥Z is viewer `pane`'s: its lines are drawn as rows, not a message's (those always wrap).
     fn wrap_turns(&self, pane: PaneId, key: &str) -> bool {
-        key == "alt-z" && pane != super::editor::DRAFT && self.viewer(pane).is_some_and(Viewer::selectable)
+        let own = pane == super::editor::DRAFT || pane == super::rail_review::RAIL;
+        key == "alt-z" && !own && self.viewer(pane).is_some_and(Viewer::selectable)
     }
 
     /// A comment's field was typed in: on show again, had the view been scrolled off it.
@@ -990,6 +1026,8 @@ impl Model {
             if view.read != read {
                 (view.zoom, view.pan) = (None, [0., 0.]);
             }
+            // Read again, the user may have scrolled on.
+            view.landing.take_if(|landing| landing.at.is_some());
             // A diff's rows become the file's lines (no line changed now), or back: from the top.
             let (was, fresh) = view.take_read(read);
             // Of a diff read again they stay until the shell breaks its rows anew, in this update: what is at
@@ -1021,7 +1059,9 @@ impl Model {
                 let start = half.map(|half| half.rows[0]).or_else(|| hunks.get(start?).copied());
                 if let Some(at) = start {
                     view.change = Some(at);
-                    view.top = view.insets.shown(at).saturating_sub(viewer::CONTEXT);
+                    // How far the rows before went says nothing of these: the next draw does.
+                    view.most = None;
+                    view.lead(at);
                 }
             } else {
                 view.change = None;
@@ -1045,7 +1085,7 @@ impl Model {
         let Some(view) = self.viewers.get(&pane) else { return };
         let Some(half) = view.moved_near(at).map(|n| view.moved()[n].clone()) else { return };
         let to = (half.to, !half.away);
-        let Some(path) = half.file else {
+        let Some(path) = half.file.clone() else {
             let other = view.moved().iter().find(|other| (other.line, other.away) == to);
             if let Some(row) = other.map(|other| other.rows[0]) {
                 self.row_go(pane, row, effects);
@@ -1055,22 +1095,45 @@ impl Model {
         if !viewer::sound(&path) {
             return;
         }
+        if pane == super::rail_review::RAIL {
+            return self.rail_moved(&path, half.from, to);
+        }
+        let id = self.diff_turn(pane, path, half.from, effects);
+        if let Some(view) = id.and_then(|id| self.viewers.get_mut(&id)).filter(|view| view.diff) {
+            view.start_move = Some(to);
+        }
+    }
+
+    /// The diff of file `path` (`from`: its own rename's old path) from the same base as diff `pane`'s, in its place.
+    pub(super) fn diff_turn(
+        &mut self,
+        pane: PaneId,
+        path: String,
+        from: Option<String>,
+        effects: &mut Vec<Effect>,
+    ) -> Option<PaneId> {
         // Of a review's list: as picked there, its cursor on the file.
         let list = self.review_shown(pane).map(|(list, _)| list);
         let listed = list.and_then(|list| {
-            let root = self.viewers.get(&pane)?.base.as_ref()?.root.trim_end_matches('/');
-            let rel = path.strip_prefix(root)?.strip_prefix('/')?;
-            self.reviews.get(&list)?.files().iter().any(|file| file.path == rel).then(|| (list, rel.to_string()))
+            let from = self.viewers.get(&pane)?.base.as_ref()?;
+            let rel = path.strip_prefix(from.root.trim_end_matches('/'))?.strip_prefix('/')?;
+            let review = self.reviews.get(&list)?;
+            // A diff of another change (a staged one) is not one of the list's.
+            let crate::review::Listing::Read { base, .. } = &review.change.listing else { return None };
+            if *base != from.base {
+                return None;
+            }
+            review.files().iter().any(|file| file.path == rel).then(|| (list, rel.to_string()))
         });
-        let id = match listed {
+        match listed {
             Some((list, rel)) => {
                 self.review_pick(list, &rel, effects);
                 self.focused
             }
             None => {
-                let Some(view) = self.viewers.get_mut(&pane) else { return };
+                let view = self.viewers.get_mut(&pane)?;
                 // The other file's own rename, never this one's.
-                let base = view.base.clone().map(|base| crate::review::Base { from: half.from, ..base });
+                let base = view.base.clone().map(|base| crate::review::Base { from, ..base });
                 *view = Viewer::diff(&path, view.opener, base);
                 self.marks.forget_pane(pane);
                 if let Some(open) = self.panes.iter_mut().find(|open| open.id == pane) {
@@ -1079,9 +1142,6 @@ impl Model {
                 effects.push(Effect::ViewFile { pane });
                 Some(pane)
             }
-        };
-        if let Some(view) = id.and_then(|id| self.viewers.get_mut(&id)).filter(|view| view.diff) {
-            view.start_move = Some(to);
         }
     }
 
@@ -1240,7 +1300,9 @@ impl Model {
             })
             .collect();
         let editing = self.editing.is_some();
-        let kept = |id: PaneId| (editing && id == super::editor::DRAFT) || files.iter().any(|(file, _)| *file == id);
+        let rail = self.side_rail.reading.pane.is_some();
+        let own = |id| editing && id == super::editor::DRAFT || rail && id == super::rail_review::RAIL;
+        let kept = |id: PaneId| own(id) || files.iter().any(|(file, _)| *file == id);
         self.viewers.retain(|id, _| kept(*id));
         for (id, path) in &files {
             if !self.viewers.contains_key(id) {
@@ -1257,6 +1319,7 @@ impl Model {
         }
         self.settle_ideas(effects);
         self.settle_carets();
+        self.settle_diff_carets();
         self.settle_vim();
         self.settle_cursors();
     }
@@ -1905,6 +1968,11 @@ mod tests {
         m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
         let id = m.focused.unwrap_or_default();
         refold(&mut m, id, vec![]);
+        // Its rows' text come: with a caret too.
+        let (path, text): (String, String) = ("/r/a.rs".into(), vec!["x"; 60].join("\n"));
+        let text = Action::ViewerText { pane: id, path: path.clone(), file: path, text: text.into(), stamp: None };
+        m.update(text.sent_by(Origin::System));
+        assert!(m.viewer(id).is_some_and(|view| view.caret.is_some()));
         wrap(&mut m, id, &[5, 11, 12], 4);
         assert_eq!(m.viewer(id).map(|view| view.insets.shown(13) - view.top), Some(3));
     }

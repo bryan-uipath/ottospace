@@ -8,7 +8,7 @@ use super::{Effect, Kind, Mode, Model, PaneId};
 use crate::changes::{Area, Done};
 use crate::insets::Shown;
 use crate::layout::Axis;
-use crate::review::{BRIEF, Base, Entry, File, Listing, Page, Pick, Review, Seen, bases};
+use crate::review::{BRIEF, Base, Entry, File, Listing, Page, Pick, Review, Seen};
 use crate::viewer::Read;
 
 /// Why a client's report of a change is refused: only the shell reads it.
@@ -35,7 +35,7 @@ impl Model {
         let review = self.keyboard_review().and_then(|id| self.reviews.get(&id));
         review.is_some_and(|review| {
             matches!(key, "up" | "down" | "enter" | "space" | "j" | "k" | "]" | "[" | "g")
-                || (key == "f" && review.bracket.is_some())
+                || (matches!(key, "f" | "s") && review.bracket.is_some())
                 || (key == "escape" && (review.after_g || review.tour.at.is_some()))
         }) || self.tour_listed(key).is_some()
     }
@@ -73,11 +73,8 @@ impl Model {
         effects: &mut Vec<Effect>,
     ) {
         let base = base.filter(|base| asked.contains(base));
-        // The Changes section's own read, from the base the user picked or of another pull request.
-        let own = self.changes_bar.own.as_mut().filter(|own| own.asked == asked && own.head == head);
-        let own = own.filter(|_| self.changes_bar.root.as_deref() == Some(root.as_str()));
-        let shared = self.changes.get_mut(&root).filter(|change| change.asked == asked && head.is_none());
-        let Some(change) = own.or(shared) else { return };
+        let change = self.changes.get_mut(&root).filter(|change| change.asked == asked && change.head == head);
+        let Some(change) = change else { return };
         let listing = match (base, files) {
             (None, _) => Listing::NoBase,
             (Some(_), None) => Listing::Unread,
@@ -90,14 +87,12 @@ impl Model {
             }
         };
         std::sync::Arc::make_mut(change).listing = listing;
-        if head.is_none() {
-            self.review_followed(&root, effects);
-        }
+        self.review_followed(&root, effects);
     }
 
     /// A key in the focused review list: ↑ ↓ (`k` `j`) move, ↵ opens the file's diff (or turns
-    /// the generated files), Space marks it done or not, `]f` `[f` open the next or previous file's;
-    /// `gt` asks for the tour or takes it, `]t` `[t` its stops, Esc ends it.
+    /// the generated files), Space marks it done or not, `]f` `[f` open the next or previous file's, `]s` `[s` the
+    /// pull request over it in its stack or under it; `gt` asks for the tour or takes it, `]t` `[t` its stops, Esc ends it.
     pub(super) fn review_key(&mut self, key: &str, effects: &mut Vec<Effect>) {
         let Some(id) = self.keyboard_review() else { return };
         let tours = self.tour_listed(key).is_some();
@@ -109,6 +104,11 @@ impl Model {
             (_, "escape") if !after_g => self.tour_end(id),
             (None, "]" | "[") => review.bracket = Some(key == "]"),
             (Some(forward), "f") => self.review_step(id, forward, effects),
+            (Some(forward), "s") => {
+                if let Some(Kind::Review { root }) = self.pane(id).map(|pane| pane.kind.clone()) {
+                    self.stack_step(&root, forward, effects);
+                }
+            }
             (_, "down" | "j" | "up" | "k") => {
                 if let Some(to) = review.step(matches!(key, "down" | "j"), false) {
                     review.selected = Some(to);
@@ -257,18 +257,21 @@ impl Model {
     /// The change of `root` was read again: each diff its lists opened whose file's record or base is
     /// another's now is read again too.
     fn review_followed(&mut self, root: &str, effects: &mut Vec<Effect>) {
-        let Some(Listing::Read { files, base, .. }) = self.changes.get(root).map(|change| &change.listing) else {
-            return;
-        };
+        let Some(change) = self.changes.get(root) else { return };
+        let Listing::Read { files, base, .. } = &change.listing else { return };
         let listed =
             |id: PaneId| matches!(self.pane(id).map(|pane| &pane.kind), Some(Kind::Review { root: of }) if of == root);
         let diffs = self.viewers.keys().filter_map(|id| {
             let (_, Pick::File(path)) = self.review_diff(*id).filter(|(list, _)| listed(*list))? else { return None };
             let file = files.iter().find(|file| file.path == path)?;
-            let now = Base { root: root.into(), base: base.clone(), from: file.from.clone(), head: None };
-            Some((*id, file.seen.clone(), now))
+            Some((*id, file.seen.clone(), change.base_of(root, base, file)))
         });
         for (id, record, base) in diffs.collect::<Vec<_>>() {
+            // Another pull request's, a comment being typed there: `settle_picked` turns it after.
+            let picked = self.change_pick(root).is_some_and(|pick| pick.fresh);
+            if picked && self.typed_comment(id).is_some() {
+                continue;
+            }
             let Some(view) = self.viewers.get_mut(&id) else { continue };
             if view.record.as_ref() == Some(&record) && view.base.as_ref() == Some(&base) {
                 continue;
@@ -379,7 +382,7 @@ impl Model {
         let Listing::Read { base, files, .. } = &review.change.listing else { return };
         let file = files.iter().find(|file| file.path == path);
         let (from, record) = (file.and_then(|file| file.from.clone()), file.map(|file| file.seen.clone()));
-        let base = Base { root: root.clone(), base: base.clone(), from, head: None };
+        let base = Base { root: root.clone(), base: base.clone(), from, head: review.change.head.clone() };
         let full = format!("{}/{path}", root.trim_end_matches('/'));
         self.open_diff(full, Some(pane), Some(base), effects);
         if let Some(view) =
@@ -397,8 +400,7 @@ impl Model {
 
     /// Each change asked, by its checkout: `changes_asked` with the commit each ends at.
     pub fn changes_asks(&self) -> Vec<(&str, &crate::review::Change)> {
-        let own = self.changes_bar.root.as_deref().zip(self.changes_bar.own.as_deref());
-        self.changes.iter().map(|(root, change)| (root.as_str(), &**change)).chain(own).collect()
+        self.changes.iter().map(|(root, change)| (root.as_str(), &**change)).collect()
     }
 
     /// The checkouts whose change is wanted: each review list's, with the code city each city's on
@@ -408,7 +410,9 @@ impl Model {
             Kind::Review { root } => Some(root.clone()),
             _ => None,
         });
-        let places = self.empty_places().into_iter().chain(self.behind_tab().map(At::Tab));
+        // The Curtain's city shows no change.
+        let places = self.empty_places().into_iter().filter(|at| *at != At::Curtain);
+        let places = places.chain(self.behind_tab().map(At::Tab));
         let mut cities = places.filter_map(|at| self.empty_folder(at).map(String::from)).collect::<Vec<_>>();
         // And each a device follows the city of (`remote_city`).
         cities.extend(self.remote_city_dirs().into_iter().map(String::from));
@@ -417,6 +421,8 @@ impl Model {
         let mut wanted: Vec<String> = lists
             .chain(cities)
             .chain(section.map(String::from))
+            // A pick in a diff whose list is closed: its change, for the diff to follow.
+            .chain(self.picks.keys().filter(|root| self.change_diffed(root)).cloned())
             .filter(|root| crate::viewer::sound(root) && self.repo_listed(root))
             .collect();
         wanted.sort();
@@ -428,24 +434,32 @@ impl Model {
     /// bases to read it from change (its pull request read since): the shell reads what is asked
     /// (`Model::changes_asked`); one review for each review
     /// pane, holding its checkout's change, its cursor on a file of it.
-    pub(super) fn settle_reviews(&mut self) {
-        self.settle_changes_base();
+    pub(super) fn settle_reviews(&mut self, effects: &mut Vec<Effect>) {
+        self.settle_picks();
         let wanted = self.changes_wanted();
         self.changes.retain(|root, _| wanted.contains(root));
         for root in wanted {
-            let pr = self.checkout_pr(&root).and_then(|pr| pr.base_ref_name.as_deref());
-            let (asked, from_pr) = (bases(pr), pr.is_some_and(crate::review::ref_name));
+            if self.pick_waits(&root) {
+                continue;
+            }
+            let (asked, from_pr, head) = self.change_from(&root);
+            // Pushed to since: its diffs follow, as a pick's.
+            if self.changes.get(&root).is_some_and(|change| change.head != head) {
+                self.pick_fresh(&root);
+            }
+            let fresh = self.change_pick(&root).is_some_and(|pick| pick.fresh);
             // Changed only when asked again: a list holding it shares it, uncopied, meanwhile.
-            if self.changes.get(&root).is_some_and(|change| change.asked == asked) {
+            if self.changes.get(&root).is_some_and(|change| change.asked == asked && change.head == head) {
                 continue;
             }
             // Numbered across checkouts: one dropped and wanted again is never taken as read.
             self.change_asks += 1;
             let change = std::sync::Arc::make_mut(self.changes.entry(root).or_default());
-            if change.listing == Listing::Unlisted {
+            // Another commit's files are not this one's.
+            if change.listing == Listing::Unlisted || change.head != head || fresh {
                 change.listing = Listing::Reading;
             }
-            (change.asked, change.pr, change.asking) = (asked, from_pr, self.change_asks);
+            (change.asked, change.pr, change.head, change.asking) = (asked, from_pr, head, self.change_asks);
         }
         let panes: Vec<(PaneId, String)> = (self.panes.iter())
             .filter_map(|pane| match &pane.kind {
@@ -467,8 +481,9 @@ impl Model {
                 // The brief came later: a list not touched yet starts at it.
                 let starts = brief && !review.brief && !review.touched;
                 (review.change, review.brief) = (change, brief);
-                // The cursor stays on its file, else the first.
-                if starts || review.selected_at(&review.rows()).is_none() {
+                // The cursor stays on its file, else the first; it waits for another pull request's files.
+                let waits = review.change.listing == Listing::Reading && review.selected.is_some();
+                if starts || (!waits && review.selected_at(&review.rows()).is_none()) {
                     review.selected = None;
                     review.selected = review.step(true, false);
                 }
@@ -477,6 +492,7 @@ impl Model {
                 review.bracket = None;
             }
         }
+        self.settle_picked(effects);
     }
 }
 
@@ -484,7 +500,7 @@ impl Model {
 mod tests {
     use super::*;
     use crate::model::{Action, Origin, Repo};
-    use crate::review::{Entry, Status};
+    use crate::review::{Entry, Status, bases};
     use crate::viewer::Read;
 
     const ROOT: &str = "/code/app";

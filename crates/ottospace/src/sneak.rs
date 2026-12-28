@@ -15,7 +15,7 @@ use gpui::{
     Window, canvas, div, point, prelude::*, px,
 };
 use ottospace_core::ax::{Frame, Labelled, Shortcut, Source, Target};
-use ottospace_core::hosts::Ask;
+use ottospace_core::hosts::{Ask, VarsDo};
 use ottospace_core::list::ListRow;
 use ottospace_core::marks::Field;
 use ottospace_core::model::city_card::CardStep;
@@ -386,11 +386,44 @@ impl Workspace {
             ("city-card", "open") => return self.city_card_talk(window, cx),
             ("city-card", "close") => Some(Action::CityCard { step: CardStep::Close }),
             ("done-undo", _) => number.map(|pane| Action::DoneBack { pane }),
+            ("changes", "fetch") => self.model.changes_root().map(|root| Action::StackFetch { root: root.to_string() }),
             ("changes", "base") => {
                 return self.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesBase, true, window, cx);
             }
             ("changes", "pr") => {
                 return self.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesPr, true, window, cx);
+            }
+            // A review list's stack: `stack:3:pr:2` (by place), `stack:3:fold:1:5`, `stack:3:base`.
+            ("stack", part) => {
+                let Some((id, part)) = part.split_once(':').and_then(|(id, part)| Some((id.parse().ok()?, part)))
+                else {
+                    return;
+                };
+                let Some(ottospace_core::Kind::Review { root }) = self.model.pane(id).map(|pane| pane.kind.clone())
+                else {
+                    return;
+                };
+                if part == "base" {
+                    let menu = ottospace_core::row_menu::MenuOf::ReviewBase(ottospace_core::model::city::At::Pane(id));
+                    return self.open_row_menu(menu, true, window, cx);
+                }
+                if part == "fetch" {
+                    self.dispatch(Action::StackFetch { root }, self.input, window, cx);
+                    return;
+                }
+                if let Some((from, to)) = part.strip_prefix("fold:").and_then(|run| run.split_once(':')) {
+                    let (Ok(from), Ok(to)) = (from.parse(), to.parse()) else { return };
+                    let at = ottospace_core::model::city::At::Pane(id);
+                    return self.open_row_menu(
+                        ottospace_core::row_menu::MenuOf::ReviewStack(at, from, to),
+                        true,
+                        window,
+                        cx,
+                    );
+                }
+                let at = part.strip_prefix("pr:").and_then(|at| at.parse::<usize>().ok());
+                let chip = at.and_then(|at| self.model.stack_strip(&root).into_iter().nth(at));
+                chip.and_then(|chip| chip.number).map(|number| Action::ChangesPr { root, number: Some(number) })
             }
             ("bar", "pin") => Some(Action::SidebarPin),
             ("city", "read:tab") => return self.read_roof(crate::home::Floor::Main, window, cx),
@@ -449,6 +482,17 @@ impl Workspace {
                     "host-list" => Action::HostsRead { provider },
                     "host-new" => Action::HostAsk { ask: Some(Ask::Create(provider)) },
                     _ => Action::HostDo { ask: Ask::Create(provider) },
+                })
+            }
+            ("host-var-done", _) => Some(Action::HostVarsClose),
+            ("host-var-paste" | "host-var-import" | "host-var-remove", _) => {
+                self.model.hosts.vars.as_ref().and_then(|v| {
+                    let does = match kind {
+                        "host-var-paste" => VarsDo::Paste,
+                        "host-var-import" => VarsDo::Import,
+                        _ => VarsDo::Remove(v.names.as_ref()?.get(number? as usize)?.clone()),
+                    };
+                    Some(Action::HostVars { host: v.host.clone(), does })
                 })
             }
             ("host-code" | "host-page", _) => Some(Action::HostSignHelp { copy: kind == "host-code" }),
@@ -647,15 +691,27 @@ impl Workspace {
                     _ => None,
                 }
             }
-            // A file, folder or link under one, by its row in the list.
-            ("project-file" | "project-link", _) => {
+            // A file, folder or link under one, or a heading of the to-dos, by its row in the list.
+            ("project-file" | "project-link" | "todo-head", _) => {
                 let row = name.parse().ok().and_then(|at: usize| self.model.list_rows().into_iter().nth(at));
                 match row {
                     Some(ListRow::ProjectEntry(path)) => Some(Action::ProjectUnfold { path }),
                     Some(ListRow::ProjectFile(path)) => Some(Action::ProjectOpen { path, axis: Axis::Right }),
                     Some(ListRow::ProjectLink(path, at)) => Some(Action::ProjectLink { path, at, axis: Axis::Right }),
+                    Some(ListRow::TodoHead(head)) => Some(Action::TodoFold { head }),
                     _ => None,
                 }
+            }
+            // A to-do by its line.
+            ("todo", _) => name.parse().ok().map(|line| Action::TodoTick { line }),
+            // The to-do heading's words: its note, and a new item.
+            ("todo-note", _) => {
+                let path = self.model.projects.todos.note.clone();
+                path.map(|path| Action::ProjectOpen { path, axis: Axis::Right })
+            }
+            ("todo-new", _) => {
+                self.row_menu_act(Action::ProjectAdd { add: ottospace_core::projects::Add::Todo }, window, cx);
+                None
             }
             // Its ⋯, by the same: its menu, the keys on Archive.
             ("projects-menu" | "applet-menu", _) => {
@@ -742,6 +798,14 @@ impl Workspace {
             // The bug button's label: a report starts as by its click (the core refuses one not the user's).
             ("top", "bug") => {
                 self.error = self.bug_start(self.input, window, cx).err();
+                None
+            }
+            ("top", "code") => {
+                self.code_press(window, cx);
+                None
+            }
+            ("side-rail", _) => {
+                self.code_click(name, window, cx);
                 None
             }
             ("top", _) => {

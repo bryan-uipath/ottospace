@@ -151,7 +151,7 @@ impl Model {
 
     /// The person's message or answer to a snoozed task ends its snooze, header's and row's: they
     /// took it up again, so it is under Running, not Later.
-    pub(super) fn end_snooze(&mut self, subject: &Subject) {
+    pub(crate) fn end_snooze(&mut self, subject: &Subject) {
         // A member's is the snooze of the task it shows as.
         let Some(id) = subject.task().map(|id| self.tasks.host(id)) else { return };
         if self.snoozed(id) || self.tasks.get(id).is_some_and(|t| t.snoozed_until().is_some()) {
@@ -2354,6 +2354,60 @@ mod tests {
         assert!(m.done_here());
         m.update(Action::SpaceOpen { space: Owner::Home });
         assert!(!m.done_here());
+    }
+
+    /// A done task's workspace that Done left on show closes once left and its Undo over; one
+    /// holding a terminal stays, and its row in Tasks opens a closed one again.
+    #[test]
+    fn a_done_tasks_workspace_closes_once_left_unless_something_is_in_it() {
+        let of = Owner::Task { id: 1 };
+        let there = |m: &Model| m.spaces().iter().any(|space| space.of == of);
+        // Whether the shell's next look closes it: a tick only once due.
+        let looked = |m: &mut Model| {
+            if m.due(m.now) {
+                m.update(Action::Tick { now: m.now }.sent_by(Origin::System));
+            }
+            there(m)
+        };
+        let done = || {
+            let mut m = idle();
+            m.update(Action::TaskDone { id: 1 });
+            m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+            m
+        };
+        let left = |m: &mut Model| {
+            m.update(Action::SpaceOpen { space: Owner::Home });
+        };
+        let mut m = idle();
+        left(&mut m);
+        assert!(looked(&mut m), "its task is not done");
+        let mut m = done();
+        left(&mut m);
+        assert!(looked(&mut m), "its Undo is offered");
+        let said = m.done_notice().expect("its Undo");
+        m.update(Action::NoticeDismiss { notice: said.kind, text: said.text });
+        assert!(!looked(&mut m));
+        m.update(Action::TaskTalk { id: 1 });
+        assert_eq!(m.space(), &of, "its row opens it again");
+        // Kept: on show, a terminal in it, a box pinned to it, its agent to resume, its box.
+        let over = |m: &mut Model| {
+            m.update(Action::Tick { now: m.now + DONE_MS }.sent_by(Origin::System));
+        };
+        let mut m = done();
+        over(&mut m);
+        assert!(looked(&mut m), "on show");
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        left(&mut m);
+        assert!(looked(&mut m), "a terminal");
+        let mut m = done();
+        over(&mut m);
+        m.resume_left.push(1);
+        left(&mut m);
+        assert_eq!(m.spent_spaces(), [], "to resume");
+        m.resume_left.clear();
+        assert_eq!(m.spent_spaces(), [of.clone()]);
+        m.compose_to = Some((u32::MAX, of.clone()));
+        assert_eq!(m.spent_spaces(), [], "the box is pinned to it");
     }
 
     /// New task here is the user's alone: a client's or a timer's is refused and opens no box.

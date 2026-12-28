@@ -201,7 +201,7 @@ come first.
    ask waits at a time: another meanwhile says `Still asking the dispatcher…`. Its answer (`AskBarRouted`) is checked by `remote_say_decide` as the
    user's: a message or snooze in the user's own words is carried out at once, a new task filed
    through the tags reader (`Effect::AskFile`, the panel saying `Filing …`), the router's own words
-   kept as a proposal for ↵ (`AskBarConfirm`), dropped on close. Words spoken with ⌘⌘ are its
+   kept as a proposal for ↵ (`AskBarConfirm`), dropped by Esc or ×. Words spoken with ⌘⌘ are its
    next door in: `Action::SayToggle` opens Ask listening (dictation's `Target::Ask`, hands-free),
    ⌘⌘ again or a pause stops, and the words heard go through `AskBarSubmit`'s path. ⌘⌘ no longer
    returns (F18 or a click does); it is heard in ottospace's window too (`right_option`'s local
@@ -215,18 +215,20 @@ come first.
    listening (asked, cancelled, failed, the Curtain drawn, other dictation taking the keys) the
    keyboard goes back to the app in front before ⌘⌘, if it still is (`give_keys`; under the
    Curtain none is brought forward). Through a wait or a proposal no plain key is taken (that app
-   may be typing it): ⌘↵ sends a proposal, a hot key held just then, and ⌘⌘
-   always listens at once, in place of what the card shows (a proposal dropped, a notice saying so). A proposal's ↵ and ⌘↵ wait 500 ms after it shows (`ask_bar::ARM_MS`), and
-   one unanswered 30 s (`PROPOSAL_MS`) is dropped, a notice saying so. Ask takes no key while other
-   dictation or its command card has them. A line alone takes no key and closes by itself
-   (`ask_bar::shown_ms`, timed by the first tick that sees it). In a test run the window draws the
+   may be typing it): ⌘↵ sends a proposal and ⌥Esc closes the card, hot keys held just then, and ⌘⌘
+   always listens at once, in place of what the card shows (a proposal kept in Needs you, a notice
+   saying so). A proposal's ↵ and ⌘↵ wait 500 ms after it shows (`ask_bar::ARM_MS`), and
+   one unanswered 30 s (`PROPOSAL_MS`) moves to Needs you (`Model::ask_bar_keep`), a notice saying so. Ask takes no key while other
+   dictation or its command card has them. A receipt (sent, filed, snoozed) closes by
+   itself in 4 s (`RECEIPT_MS`, timed by the first tick that sees it); an answer, a question or a
+   failure stays until closed. The card says which (`Model::ask_life`: its words, and a bar), and the
+   user's pointer over it stops the time (`Action::AskBarHover`). In a test run the window draws the
    card instead: no panel opens on the user's screen.
 
    **Steps, and a warm router.** The card shows one step at a time (`Model::ask_step`): listening;
-   asking, a one-line pill (`Asking the dispatcher…`, swept by `ui::shimmer`, still under Reduce
-   Motion, and its seconds, the core due each whole second), which takes no key and, in a test
-   run's window, no click; the proposal; the outcome, under `You said: …`, a local match's saying
-   `Done here, no dispatcher`. An ask goes to say's kept router, one process
+   asking (`Asking the dispatcher…`, swept by `ui::shimmer`, still under Reduce Motion, and its
+   seconds, the core due each whole second); the proposal; the outcome, under the words, a local
+   match's saying `Done here, no dispatcher`. One width and one top edge throughout. An ask goes to say's kept router, one process
    shared with remote devices: Ask opening or ⌘⌘ listening starts it (`Effect::AskWarm`), so the
    words find it warm. An ask never waits behind a device's say (a start under way at most 500 ms):
    busy, or failed but for time, it goes to a router started for it; a device's say waits for an
@@ -239,10 +241,22 @@ come first.
    message decision: one-shot under the user's settings 5.4 to 7.6 s, with none 2.2 to 2.4 s; the
    kept router started 3 s before the words 0.7 to 1.0 s. Its first token comes 0.07 s before the
    whole answer, so the card shows no partial "leaning" step: there is nothing to show in between.
-   Each ask's time and router go to the event log (`ask_routed`), never its words.
+   Each ask's time and router go to the event log (`ask_routed`), and what each ⌘⌘ did (`say_pressed`), never its words.
 
-   **Dismissed, it goes on in a task.** Closing the card while it asks (Esc in ottospace, the
-   pill's ×, ⌘⌘ to say something else) never drops the ask: `Model::ask_bar_park` files a task of
+   **ottospace itself** (`model/ask_here.rs`). The router is told the settings Ask may change, each with its
+   value now, the commands it may run and the apps with a window; it answers `setting`, `command` or
+   `windows`. A setting is `setting_ask`'s list and a few more (`MORE`), never one that grants, names a
+   program or folder, or is private: always a proposal, written on ↵. Windows go the way of the same words
+   typed (`desktop_act`), at once: Undo takes them back; an app the words do not name waits. A command of
+   `QUICK` runs at once, one of `ASKED` (it closes, stops or covers) on ↵, any other never. A toggle that
+   stands as asked is said, not toggled. A device's `say` gets none of these. In the background too, what
+   waits for ↵ waits in its task. A yes changes the file as it is then, and the card says it saved once the
+   file is read back; one that closes acts only on the pane that had the focus as it was asked, and never
+   ends an agent in a terminal.
+
+   **In the background, it goes on in a task.** Esc, ⌥Esc or × while it asks cancels it:
+   a late answer lands nowhere. Its Finish in background (`Action::AskBarLater`), or ⌘⌘ to say something
+   else, never drops the ask: `Model::ask_bar_park` files a task of
    the dispatcher's (`dispatched`, Running) titled with the words, a notice saying so, and its
    answer lands there (`ask_bar::Dispatch`, kept while the app runs; never in the state). The
    task's conversation shows a Dispatcher preamble in place of an agent (`Model::ask_preamble`):
@@ -295,15 +309,20 @@ come first.
    **The slip on Ask's card.** In the web build Ask's card is the same slip, drawn by the
    conversation page in its slip mode (`chat_page/ask_slip.rs`, `body.ask`, `drawSlip`; styles in
    `page.css`), in the float panel and in a test run's window alike. It draws `Model::ask_slip`
-   (`chat_page::AskSlip`): listening (the words, the meter, the clock), the pill while it asks
-   (seconds), then the block's steps and lines, quoting the words heard: held with Send, Drop and the key
-   hint, or what it did. One line opens at a time; opened, the card waits to be read
-   (`Action::AskBarRead`: a proposal its 30 s again, a line two minutes). The page is kept warm while Ask is on; each time the card
+   (`chat_page::AskSlip`): its head says the step, and who has the
+   keyboard (`Keys::at`: `keys here`, `keys in your app`, `keys in your pane`; a bright border when
+   the card has it); its foot names each act with its key. It is one element while Ask is open: a
+   step eases its height (200 ms) and never its width or top. `ask-slip` is its box with 20 pt round it
+   (`ROOM`), so neither its glow nor its confetti is cut. A task started flies its mark off along
+   the top edge with the seal's confetti, an idea kept throws stars: once, over a card that is
+   already done, never under Reduce Motion. Between head and foot are the block's steps and lines,
+   quoting the words heard. One line opens at a time; opened, the card waits to be read
+   (`Action::AskBarRead`: a proposal its 30 s again, a receipt two minutes). The page is kept warm while Ask is on; each time the card
    opens the native card draws until the page painted it (laid out unseen under it meanwhile), then
    the page's picture takes its place at its box's size (`ask-slip`). The keys stay Ask's
-   (`AskBarKey`, #1250): the page never has them. Send, Drop and × are the user's clicks only,
+   (`AskBarKey`, #1250): the page never has them. Send, Drop, Reply, its choices, Finish in background and × are the user's clicks only,
    checked again by the core (`Action::AskBarAnswer`: the proposal on show, by id, Send once armed;
-   `AskBarClose`). The lite build, and a run with no browser, keep the native card.
+   `AskBarLater`, `AskBarClose`). The lite build, and a run with no browser, keep the native card.
 2. **Point**: `window_read` and `window_point` at See, drawn with comment-anywhere's overlay
    (click-through, Esc clears, gone when the window moves or closes).
 3. **Act**: `window_press`, `window_set`, the stop, risky presses to ⌘J.

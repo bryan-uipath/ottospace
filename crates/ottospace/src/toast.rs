@@ -177,7 +177,7 @@ fn card(card: Card) -> Div {
 
 /// An invisible child that tells `over` whether the pointer is over its parent. Not `on_hover`:
 /// that hears no leave when the pointer goes out of the window, as it does from a panel.
-fn pointed(over: Rc<dyn Fn(&bool, &mut Window, &mut App)>) -> impl IntoElement {
+pub(crate) fn pointed(over: Rc<dyn Fn(&bool, &mut Window, &mut App)>) -> impl IntoElement {
     let listen = move |bounds: gpui::Bounds<gpui::Pixels>, _: (), window: &mut Window, _: &mut App| {
         let moved = over.clone();
         // Measured from the window's foot, where the card sits: a panel grown since this paint (to

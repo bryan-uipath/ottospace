@@ -18,6 +18,7 @@ use ottospace_core::capture::plain;
 use ottospace_core::hosts::{self, Ask, Gh, Host, HostId, Login, Stage};
 use ottospace_core::settings::{Provider, expand_home};
 use ottospace_link::Key;
+use ottospace_worker_core::variables;
 
 use super::keys;
 
@@ -62,6 +63,9 @@ const CLONE: &str = r#""$b" clone"#;
 /// What agents there may do: its own worker changes its policy, as its user, whom SSH proved.
 const FULL: &str = r#""$b" access full"#;
 const ASK: &str = r#""$b" access ask"#;
+/// What every task there gets in its environment: `.env` text on stdin, never in an argument. Each answers
+/// with the names, a line each: `variable:NAME`.
+const VARS: &str = r#""$b" variables"#;
 const CARRY: &str = r#"exec "$b" carry"#;
 
 pub(crate) enum News {
@@ -71,8 +75,23 @@ pub(crate) enum News {
     Cloned(HostId, Result<(), String>),
     /// Whether Claude, then its `gh`, are signed in there, if it said.
     Signed(HostId, u64, Option<bool>, Option<Gh>),
+    /// The names of a machine's variables now, for that ask.
+    Vars(u64, Result<Vec<String>, String>),
     /// Of a set-up, and the SSH command it runs by: changed since, it is another machine's.
     SetUp(HostId, Vec<String>, SetUp),
+}
+
+/// `why`, unless a program between quoted a value it was given: that is said to nobody.
+fn unquoted(why: String, all: &[variables::Variable]) -> String {
+    let mut parts = all.iter().flat_map(|v| v.value.lines()).map(str::trim).filter(|part| part.len() > 2);
+    if parts.any(|part| why.contains(part)) { "not set: the machine refused them".into() } else { why }
+}
+
+/// What `variables` is asked to do.
+pub(crate) enum Vars {
+    List,
+    Set(Vec<variables::Variable>),
+    Remove(String),
 }
 
 pub(crate) enum SetUp {
@@ -167,6 +186,29 @@ impl Machines {
         });
     }
 
+    /// `host`'s variables: listed, `set` from `.env` text, or one removed.
+    pub(crate) fn variables(&self, host: HostId, ask: u64, does: Vars, provider: Provider) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let (script, all) = match does {
+                Vars::List => (VARS.to_string(), Vec::new()),
+                Vars::Set(all) => (format!("{VARS} set"), all),
+                // A plain name: `refused` checked it.
+                Vars::Remove(name) => (format!("{VARS} remove {name}"), Vec::new()),
+            };
+            let text = variables::write(&all);
+            // As many names as it keeps, each on its line.
+            let said = unattended(&provider, &host, &[], &script)
+                .and_then(|it| run_most(it, text.as_bytes(), TIMEOUT, LIST_MOST));
+            let names = |said: String| {
+                let names = said.lines().filter_map(|l| l.trim().strip_prefix("variable:"));
+                names.filter(|name| variables::refused(name).is_none()).map(String::from).collect()
+            };
+            let _ = tx.send(News::Vars(ask, said.map(names).map_err(|why| unquoted(worker_said(why), &all))));
+            ottospace_mac::wake::post();
+        });
+    }
+
     /// `host`'s worker told whether agents there may do anything.
     pub(crate) fn access(&self, host: HostId, full: bool, provider: Provider) {
         let tx = self.tx.clone();
@@ -219,9 +261,8 @@ impl Machines {
 
     /// One forward for each of `wanted`, to `port` here for the main `main`; the rest end.
     pub(crate) fn keep(&mut self, wanted: &[(HostId, Provider)], port: u16, main: Key) {
-        let same = |f: &Forward, (host, provider): &(HostId, Provider)| {
-            f.host == *host && (&f.provider.check, &f.provider.ssh) == (&provider.check, &provider.ssh)
-        };
+        let same =
+            |f: &Forward, (host, provider): &(HostId, Provider)| f.host == *host && f.provider.reaches_as(provider);
         self.forwards.retain(|f| f.port == port && f.main == main && wanted.iter().any(|w| same(f, w)));
         for want in wanted {
             if !self.forwards.iter().any(|f| same(f, want)) {
@@ -469,25 +510,32 @@ impl Forward {
         let (stop, why) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(None)));
         let (id, by, stopped, says) = (host.clone(), provider.clone(), stop.clone(), why.clone());
         std::thread::spawn(move || {
-            let mut wait = RETRY;
-            while !stopped.load(Ordering::Relaxed) {
-                let began = Instant::now();
+            again(&stopped.clone(), || {
                 let ended = carry(&by, &id, port, &main, &stopped, &says);
                 if let Ok(mut why) = says.lock() {
                     *why = Some(ended);
                 }
                 ottospace_mac::wake::post();
-                if began.elapsed() >= HELD {
-                    wait = RETRY;
-                }
-                let until = Instant::now() + wait;
-                while Instant::now() < until && !stopped.load(Ordering::Relaxed) {
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-                wait = (wait * 2).min(RETRY_MOST);
-            }
+            });
         });
         Self { host, provider, port, main, stop, why }
+    }
+}
+
+/// `session` over and over until `stopped`, a wait between.
+pub(super) fn again(stopped: &AtomicBool, mut session: impl FnMut()) {
+    let mut wait = RETRY;
+    while !stopped.load(Ordering::Relaxed) {
+        let began = Instant::now();
+        session();
+        if began.elapsed() >= HELD {
+            wait = RETRY;
+        }
+        let until = Instant::now() + wait;
+        while Instant::now() < until && !stopped.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        wait = (wait * 2).min(RETRY_MOST);
     }
 }
 
@@ -507,8 +555,7 @@ fn lines(from: impl Read, mut each: impl FnMut(&str)) {
     }
 }
 
-/// One SSH session: the forward, and `carry`, which has the worker dial it. Its stdin stays open
-/// here: this app gone, however, it ends there, and the forward with it. Returns why it ended.
+/// One SSH session: the forward, and `carry`, which has the worker dial it. Returns why it ended.
 fn carry(
     provider: &Provider,
     host: &HostId,
@@ -517,49 +564,47 @@ fn carry(
     stop: &AtomicBool,
     why: &Arc<Mutex<Option<String>>>,
 ) -> String {
-    // Signed out, `ssh` might open a browser to sign in, uninvited: `check` only says so.
-    if let Some(Err(why)) = provider.check.as_ref().map(|check| run(command(check)?, &[], TIMEOUT)) {
-        return why;
-    }
+    let Some(there) = forward_port() else { return "no random bytes for a port".into() };
+    let forward = format!("127.0.0.1:{there}:127.0.0.1:{port}");
+    let ask = serde_json::json!({ "main": main, "addr": format!("127.0.0.1:{there}") });
+    let why = why.clone();
+    hold(provider, host, &["-R", &forward], CARRY, Some(ask.to_string()), stop, move |line| {
+        if let (true, Ok(mut why)) = (line == "carrying", why.lock()) {
+            *why = None;
+        }
+    })
+}
+
+/// One SSH session with the forward `forward`, running `script`, given the line `ask`: until it ends, or
+/// `stop`. `heard`: each line it prints. Its stdin stays open here: this app gone, however, it ends there,
+/// and the forward with it. Returns why it ended.
+pub(super) fn hold(
+    provider: &Provider,
+    host: &HostId,
+    forward: &[&str],
+    script: &str,
+    ask: Option<String>,
+    stop: &AtomicBool,
+    heard: impl FnMut(&str) + Send + 'static,
+) -> String {
+    let kept = ["-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"];
+    let ssh = unattended(provider, host, &[&kept[..], forward].concat(), script);
     // Dropped as it was checked: another may have its place, so its port is never said.
     if stop.load(Ordering::Relaxed) {
         return String::new();
     }
-    let Some(there) = forward_port() else { return "no random bytes for a port".into() };
-    let forward = format!("127.0.0.1:{there}:127.0.0.1:{port}");
-    let options = [
-        "-o",
-        "ExitOnForwardFailure=yes",
-        "-o",
-        "ServerAliveInterval=15",
-        "-o",
-        "ServerAliveCountMax=3",
-        "-R",
-        &forward,
-    ];
-    // Signed out since: `CI` says nobody is there to answer.
-    let ssh = ssh(provider, host, &options, CARRY).map(|mut ssh| {
-        ssh.env("CI", "1");
-        ssh
-    });
     let mut child = match ssh.and_then(Group::spawn) {
         Ok(child) => child,
         Err(why) => return why,
     };
-    let ask = serde_json::json!({ "main": main, "addr": format!("127.0.0.1:{there}") });
     let stdin: Option<ChildStdin> = child.0.stdin.take().and_then(|mut stdin| {
-        writeln!(stdin, "{ask}").ok()?;
+        if let Some(ask) = ask {
+            writeln!(stdin, "{ask}").ok()?;
+        }
         Some(stdin)
     });
     if let Some(out) = child.0.stdout.take() {
-        let why = why.clone();
-        std::thread::spawn(move || {
-            lines(out, |line| {
-                if let (true, Ok(mut why)) = (line == "carrying", why.lock()) {
-                    *why = None;
-                }
-            });
-        });
+        std::thread::spawn(move || lines(out, heard));
     }
     let last = Arc::new(Mutex::new(String::new()));
     if let Some(err) = child.0.stderr.take() {
@@ -596,6 +641,13 @@ mod tests {
         let err = "Warning: no setup yet\nremote port forwarding failed\u{7}\n\n";
         assert_eq!(reason(err).as_deref(), Some("remote port forwarding failed"));
         assert_eq!(reason("Warning: x\n"), None);
+    }
+
+    #[test]
+    fn a_refusal_that_quotes_a_value_is_not_repeated() {
+        let all = variables::parse("KEY='made-up\nsecond line'\nN=1").unwrap();
+        assert_eq!(unquoted("line 1 is refused".into(), &all), "line 1 is refused");
+        assert!(!unquoted("sh: second line: not found".into(), &all).contains("second"));
     }
 
     #[test]

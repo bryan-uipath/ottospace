@@ -289,7 +289,7 @@ impl Model {
         if !self.posts() {
             return None;
         }
-        let space = self.space();
+        let space = self.comments_space();
         let mut fresh: Vec<(&DiffComment, &Of)> = (self.diff_comments.iter())
             .filter(|c| c.space == *space && c.for_pr())
             .filter_map(|c| Some((c, &c.spot.as_ref()?.of)))
@@ -404,7 +404,7 @@ impl Model {
         let Some(drafts) = self.review_drafts() else { return };
         let fresh: Vec<DiffComment> = drafts.fresh.into_iter().cloned().collect();
         let replies: Vec<Reply> = drafts.replies.into_iter().cloned().collect();
-        let space = self.space().clone();
+        let space = self.comments_space().clone();
         self.diff_comments.retain(|c| fresh.iter().all(|gone| gone.id != c.id));
         self.pr_replies.retain(|reply| !replies.contains(reply));
         self.redraw_replies();
@@ -493,6 +493,23 @@ mod tests {
             keys(&mut m, "tab");
             assert!(m.review_drafts().is_none() && m.space_comments().len() == 1);
         }
+    }
+
+    /// `]n` from a file's uncommitted change to one for the pull request on another: its whole change.
+    #[test]
+    fn a_step_to_one_for_the_pull_request_opens_its_change() {
+        let (mut m, pane) = posts(true);
+        write(&mut m, pane, 9, "hm");
+        let id = m.typed_comment(pane).unwrap().id;
+        m.update(Action::Thread { pane, thread: id, act: ThreadAct::To(Audience::Pr) });
+        m.update(Action::MarkSubmit);
+        let c = m.diff_comments.iter_mut().find(|c| c.id == id).unwrap();
+        (c.path, c.shown, c.base) = ("/r/src/b.rs".into(), "src/b.rs".into(), Some("origin/main".into()));
+        m.viewers.get_mut(&pane).unwrap().base = None;
+        keys(&mut m, "escape G ] n");
+        let on = m.focused.unwrap();
+        assert_eq!(m.file_path(on).as_deref(), Some("/r/src/b.rs"));
+        assert_eq!(m.viewer(on).unwrap().base.as_ref().map(|base| base.base.as_str()), Some("origin/main"));
     }
 
     /// `gp`: the agent's answer, or a note, in a new comment for the pull request; what it came from stays.

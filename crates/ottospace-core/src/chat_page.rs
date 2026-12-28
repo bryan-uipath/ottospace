@@ -47,19 +47,16 @@ pub struct View {
     pub slip: Option<AskSlip>,
 }
 
-/// Ask's card as a slip (`Model::ask_slip`): one ask, its lines filling as it goes; a one-line pill
-/// while it waits.
+/// Ask's card as a slip (`Model::ask_slip`): one ask, its lines filling as it goes.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct AskSlip {
     /// The ask its proposal answers: Send and Drop name it (`Action::AskBarAnswer`).
     pub id: u64,
-    /// `listening`, `asking` (the pill), `held`, `sent` (filing), `answer`, `done`, `failed`.
+    /// `listening`, `asking`, `held`, `sent` (on its way), `answer`, `done`, `failed`.
     pub step: &'static str,
-    /// `Dispatcher → claude`.
-    pub what: String,
-    /// The head's word: `Listening`, `Needs you`, `Done here`.
+    /// The head's words, the step's: `Listening`, `Start this task?`, `Started Fix the login`, `Not done`.
     pub status: String,
-    /// `3 s` waiting; `1.8 s`, how long the dispatcher took.
+    /// `3 s` waiting.
     pub time: String,
     /// The words heard; while it listens, the settled ones, then its guess (`guess`).
     pub heard: String,
@@ -69,30 +66,58 @@ pub struct AskSlip {
     pub lines: Vec<crate::board::Line>,
     /// Its words wait for Send.
     pub held: bool,
-    /// The pill's line: `Asking the dispatcher…`, or one said meanwhile.
+    /// Its line while it waits: `Asking the dispatcher…`, or one said meanwhile.
     pub line: Option<String>,
+    /// How long it still shows; none: until the user closes it.
+    pub life: Option<crate::model::ask_bar::Life>,
+    /// While it listens: the answer the words reply to.
+    pub replies: Option<String>,
+    /// The task the words are said over, and the key that dictates into it instead.
+    pub about: Option<String>,
+    /// The tasks its question may mean, each a button (`ask_bar::Offer::Pick`).
+    pub choices: Vec<(crate::tasks::TaskId, String)>,
+    /// What else its answer offers: `reply` (⌘⌘), `task` (Make it a task; a message's New task), `open`, `undo`.
+    pub offers: Vec<&'static str>,
+    /// What Send does, as its button says it: `Start task`, `Send`.
+    pub verb: &'static str,
+    /// What it made, for its one reward: `go` (a task started), `idea`.
+    pub cheer: Option<&'static str>,
 }
 
 /// What a click on Ask's slip does: Send or Drop its held words; a line opened to read (the card
-/// waits); × puts it away (`AskBarClose`).
+/// waits); × closes it, a wait cancelled (`AskBarClose`); Later finishes a wait in the background
+/// (`AskBarLater`); Reply listens for one (`SayToggle`); an offer is the core's (`AskBarOffer`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SlipAct {
     Send,
     Drop,
     Read,
     Close,
+    Later,
+    Reply,
+    Offer(crate::model::ask_bar::Offer),
 }
 
 /// What control `act` of the slip does while drawn; none: it is not. `ask`: a click's id, which
 /// must be the one drawn (none: a rect's).
 fn slip_act(view: &View, ask: Option<u64>, act: &str) -> Option<SlipAct> {
+    use crate::model::ask_bar::Offer;
     let slip = view.slip.as_ref().filter(|slip| ask.is_none_or(|ask| slip.id == ask))?;
     match act {
         "send" if slip.held => Some(SlipAct::Send),
         "drop" if slip.held => Some(SlipAct::Drop),
         "read" if !slip.lines.is_empty() => Some(SlipAct::Read),
         "close" => Some(SlipAct::Close),
-        _ => None,
+        "later" if slip.step == "asking" => Some(SlipAct::Later),
+        "reply" if slip.offers.contains(&"reply") => Some(SlipAct::Reply),
+        "task" if slip.offers.contains(&"task") => Some(SlipAct::Offer(Offer::Task)),
+        "here" if slip.offers.contains(&"here") => Some(SlipAct::Offer(Offer::Here)),
+        "open" if slip.offers.contains(&"open") => Some(SlipAct::Offer(Offer::Open)),
+        "undo" if slip.offers.contains(&"undo") => Some(SlipAct::Offer(Offer::Undo)),
+        _ => {
+            let task = act.strip_prefix("pick-")?.parse().ok()?;
+            slip.choices.iter().any(|(id, _)| *id == task).then_some(SlipAct::Offer(Offer::Pick(task)))
+        }
     }
 }
 
@@ -101,7 +126,14 @@ fn slip_act(view: &View, ask: Option<u64>, act: &str) -> Option<SlipAct> {
 fn slip_part(slip: &AskSlip, part: &str) -> bool {
     match part.strip_prefix("line:") {
         Some(n) => n.parse::<usize>().is_ok_and(|n| n < slip.lines.len()),
-        None => part == "heard" && slip.step == "listening",
+        None => match part {
+            "heard" => slip.step == "listening",
+            "life" => slip.life.is_some(),
+            "seal" => matches!(slip.step, "done" | "failed"),
+            "replies" => slip.replies.is_some(),
+            "about" => slip.about.is_some(),
+            _ => false,
+        },
     }
 }
 
@@ -1264,6 +1296,8 @@ pub enum RowAct {
     Keep,
     Move,
     Stay,
+    Add,
+    Skip,
 }
 
 impl Serialize for RowAct {
@@ -1287,12 +1321,14 @@ impl RowAct {
             RowAct::Keep => "keep",
             RowAct::Move => "move",
             RowAct::Stay => "stay",
+            RowAct::Add => "add",
+            RowAct::Skip => "skip",
         }
     }
 
     pub fn named(name: &str) -> Option<RowAct> {
         use RowAct::*;
-        [Send, Copy, Decline, Set, Keep, Move, Stay].into_iter().find(|act| act.name() == name)
+        [Send, Copy, Decline, Set, Keep, Move, Stay, Add, Skip].into_iter().find(|act| act.name() == name)
     }
 
     pub fn label(self) -> &'static str {
@@ -1304,6 +1340,8 @@ impl RowAct {
             RowAct::Keep => "Keep as it is",
             RowAct::Move => "Move",
             RowAct::Stay => "Stay here",
+            RowAct::Add => "Add to-do",
+            RowAct::Skip => "Dismiss",
         }
     }
 
@@ -1318,6 +1356,8 @@ impl RowAct {
             RowAct::Keep => Action::SettingDecline { revision },
             RowAct::Move => Action::MoveAnswer { revision, go: true },
             RowAct::Stay => Action::MoveAnswer { revision, go: false },
+            RowAct::Add => Action::TodoAnswer { revision, add: true },
+            RowAct::Skip => Action::TodoAnswer { revision, add: false },
         }
     }
 }
@@ -1401,6 +1441,22 @@ pub(crate) fn agent_rows(m: &crate::model::Model, subject: &crate::talk::Subject
             act: RowAct::Move,
             ready: fits.is_ok(),
             refuse: RowAct::Stay,
+        },
+    }));
+    rows.extend(m.todo_ask(task).map(|ask| FootRow {
+        who: "Suggests a to-do".into(),
+        colour: task_colour(m, Some(task)),
+        reply: None,
+        text: clean(&ask.words),
+        status: crate::drafts::Status::Pending.said(),
+        asks: RowAsks {
+            of: "todo",
+            id: ask.revision.into(),
+            why: clean(&ask.why),
+            advice: "Add it: a line of your to-do note. Nothing is written until then.".into(),
+            act: RowAct::Add,
+            ready: true,
+            refuse: RowAct::Skip,
         },
     }));
     rows
@@ -1776,6 +1832,15 @@ pub struct Draft {
     pub caret: usize,
     pub marked: Option<[usize; 2]>,
     pub keys: bool,
+    /// Words being dictated, drawn at the caret: in the text only once kept.
+    pub said: Option<Said>,
+}
+
+/// What dictation heard so far, and its guess at the rest.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Said {
+    pub settled: String,
+    pub guess: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -2970,10 +3035,10 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("head") => {
             let name = value["id"].as_str().ok_or("no control")?;
             let head = view.head.as_ref().ok_or("no header")?;
-            // Collapsed, only its ⌄, Snooze, Cancel and Done show; Terminal greyed (`view` false) is not pressed.
+            // Collapsed, only its ⌄, Snooze, Cancel, Done and ⋯ show; Terminal greyed (`view` false) is not pressed.
             let pressable = !matches!(name, "head" | "matrix" | "strip" | "spent")
                 && (!head.collapsed
-                    || matches!(name, "dial" | "talk-snooze" | "talk-cancel" | "talk-done")
+                    || matches!(name, "dial" | "talk-snooze" | "talk-cancel" | "talk-done" | "talk-more")
                     || name.starts_with("lane:"))
                 && !(name == "view-terminal" && head.view == Some(false));
             // A face or list row names its sub-agent too: one that moved since it was drawn is refused.
@@ -3133,8 +3198,8 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 if let Some(rest) = name.strip_prefix("chat-asks:") {
                     return (rest == key && !view.asks.is_empty()).then_some(());
                 }
-                // A waiting row's buttons: `chat-draft:<key>:<draft>:send|copy|decline`, `chat-setting:…:set|keep`, `chat-move:…:move|stay`.
-                let asks = ["draft", "setting", "move"].into_iter();
+                // A waiting row's buttons: `chat-draft:<key>:<draft>:send|copy|decline`, `chat-setting:…:set|keep`, `chat-move:…:move|stay`, `chat-todo:…:add|skip`.
+                let asks = ["draft", "setting", "move", "todo"].into_iter();
                 let asks =
                     asks.filter_map(|of| Some((of, name.strip_prefix("chat-")?.strip_prefix(of)?.strip_prefix(':')?)));
                 if let Some((of, rest)) = asks.last() {
@@ -3313,6 +3378,7 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
         // `chat-latest`: the page draws it while scrolled away from the newest.
         "field" | "composer" | "caret" | "dock" | "chat-latest" => true,
         "marked" => foot.draft.as_ref().is_some_and(|draft| draft.marked.is_some()),
+        "heard" => foot.draft.as_ref().is_some_and(|draft| draft.said.is_some()),
         "offer-restart" => foot.offer.is_some_and(|o| o.restart),
         "offer-resume" => foot.offer.is_some_and(|o| o.resume.is_some()),
         "offer-resume-cancel" => foot.offer.is_some_and(|o| o.resuming.is_some()),
@@ -3839,7 +3905,6 @@ mod tests {
         let slip = |held: bool| AskSlip {
             id: 4,
             step: if held { "held" } else { "done" },
-            what: "Dispatcher".into(),
             status: String::new(),
             time: String::new(),
             heard: "hurry".into(),
@@ -3848,6 +3913,13 @@ mod tests {
             lines: vec![crate::board::Line::default()],
             held,
             line: None,
+            life: None,
+            replies: None,
+            about: None,
+            choices: vec![],
+            offers: vec![],
+            verb: "",
+            cheer: None,
         };
         let asked = |view: &View, id: u64, act: &str| {
             ask(&json!({"t": "slip", "key": "ask", "id": id, "do": act}).to_string(), view, "ask")
@@ -3857,6 +3929,9 @@ mod tests {
         assert_eq!(asked(&view, 4, "drop"), Ok(Ask::Slip { ask: 4, act: SlipAct::Drop }));
         assert_eq!(asked(&view, 4, "read"), Ok(Ask::Slip { ask: 4, act: SlipAct::Read }));
         assert_eq!(asked(&view, 4, "close"), Ok(Ask::Slip { ask: 4, act: SlipAct::Close }));
+        assert!(asked(&view, 4, "later").is_err(), "only a wait finishes in the background");
+        let waits = View { slip: Some(AskSlip { step: "asking", ..slip(false) }), ..View::default() };
+        assert_eq!(asked(&waits, 4, "later"), Ok(Ask::Slip { ask: 4, act: SlipAct::Later }));
         // Another ask's, an unknown act, or Send with no words held: refused.
         assert!(asked(&view, 5, "send").is_err() && asked(&view, 4, "fold").is_err());
         let done = View { slip: Some(slip(false)), ..View::default() };
@@ -4389,8 +4464,17 @@ mod tests {
         }
         let sent = serde_json::to_value(&view.asks[1].asks).unwrap();
         assert_eq!(sent["act"], json!({"name": "set", "label": "Set it"}));
-        for act in [RowAct::Send, RowAct::Copy, RowAct::Decline, RowAct::Set, RowAct::Keep, RowAct::Move, RowAct::Stay]
-        {
+        for act in [
+            RowAct::Send,
+            RowAct::Copy,
+            RowAct::Decline,
+            RowAct::Set,
+            RowAct::Keep,
+            RowAct::Move,
+            RowAct::Stay,
+            RowAct::Add,
+            RowAct::Skip,
+        ] {
             assert_eq!(RowAct::named(act.name()), Some(act));
         }
     }
@@ -4671,7 +4755,14 @@ mod tests {
             more: 0,
             allowable: !cut,
             can_note: true,
-            note: note.then(|| Draft { text: String::new(), caret: 0, sel: [0, 0], marked: None, keys: true }),
+            note: note.then(|| Draft {
+                text: String::new(),
+                caret: 0,
+                sel: [0, 0],
+                marked: None,
+                keys: true,
+                said: None,
+            }),
         }
     }
 
@@ -4934,6 +5025,7 @@ mod tests {
             caret: 0,
             marked: None,
             keys,
+            said: None,
         };
         let one = asking(&[("Which?", &["Redis", "SQLite (Recommended)"], false)]);
         let card = ask_view(&one, &draft).expect("a question card");
@@ -4975,6 +5067,7 @@ mod tests {
             caret: 0,
             marked: None,
             keys,
+            said: None,
         };
         let none = |_| false;
         let mut shown = view(&Transcript::default(), &look(&none, &none));
