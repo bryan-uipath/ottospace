@@ -874,6 +874,11 @@ pub(crate) struct Ease {
     clock: Clock,
 }
 
+/// Whether cities are lights in the dark, their ground black.
+pub(crate) fn synthwave() -> bool {
+    crate::config::live().city_synthwave.unwrap_or(true) && !crate::look::theme().is_light()
+}
+
 /// An empty place in its controls' names: `tab`, `rail`, or its pane's id.
 pub(crate) fn place_id(at: At) -> String {
     match at {
@@ -2714,7 +2719,7 @@ impl Workspace {
                     glass: !crate::config::live().developer.city_opaque,
                     rest,
                     // Lights in the dark: none by day.
-                    synthwave: crate::config::live().city_synthwave.unwrap_or(true) && !crate::look::theme().is_light(),
+                    synthwave: synthwave(),
                     moving,
                     detail_at,
                     calm: crate::dial::calm(),

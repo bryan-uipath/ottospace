@@ -673,7 +673,9 @@ impl Workspace {
         let picture = self.render_city(Floor::Curtain, At::Curtain, div().into_any_element(), cx);
         let picture = div().absolute().inset_0().child(picture);
         // Over its live layer too, which is under the window's content.
-        let dark = div().absolute().inset_0().bg(gpui::Hsla::from(rgb(theme::BACKGROUND)).opacity(turn.dark));
+        // As dark as its ground: a lighter one would brighten it.
+        let ground = if crate::city::synthwave() { gpui::black() } else { rgb(theme::BACKGROUND).into() };
+        let dark = div().absolute().inset_0().bg(ground.opacity(turn.dark));
         base.relative().child(picture).child(dark).child(words).children((prompt > 0.).then_some(asks))
     }
 
