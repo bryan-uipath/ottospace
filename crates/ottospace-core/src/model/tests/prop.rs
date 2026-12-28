@@ -3143,7 +3143,7 @@ const MAKERS: &[Make] = &[
         use crate::model::pr_post::Outcome;
         let left = g.rng.coin().then(|| "R".to_string());
         let failed = Outcome::Failed { why: "gh failed".into(), left };
-        let posted = g.m.posting.clone().filter(|_| g.rng.coin()).map(Outcome::Posted);
+        let posted = g.m.posting.first().cloned().filter(|_| g.rng.coin()).map(Outcome::Posted);
         Action::ReviewPosted { outcome: posted.unwrap_or(failed) }
     },
     |_| Action::DiffCommentsSend,
@@ -6217,7 +6217,7 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(path) = &confirm.delete => m.deletable(path),
             // "Delete this routine?" of the listed one, read from the file it asked about.
             None if let Some((name, file)) = &confirm.routine => m.routine_listed(name, file),
-            None if let Some(review) = &confirm.review => m.submission() == Some(Ok(review.clone())),
+            None if !confirm.review.is_empty() => confirm.review.iter().all(|on| m.review_stands(on)),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };
         ensure!(loses, "the question asks about nothing: no terminal, agent or draft");
@@ -7318,6 +7318,7 @@ impl Run {
         let import_before = m.cookie_import.is_some();
         let rules_before = m.profile_rules.clone();
         let (addressed_before, lane_before) = (m.talk_addressed(), m.talk_lane());
+        let posting_before = m.posting.clone();
         let chats_before = m.chats.clone();
         let handing_before = m.handing.clone();
         let queued_before: Vec<TaskId> = m.tasks.list.iter().filter(|t| !t.queued.is_empty()).map(|t| t.id).collect();
@@ -9622,11 +9623,16 @@ impl Run {
                         "{origin:?}'s {action:?} wrote {path}"
                     );
                 }
-                // Posted by the user's yes alone, one at a time.
-                Effect::ReviewPost { submission, .. } => ensure!(
-                    user && matches!(action, Action::QuitConfirm) && m.posting.as_ref() == Some(submission),
-                    "{origin:?}'s {action:?} posted a review"
-                ),
+                // Posted by the user's yes alone, one at a time: the next of those said yes to, once one ends.
+                Effect::ReviewPost { submission, .. } => {
+                    let yes = user && matches!(action, Action::QuitConfirm) && posting_before.is_empty();
+                    let next = matches!(action, Action::ReviewPosted { .. })
+                        && posting_before.get(1..) == Some(&m.posting[..]);
+                    ensure!(
+                        (yes || next) && m.posting.first() == Some(submission),
+                        "{origin:?}'s {action:?} posted a review"
+                    )
+                }
                 Effect::StackFetch { .. } => ensure!(
                     user && matches!(action, Action::StackFetch { .. }),
                     "{origin:?}'s {action:?} fetched a stack"

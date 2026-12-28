@@ -1,4 +1,5 @@
-# A comment on the whole stack: who it is for, each pull request that has the line; then kept, that still to change.
+# A comment on the whole stack: who it is for, each pull request that has the line; then kept, that still to change;
+# then another, for another pull request, and Submit's one question.
 # Made-up content.
 {"env": {"OTTOSPACE_GH": "{ROOT}/gh", "OTTOSPACE_FEATURES": "pr_threads,pr_post"}}
 {"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}
@@ -29,7 +30,7 @@
 {"settle": 1200}
 {"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
 {"cmd": "key", "keys": "g a", "as": "user"}
-{"settle": 3500}
+{"settle": 6000}
 {"cmd": "key", "keys": "g g 2 j g m", "as": "user"}
 {"settle": 1200}
 {"cmd": "key", "keys": "tab tab", "as": "user"}
@@ -40,3 +41,11 @@
 {"cmd": "key", "keys": "enter", "as": "user"}
 {"settle": 1200}
 {"shot": "kept"}
+{"cmd": "key", "keys": "escape g g / t a k e enter g m tab tab", "as": "user"}
+{"settle": 500}
+{"cmd": "key", "keys": "W h a t space i f space i t space o v e r f l o w s ? enter escape", "as": "user"}
+{"settle": 1200}
+{"shot": "two"}
+{"click": {"rect": "viewers.3.tray.submit"}}
+{"settle": 800}
+{"shot": "submit"}
