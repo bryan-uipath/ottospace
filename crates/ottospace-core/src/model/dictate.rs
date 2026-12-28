@@ -177,7 +177,7 @@ impl Model {
                             effects.push(Effect::Translate { pane, card: id, words: words.clone(), by });
                             Stage::Translating
                         }
-                        Ok(by) => Stage::Ask(by.runner),
+                        Ok(by) => Stage::Ask(by),
                     };
                     self.dictate_card = Some(Card { id, pane, words, stage });
                 }
@@ -305,9 +305,9 @@ impl Model {
                 let stage = match self.dispatcher(true) {
                     Err(why) => Stage::Failed(why),
                     // Another since it asked: a yes to one is none to the other.
-                    Ok(by) if by.runner != asked => Stage::Ask(by.runner),
+                    Ok(by) if by != asked => Stage::Ask(by),
                     Ok(by) => {
-                        effects.push(Effect::SaveTranslate { yes: Some(asked) });
+                        effects.push(Effect::SaveTranslate { yes: Some(asked.runner) });
                         effects.push(Effect::Translate { pane, card: id, words: words.clone(), by });
                         Stage::Translating
                     }
@@ -608,7 +608,7 @@ mod tests {
         let stage = |m: &Model| m.dictate_card.as_ref().map(|card| card.stage.clone());
         // Never asked: the question, nothing sent until yes.
         assert_eq!(system(&mut m, card(true)), []);
-        assert_eq!(stage(&m), Some(Stage::Ask(RunnerId::Claude)));
+        assert!(matches!(stage(&m), Some(Stage::Ask(by)) if by.runner == RunnerId::Claude));
         let by = m.dispatcher(true).unwrap();
         let translate = |card| Effect::Translate { pane: 1, card, words: "show the log".into(), by: by.clone() };
         let saved = |on: bool| Effect::SaveTranslate { yes: on.then_some(RunnerId::Claude) };
@@ -664,11 +664,17 @@ mod tests {
         let stage = |m: &Model| m.dictate_card.as_ref().map(|card| card.stage.clone());
         on(&mut m, "codex");
         assert_eq!(system(&mut m, card(Some(RunnerId::Claude))), []);
-        assert_eq!(stage(&m), Some(Stage::Ask(RunnerId::Codex)));
+        assert!(matches!(stage(&m), Some(Stage::Ask(by)) if by.runner == RunnerId::Codex));
         // Asked for Codex, on Claude by the ↵: nothing sent or kept, asked for Claude.
         on(&mut m, "claude");
         assert_eq!(m.update(enter.clone()), []);
-        assert_eq!(stage(&m), Some(Stage::Ask(RunnerId::Claude)));
+        assert!(matches!(stage(&m), Some(Stage::Ask(by)) if by.runner == RunnerId::Claude));
+        on(&mut m, "codex");
+        assert_eq!(m.update(enter.clone()), []);
+        // Another model since it asked: the card names what it asked of, so that is asked first.
+        let luna = crate::agents::Saved::new("dispatcher".into(), Some("codex"), Some("gpt-6-luna"), "");
+        system(&mut m, Action::SetSavedAgents { saved: vec![luna], dir: None });
+        assert_eq!(m.update(enter.clone()), []);
         on(&mut m, "codex");
         assert_eq!(m.update(enter.clone()), []);
         // Its yes is Codex's, and the call is what was said yes to.

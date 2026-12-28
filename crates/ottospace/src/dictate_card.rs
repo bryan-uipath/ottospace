@@ -103,6 +103,24 @@ fn translate(
     dispatcher_answer(argv, &input, "ottospace-translate")
 }
 
+/// The question, of the one it is a yes to: a dispatcher changed since is asked of on ↵.
+fn asks(by: &OneShot) -> String {
+    let who = by.runner.spec().display;
+    let held = match threaded(by) {
+        true => "It may run commands that read your files, in a sandbox: no network, nothing written outside a \
+                 folder of its own, what would need your approval refused."
+            .to_string(),
+        false => format!(
+            "It runs under your own {who} settings: what they allow it may run, what they would ask about is refused."
+        ),
+    };
+    format!(
+        "Your words, this folder's path and your shell go to {who} ({}). {held} Its command runs only when you \
+         press ↵ at the prompt.",
+        by.model
+    )
+}
+
 /// A dispatcher call that ran a tool: its session and the folder it ran in, kept so the session
 /// reopens as a done task's conversation (`Action::DispatcherJob`).
 pub(crate) struct Job {
@@ -120,6 +138,8 @@ impl Job {
         let session = crate::talk::new_uuid()?;
         let folder = home.join("dispatcher").join(&session);
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).ok()?;
+        // As the runners name it in their sessions (`/tmp` is `/private/tmp`), so they are found by it.
+        let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
         Some(Job { runner, session, folder })
     }
 
@@ -129,12 +149,10 @@ impl Job {
         let config = std::env::var_os("CLAUDE_CONFIG_DIR")
             .map(std::path::PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|home| std::path::Path::new(&home).join(".claude")));
-        // As Claude Code names it: from the folder's real path (`/tmp` is `/private/tmp`).
-        let real = std::fs::canonicalize(&self.folder).unwrap_or_else(|_| self.folder.clone());
         let _ = std::fs::remove_dir_all(&self.folder);
         // A test run starts no Claude: nothing of the user's is touched.
         let Some(config) = config.filter(|_| std::env::var_os("OTTOSPACE_E2E").is_none()) else { return };
-        let project = config.join("projects").join(ottospace_sessions::claude::slug(&real));
+        let project = config.join("projects").join(ottospace_sessions::claude::slug(&self.folder));
         let _ = std::fs::remove_file(project.join(format!("{}.jsonl", self.session)));
         let _ = std::fs::remove_dir(project);
     }
@@ -332,31 +350,12 @@ impl Workspace {
         let keys = |text: &'static str| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
         let heard = muted(format!("“{}”", card.words));
         let body = match &card.stage {
-            Stage::Ask(_) => div()
+            Stage::Ask(by) => div()
                 .flex()
                 .flex_col()
                 .gap_1()
                 .child(div().text_sm().text_color(rgb(theme::TEXT)).child("Turn spoken requests into commands?"))
-                .child(muted(self.model.dispatcher(true).map_or_else(
-                    |why| why,
-                    |by| {
-                        let who = by.runner.spec().display;
-                        let held = match threaded(&by) {
-                            true => "It may run commands that read your files, in a sandbox: no network, nothing \
-                                     written outside a folder of its own, what would need your approval refused."
-                                .to_string(),
-                            false => format!(
-                                "It runs under your own {who} settings: what they allow it may run, what they \
-                                 would ask about is refused."
-                            ),
-                        };
-                        format!(
-                            "Your words, this folder's path and your shell go to {who} ({}). {held} Its command \
-                             runs only when you press ↵ at the prompt.",
-                            by.model
-                        )
-                    },
-                )))
+                .child(muted(asks(by)))
                 .child(keys("↵ yes · esc type as said")),
             Stage::Translating => div().flex().flex_col().gap_1().child(heard).child(keys("Translating… · esc")),
             Stage::Proposed(proposal) | Stage::Confirm(proposal) => {

@@ -5,7 +5,6 @@
 use serde::Serialize;
 
 use crate::model::PaneId;
-use crate::runner::RunnerId;
 use crate::spoken;
 use crate::talk::Subject;
 
@@ -218,8 +217,8 @@ impl Proposal {
 /// Where a card has got to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stage {
-    /// The question, once a runner: may words go to this one?
-    Ask(RunnerId),
+    /// The question, once a runner: may words go to this one? As the card names it.
+    Ask(crate::agents::OneShot),
     Translating,
     Proposed(Proposal),
     /// A red command after the first ↵: the second inserts it.

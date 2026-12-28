@@ -369,7 +369,7 @@ pub const DISPATCHER: &str = "dispatcher";
 pub const BUILTIN: [&str; 2] = [DISPATCHER, BRIEFER];
 
 /// A one-shot job's agent: its runner and model, as the CLI takes it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OneShot {
     pub runner: RunnerId,
     pub model: String,

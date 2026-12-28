@@ -251,9 +251,7 @@ pub(crate) fn thread_job(
 ) -> Result<(String, Option<Job>), String> {
     let mut job = Job::new(by.runner).ok_or("no folder of its own for the job")?;
     let start = |folder: &std::path::Path| {
-        // As Codex names it back (`/tmp` is `/private/tmp`).
-        let real = std::fs::canonicalize(folder).map_err(|why| format!("the job's folder: {why}"))?;
-        let cwd = real.to_str().ok_or("the job's folder has no plain name")?;
+        let cwd = folder.to_str().ok_or("the job's folder has no plain name")?;
         let (argv, threads, opening) = thread::job(&by.model, by.effort.as_deref(), cwd, system, keep);
         let command = if std::env::var_os("OTTOSPACE_E2E").is_some() {
             let program = std::env::var(stand_in).map_err(|_| "no dispatcher in a test run")?;
@@ -459,9 +457,9 @@ fn route(
     let by = by?;
     if threaded(&by) {
         let until = Instant::now() + crate::dictate_card::TIMEOUT;
+        // Its end and its answer's way are waited for too, before the asker stops waiting.
+        let until = gives_up.checked_sub(CLOSES).map_or(until, |last| until.min(last));
         if tools {
-            // Its end is waited for too, before the asker stops waiting.
-            let until = gives_up.checked_sub(CLOSES).map_or(until, |last| until.min(last));
             let system = ottospace_agents::say::SYSTEM;
             return thread_job(&by, system, input, "ottospace-say", "OTTOSPACE_SAY", keep, until);
         }

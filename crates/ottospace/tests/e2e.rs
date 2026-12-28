@@ -5931,6 +5931,12 @@ done
     let all = sent();
     assert!(all.iter().any(|line| line["id"] == 90 && !line["error"].is_null()), "{all:?}");
     assert_eq!((jobs(&otto), kept()), (vec![(json!("codex"), json!("what is on main"))], 1));
+    // Its folder as Codex names it (`$TMPDIR` is a link), so its session is found again.
+    let folder = otto.wait_for("the task's file", |_| {
+        let task: Value = serde_json::from_str(&std::fs::read_to_string(root.join("home/tasks/1.json")).ok()?).ok()?;
+        task["folder"].as_str().map(String::from)
+    });
+    assert_eq!(std::fs::canonicalize(&folder).unwrap().to_str(), Some(folder.as_str()));
     // Given a profile it opens with again: its own went with its process.
     let goes_on = json!({"threadId": "0f1e2d3c-aaaa-bbbb-cccc-1234567890ab", "permissions": ":workspace"});
     otto.wait_for("its settings", |_| sent().iter().any(|line| line["params"] == goes_on).then_some(()));
