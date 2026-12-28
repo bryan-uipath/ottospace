@@ -30212,7 +30212,10 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     });
     std::thread::sleep(Duration::from_millis(300));
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("what is next"), "the words reached the state");
-    double(3000);
+    // ⌘⌘ while it listens goes on listening: ↵ asks.
+    let still = double(3000);
+    assert_eq!(still["state"]["dictation"]["press"], "hands_free", "{}", still["state"]["dictation"]);
+    otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
     let said = otto.wait_for("the dispatcher's reply", |o| Some(ask(o)).filter(|a| a["said"] == "Nothing waits."));
     // An answer stays until closed: ⌥Esc alone, Esc being the terminal's.
     assert_eq!(
@@ -30262,16 +30265,17 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(std::fs::read_to_string(&count).unwrap().trim(), "2", "a dropped ask reached the router");
 
-    // ⌘⌘ on a proposal listens at once in its place: the proposal waits in Needs you.
+    // ⌘⌘ on a proposal adds to it: Esc goes back to it, nothing filed.
     double(30_000);
-    // Heard first: pressed again with nothing heard, it goes on listening.
     std::thread::sleep(Duration::from_millis(300));
-    double(32_000);
+    otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
     otto.wait_for("another proposal", |o| Some(ask(o)).filter(|a| !a["proposal"].is_null()));
     let listening = double(40_000);
     assert_eq!(listening["state"]["dictation"]["target"], "ask", "{}", listening["state"]["dictation"]);
     assert!(listening["ask_bar"]["proposal"].is_null(), "{}", listening["ask_bar"]);
-    assert!(tasks(&otto).iter().any(|t| t["title"] == "what is next?" && t["state"] == "needs_you"));
+    let back = otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
+    assert!(!back["ask_bar"]["proposal"].is_null(), "{}", back["ask_bar"]);
+    assert!(!tasks(&otto).iter().any(|t| t["title"] == "what is next?"), "the proposal was parked");
     let closed = otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
     assert!(closed["ask_bar"].is_null(), "{}", closed["ask_bar"]);
     drop(otto);

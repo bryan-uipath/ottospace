@@ -6,11 +6,11 @@
 {"cmd":"modifier_flags","changes":[{"at":1000,"cmd":true},{"at":1080,"cmd":false},{"at":1200,"cmd":true},{"at":1270,"cmd":false}]}
 {"sleep_ms":900}
 {"shot":"listening"}
-{"cmd":"modifier_flags","changes":[{"at":3000,"cmd":true},{"at":3080,"cmd":false},{"at":3200,"cmd":true},{"at":3270,"cmd":false}]}
+{"cmd":"key","keys":"enter","as":"user"}
 {"until":"ask_bar.said","is":"Nothing waits on you: both tasks are running."}
 {"shot":"said"}
 {"cmd":"modifier_flags","changes":[{"at":20000,"cmd":true},{"at":20080,"cmd":false},{"at":20200,"cmd":true},{"at":20270,"cmd":false}]}
 {"sleep_ms":900}
-{"cmd":"modifier_flags","changes":[{"at":22000,"cmd":true},{"at":22080,"cmd":false},{"at":22200,"cmd":true},{"at":22270,"cmd":false}]}
+{"cmd":"key","keys":"enter","as":"user"}
 {"until":"ask_bar.proposal"}
 {"shot":"proposal"}

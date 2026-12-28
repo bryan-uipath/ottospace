@@ -2,7 +2,7 @@
 //! or proposal. A float panel over any app, on the display with the pointer: it never takes the
 //! brings ottospace forward. Its Esc and ↵ are the window's; from another app it takes the
 //! keyboard while it listens (`AskKeys::hold`), as Spotlight's, and gives it back after; a
-//! proposal sends on ⌘↵ (`Model::ask_keys`); ⌘⌘ listens anew in its place. In a test run the window draws
+//! proposal sends on ⌘↵ (`Model::ask_keys`); ⌘⌘ listens for more of it. In a test run the window draws
 //! it: no panel opens on the user's screen. The words are drawn, never in the state.
 
 use std::rc::Rc;
@@ -31,7 +31,7 @@ const DOWN: f64 = 0.2;
 pub(crate) struct Keys {
     /// `here` (the card), `app` (the one in front), `pane` (a terminal of ours).
     at: &'static str,
-    /// Asks, or carries out what it holds: `↵`, `⌘↵`, `⌘⌘`.
+    /// Asks, or carries out what it holds: `↵`, `⌘↵`.
     go: Option<&'static str>,
     /// Cancels, drops or closes: `esc`, `⌥esc`.
     close: Option<&'static str>,
@@ -54,7 +54,7 @@ pub(crate) struct AskPanel {
     /// ⌘↵ held as a hot key; ⌥Esc too.
     send: bool,
     close: bool,
-    /// Another app in front: the card says ⌘↵ and ⌘⌘, not ↵ and Esc.
+    /// Another app in front: the card says ⌘↵ and ⌥Esc, not ↵ and Esc.
     away: bool,
     /// The panel holds the keyboard, taken from this app (its pid; none: ottospace's).
     held: Option<Option<i32>>,
@@ -185,7 +185,7 @@ impl Workspace {
         let go = match step {
             Step::Listening => {
                 let closing = self.model.dictation.as_ref().is_some_and(|on| on.press == Press::Closing);
-                (!closing).then_some(if away { "⌘⌘" } else { "↵" })
+                (!closing).then_some(if away { "⌘↵" } else { "↵" })
             }
             Step::Proposal { .. } if self.ask.away => self.ask.send.then_some("⌘↵"),
             Step::Proposal { .. } => Some("↵"),
@@ -374,7 +374,9 @@ impl Workspace {
             // SAFETY: as above.
             unsafe { ottospace_mac::window::give_keys(view, pid) };
         }
-        let want = self.model.ask_keys().send && self.ask.away;
+        // While it listens, only once the keyboard it held is another app's.
+        let keys = self.model.ask_keys();
+        let want = (keys.send || (keys.hold && self.ask.held.is_none())) && self.ask.away;
         // Not held (another app's): tried again next tick.
         if want != self.ask.send && hotkey::ask_send(want) {
             self.ask.send = want;
