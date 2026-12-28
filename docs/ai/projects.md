@@ -27,6 +27,8 @@ note") and its "Decided" note.
   (`ottospace-core::note_front`). Priority, then due date, orders those not placed; one with either is active.
 - **Since (2026-12-26)**: a project's + picks its first linked repository or worktree in Repos as the place.
 - **Since (2026-12-27)**: a row's menu sets its icon, priority, due date and links: that key's lines alone.
+- **Since (2026-12-27)**: a to-do list over them, the checkboxes of one note (`ottospace-core::todo`, `todo_note`): shown, ticked, added.
+  Carrying a dated note's open ones over to the next is not built.
 - No MCP server: agents reach projects through the control socket, read-only.
 
 ## Assumptions (made here, not by the owner)

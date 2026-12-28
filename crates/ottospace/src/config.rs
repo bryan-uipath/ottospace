@@ -190,6 +190,12 @@ pub fn notes_dir() -> Option<(PathBuf, bool)> {
     Some((std::path::absolute(dir).ok()?, named.is_none()))
 }
 
+/// The to-do note on `day` (days since 1970), from the notes folder: `todo_note`, else `todo.md`.
+pub fn todo_note(day: i64) -> Result<String, &'static str> {
+    let named = live().todo_note.clone().filter(|note| !note.trim().is_empty());
+    ottospace_core::todo::note_on(named.as_deref().unwrap_or(ottospace_core::todo::DEFAULT), day)
+}
+
 /// The routines folder: `routines` in the ottospace folder, as an absolute path (a run works there).
 /// None in a test run with no folder of its own: nothing is read. None too in an instance that
 /// does not hold `routines.lock`: one instance on a home runs routines and keeps `routines.json`.
