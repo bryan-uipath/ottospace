@@ -355,7 +355,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    "Removes worktree fix-login, unless it has changes", "Keeps worktree fix-login: a terminal is
    in it", or for one it did not make, "Keeps worktree …: the task did not make it". Done (also ⌘↵ in the conversation while the agent idles: mid-turn ⌘↵ sends now) makes the task done and
    stops its agent, mid-turn too; the composer's Stop (or Esc) stops only the turn. The
-   task leaves the rail, its workspace stays on the top row or closes with it. What is next is
+   task leaves the rail, its workspace closes with it, or once you leave it, unless a terminal, a file or an app is in it. What is next is
    live at once; over it, no sound, a neon ✓ draws itself with a little confetti (`done_style`), gone in
    0.9 s. With Reduce Motion the ✓ shows still, no confetti. A toast says
    `Done · <task>` with Undo for six seconds: Undo brings it back as it was, in front; New task
@@ -2308,7 +2308,7 @@ done, out of the inbox (its conversation stays open if it is on show); `critical
 the level's icon while the run needs you, and its hover starts with the last verdict's level and headline,
 as plain text. Only ottospace reads a verdict: a client's is refused. Once a run writes a report
 (`report.html`, else `report.md`, in its folder), its row's ▤ opens the latest one, done or not, in
-the run's own workspace (made if none; a done run's closes with its last pane), not the one on show:
+the run's own workspace (made if none; a done run's closes with its last pane, or once left with none but its conversation), not the one on show:
 Markdown in a viewer (the same viewer next time); HTML in a page pane (`report · <routine>` in its header; the same pane next time) in the web build, which loads that
 file alone, read once: no other file, and of the network only images, stylesheets, fonts and media over `https:` from public hosts on port 443 (never this Mac's or its network's, never a script, fetch, WebSocket or WebRTC), its links open in your browser. If WebRTC cannot be taken out of it, it is never run: the pane says "Stopped for safety", with no Reload; a crash says "This page crashed", with Reload. Without Chromium, HTML opens in your browser.
 A verdict's `incident_key` keeps one open task an incident: a later run on the same key updates the

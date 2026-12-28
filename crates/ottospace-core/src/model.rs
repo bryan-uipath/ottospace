@@ -10185,6 +10185,9 @@ impl Model {
         // It may have closed a conversation pane the user moved (seed 149): an emptied task's space too.
         let tabs = self.tabs.len();
         self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
+        if ticked {
+            self.close_spent_spaces(&mut effects);
+        }
         if self.tabs.len() != tabs {
             self.settle_spaces(origin, &home);
         }
@@ -16406,6 +16409,7 @@ impl Model {
             || self.page_use_ends().is_some_and(|at| at <= now)
             || self.call_ends().is_some_and(|at| at <= now)
             || self.ideas_due().is_some_and(|at| at <= now)
+            || !self.spent_spaces().is_empty()
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -16434,8 +16438,9 @@ impl Model {
         let recorded = self.record_ends();
         let local = self.local_ends();
         let page_use = self.page_use_ends();
-        // A name wanted: due now.
-        let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
+        // A name wanted, a done task's space to close: due now.
+        let wanted = self.names_wanted().next().is_some() || self.needs_wanted().next().is_some();
+        let names = (wanted || !self.spent_spaces().is_empty()).then_some(0);
         let snoozed = self.finish.snoozed.iter().filter_map(|snooze| snooze.until).min();
         [
             self.tasks.next_due(),
