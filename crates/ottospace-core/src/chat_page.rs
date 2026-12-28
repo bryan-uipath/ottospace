@@ -76,9 +76,9 @@ pub struct AskSlip {
     pub about: Option<String>,
     /// The tasks its question may mean, each a button (`ask_bar::Offer::Pick`).
     pub choices: Vec<(crate::tasks::TaskId, String)>,
-    /// What else its answer offers: `reply` (⌘⌘), `task` (Make it a task), `open`, `undo`.
+    /// What else its answer offers: `reply` (⌘⌘), `task` (Make it a task; a message's New task), `open`, `undo`.
     pub offers: Vec<&'static str>,
-    /// What Send does, as its button says it: `Start task`, `Send message`.
+    /// What Send does, as its button says it: `Start task`, `Send`.
     pub verb: &'static str,
     /// What it made, for its one reward: `go` (a task started), `idea`.
     pub cheer: Option<&'static str>,
