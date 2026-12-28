@@ -7311,6 +7311,7 @@ pub mod kept_comments;
 pub mod lanes;
 mod later_start;
 pub mod local_access;
+mod lookups;
 mod memory;
 pub mod mention;
 mod names;

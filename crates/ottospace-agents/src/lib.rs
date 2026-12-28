@@ -11,6 +11,7 @@ pub mod claude;
 pub mod codex;
 pub mod driver;
 pub mod lines;
+pub mod lookups;
 pub mod payload;
 pub mod say;
 #[cfg(target_os = "macos")]

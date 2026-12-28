@@ -39,17 +39,104 @@ impl Exact {
     /// Hidden before it is cut: half a credential has no shape to know it by.
     pub fn new(text: &str, most: usize) -> Self {
         let (text, hid) = hidden(text);
+        Self { hid, ..Self::told(&text, most) }
+    }
+
+    /// What was hidden as it was made (`Model::look_up`): kept as it was told.
+    fn told(text: &str, most: usize) -> Self {
         let kept = &text[..text.floor_char_boundary(most)];
-        Self { text: kept.to_string(), cut: text.len() - kept.len(), hid }
+        Self { text: kept.to_string(), cut: text.len() - kept.len(), hid: 0 }
     }
 }
 
 /// What the router was sent for one ask, as the shell wrote it. `earlier`: the asks before it still
-/// in a kept router's context.
+/// in a kept router's context. `looks`: what it looked up besides.
+/// `ms`: how long it took by the clock its look-ups are timed by (0: not told; the model's own ticks once a second).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Given {
     pub text: String,
     pub earlier: u32,
+    pub looks: Looks,
+    pub ms: u64,
+}
+
+/// The most look-ups of one ask: each makes it slower.
+pub const LOOKS_MOST: usize = 8;
+/// The most bytes kept of one's answer: all it gives (`model::lookups::GIVES`, its head and fence).
+const LOOK_MOST: usize = 9_000;
+
+/// What the dispatcher may look up (`Model::look_up`): nothing else is asked or answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Want {
+    Tasks,
+    Brief { task: crate::tasks::TaskId },
+}
+
+/// What it asked for, and what came of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "sought", rename_all = "snake_case")]
+pub enum Sought {
+    Tasks {
+        found: u32,
+        left: u32,
+    },
+    Brief {
+        task: crate::tasks::TaskId,
+        name: String,
+    },
+    /// Nothing given: why.
+    Refused {
+        why: String,
+    },
+}
+
+/// One look-up: when it was answered (ms after it was heard), and the exact answer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Look {
+    #[serde(flatten)]
+    pub sought: Sought,
+    pub at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<Exact>,
+}
+
+/// An ask's look-ups in order. `over`: how many more it asked for, refused (`LOOKS_MOST`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Looks {
+    pub list: Vec<Look>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub over: usize,
+}
+
+impl Looks {
+    fn is_empty(&self) -> bool {
+        self.list.is_empty() && self.over == 0
+    }
+
+    /// Why no more is looked up, once `LOOKS_MOST` were.
+    pub fn full(&mut self) -> Option<String> {
+        let full = self.list.len() >= LOOKS_MOST;
+        self.over += usize::from(full);
+        full.then(|| format!("no more look-ups for this request: {LOOKS_MOST} at most. Answer from what you have"))
+    }
+
+    /// It read a task's brief.
+    pub fn read_brief(&self) -> bool {
+        self.list.iter().any(|look| matches!(look.sought, Sought::Brief { .. }))
+    }
+
+    pub fn add(&mut self, sought: Sought, at: u64, said: &str) {
+        self.list.push(Look { sought, at, said: Some(Exact::told(said, LOOK_MOST)) });
+    }
+
+    /// Every word in them another wrote but the exact answers.
+    fn texts(&mut self) -> impl Iterator<Item = &mut String> {
+        self.list.iter_mut().filter_map(|look| match &mut look.sought {
+            Sought::Tasks { .. } => None,
+            Sought::Brief { name, .. } => Some(name),
+            Sought::Refused { why } => Some(why),
+        })
+    }
 }
 
 /// What an ask came to.
@@ -130,6 +217,11 @@ pub struct Asked {
     pub given: Option<Exact>,
     #[serde(default)]
     pub earlier: u32,
+    #[serde(default, skip_serializing_if = "Looks::is_empty")]
+    pub looks: Looks,
+    /// It replies to an answer that came after a brief (`Context::read`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<Exact>,
     /// When its answer came, and when it was carried out, dropped or refused.
@@ -142,6 +234,11 @@ pub struct Asked {
 }
 
 impl Asked {
+    /// A brief may be in its answer: it was read for this one, or for the one this replies to.
+    pub fn after_brief(&self) -> bool {
+        self.read || self.looks.read_brief()
+    }
+
     /// `Run::bare`: an ask always has words.
     pub fn bare(&self) -> bool {
         self.words.is_empty()
@@ -249,6 +346,8 @@ impl Run {
                     name.clear();
                 }
                 a.did.texts().into_iter().for_each(String::clear);
+                a.looks.texts().for_each(String::clear);
+                a.looks.list.iter_mut().for_each(|look| look.said = None);
             }
         }
         run
@@ -273,6 +372,7 @@ impl Run {
                 a.here.iter_mut().for_each(|(said, _)| hide(said));
                 a.why.iter_mut().for_each(hide);
                 a.did.texts().into_iter().for_each(hide);
+                a.looks.texts().for_each(hide);
             }
         }
     }
@@ -286,6 +386,8 @@ impl Run {
                 (a.given, a.answer) = (None, None);
                 old(&mut a.words);
                 a.did.texts().into_iter().for_each(old);
+                a.looks.texts().for_each(old);
+                a.looks.list.iter_mut().for_each(|look| look.said = None);
             }
         }
     }
@@ -309,6 +411,8 @@ mod tests {
                 why: Some("It is new work.".into()),
                 given: Some(Exact::new("all it was given", GIVEN_MOST)),
                 earlier: 0,
+                looks: Looks::default(),
+                read: false,
                 answer: Some(Exact::new("{}", ANSWER_MOST)),
                 took: 1_800,
                 done: 1_900,
@@ -351,9 +455,13 @@ mod tests {
             let What::Ask(a) = &mut run.what else { panic!() };
             a.given = Some(Exact::new(&"\n".repeat(100_000), GIVEN_MOST));
             a.answer = Some(Exact::new(&"\"".repeat(100_000), ANSWER_MOST));
+            for _ in 0..LOOKS_MOST {
+                a.looks.add(Sought::Tasks { found: 1, left: 0 }, 1, &"\"".repeat(100_000));
+            }
+            assert!(a.looks.full().is_some());
             keep(&mut runs, run);
         }
-        assert!(written(&runs).len() < 700_000);
+        assert!(written(&runs).len() < 1_500_000);
     }
 
     fn task(run: Run) -> crate::tasks::Task {
@@ -368,6 +476,9 @@ mod tests {
         let mut run = asked("tell the auth one to go on");
         let What::Ask(a) = &mut run.what else { panic!() };
         (a.here, a.did) = (Some(("Opened Slack".into(), 3)), Did::Dropped { text: "as in the auth one".into() });
+        a.looks.add(Sought::Tasks { found: 6, left: 0 }, 200, "the auth crate");
+        a.looks.add(Sought::Brief { task: 3, name: "Bump the auth crate".into() }, 400, "Move auth to 3.1");
+        a.looks.add(Sought::Refused { why: "no auth".into() }, 500, "no auth");
         let mut task = task(run);
         let handover = Handover {
             from: "claude".into(),
