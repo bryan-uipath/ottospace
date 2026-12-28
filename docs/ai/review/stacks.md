@@ -3,7 +3,7 @@
 Bryan, 2026-12-27: "jump between PRs in a stack, and control which other PR or base we're comparing with"; "an option to
 combine the entire stack into one change"; a comment there goes to "the most recent PR in the stack that changed that line".
 
-Mockup: [stacks-mockup.html](stacks-mockup.html). Steps 1 to 3 are built. Builds on [plan.md](plan.md), the Changes section's menus
+Mockup: [stacks-mockup.html](stacks-mockup.html). Steps 1 to 4 are built. Builds on [plan.md](plan.md), the Changes section's menus
 (`changes::stack`, `changes::choices`) and `pr_post`.
 
 ## Decided (Bryan, 2026-12-27)
@@ -42,14 +42,16 @@ A layer is one pull request's own diff: `merge-base(parent head, head)..head`. F
 | Added or edited | The first layer that adds it, at its line there |
 | Removed | The layer that removes it, on the old side |
 | Unchanged | The topmost layer with it in a hunk |
-| Several lines | The topmost owner among them, trimmed to its hunk |
+| Several lines | The topmost owner among them, trimmed to its hunk, and to one side (added or removed) |
 | None of these | No pull request: it stays for the agent, or a note |
 
 A line a layer leaves alone is carried to its number in the layer below; a rename is followed (`Patch::from`). Pure, in
 the core, on `review::Patch`. It gives a `pr_post::Spot`, which already names its pull request, commit, path and lines.
 
 The box says where before a word is typed (`→ #684`). `⇥` goes round everyone who may hear it, as today: Agent, Note, then
-each pull request with that line in a hunk, the topmost first (Bryan, 2026-12-27). It starts where it does today: the
+each pull request with that line in a hunk: those that changed it, then those that only show it, the topmost first
+(Bryan, 2026-12-27). Kept, the comment shows who it is for, `→ PR #684`: a click, or `⇥`, changes it until it is posted
+(Bryan, 2026-12-28). It starts where it does today: the
 pull request on another's stack, the agent on your own. A pull request that only re-indents a line owns it, so the pick
 matters.
 
@@ -62,7 +64,8 @@ Tried on this repository's open stacks (2026-12-27, a throwaway script):
 | #1717, #1732, #1735 (in step) | 2,955 | 2,949 | 0 |
 | #1711 to #1714 (#1712 lacks #1711's head) | 3,486 | 2,659 | 0 |
 
-The first stack's 6 are not explained yet: slice 4 starts by finding why. Blame disagreed on 3 of its lines.
+The first stack's 6 are lines no pull request changed: a `}` and an empty line git pairs otherwise in the whole diff than
+in the layer's. They go by the unchanged line's rule. Blame disagreed on 3 of its lines.
 
 ## A stack out of step
 
@@ -77,10 +80,12 @@ Each head must contain its parent's. If not, the combined diff also shows what i
 
 ## Submit
 
+Built (`Model::review_drafts`, `submissions`, `posting`).
+
 - One question: `6 comments to 3 pull requests`, each listed under its own.
 - One review each, bottom first, each all or nothing as today. One that fails keeps its comments, says so, and the
   rest still go.
-- `Model::posting` becomes a queue. Each review checks its pull request's head just before, as today.
+- Each review checks its pull request's head just before, as today.
 - Comments only: ottospace does not approve today, and this does not add it.
 
 ## Fetch stack
@@ -109,7 +114,7 @@ user's own fetch passes it.
 2. **Fetch stack.** Built.
 3. **Whole stack, read only.** Built (`Model::stack_line`, `layers.rs`, the shell's `stack_owners.rs`). The toggle and `ga`, the numbers in the gutter, out of step. New comments go to the agent
    or a note.
-4. **Comments to their pull request**, and submit to several.
+4. **Comments to their pull request.** Built (`layers::places`, `Model::seen_by`); submitted to several at once (`Model::submissions`).
 5. **Threads** of every layer.
 
 Core tests: a line edited in two layers, removed, renamed, re-indented, unchanged beside a change, a range over two

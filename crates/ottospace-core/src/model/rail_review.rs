@@ -1825,7 +1825,7 @@ mod tests {
         step(&mut m, Step::Commit { id: oid(2) });
         let of = m.rail_reads().unwrap().base;
         assert_eq!((Some(of.base), of.head, layers(&m)), (oid(1), oid(2), 0));
-        assert_eq!(m.viewer_pr(RAIL), None);
+        assert_eq!((m.viewer_prs(RAIL), m.comment_spots(RAIL, None)), (Vec::new(), Vec::new()));
         // Back to one: its commits are others.
         m.update(Action::ChangesWhole { root: APP.into(), whole: false }.sent_by(Origin::User));
         assert!(m.rail_commit().is_none() && m.rail_commits().is_empty());

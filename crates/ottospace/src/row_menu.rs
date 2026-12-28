@@ -31,6 +31,11 @@ fn item_control(index: usize) -> String {
     format!("row-menu:{index}")
 }
 
+/// One the side rail's code view draws, in its own window.
+pub(crate) fn on_rail(row: &MenuOf) -> bool {
+    matches!(row, MenuOf::CityLayers(At::Rail) | MenuOf::ReviewBase(At::Rail) | MenuOf::ReviewStack(At::Rail, ..))
+}
+
 /// The control that opens a menu: its ….
 fn dots_control(row: &MenuOf) -> Option<String> {
     match row {
@@ -129,8 +134,7 @@ impl Workspace {
                 self.chat_page_footed(subject)
             }
             MenuOf::Start(id, _) => self.chat_page_footed(&ottospace_core::talk::Subject::Task(*id)),
-            MenuOf::CityLayers(At::Rail) | MenuOf::ReviewBase(At::Rail) | MenuOf::ReviewStack(At::Rail, ..) => true,
-            _ => false,
+            _ => on_rail(row),
         }
     }
 
@@ -141,10 +145,7 @@ impl Workspace {
             return Some(Rect { x: f32::from(at.x), y: f32::from(at.y), w: 0., h: 0. });
         }
         // In a window of its own, whose controls the main one's frame clears: its page places the menu.
-        if matches!(
-            row,
-            MenuOf::CityLayers(At::Rail) | MenuOf::ReviewBase(At::Rail) | MenuOf::ReviewStack(At::Rail, ..)
-        ) {
+        if on_rail(row) {
             return Some(Rect { x: 0., y: 0., w: 0., h: 0. });
         }
         let control = |name: Option<String>| self.controls.bounds(&name?);
@@ -239,6 +240,10 @@ impl Workspace {
                         _ => None,
                     }
                 });
+                // A machine's New task…, as its button.
+                if self.input == Origin::User && matches!(stood, Some(Action::MachineNewTask { .. })) {
+                    self.read_for_box(cx);
+                }
                 self.row_menu_act(Action::RowMenuChoose { index }, window, cx);
                 if let Some(act) = routine {
                     self.dispatch(act, self.input, window, cx);

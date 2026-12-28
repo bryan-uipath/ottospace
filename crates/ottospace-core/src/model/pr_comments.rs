@@ -23,7 +23,7 @@ pub struct Of {
 
 impl Of {
     /// Open pull request `pr` in the checkout at `root`. None: not on github.com, or its commit is not known.
-    fn new(root: &str, pr: &crate::prs::Pr) -> Option<Self> {
+    pub(super) fn new(root: &str, pr: &crate::prs::Pr) -> Option<Self> {
         let head = pr.head_ref_oid.clone().filter(|head| crate::review::commit_id(head))?;
         Some(Of { root: root.into(), number: pr.number, slug: pr.base_slug()?, head })
     }
@@ -110,6 +110,22 @@ impl Model {
         Of::new(&base.root, pr)
     }
 
+    /// The pull requests viewer `pane`'s diff is: its one, or a whole stack's, the bottom one first; a comment there
+    /// may be for any. None of a stack out of step, or not checked yet (`behind`): its lines are not all GitHub's.
+    pub(super) fn viewer_prs(&self, pane: PaneId) -> Vec<Of> {
+        let view = self.viewers.get(&pane).filter(|view| view.diff && self.features.on(Feature::PrThreads));
+        let Some(base) = view.and_then(|view| view.base.as_ref()).filter(|base| !base.layers.is_empty()) else {
+            return self.viewer_pr(pane).into_iter().collect();
+        };
+        if self.behind(&base.root).is_none_or(|behind| !behind.is_empty()) {
+            return Vec::new();
+        }
+        let open = self.checkout_open_prs(&base.root).unwrap_or_default();
+        let of = |(number, _): &(u32, String)| Of::new(&base.root, open.iter().find(|pr| pr.number == *number)?);
+        let of = |layer: &(u32, String)| of(layer).filter(|of| of.head == layer.1);
+        base.layers.iter().filter_map(of).collect()
+    }
+
     /// The open pull request that shows at `root`, whose description its review list opens with:
     /// also with commits of the user's not pushed yet.
     pub(super) fn review_pr(&self, root: &str) -> Option<Of> {
@@ -134,7 +150,7 @@ impl Model {
         });
         let briefs = self.viewers.values().filter_map(|view| view.base.as_ref().filter(|base| base.is_brief()));
         let briefs = briefs.filter_map(|base| self.review_pr(&base.root));
-        for of in self.viewers.keys().filter_map(|pane| self.viewer_pr(*pane)).chain(lists).chain(briefs) {
+        for of in self.viewers.keys().flat_map(|pane| self.viewer_prs(*pane)).chain(lists).chain(briefs) {
             if !all.contains(&of) {
                 all.push(of);
             }
@@ -154,9 +170,10 @@ impl Model {
     /// A pull request as gh gave it: each viewer of its diff has its threads placed.
     pub(super) fn set_pr_threads(&mut self, read: Read, effects: &mut Vec<Effect>) {
         self.pr_threads.retain(|had| (&had.of.root, had.of.number) != (&read.of.root, read.of.number));
-        let on = self.viewers.keys().filter(|pane| self.viewer_pr(**pane).as_ref() == Some(&read.of));
-        effects.extend(on.map(|&pane| Effect::CommentsAnchor { pane }));
+        let on: Vec<_> =
+            self.viewers.keys().copied().filter(|pane| self.viewer_prs(*pane).contains(&read.of)).collect();
         self.pr_threads.push(read);
+        on.into_iter().for_each(|pane| self.comments_find(pane, effects));
     }
 
     /// Where the threads are on viewer `pane`'s diff: those not there are drawn no more.
