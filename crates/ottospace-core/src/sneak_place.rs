@@ -118,9 +118,6 @@ fn holds(a: &Frame, b: &Frame) -> bool {
 /// ×); if none is free, the corner inside it that covers the least, pills above all. The same
 /// labels always get the same rects.
 pub fn place(labels: &mut [Labelled]) {
-    if !labels.iter().any(|l| l.target.beside) {
-        return place_on(labels);
-    }
     // Each display by itself: their frames only look alike.
     for beside in [false, true] {
         let (at, mut on): (Vec<usize>, Vec<Labelled>) =

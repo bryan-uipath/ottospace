@@ -55,6 +55,15 @@ enum Press {
     Pin,
 }
 
+/// Its files' paths (and whether each is a folder), its checkouts' and its apps, in the order numbered.
+type Rows = (Vec<Option<(String, bool)>>, Vec<String>, Vec<String>);
+
+/// A control known by its place in a list: `side-rail:file-2`.
+pub(crate) fn is_row(id: &str) -> bool {
+    let numbered = ["file-", "done-", "place-", "app-"];
+    id.strip_prefix("side-rail:").is_some_and(|name| numbered.iter().any(|kind| name.starts_with(kind)))
+}
+
 /// Its panels whose controls sneak mode labels: the rail, and the code view.
 const LABELLED: [usize; 2] = [0, 6];
 
@@ -246,6 +255,8 @@ const ICONS_A_TICK: usize = 4;
 /// What the shell holds of the rail.
 #[derive(Default)]
 pub(crate) struct SideRail {
+    /// What the numbered controls stood for as sneak mode started.
+    rows: Rows,
     /// The rail, the display it would be dropped on, and what is beside it (clicks go through).
     /// Then the new-task box, what a drag of the rail carries, the grid, the code backdrop, the projector,
     /// an app's layout panel over that, and a saved layout's surge.
@@ -652,7 +663,10 @@ impl Workspace {
         let (hovered, share) = (self.side_rail.hovered, self.side_rail.share);
         let drawn = format!(
             "{:?} {shown:?} {target:?} {} {hovered:?} {share:.2} {} {} {:?} {:?} {:?} {}",
-            self.model.sneak.as_ref().map(|sneak| &sneak.typed),
+            self.model.sneak.as_ref().map(|sneak| {
+                let here = sneak.targets.iter().filter(|t| t.target.beside);
+                (&sneak.typed, here.map(|t| (&t.label, t.pill)).collect::<Vec<_>>())
+            }),
             self.model.comment.is_some(),
             self.side_rail.held.is_some(),
             self.layout_panel_drawn(),
@@ -764,11 +778,13 @@ impl Workspace {
             // As the workspace's root: the diff's keys, and a comment's field, while it has the focus.
             window.focus(&self.focus);
             let keys = div().size_full().track_focus(&self.focus).text_color(rgb(theme::TEXT));
+            let keys = keys.capture_any_mouse_down(cx.listener(Self::side_rail_pressed_first));
             let keys = keys.on_key_down(cx.listener(|this, event, window, cx| this.rail_diff_key(event, window, cx)));
             return keys.children(view).children(labels).into_any_element();
         }
         // A panel has no workspace around it to take the colour of its text from: it would be black.
-        div().size_full().text_color(rgb(theme::TEXT)).children(view).children(labels).into_any_element()
+        let root = div().size_full().text_color(rgb(theme::TEXT)).children(view).children(labels);
+        root.capture_any_mouse_down(cx.listener(Self::side_rail_pressed_first)).into_any_element()
     }
 
     /// Its windows whose controls sneak mode labels, while the user sees them: each and its top left on the
@@ -785,10 +801,24 @@ impl Workspace {
         LABELLED.into_iter().filter(|at| seen(*at)).filter_map(place).collect()
     }
 
-    /// Something in ottospace's window was chosen: it comes forward if the code view has the keyboard.
-    pub(crate) fn side_rail_left(&mut self, cx: &mut Context<Self>) {
-        if self.side_rail.diff_keys.is_some() && self.model.rail_keys() && !self.model.code_here() {
-            self.side_rail_main_forward(cx);
+    /// Next: ottospace forward, then its control `id` as chosen there.
+    pub(crate) fn side_rail_activate(&mut self, id: String, cx: &mut Context<Self>) {
+        self.side_rail.diff_take = false;
+        let (main, ws) = (self.main_window, cx.entity());
+        cx.defer(move |cx| {
+            let _ = main.update(cx, |_, window, cx| {
+                ws.update(cx, |ws, cx| {
+                    ws.side_rail_to_main(window, cx);
+                    ws.with_origin(Origin::User, |ws| ws.activate(&id, window, cx));
+                })
+            });
+        });
+    }
+
+    /// A press in a labelled window: the click is the choice, as in ottospace's (`press_first`).
+    fn side_rail_pressed_first(&mut self, _: &gpui::MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.model.sneak.is_some() {
+            self.dispatch(Action::LeaveSneak, Origin::User, window, cx);
         }
     }
 
@@ -1137,15 +1167,17 @@ impl Workspace {
     /// held since it closed a field.
     fn rail_diff_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // Its display's labels, and ottospace's window's; or a menu one of them opened here.
-        if self.sneak_spent && event.is_held {
+        if (self.sneak_spent || self.row_menu_spent) && event.is_held {
             return;
         }
-        self.sneak_spent = false;
+        (self.sneak_spent, self.row_menu_spent) = (false, false);
         if self.model.sneak.is_some() {
             return self.sneak_key(event, window, cx);
         }
         let menu = self.model.row_menu().is_some_and(|(menu, _)| crate::row_menu::on_rail(&menu.row));
-        if menu && !event.keystroke.modifiers.modified() && self.row_menu_key(&event.keystroke.key, window, cx) {
+        let held = event.keystroke.modifiers;
+        let plain = !(held.platform || held.control || held.alt);
+        if menu && plain && self.row_menu_key(&event.keystroke.key, window, cx) {
             return;
         }
         let field = self.rail_field_keys();

@@ -12,7 +12,7 @@ use ottospace_core::model::rail_uses::Show;
 use ottospace_core::{Action, Origin, theme};
 
 use super::review::counts;
-use super::{Act, Press};
+use super::{Act, Press, Rows};
 use crate::look::rgb;
 use crate::{Tooltip, Workspace, commands};
 
@@ -40,7 +40,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A sneak label of the code view here: what its control's click does.
+    /// A sneak label of the rail or its code view: what its control's click does.
     pub(crate) fn code_click(&mut self, name: &str, window: &Window, cx: &mut Context<Self>) {
         let press = match name {
             "code" => Some(Press::Code),
@@ -58,10 +58,7 @@ impl Workspace {
             return root.into_iter().for_each(|root| self.stack_click(root, At::Rail, part, window, cx));
         }
         let at = |kind: &str| name.strip_prefix(kind)?.parse::<usize>().ok();
-        let line = |at: usize| match self.model.rail_lines().into_iter().nth(at)? {
-            Line::Folder { path, .. } => Some((path, true)),
-            Line::File { at, .. } => Some((self.model.city_change(At::Rail)?.files().get(at)?.path.clone(), false)),
-        };
+        let line = |at: usize| self.rail_row_paths().into_iter().nth(at)?;
         if let Some((path, folder)) = at("file-").and_then(line) {
             return match folder {
                 true => self.rail_step(Step::Folder { path }, window, cx),
@@ -92,6 +89,32 @@ impl Workspace {
             }
         };
         self.rail_step(step, window, cx);
+    }
+
+    /// What each line of the files is: its path, and whether it is a folder.
+    fn rail_row_paths(&self) -> Vec<Option<(String, bool)>> {
+        let files = self.model.city_change(At::Rail).map(|change| change.files()).unwrap_or_default();
+        let path = |line| match line {
+            Line::Folder { path, .. } => Some((path, true)),
+            Line::File { at, .. } => Some((files.get(at)?.path.clone(), false)),
+        };
+        self.model.rail_lines().into_iter().map(path).collect()
+    }
+
+    /// What its numbered controls (`is_row`) stand for now: its files, its checkouts, its apps.
+    fn side_rail_rows(&self) -> Rows {
+        let places = self.model.rail_places().unwrap_or_default().into_iter().map(|place| place.path);
+        let apps = self.side_rail.apps.iter().map(|app| app.app.clone());
+        (self.rail_row_paths(), places.collect(), apps.collect())
+    }
+
+    /// Sneak mode starts: its labels are for these.
+    pub(crate) fn side_rail_label_rows(&mut self) {
+        self.side_rail.rows = self.side_rail_rows();
+    }
+
+    pub(crate) fn side_rail_rows_moved(&self) -> bool {
+        self.side_rail.rows != self.side_rail_rows()
     }
 
     pub(crate) fn render_code_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

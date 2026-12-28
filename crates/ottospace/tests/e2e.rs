@@ -25455,6 +25455,17 @@ fn many_pinned_apps_scroll_on_the_side_rail_and_a_drag_reorders_them() {
     otto.call(json!({"cmd": "mouse", "action": "wheel", "x": x, "y": y, "dy": -500, "as": "user"}));
     fades(true, false);
     assert!(middle("side-rail:app-29")[1] < middle("side-rail:grid")[1], "the last is above the grid's button");
+    // One pinned before them while labels are up: each place is another app's, so its label goes; the rest stay.
+    let labelled = |o: &Otto, id: &str| {
+        let sneak = o.call(json!({"cmd": "state"}))["sneak"]["targets"].to_string();
+        sneak.contains(&format!("\"side-rail:{id}\""))
+    };
+    otto.user_key("cmd-;");
+    otto.wait_for("an app's label", |o| labelled(o, "app-29").then_some(()));
+    moved.insert(0, "Made Up First".into());
+    std::fs::write(&file, json!({"rail_apps": moved}).to_string()).unwrap();
+    otto.wait_for("its label gone", |o| (!labelled(o, "app-29")).then_some(()));
+    assert!(labelled(&otto, "grid"));
 }
 
 /// An app's windows arranged on the rail's display are saved from its icon's menu (the settings file too);

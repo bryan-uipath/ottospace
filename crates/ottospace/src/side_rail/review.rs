@@ -314,8 +314,8 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(super) fn rail_mark(&self, id: String) -> Option<impl IntoElement + use<>> {
-        Some(self.controls.mark(format!("side-rail:{id}")))
+    pub(super) fn rail_mark(&self, id: String) -> AnyElement {
+        self.controls.mark(format!("side-rail:{id}"))
     }
 
     /// The files' column, far from the rail, and beside it the city; or a file's diff, the city a map over the
@@ -389,7 +389,7 @@ impl Workspace {
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(theme::SELECTED)))
                     .child(svg().path(icon).size(px(12.)).text_color(rgb(theme::TEXT)))
-                    .children(self.rail_mark(id.into()))
+                    .child(self.rail_mark(id.into()))
                     .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into()))))
                     .on_click(cx.listener(click))
             };
@@ -446,7 +446,7 @@ impl Workspace {
         let tree = self.model.rail_tree();
         let option = |id: &'static str, label: &'static str, on: bool, step: Step| {
             dialog::segment(id, label, None, on, ui::State::Rest)
-                .children(self.rail_mark(id.into()))
+                .child(self.rail_mark(id.into()))
                 .on_click(cx.listener(move |this, _, window, cx| this.rail_step(step.clone(), window, cx)))
         };
         let shapes = [
@@ -461,7 +461,7 @@ impl Workspace {
         let name = name
             .child(cut_text(ottospace_core::repos::name_of(dir)))
             .child(ui::fold_mark(open).flex_none().text_color(rgb(theme::MUTED)))
-            .children(self.rail_mark("places".into()))
+            .child(self.rail_mark("places".into()))
             .tooltip(|_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip("Your worktrees and repositories".into()))))
             .on_click(cx.listener(move |this, _, window, cx| this.rail_step(Step::Places { on: !open }, window, cx)));
         let keep = self.model.rail_pick_kept().map(|kept| self.rail_keep_button(kept, cx));
@@ -550,7 +550,7 @@ impl Workspace {
         let tick = {
             let path = path.clone();
             crate::review_pane::done_mark(("side-rail-done", at), done, "")
-                .children(self.rail_mark(format!("done-{at}")))
+                .child(self.rail_mark(format!("done-{at}")))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.rail_step(Step::Done { path: path.clone(), folder }, window, cx);
@@ -563,7 +563,7 @@ impl Workspace {
             .cursor_pointer()
             .when(shown, |row| row.bg(rgb(theme::SELECTED)))
             .hover(|s| s.bg(rgb(theme::BORDER)))
-            .children(self.rail_mark(format!("file-{at}")));
+            .child(self.rail_mark(format!("file-{at}")));
         let faded = |d: gpui::Div| d.flex_1().min_w_0().flex().items_center().gap_2().when(done, |d| d.opacity(0.55));
         match line {
             Line::Folder { name, shut, added, removed, .. } => {
@@ -627,7 +627,7 @@ impl Workspace {
             _ => None,
         };
         let tick = crate::review_pane::done_mark(("side-rail-diff-done", 0), done, "")
-            .children(self.rail_mark("diff-done".into()))
+            .child(self.rail_mark("diff-done".into()))
             .on_click(cx.listener(move |this, _, window, cx| this.rail_step(Step::DoneShown, window, cx)));
         // Clear of the rail, out over it.
         let over = self.model.side_rail().is_some_and(|rail| !rail.pinned);

@@ -81,7 +81,7 @@ pub fn chip() -> Div {
 struct Painted {
     /// Counts frames, so a caller can wait for the next one.
     frame: u64,
-    /// The window drawn: a control in another (a panel's) is none of its.
+    /// The window drawn: a control in another (a panel's) is none of its, but may be in `beside`.
     window: Option<gpui::WindowId>,
     /// Each control's id, the part of it that shows, what its scroll area shows (window points),
     /// and its key if it has one (`mark_key`).
@@ -264,14 +264,24 @@ pub fn labels(sneak: &Sneak, beside: Option<[f64; 2]>) -> impl IntoElement + use
 impl Workspace {
     /// ⌘; or ⌘⌃G: labels on the controls of the last painted frame, or out of the mode if it is on.
     pub(crate) fn toggle_sneak(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let targets = self.sneak_targets();
+        self.side_rail_label_rows();
+        // A client's labels the window alone, as its `sneak`.
+        let user = self.input == Origin::User;
+        let targets = if user { self.sneak_targets() } else { self.controls.targets(&[]) };
         self.drawer.labelled = self.drawn_card();
+        // The rail's windows are drawn again at a tick.
+        ottospace_mac::wake::post();
         self.dispatch(Action::Sneak { targets }, self.input, window, cx);
     }
 
     /// The controls to label: the main window's, and for the user the side rail's on its display.
     fn sneak_targets(&self) -> Vec<Target> {
-        self.controls.targets(&self.side_rail_labelled())
+        let mut targets = self.controls.targets(&self.side_rail_labelled());
+        // A numbered row is another file's now: its letters must not reach that one.
+        if self.side_rail_rows_moved() {
+            targets.retain(|t| !matches!(&t.source, Source::Own { id } if crate::side_rail::is_row(id)));
+        }
+        targets
     }
 
     /// Tells the core what the last painted frame drew, if a labelled control moved or went:
@@ -319,6 +329,7 @@ impl Workspace {
                 let refused = this.model.refusal(&enter, Origin::Socket);
                 if this.model.sneak.is_none() {
                     this.drawer.labelled = this.drawn_card();
+                    this.side_rail_label_rows();
                 }
                 this.dispatch(enter, Origin::Socket, window, cx);
                 this.sync_sneak(window, cx);
@@ -415,9 +426,10 @@ impl Workspace {
         if !(self.controls.drew(id) || beside && self.input == Origin::User) {
             return;
         }
-        // Chosen from the second display, what it does is in ottospace's window.
-        if !beside {
-            self.side_rail_left(cx);
+        // Typed in the code view: ottospace comes forward first, so an app pane's app then ends in front, and
+        // what it does is measured in its own window.
+        if !beside && window.window_handle() != self.main_window {
+            return self.side_rail_activate(id.to_string(), cx);
         }
         let (kind, name) = id.split_once(':').unwrap_or((id, ""));
         let number = name.parse::<u32>().ok();
@@ -475,7 +487,11 @@ impl Workspace {
             }
             ("city", "read:rail") => return self.read_roof(crate::home::Floor::Rail, window, cx),
             // A city's own buttons: `city:layers:3`, `city:reset:rail`.
-            ("city", part) if ["reset:", "follow:", "layers:"].iter().any(|of| part.starts_with(of)) => {
+            ("city", part)
+                if ["reset:", "follow:", "layers:", "tour:", "tour-show:", "tour-no:"]
+                    .iter()
+                    .any(|of| part.starts_with(of)) =>
+            {
                 let Some((button, place)) = part.split_once(':') else { return };
                 let at = if place == "rail" { Some(At::Rail) } else { place.parse().ok().map(At::Pane) };
                 return at.into_iter().for_each(|at| self.city_button(at, button, window, cx));

@@ -94,6 +94,11 @@ impl Workspace {
         match button {
             "layers" => self.open_row_menu(MenuOf::CityLayers(at), true, window, cx),
             "follow" => self.city_step(at, CameraStep::Follow, window, cx),
+            // A tour is answered by the user alone.
+            "tour" | "tour-show" | "tour-no" if self.input != Origin::User => {}
+            "tour" => self.city_step(at, CameraStep::Tour, window, cx),
+            "tour-show" => self.city_tour_show(at, window, cx),
+            "tour-no" => self.city_step(at, CameraStep::Decline, window, cx),
             _ => {
                 let from = self.eased_view(at, self.model.city_view(at));
                 self.city_ease_from(at, from);
