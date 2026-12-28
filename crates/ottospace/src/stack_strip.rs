@@ -18,9 +18,10 @@ pub(crate) fn control(at: At, part: &str) -> String {
     }
 }
 
-/// A name's room at most, as its chip is drawn; a `›` and the gaps beside it; a digit's or letter's.
+/// A name's room at most, as its chip is drawn; a `…`'s; a `›` and the gaps beside it; a digit's or letter's.
 const NAME: f32 = 110.;
-const SEP: f32 = 10.;
+const DOTS: f32 = 16.;
+const SEP: f32 = 13.;
 const LETTER: f32 = 7.;
 /// The row's padding, `14/14` before the base, the base's own padding and arrow, and the gaps.
 const BASE: f32 = 16. + 30. + 24. + 8.;
@@ -43,7 +44,7 @@ impl Workspace {
         let me = chips.iter().position(|chip| chip.place == Place::Me).unwrap_or(0);
         let wide = self.strips_wide.borrow().get(&control(at, "strip")).copied().unwrap_or(360.);
         let base = (self.model.base_label(root).chars().count() as f32 * 6.).min(120.);
-        let bits = fold(&widths, me, 22. + SEP, wide + SEP - BASE - base);
+        let bits = fold(&widths, me, DOTS + SEP, wide + SEP - BASE - base);
         (chips, bits)
     }
 
@@ -75,9 +76,10 @@ impl Workspace {
             let name = name.text_color(rgb(if lit { theme::TEXT } else { theme::MUTED }));
             let Some(number) = chip.number else {
                 return div()
+                    .flex_none()
                     .flex()
                     .items_center()
-                    .gap_1()
+                    .gap_0p5()
                     .children(sep)
                     .child(name.border_dashed().child(cut_text(chip.name)));
             };
@@ -102,7 +104,7 @@ impl Workspace {
                     this.dispatch(pick, this.input, window, cx);
                     cx.notify();
                 }));
-            div().flex().items_center().gap_1().children(sep).child(name)
+            div().flex_none().flex().items_center().gap_0p5().children(sep).child(name)
         };
         // Those that do not fit: a `…`, its menu them.
         let folded = |from: usize, to: usize| {
@@ -110,7 +112,7 @@ impl Workspace {
             let of = root.to_string();
             let numbers = [from, to].map(|n| chips[n].number.map_or(chips[n].name.clone(), |n| format!("#{n}")));
             let tip = if from == to { numbers[0].clone() } else { numbers.join(" to ") };
-            let more = div().id(ElementId::Name(id.clone().into())).relative().flex_none().w(px(22.)).rounded_full();
+            let more = div().id(ElementId::Name(id.clone().into())).relative().flex_none().w(px(DOTS)).rounded_full();
             let more = more.flex().justify_center().cursor_pointer().hover(|s| s.bg(rgb(theme::SELECTED))).child("…");
             let more = more
                 .child(self.controls.mark(id))
@@ -120,7 +122,7 @@ impl Workspace {
                         this.open_row_menu(menu, false, window, cx);
                     }
                 }));
-            div().flex().items_center().gap_1().children(sep(from)).child(more)
+            div().flex_none().flex().items_center().gap_0p5().children(sep(from)).child(more)
         };
         let whole = !bits.iter().any(|bit| matches!(bit, Bit::Fold(..)));
         let bits: Vec<_> = bits
@@ -154,7 +156,7 @@ impl Workspace {
                 this.open_row_menu(MenuOf::ReviewBase(at), false, window, cx);
             }));
         let gone = gone.then(|| div().w_full().child(crate::changes::PICK_GONE));
-        let strip = div().relative().flex_none().w_full().px_2().py_1().flex().flex_wrap().items_center().gap_1();
+        let strip = div().relative().flex_none().w_full().px_2().py_1();
         let strip = strip.border_b_1().border_color(rgb(theme::BORDER)).text_xs().text_color(rgb(theme::MUTED));
         // Its width as laid out: another, and what fits is told again.
         let (wide, key) = (self.strips_wide.clone(), control(at, "strip"));
@@ -167,10 +169,11 @@ impl Workspace {
             },
             |_, _, _, _| {},
         );
-        // Takes the room between: an auto margin beside gaps is laid short of the end.
-        let place = div().flex_1().flex().justify_end().children(place);
-        let strip = strip.child(laid.absolute().inset_0()).children(bits).child(place).child(base);
-        Some(strip.children(gone).children(self.rail_stack_menu(at, cx)))
+        // Never a second row: a name wider than told is cut.
+        let bits = div().flex_1().min_w_0().overflow_hidden().flex().items_center().gap_1().children(bits);
+        let place = place.map(|place| div().flex_none().child(place));
+        let row = div().flex().items_center().gap_1().child(bits).children(place).child(base);
+        Some(strip.child(laid.absolute().inset_0()).child(row).children(gone).children(self.rail_stack_menu(at, cx)))
     }
 
     /// The second display's menu of bases, or of the pull requests folded, under its strip: its window is not where the others are drawn.
