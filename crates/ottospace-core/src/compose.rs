@@ -270,6 +270,11 @@ pub(crate) fn untagged(title: &str) -> String {
     title.split_whitespace().map(word).collect::<Vec<_>>().join(" ")
 }
 
+/// `word` may be a tag, whatever is known: any mark, a path, a priority, `+shared`.
+pub(crate) fn may_tag(word: &str) -> bool {
+    tag(word, &|_, _| true).is_some() || word.eq_ignore_ascii_case(SHARED)
+}
+
 /// The word that lets a call's agents see each other's panes.
 const SHARED: &str = "+shared";
 

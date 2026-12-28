@@ -1,0 +1,13 @@
+# Dictation in the page's new-task box (the web bundle: `--bin <abs>/target/web/ottospace.app/Contents/MacOS/ottospace`):
+# the words drawn at the cursor in its field (the guess dim), the strip with its controls alone; then kept.
+{"env":{"OTTOSPACE_DICTATE_FIXTURE":"{ROOT}/said.jsonl","OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"compose","text":"fix "}
+{"settle":1500}
+{"click":{"rect":"dictate_rects.mic"}}
+{"until":"state.dictation.press","is":"hands_free"}
+{"sleep_ms":1200}
+{"shot":"listening"}
+{"click":{"rect":"dictate_rects.keep"}}
+{"settle":500}
+{"shot":"kept"}

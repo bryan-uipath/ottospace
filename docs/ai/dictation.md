@@ -17,7 +17,7 @@ always translated; a spoken "send" is held off. Built: see "As built" below.
 4. **Release inserts, never sends.** ↵ is the user's. Nothing dictation inserts in a terminal runs
    until the user presses ↵.
 5. **The words are never in the state while heard.** `dictation: { status, target, ms }` only.
-   The words heard are drawn over the box, never put in its field, until they are kept. Once
+   The words heard are drawn in the box at the cursor, never in its text, until they are kept. Once
    inserted they are the user's text, as typed (a field's text, a terminal's lines).
 6. **A translated command is untrusted text.** Shown and inserted, never run by ottospace.
 
@@ -45,13 +45,15 @@ input source and its own Dictation); ⌘⌃D (a chord cannot be held, so toggle 
 ## 2. What it looks like
 
 - **Target**: fixed when the key goes down, where the keyboard is then: the new-task box, a task's
-  reply, a terminal pane, or a file's editor (also ⌃G's, on a message). Focus moving later does not move it.
+  reply, a terminal pane, or a file's editor (also ⌃G's, on a message). With the keyboard in none of
+  them, an open task's reply, which has the keyboard once the words are kept (↵ sends). Focus moving
+  later does not move it.
 - **The target's ring** in `theme::RECORDING` while the mic is open.
 - **The live strip** in the box's bottom row, where its buttons were: a dot, `Listening`, the time,
-  a level meter (five bars: what says it hears you), the words, esc and ✓.
+  a level meter (five bars: what says it hears you), esc and ✓. A reply's floats at its right.
 - **Words as they come**: unsure ones dim and italic, settled ones plain, the latest in view. In a
-  box they are drawn in the strip, not in the field: a selection stays until they are kept, and Esc
-  leaves the field as it was. In a terminal they go into a chip floating over the pane, never into the
+  box its page draws them at the cursor (`Draft::said`), where they will land, underlined in red;
+  the draft has them only once kept: a selection stays until then, and Esc leaves the field as it was. In a terminal they go into a chip floating over the pane, never into the
   pty: what a shell is sent cannot be taken back.
 - **A short word is heard whole**: the mic hears 150 ms past the release; dictation's Parakeet also gets
   speech under the silence level when it stands out of the room's noise (`whisper::speech_level`).

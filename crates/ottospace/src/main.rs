@@ -1684,9 +1684,9 @@ struct Workspace {
     folder_picks: u32,
     /// Socket calls that file a task and wait for the reader: (the call's number, what to file, where to reply).
     filing: Vec<(u64, Filing, Sender<String>)>,
-    /// Tasks Ask's dispatcher filed, waiting for the reader: each its call's number, and its
-    /// ask's id (`AskTaskFiled`).
-    ask_filing: Vec<(u64, u64, Option<u64>)>,
+    /// Tasks Ask's dispatcher filed, waiting for the reader: each its call's number, its ask's id
+    /// (`AskTaskFiled`) and its route (`AskRouted`).
+    ask_filing: Vec<(u64, u64, u64)>,
     /// How many such calls there were: each has its own number.
     calls: u64,
     /// Reads agent sessions on a thread of its own. `None`: the settings turn it off.
@@ -3291,6 +3291,7 @@ impl Workspace {
                 Effect::OpenApp { app, front } => self.open_desktop_app(app.clone(), *front, cx),
                 Effect::AskDispatch { id, words, context } => self.ask_dispatch(*id, words, context, window, cx),
                 Effect::AskFile { line, ask, route } => self.ask_file(line.clone(), *ask, *route),
+                Effect::AskIdea { ask, text } => self.keep_idea(*ask, text, window, cx),
                 Effect::AskWarm => self.ask_warm(cx),
                 Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on),
                 Effect::KeepAwake { .. } => self.keep_awake(),
@@ -3477,7 +3478,7 @@ impl Workspace {
                     let done = self.worktrees.0.clone();
                     // Only in the folder the settings name now, whatever the core was told.
                     let root = Some(root.clone()).filter(|root| config::worktrees_dir().as_ref() == Some(root));
-                    let warm = self.model.features.on(Feature::WarmTarget);
+                    let warm = config::live().warm_target.unwrap_or(true);
                     let (repo, branch, path, from) = (repo.clone(), branch.clone(), path.clone(), from.clone());
                     worktree::start(repo, branch, path, root, *fresh, *there, *restore, from, warm, done);
                 }
@@ -3809,10 +3810,8 @@ impl Workspace {
                 if let Some(task) = self.model.line_filed() {
                     self.dispatch(Action::AskTaskFiled { ask, task }, Origin::System, window, cx);
                 }
-                // On the worker the user sent it to.
-                if let Some(route) = route {
-                    self.dispatch(Action::AskRouted { route }, Origin::System, window, cx);
-                }
+                // Started now, unless the user said later; on the worker they sent it to.
+                self.dispatch(Action::AskRouted { route }, Origin::System, window, cx);
                 cx.notify();
                 continue;
             }
@@ -3898,7 +3897,7 @@ impl Workspace {
     }
 
     /// A task Ask's dispatcher filed (`Effect::AskFile`): filed once the reader has read its tags.
-    fn ask_file(&mut self, line: String, ask: u64, route: Option<u64>) {
+    fn ask_file(&mut self, line: String, ask: u64, route: u64) {
         let Some(reader) = &self.tags else {
             return self.broke("Ask's task was not filed: tags cannot be read, the reader did not start".into());
         };
@@ -7034,7 +7033,13 @@ impl Workspace {
             "scrollbars": self.bars.snapshot(),
             // Test runs only: each scroll area laid out (not a terminal), also one that fits, and which of its edges
             // fade (`top`, `bottom`; the tab row's `left`, `right`). Null outside a test run.
-            "overflow": std::env::var_os("OTTOSPACE_E2E").map(|_| self.bars.overflow()),
+            "overflow": std::env::var_os("OTTOSPACE_E2E").map(|_| {
+                let (mut all, mut rail) = (self.bars.overflow(), self.side_rail.apps_bars.overflow());
+                if let (Some(all), Some(rail)) = (all.as_object_mut(), rail.as_object_mut()) {
+                    all.append(rail);
+                }
+                all
+            }),
             // Test runs only: the parts of the title bar AppKit moves the window by. Null outside a test run.
             "drag_region": std::env::var_os("OTTOSPACE_E2E")
                 // SAFETY: GPUI's own view, on the main thread.
