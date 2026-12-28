@@ -7,7 +7,6 @@ use serde::Serialize;
 use super::ask_bar::Trust;
 use super::remote::{Grants, Refused};
 use super::{Model, PaneId};
-use crate::dispatch::Looks;
 use crate::summary::fence;
 use crate::tasks::{Group, MAX_TITLE, TaskId};
 use crate::transcript::clean;
@@ -764,18 +763,18 @@ impl Model {
     }
 
     /// `remote_say_decide` for the user's own Ask, and whether ottospace itself offers another machine
-    /// for its task (`balanced`): then a proposal. So is all it does once it read a brief, or the
-    /// answer replied to came after one: others' words, which may have steered it.
+    /// for its task (`balanced`): then a proposal. So is all it does once a brief was read
+    /// (`Asked::after_brief`): others' words, which may have steered it.
     pub(super) fn ask_decide(
         &self,
         answer: &str,
         words: &str,
         context: &Context,
-        looks: &Looks,
+        after_brief: bool,
     ) -> (Decision, bool, bool) {
         let (decision, apply, whole) = self.say_decided(answer, words, context, super::ask_bar::USER);
         let (decision, offered) = self.balanced(decision, &whole);
-        (decision, apply && !offered && !looks.read_brief() && !context.read, offered)
+        (decision, apply && !offered && !after_brief, offered)
     }
 
     /// `remote_say_decide`, and the words it judged by: a reply's with what it answers.

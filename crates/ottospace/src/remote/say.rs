@@ -207,8 +207,7 @@ impl Kept {
                 Step::Send(line) => self.router.asks.send(line).map_err(|_| "the router ended")?,
                 Step::Look(call) => {
                     self.looks += 1;
-                    // A thread of its own holds one ask's words alone.
-                    let brief = self.threads.is_none() && matches!(call.want, Some(Want::Brief { .. }));
+                    let brief = matches!(call.want, Some(Want::Brief { .. }));
                     let said = look(call.want);
                     self.read |= brief && said.is_ok();
                     if gives_up <= Instant::now() {
@@ -378,7 +377,7 @@ fn route_kept(
     };
     // A thread of its own has none before it.
     let earlier = if router.threads.is_some() { 0 } else { router.says };
-    router.read |= read && router.threads.is_none();
+    router.read |= read;
     let answer = router.ask(input, until, look);
     if let Err(why) = &answer
         && router.bare
@@ -386,8 +385,9 @@ fn route_kept(
     {
         BARE_FAILED.store(true, SeqCst);
     }
+    // A brief's words in its one conversation could steer the next ask; a thread of its own holds one ask's alone.
     // Unwanted meanwhile (the flag or the listener went): ended, its context with it.
-    if answer.is_ok() && !router.read && router.unwanted == UNWANTED.load(SeqCst) {
+    if answer.is_ok() && (router.threads.is_some() || !router.read) && router.unwanted == UNWANTED.load(SeqCst) {
         *kept = Some(router);
     }
     answer.map(|answer| (answer, earlier))

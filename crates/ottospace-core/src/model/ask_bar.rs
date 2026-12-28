@@ -597,10 +597,11 @@ impl Model {
                 let text = self.ask_here_stands(command, words).unwrap_or_default().into();
                 Decision::Reply { task: None, text }
             }
-            Decision::Command { command, at: Some(at) }
-                if super::ask_here::of_pane(command) && self.pane(at).is_none() =>
+            Decision::Command { command, at }
+                if super::ask_here::of_pane(command)
+                    && at.map_or(self.focused.is_some(), |at| self.pane(at).is_none()) =>
             {
-                Decision::Nothing { why: "the pane it was of is gone: say it again".into() }
+                Decision::Nothing { why: "what it was of is not there now: say it again".into() }
             }
             decision => self.remote_say_check(self.still_moves(decision, offered), USER),
         }
@@ -750,7 +751,9 @@ impl Model {
                 self.ask_bar = Some(AskBar { said, heard, id: ask, at, to, context, ask: record, ..AskBar::default() });
             }
             Offer::Pick(task) if self.ask_choices().iter().any(|(id, _)| *id == task) => {
-                let context = Context { task: Some(task), ..bar.context };
+                // Its question may be a brief's: the pick is no yes to what comes of it.
+                let read = bar.ask.as_ref().is_some_and(dispatch::Asked::after_brief);
+                let context = Context { task: Some(task), read, ..bar.context };
                 let voice = bar.ask.is_some_and(|ask| ask.voice);
                 self.ask_dispatch(bar.heard.unwrap_or_default(), context, voice, effects);
             }
@@ -937,7 +940,7 @@ impl Model {
                 ask.did = Did::Not { why: why.clone() };
                 (Some(why), None)
             }
-            Ok(answer) => match self.ask_decide(&answer, &asked.words, &asked.context, &given.looks) {
+            Ok(answer) => match self.ask_decide(&answer, &asked.words, &asked.context, ask.after_brief()) {
                 (decision, false, moved) if Trust::of(&decision).is_some() => {
                     offered = moved;
                     (ask.did, to) = (self.held(&decision), self.decided_agent(&decision));
@@ -1268,7 +1271,7 @@ impl Model {
                 effects.push(Effect::Told { text: why.clone() });
                 return self.ask_task_end(task, why, State::NeedsYou);
             }
-            Ok(answer) => self.ask_decide(&answer, &asked.words, &asked.context, &given.looks),
+            Ok(answer) => self.ask_decide(&answer, &asked.words, &asked.context, ask.after_brief()),
         };
         match decision {
             (decision, false, offered) if Trust::of(&decision).is_some() => {
@@ -1386,7 +1389,7 @@ impl Model {
         let asking = match answered_in(d) {
             None => format!("Asking the dispatcher… {}s", self.now.saturating_sub(d.since) / 1_000),
             Some(took) => match d.proposal.is_some() && d.ask.as_ref().is_some_and(|ask| ask.after_brief()) {
-                true => format!("The dispatcher answered in {took} · it read a brief, so it asks first"),
+                true => format!("The dispatcher answered in {took} · a brief was read, so it asks first"),
                 false => format!("The dispatcher answered in {took}"),
             },
         };
@@ -2918,6 +2921,46 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A pick says which task, no yes to what a brief may have steered.
+    #[test]
+    fn a_pick_on_a_question_that_read_a_brief_does_nothing_by_itself() {
+        for brief in [true, false] {
+            let mut m = with_task();
+            let (assign, state) = (Default::default(), State::Triaged);
+            let other = Action::TaskAdd { title: "Ship it".into(), priority: 3, state, tab: None, assign };
+            m.update(other.sent_by(Origin::User));
+            submit(&mut m, "what does this need?");
+            let mut read = given();
+            if brief {
+                read.looks.add(Sought::Brief { task: 1, name: "Rebase it".into() }, 200, "its text");
+            }
+            let asks = r#"{"do":"ask","text":"Which one?","tasks":[1,2]}"#;
+            m.update(Action::AskBarRouted { id: 1, answer: Ok(asks.into()), given: read }.sent_by(Origin::System));
+            m.update(Action::AskBarOffer { ask: 1, offer: Offer::Pick(2) }.sent_by(Origin::User));
+            let split = Ok(r#"{"do":"command","id":"split_right"}"#.into());
+            m.update(Action::AskBarRouted { id: 2, answer: split, given: given() }.sent_by(Origin::System));
+            assert_eq!(m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some()), brief);
+        }
+    }
+
+    /// Asked of no pane: a yes given in a tab with one does nothing there.
+    #[test]
+    fn a_command_asked_of_an_empty_tab_is_not_done_in_another() {
+        let mut m = with_task();
+        let web = || Action::Split { axis: super::super::Axis::Right, kind: super::super::Kind::Empty };
+        m.update(Action::NewTab.sent_by(Origin::User));
+        m.focused = None;
+        submit(&mut m, "set the panes up");
+        let mut read = given();
+        read.looks.add(Sought::Brief { task: 1, name: "Rebase it".into() }, 200, "its text");
+        let split = Ok(r#"{"do":"command","id":"split_right"}"#.into());
+        m.update(Action::AskBarRouted { id: 1, answer: split, given: read }.sent_by(Origin::System));
+        m.update(web().sent_by(Origin::User));
+        assert!(m.focused.is_some());
+        [100_000, 101_000].map(|now| tick(&mut m, now));
+        assert!(!key(&mut m, true).iter().any(|e| matches!(e, Effect::RunCommand { .. })));
     }
 
     /// A yes given later, from another pane or by ⌘J from another tab, is for the pane asked about.
