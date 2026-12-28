@@ -182,7 +182,8 @@ impl AskBar {
 
     /// The dispatcher's answer, question or no: the user may reply to it.
     pub(crate) fn answers(&self) -> bool {
-        let words = self.ask.as_ref().is_some_and(|ask| matches!(ask.did, Did::Said { .. } | Did::Not { .. }));
+        let words =
+            self.ask.as_ref().is_some_and(|ask| matches!(ask.did, Did::Said { .. } | Did::Not { .. } | Did::NoAnswer));
         words && self.asked.is_none() && self.proposal.is_none() && self.went.is_none() && self.heard.is_some()
     }
 
@@ -207,7 +208,7 @@ impl AskBar {
         if self.proposal.is_some() {
             return Some(PROPOSAL_MS);
         }
-        let words = |did: &Did| matches!(did, Did::Said { .. } | Did::Not { .. });
+        let words = |did: &Did| matches!(did, Did::Said { .. } | Did::Not { .. } | Did::NoAnswer);
         let done = self.ask.as_ref().is_some_and(|ask| !words(&ask.did));
         (self.said.is_some() && self.asked.is_none() && (self.here || done)).then_some(if self.read {
             READ_MS
@@ -278,6 +279,11 @@ pub struct Dispatch {
 }
 
 impl Dispatch {
+    /// The user may have its words filed as a new task instead.
+    fn may_be_new(&self) -> bool {
+        messages(&self.proposal) || self.ask.as_ref().is_some_and(|ask| ask.did == Did::NoAnswer)
+    }
+
     /// Ask `id`'s `words`, said at `since`, in `task`: nothing asked or done yet.
     fn new(task: TaskId, words: String, id: u64, since: u64) -> Self {
         Dispatch {
@@ -359,7 +365,7 @@ pub struct Preamble {
     pub proposal: Option<String>,
     /// It moves the task to another machine: `Start here` too.
     pub here: bool,
-    /// It is a message: `New task` too.
+    /// It is a message: `New task` too. Or a question with no answer: `Make it a task`.
     pub new: bool,
     pub outcome: Option<String>,
     /// The task it went on in, and its name.
@@ -719,8 +725,8 @@ impl Model {
         if offer == Offer::Here {
             return self.ask_stay(ask, effects);
         }
-        // New task, on a message that waits in Needs you.
-        let kept = self.dispatches.iter().position(|d| d.id == ask && messages(&d.proposal));
+        // New task, on a message or a question unanswered that waits in Needs you.
+        let kept = self.dispatches.iter().position(|d| d.id == ask && d.may_be_new());
         if let Some(at) = kept.filter(|_| offer == Offer::Task) {
             let d = &self.dispatches[at];
             let (task, new) = (d.task, self.ask_new_task(&remote_say::theirs(&d.words, &d.context), &d.context));
@@ -1084,7 +1090,7 @@ impl Model {
                 text
             }
             Decision::Nothing { why } => {
-                ask.did = Did::Not { why: why.clone() };
+                ask.did = if why == remote_say::NO_ANSWER { Did::NoAnswer } else { Did::Not { why: why.clone() } };
                 why
             }
         };
@@ -1359,6 +1365,12 @@ impl Model {
             return;
         };
         let (said, ask) = self.ask_bar_carry(decision, (id, since, ask), by, effects);
+        // Kept for Make it a task.
+        if ask.did == Did::NoAnswer
+            && let Some(d) = self.dispatches.iter_mut().find(|d| d.task == task)
+        {
+            d.ask = Some(ask.clone());
+        }
         // Send refused (its task done meanwhile): said where its words waited.
         if let (Some(to), Did::Not { .. }) = (to, &ask.did) {
             self.run_keep(to, since, self.messages_before(to), What::Ask(ask));
@@ -1427,7 +1439,7 @@ impl Model {
             waiting: d.asked.is_some(),
             proposal,
             here: self.kept_stays(d),
-            new: messages(&d.proposal),
+            new: d.may_be_new(),
             outcome: d.outcome.clone(),
             target,
         })
@@ -1643,6 +1655,7 @@ impl Model {
                 // question back is not.
                 let (step, status) = match bar.ask.as_ref().map(|ask| &ask.did) {
                     None | Some(Did::Not { .. } | Did::Held { .. } | Did::Dropped { .. }) => ("failed", "Not done"),
+                    Some(Did::NoAnswer) => ("answer", "No answer"),
                     Some(Did::Filing { .. } | Did::Filed { .. } | Did::Doing { .. }) => ("sent", said),
                     Some(Did::Said { asks: false, .. }) => ("answer", "Answer"),
                     Some(Did::Said { asks: true, .. }) => ("answer", "Which one?"),
@@ -2888,9 +2901,19 @@ mod tests {
         let brief = Sought::Brief { task: 1, name: "Rebase it".into() };
         let tasks = Sought::Tasks { found: 1, left: 0 };
         let refused = Sought::Refused { why: "no task 9 in the list".into() };
+        // The search's: titles alone hold nothing back either.
+        let matched = Sought::Matched { found: 2 };
+        let found = Sought::Found { task: 1, name: "Rebase it".into() };
         let read = |sought: &[&Sought]| {
             let mut given = given();
-            sought.iter().for_each(|s| given.looks.add((*s).clone(), 200, "its text"));
+            for sought in sought {
+                match sought {
+                    Sought::Found { .. } | Sought::Matched { .. } => {
+                        given.looks.found.push(dispatch::Look::new((*sought).clone(), 0, "its text"))
+                    }
+                    _ => given.looks.add((*sought).clone(), 200, "its text"),
+                }
+            }
             given
         };
         // Each done at once by itself, in the user's own words.
@@ -2906,7 +2929,7 @@ mod tests {
             ("a city with weather", r#"{"do":"idea","text":"a city with weather"}"#, "Keep this idea?"),
         ];
         for (words, answer, says) in asks {
-            for looks in [&[][..], &[&tasks], &[&refused], &[&tasks, &brief]] {
+            for looks in [&[][..], &[&tasks], &[&refused], &[&matched], &[&tasks, &brief], &[&found]] {
                 for behind in [false, true] {
                     let mut m = with_task();
                     m.projects.on = true;
@@ -2921,14 +2944,16 @@ mod tests {
                         true => m.dispatches.iter().any(|d| d.proposal.is_some()),
                         false => m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some()),
                     };
-                    assert_eq!(waits, looks.contains(&&brief), "{words}: {looks:?}, behind: {behind}");
+                    let read = looks.contains(&&brief) || looks.contains(&&found);
+                    assert_eq!(waits, read, "{words}: {looks:?}, behind: {behind}");
                     if !waits || behind {
                         continue;
                     }
                     let card = slip(&m);
                     assert_eq!((card.status.as_str(), card.held), (says, true));
                     let asks = |line: &crate::board::Line| {
-                        line.text == "Read the brief of Rebase it" && line.quiet == "so it asks first"
+                        ["Read the brief of Rebase it", "Found Rebase it"].contains(&line.text.as_str())
+                            && line.quiet == "so it asks first"
                     };
                     assert!(card.lines.iter().any(asks), "{words}: {:?}", card.lines);
                     // One key, once armed.
@@ -2937,6 +2962,81 @@ mod tests {
                     assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_none()), "{words}");
                 }
             }
+        }
+    }
+
+    /// A question starts nothing, whatever the router says: the card has no answer and offers a task. A
+    /// request in its form still starts one; what may be either waits for a yes.
+    #[test]
+    fn a_question_never_starts_work_and_a_request_in_its_form_does() {
+        let new = |words: &str, later: bool| {
+            serde_json::json!({ "do": "new_task", "title": words, "text": words, "later": later }).to_string()
+        };
+        for behind in [false, true] {
+            let ask = |words: &str, later| {
+                let mut m = with_task();
+                submit(&mut m, words);
+                if behind {
+                    m.update(Action::AskBarLater.sent_by(Origin::User));
+                }
+                let effects = routed(&mut m, 1, &new(words, later));
+                (m, effects.iter().any(|e| matches!(e, Effect::AskFile { .. })))
+            };
+            let words = "what time does the database backup run";
+            for later in [false, true] {
+                let (mut m, filed) = ask(words, later);
+                assert!(!filed, "behind: {behind}");
+                if behind {
+                    let kept = m.dispatches[0].task;
+                    assert_eq!(state(&m, kept).unwrap().0, State::NeedsYou);
+                    let shown = m.ask_preamble(kept).unwrap();
+                    assert!(shown.new && shown.proposal.is_none());
+                    assert_eq!(shown.outcome.as_deref(), Some(remote_say::NO_ANSWER));
+                } else {
+                    let card = slip(&m);
+                    assert_eq!((card.status.as_str(), card.held), ("No answer", false));
+                    assert_eq!(card.offers, ["reply", "task"]);
+                    let line = card.lines.last().unwrap();
+                    assert!(line.text.starts_with("It had no answer") && line.body.is_some(), "{line:?}");
+                    // It stays until the user closes it.
+                    tick(&mut m, 900_000);
+                    assert!(m.ask_bar.is_some());
+                }
+                // The user's own yes is not the router's: it is filed, once.
+                let filed = m.update(Action::AskBarOffer { ask: 1, offer: Offer::Task }.sent_by(Origin::User));
+                assert!(filed.iter().any(|e| matches!(e, Effect::AskFile { line, .. } if line == words)), "{filed:?}");
+                assert_eq!(offer(&mut m, Offer::Task), [], "once");
+            }
+            for words in ["can you fix the login?", "could you split the toolbar", "fix the login"] {
+                assert!(ask(words, false).1, "{words}, behind: {behind}");
+            }
+            for words in ["is there a way to undo this?", "why is the login broken? fix it"] {
+                let (m, filed) = ask(words, false);
+                let held = match behind {
+                    true => m.dispatches[0].proposal.is_some(),
+                    false => m.ask_bar.as_ref().unwrap().proposal.is_some(),
+                };
+                assert!(held && !filed, "{words}, behind: {behind}");
+            }
+        }
+    }
+
+    /// Said to a question's answer: no plain go-ahead to start work, unless it is a request of its own.
+    #[test]
+    fn a_reply_to_a_questions_answer_starts_work_only_when_it_asks_for_it() {
+        for (reply, title, starts) in [
+            ("the backup one", "What time does it run", false),
+            ("add a dark mode to the site", "add a dark mode to the site", true),
+        ] {
+            let mut m = with_task();
+            submit(&mut m, "what time does it run?");
+            routed(&mut m, 1, r#"{"do":"reply","text":"Which one?"}"#);
+            m.ask_bar_listen();
+            submit(&mut m, reply);
+            let text = if starts { reply.to_string() } else { format!("what time does it run?\n{reply}") };
+            let answer = serde_json::json!({ "do": "new_task", "title": title, "text": text }).to_string();
+            let filed = routed(&mut m, 2, &answer).iter().any(|e| matches!(e, Effect::AskFile { .. }));
+            assert_eq!(filed, starts, "{reply}");
         }
     }
 

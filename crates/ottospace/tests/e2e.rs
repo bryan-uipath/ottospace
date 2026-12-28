@@ -5424,6 +5424,69 @@ done
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Before the dispatcher is asked its tasks are searched for the user's words: a done task's brief goes with a
+/// question it answers, that router is not kept, and the one-shot asked in its place has it too. A question
+/// with no answer files nothing; the card offers a task, which the user's click files.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_ask_is_given_the_brief_its_words_are_about_and_a_question_starts_nothing() {
+    let (root, _record, mut env) = native_setup("ask-search", &[], &[]);
+    // Each start of the kept router, and each ask; `down`: it fails, and the one-shot answers.
+    let script = r#"#!/bin/sh
+echo start >> 'ROOT/told'
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> 'ROOT/told'
+  [ -e 'ROOT/down' ] && exit 1
+  case "$line" in
+    *02:30*) answer='{\"do\":\"reply\",\"task\":null,\"text\":\"At half past two.\"}' ;;
+    *) answer='{\"do\":\"new_task\",\"title\":\"Why did it restart\",\"text\":\"why did it restart\"}' ;;
+  esac
+  printf '{"type":"result","is_error":false,"result":"%s"}\n' "$answer"
+done
+"#;
+    env.push(("OTTOSPACE_SAY_WARM".into(), executable(&root, "kept", &script.replace("ROOT", root.to_str().unwrap()))));
+    let once = r#"#!/bin/sh
+grep -q 02:30 && text=found || text=nothing
+printf '{"do":"reply","task":null,"text":"One-shot: %s"}\n' "$text"
+"#;
+    env.push(("OTTOSPACE_SAY".into(), executable(&root, "once", once)));
+    std::fs::create_dir_all(root.join("home/tasks")).unwrap();
+    let task = json!({ "id": 1, "title": "Database backup job", "state": "done", "priority": 3,
+        "body": "Back the database up at 02:30 each night." });
+    std::fs::write(root.join("home/tasks/1.json"), task.to_string()).unwrap();
+    let otto = launch_env("ask-search", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let ask = |o: &Otto, words: &str, says: &str| {
+        o.call(json!({"cmd": "ask_bar", "text": words}));
+        o.wait_for(says, |o| state(o)["ask_bar"]["said"].as_str().is_some_and(|s| s.contains(says)).then_some(()));
+    };
+    let told = || std::fs::read_to_string(root.join("told")).unwrap_or_default();
+    let backup = "what time does the database backup run";
+    ask(&otto, backup, "At half past two.");
+    assert!(told().contains("| Asked: Back the database up at 02:30"), "{}", told());
+    // Nothing found for this one: a new router, with none of the brief.
+    ask(&otto, "why did it restart", "No answer found");
+    let all = told();
+    let asks: Vec<&str> = all.lines().filter(|line| *line != "start").collect();
+    assert_eq!(asks.len(), 2, "{all}");
+    let after = &all[all.find(asks[0]).unwrap() + asks[0].len()..];
+    assert!(after.contains("start") && !after.contains("02:30"), "{all}");
+    let tasks = |o: &Otto| state(o)["tasks"].as_array().map_or(0, Vec::len);
+    assert_eq!(tasks(&otto), 1, "nothing filed");
+    let make = otto.wait_for("Make it a task", |o| {
+        let rects = state(o)["ask_rects"].clone();
+        rects["slip"]["task"].is_array().then(|| rect(&rects["slip"]["task"]))
+    });
+    otto.user_click(at(make, 0.5, 0.5));
+    otto.wait_for("filed by the user's click", |o| (tasks(o) == 2).then_some(()));
+    // The kept router down: the one asked in its place is given what was found.
+    std::fs::write(root.join("down"), "").unwrap();
+    ask(&otto, backup, "One-shot: found");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// `dispatcher.md` on Codex: Ask's words go to its app server, a new isolated thread each (a stand-in),
 /// its look-ups answered and a shell it asks for refused; the row says sandboxed. A Codex that cannot be
 /// held, or is signed out, is said on the card and nothing else answers.
@@ -5469,6 +5532,9 @@ done
     env.push(("OTTOSPACE_SAY".into(), router));
     std::fs::create_dir_all(root.join("home/agents")).unwrap();
     std::fs::write(root.join("home/agents/dispatcher.md"), "---\nrunner: codex\n---\n").unwrap();
+    std::fs::create_dir_all(root.join("home/tasks")).unwrap();
+    let task = json!({ "id": 1, "title": "Database backup job", "state": "done", "priority": 3, "body": "At 02:30." });
+    std::fs::write(root.join("home/tasks/1.json"), task.to_string()).unwrap();
     let otto = launch_env("ask-codex", &env);
     let state = |o: &Otto| o.call(json!({"cmd": "state"}));
     let said = |o: &Otto, words: &str, answer: &str| {
@@ -5482,7 +5548,7 @@ done
         got.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
     };
     // Each ask in a thread of its own.
-    said(&otto, "what is next?", "From t1");
+    said(&otto, "what time does the database backup run", "From t1");
     said(&otto, "and then?", "From t2");
     let all = sent();
     let started: Vec<&Value> = all.iter().filter(|line| line["method"] == "thread/start").collect();
@@ -5493,7 +5559,12 @@ done
     assert_eq!(turns[0]["params"]["effort"], "low");
     // So a process kept after an ask that read a brief tells none of it to the next (`Kept::read`).
     let (first, next) = (&turns[0]["params"]["threadId"], &turns[1]["params"]);
-    assert!(*first != next["threadId"] && !next["input"].to_string().contains("From t1"), "{turns:?}");
+    assert!(turns[0]["params"]["input"].to_string().contains("| Asked: At 02:30."), "{turns:?}");
+    let next_input = next["input"].to_string();
+    assert!(
+        *first != next["threadId"] && !next_input.contains("From t1") && !next_input.contains("02:30"),
+        "{turns:?}"
+    );
     let answers = |id: u64| all.iter().find(|line| line["id"] == id && !line["result"].is_null()).unwrap();
     assert_eq!((&answers(90)["result"]["success"], &answers(91)["result"]["success"]), (&json!(true), &json!(false)));
     // Its row: what it runs, and whose settings its other jobs run under.

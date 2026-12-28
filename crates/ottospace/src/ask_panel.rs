@@ -255,10 +255,13 @@ impl Workspace {
         // Its task would go to another machine: started on this one instead. A message: a new task instead.
         let other = match () {
             _ if p.here => Some((Offer::Here, "ask-here", "Start here", "On this Mac, in a new worktree")),
-            _ if p.new => Some((Offer::Task, "ask-new", "New task", "Your words, in a new worktree")),
+            _ if p.new => {
+                let label = if p.proposal.is_some() { "New task" } else { "Make it a task" };
+                Some((Offer::Task, "ask-new", label, "Your words, in a new worktree"))
+            }
             _ => None,
         };
-        let other = self.model.ask_moved(task).zip(other).map(|(ask, (offer, id, label, tip))| {
+        let mut other = self.model.ask_moved(task).zip(other).map(|(ask, (offer, id, label, tip))| {
             let on_other = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
                 this.dispatch(Action::AskBarOffer { ask, offer }, this.input, window, cx);
                 cx.notify();
@@ -273,7 +276,7 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().flex().gap_1().child(send).children(other).child(drop))
+                .child(div().flex().gap_1().child(send).children(other.take()).child(drop))
                 .child(text(line))
         });
         let target = p.target.map(|(id, name)| {
@@ -286,7 +289,7 @@ impl Workspace {
         let head =
             div().text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(rgb(theme::MUTED)).child("Dispatcher");
         let body = div().p_3().flex().flex_col().gap_2().child(head).child(muted(format!("You said: “{}”", p.words)));
-        Some(body.child(asking).children(proposal).children(p.outcome.map(text)).children(target))
+        Some(body.child(asking).children(proposal).children(p.outcome.map(text)).children(other).children(target))
     }
 
     /// In a test run: the card over the window's top, centred. Outside one the panel draws it.

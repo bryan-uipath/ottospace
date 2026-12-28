@@ -512,14 +512,20 @@ impl Workspace {
         let load = Action::HereLoad { cpu: self.status_usage.cpu, memory: self.status_usage.memory, settings };
         self.model.update(load.sent_by(Origin::System));
         let clean = |row: &str| crate::pass::hide(row).into_owned();
-        let input = self.model.remote_say_input(words, context, ottospace_core::model::ask_bar::USER, &clean);
+        let mut input = self.model.remote_say_input(words, context, ottospace_core::model::ask_bar::USER, &clean);
+        // The tasks the words are about, looked for first: every router that may answer gets them.
+        let token = self.remote.running.as_ref().map_or("", |running| running.token.as_str());
+        let fence = crate::collect::new_word().unwrap_or_default();
+        let found = self.model.ask_search(words, context, &fence, &|text| super::hidden(text, token));
+        input.push_str(&found.text);
+        let mut looks = found.looks;
         let by = self.model.dispatcher(false);
-        let (warm, read) = (ask_key(&by), context.read);
+        // A brief among them is a brief read.
+        let (warm, read) = (ask_key(&by), context.read || looks.read_brief());
         let (asks, asked) = std::sync::mpsc::channel::<Asks>();
         cx.spawn_in(window, async move |this, cx| {
             let routed = cx.background_executor().spawn(async move {
                 let started = Instant::now();
-                let mut looks = Looks::default();
                 let until = started + crate::dictate_card::TIMEOUT;
                 // The kept router; busy with a say, or failed but for time, one started for this ask.
                 let (answer, how, earlier) = match route_kept(&input, &warm, &by, until, false, read, &mut |want| {
@@ -535,8 +541,8 @@ impl Workspace {
                         (Err(why), "kept", 0)
                     }
                     Err(first) => {
-                        // The one that answers saw none of them.
-                        looks = Looks::default();
+                        // The one that answers saw none of them, but what was found is in its ask.
+                        looks = Looks { found: std::mem::take(&mut looks.found), ..Looks::default() };
                         let answer = match by {
                             // The same runner again, its look-ups too: never another's one-shot.
                             Ok(by) if threaded(&by) => Kept::start(&warm, &by).and_then(|mut router| {
@@ -555,7 +561,7 @@ impl Workspace {
                     }
                 };
                 let ms = started.elapsed().as_millis() as u64;
-                let log = json!({ "ms": ms, "router": how, "ok": answer.is_ok(), "looks": looks.list.len() });
+                let log = json!({ "ms": ms, "router": how, "ok": answer.is_ok(), "looks": looks.list.len(), "found": looks.found.len() });
                 crate::event_log::event("ask_routed", log);
                 (answer, ottospace_core::dispatch::Given { text: input, earlier, looks, ms })
             });
