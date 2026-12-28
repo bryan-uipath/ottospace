@@ -233,7 +233,8 @@ fn no_look(_: Option<Want>) -> Result<String, String> {
 
 /// A dispatcher job on a runner that asks by threads: `by`'s app server in the job's folder, held to its
 /// floor (`thread::job`), told `system` and `input`; its answer, and its job when it called a tool. `keep`:
-/// false for words kept nowhere (a pass in them): no session is written. It answers by `until`, `CLOSES` later when filed. In a test run `stand_in` is it.
+/// false for words kept nowhere (a pass in them): no session is written. It answers by `until`, or `CLOSES`
+/// later when filed. In a test run `stand_in` is it.
 pub(crate) fn thread_job(
     by: &OneShot,
     system: &str,
