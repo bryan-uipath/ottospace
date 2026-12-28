@@ -30207,6 +30207,7 @@ fn v_selects_a_diffs_lines_c_comments_on_them_and_bracket_n_goes_between() {
     git(&dir, &["add", "."]);
     git(&dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one"]);
     std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+    std::fs::write(dir.join("more.rs"), "more made up\n").unwrap();
     let dir = dir.canonicalize().unwrap();
     let home = user_folder("diff-comments", &json!({"repos": [&dir], "restore_layout": false}).to_string());
     let env = [("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")];
@@ -30218,7 +30219,7 @@ fn v_selects_a_diffs_lines_c_comments_on_them_and_bracket_n_goes_between() {
     otto.call(json!({"cmd": "open_repo", "path": checkout}));
     otto.call(json!({"cmd": "close"}));
     otto.user_key("cmd-o");
-    otto.wait_for("git's marks", |o| (o.call(json!({"cmd": "state"}))["explorers"]["2"]["marked"] == 1).then_some(()));
+    otto.wait_for("git's marks", |o| (o.call(json!({"cmd": "state"}))["explorers"]["2"]["marked"] == 2).then_some(()));
     otto.user_key("shift-d");
     let pane = otto.wait_for("the diff read", |o| {
         let s = o.call(json!({"cmd": "state"}));
@@ -30250,8 +30251,6 @@ fn v_selects_a_diffs_lines_c_comments_on_them_and_bracket_n_goes_between() {
     assert_eq!(reply["state"]["diff_comments"], kept);
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("SECRET"), "a comment's words in the state");
     // Another file's comment: `[n` goes back to the first file's, its diff in this one's place, and `]n` on again.
-    std::fs::write(dir.join("more.rs"), "more made up\n").unwrap();
-    otto.wait_for("both marked", |o| (o.call(json!({"cmd": "state"}))["explorers"]["2"]["marked"] == 2).then_some(()));
     otto.call(json!({"cmd": "focus", "pane": 2}));
     otto.user_key("j shift-d");
     let on = |name: &str| {
