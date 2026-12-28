@@ -645,6 +645,8 @@ struct Key {
     walls: bool,
     /// The window's scale, in hundredths.
     scale: u32,
+    /// As near as it fits whichever way it turns (`Layout::close`): the Curtain's, read from across a room.
+    close: bool,
     /// Roof caps by kind of file (`city_kinds`).
     kinds: bool,
     /// A change too small to see is a dot, and a changed building's footprint glows (`change_dots` flag);
@@ -1621,6 +1623,7 @@ fn make(
                 f32::from_bits(key.lower),
                 key.room.map(f32::from_bits),
             );
+            let layout = if key.close { layout.close() } else { layout };
             // Each building in its folder's colour (`city_colours`).
             let user = key.folders.iter().cloned().collect();
             let rule = FolderColours::new(&user).unwrap_or_else(|_| FolderColours::built_in());
@@ -2348,7 +2351,7 @@ impl Workspace {
         let plan = plan.unwrap_or_else(|| EMPTY.clone());
         // A checkout's own name: a file in its root is labelled with it, an agent's by the one it works in.
         let folder_of = ottospace_core::repos::name_of;
-        let lit: Vec<(String, u32)> = (city.lit.iter())
+        let mut lit: Vec<(String, u32)> = (city.lit.iter())
             .flat_map(|lit| {
                 let colour = crate::look::on_dark::hex(theme::identity(lit.colour));
                 let folder = folder_of(lit.from);
@@ -2404,7 +2407,8 @@ impl Workspace {
                     return None;
                 }
                 let touched = agent.last.iter().filter_map(|label| placed(Some(&plan), &folder, Some(label), &[]));
-                let trail: Vec<String> = touched.collect();
+                // None on the Curtain: lines across a large city hide where each is.
+                let trail: Vec<String> = touched.filter(|_| floor != Floor::Curtain).collect();
                 let (over, edited) = (agent.over, agent.edited);
                 let (busy, subagents) = (agent.busy, agent.subagents);
                 let (station, line, followed, context) =
@@ -2542,8 +2546,13 @@ impl Workspace {
         let mut perched: Vec<(String, u32)> = Vec::new();
         // One that needs the person first: its amber wins a shared roof.
         // One that rests lights no roof.
-        let waiting = floating.iter().filter(|a| a.needs).chain(floating.iter().filter(|a| !a.needs && !a.rests));
-        for (at, colour) in waiting.filter_map(|a| Some((a.at.clone()?, a.light()))) {
+        // On the Curtain one that rests does, and each sub-agent: nothing else there says where it is.
+        let curtain = floor == Floor::Curtain;
+        let lights = |a: &&Floating| !a.needs && (!a.rests || curtain);
+        let waiting = floating.iter().filter(|a| a.needs).chain(floating.iter().filter(lights));
+        let waiting = waiting.filter_map(|a| Some((a.at.clone()?, a.light())));
+        let subs = floating.iter().filter(|_| curtain).flat_map(|a| a.subs.iter().map(|sub| (sub, a.colour)));
+        for (at, colour) in waiting.chain(subs.filter_map(|(sub, colour)| Some((sub.at.clone()?, colour)))) {
             if !perched.iter().any(|(p, _)| *p == at) {
                 perched.push((at, crate::look::on_dark::hex(colour)));
             }
@@ -2553,7 +2562,12 @@ impl Workspace {
             .flat_map(|a| a.subs.iter().filter_map(|sub| Some((sub.at.clone()?, a.colour, sub.work?))));
         let worked =
             own.chain(subs).map(|(at, colour, work)| (at, crate::look::on_dark::hex(colour), scene::row_kinds(work)));
-        let worked: Vec<(String, u32, [RowOf; scene::ROWS])> = worked.collect();
+        let worked: Vec<(String, u32, [RowOf; scene::ROWS])> = worked.filter(|_| !curtain).collect();
+        // On the Curtain each agent's whole building glows (one that needs the person: amber), not its rows.
+        if curtain {
+            // First: a place's first light is the one drawn.
+            lit.splice(0..0, perched.iter().cloned());
+        }
         // None behind panes, as no names are.
         let ranges = self.city.commits.of(city.dir, &changes).filter(|_| self.city_ranged(at));
         let ranges = ranges.map(|all| ranges::Ranged(all, floating.iter().all(|a| a.at.is_some())));
@@ -2710,7 +2724,7 @@ impl Workspace {
                 let frame = crate::config::live().developer.city_frame;
                 let middle = frame.filter(|f| (0.3..=0.8).contains(f)).unwrap_or(match () {
                     // Over its repository's name.
-                    _ if floor == Floor::Curtain => 0.42,
+                    _ if floor == Floor::Curtain => 0.45,
                     _ if centred => 0.5,
                     _ if foot > px(0.) => 0.5 + scene::FOOT_LOWER,
                     _ => 0.5 + scene::LOWER,
@@ -2742,6 +2756,7 @@ impl Workspace {
                     // None behind panes.
                     walls: !behind,
                     scale: (scale * 100.).round() as u32,
+                    close: floor == Floor::Curtain,
                     kinds: true,
                     dots,
                     changes: changes.clone(),
@@ -6154,6 +6169,7 @@ mod tests {
             live: false,
             walls: false,
             scale: 100,
+            close: false,
             kinds: false,
             dots: false,
             changes: Changes::default(),
@@ -6272,6 +6288,7 @@ mod tests {
             // As the app draws it: names in the picture, at 2×, and roof caps by kind of file.
             walls: true,
             scale: 200,
+            close: false,
             kinds: true,
             dots: false,
             changes: Changes::default(),
@@ -6470,6 +6487,7 @@ mod tests {
             live: false,
             walls: true,
             scale: 200,
+            close: false,
             kinds: true,
             dots: false,
             changes: Changes::default(),
@@ -6518,6 +6536,7 @@ mod tests {
             live: false,
             walls: false,
             scale: 100,
+            close: false,
             kinds: false,
             dots: false,
             changes: Changes::default(),

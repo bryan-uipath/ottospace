@@ -38,8 +38,8 @@ use crate::{Workspace, float_panel, now_ms};
 /// reads. Opaque under Reduce Transparency (no blur).
 const OVER_BLUR: u32 = 0x0b0c0e_bf;
 /// A city's repository's name, its agents' counts, and the room to the display's edges, in points.
-const NAME: f32 = 44.;
-const COUNTS: f32 = 18.;
+const NAME: f32 = 56.;
+const COUNTS: f32 = 20.;
 const EDGE: f32 = 72.;
 const NOTE: &str = "The Curtain is not a lock: Force Quit gets past it · ⌃⌘Q locks your Mac";
 /// The eyes' warm ivory (the mockup's).
