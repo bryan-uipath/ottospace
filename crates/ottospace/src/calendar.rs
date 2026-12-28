@@ -248,7 +248,7 @@ fn read_capped(from: impl std::io::Read, progress: &mut dyn FnMut(u64)) -> std::
 
 /// `curl -q --config -`, the link and every limit in the config on its standard input
 /// (`calendar::curl_config`). `-q` first: no `.curlrc` of the user's applies. The host is looked
-/// up here, refused unless every address it has is public, and curl is pinned to the first (`resolve`). A proxy in
+/// up here, refused unless every address it has is public, and curl is pinned to them (`resolve`). A proxy in
 /// the user's environment (`https_proxy`) still applies; the proxy then looks the host up.
 /// A test run may name another program in `OTTOSPACE_CURL`, which stands for curl, reads the same
 /// config and is given no pinned address (a test looks nothing up).
@@ -256,17 +256,20 @@ fn curl(link: &str, progress: &mut dyn FnMut(u64)) -> Result<String, Failure> {
     progress(0);
     let began = Instant::now();
     let test = std::env::var_os("OTTOSPACE_E2E").and(std::env::var_os("OTTOSPACE_CURL"));
-    let pin = match test {
-        Some(_) => None,
+    let pins = match test {
+        Some(_) => Vec::new(),
         None => {
             use std::net::ToSocketAddrs;
             let (host, port) = calendar::feed_host(link).ok_or(Failure::Curl(-1))?;
             let found = (host, port).to_socket_addrs().map_err(|_| Failure::Unreachable)?;
             let found: Vec<_> = found.map(|a| a.ip()).collect();
-            Some(calendar::pin_address(&found).ok_or(Failure::NotPublic)?)
+            if !calendar::may_pin(&found) {
+                return Err(Failure::NotPublic);
+            }
+            found
         }
     };
-    let config = calendar::curl_config(link, pin).ok_or(Failure::Curl(-1))?;
+    let config = calendar::curl_config(link, &pins).ok_or(Failure::Curl(-1))?;
     let program = test.map_or_else(|| PathBuf::from("/usr/bin/curl"), PathBuf::from);
     let mut child = Command::new(program)
         .args(["-q", "--config", "-"])
