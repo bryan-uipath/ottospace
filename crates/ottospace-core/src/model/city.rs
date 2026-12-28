@@ -622,11 +622,11 @@ impl Model {
     }
 
     pub(super) fn city_of(&self, at: At) -> Option<City<'_>> {
-        self.city_in(at, self.empty_folder(at)?)
+        Some(self.city_in(at, self.empty_folder(at)?))
     }
 
     /// The city of `dir`, as `at` would draw it.
-    pub(crate) fn city_in<'a>(&'a self, at: At, dir: &'a str) -> Option<City<'a>> {
+    pub(crate) fn city_in<'a>(&'a self, at: At, dir: &'a str) -> City<'a> {
         let own = self.city_task(at);
         let dirs = self.city_dirs(at, dir);
         // A task's space: its own task, and those that joined it working in this checkout (one
@@ -874,7 +874,7 @@ impl Model {
         let (changes, cursor) = self.city_changes(at, dir);
         let goto = self.goto_lit(dir);
         let prs = self.city_prs(at, dir);
-        Some(City { dir, lit: lit.collect(), agents, view, glimpses, changes, cursor, prs, goto })
+        City { dir, lit: lit.collect(), agents, view, glimpses, changes, cursor, prs, goto }
     }
 
     /// The checkout whose files go-to lists: its city is lit and not dimmed.
@@ -2963,7 +2963,7 @@ src/main.rs:9:loop
         let draw = |m: &mut Model| {
             m.update(Action::CurtainDraw { now: 1_000, seed: 7 }.sent_by(Origin::User));
         };
-        let shown = |m: &Model| m.curtain_shown().map(|c| (c.name, c.working, c.needs_you));
+        let shown = |m: &Model| m.curtain_shown().map(|c| (c.dir.to_string(), c.working, c.needs_you));
         let looks = |m: &mut Model, now: u64| {
             m.update(Action::Tick { now }.sent_by(Origin::System));
         };
@@ -2980,19 +2980,24 @@ src/main.rs:9:loop
         m.at_work = vec![session("s1", "/code/app-fix")];
         assert_eq!(shown(&m), None, "not before the next look");
         looks(&mut m, 1_000 + crate::curtain::PICK_MS);
-        assert_eq!(shown(&m), Some(("app".into(), 1, 0)));
+        assert_eq!(shown(&m), Some(("/code/app".into(), 1, 0)));
         assert!(m.empty_places().contains(&At::Curtain));
-        // More at work elsewhere: it stays.
-        m.at_work.extend([session("s2", "/code/web"), session("s3", "/code/web")]);
+        // As many elsewhere: it stays. More: the other's, and it stays as they are equal again.
+        m.at_work.push(session("s2", "/code/web"));
         looks(&mut m, 20_000);
-        assert_eq!(shown(&m), Some(("app".into(), 1, 0)));
-        // Its own done: the other's.
-        m.at_work.remove(0);
+        assert_eq!(shown(&m), Some(("/code/app".into(), 1, 0)));
+        m.at_work.push(session("s3", "/code/web"));
         looks(&mut m, 30_000);
-        assert_eq!(shown(&m), Some(("web".into(), 2, 0)));
-        // Unlisted: none at once.
+        assert_eq!(shown(&m), Some(("/code/web".into(), 2, 0)));
+        m.at_work.pop();
+        looks(&mut m, 40_000);
+        assert_eq!(shown(&m), Some(("/code/web".into(), 1, 0)));
+        // Unlisted: none at once, its face back at the next look.
         m.update(Action::SetRepos { repos: vec![] });
         assert_eq!(shown(&m), None);
+        assert!(m.due(50_000));
+        looks(&mut m, 50_000);
+        assert_eq!(m.curtain.map(|c| c.city), Some(false));
     }
 
     /// The Curtain's city names nothing: no line of what an agent does or asks, no change, no pull request,

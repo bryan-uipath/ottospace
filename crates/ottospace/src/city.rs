@@ -2168,10 +2168,6 @@ impl Workspace {
                 }
             }
         }
-        // Lifted, the Curtain's fades with its last picture.
-        if self.curtain_city_lifts() {
-            floors.insert(Floor::Curtain);
-        }
         self.city.ask(on_show);
         let read = self.city.take();
         self.refresh_roofs(&floors, &read, cx);
@@ -2419,7 +2415,8 @@ impl Workspace {
                         let subject = ottospace_core::talk::Subject::Task(task);
                         let mono = badges.iter().find(|(of, _)| *of == subject)?.1.clone();
                         let title = self.model.tasks.live(task)?.title.clone();
-                        let question = self.model.question_shown(task).filter(|_| needs);
+                        // Never on the Curtain, where anyone reads it.
+                        let question = self.model.question_shown(task).filter(|_| needs && floor != Floor::Curtain);
                         let line = question.map(|text| crate::conversation::asked(text).replace('\n', " ")).or(line);
                         let (key, colour) = (format!("task:{task}"), theme::identity(agent.colour));
                         Floating {

@@ -78,6 +78,14 @@ pub struct Cloner {
     stops: Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>,
 }
 
+/// Where the checkout at `path` comes from, on GitHub.
+pub(crate) fn origin_of(path: &str) -> Option<Remote> {
+    // A linked worktree's is its main repository's.
+    let main = crate::repos::repository_of(Path::new(path))?;
+    let config = crate::repos::small_text(&main.join(".git/config"), 64 * 1024)?;
+    ottospace_core::clone::parse(ottospace_core::prs::origin(&config)?)
+}
+
 impl Cloner {
     pub fn new() -> Self {
         let (news_in, news) = channel();
@@ -89,12 +97,7 @@ impl Cloner {
     pub fn offer(&self) {
         let news = self.news_in.clone();
         std::thread::spawn(move || {
-            let origin = |repo: Repo| {
-                // A linked worktree's is its main repository's.
-                let main = crate::repos::repository_of(Path::new(&repo.path))?;
-                let config = crate::repos::small_text(&main.join(".git/config"), 64 * 1024)?;
-                ottospace_core::clone::parse(ottospace_core::prs::origin(&config)?)
-            };
+            let origin = |repo: Repo| origin_of(&repo.path);
             let _ = news.send(News::Offers(crate::repos::scan().into_iter().filter_map(origin).collect()));
             ottospace_mac::wake::post();
         });

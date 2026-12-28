@@ -51,12 +51,7 @@ struct Lifting {
     at: Instant,
     shows: Shows,
     covers: Vec<Cover>,
-    /// It showed a city: its windows fade as they were last drawn.
-    city: bool,
 }
-
-/// A repository's `owner/name` as read (none: its remote is not GitHub's), by its folder.
-type Named = (String, Option<String>);
 
 /// What the Curtain draws besides the counts and the prompt.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,6 +62,8 @@ pub(crate) struct Shows {
     low: bool,
     /// Where its words sit from the middle (`rules::drift`), in points.
     drift: (f32, f32),
+    /// A city, in place of the face.
+    city: bool,
 }
 
 /// The system's answers, from LocalAuthentication's thread to the loop.
@@ -74,11 +71,8 @@ pub struct Answers {
     /// Each answer with the `since` of the Curtain it was asked for.
     send: Sender<(u64, bool)>,
     take: Receiver<(u64, bool)>,
-    /// Each repository's `owner/name` once shown, none until read; and the reads' answers.
-    names: HashMap<String, Option<String>>,
-    named: (Sender<Named>, Receiver<Named>),
-    /// A city was up when it was last looked at: its lift fades that.
-    city: bool,
+    /// Each shown repository's name, by its folder: empty until read.
+    names: HashMap<String, String>,
     /// Asks made (`counts.auth_asks`).
     pub asks: u64,
     /// Its windows over the displays, by place in `Model::curtain_covers`.
@@ -120,8 +114,6 @@ impl Default for Answers {
             send,
             take,
             names: HashMap::new(),
-            named: channel(),
-            city: false,
             asks: 0,
             covers: Vec::new(),
             level: (rules::COVER_LEVEL, 0),
@@ -316,8 +308,7 @@ impl Workspace {
             let prompts = want.iter().map(|cover| cover.prompt).collect();
             (self.model.agents().text(false), c.prompt(now_ms()), prompts, blurred(), self.curtain_shows(&c))
         });
-        // A city lifted fades as it was last drawn (`curtain_face_wake`).
-        let redraw = drawn != self.curtain.drawn && !self.curtain_city_lifts();
+        let redraw = drawn != self.curtain.drawn;
         self.curtain.drawn = drawn;
         let n = want.len().max(self.curtain.covers.len());
         self.curtain.covers.resize_with(n, Default::default);
@@ -349,7 +340,7 @@ impl Workspace {
         self.curtain.covers.iter().any(|panel| panel.frame().is_some())
     }
 
-    /// The window over display `at`: dark over the blur, the counts and prompt on the main one's.
+    /// The window over display `at`: dark over the blur, the counts and prompt (or a city) on the main one's.
     /// A click anywhere opens the prompt.
     fn draw_cover(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.model.curtain.is_none() {
@@ -397,16 +388,15 @@ impl Workspace {
     }
 
     /// `Effect::CurtainLift`: its wink and fade over the workspace, which already takes input.
-    /// None under Reduce Motion: gone at once.
+    /// None under Reduce Motion, or with a city up: gone at once.
     pub(crate) fn curtain_lift(&mut self, since: u64, cx: &mut Context<Self>) {
-        if crate::dial::calm() {
+        if crate::dial::calm() || self.curtain.shown.is_some_and(|shows| shows.city) {
             return;
         }
         let covers = std::mem::take(&mut self.curtain.wanted);
         let drift = rules::drift(since, now_ms(), false);
-        let shows = self.curtain.shown.unwrap_or(Shows { note: false, low: false, drift });
-        self.curtain.lifting =
-            Some(Lifting { at: Instant::now(), shows, covers, city: std::mem::take(&mut self.curtain.city) });
+        let shows = self.curtain.shown.unwrap_or(Shows { note: false, low: false, drift, city: false });
+        self.curtain.lifting = Some(Lifting { at: Instant::now(), shows, covers });
         // Clicks pass through its windows at once, not from their next paint.
         for handle in self.curtain.covers.iter().filter_map(float_panel::Panel::handle) {
             cx.defer(move |cx| drop(handle.update(cx, |_, window, _| cover_alpha(window, 1., true))));
@@ -456,14 +446,8 @@ impl Workspace {
                 this.curtain.face_due = None;
                 this.curtain.frames += 1;
                 cx.notify();
-                // A lifted city's windows fade whole, nothing in them drawn again.
-                let fades = this.lift_now().filter(|_| this.curtain_city_lifts()).map(|(veil, ..)| veil);
                 for handle in this.curtain.covers.iter().filter_map(float_panel::Panel::handle) {
-                    let step = move |window: &mut Window| match fades {
-                        Some(veil) => cover_alpha(window, veil, true),
-                        None => window.refresh(),
-                    };
-                    cx.defer(move |cx| drop(handle.update(cx, |_, window, _| step(window))));
+                    cx.defer(move |cx| drop(handle.update(cx, |_, window, _| window.refresh())));
                 }
                 this.curtain_face_wake(cx);
             });
@@ -529,7 +513,7 @@ impl Workspace {
     /// What it draws now besides the counts and prompt: its note, the low battery's line, its drift.
     pub(crate) fn curtain_shows(&self, curtain: &Curtain) -> Shows {
         let drift = rules::drift(curtain.since, now_ms(), crate::dial::calm());
-        Shows { note: curtain.note, low: self.model.curtain_low_battery(), drift }
+        Shows { note: curtain.note, low: self.model.curtain_low_battery(), drift, city: curtain.city }
     }
 
     /// What a test run's curtain draws besides the counts and prompt; null while it is down.
@@ -583,35 +567,30 @@ impl Workspace {
         self.model.curtain_dir().is_some() && self.model.curtain_covers().get(at).is_some_and(|cover| cover.prompt)
     }
 
-    /// Lifted with a city up, and its fade playing.
-    pub(crate) fn curtain_city_lifts(&self) -> bool {
-        self.model.curtain.is_none() && self.curtain.lifting.as_ref().is_some_and(|lifting| lifting.city)
-    }
-
-    /// The city's repository as its remote names it, `owner/name`; its folder's name until read, or
-    /// with no GitHub remote.
+    /// The city's repository as its GitHub remote names it, `owner/name`, or by its folder with none;
+    /// nothing until read.
     fn curtain_repo(&self, city: &rules::Shown) -> String {
-        self.curtain.names.get(city.dir).cloned().flatten().unwrap_or_else(|| city.name.clone())
+        self.curtain.names.get(city.dir).cloned().unwrap_or_default()
     }
 
     /// Reads the shown city's repository's remote once, off the main thread.
     fn curtain_name(&mut self, cx: &mut Context<Self>) {
-        for (dir, name) in self.curtain.named.1.try_iter().collect::<Vec<_>>() {
-            self.curtain.names.insert(dir, name);
-            cx.notify();
-        }
-        if self.model.curtain.is_none() {
-            return;
-        }
-        let dir = self.model.curtain_dir().map(String::from);
-        self.curtain.city = dir.is_some();
-        let Some(dir) = dir.filter(|dir| !self.curtain.names.contains_key(dir)) else { return };
-        self.curtain.names.insert(dir.clone(), None);
-        let send = self.curtain.named.0.clone();
-        std::thread::spawn(move || {
-            let _ = send.send((dir.clone(), remote_name(&dir)));
-            ottospace_mac::wake::post();
+        let dir = self.model.curtain_dir().filter(|dir| !self.curtain.names.contains_key(*dir)).map(String::from);
+        let Some(dir) = dir else { return };
+        self.curtain.names.insert(dir.clone(), String::new());
+        let read = cx.background_executor().spawn(async move {
+            let remote = crate::clone::origin_of(&dir).map(|remote| remote.slug());
+            let name = remote.unwrap_or_else(|| ottospace_core::repos::name_of(&dir));
+            (dir, name)
         });
+        cx.spawn(async move |this, cx| {
+            let (dir, name) = read.await;
+            let _ = this.update(cx, |this, cx| {
+                this.curtain.names.insert(dir, name);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The city over all of `base`, its repository's name typed under it as at a terminal, with its
@@ -621,8 +600,7 @@ impl Workspace {
         let Some(city) = self.model.curtain_shown() else { return base };
         let (name, shows) = (self.curtain_repo(&city), self.curtain_shows(curtain));
         let prompt = face::prompt_alpha(curtain, now_ms(), crate::dial::calm());
-        let (owner, repo) = name.rsplit_once('/').map_or(("", name.as_str()), |(owner, repo)| (owner, repo));
-        let owner = (!owner.is_empty()).then(|| format!("{owner}/"));
+        let (owner, repo) = name.split_at(name.rfind('/').map_or(0, |at| at + 1));
         let (working, needs) = city.parts();
         let dot = (working.is_some() && needs.is_some()).then_some(" · ");
         let small = |color: theme::Token| div().text_size(px(theme::TEXT_SM)).text_color(rgb(color));
@@ -633,7 +611,7 @@ impl Workspace {
             .font_family(crate::terminal::font_family())
             .text_size(px(NAME))
             .text_color(rgb(theme::TEXT))
-            .children(owner.map(|owner| div().text_color(rgb(theme::MUTED)).child(owner)))
+            .child(div().text_color(rgb(theme::MUTED)).child(owner.to_string()))
             .child(repo.to_string())
             .child(cursor);
         let counts = div()
@@ -719,12 +697,11 @@ impl Workspace {
             base
         } else {
             let veil = face::veil(curtain.since, now_ms(), crate::dial::calm());
-            let base = base.bg(rgb(0x0b0c0e)).opacity(veil);
-            if self.model.curtain_dir().is_some() {
-                let city = div().size_full().bg(crate::look::rgb(theme::BACKGROUND));
-                return gpui::deferred(base.child(self.curtain_city(city, curtain, cx))).with_priority(1);
-            }
-            base.children([self.curtain_words(div().size_full(), curtain)])
+            let all = div().size_full();
+            base.bg(rgb(0x0b0c0e)).opacity(veil).child(match self.model.curtain_dir() {
+                Some(_) => self.curtain_city(all.bg(crate::look::rgb(theme::BACKGROUND)), curtain, cx),
+                None => self.curtain_words(all, curtain),
+            })
         };
         // After every other deferred element (a picker's list, a dropdown): nothing draws over it.
         gpui::deferred(curtain).with_priority(1)
@@ -733,7 +710,7 @@ impl Workspace {
     /// A lifted Curtain fading over the window, when it had no windows of its own: no click or key
     /// stops at it, the workspace under it already takes them.
     pub(crate) fn render_curtain_lift(&self) -> Option<AnyElement> {
-        let (veil, face, shows) = self.lift_now().filter(|_| !self.covered() && !self.curtain_city_lifts())?;
+        let (veil, face, shows) = self.lift_now().filter(|_| !self.covered())?;
         let base = div().absolute().inset_0().bg(rgb(0x0b0c0e)).opacity(veil);
         Some(gpui::deferred(self.words(base, face, shows, 0.)).with_priority(1).into_any_element())
     }
@@ -750,15 +727,6 @@ fn prompt_box() -> Div {
         .text_size(px(theme::TEXT_SM))
         .text_color(rgb(theme::TEXT))
         .child("Touch ID or your password lifts the Curtain")
-}
-
-/// `owner/name` as the GitHub remote of the repository at `dir` has it, its capitals kept.
-fn remote_name(dir: &str) -> Option<String> {
-    let mut git = crate::child::git_read(std::path::Path::new(dir));
-    git.args(["config", "--get", "remote.origin.url"]);
-    let said = crate::child::run(git, Duration::from_secs(5), 4096).ok().filter(|said| said.ok)?;
-    ottospace_core::prs::slug(&said.out)?;
-    ottospace_core::prs::github_path(&said.out).map(|(owner, name)| format!("{owner}/{name}"))
 }
 
 /// The face: its two eye shapes (`face::outline`), warm ivory, as much as shows. Its room is kept

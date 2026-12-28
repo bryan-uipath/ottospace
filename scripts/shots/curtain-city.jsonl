@@ -3,7 +3,6 @@
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
 {"tree":"repos/app","files":60}
 {"commit":"repos/app","remote":"git@github.com:made-up/app.git"}
-{"cmd":"repo_add","path":"{ROOT}/repos/app"}
 {"until":"repos_bar.0"}
 {"cmd":"task_new","line":"tidy the parser >app"}
 {"cmd":"section","section":"tasks"}

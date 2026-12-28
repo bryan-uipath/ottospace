@@ -127,7 +127,7 @@ pub struct Face {
     pub eyes: [Lid; 2],
 }
 
-pub const HIDDEN: Face = Face { phase: Phase::Hidden, alpha: 0., gaze: (0., 0.), eyes: [OPEN, OPEN] };
+const HIDDEN: Face = Face { phase: Phase::Hidden, alpha: 0., gaze: (0., 0.), eyes: [OPEN, OPEN] };
 
 /// Each eye's lids leant by the gaze: the eye on its side opens a little, the far one narrows (a
 /// side-eye); looking up lifts both lids, down lowers them; a squint's slant tilts toward it.

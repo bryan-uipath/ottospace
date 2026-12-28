@@ -166,12 +166,9 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
     let (cover, rail, backdrop, clicks, level, keys, typed) = kind.unwrap_or_default();
     let opened = cx.open_window(options, move |_, cx| {
         cx.new(|cx| {
-            if let Some(ws) = view.upgrade().filter(|_| typed.is_some() || clicks) {
-                cx.observe(&ws, |_, _, cx| cx.notify()).detach();
-            }
-            // The Curtain's, while it shows a city: its pictures and agents come with the workspace's frames.
-            if let Some(ws) = view.upgrade().filter(|_| cover) {
-                let shows = move |ws: &Workspace| ws.cover_city(at);
+            if let Some(ws) = view.upgrade().filter(|_| typed.is_some() || clicks || cover) {
+                // The Curtain's, while it shows a city: its pictures and agents come with the workspace's frames.
+                let shows = move |ws: &Workspace| !cover || ws.cover_city(at);
                 cx.observe(&ws, move |_, ws, cx| {
                     if shows(ws.read(cx)) {
                         cx.notify()

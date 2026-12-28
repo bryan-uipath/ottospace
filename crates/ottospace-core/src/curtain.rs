@@ -37,7 +37,7 @@ pub const DRIFT_MS: u64 = 60_000;
 pub const DRIFT_PT: (f32, f32) = (40., 24.);
 
 /// Which repository's city it shows is looked at again this often.
-pub const PICK_MS: u64 = 5_000;
+pub(crate) const PICK_MS: u64 = 5_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Curtain {
@@ -75,9 +75,8 @@ pub struct Curtain {
 /// The city it shows: whose, and its agents, counted as they are drawn.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shown<'a> {
-    /// Its repository's folder, and that folder's name.
+    /// Its repository's folder.
     pub dir: &'a str,
-    pub name: String,
     pub working: usize,
     pub needs_you: usize,
 }
@@ -198,27 +197,26 @@ impl Model {
             curtain.closed = Some(until);
             curtain.peeks_from = until.saturating_add(face::OUT_MS + face::QUIET_MS);
         }
-        if self.curtain.is_some_and(|c| now >= c.picked.saturating_add(PICK_MS)) {
-            if let Some(curtain) = &mut self.curtain {
-                curtain.picked = now;
-            }
+        if let Some(curtain) = self.curtain.as_mut().filter(|c| now >= c.picked.saturating_add(PICK_MS)) {
+            curtain.picked = now;
             self.curtain_pick();
         }
     }
 
     /// The repository its city is of: the one with the most agents that need the person, else at
-    /// work. The one shown stays while it has as pressing a reason: never a flicker between two.
+    /// work. The one shown stays while none has more: never a flicker between equals.
     /// None with no agent in any: the plain Curtain.
     fn curtain_pick(&mut self) {
-        let count = |dir: &str| self.curtain_agents(dir).map_or((0, 0), |(working, needs)| (needs, working));
+        let count = |dir: &str| {
+            let (working, needs) = self.curtain_agents(dir);
+            (needs, working)
+        };
         let shown = self.curtain_dir().map(|dir| (count(dir), dir));
         let all = self.repos.iter().map(|repo| (count(&repo.path), repo.path.as_str()));
         // The first listed of equals.
         let best = all.reduce(|a, b| if b.0 > a.0 { b } else { a }).filter(|(n, _)| *n != (0, 0));
-        let stays = |((needs, working), _): &((usize, usize), &str)| {
-            *needs > 0 || *working > 0 && best.is_some_and(|((others, _), _)| others == 0)
-        };
-        let picked = shown.filter(stays).or(best).map(|(_, dir)| dir.to_string());
+        let picked = shown.filter(|(n, _)| best.is_some_and(|(most, _)| *n == most)).or(best);
+        let picked = picked.map(|(_, dir)| dir.to_string());
         if let Some(curtain) = &mut self.curtain {
             curtain.city = picked.is_some();
         }
@@ -226,10 +224,10 @@ impl Model {
     }
 
     /// The agents of the repository at `dir`, its worktrees' too: at work, and waiting for the person.
-    fn curtain_agents(&self, dir: &str) -> Option<(usize, usize)> {
-        let agents = self.city_in(At::Curtain, dir)?.agents;
+    fn curtain_agents(&self, dir: &str) -> (usize, usize) {
+        let agents = self.city_in(At::Curtain, dir).agents;
         let needs = agents.iter().filter(|agent| agent.needs).count();
-        Some((agents.len() - needs, needs))
+        (agents.len() - needs, needs)
     }
 
     /// The folder of the repository whose city it shows, while it is up and Repos lists it.
@@ -241,14 +239,15 @@ impl Model {
     /// The city it shows, named and counted.
     pub fn curtain_shown(&self) -> Option<Shown<'_>> {
         let dir = self.curtain_dir()?;
-        let (working, needs_you) = self.curtain_agents(dir)?;
-        Some(Shown { dir, name: crate::repos::name_of(dir), working, needs_you })
+        let (working, needs_you) = self.curtain_agents(dir);
+        Some(Shown { dir, working, needs_you })
     }
 
     /// When a `Tick` is due: to close the prompt, or to look again whose city it shows.
     pub(crate) fn curtain_ends(&self) -> Option<u64> {
         let curtain = self.curtain?;
-        let picks = (!self.repos.is_empty()).then(|| curtain.picked.saturating_add(PICK_MS));
+        // A city whose repository is no longer listed too: its face comes back.
+        let picks = (curtain.city || !self.repos.is_empty()).then(|| curtain.picked.saturating_add(PICK_MS));
         curtain.prompt_until.into_iter().chain(picks).min()
     }
 
