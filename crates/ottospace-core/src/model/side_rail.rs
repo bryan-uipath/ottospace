@@ -617,7 +617,7 @@ impl Model {
         }
     }
 
-    pub(super) fn side_rail_act(&mut self, act: Act, effects: &mut Vec<Effect>) {
+    pub(crate) fn side_rail_act(&mut self, act: Act, effects: &mut Vec<Effect>) {
         match act {
             Act::Pointer { x, y, now } => {
                 let Some(rail) = self.side_rail().filter(Shown::follows) else { return };
@@ -846,6 +846,10 @@ impl Model {
         let any = || self.displays.iter().map(|d| d.uid.as_str()).find(|uid| *uid != main);
         let to = left.or_else(any).map(str::to_string);
         if to != self.side_rail.display {
+            // Its display unplugged: a pane moved there is home, not on a third.
+            if self.side_rail.display.as_ref().is_some_and(|was| self.displays.iter().all(|d| d.uid != *was)) {
+                self.side_rail.stage = None;
+            }
             self.side_rail.code_front = false;
             self.side_rail.out = self.side_rail.pinned && to.is_some();
             (self.side_rail.display, self.side_rail.since) = (to, None);

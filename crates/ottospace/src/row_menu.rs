@@ -279,6 +279,11 @@ impl Workspace {
         }
         // Held past the menu's end, the key is not for what was under it.
         self.row_menu_spent = self.model.row_menu().is_none();
+        // From a moved pane's window the choice is still to be carried out.
+        if self.stage_window(window) {
+            let ws = cx.entity();
+            cx.defer(move |cx| ws.update(cx, |ws, _| ws.row_menu_spent = ws.model.row_menu().is_none()));
+        }
         true
     }
 

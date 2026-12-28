@@ -303,6 +303,10 @@ pub(crate) struct SideRail {
     slide: Slide,
     /// A pane was on its display at the last tick (`stage`).
     staged: bool,
+    /// Its window had the keyboard then; the app it took it from; the user acted since.
+    pub(crate) stage_has: bool,
+    stage_from: Option<i32>,
+    pub(crate) stage_user: bool,
     /// The code backdrop's city, on its way between its display and the map; none: at rest there.
     map: Option<Slide>,
     /// While it waits for an image of its city to glide.

@@ -25966,7 +25966,8 @@ fn a_pane_moves_to_the_side_rails_display_and_comes_back_to_its_place() {
     ];
     otto.call(json!({"cmd": "displays_set", "displays": displays, "main": "built-in"}));
     let talk = state(&otto)["state"]["focused"].as_u64().unwrap();
-    let shell = otto.call(json!({"cmd": "split"}))["state"]["focused"].as_u64().unwrap();
+    let shell = otto.user_key("cmd-d")["state"]["focused"].as_u64().unwrap();
+    assert_ne!(shell, talk);
     let before =
         until("both drawn", &|s| s["frames"][talk.to_string()].is_array() && s["frames"][shell.to_string()].is_array());
     let frame = |s: &Value, pane: u64| rect(&s["frames"][pane.to_string()]);
@@ -25986,11 +25987,11 @@ fn a_pane_moves_to_the_side_rails_display_and_comes_back_to_its_place() {
     otto.call(json!({"cmd": "wait", "pane": shell, "pattern": "^here$"}));
     under(true);
     let line = until("ottospace's window seen", &|s| s["side_rail"]["code_front"] == false);
-    assert!(
-        frame(&line, talk)[2] > frame(&before, talk)[2] * 1.8,
-        "the conversation takes the room: {}",
-        line["frames"]
-    );
+    // ⌘D put it over the task's city, which takes its room.
+    let panes = before["state"]["panes"].as_array().unwrap();
+    let city = panes.iter().find(|p| p["kind"]["type"] == "city").unwrap()["id"].as_u64().unwrap();
+    assert!(frame(&line, city)[3] > frame(&before, city)[3] * 1.8, "the city takes the room: {}", line["frames"]);
+    assert_eq!(frame(&line, talk)[2], frame(&before, talk)[2]);
     // Its line goes to it; Bring back there puts it in its place.
     press("stage-go");
     until("over the app again", &|s| s["side_rail"]["code_front"] == true);

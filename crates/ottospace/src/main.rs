@@ -2101,7 +2101,7 @@ impl Workspace {
                         this.modifier_changes(changes, window, cx);
                     }
                     let presses = ottospace_mac::right_option::take();
-                    if window.is_window_active() && !covered {
+                    if (window.is_window_active() || this.side_rail.stage_has) && !covered {
                         this.dictate_presses(presses, window, cx);
                     }
                     this.dictate_take(window, cx);
@@ -2308,7 +2308,8 @@ impl Workspace {
         let focus = cx.focus_handle();
         window.focus(&focus);
         cx.observe_window_activation(window, |this, window, cx| {
-            if !window.is_window_active() {
+            // To a moved pane's window: its own to tell (`stage_keys_follow`).
+            if !window.is_window_active() && !this.model.stage_keys() {
                 this.dictate_focus_lost(window, cx);
             }
         })
@@ -2912,6 +2913,7 @@ impl Workspace {
             self.side_rail_main_forward(cx);
             return sent;
         }
+        self.side_rail.stage_user |= origin == Origin::User;
         // A task GPUI still runs while Chromium shuts down changes nothing kept: an agent ended by the quit
         // is not one that stopped.
         if self.quit_done {
@@ -8353,8 +8355,8 @@ impl Workspace {
         {
             let browser = event.modifiers.shift;
             self.dispatch(Action::LinkOpen { url: link.url, pane: Some(id), browser }, self.input, window, cx);
-            // A page's pane took focus: the pane's own click would take it back.
-            if self.model.focused != Some(id) {
+            // A page's pane took focus (from a moved pane's window, it is about to): the pane's own click would take it back.
+            if self.model.focused != Some(id) || self.side_rail_box_window(window) {
                 cx.stop_propagation();
             }
             return;

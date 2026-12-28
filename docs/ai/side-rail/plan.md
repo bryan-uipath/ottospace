@@ -264,7 +264,7 @@ there, in the city's place, and back ([mock](watch.html)). `model/stage.rs`:
 
 - The pane keeps its place in its workspace's split tree; the main window draws the tree without it. So back is exact.
 - One at a time. The city comes back when it goes home, if it was open.
-- It goes home when its display goes, when a tab opens in its place, and under zen.
+- It goes home when its display goes, when another tab shows in its place, when any pane is in zen, and to be drawn on (a capture).
 - Going to it (a click, ⌘J, the line's name) brings its workspace forward. Switching workspaces leaves it there.
 
 Next: app panes, with an eye button on the rail that moves the app an agent is using; then web pages and files.

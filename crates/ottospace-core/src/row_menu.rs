@@ -1483,6 +1483,7 @@ impl Model {
                 self.worker_act(action, effects)
             }
             Action::PageOpen { page } => self.page_open(page, effects),
+            Action::SideRail(act) => self.side_rail_act(act, effects),
             // A past notice's words, whole.
             Action::CopyPath { path } => effects.push(crate::model::Effect::Clip { text: path }),
             _ => {}

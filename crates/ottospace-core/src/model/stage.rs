@@ -45,7 +45,10 @@ impl Model {
             super::Mode::Talk => talks(),
             _ => false,
         };
-        staged && own && own_menu() && !self.keys && self.quick_look.is_none()
+        // What ottospace's window has over its panes, of no mode of its own (as `keys_to_pane`).
+        let over = self.keys || self.quick_look.is_some() || self.focus_edit.is_some() || self.zoom.is_some();
+        let over = over || self.profile_rules.is_some() || self.speech_compare.is_some();
+        staged && own && own_menu() && !over
     }
 
     /// `row`'s menu is of its pane: drawn over it.
@@ -101,7 +104,6 @@ impl Model {
         }
         self.side_rail.stage = Some(pane);
         self.focus(pane, effects);
-        self.stage_raise(pane);
     }
 
     /// The user went to `pane`: on the rail's display, it comes over the apps there.
@@ -109,13 +111,13 @@ impl Model {
         self.side_rail.code_front |= self.by_user && self.stage() == Some(pane);
     }
 
-    /// After every step: home once it is closed, or cannot be there. A tab shown in its place takes it.
+    /// After every step: home once it is closed, another tab is shown in its place, a pane is alone (zen), it is
+    /// drawn on (a capture's tools are ottospace's window's), or it cannot be there.
     pub(super) fn settle_stage(&mut self) {
         let Some(pane) = self.side_rail.stage else { return };
-        let pane = self.shown_of(pane);
-        let zen = self.zen.as_ref().is_some_and(|zen| zen.pane == pane);
+        let shown = self.shown_of(pane) == pane && self.zen.is_none() && self.annotated().is_none();
         let there = self.features.on(crate::features::Feature::SideRail) && self.side_rail_display().is_some();
-        let stays = there && !zen && self.stage_takes(pane) && !self.in_closing(pane);
+        let stays = there && shown && self.stage_takes(pane) && !self.in_closing(pane);
         self.side_rail.stage = stays.then_some(pane);
         // The code under it, if open, keeps its place among the apps.
         self.side_rail.code_front &= stays || self.side_rail.code;
@@ -245,6 +247,45 @@ mod tests {
         assert_eq!(m.stage(), None);
         assert_eq!(notice(&moves(&mut m, None)), Some(NOT_MOVED));
         assert_eq!(m.menu_items(&MenuOf::Pane(right)), [Item::Stage { back: false }]);
+    }
+
+    #[test]
+    fn its_menu_moves_it_over_and_back() {
+        let (mut m, _, right) = two();
+        for stage in [Some(right), None] {
+            user(&mut m, Action::RowMenu { row: MenuOf::Pane(right), dots: None, keys: false });
+            let at = m.menu_items(&MenuOf::Pane(right)).iter().position(|item| matches!(item, Item::Stage { .. }));
+            user(&mut m, Action::RowMenuChoose { index: at });
+            assert_eq!(m.stage(), stage);
+        }
+    }
+
+    #[test]
+    fn another_tab_zen_beside_it_or_its_display_unplugged_sends_it_home() {
+        let (mut m, left, right) = two();
+        // Zen of the pane beside it.
+        moves(&mut m, Some(right));
+        user(&mut m, Action::Focus { pane: left });
+        user(&mut m, Action::Zen);
+        assert_eq!((m.stage(), m.drawn_panes()), (None, vec![left]));
+        user(&mut m, Action::Zen);
+        // A third display is left: not there.
+        let display = |uid: &str, x| Display {
+            uid: uid.into(),
+            frame: Frame::new(x, 0., 1920., 1080.),
+            scale: 1.,
+            visible: None,
+        };
+        let all = [display("main", 0.), display("side", -1920.), display("third", 1920.)];
+        let set = |m: &mut Model, displays: &[Display]| {
+            let main = Some("main".into());
+            m.update(Action::SetDisplays { displays: displays.to_vec(), main }.sent_by(Origin::System));
+        };
+        set(&mut m, &all);
+        moves(&mut m, Some(right));
+        assert_eq!(m.stage(), Some(right));
+        set(&mut m, &[all[0].clone(), all[2].clone()]);
+        assert_eq!((m.stage(), m.side_rail().is_some()), (None, true));
     }
 
     #[test]

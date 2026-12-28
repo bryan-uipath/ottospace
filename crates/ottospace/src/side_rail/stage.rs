@@ -42,29 +42,13 @@ impl Workspace {
             }
             None => back.bg(rgb(theme::BACKGROUND)),
         };
-        let release = |button: MouseButton, of: Button| {
-            (
-                button,
-                cx.listener(move |this: &mut Self, e: &gpui::MouseUpEvent, _, _| {
-                    this.terminal_release(of, Some(e.position), e.modifiers);
-                    if of == Button::Left {
-                        this.dragging = None;
-                    }
-                }),
-            )
-        };
-        let (left, right, middle) = (
-            release(MouseButton::Left, Button::Left),
-            release(MouseButton::Right, Button::Right),
-            release(MouseButton::Middle, Button::Middle),
-        );
         let id = pane.id;
-        let back = back
+        let mut back = back
             // As the workspace's root: a selection, and a program's mouse.
             .on_mouse_move(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| this.mouse_move(e, &[id], cx)))
-            .on_mouse_up(left.0, left.1)
-            .on_mouse_up(right.0, right.1)
-            .on_mouse_up(middle.0, middle.1)
+            .on_modifiers_changed(cx.listener(move |this, _, window, cx| {
+                this.link_hover_at(window.mouse_position(), window.modifiers().platform, &[id], cx);
+            }))
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, e: &gpui::MouseUpEvent, _, _| {
@@ -77,7 +61,24 @@ impl Workspace {
                 this.side_rail.diff_take = !test_run();
                 ottospace_mac::wake::post();
             }));
-        let menu = (!test_run()).then(|| self.render_row_menu(window, cx)).flatten();
+        let buttons = [
+            (MouseButton::Left, Button::Left),
+            (MouseButton::Right, Button::Right),
+            (MouseButton::Middle, Button::Middle),
+        ];
+        for (button, of) in buttons {
+            back = back.on_mouse_up(
+                button,
+                cx.listener(move |this, e: &gpui::MouseUpEvent, _, _| {
+                    this.terminal_release(of, Some(e.position), e.modifiers);
+                    if of == Button::Left {
+                        this.dragging = None;
+                    }
+                }),
+            );
+        }
+        // Its own alone: another pane's is in ottospace's window.
+        let menu = self.stage_menu_away().then(|| self.render_row_menu(window, cx)).flatten();
         let at = div().absolute().left(room.origin.x).top(room.origin.y).w(room.size.width).h(room.size.height);
         Some(back.child(at.flex().child(drawn)).children(menu).into_any_element())
     }
@@ -89,10 +90,10 @@ impl Workspace {
 
     /// `Bring back`, in its header there.
     pub(crate) fn stage_back(&self, id: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {
-        (self.model.stage() == Some(id)).then(|| self.stage_word("stage-back", "Bring back", stage::toggled(id), cx))
+        (self.model.stage() == Some(id)).then(|| self.stage_word("stage-back", id, cx))
     }
 
-    fn stage_word(&self, id: &'static str, word: &'static str, action: Action, cx: &mut Context<Self>) -> AnyElement {
+    fn stage_word(&self, id: &'static str, pane: PaneId, cx: &mut Context<Self>) -> AnyElement {
         div()
             .id(id)
             .relative()
@@ -100,12 +101,12 @@ impl Workspace {
             .cursor_pointer()
             .text_color(rgb(theme::MUTED))
             .hover(|s| s.text_color(rgb(theme::TEXT)))
-            .child(word)
+            .child("Bring back")
             .child(self.controls.mark(id))
             // The press must not reach the header: it would focus the pane, or start a drag.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, window, cx| {
-                drop(this.dispatch(action.clone(), this.input, window, cx));
+                drop(this.dispatch(stage::toggled(pane), this.input, window, cx));
             }))
             .into_any_element()
     }
@@ -124,7 +125,7 @@ impl Workspace {
         let line = div().flex_none().h(px(LINE)).px_3().flex().items_center().gap_3().text_xs();
         let line = line.border_t_1().border_color(rgb(theme::BORDER)).bg(rgb(theme::RAISED));
         let line = line.text_color(rgb(theme::MUTED)).child(name);
-        let line = line.child(self.stage_word("stage-line-back", "Bring back", stage::toggled(id), cx));
+        let line = line.child(self.stage_word("stage-line-back", id, cx));
         let panes = div().flex_1().min_h_0().w_full().flex().child(tree);
         Some(div().flex_1().min_w_0().h_full().flex().flex_col().child(panes).child(line).into_any_element())
     }
@@ -137,12 +138,8 @@ impl Workspace {
     /// A key in its window: what ottospace's own window would do with it.
     pub(super) fn stage_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // ⌃⇥ and the like are bindings of ottospace's window (⌘ keys: `stage_typed`).
-        let bound = |keystroke: &gpui::Keystroke| {
-            let keys = cx.key_bindings();
-            let bound = !keys.borrow().all_bindings_for_input(std::slice::from_ref(keystroke)).is_empty();
-            bound
-        };
-        if event.keystroke.modifiers.control && bound(&event.keystroke) {
+        let keystroke = &event.keystroke;
+        if keystroke.modifiers.control && !cx.all_bindings_for_input(std::slice::from_ref(keystroke)).is_empty() {
             cx.stop_propagation();
             return self.stage_typed(&event.keystroke, cx);
         }
@@ -168,23 +165,40 @@ impl Workspace {
         let is_key = |view| unsafe { ottospace_mac::window::is_key(view) };
         let has = view.is_some_and(is_key);
         let clicked = std::mem::take(&mut self.side_rail.diff_take);
+        let user = std::mem::take(&mut self.side_rail.stage_user);
+        let main = crate::ns_view(window).is_some_and(is_key);
+        // Another app has the keyboard: it is dictated into no more, as in ottospace's window.
+        if std::mem::replace(&mut self.side_rail.stage_has, has && there) && !has && !main {
+            self.dictate_focus_lost(window, cx);
+        }
         match self.model.stage_keys() {
             // Clicked, over another app too; or gone to from ottospace's window.
-            true if !has && (clicked || crate::ns_view(window).is_some_and(is_key)) => {
+            true if !has && (clicked || main) => {
                 if let Some(view) = view {
                     // SAFETY: as above. The app in front stays there.
-                    unsafe { ottospace_mac::window::take_keys(view) };
+                    self.side_rail.stage_from = unsafe { ottospace_mac::window::take_keys(view) };
+                    // Under an app there, what is typed would be unseen: over it.
+                    if self.model.side_rail().is_some_and(|rail| !rail.code_front)
+                        && let Some(pane) = self.model.stage()
+                    {
+                        drop(self.dispatch(Action::Focus { pane }, Origin::User, window, cx));
+                    }
                 }
             }
-            // The palette, a list, another pane, or none there any more: ottospace's window has them.
-            false if has => self.side_rail_main_forward(cx),
+            // The user went to the palette, a list or another pane, or ottospace is in front: its window has them.
+            false if has && (user || self.side_rail.stage_from.is_none()) => self.side_rail_main_forward(cx),
+            // An agent's step brings ottospace over no app: with no pane there, the app before has them.
+            // SAFETY: as above.
+            false if has && !there => unsafe {
+                ottospace_mac::window::give_keys(view, self.side_rail.stage_from.take())
+            },
             _ => {}
         }
         there
     }
 
     /// `window` is the backdrop's, with a pane in it: what is done there is about ottospace's window.
-    pub(super) fn stage_window(&self, window: &Window) -> bool {
+    pub(crate) fn stage_window(&self, window: &Window) -> bool {
         self.model.stage().is_some() && self.side_rail_code_window(window)
     }
 
