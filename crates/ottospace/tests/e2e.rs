@@ -27011,7 +27011,7 @@ fn agent_mode_brings_a_kept_level_back_to_its_app() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The status bar shows the shown conversation's usage limits (`usage_limits` flag), read from its
+/// The status bar shows the shown conversation's usage limits, read from its
 /// agent with no turn: side by side, figures alone in a narrow window, none with it closed.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -27021,7 +27021,7 @@ fn the_status_bar_shows_the_shown_conversations_usage_limits() {
         "rate_limits": {"five_hour": {"utilization": 38, "resets_at": "2099-01-01T00:00:00+00:00"}, "seven_day": {"utilization": 71}}}}});
     let load = r#"{"cpu":23,"gpu":8,"memory":61,"disk":[412000000000,994000000000]}"#;
     let turn = recorded("real-2.1.325-no-reply.jsonl");
-    let extra = [("OTTOSPACE_FEATURES", "usage_limits"), ("OTTOSPACE_SYSTEM_USAGE", load)];
+    let extra = [("OTTOSPACE_SYSTEM_USAGE", load)];
     let (root, record, env) =
         native_setup("usage-limits", &[("turn1.jsonl", turn), ("usage.jsonl", usage.to_string())], &extra);
     let otto = launch_env("usage-limits", &env);
@@ -39860,7 +39860,7 @@ fn a_workers_conversation_shows_its_usage_limits_by_its_machines_name() {
         "rate_limits_available": true, "rate_limits": {"five_hour": {"utilization": 43}, "seven_day": {"utilization": 5}}}}});
     let turn = vec![rig_init(), rig_text("Hello from atlas."), rig_result()];
     let fixtures = [("turn1.jsonl", turn), ("usage.jsonl", vec![usage.to_string()])];
-    let rig = Rig::with("machines-limits", &fixtures, json!({"workers": true, "usage_limits": true}));
+    let rig = Rig::new("machines-limits", &fixtures);
     let task = rig.file("s a y space h i space % a t l a s space > a p p");
     assert!(task["machine"].is_u64(), "{task}");
     let limits = rig.otto().wait_for("its limits", |o| {
