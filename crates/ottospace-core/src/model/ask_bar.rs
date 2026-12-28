@@ -1814,6 +1814,7 @@ fn answered_in(d: &Dispatch) -> Option<String> {
 mod tests {
     use super::*;
     use crate::ax::Frame;
+    use crate::dispatch::Sought;
     use crate::model::displays::Display;
 
     #[test]
@@ -2792,6 +2793,29 @@ mod tests {
         let sent = m.update(Action::AskTaskAnswer { task: 2, send: true }.sent_by(Origin::User));
         assert!(sent.contains(&Effect::Told { text: "Sent to Rebase it".into() }), "{sent:?}");
         assert_eq!(state(&m, 2), Some((State::Done, true)));
+    }
+
+    #[test]
+    fn a_proposal_left_waiting_keeps_its_look_ups() {
+        let mut m = with_task();
+        submit(&mut m, "tell the rebase to hurry");
+        let mut given = given();
+        given.looks.add(Sought::Tasks { found: 1, left: 0 }, 200, "all one");
+        given.looks.add(Sought::Brief { task: 1, name: "Rebase it".into() }, 400, "its brief");
+        let looks = given.looks.clone();
+        let answer = Ok(r#"{"do":"message","task":1,"text":"hurry up"}"#.into());
+        m.update(Action::AskBarRouted { id: 1, answer, given }.sent_by(Origin::System));
+        tick(&mut m, 100_000);
+        tick(&mut m, 100_000 + PROPOSAL_MS);
+        assert!(m.ask_bar.is_none() && m.dispatches[0].proposal.is_some());
+        // Its block, while it waits, has a line for each.
+        let lines = &blocks(&m, 1)[0].2;
+        let has = |text: &str| lines.iter().any(|line| line == text);
+        assert!(has("Listed the tasks") && has("Read the brief of Rebase it"), "{lines:?}");
+        // Sent from there, the run kept with the task has them, what they gave too.
+        m.update(Action::AskTaskAnswer { task: 2, send: true }.sent_by(Origin::User));
+        let crate::dispatch::What::Ask(kept) = &m.tasks.get(1).unwrap().runs[0].what else { panic!() };
+        assert_eq!(kept.looks, looks);
     }
 
     #[test]
