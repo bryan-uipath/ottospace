@@ -3,7 +3,7 @@
 //! Pure parts in `crate::changes`. Design: `docs/ai/review/stacks.md`.
 
 use super::{Effect, Kind, Model, PaneId};
-use crate::changes::{Chip, Choice, Pick, Place, pick_bases};
+use crate::changes::{Chip, Choice, Pick, Place, pick_bases, stacked};
 use crate::prs::Pr;
 use crate::review::{Base, Change, File, Listing, bases, commit_id, ref_name};
 use crate::viewer::Viewer;
@@ -30,7 +30,7 @@ impl Model {
     pub fn stack_prs(&self, root: &str) -> Vec<&Pr> {
         let Some(open) = self.checkout_open_prs(root) else { return Vec::new() };
         let stack = self.checkout_pr(root).map(|me| crate::changes::stack(open, me)).unwrap_or_default();
-        let stacked = stack.iter().any(|c| matches!(c.place, Place::Parent | Place::Child));
+        let stacked = stacked(&stack);
         let numbers = stack.iter().filter(|_| stacked).filter_map(|chip| chip.number);
         let mut all: Vec<&Pr> = numbers.filter_map(|n| open.iter().find(|pr| pr.number == n)).collect();
         for pr in self.task_prs(root) {
@@ -83,7 +83,7 @@ impl Model {
     }
 
     /// Whether pull request `number` can be shown at `root`: the checkout's own, or one with a commit to read.
-    pub fn pr_readable(&self, root: &str, number: Option<u32>) -> bool {
+    pub(crate) fn pr_readable(&self, root: &str, number: Option<u32>) -> bool {
         let pr = self.stack_prs(root).into_iter().find(|pr| Some(pr.number) == number);
         number == self.checkout_pr(root).map(|pr| pr.number)
             || pr.is_some_and(|pr| pr.head_ref_oid.as_deref().is_some_and(commit_id))
@@ -101,7 +101,7 @@ impl Model {
         let Some((own, open)) = self.checkout_pr(root).zip(self.checkout_open_prs(root)) else { return Vec::new() };
         let shown = self.shown_pr(root).map(|pr| pr.number);
         let mut chips = crate::changes::stack(open, own);
-        if !chips.iter().any(|chip| matches!(chip.place, Place::Parent | Place::Child)) {
+        if !stacked(&chips) {
             return Vec::new();
         }
         let at = chips.iter().position(|chip| chip.number.is_some() && chip.number == shown);
@@ -130,7 +130,7 @@ impl Model {
 
     /// The base the change at `root` is read from, by its ref: the one picked, else its pull request's,
     /// unless the read fell back past it (none: the default branch).
-    pub fn base_ref(&self, root: &str) -> Option<String> {
+    pub(super) fn base_ref(&self, root: &str) -> Option<String> {
         if let Some(base) = self.picks.get(root).and_then(|pick| pick.base.clone()) {
             return Some(base);
         }
@@ -178,8 +178,9 @@ impl Model {
             return;
         }
         let was = self.picks.get(root).and_then(|pick| pick.pr);
-        // Again: its commit may have come since.
-        if number == was && number.is_some() && self.changes.get(root).is_some_and(|c| c.listing == Listing::Unread) {
+        // Again: its commit, or its base, may have come since.
+        let failed = |c: &std::sync::Arc<Change>| matches!(c.listing, Listing::Unread | Listing::NoBase);
+        if number == was && number.is_some() && self.changes.get(root).is_some_and(failed) {
             return self.change_again(root);
         }
         if number != was {
@@ -201,15 +202,8 @@ impl Model {
         if !self.repo_listed(root) {
             return;
         }
-        let had = self.picks.remove(root).unwrap_or_default();
-        let now = self.changes.get(root).and_then(|change| match &change.listing {
-            Listing::Read { base, .. } => Some((base.clone(), change.head.clone())),
-            _ => None,
-        });
-        // Picked again before the last one was read: the diffs are still from the one before.
-        let was = if had.fresh { had.was } else { now };
         let branch = self.checkout_branch_name(root);
-        self.picks.insert(root.to_string(), Pick { branch, pr, base, gone: false, fresh: true, was });
+        self.picks.insert(root.to_string(), Pick { branch, pr, base, gone: false, fresh: true });
     }
 
     /// The change at `root` is read again.
@@ -219,6 +213,12 @@ impl Model {
             change.asked.clear();
             change.listing = Listing::Reading;
         }
+        self.pick_fresh(root);
+    }
+
+    /// The change picked at `root` is another now (read again, or pushed to): its open diffs follow it too.
+    pub(super) fn pick_fresh(&mut self, root: &str) {
+        self.picks.entry(root.to_string()).and_modify(|pick| pick.fresh = true);
     }
 
     /// `]s` (`up`) or `[s`: the pull request over the one that shows at `root`, or the one it is based on.
@@ -226,17 +226,28 @@ impl Model {
         let (Some(me), Some(open)) = (self.shown_pr(root), self.checkout_open_prs(root)) else {
             return effects.push(Effect::Notice { text: "No open pull request here".into() });
         };
-        let next = match up {
-            true => crate::changes::children(open, me),
-            false => open
-                .iter()
-                .filter(|pr| crate::changes::children(open, pr).iter().any(|c| c.number == me.number))
-                .collect(),
+        let next: Vec<&Pr> = if up {
+            let over = crate::changes::children(open, me);
+            // At a fork under the checkout's own: back up its own branch.
+            let own = self.checkout_pr(root).map(|own| crate::changes::stack(open, own)).unwrap_or_default();
+            let under = |n: u32| own.iter().any(|chip| chip.number == Some(n) && chip.place != Place::Child);
+            match over.iter().find(|pr| under(pr.number)) {
+                Some(pr) => vec![*pr],
+                None => over,
+            }
+        } else {
+            // As the strip draws it: the chip before this one's.
+            let chips = self.stack_at(root);
+            let parent = chips.iter().rfind(|chip| chip.place == Place::Parent).and_then(|chip| chip.number);
+            open.iter().filter(|pr| Some(pr.number) == parent).collect()
         };
         let text = match next[..] {
             [pr] if self.pr_readable(root, Some(pr.number)) => {
                 let number = pr.number;
                 return self.pick_pr(root, Some(number));
+            }
+            [pr] if !self.stack_prs(root).iter().any(|had| had.number == pr.number) => {
+                format!("#{} is not in this checkout's stack", pr.number)
             }
             [pr] => format!("#{} cannot be shown: its commit is not known yet", pr.number),
             [] => format!("#{} is the {} of its stack", me.number, if up { "top" } else { "bottom" }),
@@ -246,24 +257,48 @@ impl Model {
     }
 
     /// After every step, before the changes are asked: a pick lasts while its branch is checked out and it
-    /// is still there to pick (a parent merged: the default, said on that branch). No pull requests read (gh
-    /// failed, or off) never takes a pick: it waits for a read.
+    /// is still there to pick (merged: the default, said on that branch). A failed read of the pull requests
+    /// never takes a pick: it waits for the next.
     pub(super) fn settle_picks(&mut self) {
         let mut picks = std::mem::take(&mut self.picks);
         picks.retain(|root, pick| self.repo_listed(root) && self.checkout_branch_name(root) == pick.branch);
         self.picks = picks;
         for root in self.picks.keys().cloned().collect::<Vec<_>>() {
-            let read = self.checkout_open_prs(&root).is_some_and(|open| !open.is_empty());
+            let read = self.checkout_open_prs(&root).is_some();
             let Some(pick) = self.picks.get(&root).filter(|_| read).cloned() else { continue };
             // Another pull request no longer there (merged, or off its task's brief): the checkout's own.
             if pick.pr.is_some() && self.picked_pr(&root).is_none() {
                 self.pick(&root, None, None);
+                self.picks.entry(root).and_modify(|pick| pick.gone = true);
             } else if pick.base.is_some() && !self.base_choices(&root).iter().any(|c| c.base == pick.base) {
                 self.pick(&root, pick.pr, None);
                 self.picks.entry(root).and_modify(|pick| pick.gone = true);
             }
         }
         self.picks.retain(|_, pick| pick.pr.is_some() || pick.base.is_some() || pick.gone || pick.fresh);
+    }
+
+    /// The pull request picked at `root` is not known now (gh failed): its change stays as read.
+    pub(super) fn pick_waits(&self, root: &str) -> bool {
+        self.picks.get(root).is_some_and(|pick| pick.pr.is_some()) && self.picked_pr(root).is_none()
+    }
+
+    /// The checkouts another pull request is picked at.
+    pub fn picked_roots(&self) -> Vec<String> {
+        self.picks.iter().filter(|(_, pick)| pick.pr.is_some()).map(|(root, _)| root.clone()).collect()
+    }
+
+    /// The open diffs of the change of the checkout at `root`, the second display's too.
+    fn change_diffs<'a>(&'a self, root: &'a str) -> impl Iterator<Item = (PaneId, &'a Viewer, &'a Base)> {
+        self.viewers.iter().filter_map(move |(id, view)| {
+            let from = view.base.as_ref().filter(|from| view.diff && from.root == root && from.is_change())?;
+            Some((*id, view, from))
+        })
+    }
+
+    /// Whether a diff of the change at `root` is open: a pick there is read for it, its list closed.
+    pub(super) fn change_diffed(&self, root: &str) -> bool {
+        self.change_diffs(root).next().is_some()
     }
 
     /// What the change at `root` is read from: the bases to try, whether they are its pull request's, and
@@ -279,45 +314,48 @@ impl Model {
         }
     }
 
-    /// The changes just picked that are read: each open diff of the one before is of the new one, the same
-    /// file while it is in it, else the first not done.
+    /// The changes just picked that are read: each open diff of the checkout's change is of the new one, the
+    /// same file while it is in it, else the first not done. One with a comment being typed holds them all
+    /// till it is kept or left: its words are on its lines.
     pub(super) fn settle_picked(&mut self, effects: &mut Vec<Effect>) {
         let landed = |(root, pick): (&String, &Pick)| {
             let change = self.changes.get(root).filter(|_| pick.fresh)?;
-            (!matches!(change.listing, Listing::Reading | Listing::Unlisted))
-                .then(|| (root.clone(), pick.was.clone(), change.clone()))
+            (!matches!(change.listing, Listing::Reading | Listing::Unlisted)).then(|| (root.clone(), change.clone()))
         };
-        for (root, was, change) in self.picks.iter().filter_map(landed).collect::<Vec<_>>() {
-            if let Some(pick) = self.picks.get_mut(&root) {
-                (pick.fresh, pick.was) = (false, None);
+        for (root, change) in self.picks.iter().filter_map(landed).collect::<Vec<_>>() {
+            if self.change_diffs(&root).any(|(id, ..)| self.typed_comment(id).is_some()) {
+                continue;
             }
-            if let (Some(was), Listing::Read { .. }) = (was, &change.listing) {
-                self.diffs_follow(&root, &was, &change, effects);
+            if let Some(pick) = self.picks.get_mut(&root) {
+                pick.fresh = false;
+            }
+            if matches!(change.listing, Listing::Read { .. }) {
+                // A tour is of the change it was asked for.
+                for (id, review) in &mut self.reviews {
+                    let of = self.panes.iter().find(|pane| pane.id == *id).map(|pane| &pane.kind);
+                    if matches!(of, Some(Kind::Review { root: of }) if *of == root) {
+                        review.tour = Default::default();
+                    }
+                }
+                self.diffs_follow(&root, &change, effects);
                 self.rail_follow(&root);
             }
         }
     }
 
-    fn diffs_follow(&mut self, root: &str, was: &(String, Option<String>), change: &Change, effects: &mut Vec<Effect>) {
+    fn diffs_follow(&mut self, root: &str, change: &Change, effects: &mut Vec<Effect>) {
         let Listing::Read { files, base, .. } = &change.listing else { return };
-        let of = |file: &File| Base {
-            root: root.into(),
-            base: base.clone(),
-            from: file.from.clone(),
-            head: change.head.clone(),
-        };
+        let of = |file: &File| change.base_of(root, base, file);
         let top = root.trim_end_matches('/');
-        let shows = |(id, view): (&PaneId, &Viewer)| {
-            let from = view.base.as_ref().filter(|from| view.diff && from.root == root)?;
-            if *id == super::rail_review::RAIL || (&from.base, &from.head) != (&was.0, &was.1) {
+        let shows = |(id, view, from): (PaneId, &Viewer, &Base)| {
+            if id == super::rail_review::RAIL || (&from.base, &from.head) == (base, &change.head) {
                 return None;
             }
-            let Kind::File { path } = &self.pane(*id)?.kind else { return None };
-            Some((*id, path.strip_prefix(top)?.strip_prefix('/')?.to_string()))
+            let Kind::File { path } = &self.pane(id)?.kind else { return None };
+            Some((id, view.opener, path.strip_prefix(top)?.strip_prefix('/')?.to_string()))
         };
-        for (id, path) in self.viewers.iter().filter_map(shows).collect::<Vec<_>>() {
-            let list =
-                self.viewers.get(&id).and_then(|view| view.opener).filter(|list| self.reviews.contains_key(list));
+        for (id, opener, path) in self.change_diffs(root).filter_map(shows).collect::<Vec<_>>() {
+            let list = opener.filter(|list| self.reviews.contains_key(list));
             if let Some(file) = files.iter().find(|file| file.path == path) {
                 let Some(view) = self.viewers.get_mut(&id) else { continue };
                 (view.base, view.again) = (Some(of(file)), true);
@@ -333,7 +371,6 @@ impl Model {
                 continue;
             };
             let full = format!("{top}/{}", file.path);
-            let opener = self.viewers.get(&id).and_then(|view| view.opener);
             let mut view = Viewer::diff(&full, opener, Some(of(file)));
             view.record = list.map(|_| file.seen.clone());
             self.viewers.insert(id, view);

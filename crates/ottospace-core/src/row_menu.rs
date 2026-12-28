@@ -83,9 +83,9 @@ pub enum Item {
     /// The shown conversation's agent in another permission mode: its place in `Permission::ALL`.
     Permission(u8),
     /// The Changes section's branch group read from another base: the choice at this place
-    /// (`Model::changes_choices`).
+    /// (`Model::base_choices`).
     Base(u8),
-    /// The Changes section's branch group showing another pull request of `Model::changes_prs`,
+    /// The Changes section's branch group showing another pull request of `Model::stack_prs`,
     /// by its number: a refresh that replaces it closes the menu.
     Pr(u32),
     /// A tool of the left rail's … (`Section::tool`): its section, as its cell's click.
@@ -1042,7 +1042,7 @@ impl Model {
             Action::TaskMove { task, to } => self.move_fits(task, to).err(),
             Action::TaskBack { task } => self.back_fits(task).err(),
             Action::WorktreeDelete { path } => self.worktree_busy(&path).map(String::from),
-            Action::ChangesPr { root: Some(root), number } if !self.pr_readable(&root, number) => {
+            Action::ChangesPr { root, number } if !self.pr_readable(&root, number) => {
                 Some("Its commit is unknown: Repos reads it with the pull requests".into())
             }
             _ => None,
@@ -1116,7 +1116,7 @@ impl Model {
             (MenuOf::ChangesBase | MenuOf::ReviewBase(_), Item::Base(at)) => {
                 let root = self.menu_checkout(&menu.row)?;
                 let base = self.base_choices(root).into_iter().nth(usize::from(*at))?.base;
-                return Some(Action::ChangesBase { root: Some(root.into()), base });
+                return Some(Action::ChangesBase { root: root.into(), base });
             }
             (MenuOf::Snooze(id), Item::Snooze(how)) => {
                 let until = match how {
@@ -1129,7 +1129,7 @@ impl Model {
                 return Some(Action::RowSnooze { id: *id, until: self.snooze_at(*how)? });
             }
             (MenuOf::ChangesPr, Item::Pr(number)) => {
-                let root = self.changes_root().map(String::from);
+                let root = self.changes_root()?.to_string();
                 return Some(Action::ChangesPr { root, number: Some(*number) });
             }
             (MenuOf::Notices, Item::Notice(n)) => {

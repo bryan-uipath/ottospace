@@ -559,7 +559,7 @@ mod tests {
         let mut m = opened();
         prs(&mut m, "feature", &STACK);
         let shared = m.changes.get(ROOT).map(|c| c.asked.clone());
-        m.update(Action::ChangesBase { root: None, base: Some("main".into()) });
+        m.update(Action::ChangesBase { root: ROOT.into(), base: Some("main".into()) });
         let asked = crate::changes::pick_bases("main");
         assert!(m.changes_asked().iter().any(|(root, bases, _)| *root == ROOT && *bases == asked.as_slice()));
         assert_eq!(m.changes_asked().len(), 1, "one read for all");
@@ -589,9 +589,9 @@ mod tests {
         let view = m.viewer(m.focused.unwrap_or_default()).cloned().unwrap_or_default();
         assert_eq!(view.base.map(|b| b.base), Some("origin/main".to_string()), "its diff from the base picked");
         // The pull request's own base, from its strip's chip, is the default: no pick.
-        m.update(Action::ChangesBase { root: None, base: Some("store-new".into()) });
+        m.update(Action::ChangesBase { root: ROOT.into(), base: Some("store-new".into()) });
         assert_eq!((picked(&m).base, m.changes[ROOT].asked == shared.unwrap_or_default()), (None, true));
-        m.update(Action::ChangesBase { root: None, base: Some("elsewhere".into()) });
+        m.update(Action::ChangesBase { root: ROOT.into(), base: Some("elsewhere".into()) });
         assert_eq!(picked(&m).base, None, "no base that is not a choice");
     }
 
@@ -601,14 +601,15 @@ mod tests {
     fn a_pick_goes_with_its_branch_or_its_parent() {
         let mut m = opened();
         prs(&mut m, "feature", &STACK);
-        m.update(Action::ChangesBase { root: None, base: Some("store".into()) });
+        m.update(Action::ChangesBase { root: ROOT.into(), base: Some("store".into()) });
         assert!(picked(&m).base.is_some());
         // gh failed (an empty read): the pick waits for a read.
-        prs(&mut m, "feature", &[]);
+        let repo = m.prs[0].0.clone();
+        m.update(Action::SetPrs { repo, prs: Vec::new(), branches: Vec::new() }.sent_by(Origin::System));
         assert_eq!(picked(&m).base.as_deref(), Some("store"), "a failed read takes none");
         prs(&mut m, "feature", &[(684, "store-new", "main"), (685, "feature", "store-new")]);
         assert_eq!((picked(&m).base.is_none(), picked(&m).gone), (true, true), "#683 merged");
-        m.update(Action::ChangesBase { root: None, base: Some(crate::review::LAST_COMMIT.into()) });
+        m.update(Action::ChangesBase { root: ROOT.into(), base: Some(crate::review::LAST_COMMIT.into()) });
         assert!(!picked(&m).gone && picked(&m).base.is_some());
         assert_eq!(m.base_label(ROOT), "vs last commit");
         let repo = Repo { name: "app".into(), path: ROOT.into(), branch: Some("other".into()), worktrees: vec![] };
@@ -621,7 +622,7 @@ mod tests {
     fn a_gone_note_stays_with_its_branch() {
         let mut m = opened();
         prs(&mut m, "feature", &STACK);
-        m.update(Action::ChangesBase { root: None, base: Some("store".into()) });
+        m.update(Action::ChangesBase { root: ROOT.into(), base: Some("store".into()) });
         prs(&mut m, "feature", &[(684, "store-new", "main"), (685, "feature", "store-new")]);
         assert!(picked(&m).gone);
         let repo = Repo { name: "app".into(), path: ROOT.into(), branch: Some("other".into()), worktrees: vec![] };
@@ -704,9 +705,9 @@ mod tests {
         );
         let numbers = |m: &Model| m.stack_prs(ROOT).iter().map(|pr| pr.number).collect::<Vec<_>>();
         assert_eq!(numbers(&m), [685, 686], "its own first; #7 is not open here, #9 is an issue");
-        m.update(Action::ChangesPr { root: None, number: Some(9) });
+        m.update(Action::ChangesPr { root: ROOT.into(), number: Some(9) });
         assert_eq!(picked(&m).pr, None, "not the task's");
-        m.update(Action::ChangesPr { root: None, number: Some(686) });
+        m.update(Action::ChangesPr { root: ROOT.into(), number: Some(686) });
         assert_eq!(m.shown_pr(ROOT).map(|pr| pr.number), Some(686));
         let own = m.changes[ROOT].clone();
         assert_eq!((own.head.as_deref(), own.asked.first().map(String::as_str)), (Some(OID), Some("origin/store")));
@@ -740,10 +741,10 @@ mod tests {
         m.update(Action::ChangesDone { row: at });
         assert!(m.changes_rows()[at].done);
         // Its own goes back, none of the other's done; so does #686 leaving the open list.
-        m.update(Action::ChangesPr { root: None, number: Some(685) });
+        m.update(Action::ChangesPr { root: ROOT.into(), number: Some(685) });
         assert_eq!((picked(&m).pr, m.changes[ROOT].head.is_none()), (None, true));
         assert!(m.changes_rows().iter().all(|row| !row.done), "another change: not done");
-        m.update(Action::ChangesPr { root: None, number: Some(686) });
+        m.update(Action::ChangesPr { root: ROOT.into(), number: Some(686) });
         prs_at(&mut m, "feature", &listed[..1]);
         assert_eq!((picked(&m).pr, m.shown_pr(ROOT).map(|pr| pr.number)), (None, Some(685)));
     }
@@ -909,7 +910,7 @@ mod tests {
         m.update(Action::ChangesOpen { row: 0 });
         let id = m.focused.unwrap();
         let (was, shown) = (m.viewer(id).unwrap().base.clone(), path(&m, id));
-        m.update(Action::ChangesPr { root: Some(ROOT.into()), number: Some(684) });
+        m.update(Action::ChangesPr { root: ROOT.into(), number: Some(684) });
         answer(&mut m, "origin/store", &["q.rs"]);
         assert_eq!((m.viewer(id).unwrap().base.clone(), path(&m, id)), (was, shown));
     }
@@ -918,7 +919,7 @@ mod tests {
     #[test]
     fn a_pull_request_not_on_this_mac_says_so() {
         let mut m = stacked();
-        let pick = Action::ChangesPr { root: Some(ROOT.into()), number: Some(684) };
+        let pick = Action::ChangesPr { root: ROOT.into(), number: Some(684) };
         m.update(pick.clone());
         let change = m.changes[ROOT].clone();
         let none = Action::ReviewListed {
@@ -933,5 +934,138 @@ mod tests {
         assert!(m.unread_why(ROOT).starts_with("#684 "), "{}", m.unread_why(ROOT));
         m.update(pick);
         assert!(m.changes[ROOT].asking > change.asking, "asked again");
+    }
+
+    /// git could not read what is asked of the checkout now.
+    fn unread(m: &mut Model) {
+        let change = m.changes[ROOT].clone();
+        let (asked, head) = (change.asked.clone(), change.head.clone());
+        let base = asked.first().cloned();
+        let read = Action::ReviewListed { root: ROOT.into(), asked, base, files: None, cut: false, head };
+        m.update(read.sent_by(Origin::System));
+    }
+
+    fn pick_of(number: u32) -> Action {
+        Action::ChangesPr { root: ROOT.into(), number: Some(number) }
+    }
+
+    /// The list and a diff of its first file.
+    fn diffed() -> (Model, PaneId) {
+        let mut m = stacked();
+        m.update(Action::ReviewOpen { root: Some(ROOT.into()) });
+        answer(&mut m, "origin/store-new", &["a.rs"]);
+        let list = m.focused.unwrap();
+        m.update(Action::ReviewClick { pane: list, row: 0 });
+        let id = m.focused.unwrap();
+        assert_eq!(path(&m, id), "/code/app/a.rs");
+        (m, id)
+    }
+
+    /// A read that failed, or one with no files, leaves the diff: the next that has some turns it.
+    #[test]
+    fn a_diff_follows_past_a_failed_and_an_empty_read() {
+        for empty in [false, true] {
+            let (mut m, id) = diffed();
+            m.update(pick_of(684));
+            if empty {
+                answer(&mut m, "origin/store", &[])
+            } else {
+                unread(&mut m)
+            }
+            assert_eq!(path(&m, id), "/code/app/a.rs");
+            m.update(pick_of(if empty { 686 } else { 684 }));
+            answer(&mut m, if empty { "origin/feature" } else { "origin/store" }, &["b.rs"]);
+            assert_eq!(path(&m, id), "/code/app/b.rs", "empty: {empty}");
+        }
+    }
+
+    /// A comment being typed holds the diff; left, the diff follows.
+    #[test]
+    fn a_comment_being_typed_holds_its_diff() {
+        let (mut m, id) = diffed();
+        let read = crate::viewer::Read::Diff {
+            rows: 3,
+            hunks: vec![0],
+            ends: vec![0],
+            added: 1,
+            removed: 0,
+            cut: false,
+            gone: false,
+            folds: Vec::new(),
+            moved: Vec::new(),
+        };
+        m.update(Action::ViewerRead { pane: id, path: path(&m, id), read });
+        m.update(Action::ViewerKey { key: "c".into() });
+        assert!(m.typed_comment(id).is_some());
+        m.update(pick_of(684).sent_by(Origin::System));
+        answer(&mut m, "origin/store", &["b.rs"]);
+        assert!(m.typed_comment(id).is_some() && path(&m, id) == "/code/app/a.rs");
+        m.update(Action::MarkCancel);
+        assert_eq!(path(&m, id), "/code/app/b.rs");
+    }
+
+    /// Pull requests not read (gh failed) keep what shows; read with none open, the pick is gone and said.
+    #[test]
+    fn a_failed_read_of_pull_requests_keeps_the_change() {
+        let (mut m, _) = diffed();
+        m.update(pick_of(684));
+        answer(&mut m, "origin/store", &["b.rs"]);
+        let was = m.changes[ROOT].clone();
+        let repo = m.prs[0].0.clone();
+        let branches = m.prs[0].2.clone();
+        let said = |branches| Action::SetPrs { repo: repo.clone(), prs: Vec::new(), branches };
+        m.update(said(Vec::new()).sent_by(Origin::System));
+        assert_eq!(*m.changes[ROOT], *was);
+        assert_eq!(m.picked_roots(), [ROOT]);
+        m.update(said(branches).sent_by(Origin::System));
+        assert!(m.picked_roots().is_empty() && picked(&m).gone);
+    }
+
+    /// `[s` to a parent with two on it, then `]s`: back up the checkout's own branch.
+    #[test]
+    fn a_step_back_up_a_fork_is_the_checkouts_own() {
+        let mut m = opened();
+        let on = |number, head, base| (number, head, base, Some(OID));
+        prs_at(&mut m, "feature", &[on(684, "store", "main"), on(685, "feature", "store"), on(690, "other", "store")]);
+        m.stack_step(ROOT, false, &mut Vec::new());
+        assert_eq!(picked(&m).pr, Some(684));
+        m.stack_step(ROOT, true, &mut Vec::new());
+        assert_eq!(m.shown_pr(ROOT).map(|pr| pr.number), Some(685));
+    }
+
+    /// A diff whose list was closed still steps.
+    #[test]
+    fn a_diff_steps_with_its_list_closed() {
+        let (mut m, id) = diffed();
+        let list = *m.reviews.keys().next().unwrap();
+        m.update(Action::Close { pane: Some(list) });
+        m.update(Action::Focus { pane: id });
+        keys(&mut m, &["[", "s"]);
+        answer(&mut m, "origin/store", &["b.rs"]);
+        assert_eq!(path(&m, id), "/code/app/b.rs");
+    }
+
+    /// Pushed to while it shows: its open diff is of the new commit too.
+    #[test]
+    fn a_push_to_the_picked_pull_request_turns_its_diff() {
+        let (mut m, id) = diffed();
+        m.update(pick_of(684));
+        answer(&mut m, "origin/store", &["a.rs"]);
+        let pushed = "e".repeat(40);
+        let stack: Vec<_> = STACK.iter().map(|(n, h, b)| (*n, *h, *b, Some(pushed.as_str()))).collect();
+        prs_at(&mut m, "feature", &stack);
+        answer(&mut m, "origin/store", &["a.rs"]);
+        assert_eq!(m.viewer(id).unwrap().base.as_ref().unwrap().head, Some(pushed));
+    }
+
+    /// A tour is of the change it was asked for: another pull request's list has none.
+    #[test]
+    fn a_pick_ends_the_tour() {
+        let (mut m, _) = diffed();
+        let list = *m.reviews.keys().next().unwrap();
+        m.reviews.get_mut(&list).unwrap().tour.asked = true;
+        m.update(pick_of(684));
+        answer(&mut m, "origin/store", &["a.rs"]);
+        assert!(!m.reviews[&list].tour.asked);
     }
 }

@@ -71,7 +71,7 @@ pub struct Read {
 pub struct Reader {
     jobs: Sender<Job>,
     reads: Receiver<Read>,
-    /// The asks sent, by number (`Model::changes_asked`): a checkout may have two, the Changes section's own.
+    /// The asks sent, by number (`Model::changes_asked`).
     sent: std::collections::HashSet<u64>,
 }
 

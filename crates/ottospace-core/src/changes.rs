@@ -144,11 +144,10 @@ pub struct Pick {
     pub pr: Option<u32>,
     /// Its base (`Model::base_choices`), a ref (`HEAD~1`: `review::LAST_COMMIT`); none: its own.
     pub base: Option<String>,
-    /// The base picked went (its parent merged): the default again, said while its branch is out.
+    /// What was picked went (merged): the default again, said while its branch is out.
     pub gone: bool,
-    /// Picked just now, its change not read yet: then the open diffs from `was` (base, head) follow it.
+    /// Picked just now, its change not read yet: then the open diffs of the checkout's change follow it.
     pub(crate) fresh: bool,
-    pub(crate) was: Option<(String, Option<String>)>,
 }
 
 /// A chip of the stack strip: the stack's base branch, a parent pull request, this checkout's, or
@@ -209,6 +208,11 @@ pub(crate) fn stack(prs: &[crate::prs::Pr], me: &crate::prs::Pr) -> Vec<Chip> {
         over.extend(children(prs, pr).into_iter().rev());
     }
     parents
+}
+
+/// Whether a pull request is stacked: on another's branch, or another on its. Only then a strip.
+pub fn stacked(stack: &[Chip]) -> bool {
+    stack.iter().any(|chip| matches!(chip.place, Place::Parent | Place::Child))
 }
 
 /// The pull requests based on `pr`'s branch. A fork's: none, its branch is not `origin`'s.

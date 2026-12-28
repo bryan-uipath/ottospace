@@ -264,11 +264,14 @@ impl Model {
         let diffs = self.viewers.keys().filter_map(|id| {
             let (_, Pick::File(path)) = self.review_diff(*id).filter(|(list, _)| listed(*list))? else { return None };
             let file = files.iter().find(|file| file.path == path)?;
-            let now =
-                Base { root: root.into(), base: base.clone(), from: file.from.clone(), head: change.head.clone() };
-            Some((*id, file.seen.clone(), now))
+            Some((*id, file.seen.clone(), change.base_of(root, base, file)))
         });
         for (id, record, base) in diffs.collect::<Vec<_>>() {
+            // Another pull request's, a comment being typed there: `settle_picked` turns it after.
+            let picked = self.change_pick(root).is_some_and(|pick| pick.fresh);
+            if picked && self.typed_comment(id).is_some() {
+                continue;
+            }
             let Some(view) = self.viewers.get_mut(&id) else { continue };
             if view.record.as_ref() == Some(&record) && view.base.as_ref() == Some(&base) {
                 continue;
@@ -416,6 +419,8 @@ impl Model {
         let mut wanted: Vec<String> = lists
             .chain(cities)
             .chain(section.map(String::from))
+            // A pick in a diff whose list is closed: its change, for the diff to follow.
+            .chain(self.picks.keys().filter(|root| self.change_diffed(root)).cloned())
             .filter(|root| crate::viewer::sound(root) && self.repo_listed(root))
             .collect();
         wanted.sort();
@@ -432,7 +437,14 @@ impl Model {
         let wanted = self.changes_wanted();
         self.changes.retain(|root, _| wanted.contains(root));
         for root in wanted {
+            if self.pick_waits(&root) {
+                continue;
+            }
             let (asked, from_pr, head) = self.change_from(&root);
+            // Pushed to since: its diffs follow, as a pick's.
+            if self.changes.get(&root).is_some_and(|change| change.head != head) {
+                self.pick_fresh(&root);
+            }
             let fresh = self.change_pick(&root).is_some_and(|pick| pick.fresh);
             // Changed only when asked again: a list holding it shares it, uncopied, meanwhile.
             if self.changes.get(&root).is_some_and(|change| change.asked == asked && change.head == head) {

@@ -2721,14 +2721,13 @@ pub enum Action {
     /// The change of the checkout at `root` read from `base` (a ref of `Model::base_choices`; none:
     /// the default), everywhere it shows, as the user's pick in its base menu.
     ChangesBase {
-        /// The checkout; none: the Changes section's.
-        root: Option<String>,
+        root: String,
         base: Option<String>,
     },
     /// The change of the checkout at `root` is pull request `number`'s (`Model::stack_prs`; none: the
     /// checkout's own), everywhere it shows, as the user's click on its chip.
     ChangesPr {
-        root: Option<String>,
+        root: String,
         number: Option<u32>,
     },
     /// The shell's quote of viewer `pane`'s `rows` (`Effect::CommentQuote`): each row as drawn and
@@ -12791,16 +12790,8 @@ impl Model {
             Action::ReviewTour { pane } => self.review_tour(pane, effects),
             Action::ChangesDone { row } => self.changes_turn_done(row),
             Action::ChangesOpen { row } => self.changes_open(row, effects),
-            Action::ChangesBase { root, base } => {
-                if let Some(root) = root.or_else(|| self.changes_root().map(String::from)) {
-                    self.pick_base(&root, base);
-                }
-            }
-            Action::ChangesPr { root, number } => {
-                if let Some(root) = root.or_else(|| self.changes_root().map(String::from)) {
-                    self.pick_pr(&root, number);
-                }
-            }
+            Action::ChangesBase { root, base } => self.pick_base(&root, base),
+            Action::ChangesPr { root, number } => self.pick_pr(&root, number),
             Action::DiffCommentQuote { pane, rows, quote, lines, on } => {
                 self.comment_quote(pane, rows, quote, lines, on)
             }
@@ -20411,8 +20402,8 @@ mod tests {
             Action::ReviewTour { pane: 1 },
             Action::ChangesDone { row: 0 },
             Action::ChangesOpen { row: 0 },
-            Action::ChangesBase { root: None, base: None },
-            Action::ChangesPr { root: None, number: None },
+            Action::ChangesBase { root: text(), base: None },
+            Action::ChangesPr { root: text(), number: None },
             Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]), on: None },
             Action::DiffCommentsAnchored { pane: 1, moved: Vec::new() },
             Action::SetPrThreads {

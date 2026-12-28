@@ -86,10 +86,20 @@ impl Tour {
     }
 }
 
-/// What the agent is asked of the checkout at `root`, `base` what its change is from.
-fn ask(root: &str, base: &str) -> String {
+/// What the agent is asked of the checkout at `root`, `base` what its change is from, `head` another pull
+/// request's commit it ends at (not checked out).
+fn ask(root: &str, base: &str, head: Option<&str>) -> String {
+    let diff = match head {
+        Some(head) => {
+            let base = crate::review::moved_base(base, head);
+            format!(
+                "`git diff {base}...{head}`, another pull request's, not checked out: read its files at that commit"
+            )
+        }
+        None => format!("its diff vs {base}"),
+    };
     format!(
-        "Give me a tour of the change in the checkout {root} (its diff vs {base}): the few places that matter most, in \
+        "Give me a tour of the change in the checkout {root} ({diff}): the few places that matter most, in \
          the order to read them. Read the change first, then call review_tour once with that checkout and 3 to 8 stops: each a file, a \
          line of it as the change leaves it, a short title, and in two or three sentences what changed, why, and \
          what could go wrong. Leave out what the diff already says by itself. Change no file."
@@ -188,7 +198,7 @@ impl Model {
             return;
         }
         let Some(Kind::Review { root }) = self.pane(list).map(|p| &p.kind) else { return };
-        let (text, asked) = (ask(root, base), review.tour.asked);
+        let (text, asked) = (ask(root, base, review.change.head.as_deref()), review.tour.asked);
         let notice = |text: &str| Effect::Notice { text: text.into() };
         match self.comments_agent() {
             Some(subject) if !self.has_tools(&subject) => effects.push(notice(NO_TOOL)),

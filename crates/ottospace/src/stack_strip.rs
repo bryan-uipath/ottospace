@@ -19,10 +19,12 @@ pub(crate) fn control(at: At, part: &str) -> String {
 }
 
 impl Workspace {
-    /// The strip of the checkout at `root`; none unless its pull request is stacked.
+    /// The strip of the checkout at `root`; none unless its pull request is stacked, or what was picked there
+    /// went (its note, and the base to leave it by).
     pub(crate) fn stack_strip(&self, root: &str, at: At, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let chips = self.model.stack_strip(root);
-        if chips.is_empty() {
+        let gone = self.model.change_pick(root).is_some_and(|pick| pick.gone);
+        if chips.is_empty() && !gone {
             return None;
         }
         let chip = |(n, chip): (usize, ottospace_core::changes::Chip)| {
@@ -39,7 +41,8 @@ impl Workspace {
                     .children(sep)
                     .child(name.border_dashed().child(cut_text(chip.name)));
             };
-            let id = control(at, &format!("pr:{number}"));
+            // By place: a control's id is in the state (sneak's labels), a number never.
+            let id = control(at, &format!("pr:{n}"));
             let title = self.model.stack_prs(root).into_iter().find(|pr| pr.number == number);
             let title = title.and_then(|pr| pr.title.clone()).unwrap_or_default();
             let of = root.to_string();
@@ -55,7 +58,7 @@ impl Workspace {
                     name.tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(title.clone().into()))))
                 })
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    let pick = Action::ChangesPr { root: Some(of.clone()), number: Some(number) };
+                    let pick = Action::ChangesPr { root: of.clone(), number: Some(number) };
                     this.dispatch(pick, this.input, window, cx);
                     cx.notify();
                 }));
@@ -84,8 +87,7 @@ impl Workspace {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_row_menu(MenuOf::ReviewBase(at), false, window, cx);
             }));
-        let gone = self.model.change_pick(root).is_some_and(|pick| pick.gone);
-        let gone = gone.then(|| div().w_full().child("The base picked is gone: back to the default"));
+        let gone = gone.then(|| div().w_full().child(crate::changes::PICK_GONE));
         let strip = div().relative().flex_none().w_full().px_2().py_1().flex().flex_wrap().items_center().gap_1();
         let strip = strip.border_b_1().border_color(rgb(theme::BORDER)).text_xs().text_color(rgb(theme::MUTED));
         Some(strip.children(chips).child(base).children(gone).children(self.rail_base_menu(at, cx)))
@@ -112,14 +114,16 @@ impl Workspace {
         });
         let list = crate::dialog::floating(300.).absolute().right_2().top_full().p_1().occlude();
         let list = list.children(rows).on_mouse_down_out(close);
-        Some(gpui::deferred(list).with_priority(1).into_any_element())
+        // Over the strip: a press on the base's button only closes them.
+        let over = div().absolute().inset_0().occlude().child(list);
+        Some(gpui::deferred(over).with_priority(1).into_any_element())
     }
 
     /// A strip as the state gives it: each chip's place and rect, the base's; never a number or a name.
     pub(crate) fn stack_json(&self, root: &str, at: At) -> serde_json::Value {
         let bounds = |part: &str| self.controls.bounds(&control(at, part)).map(crate::rect);
-        let chip = |chip: ottospace_core::changes::Chip| {
-            let row = chip.number.and_then(|number| bounds(&format!("pr:{number}")));
+        let chip = |(n, chip): (usize, ottospace_core::changes::Chip)| {
+            let row = chip.number.and_then(|_| bounds(&format!("pr:{n}")));
             serde_json::json!({ "place": chip.place, "row": row })
         };
         let strip = self.model.stack_strip(root);
@@ -127,7 +131,7 @@ impl Workspace {
             return serde_json::Value::Null;
         }
         let picked = self.model.change_pick(root).is_some_and(|pick| pick.base.is_some());
-        let chips: Vec<_> = strip.into_iter().map(chip).collect();
+        let chips: Vec<_> = strip.into_iter().enumerate().map(chip).collect();
         serde_json::json!({ "chips": chips, "base": { "picked": picked, "button": bounds("base") } })
     }
 }

@@ -3132,13 +3132,10 @@ const MAKERS: &[Make] = &[
         Action::Thread { pane: g.file_pane(), thread: 1 + g.rng.below(4) as u32, act }
     },
     |g| Action::ChangesBase {
-        root: g.rng.coin().then(|| g.name(DIRS)),
+        root: g.name(DIRS),
         base: [None, Some("main"), Some("HEAD~1"), Some("feature")][g.rng.below(4) as usize].map(String::from),
     },
-    |g| Action::ChangesPr {
-        root: g.rng.coin().then(|| g.name(DIRS)),
-        number: [None, Some(1), Some(7)][g.rng.below(3) as usize],
-    },
+    |g| Action::ChangesPr { root: g.name(DIRS), number: [None, Some(1), Some(7)][g.rng.below(3) as usize] },
     |g| {
         use crate::changes::{Area, Local};
         use crate::review::Status;
@@ -6419,14 +6416,13 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(on, "a menu on item {:?} of {}", menu.selected, items.len());
     }
     // A picked pull request or base is one there is to pick, while its repository's pull requests are read (a
-    // failed read keeps it), on the branch it was picked on. No diff follows a pick already read.
+    // failed read keeps it), on the branch it was picked on.
     for (root, pick) in &m.picks {
-        let read = m.prs.iter().any(|(_, prs, b)| !prs.is_empty() && b.iter().any(|b| b.path == *root));
+        let read = m.prs.iter().any(|(_, _, b)| b.iter().any(|b| b.path == *root));
         let base = pick.base.is_none() || m.base_choices(root).iter().any(|c| c.base == pick.base);
         let pr = pick.pr.is_none() || m.shown_pr(root).map(|pr| pr.number) == pick.pr;
         ensure!(!read || (base && pr), "a pick {pick:?} that is no choice at {root}");
         ensure!(m.repo_listed(root), "a pick at {root}, which Repos does not list");
-        ensure!(pick.fresh || pick.was.is_none(), "a pick read still says where from: {pick:?}");
     }
     // Workbooks: each is one file, named by its id, that reads back as it was written.
     let books = &m.workbooks.list;

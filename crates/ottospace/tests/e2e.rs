@@ -40605,7 +40605,7 @@ fn a_stack_is_stepped_in_a_diff_and_every_view_of_the_checkout_follows() {
         click_with(&otto, [x + w / 2., y + h / 2.], &[], true)
     };
     press("side-rail:code");
-    press("side-rail:stack:pr:1");
+    press("side-rail:stack:pr:1"); // By place: 0 is the root.
     let (state, _) = otto.wait_for("the list follows", |o| list(o, ["both.rs", "s1.rs"], ["root", "me", "child"]));
     assert!(!state.to_string().contains("Secret"), "no title in the state");
     // Its base: the last commit's, from the menu there.

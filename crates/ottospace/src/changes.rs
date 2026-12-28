@@ -279,8 +279,7 @@ impl Workspace {
         };
         let mut all = vec![head.w_full().pr_2().child(base).into_any_element()];
         if self.changes_pick().is_some_and(|pick| pick.gone) {
-            let note = "The base picked is gone: back to the default";
-            all.push(div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(note).into_any_element());
+            all.push(div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(PICK_GONE).into_any_element());
         }
         all
     }
@@ -361,7 +360,7 @@ impl Workspace {
         let pr_button = self.controls.bounds("changes:pr").map(rect).filter(|_| root.is_some());
         // The base: picked or the default, how many choices, the button; the stack's places.
         let chips = root.map(|root| self.model.stack_at(root)).unwrap_or_default();
-        let drawn = root.is_some() && stacked(&chips);
+        let drawn = ottospace_core::changes::stacked(&chips);
         let stack: Vec<serde_json::Value> =
             chips.into_iter().filter(|_| drawn).map(|chip| serde_json::json!({ "place": chip.place })).collect();
         let base = serde_json::json!({
@@ -377,11 +376,8 @@ impl Workspace {
     }
 }
 
-/// Whether a pull request is stacked: on another's branch, or another on its. Only then a strip.
-fn stacked(stack: &[ottospace_core::changes::Chip]) -> bool {
-    use ottospace_core::changes::Place;
-    stack.iter().any(|chip| matches!(chip.place, Place::Parent | Place::Child))
-}
+/// Said once what was picked merged, or left the stack.
+pub(crate) const PICK_GONE: &str = "What you picked is gone: back to the default";
 
 /// An area's heading and how many files it has.
 fn heading(label: &str, count: usize) -> gpui::Div {

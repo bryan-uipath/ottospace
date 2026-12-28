@@ -1611,13 +1611,7 @@ impl Model {
         let change = self.changes.get(dir)?;
         let crate::review::Listing::Read { files, base, .. } = &change.listing else { return None };
         let file = files.iter().find(|f| f.path == id)?;
-        let base = crate::review::Base {
-            root: dir.into(),
-            base: base.clone(),
-            from: file.from.clone(),
-            head: change.head.clone(),
-        };
-        Some((file.status, base))
+        Some((file.status, change.base_of(dir, base, file)))
     }
 
     /// Whether the user's click on building `id` of `at`'s city opens its diff (`city_diff`): a
