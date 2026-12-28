@@ -500,6 +500,7 @@ impl Workspace {
                 self.side_rail.map = None;
                 self.side_rail.code_bars = Bars::default();
                 self.side_rail.code_list = UniformListScrollHandle::default();
+                self.side_rail.diff.listed = None;
                 // Whether an app is over it, and which is in front, may be news.
                 if !self.desktop_moving() {
                     self.read_desktop_now(window, cx);

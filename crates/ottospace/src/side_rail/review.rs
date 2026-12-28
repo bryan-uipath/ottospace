@@ -38,6 +38,8 @@ pub(super) struct Diff {
     of: Option<Reads>,
     reading: Option<Reading>,
     pub(super) rows: Option<Drawn>,
+    /// The checkout and its open file whose row the list last scrolled to: another (`]f`), and it scrolls again.
+    pub(super) listed: Option<(String, String)>,
     /// Where its viewer was scrolled as last drawn.
     list: UniformListScrollHandle,
     /// Files likely next, read ahead of their click, the newest last.
@@ -414,7 +416,7 @@ impl Workspace {
         let links = if places.is_none() { self.rail_links_view(cx) } else { None };
         let counts = (places.is_none() && links.is_none()).then(|| self.rail_counts(dir, &files));
         let strip = counts.is_some().then(|| self.stack_strip(dir, At::Rail, cx)).flatten();
-        let list = places.or(links).unwrap_or_else(|| self.rail_files(files.clone(), lines, cx));
+        let list = places.or(links).unwrap_or_else(|| self.rail_files(dir, files.clone(), lines, moves, cx));
         let list = div().flex_1().min_h_0().child(list);
         // The map's room stays open: a live layer shows through it.
         let below = div().flex_1().min_h_0().flex().flex_col().bg(rgb(theme::RAISED));
@@ -492,8 +494,28 @@ impl Workspace {
         line.text_xs().text_color(rgb(theme::MUTED)).child(says)
     }
 
-    fn rail_files(&mut self, files: Rc<[File]>, lines: Rc<[Line]>, cx: &mut Context<Self>) -> AnyElement {
+    /// `moves`: the list's room changes, the city on its way.
+    fn rail_files(
+        &mut self,
+        dir: &str,
+        files: Rc<[File]>,
+        lines: Rc<[Line]>,
+        moves: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let open = self.model.rail_diff().map(|(path, _)| path.to_string());
+        let shown = open.clone().map(|path| (dir.to_string(), path));
+        if self.side_rail.diff.listed != shown {
+            let at = |line: &Line| matches!(line, Line::File { at, .. } if Some(&files[*at].path) == open.as_ref());
+            let row = lines.iter().position(at);
+            if let Some(at) = row {
+                self.side_rail.code_list.scroll_to_item(at, gpui::ScrollStrategy::Center);
+            }
+            // Not listed yet, or the map still taking the list's room: again at the next frame.
+            if row.is_some() && !moves {
+                self.side_rail.diff.listed = shown;
+            }
+        }
         let rows = {
             let lines = lines.clone();
             cx.processor(move |this: &mut Self, range: std::ops::Range<usize>, _, cx| {
