@@ -396,6 +396,43 @@ pub fn parse_change(out: &str) -> (Vec<File>, bool) {
     (files, cut)
 }
 
+/// A commit of a change, with what it alone changed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Commit {
+    pub id: String,
+    pub parent: String,
+    pub subject: String,
+    /// When, in milliseconds since 1970.
+    pub at: u64,
+    /// Each one's `seen` names the commit: a tick is of its change there alone.
+    pub files: Vec<File>,
+}
+
+/// How `git log` is to say a change's commits for `parse_commits`, with `--raw --numstat -z`.
+pub const COMMITS_FORMAT: &str = "--format=%x01%H%x00%P%x00%ct%x00%s";
+
+/// Those commits, as git orders them. One with no parent, or a merge's two, is left out.
+pub fn parse_commits(out: &str) -> Vec<Commit> {
+    let one = |said: &str| {
+        let mut parts = said.splitn(5, '\0');
+        let (id, parent, at, subject) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+        // One that changed no file ends at its subject.
+        let files = parts.next().unwrap_or_default();
+        let (mut files, _) = parse_change(files.trim_start_matches('\n'));
+        files.iter_mut().for_each(|file| file.seen = format!("{id} {}", file.seen));
+        let subject = subject.chars().filter(|c| !c.is_control()).take(200).collect();
+        let at = at.parse::<u64>().ok()?.saturating_mul(1000);
+        (commit_id(id) && commit_id(parent)).then(|| Commit {
+            id: id.into(),
+            parent: parent.into(),
+            subject,
+            at,
+            files,
+        })
+    };
+    format!("\0{out}").split("\0\x01").skip(1).filter_map(one).collect()
+}
+
 /// Lock files, snapshots and other files a tool writes: last in the list, folded.
 pub(crate) fn generated(path: &str) -> bool {
     const NAMES: &[&str] = &[
@@ -657,6 +694,10 @@ pub struct Change {
     pub(crate) local_head: Option<String>,
     /// Another commit is checked out since `listing` was read: it is being read again.
     pub(crate) moved: bool,
+    /// Its commits, the newest first, once read for the code view; `true`: more than are kept.
+    pub commits: Option<(Vec<Commit>, bool)>,
+    /// The ask (`asking`) they were read for: another, and they are read again.
+    pub(crate) commits_of: Option<u64>,
     /// What the code view's city lights: `files`, and `local` with them.
     pub(crate) lit: Vec<File>,
 }
@@ -672,6 +713,8 @@ impl Default for Change {
             local: None,
             local_head: None,
             moved: false,
+            commits: None,
+            commits_of: None,
             lit: Vec::new(),
         }
     }

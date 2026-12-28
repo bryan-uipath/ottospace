@@ -322,7 +322,7 @@ By one gate (`control::test_refusal`).
   minute, none under `OTTOSPACE_REDUCE_MOTION`), and its `city` (the repository's `name`, `working`,
   `needs_you`, the letters of its name `typed` and how `dark` its turn has it; null with none, the face instead). Null outside a test run and while it is down.
 - State field `rail_review`: the change read on the side rail's display, while its code backdrop is over a checkout: `page` (`city`,
-  `map`: the city small over the files, `files`: hidden), `tree`, `lines` (rows of the files), `read` (how many files), `uncommitted` (how many files are),
+  `map`: the city small over the files, `files`: hidden), `tree`, `lines` (rows of the files), `read` (how many files), `uncommitted` (how many files are), `commits` (how many are listed), `commit` (the picked one's subject; null: the whole change),
   `open` (the diff's file), `open_uncommitted` (its uncommitted change is open), `diff` (its read, as a viewer's), `keys` (whether it has the keyboard; its view is the highest id in `viewers`), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
   none picked), `function` (the one its caret is in: `name`, `missed`, `callers` and `uses` once found, `arcs` as last drawn;
   null: none), `places` (the list of checkouts while shown: `path`, `part`, `lines`, `shown`), `stack` (as a review list's). Controls: `side-rail:stack:pr:<n>` (by place),

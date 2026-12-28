@@ -193,6 +193,11 @@ diff beside them, in one column as ottospace's own diffs.
   while something is uncommitted. Read every 3 s while the code view is open, else every 10 s for its button's count
   (`side_rail/local.rs`), by no filter the repository names; another commit checked out, the branch's change is read
   again.
+- **Its commits** are under the files (`model/rail_commits.rs`): All changes, then each from the base that shows, merges
+  left out, the newest first, 200 at most. One picked, the files, diffs, ticks and lit buildings are what it alone changed
+  (its parent to it); the button still counts the whole. Another pull request picked has its own, all of them; one amended
+  away, the whole change shows. `]k` `[k` go in the order they were made, `‹ ›` too. One `git log` reads them all, once
+  each time the change is read, only while the code view is open. Next: the whole stack's under their pull requests.
 - **Sign off needs new core rules**: `pr_post` submits as `COMMENT` alone, with no words of its own. A verdict
   and a note join `Submission`; the question before it says both. On the user's own pull request only Comment
   (GitHub refuses the rest). New commits since it was read: refused, as today. Never an agent's act.

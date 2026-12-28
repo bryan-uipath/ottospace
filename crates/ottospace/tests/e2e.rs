@@ -25677,6 +25677,23 @@ fn the_side_rails_code_view_takes_the_panes_place_with_one_display() {
     otto.user_key(&"] f ".repeat(39).trim());
     until("the last file's diff", &|s| s["rail_review"]["open"] == "src/f39.rs" && s["rail_review"]["keys"] == true);
     otto.wait_for("its row", |o| o.controls().into_iter().find(|(id, _)| id == "side-rail:file-41"));
+    // `]k`: what each commit alone changed, the first made first; the last has not the file open.
+    let commit = |says: Value, path: &str, added: u64| {
+        until(path, &|s| {
+            let review = &s["rail_review"];
+            review["commit"] == says && review["open"] == path && review["diff"]["added"] == added
+        })
+    };
+    until("both commits", &|s| s["rail_review"]["commits"] == 2);
+    otto.user_key("] k");
+    commit(json!("the change"), "src/f39.rs", 1);
+    otto.user_key("] k");
+    let state = commit(json!("the rest"), "src/a.rs", 1);
+    assert_eq!(state["code_button"]["added"], 83, "the button counts the whole change");
+    press("side-rail:commit-2");
+    commit(json!("the change"), "src/a.rs", 40);
+    press("side-rail:commit-0");
+    commit(Value::Null, "src/a.rs", 41);
     otto.user_key("escape");
     until("the city alone", &|s| s["rail_review"]["page"] == "city");
     otto.user_key("escape");

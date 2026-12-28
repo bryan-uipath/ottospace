@@ -53,6 +53,7 @@ below; a folder scripts/shots/<name>/ beside it is copied into the instance's ow
                               "from":"main": that new branch from `main` instead (two branches side by side)
                               "remote":"git@github.com:o/app.git": its `origin` (pull requests are read for it)
                               "stage":true: all of it staged, not committed (a staged change)
+                              "message":"Hold a seat": what the commit says (`made up`)
   {"kill_renderers":true}     SIGKILL the app's Chromium renderers (the web bundle): its pages crash
   {"record":"start"}          with --record: what the recording covers (default: all of it)
   {"measure":"city.bounds"}   with --record: each frame's brightness in that rect of the state, and its
@@ -293,7 +294,7 @@ def made_up_history(at, count):
     subprocess.run(["git", "-C", at, "-c", "core.hooksPath=/dev/null", "reset", "-q", "--hard", "made-up"], check=True)
 
 
-def commit_all(root, rel, branch=None, remote=None, stage=False, start=None):
+def commit_all(root, rel, branch=None, remote=None, stage=False, start=None, message="made up"):
     """Everything in the repository at `root`/`rel` committed (`git init` first if it is none), as a
     made-up author, reading no config of the user's."""
     at = os.path.join(root, rel)
@@ -312,7 +313,7 @@ def commit_all(root, rel, branch=None, remote=None, stage=False, start=None):
     git("add", "-A")
     if stage:
         return
-    git("-c", "user.name=Made Up", "-c", "user.email=made@up", "commit", "-q", "--allow-empty", "-m", "made up")
+    git("-c", "user.name=Made Up", "-c", "user.email=made@up", "commit", "-q", "--allow-empty", "-m", message)
 
 
 def made_up_repo(at, files, folders, deepest, empty=False):
@@ -998,7 +999,7 @@ def run_scenario(binary, scenario, out, record=False, flags=(), key_captions=Tru
                 made_up_history(os.path.join(inst.root, step["history"]), step["commits"])
             elif "commit" in step:
                 commit_all(inst.root, step["commit"], step.get("branch"), step.get("remote"), step.get("stage", False),
-                           step.get("from"))
+                           step.get("from"), step.get("message", "made up"))
             elif "kill_renderers" in step:
                 # The instance's own children with `--type=renderer`: never another process.
                 ps = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout
