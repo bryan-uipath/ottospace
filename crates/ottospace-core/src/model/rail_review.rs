@@ -283,6 +283,10 @@ impl Model {
     /// What the shell is to read for that diff: another once the change moved, and it is read again.
     pub fn rail_reads(&self) -> Option<Reads> {
         let open = self.rail_open()?;
+        // Another pull request picked: this one's stays on show until that is read.
+        if self.change_pick(&open.root).is_some_and(|pick| pick.fresh) {
+            return None;
+        }
         let seen = self.rail_seen(&open.path);
         let pinned = open.pinned.as_ref() == Some(&seen);
         let now = self.city_diff_base(At::Rail, &open.path).filter(|_| !pinned);
@@ -415,6 +419,19 @@ impl Model {
         if self.side_rail.reading.city || !self.code_open() || self.rail_open().is_some() {
             return;
         }
+        self.rail_file_first();
+    }
+
+    /// Another pull request's change came: the open file not in it, its first not read is open instead.
+    pub(super) fn rail_follow(&mut self, root: &str) {
+        let path = self.rail_open().filter(|open| open.root == root).map(|open| open.path.clone());
+        let Some((path, (_, files))) = path.zip(self.rail_change()) else { return };
+        if !files.iter().any(|file| file.path == path) {
+            self.rail_file_first();
+        }
+    }
+
+    fn rail_file_first(&mut self) {
         let Some((root, files)) = self.rail_change() else { return };
         let order = self.rail_order(files);
         let unread = |at: &&usize| !self.done.contains(&Self::rail_tick(root, &files[**at]));

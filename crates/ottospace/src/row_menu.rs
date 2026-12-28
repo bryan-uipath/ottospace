@@ -45,6 +45,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Task(_) | MenuOf::HeadProject(_) => Some("talk:talk-more".into()),
         MenuOf::RowSnooze(id) => Some(format!("task-snooze:{id}")),
         MenuOf::ChangesBase => Some("changes:base".into()),
+        MenuOf::ReviewBase(at) => Some(crate::stack_strip::control(*at, "base")),
         MenuOf::ChangesPr => Some("changes:pr".into()),
         MenuOf::Awake => Some("status:awake".into()),
         MenuOf::CityLayers(at) => Some(format!("city:layers:{}", crate::city::place_id(*at))),
@@ -126,7 +127,7 @@ impl Workspace {
                 self.chat_page_footed(subject)
             }
             MenuOf::Start(id, _) => self.chat_page_footed(&ottospace_core::talk::Subject::Task(*id)),
-            MenuOf::CityLayers(At::Rail) => true,
+            MenuOf::CityLayers(At::Rail) | MenuOf::ReviewBase(At::Rail) => true,
             _ => false,
         }
     }
@@ -138,7 +139,7 @@ impl Workspace {
             return Some(Rect { x: f32::from(at.x), y: f32::from(at.y), w: 0., h: 0. });
         }
         // In a window of its own, whose controls the main one's frame clears: its page places the menu.
-        if *row == MenuOf::CityLayers(At::Rail) {
+        if matches!(row, MenuOf::CityLayers(At::Rail) | MenuOf::ReviewBase(At::Rail)) {
             return Some(Rect { x: 0., y: 0., w: 0., h: 0. });
         }
         let control = |name: Option<String>| self.controls.bounds(&name?);

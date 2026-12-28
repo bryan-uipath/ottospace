@@ -3134,9 +3134,10 @@ const MAKERS: &[Make] = &[
         Action::Thread { pane: g.file_pane(), thread: 1 + g.rng.below(4) as u32, act }
     },
     |g| Action::ChangesBase {
+        root: g.name(DIRS),
         base: [None, Some("main"), Some("HEAD~1"), Some("feature")][g.rng.below(4) as usize].map(String::from),
     },
-    |g| Action::ChangesPr { number: [None, Some(1), Some(7)][g.rng.below(3) as usize] },
+    |g| Action::ChangesPr { root: g.name(DIRS), number: [None, Some(1), Some(7)][g.rng.below(3) as usize] },
     |g| {
         use crate::changes::{Area, Local};
         use crate::review::Status;
@@ -6412,6 +6413,11 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
                 m.sidebar() == Some(Section::Changes) && m.changes_root().is_some()
             }
+            MenuOf::ReviewBase(crate::model::city::At::Rail) => m.rail_page().is_some(),
+            MenuOf::ReviewBase(crate::model::city::At::Pane(id)) => {
+                m.shown_panes().contains(id) && m.review(*id).is_some()
+            }
+            MenuOf::ReviewBase(_) => false,
             MenuOf::Awake => true,
             MenuOf::CityLayers(at) => m.empty_places().contains(at),
             MenuOf::DesktopApps | MenuOf::Notices => !items.is_empty(),
@@ -6447,14 +6453,14 @@ fn check(m: &Model) -> Result<(), String> {
         let on = menu.selected.is_none_or(|at| at < items.len());
         ensure!(on, "a menu on item {:?} of {}", menu.selected, items.len());
     }
-    // The Changes section's picked base is one of its choices, never the default's, while its
-    // checkout's pull requests are read (a failed read keeps it).
-    if let Some(pick) = &m.changes_bar.pick {
-        let root = m.changes_root();
-        let unread =
-            !m.prs.iter().any(|(_, prs, b)| !prs.is_empty() && b.iter().any(|b| Some(b.path.as_str()) == root));
-        let there = unread || m.changes_choices().iter().any(|c| c.base.as_ref() == Some(&pick.base));
-        ensure!(there, "a picked base {:?} that is no choice", pick.base);
+    // A picked pull request or base is one there is to pick, while its repository's pull requests are read (a
+    // failed read keeps it), on the branch it was picked on.
+    for (root, pick) in &m.picks {
+        let read = m.prs.iter().any(|(_, _, b)| b.iter().any(|b| b.path == *root));
+        let base = pick.base.is_none() || m.base_choices(root).iter().any(|c| c.base == pick.base);
+        let pr = pick.pr.is_none() || m.shown_pr(root).map(|pr| pr.number) == pick.pr;
+        ensure!(!read || (base && pr), "a pick {pick:?} that is no choice at {root}");
+        ensure!(m.repo_listed(root), "a pick at {root}, which Repos does not list");
     }
     // Workbooks: each is one file, named by its id, that reads back as it was written.
     let books = &m.workbooks.list;
@@ -6547,8 +6553,9 @@ fn check(m: &Model) -> Result<(), String> {
 fn check_reviews(m: &Model) -> Result<(), String> {
     for (root, change) in &m.changes {
         ensure!(m.repo_listed(root), "the change of {root:?}, not listed");
-        // Asked only from bases git takes as names.
-        ensure!(change.asked.iter().all(|base| crate::review::ref_name(base)), "{root:?} asked {:?}", change.asked);
+        // Asked only from bases git takes as names, or the last commit.
+        let named = |base: &String| crate::review::ref_name(base) || base == crate::review::LAST_COMMIT;
+        ensure!(change.asked.iter().all(named), "{root:?} asked {:?}", change.asked);
         if let crate::review::Listing::Read { files, base, .. } = &change.listing {
             ensure!(change.asked.contains(base), "{root:?} read from {base:?}, asked {:?}", change.asked);
             ensure!(files.len() <= crate::review::MAX_FILES, "{root:?} holds {} files", files.len());
