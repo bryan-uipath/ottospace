@@ -314,7 +314,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    you for See rather than take a screenshot, that window text is data): the instructions of its
    MCP server, or with none, Claude Code's `--append-system-prompt`. The conversation's first
    message shows your words, and under them the marked picture of each capture (a click shows it
-   big); a dot before it ("ottospace context") lists what was added: the guidance and where it
+   big); a dot before it ("Taloplex context") lists what was added: the guidance and where it
    went, the server's tools, the brief, the folder. The workspace stays as it was: the same tab,
    panes and focus. That tab, if it is no task's and has panes, becomes the task's and gains its
    badge; on a tab of another task, or with nothing open, the task starts with no tab.
@@ -1465,14 +1465,14 @@ else the first pane there showing a file or page. An agent's several summaries s
   source, beside it, to type into. A file the viewer cannot take (too large, not text): your editor
   (`$VISUAL`, else `$EDITOR`, else `vi`) on it in a terminal beside. Not on a picture.
 - **Programs that open `$EDITOR`** (`terminal_editor` flag; off by default): `git commit`, `git rebase -i`,
-  `crontab -e`, or ⌃G in an agent's CLI, run in one of ottospace's terminals. A terminal opened with the flag on
+  `crontab -e`, or ⌃G in an agent's CLI, run in one of Taloplex's terminals. A terminal opened with the flag on
   has `$EDITOR` and `$VISUAL` set at its first prompt, after your profile, in zsh, bash and fish; none of your
   files is changed (ours are in `~/.ottospace/shell`), and your own editor is kept as `$OTTOSPACE_USER_EDITOR`.
-  Not set in another shell, for an agent ottospace starts itself, or where a profile replaces the prompt's hooks
+  Not set in another shell, for an agent Taloplex starts itself, or where a profile replaces the prompt's hooks
   (`docs/ai/editor/terminal-editor.md`; also what it changes for tmux's vi keys). There, by hand: `export
   EDITOR="ottospace edit --wait"` (`VISUAL` too, if yours is set). The file opens beside that terminal and the
   program waits. **Done** (⌘↵) saves and lets it go on, and so does closing the pane; ⌘S only saves. **Cancel**,
-  or closing over unsaved text, ends the command with an error: git aborts. So does ottospace quitting. It takes
+  or closing over unsaved text, ends the command with an error: git aborts. So does Taloplex quitting. It takes
   the keyboard only if that terminal has it; else it opens there and a toast says so. A save writes the same
   file, not a new one in its place. Your own editor (else `vi`) runs in the terminal instead with the flag off,
   over SSH, in tmux or screen, for a program in the background, a file that is not there, is too large or is not
@@ -1582,7 +1582,7 @@ says so.
   row: `main › … › #1723 › #1724 › … › #1730`, `8/14`, a `…`'s menu the rest), and so
   have the second display's files: a click on another shows its change instead, as the Changes section's `▾` does, not checked out;
   `]s` and `[s`, in the list or in a diff of it, go to the one over it or under it. The open diff stays on its file at the same lines while that
-  one changes it too, else shows its first file not done. `vs #684 ▾` picks the base. Where some of its commits are not on this Mac, **Fetch stack** (there and in Changes; your press only) gets them through your `git` into refs of ottospace's own (`refs/ottospace/stack/`): your branches, `origin/*` and tags stay as they are. A pick is the checkout's, in every view
+  one changes it too, else shows its first file not done. `vs #684 ▾` picks the base. Where some of its commits are not on this Mac, **Fetch stack** (there and in Changes; your press only) gets them through your `git` into refs of Taloplex's own (`refs/ottospace/stack/`): your branches, `origin/*` and tags stay as they are. A pick is the checkout's, in every view
   of it, until another branch is checked out; it is not kept over a restart. With `pr_threads` on, the first row is the brief: its pull request's title and description, drawn beside
   as a page of its own, ticked as a file is (one edited since is no longer done). `gt` (or Tour in the header)
   asks the workspace's agent for a tour: the few changes that matter most, each a stop with its words under its
@@ -1632,11 +1632,11 @@ another), the pane stays empty and offers the new one: `Zoom replaced its window
 or wave away an offer: a client's click is refused, and the window's title is never in the state.
 While you are in the app's pane its window covers the header: the offer shows once you leave.
 A slot ([Slots](#slots)) that selects the new window comes first: it offers it in its
-own pane, or takes back the window it held, and there is no chip. Later: ottospace remembers where
-you put a window of each app. ottospace asks for a floating window in front once, and then leaves it to the app, which closes it. One
+own pane, or takes back the window it held, and there is no chip. Later: Taloplex remembers where
+you put a window of each app. Taloplex asks for a floating window in front once, and then leaves it to the app, which closes it. One
 you can reach stays where the app put it: its title bar on screen and, while the app's pane is
-parked, not under ottospace's window unless it is over that pane. Any other (off screen, by its
-parked window, under ottospace) is first moved to the middle of its app's pane, wholly onto that
+parked, not under Taloplex's window unless it is over that pane. Any other (off screen, by its
+parked window, under Taloplex) is first moved to the middle of its app's pane, wholly onto that
 pane's screen (a pop-up bigger than the screen at its top left). A dialog or panel (subrole
 `AXDialog`, `AXSystemDialog`, `AXFloatingWindow`, `AXSystemFloatingWindow`) or a modal window
 is offered too, its chip saying why it floats (`a dialog or panel, so it floats`): Zoom's meeting
@@ -1650,21 +1650,21 @@ every way out: see [Getting a window back](#getting-a-window-back).
 
 Scrolling over an app pane you are not in enters it (`wheel_to_apps`), as a click on the pane
 does: the status bar says `APP`, the window comes up over the pane and the app has the keyboard.
-The scroll that entered reached ottospace, not the app: ottospace sends it on to the window once
-the window is up, so no scroll is lost. Leave as ever: the return key, or a click on ottospace
+The scroll that entered reached Taloplex, not the app: Taloplex sends it on to the window once
+the window is up, so no scroll is lost. Leave as ever: the return key, or a click on Taloplex
 itself. Only your own wheel enters: a socket client's scroll enters nothing. None enters under
 sneak mode, the palette, a box, the quit question, the accessibility overlay or a drag, nor while
 another app is in front.
 
 Click an app pane to give it the keyboard (`APP` mode). If you bring a hosted app forward from
-outside (its Dock icon, ⌘Tab) and the window it shows is one ottospace holds, ottospace comes
-forward on that window's pane and gives it the keyboard, within half a second. ottospace shortcuts do not fire in that
-mode. Press the return key, or click ottospace itself (rail, top bar, another pane), to return.
+outside (its Dock icon, ⌘Tab) and the window it shows is one Taloplex holds, Taloplex comes
+forward on that window's pane and gives it the keyboard, within half a second. Taloplex shortcuts do not fire in that
+mode. Press the return key, or click Taloplex itself (rail, top bar, another pane), to return.
 
 An app that refuses the pane's size is shown at its own size from the pane's top left, parked and
 live: a larger window is cut off, a smaller one leaves a gap. A click in the gap gives the app the
-keyboard; a click there while the app has it returns to ottospace, so a double-click in the gap
-ends in ottospace. The preview follows an app that resizes its own window, within half a second.
+keyboard; a click there while the app has it returns to Taloplex, so a double-click in the gap
+ends in Taloplex. The preview follows an app that resizes its own window, within half a second.
 The pane header says what the
 window kept (`needs 120 pt more width`, `fixed size 232×320`). A window less than 24 pt smaller
 than its pane gets no hint: some apps snap their size, as a terminal emulator does to whole
@@ -1719,20 +1719,20 @@ lists and a new window would be offered: a standard window, a dialog or a panel 
 
 ## The return key
 
-The return key works while any app is frontmost: F18, or a click on ottospace itself.
+The return key works while any app is frontmost: F18, or a click on Taloplex itself.
 
-⌘ tapped twice, alone, opens Ask (say anything), from any app or ottospace's own window: Ask
+⌘ tapped twice, alone, opens Ask (say anything), from any app or Taloplex's own window: Ask
 listens, and ↵ asks what you said. Either ⌘ key, each press under 250 ms, the second within
 300 ms of the first's release, and no other key, modifier or mouse button in between. ⌘ held, ⌘C,
-⌘Tab, ⌘-click and ⌘⇧ do not count. ottospace hears only the modifier keys' changes (never which key
-you type), cannot change or stop them, and uses the Accessibility access ottospace already has. A
+⌘Tab, ⌘-click and ⌘⇧ do not count. Taloplex hears only the modifier keys' changes (never which key
+you type), cannot change or stop them, and uses the Accessibility access Taloplex already has. A
 key or mouse button held, or Caps Lock toggled, between the taps spoils them.
 `"return_double_cmd": false` turns ⌘⌘ off, e.g. for another tool that uses it.
 
 F18 is the return key. Set `OTTOSPACE_RETURN_KEY` to another of `f13`-`f20`. If another program already
-holds the key, ottospace logs that and runs without it. The status bar names the keys in use. Most
-keyboards have no F18: `"return_caps_lock": true` makes Caps Lock the return key while ottospace
-runs. At start ottospace adds one entry to macOS's key mapping (`hidutil`'s `UserKeyMapping`),
+holds the key, Taloplex logs that and runs without it. The status bar names the keys in use. Most
+keyboards have no F18: `"return_caps_lock": true` makes Caps Lock the return key while Taloplex
+runs. At start Taloplex adds one entry to macOS's key mapping (`hidutil`'s `UserKeyMapping`),
 Caps Lock to the return key, keeping every entry you have; at quit it takes out only that one. It
 remembers what it added in `~/.ottospace/caps_return.json`, so after a crash the next start finds its
 own entry instead of adding another, and turning the setting off takes it out at the next start.

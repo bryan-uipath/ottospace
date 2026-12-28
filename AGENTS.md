@@ -478,7 +478,7 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
 - `scripts/dmg/build <app> <out.dmg>` packs the web app into the DMG `package.sh` publishes
   (dmgbuild, pinned by hash). Its window's picture is generated: change `scripts/dmg/background.svg`
   and run `scripts/dmg/background.sh`.
-- `crates/ottospace/assets/ottospace.icns` is generated: change `assets/icon.svg` (and `icon-small.svg`, the 16 and 32 pixel sizes) and run `scripts/icon.sh`, do not edit it.
+- `crates/ottospace/assets/ottospace.icns` is generated: `assets/icon.svg` and `icon-small.svg` (the 16 and 32 pixel sizes) are drawn by `docs/ai/taloplex-logo/rebuild.sh`, which runs `scripts/icon.sh`: do not edit them.
 
 ## Docs
 

@@ -14,6 +14,8 @@ PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
 
 repo="bryan-uipath/ottospace"
+# GitHub answers with the new name once the repository is renamed; the old one redirects.
+is_ours() { [ "$1" = "$repo" ] || [ "$1" = "bryan-uipath/taloplex" ]; }
 # These names must match scripts/package.sh and .github/workflows/build-web.yml: the app's zip
 # (Chromium inside), a release's BUILD and SHA256SUMS, and a pull request's workflow, label and artifact.
 target="aarch64-apple-darwin"
@@ -406,7 +408,7 @@ pr_download() {
   say "Pull request #$1 ($pr_state) by $pr_author"
   say "  head: $pr_sha"
   say "  from: $pr_head"
-  if [ "$pr_cross" != false ] || [ "$pr_head" != "$repo" ]; then
+  if [ "$pr_cross" != false ] || ! is_ours "$pr_head"; then
     say ""
     say "WARNING: this pull request comes from a fork, not from $repo."
     say "Its build is code that nobody with write access to $repo pushed. Installed, it runs"
@@ -624,7 +626,7 @@ install_build() {
   # its old file. Writing over the file in place would get the running process killed.
   staged="$bin_dir/.ottospace.new.$$"
   # The command runs the app's binary where it lies, with the terminal's permissions.
-  quoted="$(printf '%s' "$app/Contents/MacOS/ottospace" | sed "s/'/'\\\\''/g")"
+  quoted="$(quote "$app/Contents/MacOS/ottospace")"
   printf '#!/bin/sh\n# ottospace: starts ottospace.app from a terminal (osi installs it).\nexec '"'%s'"' "$@"\n' "$quoted" >"$staged"
   chmod 755 "$staged"
   mkdir -p "$app_dir"
@@ -655,7 +657,6 @@ install_build() {
     die "could not write $cmd. Nothing was changed."
   fi
   staged=""
-  place_new_cmd
 
   # The swap is done: now the records.
   if [ "$keep" = 1 ]; then
@@ -682,6 +683,7 @@ install_build() {
   is_sha "$was_commit" 40 || was_commit=""
   write_state "$state_dir/current" "channel=$channel" "ref=$ref" "kind=web" "version=$b_version" "commit=$b_commit" \
     "date=$b_date" "binary_sha256=$(sha256_of "$cmd")" "installed=$(now)"
+  place_new_cmd
   # The web build used to be its own app beside this one: ottospace now is.
   web_places
   if web_owned; then
@@ -698,7 +700,9 @@ install_build() {
     *) say "$bin_dir is not on your PATH. Add it, e.g. in ~/.zshrc: export PATH=\"$bin_dir:\$PATH\"" ;;
   esac
   if [ "$first" = 1 ]; then
-    say "Run \`taloplex\` from a terminal: it uses that terminal's Accessibility and Screen Recording permissions."
+    run=ottospace
+    if new_cmd_owned; then run=taloplex; fi
+    say "Run \`$run\` from a terminal: it uses that terminal's Accessibility and Screen Recording permissions."
   fi
   if [ "$channel" = main ]; then note_behind "$b_commit"; fi
   note_running
@@ -709,7 +713,10 @@ install_build() {
 
 # Second line of the `taloplex` command: one without it is not osi's, and is left alone.
 new_marker="# taloplex: starts Taloplex from a terminal (osi installs it)."
-new_cmd_owned() { [ -f "$new_cmd" ] && [ "$(sed -n 2p "$new_cmd")" = "$new_marker" ]; }
+new_cmd_owned() { [ -f "$new_cmd" ] && [ ! -L "$new_cmd" ] && [ "$(sed -n 2p "$new_cmd")" = "$new_marker" ]; }
+
+# For inside single quotes in a script.
+quote() { printf '%s' "$1" | sed "s/'/'\\\\''/g"; }
 
 # The command by its new name: osi's own words go to osi, the rest to $cmd, whichever build it is.
 place_new_cmd() {
@@ -717,13 +724,16 @@ place_new_cmd() {
     say "$new_cmd exists and osi did not install it: left as it is. Run \`ottospace\`."
     return 0
   fi
-  quote() { printf '%s' "$1" | sed "s/'/'\\\\''/g"; }
   staged="$bin_dir/.taloplex.new.$$"
   # shellcheck disable=SC2016 # the written script expands these, not osi
-  printf '#!/bin/sh\n%s\ncase "${1:-}" in install | update | rollback | uninstall) exec '"'%s'"' "$@" ;; esac\nexec '"'%s'"' "$@"\n' \
-    "$new_marker" "$(quote "$bin_dir/osi")" "$(quote "$cmd")" >"$staged"
-  chmod 755 "$staged"
-  mv -f "$staged" "$new_cmd"
+  body='case "${1:-}" in install | update | rollback | uninstall) exec '"'%s'"' "$@" ;; esac\nexec '"'%s'"' "$@"\n'
+  # shellcheck disable=SC2059 # the format is the line above
+  if ! { printf "#!/bin/sh\n$new_marker\n$body" "$(quote "$bin_dir/osi")" "$(quote "$cmd")" >"$staged" &&
+    chmod 755 "$staged" && mv -f "$staged" "$new_cmd"; }; then
+    # The build is installed all the same.
+    rm -f "$staged"
+    say "could not write $new_cmd: run \`ottospace\`."
+  fi
   staged=""
 }
 
@@ -970,6 +980,8 @@ cmd_update() {
   # A lite build of that same commit is not up to date: it moves to the app.
   if [ "$latest" = "$have" ] && ! is_lite; then
     say "Up to date: $(state_line "$state_dir/current")"
+    # osi 9 installed this build, and then this osi: it knew no `taloplex`.
+    if [ "$check" = 0 ] && [ ! -e "$new_cmd" ] && [ ! -L "$new_cmd" ]; then place_new_cmd; fi
     if [ "$channel" = main ]; then note_behind "$have"; fi
     return 0
   fi
@@ -980,7 +992,7 @@ cmd_update() {
     return 0
   fi
   # An update of a fork's pull request asks again: its head is new code.
-  if [ "$channel" = pr ] && { [ "$pr_cross" != false ] || [ "$pr_head" != "$repo" ]; }; then allow_fork=1; fi
+  if [ "$channel" = pr ] && { [ "$pr_cross" != false ] || ! is_ours "$pr_head"; }; then allow_fork=1; fi
   install_build "$channel" "$ref"
 }
 

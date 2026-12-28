@@ -13706,8 +13706,11 @@ impl Model {
             Action::RoutineArmsChanged => {
                 effects.push(self.save_routines());
                 // One question at a time: the same one still open says it again.
-                let why = Some(crate::routines::CHANGED_WHY);
-                let open = self.tasks.list.iter().any(|t| t.state == State::NeedsYou && t.body.as_deref() == why);
+                // One filed before the app's new name says `ottospace`.
+                let name = |body: &str| body.replace("ottospace", "Taloplex");
+                let why = name(crate::routines::CHANGED_WHY);
+                let same = |t: &Task| t.body.as_deref().is_some_and(|body| name(body) == why);
+                let open = self.tasks.list.iter().any(|t| t.state == State::NeedsYou && same(t));
                 if !open {
                     let id = self.file(crate::routines::CHANGED.into(), 1, State::NeedsYou);
                     self.tasks.set_body(id, Some(crate::routines::CHANGED_WHY.into()));

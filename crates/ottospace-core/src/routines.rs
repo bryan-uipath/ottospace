@@ -2514,7 +2514,10 @@ pub(crate) mod tests {
         assert_eq!(asked[0].state, crate::tasks::State::NeedsYou);
         // Renamed by the user, still open: not asked again.
         let id = asked[0].id;
-        m.tasks.list.iter_mut().filter(|t| t.id == id).for_each(|t| t.title = "arms?".into());
+        m.tasks.list.iter_mut().filter(|t| t.id == id).for_each(|t| {
+            t.title = "arms?".into();
+            t.body = Some(CHANGED_WHY.replace("Taloplex", "ottospace")); // filed under the app's old name
+        });
         m.update(Action::RoutineArmsChanged.sent_by(Origin::System));
         assert!(!m.tasks.list.iter().any(|t| t.title == CHANGED));
     }
