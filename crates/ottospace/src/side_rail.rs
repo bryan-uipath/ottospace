@@ -1164,9 +1164,23 @@ impl Workspace {
         cx.notify();
     }
 
+    /// `window` is the code view's, on the rail's display.
+    fn side_rail_code_window(&self, window: &Window) -> bool {
+        self.side_rail.panels[6].handle() == Some(Window::window_handle(window))
+    }
+
+    /// Something done in `window` asks in ottospace's: forward, if `window` is the code view's.
+    pub(crate) fn side_rail_asked(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.side_rail_code_window(window) {
+            // The click's own take of the keyboard, not yet carried out, would have it back.
+            self.side_rail.diff_take = false;
+            self.side_rail_main_forward(cx);
+        }
+    }
+
     /// From the code backdrop, `action` opens something in ottospace's window: a file, a task.
     pub(crate) fn side_rail_opens(&self, action: &Action, window: &Window) -> bool {
-        self.side_rail.panels[6].handle() == Some(Window::window_handle(window))
+        self.side_rail_code_window(window)
             && matches!(action, Action::CityOpen { .. } | Action::TaskGo { .. } | Action::SessionOpen { .. })
     }
 

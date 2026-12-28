@@ -619,6 +619,9 @@ impl Workspace {
             .child(cut_text(dir.to_string()).flex_1().text_xs().text_color(rgb(theme::MUTED)))
             .children(lines)
             .child(tick);
+        // Its rows, threads' buttons and foot too; the file before's the same, so nothing shifts.
+        let inset =
+            |body: gpui::Div| body.when(over, |body| if side == Side::Left { body.ml(clear) } else { body.mr(clear) });
         let body = match (&view.read, self.side_rail.diff.rows.is_some()) {
             (Read::Diff { .. }, true) => {
                 let list = self.rail_list();
@@ -626,10 +629,7 @@ impl Workspace {
                 let shown = diff.come.as_mut().and_then(|come| come.frame(window)).unwrap_or(1.);
                 (diff.view, diff.list) = (Some(view.clone()), list);
                 let body = self.viewer_body(RAIL, &path, cx);
-                let body = div().relative().flex_1().min_h_0().opacity(shown).child(body);
-                // Its threads' buttons and its foot too.
-                let clear = if over { clear } else { px(0.) };
-                let body = if side == Side::Left { body.ml(clear) } else { body.mr(clear) };
+                let body = inset(div()).relative().flex_1().min_h_0().opacity(shown).child(body);
                 // Whatever in it is clicked: a comment's button too.
                 body.capture_any_mouse_down(cx.listener(|this, _, window, cx| this.rail_take(window, cx)))
             }
@@ -650,7 +650,7 @@ impl Workspace {
                             viewer::rail_rows(&was, rows).track_scroll(list).opacity(1. - ms / FADE_MS)
                         });
                         let rain = (ms >= RAIN_MS).then(|| rain((ms - RAIN_MS) / 1000., window));
-                        div().flex_1().min_h_0().overflow_hidden().children(was).children(rain)
+                        inset(div()).flex_1().min_h_0().overflow_hidden().children(was).children(rain)
                     }
                 }
             }

@@ -31485,10 +31485,7 @@ fn a_review_is_posted_from_the_second_displays_diff() {
     let right = json!({"uid": "right", "frame": [1512, 0, 1920, 1080], "scale": 1});
     otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
     let control = |id: &str| otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id)).1;
-    let press = |id: &str| {
-        let [x, y, w, h] = control(id);
-        click_with(&otto, [x + w / 2., y + h / 2.], &[], true)
-    };
+    let press = |id: &str| otto.user_click(at(control(id), 0.5, 0.5));
     press("top:code");
     until("the code view there", &|s| s["side_rail"]["code"] == true && !s["city"]["picture"].is_null());
     press("side-rail:file-1");

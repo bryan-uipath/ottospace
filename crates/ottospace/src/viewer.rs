@@ -2850,11 +2850,11 @@ impl Workspace {
     /// Comments on their way. From the second display's diff, what asks more first (the new-task box, "Submit
     /// review?") is in ottospace's window: it comes forward.
     fn tray_go(&mut self, action: Action, by: Origin, window: &Window, cx: &mut Context<Self>) {
-        let asks = |this: &Self| this.model.compose.is_some() || this.model.confirm.is_some();
-        let forward = self.model.rail_keys() && !asks(self);
+        let (review, composing) = (action == Action::ReviewSubmit, self.model.compose.is_some());
         self.dispatch(action, by, window, cx);
-        if forward && asks(self) {
-            self.side_rail_main_forward(cx);
+        let asks = if review { self.model.confirm.is_some() } else { !composing && self.model.compose.is_some() };
+        if asks {
+            self.side_rail_asked(window, cx);
         }
     }
 
@@ -3445,14 +3445,11 @@ impl Workspace {
                 "streams": picture.stream.is_some(),
             }),
         };
-        let focused = |id: PaneId| match self.model.rail_keys() {
-            true => id == RAIL,
-            false => self.model.focused == Some(id),
-        };
+        let focused = if self.model.rail_keys() { Some(RAIL) } else { self.model.focused };
         // A test run's: where the comment tray's Send, × and Undo are drawn, on the focused viewer.
         let tray = |id: PaneId| {
             std::env::var_os("OTTOSPACE_E2E")?;
-            (focused(id) && self.model.comment_foot_shows(id)).then_some(())?;
+            (focused == Some(id) && self.model.comment_foot_shows(id)).then_some(())?;
             let marks = self.marks.borrow();
             let at = |n: u8| marks.get(&crate::Mark::CommentTray(n)).copied().map(crate::rect);
             Some(
@@ -3462,7 +3459,7 @@ impl Workspace {
         // And its thread's in focus: its foot's controls; each folded one's chip, by its id.
         let threads = |id: PaneId| {
             std::env::var_os("OTTOSPACE_E2E")?;
-            focused(id).then_some(())?;
+            (focused == Some(id)).then_some(())?;
             let marks = self.marks.borrow();
             let at = |mark: crate::Mark| marks.get(&mark).copied().map(crate::rect);
             let foot = |n: u8| at(crate::Mark::ThreadFoot(n));
