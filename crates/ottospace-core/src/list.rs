@@ -34,6 +34,10 @@ pub enum ListRow {
     ProjectLink(String, usize),
     /// A heading of the Projects section: ↵ folds it.
     ProjectGroup(crate::projects::Group),
+    /// An item of the to-do list, by its line in the note: ↵ ticks it.
+    Todo(usize),
+    /// A heading of the to-do note over its items: ↵ folds it.
+    TodoHead(String),
     /// A routine of the Routines section, by its name.
     Routine(String),
     /// A file of the Routines section that did not read, by its path in the folder.

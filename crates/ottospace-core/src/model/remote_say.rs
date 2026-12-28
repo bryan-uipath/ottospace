@@ -21,6 +21,8 @@ const BUSY: u8 = 90;
 const ROOM: u8 = 70;
 /// The most characters of a reply the device shows or says.
 pub const MAX_REPLY: usize = 400;
+/// The most projects the router is told.
+const MAX_PROJECTS: usize = 200;
 /// The newest rows of the looked-at task's conversation the router reads, each cut to `MAX_ROW`.
 const MAX_ROWS: usize = 12;
 const MAX_ROW: usize = 600;
@@ -53,11 +55,20 @@ impl Context {
     }
 }
 
-/// `words` as a new task where the user is, no router: the card's Make it a task.
+/// `words` as a new task, no router: the card's Make it a task and New task.
 pub(crate) fn task_of(words: &str, context: &Context) -> Decision {
     let title = title_of(words.lines().next().unwrap_or_default()).unwrap_or_default();
     let (text, repo) = (words.to_string(), context.repo.clone());
-    Decision::NewTask { title, text, repo, agent: None, priority: None, project: None, machine: None, later: false }
+    Decision::NewTask {
+        title,
+        text,
+        repo,
+        agent: None,
+        priority: None,
+        project: None,
+        machine: None,
+        later: defers(words),
+    }
 }
 
 /// The router's one decision, as the device reads it back.
@@ -81,6 +92,8 @@ pub enum Decision {
     },
     /// An idea to keep in the notes, the user's words as said. Ask's alone.
     Idea { text: String },
+    /// A line of the user's to-do note (`todo`). Ask's alone.
+    Todo { text: String },
     /// A message to a task's agent, as its composer's ↵ sends it.
     Message { task: TaskId, text: String },
     /// Words for the user (a summary, an answer about a task): shown or said, nothing done.
@@ -180,6 +193,7 @@ impl Decision {
             }
             // Its words are the user's own, filled in by `remote_say_decide`.
             Some("idea") => Decision::Idea { text: String::new() },
+            Some("todo") => text("text").map_or_else(malformed, |text| Decision::Todo { text }),
             Some("snooze") => {
                 let task = said.get("task").and_then(Value::as_u64).and_then(|t| TaskId::try_from(t).ok());
                 let minutes = said.get("minutes").and_then(Value::as_u64).and_then(|m| u32::try_from(m).ok());
@@ -249,7 +263,7 @@ impl Decision {
     /// Whether `grants` may carry it out: `answer` for a message, `start` for a new task.
     pub fn allowed(&self, grants: Grants) -> bool {
         match self {
-            Decision::NewTask { .. } | Decision::Idea { .. } => grants.start,
+            Decision::NewTask { .. } | Decision::Idea { .. } | Decision::Todo { .. } => grants.start,
             // Ask's alone: `remote_say_decide` refuses a device's.
             Decision::Setting { .. } | Decision::Windows(_) | Decision::Command { .. } => grants.start,
             Decision::Message { .. } => grants.answer,
@@ -403,13 +417,14 @@ impl Model {
         let agents: Vec<&str> = self.saved_agents.iter().map(|saved| saved.name.as_str()).collect();
         input.push_str(&format!("agents: {}\n", agents.join(", ")));
         // Names the user's tasks hold: only for a device that may read them.
-        let projects = if grants.read { self.remote_say_projects() } else { Vec::new() };
-        input.push_str(&format!("projects: {}\n", projects.join(", ")));
+        let projects = if grants.read { self.remote_say_projects(context.machines) } else { Vec::new() };
+        let told = projects.len().min(MAX_PROJECTS);
+        input.push_str(&format!("projects: {}\n", projects[..told].join(", ")));
         // The workers a new task may go to: Ask's alone (`Context::machines`).
         if context.machines {
             input.push_str(&format!("this Mac: {}\n", self.here_said()));
             input.push_str(&format!("machines: {}\n", self.remote_say_machines().join("; ")));
-            input.push_str(if self.projects.on { "ideas: yes\n" } else { "ideas: no\n" });
+            input.push_str(if self.projects.on { "ideas: yes\nto-dos: yes\n" } else { "ideas: no\nto-dos: no\n" });
             input.push_str(&format!("windows of: {}\n", self.ask_windows_said()));
             input.push_str(&self.ask_here_said());
         }
@@ -476,15 +491,37 @@ impl Model {
         workers.map(row).collect()
     }
 
-    /// The projects a new task may be filed under: those its tasks name, that a `#` tag can carry.
-    fn remote_say_projects(&self) -> Vec<String> {
-        let taggable = |name: &&str| crate::compose::taggable('#', name);
-        self.tasks.projects().into_iter().filter(taggable).map(str::to_string).collect()
+    /// The projects a new task may be filed under, that a `#` tag can carry: with `notes` (the user's own Ask)
+    /// those of the notes, areas too, then those tasks name.
+    fn remote_say_projects(&self, notes: bool) -> Vec<String> {
+        let listed = self.projects.listed.iter().chain(&self.projects.areas).filter(|_| notes);
+        let mut all: Vec<&str> = Vec::new();
+        for name in listed.map(|project| crate::focus::project_name(&project.path)).chain(self.tasks.projects()) {
+            if !all.iter().any(|known| known.to_lowercase() == name.to_lowercase()) {
+                all.push(name);
+            }
+        }
+        all.into_iter().filter(|name| crate::compose::taggable('#', name)).map(str::to_string).collect()
     }
 
     /// A listed repository's name as listed, `name` in any case: the one a `>name` files in, of `app` and `App`.
     fn remote_say_repo(&self, name: &str) -> Option<String> {
         self.repo_names().map(|(listed, _)| listed).find(|listed| listed.eq_ignore_ascii_case(name)).map(str::to_string)
+    }
+
+    /// `words` as a new task (`task_of`): in the one listed repository they name ("in web"), else where the
+    /// user is, unless they rule it out.
+    pub(super) fn ask_new_task(&self, words: &str, context: &Context) -> Decision {
+        let named = |repo: &String| {
+            let inside = |before: &Vec<String>| before.last().is_some_and(|w| w == "in" || w == "into");
+            before_name(repo, words).iter().any(inside) && !negated(repo, words) && !kept_out(repo, words)
+        };
+        let said: Vec<String> = self.remote_repos().into_iter().filter(named).collect();
+        let repo = match &said[..] {
+            [one] => Some(one.clone()),
+            _ => context.repo.clone().filter(|repo| !kept_out(repo, words)),
+        };
+        self.remote_say_check(task_of(words, &Context { repo, ..context.clone() }), super::ask_bar::USER)
     }
 
     /// `decision` checked against the model: a message to a task that takes one, or a new task in
@@ -549,12 +586,13 @@ impl Model {
                     None => None,
                 };
                 // A device that may not read is told no project, and learns none by asking.
-                let listed = if grants.read { self.remote_say_projects() } else { Vec::new() };
-                let project = match project.map(|name| listed.into_iter().find(|p| p.eq_ignore_ascii_case(&name))) {
-                    Some(None) => return nothing("no project of that name"),
-                    Some(listed) => listed,
-                    None => None,
-                };
+                let listed = if grants.read { self.remote_say_projects(true) } else { Vec::new() };
+                let project =
+                    match project.map(|name| listed.into_iter().find(|p| p.to_lowercase() == name.to_lowercase())) {
+                        Some(None) => return nothing("no project of that name"),
+                        Some(listed) => listed,
+                        None => None,
+                    };
                 // Online and able to take it (`worker_takes`).
                 let machine = match worker {
                     None => None,
@@ -571,6 +609,14 @@ impl Model {
             Decision::Idea { .. } if !self.projects.on => nothing("no notes folder to keep ideas in"),
             Decision::Idea { text } if text.trim().is_empty() || too_long(&text) => nothing("no words, or too many"),
             idea @ Decision::Idea { .. } => idea,
+            Decision::Todo { .. } if !self.projects.on => nothing("no notes folder to keep to-dos in"),
+            Decision::Todo { text } => {
+                let text = crate::spoken::one_line(&clean(&text));
+                match text.chars().count() {
+                    1..=crate::todo::MAX_WORDS => Decision::Todo { text },
+                    _ => nothing("no words, or too many"),
+                }
+            }
             Decision::Snooze { task, minutes } => {
                 if !(1..=MAX_SNOOZE_MINUTES).contains(&minutes) {
                     return nothing("the snooze is not 1 minute to a week");
@@ -667,8 +713,8 @@ impl Model {
                 choices: tasks.iter().map(|task| Choice { task: *task, title: named(*task) }).collect(),
                 trust: Trust::of(decision),
             },
-            Decision::Idea { text } => Shown {
-                action: "idea",
+            Decision::Idea { text } | Decision::Todo { text } => Shown {
+                action: if matches!(decision, Decision::Idea { .. }) { "idea" } else { "todo" },
                 task: None,
                 title: None,
                 text: text.clone(),
@@ -733,7 +779,8 @@ impl Model {
             same_words(text, words) || of_words(text, words) && before.is_some_and(|before| !of_words(text, before))
         };
         let only = matches!(&parsed, Decision::NewTask { title, text, .. } if alone(text) && of_words(title, words));
-        let anew = stands_alone(words) && (only || matches!(&parsed, Decision::Idea { .. }) && !points_back(words));
+        let anew = stands_alone(words)
+            && (only || matches!(&parsed, Decision::Idea { .. } | Decision::Todo { .. }) && !points_back(words));
         // A reply that may not be the go-ahead the router took it for waits for a yes: one it told alone
         // though it answers something ("please", "in web"), a no, or one that drops a "don't start yet".
         let refuses = before.is_some() && rejects(words);
@@ -777,6 +824,7 @@ impl Model {
             }
             Decision::Idea { .. } if !ask => nothing("ideas are kept from ottospace's own Ask"),
             Decision::Idea { .. } => Decision::Idea { text: whole.to_string() },
+            Decision::Todo { .. } if !ask => nothing("to-dos are added from ottospace's own Ask"),
             Decision::Setting { .. } | Decision::Windows(_) | Decision::Command { .. } if !ask => {
                 nothing("ottospace itself changes only from its own Ask")
             }
@@ -792,11 +840,27 @@ impl Model {
         {
             return (nothing("no machine of that name"), false, whole.clone());
         }
+        // A device is told only the projects tasks name, and learns no other by asking.
+        if let Decision::NewTask { project: Some(name), .. } = &decision
+            && !ask
+            && !self.remote_say_projects(false).iter().any(|known| known.eq_ignore_ascii_case(name))
+        {
+            return (nothing("no project of that name"), false, whole.clone());
+        }
+        // As said, an emoji's joiners too: the check writes them out.
+        let quoted = match &decision {
+            Decision::Todo { text } => Some(crate::spoken::one_line(text)).filter(|text| whole.contains(text.as_str())),
+            _ => None,
+        };
         let mut decision = self.remote_say_check(decision, grants);
+        if let (Some(quoted), Decision::Todo { text }) = (quoted, &mut decision) {
+            *text = quoted;
+        }
         let apply = match &decision {
             Decision::Message { task, .. } => {
                 // What they said before, alone, is not what they say now ("no, leave it").
                 context.task == Some(*task)
+                    && !(ask && elsewhere(whole))
                     && mine.as_ref().is_some_and(|mine| {
                         mine == words.trim()
                             || (mine == whole && !refuses && !lower_words(words).iter().any(|w| is_no(w)))
@@ -834,6 +898,8 @@ impl Model {
             }
             // The user's words, kept in their notes: nothing runs.
             Decision::Idea { .. } => true,
+            // As an idea, in the user's words cut short; others, or a no left out, wait for a yes.
+            Decision::Todo { text } => !unsure && of_words(text, whole) && (says_no(text) || !says_no(whole)),
             here @ (Decision::Setting { .. } | Decision::Windows(_) | Decision::Command { .. }) => {
                 !refuses && Self::ask_here_applies(here, whole)
             }
@@ -935,6 +1001,37 @@ fn said_day(words: &[String]) -> bool {
     (0..words.len()).any(|at| days.iter().any(|d| words[at..].starts_with(d)) && !(at > 0 && names(words[at - 1])))
 }
 
+/// The words say they turn to something else: "one other thing", "I'd also like to". Where the user
+/// happens to be may not be where they go.
+fn elsewhere(words: &str) -> bool {
+    let words: Vec<String> = lower_words(words).into_iter().filter(|w| !w.is_empty()).collect();
+    let pairs = [
+        ("more", "thing"),
+        ("something", "else"),
+        ("new", "task"),
+        ("separate", "task"),
+        ("also", "like"),
+        ("also", "want"),
+        ("to", "explore"),
+    ];
+    // "another quick thing": a word may stand between.
+    let other = |at: usize| {
+        let next = words[at + 1..].iter().take(2);
+        ["other", "another"].contains(&words[at].as_str())
+            && next.into_iter().any(|w| ["thing", "idea", "task"].contains(&w.as_str()))
+    };
+    words.windows(2).any(|w| pairs.contains(&(w[0].as_str(), w[1].as_str())))
+        || (0..words.len()).any(other)
+        || words.iter().any(|w| ["separately", "unrelated"].contains(&w.as_str()))
+}
+
+/// The words a new task is of, `heard` said last: with what they reply to, unless they turn to something
+/// else. "Yes, a new task" is still about what was said before.
+pub(super) fn theirs(heard: &str, context: &Context) -> String {
+    let last = lower_words(heard).into_iter().filter(|w| !w.is_empty()).rev().take(2).any(|w| w == "task");
+    if elsewhere(heard) && !points_back(heard) && !last { heard.to_string() } else { context.whole(heard) }
+}
+
 /// A request of its own, not a short answer to what was said before: "yes, do it", "in web".
 fn stands_alone(words: &str) -> bool {
     let words = lower_words(words).into_iter().filter(|w| !w.is_empty());
@@ -1008,6 +1105,11 @@ fn kept_out(name: &str, words: &str) -> bool {
 /// A word that says no.
 fn is_no(word: &str) -> bool {
     ["not", "no", "never", "don't", "dont", "without", "except"].contains(&word)
+}
+
+/// Whether words say no, `can't` too.
+fn says_no(words: &str) -> bool {
+    lower_words(words).iter().any(|w| is_no(w) || w.ends_with("n't") || w == "cannot")
 }
 
 /// `title` leaves out the no of the words: "Deploy production" for "do not deploy production". Not a
