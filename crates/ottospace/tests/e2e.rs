@@ -12941,9 +12941,11 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     // Named for the task, not its branch.
     let books = state["workbooks"].as_array().cloned().unwrap_or_default();
     assert!(books.iter().any(|b| b["name"] == "Fix the zoom"), "{books:?}");
-    let spaces = state["spaces"].as_array().cloned().unwrap_or_default();
-    // Empty and left, it closes.
-    assert!(!spaces.iter().any(|s| s["of"] == was), "the repository's workspace closed: {spaces:?}");
+    // Empty and left, it closes at a tick.
+    otto.wait_for("the repository's workspace closed", |o| {
+        let spaces = o.call(json!({"cmd": "state"}))["spaces"].as_array()?.clone();
+        (!spaces.iter().any(|s| s["of"] == was)).then_some(())
+    });
     let listed = state["state"]["repos"][0]["worktrees"].as_array().cloned().unwrap_or_default();
     assert!(listed.iter().any(|w| w["path"] == made && w["branch"] == json!(branch)), "{listed:?}");
 
