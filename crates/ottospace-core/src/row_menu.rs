@@ -125,6 +125,8 @@ pub enum Item {
     Awake(crate::awake::Pick),
     /// A row of the call menu.
     CallMode(crate::call_mode::Mode),
+    /// Slowed work pushed to full speed, or back: its `full_speed::Work::id`.
+    FullSpeed(u32),
     /// A row of a city's layers menu.
     CityLayer(crate::city_layers::Pick),
     /// A notice said before, by its number (`notice::Log`): ↵ copies its words.
@@ -277,6 +279,7 @@ impl Item {
             Item::LocalForget => "local_forget",
             Item::Awake(_) => "awake",
             Item::CallMode(_) => "call_mode",
+            Item::FullSpeed(_) => "full_speed",
             Item::CityLayer(_) => "city_layer",
             Item::Notice(_) => "notice",
             Item::Task(_) => "task",
@@ -371,6 +374,7 @@ impl Item {
             Item::LocalForget => "Ask Again About Local Access",
             Item::Awake(_) => "Stay awake",
             Item::CallMode(_) => "Call mode",
+            Item::FullSpeed(_) => "Full speed",
             Item::CityLayer(_) => "Layer",
             Item::Notice(_) => "Notice",
             Item::Task(_) => "Task",
@@ -400,7 +404,7 @@ impl Item {
 }
 
 /// How much of a pull request's title its menu row draws.
-const MENU_TITLE: usize = 48;
+pub(crate) const MENU_TITLE: usize = 48;
 
 /// Whose menu it is: a row of the bar's, a workspace's item on the top row, …
 #[derive(Clone, Debug, PartialEq)]
@@ -596,6 +600,7 @@ impl Model {
                 let project = (!self.project_picks().is_empty()).then_some(Item::SetProject);
                 return std::iter::once(Item::Rename)
                     .chain(self.briefable(*id).then_some(Item::Brief))
+                    .chain(self.full_speed.listed.iter().map(|work| Item::FullSpeed(*work)))
                     .chain(project)
                     .chain(levels)
                     .chain(self.move_items(*id))
@@ -670,7 +675,10 @@ impl Model {
             }
             MenuOf::RowSnooze(_) => &[],
             MenuOf::Awake => return crate::awake::PICKS.map(Item::Awake).to_vec(),
-            MenuOf::CallMode => return crate::call_mode::PICKS.map(Item::CallMode).to_vec(),
+            MenuOf::CallMode => {
+                let works = self.full_speed.listed.iter().map(|id| Item::FullSpeed(*id));
+                return crate::call_mode::PICKS.into_iter().map(Item::CallMode).chain(works).collect();
+            }
             MenuOf::CityLayers(_) => return self.city_layers.picks().map(Item::CityLayer).collect(),
             MenuOf::Notices => return self.notice_log.listed().map(Item::Notice).collect(),
             MenuOf::DesktopApps => return (0..self.desktop.listed.len() as u16).map(Item::DesktopApp).collect(),
@@ -846,6 +854,8 @@ impl Model {
             }
             Item::Awake(pick) => self.awake.label(pick, self.now, self.agents().working, self.awake_due()),
             Item::CallMode(pick) => self.call_mode.label(pick),
+            // By name where it stands beside others.
+            Item::FullSpeed(id) => self.pace_label(id, menu.row == MenuOf::CallMode),
             Item::CityLayer(pick) => self.city_layers.label(pick),
             Item::Notice(n) => self.notice_log.get(n).map(|past| past.line(&self.zone)).unwrap_or_default(),
             // Its name and level: `Slack · See`.
@@ -1012,6 +1022,13 @@ impl Model {
         if row == MenuOf::Notices {
             self.notice_log.list();
         }
+        self.full_speed.listed = match &row {
+            MenuOf::CallMode => self.paced().into_iter().map(|(id, _)| id).collect(),
+            MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id) => {
+                self.task_pace(*id).map(|(work, _)| work).into_iter().collect()
+            }
+            _ => Vec::new(),
+        };
         let listed = self.menu_there(&row);
         let selected = match row {
             // On the breadcrumb itself, a click's too: the list says where you are.
@@ -1175,6 +1192,7 @@ impl Model {
                 return Some(Action::CopyPath { path: self.notice_log.get(*n)?.notice.text.clone() });
             }
             (MenuOf::Awake, Item::Awake(pick)) => return Some(self.awake.action(*pick, at)),
+            (_, Item::FullSpeed(work)) => return Some(Action::WorkPush { work: *work }),
             (MenuOf::CallMode, Item::CallMode(mode)) => return Some(Action::CallMode { mode: *mode }),
             (MenuOf::CityLayers(_), Item::CityLayer(pick)) => {
                 return Some(Action::CityLayers { layers: self.city_layers.picked(*pick) });
@@ -1470,6 +1488,7 @@ impl Model {
             action @ (Action::Awake { .. }
             | Action::AwakeUnlocked { .. }
             | Action::CallMode { .. }
+            | Action::WorkPush { .. }
             | Action::CityLayers { .. }) => self.act(action, effects),
             Action::RowMenu { row, dots, keys } => self.row_menu_open(row, dots, keys),
             // The menu is the user's alone (`Model::refusal`).

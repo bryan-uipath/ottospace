@@ -105,8 +105,7 @@ impl Model {
 
     /// The quick note's project, as its picker shows it: the line's `#project`, else its own.
     pub fn quick_project(&self) -> Option<String> {
-        let quick = self.quick.as_ref().filter(|_| self.compose.is_some())?;
-        self.compose_line().and_then(|line| self.draft(line).project).or_else(|| quick.project.clone())
+        self.box_read().quick_project()
     }
 
     /// × on a pill: it is left out.

@@ -2270,6 +2270,11 @@ const MAKERS: &[Make] = &[
     |g| Action::AwakeUnlocked { on: g.rng.coin() },
     |g| Action::CallMode { mode: g.rng.pick(&crate::call_mode::PICKS) },
     |g| Action::CallHeard { in_call: g.rng.coin() },
+    |g| {
+        let heavy = (0..g.rng.below(5)).map(|n| (n as u32, g.owner())).collect();
+        Action::WorkHeard { heavy, busy: g.rng.coin() }
+    },
+    |g| Action::WorkPush { work: g.rng.below(6) as u32 },
     |g| Action::CurtainDraw { now: g.time(), seed: g.time() },
     |g| Action::CurtainStir { now: g.time() },
     |g| Action::CurtainPoint { now: g.time(), dx: g.delta(), dy: g.delta() },
@@ -11741,6 +11746,7 @@ fn code(sent: &Envelope) -> String {
         ("binding", "Binding"),
         ("notice", "crate::notice::Kind"),
         ("space", "Owner"),
+        ("heavy", "Owner"),
         ("row", "ListRow"),
         ("item", "RailItem"),
         ("dots", "Rect"),

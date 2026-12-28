@@ -1,6 +1,8 @@
 //! Tasks as an inbox: what needs the user first. See `docs/ai/1-initial-brainstorm/tasks-inbox.md`.
 //! Time comes in with the actions; nothing here reads a clock.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::later::{Later, Then};
@@ -171,6 +173,9 @@ pub struct TaskRow {
     pub glyph: Glyph,
     /// The worktree it works in, while its workspace's tasks work in more than one (`app-2`).
     pub worktree: Option<String>,
+    /// Its heavy work runs slower, or at full speed by the user's push (`full_speed`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pace: Option<crate::full_speed::Pace>,
     /// The cards its conversation waits on, a line each under it: the first `PENDING_LINES`;
     /// `more` the rest. Kinds and counts: their words are the agent's, drawn only.
     pub pending: Vec<Pending>,
@@ -1609,8 +1614,9 @@ impl Tasks {
     /// A task that became done since `before` (each task's state then) was finished at `now`;
     /// one that is no longer done is not finished. `now` 0 (no clock yet): not known.
     pub fn finished(&mut self, before: &[(TaskId, State)], now: u64) {
+        let before: HashMap<TaskId, State> = before.iter().copied().collect();
         for task in self.all_mut() {
-            let Some((_, was)) = before.iter().find(|(id, _)| *id == task.id) else { continue };
+            let Some(was) = before.get(&task.id) else { continue };
             match (*was == State::Done, task.state == State::Done) {
                 (false, true) => task.finished_at = Some(now).filter(|now| *now > 0),
                 (true, false) => task.finished_at = None,
