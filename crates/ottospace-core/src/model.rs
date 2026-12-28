@@ -8111,6 +8111,9 @@ pub struct Model {
     /// The Curtain's first-use note was shown once (`curtain_noted` in the settings).
     #[serde(skip)]
     pub curtain_noted: bool,
+    /// The repository whose city the Curtain shows, by its folder (`curtain_pick`). Not in the state: a path.
+    #[serde(skip)]
+    pub(crate) curtain_city: Option<String>,
     /// The Apps section's list. Not in the state: names are the user's (`apps_bar`).
     #[serde(skip)]
     pub applets: crate::applets::Apps,
@@ -8595,6 +8598,7 @@ impl Default for Model {
             limits_seen: None,
             curtain: None,
             curtain_noted: false,
+            curtain_city: None,
             applets: Default::default(),
             skills: crate::skills::Skills::default(),
             history: crate::history::History::default(),

@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use crate::awake::{Hold, Power};
 use crate::ax::Frame;
+use crate::model::city::At;
 use crate::model::{Effect, Model};
 
 pub mod face;
@@ -35,6 +36,9 @@ pub const DRIFT_MS: u64 = 60_000;
 /// How far it moves from the middle, at most: points across and down.
 pub const DRIFT_PT: (f32, f32) = (40., 24.);
 
+/// Which repository's city it shows is looked at again this often.
+pub(crate) const PICK_MS: u64 = 5_000;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Curtain {
     /// When it was drawn.
@@ -60,6 +64,30 @@ pub struct Curtain {
     /// The user's pointer, last moved: its face looks at it (`face::Look`).
     #[serde(skip)]
     pub look: Option<face::Look>,
+    /// It shows a city (`Model::curtain_dir`): no face over it.
+    #[serde(skip)]
+    pub city: bool,
+    /// When its city was last picked.
+    #[serde(skip)]
+    pub picked: u64,
+}
+
+/// The city it shows: whose, and its agents, counted as they are drawn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shown<'a> {
+    /// Its repository's folder.
+    pub dir: &'a str,
+    pub working: usize,
+    pub needs_you: usize,
+}
+
+impl Shown<'_> {
+    /// The agents at work, and those that wait: `2 working`, `1 needs you`; none for a count of 0.
+    pub fn parts(&self) -> (Option<String>, Option<String>) {
+        let needs = if self.needs_you == 1 { "needs" } else { "need" };
+        let said = |n: usize, words: &str| (n > 0).then(|| format!("{n} {words}"));
+        (said(self.working, "working"), said(self.needs_you, &format!("{needs} you")))
+    }
 }
 
 /// One of the Curtain's windows: a display's whole frame, and whether it shows the counts and
@@ -95,7 +123,10 @@ impl Model {
                 peeks_from,
                 closed: None,
                 look: None,
+                city: false,
+                picked: since,
             });
+            self.curtain_pick();
             if note {
                 self.curtain_noted = true;
                 effects.push(Effect::SaveCurtainNoted);
@@ -135,6 +166,7 @@ impl Model {
             if ok {
                 // Down at once; its wink and fade play over the workspace (`face::lift`).
                 self.curtain = None;
+                self.curtain_city = None;
                 effects.push(Effect::CurtainLift { since });
             } else {
                 effects.push(Effect::CurtainFront);
@@ -165,11 +197,58 @@ impl Model {
             curtain.closed = Some(until);
             curtain.peeks_from = until.saturating_add(face::OUT_MS + face::QUIET_MS);
         }
+        if let Some(curtain) = self.curtain.as_mut().filter(|c| now >= c.picked.saturating_add(PICK_MS)) {
+            curtain.picked = now;
+            self.curtain_pick();
+        }
     }
 
-    /// When a `Tick` is due to close the prompt.
+    /// The repository its city is of: the one with the most agents that need the person, else at
+    /// work. The one shown stays while none has more: never a flicker between equals.
+    /// None with no agent in any: the plain Curtain.
+    fn curtain_pick(&mut self) {
+        let count = |dir: &str| {
+            let (working, needs) = self.curtain_agents(dir);
+            (needs, working)
+        };
+        let shown = self.curtain_dir().map(|dir| (count(dir), dir));
+        let all = self.repos.iter().map(|repo| (count(&repo.path), repo.path.as_str()));
+        // The first listed of equals.
+        let best = all.reduce(|a, b| if b.0 > a.0 { b } else { a }).filter(|(n, _)| *n != (0, 0));
+        let picked = shown.filter(|(n, _)| best.is_some_and(|(most, _)| *n == most)).or(best);
+        let picked = picked.map(|(_, dir)| dir.to_string());
+        if let Some(curtain) = &mut self.curtain {
+            curtain.city = picked.is_some();
+        }
+        self.curtain_city = picked;
+    }
+
+    /// The agents of the repository at `dir`, its worktrees' too: at work, and waiting for the person.
+    fn curtain_agents(&self, dir: &str) -> (usize, usize) {
+        let agents = self.city_in(At::Curtain, dir).agents;
+        let needs = agents.iter().filter(|agent| agent.needs).count();
+        (agents.len() - needs, needs)
+    }
+
+    /// The folder of the repository whose city it shows, while it is up and Repos lists it.
+    pub fn curtain_dir(&self) -> Option<&str> {
+        let dir = self.curtain_city.as_deref().filter(|_| self.curtain.is_some_and(|c| c.city))?;
+        self.repos.iter().any(|repo| repo.path == dir).then_some(dir)
+    }
+
+    /// The city it shows, named and counted.
+    pub fn curtain_shown(&self) -> Option<Shown<'_>> {
+        let dir = self.curtain_dir()?;
+        let (working, needs_you) = self.curtain_agents(dir);
+        Some(Shown { dir, working, needs_you })
+    }
+
+    /// When a `Tick` is due: to close the prompt, or to look again whose city it shows.
     pub(crate) fn curtain_ends(&self) -> Option<u64> {
-        self.curtain.and_then(|c| c.prompt_until)
+        let curtain = self.curtain?;
+        // A city whose repository is no longer listed too: its face comes back.
+        let picks = (curtain.city || !self.repos.is_empty()).then(|| curtain.picked.saturating_add(PICK_MS));
+        curtain.prompt_until.into_iter().chain(picks).min()
     }
 
     /// While it is up, a window over each display, in screen order; the counts and prompt on the

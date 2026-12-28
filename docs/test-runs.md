@@ -316,7 +316,8 @@ By one gate (`control::test_refusal`).
 - State field `curtain_drawn`: what the Curtain draws besides the counts and prompt while it is up:
   its first-use `note` (once ever, `curtain_noted` in the settings), the `low_battery` line (on
   battery below 20% its hold is let go) and its words' `drift` from the middle (points; a jump each
-  minute, none under `OTTOSPACE_REDUCE_MOTION`). Null outside a test run and while it is down.
+  minute, none under `OTTOSPACE_REDUCE_MOTION`), and its `city` (the repository's `name`, `working` and
+  `needs_you`; null with none, the face instead). Null outside a test run and while it is down.
 - State field `rail_review`: the change read on the side rail's display, while its code backdrop is over a checkout: `page` (`city`,
   `map`: the city small over the files, `files`: hidden), `tree`, `lines` (rows of the files), `read` (how many files), `open` (the
   diff's file), `diff` (its read, as a viewer's), `keys` (whether it has the keyboard; its view is the highest id in `viewers`), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
@@ -428,7 +429,7 @@ By one gate (`control::test_refusal`).
   the focused viewer (`reply`, `collapse`, `close`, `write_up`; `agent`, `note` while it is typed in), and each
   folded one's chip by its id (`chips`); never its words. Null outside a test run.
 - State field `city`: the code city of the first empty place on show that draws one:
-  `on` (`"tab"`, `{"pane": id}` or `"rail"`, the side rail's code backdrop), `pictures` (kept, one per folder, lit files and
+  `on` (`"tab"`, `{"pane": id}`, `"rail"`, the side rail's code backdrop, or `"curtain"`), `pictures` (kept, one per folder, lit files and
   size), `small` (the places too small for a city, drawing their lattice), `places`, `groups`,
   `picture` (its size in pixels), `bounds` and `scale` (where it was painted), `lit` (each lit
   building's rect), `lit_tops` (the middle of each one's top), `labels`, `failed` (why there is

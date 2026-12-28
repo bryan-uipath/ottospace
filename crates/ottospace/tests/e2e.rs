@@ -14680,7 +14680,7 @@ fn the_curtain_takes_every_key_and_only_the_systems_yes_lifts_it() {
     });
     // The first one says once that it is not a lock; its words in the middle at first.
     let drawn = |o: &Otto| o.call(json!({"cmd": "state"}))["curtain_drawn"].clone();
-    assert_eq!(drawn(&otto), json!({"note": true, "low_battery": false, "drift": [0.0, 0.0]}));
+    assert_eq!(drawn(&otto), json!({"note": true, "low_battery": false, "drift": [0.0, 0.0], "city": null}));
     // Another app in front: ottospace brought back (a test run brings nothing forward).
     otto.call(json!({"cmd": "app_activated"}));
     assert_eq!(fronts(&otto), 1);
@@ -14731,6 +14731,87 @@ fn the_curtain_takes_every_key_and_only_the_systems_yes_lifts_it() {
     // Drawn again: no note.
     otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
     assert_eq!(drawn(&otto)["note"], false, "{}", drawn(&otto));
+}
+
+/// With an agent in a listed repository the Curtain shows that repository's city, named by its remote, in
+/// place of the face; a key dims it with the prompt; lifted, it is gone. Its agent ended: the plain Curtain.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_curtain_shows_the_city_of_a_repository_with_an_agent() {
+    let root = support::temp(&format!("ottospace-e2e-curtain-city-{}", std::process::id()));
+    let app = root.join("repos/app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    git(&app, &["init", "-q"]);
+    git(&app, &["remote", "add", "origin", "git@github.com:Made-Up/App.git"]);
+    std::fs::write(app.join("src/main.rs"), "x\n".repeat(300)).unwrap();
+    git(&app, &["add", "-A"]);
+    git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "files"]);
+    let app = app.canonicalize().unwrap();
+    let home = user_folder("curtain-city", &json!({"repos": [app], "restore_layout": false}).to_string());
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null")];
+    let otto = Otto::launch_with("curtain-city", &env);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let shown = |o: &Otto| state(o)["curtain_drawn"]["city"].clone();
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.call(json!({"cmd": "type", "text": "/bin/bash -c 'exec -a claude sleep 120'\r"}));
+    otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
+    // Picked at its draw, or at the next look once the agent is seen.
+    let city = json!({"name": "Made-Up/App", "working": 1, "needs_you": 0});
+    otto.wait_for("its repository's city", |o| (shown(o) == city).then_some(()));
+    let drawn = |o: &Otto| Some(state(o)["city"].clone()).filter(|c| c["on"] == "curtain" && !c["picture"].is_null());
+    let picture = otto.wait_for("its picture", drawn);
+    assert_eq!(picture["agents"].as_array().map(Vec::len), Some(1), "{}", picture["agents"]);
+    assert_eq!(picture["names"], json!([]), "no folder or file is named");
+    // No peek, and the user's pointer brings no eyes.
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": 300, "y": 200, "as": "user"}));
+    std::thread::sleep(Duration::from_millis(400));
+    let face = state(&otto)["curtain_face"].clone();
+    assert_eq!((&face["phase"], &face["alpha"]), (&json!("hidden"), &json!(0.0)), "{face}");
+    let keyed = otto.user_key("z");
+    assert!(keyed["state"]["curtain"]["prompt_until"].is_u64(), "a key still asks");
+    let lifted = otto.call(json!({"cmd": "auth_answer", "ok": true}));
+    assert!(lifted["state"]["curtain"].is_null() && lifted["curtain_drawn"].is_null());
+    otto.wait_for("its city gone", |o| (state(o)["city"]["on"] != "curtain").then_some(()));
+    // Its agent stopped: no city the next time.
+    otto.user_key("ctrl-c");
+    otto.wait_for("no agent", |o| {
+        o.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
+        let none = shown(o).is_null();
+        o.user_key("z");
+        o.call(json!({"cmd": "auth_answer", "ok": true}));
+        none.then_some(())
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// An agent's question, written beside it on its city, is nowhere on the Curtain's.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_curtains_city_keeps_an_agents_question_to_itself() {
+    let question = json!([{"question": "Delete the made-up table?", "header": "Table", "multiSelect": false,
+        "options": [{"label": "Yes", "description": "y"}, {"label": "No", "description": "n"}]}]);
+    let (root, _, env) = native_setup("curtain-asks", &ask_fixtures(question), &[("GIT_CONFIG_GLOBAL", "/dev/null")]);
+    let app = root.join("repos/app");
+    git(&app, &["init", "-q"]);
+    std::fs::write(app.join("a.rs"), "x\n".repeat(300)).unwrap();
+    let otto = launch_env("curtain-asks", &env);
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
+    let agent = |o: &Otto, on: &str| {
+        let city = o.call(json!({"cmd": "state"}))["city"].clone();
+        let agent = city["agents"][0].clone();
+        ((city["on"] == "curtain") == (on == "curtain") && agent["needs"] == json!(true)).then_some(agent)
+    };
+    otto.wait_for("its question on its own city", |o| agent(o, "own").filter(|a| a["caption"].is_array()));
+    otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
+    let shown = otto.wait_for("the Curtain's city", |o| agent(o, "curtain"));
+    assert!(shown["caption"].is_null(), "{shown}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// The Curtain's face: hidden as it fades in, a first peek soon after, then nothing drawn at
