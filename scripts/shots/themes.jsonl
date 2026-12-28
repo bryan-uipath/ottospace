@@ -1,6 +1,6 @@
-# The same workspace in ours, Dracula and Dark Modern, switched live by the `theme` setting (`themes`
-# flag): a conversation, code, a terminal, the task list. Its fixtures are chat-page's.
-{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"themes"}}
+# The same workspace in ours, Dracula and Dark Modern, switched live by the `theme`
+# setting: a conversation, code, a terminal, the task list. Its fixtures are chat-page's.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
 {"cmd":"task_new","line":"record the task fill >app"}
 {"cmd":"task_new","line":"tidy the notes"}
 {"cmd":"section","section":"tasks"}

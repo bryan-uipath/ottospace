@@ -4905,6 +4905,8 @@ case "$in" in
   *'<words>tell it to hurry</words>'*) t=$(printf '%s\n' "$in" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1); echo "{\"do\":\"message\",\"task\":$t,\"text\":\"Hurry up.\"}" ;;
   *'<words>the city could have weather</words>'*) echo '{"do":"idea","text":"weather"}' ;;
   *'<words>what is next?</words>'*) echo '{"do":"reply","task":null,"text":"The login waits on you."}' ;;
+  *'<words>hide the dock</words>'*'hide_dock = '*) echo '{"do":"setting","key":"hide_dock","value":true}' ;;
+  *'<words>another terminal here</words>'*'split_right: '*) echo '{"do":"command","id":"split_right"}' ;;
   *) echo 'I would file that.' ;;
 esac
 "#;
@@ -4968,6 +4970,21 @@ esac
     ask(&otto, json!({"cmd": "ask_bar", "text": "something else"}));
     said(&otto, "no decision", "the router's answer is not a decision");
     assert_eq!(tasks(&otto).len(), 1);
+
+    // ottospace itself: a setting waits for ↵, then is in the file; a command that shows runs at once.
+    let hides = || {
+        let text = std::fs::read_to_string(&settings).unwrap();
+        serde_json::from_str::<Value>(&text).unwrap()["hide_dock"].clone()
+    };
+    ask(&otto, json!({"cmd": "ask_bar", "text": "hide the dock"}));
+    let proposed = otto.wait_for("the setting", |o| Some(state_ask(o)).filter(|ask| !ask["proposal"].is_null()));
+    assert_eq!((&proposed["proposal"]["do"], hides()), (&json!("setting"), Value::Null));
+    let confirmed = ask(&otto, json!({"cmd": "ask_bar", "confirm": true}));
+    assert_eq!((&confirmed["said"], hides()), (&json!("hide_dock is on from the next start"), json!(true)));
+    let panes = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["panes"].as_array().map_or(0, Vec::len);
+    let before = panes(&otto);
+    ask(&otto, json!({"cmd": "ask_bar", "text": "another terminal here"}));
+    otto.wait_for("a terminal beside", |o| (panes(o) == before + 1).then_some(()));
 }
 
 /// Ask shares the kept router (`OTTOSPACE_SAY_WARM`), started as Ask opens; its
@@ -16086,7 +16103,7 @@ fn a_native_conversation_streams_asks_and_switches_to_the_terminal_and_back() {
     assert_eq!(otto.call(json!({"cmd": "key", "keys": "a"}))["notice"], "only the user starts or stops a task's agent");
     otto.click(at(otto.control("talk:chat-allow"), 0.5, 0.5), 1);
     otto.user_key("enter");
-    assert!(!stdin().contains("behavior"), "{}", stdin());
+    assert!(!stdin().contains(r#""behavior":"#), "{}", stdin());
     assert_eq!(chat(&otto)["transcript"]["cards"].as_array().map(Vec::len), Some(1));
     // `d`: denied, this one call; the turn ends.
     otto.card_drawn();
@@ -19745,7 +19762,7 @@ fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
     otto.card_drawn();
     otto.click(at(otto.control("talk:chat-allow"), 0.5, 0.5), 1);
     otto.user_key("enter");
-    assert!(!stdin().contains("behavior"), "{}", stdin());
+    assert!(!stdin().contains(r#""behavior":"#), "{}", stdin());
 
     // m: the Deny's words in the card; Esc closes them, the composer's draft untouched.
     otto.user_click(at(otto.control("talk:chat-deny-note"), 0.5, 0.5));
@@ -20325,7 +20342,7 @@ fn a_conversation_says_chromium_did_not_start_and_offers_relaunch() {
     otto.user_key("g o enter a d");
     std::thread::sleep(Duration::from_millis(300));
     let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
-    assert!(!stdin.contains("behavior") && !stdin.contains("\"go"), "{stdin}");
+    assert!(!stdin.contains(r#""behavior":"#) && !stdin.contains("\"go"), "{stdin}");
     assert_eq!(state(&otto)["drawer"]["native"]["chats"]["1"]["draft_chars"], 0, "nothing typed unseen");
     otto.click(at(relaunch, 0.5, 0.5), 1);
     assert!(state(&otto)["state"]["confirm"].is_null(), "a client's click asks for no quit");
@@ -20490,7 +20507,7 @@ fn esc_on_an_unseen_question_stops_the_turn() {
     });
     otto.user_key("1 enter escape");
     otto.wait_for("the interrupt", |_| stdin().contains(r#""subtype":"interrupt""#).then_some(()));
-    assert!(!stdin().contains("behavior"), "answered unseen: {}", stdin());
+    assert!(!stdin().contains(r#""behavior":"#), "answered unseen: {}", stdin());
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -21305,7 +21322,7 @@ fn a_card_under_the_cover_takes_no_key_and_a_silent_page_reloads_in_chromium() {
     // A machine so slow that it counted as stopped by then drew the card.
     if talk_stop(&otto).is_none() {
         assert!(otto.control_opt("talk:chat-allow").is_none(), "no card under the cover");
-        assert!(!stdin().contains("behavior"), "allowed unseen: {}", stdin());
+        assert!(!stdin().contains(r#""behavior":"#), "allowed unseen: {}", stdin());
         otto.wait_for("it says it is loading", |o| (state(o)["drawer"]["page"]["loading"] == true).then_some(()));
     }
     let stop = otto.wait_for("the page counted as stopped", talk_stop);
@@ -21314,7 +21331,7 @@ fn a_card_under_the_cover_takes_no_key_and_a_silent_page_reloads_in_chromium() {
     otto.wait_for("Reload again", |o| o.control_opt("page-reload:talk"));
     assert!(otto.control_opt("talk:chat-allow").is_none());
     otto.user_key("a");
-    assert!(!stdin().contains("behavior"), "allowed unseen: {}", stdin());
+    assert!(!stdin().contains(r#""behavior":"#), "allowed unseen: {}", stdin());
     std::fs::remove_file(&hold).unwrap();
     otto.user_click(at(otto.control("page-reload:talk"), 0.5, 0.5));
     otto.wait_for("the page's card again", page_card);
@@ -21777,7 +21794,7 @@ fn a_calls_cards_each_take_their_own_answer_in_chromium() {
     otto.user_key("y e t enter");
     otto.wait_for("bob denied", |_| stdin("bob").contains(r#""behavior":"deny""#).then_some(()));
     assert!(stdin("bob").contains("not yet"), "{}", stdin("bob"));
-    assert!(!stdin("alice").contains("behavior"), "alice took bob's answer: {}", stdin("alice"));
+    assert!(!stdin("alice").contains(r#""behavior":"#), "alice took bob's answer: {}", stdin("alice"));
     let second = otto.wait_for("alice's card", |o| page_card_of(o).filter(|card| card.0 == 3));
     assert_eq!(second.1, first.1, "the same ticket: nothing tested else");
     otto.user_click(at(otto.control("talk:chat-allow"), 0.5, 0.5));
@@ -21818,7 +21835,7 @@ fn a_members_card_takes_no_key_once_its_page_crashed_until_it_draws_it_again() {
     // Its foot: Reload is in the middle.
     otto.user_click(at(otto.control("talk"), 0.5, 0.97));
     otto.user_key("a");
-    assert!(otto.control_opt("talk:chat-allow").is_none() && !stdin().contains("behavior"), "{}", stdin());
+    assert!(otto.control_opt("talk:chat-allow").is_none() && !stdin().contains(r#""behavior":"#), "{}", stdin());
     std::fs::write(&hold, "").unwrap();
     otto.user_click(at(reload, 0.5, 0.5));
     otto.wait_for("its cover", |o| talk_stop(o).is_none().then_some(()));
@@ -21826,7 +21843,7 @@ fn a_members_card_takes_no_key_once_its_page_crashed_until_it_draws_it_again() {
     otto.user_key("a");
     // A machine so slow that the page counted as stopped by then drew the card.
     if talk_stop(&otto).is_none() {
-        assert!(!stdin().contains("behavior"), "allowed on a card the page had not drawn: {}", stdin());
+        assert!(!stdin().contains(r#""behavior":"#), "allowed on a card the page had not drawn: {}", stdin());
     }
     std::fs::remove_file(&hold).unwrap();
     if let Some(reload) = otto.control_opt("page-reload:talk") {
@@ -21865,12 +21882,12 @@ fn a_click_on_an_ended_runs_card_answers_nothing_in_chromium() {
         (t["live"] == true && t["cards"].as_array()?.len() == 1).then_some(())
     });
     otto.user_key("a");
-    assert!(!stdin().contains("behavior"), "a key answered a card not drawn: {}", stdin());
+    assert!(!stdin().contains(r#""behavior":"#), "a key answered a card not drawn: {}", stdin());
     signal_renderers(&otto, "-CONT");
     let again = otto.wait_for("the new card drawn", page_card_of);
     assert_eq!(again.1, first.1, "the same ticket: nothing tested else");
     std::thread::sleep(Duration::from_millis(500));
-    assert!(!stdin().contains("behavior"), "the old card's click answered the new one: {}", stdin());
+    assert!(!stdin().contains(r#""behavior":"#), "the old card's click answered the new one: {}", stdin());
     otto.user_click(at(otto.control("talk:chat-allow"), 0.5, 0.5));
     otto.wait_for("allowed", |_| stdin().contains(r#""behavior":"allow""#).then_some(()));
     drop(otto);
@@ -25080,7 +25097,7 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
             == (&json!("map"), &json!("src/a.rs"), &json!("diff"), &json!(true))
     });
     assert!(city["on"] == "rail" && panes(&otto) == before, "the map is drawn, no pane is taken");
-    // The click gave it the keyboard: vim's keys move its caret, V picks lines and c comments on them.
+    // The click gave it the keyboard: vim's keys move its caret, V picks lines and gm comments on them.
     let diff = |s: &Value| {
         let views = s["state"]["viewers"].as_object().unwrap().clone();
         views.into_iter().max_by_key(|(id, _)| id.parse::<u64>().unwrap()).unwrap().1
@@ -25090,7 +25107,7 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     let reply = otto.user_key("g g 2 j shift-v 3 j");
     let picked = diff(&reply)["select"].clone();
     assert_eq!(picked[1].as_u64().unwrap() - picked[0].as_u64().unwrap(), 3, "{picked}");
-    assert_eq!(otto.user_key("c")["state"]["mark_input"]["type"], "comment");
+    assert_eq!(otto.user_key("g m")["state"]["mark_input"]["type"], "comment");
     let reply = otto.user_key("o k enter");
     assert_eq!(reply["state"]["diff_comments"][0]["rows"], picked, "{}", reply["state"]["diff_comments"]);
     assert_eq!(panes(&otto), before, "the keys went to no pane");
@@ -27011,7 +27028,7 @@ fn agent_mode_brings_a_kept_level_back_to_its_app() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The status bar shows the shown conversation's usage limits (`usage_limits` flag), read from its
+/// The status bar shows the shown conversation's usage limits, read from its
 /// agent with no turn: side by side, figures alone in a narrow window, none with it closed.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -27021,7 +27038,7 @@ fn the_status_bar_shows_the_shown_conversations_usage_limits() {
         "rate_limits": {"five_hour": {"utilization": 38, "resets_at": "2099-01-01T00:00:00+00:00"}, "seven_day": {"utilization": 71}}}}});
     let load = r#"{"cpu":23,"gpu":8,"memory":61,"disk":[412000000000,994000000000]}"#;
     let turn = recorded("real-2.1.325-no-reply.jsonl");
-    let extra = [("OTTOSPACE_FEATURES", "usage_limits"), ("OTTOSPACE_SYSTEM_USAGE", load)];
+    let extra = [("OTTOSPACE_SYSTEM_USAGE", load)];
     let (root, record, env) =
         native_setup("usage-limits", &[("turn1.jsonl", turn), ("usage.jsonl", usage.to_string())], &extra);
     let otto = launch_env("usage-limits", &env);
@@ -27670,7 +27687,7 @@ fn ctrl_g_edits_the_draft_in_the_editor_and_sends_nothing() {
     otto.user_key("a d");
     assert_eq!(client("d")["ok"], false);
     std::thread::sleep(Duration::from_millis(300));
-    assert!(!stdin().contains("behavior"), "{}", stdin());
+    assert!(!stdin().contains(r#""behavior":"#), "{}", stdin());
     // Back, clicked: as ⌃G.
     otto.user_click(at(otto.control("talk:editor-done"), 0.5, 0.5));
     let back = otto.wait_for("the editor closed", |o| Some(state(o)).filter(|s| s["editor"].is_null()));
@@ -38588,7 +38605,7 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
     put("made-up-wheel/app.json", r#"{"name": "Made-up wheel"}"#);
     put("made-up-wheel/index.html", &page.replace("PORT", &port.to_string()));
     put("made-up-torn/app.json", "{");
-    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "apps,themes")];
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "apps")];
     let otto = Otto::launch_with("apps", &env);
     otto.call(json!({"cmd": "section", "section": "apps"}));
     // The rows where they stay: the section done sliding in.
@@ -39665,11 +39682,7 @@ struct Rig {
 
 impl Rig {
     fn new(name: &str, fixtures: &[(&str, Vec<String>)]) -> Self {
-        Self::with(name, fixtures, json!({"workers": true}))
-    }
-
-    fn with(name: &str, fixtures: &[(&str, Vec<String>)], features: Value) -> Self {
-        Self::with_env(name, fixtures, features, "terminal", &[])
+        Self::with_env(name, fixtures, json!({"workers": true}), "terminal", &[])
     }
 
     /// `view`: how this Mac's own conversations show; `env`: more of the app's.
@@ -39899,7 +39912,7 @@ fn a_workers_conversation_shows_its_usage_limits_by_its_machines_name() {
         "rate_limits_available": true, "rate_limits": {"five_hour": {"utilization": 43}, "seven_day": {"utilization": 5}}}}});
     let turn = vec![rig_init(), rig_text("Hello from atlas."), rig_result()];
     let fixtures = [("turn1.jsonl", turn), ("usage.jsonl", vec![usage.to_string()])];
-    let rig = Rig::with("machines-limits", &fixtures, json!({"workers": true, "usage_limits": true}));
+    let rig = Rig::new("machines-limits", &fixtures);
     let task = rig.file("s a y space h i space % a t l a s space > a p p");
     assert!(task["machine"].is_u64(), "{task}");
     let limits = rig.otto().wait_for("its limits", |o| {
@@ -40228,7 +40241,7 @@ fn a_workers_shell_command_is_approved_on_a_card_here() {
         card.is_object().then_some(card)
     });
     assert_eq!((&card["tool"], &card["cut"]), (&json!("Bash"), &json!(false)), "{card}");
-    assert!(!rig.stdin().contains("behavior"), "nothing answered unseen: {}", rig.stdin());
+    assert!(!rig.stdin().contains(r#""behavior":"#), "nothing answered unseen: {}", rig.stdin());
     otto.card_drawn();
     otto.user_click(at(otto.control("talk:chat-allow"), 0.5, 0.5));
     let chat = otto.wait_for("the allowed turn to end", |_| {
@@ -41452,7 +41465,7 @@ fn a_routines_row_folds_its_last_five_runs_and_its_menu_opens_or_deletes_its_fil
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn color_theme_shows_each_theme_and_enter_keeps_one() {
-    let home = user_folder("theme-list", r#"{"features": {"themes": true}, "theme": "Dark Modern"}"#);
+    let home = user_folder("theme-list", r#"{"theme": "Dark Modern"}"#);
     let otto = Otto::launch_with("theme-list", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     let open = || {
         otto.user_key("cmd-shift-p");
@@ -41477,7 +41490,7 @@ fn color_theme_shows_each_theme_and_enter_keeps_one() {
     let used = json!({"name": "Dracula", "background": "282a36"});
     otto.wait_for("Dracula in use", |o| (o.call(json!({"cmd": "state"}))["theme"] == used).then_some(()));
     let written: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
-    assert_eq!(written, json!({"features": {"themes": true}, "theme": "Dracula"}));
+    assert_eq!(written, json!({"theme": "Dracula"}));
 }
 
 /// In a light terminal a dark program's near-white text is darkened, and our text on its black fill
@@ -41485,7 +41498,7 @@ fn color_theme_shows_each_theme_and_enter_keeps_one() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_light_terminal_makes_a_dark_programs_text_readable() {
-    let home = user_folder("theme-terminal", r#"{"features": {"themes": true}, "theme": "ottospace light"}"#);
+    let home = user_folder("theme-terminal", r#"{"theme": "ottospace light"}"#);
     let otto = Otto::launch_with("theme-terminal", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     otto.call(json!({"cmd": "split"}));
     let print = r"clear; printf '\033[38;2;245;245;245mpale\033[0m \033[48;2;0;0;0mfill\033[0m \033[38;2;245;245;245m█\033[0m\n'; echo done";
@@ -41501,7 +41514,7 @@ fn a_light_terminal_makes_a_dark_programs_text_readable() {
     assert!(pale < 0x808080, "dark on white: {pale:06x}");
     assert!(fill > 0x6f6f6f, "light on black: {fill:06x}");
     assert_eq!(ink("█"), 0xf5f5f5);
-    std::fs::write(home.join("settings.json"), r#"{"features": {"themes": true}}"#).unwrap();
+    std::fs::write(home.join("settings.json"), "{}").unwrap();
     otto.wait_for("as printed", |_| (ink("pale") == 0xf5f5f5).then_some(()));
 }
 
@@ -41510,7 +41523,7 @@ fn a_light_terminal_makes_a_dark_programs_text_readable() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn color_theme_lists_the_themes_of_installed_extensions() {
-    let home = user_folder("theme-installed", r#"{"features": {"themes": true}}"#);
+    let home = user_folder("theme-installed", "{}");
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/vscode-extensions");
     let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_THEMES_DIRS", folder)];
     let otto = Otto::launch_with("theme-installed", &env);
@@ -41541,12 +41554,12 @@ fn color_theme_lists_the_themes_of_installed_extensions() {
     assert_eq!(written["theme"], "made-up.harbor/Harbor");
 }
 
-/// `theme` (`themes` flag), read as the settings are saved: a bundled one, a file with what it includes, and
+/// `theme`, read as the settings are saved: a bundled one, a file with what it includes, and
 /// one that cannot be used, said, the last kept.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_theme_follows_the_settings_as_they_are_saved() {
-    let home = user_folder("themes", r#"{"features": {"themes": true}, "theme": "Dark Modern"}"#);
+    let home = user_folder("themes", r#"{"theme": "Dark Modern"}"#);
     let otto = Otto::launch_with("themes", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     let state = otto.call(json!({"cmd": "state"}));
     assert_eq!(state["theme"], json!({"name": "Dark Modern", "background": "1f1f1f"}), "at start");
@@ -41556,7 +41569,7 @@ fn the_theme_follows_the_settings_as_they_are_saved() {
         .unwrap();
     std::fs::write(home.join("grey.json"), r##"{"colors": {"editor.background": "#707070"}}"##).unwrap();
     let save = |theme: Value| {
-        let settings = json!({"features": {"themes": true}, "theme": theme});
+        let settings = json!({"theme": theme});
         std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
     };
     for (theme, name, ground) in [
@@ -41592,7 +41605,7 @@ fn the_theme_follows_the_settings_as_they_are_saved() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn two_themes_follow_macos_light_and_dark() {
-    let settings = r#"{"features": {"themes": true}, "theme": {"dark": "Dracula", "light": "GitHub Light"}}"#;
+    let settings = r#"{"theme": {"dark": "Dracula", "light": "GitHub Light"}}"#;
     let home = user_folder("theme-system", settings);
     let look = home.join("look");
     std::fs::write(&look, "light").unwrap();

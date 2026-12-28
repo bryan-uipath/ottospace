@@ -243,6 +243,17 @@ come first.
    whole answer, so the card shows no partial "leaning" step: there is nothing to show in between.
    Each ask's time and router go to the event log (`ask_routed`), and what each ⌘⌘ did (`say_pressed`), never its words.
 
+   **ottospace itself** (`model/ask_here.rs`). The router is told the settings Ask may change, each with its
+   value now, the commands it may run and the apps with a window; it answers `setting`, `command` or
+   `windows`. A setting is `setting_ask`'s list and a few more (`MORE`), never one that grants, names a
+   program or folder, or is private: always a proposal, written on ↵. Windows go the way of the same words
+   typed (`desktop_act`), at once: Undo takes them back; an app the words do not name waits. A command of
+   `QUICK` runs at once, one of `ASKED` (it closes, stops or covers) on ↵, any other never. A toggle that
+   stands as asked is said, not toggled. A device's `say` gets none of these. In the background too, what
+   waits for ↵ waits in its task. A yes changes the file as it is then, and the card says it saved once the
+   file is read back; one that closes acts only on the pane that had the focus as it was asked, and never
+   ends an agent in a terminal.
+
    **In the background, it goes on in a task.** Esc, ⌥Esc or × while it asks cancels it:
    a late answer lands nowhere. Its Finish in background (`Action::AskBarLater`), or ⌘⌘ to say something
    else, never drops the ask: `Model::ask_bar_park` files a task of
