@@ -20,7 +20,7 @@ use ottospace_core::model::shelve::ARCHIVES;
 use ottospace_core::note_front::{self, Front, Near, To};
 use ottospace_core::projects::{self, Add, FOLDERS, File, Group, MAX_ENTRIES, MAX_NOTE_BYTES, MAX_PROJECTS, Project};
 use ottospace_core::row_menu::MenuOf;
-use ottospace_core::tasks::{Group as State, TaskId};
+use ottospace_core::tasks::{Caller, Group as State, TaskId};
 use ottospace_core::todo::{self, Todo};
 use ottospace_core::{Action, Axis, Origin, Section, theme};
 
@@ -262,13 +262,58 @@ impl Workspace {
             self.broke(format!("Not in your to-do note: {why}"));
         }
         if unsaved || written.is_err() {
-            if let todo::Change::Add { words } = change {
+            // Typed, its field is still open; a suggestion's was never typed.
+            if let todo::Change::Add { words } = change
+                && matches!(self.model.mark_input, Some(MarkInput::Todo { .. }))
+            {
                 let edit = ottospace_core::edit::Edit::Insert(words.clone());
                 self.dispatch(Action::FieldEdit { edit }, self.input, window, cx);
             }
         }
         // What the note says now, written or not.
         self.projects.last = None;
+    }
+
+    /// `todos`: the open items as the note has them now, or one suggested, for the user to add.
+    pub(crate) fn serve_todos(
+        &mut self,
+        suggest: Option<String>,
+        why: String,
+        pass: Option<&crate::pass::Pass>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> String {
+        if !config::agents_todos() {
+            return crate::control::error(
+                "the user has not let agents read their to-dos (`agents_todos` in settings.json)",
+            );
+        }
+        let Some(words) = suggest else {
+            return match todos_today() {
+                Ok((_, all)) => {
+                    let open = all.iter().filter(|todo| !todo.done);
+                    let told = open.map(|todo| serde_json::json!({ "text": todo.words, "under": todo.head }));
+                    let told: Vec<serde_json::Value> = told.collect();
+                    serde_json::json!({ "ok": true, "untrusted": true, "todos": told }).to_string()
+                }
+                Err(why) => crate::control::error(&why),
+            };
+        };
+        let Caller::Task(task) = self.caller(pass) else {
+            return crate::control::error(
+                "suggest needs a live task pass: the user answers it in that task's conversation",
+            );
+        };
+        let now = now_ms();
+        let refused = self.model.todo_refusal(task, &words, now);
+        // Refused too: it counts in the hour's.
+        self.dispatch(Action::TodoSuggest { task, words, why, now }, Origin::Socket, window, cx);
+        match (refused, self.model.todo_ask(task)) {
+            (None, Some(ask)) => {
+                serde_json::json!({ "ok": true, "status": "pending", "revision": ask.revision }).to_string()
+            }
+            (why, _) => crate::control::error(&why.unwrap_or_else(|| "not suggested".into())),
+        }
     }
 
     /// A to-do said to Ask: `change` made in `note`, or in today's to-do note, and the core told.
@@ -280,7 +325,7 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let written = note.map_or_else(todo_today, |note| Ok(note.to_string())).and_then(|note| {
+        let written = note.map_or_else(|| Ok(todos_today()?.0), |note| Ok(note.to_string())).and_then(|note| {
             self.model.note_unsaved(&note).map_or(Ok(()), |why| Err(why.to_string()))?;
             todo_written(&note, change).map(|()| note)
         });
@@ -1014,10 +1059,10 @@ fn ideas(dir: &Path) -> Option<projects::Ideas> {
     Some((dir.to_str()?.to_string(), ideas))
 }
 
-/// Today's to-do note, by its real path.
-fn todo_today() -> Result<String, String> {
+/// Today's to-do note, by its real path, and its items.
+fn todos_today() -> Result<(String, Vec<Todo>), String> {
     let (dir, _) = config::notes_dir().ok_or("there is no notes folder")?;
-    Ok(todos(&dir, &config::todo_note(crate::local_days(now_ms()))?)?.0)
+    todos(&dir, &config::todo_note(crate::local_days(now_ms()))?)
 }
 
 /// `change` made in the to-do note `note`, its folder made for a first item. `Err`: why not, no path in it.

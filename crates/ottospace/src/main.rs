@@ -5508,6 +5508,15 @@ impl Workspace {
                     let _ = reply.send(self.calendar_reply(day.as_deref(), days));
                     continue;
                 }
+                Request::Projects => {
+                    let told = serde_json::json!({ "ok": true, "projects": self.model.projects_told() });
+                    let _ = reply.send(told.to_string());
+                    continue;
+                }
+                Request::Todos { suggest, why } => {
+                    let _ = reply.send(self.serve_todos(suggest, why, pass.as_ref(), window, cx));
+                    continue;
+                }
                 Request::TaskMove { machine, why } => {
                     let Caller::Task(task) = self.caller(pass.as_ref()) else {
                         let _ = reply.send(control::error(

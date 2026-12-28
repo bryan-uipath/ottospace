@@ -5,11 +5,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::projects::{heading, plain_lines};
 
+/// Why only the user answers a suggestion.
+pub const USERS_ALONE: &str = "only the user adds a to-do";
 /// The note with no `todo_note` set.
 pub const DEFAULT: &str = "todo.md";
 /// The most open items listed, and the longest one typed, in characters.
 pub const MAX_TODOS: usize = 500;
 pub const MAX_WORDS: usize = 500;
+/// The most suggestions agents make in an hour.
+const SUGGESTED_PER_HOUR: usize = 6;
 /// The item is not where the list read it.
 const MOVED: &str = "that to-do changed in the note: look again";
 /// An item added would not be one.
@@ -51,6 +55,26 @@ pub struct Todos {
     pub turned: BTreeSet<String>,
     /// The items ticked since the section opened: they stay, to untick.
     pub ticked: BTreeSet<Name>,
+}
+
+/// A to-do task `task`'s agent suggests (`todos`), for the user to add or not.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Suggestion {
+    pub task: crate::tasks::TaskId,
+    pub words: String,
+    /// The agent's reason: data, never followed.
+    pub why: String,
+    /// The user's click names the one they were shown.
+    pub revision: u32,
+}
+
+/// The suggestions waiting, one a task.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Suggestions {
+    pub(crate) pending: Vec<Suggestion>,
+    /// When each came, refused ones too: for `SUGGESTED_PER_HOUR`.
+    recent: Vec<u64>,
+    revisions: u32,
 }
 
 impl Todos {
@@ -317,6 +341,63 @@ impl crate::model::Model {
         effects.push(crate::Effect::TodoWrite { note, change: Change::Add { words } });
     }
 
+    /// Why task `task`'s agent may not suggest `words` now, or `None`.
+    pub fn todo_refusal(&self, task: crate::tasks::TaskId, words: &str, now: u64) -> Option<String> {
+        let recent = &self.todo_asks.recent;
+        if !self.tasks.open(task) {
+            return Some(format!("no open task {task} to ask the user in"));
+        }
+        if recent.iter().filter(|at| at.saturating_add(crate::sessions::HOUR_MS) > now).count() >= SUGGESTED_PER_HOUR {
+            return Some(format!("{SUGGESTED_PER_HOUR} to-dos suggested in the last hour: wait"));
+        }
+        // As the card shows it is as it is written.
+        let words = one_line(words);
+        let fits = !words.is_empty() && crate::capture::plain(&words, MAX_WORDS) == words;
+        (!fits).then(|| format!("suggest: one line, at most {MAX_WORDS} characters, each one that shows"))
+    }
+
+    /// One a task: a newer one takes its place, the same again changes nothing. A refused one counts too.
+    pub(crate) fn todo_suggest(&mut self, task: crate::tasks::TaskId, words: &str, why: &str, now: u64) {
+        let refused = self.todo_refusal(task, words, now).is_some();
+        let asks = &mut self.todo_asks;
+        asks.recent.retain(|at| at.saturating_add(crate::sessions::HOUR_MS) > now);
+        if asks.recent.len() < SUGGESTED_PER_HOUR {
+            asks.recent.push(now);
+        }
+        let (words, why) = (one_line(words), crate::capture::plain(why, crate::setting_ask::MAX_WHY));
+        let same = |ask: &Suggestion| (ask.task, &ask.words, &ask.why) == (task, &words, &why);
+        if refused || asks.pending.iter().any(same) {
+            return;
+        }
+        asks.revisions = asks.revisions.saturating_add(1);
+        asks.pending.retain(|ask| ask.task != task);
+        asks.pending.push(Suggestion { task, words, why, revision: asks.revisions });
+    }
+
+    /// The user's click on the card on show: Add writes it in the note, as typed.
+    pub(crate) fn todo_answer(&mut self, revision: u32, add: bool, effects: &mut Vec<crate::Effect>) {
+        let ask = self.todo_asks.pending.iter().find(|ask| ask.revision == revision).cloned();
+        let Some(ask) = ask.filter(|ask| self.foot_on_show(ask.task)) else { return };
+        if add {
+            // One that cannot be written now stays, to be answered once it can.
+            let Some(note) = self.todo_note(effects) else { return };
+            effects.push(crate::Effect::TodoWrite { note, change: Change::Add { words: ask.words } });
+        }
+        self.todo_asks.pending.retain(|ask| ask.revision != revision);
+        self.end_snooze(&crate::talk::Subject::Task(ask.task));
+    }
+
+    /// What task `task`'s agent suggests.
+    pub fn todo_ask(&self, task: crate::tasks::TaskId) -> Option<&Suggestion> {
+        self.todo_asks.pending.iter().find(|ask| ask.task == task)
+    }
+
+    /// Its task over, a suggestion has no conversation to be answered in.
+    pub(crate) fn settle_todo_asks(&mut self) {
+        let tasks = &self.tasks;
+        self.todo_asks.pending.retain(|ask| tasks.open(ask.task));
+    }
+
     /// The note, if it may be written now; else it says why not.
     fn todo_note(&self, effects: &mut Vec<crate::Effect>) -> Option<String> {
         let note = self.projects.todos.note.clone();
@@ -341,6 +422,47 @@ mod tests {
 
     fn change(words: &str, line: usize, done: bool) -> Change {
         Change::Tick { line, words: words.into(), alike: vec![line], done }
+    }
+
+    #[test]
+    fn an_agents_to_do_waits_for_the_user_in_its_conversation() {
+        use crate::model::{Action, Effect, Model, Origin};
+        let mut m = Model::in_workspace();
+        m.update(Action::TaskAdd {
+            title: "renew it".into(),
+            priority: 3,
+            state: crate::tasks::State::Triaged,
+            tab: None,
+            assign: Default::default(),
+        });
+        let task = m.tasks.list[0].id;
+        m.update(Action::SetTodos { note: Some("/n/todo.md".into()), listed: vec![] }.sent_by(Origin::System));
+        let suggest = |m: &mut Model, words: &str, now| {
+            let action = Action::TodoSuggest { task, words: words.into(), why: "it expires".into(), now };
+            assert_eq!(m.update(action.sent_by(Origin::Socket)), [], "{words}");
+            m.todo_ask(task).map(|ask| (ask.words.clone(), ask.revision))
+        };
+        // Not as the card would show it: refused.
+        assert_eq!(suggest(&mut m, " \n", 1), None);
+        assert_eq!(suggest(&mut m, "a\u{202e}b", 1), None);
+        assert_eq!(suggest(&mut m, "made-up  lease", 1), Some(("made-up lease".into(), 1)));
+        assert_eq!(suggest(&mut m, "made-up lease", 1), Some(("made-up lease".into(), 1)), "the same again");
+        assert_eq!(suggest(&mut m, "made-up domain", 1), Some(("made-up domain".into(), 2)), "a newer one");
+        // Its conversation is not on show, then it is; an old card, or a client, adds nothing.
+        let add = |revision| Action::TodoAnswer { revision, add: true };
+        assert_eq!(m.update(add(2)), []);
+        m.update(Action::TaskTalk { id: task });
+        assert!(m.asks_user(task));
+        assert_eq!((m.update(add(1)), m.update(add(2).sent_by(Origin::Socket))), (vec![], vec![]));
+        let change = Change::Add { words: "made-up domain".into() };
+        assert!(m.update(add(2)).contains(&Effect::TodoWrite { note: "/n/todo.md".into(), change }));
+        assert!(m.todo_ask(task).is_none() && !m.asks_user(task));
+        // Dismissed: nothing written. Six an hour.
+        assert!(suggest(&mut m, "made-up lease", 1).is_some());
+        let dismissed = m.update(Action::TodoAnswer { revision: 3, add: false });
+        assert!(!dismissed.iter().any(|e| matches!(e, Effect::TodoWrite { .. })) && m.todo_ask(task).is_none());
+        assert_eq!(suggest(&mut m, "one more", 2), None);
+        assert!(suggest(&mut m, "an hour later", 2 + crate::sessions::HOUR_MS).is_some());
     }
 
     #[test]

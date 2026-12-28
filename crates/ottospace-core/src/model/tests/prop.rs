@@ -3369,6 +3369,14 @@ const MAKERS: &[Make] = &[
         Action::MoveAnswer { revision: waiting.unwrap_or(1), go: g.rng.coin() }
     },
     |g| {
+        let words = g.rng.pick(&["a made-up to-do", "a\nb", "", "a\u{202e}b"]).to_string();
+        Action::TodoSuggest { task: g.task(), words, why: g.text(), now: g.time() }
+    },
+    |g| {
+        let waiting = g.m.todo_asks.pending.first().map(|ask| ask.revision).filter(|_| !g.rng.one_in(4));
+        Action::TodoAnswer { revision: waiting.unwrap_or(1), add: g.rng.coin() }
+    },
+    |g| {
         let text = g.rng.pick(&["the cause is X", "a\nb", "", "a\u{202e}b"]).to_string();
         let from = g.task();
         // A task's agent, or a session: a task's, or one no task has.
@@ -9512,8 +9520,13 @@ impl Run {
                 }
                 // So is the to-do note.
                 Effect::TodoWrite { note, .. } => {
-                    let theirs =
-                        matches!(action, Action::TodoTick { .. } | Action::ListChoose { .. } | Action::MarkSubmit);
+                    let theirs = matches!(
+                        action,
+                        Action::TodoTick { .. }
+                            | Action::ListChoose { .. }
+                            | Action::MarkSubmit
+                            | Action::TodoAnswer { add: true, .. }
+                    );
                     ensure!(user && theirs, "{origin:?}'s {action:?} writes the to-do note");
                     ensure!(m.note_unsaved(note).is_none(), "a to-do note with unsaved words is written");
                 }

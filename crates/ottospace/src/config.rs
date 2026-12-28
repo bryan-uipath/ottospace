@@ -196,6 +196,11 @@ pub fn todo_note(day: i64) -> Result<String, &'static str> {
     ottospace_core::todo::note_on(named.as_deref().unwrap_or(ottospace_core::todo::DEFAULT), day)
 }
 
+/// Agents may read the user's to-dos and suggest one (`agents_todos`).
+pub fn agents_todos() -> bool {
+    live().agents_todos == Some(true)
+}
+
 /// The routines folder: `routines` in the ottospace folder, as an absolute path (a run works there).
 /// None in a test run with no folder of its own: nothing is read. None too in an instance that
 /// does not hold `routines.lock`: one instance on a home runs routines and keeps `routines.json`.

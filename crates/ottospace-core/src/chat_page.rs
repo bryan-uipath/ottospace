@@ -1293,6 +1293,8 @@ pub enum RowAct {
     Keep,
     Move,
     Stay,
+    Add,
+    Skip,
 }
 
 impl Serialize for RowAct {
@@ -1316,12 +1318,14 @@ impl RowAct {
             RowAct::Keep => "keep",
             RowAct::Move => "move",
             RowAct::Stay => "stay",
+            RowAct::Add => "add",
+            RowAct::Skip => "skip",
         }
     }
 
     pub fn named(name: &str) -> Option<RowAct> {
         use RowAct::*;
-        [Send, Copy, Decline, Set, Keep, Move, Stay].into_iter().find(|act| act.name() == name)
+        [Send, Copy, Decline, Set, Keep, Move, Stay, Add, Skip].into_iter().find(|act| act.name() == name)
     }
 
     pub fn label(self) -> &'static str {
@@ -1333,6 +1337,8 @@ impl RowAct {
             RowAct::Keep => "Keep as it is",
             RowAct::Move => "Move",
             RowAct::Stay => "Stay here",
+            RowAct::Add => "Add to-do",
+            RowAct::Skip => "Dismiss",
         }
     }
 
@@ -1347,6 +1353,8 @@ impl RowAct {
             RowAct::Keep => Action::SettingDecline { revision },
             RowAct::Move => Action::MoveAnswer { revision, go: true },
             RowAct::Stay => Action::MoveAnswer { revision, go: false },
+            RowAct::Add => Action::TodoAnswer { revision, add: true },
+            RowAct::Skip => Action::TodoAnswer { revision, add: false },
         }
     }
 }
@@ -1430,6 +1438,22 @@ pub(crate) fn agent_rows(m: &crate::model::Model, subject: &crate::talk::Subject
             act: RowAct::Move,
             ready: fits.is_ok(),
             refuse: RowAct::Stay,
+        },
+    }));
+    rows.extend(m.todo_ask(task).map(|ask| FootRow {
+        who: "Suggests a to-do".into(),
+        colour: task_colour(m, Some(task)),
+        reply: None,
+        text: clean(&ask.words),
+        status: crate::drafts::Status::Pending.said(),
+        asks: RowAsks {
+            of: "todo",
+            id: ask.revision.into(),
+            why: clean(&ask.why),
+            advice: "Add it: a line of your to-do note. Nothing is written until then.".into(),
+            act: RowAct::Add,
+            ready: true,
+            refuse: RowAct::Skip,
         },
     }));
     rows
@@ -4426,8 +4450,17 @@ mod tests {
         }
         let sent = serde_json::to_value(&view.asks[1].asks).unwrap();
         assert_eq!(sent["act"], json!({"name": "set", "label": "Set it"}));
-        for act in [RowAct::Send, RowAct::Copy, RowAct::Decline, RowAct::Set, RowAct::Keep, RowAct::Move, RowAct::Stay]
-        {
+        for act in [
+            RowAct::Send,
+            RowAct::Copy,
+            RowAct::Decline,
+            RowAct::Set,
+            RowAct::Keep,
+            RowAct::Move,
+            RowAct::Stay,
+            RowAct::Add,
+            RowAct::Skip,
+        ] {
             assert_eq!(RowAct::named(act.name()), Some(act));
         }
     }
