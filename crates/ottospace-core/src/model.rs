@@ -1699,7 +1699,7 @@ pub enum Action {
         battery: Option<u8>,
     },
     /// The shown conversation's usage limits are due a read (`Model::limits_wanted`), and the
-    /// window is in front (`usage_limits` flag): the shell's alone.
+    /// window is in front: the shell's alone.
     LimitsAsk {
         now: u64,
     },
@@ -5248,8 +5248,7 @@ impl Action {
             | Action::AppletDiscuss { .. }
             | Action::AppletMade { .. } => Some(Feature::Apps),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
-            Action::CityLayers { .. } => None,
-            Action::LimitsAsk { .. } => Some(Feature::UsageLimits),
+            Action::CityLayers { .. } | Action::LimitsAsk { .. } => None,
             // A command begun ends, the flag on or off.
             Action::HostDone { .. } => None,
             Action::WorkerPaired { .. }

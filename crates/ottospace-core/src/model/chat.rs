@@ -5615,8 +5615,6 @@ pub(in crate::model) mod tests {
         // A new process, perhaps another account.
         m.chat_started(&one, false, &mut Vec::new());
         assert_eq!(figures(&m, 1), ["–", "–"]);
-        m.update(Action::SetFeatures { features: crate::features::Features::default() }.sent_by(Origin::System));
-        assert_eq!((m.limits_shown(1), m.limits_wanted(u64::MAX)), (None, false), "the flag off");
     }
 
     /// A worker's conversation says its machine; it is asked only with its link up, by one new enough.
