@@ -2,35 +2,40 @@
 //! again. MediaRemote answers only Apple's own programs since macOS 15.4, so `/usr/bin/osascript` asks
 //! it: no permission needed. Off, or in a test run with no stand-in (`OTTOSPACE_MEDIA`): nothing is asked.
 
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::Mutex;
+use std::sync::mpsc::{self, RecvTimeoutError, Sender, TryRecvError};
 use std::time::Duration;
 
 /// A mic closed sooner paused nothing: Right ⌥ in a chord (⌥B) opens it for a moment.
 const AFTER: Duration = Duration::from_millis(300);
 
+/// One helper at a time: the next mic's reads the player only once the last has played it again.
+static ONE: Mutex<()> = Mutex::new(());
+
 /// Pauses only what plays, then waits for its stdin's end: the mic's close, or ottospace gone. Plays
 /// it again only while the same app is still the one paused. Commands: 0 play, 1 pause, never the toggle (2).
 const SCRIPT: &str = r#"
-ObjC.import('Foundation');
 function run() {
   if (!$.NSBundle.bundleWithPath('/System/Library/PrivateFrameworks/MediaRemote.framework').load) return;
   ObjC.bindFunction('MRMediaRemoteSendCommand', ['bool', ['int', 'id']]);
   const now = $.NSClassFromString('MRNowPlayingRequest');
-  const playing = () => {
-    const path = now.localNowPlayingPlayerPath;
-    return { app: path.isNil() ? null : ObjC.unwrap(path.client.bundleIdentifier), on: now.localIsPlaying };
-  };
+  const playing = () => ({
+    app: ObjC.unwrap(now.localNowPlayingPlayerPath.client?.bundleIdentifier),
+    on: now.localIsPlaying,
+  });
   const was = playing();
   if (!was.on || !was.app || !$.MRMediaRemoteSendCommand(1, $())) return;
-  let paused = false;
-  for (let tries = 0; tries < 40 && !paused; tries++) {
-    delay(0.05);
-    paused = !playing().on;
-  }
+  // Told, a player may take seconds to stop, or to play.
+  const settles = (on, tries) => {
+    while (playing().on !== on && tries-- > 0) delay(0.05);
+    return playing().on === on;
+  };
+  const paused = settles(false, 200);
   $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
   const is = playing();
-  if (paused && !is.on && is.app === was.app) $.MRMediaRemoteSendCommand(0, $());
+  if (paused && !is.on && is.app === was.app && $.MRMediaRemoteSendCommand(0, $())) settles(true, 60);
 }
 "#;
 
@@ -52,6 +57,12 @@ impl Paused {
             if closed.recv_timeout(wait) != Err(RecvTimeoutError::Timeout) {
                 return;
             }
+            let _one = ONE.lock();
+            if closed.try_recv() == Err(TryRecvError::Disconnected) {
+                return;
+            }
+            // Its own group: the ^C that ends ottospace in a terminal must not end it before it plays again.
+            player.process_group(0);
             let Ok(mut child) = player.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else {
                 return;
             };
@@ -103,6 +114,25 @@ mod tests {
         read_until(log, "paused\n");
         drop(held);
         read_until(log, "paused\nplayed\n");
+    }
+
+    #[test]
+    fn the_next_mic_pauses_only_once_the_last_has_played_again() {
+        let file = Scratch::path(&format!("ottospace-dictate-media-next-{}", std::process::id()));
+        let log = file.as_ref();
+        let slow = || {
+            let mut command = Command::new("/bin/sh");
+            let script = r#"echo paused >> "$0"; cat > /dev/null; sleep 0.3; echo played >> "$0""#;
+            command.args(["-c", script]).arg(log);
+            command
+        };
+        let first = Paused::after(Duration::ZERO, slow());
+        read_until(log, "paused\n");
+        drop(first);
+        let second = Paused::after(Duration::ZERO, slow());
+        read_until(log, "paused\nplayed\npaused\n");
+        drop(second);
+        read_until(log, "paused\nplayed\npaused\nplayed\n");
     }
 
     #[test]

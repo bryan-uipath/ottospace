@@ -183,7 +183,8 @@ impl LiveMic {
         })?;
         let ms = asked.elapsed().as_millis() as u64;
         mic_event(json!({ "step": "open", "rate": mic.rate as u64, "ms": ms }));
-        let paused = Paused::start();
+        // Let go while macOS asked for the mic: nothing to pause for.
+        let paused = if stop.load(Ordering::Relaxed) { None } else { Paused::start() };
         // After the mic: it hears while the model is checked.
         model_in(&stop, ear)?;
         let into = taken.clone();

@@ -37866,21 +37866,19 @@ fn dictated_words_go_into_the_new_task_box_only_when_the_user_lets_go() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn dictating_pauses_what_plays_only_when_the_setting_says_and_plays_it_again() {
-    use std::os::unix::fs::PermissionsExt;
     let root = support::temp(&format!("ottospace-e2e-dictate-media-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
-    let (fixture, player, log) = (root.join("words.jsonl"), root.join("player"), root.join("log"));
+    let (fixture, log) = (root.join("words.jsonl"), root.join("log"));
     std::fs::write(&fixture, DICTATE_FIXTURE).unwrap();
     let script = format!("#!/bin/sh\necho paused >> '{0}'\ncat > /dev/null\necho played >> '{0}'\n", log.display());
-    std::fs::write(&player, script).unwrap();
-    std::fs::set_permissions(&player, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let player = executable(&root, "player", &script);
     let said = || std::fs::read_to_string(&log).unwrap_or_default();
     for (on, name) in [(false, "dictate-media-off"), (true, "dictate-media-on")] {
         let home = user_folder(name, &format!(r#"{{"repos": [], "dictation": {{"pause_media": {on}}}}}"#));
         let env = [
             ("OTTOSPACE_HOME", home.to_str().unwrap()),
             ("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap()),
-            ("OTTOSPACE_MEDIA", player.to_str().unwrap()),
+            ("OTTOSPACE_MEDIA", player.as_str()),
         ];
         let otto = Otto::launch_with(name, &env);
         assert_eq!(otto.user_key("cmd-n")["mode"], "compose");
