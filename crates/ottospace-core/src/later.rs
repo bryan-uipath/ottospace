@@ -1,6 +1,6 @@
 //! Later, with a When (`docs/ai/later.md`): a task off the person's plate says when
 //! it comes back and what happens then. Two kinds so far: a task not started yet, filed to start
-//! by itself at a time (`Then::Start`), and a snoozed one, back in view at its time (`Then::Back`).
+//! by itself at a time or once there is room (`Then::Start`), and a snoozed one, back in view at its time (`Then::Back`).
 //!
 //! A start the person is not there for needs their consent, and a task file is not it: anyone
 //! with the tasks folder can write one. The person's own act records an `Arm` beside the tasks
@@ -327,10 +327,8 @@ pub struct Fired {
 pub struct Arms {
     pub arms: Vec<Arm>,
     /// Tasks started by their When since ottospace started, each with its runner: `AT_ONCE` of a
-    /// runner at work at most.
-    pub started: Vec<(TaskId, RunnerId)>,
-    /// Of those, the ones that waited for room: `AT_ONCE` is for the others.
-    pub roomy: Vec<TaskId>,
+    /// runner at work at most. None: it waited for room, which that is not for.
+    pub started: Vec<(TaskId, Option<RunnerId>)>,
     /// Starts their time fired whose agent waits, for git or its call's members (`Model::later_holds`). Never on
     /// disk: after a restart nothing of them starts.
     pub fired: Vec<Fired>,

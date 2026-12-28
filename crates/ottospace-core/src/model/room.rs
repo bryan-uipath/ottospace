@@ -1,9 +1,12 @@
 //! At most so many tasks run at once (`max_running_tasks`, `docs/ai/max-running.md`): one the user
 //! starts over that waits under Later, and starts by itself once there is room (`later_start`).
 
+use std::collections::BTreeSet;
+
 use serde::Deserialize;
 
 use super::{Effect, Model, State, Subject};
+use crate::call::Phase;
 use crate::later::{Fresh, Later, When};
 use crate::tasks::{Task, TaskId};
 
@@ -31,56 +34,50 @@ impl Limits {
 pub const LIMITS_SETTINGS: &str = "max_running_tasks is the settings'";
 
 impl Model {
-    /// The most tasks that run at once now. None: no limit.
-    fn most_running(&self) -> Option<usize> {
-        let away = self.curtain.is_some() && !self.call_mode.on();
-        let most = if away { self.limits.curtain } else { self.limits.working };
-        (most > 0).then_some(most)
-    }
-
     /// The tasks whose agents work on this Mac now, a call of several as one: not one that waits for
     /// the user, or sleeps.
-    pub fn running_here(&self) -> usize {
-        let works = |id: TaskId| {
-            let subject = Subject::Task(id);
-            if self.starting.iter().any(|(of, _)| *of == subject) || self.making.iter().any(|m| m.task == id) {
-                return true;
-            }
-            let Some(task) = self.tasks.get(id).filter(|_| self.agents.contains(&subject)) else { return false };
-            let transcript = self.chat(&subject).map(|chat| &chat.transcript);
+    pub(crate) fn running_here(&self) -> usize {
+        // By the agent, not the task's state alone: one put on hold in a turn works on.
+        let works = |id: &TaskId| {
+            let Some(task) = self.tasks.get(*id) else { return false };
+            let transcript = self.chat(&Subject::Task(*id)).map(|chat| &chat.transcript);
             let asks = task.asks || transcript.is_some_and(|t| !t.cards.is_empty());
-            let at_work = match task.shown() {
-                State::Running => task.asleep.is_none(),
-                // Its pull request is out: only while a turn runs.
-                State::Review => transcript.is_some_and(|t| t.turn.is_some()),
-                _ => false,
-            };
-            at_work && !asks
+            let turn = transcript.is_some_and(|t| t.turn.is_some());
+            !asks && task.asleep.is_none() && (turn || task.shown() == State::Running)
         };
-        let all = self.starting.iter().map(|(of, _)| of).chain(&self.agents).filter_map(Subject::task);
-        let all = all.chain(self.making.iter().map(|m| m.task));
-        let hosts = all.filter(|id| !self.on_worker(&Subject::Task(*id)) && works(*id)).map(|id| self.tasks.host(id));
-        hosts.collect::<std::collections::BTreeSet<_>>().len()
+        let paused = |id: &TaskId| self.call_phase(self.tasks.host(*id)) == Some(Phase::Paused);
+        // A call between its members and its mediator has no agent, and is at work.
+        let closing = self.tasks.list.iter().map(|task| task.id);
+        let closing = closing.filter(|id| self.call_phase(*id) == Some(Phase::Closing));
+        // Those that ran at the last quit go on once their sessions are read.
+        let resumed = self.resume_left.iter().chain(&self.resume_reads).copied().filter(|id| !paused(id));
+        let starting = self.starting.iter().filter_map(|(of, _)| of.task());
+        let all = self.agents.iter().filter_map(Subject::task).filter(works).chain(starting);
+        let all = all.chain(self.making.iter().map(|m| m.task)).chain(closing).chain(resumed);
+        let here = all.filter(|id| !self.on_worker(&Subject::Task(*id))).map(|id| self.tasks.host(id));
+        here.collect::<BTreeSet<_>>().len()
     }
 
     /// How many more tasks may start now. None: no limit.
     pub(super) fn room(&self) -> Option<usize> {
-        self.most_running().map(|most| most.saturating_sub(self.running_here()))
+        let away = self.curtain.is_some() && !self.call_mode.on();
+        let most = if away { self.limits.curtain } else { self.limits.working };
+        (most > 0).then(|| most.saturating_sub(self.running_here()))
     }
 
     /// The tasks that wait for room, the next to start first: by priority, then oldest.
-    pub fn room_line(&self) -> Vec<TaskId> {
+    pub(crate) fn room_line(&self) -> Vec<TaskId> {
         let mut line: Vec<&Task> = self.tasks.list.iter().filter(|task| waits_for_room(task)).collect();
         line.sort_by_key(|task| (task.priority, task.id));
         line.into_iter().map(|task| task.id).collect()
     }
 
     /// Whether task `id`, started now, would be one too many on this Mac. Tasks already in line count: a
-    /// less urgent one does not pass them.
+    /// less urgent one does not pass them. Never where Later starts nothing (another instance keeps the arms).
     pub(super) fn over_limit(&self, id: TaskId) -> bool {
         let subject = Subject::Task(id);
         let full = self.room().is_some_and(|room| room <= self.room_line().len());
-        full && !self.on_worker(&subject) && self.agent_start(&subject).is_some()
+        self.later.read && full && !self.on_worker(&subject) && self.agent_start(&subject).is_some()
     }
 
     /// The user's start of task `id` over the limit: filed under Later, armed, where it was asked for.
@@ -139,6 +136,7 @@ mod tests {
     use crate::model::{Action, Origin};
     use crate::row_menu::{Item, MenuOf};
     use crate::tasks::Heading;
+    use crate::transcript::Event;
 
     fn tick(m: &mut Model, now: u64) -> Vec<Effect> {
         m.update(Action::Tick { now }.sent_by(Origin::System))
@@ -156,6 +154,12 @@ mod tests {
             m.update(Action::AgentStarted { task: Subject::Task(*id), session: None, at }.sent_by(Origin::System));
         }
         started
+    }
+
+    /// Task `id`'s turn ends: it waits for the user.
+    fn ends(m: &mut Model, id: TaskId) {
+        let events = vec![Event::TurnFinished { outcome: crate::transcript::Outcome::Completed }];
+        m.update(Action::AgentEvents { task: Subject::Task(id), events, at: m.now + 1 }.sent_by(Origin::System));
     }
 
     /// The user's ⌘↵ on `line`: its task, and what started.
@@ -192,12 +196,15 @@ mod tests {
         let rows: Vec<_> = later.rows.iter().map(|row| (row.id, row.fact.clone().unwrap())).collect();
         assert_eq!(rows, [(high, "next in line".into()), (low, "2nd in line".into())]);
         // One waits for the user: its place is free.
-        m.tasks.set_state(ids[0], State::NeedsYou);
+        ends(&mut m, ids[0]);
         assert!(m.due(1_100));
         let effects = tick(&mut m, 1_100);
         assert_eq!(began(&mut m, &effects), [high]);
         // Answered, three run: none is stopped, none more starts.
-        m.tasks.set_state(ids[0], State::Running);
+        m.update(
+            Action::AgentEvents { task: Subject::Task(ids[0]), events: vec![Event::TurnStarted], at: 1_150 }
+                .sent_by(Origin::System),
+        );
         assert!(m.running_here() == 3 && !m.due(1_200));
         assert_eq!(m.room_line(), [low]);
     }
@@ -253,6 +260,23 @@ mod tests {
     }
 
     #[test]
+    fn one_in_line_at_a_restart_is_not_changed_before_the_models_are_read() {
+        let mut m = limited(1, 1);
+        enter(&mut m, "one");
+        let (id, _) = enter(&mut m, "two");
+        let (task, mut arms) = (m.tasks.get(id).unwrap().clone(), m.later.arms.clone());
+        arms[0].who.as_mut().unwrap().agents[0].model = Some("a-model-only-the-cli-lists".into());
+        let mut m = limited(1, 1);
+        m.tasks.list.push(task);
+        m.later.arms = arms;
+        assert!(!m.due(2_000));
+        m.update(Action::RecheckModels { told: false }.sent_by(Origin::System));
+        m.update(Action::ModelsRead { asked: 1, models: Vec::new() }.sent_by(Origin::System));
+        tick(&mut m, 2_100);
+        assert!(m.tasks.get(id).unwrap().later.as_ref().unwrap().missed, "changed indeed");
+    }
+
+    #[test]
     fn a_time_that_comes_while_all_places_are_taken_waits_its_turn() {
         let mut m = limited(1, 1);
         let (first, _) = enter(&mut m, "one");
@@ -260,11 +284,52 @@ mod tests {
         m.tasks.get_mut(id).unwrap().later = Some(Later::start_at(5_000, None));
         let task = m.tasks.get(id).unwrap().clone();
         m.later_arm(&task);
+        assert!(m.due(5_000));
         let effects = tick(&mut m, 5_000);
-        assert!(began(&mut m, &effects).is_empty() && m.tasks.get(id).unwrap().later.is_some());
-        m.tasks.set_state(first, State::Done);
+        assert!(began(&mut m, &effects).is_empty() && m.room_line() == [id] && !m.due(5_001));
+        // In line from then on: a restart does not miss it.
+        let (task, arms) = (m.tasks.get(id).unwrap().clone(), m.later.arms.clone());
+        let mut again = limited(1, 1);
+        again.tasks.list.push(task);
+        again.later.arms = arms;
+        let effects = tick(&mut again, 9_000);
+        assert_eq!(began(&mut again, &effects), [id]);
+        ends(&mut m, first);
         let effects = tick(&mut m, 5_100);
         assert_eq!(began(&mut m, &effects), [id]);
+    }
+
+    #[test]
+    fn a_working_agent_counts_whatever_its_tasks_state_and_one_to_resume_too() {
+        let mut m = limited(2, 2);
+        let (id, _) = enter(&mut m, "one");
+        let of = Subject::Task(id);
+        let events = vec![Event::TurnStarted];
+        m.update(Action::AgentEvents { task: of, events, at: 1_002 }.sent_by(Origin::System));
+        m.update(Action::TaskHold { id }.sent_by(Origin::User));
+        assert_eq!(m.running_here(), 1, "on hold, its turn goes on");
+        m.resume_left.push(77);
+        assert_eq!(m.running_here(), 2);
+    }
+
+    #[test]
+    fn nothing_waits_where_another_instance_keeps_the_arms() {
+        let mut m = limited(1, 1);
+        m.later.read = false;
+        assert!(["one", "two"].iter().all(|line| enter(&mut m, line).1.len() == 1));
+    }
+
+    #[test]
+    fn a_clients_undo_puts_no_task_back_in_line() {
+        for (origin, missed) in [(Origin::Socket, true), (Origin::User, false)] {
+            let mut m = limited(1, 1);
+            enter(&mut m, "one");
+            let (id, _) = enter(&mut m, "two");
+            m.update(Action::RowSnooze { id, until: 90_000 }.sent_by(Origin::User));
+            assert!(m.room_line().is_empty());
+            m.update(Action::TaskUndo.sent_by(origin));
+            assert_eq!(m.tasks.get(id).unwrap().later.as_ref().unwrap().missed, missed);
+        }
     }
 
     #[test]

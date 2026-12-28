@@ -8045,6 +8045,9 @@ pub struct Model {
     /// What each runner's CLI said it offers (`ModelsRead`).
     #[serde(skip)]
     models_found: std::collections::BTreeMap<RunnerId, Vec<agents::Found>>,
+    /// The CLIs were asked once, answered or not: who starts a task is not read before (`later_now`).
+    #[serde(skip)]
+    models_heard: bool,
     /// The last `ReadModels` asked: only its answer counts.
     #[serde(skip)]
     models_asked: u64,
@@ -8615,6 +8618,7 @@ impl Default for Model {
             models: agents::Models::default(),
             models_named: Default::default(),
             models_found: Default::default(),
+            models_heard: false,
             models_asked: 0,
             models_told: None,
             saved_agents: Vec::new(),
@@ -14605,7 +14609,7 @@ impl Model {
     /// Opens a conversation's space and the drawer on it, with the keyboard if its agent runs.
     /// `start`: and starts its agent (or goes on with its session) if it does not run; selecting
     /// a conversation never does. A session's opens while it is listed, its agent runs or its space is open.
-    pub(crate) fn talk_to(&mut self, subject: Subject, start: bool, effects: &mut Vec<Effect>) {
+    fn talk_to(&mut self, subject: Subject, start: bool, effects: &mut Vec<Effect>) {
         // The user goes on to a conversation: its card in a city closes, the request waiting there.
         if self.by_user {
             self.city_card = None;
@@ -14837,6 +14841,7 @@ impl Model {
 
     /// `ModelsRead`: each list read kept; one not read leaves the last. The user's recheck is told.
     fn models_read(&mut self, models: Vec<(RunnerId, Vec<agents::Found>)>, effects: &mut Vec<Effect>) {
+        self.models_heard = true;
         let mut said = Vec::new();
         for (runner, ids) in models {
             let ids = agents::found(ids);

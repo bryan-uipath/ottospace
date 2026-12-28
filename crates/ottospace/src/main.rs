@@ -1905,6 +1905,18 @@ fn ns_view(window: &Window) -> Option<*mut std::ffi::c_void> {
     }
 }
 
+/// The models (read only at start) and the default agent a task starts with, as the settings say.
+fn set_agents() -> Action {
+    let (named, live) = (config::get().settings.agent_models.clone().unwrap_or_default(), config::live());
+    Action::SetAgents {
+        claude: named.claude,
+        codex: named.codex,
+        default: live.default_agent.clone(),
+        effort: live.default_effort.clone(),
+        shows: live.conversation_view.unwrap_or(ottospace_core::settings::DEFAULT_VIEW),
+    }
+}
+
 impl Workspace {
     fn new(
         hosting: bool,
@@ -2409,6 +2421,8 @@ impl Workspace {
         // Before the first tick: a job asked at start must follow `briefer.md`.
         let dir = tags::agents_dir().map(|dir| dir.to_string_lossy().into_owned());
         model.update(Action::SetSavedAgents { saved: tags::saved_agents(), dir }.sent_by(Origin::System));
+        // And a task in line is looked at by the first: who starts it is as it was armed.
+        model.update(set_agents().sent_by(Origin::System));
         model.update(Action::BugRepo { facts: bug::repo_facts(&config::get().settings) }.sent_by(Origin::System));
         let task_store = task_store::TaskStore::new(model.tasks.all()); // what was read needs no writing back
         let mut this = Self {
@@ -6059,16 +6073,7 @@ impl Workspace {
             if !hidden.is_empty() {
                 self.dispatch(Action::SetHiddenSessions { hidden }, Origin::System, window, cx);
             }
-            // Told with it, once: the models (read only at start) and the default agent a task starts with.
-            let named = config::get().settings.agent_models.clone().unwrap_or_default();
-            let agents = Action::SetAgents {
-                claude: named.claude,
-                codex: named.codex,
-                default: live.default_agent.clone(),
-                effort: live.default_effort.clone(),
-                shows: live.conversation_view.unwrap_or(ottospace_core::settings::DEFAULT_VIEW),
-            };
-            self.dispatch(agents, Origin::System, window, cx);
+            self.dispatch(set_agents(), Origin::System, window, cx);
             // Then what each CLI offers now, in the background.
             self.dispatch(Action::RecheckModels { told: false }, Origin::System, window, cx);
         }

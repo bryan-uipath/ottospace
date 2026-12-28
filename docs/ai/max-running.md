@@ -18,6 +18,10 @@ Rules: `crates/ottospace-core/src/model/room.rs`.
 - **Seen**: under Later, first, `next in line`. The word is not "queued": that is a message waiting for an agent.
 - **Pushed**: Start now in the task's menu, the user's alone.
 - One per runner at a time (`AT_ONCE`) is for timed starts: those for room neither wait for it nor take its place.
+- A timed start whose time finds no room becomes one for room, its arm with it: a restart does not miss it.
+- After a restart the agents to go on with count before their sessions are read.
+- An instance that does not keep the arms (`routines.lock`) holds nothing: it starts at once.
+- One put on hold in a turn counts until the turn ends.
 - A limit that falls (the Curtain opened) stops nothing.
 - One held starts in a workspace of its own, in the folder it was asked for, not as a tab of the one on show.
 

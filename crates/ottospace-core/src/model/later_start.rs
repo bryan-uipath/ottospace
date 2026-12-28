@@ -14,8 +14,10 @@ use crate::tasks::{Task, TaskId};
 /// What a due task's time does now.
 #[derive(Clone, Debug, PartialEq)]
 enum Due {
-    /// Armed as it is, its runner free: it starts.
+    /// Armed as it is, its runner free or there is room: it starts.
     Start(RunnerId),
+    /// Its time came with no room: it waits in line from here on (`room_line`), a restart too.
+    Line,
     /// Passed while ottospace was closed, or not to start as it was armed, said if why is known (`bob's model
     /// changed since you set its time`): it waits for the person.
     Missed(Option<String>),
@@ -48,7 +50,9 @@ impl Model {
         let Some(id) = self.tasks.undo() else { return };
         let now = self.now;
         let task = self.tasks.get_mut(id);
-        let passed = |later: &&mut Later| later.then == Then::Start && later.at().is_some_and(|at| at <= now);
+        // One for room put back by a client: it may start at once, so only the user's Undo does that.
+        let asked = self.by_user;
+        let passed = |later: &&mut Later| later.then == Then::Start && later.at().map_or(!asked, |at| at <= now);
         if let Some(later) = task.and_then(|task| task.later.as_mut()).filter(passed) {
             later.missed = true;
         }
@@ -221,14 +225,13 @@ impl Model {
             return Vec::new();
         }
         let mut busy = self.later_at_work();
-        let mut room = None;
         let mut due = Vec::new();
         // By priority, then oldest: a runner's slot goes to the most urgent.
         let mut waiting: Vec<&Task> = self.tasks.list.iter().filter(|task| waits(task, now)).collect();
         waiting.sort_by_key(|task| (task.priority, task.id));
+        // Counted only if one waits: `due` asks on each pass of the shell's loop.
+        let mut room = (!waiting.is_empty()).then(|| self.room()).flatten();
         for task in waiting {
-            // Read once, and only if one waits: `due` asks on each pass of the shell's loop.
-            let room = room.get_or_insert_with(|| self.room());
             let passed = self
                 .later
                 .since
@@ -237,7 +240,13 @@ impl Model {
                 due.push((task.id, Due::Missed(None)));
                 continue;
             }
-            if let Err(what) = self.later_armed(task) {
+            let armed = self.later_armed(task);
+            // In line at a restart: a model only its CLI lists is not known yet, not changed.
+            let unread = !self.models_heard && waits_for_room(task) && !matches!(armed, Err(None));
+            if unread && (armed.is_err() || self.later_runner(task.id).is_none()) {
+                continue;
+            }
+            if let Err(what) = armed {
                 due.push((task.id, Due::Missed(what.map(|what| changed(&what)))));
                 continue;
             }
@@ -257,8 +266,11 @@ impl Model {
             }
             // A worker's runs elsewhere: it takes no place of this Mac's.
             if !self.on_worker(&Subject::Task(task.id)) {
-                match room {
-                    Some(0) => continue,
+                match &mut room {
+                    Some(0) => {
+                        due.extend((!roomy).then_some((task.id, Due::Line)));
+                        continue;
+                    }
                     Some(left) => *left -= 1,
                     None => {}
                 }
@@ -282,7 +294,7 @@ impl Model {
         !self.later_now(now).is_empty()
     }
 
-    /// The soonest time of a task waiting to start. One past, held for its runner, is not: a
+    /// The soonest time of a task waiting to start. One past, held for its runner or room, is not: a
     /// tick for another reason looks again.
     pub(crate) fn later_next(&self) -> Option<u64> {
         let waiting = self.tasks.list.iter().filter(|task| waits(task, u64::MAX));
@@ -291,8 +303,9 @@ impl Model {
         let ahead = ats.iter().copied().find(|at| *at > self.now);
         // Due already (a client's tick passed it unfired): since the first time that is due.
         let now = ats.iter().copied().take_while(|at| *at <= self.now).find(|at| self.later_due(*at));
-        let room = || self.tasks.list.iter().any(waits_for_room) && self.later_due(self.now);
-        now.or_else(|| room().then_some(self.now)).or(ahead).filter(|_| self.later.read)
+        // For room: looked at now, no time says when.
+        let room = || self.later_due(self.now).then_some(self.now);
+        now.or_else(room).or(ahead).filter(|_| self.later.read)
     }
 
     /// The soonest time after `now` of a task armed to start by itself. One whose time passed
@@ -303,8 +316,8 @@ impl Model {
         ats.filter(|at| *at > self.now).min().filter(|_| self.later.read)
     }
 
-    /// On ottospace's clock: each task whose time has come starts, armed as it is and its runner
-    /// free (`AT_ONCE`), where it was filed for; or, missed, waits for the person. Never shown.
+    /// On ottospace's clock: each task whose time has come, or that has room, starts, armed as it is and its runner
+    /// free (`AT_ONCE`; not asked of one for room), where it was filed for; or, missed, waits for the person. Never shown.
     pub(crate) fn later_fires(&mut self, effects: &mut Vec<Effect>) {
         self.later.since.get_or_insert(self.now);
         let due = self.later_now(self.now);
@@ -313,8 +326,11 @@ impl Model {
         }
         // Consent is spent before any start: a crash after it never starts the task twice.
         let armed = self.later.clone();
-        for (id, _) in &due {
-            self.later.disarm(*id);
+        for (id, due) in &due {
+            match due {
+                Due::Line => self.later_line_up(*id),
+                _ => _ = self.later.disarm(*id),
+            }
         }
         effects.push(self.save_later());
         for (id, due) in due {
@@ -326,13 +342,14 @@ impl Model {
             let Some(later) = task.later.as_mut() else { continue };
             let runner = match due {
                 Due::Start(runner) => runner,
+                Due::Line => continue,
                 Due::Missed(why) => {
                     later.missed = true;
                     self.later.unsaid.extend(why.map(|why| unstarted(&task.title, &why)));
                     continue;
                 }
             };
-            let (later_at, roomy) = (later.at(), later.when == When::Room);
+            let later_at = later.at();
             let fresh = later.worktree.clone().filter(|_| task.machine.is_none());
             task.later = None;
             // Kept until git makes it (`worktree_made`): failing, the next Start makes it.
@@ -345,8 +362,7 @@ impl Model {
                 let who = armed.of(id).and_then(|arm| arm.who.clone()).or(Some(now));
                 self.later.fired.push(Fired { task: id, at, who });
             }
-            self.later.started.push((id, runner));
-            self.later.roomy.extend(roomy.then_some(id));
+            self.later.started.push((id, later_at.map(|_| runner)));
             match fresh {
                 Some(fresh) => {
                     self.start_fresh(id, &fresh, effects);
@@ -373,12 +389,19 @@ impl Model {
                 || self.making.iter().any(|making| making.task == *id)
                 || (self.agents.contains(&subject) && turn)
         };
-        self.later
-            .started
-            .iter()
-            .filter(|(id, _)| !self.later.roomy.contains(id) && at_work(id))
-            .map(|(_, runner)| *runner)
-            .collect()
+        self.later.started.iter().filter_map(|(id, runner)| runner.filter(|_| at_work(id))).collect()
+    }
+
+    /// Task `id`'s time came with no room: it waits for room now, armed as it was.
+    fn later_line_up(&mut self, id: TaskId) {
+        let Some(task) = self.tasks.get_mut(id) else { return };
+        if let Some(later) = &mut task.later {
+            later.when = When::Room;
+        }
+        let runs = Runs::of(task);
+        if let Some(arm) = self.later.arms.iter_mut().find(|arm| arm.task == id) {
+            arm.runs = runs;
+        }
     }
 
     /// The runner task `id`'s agent would start on.
