@@ -3534,6 +3534,8 @@ pub enum Action {
         ask: u64,
         change: crate::todo::Change,
         written: Result<String, String>,
+        /// What takes an added one back.
+        undo: Option<crate::todo::Change>,
     },
     /// The task the dispatcher filed for ask `ask` (`Effect::AskFile`) was filed as `task`: its run
     /// is kept there, and a conversation on the moved ask goes over to it. Only the shell's.
@@ -20598,7 +20600,12 @@ mod tests {
             Action::AskBarOffer { ask: 1, offer: ask_bar::Offer::Open },
             Action::AskTaskFiled { ask: 1, task: 2 },
             Action::AskIdeaFiled { ask: 1, text: text(), filed: Ok(text()) },
-            Action::AskTodoWritten { ask: 1, change: crate::todo::Change::Add { words: text() }, written: Ok(text()) },
+            Action::AskTodoWritten {
+                ask: 1,
+                change: crate::todo::Change::Add { words: text() },
+                written: Ok(text()),
+                undo: None,
+            },
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new(), ideas: None },
             Action::SetNotesFiles { resources: Vec::new(), files: Default::default() },

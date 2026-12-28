@@ -3701,11 +3701,13 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         let words = "a made-up to-do".to_string();
-        Action::AskTodoWritten {
-            ask: g.m.ask_bar.as_ref().map_or(0, |bar| bar.id),
-            change: if g.rng.coin() { Change::Add { words } } else { Change::Drop { words } },
-            written: if g.rng.coin() { Ok("/todo.md".into()) } else { Err("no room".into()) },
-        }
+        let undo = Change::Drop { line: 2, words: words.clone(), alike: vec![2] };
+        let (change, undo) = match g.rng.coin() {
+            true => (Change::Add { words }, Some(undo)),
+            false => (undo, None),
+        };
+        let written = if g.rng.coin() { Ok("/todo.md".into()) } else { Err("no room".into()) };
+        Action::AskTodoWritten { ask: g.m.ask_bar.as_ref().map_or(0, |bar| bar.id), change, written, undo }
     },
     |_| Action::AskBarLater,
     |g| Action::AskBarHover { over: g.rng.coin() },
@@ -11500,6 +11502,7 @@ fn code(sent: &Envelope) -> String {
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("change", "crate::todo::Change"),
+        ("undo", "crate::todo::Change"),
         ("add", "projects::Add"),
         ("offer", "crate::model::ask_bar::Offer"),
         ("place", "To"),
