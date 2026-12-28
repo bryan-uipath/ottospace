@@ -12816,7 +12816,7 @@ fn a_task_over_the_most_that_run_waits_for_room_and_starts_by_itself() {
     let env = [("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()), ("OTTOSPACE_HOME", home.to_str().unwrap())];
     let otto = Otto::launch_with("max-running", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
-    let task = |o: &Otto, id: usize| o.call(json!({"cmd": "state"}))["tasks"]["list"][id - 1].clone();
+    let task = |o: &Otto, id: usize| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][id - 1].clone();
     let runs = |o: &Otto, id: usize| {
         let task = task(o, id);
         (task["state"] == "running" && task["later"].is_null()).then_some(())
