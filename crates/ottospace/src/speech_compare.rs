@@ -358,7 +358,7 @@ impl Workspace {
         let panel = ui::dialog::frame(
             ui::dialog::FORM,
             "Compare speech engines",
-            Some("Say something once: each hears the same recording. It is kept until you close this.".into()),
+            Some("Each hears the same recording, forgotten when you close this.".into()),
             close,
             Some(div().children(rows).children(meter)),
             ui::dialog::actions(None, status.map(Into::into), vec![talk.into_any_element()]),
