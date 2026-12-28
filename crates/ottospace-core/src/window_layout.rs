@@ -170,8 +170,9 @@ fn ranked(all: &'static [Role], layout: &Layout) -> Vec<&'static Role> {
     roles
 }
 
-/// The windows of each of `roles`, those of several in the order they opened: a click again swaps none.
-fn cast<'a>(roles: &[&'static Role], windows: &[&'a Seen]) -> Vec<Vec<&'a Seen>> {
+/// The windows of each of `roles`, those of several in the order they opened: a click again swaps none. `open`: all
+/// of the app's, those no layout moves too (a chat in a pane is open).
+fn cast<'a>(roles: &[&'static Role], windows: &[&'a Seen], open: &[Seen]) -> Vec<Vec<&'a Seen>> {
     let mut left = windows.to_vec();
     let mut cast = vec![Vec::new(); roles.len()];
     let stage = |which: &Which| match which {
@@ -207,12 +208,17 @@ fn cast<'a>(roles: &[&'static Role], windows: &[&'a Seen]) -> Vec<Vec<&'a Seen>>
         cast[at] = own;
     }
     // One for an app's only window: not beside another's.
+    let beside = roles.iter().zip(&cast).any(|(role, own)| !role.alone && !own.is_empty());
+    let elsewhere = |role: &Role| {
+        let is = |s: &Seen| matches!(role.which, Which::Title(title) if glob(title, &s.title));
+        open.iter().any(|s| is(s) && !windows.iter().any(|w| w.window == s.window))
+    };
     let mut any = false;
     for (at, role) in roles.iter().enumerate() {
         if role.alone && any {
             let own = std::mem::take(&mut cast[at]);
-            let instead = roles.iter().position(|r| role.instead == Some(r.id));
-            if let Some(to) = instead.filter(|to| cast[*to].is_empty()) {
+            let to = roles.iter().position(|r| role.instead == Some(r.id));
+            if let Some(to) = to.filter(|to| beside && cast[*to].is_empty() && !elsewhere(roles[*to])) {
                 cast[to] = own;
             }
         }
@@ -243,10 +249,10 @@ fn places(n: usize, big: f64, area: Frame) -> Vec<Frame> {
     [Frame { w: across - area.x, ..area }].into_iter().chain(beside).collect()
 }
 
-/// Where the `windows` of an app with these roles go on `area`.
-pub(crate) fn plan(all: &'static [Role], layout: &Layout, windows: &[&Seen], area: Frame) -> Plan {
+/// Where the `windows` of an app with these roles go on `area`, `open` being all it has.
+pub(crate) fn plan(all: &'static [Role], layout: &Layout, windows: &[&Seen], open: &[Seen], area: Frame) -> Plan {
     let roles = ranked(all, layout);
-    let cast = cast(&roles, windows);
+    let cast = cast(&roles, windows, open);
     let found: Vec<_> = roles.iter().zip(&cast).flat_map(|(role, own)| own.iter().map(move |s| (*role, *s))).collect();
     let places = found.iter().zip(places(found.len(), layout.big, area)).map(|((role, seen), to)| Place {
         role,
@@ -266,9 +272,16 @@ pub(crate) fn plan(all: &'static [Role], layout: &Layout, windows: &[&Seen], are
 
 /// `layout` as the windows `lie` on `area`, `windows` being all of them: a larger one's role ranks higher, and the
 /// largest is as wide as the big area. A role with no window there keeps its place among those.
-pub(crate) fn take(all: &'static [Role], layout: &Layout, windows: &[&Seen], lie: &[&Seen], area: Frame) -> Layout {
+pub(crate) fn take(
+    all: &'static [Role],
+    layout: &Layout,
+    windows: &[&Seen],
+    open: &[Seen],
+    lie: &[&Seen],
+    area: Frame,
+) -> Layout {
     let mut roles = ranked(all, layout);
-    let cast = cast(&roles, windows);
+    let cast = cast(&roles, windows, open);
     let on = |s: &&Seen| s.frame.clip(&area);
     let largest = |own: &Vec<&Seen>| {
         let here = own.iter().filter(|s| lie.iter().any(|l| l.window == s.window)).map(on);
@@ -325,7 +338,7 @@ mod tests {
     }
 
     fn of(app: &str, saved: bool, layout: &Layout, windows: &[Seen]) -> Plan {
-        plan(roles(app, None, saved), layout, &windows.iter().collect::<Vec<_>>(), AREA)
+        plan(roles(app, None, saved), layout, &windows.iter().collect::<Vec<_>>(), windows, AREA)
     }
 
     /// Each window's role, the big one's first.
@@ -357,6 +370,13 @@ mod tests {
         // The version that names the meeting's window: that one, opened later or not.
         let named = zoom(&[(2, "", "Zoom Meeting"), (3, "zm.meeting.window.main", "Zoom Meeting")]);
         assert_eq!(who(&named), [("share", 2), ("meeting", 3)]);
+        // The chat is open where no layout moves it, in a pane: home is not it.
+        let open = seen(&[chat, meeting, home]);
+        let held = plan(&ZOOM, &Layout::default(), &[&open[1], &open[2]], &open, AREA);
+        assert_eq!((who(&held), held.left), (vec![("meeting", 2)], vec!["Zoom Workplace".to_string()]));
+        // Beside the settings alone, ranked by hand, it is no chat.
+        let odd = Layout { rank: vec!["settings".into()], ..Layout::default() };
+        assert_eq!(who(&of("zoom.us", false, &odd, &seen(&[(5, "", "Settings"), home]))), [("settings", 5)]);
         // Home alone fills the display.
         assert_eq!(who(&zoom(&[home])), [("home", 1)]);
         assert_eq!(all.roles.len(), 4, "home is not ranked");
@@ -424,19 +444,19 @@ mod tests {
         windows[0].frame = Frame::new(1700., 30., 300., 800.);
         windows[1].frame = Frame::new(500., 30., 1200., 800.);
         let all: Vec<&Seen> = windows.iter().collect();
-        let taken = take(&ZOOM, &Layout::default(), &all, &all, AREA);
+        let taken = take(&ZOOM, &Layout::default(), &all, &windows, &all, AREA);
         assert_eq!((taken.rank.join(" "), taken.big), ("share chat meeting participants".into(), 0.7));
         // The chat in Zoom's home: that one's size says.
         let mut talk = seen(&[(2, "", "Weekly sync"), (1, "", "Zoom Workplace")]);
         talk[0].frame = Frame::new(1600., 30., 400., 800.);
         talk[1].frame = Frame::new(1000., 30., 600., 800.);
         let talk: Vec<&Seen> = talk.iter().collect();
-        let beside = take(&ZOOM, &Layout::default(), &talk, &talk, AREA);
+        let beside = take(&ZOOM, &Layout::default(), &talk, &[], &talk, AREA);
         assert_eq!((beside.rank.join(" "), beside.big), ("share chat meeting participants".into(), 0.6));
         // One of them there: nothing to say how wide.
-        assert_eq!(take(&ZOOM, &taken, &all, &all[..1], AREA), taken);
+        assert_eq!(take(&ZOOM, &taken, &all, &windows, &all[..1], AREA), taken);
         // The largest first, of several with one role.
-        let slack = take(&WINDOWS, &Layout::default(), &all, &all, AREA);
+        let slack = take(&WINDOWS, &Layout::default(), &all, &windows, &all, AREA);
         assert_eq!((slack.rank.join(" "), slack.big), ("others main".into(), 0.7));
     }
 
@@ -450,7 +470,7 @@ mod tests {
             let mut layout = Layout::default();
             for _ in 0..3 {
                 let all: Vec<&Seen> = windows.iter().collect();
-                layout = take(&WINDOWS, &layout, &all, &all, AREA);
+                layout = take(&WINDOWS, &layout, &all, &windows, &all, AREA);
                 assert_eq!((layout.rank[0].as_str(), layout.big), ("others", wide / 1000.));
                 let to = of("Slack", false, &layout, &windows);
                 assert_eq!(who(&to), [("others", 9), ("others", 8), ("main", 7)]);

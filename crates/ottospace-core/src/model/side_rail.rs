@@ -334,7 +334,13 @@ impl Model {
         let saved = self.side_rail_saved(app, bundle);
         let roles = window_layout::roles(app, bundle, saved.is_some());
         let area = self.side_rail_fill().unwrap_or_default();
-        window_layout::plan(roles, &saved.cloned().unwrap_or_default(), &self.side_rail_windows(look), area)
+        window_layout::plan(
+            roles,
+            &saved.cloned().unwrap_or_default(),
+            &self.side_rail_windows(look),
+            &look.windows,
+            area,
+        )
     }
 
     /// The open panel's: what its app's icon would do.
@@ -701,7 +707,14 @@ impl Model {
                     return;
                 }
                 let (roles, was) = self.side_rail_shape(&app, bundle.as_deref());
-                let layout = window_layout::take(roles, &was, &all, &lying, self.side_rail_fill().unwrap_or_default());
+                let layout = window_layout::take(
+                    roles,
+                    &was,
+                    &all,
+                    &look.windows,
+                    &lying,
+                    self.side_rail_fill().unwrap_or_default(),
+                );
                 let lit = lying.iter().map(|s| s.frame).collect();
                 if let Some(menu) = self.side_rail.menu.as_mut().filter(|menu| menu.app == app) {
                     (menu.windows, menu.saved) = (lying.len(), true);
