@@ -185,7 +185,7 @@ impl Workspace {
             .child(ui::fold_mark(!shut).text_color(rgb(theme::MUTED)))
             .child(cut_text(says).flex_1())
             .child(commits.to_string())
-            .children(self.rail_mark(format!("commits-pr-{id}")))
+            .child(self.rail_mark(format!("commits-pr-{id}")))
             .on_click(cx.listener(move |this, _, window, cx| this.rail_step(Step::CommitsPr { number }, window, cx)))
             .into_any_element()
     }
