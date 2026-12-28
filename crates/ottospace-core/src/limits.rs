@@ -173,8 +173,7 @@ impl Model {
         let open = || self.talk.as_ref().filter(|talk| talk.open).map(|talk| &talk.task).filter(|s| front(s));
         let subject = focused.or_else(open)?;
         let live = self.chat(subject).is_some_and(|chat| chat.transcript.live && !chat.transcript.watched);
-        let native = live && self.talk_view(subject) == View::Native;
-        native.then_some(subject)
+        (live && self.talk_view(subject) == View::Native).then_some(subject)
     }
 
     /// The worker `subject`'s agent runs on.
