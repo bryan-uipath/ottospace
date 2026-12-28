@@ -106,7 +106,7 @@ pub struct Settings {
     /// The directory tasks are kept in. Default: `tasks` beside the settings file.
     #[serde(default)]
     pub tasks: Option<String>,
-    /// The colours of the app, with the `themes` flag on: `"ottospace"` (the default),
+    /// The colours of the app: `"ottospace"` (the default),
     /// `"ottospace light"`, `"Dark Modern"`, `"Dracula"`,
     /// `"GitHub Light"`, or
     /// `{ "file": "~/themes/mine.json" }`, a VS Code colour theme's file, or an installed one's id,
@@ -1676,6 +1676,20 @@ fn redacted(line: &str) -> String {
     }
 }
 
+/// Whether `key` going from `was` (JSON text; none: not set) to `now` waits for the next start.
+pub(crate) fn at_restart(key: &str, was: Option<&str>, now: &str) -> bool {
+    let read = |value: Option<&str>| {
+        let value = value.and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok());
+        Settings::read(&value.map_or("{}".into(), |value| serde_json::json!({ key: value }).to_string())).0
+    };
+    restart_keys(&read(was), &read(Some(now))).contains(&key)
+}
+
+/// What `key` does, as its lines above say.
+pub(crate) fn description(key: &str) -> Option<&'static str> {
+    descriptions().get(key).copied()
+}
+
 /// Describe every key, even when unset. Hide private values in both the file and its errors.
 pub fn for_clients(text: &str) -> serde_json::Value {
     let (mut keys, mut wrong) = match object(text) {
@@ -2463,7 +2477,7 @@ mod tests {
             wrong,
             [
                 "features: \"remote\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, session_send, pr_threads, pr_post, side_rail, themes, calls, apps, terminal_editor, network_usage"
+                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, session_send, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));

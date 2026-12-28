@@ -4905,6 +4905,8 @@ case "$in" in
   *'<words>tell it to hurry</words>'*) t=$(printf '%s\n' "$in" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1); echo "{\"do\":\"message\",\"task\":$t,\"text\":\"Hurry up.\"}" ;;
   *'<words>the city could have weather</words>'*) echo '{"do":"idea","text":"weather"}' ;;
   *'<words>what is next?</words>'*) echo '{"do":"reply","task":null,"text":"The login waits on you."}' ;;
+  *'<words>hide the dock</words>'*'hide_dock = '*) echo '{"do":"setting","key":"hide_dock","value":true}' ;;
+  *'<words>another terminal here</words>'*'split_right: '*) echo '{"do":"command","id":"split_right"}' ;;
   *) echo 'I would file that.' ;;
 esac
 "#;
@@ -4968,6 +4970,21 @@ esac
     ask(&otto, json!({"cmd": "ask_bar", "text": "something else"}));
     said(&otto, "no decision", "the router's answer is not a decision");
     assert_eq!(tasks(&otto).len(), 1);
+
+    // ottospace itself: a setting waits for ↵, then is in the file; a command that shows runs at once.
+    let hides = || {
+        let text = std::fs::read_to_string(&settings).unwrap();
+        serde_json::from_str::<Value>(&text).unwrap()["hide_dock"].clone()
+    };
+    ask(&otto, json!({"cmd": "ask_bar", "text": "hide the dock"}));
+    let proposed = otto.wait_for("the setting", |o| Some(state_ask(o)).filter(|ask| !ask["proposal"].is_null()));
+    assert_eq!((&proposed["proposal"]["do"], hides()), (&json!("setting"), Value::Null));
+    let confirmed = ask(&otto, json!({"cmd": "ask_bar", "confirm": true}));
+    assert_eq!((&confirmed["said"], hides()), (&json!("hide_dock is on from the next start"), json!(true)));
+    let panes = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["panes"].as_array().map_or(0, Vec::len);
+    let before = panes(&otto);
+    ask(&otto, json!({"cmd": "ask_bar", "text": "another terminal here"}));
+    otto.wait_for("a terminal beside", |o| (panes(o) == before + 1).then_some(()));
 }
 
 /// Ask shares the kept router (`OTTOSPACE_SAY_WARM`), started as Ask opens; its
@@ -38549,7 +38566,7 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
     put("made-up-wheel/app.json", r#"{"name": "Made-up wheel"}"#);
     put("made-up-wheel/index.html", &page.replace("PORT", &port.to_string()));
     put("made-up-torn/app.json", "{");
-    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "apps,themes")];
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "apps")];
     let otto = Otto::launch_with("apps", &env);
     otto.call(json!({"cmd": "section", "section": "apps"}));
     // The rows where they stay: the section done sliding in.
@@ -41519,7 +41536,7 @@ fn a_routines_row_folds_its_last_five_runs_and_its_menu_opens_or_deletes_its_fil
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn color_theme_shows_each_theme_and_enter_keeps_one() {
-    let home = user_folder("theme-list", r#"{"features": {"themes": true}, "theme": "Dark Modern"}"#);
+    let home = user_folder("theme-list", r#"{"theme": "Dark Modern"}"#);
     let otto = Otto::launch_with("theme-list", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     let open = || {
         otto.user_key("cmd-shift-p");
@@ -41544,7 +41561,7 @@ fn color_theme_shows_each_theme_and_enter_keeps_one() {
     let used = json!({"name": "Dracula", "background": "282a36"});
     otto.wait_for("Dracula in use", |o| (o.call(json!({"cmd": "state"}))["theme"] == used).then_some(()));
     let written: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
-    assert_eq!(written, json!({"features": {"themes": true}, "theme": "Dracula"}));
+    assert_eq!(written, json!({"theme": "Dracula"}));
 }
 
 /// In a light terminal a dark program's near-white text is darkened, and our text on its black fill
@@ -41552,7 +41569,7 @@ fn color_theme_shows_each_theme_and_enter_keeps_one() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_light_terminal_makes_a_dark_programs_text_readable() {
-    let home = user_folder("theme-terminal", r#"{"features": {"themes": true}, "theme": "ottospace light"}"#);
+    let home = user_folder("theme-terminal", r#"{"theme": "ottospace light"}"#);
     let otto = Otto::launch_with("theme-terminal", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     otto.call(json!({"cmd": "split"}));
     let print = r"clear; printf '\033[38;2;245;245;245mpale\033[0m \033[48;2;0;0;0mfill\033[0m \033[38;2;245;245;245m█\033[0m\n'; echo done";
@@ -41568,7 +41585,7 @@ fn a_light_terminal_makes_a_dark_programs_text_readable() {
     assert!(pale < 0x808080, "dark on white: {pale:06x}");
     assert!(fill > 0x6f6f6f, "light on black: {fill:06x}");
     assert_eq!(ink("█"), 0xf5f5f5);
-    std::fs::write(home.join("settings.json"), r#"{"features": {"themes": true}}"#).unwrap();
+    std::fs::write(home.join("settings.json"), "{}").unwrap();
     otto.wait_for("as printed", |_| (ink("pale") == 0xf5f5f5).then_some(()));
 }
 
@@ -41577,7 +41594,7 @@ fn a_light_terminal_makes_a_dark_programs_text_readable() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn color_theme_lists_the_themes_of_installed_extensions() {
-    let home = user_folder("theme-installed", r#"{"features": {"themes": true}}"#);
+    let home = user_folder("theme-installed", "{}");
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/vscode-extensions");
     let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_THEMES_DIRS", folder)];
     let otto = Otto::launch_with("theme-installed", &env);
@@ -41608,12 +41625,12 @@ fn color_theme_lists_the_themes_of_installed_extensions() {
     assert_eq!(written["theme"], "made-up.harbor/Harbor");
 }
 
-/// `theme` (`themes` flag), read as the settings are saved: a bundled one, a file with what it includes, and
+/// `theme`, read as the settings are saved: a bundled one, a file with what it includes, and
 /// one that cannot be used, said, the last kept.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_theme_follows_the_settings_as_they_are_saved() {
-    let home = user_folder("themes", r#"{"features": {"themes": true}, "theme": "Dark Modern"}"#);
+    let home = user_folder("themes", r#"{"theme": "Dark Modern"}"#);
     let otto = Otto::launch_with("themes", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     let state = otto.call(json!({"cmd": "state"}));
     assert_eq!(state["theme"], json!({"name": "Dark Modern", "background": "1f1f1f"}), "at start");
@@ -41623,7 +41640,7 @@ fn the_theme_follows_the_settings_as_they_are_saved() {
         .unwrap();
     std::fs::write(home.join("grey.json"), r##"{"colors": {"editor.background": "#707070"}}"##).unwrap();
     let save = |theme: Value| {
-        let settings = json!({"features": {"themes": true}, "theme": theme});
+        let settings = json!({"theme": theme});
         std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
     };
     for (theme, name, ground) in [
@@ -41659,7 +41676,7 @@ fn the_theme_follows_the_settings_as_they_are_saved() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn two_themes_follow_macos_light_and_dark() {
-    let settings = r#"{"features": {"themes": true}, "theme": {"dark": "Dracula", "light": "GitHub Light"}}"#;
+    let settings = r#"{"theme": {"dark": "Dracula", "light": "GitHub Light"}}"#;
     let home = user_folder("theme-system", settings);
     let look = home.join("look");
     std::fs::write(&look, "light").unwrap();

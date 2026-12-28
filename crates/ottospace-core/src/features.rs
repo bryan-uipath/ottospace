@@ -40,7 +40,6 @@ pub enum Feature {
     PrThreads,
     PrPost,
     SideRail,
-    Themes,
     Calls,
     Apps,
     TerminalEditor,
@@ -48,7 +47,7 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 16] = [
+pub const ALL: [Feature; 15] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
@@ -60,7 +59,6 @@ pub const ALL: [Feature; 16] = [
     Feature::PrThreads,
     Feature::PrPost,
     Feature::SideRail,
-    Feature::Themes,
     Feature::Calls,
     Feature::Apps,
     Feature::TerminalEditor,
@@ -117,6 +115,7 @@ pub const RETIRED: &[&str] = &[
     "ghost_cursor",
     "warm_target",
     "usage_limits",
+    "themes",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
@@ -149,7 +148,6 @@ impl Feature {
             Feature::PrThreads => "pr_threads",
             Feature::PrPost => "pr_post",
             Feature::SideRail => "side_rail",
-            Feature::Themes => "themes",
             Feature::Calls => "calls",
             Feature::Apps => "apps",
             Feature::TerminalEditor => "terminal_editor",
@@ -170,7 +168,6 @@ impl Feature {
             | Feature::PrThreads
             | Feature::PrPost
             | Feature::SideRail
-            | Feature::Themes
             | Feature::Calls
             | Feature::Apps
             | Feature::TerminalEditor
@@ -197,7 +194,6 @@ impl Feature {
             Feature::PrThreads => "Pull request threads in diffs",
             Feature::PrPost => "Pull request reviews from diffs",
             Feature::SideRail => "Side rail on a second display",
-            Feature::Themes => "Colour themes",
             Feature::Calls => "Several agents on one task",
             Feature::Apps => "Apps",
             Feature::TerminalEditor => "The editor for programs in terminals",
@@ -246,9 +242,6 @@ impl Feature {
             Feature::SideRail => {
                 "With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map; click it for vim's keys and comments; the function the caret is in shows who calls it and what it uses, as arcs over the city; the checkout's name lists your other worktrees and repositories to show instead), your pinned apps (`rail_apps`; drag one up or down to reorder them, right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md)"
             }
-            Feature::Themes => {
-                "The `theme` setting changes the app's colours: ottospace light, Dark Modern, Dracula, GitHub Light, an installed VS Code theme or a theme's file, dark or light, switched as the settings are saved. What a colour means stays the same (design: docs/ai/theming.md)"
-            }
             Feature::Calls => {
                 "Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md)"
             }
@@ -282,7 +275,6 @@ impl Feature {
             Feature::PrThreads => "feature off: pr_threads",
             Feature::PrPost => "feature off: pr_post",
             Feature::SideRail => "feature off: side_rail",
-            Feature::Themes => "feature off: themes",
             Feature::Calls => "feature off: calls",
             Feature::Apps => "feature off: apps",
             Feature::TerminalEditor => "feature off: terminal_editor",
@@ -418,7 +410,6 @@ mod tests {
             Feature::PrThreads,
             Feature::PrPost,
             Feature::SideRail,
-            Feature::Themes,
             Feature::Calls,
             Feature::Apps,
             Feature::TerminalEditor,
@@ -452,7 +443,6 @@ mod tests {
                 Feature::PrThreads,
                 Feature::PrPost,
                 Feature::SideRail,
-                Feature::Themes,
                 Feature::Calls,
                 Feature::Apps,
                 Feature::TerminalEditor,
@@ -472,14 +462,13 @@ mod tests {
                 .with(Feature::PrThreads, true)
                 .with(Feature::PrPost, true)
                 .with(Feature::SideRail, true)
-                .with(Feature::Themes, true)
                 .with(Feature::Calls, true)
                 .with(Feature::Apps, true)
                 .with(Feature::TerminalEditor, true)
                 .with(Feature::NetworkUsage, true),
             Features::all()
         );
-        let list = " network_usage,terminal_editor,apps,calls,themes,side_rail,pr_post,pr_threads,session_send,change_dots,workers,web_devtools,native_editing,remote,whisper,side_questions ";
+        let list = " network_usage,terminal_editor,apps,calls,side_rail,pr_post,pr_threads,session_send,change_dots,workers,web_devtools,native_editing,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -528,7 +517,6 @@ mod tests {
                     ("pr_threads", false),
                     ("pr_post", false),
                     ("side_rail", false),
-                    ("themes", false),
                     ("calls", false),
                     ("apps", false),
                     ("terminal_editor", false),
@@ -567,7 +555,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, session_send, pr_threads, pr_post, side_rail, themes, calls, apps, terminal_editor, network_usage"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, session_send, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());
