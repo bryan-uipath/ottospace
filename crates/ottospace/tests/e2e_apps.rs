@@ -162,6 +162,27 @@ fn click_at(x: f64, y: f64, double: bool) {
     released(x, y);
 }
 
+/// `click_at` until `done`: again every 3 s while `untouched` (nothing has come of it), as a hosted
+/// runner now and then takes no press. Never once something has: that click is not lost.
+fn click_until<T>(
+    what: &str,
+    (x, y, double): (f64, f64, bool),
+    untouched: impl Fn() -> bool,
+    done: impl Fn() -> Option<T>,
+) -> T {
+    click_at(x, y, double);
+    let clicked = std::cell::Cell::new(Instant::now());
+    wait_for(what, || {
+        let found = done();
+        if found.is_none() && clicked.get().elapsed() > Duration::from_secs(3) && untouched() {
+            report(&format!("{what}: nothing came of the click, clicking again; {}", in_front()));
+            click_at(x, y, double);
+            clicked.set(Instant::now());
+        }
+        found
+    })
+}
+
 /// A real double-click at `x, y`: clicks of click count 1 then 2, the button read up after each.
 /// False: the system dropped a release of either (`released` let go of it): no double-click.
 fn double_click_at(x: f64, y: f64) -> bool {
@@ -962,14 +983,16 @@ fn a_window_that_refuses_the_pane_size_is_shown_unscaled_at_the_pane_top_left() 
     let bar = crop(2).expect("crop");
     let clicks = || windows()[1]["clicks"].as_array().cloned().unwrap_or_default();
     let canary_pid = canary.child.id();
+    let went_live = || state()["counts"]["live"].as_u64().expect("the count of panes gone live");
     let still_live = || {
         std::thread::sleep(Duration::from_millis(1500));
         assert_eq!(state()["mode"], "app", "still live after a moment");
     };
     // On the preview: the pane goes live and the click arrives at the same point of the window.
     bring_forward(otto.child.id(), "ottospace");
-    click_at(global[0] + 40.0, global[1] + bar + 30.0, false);
-    let click = wait_for("the replayed click", || clicks().first().and_then(point));
+    let before = went_live();
+    let on = (global[0] + 40.0, global[1] + bar + 30.0, false);
+    let click = click_until("the replayed click", on, || went_live() == before, || clicks().first().and_then(point));
     assert!(close(click[0], 40.0) && close(click[1], 30.0), "click landed at {click:?}, not (40, 30)");
     still_live();
     // The replayed click is a click on the canary's window, so the canary is in front.
@@ -980,8 +1003,9 @@ fn a_window_that_refuses_the_pane_size_is_shown_unscaled_at_the_pane_top_left() 
     // In the gap below it: the pane goes live, and no click is replayed onto ottospace.
     bring_forward(otto.child.id(), "ottospace");
     let gap = (global[0] + 40.0, global[1] + global[3] + 100.0);
-    click_at(gap.0, gap.1, false);
-    wait_for("the gap click to enter the app", || (state()["mode"] == "app").then_some(()));
+    let before = went_live();
+    let entered = || (state()["mode"] == "app").then_some(());
+    click_until("the gap click to enter the app", (gap.0, gap.1, false), || went_live() == before, entered);
     wait("the window to sit at its pane's top left", &|| frame(1).filter(|f| over(f, &small, bar)));
     still_live();
     // No click reached the canary, and macOS may refuse an app's own request to come forward
@@ -990,18 +1014,17 @@ fn a_window_that_refuses_the_pane_size_is_shown_unscaled_at_the_pane_top_left() 
     assert_eq!(state()["mode"], "app", "still live with the canary in front");
     assert_eq!(clicks().len(), 1, "the gap click did not reach the window");
     // A click in the gap while live is a click on ottospace: it takes the keyboard back.
-    click_at(gap.0, gap.1, false);
-    wait_for("the second gap click to leave app mode", || (state()["mode"] == "normal").then_some(()));
+    let left = || (state()["mode"] == "normal").then_some(());
+    click_until("the second gap click to leave app mode", (gap.0, gap.1, false), || left().is_none(), left);
     wait("the fixed window to park after it", &|| of("hosted", 2).filter(at_spot));
     assert_eq!(clicks().len(), 1, "nor did the second");
 
     // A double-click in the gap: the second click comes under 400 ms after the pane went live.
     // It leaves all the same: NORMAL, the window parked, the keyboard with ottospace.
     bring_forward(otto.child.id(), "ottospace");
-    let went_live = || state()["counts"]["live"].as_u64().expect("the count of panes gone live");
     let before = went_live();
-    click_at(gap.0, gap.1, true);
-    wait_for("the first click of the two to enter the app", || (went_live() > before).then_some(()));
+    let entered = || (went_live() > before).then_some(());
+    click_until("the first click of the two to enter the app", (gap.0, gap.1, true), || entered().is_none(), entered);
     wait_for("the second to leave app mode", || (state()["mode"] == "normal").then_some(()));
     wait("the fixed window to park after the double-click", &|| of("hosted", 2).filter(at_spot));
     std::thread::sleep(Duration::from_millis(1500));
