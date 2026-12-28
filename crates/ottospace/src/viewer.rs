@@ -2963,14 +2963,22 @@ impl Workspace {
 
     /// The tray's part for a pull request (`pr_post`): how many wait for it and Submit review, or
     /// that they are on their way.
-    fn review_tray(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    fn review_tray(&self, id: PaneId, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let row = || div().flex().flex_none().items_center().gap_2().text_color(rgb(theme::TEXT));
-        if let Some(going) = &self.model.posting {
-            return Some(row().child(format!("Posting {} to PR #{}…", going.counted(), going.of.number)));
+        if let [going, rest @ ..] = &self.model.posting[..] {
+            let then = rest.iter().map(|next| format!("#{}", next.of.number)).collect::<Vec<_>>().join(", ");
+            let then = if then.is_empty() { then } else { format!(" then {then}") };
+            return Some(row().child(format!("Posting {} to PR #{}…{then}", going.counted(), going.of.number)));
         }
-        let drafts = self.model.review_drafts()?;
-        let said = format!("{} for PR #{}", drafts.count(), drafts.of.number);
-        let submit = tray_button("Submit review…", true, &self.marks, crate::Mark::CommentTray(3))
+        let (said, submit) = match &self.model.review_drafts_in(Some(id))[..] {
+            [] => return None,
+            [one] => (format!("{} for PR #{}", one.count(), one.of.number), "Submit review…"),
+            all => {
+                let n: usize = all.iter().map(|one| one.count()).sum();
+                (format!("{n} for {} PRs", all.len()), "Submit reviews…")
+            }
+        };
+        let submit = tray_button(submit, true, &self.marks, crate::Mark::CommentTray(3))
             .on_click(cx.listener(|this, _, window, cx| this.tray_go(Action::ReviewSubmit, this.input, window, cx)));
         let discard = tray_button("Discard", false, &self.marks, crate::Mark::CommentTray(4)).on_click(
             cx.listener(|this, _, window, cx| drop(this.dispatch(Action::ReviewDiscard, this.input, window, cx))),
@@ -3389,7 +3397,7 @@ impl Workspace {
             div().text_color(rgb(theme::MUTED)).child(keys).into_any_element()
         } else if picked.is_some() {
             div().text_color(rgb(theme::MUTED)).child("c comments on the selection · esc ends it").into_any_element()
-        } else if let Some(review) = self.review_tray(cx) {
+        } else if let Some(review) = self.review_tray(id, cx) {
             let agents = (!self.model.space_comments().is_empty()).then(|| self.comment_tray(cx));
             let gap = agents.is_none().then(|| div().flex_1());
             let row = div().flex().flex_1().min_w_0().gap_2().children(agents).child(review);
