@@ -24595,7 +24595,8 @@ fn an_agent_that_ends_before_replying_says_why() {
     let stderr = ("FAKE_STDERR", "Error: made-up failure; key sk-ant-api03-madeupmadeupmadeup");
     let (root, record, env) = native_setup("silent-end", &[("start.jsonl", start)], &[("FAKE_EXIT", "0"), stderr]);
     let otto = launch_env("silent-end", &env);
-    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    // A terminal in it: an empty workspace closes once left.
+    otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
