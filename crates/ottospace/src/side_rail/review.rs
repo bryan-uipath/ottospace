@@ -38,6 +38,8 @@ pub(super) struct Diff {
     of: Option<Reads>,
     reading: Option<Reading>,
     pub(super) rows: Option<Drawn>,
+    /// The open file as last listed: another (`]f`), and the list scrolls to it.
+    listed: Option<String>,
     /// Where its viewer was scrolled as last drawn.
     list: UniformListScrollHandle,
     /// Files likely next, read ahead of their click, the newest last.
@@ -494,6 +496,13 @@ impl Workspace {
 
     fn rail_files(&mut self, files: Rc<[File]>, lines: Rc<[Line]>, cx: &mut Context<Self>) -> AnyElement {
         let open = self.model.rail_diff().map(|(path, _)| path.to_string());
+        if self.side_rail.diff.listed != open {
+            let at = |line: &Line| matches!(line, Line::File { at, .. } if Some(&files[*at].path) == open.as_ref());
+            if let Some(at) = lines.iter().position(at) {
+                self.side_rail.code_list.scroll_to_item(at, gpui::ScrollStrategy::Center);
+            }
+            self.side_rail.diff.listed = open.clone();
+        }
         let rows = {
             let lines = lines.clone();
             cx.processor(move |this: &mut Self, range: std::ops::Range<usize>, _, cx| {
