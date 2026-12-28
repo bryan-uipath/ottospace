@@ -331,6 +331,22 @@ impl Model {
             .map(|file| file.path.as_str())
     }
 
+    /// `]f` or `[f` in the open diff: the next or previous file's, as listed; at the end, none. From one no longer
+    /// of the change, the first or last.
+    pub(super) fn rail_file_step(&mut self, forward: bool) {
+        let Some((open, (_, files))) = self.rail_open().zip(self.rail_change()) else { return };
+        let order = self.rail_order(files);
+        let next = match order.iter().position(|at| files[*at].path == open.path) {
+            Some(at) => at.checked_add_signed(if forward { 1 } else { -1 }).and_then(|at| order.get(at)),
+            None if forward => order.first(),
+            None => order.last(),
+        };
+        let path = next.map(|at| files[*at].path.clone());
+        if let Some((path, base)) = path.and_then(|path| Some((path.clone(), self.city_diff_base(At::Rail, &path)?))) {
+            self.rail_file(&path, base, None);
+        }
+    }
+
     fn rail_shown_tick(&self) -> Option<Done> {
         let open = self.rail_open()?;
         Some((open.root.clone(), Area::Branch, open.path.clone(), open.seen.clone()?))
@@ -1007,6 +1023,36 @@ mod tests {
         assert_eq!(fold(&mut m, 20), [[0, 30], [50, 80]]);
         read(&mut m, of, diff(91));
         assert_eq!(m.rail_diff().unwrap().1.insets.folds(), [[0, 30], [50, 80]]);
+    }
+
+    /// `]f` and `[f` there: the files as listed, one in a closed folder too, before each is read; none past an end.
+    #[test]
+    fn bracket_f_goes_between_the_rails_files() {
+        let mut m = reading();
+        listed(&mut m, ["z.md", "a/one.rs", "b/two.rs"].map(file).to_vec());
+        open(&mut m, "z.md");
+        let turn = |m: &mut Model, bracket: &str| {
+            for key in [bracket, "f"] {
+                m.update(Action::ViewerKey { key: key.into() }.sent_by(Origin::User));
+            }
+            m.rail_open().map(|open| open.path.clone()).unwrap_or_default()
+        };
+        assert_eq!(turn(&mut m, "["), "z.md", "without the keyboard");
+        step(&mut m, Step::Keys { on: true });
+        let list = |m: &mut Model, tree| step(m, Step::Tree { on: tree });
+        list(&mut m, false);
+        assert_eq!(
+            ["[", "]", "]", "]", "["].map(|key| turn(&mut m, key)),
+            ["z.md", "a/one.rs", "b/two.rs", "b/two.rs", "a/one.rs"]
+        );
+        list(&mut m, true);
+        step(&mut m, Step::Folder { path: "b".into() });
+        let went = ["[", "]", "]", "]"].map(|key| turn(&mut m, key));
+        assert_eq!(went, ["a/one.rs", "b/two.rs", "z.md", "z.md"]);
+        // Reverted meanwhile, the open one is in no list.
+        listed(&mut m, ["a/one.rs", "b/two.rs"].map(file).to_vec());
+        assert_eq!(["]", "["].map(|key| turn(&mut m, key)), ["a/one.rs", "a/one.rs"]);
+        assert_eq!(m.keyboard_viewer(), Some(RAIL));
     }
 
     /// Vim's keys and a comment, as in a pane's diff, once it has the keyboard; none in ottospace's window.

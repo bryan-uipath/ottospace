@@ -25342,6 +25342,10 @@ fn the_side_rails_code_view_takes_the_panes_place_with_one_display() {
     commit("one");
     git(&app, &["checkout", "-q", "-b", "feature"]);
     std::fs::write(app.join("src/a.rs"), "made-up change\n".repeat(40)).unwrap();
+    // More than the list has room for.
+    for n in 0..40 {
+        std::fs::write(app.join(format!("src/f{n:02}.rs")), "made up\n").unwrap();
+    }
     commit("the change");
     let app = app.canonicalize().unwrap();
     let home = user_folder("code-flip", &json!({"repos": [app], "restore_layout": false}).to_string());
@@ -25363,7 +25367,7 @@ fn the_side_rails_code_view_takes_the_panes_place_with_one_display() {
     let until = |what: &str, is: &dyn Fn(&Value) -> bool| {
         otto.wait_for(what, |o| Some(o.call(json!({"cmd": "state"}))).filter(|s| is(s)))
     };
-    let before = until("the change counted", &|s| s["code_button"]["added"] == 40);
+    let before = until("the change counted", &|s| s["code_button"]["added"] == 80);
     let panes = before["state"]["panes"].clone();
     press("top:code");
     until("the city in the panes' place", &|s| {
@@ -25376,6 +25380,13 @@ fn the_side_rails_code_view_takes_the_panes_place_with_one_display() {
         s["rail_review"]["open"] == "src/a.rs" && s["rail_review"]["drawn"] == true && s["rail_review"]["keys"] == true
     });
     assert_eq!(otto.user_key("j")["state"]["panes"], panes, "no pane is taken");
+    // `]f`: the files after it, the list along; `[f` back.
+    otto.user_key("] f ] f [ f");
+    until("the next file's diff", &|s| s["rail_review"]["open"] == "src/f00.rs" && s["rail_review"]["drawn"] == true);
+    assert!(!otto.controls().iter().any(|(id, _)| id == "side-rail:file-40"), "every file fits");
+    otto.user_key(&"] f ".repeat(39).trim());
+    until("the last file's diff", &|s| s["rail_review"]["open"] == "src/f39.rs" && s["rail_review"]["keys"] == true);
+    otto.wait_for("its row", |o| o.controls().into_iter().find(|(id, _)| id == "side-rail:file-41"));
     otto.user_key("escape");
     until("the city alone", &|s| s["rail_review"]["page"] == "city");
     otto.user_key("escape");
