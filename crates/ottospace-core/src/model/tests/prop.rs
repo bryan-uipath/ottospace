@@ -5230,6 +5230,12 @@ fn check_members(m: &Model) -> Result<(), String> {
 
 fn check(m: &Model) -> Result<(), String> {
     check_members(m)?;
+    // Under the code view no key goes to a pane.
+    if m.code_here() {
+        let talks = m.talk.as_ref().is_some_and(|t| t.keys && m.talk_pane(&t.task).is_some());
+        let hidden = talks || m.live.is_some() || m.visual.is_some() || m.keyboard_terminal().is_some();
+        ensure!(!hidden, "keys go to a pane under the code view, in {:?}", m.mode());
+    }
     // A task's runs are few and in order, each shown once in its conversation.
     for task in m.tasks.list.iter().filter(|t| !t.runs.is_empty()) {
         let mut rows = Vec::new();

@@ -174,6 +174,8 @@ pub enum Mode {
     Talk,
     /// A waiting agent's card in a code city: keys answer it (`city_card`).
     Card,
+    /// The code view in the panes' place (`code_flip`): keys go to its diff, none to a hidden pane.
+    Code,
 }
 
 /// A terminal that runs something quitting would end.
@@ -7253,6 +7255,7 @@ pub mod chat;
 pub mod city;
 pub mod city_card;
 mod clone;
+pub mod code_flip;
 pub mod comment;
 mod cookie_import;
 pub mod design;
@@ -8700,6 +8703,8 @@ impl Model {
             Mode::Visual
         } else if self.list.is_some() || self.rail_focus.is_some() {
             Mode::List
+        } else if self.code_here() {
+            Mode::Code
         } else {
             Mode::Normal
         }
@@ -9524,6 +9529,8 @@ impl Model {
             _ if action.zooms() => Some(zoom::USERS_ALONE),
             action if self.zoom.is_some() && action.takes_keyboard() => Some(zoom::ZOOMED_OUT),
             action if self.zen.is_some() && zen::intrudes(action) => Some(zen::IN_ZEN),
+            // Nor is the pane the user cannot see closed by a client's "the focused one".
+            Action::Enter { .. } | Action::Close { pane: None } if self.code_here() => Some(code_flip::IN_CODE),
             // Done, Snooze and Done's Undo are the user's.
             Action::TaskDone { .. }
             | Action::TaskDoneAsked { .. }
@@ -10031,7 +10038,7 @@ impl Model {
             return Vec::new();
         }
         let sent = self.done_new_task(self.close_tab_asked(self.space_click(self.app_wheel(sent))));
-        let sent = self.agent_open_route(sent);
+        let sent = self.code_close(self.agent_open_route(sent));
         if let Some(go) = self.quit_go(&sent) {
             return go.into_iter().flat_map(|action| self.update(action.sent_by(Origin::User))).collect();
         }
@@ -10047,6 +10054,7 @@ impl Model {
         let (origin, line) = (sent.origin, self.compose_line().cloned());
         let overlays = self.overlay_before(&sent);
         let zen = self.zen_before();
+        let code = self.code_before();
         let states: Vec<(TaskId, State)> = self.tasks.all().map(|task| (task.id, task.state)).collect();
         let fronts_were: Vec<TaskId> = self.spaces.iter().filter_map(|space| self.front(&space.of)).collect();
         let task_spaces_held = self.task_spaces_held(origin);
@@ -10059,7 +10067,7 @@ impl Model {
             new_tab: matches!(sent.action, Action::NewTab | Action::NewEmptyTab),
             on_show: *self.space() == Owner::Home,
             tabs: self.tabs.iter().map(|tab| tab.id).collect(),
-            typing: origin != Origin::User && (self.chat_keys() || self.composing()),
+            typing: origin != Origin::User && (self.chat_keys() || self.composing() || self.code_here()),
         };
         // A count of keys is no input: it ends no mode and changes nothing on show.
         if let Some(uses) = self.key_use_step(&sent) {
@@ -10207,6 +10215,7 @@ impl Model {
         if zenned {
             self.settle_place_box(origin, placed, &mut effects);
         }
+        self.settle_code(code, origin);
         // After the overlays: closing one gives the chat back the keyboard, which hides the transcript (seed 1559).
         self.settle_listen();
         self.settle_program_edits(origin, &mut effects);
@@ -11138,6 +11147,7 @@ impl Model {
             Action::TaskGo { id } => {
                 let task = id.map_or_else(|| self.next_task(), |id| self.tasks.get(id).map(|task| task.id));
                 if let Some(id) = task {
+                    self.code_went();
                     self.open_space(self.task_space(id), effects);
                     // Only the user says which conversation is in front there.
                     if self.by_user {
@@ -12508,7 +12518,7 @@ impl Model {
             Action::Sneak { .. } if self.sneak.is_some() => self.sneak = None,
             Action::SneakEnter { .. } if self.sneak.is_some() => {}
             Action::Sneak { targets } | Action::SneakEnter { targets } => {
-                if matches!(self.mode(), Mode::Normal | Mode::List | Mode::Talk | Mode::Card)
+                if matches!(self.mode(), Mode::Normal | Mode::List | Mode::Talk | Mode::Card | Mode::Code)
                     && !self.keys
                     && self.quick_look.is_none()
                 {
@@ -14396,6 +14406,7 @@ impl Model {
         if self.by_user {
             self.city_card = None;
         }
+        self.code_went();
         // The user's own opening (a click, ↵, ⌘J) of a task put away or done: a task like any
         // other again; a done one's session gone on with.
         let mut revived = false;
@@ -14760,6 +14771,7 @@ impl Model {
         // A client's ⌘L takes no keys from a name being typed: ⌘↵ would act on the conversation.
         let on = on && self.mark_input.is_none();
         if on {
+            self.code_went();
             self.leave(effects);
             self.list = None;
         }
@@ -18017,6 +18029,7 @@ impl Model {
             None if beside.is_none_or(|b| Some(b) == self.focused) => self.split_focused(kind, axis),
             None => self.add(kind, target, axis),
         };
+        self.code_went();
         self.focused = Some(id);
         effects.push(Effect::Opened(id));
         id
@@ -18996,6 +19009,7 @@ impl Model {
         if id == rail_review::RAIL || self.pane(id).is_none() || (!self.by_user && self.in_closing(id)) {
             return;
         }
+        self.code_went();
         self.show_tab_of(id, effects);
         if self.live != Some(id) {
             self.leave(effects);

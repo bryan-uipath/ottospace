@@ -161,9 +161,15 @@ impl Workspace {
         (Some(layer), shown && !moving)
     }
 
-    /// Notes the panes area each frame; zoomed out, a new size draws again with tiles laid out in it.
+    /// The panes area, as last laid out.
+    pub(crate) fn panes_area(&self) -> Bounds<Pixels> {
+        self.zooming.area.get()
+    }
+
+    /// Notes the panes area each frame; zoomed out, or under the code view, a new size draws again with
+    /// tiles laid out in it.
     pub(crate) fn zoom_area(&self) -> impl IntoElement + use<> {
-        let (area, zoomed) = (self.zooming.area.clone(), self.model.zoom.is_some());
+        let (area, zoomed) = (self.zooming.area.clone(), self.model.zoom.is_some() || self.model.code_here());
         let note = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut gpui::App| {
             if area.replace(bounds) != bounds && zoomed {
                 window.refresh();

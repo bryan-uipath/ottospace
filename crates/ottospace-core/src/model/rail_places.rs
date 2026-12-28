@@ -100,7 +100,7 @@ impl Model {
 
     /// The list is shown (`rail_places`).
     pub fn rail_places_shown(&self) -> bool {
-        self.side_rail_code_frame().is_some()
+        self.code_open()
             && !self.repos.is_empty()
             && (self.side_rail.reading.places.open || self.empty_folder(At::Rail).is_none())
     }
@@ -206,7 +206,7 @@ impl Model {
 
     /// The user picked `path`. The workspace's own: as if nothing was.
     pub(super) fn rail_show(&mut self, path: String) {
-        if self.side_rail_code_frame().is_none() || !self.repo_listed(&path) {
+        if !self.code_open() || !self.repo_listed(&path) {
             return;
         }
         let (own, over) = (self.rail_theirs(), self.rail_front());
@@ -236,7 +236,7 @@ impl Model {
                 self.side_rail.reading.places.pick = None;
             }
         }
-        let (seen, listed) = (self.side_rail_code_frame().is_some(), self.checkout_roots());
+        let (seen, listed) = (self.code_open(), self.checkout_roots());
         let places = &mut self.side_rail.reading.places;
         places.open &= seen;
         places.lines.retain(|path, _| listed.contains(path));

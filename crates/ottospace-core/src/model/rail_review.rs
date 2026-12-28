@@ -99,7 +99,7 @@ pub(super) struct Reading {
     open: Option<Open>,
     /// `RAIL`, while a diff is open: its file, whole path.
     pub(super) pane: Option<Pane>,
-    keys: bool,
+    pub(super) keys: bool,
     /// The closed folders, each with its checkout.
     shut: BTreeSet<(String, String)>,
     /// The checkouts of the last workspaces that had one, the newest first.
@@ -234,7 +234,7 @@ impl Model {
 
     /// The rail's diff has the keyboard, and shows.
     pub fn rail_keys(&self) -> bool {
-        self.side_rail.reading.keys && self.rail_open().is_some()
+        (self.side_rail.reading.keys || self.code_reads()) && self.rail_open().is_some()
     }
 
     /// A comment on its diff is being typed.
@@ -256,7 +256,7 @@ impl Model {
     }
 
     pub(super) fn rail_open(&self) -> Option<&Open> {
-        self.side_rail_code_frame()?;
+        self.code_open().then_some(())?;
         let root = self.empty_folder(At::Rail)?;
         self.side_rail.reading.open.as_ref().filter(|open| open.root == root)
     }
@@ -268,7 +268,7 @@ impl Model {
 
     /// What the backdrop draws, while it is open over a checkout.
     pub fn rail_page(&self) -> Option<Page> {
-        self.side_rail_code_frame()?;
+        self.code_open().then_some(())?;
         self.empty_folder(At::Rail)?;
         let city = self.side_rail.reading.city;
         Some(if city && self.rail_open().is_none() { Page::City } else { Page::Files { map: city } })
@@ -412,7 +412,7 @@ impl Model {
             self.rail_write_end(effects);
         }
         self.settle_rail_function();
-        if self.side_rail.reading.city || self.side_rail_code_frame().is_none() || self.rail_open().is_some() {
+        if self.side_rail.reading.city || !self.code_open() || self.rail_open().is_some() {
             return;
         }
         let Some((root, files)) = self.rail_change() else { return };
@@ -512,6 +512,12 @@ impl Model {
                 let tick = self.rail_shown_tick().filter(|(_, _, path, seen)| self.rail_seen(path) == *seen);
                 if let Some(tick) = tick {
                     self.turn_done(tick);
+                }
+            }
+            // Here it has them while nothing over it does (`code_reads`).
+            Step::Keys { on } if self.code_here() => {
+                if on && !self.rail_writing() {
+                    self.code_keys(effects);
                 }
             }
             Step::Keys { on } => {

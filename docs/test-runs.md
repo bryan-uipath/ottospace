@@ -216,6 +216,8 @@ By one gate (`control::test_refusal`).
   `side-rail:pin`), and `counts.main_moves` counts the times a drop would have moved ottospace's
   window, `counts.surges` the saved layouts whose windows lit up. The state's `side_rail` (`display`, `side`, `out`, `pinned`, `boxed`: the new-task box is on its display, `grid`: its grid of every app is open, `menu`: a pinned app's menu is, `code`: its code backdrop is, `code_front`: over the apps there, `frame`) is null outside a
   test run and with no rail. Outside a test run only the user's own hand calls or moves it.
+- The state's `code_button`: the top row's Code button (`on`, `here`: the code view is in the panes' place,
+  `added`: the change's lines). Null outside a test run and with no button.
 - `app_activated`: another app came to the front, as the shell would see it: under the Curtain
   ottospace is brought back, but not while macOS asks; a test run brings nothing forward, the
   state's `counts.curtain_fronts` counts it. Outside a test run only macOS says which app is in front.

@@ -786,6 +786,14 @@ impl Workspace {
                 self.error = self.bug_start(self.input, window, cx).err();
                 None
             }
+            ("top", "code") => {
+                self.code_press(window, cx);
+                None
+            }
+            ("side-rail", _) => {
+                self.code_click(name, window, cx);
+                None
+            }
             ("top", _) => {
                 if let Some((.., axis)) = SPLITS.iter().find(|(top, ..)| *top == name) {
                     self.top_button(*axis, window, cx);
