@@ -26,6 +26,7 @@ use ottospace_core::glide::{self, Glide, Ride};
 use ottospace_core::insets::{Inset, Insets, Shown};
 use ottospace_core::model::diff_comments::DiffComment;
 use ottospace_core::model::editor::DRAFT;
+use ottospace_core::model::pr_post::On;
 use ottospace_core::model::pr_post::counted;
 use ottospace_core::model::rail_review::{RAIL, Reads};
 use ottospace_core::model::threads::{Audience, ThreadAct, Typed};
@@ -833,12 +834,12 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show, whol
             match git_diff(&top, revs, &rels, path, show, whole) {
                 (Read::NoChange, None) => (Read::NoChange, right_side(&top, base, rel, path)),
                 (read, Some(Loaded::Diff(patch, marks))) => {
-                    let owners = head
+                    let (owners, layers) = head
                         .as_deref()
                         .filter(|_| !base.layers.is_empty())
                         .and_then(|head| crate::stack_owners::of(&top, base, head, rel, &patch))
                         .unwrap_or_default();
-                    (read, Some(Loaded::Diff(review::Patch { head, owners, ..patch }, marks)))
+                    (read, Some(Loaded::Diff(review::Patch { head, owners, layers, ..patch }, marks)))
                 }
                 read => read,
             }
@@ -3042,9 +3043,18 @@ impl Workspace {
             let resolve = on.filter(|c| self.model.resolves(c)).and_then(|c| c.github.as_ref());
             let resolve = resolve.map(|on| if on.resolved { "Reopen" } else { "Resolve" });
             let write = on.is_some_and(|c| self.model.written_up(id, c).is_some());
+            // Who it is for, until it is sent: a click on it, as ⇥, is the next.
+            let to = on.filter(|c| !c.shared() && self.model.seen_by(id, c.id).len() > 1).map(|c| {
+                let pr = c.spot.as_ref().map(|spot| spot.of.number);
+                let next = self.model.seen_next(id, c.id, c.to, pr);
+                let word = div().flex().flex_none().gap(px(5.)).text_color(rgb(colour(c.to)));
+                let word = word.child(format!("→ {}", named(c.to, pr)));
+                button(TO, word.when(keys && room >= KEYS_ROOM, |d| d.child(key("⇥")))).on_click(act(next))
+            });
             let row = || div().flex().items_center().gap(gap).whitespace_nowrap();
             let reply = button(0, reply).on_click(act(ThreadAct::Reply));
             let actions = row()
+                .children(to)
                 .child(button(1, hint("Collapse", "za")).on_click(act(ThreadAct::Fold)))
                 .children(close.map(|word| button(2, hint(word, "x")).on_click(act(ThreadAct::Close))))
                 .children(write.then(|| button(7, hint("Write up", "gp")).on_click(act(ThreadAct::WriteUp))))
@@ -3060,13 +3070,15 @@ impl Workspace {
         } else {
             "Comment"
         };
-        let all = if typed.shared { vec![typed.to] } else { self.model.audiences(id, thread) };
-        let pr = self.model.viewer_posts_to(id);
-        let each = all.into_iter().map(|to| {
-            let on = to == typed.to;
-            let word = div().text_color(rgb(if on { colour(to) } else { theme::MUTED })).child(named(to, pr));
-            button(3 + to as u8, word.when(on, |d| d.font_weight(gpui::FontWeight::SEMIBOLD)))
-                .on_click(act(ThreadAct::To(to)))
+        let now = who(typed.to, typed.pr);
+        let all = if typed.shared { vec![now] } else { self.model.seen_by(id, thread) };
+        let each = all.into_iter().enumerate().map(|(at, on)| {
+            let (to, pr) = of_act(on).unwrap_or_default();
+            let lit = on == now;
+            let word = div().text_color(rgb(if lit { colour(to) } else { theme::MUTED })).child(named(to, pr));
+            let word = word.when(lit, |d| d.font_weight(gpui::FontWeight::SEMIBOLD));
+            // The first pull request is the third: 5; the others after every other button.
+            button(if at < 3 { 3 + at as u8 } else { 7 + at as u8 }, word).on_click(act(on))
         });
         let editor = self.model.edits_comment();
         let seen = match typed.to {
@@ -3199,11 +3211,15 @@ impl Workspace {
         Some(Action::DiffCommentQuote { pane, rows, quote, lines, on })
     }
 
-    /// `rows` as lines of the pull request viewer `pane`'s diff is, where it ends at its commit.
-    fn rows_on(&self, pane: PaneId, rows: [u32; 2]) -> Option<ottospace_core::pr_threads::Lines> {
-        let of = self.model.viewer_pr(pane)?;
+    /// `rows` as lines of the pull request viewer `pane`'s diff is, where it ends at its commit; on a whole stack,
+    /// of each that has them.
+    fn rows_on(&self, pane: PaneId, rows: [u32; 2]) -> Option<On> {
         let Body::Diff(patch, _) = &self.viewers.get(&pane)?.body else { return None };
-        (patch.head.as_ref() == Some(&of.head)).then(|| ottospace_core::pr_threads::spot(&patch.rows, rows))?
+        if !patch.layers.is_empty() {
+            return Some(On::Stack(ottospace_core::layers::places(&patch.rows, rows, &patch.layers)));
+        }
+        self.model.viewer_pr(pane).filter(|of| patch.head.as_ref() == Some(&of.head))?;
+        ottospace_core::pr_threads::spot(&patch.rows, rows).map(On::Pr)
     }
 
     /// `Effect::CommentsAnchor`: where viewer `pane`'s comments, and its pull request's threads, are
@@ -3285,9 +3301,10 @@ impl Workspace {
             .filter(|to| {
                 let was = self.model.diff_comments.iter().find(|c| c.id == to.id);
                 was.is_some_and(|c| {
-                    let spot = self.model.comment_spot(pane, to.on);
+                    let spots = self.model.comment_spots(pane, to.on.as_ref());
                     let moved = to.rows != Some(c.rows) || c.outdated || to.lines != c.lines;
-                    moved || (c.spot != spot && (!c.for_pr() || to.on.is_some()))
+                    let known = if c.spots.is_empty() { c.spot.as_slice() } else { &c.spots };
+                    moved || (known != spots && (!c.for_pr() || to.on.is_some()))
                 })
             })
             .collect();
@@ -3478,7 +3495,7 @@ impl Workspace {
                 .filter_map(|id| Some((id.to_string(), serde_json::json!(at(crate::Mark::ThreadChip(id))?))))
                 .collect();
             Some(serde_json::json!({
-                "reply": foot(0), "collapse": foot(1), "close": foot(2), "resolve": foot(6), "write_up": foot(7), "agent": foot(3), "note": foot(4), "pr": foot(5), "chips": chips,
+                "reply": foot(0), "collapse": foot(1), "close": foot(2), "resolve": foot(6), "write_up": foot(7), "agent": foot(3), "note": foot(4), "pr": foot(5), "pr_next": foot(10), "to": foot(TO), "chips": chips,
             }))
         };
         let all: serde_json::Map<String, serde_json::Value> = self
@@ -4225,6 +4242,23 @@ impl Label {
             .gap(px(LABEL_GAP))
             .child(div().text_color(rgb(colour)).child(self.to.clone()))
             .when(!self.state.is_empty(), |d| d.child(div().text_color(rgb(theme::MUTED)).child(self.state.clone())))
+    }
+}
+
+/// The button of who a comment not sent is for.
+const TO: u8 = 32;
+
+/// `to` as an act; a pull request's by its number.
+fn who(to: Audience, pr: Option<u32>) -> ThreadAct {
+    pr.filter(|_| to == Audience::Pr).map_or(ThreadAct::To(to), ThreadAct::Pr)
+}
+
+/// Who `act` shows a comment to; none: another act.
+fn of_act(act: ThreadAct) -> Option<(Audience, Option<u32>)> {
+    match act {
+        ThreadAct::To(to) => Some((to, None)),
+        ThreadAct::Pr(number) => Some((Audience::Pr, Some(number))),
+        _ => None,
     }
 }
 
@@ -5559,6 +5593,7 @@ mod tests {
             tour: false,
             github: None,
             spot: None,
+            spots: Vec::new(),
         };
         let at = |c: &DiffComment, patch: &review::Patch| comment_at(c, &diff_texts(&patch.rows), Some(patch));
         assert_eq!((at(&c, &said), at(&c, &plain)), (Some([0, 2]), Some([0, 1])));

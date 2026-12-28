@@ -191,6 +191,7 @@ impl Model {
                 tour: false,
                 github: None,
                 spot: c.spot,
+                spots: Vec::new(),
             });
         }
         for r in replies.iter().filter(|r| words(&r.words) && sound(&r.of) && !r.thread.is_empty()).cloned() {

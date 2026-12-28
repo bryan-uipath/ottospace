@@ -327,8 +327,8 @@ impl Workspace {
         {
             cx.stop_propagation();
             use ottospace_core::model::threads::ThreadAct;
-            let next = self.model.audience_next(pane, typed.id, typed.to);
-            let act = if tall { ThreadAct::Tall } else { ThreadAct::To(next) };
+            let next = self.model.seen_next(pane, typed.id, typed.to, typed.pr);
+            let act = if tall { ThreadAct::Tall } else { next };
             self.dispatch(Action::Thread { pane, thread: typed.id, act }, self.input, window, cx);
             return cx.notify();
         }

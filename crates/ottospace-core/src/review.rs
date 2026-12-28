@@ -50,6 +50,8 @@ pub struct Patch {
     pub moved: Vec<crate::moves::Moved>,
     /// The whole stack's: each row's pull request (`layers::owners`); empty: of one alone.
     pub owners: Vec<Option<u32>>,
+    /// And the file's change in each step of it (`layers::places`).
+    pub layers: Vec<crate::layers::Layer>,
 }
 
 /// The fewest unchanged rows worth folding into one.

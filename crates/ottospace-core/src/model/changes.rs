@@ -1051,7 +1051,7 @@ pub(super) mod tests {
         for pr in m.prs.iter_mut().flat_map(|(_, open, _)| open) {
             pr.url = Some(format!("https://github.com/o/app/pull/{}", pr.number));
         }
-        assert_eq!((m.viewer_pr(id), m.comment_spot(id, None)), (None, None));
+        assert_eq!((m.viewer_pr(id), m.comment_spots(id, None)), (None, Vec::new()));
         m.viewers.get_mut(&id).unwrap().base.as_mut().unwrap().layers.clear();
         assert_eq!(m.viewer_pr(id).map(|of| of.number), Some(700), "alone, it is that one's");
         m.viewers.get_mut(&id).unwrap().base = Some(base_was);
@@ -1074,6 +1074,93 @@ pub(super) mod tests {
         m.update(whole(true));
         m.update(pick_of(686));
         assert_eq!((picked(&m).whole, picked(&m).pr), (false, Some(686)));
+    }
+
+    /// On the whole stack a comment is for the last pull request that changed its line, another by ⇥, kept or not;
+    /// each goes with its own review.
+    #[test]
+    fn a_comment_on_the_whole_stack_is_for_the_pull_request_of_its_line() {
+        use crate::layers::Place as At;
+        use crate::model::pr_post::On;
+        use crate::model::threads::{Audience, ThreadAct};
+        use crate::pr_threads::Side;
+        let (mut m, id) = diffed();
+        for pr in m.prs.iter_mut().flat_map(|(_, open, _)| open) {
+            pr.url = Some(format!("https://github.com/o/app/pull/{}", pr.number));
+        }
+        keys(&mut m, &["g", "a"]);
+        answer(&mut m, "origin/main", &["a.rs"]);
+        let of = m.viewer_layers(id);
+        assert_eq!(of.iter().map(|of| of.number).collect::<Vec<_>>(), [683, 684, 685, 686]);
+        assert!(of.iter().all(|of| m.prs_viewed().contains(of)), "each one's threads are read");
+        for of in of {
+            let mine = of.number == 685;
+            let read = Action::SetPrThreads { of, threads: Vec::new(), mine, brief: String::new() };
+            m.update(read.sent_by(Origin::System));
+        }
+        let read = crate::viewer::Read::Diff {
+            rows: 40,
+            hunks: vec![0],
+            ends: vec![],
+            added: 3,
+            removed: 1,
+            cut: false,
+            gone: false,
+            folds: vec![],
+            moved: vec![],
+        };
+        m.update(Action::ViewerRead { pane: id, path: "/code/app/a.rs".into(), read }.sent_by(Origin::System));
+        // As opened from a file: on a review list's page the agent is asked first.
+        m.viewers.get_mut(&id).unwrap().record = None;
+        let write = |m: &mut Model, row: u32, prs: &[u32]| {
+            m.viewers.get_mut(&id).unwrap().select = Some([row; 2]);
+            keys(m, &["c"]);
+            let lines = [(Side::Right, row + 100); 2];
+            let place = |number: &u32| At { number: *number, path: format!("{number}.rs"), lines, text: "line".into() };
+            let on = Some(On::Stack(prs.iter().map(place).collect()));
+            let quote = vec!["+row".to_string()];
+            let quote = Action::DiffCommentQuote { pane: id, rows: [row; 2], quote, lines: None, on };
+            m.update(quote.sent_by(Origin::System));
+            m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("hm".into()) });
+            m.typed_comment(id).unwrap()
+        };
+        // Another's: its pull request first. ⇥ goes on to the other that shows the line, then round.
+        let typed = write(&mut m, 3, &[684, 683]);
+        assert_eq!((typed.to, typed.pr), (Audience::Pr, Some(684)));
+        let all = [ThreadAct::To(Audience::Agent), ThreadAct::To(Audience::Me), ThreadAct::Pr(684), ThreadAct::Pr(683)];
+        assert_eq!(m.seen_by(id, typed.id), all);
+        let next = m.seen_next(id, typed.id, typed.to, typed.pr);
+        m.update(Action::Thread { pane: id, thread: typed.id, act: next });
+        assert_eq!(m.typed_comment(id).unwrap().pr, Some(683));
+        assert_eq!(m.seen_next(id, typed.id, Audience::Pr, Some(683)), all[0]);
+        // One it is not in: refused.
+        m.update(Action::Thread { pane: id, thread: typed.id, act: ThreadAct::Pr(686) });
+        assert_eq!(m.typed_comment(id).unwrap().pr, Some(683));
+        m.update(Action::MarkSubmit);
+        let going = m.submission().unwrap().unwrap();
+        let fresh = &going.fresh[0];
+        assert_eq!((going.of.number, going.of.head.as_str(), fresh.path.as_str()), (683, HEADS[0], "683.rs"));
+        assert_eq!((fresh.lines[0].1, fresh.text.as_str()), (103, "line"));
+        // Kept, it may still be changed; written again, it stays the one's it was.
+        m.update(Action::Thread { pane: id, thread: typed.id, act: ThreadAct::Pr(684) });
+        assert_eq!(m.submission().unwrap().unwrap().of.number, 684);
+        m.update(Action::Thread { pane: id, thread: typed.id, act: ThreadAct::Reply });
+        assert_eq!(m.typed_comment(id).unwrap().pr, Some(684));
+        m.update(Action::MarkSubmit);
+        assert_eq!(m.submission().unwrap().unwrap().of.number, 684);
+        // The user's own: the agent's first. In none: no pull request's.
+        assert_eq!(write(&mut m, 9, &[685, 684]).to, Audience::Agent);
+        m.update(Action::MarkCancel);
+        let typed = write(&mut m, 12, &[]);
+        assert_eq!((typed.to, m.seen_by(id, typed.id).len()), (Audience::Agent, 2));
+        m.update(Action::MarkCancel);
+        // In one pull request alone, its own is there still, and only its own.
+        for (pr, base, shown) in [(684, "origin/store", 1), (686, "origin/feature", 0)] {
+            m.update(pick_of(pr));
+            answer(&mut m, base, &["a.rs"]);
+            assert_eq!(m.viewer_pr(id).map(|of| of.number), Some(pr));
+            assert_eq!(m.viewer_comments(id).len(), shown, "#{pr}");
+        }
     }
 
     /// A file renamed in the stack is the same one, by its new name in the whole and its old one before.
