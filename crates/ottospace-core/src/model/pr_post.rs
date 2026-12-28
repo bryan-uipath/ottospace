@@ -73,7 +73,8 @@ pub struct Fresh {
 /// number and how many comments, never their words.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Submission {
-    pub(crate) space: Owner,
+    /// The workspace it was written in.
+    pub space: Owner,
     pub of: Of,
     pub fresh: Vec<Fresh>,
     pub replies: Vec<Reply>,
