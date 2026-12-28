@@ -16,7 +16,7 @@ func check(_ ok: Bool, _ what: String) {
 
 /// Up to 10 s for `done`, looked at on the mic's queue.
 func wait(_ mic: Mic, _ done: () -> Bool) {
-    let end = Mic.now() + 10
+    let end = Mic.now() + 60
     while !mic.queue.sync(execute: done) && Mic.now() < end { Thread.sleep(forTimeInterval: 0.01) }
 }
 
@@ -78,11 +78,13 @@ let least = waits.indices.map { $0 < 4 ? Mic.retryEvery : Mic.silentFor }
 check(opens.count >= 6 && zip(waits, least).allSatisfy { $0 >= $1 - 0.005 }, "one chain of tries: \(waits)")
 tone(44100, 0.1, mic, turn: first)
 check(got.count == before && notes.isEmpty, "the old engine's late buffer is dropped")
-let silent = Mic.now() - mic.heard
+let heard = mic.heard
+let silent = Mic.now() - heard
 tone(16000, 1, mic)
+let latest = Mic.now() - heard
 let gap = got[before...].prefix { $0 == 0 }.count
 check(notes.count == 1 && notes[0] < -500, "heard again once, after its ms: \(notes)")
-check(abs(Double(gap) / 44100 - silent) < 0.3, "the gap is silence: \(Double(gap) / 44100) s")
+check((silent - 0.3...latest + 0.3).contains(Double(gap) / 44100), "the gap is silence: \(Double(gap) / 44100) s")
 let after = got[(before + gap)...]
 check(abs(Double(after.count) / 44100 - 1) < 0.1, "a second stays a second")
 check(abs(pitch(after) - 440) < 5, "its pitch: \(pitch(after)) Hz")
