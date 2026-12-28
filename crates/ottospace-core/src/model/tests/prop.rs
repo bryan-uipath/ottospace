@@ -3547,7 +3547,8 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(27) {
+        Action::SideRail(match g.rng.below(28) {
+            27 => Act::MoveApp { app: g.rng.pick(&["Slack", "Notes", "Zoom"]).into(), to: g.rng.below(4) },
             26 => {
                 use crate::model::rail_uses::{End, Links, Of};
                 let of = Of {
@@ -3679,14 +3680,21 @@ const MAKERS: &[Make] = &[
     |g| {
         use super::super::ask_bar::Offer;
         let ask = g.m.ask_bar.as_ref().map_or(0, |bar| bar.id);
-        Action::AskBarOffer { ask, offer: g.rng.pick(&[Offer::Open, Offer::Task, Offer::Pick(1)]) }
+        Action::AskBarOffer { ask, offer: g.rng.pick(&[Offer::Open, Offer::Task, Offer::Here, Offer::Pick(1)]) }
     },
+    |_| Action::SettingUnwritten { key: "hide_dock".into(), why: "no room".into() },
     |g| Action::AskIdeaFiled {
+        text: "a made-up idea".into(),
         ask: g.m.ask_bar.as_ref().map_or(0, |bar| bar.id),
         filed: if g.rng.coin() { Ok("/raw/ideas/a.md".into()) } else { Err("no room".into()) },
     },
     |_| Action::AskBarLater,
     |g| Action::AskBarHover { over: g.rng.coin() },
+    |g| Action::HereLoad {
+        cpu: g.rng.coin().then(|| g.rng.below(101) as u8),
+        memory: g.rng.coin().then(|| g.rng.below(101) as u8),
+        settings: super::super::ask_here::known(g.rng.pick(&["{}", r#"{"hide_dock":true}"#])),
+    },
     |g| Action::AskBarSubmit {
         text: g.rng.pick(&["open slack", "tile slack and zoom", "zoom left", "undo", "what is next?", ""]).into(),
     },
@@ -4150,7 +4158,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::DictateKey { down: g.rng.coin(), id: g.name(DICTATE_IDS), at: g.time(), shift: g.rng.coin() },
     |g| Action::DictateToggle { id: g.name(DICTATE_IDS), at: g.time() },
-    |g| Action::SayToggle { id: g.name(DICTATE_IDS), at: g.time() },
+    |g| Action::SayToggle { id: g.name(DICTATE_IDS), at: g.time(), unseen: g.rng.coin() },
     |_| Action::DictateCancel,
     |g| Action::DictateHeard { id: g.dictate_id(), settled: g.text(), volatile: g.text() },
     |g| {
@@ -4532,6 +4540,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::AskTaskAnswer { .. }
             | Action::AskTaskFiled { .. }
             | Action::AskIdeaFiled { .. }
+            | Action::SettingUnwritten { .. }
             | Action::TaskTalk { .. }
             // A routine's run is shown in its task's space, as a task's talk is.
             | Action::RoutineRun { .. }
@@ -5209,9 +5218,6 @@ fn check(m: &Model) -> Result<(), String> {
     // Another theme than the one in use is drawn only while Color Theme… is open.
     if m.theme_previewed() && m.palette.as_ref().is_none_or(|p| p.themes.is_none()) {
         return Err("a theme's preview outlived its list".into());
-    }
-    if !m.features.on(Feature::Themes) && m.palette.as_ref().is_some_and(|p| p.themes.is_some()) {
-        return Err("Color Theme… is open with its flag off".into());
     }
     // Design is of an app's pane that is there, its flag on.
     if let Some(d) = &m.design {
@@ -9676,8 +9682,10 @@ impl Run {
                     let confirmed = origin == Origin::User
                         && matches!(
                             action,
-                            Action::AskBarOffer { offer: super::super::ask_bar::Offer::Task, .. }
-                                | Action::AskBarConfirm
+                            Action::AskBarOffer {
+                                offer: super::super::ask_bar::Offer::Task | super::super::ask_bar::Offer::Here,
+                                ..
+                            } | Action::AskBarConfirm
                                 | Action::AskBarKey { enter: true, .. }
                                 | Action::AskBarAnswer { send: true, .. }
                                 | Action::AskTaskAnswer { send: true, .. }
@@ -9689,6 +9697,18 @@ impl Run {
                     let answered = origin != Origin::Socket && matches!(action, Action::AskBarRouted { .. });
                     let said = origin == Origin::User && matches!(action, Action::AskBarSubmit { .. });
                     ensure!((said || said_to_ask || answered) && !text.is_empty(), "{origin:?} kept an idea")
+                }
+                // A command Ask ran: at once if it is a quick one, else on the user's yes.
+                Effect::RunCommand { command } => {
+                    let answered = origin != Origin::Socket
+                        && matches!(action, Action::AskBarRouted { .. })
+                        && super::super::ask_here::quick(*command);
+                    let confirmed = user
+                        && matches!(
+                            action,
+                            Action::AskBarAnswer { send: true, .. } | Action::AskTaskAnswer { send: true, .. }
+                        );
+                    ensure!(answered || confirmed, "{origin:?}'s {action:?} ran {command:?}")
                 }
                 Effect::OpenApp { app, front } => {
                     let asked = matches!(&action, Action::AppOpen { app: asked, .. } if asked == app);
@@ -10245,8 +10265,13 @@ impl Run {
                         && agent_menu_before
                         && key == "agent_colors"
                         && *value == colours();
+                    // Or their yes to what they asked Ask to change.
+                    let ask = matches!(
+                        action,
+                        Action::AskBarAnswer { send: true, .. } | Action::AskTaskAnswer { send: true, .. }
+                    ) && super::super::ask_here::settable().any(|known| known == key);
                     ensure!(
-                        user && (same || picked),
+                        user && (same || picked || ask),
                         "{origin:?}'s {action:?} wrote {key} = {value}, not the revision shown"
                     );
                 }
@@ -10513,7 +10538,7 @@ impl Run {
                 ),
                 // Said once, as the Curtain is drawn with its note.
                 Effect::SaveRailApps { apps } => ensure!(
-                    origin == Origin::User && apps.len() <= crate::model::side_rail::APPS && apps == m.side_rail_apps(),
+                    origin == Origin::User && apps == m.side_rail_apps(),
                     "{origin:?}'s {action:?} wrote rail_apps"
                 ),
                 Effect::SaveRailReading { .. } => ensure!(origin == Origin::User, "{origin:?} wrote rail_tree"),
@@ -12271,6 +12296,43 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// Right Option opened the mic for a conversation whose draft was in the editor, and closed it at once.
+#[test]
+fn right_option_leaves_a_draft_in_the_editor_alone() {
+    replay(&[
+        Action::TaskAdd {
+            title: "ana".into(),
+            priority: 2,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::EditorOpen.sent_by(Origin::User),
+        Action::IdeaOpen { path: "/raw/ideas/2.md".into(), stamp: Some([1, 0, 1]), axis: Axis::Down, workspace: None }
+            .sent_by(Origin::User),
+        Action::DictateKey { down: true, id: "d".into(), at: 0, shift: false }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A client's focus showed a slot's tab, zen took its own back, and the slot kept its offer.
+#[test]
+fn a_slot_behind_zen_offers_nothing_after_a_clients_focus() {
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open { kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::SelectTab { index: 1 }.sent_by(Origin::User),
+        adopt("{\"type\":\"app\",\"window\":1,\"title\":\"HOSTEDTITLE general\",\"name\":\"🏳\u{fe0f}\u{200d}🌈p1\u{feff}#\"}", Some(4294967295), "{\"pid\":2,\"window\":1,\"title\":\"SLOTSEEN general\",\"identifier\":null,\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false}").sent_by(Origin::System),
+        Action::WindowGone { pane: 2, app_running: true, at: 6000, was: None }.sent_by(Origin::System),
+        Action::Zen.sent_by(Origin::User),
+        slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":2,\"window\":10,\"title\":\"SLOTSEEN \u{7f}\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":false},{\"pid\":1,\"window\":10,\"title\":\"SLOTSEEN /src/export,\u{200b}\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":true}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":10}").sent_by(Origin::System),
+        Action::Focus { pane: 2 }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
 /// A diff's first read went to its first change, past how far the empty view had been drawn to go.
 #[test]
 fn a_diff_first_read_is_not_held_to_the_empty_views_end() {
@@ -12522,7 +12584,7 @@ fn an_asks_filed_task_leaves_the_users_box() {
     replay(&[
         Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
         Action::AskBarSubmit { text: "tile slack and zoom".into() }.sent_by(Origin::User),
-        Action::SayToggle { id: "x".into(), at: 0 }.sent_by(Origin::User),
+        Action::SayToggle { id: "x".into(), at: 0, unseen: false }.sent_by(Origin::User),
         Action::SpaceOpen { space: Owner::Task { id: 1 } }.sent_by(Origin::User),
         Action::AskTaskFiled { ask: 1, task: 1 }.sent_by(Origin::System),
     ])
@@ -17507,7 +17569,7 @@ fn a_users_pr_click_may_open_a_web_pane() {
 fn seed_791_a_routed_failure_is_told() {
     replay(&[
         Action::AskBarSubmit { text: "tile slack and zoom".into() }.sent_by(Origin::User),
-        Action::SayToggle { id: "d".into(), at: 60000 }.sent_by(Origin::User),
+        Action::SayToggle { id: "d".into(), at: 60000, unseen: false }.sent_by(Origin::User),
         Action::AskBarRouted { id: 1, answer: Err("it took too long".into()), given: Default::default() }
             .sent_by(Origin::User),
     ])

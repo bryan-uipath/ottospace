@@ -1699,7 +1699,7 @@ pub enum Action {
         battery: Option<u8>,
     },
     /// The shown conversation's usage limits are due a read (`Model::limits_wanted`), and the
-    /// window is in front (`usage_limits` flag): the shell's alone.
+    /// window is in front: the shell's alone.
     LimitsAsk {
         now: u64,
     },
@@ -3449,6 +3449,13 @@ pub enum Action {
     AskBarHover {
         over: bool,
     },
+    /// How busy this Mac is, in percent, read as an ask goes to the dispatcher. Only the shell's.
+    HereLoad {
+        cpu: Option<u8>,
+        memory: Option<u8>,
+        /// The settings Ask may change, as the file has them (`ask_here::known`).
+        settings: std::collections::BTreeMap<String, String>,
+    },
     /// ↵ on the user's words: done at once if the local match knows them, else the dispatcher's.
     /// Only the user's.
     AskBarSubmit {
@@ -3503,10 +3510,17 @@ pub enum Action {
         ask: u64,
         offer: ask_bar::Offer,
     },
+    /// Setting `key`, which Ask was writing (`Effect::WriteSetting`), could not be. Only the shell's.
+    SettingUnwritten {
+        key: String,
+        why: String,
+    },
     /// Ask `ask`'s idea was written at `filed` (its real path), or why not (`Effect::AskIdea`). Only
     /// the shell's.
     AskIdeaFiled {
         ask: u64,
+        /// The idea, as it was to be written.
+        text: String,
         filed: Result<String, String>,
     },
     /// The task the dispatcher filed for ask `ask` (`Effect::AskFile`) was filed as `task`: its run
@@ -3941,10 +3955,11 @@ pub enum Action {
         at: u64,
     },
     /// ⌘⌘, say anything: Ask opens and listens hands-free; again, it stops and its words
-    /// are asked. `id` and `at` are the shell's. Only the user's.
+    /// are asked. `id` and `at` are the shell's. Only the user's. `unseen`: its card is not drawn yet.
     SayToggle {
         id: String,
         at: u64,
+        unseen: bool,
     },
     /// Esc, or another key while Right Option is down: stops, keeping nothing.
     DictateCancel,
@@ -4930,6 +4945,7 @@ impl Action {
             | Action::AskBarClose
             | Action::AskBarLater
             | Action::AskBarHover { .. }
+            | Action::HereLoad { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
@@ -4942,6 +4958,7 @@ impl Action {
             | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
             | Action::AskIdeaFiled { .. }
+            | Action::SettingUnwritten { .. }
             | Action::SetProjects { .. }
             | Action::SetNotesFiles { .. }
             | Action::SetRoutines { .. }
@@ -5228,7 +5245,6 @@ impl Action {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SideRail(_) => Some(Feature::SideRail),
-            Action::PaletteThemes => Some(Feature::Themes),
             // Not a wait's end: one taken before the flag went off still has its way out.
             Action::ProgramEdit { wait: program_edit::Step::Ask { .. } } => Some(Feature::TerminalEditor),
             Action::ProgramEdit { .. } => None,
@@ -5240,8 +5256,7 @@ impl Action {
             | Action::AppletDiscuss { .. }
             | Action::AppletMade { .. } => Some(Feature::Apps),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
-            Action::CityLayers { .. } => None,
-            Action::LimitsAsk { .. } => Some(Feature::UsageLimits),
+            Action::CityLayers { .. } | Action::LimitsAsk { .. } => None,
             // A command begun ends, the flag on or off.
             Action::HostDone { .. } => None,
             Action::WorkerPaired { .. }
@@ -5355,6 +5370,7 @@ impl Action {
             | Action::AskBarClose
             | Action::AskBarLater
             | Action::AskBarHover { .. }
+            | Action::HereLoad { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
@@ -5367,6 +5383,7 @@ impl Action {
             | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
             | Action::AskIdeaFiled { .. }
+            | Action::SettingUnwritten { .. }
             // Ask's task starts by it, with a worker or without.
             | Action::AskRouted { .. }
             | Action::SayToggle { .. }
@@ -5596,6 +5613,7 @@ impl Action {
             | Action::PaletteTasks
             | Action::PaletteGoTo
             | Action::PaletteFeatures
+            | Action::PaletteThemes
             | Action::PaletteMove { .. }
             | Action::GoToDrill
             | Action::GoToSplit
@@ -6297,7 +6315,11 @@ pub enum Effect {
         theme: themes::Choice,
         light: bool,
     },
-    /// The user took an agent's proposal: `key` set to `value` (JSON text) in `settings.json`.
+    /// Ask runs a command, as its menu item does.
+    RunCommand {
+        command: crate::commands::Command,
+    },
+    /// The user took an agent's proposal, or asked Ask for it: `key` set to `value` (JSON text) in `settings.json`.
     WriteSetting {
         key: String,
         value: String,
@@ -7118,6 +7140,7 @@ pub enum TabAt {
 pub mod zones;
 
 pub mod ask_bar;
+pub mod ask_here;
 pub mod call_box;
 pub mod crumbs;
 mod cursors;
@@ -7741,6 +7764,15 @@ pub struct Model {
     /// user sent each.
     #[serde(skip)]
     pub(crate) ask_routes: Vec<ask_bar::Route>,
+    /// This Mac's CPU and memory, in percent, at the last ask (`HereLoad`); none: not read.
+    #[serde(skip)]
+    pub(crate) here_load: (Option<u8>, Option<u8>),
+    /// The settings Ask may change, as the file had them at the last ask.
+    #[serde(skip)]
+    pub(crate) here_settings: std::collections::BTreeMap<String, String>,
+    /// Those Ask is writing, until the file is read back.
+    #[serde(skip)]
+    pub(crate) here_saving: Vec<ask_here::Saving>,
     #[serde(skip)]
     pub(crate) next_route: u64,
     /// The task the last `TaskFromLine` filed, if it filed one: what a suggestion or route made
@@ -8012,7 +8044,7 @@ pub struct Model {
     /// state: its words are an agent's (its task's `asks` says one waits).
     #[serde(skip)]
     pub setting_asks: crate::setting_ask::SettingAsks,
-    /// The theme in use (`themes` flag, the `theme` setting).
+    /// The theme in use (the `theme` setting).
     #[serde(skip)]
     themes: themes::Themes,
     /// The features that are on (`SetFeatures`). In the state, their names.
@@ -8354,6 +8386,9 @@ impl Default for Model {
             hosts: Default::default(),
             machines_open: Vec::new(),
             ask_routes: Vec::new(),
+            here_load: (None, None),
+            here_settings: Default::default(),
+            here_saving: Vec::new(),
             next_route: 0,
             line_filed: None,
             workers_reach: Default::default(),
@@ -13308,6 +13343,7 @@ impl Model {
             | Action::AskBarClose
             | Action::AskBarLater
             | Action::AskBarHover { .. }
+            | Action::HereLoad { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
@@ -13319,6 +13355,7 @@ impl Model {
             | Action::AskUndo { .. }
             | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
+            | Action::SettingUnwritten { .. }
             | Action::AskIdeaFiled { .. }) => self.ask_bar_act(action, effects),
             Action::SetNotesFiles { resources, files } => {
                 let selected = self.list_row();
@@ -13668,10 +13705,6 @@ impl Model {
     /// its wait for a letter or a name, its filter, its commands in the palette.
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
         self.features = features;
-        if !self.features.on(Feature::Themes) && self.palette.take_if(|p| p.themes.is_some()).is_some() {
-            self.palette_closed(effects);
-        }
-        self.theme_follow(false, effects);
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
             self.pairing = None;
@@ -18188,6 +18221,7 @@ impl Model {
     /// the last good settings stay. The toast says which (`settings_line`).
     fn settings_read(&mut self, text: &str, written: bool, effects: &mut Vec<Effect>) {
         self.setting_asks.refresh(text);
+        self.ask_settings_read(text, written);
         let first = self.settings_file.started().is_none();
         let settings = self.settings_file.read(text, written);
         // At start what is right key by key applies, as the shell's own settings do: a wrong key
@@ -19682,6 +19716,7 @@ mod tests {
         Action::AskBarClose,
         Action::AskBarLater,
         Action::AskBarHover { .. },
+        Action::HereLoad { .. },
         Action::AskBarSubmit { .. },
         Action::AskBarRouted { .. },
         Action::AskBarConfirm,
@@ -19694,6 +19729,7 @@ mod tests {
         Action::AskBarOffer { .. },
         Action::AskTaskFiled { .. },
         Action::AskIdeaFiled { .. },
+        Action::SettingUnwritten { .. },
         Action::TalkStart,
         Action::SetProjects { .. },
         Action::SetNotesFiles { .. },
@@ -20487,6 +20523,7 @@ mod tests {
             Action::AskBarClose,
             Action::AskBarLater,
             Action::AskBarHover { over: true },
+            Action::HereLoad { cpu: Some(95), memory: None, settings: Default::default() },
             Action::AskBarSubmit { text: "open notes".into() },
             Action::AskBarRouted { id: 1, answer: Err(text()), given: Default::default() },
             Action::AskBarConfirm,
@@ -20498,7 +20535,8 @@ mod tests {
             Action::AskUndo { ask: 1, redo: false },
             Action::AskBarOffer { ask: 1, offer: ask_bar::Offer::Open },
             Action::AskTaskFiled { ask: 1, task: 2 },
-            Action::AskIdeaFiled { ask: 1, filed: Ok(text()) },
+            Action::AskIdeaFiled { ask: 1, text: text(), filed: Ok(text()) },
+            Action::SettingUnwritten { key: text(), why: text() },
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new(), ideas: None },
             Action::SetNotesFiles { resources: Vec::new(), files: Default::default() },
@@ -20743,7 +20781,7 @@ mod tests {
             Action::ListenOpenPast { name: None },
             Action::DictateKey { down: true, id: text(), at: 0, shift: false },
             Action::DictateToggle { id: text(), at: 0 },
-            Action::SayToggle { id: text(), at: 0 },
+            Action::SayToggle { id: text(), at: 0, unseen: false },
             Action::DictateCancel,
             Action::DictateHeard { id: text(), settled: text(), volatile: text() },
             Action::DictateEnded { id: text(), why: crate::dictation::Ended::Silence },
@@ -21880,7 +21918,11 @@ mod tests {
                     | Action::AskBarRead { .. }
                     | Action::AskUndo { .. }
                     | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
-                    Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } | Action::AskIdeaFiled { .. }
+                    Action::AskBarRouted { .. }
+                    | Action::AskTaskFiled { .. }
+                    | Action::AskIdeaFiled { .. }
+                    | Action::SettingUnwritten { .. }
+                    | Action::HereLoad { .. }
                         if origin == Origin::Socket =>
                     {
                         Some(ask_bar::SHELLS_ALONE)
@@ -33417,7 +33459,11 @@ mod tests {
                     | Action::AskBarRead { .. }
                     | Action::AskUndo { .. }
                     | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
-                    Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } | Action::AskIdeaFiled { .. }
+                    Action::AskBarRouted { .. }
+                    | Action::AskTaskFiled { .. }
+                    | Action::AskIdeaFiled { .. }
+                    | Action::SettingUnwritten { .. }
+                    | Action::HereLoad { .. }
                         if origin == Origin::Socket =>
                     {
                         Some(ask_bar::SHELLS_ALONE)

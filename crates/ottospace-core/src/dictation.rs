@@ -19,6 +19,11 @@ pub const NO_TARGET: &str = "focus a terminal, a file, the new-task box or a rep
 /// Kept, and no word came: said, never dropped in silence.
 pub const NOTHING_HEARD: &str = "nothing heard: hold Right ⌥, wait for Listening, then talk";
 
+/// A ⌘⌘ this soon after the one that opened Ask is the same press, repeated.
+pub const AGAIN_MS: u64 = 800;
+/// As long while its card is not drawn yet (a busy Mac).
+pub const UNSEEN_MS: u64 = 5_000;
+
 /// Shorter is a tap (hands-free); longer is held, and its release inserts.
 pub const HOLD_MS: u64 = 300;
 
@@ -327,6 +332,9 @@ pub struct On {
     pub(crate) excused: bool,
     /// Started with ⇧: into a terminal, typed as said, never translated.
     pub as_said: bool,
+    /// Taken over from Ask by a key still held: a chord then keeps the words, said before it.
+    #[serde(skip)]
+    pub from_ask: bool,
     /// Words the recogniser will not change again.
     #[serde(skip)]
     settled: String,
@@ -337,6 +345,7 @@ pub struct On {
 
 impl On {
     pub fn new(id: String, target: Target, press: Press, started: u64) -> Self {
+        let (settled, volatile) = Default::default();
         On {
             id,
             target,
@@ -345,8 +354,9 @@ impl On {
             keep: true,
             excused: false,
             as_said: false,
-            settled: String::new(),
-            volatile: String::new(),
+            from_ask: false,
+            settled,
+            volatile,
         }
     }
 
