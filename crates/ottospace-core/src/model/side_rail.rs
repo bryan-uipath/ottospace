@@ -142,6 +142,8 @@ pub struct SideRail {
     code_front: bool,
     /// The workspaces whose panes are turned over to it, with no display for a rail (`code_flip`).
     pub(super) here: Vec<super::spaces::Owner>,
+    /// This step of the user's goes to a pane (`code_went`).
+    pub(super) went: bool,
     /// The change read on it.
     pub(super) reading: Reading,
     /// A pinned app's menu is open.
@@ -393,14 +395,10 @@ impl Model {
         Some(Frame { x, w: area.w - inset, ..area })
     }
 
-    fn side_rail_display(&self) -> Option<usize> {
+    /// Its display, seen or not.
+    pub(super) fn side_rail_display(&self) -> Option<usize> {
         let uid = self.side_rail.display.as_ref()?;
         self.displays.iter().position(|d| d.uid == *uid)
-    }
-
-    /// It has a display, seen or not.
-    pub(super) fn side_rail_placed(&self) -> bool {
-        self.side_rail_display().is_some()
     }
 
     /// Display `at`'s area beside its menu bar and Dock.
@@ -850,7 +848,7 @@ impl Model {
             self.side_rail.shut();
         }
         // Here no more once it has a display; its window there gone, that has no keys.
-        match self.side_rail_placed() {
+        match self.side_rail_display().is_some() {
             true => self.side_rail.here.clear(),
             false => self.side_rail.reading.keys = false,
         }

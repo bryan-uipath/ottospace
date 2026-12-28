@@ -6,6 +6,9 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, point, px, svg,
 };
 use ottospace_core::ax::Shortcut;
+use ottospace_core::model::city::At;
+use ottospace_core::model::rail_review::{Line, Step};
+use ottospace_core::model::rail_uses::Show;
 use ottospace_core::{Action, Origin, theme};
 
 use super::review::counts;
@@ -24,16 +27,7 @@ impl Workspace {
     pub(crate) fn code_button_room(&self, free: f32) -> f32 {
         let whole = free - WHOLE >= HEADER;
         self.side_rail.button_whole.set(whole);
-        match self.model.code_button() {
-            None => 0.,
-            Some(_) => {
-                if whole {
-                    WHOLE
-                } else {
-                    ICON
-                }
-            }
-        }
+        self.model.code_button().map_or(0., |_| if whole { WHOLE } else { ICON })
     }
 
     /// Opens the code view as the side rail's own button does; with one display, in the panes' place.
@@ -44,6 +38,48 @@ impl Workspace {
             self.dispatch(Action::SideRail(Act::Code), self.input, window, cx);
         }
         cx.notify();
+    }
+
+    /// A sneak label of the code view here: what its control's click does.
+    pub(crate) fn code_click(&mut self, name: &str, window: &Window, cx: &mut Context<Self>) {
+        if !self.model.code_here() {
+            return;
+        }
+        let at = |kind: &str| name.strip_prefix(kind)?.parse::<usize>().ok();
+        let line = |at: usize| match self.model.rail_lines().into_iter().nth(at)? {
+            Line::Folder { path, .. } => Some((path, true)),
+            Line::File { at, .. } => Some((self.model.city_change(At::Rail)?.files().get(at)?.path.clone(), false)),
+        };
+        if let Some((path, folder)) = at("file-").and_then(line) {
+            return match folder {
+                true => self.rail_step(Step::Folder { path }, window, cx),
+                false => self.rail_file(path, window, cx),
+            };
+        }
+        let step = match name {
+            "tree" => Step::Tree { on: true },
+            "list" => Step::Tree { on: false },
+            "city-show" => Step::City { on: true },
+            "city-hide" => Step::City { on: false },
+            "city-expand" => Step::Expand,
+            "places" => Step::Places { on: !self.model.rail_places_shown() },
+            "keep" => Step::Keep { on: self.model.rail_pick_kept() == Some(false) },
+            "function" => Step::Callers { on: true },
+            "function-close" => Step::Callers { on: false },
+            "links-both" => Step::Links { show: Show::Both },
+            "links-callers" => Step::Links { show: Show::Callers },
+            "links-uses" => Step::Links { show: Show::Uses },
+            "diff-done" => Step::DoneShown,
+            _ => {
+                let done = at("done-").and_then(line).map(|(path, folder)| Step::Done { path, folder });
+                let place = || Some(self.model.rail_places()?.into_iter().nth(at("place-")?)?.path);
+                match done.or_else(|| place().map(|path| Step::Show { path })) {
+                    Some(step) => step,
+                    None => return,
+                }
+            }
+        };
+        self.rail_step(step, window, cx);
     }
 
     pub(crate) fn render_code_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -74,9 +110,8 @@ impl Workspace {
     /// The state's `code_button`, in a test run.
     pub(crate) fn code_button_state(&self) -> Option<serde_json::Value> {
         let button = self.model.code_button().filter(|_| super::test_run())?;
-        let (added, removed) = button.lines.unzip();
-        let (here, words) = (self.model.code_here(), self.side_rail.button_whole.get());
-        Some(serde_json::json!({ "on": button.on, "here": here, "added": added, "removed": removed, "words": words }))
+        let (here, added) = (self.model.code_here(), button.lines.map(|(added, _)| added));
+        Some(serde_json::json!({ "on": button.on, "here": here, "added": added }))
     }
 
     /// The code view over the panes' area, while the workspace is turned over to it.

@@ -25260,7 +25260,9 @@ fn the_side_rails_code_view_takes_the_panes_place_with_one_display() {
     until("the city in the panes' place", &|s| {
         s["code_button"]["here"] == true && s["city"]["on"] == "rail" && !s["city"]["picture"].is_null()
     });
-    press("side-rail:file-1");
+    // Its sneak label opens a file as its click does.
+    let (_, labels) = sneak(&otto);
+    otto.user_key(&letters(&labels["side-rail:file-1"]));
     until("a.rs's diff there", &|s| {
         s["rail_review"]["open"] == "src/a.rs" && s["rail_review"]["drawn"] == true && s["rail_review"]["keys"] == true
     });

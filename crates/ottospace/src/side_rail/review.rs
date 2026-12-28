@@ -299,8 +299,15 @@ impl Workspace {
         }))
     }
 
-    pub(super) fn rail_step(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn rail_step(&mut self, step: Step, window: &Window, cx: &mut Context<Self>) {
         self.dispatch(Action::SideRail(Act::Review(step)), self.input, window, cx);
+        cx.notify();
+    }
+
+    /// A changed file's diff there, with the keyboard.
+    pub(super) fn rail_file(&mut self, path: String, window: &Window, cx: &mut Context<Self>) {
+        self.dispatch(Action::CityDiff { at: At::Rail, id: path, hunk: None }, self.input, window, cx);
+        self.rail_take(window, cx);
         cx.notify();
     }
 
@@ -567,12 +574,7 @@ impl Workspace {
                             }
                         }
                     }))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let diff = Action::CityDiff { at: At::Rail, id: path.clone(), hunk: None };
-                        this.dispatch(diff, this.input, window, cx);
-                        this.rail_take(window, cx);
-                        cx.notify();
-                    }))
+                    .on_click(cx.listener(move |this, _, window, cx| this.rail_file(path.clone(), window, cx)))
             }
         }
     }

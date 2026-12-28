@@ -5,11 +5,11 @@
 use super::city::At;
 use super::rail_review::RAIL;
 use super::side_rail::{Act, Side};
+use super::spaces::Owner;
 use super::{Action, Effect, Envelope, Mode, Model, Origin};
 use crate::Node;
 use crate::features::Feature;
 use crate::marks::MarkInput;
-use crate::review::Listing;
 
 /// Why a client's step that would take the keyboard to a hidden app waits.
 pub const IN_CODE: &str = "the user is reading the code view";
@@ -25,27 +25,22 @@ pub struct CodeButton {
 
 /// What was on show before a step, to tell what the step opened.
 pub(super) struct Before {
-    space: super::spaces::Owner,
+    space: Owner,
     tab: u32,
     focused: Option<super::PaneId>,
     layout: Option<Node>,
-    /// The step goes to a pane, be it the one focused already.
-    goes: bool,
 }
 
 impl Model {
     /// The code view is in place of the panes on show.
     pub fn code_here(&self) -> bool {
-        self.side_rail.here.contains(self.space()) && self.code_may_flip()
-    }
-
-    /// No rail's display to show it on.
-    fn code_may_flip(&self) -> bool {
-        self.features.on(Feature::SideRail)
+        self.side_rail.here.contains(self.space())
+            && self.features.on(Feature::SideRail)
             && self.curtain.is_none()
             && self.zen.is_none()
             && self.zoom.is_none()
-            && !self.side_rail_placed()
+            // No rail's display to show it on.
+            && self.side_rail_display().is_none()
     }
 
     /// The code view is open: on the rail's display, or here.
@@ -65,13 +60,9 @@ impl Model {
             return None;
         }
         let change = self.own_folder(At::Rail).and_then(|root| self.changes.get(root));
-        let lines = change.and_then(|change| match &change.listing {
-            Listing::Read { files, .. } => Some(files.iter().fold((0u32, 0u32), |(added, removed), file| {
-                (added.saturating_add(file.added), removed.saturating_add(file.removed))
-            })),
-            _ => None,
-        });
-        Some(CodeButton { on: self.code_open(), lines: lines.filter(|lines| *lines != (0, 0)) })
+        let files = change.map_or(&[][..], |change| change.files());
+        let lines = (files.iter().map(|f| f.added).sum(), files.iter().map(|f| f.removed).sum());
+        Some(CodeButton { on: self.code_open(), lines: Some(lines).filter(|lines| *lines != (0, 0)) })
     }
 
     /// Turns the workspace on show over to its code, or back.
@@ -86,6 +77,11 @@ impl Model {
             self.zen_toggle(effects);
         }
         self.code_keys(effects);
+        // The box at an empty place's foot would be typed in unseen.
+        if self.compose_placed() {
+            self.put_compose_aside();
+        }
+        self.side_rail.went = false;
         let space = self.space().clone();
         if !self.side_rail.here.contains(&space) {
             self.side_rail.here.push(space);
@@ -100,7 +96,7 @@ impl Model {
     /// The keyboard to the code view: from a live app, a list, a conversation.
     pub(super) fn code_keys(&mut self, effects: &mut Vec<Effect>) {
         self.leave(effects);
-        self.visual = None;
+        self.leave_visual(effects);
         self.close_overlay_sidebar();
         (self.list, self.rail_focus) = (None, None);
     }
@@ -123,34 +119,43 @@ impl Model {
     /// The user's ⌘W closes the code view, not a pane they cannot see.
     pub(super) fn code_close(&self, sent: Envelope) -> Envelope {
         let closes = sent.origin == Origin::User && matches!(sent.action, Action::Close { pane: None });
-        if closes && self.code_here() { Action::SideRail(Act::Code).sent_by(Origin::User) } else { sent }
+        let waits = || self.waits_for(&sent.action, sent.origin).is_some();
+        if closes && self.code_here() && !waits() { Action::SideRail(Act::Code).sent_by(Origin::User) } else { sent }
     }
 
-    pub(super) fn code_before(&self, sent: &Envelope) -> Option<Before> {
-        let goes = sent.origin == Origin::User
-            && matches!(sent.action, Action::Focus { .. } | Action::TaskGo { .. } | Action::SessionOpen { .. });
+    /// The user's step goes to a pane, or its conversation: be it the one focused already, or in another
+    /// workspace. A workspace selected is no such step.
+    pub(super) fn code_went(&mut self) {
+        self.side_rail.went |= self.by_user;
+    }
+
+    pub(super) fn code_before(&self) -> Option<Before> {
         self.code_here().then(|| Before {
             space: self.space().clone(),
             tab: self.tabs[self.active].id,
             focused: self.focused,
             layout: self.layout.clone(),
-            goes,
         })
     }
 
     /// After a step: the panes are back once the user opened, moved or went to one, or an app is live.
     /// What another opens waits behind.
     pub(super) fn settle_code(&mut self, before: Option<Before>, origin: Origin) {
-        let open: Vec<_> = self.spaces.iter().map(|space| space.of.clone()).collect();
-        self.side_rail.here.retain(|of| *of == super::spaces::Owner::Home || open.contains(of));
-        let Some(before) = before.filter(|before| before.space == *self.space()) else { return };
-        let moved = self.tabs[self.active].id != before.tab
-            || self.focused != before.focused
-            || self.layout != before.layout
-            || before.goes;
-        let over = self.zen.is_some() || self.zoom.is_some();
-        if over || self.live.is_some() || origin == Origin::User && moved {
+        let spaces = &self.spaces;
+        self.side_rail.here.retain(|of| *of == Owner::Home || spaces.iter().any(|space| space.of == *of));
+        let went = std::mem::take(&mut self.side_rail.went);
+        let before = before.filter(|before| before.space == *self.space());
+        let moved = before.as_ref().is_some_and(|before| {
+            self.tabs[self.active].id != before.tab || self.focused != before.focused || self.layout != before.layout
+        });
+        let over = before.is_some() && (self.zen.is_some() || self.zoom.is_some());
+        if over || went || self.live.is_some() || origin == Origin::User && moved {
             self.code_back();
+        }
+        // Selected again, its hidden conversation takes no keys (`follow_space` gives it them).
+        let hidden = self.code_here() && self.talk.as_ref().is_some_and(|talk| self.talk_pane(&talk.task).is_some());
+        if let Some(talk) = self.talk.as_mut().filter(|_| hidden) {
+            talk.keys = false;
         }
     }
 }
@@ -294,6 +299,94 @@ mod tests {
         flip(&mut m);
         m.update(split().sent_by(Origin::Socket));
         assert!(m.code_here(), "an agent's waits behind it");
+    }
+
+    /// The panes' workspace turned over, then another on show.
+    fn away() -> (Model, PaneId) {
+        let (mut m, pane) = laptop();
+        flip(&mut m);
+        user(&mut m, Action::RepoClick { path: "/code/other".into(), axis: Axis::Right });
+        assert!(!m.code_here());
+        (m, pane)
+    }
+
+    #[test]
+    fn going_to_a_pane_of_a_turned_over_workspace_brings_its_panes_and_selecting_it_does_not() {
+        let (mut m, pane) = away();
+        user(&mut m, Action::Focus { pane });
+        assert_eq!((m.code_here(), m.focused), (false, Some(pane)));
+        let (mut m, pane) = away();
+        let at = m.shown_spaces().iter().position(|space| {
+            m.tabs.iter().any(|t| t.space == space.of && t.layout.as_ref().is_some_and(|l| l.leaves().contains(&pane)))
+        });
+        user(&mut m, Action::SpaceSelect { index: at.unwrap() });
+        assert!(m.code_here() && m.mode() == Mode::Code);
+    }
+
+    #[test]
+    fn a_terminal_that_fills_the_empty_pane_on_show_is_seen() {
+        let (mut m, _) = laptop();
+        user(&mut m, Action::Split { axis: Axis::Right, kind: Kind::Empty });
+        flip(&mut m);
+        let was = (m.focused, m.layout.clone());
+        user(&mut m, Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
+        assert_eq!((m.focused, m.layout.clone()), was, "in place");
+        assert!(!m.code_here());
+    }
+
+    #[test]
+    fn no_key_goes_to_a_hidden_conversation() {
+        let mut m = crate::model::chat::tests::two_live();
+        displays(&mut m, &[display("built-in", 0.)]);
+        user(&mut m, Action::TalkKeys { on: true });
+        assert_eq!(m.mode(), Mode::Talk);
+        flip(&mut m);
+        assert_eq!((m.code_here(), m.mode()), (true, Mode::Code));
+        user(&mut m, Action::TalkKeys { on: true });
+        assert_eq!((m.code_here(), m.mode()), (false, Mode::Talk), "asked for, it is on show");
+    }
+
+    #[test]
+    fn the_box_of_an_empty_tab_is_put_aside_and_a_new_one_is_over_the_code() {
+        let (mut m, _) = laptop();
+        user(&mut m, Action::NewEmptyTab);
+        assert!(m.compose_placed());
+        flip(&mut m);
+        assert_eq!((m.compose.is_some(), m.mode()), (false, Mode::Code));
+        user(&mut m, Action::OpenCompose { text: String::new() });
+        assert!(m.code_here() && m.compose_centred() && !m.compose_placed());
+        // ⌘W waits behind the box, as for a pane.
+        user(&mut m, Action::Close { pane: None });
+        assert!(m.code_here() && m.compose.is_some());
+    }
+
+    #[test]
+    fn visual_mode_ends_in_the_terminal_too() {
+        let (mut m, pane) = laptop();
+        user(&mut m, Action::ToggleVisual);
+        assert_eq!(m.visual, Some(pane));
+        let effects = user(&mut m, Action::SideRail(Act::Code));
+        assert!(effects.iter().any(|e| matches!(e, Effect::Visual { pane: p, on: false } if *p == pane)));
+    }
+
+    #[test]
+    fn a_clients_close_of_the_focused_pane_waits() {
+        let (mut m, pane) = laptop();
+        flip(&mut m);
+        let close = Action::Close { pane: None };
+        assert_eq!(m.refusal(&close, Origin::Socket), Some(IN_CODE));
+        m.update(close.sent_by(Origin::Socket));
+        assert!(m.code_here() && m.pane(pane).is_some());
+    }
+
+    #[test]
+    fn on_home_a_clients_pane_waits_behind_too() {
+        let mut m = Model::default();
+        displays(&mut m, &[display("built-in", 0.)]);
+        flip(&mut m);
+        assert!(m.code_here());
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::Socket));
+        assert!(m.code_here(), "Home stays on show");
     }
 
     #[test]
