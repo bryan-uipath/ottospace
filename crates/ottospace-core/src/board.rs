@@ -57,7 +57,7 @@ pub struct Held {
 /// person's: drawn as text alone.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize)]
 pub struct Line {
-    /// The page's icon: `you`, `robot`, `editor`.
+    /// The page's icon: `you`, `robot`, `read`, `editor`.
     pub icon: &'static str,
     pub text: String,
     /// Said after it, dimmer: `your words, unchanged`.

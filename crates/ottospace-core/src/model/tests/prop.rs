@@ -3755,7 +3755,7 @@ const MAKERS: &[Make] = &[
         };
         Action::AskBarRouted {
             id,
-            given: crate::dispatch::Given { text: g.text(), earlier: 0 },
+            given: crate::dispatch::Given { text: g.text(), ..Default::default() },
             answer: match g.rng.below(7) {
                 0 => Err("it took too long".into()),
                 1 => Ok(r#"{"do":"new_task","title":"What is next","text":"what is next?"}"#.into()),
@@ -11646,6 +11646,7 @@ fn code(sent: &Envelope) -> String {
         ("page", "crate::model::web::Page"),
         // An app's `applets::App`, a struct whose name a pane's kind also has.
         ("listed", "crate::applets"),
+        ("looks", "crate::dispatch"),
         ("app", "crate::applets"),
         ("about", "crate::applets"),
         ("start", "crate::applets::Start"),

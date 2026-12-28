@@ -90,21 +90,34 @@ pub struct Lined {
 }
 
 impl Lined {
-    pub fn start(mut command: Command) -> std::io::Result<Self> {
+    pub fn start(command: Command) -> std::io::Result<Self> {
+        Self::start_answering(command, |_| None)
+    }
+
+    /// `start`; a line `answers` has an answer to gets it at once and is not in `lines`.
+    pub fn start_answering(
+        mut command: Command,
+        answers: impl Fn(&str) -> Option<String> + Send + 'static,
+    ) -> std::io::Result<Self> {
         use std::io::{BufRead, BufReader, Write};
         use std::os::unix::process::CommandExt;
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0);
         let mut child = command.spawn()?;
         let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
         let (send, lines) = channel();
+        let (asks, asked) = channel::<String>();
+        let back = asks.clone();
         std::thread::spawn(move || {
             for line in stdout.into_iter().flat_map(|stdout| BufReader::new(stdout).lines()).map_while(Result::ok) {
-                if send.send(line).is_err() {
+                let gone = match answers(&line) {
+                    Some(answer) => back.send(answer).is_err(),
+                    None => send.send(line).is_err(),
+                };
+                if gone {
                     break;
                 }
             }
         });
-        let (asks, asked) = channel::<String>();
         std::thread::spawn(move || {
             let Some(mut stdin) = stdin else { return };
             for line in asked {
