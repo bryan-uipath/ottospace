@@ -23,8 +23,9 @@ const NAME: f32 = 110.;
 const DOTS: f32 = 16.;
 const SEP: f32 = 13.;
 const LETTER: f32 = 7.;
-/// The row's padding, `14/14` before the base, the base's own padding and arrow, and the gaps.
-const BASE: f32 = 16. + 30. + 24. + 8.;
+/// The row's padding, the base's own and its arrow, and the gap; and `14/14` before the base, once folded.
+const BASE: f32 = 16. + 24. + 4.;
+const PLACE: f32 = 30. + 4.;
 
 /// A chip's room: its words', padded.
 fn chip_wide(chip: &Chip) -> f32 {
@@ -44,25 +45,14 @@ impl Workspace {
         let me = chips.iter().position(|chip| chip.place == Place::Me).unwrap_or(0);
         let wide = self.strips_wide.borrow().get(&control(at, "strip")).copied().unwrap_or(360.);
         let base = (self.model.base_label(root).chars().count() as f32 * 6.).min(120.);
-        let bits = fold(&widths, me, DOTS + SEP, wide + SEP - BASE - base);
+        let bits = fold(&widths, me, DOTS + SEP, wide + SEP - BASE - PLACE - base, PLACE);
         (chips, bits)
-    }
-
-    /// The menu of the `…` at `at` that starts at place `from`, while one is drawn there.
-    pub(crate) fn stack_fold(&self, root: &str, at: At, from: usize) -> Option<MenuOf> {
-        let (_, bits) = self.stack_bits(root, at);
-        let to = bits.iter().find_map(|bit| match bit {
-            Bit::Fold(first, to) if *first == from => Some(*to),
-            _ => None,
-        })?;
-        Some(MenuOf::ReviewStack(at, u8::try_from(from).ok()?, u8::try_from(to).unwrap_or(u8::MAX)))
     }
 
     /// The strip of the checkout at `root`; none unless its pull request is stacked, or what was picked there
     /// went (its note, and the base to leave it by).
     pub(crate) fn stack_strip(&self, root: &str, at: At, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        let (all, bits) = self.stack_bits(root, at);
-        let chips = &all;
+        let (chips, bits) = self.stack_bits(root, at);
         let gone = self.model.change_pick(root).is_some_and(|pick| pick.gone);
         if chips.is_empty() && !gone {
             return None;
@@ -108,20 +98,19 @@ impl Workspace {
         };
         // Those that do not fit: a `…`, its menu them.
         let folded = |from: usize, to: usize| {
-            let id = control(at, &format!("fold:{from}"));
-            let of = root.to_string();
+            let id = control(at, &format!("fold:{from}:{to}"));
             let numbers = [from, to].map(|n| chips[n].number.map_or(chips[n].name.clone(), |n| format!("#{n}")));
             let tip = if from == to { numbers[0].clone() } else { numbers.join(" to ") };
             let more = div().id(ElementId::Name(id.clone().into())).relative().flex_none().w(px(DOTS)).rounded_full();
-            let more = more.flex().justify_center().cursor_pointer().hover(|s| s.bg(rgb(theme::SELECTED))).child("…");
-            let more = more
-                .child(self.controls.mark(id))
-                .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.clone().into()))))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if let Some(menu) = this.stack_fold(&of, at, from) {
-                        this.open_row_menu(menu, false, window, cx);
-                    }
-                }));
+            let more = more.flex().justify_center().child("…");
+            let more = more.tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.clone().into()))));
+            // The root alone: no pull request to pick, so no button.
+            let more = more.when(chips[to].number.is_some(), |more| {
+                let more = more.cursor_pointer().hover(|s| s.bg(rgb(theme::SELECTED))).child(self.controls.mark(id));
+                more.on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_row_menu(MenuOf::ReviewStack(at, from, to), false, window, cx);
+                }))
+            });
             div().flex_none().flex().items_center().gap_0p5().children(sep(from)).child(more)
         };
         let whole = !bits.iter().any(|bit| matches!(bit, Bit::Fold(..)));
@@ -161,10 +150,12 @@ impl Workspace {
         // Its width as laid out: another, and what fits is told again.
         let (wide, key) = (self.strips_wide.clone(), control(at, "strip"));
         let laid = canvas(
-            move |bounds, window, _| {
+            move |bounds, window, cx| {
                 let now = f32::from(bounds.size.width);
                 if wide.borrow_mut().insert(key.clone(), now) != Some(now) {
-                    window.refresh();
+                    // After this draw: a refresh within one is dropped.
+                    let handle = window.window_handle();
+                    cx.defer(move |cx| drop(handle.update(cx, |_, window, _| window.refresh())));
                 }
             },
             |_, _, _, _| {},
@@ -204,14 +195,17 @@ impl Workspace {
             this.row_menu_act(Action::RowMenuClose, window, cx);
         });
         let list = crate::dialog::floating(300.).absolute().right_2().top_full().p_1().occlude();
+        self.menu_follow("rail-base", menu.selected);
         let rows = div().id("rail-base-rows").flex().flex_col().max_h(px(400.)).overflow_y_scroll().children(rows);
-        let list = list.child(rows).on_mouse_down_out(close);
+        let list = list
+            .child(self.bars.rounded("rail-base", rows, crate::scrollbar::Fade::to(theme::RAISED)))
+            .on_mouse_down_out(close);
         // Over the strip: a press on the base's button only closes them.
         let over = div().absolute().inset_0().occlude().child(list);
         Some(gpui::deferred(over).with_priority(1).into_any_element())
     }
 
-    /// A strip as the state gives it: each chip's place and rect, the base's; never a number or a name.
+    /// A strip as the state gives it: each chip's place and rect, each `…`'s, the base's; never a number or a name.
     pub(crate) fn stack_json(&self, root: &str, at: At) -> serde_json::Value {
         let (strip, bits) = self.stack_bits(root, at);
         if strip.is_empty() {
@@ -219,8 +213,7 @@ impl Workspace {
         }
         let bounds = |part: &str| self.controls.bounds(&control(at, part)).map(crate::rect);
         let chip = |(n, chip): (usize, Chip)| {
-            let drawn = bits.contains(&Bit::Chip(n));
-            let row = chip.number.filter(|_| drawn).and_then(|_| bounds(&format!("pr:{n}")));
+            let row = chip.number.and_then(|_| bounds(&format!("pr:{n}")));
             serde_json::json!({ "place": chip.place, "row": row })
         };
         let picked = self.model.change_pick(root).is_some_and(|pick| pick.base.is_some());
@@ -228,7 +221,7 @@ impl Workspace {
         let folds: Vec<_> = (bits.iter())
             .filter_map(|bit| match bit {
                 Bit::Fold(from, to) => Some(serde_json::json!({
-                    "from": from, "to": to, "button": bounds(&format!("fold:{from}")),
+                    "from": from, "to": to, "button": bounds(&format!("fold:{from}:{to}")),
                 })),
                 _ => None,
             })

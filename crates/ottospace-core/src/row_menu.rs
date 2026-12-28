@@ -424,7 +424,7 @@ pub enum MenuOf {
     /// The base button of a review list, or of the second display's files.
     ReviewBase(At),
     /// A `…` of the stack's strip there: the pull requests from one place to another (`changes::fold`).
-    ReviewStack(At, u8, u8),
+    ReviewStack(At, usize, usize),
     /// The pull request button of the Changes section's branch group: the task's and its stack's.
     ChangesPr,
     /// A file pane's title (a viewer's, or a page an agent opened): a click on it.
@@ -641,7 +641,7 @@ impl Model {
             }
             MenuOf::ReviewStack(_, from, to) => {
                 let chips = self.menu_checkout(of).map(|root| self.stack_strip(root)).unwrap_or_default();
-                let folded = chips.iter().take(usize::from(*to) + 1).skip(usize::from(*from));
+                let folded = chips.iter().take(*to + 1).skip(*from);
                 return folded.filter_map(|chip| chip.number).map(Item::Pr).collect();
             }
             MenuOf::ChangesPr => {
@@ -1025,7 +1025,7 @@ impl Model {
         }
     }
 
-    /// The checkout whose change a menu of bases is of.
+    /// The checkout whose change a menu of bases, or of its pull requests, is of.
     fn menu_checkout(&self, row: &MenuOf) -> Option<&str> {
         match row {
             MenuOf::ReviewBase(At::Pane(id)) | MenuOf::ReviewStack(At::Pane(id), ..) => match &self.pane(*id)?.kind {

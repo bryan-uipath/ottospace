@@ -508,11 +508,7 @@ impl Gen<'_> {
             5 if self.rng.coin() => MenuOf::Crumb(self.file_pane(), self.rng.below(4) as u16),
             5 if self.rng.coin() => {
                 let at = crate::model::city::At::Pane(self.pane());
-                if self.rng.coin() {
-                    MenuOf::ReviewBase(at)
-                } else {
-                    MenuOf::ReviewStack(at, 0, self.rng.below(4) as u8)
-                }
+                if self.rng.coin() { MenuOf::ReviewBase(at) } else { MenuOf::ReviewStack(at, 0, self.rng.below(4)) }
             }
             5 => MenuOf::Pane(self.pane()),
             3 => {

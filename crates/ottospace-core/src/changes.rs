@@ -222,10 +222,10 @@ pub enum Bit {
     Fold(usize, usize),
 }
 
-/// Chips `widths` wide on one row of `room`: all if they fit, else the first, the last, the one that shows (`me`)
+/// Chips `widths` wide on one row of `room`: all if they fit (with `spare`, room only a whole row has), else the first, the last, the one that shows (`me`)
 /// and its neighbours as far as there is room, a `…` of width `more` for each run left out.
 /// e.g. `main › … › #1723 › #1724 › #1725 › … › #1730`.
-pub fn fold(widths: &[f32], me: usize, more: f32, room: f32) -> Vec<Bit> {
+pub fn fold(widths: &[f32], me: usize, more: f32, room: f32, spare: f32) -> Vec<Bit> {
     let bits = |kept: &[bool]| {
         let mut all: Vec<Bit> = Vec::new();
         for (at, kept) in kept.iter().enumerate() {
@@ -237,7 +237,7 @@ pub fn fold(widths: &[f32], me: usize, more: f32, room: f32) -> Vec<Bit> {
         }
         all
     };
-    let fits = |kept: &[bool]| {
+    let fits = |kept: &[bool], room: f32| {
         let width = |bit: &Bit| match bit {
             Bit::Chip(at) => widths[*at],
             Bit::Fold(..) => more,
@@ -245,13 +245,16 @@ pub fn fold(widths: &[f32], me: usize, more: f32, room: f32) -> Vec<Bit> {
         bits(kept).iter().map(width).sum::<f32>() <= room
     };
     let all = vec![true; widths.len()];
-    if fits(&all) {
+    if fits(&all, room + spare) {
         return bits(&all);
     }
     let mut kept: Vec<bool> = (0..widths.len()).map(|at| at == me).collect();
     let mut keep = |at: usize| {
-        kept[at] = true;
-        kept[at] = fits(&kept);
+        // One kept stays: the ends may be `me`, or beside it.
+        if !kept[at] {
+            kept[at] = true;
+            kept[at] = fits(&kept, room);
+        }
     };
     let last = widths.len() - 1;
     // Its neighbours before the ends: what it is on, and what is on it.

@@ -393,7 +393,7 @@ impl Workspace {
             ("changes", "pr") => {
                 return self.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesPr, true, window, cx);
             }
-            // A review list's stack: `stack:3:pr:2` (by place), `stack:3:base`.
+            // A review list's stack: `stack:3:pr:2` (by place), `stack:3:fold:1:5`, `stack:3:base`.
             ("stack", part) => {
                 let Some((id, part)) = part.split_once(':').and_then(|(id, part)| Some((id.parse().ok()?, part)))
                 else {
@@ -407,12 +407,15 @@ impl Workspace {
                     let menu = ottospace_core::row_menu::MenuOf::ReviewBase(ottospace_core::model::city::At::Pane(id));
                     return self.open_row_menu(menu, true, window, cx);
                 }
-                if let Some(from) = part.strip_prefix("fold:").and_then(|from| from.parse().ok()) {
+                if let Some((from, to)) = part.strip_prefix("fold:").and_then(|run| run.split_once(':')) {
+                    let (Ok(from), Ok(to)) = (from.parse(), to.parse()) else { return };
                     let at = ottospace_core::model::city::At::Pane(id);
-                    if let Some(menu) = self.stack_fold(&root, at, from) {
-                        self.open_row_menu(menu, true, window, cx);
-                    }
-                    return;
+                    return self.open_row_menu(
+                        ottospace_core::row_menu::MenuOf::ReviewStack(at, from, to),
+                        true,
+                        window,
+                        cx,
+                    );
                 }
                 let at = part.strip_prefix("pr:").and_then(|at| at.parse::<usize>().ok());
                 let chip = at.and_then(|at| self.model.stack_strip(&root).into_iter().nth(at));

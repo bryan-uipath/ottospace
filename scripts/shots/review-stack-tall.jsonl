@@ -62,7 +62,7 @@
 {"cmd": "key", "keys": "[ s [ s [ s [ s [ s [ s", "as": "user"}
 {"settle": 2000}
 {"shot": "review-middle"}
-{"click":"stack:2:fold:1"}
+{"click":"stack:2:fold:1:4"}
 {"settle":800}
 {"shot":"review-fold"}
 {"cmd":"key","keys":"escape","as":"user"}
@@ -81,6 +81,6 @@
 {"settle":2000}
 {"shot":"rail"}
 
-{"click":"side-rail:stack:fold:0"}
+{"click":"side-rail:stack:fold:0:6"}
 {"settle":800}
 {"shot":"rail-fold"}

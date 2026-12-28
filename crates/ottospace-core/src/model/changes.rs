@@ -1074,7 +1074,7 @@ mod tests {
     fn a_long_stack_folds_to_one_row() {
         use crate::changes::{Bit, fold};
         let said = |me, room| {
-            let bits = fold(&[10.; 15], me, 5., room);
+            let bits = fold(&[10.; 15], me, 5., room, 0.);
             let say = |bit: &Bit| match bit {
                 Bit::Chip(at) => at.to_string(),
                 Bit::Fold(from, to) => format!("({from}-{to})"),
@@ -1088,7 +1088,11 @@ mod tests {
         assert_eq!(said(14, 60.), "0 (1-10) 11 12 13 14");
         assert_eq!(said(8, 40.), "(0-6) 7 8 9 (10-14)", "the ends go first");
         assert_eq!(said(8, 1.), "(0-7) 8 (9-14)", "never none");
-        assert_eq!(fold(&[], 0, 5., 10.), []);
+        assert_eq!(said(14, 1.), "(0-13) 14", "nor at an end");
+        assert_eq!(said(0, 1.), "0 (1-14)");
+        // The room for `3/3` is a whole row's to use.
+        assert_eq!(fold(&[10.; 3], 2, 5., 25., 5.), [0, 1, 2].map(Bit::Chip));
+        assert_eq!(fold(&[], 0, 5., 10., 0.), []);
     }
 
     /// A `…`'s menu: the pull requests it stands for, each shown by a pick.

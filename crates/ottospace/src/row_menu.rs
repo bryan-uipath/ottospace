@@ -46,7 +46,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::RowSnooze(id) => Some(format!("task-snooze:{id}")),
         MenuOf::ChangesBase => Some("changes:base".into()),
         MenuOf::ReviewBase(at) => Some(crate::stack_strip::control(*at, "base")),
-        MenuOf::ReviewStack(at, from, _) => Some(crate::stack_strip::control(*at, &format!("fold:{from}"))),
+        MenuOf::ReviewStack(at, from, to) => Some(crate::stack_strip::control(*at, &format!("fold:{from}:{to}"))),
         MenuOf::ChangesPr => Some("changes:pr".into()),
         MenuOf::Awake => Some("status:awake".into()),
         MenuOf::CityLayers(at) => Some(format!("city:layers:{}", crate::city::place_id(*at))),
@@ -438,9 +438,8 @@ impl Workspace {
                 .child(self.controls.mark(item_control(index)))
                 .on_click(cx.listener(move |this, _, window, cx| this.row_menu_choose(Some(index), window, cx)))
         });
-        // The keys' item in view, as it changes; a wheel's scroll stays meanwhile.
-        if full > height && SELECTED.replace(menu.selected) != menu.selected {
-            self.bars.scroll_to_item("row-menu", menu.selected.unwrap_or_default());
+        if full > height {
+            self.menu_follow("row-menu", menu.selected);
         }
         let list =
             div().id("row-menu-rows").flex().flex_col().max_h(px(height - 10.)).overflow_y_scroll().children(rows);
@@ -451,6 +450,13 @@ impl Workspace {
         // What is under the list gets no hover and no click through it.
         let panel = dialog::floating(width).absolute().left(px(left)).top(px(top)).p_1().text_sm().occlude();
         Some(panel.child(self.bars.rounded("row-menu", list, fade)))
+    }
+
+    /// The keys' item of the open menu in view in its list `area`, as it changes; a wheel's scroll stays meanwhile.
+    pub(crate) fn menu_follow(&self, area: &str, selected: Option<usize>) {
+        if SELECTED.replace(selected) != selected {
+            self.bars.scroll_to_item(area, selected.unwrap_or_default());
+        }
     }
 
     /// The side rail's city's layers, over its own page above their button, `off` from its right; a press
