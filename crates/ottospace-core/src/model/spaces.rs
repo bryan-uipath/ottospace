@@ -207,10 +207,14 @@ impl Model {
         if origin != Origin::User {
             return Vec::new();
         }
-        let panes = self.tab_panes();
-        let held = |of: &Owner| self.space_tabs(of).into_iter().flat_map(|at| panes[at].clone()).collect::<Vec<_>>();
+        // The tabs once, not once a space: asked at every step.
+        let mut held: HashMap<&Owner, Vec<PaneId>> = HashMap::new();
+        for (tab, panes) in self.tabs.iter().zip(self.tab_panes()) {
+            held.entry(&tab.space).or_default().extend(panes);
+        }
         let spaces = self.spaces.iter().filter(|space| space.from_task);
-        spaces.map(|space| (space.of.clone(), held(&space.of))).filter(|(_, panes)| !panes.is_empty()).collect()
+        let held = spaces.filter_map(|space| Some((space.of.clone(), held.remove(&space.of)?)));
+        held.filter(|(_, panes)| !panes.is_empty()).collect()
     }
 
     /// Tabs in panes: a space made for a task closes once the user's step closed its last pane
@@ -220,9 +224,15 @@ impl Model {
     /// conversation must not lose it; its header's badge opens it again (task 183).
     pub(crate) fn close_emptied_task_spaces(&mut self, held: &[(Owner, Vec<PaneId>)], effects: &mut Vec<Effect>) {
         let mut closed = false;
+        // Nearly always every pane is still there: asked first, of a set.
+        let open = |m: &Model| m.panes.iter().chain(&m.side_rail.reading.pane).map(|p| p.id).collect::<HashSet<_>>();
+        let mut there = open(self);
         for (of, panes) in held {
+            if panes.iter().all(|id| there.contains(id)) {
+                continue;
+            }
             let tabs = self.space_tabs(of);
-            if tabs.is_empty() || self.space_holds(of) || panes.iter().all(|id| self.pane(*id).is_some()) {
+            if tabs.is_empty() || self.space_holds(of) {
                 continue;
             }
             if self.space_pending(of) {
@@ -235,6 +245,7 @@ impl Model {
                     closed = true;
                 }
             }
+            there = open(self);
         }
         // Another space is on show after the step's slots were settled: once more.
         if closed {
@@ -346,8 +357,17 @@ impl Model {
     /// The tasks in a space, in the order they came: its own, then each that joined it.
     pub fn members(&self, of: &Owner) -> Vec<TaskId> {
         let Owner::Task { id } = of else { return Vec::new() };
-        let joined = self.spaces.iter().find(|space| space.of == *of).map(|space| space.joined.clone());
-        std::iter::once(*id).chain(joined.unwrap_or_default()).filter(|id| self.tasks.live(*id).is_some()).collect()
+        match self.spaces.iter().find(|space| space.of == *of) {
+            Some(space) => self.members_in(space),
+            None => Some(*id).filter(|id| self.tasks.live(*id).is_some()).into_iter().collect(),
+        }
+    }
+
+    /// `members` of a space at hand: no search for it, for a look through every space.
+    pub(crate) fn members_in(&self, space: &Space) -> Vec<TaskId> {
+        let Owner::Task { id } = space.of else { return Vec::new() };
+        let all = std::iter::once(id).chain(space.joined.iter().copied());
+        all.filter(|id| self.tasks.live(*id).is_some()).collect()
     }
 
     /// How soon a task wants the user: needs you, running, later, on hold, done; then its
@@ -421,11 +441,18 @@ impl Model {
 
     /// The task in front in a space: the one set, while it is in it, else the space's own.
     pub fn front(&self, of: &Owner) -> Option<TaskId> {
-        let members = self.members(of);
-        let set = self.spaces.iter().find(|space| space.of == *of).and_then(|space| space.front);
+        match self.spaces.iter().find(|space| space.of == *of) {
+            Some(space) => self.front_in(space),
+            None => self.members(of).into_iter().find(|id| !self.put_away(*id)),
+        }
+    }
+
+    /// `front` of a space at hand, as `members_in`.
+    pub(crate) fn front_in(&self, space: &Space) -> Option<TaskId> {
+        let members = self.members_in(space);
         // A task the user put away (Done, Later) is never in front: with none else, none is.
         let away = |id: &TaskId| self.put_away(*id);
-        set.filter(|id| members.contains(id) && !away(id)).or(members.into_iter().find(|id| !away(id)))
+        space.front.filter(|id| members.contains(id) && !away(id)).or(members.into_iter().find(|id| !away(id)))
     }
 
     /// The space a task is in: the one it joined, else its own. A member's: its task's.
@@ -825,11 +852,12 @@ impl Model {
             tab.space = Owner::Home;
         }
         self.settle_home(origin, step);
-        let owners: Vec<Owner> = self.tabs.iter().map(|tab| tab.space.clone()).collect();
+        let owners: HashSet<&Owner> = self.tabs.iter().map(|tab| &tab.space).collect();
         self.spaces.retain(|space| space.of == Owner::Home || owners.contains(&space.of));
-        for of in owners {
-            if !self.spaces.iter().any(|space| space.of == of) {
-                self.spaces.push(Space::new(of));
+        let mut listed: HashSet<Owner> = self.spaces.iter().map(|space| space.of.clone()).collect();
+        for tab in &self.tabs {
+            if listed.insert(tab.space.clone()) {
+                self.spaces.push(Space::new(tab.space.clone()));
             }
         }
         let workspace = self.spaces.iter().position(|space| space.of == Owner::Home);
