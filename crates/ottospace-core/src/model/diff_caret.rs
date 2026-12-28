@@ -104,8 +104,8 @@ impl Model {
                 (true, "up" | "down") => vim.press_row(key),
                 _ => vim.press(key),
             };
-            // What takes text away or to the clipboard is the user's alone.
-            if reads(&command) && (self.by_user || !matches!(command, Command::Operate { .. })) {
+            // What takes text away or to the clipboard, and a comment under their name, is the user's alone.
+            if reads(&command) && (self.by_user || !matches!(command, Command::Operate { .. } | Command::Comment)) {
                 self.diff_vim_run(id, command, effects);
             }
         }
@@ -297,6 +297,15 @@ mod tests {
             m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert(words.into()) }.sent_by(Origin::User));
             m.update(Action::MarkSubmit.sent_by(Origin::User));
         };
+        // Under the user's name: no client's.
+        for typed in ["g", "3 g", "y g"] {
+            keys(&mut m, typed);
+            let by_client = Action::ViewerKey { key: "m".into() };
+            assert!(typed == "y g" || m.refusal(&by_client, Origin::Socket).is_some(), "{typed}");
+            m.update(by_client.sent_by(Origin::Socket));
+            assert!(m.mark_input.is_none(), "{typed}");
+            keys(&mut m, "escape");
+        }
         // Its line alone, also at the change `]c` went to: `c` takes that whole.
         comment(&mut m, "g g ] c g", "one");
         comment(&mut m, "g g V j g", "two");
@@ -305,6 +314,12 @@ mod tests {
         let said = |m: &Model| -> Vec<_> { m.viewer_comments(id).iter().map(|c| (c.rows, c.said.join(" "))).collect() };
         let [one, two, three] = ["one", "two", "three"].map(String::from);
         assert_eq!(said(&m), [([0, 1], two.clone()), ([3, 3], one.clone()), ([8, 9], three.clone())]);
+        // Picked upward, the caret stays at the end it went to.
+        keys(&mut m, "7 G V k k g m");
+        assert_eq!((at(&m, id).0, m.viewer(id).unwrap().selected()), (4, Some([4, 6])));
+        m.update(Action::MarkCancel.sent_by(Origin::User));
+        assert_eq!(at(&m, id).0, 4);
+        keys(&mut m, "escape");
         // On one: gone to, then written again.
         keys(&mut m, "g g escape g g g m");
         assert!(m.mark_input.is_none() && m.thread_takes(id, "r"));
