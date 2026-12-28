@@ -1057,6 +1057,8 @@ struct Glimmer {
     effects: Vec<Effect>,
 }
 
+/// How near the Curtain's city is seen, of its fitted view's distance.
+const CURTAIN_ZOOM: f32 = 0.84;
 /// The most glimpses a place remembers as played: the oldest are forgotten first.
 const SEEN: usize = 8192;
 
@@ -2335,7 +2337,9 @@ impl Workspace {
         let over_behind = matches!(at, At::Pane(pane) if behind_tab.is_some() && self.model.tab_of(pane) == behind_tab);
         self.city_glide_start(floor, at);
         let view = self.eased_view(at, city.view);
-        let view = if at == At::Curtain { view.orbited(self.curtain_yaw(), 0.) } else { view };
+        // Nearer than the fitted view: read from across a room.
+        let near = View { zoom: CURTAIN_ZOOM, ..view };
+        let view = if at == At::Curtain { near.orbited(self.curtain_yaw(), 0.) } else { view };
         let easing = self.city_easing(at);
         // Its camera moving: the user's drag of it that has moved, a reset easing back, or a
         // wheel or trackpad step under `WHEELING` ago (`city_wheel` draws again after it).
@@ -2348,7 +2352,7 @@ impl Workspace {
         let plan = plan.unwrap_or_else(|| EMPTY.clone());
         // A checkout's own name: a file in its root is labelled with it, an agent's by the one it works in.
         let folder_of = ottospace_core::repos::name_of;
-        let lit: Vec<(String, u32)> = (city.lit.iter())
+        let mut lit: Vec<(String, u32)> = (city.lit.iter())
             .flat_map(|lit| {
                 let colour = crate::look::on_dark::hex(theme::identity(lit.colour));
                 let folder = folder_of(lit.from);
@@ -2404,7 +2408,8 @@ impl Workspace {
                     return None;
                 }
                 let touched = agent.last.iter().filter_map(|label| placed(Some(&plan), &folder, Some(label), &[]));
-                let trail: Vec<String> = touched.collect();
+                // None on the Curtain: lines across a large city hide where each is.
+                let trail: Vec<String> = touched.filter(|_| floor != Floor::Curtain).collect();
                 let (over, edited) = (agent.over, agent.edited);
                 let (busy, subagents) = (agent.busy, agent.subagents);
                 let (station, line, followed, context) =
@@ -2553,7 +2558,13 @@ impl Workspace {
             .flat_map(|a| a.subs.iter().filter_map(|sub| Some((sub.at.clone()?, a.colour, sub.work?))));
         let worked =
             own.chain(subs).map(|(at, colour, work)| (at, crate::look::on_dark::hex(colour), scene::row_kinds(work)));
-        let worked: Vec<(String, u32, [RowOf; scene::ROWS])> = worked.collect();
+        let mut worked: Vec<(String, u32, [RowOf; scene::ROWS])> = worked.collect();
+        // On the Curtain each agent's whole building glows (one that needs the person: amber), not its rows.
+        if floor == Floor::Curtain {
+            worked.clear();
+            lit.retain(|(id, _)| !perched.iter().any(|(at, _)| at == id));
+            lit.extend(perched.iter().cloned());
+        }
         // None behind panes, as no names are.
         let ranges = self.city.commits.of(city.dir, &changes).filter(|_| self.city_ranged(at));
         let ranges = ranges.map(|all| ranges::Ranged(all, floating.iter().all(|a| a.at.is_some())));
@@ -2710,7 +2721,7 @@ impl Workspace {
                 let frame = crate::config::live().developer.city_frame;
                 let middle = frame.filter(|f| (0.3..=0.8).contains(f)).unwrap_or(match () {
                     // Over its repository's name.
-                    _ if floor == Floor::Curtain => 0.42,
+                    _ if floor == Floor::Curtain => 0.45,
                     _ if centred => 0.5,
                     _ if foot > px(0.) => 0.5 + scene::FOOT_LOWER,
                     _ => 0.5 + scene::LOWER,
