@@ -253,6 +253,12 @@ impl Model {
         self.repos.iter().any(|repo| repo.path == dir).then_some(dir)
     }
 
+    /// Whether its city turns slowly: only on the power adapter, each step a picture drawn anew. Never
+    /// under Reduce Motion (`still`).
+    pub fn curtain_spins(&self, still: bool) -> bool {
+        !still && self.curtain_dir().is_some() && self.awake.power == Power::Adapter
+    }
+
     /// The city it shows, named and counted.
     pub fn curtain_shown(&self) -> Option<Shown<'_>> {
         self.curtain_dir().map(|dir| self.curtain_counted(dir))

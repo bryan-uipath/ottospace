@@ -14762,6 +14762,12 @@ fn the_curtain_shows_the_city_of_a_repository_with_an_agent() {
     let picture = otto.wait_for("its picture", drawn);
     assert_eq!(picture["agents"].as_array().map(Vec::len), Some(1), "{}", picture["agents"]);
     assert_eq!(picture["names"], json!([]), "no folder or file is named");
+    // It turns, a step each 34 ms at most, however often its pictures draw it.
+    let steps = |o: &Otto| state(o)["counts"]["curtain_steps"].as_u64().unwrap();
+    let (began, first) = (Instant::now(), steps(&otto));
+    std::thread::sleep(Duration::from_millis(1_000));
+    let (turned, most) = (steps(&otto) - first, began.elapsed().as_millis() as u64 / 34 + 1);
+    assert!((3..=most).contains(&turned), "{turned} steps, {most} at most");
     // No peek, and the user's pointer brings no eyes.
     otto.call(json!({"cmd": "mouse", "action": "move", "x": 300, "y": 200, "as": "user"}));
     std::thread::sleep(Duration::from_millis(400));

@@ -333,7 +333,8 @@ By one gate (`control::test_refusal`).
   fading in), where it looks (`gaze`, `[x, y]`, -1 left or up to 1 right or down) and how open each
   eye is (`lids`, left and right, 0 to 1). The first peek comes 1.5 s after it is drawn. Null outside a
   test run and once lifted. `counts.curtain_frames` counts the frames its fades, peeks and wink
-  asked for (none at rest, none under `OTTOSPACE_REDUCE_MOTION`).
+  asked for (none at rest, none under `OTTOSPACE_REDUCE_MOTION`); `counts.curtain_steps`, its city's
+  steps as it turns.
 - State field `goto_rows`: go-to's rows (⌘P) while it lists places or files, each place's
   `place` (`workspace`, `checkout`, `task`), `name` (its lit chars: `hits`), `detail` and `why` (`label` and `text`:
   the words it was found by that the row does not show), or each `file` (a path in the

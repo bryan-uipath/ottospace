@@ -127,5 +127,5 @@ Where the sections below disagree, **Decided** (at the end) wins, then **Slices*
    listed repository, its city fills the prompt's display, opaque, with no eyes. Its `owner/name` shows,
    in the terminal's type with the blue cursor; files, folders, tasks and what agents ask stay hidden.
    One repository at a time: those with an agent in turn, faded through dark, each name typed and taken
-   back. Next, each its own change: a slow turn on the power adapter alone; another repository on each
+   back. On the power adapter each turns slowly. Next, its own change: another repository on each
    display.

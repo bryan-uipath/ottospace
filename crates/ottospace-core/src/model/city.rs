@@ -3022,6 +3022,10 @@ src/main.rs:9:loop
         m.at_work = left;
         looks(&mut m, 120_000);
         assert_eq!(shown(&m), Some(("/code/web".into(), 2, 0)));
+        // It turns on the power adapter alone.
+        assert_eq!((m.curtain_spins(false), m.curtain_spins(true)), (true, false));
+        m.awake.power = crate::awake::Power::Battery;
+        assert!(!m.curtain_spins(false));
         // Drawn at the clock's end, two at work: no overflow.
         let mut end = listed();
         end.at_work = vec![session("s1", "/code/app"), session("s2", "/code/web")];

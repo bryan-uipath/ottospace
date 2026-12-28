@@ -5,6 +5,8 @@
 use super::{Curtain, face};
 use crate::seal::part;
 
+/// Its city turns this many degrees a second (`Model::curtain_spins`).
+pub const SPIN: f32 = 1.1;
 /// How long a turn is, its leaving too.
 pub(crate) const TURN_MS: u64 = 18_000;
 /// It leaves over this long: its name taken back, then dark.
