@@ -31470,6 +31470,51 @@ fn a_review_is_posted_from_a_pull_requests_diff() {
     assert_eq!(sent.iter().map(|sent| sent["variables"]["input"]["threadId"].clone()).collect::<Vec<_>>(), ["B", "B"]);
 }
 
+/// The same from the second display's diff: a comment there is the pull request's, its tray and the threads'
+/// chips clear of the rail out over them, and Submit review asks, then posts.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_review_is_posted_from_the_second_displays_diff() {
+    let (root, _app, otto) = pull_request("rail-post", "pr_threads,pr_post,side_rail");
+    let until = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| Some(o.call(json!({"cmd": "state"}))).filter(|s| is(s)))
+    };
+    let threads = |s: &Value| s["state"]["diff_comments"].as_array().map_or(0, Vec::len);
+    until("four threads", &|s| threads(s) == 4);
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1512, 982], "scale": 2});
+    let right = json!({"uid": "right", "frame": [1512, 0, 1920, 1080], "scale": 1});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
+    let control = |id: &str| otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id)).1;
+    let press = |id: &str| {
+        let [x, y, w, h] = control(id);
+        click_with(&otto, [x + w / 2., y + h / 2.], &[], true)
+    };
+    press("top:code");
+    until("the code view there", &|s| s["side_rail"]["code"] == true && !s["city"]["picture"].is_null());
+    press("side-rail:file-1");
+    until("its diff there", &|s| s["rail_review"]["drawn"] == true && s["rail_review"]["keys"] == true);
+    otto.user_key("g g 1 1 j g m S E C R E T enter escape");
+    let kept = until("a draft", &|s| threads(s) == 5);
+    assert!(!kept.to_string().contains("SECRET"), "words in the state");
+    let view = |s: &Value| {
+        let mut views = s["viewers"].as_object().unwrap().values();
+        views.find(|view| view["tray"]["submit"].is_array()).cloned()
+    };
+    let drawn = view(&until("Submit review", &|s| view(s).is_some())).unwrap();
+    let rail = control("side-rail:code")[0];
+    for (id, chip) in drawn["threads"]["chips"].as_object().unwrap() {
+        assert!(chip[0].as_f64().unwrap() + chip[2].as_f64().unwrap() <= rail.into(), "{id} is under the rail: {chip}");
+    }
+    otto.user_click(centre(&drawn["tray"]["submit"]));
+    until("asked first", &|s| s["state"]["confirm"]["review"] == json!({"number": 5, "comments": 1}));
+    assert!(!root.join("posted.done").exists());
+    otto.user_key("cmd-enter");
+    otto.wait_for("the review on GitHub", |_| root.join("posted.done").exists().then_some(()));
+    let sent = std::fs::read_to_string(root.join("posted")).unwrap();
+    assert!(sent.contains("SECRET") && sent.contains("src/store.rs"), "{sent}");
+    until("nothing left to post", &|s| s["state"]["posting"].is_null() && view(s).is_none());
+}
+
 /// A comment is there again after a restart, on its lines where they are now, and is answered.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]

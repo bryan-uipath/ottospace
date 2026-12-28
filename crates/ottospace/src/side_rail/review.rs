@@ -627,6 +627,9 @@ impl Workspace {
                 (diff.view, diff.list) = (Some(view.clone()), list);
                 let body = self.viewer_body(RAIL, &path, cx);
                 let body = div().relative().flex_1().min_h_0().opacity(shown).child(body);
+                // Its threads' buttons and its foot too.
+                let clear = if over { clear } else { px(0.) };
+                let body = if side == Side::Left { body.ml(clear) } else { body.mr(clear) };
                 // Whatever in it is clicked: a comment's button too.
                 body.capture_any_mouse_down(cx.listener(|this, _, window, cx| this.rail_take(window, cx)))
             }
