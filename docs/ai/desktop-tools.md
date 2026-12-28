@@ -241,7 +241,19 @@ come first.
    message decision: one-shot under the user's settings 5.4 to 7.6 s, with none 2.2 to 2.4 s; the
    kept router started 3 s before the words 0.7 to 1.0 s. Its first token comes 0.07 s before the
    whole answer, so the card shows no partial "leaning" step: there is nothing to show in between.
-   Each ask's time, router and count of look-ups go to the event log (`ask_routed`), never its words.
+   Each ask's time, router and count of look-ups go to the event log (`ask_routed`), and what each ⌘⌘ did
+   (`say_pressed`), never its words.
+
+   **ottospace itself** (`model/ask_here.rs`). The router is told the settings Ask may change, each with its
+   value now, the commands it may run and the apps with a window; it answers `setting`, `command` or
+   `windows`. A setting is `setting_ask`'s list and a few more (`MORE`), never one that grants, names a
+   program or folder, or is private: always a proposal, written on ↵. Windows go the way of the same words
+   typed (`desktop_act`), at once: Undo takes them back; an app the words do not name waits. A command of
+   `QUICK` runs at once, one of `ASKED` (it closes, stops or covers) on ↵, any other never. A toggle that
+   stands as asked is said, not toggled. A device's `say` gets none of these. In the background too, what
+   waits for ↵ waits in its task. A yes changes the file as it is then, and the card says it saved once the
+   file is read back; one that closes acts only on the pane that had the focus as it was asked, and never
+   ends an agent in a terminal.
 
    **Its two look-ups.** Ask's kept router, and it alone (never a device's, nor a router started for one
    ask), may look up `tasks` (every task, open first, the snoozed too) and `brief` (what one was asked, its last summary,

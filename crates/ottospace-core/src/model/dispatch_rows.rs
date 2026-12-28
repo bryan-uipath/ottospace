@@ -155,12 +155,16 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
         exact(&mut l, ask.answer.as_ref(), bare, Vec::new());
         l
     };
-    let whose = if ask.own { "your words, unchanged" } else { "you pressed Send" };
+    let whose = if ask.own { "your words, unchanged" } else { "you said yes" };
     match &ask.did {
         Did::Held { text, todo } => {
-            lines.push(its(text, LineLook::Why));
+            // The user's own words back: why it asks, not a line that calls them its own.
+            // What a setting is, for no agent: ottospace's words.
+            let theirs = text.trim() == ask.words.trim() || (card && to.is_empty());
+            lines.push(if theirs { why() } else { its(text, LineLook::Why) });
+            lines.extend((card && to.is_empty()).then(|| line("editor", clean(text), "", ask.took)));
             if card {
-                lines.push(Line { time: String::new(), ..line("editor", clean(todo), "once you press Send", 0) });
+                lines.push(Line { time: String::new(), ..line("editor", clean(todo), "once you say yes", 0) });
             }
         }
         Did::Dropped { text } => {
@@ -184,7 +188,8 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
         }
         Did::Doing { said } | Did::Done { said } => {
             lines.push(why());
-            lines.push(line("editor", clean(said), whose, ask.done));
+            // Nobody was sent the words: only a yes is worth saying.
+            lines.push(line("editor", clean(said), if ask.own { "" } else { whose }, ask.done));
         }
         Did::Said { text, .. } => {
             let mut l = line("robot", clean(text), "", ask.took);
@@ -393,7 +398,10 @@ impl Model {
             Did::Sent { .. } => ("has it", StepState::Done),
             _ => ("gets it", StepState::Todo),
         };
-        (steps(&ask.did, Step::new(format!("{to} {name}"), state)), lines(ask, to, None, Vec::new()))
+        let mut steps = steps(&ask.did, Step::new(format!("{to} {name}"), state));
+        // A setting, a snooze: no agent gets it.
+        steps.truncate(if to.is_empty() { 2 } else { steps.len() });
+        (steps, lines(ask, to, None, Vec::new()))
     }
 
     /// `run` kept with task `id`, its block open until the user leaves the conversation.
