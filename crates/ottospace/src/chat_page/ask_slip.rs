@@ -218,7 +218,10 @@ impl Workspace {
     /// controls are, by name (`heard`, `line:0`, `send`, `drop`, `close`), in window
     /// points. Never words.
     pub(crate) fn ask_page_rects(&self) -> Value {
-        let shown = self.ask_page_shown();
+        // Not while the window's last frame still has the native card there, narrower: its place is not the slip's.
+        let drawn = self.marks.borrow().get(&Mark::AskPanel).map(|b| f32::from(b.size.width));
+        let fits = self.ask_page_box().zip(drawn).is_some_and(|([_, _, w, _], drawn)| (w - drawn).abs() < 1.);
+        let shown = self.ask_page_shown() && fits;
         let mut out = serde_json::Map::new();
         out.insert("shown".into(), json!(shown));
         out.insert("step".into(), json!(self.ask.step_drawn.filter(|_| shown)));

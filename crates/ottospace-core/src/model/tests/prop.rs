@@ -3551,7 +3551,8 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(27) {
+        Action::SideRail(match g.rng.below(28) {
+            27 => Act::MoveApp { app: g.rng.pick(&["Slack", "Notes", "Zoom"]).into(), to: g.rng.below(4) },
             26 => {
                 use crate::model::rail_uses::{End, Links, Of};
                 let of = Of {
@@ -3683,14 +3684,19 @@ const MAKERS: &[Make] = &[
     |g| {
         use super::super::ask_bar::Offer;
         let ask = g.m.ask_bar.as_ref().map_or(0, |bar| bar.id);
-        Action::AskBarOffer { ask, offer: g.rng.pick(&[Offer::Open, Offer::Task, Offer::Pick(1)]) }
+        Action::AskBarOffer { ask, offer: g.rng.pick(&[Offer::Open, Offer::Task, Offer::Here, Offer::Pick(1)]) }
     },
     |g| Action::AskIdeaFiled {
+        text: "a made-up idea".into(),
         ask: g.m.ask_bar.as_ref().map_or(0, |bar| bar.id),
         filed: if g.rng.coin() { Ok("/raw/ideas/a.md".into()) } else { Err("no room".into()) },
     },
     |_| Action::AskBarLater,
     |g| Action::AskBarHover { over: g.rng.coin() },
+    |g| Action::HereLoad {
+        cpu: g.rng.coin().then(|| g.rng.below(101) as u8),
+        memory: g.rng.coin().then(|| g.rng.below(101) as u8),
+    },
     |g| Action::AskBarSubmit {
         text: g.rng.pick(&["open slack", "tile slack and zoom", "zoom left", "undo", "what is next?", ""]).into(),
     },
@@ -4153,7 +4159,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::DictateKey { down: g.rng.coin(), id: g.name(DICTATE_IDS), at: g.time(), shift: g.rng.coin() },
     |g| Action::DictateToggle { id: g.name(DICTATE_IDS), at: g.time() },
-    |g| Action::SayToggle { id: g.name(DICTATE_IDS), at: g.time() },
+    |g| Action::SayToggle { id: g.name(DICTATE_IDS), at: g.time(), unseen: g.rng.coin() },
     |_| Action::DictateCancel,
     |g| Action::DictateHeard { id: g.dictate_id(), settled: g.text(), volatile: g.text() },
     |g| {
@@ -9677,8 +9683,10 @@ impl Run {
                     let confirmed = origin == Origin::User
                         && matches!(
                             action,
-                            Action::AskBarOffer { offer: super::super::ask_bar::Offer::Task, .. }
-                                | Action::AskBarConfirm
+                            Action::AskBarOffer {
+                                offer: super::super::ask_bar::Offer::Task | super::super::ask_bar::Offer::Here,
+                                ..
+                            } | Action::AskBarConfirm
                                 | Action::AskBarKey { enter: true, .. }
                                 | Action::AskBarAnswer { send: true, .. }
                                 | Action::AskTaskAnswer { send: true, .. }
@@ -10514,7 +10522,7 @@ impl Run {
                 ),
                 // Said once, as the Curtain is drawn with its note.
                 Effect::SaveRailApps { apps } => ensure!(
-                    origin == Origin::User && apps.len() <= crate::model::side_rail::APPS && apps == m.side_rail_apps(),
+                    origin == Origin::User && apps == m.side_rail_apps(),
                     "{origin:?}'s {action:?} wrote rail_apps"
                 ),
                 Effect::SaveRailReading { .. } => ensure!(origin == Origin::User, "{origin:?} wrote rail_tree"),
@@ -12270,6 +12278,27 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// Right Option opened the mic for a conversation whose draft was in the editor, and closed it at once.
+#[test]
+fn right_option_leaves_a_draft_in_the_editor_alone() {
+    replay(&[
+        Action::TaskAdd {
+            title: "ana".into(),
+            priority: 2,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::EditorOpen.sent_by(Origin::User),
+        Action::IdeaOpen { path: "/raw/ideas/2.md".into(), stamp: Some([1, 0, 1]), axis: Axis::Down, workspace: None }
+            .sent_by(Origin::User),
+        Action::DictateKey { down: true, id: "d".into(), at: 0, shift: false }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// A diff's first read went to its first change, past how far the empty view had been drawn to go.
 #[test]
 fn a_diff_first_read_is_not_held_to_the_empty_views_end() {
@@ -12521,7 +12550,7 @@ fn an_asks_filed_task_leaves_the_users_box() {
     replay(&[
         Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
         Action::AskBarSubmit { text: "tile slack and zoom".into() }.sent_by(Origin::User),
-        Action::SayToggle { id: "x".into(), at: 0 }.sent_by(Origin::User),
+        Action::SayToggle { id: "x".into(), at: 0, unseen: false }.sent_by(Origin::User),
         Action::SpaceOpen { space: Owner::Task { id: 1 } }.sent_by(Origin::User),
         Action::AskTaskFiled { ask: 1, task: 1 }.sent_by(Origin::System),
     ])
@@ -17506,7 +17535,7 @@ fn a_users_pr_click_may_open_a_web_pane() {
 fn seed_791_a_routed_failure_is_told() {
     replay(&[
         Action::AskBarSubmit { text: "tile slack and zoom".into() }.sent_by(Origin::User),
-        Action::SayToggle { id: "d".into(), at: 60000 }.sent_by(Origin::User),
+        Action::SayToggle { id: "d".into(), at: 60000, unseen: false }.sent_by(Origin::User),
         Action::AskBarRouted { id: 1, answer: Err("it took too long".into()), given: Default::default() }
             .sent_by(Origin::User),
     ])

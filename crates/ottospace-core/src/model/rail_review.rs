@@ -1004,7 +1004,8 @@ mod tests {
         assert_eq!((m.keyboard_viewer(), on(&m)), (Some(RAIL), Some(40)));
         key(&mut m, "j");
         assert_eq!(on(&m), Some(41));
-        key(&mut m, "c");
+        key(&mut m, "g");
+        key(&mut m, "m");
         assert!(matches!(m.mark_input, Some(crate::marks::MarkInput::Comment { pane: RAIL, .. })));
         assert!(m.rail_writing());
         // Another file: its field goes with the one before.
