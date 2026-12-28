@@ -3915,7 +3915,15 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
     |g| Action::RoutineGroupFold { repo: g.rng.coin().then(|| g.repo_path()) },
     |g| Action::SkillGroupFold { scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global } },
-    |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(5)] },
+    |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(6)] },
+    |g| Action::TodoTick { line: g.rng.below(8) as usize },
+    |g| Action::TodoFold { head: g.rng.pick(&["Sync", "Backlog"]).into() },
+    |g| Action::SetTodos {
+        note: (!g.rng.one_in(4)).then(|| "/projects/note.md".to_string()),
+        listed: crate::todo::read(
+            g.rng.pick(&["", "- [ ] a\n# Sync\n- [ ] b\n- [x] c\n## Backlog\n- [ ] d\n- [ ] d\n"]),
+        ),
+    },
     |g| Action::ProjectUnfold { path: g.project_path() },
     |g| Action::PageOpen {
         page: match g.rng.below(3) {
@@ -4004,7 +4012,7 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         use crate::projects::Add;
-        Action::ProjectAdd { add: g.rng.pick(&[Add::Project, Add::Area, Add::Idea, Add::Folder]) }
+        Action::ProjectAdd { add: g.rng.pick(&[Add::Project, Add::Area, Add::Idea, Add::Todo, Add::Folder]) }
     },
     |g| {
         let path = g.project_path();
@@ -6120,7 +6128,7 @@ fn check(m: &Model) -> Result<(), String> {
             ensure!(m.repos.iter().any(|r| r.path == *repo), "a branch is typed for {repo:?}, which is not listed");
             ensure!(text.text().len() <= crate::repos::MAX_BRANCH, "a typed branch has {} bytes", text.text().len());
         }
-        Some(MarkInput::Project { .. }) => {
+        Some(MarkInput::Project { .. } | MarkInput::Todo { .. }) => {
             ensure!(m.sidebar() == Some(Section::Projects), "a project's name is typed with its section closed");
         }
         Some(MarkInput::Address { pane, .. }) => {
@@ -8840,7 +8848,7 @@ impl Run {
                 || matches!(&mark_input, Some(MarkInput::Worktree { repo, .. }) if !m.repos.iter().any(|r| r.path == *repo));
             // A project's name being typed goes with its section (`settle_project_name`).
             let gone = gone
-                || matches!(&mark_input, Some(MarkInput::Project { .. }) if m.sidebar() != Some(Section::Projects));
+                || matches!(&mark_input, Some(MarkInput::Project { .. } | MarkInput::Todo { .. }) if m.sidebar() != Some(Section::Projects));
             // A tab's name being typed goes with its tab (`settle_tab_name`).
             let gone =
                 gone || matches!(&mark_input, Some(MarkInput::Tab { tab, .. }) if !m.tabs.iter().any(|t| t.id == *tab));
@@ -9488,6 +9496,13 @@ impl Run {
                     let theirs = matches!(action, Action::RowMenuChoose { .. } | Action::MarkSubmit);
                     ensure!(user && theirs, "{origin:?}'s {action:?} sets a project's key");
                     ensure!(m.note_unsaved(note).is_none(), "a note with unsaved words is written");
+                }
+                // So is the to-do note.
+                Effect::TodoWrite { note, .. } => {
+                    let theirs =
+                        matches!(action, Action::TodoTick { .. } | Action::ListChoose { .. } | Action::MarkSubmit);
+                    ensure!(user && theirs, "{origin:?}'s {action:?} writes the to-do note");
+                    ensure!(m.note_unsaved(note).is_none(), "a to-do note with unsaved words is written");
                 }
                 Effect::IdeaPromote { name, .. } => {
                     ensure!(user && matches!(action, Action::RowMenuChoose { .. }), "{origin:?}'s {action:?} promotes");

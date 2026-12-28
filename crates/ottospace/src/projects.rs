@@ -21,6 +21,7 @@ use ottospace_core::note_front::{self, Front, Near, To};
 use ottospace_core::projects::{self, Add, FOLDERS, File, Group, MAX_ENTRIES, MAX_NOTE_BYTES, MAX_PROJECTS, Project};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::tasks::{Group as State, TaskId};
+use ottospace_core::todo::{self, Todo};
 use ottospace_core::{Action, Axis, Origin, Section, theme};
 
 use ottospace_core::model::reorder::ReorderItem;
@@ -39,6 +40,8 @@ struct Ask {
     own: bool,
     /// The folders unfolded in the section: what they hold is read too.
     open: Vec<String>,
+    /// The to-do note, from `dir`; or what is wrong with `todo_note`.
+    todo: Result<String, &'static str>,
 }
 
 /// One read: the projects, areas, ideas, resources and what the unfolded folders hold.
@@ -49,6 +52,8 @@ struct Found {
     ideas: Option<projects::Ideas>,
     resources: Vec<Project>,
     files: BTreeMap<String, Vec<File>>,
+    /// The to-do note and its items; or why it could not be read.
+    todos: Option<Result<(String, Vec<Todo>), String>>,
 }
 
 /// What one read of the folder found, or why it could not be used.
@@ -90,6 +95,7 @@ impl Reader {
                     areas: list("areas"),
                     ideas: ideas(&ask.dir),
                     resources: read(&ask.dir.join("resources"), true),
+                    todos: Some(ask.todo.map_err(str::to_string).and_then(|note| todos(&ask.dir, &note))),
                     files: ask.open.into_iter().map(|dir| (dir.clone(), files_in(Path::new(&dir)))).collect(),
                 });
                 if done.send(Read { dir: ask.dir, found }).is_err() {
@@ -114,6 +120,7 @@ impl Workspace {
             self.dispatch(set, Origin::System, window, cx);
             let none = Action::SetNotesFiles { resources: Vec::new(), files: BTreeMap::new() };
             self.dispatch(none, Origin::System, window, cx);
+            self.dispatch(Action::SetTodos { note: None, listed: Vec::new() }, Origin::System, window, cx);
             (self.projects.last, self.projects.dir, self.projects.trouble) = (None, dir.clone(), None);
         }
         // The week's focus editor and the new-task box list the projects too.
@@ -129,19 +136,27 @@ impl Workspace {
         let now = now_ms();
         if let Some((dir, own)) = notes.filter(|_| projects::due(open || opened, opened, self.projects.last, now)) {
             self.projects.last = Some(now);
-            let _ = self.projects.asks.send(Ask { dir, own, open: folders.clone() });
+            let todo = config::todo_note(crate::local_days(now));
+            let _ = self.projects.asks.send(Ask { dir, own, open: folders.clone(), todo });
             self.projects.folders = folders;
         }
         let reads: Vec<Read> = self.projects.reads.try_iter().collect();
         // A read of a folder the settings no longer name is dropped.
         for read in reads.into_iter().filter(|read| Some(&read.dir) == dir.as_ref()) {
-            let (Found { listed, areas, ideas, resources, files }, trouble) = match read.found {
+            let (Found { listed, areas, ideas, resources, files, todos }, trouble) = match read.found {
                 Ok(found) => (found, None),
                 Err(why) => (Found::default(), Some(why)),
             };
-            self.projects.trouble = trouble;
+            let (todos, wrong) = match todos.transpose() {
+                Ok(found) => (found, None),
+                Err(why) => (None, Some(why)),
+            };
+            self.projects.trouble = trouble.or(wrong);
             self.dispatch(Action::SetProjects { on: true, listed, areas, ideas }, Origin::System, window, cx);
             self.dispatch(Action::SetNotesFiles { resources, files }, Origin::System, window, cx);
+            let (note, listed) = todos.unzip();
+            let set = Action::SetTodos { note, listed: listed.unwrap_or_default() };
+            self.dispatch(set, Origin::System, window, cx);
             cx.notify();
         }
     }
@@ -236,6 +251,39 @@ impl Workspace {
             self.broke(format!("Not set: {why}"));
         }
         self.projects.last = None;
+    }
+
+    /// A to-do ticked or added, in its `note`; its folder made for a first one. Words not written stay in the field.
+    pub(crate) fn todo_write(&mut self, note: &str, change: &todo::Change, window: &Window, cx: &mut Context<Self>) {
+        if self.note_unsaved(note) || !self.todo_written(note, change) {
+            if let todo::Change::Add { words } = change {
+                let edit = ottospace_core::edit::Edit::Insert(words.clone());
+                self.dispatch(Action::FieldEdit { edit }, self.input, window, cx);
+            }
+        }
+        // What the note says now, written or not.
+        self.projects.last = None;
+    }
+
+    fn todo_written(&mut self, note: &str, change: &todo::Change) -> bool {
+        let folder = Path::new(note).parent().unwrap_or(Path::new("/"));
+        let made = || {
+            if matches!(change, todo::Change::Add { .. }) {
+                fs::create_dir_all(folder)?;
+            }
+            // Its real path when it was read: no link put there since is followed.
+            Ok::<bool, std::io::Error>(folder.canonicalize()? == folder)
+        };
+        let done = match made() {
+            Ok(true) => crate::editing::note_change(note, |text| change.apply(text)),
+            Ok(false) => Err("its folder moved".into()),
+            Err(why) => Err(why.kind().to_string()),
+        };
+        // No path in the toast: its words reach socket replies.
+        if let Err(why) = &done {
+            self.broke(format!("Not in your to-do note: {why}"));
+        }
+        done.is_ok()
     }
 
     /// Text under the real path of `path` (the notes may be past a link) is not saved: said, and it stays.
@@ -413,6 +461,7 @@ impl Workspace {
         let rows = [
             ("project", "New project", None, Add::Project),
             ("idea", "Jot an idea", Some("⌘I"), Add::Idea),
+            ("todo", "New to-do", None, Add::Todo),
             ("folder", "Use my notes folder…", None, Add::Folder),
         ];
         let row = |(id, label, key, add): (&'static str, &'static str, Option<&'static str>, Add)| {
@@ -435,10 +484,15 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The new project's or area's name as it is typed, over the list.
+    /// The new project's or area's name, or a new to-do, as it is typed, over the list.
     fn project_name_field(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let Some(MarkInput::Project { area, set: None, .. }) = &self.model.mark_input else { return None };
-        let field = self.render_field(if *area { "Area name" } else { "Project name" }, cx);
+        let hint = match &self.model.mark_input {
+            Some(MarkInput::Project { area: true, set: None, .. }) => "Area name",
+            Some(MarkInput::Project { set: None, .. }) => "Project name",
+            Some(MarkInput::Todo { .. }) => "To do",
+            _ => return None,
+        };
+        let field = self.render_field(hint, cx);
         let line = div().flex_none().mx_2().mt_2().px_2().py_0p5().rounded_md().border_1();
         Some(line.border_color(rgb(theme::MARK)).text_size(px(13.)).child(field).into_any_element())
     }
@@ -459,7 +513,7 @@ impl Workspace {
         self.model.project_headings().into_iter().flat_map(|(_, rows)| rows).nth(at)
     }
 
-    /// The Projects section: a heading each for the active projects, the quiet ones, the areas, the resources and the ideas;
+    /// The Projects section: the to-dos, then a heading each for the active projects, the quiet ones, the areas, the resources and the ideas;
     /// under it each one's title and what is open in it, a line under the placed ones. A click unfolds
     /// it to its files and open tasks; a drag places it.
     pub(crate) fn render_projects_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -471,7 +525,8 @@ impl Workspace {
             Some(why) => {
                 Some(div().px_2().text_xs().text_color(rgb(theme::ERROR)).child(why.clone()).into_any_element())
             }
-            None => (headings.is_empty() && typed.is_none()).then(|| self.projects_empty(cx)),
+            None => (headings.is_empty() && typed.is_none() && self.model.projects.todos.groups().is_empty())
+                .then(|| self.projects_empty(cx)),
         };
         let carried = self.model.reorder().filter(|_| cx.has_active_drag()).and_then(|reorder| match &reorder.item {
             ReorderItem::Project { path } => Some((path.clone(), reorder.to)),
@@ -485,15 +540,16 @@ impl Workspace {
             let bar = crate::reorder::bar(&self.controls, false, false);
             div().relative().flex_none().h(px(4.)).child(bar).into_any_element()
         };
-        let mut children: Vec<AnyElement> = Vec::new();
+        // The to-dos first; `listed` goes on after them.
+        let (mut children, listed) = self.todo_rows(cx);
         // Every project quiet: one dropped starts Active, above them.
         if lands == Some(Group::Active) && headings.first().is_some_and(|(group, _)| *group != Group::Active) {
             children.push(landing());
         }
         // `at`: a row's place in every heading's (its mark); `listed`: among list mode's rows.
-        let (mut at, mut listed) = (0, 0);
+        let (mut at, mut listed) = (0, listed);
         for (group, projects) in &headings {
-            children.push(self.project_heading(*group, projects.len(), listed, cx));
+            children.push(self.project_heading(*group, projects.len(), listed, cx).into_any_element());
             listed += 1;
             // The row carried is not drawn while the drag lasts; a bar shows where it lands: among the
             // placed, at the top of its kind's first heading, or under that heading folded.
@@ -552,7 +608,13 @@ impl Workspace {
     }
 
     /// A heading, as Routines' and Skills': a click folds it.
-    fn project_heading(&self, group: Group, count: usize, listed: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn project_heading(
+        &self,
+        group: Group,
+        count: usize,
+        listed: usize,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let control = format!("project-group:{}", group.name());
         let state = ui::State::focus(self.model.list == Some(listed));
         let open = !self.model.projects.is_folded(group);
@@ -563,7 +625,82 @@ impl Workspace {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(Action::ProjectGroupFold { group }, this.input, window, cx);
             }))
-            .into_any_element()
+    }
+
+    /// The to-do list's heading and rows, and how many of list mode's rows they are.
+    fn todo_rows(&self, cx: &mut Context<Self>) -> (Vec<AnyElement>, usize) {
+        let todos = &self.model.projects.todos;
+        let groups = todos.groups();
+        if groups.is_empty() {
+            return (Vec::new(), 0);
+        }
+        let new = |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
+            this.row_menu_act(Action::ProjectAdd { add: Add::Todo }, window, cx);
+        };
+        let note = |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
+            if let Some(path) = this.model.projects.todos.note.clone() {
+                this.project_file_open(&path, false, window, cx);
+            }
+        };
+        let words = crate::words::words("todo-heading", self.model.list == Some(0) || self.model.sneak.is_some());
+        let words = words.top_0().bottom_0().items_center();
+        let words =
+            words.child(self.icon_word("todo-note:0".into(), ("icons/tool-file.svg", "Open its note"), note, cx));
+        let words = words.child(self.icon_word("todo-new:0".into(), ("icons/plus.svg", "New to-do"), new, cx));
+        let heading = self.project_heading(Group::Todo, todos.open(), 0, cx).group("todo-heading").relative();
+        let mut children = vec![heading.child(words).into_any_element()];
+        let mut listed = 1;
+        if self.model.projects.is_folded(Group::Todo) {
+            return (children, listed);
+        }
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (head, items) in groups {
+            let folded = head.is_some_and(|head| todos.is_folded(head));
+            if let Some(head) = head {
+                rows.push(self.todo_head(head, items.iter().filter(|todo| !todo.done).count(), !folded, listed, cx));
+                listed += 1;
+            }
+            for todo in items.into_iter().filter(|_| !folded) {
+                rows.push(self.todo_row(todo, head.is_some(), listed, cx));
+                listed += 1;
+            }
+        }
+        children.extend(well(rows, 0.));
+        (children, listed)
+    }
+
+    /// A heading of the to-do note: a click folds its items.
+    fn todo_head(&self, head: &str, count: usize, open: bool, listed: usize, cx: &mut Context<Self>) -> AnyElement {
+        let head = head.to_string();
+        self.virtual_row(Some(listed), None, crate::ROW, cx, move |this, cx| {
+            let fold = div().flex_none().w(px(10.)).flex().items_center();
+            sidebar_row(("todo-head", listed), this.model.list == Some(listed))
+                .child(fold.child(ui::fold_mark(open).text_color(rgb(theme::MUTED))))
+                .child(cut_text(head.clone()).flex_1().text_color(rgb(theme::MUTED)))
+                .child(row_meta(count.to_string()))
+                .child(this.controls.mark(format!("todo-head:{listed}")))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.dispatch(Action::TodoFold { head: head.clone() }, this.input, window, cx);
+                }))
+        })
+    }
+
+    /// A to-do: a click ticks it in its note, another unticks it. Its hover has all its words.
+    fn todo_row(&self, todo: &Todo, under: bool, listed: usize, cx: &mut Context<Self>) -> AnyElement {
+        let (line, done) = (todo.line, todo.done);
+        let words = SharedString::from(todo.words.clone());
+        self.virtual_row(Some(listed), None, crate::ROW, cx, move |this, cx| {
+            let tip = words.clone();
+            sidebar_row(("todo", line), this.model.list == Some(listed))
+                .when(under, |row| row.pl(px(UNDER)))
+                .child(crate::conversation::task_box(done).mt_0())
+                .child(cut_text(words).flex_1().when(done, |d| d.line_through().text_color(rgb(theme::MUTED))))
+                .child(this.controls.mark(format!("todo:{line}")))
+                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.dispatch(Action::TodoTick { line }, this.input, window, cx);
+                }))
+        })
     }
 
     /// One project, area, resource or idea. `bar`: the row carried lands over it.
@@ -745,8 +882,9 @@ impl Workspace {
     }
 
     /// The section as the state gives it: no title or path, only what each row is, the heading it is
-    /// under, how many tasks are open in it and where it was drawn (`row`; null under a folded one). `trouble`: the notes folder
-    /// could not be used.
+    /// under, how many tasks are open in it and where it was drawn (`row`; null under a folded one). `todo`: how many
+    /// to-dos are open. `trouble`: the notes folder
+    /// or the to-do note could not be used.
     pub(crate) fn projects_bar(&self) -> serde_json::Value {
         let marks = self.marks.borrow();
         let row = |(at, row): (usize, projects::Row)| {
@@ -759,7 +897,8 @@ impl Workspace {
             self.model.project_rows().into_iter().enumerate().filter(|_| on).map(row).collect();
         let folded = Group::ALL.into_iter().filter(|group| self.model.projects.is_folded(*group));
         let folded: Vec<Group> = folded.collect();
-        serde_json::json!({ "on": on, "folded": folded, "trouble": self.projects.trouble.is_some(), "rows": rows })
+        let todo = self.model.projects.todos.open();
+        serde_json::json!({ "on": on, "folded": folded, "trouble": self.projects.trouble.is_some(), "todo": todo, "rows": rows })
     }
 }
 
@@ -870,6 +1009,29 @@ fn ideas(dir: &Path) -> Option<projects::Ideas> {
     };
     let ideas = markdown_in(&dir, 4 * MAX_PROJECTS).into_iter().filter_map(idea).take(MAX_PROJECTS).collect();
     Some((dir.to_str()?.to_string(), ideas))
+}
+
+/// The to-do note `name` of the notes folder `dir`, by its real path, and its items; none before the first is
+/// added. `Err`: it is not a plain file in the notes.
+fn todos(dir: &Path, name: &str) -> Result<(String, Vec<Todo>), String> {
+    let outside = || "todo_note is a link, a folder or outside your notes".to_string();
+    let (path, real) = (dir.join(name), dir.canonicalize().map_err(|why| why.kind().to_string())?);
+    // The folder nearest it that is there: a link out of the notes is not followed.
+    let there = path.ancestors().skip(1).find_map(|at| Some((at, at.canonicalize().ok()?)));
+    let (at, folder) = there.filter(|(_, folder)| folder.starts_with(&real)).ok_or_else(outside)?;
+    let note = folder.join(path.strip_prefix(at).map_err(|_| outside())?);
+    let (note, text) = match fs::symlink_metadata(&note) {
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => (note, String::new()),
+        Ok(meta) if meta.is_file() => {
+            // Whole or not at all: an item past a cut would be added to and never shown.
+            let text = crate::collect::read_plain(&note, MAX_NOTE_BYTES);
+            let text = text.and_then(|text| String::from_utf8(text).ok());
+            // By its name on disk, as an open page's.
+            (note.canonicalize().unwrap_or(note), text.ok_or("your to-do note is over 256 KB, or no text")?)
+        }
+        _ => return Err(outside()),
+    };
+    Ok((note.to_str().ok_or_else(outside)?.to_string(), todo::read(&text)))
 }
 
 /// An empty file for an idea made at `at` (ms), never over one there: `raw/ideas/2026-12-24-1432.md`,
@@ -1175,6 +1337,35 @@ mod tests {
         fs::create_dir(dir.join("odd")).unwrap();
         fs::write(dir.join("odd/areas"), "").unwrap();
         assert!(set_up(&dir.join("odd"), false).is_err_and(|why| why.contains("areas")));
+    }
+
+    #[test]
+    fn a_to_do_note_is_read_inside_the_notes_alone() {
+        use crate::editing::note_change;
+        let scratch = Scratch::dir(&format!("ottospace-todo-{}", std::process::id()));
+        let dir = &scratch.as_ref().join("notes");
+        fs::create_dir_all(dir).unwrap();
+        let real = dir.canonicalize().unwrap();
+        let path = |name: &str| real.join(name).to_str().unwrap().to_string();
+        // Not there yet, nor its folder: where it will be.
+        assert_eq!(todos(dir, "weekly/a.md"), Ok((path("weekly/a.md"), vec![])));
+        assert!(!dir.join("weekly").exists());
+        fs::write(dir.join("todo.md"), "- [ ] one\n- [x] two\n").unwrap();
+        let (note, listed) = todos(dir, "todo.md").unwrap();
+        assert_eq!((note.clone(), listed.len()), (path("todo.md"), 2));
+        let tick = todo::Change::Tick { line: 0, words: "one".into(), alike: vec![0], done: true };
+        assert_eq!(note_change(&note, |text| tick.apply(text)), Ok(()));
+        assert_eq!(fs::read_to_string(&note).unwrap(), "- [x] one\n- [x] two\n");
+        // A link, a folder, or a folder that links out of the notes.
+        let away = scratch.as_ref().join("away");
+        fs::create_dir_all(&away).unwrap();
+        fs::write(away.join("a.md"), "- [ ] theirs\n").unwrap();
+        std::os::unix::fs::symlink(&away, dir.join("out")).unwrap();
+        std::os::unix::fs::symlink(away.join("a.md"), dir.join("link.md")).unwrap();
+        fs::create_dir_all(dir.join("folder.md")).unwrap();
+        for name in ["out/a.md", "out/new.md", "link.md", "folder.md"] {
+            assert!(todos(dir, name).is_err(), "{name}");
+        }
     }
 
     #[test]
