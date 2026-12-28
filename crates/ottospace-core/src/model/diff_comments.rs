@@ -243,7 +243,7 @@ impl DiffComment {
     fn reopens(&self) -> Option<Base> {
         self.compared.clone().or_else(|| {
             let base = self.base.clone().filter(|base| !base.ends_with(NOT_CHECKED_OUT))?;
-            Some(Base { root: self.root()?.into(), base, from: None, head: None })
+            Some(Base { root: self.root()?.into(), base, from: None, ..Default::default() })
         })
     }
 
@@ -1330,7 +1330,13 @@ mod tests {
         let (mut m, pane) = diff();
         let head = Some("0123456789abcdef0123456789abcdef01234567".to_string());
         if let Some(view) = m.viewers.get_mut(&pane) {
-            view.base = Some(crate::review::Base { root: "/r".into(), base: "main".into(), from: None, head });
+            view.base = Some(crate::review::Base {
+                root: "/r".into(),
+                base: "main".into(),
+                from: None,
+                head,
+                ..Default::default()
+            });
         }
         keys(&mut m, &["V", "c"]);
         write(&mut m, "why");
@@ -1844,15 +1850,20 @@ mod tests {
         // From another base, or of another checkout from the same: its own diff, a rename's old path with it.
         let (mut m, pane) = diff();
         kept(&mut m, 1, "b.rs", true, [4, 4]);
-        let staged =
-            Base { root: "/r".into(), base: crate::review::STAGED.into(), from: Some("old.rs".into()), head: None };
+        let staged = Base {
+            root: "/r".into(),
+            base: crate::review::STAGED.into(),
+            from: Some("old.rs".into()),
+
+            ..Default::default()
+        };
         (m.diff_comments[0].base, m.diff_comments[0].compared) = (Some(staged.base.clone()), Some(staged.clone()));
         step(&mut m, "]");
         let base = |m: &Model| m.viewer(m.focused.unwrap()).unwrap().base.clone();
         assert_eq!((base(&m), m.focused == Some(pane)), (Some(staged), false));
         // The same base of another checkout: its own diff beside, this one stays.
         let (mut m, pane) = diff();
-        let of = |root: &str| Base { root: root.into(), base: "main".into(), from: None, head: None };
+        let of = |root: &str| Base { root: root.into(), base: "main".into(), from: None, ..Default::default() };
         m.viewers.get_mut(&pane).unwrap().base = Some(of("/r"));
         kept(&mut m, 1, "b.rs", true, [4, 4]);
         m.diff_comments[0].path = "/w/b.rs".into();

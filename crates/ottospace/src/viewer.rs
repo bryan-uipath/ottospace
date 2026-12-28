@@ -844,7 +844,12 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show, whol
             match found {
                 (Read::NoChange, None) => (Read::NoChange, right_side(&top, base, rel, path)),
                 (read, Some(Loaded::Diff(patch, marks))) => {
-                    (read, Some(Loaded::Diff(review::Patch { head, ..patch }, marks)))
+                    let owners = head
+                        .as_deref()
+                        .filter(|_| !base.layers.is_empty())
+                        .and_then(|head| crate::stack_owners::of(&top, base, head, rel, &patch))
+                        .unwrap_or_default();
+                    (read, Some(Loaded::Diff(review::Patch { head, owners, ..patch }, marks)))
                 }
                 read => read,
             }
@@ -3463,6 +3468,11 @@ impl Workspace {
                 })),
                 "added": patch.added,
                 "removed": patch.removed,
+                // The whole stack's: each pull request said, by its row and its place from the bottom; never a number.
+                "owners": self.viewers.get(&id).and_then(|view| view.base.as_ref()).filter(|b| !b.layers.is_empty()).map(|base| {
+                    let place = |number| base.layers.iter().position(|(n, _)| *n == number);
+                    (0..patch.rows.len()).filter_map(|at| Some([at, place(owner_said(patch, at)?)?])).collect::<Vec<_>>()
+                }),
                 // Its moved blocks: rows and counts, never a name or the other file.
                 "moved": patch.moved.iter().map(|half| {
                     serde_json::json!({
@@ -3933,7 +3943,7 @@ fn gutter(model: &ottospace_core::Model, id: PaneId, body: &Body) -> Option<Gutt
             Some(Gutter { edge: end + 2., text: end + NUMBERS_GAP })
         }
         Body::Diff(patch, _) => {
-            let end = diff_numbers(patch);
+            let end = diff_owners(patch) + diff_numbers(patch);
             Some(Gutter { edge: end + 1., text: end + 24. })
         }
         _ => None,
@@ -4622,6 +4632,19 @@ fn diff_numbers(patch: &review::Patch) -> f32 {
     numbers.max().unwrap_or(1).to_string().len() as f32 * 7. + 8.
 }
 
+/// How wide the whole stack's column of pull requests is, before the numbers; none for one alone.
+fn diff_owners(patch: &review::Patch) -> f32 {
+    let longest = patch.owners.iter().flatten().max().map(|number| number.to_string().len());
+    longest.map_or(0., |digits| (digits + 1) as f32 * 7. + 8.)
+}
+
+/// The pull request said beside row `at`: at the first of its rows in each change.
+fn owner_said(patch: &review::Patch, at: usize) -> Option<u32> {
+    let owner = (*patch.owners.get(at)?)?;
+    let over = at.checked_sub(1).and_then(|over| patch.owners.get(over).copied().flatten());
+    (over != Some(owner)).then_some(owner)
+}
+
 /// A diff's unchanged stretches and moved blocks: the first row of each open one, a click's turn of
 /// one, and a click on a moved block's label.
 struct Folds {
@@ -4780,6 +4803,7 @@ fn diff_rows(
     caret: Option<DiffCaret>,
 ) -> gpui::UniformList {
     let width = px(diff_numbers(&patch));
+    let owners = Some(diff_owners(&patch)).filter(|wide| *wide > 0.).map(px);
     // The change `]c` went to: a bar beside its rows.
     let current = change.map_or(0..0, |at| {
         let (at, rows) = (at as usize, patch.rows.iter().skip(at as usize));
@@ -4930,6 +4954,15 @@ fn diff_rows(
                                 .whitespace_nowrap()
                                 .when_some(tint.filter(|_| !under(at)), |row, tint| {
                                     row.bg(gpui::Hsla::from(rgb(tint)).opacity(0.12))
+                                })
+                                // In the numbers' own gap: the gutter's width is told by both (`gutter`).
+                                .when_some(owners, |row, wide| {
+                                    // Bright where its lines start, then faint: known wherever the view is.
+                                    let starts = owner_said(&patch, at).is_some();
+                                    let owner = patch.owners.get(at).copied().flatten().filter(|_| part == 0);
+                                    let cell = div().flex_none().w(wide).mr(px(-8.)).text_color(rgb(theme::INSPECT));
+                                    let cell = cell.when(!starts, |cell| cell.opacity(0.35));
+                                    row.child(cell.children(owner.map(|n| SharedString::from(format!("#{n}")))))
                                 })
                                 .child(
                                     div()
@@ -5662,7 +5695,7 @@ mod tests {
         write("to.rs", &format!("fn two() {{}}\n{block}"));
         git(&["commit", "-q", "-a", "-m", "moved"]);
         let root = top.to_string_lossy().into_owned();
-        let base = review::Base { root: root.clone(), base: "main".into(), from: None, head: None };
+        let base = review::Base { root: root.clone(), base: "main".into(), from: None, ..Default::default() };
         let whole = Whole::default();
         let of = |name: &str| Reads {
             path: format!("{root}/{name}"),
@@ -5723,7 +5756,8 @@ mod tests {
             root: root.clone(),
             base: "main".into(),
             from: from.map(String::from),
-            head: None,
+
+            ..Default::default()
         };
         let counts = |read: Read| match read {
             Read::Diff { added, removed, .. } => Some((added, removed)),

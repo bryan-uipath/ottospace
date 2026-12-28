@@ -88,6 +88,8 @@ pub enum Item {
     /// The Changes section's branch group showing another pull request of `Model::stack_prs`,
     /// by its number: a refresh that replaces it closes the menu.
     Pr(u32),
+    /// The pull requests' whole stack, as one change.
+    WholeStack,
     /// A tool of the left rail's … (`Section::tool`): its section, as its cell's click.
     Tool(Section),
     /// The left rail's … with tabs in panes: the transcript shown or hidden, as its cell's click.
@@ -255,6 +257,7 @@ impl Item {
             Item::Permission(_) => "permission",
             Item::Base(_) => "base",
             Item::Pr(_) => "pr",
+            Item::WholeStack => "whole_stack",
             Item::Tool(section) => section.name(),
             Item::TranscriptShow => "transcript",
             Item::RoutineFile => "routine_file",
@@ -349,6 +352,7 @@ impl Item {
             Item::Permission(_) => "Permission mode",
             Item::Base(_) => "Base",
             Item::Pr(_) => "Pull request",
+            Item::WholeStack => "The whole stack",
             Item::Tool(section) => section.label(),
             Item::TranscriptShow => "Transcript",
             Item::RoutineFile => "Open file",
@@ -658,8 +662,9 @@ impl Model {
                 return folded.filter_map(|chip| chip.number).map(Item::Pr).collect();
             }
             MenuOf::ChangesPr => {
-                let prs = self.changes_root().map(|root| self.stack_prs(root)).unwrap_or_default();
-                return prs.iter().map(|pr| Item::Pr(pr.number)).collect();
+                let Some(root) = self.changes_root() else { return Vec::new() };
+                let whole = (!self.stack_strip(root).is_empty()).then_some(Item::WholeStack);
+                return self.stack_prs(root).iter().map(|pr| Item::Pr(pr.number)).chain(whole).collect();
             }
             MenuOf::Snooze(id) if self.finish(&crate::talk::Subject::Task(*id)).is_some_and(|b| b.snooze) => {
                 return SNOOZE_FOR.into_iter().map(Item::Snooze).collect();
@@ -814,13 +819,15 @@ impl Model {
                     None => format!("{check}Default · {}", own.as_deref().unwrap_or("the CLI's")),
                 }
             }
-            // Its words and why, the base read now checked: `✓ The whole stack · #683–#685 vs main`.
+            // Its words and why, the base read now checked: `✓ With all under it · #683–#685 vs main`.
             Item::Base(at) => {
                 let Some(root) = self.menu_checkout(&menu.row) else { return String::new() };
                 let Some(choice) = self.base_choices(root).into_iter().nth(usize::from(at)) else {
                     return String::new();
                 };
-                let on = self.change_pick(root).and_then(|pick| pick.base.as_ref()) == choice.base.as_ref();
+                let pick = self.change_pick(root);
+                let on = pick.and_then(|pick| pick.base.as_ref()) == choice.base.as_ref();
+                let on = on && !pick.is_some_and(|pick| pick.whole);
                 let check = if on { "✓ " } else { "" };
                 format!("{check}{} · {}", choice.label, choice.why)
             }
@@ -830,12 +837,18 @@ impl Model {
                 Some(at) => format!("Tomorrow {}", crate::calendar::clock(at, self.zone.at(at))),
                 None => item.label().into(),
             },
+            Item::WholeStack => {
+                let whole = self.menu_checkout(&menu.row).is_some_and(|root| self.whole_at(root).is_some());
+                format!("{}The whole stack · as one change", if whole { "✓ " } else { "" })
+            }
             Item::Pr(number) => {
                 let Some(root) = self.menu_checkout(&menu.row) else { return String::new() };
                 let Some(pr) = self.stack_prs(root).into_iter().find(|pr| pr.number == number) else {
                     return String::new();
                 };
-                let check = if self.shown_pr(root).map(|shown| shown.number) == Some(number) { "✓ " } else { "" };
+                let whole = self.change_pick(root).is_some_and(|pick| pick.whole);
+                let check =
+                    if !whole && self.shown_pr(root).map(|shown| shown.number) == Some(number) { "✓ " } else { "" };
                 let title = crate::ax::truncate(pr.title.as_deref().unwrap_or_default(), MENU_TITLE);
                 format!("{check}#{number} {title}").trim_end().to_string()
             }
@@ -1172,6 +1185,9 @@ impl Model {
                 let root = self.menu_checkout(row)?.to_string();
                 return Some(Action::ChangesPr { root, number: Some(*number) });
             }
+            (row @ MenuOf::ChangesPr, Item::WholeStack) => {
+                return Some(Action::ChangesWhole { root: self.menu_checkout(row)?.to_string(), whole: true });
+            }
             (MenuOf::Notices, Item::Notice(n)) => {
                 return Some(Action::CopyPath { path: self.notice_log.get(*n)?.notice.text.clone() });
             }
@@ -1438,7 +1454,9 @@ impl Model {
             Action::RepoPickFolder => effects.push(crate::model::Effect::PickRepoFolder),
             Action::ProjectAdd { add } => self.project_add(add, effects),
             Action::CloneOpen => self.clone_open(effects),
-            action @ (Action::ChangesBase { .. } | Action::ChangesPr { .. }) => self.act(action, effects),
+            action @ (Action::ChangesBase { .. } | Action::ChangesPr { .. } | Action::ChangesWhole { .. }) => {
+                self.act(action, effects)
+            }
             action @ (Action::TalkModel { .. } | Action::TalkEffort { .. } | Action::TalkPermission { .. }) => {
                 self.chat_act(action, effects)
             }

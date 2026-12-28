@@ -3,7 +3,7 @@
 Bryan, 2026-12-27: "jump between PRs in a stack, and control which other PR or base we're comparing with"; "an option to
 combine the entire stack into one change"; a comment there goes to "the most recent PR in the stack that changed that line".
 
-Mockup: [stacks-mockup.html](stacks-mockup.html). Step 1 is built. Builds on [plan.md](plan.md), the Changes section's menus
+Mockup: [stacks-mockup.html](stacks-mockup.html). Steps 1 to 3 are built. Builds on [plan.md](plan.md), the Changes section's menus
 (`changes::stack`, `changes::choices`) and `pr_post`.
 
 ## Decided (Bryan, 2026-12-27)
@@ -16,19 +16,19 @@ Mockup: [stacks-mockup.html](stacks-mockup.html). Step 1 is built. Builds on [pl
 
 ## What the user sees
 
-- **Strip**, over the files: `main › #683 › #684 › #685`, then **One PR | Whole stack**. The pull request shown is lit; in
+- **Strip**, over the files: `main › #683 › #684 › #685`, then **One | Whole**. The pull request shown is lit; in
   Whole stack all are.
 - **A long stack** stays on one row (`changes::fold`): the one shown, its neighbours, the ends while there is room, a `…`
   for each run left out, its menu them by number and title; then where it is, `8/14`.
 - **Jump:** a click on a chip, or `]s` / `[s` up and down the stack.
-- **Switch:** the toggle, or `ga` (all; proposed). Back from the whole stack returns to the pull request you came from.
+- **Switch:** the toggle, or `ga` (all). Back from the whole stack returns to the pull request you came from.
 - **Your place is kept** on both: the same file, at the same line (carried through the layers below), else its nearest
   change. A file the other view does not change: the first one not ticked. (Between two pull requests, as built: the line at
   the top is found again by its text.)
 - **Base:** the `vs … ▾` menu as today, now on the second display and in Review.
 - **Whole stack** runs from the stack's root to its top, whichever pull request is checked out. Each change has its
   pull request's number in the gutter.
-- **Ticks** are each view's own: a file read in #684 is not read in the whole stack.
+- **Ticks** are of a file's change (`File::seen`): one read in #684 is read in the whole stack only where no other changes it.
 
 A stack that forks (two pull requests on one) follows the branch of the pull request checked out; at a fork above it,
 the menu lists each top, and Whole stack waits for a pick.
@@ -107,7 +107,7 @@ user's own fetch passes it.
 1. **One pick, everywhere.** Built (`model/stack.rs`). `changes::stack` walks all the way up; the pick is the
    checkout's; the strip, `]s` `[s` and the base menu on the second display and in Review.
 2. **Fetch stack.** Built.
-3. **Whole stack, read only.** The toggle and `ga`, the numbers in the gutter, out of step. New comments go to the agent
+3. **Whole stack, read only.** Built (`Model::stack_line`, `layers.rs`, the shell's `stack_owners.rs`). The toggle and `ga`, the numbers in the gutter, out of step. New comments go to the agent
    or a note.
 4. **Comments to their pull request**, and submit to several.
 5. **Threads** of every layer.
