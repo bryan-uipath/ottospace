@@ -71,6 +71,9 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   the status bar's `status` and the command `card` were drawn; never the words. `dictate_card` (pane,
   stage: `ask`, `translating`, the command's risk `read`/`change`/`delete`, `confirm`, `failed`)
   never carries the words or the command. `option_key` takes `"shift": true` (⇧: as said).
+- `OTTOSPACE_SPEECH_FIXTURE=<json>` (read only under `OTTOSPACE_E2E`) is what each engine heard in Compare
+  Speech Engines: `{"apple": {"text": "made-up words", "ms": 180}}`; one it leaves out has no model. No
+  microphone opens. The state's `speech_compare` (null outside a test run) says where each engine is, never the words.
 - `OTTOSPACE_VOICE_FIXTURE=<file>` (read only under `OTTOSPACE_E2E`) is what every clip a remote
   device sends (`POST voice`) says: the file's text. With none, a clip fails with "no recogniser in
   a test run": never Apple's recogniser — unless `OTTOSPACE_VOICE_REAL=1` asks for it (a private instance
@@ -106,8 +109,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   kept between says: each line it reads (a say, as JSON) it answers with a
   `{"type":"result","result":"<the decision>"}` line; Ask's may first look something up as the CLI does, a
   `control_request` line (`mcp_message`, `scripts/shots/dispatch-block/kept.sh`) answered by one on its stdin; `OTTOSPACE_BRIEFER_MODEL` names the dispatcher's model.
-  With a `dispatcher.md` on Codex it stands for `codex app-server`, Ask's alone: its JSON-RPC lines (`thread.rs`,
-  `scripts/shots/dispatch-codex/codex.sh`). With none, a test run keeps no router.
+  With a `dispatcher.md` on Codex it stands for `codex app-server`: its JSON-RPC lines (`thread.rs`,
+  `scripts/shots/dispatch-codex/codex.sh`); so do `OTTOSPACE_SAY` and `OTTOSPACE_TRANSLATE`, for a job with tools. With none, a test run keeps no router.
 - `OTTOSPACE_LISTEN_FIXTURE=<file.jsonl>` (read only under `OTTOSPACE_E2E`) is a transcript's sound:
   timed lines (`{"after_ms":300,"from":"them","text":"made-up words","final":true}`) replayed as
   what was heard, and a terminal pane may then be a source (a test run hosts no app);

@@ -253,10 +253,15 @@ impl Workspace {
         let Some(terminal) = self.terminals.get(&pane) else { return };
         // Its own shell in front: not an editor or a program the pane was started as.
         let runs = if terminal.at_shell() { Runs::Shell } else { Runs::Program };
-        let translate = crate::config::live().dictation.as_ref().and_then(|dictation| dictation.translate_now());
+        let config = crate::config::live();
+        let dictation = config.dictation.as_ref();
+        let translate = dictation.and_then(|dictation| dictation.translate);
         match dictation::route(words, runs, as_said, translate) {
             Route::Type => self.dictate_paste(pane, &dictation::typed_for(words, runs, as_said)),
-            route => self.dictate_card_open(pane, words.to_string(), route == Route::Ask, window, cx),
+            Route::Card => {
+                let yes = dictation.and_then(|dictation| dictation.translate_for());
+                self.dictate_card_open(pane, words.to_string(), yes, window, cx)
+            }
         }
     }
 

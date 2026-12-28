@@ -2741,7 +2741,7 @@ mod tests {
         m.update(Action::CurtainDraw { now: 2_000, seed: 7 }.sent_by(Origin::User));
         assert!(!hold(&m));
         let mut m = listening("open slack");
-        let stage = crate::dictation::Stage::Ask;
+        let stage = crate::dictation::Stage::Ask(m.dispatcher(true).expect("Claude's"));
         m.dictate_card = Some(crate::dictation::Card { id: 0, pane: 1, words: "ls".into(), stage });
         assert!(!hold(&m));
     }
@@ -3176,7 +3176,7 @@ mod tests {
         m.dictation = Some(crate::dictation::On::new("d3".into(), Target::Compose, Press::HandsFree, 2_100));
         assert_eq!(m.ask_keys(), AskKeys::default());
         m.dictation = None;
-        let stage = crate::dictation::Stage::Ask;
+        let stage = crate::dictation::Stage::Ask(m.dispatcher(true).expect("Claude's"));
         m.dictate_card = Some(crate::dictation::Card { id: 0, pane: 1, words: "ls".into(), stage });
         assert_eq!(m.ask_keys(), AskKeys::default());
         m.dictate_card = None;
