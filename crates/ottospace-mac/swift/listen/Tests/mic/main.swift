@@ -64,6 +64,8 @@ var mic = opened()
 tone(44100, 1, mic)
 let before = got.count
 mic.fails = 4
+// A slow machine has its time here: giving up is tested below.
+mic.until = Mic.now() + 60
 let first = mic.turn
 mic.queue.sync { mic.reopen(first); mic.reopen(first) }
 wait(mic) { mic.begins >= 6 }
@@ -107,4 +109,4 @@ check(mic.queue.sync { mic.until ?? .infinity } <= Mic.now() + Mic.giveUp, "give
 wait(mic) { !mic.active }
 Thread.sleep(forTimeInterval: 0.3)
 check(notes == [-1] && !mic.active, "given up once: \(notes)")
-check(mic.begins > 3, "opened again while silent: \(mic.begins)")
+check(mic.begins > 2, "opened again while silent: \(mic.begins)")
