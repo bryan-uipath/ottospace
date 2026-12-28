@@ -303,6 +303,10 @@ pub struct Settings {
     /// Stay awake's Keep screen unlocked (default off: only sleep is stopped, the screen free to lock).
     #[serde(default)]
     pub awake_unlocked: Option<bool>,
+    /// Call mode: `auto` (default: agents' commands give way while you are in a call) or `off`.
+    /// Written when the user picks in the status bar's menu; an On is not kept.
+    #[serde(default)]
+    pub call_mode: Option<crate::call_mode::Mode>,
     /// The Curtain's first-use note (it is not a lock) was shown. Written when it is.
     #[serde(default)]
     pub curtain_noted: Option<bool>,
@@ -1426,6 +1430,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         // Told to the core again on each good read.
         awake: _,
         awake_unlocked: _,
+        call_mode: _,
         // Told to the core again on each good read.
         curtain_noted: _,
         sessions_range: _,
