@@ -90,8 +90,7 @@ impl Model {
         let view = self.viewers.get(&pane).filter(|view| view.diff && self.features.on(Feature::PrThreads))?;
         let base = view.base.as_ref()?;
         let to_base = |pr: &&crate::prs::Pr| {
-            let from = pr.base_ref_name.as_deref().map(crate::changes::pick_bases);
-            from.is_some_and(|from| from.contains(&base.base))
+            pr.base_ref_name.as_deref().is_some_and(|of| crate::changes::reads_from(&base.base, of))
         };
         let pr = match &base.head {
             Some(head) => {

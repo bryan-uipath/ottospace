@@ -267,9 +267,10 @@ const NOT_CHECKED_OUT: &str = ", not checked out";
 /// A diff's base as kept and said; another pull request's commit with it (`main at 1a2b3c4, not
 /// checked out`): its rows are that commit's, not the checkout's.
 fn base(view: &Viewer) -> Option<String> {
+    use crate::review::base_name;
     view.base.as_ref().map(|base| match base.head.as_deref() {
-        Some(head) => format!("{} at {}{NOT_CHECKED_OUT}", base.base, &head[..head.len().min(7)]),
-        None => base.base.clone(),
+        Some(head) => format!("{} at {}{NOT_CHECKED_OUT}", base_name(&base.base), &head[..head.len().min(7)]),
+        None => base_name(&base.base).to_string(),
     })
 }
 

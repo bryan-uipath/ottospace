@@ -507,6 +507,29 @@ pub fn ref_name(name: &str) -> bool {
         && name.split('/').all(part)
 }
 
+/// Where Fetch stack keeps what it fetched: refs of ours, never `origin/*`.
+pub const OURS: &str = "refs/ottospace/stack/";
+
+/// A pull request's commit and branch as a ref of ours; its branch in it for `base_name`.
+pub fn ours_pr(oid: &str, branch: &str) -> String {
+    format!("{OURS}{oid}/{branch}")
+}
+
+/// The branch under a stack, as a ref of ours.
+pub fn ours_root(branch: &str) -> String {
+    format!("{OURS}root/{branch}")
+}
+
+/// The branch a ref of ours is of.
+pub(crate) fn ours_branch(base: &str) -> Option<&str> {
+    Some(base.strip_prefix(OURS)?.split_once('/')?.1)
+}
+
+/// A base as it is said: one of ours by its branch.
+pub fn base_name(base: &str) -> &str {
+    ours_branch(base).unwrap_or(base)
+}
+
 /// The refs a change is read from, in turn, the first git has: the pull request's base (as
 /// fetched, then as a local branch), then the default branch.
 pub(crate) fn bases(pr_base: Option<&str>) -> Vec<String> {
@@ -605,8 +628,8 @@ pub enum Entry {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
     pub listing: Listing,
-    /// The bases last asked for: an answer for others is stale. `pr`: the first two are its pull
-    /// request's base.
+    /// The bases last asked for: an answer for others is stale. `pr`: the first two, after any of ours, are its
+    /// pull request's base.
     pub asked: Vec<String>,
     pub pr: bool,
     /// The commit it ends at (`Base::head`); none: `HEAD`.
@@ -623,6 +646,13 @@ impl Default for Change {
 }
 
 impl Change {
+    /// Whether it was read from its pull request's base, not a fallback.
+    pub fn from_pr(&self) -> bool {
+        let Listing::Read { base, .. } = &self.listing else { return false };
+        let theirs = |b: &&String| ours_branch(b).is_none();
+        self.pr && (ours_branch(base).is_some() || self.asked.iter().filter(theirs).take(2).any(|b| b == base))
+    }
+
     pub fn files(&self) -> &[File] {
         match &self.listing {
             Listing::Read { files, .. } => files,
@@ -709,8 +739,7 @@ impl Review {
 
     /// Whether the change was read from its pull request's base, not the default branch's.
     pub fn from_pr(&self) -> bool {
-        let Change { listing, asked, pr, .. } = &*self.change;
-        matches!(listing, Listing::Read { base, .. } if *pr && asked.iter().take(2).any(|b| b == base))
+        self.change.from_pr()
     }
 
     /// The rows, in reading order (`order`).

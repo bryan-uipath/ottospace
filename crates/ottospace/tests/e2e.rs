@@ -40892,6 +40892,80 @@ fn a_stack_is_stepped_in_a_diff_and_every_view_of_the_checkout_follows() {
     otto.wait_for("the base picked", |o| (o.drawn()["rail_review"]["stack"]["base"]["picked"] == true).then_some(()));
 }
 
+/// A pull request whose commits are not on this Mac: Fetch stack, the user's press alone, brings them into refs of
+/// ours, and its change is read. Origin's own branches stay where they were.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn fetch_stack_brings_the_commits_that_are_not_here_and_moves_nothing_else() {
+    use std::os::unix::fs::PermissionsExt;
+    // main › store (#1) › feature (#2, checked out) › docs (#3), only on the far side.
+    let root = support::temp(&format!("ottospace-e2e-stack-fetch-{}", std::process::id()));
+    let (far, app) = (root.join("far"), root.join("app"));
+    std::fs::create_dir_all(&far).unwrap();
+    let git_says = |dir: &Path, args: &[&str]| {
+        let out = Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let commit = |file: &str| {
+        std::fs::write(far.join(file), "made-up\n").unwrap();
+        git(&far, &["add", "-A"]);
+        git(&far, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", file]);
+        git_says(&far, &["rev-parse", "HEAD"])
+    };
+    git(&far, &["init", "-q", "-b", "main"]);
+    commit("a.rs");
+    git(&far, &["checkout", "-q", "-b", "store"]);
+    let one = commit("s1.rs");
+    git(&far, &["checkout", "-q", "-b", "feature"]);
+    let two = commit("s2.rs");
+    git(&root, &["clone", "-q", far.to_str().unwrap(), app.to_str().unwrap()]);
+    git(&far, &["checkout", "-q", "-b", "docs"]);
+    let three = commit("s3.rs");
+    // GitHub's address, which git reads from the far side.
+    git(&app, &["remote", "set-url", "origin", "git@github.com:o/app.git"]);
+    git(&app, &["config", &format!("url.{}.insteadOf", far.display()), "git@github.com:o/app.git"]);
+    let refs = git_says(&app, &["for-each-ref"]);
+    let pr = |n: u32, head: &str, base: &str, oid: &str| {
+        json!({"number": n, "title": "Secret", "headRefName": head, "baseRefName": base, "headRefOid": oid,
+            "headRepository": {"name": "app"}, "headRepositoryOwner": {"login": "o"}, "isCrossRepository": false,
+            "url": format!("https://github.com/o/app/pull/{n}")})
+    };
+    let answer =
+        json!([pr(1, "store", "main", &one), pr(2, "feature", "store", &two), pr(3, "docs", "feature", &three)]);
+    std::fs::write(root.join("answer.json"), answer.to_string()).unwrap();
+    let gh = root.join("gh");
+    let script = format!("#!/bin/sh\n[ \"$1\" = auth ] && exit 0\ncat '{}'\n", root.join("answer.json").display());
+    std::fs::write(&gh, script).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let app = app.canonicalize().unwrap();
+    let env = [
+        ("OTTOSPACE_REPOS", app.to_str().unwrap()),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("stack-fetch", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.user_key("cmd-shift-p r e v i e w space c h a n g e s enter");
+    let review = |o: &Otto| o.drawn()["reviews"].as_object()?.values().next().cloned();
+    let missing = |o: &Otto| review(o).filter(|r| r["stack"]["missing"] == 1 && r["stack"]["fetch"].is_array());
+    let offered = otto.wait_for("one not here, and the button", missing);
+    otto.user_key("] s");
+    otto.wait_for("it cannot be read", |o| review(o).filter(|r| r["status"] == "unread"));
+    // An agent's click fetches nothing.
+    let button = at(rect(&offered["stack"]["fetch"]), 0.5, 0.5);
+    otto.click(button, 1);
+    assert_eq!(git_says(&app, &["for-each-ref"]), refs, "only the user's press fetches");
+    otto.user_click(button);
+    let read = otto.wait_for("its change", |o| review(o).filter(|r| r["status"] == "read"));
+    let paths: Vec<&str> = read["rows"].as_array().unwrap().iter().filter_map(|row| row["path"].as_str()).collect();
+    assert_eq!(paths, ["s3.rs"], "from the one under it");
+    assert_eq!((&read["stack"]["missing"], &read["stack"]["fetch"]), (&json!(0), &Value::Null));
+    let now = git_says(&app, &["for-each-ref"]);
+    let (ours, theirs): (Vec<&str>, Vec<&str>) = now.lines().partition(|line| line.contains("refs/ottospace/stack/"));
+    assert_eq!((ours.len(), theirs.join("\n")), (4, refs), "refs of ours alone");
+}
+
 /// Fourteen pull requests on one row: the ends, the one that shows, and a `…` whose menu picks one it stands for.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]

@@ -85,25 +85,26 @@ Each head must contain its parent's. If not, the combined diff also shows what i
 
 ## Fetch stack
 
-Offered where a head of the stack is not on this Mac, or GitHub's is newer. Pressed by the user alone (`Origin::User`);
+Built (`model/stack_fetch.rs`, the shell's `stack_fetch.rs`). Offered where a pull request's commit, as GitHub lists it, is not on this Mac. Pressed by the user alone (`Origin::User`);
 never a timer, an agent or a client.
 
-- `git fetch origin`, a fixed argv: each pull request's `refs/pull/<n>/head` and the root branch, into
-  `refs/ottospace/stack/…`.
+- `git fetch origin`, a fixed argv: each pull request's commit into
+  `refs/ottospace/stack/<commit>/<branch>`, the root branch into `refs/ottospace/stack/root/<branch>`.
 - **Never `origin/*`.** Moving those under the user would let their bare `git push --force-with-lease` overwrite work
   they have not seen. Naming our refs is not enough: git also updates tracking refs by the remote's own refspec, so
   `--refmap=` is passed empty.
 - Also `--no-tags --no-write-fetch-head --no-recurse-submodules --no-auto-maintenance`, hooks off, no prompt, a time limit.
-- The refs are removed when the stack is closed or merged, so git can drop their objects.
+- The next fetch removes the refs of commits no open pull request is at, so git can drop their objects.
 - It uses the user's git sign-in. CLAUDE.md's network list and `docs/reference.md` gain this one use.
 
-The diffs then read commit ids, not branch names, so what is on show does not move until the next fetch.
+A diff's base is then ours while it is here, before `origin/<branch>`, so it is GitHub's; the root's only until the
+user's own fetch passes it.
 
 ## Pull requests, each shippable
 
 1. **One pick, everywhere.** Built (`model/stack.rs`). `changes::stack` walks all the way up; the pick is the
    checkout's; the strip, `]s` `[s` and the base menu on the second display and in Review.
-2. **Fetch stack.**
+2. **Fetch stack.** Built.
 3. **Whole stack, read only.** The toggle and `ga`, the numbers in the gutter, out of step. New comments go to the agent
    or a note.
 4. **Comments to their pull request**, and submit to several.

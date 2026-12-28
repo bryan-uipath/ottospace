@@ -3142,6 +3142,17 @@ const MAKERS: &[Make] = &[
         base: [None, Some("main"), Some("HEAD~1"), Some("feature")][g.rng.below(4) as usize].map(String::from),
     },
     |g| Action::ChangesPr { root: g.name(DIRS), number: [None, Some(1), Some(7)][g.rng.below(3) as usize] },
+    |g| Action::StackFetch { root: g.name(DIRS) },
+    |g| {
+        use crate::review::{ours_pr, ours_root};
+        // One asked for, with our refs or none; or one of a checkout not asked.
+        let asks = g.m.stack_asks();
+        let (root, stack) = asks.into_iter().next().unwrap_or_else(|| (g.name(DIRS), Default::default()));
+        let ours = stack.prs.iter().map(|(oid, branch)| ours_pr(oid, branch)).chain([ours_root(&stack.root)]);
+        let refs = if g.rng.coin() { ours.collect() } else { Vec::new() };
+        Action::StackSeen { root, stack, missing: g.rng.below(3) as usize, refs }
+    },
+    |g| Action::StackFetched { root: g.name(DIRS), why: g.rng.coin().then(|| "no".to_string()) },
     |g| {
         use crate::changes::{Area, Local};
         use crate::review::Status;
@@ -9506,6 +9517,10 @@ impl Run {
                     user && matches!(action, Action::QuitConfirm) && m.posting.as_ref() == Some(submission),
                     "{origin:?}'s {action:?} posted a review"
                 ),
+                Effect::StackFetch { .. } => ensure!(
+                    user && matches!(action, Action::StackFetch { .. }),
+                    "{origin:?}'s {action:?} fetched a stack"
+                ),
                 Effect::ThreadResolve { .. } => ensure!(
                     user && matches!(action, Action::Thread { .. } | Action::ViewerKey { .. }),
                     "{origin:?}'s {action:?} resolved a thread"
@@ -10437,7 +10452,14 @@ impl Run {
                             &action,
                             Action::DesignSaid { news: super::super::design::DesignNews::Shut { .. }, .. }
                         );
-                    ensure!((user || answered || shut) && !text.is_empty(), "{origin:?} is told {text:?}")
+                    // Or why the user's save or Fetch stack failed (seed 805).
+                    let failed = origin != Origin::Socket
+                        && matches!(
+                            &action,
+                            Action::ViewerSaved { saved: crate::caret::Saved::Failed { .. }, .. }
+                                | Action::StackFetched { why: Some(_), .. }
+                        );
+                    ensure!((user || answered || shut || failed) && !text.is_empty(), "{origin:?} is told {text:?}")
                 }
                 // Only a window that did not come in time, by a tick.
                 // Or why the ask itself failed, as the shell said it.
@@ -11535,6 +11557,7 @@ fn code(sent: &Envelope) -> String {
         "Vitals",
         "Job",
         "Rect",
+        "Stack",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("change", "crate::todo::Change"),
@@ -12371,6 +12394,66 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// An idea made a project moved its pane to another file: its mark still stood for the pane.
+#[test]
+fn an_idea_made_a_project_leaves_no_mark_on_its_pane() {
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::Open {
+            kind: Kind::App {
+                window: 7,
+                title: "general".into(),
+                bundle: Some("com.slack".into()),
+                name: "Slack".into(),
+            },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .sent_by(Origin::User),
+        Action::MarkAdd {
+            of: MarkOf::Tab(None),
+            name: None,
+            key: Some('c'),
+            uid: "u3".into(),
+            cwds: vec![(1, "/code/app".into())],
+        }
+        .sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::CloseTab { index: None }.sent_by(Origin::User),
+        Action::MarkGo { mark: MarkRef::Key('c'), axis: Axis::Right }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::IdeaOpen { path: "/raw/ideas/1.md".into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None }
+            .sent_by(Origin::User),
+        Action::MarkToggle {
+            of: MarkOf::Pane(Some(6)),
+            uid: ">/src/export,İ/".into(),
+            cwds: vec![(3, "relative".into()), (6, "relative".into())],
+        }
+        .sent_by(Origin::System),
+        Action::IdeaMoved {
+            from: "/raw/ideas/1.md".into(),
+            to: "/projects/0/README.md".into(),
+            project: Some(Project {
+                path: "/projects/0".into(),
+                title: "#x  \t#123".into(),
+                note: Some("/projects/0/README.md".into()),
+                modified: 200000000,
+                front: Front {
+                    icon: None,
+                    priority: None,
+                    due: None,
+                    links: vec![NoteLink { text: "~/a".into(), place: To::File("/projects/4/a.md".into()) }],
+                    unread: vec![],
+                },
+            }),
+            text: "\u{200b}a".into(),
+            stamp: Some([2, 0, 1]),
+        }
+        .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
 
 /// Right Option opened the mic for a conversation whose draft was in the editor, and closed it at once.
 #[test]

@@ -415,7 +415,9 @@ impl Workspace {
                 Some("No base to compare with: no pull request base, origin/HEAD, main or master".into())
             }
             Listing::Unlisted => Some("Not a checkout Repos lists: add it to Repos to review it".into()),
-            Listing::Read { files, base, .. } if files.is_empty() => Some(format!("No change from {base}")),
+            Listing::Read { files, base, .. } if files.is_empty() => {
+                Some(format!("No change from {}", review::base_name(base)))
+            }
             Listing::Read { .. } => None,
         };
         let handle: UniformListScrollHandle = self.review_scroll.borrow_mut().entry(id).or_default().clone();
@@ -433,7 +435,11 @@ impl Workspace {
                     0 => String::new(),
                     n => format!(" · {n} done"),
                 };
-                format!("{name} · from {base} · {}{more} files · +{added} −{removed}{done}", files.len())
+                format!(
+                    "{name} · from {} · {}{more} files · +{added} −{removed}{done}",
+                    review::base_name(base),
+                    files.len()
+                )
             }
             _ => name,
         };
