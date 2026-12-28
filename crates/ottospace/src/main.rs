@@ -3336,6 +3336,7 @@ impl Workspace {
                 }
                 // Attach a file, from the box's + menu: only the user's choice asks.
                 Effect::ComposeFiles => self.pick_files(window, cx),
+                Effect::RunCommand { command } => self.run_command(*command, window, cx),
                 // The user's Set it on an agent's proposal: read again at once, so the others waiting
                 // say the file's value now. Not written: they stay as they are.
                 Effect::WriteSetting { key, value } => {
@@ -3344,7 +3345,11 @@ impl Workspace {
                         .and_then(|value| config::save_value(key, &value));
                     match written {
                         Ok(()) => self.read_settings_now(true, window, cx),
-                        Err(why) => self.broke(format!("{}{why}", Self::NOT_WRITTEN)),
+                        Err(why) => {
+                            self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+                            let lost = Action::SettingUnwritten { key: key.clone(), why };
+                            self.dispatch(lost, Origin::System, window, cx);
+                        }
                     }
                 }
                 Effect::SaveTheme { theme, light } => match config::save_theme(theme, *light) {
@@ -3479,7 +3484,7 @@ impl Workspace {
                     let done = self.worktrees.0.clone();
                     // Only in the folder the settings name now, whatever the core was told.
                     let root = Some(root.clone()).filter(|root| config::worktrees_dir().as_ref() == Some(root));
-                    let warm = self.model.features.on(Feature::WarmTarget);
+                    let warm = config::live().warm_target.unwrap_or(true);
                     let (repo, branch, path, from) = (repo.clone(), branch.clone(), path.clone(), from.clone());
                     worktree::start(repo, branch, path, root, *fresh, *there, *restore, from, warm, done);
                 }
@@ -7034,7 +7039,13 @@ impl Workspace {
             "scrollbars": self.bars.snapshot(),
             // Test runs only: each scroll area laid out (not a terminal), also one that fits, and which of its edges
             // fade (`top`, `bottom`; the tab row's `left`, `right`). Null outside a test run.
-            "overflow": std::env::var_os("OTTOSPACE_E2E").map(|_| self.bars.overflow()),
+            "overflow": std::env::var_os("OTTOSPACE_E2E").map(|_| {
+                let (mut all, mut rail) = (self.bars.overflow(), self.side_rail.apps_bars.overflow());
+                if let (Some(all), Some(rail)) = (all.as_object_mut(), rail.as_object_mut()) {
+                    all.append(rail);
+                }
+                all
+            }),
             // Test runs only: the parts of the title bar AppKit moves the window by. Null outside a test run.
             "drag_region": std::env::var_os("OTTOSPACE_E2E")
                 // SAFETY: GPUI's own view, on the main thread.

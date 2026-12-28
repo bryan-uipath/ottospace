@@ -188,7 +188,7 @@ By one gate (`control::test_refusal`).
   it, `confirm` is ↵ on the dispatcher's proposal (a test run's dispatcher is `OTTOSPACE_SAY`'s
   stand-in, its kept router `OTTOSPACE_SAY_WARM`'s). The state's `ask_bar` (`said`, `waiting`, `proposal`, `step`: the card's
   `name`, `listening`, `asking` with its `secs`, `proposal`, `outcome` with `here`, a local match's; `keys`: the Esc and ↵ its
-  panel takes now, and `send`, ⌘↵ from another app, armed 500 ms after a proposal shows; `life`: the seconds it still shows, `left` of `of`, `paused` under the pointer, `keeps`: then moved to Needs you; null: until closed) and `ask_rects` (`panel`: where its card is drawn, `close` and `later` its pill's × and Background while it asks; `slip`: the web
+  panel takes now, and `send`, ⌘↵ from another app, armed 500 ms after a proposal shows; `life`: the seconds it still shows, `left` of `of`, `paused` under the pointer, `keeps`: then moved to Needs you; null: until closed) and `ask_rects` (`panel`: where its card is drawn, `close` and `later` its × and Finish in background while it asks; `slip`: the web
   build's page drawing it, `shown`, the `step` painted, and its `box`, lines and controls by name,
   never words; a test run draws it in the window, never a float panel) are null outside a test run. Outside a test run only the user asks.
 - `city_spin`: the Developer command "Spin the City and Time Its Frames", as the user's: the city
@@ -387,7 +387,7 @@ By one gate (`control::test_refusal`).
   (`id`, `at`: how many rows are over it), `open`, `held`, its steps' states and how many `lines`; never words.
 - State fields `drawer.page.card.task` (whose card the page has), `drawer.page.rows.board` (a call's
   board: `open`, its numbered `posts`, a count) and `.asking` (how many of its tabs need you); never a word.
-- State field `theme`: the theme in use (`theme` setting, `themes` flag), its `name` (a file's as the settings
+- State field `theme`: the theme in use (`theme` setting), its `name` (a file's as the settings
   write it) and the `background` everything is drawn on. Null outside a test run.
 - State field `reviews[n].rows[m].path`: a review list's file row's path from its checkout's top.
   Null outside a test run.

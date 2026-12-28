@@ -47,19 +47,16 @@ pub struct View {
     pub slip: Option<AskSlip>,
 }
 
-/// Ask's card as a slip (`Model::ask_slip`): one ask, its lines filling as it goes; a one-line pill
-/// while it waits.
+/// Ask's card as a slip (`Model::ask_slip`): one ask, its lines filling as it goes.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct AskSlip {
     /// The ask its proposal answers: Send and Drop name it (`Action::AskBarAnswer`).
     pub id: u64,
-    /// `listening`, `asking` (the pill), `held`, `sent` (filing), `answer`, `done`, `failed`.
+    /// `listening`, `asking`, `held`, `sent` (on its way), `answer`, `done`, `failed`.
     pub step: &'static str,
-    /// `Dispatcher → claude`.
-    pub what: String,
-    /// The head's word: `Listening`, `Needs you`, `Done here`.
+    /// The head's words, the step's: `Listening`, `Start this task?`, `Started Fix the login`, `Not done`.
     pub status: String,
-    /// `3 s` waiting; `1.8 s`, how long the dispatcher took.
+    /// `3 s` waiting.
     pub time: String,
     /// The words heard; while it listens, the settled ones, then its guess (`guess`).
     pub heard: String,
@@ -69,16 +66,22 @@ pub struct AskSlip {
     pub lines: Vec<crate::board::Line>,
     /// Its words wait for Send.
     pub held: bool,
-    /// The pill's line: `Asking the dispatcher…`, or one said meanwhile.
+    /// Its line while it waits: `Asking the dispatcher…`, or one said meanwhile.
     pub line: Option<String>,
     /// How long it still shows; none: until the user closes it.
     pub life: Option<crate::model::ask_bar::Life>,
     /// While it listens: the answer the words reply to.
     pub replies: Option<String>,
+    /// The task the words are said over, and the key that dictates into it instead.
+    pub about: Option<String>,
     /// The tasks its question may mean, each a button (`ask_bar::Offer::Pick`).
     pub choices: Vec<(crate::tasks::TaskId, String)>,
     /// What else its answer offers: `reply` (⌘⌘), `task` (Make it a task), `open`.
     pub offers: Vec<&'static str>,
+    /// What Send does, as its button says it: `Start task`, `Send message`.
+    pub verb: &'static str,
+    /// What it made, for its one reward: `go` (a task started), `idea`.
+    pub cheer: Option<&'static str>,
 }
 
 /// What a click on Ask's slip does: Send or Drop its held words; a line opened to read (the card
@@ -108,6 +111,7 @@ fn slip_act(view: &View, ask: Option<u64>, act: &str) -> Option<SlipAct> {
         "later" if slip.step == "asking" => Some(SlipAct::Later),
         "reply" if slip.offers.contains(&"reply") => Some(SlipAct::Reply),
         "task" if slip.offers.contains(&"task") => Some(SlipAct::Offer(Offer::Task)),
+        "here" if slip.offers.contains(&"here") => Some(SlipAct::Offer(Offer::Here)),
         "open" if slip.offers.contains(&"open") => Some(SlipAct::Offer(Offer::Open)),
         _ => {
             let task = act.strip_prefix("pick-")?.parse().ok()?;
@@ -124,7 +128,9 @@ fn slip_part(slip: &AskSlip, part: &str) -> bool {
         None => match part {
             "heard" => slip.step == "listening",
             "life" => slip.life.is_some(),
+            "seal" => matches!(slip.step, "done" | "failed"),
             "replies" => slip.replies.is_some(),
+            "about" => slip.about.is_some(),
             _ => false,
         },
     }
@@ -1801,6 +1807,15 @@ pub struct Draft {
     pub caret: usize,
     pub marked: Option<[usize; 2]>,
     pub keys: bool,
+    /// Words being dictated, drawn at the caret: in the text only once kept.
+    pub said: Option<Said>,
+}
+
+/// What dictation heard so far, and its guess at the rest.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Said {
+    pub settled: String,
+    pub guess: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -3338,6 +3353,7 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
         // `chat-latest`: the page draws it while scrolled away from the newest.
         "field" | "composer" | "caret" | "dock" | "chat-latest" => true,
         "marked" => foot.draft.as_ref().is_some_and(|draft| draft.marked.is_some()),
+        "heard" => foot.draft.as_ref().is_some_and(|draft| draft.said.is_some()),
         "offer-restart" => foot.offer.is_some_and(|o| o.restart),
         "offer-resume" => foot.offer.is_some_and(|o| o.resume.is_some()),
         "offer-resume-cancel" => foot.offer.is_some_and(|o| o.resuming.is_some()),
@@ -3864,7 +3880,6 @@ mod tests {
         let slip = |held: bool| AskSlip {
             id: 4,
             step: if held { "held" } else { "done" },
-            what: "Dispatcher".into(),
             status: String::new(),
             time: String::new(),
             heard: "hurry".into(),
@@ -3875,8 +3890,11 @@ mod tests {
             line: None,
             life: None,
             replies: None,
+            about: None,
             choices: vec![],
             offers: vec![],
+            verb: "",
+            cheer: None,
         };
         let asked = |view: &View, id: u64, act: &str| {
             ask(&json!({"t": "slip", "key": "ask", "id": id, "do": act}).to_string(), view, "ask")
@@ -4703,7 +4721,14 @@ mod tests {
             more: 0,
             allowable: !cut,
             can_note: true,
-            note: note.then(|| Draft { text: String::new(), caret: 0, sel: [0, 0], marked: None, keys: true }),
+            note: note.then(|| Draft {
+                text: String::new(),
+                caret: 0,
+                sel: [0, 0],
+                marked: None,
+                keys: true,
+                said: None,
+            }),
         }
     }
 
@@ -4966,6 +4991,7 @@ mod tests {
             caret: 0,
             marked: None,
             keys,
+            said: None,
         };
         let one = asking(&[("Which?", &["Redis", "SQLite (Recommended)"], false)]);
         let card = ask_view(&one, &draft).expect("a question card");
@@ -5007,6 +5033,7 @@ mod tests {
             caret: 0,
             marked: None,
             keys,
+            said: None,
         };
         let none = |_| false;
         let mut shown = view(&Transcript::default(), &look(&none, &none));

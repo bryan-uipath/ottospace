@@ -1,0 +1,24 @@
+# What Ask made, on its card (the web bundle: `--bin target/web/ottospace.app/Contents/MacOS/ottospace`): a
+# task started in a new worktree (`started`), an idea kept (`idea`), a question with its choices (`choices`),
+# nothing to do, still a task on a click (`nothing`).
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_SAY":"{ROOT}/router.sh"}}
+{"commit":"repos/app"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"fix the made-up login redirect >app"}
+{"cmd":"task_new","line":"made-up login page copy >app"}
+{"cmd":"ask_bar","text":"speed up the made-up search"}
+{"until":"ask_bar.said","is":"Started Speed up the made-up search"}
+{"settle":1400}
+{"shot":"started"}
+{"cmd":"ask_bar","text":"the city could have made-up weather"}
+{"until":"ask_bar.said","is":"Idea kept"}
+{"settle":1400}
+{"shot":"idea"}
+{"cmd":"ask_bar","text":"tell it to hurry"}
+{"until":"ask_bar.said","is":"Which one should hurry?"}
+{"settle":600}
+{"shot":"choices"}
+{"cmd":"ask_bar","text":"hm"}
+{"until":"ask_bar.said","is":"I heard nothing to do."}
+{"settle":600}
+{"shot":"nothing"}

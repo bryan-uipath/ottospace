@@ -106,7 +106,7 @@ pub struct Settings {
     /// The directory tasks are kept in. Default: `tasks` beside the settings file.
     #[serde(default)]
     pub tasks: Option<String>,
-    /// The colours of the app, with the `themes` flag on: `"ottospace"` (the default),
+    /// The colours of the app: `"ottospace"` (the default),
     /// `"ottospace light"`, `"Dark Modern"`, `"Dracula"`,
     /// `"GitHub Light"`, or
     /// `{ "file": "~/themes/mine.json" }`, a VS Code colour theme's file, or an installed one's id,
@@ -119,6 +119,11 @@ pub struct Settings {
     /// beside the settings file (`~/.ottospace/worktrees`).
     #[serde(default)]
     pub worktrees_dir: Option<String>,
+    /// A new worktree of a Rust repository starts with a copy-on-write clone of its checkout's `target/`,
+    /// so its first build is short. Programs built there come too, from the other branch, until built
+    /// again. Default: true.
+    #[serde(default)]
+    pub warm_target: Option<bool>,
     /// Where the Repos section's From GitHub… clones, as `<dir>/<name>`. A relative path is inside
     /// the ottospace folder. Default: `~/code` (a test run: none unless named).
     #[serde(default)]
@@ -235,7 +240,7 @@ pub struct Settings {
     #[serde(default)]
     pub desktop_arrange: Option<bool>,
     /// The apps with an icon on the side rail (`side_rail` flag), top first, by name or bundle id: `["zoom.us", "Slack"]`.
-    /// Four at most. A click opens the app and fills the rail's display with its front window.
+    /// More than fit scroll there. A click opens the app and fills the rail's display with its front window.
     #[serde(default)]
     pub rail_apps: Vec<String>,
     /// Whether the side rail's code view lists a change's files as a tree (default) or, `false`, a list.
@@ -778,6 +783,7 @@ impl Settings {
         // Each key by itself, through the same checks as a whole file. The position in the
         // message is in the one-key copy, not the user's file: leave it out.
         let mut wrong = Vec::new();
+        let kept_cold = keys.get("features").and_then(|flags| flags.get("warm_target")) == Some(&false.into());
         keys.retain(|key, _| !ORPHANED.contains(&key.as_str()));
         // A model that is not a name goes by itself: the runner's other models stay.
         let runners = keys.get_mut("agent_models").and_then(serde_json::Value::as_object_mut);
@@ -842,6 +848,10 @@ impl Settings {
             wrong.push(format!("{key}: {message}"));
             false
         });
+        // An opt-out by the retired flag holds until the setting is true or false.
+        if kept_cold && !keys.get("warm_target").is_some_and(serde_json::Value::is_boolean) {
+            keys.insert("warm_target".into(), false.into());
+        }
         // What is left is right key by key, so this reads it whole, with no list of keys to keep
         // in step with the struct.
         match Self::parse(&serde_json::Value::Object(keys).to_string()) {
@@ -1344,6 +1354,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         tasks,
         // Read each time they are used.
         windows: _,
+        warm_target: _,
         // Told to the core again on each good read.
         theme: _,
         worktrees_dir: _,
@@ -1668,6 +1679,20 @@ fn redacted(line: &str) -> String {
         Some(key) => format!("{key}: not as it should be (its value is withheld)"),
         None => line.to_string(),
     }
+}
+
+/// Whether `key` going from `was` (JSON text; none: not set) to `now` waits for the next start.
+pub(crate) fn at_restart(key: &str, was: Option<&str>, now: &str) -> bool {
+    let read = |value: Option<&str>| {
+        let value = value.and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok());
+        Settings::read(&value.map_or("{}".into(), |value| serde_json::json!({ key: value }).to_string())).0
+    };
+    restart_keys(&read(was), &read(Some(now))).contains(&key)
+}
+
+/// What `key` does, as its lines above say.
+pub(crate) fn description(key: &str) -> Option<&'static str> {
+    descriptions().get(key).copied()
 }
 
 /// Describe every key, even when unset. Hide private values in both the file and its errors.
@@ -2419,6 +2444,23 @@ mod tests {
     }
 
     #[test]
+    fn warm_target_is_read_and_the_retired_flags_opt_out_holds_until_it_is_set() {
+        let read = |text: &str| {
+            let (settings, wrong) = Settings::read(text);
+            assert!(wrong.is_empty(), "{wrong:?}");
+            settings.warm_target
+        };
+        assert_eq!(read("{}"), None);
+        assert_eq!(read(r#"{"warm_target": false}"#), Some(false));
+        assert_eq!(read(r#"{"features": {"warm_target": true}}"#), None);
+        assert_eq!(read(r#"{"features": {"warm_target": false}}"#), Some(false));
+        assert_eq!(read(r#"{"warm_target": true, "features": {"warm_target": false}}"#), Some(true));
+        assert_eq!(read(r#"{"warm_target": null, "features": {"warm_target": false}}"#), Some(false));
+        let (settings, wrong) = Settings::read(r#"{"warm_target": "no", "features": {"warm_target": false}}"#);
+        assert_eq!((settings.warm_target, wrong.len()), (Some(false), 1), "{wrong:?}");
+    }
+
+    #[test]
     fn the_wheel_setting_is_read() {
         assert_eq!(Settings::parse(r#"{"wheel_to_apps": false}"#).unwrap().wheel_to_apps, Some(false));
         assert_eq!(Settings::parse(r#"{"web_go_loopback": false}"#).unwrap().web_go_loopback, Some(false));
@@ -2440,7 +2482,7 @@ mod tests {
             wrong,
             [
                 "features: \"remote\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits, themes, calls, apps, terminal_editor, network_usage"
+                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, session_send, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));
