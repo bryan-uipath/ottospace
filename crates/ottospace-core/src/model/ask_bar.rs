@@ -1389,6 +1389,7 @@ impl Model {
             held: false,
             line: None,
             replies: None,
+            about: None,
             choices: Vec::new(),
             offers: Vec::new(),
             verb: "",
@@ -1409,6 +1410,7 @@ impl Model {
                 let mut s = slip("listening", status, Some(on.settled()));
                 s.guess = on.volatile().into();
                 s.replies = bar.back.as_ref().and_then(|back| back.said.clone());
+                s.about = self.ask_about().filter(|_| s.replies.is_none());
                 s.steps = vec![S::new("Heard", StepState::On), S::new("Decides", StepState::Todo)];
                 s
             }
@@ -1470,6 +1472,17 @@ impl Model {
                 s
             }
         })
+    }
+
+    /// The task on show as the user speaks: the dispatcher is told it. Its box is one key away.
+    fn ask_about(&self) -> Option<String> {
+        let task = self.tasks.get(self.ask_context().task?)?;
+        let key = if self.dictate_target() == Some(Target::Reply(Subject::Task(task.id))) {
+            " · Right ⌥ dictates into it"
+        } else {
+            ""
+        };
+        Some(format!("Over “{}”{key}", task.title))
     }
 
     /// Where a task just filed is to work, as its card says it: `app · new worktree`.
@@ -1960,7 +1973,7 @@ mod tests {
             m.projects.on = true;
             submit(&mut m, "what happens later?");
             routed(&mut m, 1, r#"{"do":"reply","task":null,"text":"Nothing planned."}"#);
-            m.update(Action::SayToggle { id: "d1".into(), at: 0 }.sent_by(Origin::User));
+            m.update(Action::SayToggle { id: "d1".into(), at: 0, unseen: false }.sent_by(Origin::User));
             submit(&mut m, now);
             m
         };
@@ -2016,7 +2029,7 @@ mod tests {
             let mut m = with_task();
             submit(&mut m, before);
             routed(&mut m, 1, r#"{"do":"none","why":"Which one?"}"#);
-            m.update(Action::SayToggle { id: "d1".into(), at: 0 }.sent_by(Origin::User));
+            m.update(Action::SayToggle { id: "d1".into(), at: 0, unseen: false }.sent_by(Origin::User));
             submit(&mut m, now);
             let answer = format!(r#"{{"do":"new_task","title":"{title}","text":"{text}"}}"#);
             routed(&mut m, 2, &answer).is_empty() && m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some())
@@ -2071,7 +2084,9 @@ mod tests {
         submit(&mut m, "could it pause music");
         routed(&mut m, 1, r#"{"do":"none","why":"Do you want that built?"}"#);
         assert_eq!(slip(&m).offers, ["reply", "task"]);
-        let say = |m: &mut Model, id: &str| m.update(Action::SayToggle { id: id.into(), at: 0 }.sent_by(Origin::User));
+        let say = |m: &mut Model, id: &str| {
+            m.update(Action::SayToggle { id: id.into(), at: 0, unseen: false }.sent_by(Origin::User))
+        };
         // Esc goes back to the question.
         say(&mut m, "d1");
         assert_eq!(slip(&m).replies.as_deref(), Some("Do you want that built?"));
@@ -2162,6 +2177,25 @@ mod tests {
     }
 
     #[test]
+    fn the_card_names_the_task_it_is_said_over_and_the_key_into_its_box() {
+        let say = |m: &mut Model| drop(m.update(Action::SayToggle { id: "s".into(), at: 1, unseen: false }));
+        let mut m = super::super::chat::tests::two_live();
+        let title = m.tasks.get(m.ask_context().task.unwrap()).unwrap().title.clone();
+        say(&mut m);
+        assert_eq!(slip(&m).about, Some(format!("Over “{title}” · Right ⌥ dictates into it")));
+        // Its conversation folded, no box to dictate into: the task alone. No task: nothing.
+        let mut m = super::super::chat::tests::two_live();
+        m.update(Action::TalkToggle.sent_by(Origin::User));
+        let task = m.ask_context().task.and_then(|id| m.tasks.get(id)).map(|t| format!("Over “{}”", t.title));
+        assert!(task.is_some());
+        say(&mut m);
+        assert_eq!(slip(&m).about, task);
+        let mut m = Model::default();
+        say(&mut m);
+        assert_eq!(slip(&m).about, None);
+    }
+
+    #[test]
     fn one_ask_waits_at_a_time_and_a_local_one_keeps_it() {
         let mut m = with_task();
         assert!(dispatched(&submit(&mut m, "fix it"), "fix it"));
@@ -2204,7 +2238,7 @@ mod tests {
     fn listening(words: &str) -> Model {
         let mut m = with_task();
         m.update(Action::AskBarLater.sent_by(Origin::User));
-        m.update(Action::SayToggle { id: "d1".into(), at: 0 }.sent_by(Origin::User));
+        m.update(Action::SayToggle { id: "d1".into(), at: 0, unseen: false }.sent_by(Origin::User));
         let heard = Action::DictateHeard { id: "d1".into(), settled: words.into(), volatile: String::new() };
         m.update(heard.sent_by(Origin::System));
         m
@@ -2243,7 +2277,9 @@ mod tests {
     #[test]
     fn the_panel_holds_the_keyboard_only_while_say_anything_listens() {
         let hold = |m: &Model| m.ask_keys().hold;
-        let toggle = |m: &mut Model| m.update(Action::SayToggle { id: "d2".into(), at: 0 }.sent_by(Origin::User));
+        let toggle = |m: &mut Model, at| {
+            m.update(Action::SayToggle { id: "d2".into(), at, unseen: false }.sent_by(Origin::User));
+        };
         // ↵ ends listening: the keyboard goes back while it asks.
         let mut m = listening("tell the rebase to hurry");
         assert!(hold(&m), "listening");
@@ -2260,9 +2296,9 @@ mod tests {
         let keys = m.ask_keys();
         assert!(keys.send && !keys.hold, "a proposal: ⌘↵ from another app, no keyboard held");
         // ⌘⌘ listens anew and holds it; ⌘⌘ again stops and sends.
-        toggle(&mut m);
+        toggle(&mut m, 5_000);
         assert!(hold(&m));
-        toggle(&mut m);
+        toggle(&mut m, 5_000 + crate::dictation::AGAIN_MS);
         assert!(!hold(&m));
         // Esc cancels, Ask closed.
         let mut m = listening("open slack");
@@ -2469,7 +2505,8 @@ mod tests {
 
     #[test]
     fn cmd_cmd_listens_at_once_in_place_of_what_the_panel_shows_and_nothing_heard_closes_it() {
-        let toggle = |m: &mut Model| m.update(Action::SayToggle { id: "d2".into(), at: 0 }.sent_by(Origin::User));
+        let toggle =
+            |m: &mut Model| m.update(Action::SayToggle { id: "d2".into(), at: 0, unseen: false }.sent_by(Origin::User));
         let listens = |m: &Model| m.dictation.as_ref().is_some_and(|on| on.target == Target::Ask);
         let mut m = with_task();
         submit(&mut m, "tell the rebase to hurry");
