@@ -339,7 +339,6 @@ impl Workspace {
             || rail.icons_due
             || !test_run() && self.model.side_rail_waits()
             || rail.surge.is_some()
-            || rail.panel.busy()
             // The backdrop opens, then goes where it belongs among the apps.
             || !test_run() && self.model.side_rail().is_some_and(|rail| rail.code) && self.side_rail.front.is_none()
     }
@@ -373,7 +372,7 @@ impl Workspace {
             self.dispatch(Action::SideRail(Act::MoveApp { app: carry.app, to }), Origin::User, window, cx);
         }
         // Before a press may open another app's.
-        self.layout_panel_tick(window, cx);
+        self.layout_panel_tick();
         for press in std::mem::take(&mut self.side_rail.pressed) {
             self.side_rail_press(press, window, cx);
         }
@@ -633,10 +632,7 @@ impl Workspace {
                 let drop = Act::Drop { x, y, window: placed.window };
                 self.dispatch(Action::SideRail(drop), Origin::User, window, cx);
             }
-        } else if !self.side_rail.panel.held()
-            && self.side_rail.carry.is_none()
-            && self.model.side_rail_minds(at.x, at.y)
-        {
+        } else if self.side_rail.carry.is_none() && self.model.side_rail_minds(at.x, at.y) {
             let act = Act::Pointer { x: at.x, y: at.y, now: loop_ms() };
             self.dispatch(Action::SideRail(act), Origin::System, window, cx);
         }

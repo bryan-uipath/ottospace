@@ -26089,8 +26089,9 @@ fn a_layout_saved_from_the_side_rail_snaps_an_apps_windows_and_unsnaps_them() {
     otto.wait_for("the layout in the settings", |_| {
         let text = std::fs::read_to_string(root.join("home/settings.json")).unwrap();
         let settings: Value = serde_json::from_str(&text).ok()?;
-        (settings["window_layouts"]["com.example.editor"] == json!({"rank": ["main", "others"], "big": 0.6667}))
-            .then_some(())
+        let spot = |title: &str, at: Value| json!({"title": title, "kind": "AXStandardWindow", "at": at});
+        let both = [spot("Text", json!([0.0, 0.0, 0.6667, 1.0])), spot("Preview", json!([0.6667, 0.0, 0.3333, 1.0]))];
+        (settings["window_layouts"]["com.example.editor"] == json!([both])).then_some(())
     });
     assert_eq!(otto.call(json!({"cmd": "state"}))["counts"]["surges"], 1, "a save shows");
     let away = [[10., 100., 600., 400.], [700., 100., 600., 400.]];
@@ -26100,33 +26101,14 @@ fn a_layout_saved_from_the_side_rail_snaps_an_apps_windows_and_unsnaps_them() {
     menu();
     press("side-rail:menu-back");
     are("both back", away);
-    // Its panel: the second role dragged over the first, then the big area's edge to the left. No window moves
-    // until the click.
     menu();
-    let drag = |from: [f64; 2], to: [f64; 2]| {
-        for (action, [x, y]) in [("down", from), ("move", to), ("up", to)] {
-            otto.call(json!({"cmd": "mouse", "action": action, "x": x, "y": y, "as": "user"}));
-        }
-    };
-    let layout = |what: &str, want: &dyn Fn(&Value) -> bool| {
-        otto.wait_for(what, |_| {
-            let text = std::fs::read_to_string(root.join("home/settings.json")).unwrap();
-            let settings: Value = serde_json::from_str(&text).ok()?;
-            want(&settings["window_layouts"]["com.example.editor"]).then_some(())
-        })
-    };
-    drag(middle("side-rail:role-others"), middle("side-rail:role-main"));
-    layout("the second role first", &|l| l["rank"] == json!(["others", "main"]));
-    let [x, y] = middle("side-rail:divider");
-    drag([x, y], [x - 400., y]);
-    layout("the big area at its least", &|l| l["big"] == 0.5);
-    are("none moved", away);
+    middle("side-rail:window-1");
     press("side-rail:menu-snap");
-    are("as ranked", [[2560., 0., 960., 1080.], [1600., 0., 960., 1080.]]);
+    are("both snapped from the menu", arranged);
     menu();
     press("side-rail:menu-forget");
     press("side-rail:app-0");
-    are("the front one fills the display", [[1600., 0., 1920., 1080.], [1600., 0., 960., 1080.]]);
+    are("the front one fills the display", [[1600., 0., 1920., 1080.], arranged[1]]);
 }
 
 /// `windows` lists the desktop's windows (a test run's made-up ones), a title of none until its app

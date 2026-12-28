@@ -6306,10 +6306,10 @@ pub enum Effect {
     },
     /// The Curtain's first-use note was shown: write `curtain_noted` in the settings file.
     SaveCurtainNoted,
-    /// Write `app`'s window layout (`window_layouts`); none: forgotten.
-    SaveWindowLayout {
+    /// Write `app`'s window layouts (`window_layouts`); none: forgotten.
+    SaveWindowLayouts {
         app: String,
-        layout: Option<crate::window_layout::Layout>,
+        layouts: Vec<crate::window_layout::Layout>,
     },
     /// A layout of these windows was saved: a surge of light round each, over display `over`.
     Surge {
@@ -18455,7 +18455,7 @@ impl Model {
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
             self.side_rail.pin_apps(&started.rail_apps);
             self.side_rail.read_as(started);
-            self.side_rail.layouts = crate::window_layout::read(started.window_layouts.as_ref());
+            self.side_rail.layouts = crate::window_layout::read(started.window_layouts.as_ref(), &Default::default());
             self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
             self.vim = started.editor.vim;
@@ -18513,7 +18513,7 @@ impl Model {
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
         self.side_rail.pin_apps(&settings.rail_apps);
         self.side_rail.read_as(&settings);
-        self.side_rail.layouts = crate::window_layout::read(settings.window_layouts.as_ref());
+        self.side_rail.layouts = crate::window_layout::read(settings.window_layouts.as_ref(), &self.side_rail.layouts);
         self.desktop.grants = desktop::grants_read(settings.desktop_grants.as_ref());
         // The models are read only at start (`agent_models`).
         let (claude, codex) = (self.models_named.claude.clone(), self.models_named.codex.clone());
