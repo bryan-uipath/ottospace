@@ -4183,7 +4183,12 @@ impl Label {
         };
         let pr = c.github.as_ref().map(|on| on.of.number).or(c.spot.as_ref().map(|spot| spot.of.number));
         let to = named(c.to, pr);
-        Label { to, state: state.into() }
+        // Which of the user's it is, over every file: `]n` goes through them.
+        let state = match model.comment_place_of(c) {
+            Some((at, of)) => format!("{state} {at}/{of}").trim_start().to_string().into(),
+            None => state.into(),
+        };
+        Label { to, state }
     }
 
     /// Its width, each word's by `of`.
@@ -5496,6 +5501,7 @@ mod tests {
             shown: "a.rs".into(),
             diff: true,
             base: None,
+            compared: None,
             rows: [0, 2],
             said: vec!["why?".into()],
             sent: 0,

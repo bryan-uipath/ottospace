@@ -87,7 +87,7 @@ impl Model {
                 // where its moved code came from, or went.
                 || (view.diff && matches!(key, "w" | "b" | "s" | "o") && view.pending.after_g())
                 || (view.is_page() && (matches!(key, "]" | "[") || (matches!(key, "f" | "s") && view.bracket.is_some())))
-                || (view.diff && key == "c" && view.bracket.is_some())
+                || (view.diff && matches!(key, "c" | "n") && view.bracket.is_some())
                 // Comments': `V`, a selection's keys, `]n`, `[n`.
                 || Self::viewer_comment_takes(view, key)
                 || (view.selectable() && (key == "z" || (view.fold && matches!(key, "a" | "M" | "R"))))
@@ -582,7 +582,7 @@ impl Model {
                     return;
                 }
                 // The next or previous comment, selected.
-                (Some(forward), "n") => {
+                (Some(forward), "n") if !view.is_brief() => {
                     effects.extend(self.comment_step(id, forward, 1));
                     return;
                 }
@@ -1024,6 +1024,8 @@ impl Model {
             if view.read != read {
                 (view.zoom, view.pan) = (None, [0., 0.]);
             }
+            // Read again, the user may have scrolled on.
+            view.landing.take_if(|landing| landing.at.is_some());
             // A diff's rows become the file's lines (no line changed now), or back: from the top.
             let (was, fresh) = view.take_read(read);
             // Of a diff read again they stay until the shell breaks its rows anew, in this update: what is at
@@ -1094,22 +1096,42 @@ impl Model {
         if pane == super::rail_review::RAIL {
             return self.rail_moved(&path, half.from, to);
         }
+        let id = self.diff_turn(pane, path, half.from, effects);
+        if let Some(view) = id.and_then(|id| self.viewers.get_mut(&id)).filter(|view| view.diff) {
+            view.start_move = Some(to);
+        }
+    }
+
+    /// The diff of file `path` (`from`: its own rename's old path) from the same base as diff `pane`'s, in its place.
+    pub(super) fn diff_turn(
+        &mut self,
+        pane: PaneId,
+        path: String,
+        from: Option<String>,
+        effects: &mut Vec<Effect>,
+    ) -> Option<PaneId> {
         // Of a review's list: as picked there, its cursor on the file.
         let list = self.review_shown(pane).map(|(list, _)| list);
         let listed = list.and_then(|list| {
-            let root = self.viewers.get(&pane)?.base.as_ref()?.root.trim_end_matches('/');
-            let rel = path.strip_prefix(root)?.strip_prefix('/')?;
-            self.reviews.get(&list)?.files().iter().any(|file| file.path == rel).then(|| (list, rel.to_string()))
+            let from = self.viewers.get(&pane)?.base.as_ref()?;
+            let rel = path.strip_prefix(from.root.trim_end_matches('/'))?.strip_prefix('/')?;
+            let review = self.reviews.get(&list)?;
+            // A diff of another change (a staged one) is not one of the list's.
+            let crate::review::Listing::Read { base, .. } = &review.change.listing else { return None };
+            if *base != from.base {
+                return None;
+            }
+            review.files().iter().any(|file| file.path == rel).then(|| (list, rel.to_string()))
         });
-        let id = match listed {
+        match listed {
             Some((list, rel)) => {
                 self.review_pick(list, &rel, effects);
                 self.focused
             }
             None => {
-                let Some(view) = self.viewers.get_mut(&pane) else { return };
+                let view = self.viewers.get_mut(&pane)?;
                 // The other file's own rename, never this one's.
-                let base = view.base.clone().map(|base| crate::review::Base { from: half.from, ..base });
+                let base = view.base.clone().map(|base| crate::review::Base { from, ..base });
                 *view = Viewer::diff(&path, view.opener, base);
                 self.marks.forget_pane(pane);
                 if let Some(open) = self.panes.iter_mut().find(|open| open.id == pane) {
@@ -1118,9 +1140,6 @@ impl Model {
                 effects.push(Effect::ViewFile { pane });
                 Some(pane)
             }
-        };
-        if let Some(view) = id.and_then(|id| self.viewers.get_mut(&id)).filter(|view| view.diff) {
-            view.start_move = Some(to);
         }
     }
 

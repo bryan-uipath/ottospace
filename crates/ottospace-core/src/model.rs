@@ -10216,6 +10216,7 @@ impl Model {
         self.settle_pr_replies();
         self.settle_diff_comments(&mut effects);
         self.settle_tours(&mut effects);
+        self.settle_landing(origin == Origin::User, &mut effects);
         self.settle_threads();
         self.settle_reorder();
         self.settle_bug(&mut effects);

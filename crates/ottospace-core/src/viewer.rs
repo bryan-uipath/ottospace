@@ -358,6 +358,9 @@ pub struct Viewer {
     /// The half of a move it opens at (`go` from the other): its line, and whether it left there.
     #[serde(skip)]
     pub(crate) start_move: Option<(u32, bool)>,
+    /// The comment `]n` came from another file for, gone to once read.
+    #[serde(skip)]
+    pub(crate) landing: Option<Landing>,
     /// The row that stays where it is as they fold or open, if not `here`.
     #[serde(skip)]
     pub(crate) hold: Option<u32>,
@@ -440,6 +443,17 @@ pub(crate) fn turn(folded: &mut BTreeSet<usize>, n: usize) {
     if !folded.remove(&n) {
         folded.insert(n);
     }
+}
+
+/// A comment to go to: again as its rows change or its viewer's text comes, until the user's next act
+/// or the next read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Landing {
+    pub comment: u32,
+    /// Asked for by the act now done: that one does not end it.
+    pub asked: bool,
+    /// Its rows, and whether the text was there, when last gone to.
+    pub at: Option<([u32; 2], bool)>,
 }
 
 impl Viewer {
