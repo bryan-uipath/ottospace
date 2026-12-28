@@ -264,6 +264,13 @@ pub fn labels(sneak: &Sneak, beside: Option<[f64; 2]>) -> impl IntoElement + use
 impl Workspace {
     /// ⌘; or ⌘⌃G: labels on the controls of the last painted frame, or out of the mode if it is on.
     pub(crate) fn toggle_sneak(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // From the second display, over an app live in a pane: it is parked first, or its window hides the labels.
+        if self.model.live.is_some() && window.window_handle() != self.main_window {
+            return self.next_in_main(cx, |ws, window, cx| {
+                ws.dispatch(Action::Leave, Origin::User, window, cx);
+                ws.toggle_sneak(window, cx);
+            });
+        }
         self.side_rail_label_rows();
         // A client's labels the window alone, as its `sneak`.
         let user = self.input == Origin::User;
@@ -276,12 +283,7 @@ impl Workspace {
 
     /// The controls to label: the main window's, and for the user the side rail's on its display.
     fn sneak_targets(&self) -> Vec<Target> {
-        let mut targets = self.controls.targets(&self.side_rail_labelled());
-        // A numbered row is another file's now: its letters must not reach that one.
-        if self.side_rail_rows_moved() {
-            targets.retain(|t| !matches!(&t.source, Source::Own { id } if crate::side_rail::is_row(id)));
-        }
-        targets
+        self.side_rail_unmoved(self.controls.targets(&self.side_rail_labelled()))
     }
 
     /// Tells the core what the last painted frame drew, if a labelled control moved or went:
@@ -486,20 +488,20 @@ impl Workspace {
                 return self.tray_go(action, self.input, window, cx);
             }
             ("city", "read:rail") => return self.read_roof(crate::home::Floor::Rail, window, cx),
-            // A city's own buttons: `city:layers:3`, `city:reset:rail`.
-            ("city", part)
-                if ["reset:", "follow:", "layers:", "tour:", "tour-show:", "tour-no:"]
-                    .iter()
-                    .any(|of| part.starts_with(of)) =>
-            {
-                let Some((button, place)) = part.split_once(':') else { return };
-                let at = if place == "rail" { Some(At::Rail) } else { place.parse().ok().map(At::Pane) };
-                return at.into_iter().for_each(|at| self.city_button(at, button, window, cx));
-            }
             ("city", "read:tab") => return self.read_roof(crate::home::Floor::Main, window, cx),
             ("city", read) if read.starts_with("read:") => {
                 let pane = read.trim_start_matches("read:").parse().ok();
                 return pane.into_iter().for_each(|pane| self.read_roof(crate::home::Floor::Pane(pane), window, cx));
+            }
+            // A city's own buttons: `city:layers:3`, `city:reset:rail`, `city:tour:tab`.
+            ("city", part) => {
+                let Some((button, place)) = part.split_once(':') else { return };
+                let at = match place {
+                    "rail" => Some(At::Rail),
+                    "tab" => Some(self.at_of(crate::home::Floor::Main)),
+                    pane => pane.parse().ok().map(At::Pane),
+                };
+                return at.into_iter().for_each(|at| self.city_button(at, button, window, cx));
             }
             // Machines' buttons and a worker's row (`machine:0`) and its Remove: as their clicks.
             ("machines", "add" | "again") => Some(Action::MachinesPair),

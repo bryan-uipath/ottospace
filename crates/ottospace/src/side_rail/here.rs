@@ -5,7 +5,7 @@ use gpui::{
     AnyElement, AnyView, AppContext, Bounds, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, point, px, svg,
 };
-use ottospace_core::ax::Shortcut;
+use ottospace_core::ax::{Shortcut, Source, Target};
 use ottospace_core::model::city::At;
 use ottospace_core::model::rail_review::{Line, Step};
 use ottospace_core::model::rail_uses::Show;
@@ -13,7 +13,7 @@ use ottospace_core::{Action, Origin, theme};
 
 use super::panel::menu_id;
 use super::review::counts;
-use super::{Act, Press, Rows};
+use super::{Act, Press, Rows, row_moved};
 use crate::look::rgb;
 use crate::{Tooltip, Workspace, commands};
 
@@ -112,12 +112,16 @@ impl Workspace {
         self.model.rail_lines().into_iter().map(path).collect()
     }
 
-    /// What its numbered controls (`is_row`) stand for now: its files, its checkouts, its apps.
+    /// What its numbered controls stand for now (`row_moved`).
     fn side_rail_rows(&self) -> Rows {
-        let places = self.model.rail_places().unwrap_or_default().into_iter().map(|place| place.path);
-        let apps = self.side_rail.apps.iter().map(|app| app.app.clone());
-        let grid = self.model.side_rail_grid().iter().map(|(app, _)| app.path.clone());
-        (self.rail_row_paths(), [places.collect(), apps.collect(), grid.collect()])
+        let files = self.rail_row_paths().into_iter().map(|row| format!("{row:?}")).collect();
+        let places = self.model.rail_places().unwrap_or_default().into_iter().map(|place| place.path).collect();
+        let apps = self.side_rail.apps.iter().map(|app| app.app.clone()).collect();
+        let grid = self.model.side_rail_grid().iter().map(|(app, _)| app.path.clone()).collect();
+        let root = self.model.empty_folder(At::Rail);
+        let stack = root.map(|root| self.model.stack_strip(root)).unwrap_or_default();
+        let stack = root.map(String::from).into_iter().chain(stack.iter().map(|chip| format!("{:?}", chip.number)));
+        vec![("file", files), ("place", places), ("app", apps), ("grid", grid), ("stack", stack.collect())]
     }
 
     /// Sneak mode starts: its labels are for these.
@@ -125,8 +129,13 @@ impl Workspace {
         self.side_rail.rows = self.side_rail_rows();
     }
 
-    pub(crate) fn side_rail_rows_moved(&self) -> bool {
-        self.side_rail.rows != self.side_rail_rows()
+    /// Without the controls that stand for something else than when sneak mode started: a label's letters must
+    /// not reach that.
+    pub(crate) fn side_rail_unmoved(&self, mut targets: Vec<Target>) -> Vec<Target> {
+        let now = self.side_rail_rows();
+        let moved = |id: &str| row_moved(id, &self.side_rail.rows, &now);
+        targets.retain(|t| !matches!(&t.source, Source::Own { id } if moved(id)));
+        targets
     }
 
     pub(crate) fn render_code_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

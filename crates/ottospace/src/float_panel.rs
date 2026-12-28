@@ -92,13 +92,10 @@ pub(crate) struct Panel {
     pub(crate) level: Option<i64>,
     /// The side rail's code: under every app's window (`ottospace_mac::window::backdrop_panel`).
     pub(crate) backdrop: bool,
-    /// The side rail's, it takes clicks from the start; it is drawn again whenever the workspace is
-    /// (the backdrop: `backdrop_told`).
-    pub(crate) clicks: bool,
     /// Keys it takes while key (Ask's ↵ and Esc), set before it opens.
     pub(crate) keys: Option<Keys>,
-    /// It takes text: every ⌘ key pressed in it (the rest reach its own handlers), and it is drawn
-    /// again as `clicks` says.
+    /// It takes text: every ⌘ key pressed in it (the rest reach its own handlers), and clicks from
+    /// the start; it is drawn again whenever the workspace is (the backdrop: `backdrop_told`).
     pub(crate) typed: Option<Typed>,
     /// Every key pressed in it, caught before ottospace's bindings: ⌘Q meant for the app under it
     /// never quits ottospace.
@@ -207,12 +204,12 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
     let view = ws.clone();
     let kind = ws.update(cx, |ws, _| {
         let panel = slot(ws, at);
-        (panel.cover, panel.rail, panel.backdrop, panel.clicks, panel.level, panel.keys, panel.typed)
+        (panel.cover, panel.rail, panel.backdrop, panel.level, panel.keys, panel.typed)
     });
-    let (cover, rail, backdrop, clicks, level, keys, typed) = kind.unwrap_or_default();
+    let (cover, rail, backdrop, level, keys, typed) = kind.unwrap_or_default();
     let content = move |cx: &mut gpui::App| {
         cx.new(|cx| {
-            if let Some(ws) = view.upgrade().filter(|_| typed.is_some() || clicks) {
+            if let Some(ws) = view.upgrade().filter(|_| typed.is_some()) {
                 cx.observe(&ws, move |view, _, cx| if backdrop { backdrop_told(view, cx) } else { cx.notify() })
                     .detach();
             }
@@ -261,7 +258,7 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
                     (_, true) => unsafe {
                         ottospace_mac::window::rail_panel(view);
                         // One that takes text takes clicks.
-                        ottospace_mac::window::click_through(view, typed.is_none() && !clicks);
+                        ottospace_mac::window::click_through(view, typed.is_none());
                         if backdrop {
                             ottospace_mac::window::backdrop_panel(view);
                         }

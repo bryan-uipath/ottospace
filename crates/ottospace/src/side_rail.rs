@@ -55,14 +55,22 @@ enum Press {
     Pin,
 }
 
-/// Its files' paths (and whether each is a folder), its checkouts', its apps and its grid's, in the order
-/// numbered.
-type Rows = (Vec<Option<(String, bool)>>, [Vec<String>; 3]);
+/// What each control known by its place in a list stands for: its kind (`file`), and each in order.
+type Rows = Vec<(&'static str, Vec<String>)>;
 
-/// A control known by its place in a list: `side-rail:file-2`.
-pub(crate) fn is_row(id: &str) -> bool {
-    let numbered = ["file-", "done-", "place-", "app-", "grid-"];
-    id.strip_prefix("side-rail:").is_some_and(|name| numbered.iter().any(|kind| name.starts_with(kind)))
+/// Whether `id` (`side-rail:file-2`, `side-rail:grid-pin-3`) stands for another in `now` than in `was`.
+fn row_moved(id: &str, was: &Rows, now: &Rows) -> bool {
+    let Some(name) = id.strip_prefix("side-rail:") else { return false };
+    // Another stack: each of its places may be another pull request.
+    let kind = if name.starts_with("stack:") { "stack" } else { name.split('-').next().unwrap_or(name) };
+    let kind = if kind == "done" { "file" } else { kind };
+    let of = |rows: &Rows| rows.iter().find(|(of, _)| *of == kind).map(|(_, rows)| rows.clone());
+    let (Some(was), Some(now)) = (of(was), of(now)) else { return false };
+    if kind == "stack" {
+        return was != now;
+    }
+    let at = name.rsplit('-').next().and_then(|at| at.parse::<usize>().ok());
+    at.is_some_and(|at| was.get(at) != now.get(at))
 }
 
 /// Its panels whose controls sneak mode labels: the rail, its grid, the code view, an app's menu.
@@ -298,8 +306,9 @@ pub(crate) struct SideRail {
     code_take: bool,
     /// Its diff was open at the last tick.
     diff_was: bool,
-    /// The grid or an app's menu has the keyboard, as `keys`; and it is to take it: it was opened.
-    float_keys: Option<Option<i32>>,
+    /// The grid or an app's menu has the keyboard, as `keys`, and whether it was the code view's; and it is to
+    /// take it: it was opened.
+    float_keys: Option<(Option<i32>, bool)>,
     float_take: bool,
     /// Esc there: it gives it back.
     diff_give: bool,
@@ -501,7 +510,7 @@ impl Workspace {
                 let look = self.look_at(bundle.as_deref(), &named, None);
                 let y = f64::from(press.middle(0., 0, self.side_rail_scrolled()) - CELL / 2.);
                 self.dispatch(Action::SideRail(Act::Menu { app: named, bundle, y, look }), Origin::User, window, cx);
-                self.side_rail.float_take = true;
+                self.side_rail_floats(window, cx);
             }
             Press::Row(row) => {
                 let Some((menu, _)) = self.model.side_rail_menu().filter(|(_, rows)| rows.contains(&row)) else {
@@ -548,7 +557,7 @@ impl Workspace {
                     recent = crate::apps::recent_bundles();
                 }
                 self.dispatch(Action::SideRail(Act::Grid { recent }), Origin::User, window, cx);
-                self.side_rail.float_take = true;
+                self.side_rail_floats(window, cx);
             }
             Press::Comment => {
                 self.error = self.comment_start(Origin::User, false, window, cx).err();
@@ -569,6 +578,16 @@ impl Workspace {
             Press::Pin => {
                 self.dispatch(Action::SideRail(Act::Pin), Origin::User, window, cx);
             }
+        }
+    }
+
+    /// The grid or a menu opened: it is to take the keyboard, and opened by a key stays though the pointer is
+    /// not on it.
+    fn side_rail_floats(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.side_rail.float_take = true;
+        let at = wheel::pointer();
+        if !test_run() && self.model.side_rail_minds(at.x, at.y) {
+            self.dispatch(Action::SideRail(Act::Kept), Origin::System, window, cx);
         }
     }
 
@@ -718,11 +737,9 @@ impl Workspace {
         let surge = self.side_rail.surge.as_ref().map(|surge| surge.over);
         let [at, to] = [shown.map(|rail| rail.frame), target.map(|target| target.frame)];
         let frames = [at, to, beside, boxed, chip, grid, code, shines, menu, surge];
-        self.side_rail.panels[5].clicks = true;
         self.side_rail.panels[5].typed = Some(Self::rail_diff_typed);
         self.side_rail.panels[8].typed = Some(Self::rail_diff_typed);
-        (self.side_rail.panels[6].clicks, self.side_rail.panels[6].backdrop) = (true, true);
-        self.side_rail.panels[8].clicks = true;
+        self.side_rail.panels[6].backdrop = true;
         self.side_rail.panels[3].typed = Some(Self::side_rail_typed);
         self.side_rail.panels[6].typed = Some(Self::rail_diff_typed);
         for (at, frame) in frames.into_iter().enumerate() {
@@ -795,25 +812,19 @@ impl Workspace {
         let window_id = window.window_handle().window_id();
         let place = self.side_rail_labelled().into_iter().find(|(of, _)| *of == window_id);
         let labels = self.model.sneak.as_ref().zip(place).map(|(sneak, (_, at))| crate::sneak::labels(sneak, Some(at)));
-        if at == 6 {
-            // As the workspace's root: the diff's keys, and a comment's field, while it has the focus.
-            window.focus(&self.focus);
-            let keys = div().size_full().track_focus(&self.focus).text_color(rgb(theme::TEXT));
-            let keys = keys.capture_any_mouse_down(cx.listener(Self::side_rail_pressed_first));
-            let keys = keys.on_key_down(cx.listener(|this, event, window, cx| this.rail_diff_key(event, window, cx)));
-            return keys.children(view).children(labels).into_any_element();
-        }
         // A panel has no workspace around it to take the colour of its text from: it would be black.
-        let root = div();
-        let root = if at == 5 || at == 8 {
-            window.focus(&self.focus);
-            let keys = cx.listener(|this, event, window, cx| this.rail_float_key(event, window, cx));
-            root.track_focus(&self.focus).on_key_down(keys)
-        } else {
-            root
-        };
-        let root = root.size_full().text_color(rgb(theme::TEXT)).children(view).children(labels);
-        root.capture_any_mouse_down(cx.listener(Self::side_rail_pressed_first)).into_any_element()
+        let root = div().size_full().text_color(rgb(theme::TEXT)).children(view).children(labels);
+        let root = root.capture_any_mouse_down(cx.listener(Self::side_rail_pressed_first));
+        if !matches!(at, 5 | 6 | 8) {
+            return root.into_any_element();
+        }
+        // As the workspace's root: the diff's keys, and a comment's field, while it has the focus.
+        window.focus(&self.focus);
+        let keys = cx.listener(move |this, event, window, cx| match at {
+            6 => this.rail_diff_key(event, window, cx),
+            _ => this.rail_float_key(event, window, cx),
+        });
+        root.track_focus(&self.focus).on_key_down(keys).into_any_element()
     }
 
     /// Its windows whose controls sneak mode labels, while the user sees them: each and its top left on the
@@ -836,14 +847,20 @@ impl Workspace {
 
     /// Next: ottospace forward, then its control `id` as chosen there.
     pub(crate) fn side_rail_activate(&mut self, id: String, cx: &mut Context<Self>) {
-        (self.side_rail.diff_take, self.side_rail.code_take) = (false, false);
+        self.side_rail_main_forward(cx);
+        self.next_in_main(cx, move |ws, window, cx| ws.activate(&id, window, cx));
+    }
+
+    /// Next, `run` in ottospace's window, as the user's.
+    pub(crate) fn next_in_main(
+        &self,
+        cx: &mut Context<Self>,
+        run: impl FnOnce(&mut Self, &Window, &mut Context<Self>) + 'static,
+    ) {
         let (main, ws) = (self.main_window, cx.entity());
         cx.defer(move |cx| {
             let _ = main.update(cx, |_, window, cx| {
-                ws.update(cx, |ws, cx| {
-                    ws.side_rail_to_main(window, cx);
-                    ws.with_origin(Origin::User, |ws| ws.activate(&id, window, cx));
-                })
+                ws.update(cx, |ws, cx| ws.with_origin(Origin::User, |ws| run(ws, window, cx)))
             });
         });
     }
@@ -1168,6 +1185,8 @@ impl Workspace {
         if let Some(view) = view.filter(|_| takes && (!has || self.side_rail.diff_keys.is_none())) {
             // SAFETY: as above.
             self.side_rail.diff_keys = Some(unsafe { ottospace_mac::window::take_keys(view) });
+            // The grid, closing now, gives it to nobody else.
+            self.side_rail.float_keys = None;
             has = true;
         }
         // Esc, or its diff gone; or a click made it the key window by itself.
@@ -1181,10 +1200,7 @@ impl Workspace {
         if !has {
             let from = self.side_rail.diff_keys.take().flatten().filter(|_| view.is_none());
             // Closed with it: back to the app before, if that is in front still.
-            if from.is_some() && self.model.curtain.is_none() {
-                // SAFETY: on the main thread; its window is gone.
-                unsafe { ottospace_mac::window::give_keys(None, from) };
-            }
+            self.keys_back(None, from);
         }
         if self.model.rail_keys() != (has && open) {
             self.rail_keys_told(has && open, window, cx);
@@ -1196,11 +1212,15 @@ impl Workspace {
         let (grid, menu) = self.model.side_rail().map_or((false, false), |rail| (rail.grid, rail.menu));
         if !(grid || menu) {
             self.side_rail.float_take = false;
-            if let Some(pid) = self.side_rail.float_keys.take() {
-                // Under the Curtain no other app is brought forward.
-                let pid = pid.filter(|_| self.model.curtain.is_none());
-                // SAFETY: on the main thread; its window is gone.
-                unsafe { ottospace_mac::window::give_keys(None, pid) };
+            match self.side_rail.float_keys.take() {
+                // The new-task box's by now, opened over it.
+                _ if self.side_rail.keys.is_some() => {}
+                Some((_, true)) if self.model.side_rail_code_seen() => {
+                    self.side_rail.code_take = true;
+                    ottospace_mac::wake::post();
+                }
+                Some((pid, _)) => self.keys_back(None, pid),
+                None => {}
             }
             return;
         }
@@ -1209,13 +1229,13 @@ impl Workspace {
         let Some(float) = view(if menu { 8 } else { 5 }).filter(|_| self.side_rail.float_take) else { return };
         // SAFETY: GPUI's own views of live windows, on the main thread.
         let is_key = |view| unsafe { ottospace_mac::window::is_key(view) };
-        // Ottospace's window, or the code view, labels it as well.
-        let ours = ottospace_front() || view(6).is_some_and(is_key);
+        let code = view(6).is_some_and(is_key);
         self.side_rail.float_take = false;
-        if !ours && !is_key(float) {
+        // ottospace's window labels it as well.
+        if !ottospace_front() && !is_key(float) {
             // SAFETY: as above.
             let from = unsafe { ottospace_mac::window::take_keys(float) };
-            self.side_rail.float_keys.get_or_insert(from);
+            self.side_rail.float_keys.get_or_insert((from, code));
         }
     }
 
@@ -1241,14 +1261,19 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The keyboard from the panel of `view` (none: closed) back to the app `pid`: under the Curtain, none is
+    /// brought forward.
+    pub(crate) fn keys_back(&self, view: Option<*mut std::ffi::c_void>, pid: Option<i32>) {
+        let pid = pid.filter(|_| self.model.curtain.is_none());
+        // SAFETY: GPUI's own view of a live window, if any, on the main thread.
+        unsafe { ottospace_mac::window::give_keys(view, pid) };
+    }
+
     /// The keyboard back to the app it was taken from; else to ottospace's window.
     fn rail_give(&mut self, view: Option<*mut std::ffi::c_void>, window: &Window, cx: &mut Context<Self>) {
         self.rail_keys_told(false, window, cx);
         let pid = self.side_rail.diff_keys.take().flatten();
-        // Under the Curtain no other app is brought forward.
-        let to = pid.filter(|_| self.model.curtain.is_none());
-        // SAFETY: as in `rail_diff_keys`.
-        unsafe { ottospace_mac::window::give_keys(view, to) };
+        self.keys_back(view, pid);
         if pid.is_none() {
             self.side_rail_main_forward(cx);
         }
@@ -1427,10 +1452,7 @@ impl Workspace {
             && !ottospace_mac::window::return_down()
             && let Some(pid) = self.side_rail.keys.take()
         {
-            // Under the Curtain no other app is brought forward.
-            let pid = pid.filter(|_| self.model.curtain.is_none());
-            // SAFETY: as above.
-            unsafe { ottospace_mac::window::give_keys(view, pid) };
+            self.keys_back(view, pid);
         }
     }
 
@@ -1786,6 +1808,20 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("never read")
+    }
+
+    #[test]
+    fn a_numbered_control_moved_only_if_its_own_place_holds_another() {
+        let rows = |files: &[&str], stack: &[&str]| -> Rows {
+            let all = |rows: &[&str]| rows.iter().map(|row| row.to_string()).collect();
+            vec![("file", all(files)), ("app", all(&["Slack"])), ("stack", all(stack))]
+        };
+        let was = rows(&["a.rs", "c.rs"], &["1", "2"]);
+        let now = rows(&["a.rs", "b.rs", "c.rs"], &["2"]);
+        let moved = |id: &str| row_moved(&format!("side-rail:{id}"), &was, &now);
+        assert!(moved("file-1") && moved("done-1") && moved("stack:pr:0"));
+        assert!(!moved("file-0") && !moved("app-0") && !moved("grid") && !moved("tree"));
+        assert!(!row_moved("tab:1", &was, &now));
     }
 
     #[test]

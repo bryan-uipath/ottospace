@@ -119,12 +119,8 @@ fn holds(a: &Frame, b: &Frame) -> bool {
 /// labels always get the same rects.
 pub fn place(labels: &mut [Labelled]) {
     // Each display by itself: their frames only look alike.
-    for beside in [false, true] {
-        let (at, mut on): (Vec<usize>, Vec<Labelled>) =
-            labels.iter().cloned().enumerate().filter(|(_, l)| l.target.beside == beside).unzip();
-        place_on(&mut on);
-        at.into_iter().zip(on).for_each(|(at, placed)| labels[at] = placed);
-    }
+    labels.sort_by_key(|l| l.target.beside);
+    labels.chunk_by_mut(|a, b| a.target.beside == b.target.beside).for_each(place_on);
 }
 
 fn place_on(labels: &mut [Labelled]) {
