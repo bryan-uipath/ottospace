@@ -56,7 +56,7 @@ fn model(size: Size) -> Model {
         m.tasks.add(format!("done {n}"), 3, State::Done);
     }
     for _ in 0..size.tabs {
-        user(&mut m, Action::NewTab);
+        user(&mut m, Action::NewEmptyTab);
     }
     for n in 0..size.workspaces {
         let id = m.tasks.add(format!("task {n}"), 3, State::NeedsYou);
@@ -65,7 +65,11 @@ fn model(size: Size) -> Model {
     let skills = (0..size.skills).map(|n| SkillName { name: format!("skill-{n}"), runner: Group::Claude }).collect();
     let names = Some(Names { agents: vec![], skills });
     system(&mut m, Action::SetKnown { line: String::new(), typing: None, names, paths: vec![], entries: vec![] });
-    user(&mut m, Action::OpenCompose { text: "typing is slow >app".into() });
+    user(&mut m, Action::OpenCompose { text: ">app typing is slow".into() });
+    assert!(
+        m.compose_worktree().is_some() && m.tab_panes().iter().flatten().count() >= size.tabs,
+        "nothing to measure"
+    );
     m
 }
 
@@ -85,23 +89,26 @@ fn least(mut run: impl FnMut()) -> Duration {
     (0..15).map(time).min().unwrap_or_default()
 }
 
-/// One key typed in the box, and one draw of it.
-fn costs(size: Size) -> [Duration; 2] {
+/// One key typed in the box, one draw of it, and one with the menu of a `$skill` open.
+fn costs(size: Size) -> [Duration; 3] {
     let mut m = model(size);
     let key = least(|| {
         user(&mut m, Action::FieldEdit { edit: Edit::Insert("a".into()) });
     });
-    [key, least(|| draw(&m))]
+    let plain = least(|| draw(&m));
+    user(&mut m, Action::FieldEdit { edit: Edit::Insert(" $s".into()) });
+    assert!(m.dropdown().is_some(), "no menu");
+    [key, plain, least(|| draw(&m))]
 }
 
 #[test]
 fn a_keys_cost_grows_no_faster_than_what_the_user_has() {
     let lists: [(&str, usize, List); 5] = [
         ("workspaces", 100, |s| &mut s.workspaces),
-        ("done tasks", 500, |s| &mut s.done),
+        ("done tasks", 2000, |s| &mut s.done),
         ("worktrees", 100, |s| &mut s.worktrees),
-        ("skills", 200, |s| &mut s.skills),
-        ("tabs", 50, |s| &mut s.tabs),
+        ("skills", 500, |s| &mut s.skills),
+        ("tabs", 100, |s| &mut s.tabs),
     ];
     let mut over = Vec::new();
     for (list, n, of) in lists {
@@ -111,10 +118,11 @@ fn a_keys_cost_grows_no_faster_than_what_the_user_has() {
             size
         };
         // Over the limit, measured again: a busy moment passes, a square stays.
-        for again in [true, true, false] {
+        let mut slow = Vec::new();
+        for _ in 0..3 {
+            slow.clear();
             let (was, now) = (costs(sized(n)), costs(sized(n * TIMES)));
-            let mut slow = Vec::new();
-            for (what, (was, now)) in ["key", "draw"].into_iter().zip(was.into_iter().zip(now)) {
+            for (what, (was, now)) in ["key", "draw", "draw with a menu"].into_iter().zip(was.into_iter().zip(now)) {
                 let ratio = now.as_secs_f64() / was.as_secs_f64();
                 let line = format!("{list}, {n} to {}: a {what} {was:.2?} to {now:.2?}, {ratio:.1} times", n * TIMES);
                 println!("{line}");
@@ -125,10 +133,8 @@ fn a_keys_cost_grows_no_faster_than_what_the_user_has() {
             if slow.is_empty() {
                 break;
             }
-            if !again {
-                over.extend(slow);
-            }
         }
+        over.extend(slow);
     }
     assert!(over.is_empty(), "a key's cost grows faster than what the user has:\n{}", over.join("\n"));
 }

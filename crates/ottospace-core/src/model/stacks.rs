@@ -190,9 +190,6 @@ impl Model {
         let spaces: Vec<Owner> = self.spaces.iter().map(|space| &space.of).filter(more).cloned().collect();
         for of in spaces {
             let tabs = self.space_tabs(&of);
-            if tabs.len() < 2 {
-                continue;
-            }
             let leaves = Model::leaves_of;
             let last = self.spaces.iter().find(|space| space.of == of).and_then(|space| space.last);
             let holds = |m: &Model, at: &usize| !leaves(m, *at).is_empty();

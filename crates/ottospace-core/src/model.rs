@@ -8751,7 +8751,12 @@ pub(crate) fn short_title(title: &str) -> String {
 
 impl Model {
     pub fn pane(&self, id: PaneId) -> Option<&Pane> {
-        self.panes.iter().chain(&self.side_rail.reading.pane).find(|p| p.id == id)
+        self.all_panes().find(|p| p.id == id)
+    }
+
+    /// Every pane there is, the side rail's too.
+    fn all_panes(&self) -> impl Iterator<Item = &Pane> {
+        self.panes.iter().chain(&self.side_rail.reading.pane)
     }
 
     /// What the right drawer shows, and whether it has the keyboard.
@@ -18294,9 +18299,8 @@ impl Model {
         // `space_rank` of each, the row looked through once.
         let places: std::collections::HashMap<&Owner, usize> =
             self.spaces.iter().enumerate().map(|(at, s)| (&s.of, at)).collect();
-        let rank =
-            |of: &Owner| if *of == Owner::Home { usize::MAX } else { *places.get(of).unwrap_or(&(usize::MAX - 1)) };
-        let ranks: Vec<usize> = self.tabs.iter().map(|tab| rank(&tab.space)).collect();
+        let rank = |tab: &Tab| spaces::rank_at(&tab.space, places.get(&tab.space).copied());
+        let ranks: Vec<usize> = self.tabs.iter().map(rank).collect();
         if ranks.is_sorted() {
             return;
         }

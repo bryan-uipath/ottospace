@@ -13,6 +13,11 @@ use crate::talk::{Subject, Talk};
 use crate::tasks::{Group, Task, TaskId};
 use crate::workbook::WorkbookId;
 
+/// A space's rank, by its place on the row: one off it after them, Home last.
+pub(super) fn rank_at(of: &Owner, at: Option<usize>) -> usize {
+    if *of == Owner::Home { usize::MAX } else { at.unwrap_or(usize::MAX - 1) }
+}
+
 /// Whose a space is.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -225,14 +230,13 @@ impl Model {
     pub(crate) fn close_emptied_task_spaces(&mut self, held: &[(Owner, Vec<PaneId>)], effects: &mut Vec<Effect>) {
         let mut closed = false;
         // Nearly always every pane is still there: asked first, of a set.
-        let open = |m: &Model| m.panes.iter().chain(&m.side_rail.reading.pane).map(|p| p.id).collect::<HashSet<_>>();
-        let mut there = open(self);
+        let there: HashSet<PaneId> = self.all_panes().map(|pane| pane.id).collect();
+        if held.iter().flat_map(|(_, panes)| panes).all(|id| there.contains(id)) {
+            return;
+        }
         for (of, panes) in held {
-            if panes.iter().all(|id| there.contains(id)) {
-                continue;
-            }
             let tabs = self.space_tabs(of);
-            if tabs.is_empty() || self.space_holds(of) {
+            if tabs.is_empty() || self.space_holds(of) || panes.iter().all(|id| self.pane(*id).is_some()) {
                 continue;
             }
             if self.space_pending(of) {
@@ -245,7 +249,6 @@ impl Model {
                     closed = true;
                 }
             }
-            there = open(self);
         }
         // Another space is on show after the step's slots were settled: once more.
         if closed {
@@ -781,8 +784,7 @@ impl Model {
     /// A space's place on the row: the order tabs keep. One not on the row goes last, and
     /// Home's own tab after all: a tab's place counts the workspaces' tabs alone.
     pub(crate) fn space_rank(&self, of: &Owner) -> usize {
-        let at = self.spaces.iter().position(|space| space.of == *of).unwrap_or(usize::MAX - 1);
-        if *of == Owner::Home { usize::MAX } else { at }
+        rank_at(of, self.spaces.iter().position(|space| space.of == *of))
     }
 
     /// The tab to show instead of space `of`, hidden or left with no tab: its right neighbour's
@@ -852,11 +854,10 @@ impl Model {
             tab.space = Owner::Home;
         }
         self.settle_home(origin, step);
-        let owners: HashSet<&Owner> = self.tabs.iter().map(|tab| &tab.space).collect();
-        self.spaces.retain(|space| space.of == Owner::Home || owners.contains(&space.of));
-        let mut listed: HashSet<Owner> = self.spaces.iter().map(|space| space.of.clone()).collect();
+        let mut new: HashSet<&Owner> = self.tabs.iter().map(|tab| &tab.space).collect();
+        self.spaces.retain(|space| new.remove(&space.of) || space.of == Owner::Home);
         for tab in &self.tabs {
-            if listed.insert(tab.space.clone()) {
+            if new.remove(&tab.space) {
                 self.spaces.push(Space::new(tab.space.clone()));
             }
         }
@@ -880,14 +881,14 @@ impl Model {
         if matches!(of, Owner::Task { .. } | Owner::Workbook { .. }) {
             self.last_spaces.push(of.clone());
         }
-        let tabs: Vec<(Owner, u32)> = self.tabs.iter().map(|tab| (tab.space.clone(), tab.id)).collect();
+        let tabs: HashSet<(&Owner, u32)> = self.tabs.iter().map(|tab| (&tab.space, tab.id)).collect();
         let mut shown_again = false;
         for space in &mut self.spaces {
             if space.of == of {
                 shown_again |= space.hidden;
                 (space.hidden, space.last, space.seen) = (false, Some(id), true);
             }
-            space.last = space.last.filter(|last| tabs.contains(&(space.of.clone(), *last)));
+            space.last = space.last.filter(|last| tabs.contains(&(&space.of, *last)));
         }
         // Shown again: it takes its place among the shown workspaces (`settle_space_order`).
         if shown_again {

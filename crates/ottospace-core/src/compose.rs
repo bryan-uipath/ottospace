@@ -82,12 +82,9 @@ impl From<&str> for SkillName {
 impl Names {
     /// These names, with only the skills `runner` loads, each once.
     pub fn loaded(&self, runner: Option<crate::runner::RunnerId>) -> Names {
-        let mut skills: Vec<SkillName> = Vec::new();
-        for skill in &self.skills {
-            if crate::skills::loads(runner, skill.runner) && !skills.iter().any(|seen| seen.name == skill.name) {
-                skills.push(skill.clone());
-            }
-        }
+        let mut seen = std::collections::HashSet::new();
+        let loaded = self.skills.iter().filter(|skill| crate::skills::loads(runner, skill.runner));
+        let skills = loaded.filter(|skill| seen.insert(&skill.name)).cloned().collect();
         Names { agents: self.agents.clone(), skills }
     }
 
