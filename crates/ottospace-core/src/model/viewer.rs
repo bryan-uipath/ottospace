@@ -1107,9 +1107,15 @@ impl Model {
         // Of a review's list: as picked there, its cursor on the file.
         let list = self.review_shown(pane).map(|(list, _)| list);
         let listed = list.and_then(|list| {
-            let root = self.viewers.get(&pane)?.base.as_ref()?.root.trim_end_matches('/');
-            let rel = path.strip_prefix(root)?.strip_prefix('/')?;
-            self.reviews.get(&list)?.files().iter().any(|file| file.path == rel).then(|| (list, rel.to_string()))
+            let from = self.viewers.get(&pane)?.base.as_ref()?;
+            let rel = path.strip_prefix(from.root.trim_end_matches('/'))?.strip_prefix('/')?;
+            let review = self.reviews.get(&list)?;
+            // A diff of another change (a staged one) is not one of the list's.
+            let crate::review::Listing::Read { base, .. } = &review.change.listing else { return None };
+            if *base != from.base {
+                return None;
+            }
+            review.files().iter().any(|file| file.path == rel).then(|| (list, rel.to_string()))
         });
         match listed {
             Some((list, rel)) => {

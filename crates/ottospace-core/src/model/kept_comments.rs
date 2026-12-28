@@ -25,6 +25,8 @@ pub struct SavedComment {
     pub diff: bool,
     #[serde(default)]
     pub base: Option<String>,
+    #[serde(default)]
+    pub compared: Option<crate::review::Base>,
     pub rows: [u32; 2],
     pub said: Vec<String>,
     pub sent: usize,
@@ -139,6 +141,7 @@ impl Model {
             shown: c.shown,
             diff: c.diff,
             base: c.base,
+            compared: c.compared,
             rows: c.rows,
             said: c.said,
             sent: c.sent,
@@ -173,6 +176,7 @@ impl Model {
                 shown: c.shown,
                 diff: c.diff,
                 base: c.base,
+                compared: c.compared,
                 rows: c.rows,
                 said: c.said,
                 sent: c.sent,

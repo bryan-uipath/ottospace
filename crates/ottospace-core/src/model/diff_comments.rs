@@ -55,6 +55,9 @@ pub struct DiffComment {
     pub diff: bool,
     #[serde(skip)]
     pub base: Option<String>,
+    /// That base whole, to open the diff again: with its commit, a rename's old path.
+    #[serde(skip)]
+    pub compared: Option<Base>,
     /// Its first and last row, from 0.
     pub rows: [u32; 2],
     /// Its words, then each answer. In the state: how many.
@@ -230,7 +233,17 @@ impl DiffComment {
 
     /// Its checkout's top, if it is in one.
     fn root(&self) -> Option<&str> {
-        self.path.strip_suffix(&self.shown)?.strip_suffix('/').filter(|root| !root.is_empty())
+        let compared = self.compared.as_ref().map(|base| base.root.trim_end_matches('/'));
+        compared.or_else(|| self.path.strip_suffix(&self.shown)?.strip_suffix('/')).filter(|root| !root.is_empty())
+    }
+
+    /// What to open its diff again from, if not from the last commit. One kept before `compared` was: from its
+    /// base's name, unless that is of another's commit.
+    fn reopens(&self) -> Option<Base> {
+        self.compared.clone().or_else(|| {
+            let base = self.base.clone().filter(|base| !base.ends_with(NOT_CHECKED_OUT))?;
+            Some(Base { root: self.root()?.into(), base, from: None, head: None })
+        })
     }
 
     /// Whether it is on its checkout's own files, whose pull request is `pr`: not on another's diff, read
@@ -552,6 +565,7 @@ impl Model {
         let ids: Vec<u32> = self.viewer_comments(pane).iter().map(|c| c.id).collect();
         let rows = self.viewers.get(&pane).map_or(0, Viewer::rows);
         let from = self.viewers.get(&pane).and_then(base);
+        let compared = self.viewers.get(&pane).and_then(|view| view.base.clone());
         for to in moved.into_iter().filter(|to| ids.contains(&to.id)) {
             let spot = self.comment_spot(pane, to.on);
             let Some(c) = self.diff_comments.iter_mut().find(|c| c.id == to.id) else { continue };
@@ -573,7 +587,7 @@ impl Model {
                 c.spot = spot;
                 continue;
             }
-            c.base = from.clone();
+            (c.base, c.compared) = (from.clone(), compared.clone());
             if let Some(spot) = spot.filter(|spot| spot.lines.is_some()) {
                 c.spot = Some(spot);
             }
@@ -701,6 +715,7 @@ impl Model {
             path,
             diff: view.diff,
             base: base(view),
+            compared: view.base.clone(),
             rows: [0, 0],
             said: Vec::new(),
             sent: 0,
@@ -751,7 +766,9 @@ impl Model {
 
     /// The user's own comments in `space`, whoever they are for, by file and row: what `]n` goes through.
     fn own_comments(&self, space: &Owner) -> Vec<&DiffComment> {
-        let own = |c: &&DiffComment| c.space == *space && c.github.is_none() && !c.tour && !c.said.is_empty();
+        // One on a file itself only with vim's keys: without them, `]n` there is text.
+        let mine = |c: &DiffComment| c.github.is_none() && !c.tour && !c.said.is_empty() && (c.diff || self.vim);
+        let own = |c: &&DiffComment| c.space == *space && mine(c);
         let mut on: Vec<_> = self.diff_comments.iter().filter(own).collect();
         on.sort_by(|a, b| (a.place(), a.rows).cmp(&(b.place(), b.rows)));
         on
@@ -768,39 +785,14 @@ impl Model {
     /// or of its pull request.
     fn same_change(&self, id: PaneId, c: &DiffComment) -> bool {
         let Some(view) = self.viewers.get(&id).filter(|view| view.diff && c.diff) else { return false };
-        match c.spot.as_ref().filter(|_| c.for_pr()) {
-            Some(spot) => self.viewer_pr(id).is_some_and(|of| super::pr_post::same_pr(&spot.of, &of)),
+        // With commits not pushed, the diff is no pull request's: by its base then.
+        match c.spot.as_ref().filter(|_| c.for_pr()).zip(self.viewer_pr(id)) {
+            Some((spot, of)) => super::pr_post::same_pr(&spot.of, &of),
             None => {
                 let root = view.base.as_ref().map(|base| base.root.trim_end_matches('/'));
                 c.base == base(view) && (root.is_none() || root == c.root())
             }
         }
-    }
-
-    /// The base of comment `c`'s diff, to open that again; `None`: it cannot be (another's commit, a routine's file).
-    fn comment_base(&self, c: &DiffComment) -> Option<Option<Base>> {
-        let Some(base) = c.base.as_deref() else { return Some(None) };
-        let root = c.root().filter(|_| !base.ends_with(NOT_CHECKED_OUT))?;
-        Some(Some(Base { root: root.into(), base: base.into(), from: self.renamed_from(c), head: None }))
-    }
-
-    /// The old path of comment `c`'s file, as its change lists it.
-    fn renamed_from(&self, c: &DiffComment) -> Option<String> {
-        use crate::changes::{Area, Locals};
-        let (root, base) = (c.root()?, c.base.as_deref()?);
-        let area = match base {
-            crate::review::STAGED => Some(Area::Staged),
-            crate::review::UNSTAGED => Some(Area::Unstaged),
-            _ => None,
-        };
-        if let Some(area) = area {
-            let bar = &self.changes_bar;
-            let Locals::Read(files) = &bar.locals else { return None };
-            let on = |file: &&crate::changes::Local| file.area == area && file.path == c.shown;
-            return files.iter().filter(|_| bar.root.as_deref() == Some(root)).find(on)?.from.clone();
-        }
-        let crate::review::Listing::Read { files, .. } = &self.changes.get(root)?.listing else { return None };
-        files.iter().find(|file| file.path == c.shown)?.from.clone()
     }
 
     /// The user's nearest comment in a file after viewer `id`'s (or before): in the viewer on show that has
@@ -835,7 +827,9 @@ impl Model {
         };
         let opens = |c: &DiffComment| match rail {
             true => self.same_change(id, c) && self.rail_lists(&c.path),
-            false => !c.diff || self.same_change(id, c) || self.comment_base(c).is_some() || shown(c).is_some(),
+            false => {
+                !c.diff || self.same_change(id, c) || c.base.is_none() || c.reopens().is_some() || shown(c).is_some()
+            }
         };
         let past = |c: &DiffComment| if forward { c.place() > here } else { c.place() < here };
         let mut others = own.iter().filter(|c| past(c) && !here_all.contains(&c.id) && opens(c));
@@ -850,13 +844,12 @@ impl Model {
         let from = view.opener.filter(|by| self.viewers.contains_key(by) && self.tab_of(*by) == self.tab_of(id));
         let from = from.unwrap_or(id);
         let turns = [id, from].into_iter().find(|on| self.same_change(*on, to));
+        let (base, renamed) = (to.reopens(), to.compared.as_ref().and_then(|base| base.from.clone()));
         let on = if rail {
-            self.rail_turn(&file, None).then_some(id)
+            self.rail_turn(&file, renamed).then_some(id)
         } else if let Some(on) = turns {
-            let from = self.renamed_from(to);
-            self.diff_turn(on, file, from, effects)
+            self.diff_turn(on, file, renamed, effects)
         } else if to.diff {
-            let base = self.comment_base(to).flatten();
             self.open_diff(file, Some(from), base, effects);
             self.focused
         } else {
@@ -885,6 +878,8 @@ impl Model {
             // Half of another `]n` is not an act yet.
             let typing = self.viewers.get(&id).is_some_and(|view| view.bracket.is_some() || view.vim_waits());
             let ends = by_user && !landing.asked && !typing;
+            // Between the two keys of the next `]n` it waits: going there drops the first.
+            let now = now.filter(|_| !typing);
             if !ends && now.is_some() && now != landing.at {
                 effects.extend(self.comment_show(id, landing.comment));
             }
@@ -1708,6 +1703,7 @@ mod tests {
     fn comments_are_gone_through_across_files() {
         use crate::model::threads::{Audience, ThreadAct};
         let (mut m, pane) = diff();
+        m.vim = true;
         comment(&mut m, pane, [3, 3], "one");
         comment(&mut m, pane, [9, 9], "two");
         // A note in another file's diff, and one on a file itself.
@@ -1794,6 +1790,10 @@ mod tests {
         // A markdown file's lines, not its drawn page; files and diffs by turns, in two panes.
         let (mut m, pane) = diff();
         kept(&mut m, 1, "b.md", false, [4, 4]);
+        let was = (m.panes.clone(), m.focused);
+        step(&mut m, "]");
+        assert_eq!((m.panes.clone(), m.focused), was, "without vim's keys `]n` there would be typed");
+        m.vim = true;
         kept(&mut m, 2, "c.rs", true, [4, 4]);
         kept(&mut m, 3, "d.rs", false, [4, 4]);
         kept(&mut m, 4, "e.rs", true, [4, 4]);
@@ -1812,22 +1812,13 @@ mod tests {
         // From another base, or of another checkout from the same: its own diff, a rename's old path with it.
         let (mut m, pane) = diff();
         kept(&mut m, 1, "b.rs", true, [4, 4]);
-        m.diff_comments[0].base = Some(crate::review::STAGED.into());
-        m.changes_bar.root = Some("/r".into());
-        m.changes_bar.locals = crate::changes::Locals::Read(vec![crate::changes::Local {
-            area: crate::changes::Area::Staged,
-            path: "b.rs".into(),
-            status: crate::review::Status::Renamed,
-            from: Some("old.rs".into()),
-            conflict: false,
-            seen: String::new(),
-        }]);
-        step(&mut m, "]");
-        let base = |m: &Model| m.viewer(m.focused.unwrap()).unwrap().base.clone();
         let staged =
             Base { root: "/r".into(), base: crate::review::STAGED.into(), from: Some("old.rs".into()), head: None };
+        (m.diff_comments[0].base, m.diff_comments[0].compared) = (Some(staged.base.clone()), Some(staged.clone()));
+        step(&mut m, "]");
+        let base = |m: &Model| m.viewer(m.focused.unwrap()).unwrap().base.clone();
         assert_eq!((base(&m), m.focused == Some(pane)), (Some(staged), false));
-        // A commit not checked out is not opened, but gone to where it shows.
+        // Another's commit, kept with no more than its name: not opened.
         let (mut m, _) = diff();
         kept(&mut m, 1, "b.rs", true, [4, 4]);
         m.diff_comments[0].base = Some(format!("main at 1a2b3c4{NOT_CHECKED_OUT}"));
