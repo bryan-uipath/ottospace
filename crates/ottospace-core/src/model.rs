@@ -1832,7 +1832,8 @@ pub enum Action {
         machine: crate::workers::WorkerId,
     },
     /// The task the dispatcher filed for Ask on the user's word (`Effect::AskFile`'s `route`) was
-    /// just filed (`TaskFromLine`, `line_filed`): it runs on that route's worker. The shell's alone.
+    /// just filed (`TaskFromLine`, `line_filed`): it runs on that route's worker, and starts now
+    /// unless the user said later (`Model::ask_filed`). The shell's alone.
     AskRouted {
         route: u64,
     },
@@ -3497,6 +3498,17 @@ pub enum Action {
         ask: u64,
         redo: bool,
     },
+    /// What ask `ask`'s card offers after its answer (`ask_bar::Offer`), clicked. Only the user's.
+    AskBarOffer {
+        ask: u64,
+        offer: ask_bar::Offer,
+    },
+    /// Ask `ask`'s idea was written at `filed` (its real path), or why not (`Effect::AskIdea`). Only
+    /// the shell's.
+    AskIdeaFiled {
+        ask: u64,
+        filed: Result<String, String>,
+    },
     /// The task the dispatcher filed for ask `ask` (`Effect::AskFile`) was filed as `task`: its run
     /// is kept there, and a conversation on the moved ask goes over to it. Only the shell's.
     AskTaskFiled {
@@ -4926,7 +4938,9 @@ impl Action {
             | Action::RunFold { .. }
             | Action::AskBarRead { .. }
             | Action::AskUndo { .. }
+            | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
+            | Action::AskIdeaFiled { .. }
             | Action::SetProjects { .. }
             | Action::SetNotesFiles { .. }
             | Action::SetRoutines { .. }
@@ -5257,7 +5271,6 @@ impl Action {
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
             | Action::TaskSuggest { .. }
-            | Action::AskRouted { .. }
             | Action::RunHere { .. }
             | Action::TaskMove { .. }
             | Action::WorkSent { .. }
@@ -5350,7 +5363,11 @@ impl Action {
             | Action::RunFold { .. }
             | Action::AskBarRead { .. }
             | Action::AskUndo { .. }
+            | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
+            | Action::AskIdeaFiled { .. }
+            // Ask's task starts by it, with a worker or without.
+            | Action::AskRouted { .. }
             | Action::SayToggle { .. }
             // Behind settings now (`summarize`), not a flag.
             | Action::TaskNamed { .. }
@@ -6771,8 +6788,14 @@ pub enum Effect {
         line: String,
         /// The ask it answers, told the new task's id (`AskTaskFiled`).
         ask: u64,
-        /// The worker the user sent it to, once filed (`AskRouted`).
-        route: Option<u64>,
+        /// What becomes of it once filed (`AskRouted`, `ask_bar::Route`).
+        route: u64,
+    },
+    /// Ask `ask`'s idea, in the user's own words: written as a new file in the notes' ideas, then
+    /// `AskIdeaFiled`.
+    AskIdea {
+        ask: u64,
+        text: String,
     },
     /// The terminal's visual-mode cursor turns on or off.
     Visual {
@@ -7710,10 +7733,10 @@ pub struct Model {
     /// The workers whose rows show their tasks: the user's clicks.
     #[serde(skip)]
     pub machines_open: Vec<crate::workers::WorkerId>,
-    /// The workers the dispatcher's tasks filed for Ask go to, by route, until filed
-    /// (`Effect::AskFile`, `AskRouted`): the user sent each.
+    /// The dispatcher's tasks on their way to be filed for Ask (`Effect::AskFile`, `AskRouted`): the
+    /// user sent each.
     #[serde(skip)]
-    pub(crate) ask_routes: Vec<(u64, crate::workers::WorkerId)>,
+    pub(crate) ask_routes: Vec<ask_bar::Route>,
     #[serde(skip)]
     pub(crate) next_route: u64,
     /// The task the last `TaskFromLine` filed, if it filed one: what a suggestion or route made
@@ -13288,7 +13311,9 @@ impl Model {
             | Action::RunFold { .. }
             | Action::AskBarRead { .. }
             | Action::AskUndo { .. }
-            | Action::AskTaskFiled { .. }) => self.ask_bar_act(action, effects),
+            | Action::AskBarOffer { .. }
+            | Action::AskTaskFiled { .. }
+            | Action::AskIdeaFiled { .. }) => self.ask_bar_act(action, effects),
             Action::SetNotesFiles { resources, files } => {
                 let selected = self.list_row();
                 self.projects.set_files(resources, files);
@@ -19665,7 +19690,9 @@ mod tests {
         Action::RunFold { .. },
         Action::AskBarRead { .. },
         Action::AskUndo { .. },
+        Action::AskBarOffer { .. },
         Action::AskTaskFiled { .. },
+        Action::AskIdeaFiled { .. },
         Action::TalkStart,
         Action::SetProjects { .. },
         Action::SetNotesFiles { .. },
@@ -20468,7 +20495,9 @@ mod tests {
             Action::RunFold { task: 1, run: 1 },
             Action::AskBarRead { ask: 1 },
             Action::AskUndo { ask: 1, redo: false },
+            Action::AskBarOffer { ask: 1, offer: ask_bar::Offer::Open },
             Action::AskTaskFiled { ask: 1, task: 2 },
+            Action::AskIdeaFiled { ask: 1, filed: Ok(text()) },
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new(), ideas: None },
             Action::SetNotesFiles { resources: Vec::new(), files: Default::default() },
@@ -21843,8 +21872,11 @@ mod tests {
                     | Action::AskTaskAnswer { .. }
                     | Action::RunFold { .. }
                     | Action::AskBarRead { .. }
-                    | Action::AskUndo { .. } => Some(ask_bar::USERS_ALONE),
-                    Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } if origin == Origin::Socket => {
+                    | Action::AskUndo { .. }
+                    | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
+                    Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } | Action::AskIdeaFiled { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some(ask_bar::SHELLS_ALONE)
                     }
                     Action::HistoryOpen { .. } => Some(crate::history::USERS_ALONE),
@@ -33377,8 +33409,11 @@ mod tests {
                     | Action::AskTaskAnswer { .. }
                     | Action::RunFold { .. }
                     | Action::AskBarRead { .. }
-                    | Action::AskUndo { .. } => Some(ask_bar::USERS_ALONE),
-                    Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } if origin == Origin::Socket => {
+                    | Action::AskUndo { .. }
+                    | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
+                    Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } | Action::AskIdeaFiled { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some(ask_bar::SHELLS_ALONE)
                     }
                     Action::HistoryOpen { .. } => Some(crate::history::USERS_ALONE),

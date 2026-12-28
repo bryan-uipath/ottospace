@@ -131,7 +131,7 @@ ottospace            # opens on the Repos list
 | Type in the app | Click its pane. The status bar turns `APP`; ottospace keys stop |
 | Scroll the app | Wheel or trackpad over its pane: it enters the app (`APP`), as a click does, and the scroll reaches it |
 | Come back | Click ottospace itself, or F18 |
-| Say anything (Ask) | ⌘⌘, talk, ↵ (or ⌘⌘) sends, Esc cancels: Ask hears it, from any app; ↵ sends its proposal, Esc drops or closes the card (from another app: ⌘↵, ⌥Esc); a proposal left alone moves to Needs you (⌘J) |
+| Say anything (Ask) | ⌘⌘, talk, ↵ (or ⌘⌘) asks, Esc cancels, from any app: a task starts at once in a new worktree ("later": only filed), "idea: …" is kept in your notes, ⌘⌘ on an answer replies; ↵ sends its proposal, Esc drops or closes the card (from another app: ⌘↵, ⌥Esc); a proposal left alone moves to Needs you (⌘J) |
 | Give the window back to macOS | Come back to ottospace first, then ⌘W on its pane: the window returns to where it was |
 | Find a window lost off screen | `ottospace rescue` in a terminal, or Developer ▸ Bring All Windows Back |
 

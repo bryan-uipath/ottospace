@@ -548,7 +548,7 @@
   // How long the card still shows (`Life`), its words and its bar: a receipt's runs down, a
   // proposal's steps each second (half a minute of frames for nothing else).
   function slipLife(s) {
-    const l = s.life, v = el("span", "life", !l ? "stays until you close it" : l.paused ? "paused"
+    const l = s.life, v = el("span", "life", !l ? "" : l.paused ? "paused"
       : (l.keeps ? "moves to Needs you" : "closes") + " in " + l.left + " s");
     if (!l) return [v];
     const bar = el("i", "lifebar" + (l.keeps ? " warn" : "") + (l.keeps || l.paused || reduced() ? "" : " run"));
@@ -557,6 +557,45 @@
     return [slipPart(v, "life"), bar];
   }
   let slipDrawn = "";
+  // The card is one element while Ask is open: a step changes what is in it, and its height eases to the
+  // new one, its top edge and width where they were. `slipWrap` is what the panel shows (`ask-slip`): the
+  // card and room round it for its glow, never smaller than the card while it moves.
+  let slipWrap = null, slipCard = null;
+  function slipFit(was) {
+    slipCard.style.cssText = "";
+    slipWrap.style.height = "";
+    const now = slipCard.offsetHeight;
+    if (!was || reduced() || Math.abs(now - was) < 2) return;
+    slipWrap.style.height = slipWrap.offsetHeight + Math.max(0, was - now) + "px";
+    slipCard.style.height = was + "px";
+    slipCard.offsetHeight;
+    slipCard.style.transition = "height .2s cubic-bezier(.2,.8,.2,1)";
+    slipCard.style.height = now + "px";
+  }
+  const slipFitted = e => {
+    if (e.target !== slipCard || e.propertyName !== "height") return;
+    slipCard.style.cssText = "";
+    slipWrap.style.height = "";
+    report();
+  };
+  // Dispatched: the mark flies off along the top edge and confetti falls from the seal, once. An idea
+  // kept: stars. Over a card already drawn as done; it takes no click.
+  function slipCheer(kind) {
+    const cheer = el("div", "cheer " + kind);
+    if (kind === "go") cheer.appendChild(el("i", "comet"));
+    const n = kind === "go" ? 18 : 9;
+    for (let i = 0; i < n; i++) {
+      const p = el("i", "bit b" + i % 5, kind === "idea" ? "✦" : null), turn = (i / n) * 2 * Math.PI, far = 26 + (i * 37) % 44;
+      p.style.setProperty("--x", Math.cos(turn) * far * 1.6 + "px");
+      p.style.setProperty("--y", Math.sin(turn) * far * .6 + 14 + "px");
+      p.style.setProperty("--r", (i * 97) % 360 + "deg");
+      cheer.appendChild(p);
+    }
+    slipWrap.appendChild(cheer);
+    setTimeout(() => cheer.remove(), 1100);
+  }
+  // Where typing goes, always said in one place: to the card, the app in front, or ottospace's pane.
+  const AT = { here: "keys here", app: "keys in your app", pane: "keys in your pane" };
   function drawSlip(a) {
     const s = a && a.slip;
     // Only its time moved: the rest stays, its scroll too.
@@ -564,55 +603,71 @@
     const old = [".life", ".lifebar"].map(q => slipBox.querySelector(q));
     if (s && s.life && drawn === slipDrawn && old[0] && old[1]) return slipLife(s).forEach((e, i) => old[i].replaceWith(e));
     slipDrawn = drawn;
-    slipBox.textContent = "";
-    if (!s) return;
-    const close = () => slipCtl(el("span", "ib", "×"), s, "close");
-    // Waiting for the dispatcher: one line, out of the way.
-    if (s.step === "asking") {
-      const pill = slipPart(el("div", "slip-pill wait"));
-      const row = el("div", "collapsed");
-      row.appendChild(el("span", "dmark", "↳"));
-      row.appendChild(el("span", "line shimmer", s.line));
-      if (s.time) row.appendChild(el("kbd", null, s.time));
-      row.appendChild(el("span", "text", "“" + s.heard + "”"));
-      row.appendChild(slipCtl(el("span", "later", "Background"), s, "later"));
-      row.appendChild(close());
-      pill.appendChild(row);
-      slipBox.appendChild(pill);
-      return;
+    if (!s) { slipBox.textContent = ""; slipWrap = slipCard = null; return; }
+    if (!slipWrap || !slipWrap.isConnected) {
+      slipBox.textContent = "";
+      slipWrap = slipPart(el("div", "slip-wrap"));
+      slipCard = el("div");
+      slipCard.addEventListener("transitionend", slipFitted);
+      slipWrap.appendChild(slipCard);
+      slipBox.appendChild(slipWrap);
     }
-    const held = s.held, listening = s.step === "listening";
-    const card = slipPart(el("div", "c8-card slip" + (held ? " wait" : "")));
-    const head = el("div", "c8-head");
-    head.appendChild(el("span", "dmark" + (listening ? " rec" : ""), listening ? "●" : "↳"));
-    head.appendChild(el("span", "c8-what", s.what));
-    head.appendChild(el("span", "c8-tool", a.loading ? s.status + " · loading " + a.loading : s.status));
-    const more = el("span", "c8-more");
-    if (listening && a.meter != null) { more.appendChild(slipMeter(a)); if (a.clock) more.appendChild(document.createTextNode(a.clock)); }
-    else if (s.time) more.appendChild(document.createTextNode(s.time));
-    more.appendChild(close());
+    const was = slipCard.childElementCount ? slipCard.getBoundingClientRect().height : 0;
+    const held = s.held, listening = s.step === "listening", asking = s.step === "asking";
+    const done = s.step === "done", failed = s.step === "failed", keys = a.keys || {};
+    slipCard.className = "c8-card slip " + s.step + (held ? " wait" : "") + (keys.at === "here" ? " here" : "");
+    slipCard.textContent = "";
+    // The head says the step in words: what it asks, does or did.
+    const head = el("div", "slip-head");
+    const fresh = done && !sealed.has("a" + s.id + s.status) && !reduced();
+    let mark;
+    if (done || failed) mark = slipPart(el("span", "seal" + (failed ? " no" : "") + (fresh ? " in" : ""), failed ? "×" : "✓"), "seal");
+    else mark = el("span", "dmark" + (listening ? " rec" : ""), listening ? "●" : "↳");
+    if (listening) mark.style.setProperty("--loud", (a.meter || 0) / 5);
+    head.appendChild(mark);
+    head.appendChild(el("span", "slip-what" + (asking || s.step === "sent" ? " shimmer" : ""), asking ? s.line : s.status));
+    if (a.loading) head.appendChild(el("span", "slip-side", "loading " + a.loading));
+    const more = el("span", "slip-side end");
+    if (listening && a.meter != null) { more.appendChild(slipMeter(a)); if (a.clock) more.appendChild(el("span", null, a.clock)); }
+    if (asking && s.time) more.appendChild(el("span", null, s.time));
+    if (keys.at) more.appendChild(el("span", "keys-at " + keys.at, AT[keys.at]));
+    more.appendChild(slipCtl(el("span", "ib", "×"), s, "close"));
     head.appendChild(more);
-    card.appendChild(head);
-    if (s.steps.length) card.appendChild(rounds(s.steps));
-    // Its newest words in view while it listens (the line scrolls past its cap).
+    slipCard.appendChild(head);
+    if (s.steps.length) slipCard.appendChild(rounds(s.steps));
+    if (s.replies) slipCard.appendChild(slipPart(el("div", "slip-note", s.replies), "replies"));
     let heard = null;
     if (listening) {
-      heard = card.appendChild(slipPart(el("div", "heard", s.heard), "heard"));
+      heard = slipCard.appendChild(slipPart(el("div", "heard live", s.heard), "heard"));
       if (s.guess) heard.appendChild(el("i", null, (s.heard ? " " : "") + s.guess));
-    }
-    if (s.lines.length) card.appendChild(lineList(s.lines, "ask:" + s.id, n => "ask-slip:line:" + n)).dataset.ask = s.id;
-    if (held) {
-      const acts = card.appendChild(sendOrDrop((e, act) => slipCtl(e, s, act), a.keys || ""));
-      acts.appendChild(slipLife(s)[0]);
-    } else if (a.keys || !listening) {
-      const f = el("div", "c8-foot");
-      f.appendChild(el("span", "hint", a.keys || ""));
-      if (!listening) f.appendChild(slipLife(s)[0]);
-      card.appendChild(f);
-    }
-    if (s.life) card.appendChild(slipLife(s)[1]);
-    slipBox.appendChild(card);
+      if (!s.heard && !s.guess) heard.appendChild(el("i", null, "Say what you need: work to start, a message, an idea…"));
+    } else if (asking) slipCard.appendChild(el("div", "heard", "“" + s.heard + "”"));
+    if (s.lines.length) slipCard.appendChild(lineList(s.lines, "ask:" + s.id, n => "ask-slip:line:" + n)).dataset.ask = s.id;
+    // The foot, on every step: what can be done, each with its key, and how long it stays.
+    const f = el("div", "slip-foot");
+    const act = (label, name, key, prim) => {
+      const b = el("button", "c8-btn" + (prim ? " prim" : ""), label);
+      if (key) { b.appendChild(document.createTextNode(" ")); b.appendChild(el("kbd", null, key)); }
+      f.appendChild(slipCtl(b, s, name));
+    };
+    const hint = (key, label) => { const h = el("span", "keyhint"); h.appendChild(el("kbd", null, key)); h.appendChild(document.createTextNode(" " + label)); f.appendChild(h); };
+    if (held) { act(s.verb, "send", keys.go, true); act("Drop", "drop", keys.close); }
+    for (const [task, name] of s.choices) act(name, "pick-" + task);
+    if (s.offers.includes("open")) act("Open", "open");
+    if (s.offers.includes("reply")) act("Reply", "reply", "⌘⌘", !s.choices.length);
+    if (s.offers.includes("task")) act("Make it a task", "task");
+    if (asking) act("Finish in background", "later");
+    if (listening && keys.go) hint(keys.go, "ask");
+    if (!held && keys.close) hint(keys.close, listening || asking ? "cancel" : "close");
+    if (!listening && !asking) f.appendChild(slipLife(s)[0]);
+    if (f.childElementCount) slipCard.appendChild(f);
+    if (s.life) slipCard.appendChild(slipLife(s)[1]);
+    // Its newest words in view while it listens (the line scrolls past its cap).
     if (heard) heard.scrollTop = heard.scrollHeight;
+    slipFit(was);
+    // The one reward, for what it made, the first time it is drawn: never an answer or a filing on its way.
+    if (done) sealed.add("a" + s.id + s.status);
+    if (fresh && s.cheer) slipCheer(s.cheer);
   }
   slipBox.addEventListener("mousedown", e => {
     const t = e.button === 0 && e.target.closest("[data-slip]");
