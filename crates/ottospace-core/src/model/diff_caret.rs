@@ -16,7 +16,7 @@ fn rows_of(pane: PaneId) -> String {
     format!("diff:{pane}")
 }
 
-/// `command` only reads.
+/// `command` changes no text.
 fn reads(command: &Command) -> bool {
     match command {
         Command::Operate { op, .. } => *op == Op::Yank,
@@ -29,6 +29,7 @@ fn reads(command: &Command) -> bool {
         | Command::OtherEnd
         | Command::Reselect
         | Command::Mark(_)
+        | Command::Comment
         | Command::Jump { .. } => true,
         _ => false,
     }
@@ -282,6 +283,33 @@ mod tests {
         let (buffer, head) = (m.viewer_buffer(id).unwrap(), m.viewer(id).unwrap().caret.as_ref().unwrap().head);
         let line = buffer.line_of(head);
         (line, head - buffer.line_start(line))
+    }
+
+    /// `gm` as in a file typed into: the caret's line, or the lines picked.
+    #[test]
+    fn gm_comments_on_a_diffs_line_or_the_lines_picked() {
+        let (mut m, id) = opened();
+        let comment = |m: &mut Model, at: &str, words: &str| {
+            keys(m, at);
+            assert!(m.viewer_takes("m") && m.viewer_pending().as_deref() == Some("g"), "{at}");
+            keys(m, "m");
+            assert!(matches!(m.mark_input, Some(crate::marks::MarkInput::Comment { .. })), "{at}: its field");
+            m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert(words.into()) }.sent_by(Origin::User));
+            m.update(Action::MarkSubmit.sent_by(Origin::User));
+        };
+        // Its line alone, also at the change `]c` went to: `c` takes that whole.
+        comment(&mut m, "g g ] c g", "one");
+        comment(&mut m, "g g V j g", "two");
+        assert_eq!(m.viewer_mode(id), Some(Mode::Normal), "Visual ends as it takes its lines");
+        comment(&mut m, "9 G v j g", "three");
+        let said = |m: &Model| -> Vec<_> { m.viewer_comments(id).iter().map(|c| (c.rows, c.said.join(" "))).collect() };
+        let [one, two, three] = ["one", "two", "three"].map(String::from);
+        assert_eq!(said(&m), [([0, 1], two.clone()), ([3, 3], one.clone()), ([8, 9], three.clone())]);
+        // On one: gone to, then written again.
+        keys(&mut m, "g g escape g g g m");
+        assert!(m.mark_input.is_none() && m.thread_takes(id, "r"));
+        comment(&mut m, "g", "!");
+        assert_eq!(said(&m), [([0, 1], "two!".into()), ([3, 3], one), ([8, 9], three)]);
     }
 
     #[test]
