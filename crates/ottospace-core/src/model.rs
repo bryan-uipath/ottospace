@@ -4011,12 +4011,11 @@ pub enum Action {
         id: String,
         at: u64,
     },
-    /// ⌘⌘, say anything: Ask opens and listens hands-free; again, it stops and its words
-    /// are asked. `id` and `at` are the shell's. Only the user's. `unseen`: its card is not drawn yet.
+    /// ⌘⌘, say anything: Ask opens and listens hands-free, or adds to what it was asked. `id` and `at` are
+    /// the shell's. Only the user's.
     SayToggle {
         id: String,
         at: u64,
-        unseen: bool,
     },
     /// Esc, or another key while Right Option is down: stops, keeping nothing.
     DictateCancel,
@@ -14419,6 +14418,11 @@ impl Model {
         agents::dispatcher(&self.saved_agents, if translate { dictation } else { summarize })
     }
 
+    /// Who answers Ask (`agents::asker`).
+    pub fn ask_dispatcher(&self) -> Result<agents::OneShot, String> {
+        agents::asker(&self.saved_agents, &self.legacy_models.0)
+    }
+
     /// What `name` is, for its dropdown row: `runner`, `claude model`, or a saved agent with what
     /// it starts: `saved agent · codex gpt-6-astra`, `saved agent · no runner`.
     pub(crate) fn agent_kind(&self, name: &str) -> String {
@@ -20989,7 +20993,7 @@ mod tests {
             Action::ListenOpenPast { name: None },
             Action::DictateKey { down: true, id: text(), at: 0, shift: false },
             Action::DictateToggle { id: text(), at: 0 },
-            Action::SayToggle { id: text(), at: 0, unseen: false },
+            Action::SayToggle { id: text(), at: 0 },
             Action::DictateCancel,
             Action::DictateHeard { id: text(), settled: text(), volatile: text() },
             Action::DictateEnded { id: text(), why: crate::dictation::Ended::Silence },
