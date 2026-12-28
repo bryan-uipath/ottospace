@@ -13,7 +13,7 @@ use crate::slot::{Look, Seen, Slot};
 
 /// The most layouts of an app, the oldest going first; and the most windows of one.
 const LAYOUTS: usize = 8;
-pub const WINDOWS: usize = 8;
+const WINDOWS: usize = 12;
 
 /// A window of a layout: what tells it from the app's others, and its place.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -27,11 +27,26 @@ pub struct Spot {
     pub title: String,
     /// Its subrole: a dialog never stands in for a window.
     pub kind: String,
-    /// Left, top, width and height, as shares of the display.
-    pub at: [f64; 4],
+    /// Left, top, width and height, as shares of the display; none: it was on another, and is left alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<[f64; 4]>,
+    /// The window it was saved from, while that is open: known whatever its title is by then. Never written.
+    #[serde(skip)]
+    pub window: u32,
 }
 
-/// The windows saved together, in the order they opened.
+impl Spot {
+    /// `seen` is known to be it: the window saved, or one of its id, or of its kind and title but for the digits
+    /// (`Participants (4)`).
+    fn names(&self, seen: &Seen) -> bool {
+        let id = seen.identifier.as_deref().unwrap_or_default();
+        let bare = |title: &str| title.replace(|c: char| c.is_ascii_digit(), "");
+        let titled = || !self.title.is_empty() && self.kind == seen.subrole && bare(&self.title) == bare(&seen.title);
+        if self.id.is_empty() && id.is_empty() { titled() } else { self.id == id }
+    }
+}
+
+/// All the app's windows open at a save, in the order they opened.
 pub type Layout = Vec<Spot>;
 
 /// Each app's, by bundle id, else name; the last saved first.
@@ -48,16 +63,20 @@ pub(crate) fn from_settings<'de, D: serde::Deserializer<'de>>(from: D) -> Result
     apps.into_iter().map(read).collect::<Result<_, _>>().map(Some)
 }
 
-/// The settings' layouts, those whose every place is on the display.
-pub(crate) fn read(layouts: Option<&Layouts>) -> Layouts {
-    let on = |spot: &Spot| {
-        let [x, y, w, h] = spot.at;
-        x >= 0. && y >= 0. && w > 0. && h > 0. && x + w <= 1.001 && y + h <= 1.001
-    };
-    let sound = |l: &&Layout| (1..=WINDOWS).contains(&l.len()) && l.iter().all(on);
-    let of = |all: &Vec<Layout>| all.iter().filter(sound).take(LAYOUTS).cloned().collect::<Vec<_>>();
+/// The settings' layouts, those whose every place is on the display. `was`, the ones until now, knew their windows.
+pub(crate) fn read(layouts: Option<&Layouts>, was: &Layouts) -> Layouts {
+    let on = |[x, y, w, h]: [f64; 4]| x >= 0. && y >= 0. && w > 0. && h > 0. && x + w <= 1.001 && y + h <= 1.001;
+    let sound = |l: &&Layout| l.len() <= WINDOWS && placed(l) > 0 && l.iter().filter_map(|spot| spot.at).all(on);
+    let bare = |l: &Layout| l.iter().map(|spot| Spot { window: 0, ..spot.clone() }).collect::<Vec<_>>();
+    let known = |l: &Layout| was.values().flatten().find(|old| bare(old) == *l).unwrap_or(l).clone();
+    let of = |all: &Vec<Layout>| all.iter().filter(sound).take(LAYOUTS).map(known).collect::<Vec<_>>();
     let apps = layouts.into_iter().flatten().map(|(app, all)| (app.clone(), of(all)));
     apps.filter(|(_, all)| !all.is_empty()).collect()
+}
+
+/// How many windows it places.
+fn placed(layout: &Layout) -> usize {
+    layout.iter().filter(|spot| spot.at.is_some()).count()
 }
 
 /// The windows of `look` a layout may move, each once: those a slot of any window may hold.
@@ -90,42 +109,34 @@ pub struct Plan {
     pub area: Frame,
 }
 
-/// What a window is known by: its id, else its title but for its digits (`Participants (4)`).
-fn name(id: &str, title: &str) -> (bool, String) {
-    if id.is_empty() { (false, title.replace(|c: char| c.is_ascii_digit(), "")) } else { (true, id.to_string()) }
-}
-
-fn spot_name(spot: &Spot) -> (bool, String) {
-    name(&spot.id, &spot.title)
-}
-
-fn seen_name(seen: &Seen) -> (bool, String) {
-    name(seen.identifier.as_deref().unwrap_or_default(), &seen.title)
-}
-
-/// The window each spot of `layout` gets, and how many by name. The rest go in the order they opened, a window id
-/// growing as they do: a Slack window's title is what it shows.
+/// The window each spot of `layout` gets, and how many are known to be it. The rest go in the order they opened, a
+/// window id growing as they do: a Slack window's title is what it shows.
 fn cast<'a>(layout: &Layout, windows: &[&'a Seen]) -> (Vec<Option<&'a Seen>>, usize) {
     let mut left = windows.to_vec();
     left.sort_by_key(|s| s.window);
-    let mut take = |is: &dyn Fn(&Seen) -> bool| left.iter().position(|s| is(s)).map(|at| left.remove(at));
-    let mut cast: Vec<_> = layout.iter().map(|spot| take(&|s| seen_name(s) == spot_name(spot))).collect();
-    let named = cast.iter().flatten().count();
-    for (spot, window) in layout.iter().zip(&mut cast).filter(|(_, window)| window.is_none()) {
-        *window = take(&|s| s.subrole == spot.kind);
-    }
-    (cast, named)
+    let mut cast = vec![None; layout.len()];
+    let mut fill = |is: &dyn Fn(&Spot, &Seen) -> bool| {
+        for (spot, window) in layout.iter().zip(&mut cast).filter(|(_, window)| window.is_none()) {
+            *window = left.iter().position(|s| is(spot, s)).map(|at| left.remove(at));
+        }
+        cast.iter().flatten().count()
+    };
+    fill(&|spot, s| spot.window == s.window);
+    let known = fill(&Spot::names);
+    fill(&|spot, s| spot.kind == s.subrole);
+    (cast, known)
 }
 
-/// Which of `layouts` is nearest these windows: the most known by name, then the fewest places left empty, then
-/// the fewest windows left out, then the last saved. One window alone goes only by a layout of one: it does not sit
-/// in a corner.
+/// Which of `layouts` is nearest these windows: the most known, then the fewest places left empty, then the fewest
+/// windows it says nothing of, then the last saved. One window alone goes only by a layout that places one: it does
+/// not sit in a corner.
 fn nearest(layouts: &[Layout], windows: &[&Seen]) -> Option<usize> {
     let fits = |layout: &Layout| {
-        let (cast, named) = cast(layout, windows);
-        let held = cast.iter().flatten().count();
-        let score = (named, Reverse(layout.len() - held), Reverse(windows.len() - held));
-        (held > 0 && (windows.len() > 1 || layout.len() == 1)).then_some(score)
+        let (cast, known) = cast(layout, windows);
+        let held = layout.iter().zip(&cast).filter(|(spot, window)| spot.at.is_some() && window.is_some()).count();
+        let said = cast.iter().flatten().count();
+        let score = (known, Reverse(placed(layout) - held), Reverse(windows.len() - said));
+        (held > 0 && (windows.len() > 1 || placed(layout) == 1)).then_some(score)
     };
     let scores = layouts.iter().enumerate().filter_map(|(at, layout)| Some((fits(layout)?, Reverse(at))));
     scores.max().map(|(_, Reverse(at))| at)
@@ -137,7 +148,7 @@ pub(crate) fn plan(layouts: &[Layout], windows: &[&Seen], area: Frame) -> Plan {
     let mut found: Vec<(&Seen, Frame)> = match saved {
         Some(at) => {
             let spots = layouts[at].iter().zip(cast(&layouts[at], windows).0);
-            spots.filter_map(|(spot, window)| Some((window?, place(spot.at, area)))).collect()
+            spots.filter_map(|(spot, window)| Some((window?, place(spot.at?, area)))).collect()
         }
         None => windows.iter().find(|s| s.subrole == "AXStandardWindow").map(|s| (*s, area)).into_iter().collect(),
     };
@@ -161,24 +172,22 @@ fn place([x, y, w, h]: [f64; 4], area: Frame) -> Frame {
     Frame::new(across(x), down(y), across(x + w) - across(x), down(y + h) - down(y))
 }
 
-/// `layouts` with these windows as they lie on `area`, in place of the one of the same windows.
-pub(crate) fn keep(layouts: &[Layout], windows: &[&Seen], area: Frame) -> Vec<Layout> {
-    let mut windows = windows[..windows.len().min(WINDOWS)].to_vec();
+/// `layouts` with the windows open now, those `lying` on `area` as they lie, in place of one of the same windows.
+pub(crate) fn keep(layouts: &[Layout], windows: &[&Seen], lying: impl Fn(&Seen) -> bool, area: Frame) -> Vec<Layout> {
+    let mut windows = windows.to_vec();
+    windows.sort_by_key(|s| !lying(s));
+    windows.truncate(WINDOWS);
     windows.sort_by_key(|s| s.window);
     let spot = |s: &&Seen| {
         let id = s.identifier.clone().unwrap_or_default();
-        let round = |share: f64| (share * 10_000.).round() / 10_000.;
-        let at = s.frame.clip(&area).share(area).map(|share| round(f64::from(share)));
-        Spot { title: if id.is_empty() { s.title.clone() } else { String::new() }, id, kind: s.subrole.clone(), at }
+        let round = |share: f32| (f64::from(share) * 10_000.).round() / 10_000.;
+        let at = lying(s).then(|| s.frame.clip(&area).share(area).map(round));
+        let title = if id.is_empty() { s.title.clone() } else { String::new() };
+        Spot { id, title, kind: s.subrole.clone(), at, window: s.window }
     };
-    let new: Layout = windows.iter().map(spot).collect();
-    let names = |layout: &Layout| {
-        let mut names: Vec<_> = layout.iter().map(spot_name).collect();
-        names.sort();
-        names
-    };
-    let others = layouts.iter().filter(|old| names(old) != names(&new)).cloned();
-    [new.clone()].into_iter().chain(others).take(LAYOUTS).collect()
+    let same = |old: &Layout| old.len() == windows.len() && cast(old, &windows).1 == old.len();
+    let others = layouts.iter().filter(|old| !same(old)).cloned();
+    [windows.iter().map(spot).collect()].into_iter().chain(others).take(LAYOUTS).collect()
 }
 
 #[cfg(test)]
@@ -207,7 +216,7 @@ mod tests {
     }
 
     fn save(layouts: &[Layout], windows: &[Seen]) -> Vec<Layout> {
-        keep(layouts, &windows.iter().collect::<Vec<_>>(), AREA)
+        keep(layouts, &windows.iter().collect::<Vec<_>>(), |s| s.frame.x >= AREA.x, AREA)
     }
 
     fn of(layouts: &[Layout], windows: &[Seen]) -> Plan {
@@ -268,6 +277,15 @@ mod tests {
         let slack = save(&[], &seen(&[(8, "", "Thread", SIDE), (7, "", "general", BIG)]));
         let at = [0., 0., 500., 500.];
         assert_eq!(goes(&of(&slack, &seen(&[(9, "", "Huddle", at), (7, "", "random", at)]))), [(7, BIG), (9, SIDE)]);
+        // The same windows saved again under other titles, then back at the first ones: the last save.
+        let again = save(&slack, &seen(&[(8, "", "Thread", BIG), (7, "", "random", SIDE)]));
+        let now = seen(&[(7, "", "general", at), (8, "", "Thread", at)]);
+        assert_eq!((again.len(), goes(&of(&again, &now))), (1, vec![(8, BIG), (7, SIDE)]));
+        // Written and read again, it still knows them.
+        let app = |layouts: &[Layout]| Layouts::from([("a".to_string(), layouts.to_vec())]);
+        let text = serde_json::to_string(&app(&again)).unwrap();
+        let written = from_settings(&mut serde_json::Deserializer::from_str(&text)).unwrap();
+        assert_eq!(read(written.as_ref(), &app(&again)), app(&again));
         // Digits are not its name; a dialog is no window's stand-in.
         let people = save(&[], &seen(&[(1, "", "Participants (4)", SIDE), (2, "", "Call", BIG)]));
         let mut now = seen(&[(5, "", "Call", at), (6, "", "Participants (12)", at), (4, "", "Alert", at)]);
@@ -277,23 +295,58 @@ mod tests {
     }
 
     #[test]
+    fn a_save_is_of_all_the_windows_open_and_one_on_another_display_is_left_there() {
+        // The chat taken to the other display and the rest saved again: the last save, not the one with it here.
+        let (meeting, share, chat) =
+            ((2, MAIN, "", SIDE), (3, "", "Zoom Meeting", BIG), (1, "", "Zoom Workplace", [0., 0., 500., 500.]));
+        let first = zoom().remove(1);
+        let now = seen(&[meeting, share, chat]);
+        let saved = save(&[first], &now);
+        let plan = of(&saved, &now);
+        assert_eq!(
+            (saved.len(), goes(&plan), plan.left),
+            (1, vec![(3, BIG), (2, SIDE)], vec!["Zoom Workplace".to_string()])
+        );
+        // Of two with one title, the one that was here.
+        let two = seen(&[(5, "", "Untitled", BIG), (4, "", "Untitled", [0., 0., 500., 500.])]);
+        assert_eq!(goes(&of(&save(&[], &two), &two)), [(5, BIG)]);
+        let reopened = seen(&[(14, "", "Untitled", SIDE), (15, "", "Untitled", SIDE)]);
+        assert_eq!(goes(&of(&save(&[], &two), &reopened)), [(15, BIG)]);
+    }
+
+    #[test]
+    fn a_window_of_no_title_is_not_known_nor_a_dialog_a_window() {
+        let at = [0., 0., 500., 500.];
+        let untitled = save(&[], &seen(&[(1, "", "", BIG), (2, "", "", SIDE)]));
+        let both = save(&untitled, &seen(&[(3, "", "Editor", SIDE), (4, "", "Preview", BIG)]));
+        let again = save(&both, &seen(&[(1, "", "", BIG), (2, "", "", SIDE)]));
+        assert_eq!(goes(&of(&again, &seen(&[(13, "", "Editor", at), (14, "", "", at)]))), [(14, BIG), (13, SIDE)]);
+        let mut dialog = seen(&[(9, "", "Settings", at), (8, "", "Call", at)]);
+        dialog[0].subrole = "AXDialog".into();
+        let settings = save(&[], &seen(&[(5, "", "Settings", BIG), (6, "", "Call", SIDE)]));
+        assert_eq!(goes(&of(&settings, &dialog)), [(8, SIDE)]);
+    }
+
+    #[test]
     fn a_layout_keeps_no_title_beside_an_id_and_the_last_few_alone() {
         let saved = zoom();
         assert_eq!((saved[0][0].id.as_str(), saved[0][0].title.as_str()), (MAIN, ""));
         let mut many = Vec::new();
-        for title in ["a", "b", "c", "d", "e", "f", "g", "h", "i"] {
-            many = save(&many, &seen(&[(1, "", title, BIG)]));
+        for (window, title) in (1..).zip(["a", "b", "c", "d", "e", "f", "g", "h", "i"]) {
+            many = save(&many, &seen(&[(window, "", title, BIG)]));
         }
         assert_eq!((many.len(), many[0][0].title.as_str(), many[7][0].title.as_str()), (LAYOUTS, "i", "b"));
-        let lots: Vec<_> = (0..12).map(|n| (n, "", "x", BIG)).collect();
+        let lots: Vec<_> = (1..20).map(|n| (n, "", "x", BIG)).collect();
         assert_eq!(save(&[], &seen(&lots))[0].len(), WINDOWS);
     }
 
     #[test]
     fn the_settings_layouts_are_those_on_the_display() {
-        let from = |text: &str| from_settings(&mut serde_json::Deserializer::from_str(text)).map(|l| read(l.as_ref()));
+        let from = |text: &str| {
+            from_settings(&mut serde_json::Deserializer::from_str(text)).map(|l| read(l.as_ref(), &Layouts::new()))
+        };
         let one = |at: &str| format!(r#"{{"a": [[{{"title": "x", "kind": "AXStandardWindow", "at": {at}}}]]}}"#);
-        assert_eq!(from(&one("[0, 0, 0.5, 1]")).unwrap()["a"][0][0].at, [0., 0., 0.5, 1.]);
+        assert_eq!(from(&one("[0, 0, 0.5, 1]")).unwrap()["a"][0][0].at, Some([0., 0., 0.5, 1.]));
         for off in ["[0.8, 0, 0.5, 1]", "[0, 0, 0, 1]", "[-1, 0, 1, 1]"] {
             assert_eq!(from(&one(off)).unwrap(), Layouts::new(), "{off}");
         }

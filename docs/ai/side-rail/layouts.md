@@ -6,7 +6,8 @@ that mock), which named Zoom's, Slack's and Chrome's windows in code. Bryan: "se
 
 ## The rule
 
-- Arrange an app's windows on the rail's display, right-click its icon, **Save layout**. That set of windows has that layout.
+- Arrange an app's windows on the rail's display, right-click its icon, **Save layout**. That set of windows has that layout: all the app
+  has open. One on another display is part of the set, and left alone there.
 - A click on the icon puts them there. Placed once; Put back undoes it. Nothing moves as windows come and go.
 - Another set of windows, another layout. The same set saved again: in place of the old one. The last 8 are kept.
 - Nothing saved, or one window alone: the front window fills the display.
@@ -17,13 +18,14 @@ No app's name is in the code.
 
 macOS does not say what a window is for. In turn:
 
-1. The app's own name for it (`AXIdentifier`): Zoom's meeting is `zm.meeting.window.main`.
-2. Its title, digits aside: `Participants (4)`.
-3. What is left, of the same kind (a dialog never stands in for a window), in the order they opened: Slack's titles are what they show.
+1. The very window saved, while it stays open and ottospace runs, whatever its title is by then.
+2. The app's own name for it (`AXIdentifier`): Zoom's meeting is `zm.meeting.window.main`.
+3. Its kind and title, digits aside: `Participants (4)`. A blank title says nothing.
+4. What is left, of the same kind (a dialog never stands in for a window), in the order they opened: Slack's titles are what they show.
 
 ## Which layout
 
-The one with the most windows known by name (1 and 2); then the fewest places left empty; then the fewest windows left out; then the last
+The one with the most windows known (1 to 3); then the fewest places left empty; then the fewest windows left out; then the last
 saved. So a set never saved goes by its nearest: a place may stay empty, a window may be left alone, and the panel shows both first.
 
 ## Seeing it
@@ -42,7 +44,9 @@ chat in `Zoom Workplace`, Zoom's home window; no `Meeting chat`. 2026-12-23, Zoo
 
 ## Weakest points
 
-- **Titles that change, no id.** Two Slack pop-outs are told apart by the order they opened alone.
+- **Titles that change, no id.** Reopened, two Slack pop-outs are told apart by the order they opened alone; and a
+  layout saved under other titles may come back when those titles do.
 - **A window saved with its title keeps that title in `settings.json`** (none if it has an id). Never given to agents.
 - A `windows` rule that ignores a window keeps it out of every layout.
+- An app opened by the click fills the display with its first window, saved or not: that may be its splash. Click again.
 - The first click does less than the roles did: Zoom's windows are placed only once saved.

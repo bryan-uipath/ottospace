@@ -323,10 +323,9 @@ impl Model {
         self.side_rail().is_some_and(|rail| self.display_under(seen.frame) == Some(rail.display))
     }
 
-    /// How many of them a save goes by.
+    /// How many of them a save has a place for.
     fn side_rail_lying(&self, look: &Look) -> usize {
-        let lying = self.side_rail_windows(look).into_iter().filter(|seen| self.side_rail_lies(seen));
-        lying.count().min(window_layout::WINDOWS)
+        self.side_rail_windows(look).into_iter().filter(|seen| self.side_rail_lies(seen)).count()
     }
 
     /// Where each window of `look` goes at a click.
@@ -672,7 +671,7 @@ impl Model {
                 // be a splash. One the window rules leave alone stays.
                 let none = self.desktop_window(&app, bundle.as_deref()).is_none() || look.windows.is_empty();
                 let odd = to.is_empty() && !self.side_rail_windows(&look).is_empty();
-                let starts = to.len() < 2 && self.app_starts(&app, bundle.as_deref());
+                let starts = plan.saved.is_none() && self.app_starts(&app, bundle.as_deref());
                 if to.is_empty() && none || odd || starts {
                     self.app_to_rail(app, bundle, effects);
                 } else {
@@ -693,15 +692,15 @@ impl Model {
             Act::Keep { app, bundle, look } => {
                 let Some(rail) = self.side_rail() else { return };
                 let all = self.side_rail_windows(&look);
-                let lying: Vec<&Seen> = all.iter().filter(|seen| self.side_rail_lies(seen)).copied().collect();
-                if lying.is_empty() || !super::desktop::app_named(&app) {
+                let lit: Vec<Frame> = all.iter().filter(|seen| self.side_rail_lies(seen)).map(|s| s.frame).collect();
+                if lit.is_empty() || !super::desktop::app_named(&app) {
                     return;
                 }
                 let area = self.side_rail_fill().unwrap_or_default();
-                let layouts = window_layout::keep(self.side_rail_layouts(&app, bundle.as_deref()), &lying, area);
-                let lit = lying.iter().take(window_layout::WINDOWS).map(|s| s.frame).collect();
+                let was = self.side_rail_layouts(&app, bundle.as_deref());
+                let layouts = window_layout::keep(was, &all, |seen| self.side_rail_lies(seen), area);
                 if let Some(menu) = self.side_rail.menu.as_mut().filter(|menu| menu.app == app) {
-                    (menu.windows, menu.saved) = (lying.len().min(window_layout::WINDOWS), true);
+                    (menu.windows, menu.saved) = (lit.len(), true);
                     menu.look = look;
                 }
                 self.side_rail_saves(app, bundle, layouts, effects);
@@ -1173,7 +1172,8 @@ mod tests {
         };
         assert_eq!(lit[..], [left, right]);
         let shares: Vec<_> = layouts[0].iter().map(|spot| (spot.title.as_str(), spot.at)).collect();
-        assert_eq!(shares, [("Meeting", [0., 0., 0.6667, 1.]), ("Chat", [0.6667, 0., 0.3333, 1.])]);
+        let right_of = Some([0.6667, 0., 0.3333, 1.]);
+        assert_eq!(shares, [("Meeting", Some([0., 0., 0.6667, 1.])), ("Chat", right_of), ("Home", None)]);
         assert_eq!(rows(&m), (2, true, vec![MenuRow::Snap, MenuRow::Keep, MenuRow::Forget, MenuRow::Unpin]));
         // Both moved away since; the click puts each back, Undo where it was.
         let away = [[200., 200., 500., 500.], [900., 200., 500., 500.]];
@@ -1214,7 +1214,7 @@ mod tests {
         let (mut m, _) = two();
         let half = |x| crate::window_layout::Spot {
             kind: "AXStandardWindow".into(),
-            at: [x, 0., 0.5, 1.],
+            at: Some([x, 0., 0.5, 1.]),
             ..Default::default()
         };
         m.side_rail.layouts = [("Zoom".to_string(), vec![vec![half(0.), half(0.5)]])].into();

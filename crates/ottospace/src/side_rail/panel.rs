@@ -73,7 +73,7 @@ impl Workspace {
         let says = match () {
             _ if saved => "Saved. A click on the icon goes by it.",
             _ if plan.places.is_empty() => "No window open. A click on the icon opens one.",
-            _ if plan.saved.is_some() => "A click on the icon puts these where you saved them.",
+            _ if plan.saved.is_some() => "A click puts these where you saved them.",
             _ if plan.left.is_empty() => "A click on the icon fills the display.",
             _ => "Fills the display. Arrange them, then save.",
         };
@@ -127,9 +127,9 @@ impl Workspace {
             };
             let cell = div().size_full().rounded(px(5.)).border_1().border_color(line).bg(back).overflow_hidden();
             let cell = cell.px_1().flex().items_center().justify_center().gap_1().text_xs().child(number(at + 1));
-            // A small one has room for its number alone.
+            // A narrow one has room for its number alone.
             let named = || div().min_w_0().child(crate::cut_text(titled(&place.title).to_string()));
-            let cell = cell.when(w > 0.25 && h > 0.25, |cell| cell.child(named()));
+            let cell = cell.when(w > 0.4 && h > 0.25, |cell| cell.child(named()));
             let at = div().absolute().left(relative(x)).top(relative(y)).w(relative(w)).h(relative(h));
             at.p(px(2.)).child(cell)
         });

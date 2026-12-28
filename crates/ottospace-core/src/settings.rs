@@ -252,9 +252,9 @@ pub struct Settings {
     /// Whether the side rail's code view shows the code city (default); `false`, the files and their diffs alone.
     #[serde(default)]
     pub rail_city: Option<bool>,
-    /// Where each app's windows go on the side rail's display (`side_rail` flag), by bundle id, else name: `rank`, its
-    /// windows' roles, the highest first (it takes the big area while open), and `big`, that area's width as a share of
-    /// the display. Set from the panel of the app's icon on the rail.
+    /// Where each app's windows go on the side rail's display (`side_rail` flag), by bundle id, else name:
+    /// a layout for each set of windows saved (`window_layout::Layout`). Saved from the panel of the app's icon on
+    /// the rail.
     #[serde(default, deserialize_with = "crate::window_layout::from_settings")]
     pub window_layouts: Option<crate::window_layout::Layouts>,
     /// What each app grants agents on the desktop, by bundle id, else name:
@@ -1854,7 +1854,8 @@ mod tests {
 
     #[test]
     fn a_saved_layout_leaves_the_other_apps_as_written() {
-        let spot = crate::window_layout::Spot { title: "Chat".into(), at: [0., 0., 0.5, 1.], ..Default::default() };
+        let spot =
+            crate::window_layout::Spot { title: "Chat".into(), at: Some([0., 0., 0.5, 1.]), ..Default::default() };
         let text = r#"{"window_layouts": {"Notes": {"bg": 2}}}"#;
         let saved = with_window_layouts(text, "Zoom", &[vec![spot]]).unwrap();
         // Compared as JSON: the order of a layout's keys is serde_json's (`preserve_order`, on beside the shell).
