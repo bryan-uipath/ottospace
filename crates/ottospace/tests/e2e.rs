@@ -5025,9 +5025,11 @@ done
         asked["ask_bar"]["keys"],
         json!({"escape": true, "enter": false, "send": false, "dismiss": true, "hold": false})
     );
-    let asking = otto.wait_for("the card drawn", |o| {
+    // The page's card: the native one, until it paints, has no room round it.
+    let slip_width = |s: &Value| s["ask_rects"]["slip"]["box"].as_array().and_then(|r| r.get(2)?.as_f64());
+    let asking = otto.wait_for("the page's card", |o| {
         let s = state(o);
-        let width = s["ask_rects"]["panel"].as_array().and_then(|r| r.get(2)?.as_f64())?;
+        let width = slip_width(&s).filter(|_| s["ask_rects"]["slip"]["step"] == "asking")?;
         (s["ask_bar"]["step"]["secs"].as_u64() >= Some(1)).then_some(width)
     });
     let answered = otto.wait_for("the reply", |o| {
@@ -5035,8 +5037,11 @@ done
         (ask["said"] == "Warm reply 1").then_some(ask)
     });
     assert_eq!(answered["step"], json!({"name": "outcome", "here": false}), "{answered}");
-    let width = state(&otto)["ask_rects"]["panel"][2].as_f64();
-    assert_eq!(width, Some(asking), "one width at every step");
+    let width = otto.wait_for("the outcome drawn", |o| {
+        let s = state(o);
+        slip_width(&s).filter(|_| s["ask_rects"]["slip"]["step"] == "answer")
+    });
+    assert_eq!(width, asking, "one width at every step");
     // The next ask: the same process, its second turn; warmed once.
     otto.call(json!({"cmd": "ask_bar", "text": "a quick one"}));
     otto.wait_for("the second reply", |o| (state(o)["ask_bar"]["said"] == "Warm reply 2").then_some(()));
@@ -5100,22 +5105,25 @@ esac
     let login = otto.wait_for("the task filed", |o| task(o, "fix the login").or_else(|| task(o, "Fix the login")));
 
     // Esc, then ×, while it waits: cancelled, no task of its own.
+    // On the page's card: the native one shows until it paints, its buttons elsewhere. The page's click
+    // comes back from Chromium after the reply.
     let press = |o: &Otto, control: &str| {
-        let drawn =
-            o.wait_for("the card drawn", |o| Some(state(o)["ask_rects"][control].clone()).filter(Value::is_array));
-        o.user_click(at(rect(&drawn), 0.5, 0.5))
+        let drawn = o.wait_for("the page's card", |o| {
+            let slip = state(o)["ask_rects"]["slip"].clone();
+            (slip["step"] == "asking").then(|| slip[control].clone()).filter(Value::is_array)
+        });
+        o.user_click(at(rect(&drawn), 0.5, 0.5));
+        o.wait_for("the card gone", |o| state(o)["ask_bar"].is_null().then_some(()));
     };
     otto.call(json!({"cmd": "ask_bar", "text": "never mind this"}));
     let gone = otto.user_key("escape");
     assert!(gone["ask_bar"].is_null(), "{}", gone["ask_bar"]);
     otto.call(json!({"cmd": "ask_bar", "text": "nor this"}));
-    let gone = press(&otto, "close");
-    assert!(gone["ask_bar"].is_null(), "{}", gone["ask_bar"]);
+    press(&otto, "close");
 
     // Background: the card goes, the ask runs on in a task; its reply lands there, done.
     otto.call(json!({"cmd": "ask_bar", "text": "what waits on me?"}));
-    let gone = press(&otto, "later");
-    assert!(gone["ask_bar"].is_null(), "{}", gone["ask_bar"]);
+    press(&otto, "later");
     let moved = otto.wait_for("the ask's task", |o| task(o, "what waits on me?"));
     assert_eq!((&moved["state"], &moved["dispatched"]), (&json!("running"), &json!(true)), "{moved}");
     otto.wait_for("the reply landed", |o| task(o, "what waits on me?").filter(|t| t["state"] == "done"));
@@ -5128,8 +5136,7 @@ esac
 
     // The router's words: a proposal; the task needs you.
     otto.call(json!({"cmd": "ask_bar", "text": "tell it to hurry"}));
-    let closed = press(&otto, "later");
-    assert!(closed["ask_bar"].is_null(), "{}", closed["ask_bar"]);
+    press(&otto, "later");
     let hurry =
         otto.wait_for("the proposal waits", |o| task(o, "tell it to hurry").filter(|t| t["state"] == "needs_you"));
     // Its row opens its preamble, with Send (⌘J goes there too: a core test). A client's click sends nothing.
@@ -29843,8 +29850,11 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
         "{}",
         on["ask_bar"]
     );
-    let card = on["ask_rects"]["panel"].as_array().cloned().unwrap_or_default();
-    assert!(card.len() == 4 && card[2].as_f64() > Some(300.), "the card is drawn: {}", on["ask_rects"]);
+    // Drawn once its page paints, or the native card after a moment.
+    otto.wait_for("the card drawn", |o| {
+        let card = o.call(json!({"cmd": "state"}))["ask_rects"]["panel"].clone();
+        (card[2].as_f64() > Some(300.)).then_some(())
+    });
     std::thread::sleep(Duration::from_millis(300));
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("what is next"), "the words reached the state");
     double(3000);
