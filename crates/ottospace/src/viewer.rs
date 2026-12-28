@@ -809,7 +809,7 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show, whol
         review::STAGED => Some(&["-M", "--cached", "HEAD"]),
         review::UNSTAGED => Some(&["-M"]),
         review::CONFLICTED | review::UNCOMMITTED => Some(&["-M", "HEAD"]),
-        name if review::ref_name(name) || name == review::LAST_COMMIT => Some(&["-M", "--merge-base", name, "HEAD"]),
+        name if review::base_ref(name) || name == review::LAST_COMMIT => Some(&["-M", "--merge-base", name, "HEAD"]),
         _ => None,
     };
     // `HEAD` as the commit it is now: what the rows are of (`Patch::head`), whatever is committed meanwhile.
@@ -934,9 +934,14 @@ pub(super) fn patch_by(
     rels: &[&str],
     show: Show,
 ) -> Result<review::Patch, Read> {
+    if !show.filters {
+        // Into no submodule either: its own config names programs too.
+        diff.args(["-c", "diff.submodule=short"]);
+    }
     // A fixed argv; the paths literal pathspecs, never patterns.
     diff.env("GIT_LITERAL_PATHSPECS", "1").env("GIT_NO_LAZY_FETCH", "1");
     diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv"]);
+    diff.args((!show.filters).then_some("--ignore-submodules=dirty"));
     // More lines than any file read has.
     diff.arg(if show.whole { "-U1000000" } else { "-U3" });
     diff.args((!show.space).then_some("-w")).args(revs).arg("--").args(rels);
@@ -1187,6 +1192,27 @@ fn page_line(body: &Body, row: u32, before: bool) -> Option<u32> {
 fn top_line(core: &ottospace_core::viewer::Viewer, body: &Body) -> Option<u32> {
     let row = core.insets.row(core.top);
     (row..=row.saturating_add(core.page.max(1))).find_map(|row| page_line(body, row, core.before))
+}
+
+/// What a diff says at line `line` of its page's side.
+fn line_text(body: &Body, line: u32, before: bool) -> Option<&str> {
+    let Body::Diff(patch, _) = body else { return None };
+    let row = row_of_line(body, line, before)?;
+    match patch.rows.get(row as usize)? {
+        review::Row::Line { text, .. } => Some(text),
+        review::Row::Hunk { .. } => None,
+    }
+}
+
+/// The line that says `text`, the nearest to `line`: another pull request's has it elsewhere. Else `line`.
+fn line_like(body: &Body, line: u32, text: &str, before: bool) -> u32 {
+    let Body::Diff(patch, _) = body else { return line };
+    let says = |(at, row): (usize, &review::Row)| match row {
+        review::Row::Line { text: said, .. } if said == text => page_line(body, at as u32, before),
+        _ => None,
+    };
+    let near = patch.rows.iter().enumerate().filter_map(says).min_by_key(|at| at.abs_diff(line));
+    near.filter(|_| !text.trim().is_empty()).unwrap_or(line)
 }
 
 /// Viewer `pane` with line `line` of its file at the top.
@@ -1561,8 +1587,10 @@ impl Workspace {
                 actions.push(Action::ViewerRead { pane: *id, path: path.clone(), read });
                 actions.extend(diff_rows_text(*id, path, &view.body));
                 // Read again by `gw`: the line that was at the top is there still.
-                let held_line = self.diffs_held.remove(id).filter(|(of, _)| of == path);
-                self.lines_held.extend(held_line.map(|(_, line)| line).or(line).map(|line| (*id, line)));
+                let held_line = self.diffs_held.remove(id).filter(|(of, ..)| of == path);
+                let before = self.model.viewer(*id).is_some_and(|core| core.before);
+                let held_line = held_line.map(|(_, line, text)| line_like(&view.body, line, &text, before));
+                self.lines_held.extend(held_line.or(line).map(|line| (*id, line)));
                 if let Some((text, file)) = text {
                     let stamp = core_stamp(view.stamp);
                     // A text read anew may be a new buffer, its versions counted from 0 again.
@@ -2850,9 +2878,20 @@ impl Workspace {
     pub(crate) fn comments_go(&mut self, by: Origin, window: &Window, cx: &mut Context<Self>) -> bool {
         let Some(action) = self.model.comments_go() else { return false };
         if !ottospace_mac::window::key_repeating() {
-            self.dispatch(action, by, window, cx);
+            self.tray_go(action, by, window, cx);
         }
         true
+    }
+
+    /// Comments on their way. From the second display's diff, what asks more first (the new-task box, "Submit
+    /// review?") is in ottospace's window: it comes forward.
+    fn tray_go(&mut self, action: Action, by: Origin, window: &Window, cx: &mut Context<Self>) {
+        let (review, composing) = (action == Action::ReviewSubmit, self.model.compose.is_some());
+        self.dispatch(action, by, window, cx);
+        let asks = if review { self.model.confirm.is_some() } else { !composing && self.model.compose.is_some() };
+        if asks {
+            self.side_rail_asked(window, cx);
+        }
     }
 
     /// The tray: the workspace's comments, by file, and the way they go (⌘↵) or ×.
@@ -2869,7 +2908,7 @@ impl Workspace {
         let said = format!("{} · {}", counted(n), files.join(" · "));
         let go = if self.model.comments_reach_agent() { "Send to agent ⌘↵" } else { "New task with them ⌘↵" };
         let send = tray_button(go, true, &self.marks, crate::Mark::CommentTray(0)).on_click(
-            cx.listener(|this, _, window, cx| drop(this.dispatch(Action::DiffCommentsSend, this.input, window, cx))),
+            cx.listener(|this, _, window, cx| this.tray_go(Action::DiffCommentsSend, this.input, window, cx)),
         );
         let discard = tray_button("×", false, &self.marks, crate::Mark::CommentTray(1)).on_click(
             cx.listener(|this, _, window, cx| drop(this.dispatch(Action::DiffCommentsDiscard, this.input, window, cx))),
@@ -2903,9 +2942,8 @@ impl Workspace {
         }
         let drafts = self.model.review_drafts()?;
         let said = format!("{} for PR #{}", drafts.count(), drafts.of.number);
-        let submit = tray_button("Submit review…", true, &self.marks, crate::Mark::CommentTray(3)).on_click(
-            cx.listener(|this, _, window, cx| drop(this.dispatch(Action::ReviewSubmit, this.input, window, cx))),
-        );
+        let submit = tray_button("Submit review…", true, &self.marks, crate::Mark::CommentTray(3))
+            .on_click(cx.listener(|this, _, window, cx| this.tray_go(Action::ReviewSubmit, this.input, window, cx)));
         let discard = tray_button("Discard", false, &self.marks, crate::Mark::CommentTray(4)).on_click(
             cx.listener(|this, _, window, cx| drop(this.dispatch(Action::ReviewDiscard, this.input, window, cx))),
         );
@@ -3443,10 +3481,11 @@ impl Workspace {
                 "streams": picture.stream.is_some(),
             }),
         };
+        let focused = if self.model.rail_keys() { Some(RAIL) } else { self.model.focused };
         // A test run's: where the comment tray's Send, × and Undo are drawn, on the focused viewer.
         let tray = |id: PaneId| {
             std::env::var_os("OTTOSPACE_E2E")?;
-            (self.model.focused == Some(id) && self.model.comment_foot_shows(id)).then_some(())?;
+            (focused == Some(id) && self.model.comment_foot_shows(id)).then_some(())?;
             let marks = self.marks.borrow();
             let at = |n: u8| marks.get(&crate::Mark::CommentTray(n)).copied().map(crate::rect);
             Some(
@@ -3456,7 +3495,7 @@ impl Workspace {
         // And its thread's in focus: its foot's controls; each folded one's chip, by its id.
         let threads = |id: PaneId| {
             std::env::var_os("OTTOSPACE_E2E")?;
-            (self.model.focused == Some(id)).then_some(())?;
+            (focused == Some(id)).then_some(())?;
             let marks = self.marks.borrow();
             let at = |mark: crate::Mark| marks.get(&mark).copied().map(crate::rect);
             let foot = |n: u8| at(crate::Mark::ThreadFoot(n));
@@ -4191,7 +4230,12 @@ impl Label {
         };
         let pr = c.github.as_ref().map(|on| on.of.number).or(c.spot.as_ref().map(|spot| spot.of.number));
         let to = named(c.to, pr);
-        Label { to, state: state.into() }
+        // Which of the user's it is, over every file: `]n` goes through them.
+        let state = match model.comment_place_of(c) {
+            Some((at, of)) => format!("{state} {at}/{of}").trim_start().to_string().into(),
+            None => state.into(),
+        };
+        Label { to, state }
     }
 
     /// Its width, each word's by `of`.
@@ -4972,11 +5016,11 @@ impl Workspace {
 
     /// `Effect::DiffAgain`: diff `id` read again, the line at its top held.
     pub(crate) fn diff_again(&mut self, id: PaneId) {
-        let line = self
-            .viewers
-            .get(&id)
-            .zip(self.model.viewer(id))
-            .and_then(|(view, core)| Some((view.path.clone(), top_line(core, &view.body)?)));
+        let line = self.viewers.get(&id).zip(self.model.viewer(id)).and_then(|(view, core)| {
+            let line = top_line(core, &view.body)?;
+            let text = line_text(&view.body, line, core.before).unwrap_or_default().to_string();
+            Some((view.path.clone(), line, text))
+        });
         self.forget_viewer(id);
         // Still being read since the last one: what that held stays.
         self.diffs_held.extend(line.map(|line| (id, line)));
@@ -5357,6 +5401,31 @@ mod tests {
         assert!(matches!(local("new.rs"), Read::Diff { added: 2, removed: 0, .. }), "staged");
         git(&["commit", "-qam", "merged"]);
         assert_eq!(local("new.rs"), Read::NoChange);
+        // A filter the repository names, or a submodule's own, never runs.
+        let ran = top.join("ran");
+        let filter = format!("sh -c 'touch {}; cat'", ran.display());
+        let sub = top.join("sub");
+        fs::create_dir(&sub).expect("a folder");
+        let there = |args: &[&str]| git(&[&["-C", "sub"], args].concat());
+        there(&["init", "-q"]);
+        for name in [&top, &sub] {
+            fs::write(name.join(".gitattributes"), "*.rs filter=made-up\n").expect("a file");
+        }
+        fs::write(sub.join("s.rs"), "one\n").expect("a file");
+        there(&["add", "."]);
+        there(&["commit", "-qm", "one"]);
+        git(&["add", "."]);
+        git(&["commit", "-qm", "sub"]);
+        there(&["commit", "-q", "--allow-empty", "-m", "two"]);
+        for (set, value) in [("filter.made-up.clean", filter.as_str()), ("diff.submodule", "diff")] {
+            git(&["config", set, value]);
+            there(&["config", set, value]);
+        }
+        fs::write(sub.join("s.rs"), "two\n").expect("an edit");
+        fs::write(top.join("new.rs"), "one\nthree\n").expect("an edit");
+        assert!(matches!(local("new.rs"), Read::Diff { added: 1, .. }));
+        assert!(matches!(local("sub"), Read::Diff { .. }), "{:?}", local("sub"));
+        assert!(!ran.exists(), "a filter ran");
     }
 
     /// A diff read without its changes of white space: fewer lines, and the whole beside them; with no
@@ -5512,6 +5581,7 @@ mod tests {
             shown: "a.rs".into(),
             diff: true,
             base: None,
+            compared: None,
             rows: [0, 2],
             said: vec!["why?".into()],
             sent: 0,

@@ -83,9 +83,9 @@ pub enum Item {
     /// The shown conversation's agent in another permission mode: its place in `Permission::ALL`.
     Permission(u8),
     /// The Changes section's branch group read from another base: the choice at this place
-    /// (`Model::changes_choices`).
+    /// (`Model::base_choices`).
     Base(u8),
-    /// The Changes section's branch group showing another pull request of `Model::changes_prs`,
+    /// The Changes section's branch group showing another pull request of `Model::stack_prs`,
     /// by its number: a refresh that replaces it closes the menu.
     Pr(u32),
     /// A tool of the left rail's … (`Section::tool`): its section, as its cell's click.
@@ -423,6 +423,10 @@ pub enum MenuOf {
     RailTools,
     /// The base button of the Changes section's branch group (`b` in list mode).
     ChangesBase,
+    /// The base button of a review list, or of the second display's files.
+    ReviewBase(At),
+    /// A `…` of the stack's strip there: the pull requests from one place to another (`changes::fold`).
+    ReviewStack(At, usize, usize),
     /// The pull request button of the Changes section's branch group: the task's and its stack's.
     ChangesPr,
     /// A file pane's title (a viewer's, or a page an agent opened): a click on it.
@@ -632,12 +636,19 @@ impl Model {
                 let tools = self.sections().into_iter().filter(|s| s.tool()).map(Item::Tool);
                 return tools.chain(self.rail_transcript().then_some(Item::TranscriptShow)).collect();
             }
-            MenuOf::ChangesBase => {
-                let count = self.changes_choices().len().min(u8::MAX.into());
+            MenuOf::ChangesBase | MenuOf::ReviewBase(_) => {
+                let Some(root) = self.menu_checkout(of) else { return Vec::new() };
+                let count = self.base_choices(root).len().min(u8::MAX.into());
                 return (0..count as u8).map(Item::Base).collect();
             }
+            MenuOf::ReviewStack(_, from, to) => {
+                let chips = self.menu_checkout(of).map(|root| self.stack_strip(root)).unwrap_or_default();
+                let folded = chips.iter().take(*to + 1).skip(*from);
+                return folded.filter_map(|chip| chip.number).map(Item::Pr).collect();
+            }
             MenuOf::ChangesPr => {
-                return self.changes_prs().iter().map(|pr| Item::Pr(pr.number)).collect();
+                let prs = self.changes_root().map(|root| self.stack_prs(root)).unwrap_or_default();
+                return prs.iter().map(|pr| Item::Pr(pr.number)).collect();
             }
             MenuOf::Snooze(id) if self.finish(&crate::talk::Subject::Task(*id)).is_some_and(|b| b.snooze) => {
                 return SNOOZE_FOR.into_iter().map(Item::Snooze).collect();
@@ -790,10 +801,11 @@ impl Model {
             }
             // Its words and why, the base read now checked: `✓ The whole stack · #683–#685 vs main`.
             Item::Base(at) => {
-                let Some(choice) = self.changes_choices().into_iter().nth(usize::from(at)) else {
+                let Some(root) = self.menu_checkout(&menu.row) else { return String::new() };
+                let Some(choice) = self.base_choices(root).into_iter().nth(usize::from(at)) else {
                     return String::new();
                 };
-                let on = self.changes_bar.pick.as_ref().map(|pick| &pick.base) == choice.base.as_ref();
+                let on = self.change_pick(root).and_then(|pick| pick.base.as_ref()) == choice.base.as_ref();
                 let check = if on { "✓ " } else { "" };
                 format!("{check}{} · {}", choice.label, choice.why)
             }
@@ -804,10 +816,11 @@ impl Model {
                 None => item.label().into(),
             },
             Item::Pr(number) => {
-                let Some(pr) = self.changes_prs().into_iter().find(|pr| pr.number == number) else {
+                let Some(root) = self.menu_checkout(&menu.row) else { return String::new() };
+                let Some(pr) = self.stack_prs(root).into_iter().find(|pr| pr.number == number) else {
                     return String::new();
                 };
-                let check = if self.changes_pr().map(|shown| shown.number) == Some(number) { "✓ " } else { "" };
+                let check = if self.shown_pr(root).map(|shown| shown.number) == Some(number) { "✓ " } else { "" };
                 let title = crate::ax::truncate(pr.title.as_deref().unwrap_or_default(), MENU_TITLE);
                 format!("{check}#{number} {title}").trim_end().to_string()
             }
@@ -947,6 +960,11 @@ impl Model {
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
                 self.sidebar() == Some(Section::Changes) && self.changes_root().is_some()
             }
+            MenuOf::ReviewBase(At::Rail) | MenuOf::ReviewStack(At::Rail, ..) => self.rail_page().is_some(),
+            MenuOf::ReviewBase(At::Pane(id)) | MenuOf::ReviewStack(At::Pane(id), ..) => {
+                self.shown_panes().contains(id) && self.review(*id).is_some()
+            }
+            MenuOf::ReviewBase(At::Tab(_) | At::Curtain) | MenuOf::ReviewStack(At::Tab(_) | At::Curtain, ..) => false,
             // On the tab on show.
             MenuOf::Pane(id) => self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id)),
             // A row of an explorer on show; a file pane's title on show.
@@ -1009,9 +1027,24 @@ impl Model {
         }
     }
 
-    /// Whether `item` is drawn faded: a stacked pull request that is not the task's.
+    /// The checkout whose change a menu of bases, or of its pull requests, is of.
+    fn menu_checkout(&self, row: &MenuOf) -> Option<&str> {
+        match row {
+            MenuOf::ReviewBase(At::Pane(id)) | MenuOf::ReviewStack(At::Pane(id), ..) => match &self.pane(*id)?.kind {
+                Kind::Review { root } => Some(root),
+                _ => None,
+            },
+            MenuOf::ReviewBase(at) | MenuOf::ReviewStack(at, ..) => self.empty_folder(*at),
+            _ => self.changes_root(),
+        }
+    }
+
+    /// Whether `item` is drawn faded: in Changes, a stacked pull request that is not the task's.
     pub fn menu_faded(&self, item: Item) -> bool {
-        matches!(item, Item::Pr(number) if !self.changes_pr_task(number))
+        if self.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, MenuOf::ReviewStack(..))) {
+            return false;
+        }
+        matches!(item, Item::Pr(number) if !self.changes_root().is_some_and(|root| self.pr_task(root, number)))
     }
 
     /// Why the item at `index` of the open menu does nothing now: drawn dimmed, with this.
@@ -1023,7 +1056,7 @@ impl Model {
             Action::TaskMove { task, to } => self.move_fits(task, to).err(),
             Action::TaskBack { task } => self.back_fits(task).err(),
             Action::WorktreeDelete { path } => self.worktree_busy(&path).map(String::from),
-            Action::ChangesPr { number } if !self.changes_pr_readable(number) => {
+            Action::ChangesPr { root, number } if !self.pr_readable(&root, number) => {
                 Some("Its commit is unknown: Repos reads it with the pull requests".into())
             }
             _ => None,
@@ -1094,9 +1127,10 @@ impl Model {
                 };
                 return Some(Action::TalkEffort { effort });
             }
-            (MenuOf::ChangesBase, Item::Base(at)) => {
-                let base = self.changes_choices().into_iter().nth(usize::from(*at))?.base;
-                return Some(Action::ChangesBase { base });
+            (MenuOf::ChangesBase | MenuOf::ReviewBase(_), Item::Base(at)) => {
+                let root = self.menu_checkout(&menu.row)?;
+                let base = self.base_choices(root).into_iter().nth(usize::from(*at))?.base;
+                return Some(Action::ChangesBase { root: root.into(), base });
             }
             (MenuOf::Snooze(id), Item::Snooze(how)) => {
                 let until = match how {
@@ -1108,7 +1142,10 @@ impl Model {
             (MenuOf::RowSnooze(id), Item::Snooze(how)) => {
                 return Some(Action::RowSnooze { id: *id, until: self.snooze_at(*how)? });
             }
-            (MenuOf::ChangesPr, Item::Pr(number)) => return Some(Action::ChangesPr { number: Some(*number) }),
+            (row @ (MenuOf::ChangesPr | MenuOf::ReviewStack(..)), Item::Pr(number)) => {
+                let root = self.menu_checkout(row)?.to_string();
+                return Some(Action::ChangesPr { root, number: Some(*number) });
+            }
             (MenuOf::Notices, Item::Notice(n)) => {
                 return Some(Action::CopyPath { path: self.notice_log.get(*n)?.notice.text.clone() });
             }
@@ -1373,8 +1410,7 @@ impl Model {
             Action::RepoPickFolder => effects.push(crate::model::Effect::PickRepoFolder),
             Action::ProjectAdd { add } => self.project_add(add, effects),
             Action::CloneOpen => self.clone_open(effects),
-            Action::ChangesBase { base } => self.changes_base(base),
-            Action::ChangesPr { number } => self.changes_pick_pr(number),
+            action @ (Action::ChangesBase { .. } | Action::ChangesPr { .. }) => self.act(action, effects),
             action @ (Action::TalkModel { .. } | Action::TalkEffort { .. } | Action::TalkPermission { .. }) => {
                 self.chat_act(action, effects)
             }

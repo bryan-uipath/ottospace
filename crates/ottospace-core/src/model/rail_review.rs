@@ -165,7 +165,7 @@ impl Model {
     /// The front workspace's checkout and its change's files, the uncommitted first; none read yet: none.
     fn rail_change(&self) -> Option<(&str, Vec<(Area, &File)>)> {
         let change = self.city_change(At::Rail)?;
-        if change.local.is_none() && !matches!(change.listing, Listing::Read { .. }) {
+        if change.local_files().is_empty() && !matches!(change.listing, Listing::Read { .. }) {
             return None;
         }
         let local = change.local_files().iter().map(|file| (Area::Uncommitted, file));
@@ -223,13 +223,20 @@ impl Model {
         change.relight();
     }
 
-    /// The open diff's file has nothing uncommitted any more, but a commit of it: that is its diff.
+    /// The open diff's file is in the other group alone now (committed since, or another pull request picked):
+    /// that is its diff.
     fn settle_rail_area(&mut self) {
-        let Some(open) = self.rail_open().filter(|open| open.area == Area::Uncommitted) else { return };
-        if self.rail_area(&open.path) == Some(Area::Branch)
-            && let Some(open) = self.side_rail.reading.open.as_mut()
-        {
-            open.area = Area::Branch;
+        let Some((open, change)) = self.rail_open().zip(self.city_change(At::Rail)) else { return };
+        let has = |files: &[File]| files.iter().any(|file| file.path == open.path);
+        // Each group once it is read: one still being read has none of its files yet.
+        let read = matches!(change.listing, Listing::Read { .. }) && (change.local.is_some() || change.head.is_some());
+        let area = match (has(change.local_files()), has(change.files())) {
+            (true, false) => Area::Uncommitted,
+            (false, true) => Area::Branch,
+            _ => return,
+        };
+        if read && let Some(open) = self.side_rail.reading.open.as_mut() {
+            open.area = area;
         }
     }
 
@@ -364,6 +371,10 @@ impl Model {
     /// What the shell is to read for that diff: another once the change moved, and it is read again.
     pub fn rail_reads(&self) -> Option<Reads> {
         let open = self.rail_open()?;
+        // Another pull request picked: this one's stays on show until that is read.
+        if self.change_pick(&open.root).is_some_and(|pick| pick.fresh) {
+            return None;
+        }
         let seen = self.rail_seen(open.area, &open.path);
         let pinned = open.pinned.as_ref() == Some(&seen);
         let now = self.rail_base(open.area, &open.path).filter(|_| !pinned);
@@ -407,6 +418,22 @@ impl Model {
         after
             .find(|(area, file)| lines(file) && !self.done.contains(&Self::rail_tick(root, *area, file)))
             .map(|(area, file)| (area, file.path.as_str()))
+    }
+
+    /// `]f` or `[f` in the open diff: the next or previous file's, as listed; at the end, none. From one no longer
+    /// of the change, the first or last.
+    pub(super) fn rail_file_step(&mut self, forward: bool) {
+        let Some((open, (_, files))) = self.rail_open().zip(self.rail_change()) else { return };
+        let order = self.rail_order(&files);
+        let here = |at: &usize| (files[*at].0, &files[*at].1.path) == (open.area, &open.path);
+        let next = match order.iter().position(here) {
+            Some(at) => at.checked_add_signed(if forward { 1 } else { -1 }).and_then(|at| order.get(at)),
+            None if forward => order.first(),
+            None => order.last(),
+        };
+        if let Some((area, path)) = next.map(|at| (files[*at].0, files[*at].1.path.clone())) {
+            self.rail_file(area, &path, None);
+        }
     }
 
     fn rail_shown_tick(&self) -> Option<Done> {
@@ -527,6 +554,19 @@ impl Model {
         if self.side_rail.reading.city || !self.code_open() || self.rail_open().is_some() {
             return;
         }
+        self.rail_file_first();
+    }
+
+    /// Another pull request's change came: the open file not in it, its first not read is open instead.
+    pub(super) fn rail_follow(&mut self, root: &str) {
+        let path = self.rail_open().filter(|open| open.root == root).map(|open| open.path.clone());
+        let Some((path, (_, files))) = path.zip(self.rail_change()) else { return };
+        if !files.iter().any(|(_, file)| file.path == path) {
+            self.rail_file_first();
+        }
+    }
+
+    fn rail_file_first(&mut self) {
         let Some((root, files)) = self.rail_change() else { return };
         let order = self.rail_order(&files);
         let unread = |at: &&usize| !self.done.contains(&Self::rail_tick(root, files[**at].0, files[**at].1));
@@ -560,17 +600,32 @@ impl Model {
     /// `go` to the half of a move `to` in file `file` of the checkout (`from`: its own rename, never this one's):
     /// that file's diff, between the same commits.
     pub(super) fn rail_moved(&mut self, file: &str, from: Option<String>, to: (u32, bool)) {
+        if self.rail_turn(file, from)
+            && let Some(view) = self.viewers.get_mut(&RAIL)
+        {
+            view.start_move = Some(to);
+        }
+    }
+
+    /// File `path` is of the change listed there.
+    pub(super) fn rail_lists(&self, path: &str) -> bool {
+        self.rail_change().is_some_and(|(root, files)| files.iter().any(|(_, file)| path == joined(root, &file.path)))
+    }
+
+    /// The diff of file `file` of the checkout there, between the same commits as the open one's.
+    pub(super) fn rail_turn(&mut self, file: &str, from: Option<String>) -> bool {
         let Some((root, pinned)) = self.rail_open().map(|open| (open.root.clone(), open.pinned.is_some())) else {
-            return;
+            return false;
         };
         let rel = file.strip_prefix(root.trim_end_matches('/'));
         let rel = rel.and_then(|rel| rel.strip_prefix('/')).map(String::from);
-        let Some((path, base)) = rel.zip(self.viewer(RAIL).and_then(|view| view.base.clone())) else { return };
+        let Some((path, base)) = rel.zip(self.viewer(RAIL).and_then(|view| view.base.clone())) else { return false };
         let area = area_of(&base);
-        let mut view = Viewer::diff(&path, None, Some(Base { from, ..base }));
-        view.start_move = Some(to);
+        let from = from.or_else(|| self.rail_base(area, &path)?.from);
+        let view = Viewer::diff(&path, None, Some(Base { from, ..base }));
         let pinned = pinned.then(|| self.rail_seen(area, &path));
         self.rail_set(Open { root, path, area, pinned, seen: None, outlined: false, anew: false }, view);
+        true
     }
 
     pub(super) fn rail_step(&mut self, step: Step, effects: &mut Vec<Effect>) {
@@ -1097,6 +1152,36 @@ mod tests {
         assert_eq!(m.rail_diff().unwrap().1.insets.folds(), [[0, 30], [50, 80]]);
     }
 
+    /// `]f` and `[f` there: the files as listed, one in a closed folder too, before each is read; none past an end.
+    #[test]
+    fn bracket_f_goes_between_the_rails_files() {
+        let mut m = reading();
+        listed(&mut m, ["z.md", "a/one.rs", "b/two.rs"].map(file).to_vec());
+        open(&mut m, "z.md");
+        let turn = |m: &mut Model, bracket: &str| {
+            for key in [bracket, "f"] {
+                m.update(Action::ViewerKey { key: key.into() }.sent_by(Origin::User));
+            }
+            m.rail_open().map(|open| open.path.clone()).unwrap_or_default()
+        };
+        assert_eq!(turn(&mut m, "["), "z.md", "without the keyboard");
+        step(&mut m, Step::Keys { on: true });
+        let list = |m: &mut Model, tree| step(m, Step::Tree { on: tree });
+        list(&mut m, false);
+        assert_eq!(
+            ["[", "]", "]", "]", "["].map(|key| turn(&mut m, key)),
+            ["z.md", "a/one.rs", "b/two.rs", "b/two.rs", "a/one.rs"]
+        );
+        list(&mut m, true);
+        step(&mut m, Step::Folder { path: "b".into(), local: false });
+        let went = ["[", "]", "]", "]"].map(|key| turn(&mut m, key));
+        assert_eq!(went, ["a/one.rs", "b/two.rs", "z.md", "z.md"]);
+        // Reverted meanwhile, the open one is in no list.
+        listed(&mut m, ["a/one.rs", "b/two.rs"].map(file).to_vec());
+        assert_eq!(["]", "["].map(|key| turn(&mut m, key)), ["a/one.rs", "a/one.rs"]);
+        assert_eq!(m.keyboard_viewer(), Some(RAIL));
+    }
+
     /// Vim's keys and a comment, as in a pane's diff, once it has the keyboard; none in ottospace's window.
     #[test]
     fn the_diff_takes_the_viewers_keys_and_comments() {
@@ -1199,6 +1284,40 @@ mod tests {
         let one = crate::model::displays::Display { uid: "b".into(), frame, scale: 2., visible: None };
         m.update(Action::SetDisplays { displays: vec![one], main: Some("b".into()) }.sent_by(Origin::System));
         assert!(m.mark_input.is_none() && m.keyboard_viewer() != Some(RAIL));
+    }
+
+    /// `]n` there goes on to the user's comment on another file of the change, in the same display.
+    #[test]
+    fn comments_there_are_gone_through_across_files() {
+        let mut m = reading();
+        open(&mut m, "crates/app/src/a.rs");
+        let of = m.rail_reads().unwrap();
+        read(&mut m, of.clone(), diff(90));
+        let text = vec!["fn a() {"; 90].join("\n").into();
+        let text = Action::ViewerText { pane: RAIL, path: of.path.clone(), file: of.path, text, stamp: None };
+        m.update(text.sent_by(Origin::System));
+        m.update(Action::SideRail(Act::Review(Step::Keys { on: true })).sent_by(Origin::System));
+        let key = |m: &mut Model, key: &str| m.update(Action::ViewerKey { key: key.into() }.sent_by(Origin::User));
+        key(&mut m, "c");
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("one".into()) }.sent_by(Origin::User));
+        m.update(Action::MarkSubmit.sent_by(Origin::User));
+        let mut next = m.diff_comments[0].clone();
+        (next.id, next.path, next.shown) = (5, format!("{APP}/z.md"), "z.md".into());
+        // On a file the change has not: not opened there.
+        let mut gone = next.clone();
+        (gone.id, gone.path, gone.shown) = (6, format!("{APP}/crates/x.rs"), "crates/x.rs".into());
+        m.diff_comments.extend([next, gone]);
+        let panes = (m.panes.clone(), m.focused);
+        key(&mut m, "]");
+        key(&mut m, "n");
+        assert_eq!(m.rail_diff().map(|(path, _)| path), Some("z.md"));
+        let of = m.rail_reads().unwrap();
+        read(&mut m, of, diff(90));
+        assert_eq!(m.focused_thread(RAIL).map(|c| c.id), Some(5));
+        assert!(m.rail_keys() && (&m.panes, m.focused) == (&panes.0, panes.1));
+        key(&mut m, "[");
+        key(&mut m, "n");
+        assert_eq!(m.rail_diff().map(|(path, _)| path), Some("crates/app/src/a.rs"));
     }
 
     /// Another checkout picked there: a comment on its diff is its own workspace's, whatever is on show.
@@ -1402,6 +1521,73 @@ mod tests {
         let of = m.rail_reads().unwrap();
         assert_eq!((of.base.base.as_str(), of.seen.as_str(), m.rail_is_local()), ("main", "3", false));
         assert_eq!(page(&m).1, Some("a.rs"));
+    }
+
+    /// What is not committed is on what is checked out: another pull request of the stack has none of it.
+    #[test]
+    fn another_pull_request_picked_has_nothing_uncommitted() {
+        let mut m = reading();
+        let oid = |n: u32| Some(n.to_string().repeat(40));
+        let pr = |number: u32, head: &str, base: &str| crate::prs::Pr {
+            number,
+            head_ref_name: Some(head.into()),
+            base_ref_name: Some(base.into()),
+            head_ref_oid: oid(number),
+            head_repository_owner: Some(crate::prs::Login { login: "o".into() }),
+            head_repository: Some(crate::prs::Named { name: "app".into() }),
+            ..Default::default()
+        };
+        let mut repos = m.repos.clone();
+        repos[0].branch = Some("top".into());
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        let (path, name, slug) = (APP.into(), "top".into(), Some("o/app".into()));
+        let branches = vec![crate::prs::Branch { path, name, slug, tracked: false, oid: None, prs: None }];
+        let prs = vec![pr(1, "low", "main"), pr(2, "top", "low")];
+        m.update(Action::SetPrs { repo: APP.into(), branches, prs }.sent_by(Origin::System));
+        let answer = |m: &mut Model, files: Vec<File>| {
+            let change = m.changes[APP].clone();
+            let (root, asked, head) = (APP.into(), change.asked.clone(), change.head.clone());
+            let base = asked.first().cloned();
+            let read = Action::ReviewListed { root, asked, base, files: Some(files), cut: false, head };
+            m.update(read.sent_by(Origin::System));
+        };
+        answer(&mut m, vec![file("z.md")]);
+        local(&mut m, "1", vec![file("a.rs"), file("n.rs")]);
+        open(&mut m, "a.rs");
+        assert!(m.rail_is_local());
+        m.update(Action::ChangesPr { root: APP.into(), number: Some(1) }.sent_by(Origin::User));
+        assert_eq!((m.rail_reads(), lines(&m)), (None, vec![]), "being read");
+        // Its own diff of the same file; read again meanwhile, what is not committed is still none of it.
+        answer(&mut m, vec![file("a.rs")]);
+        local(&mut m, "1", vec![file("a.rs")]);
+        let of = m.rail_reads().unwrap();
+        assert_eq!((of.base.head, m.rail_is_local(), lines(&m)), (oid(1), false, vec!["0 a.rs".into()]));
+        assert_eq!(m.city_at(At::Rail).unwrap().changes.len(), 1);
+        step(&mut m, Step::File { path: "a.rs".into(), local: true });
+        assert!(!m.rail_is_local());
+        // Back: there again, the file open in it, once the branch's change is read.
+        m.update(Action::ChangesPr { root: APP.into(), number: None }.sent_by(Origin::User));
+        assert!(!m.rail_is_local());
+        answer(&mut m, vec![file("z.md")]);
+        assert_eq!(lines(&m), ["uncommitted 1 3", "0 a.rs", "committed 1 3", "0 z.md"]);
+        assert_eq!((m.rail_is_local(), m.rail_reads().unwrap().base.base.as_str()), (true, UNCOMMITTED));
+    }
+
+    /// `]f` goes from what is not committed on to what is.
+    #[test]
+    fn bracket_f_goes_on_from_the_uncommitted_files() {
+        let mut m = reading();
+        listed(&mut m, vec![file("a.rs"), file("b.rs")]);
+        local(&mut m, "1", vec![file("a.rs")]);
+        open(&mut m, "a.rs");
+        let at = |m: &mut Model, forward| {
+            m.rail_file_step(forward);
+            m.rail_open().map(|open| (open.path.clone(), open.area)).unwrap()
+        };
+        assert_eq!(at(&mut m, true), ("a.rs".into(), Area::Branch));
+        assert_eq!(at(&mut m, true), ("b.rs".into(), Area::Branch));
+        at(&mut m, false);
+        assert_eq!(at(&mut m, false), ("a.rs".into(), Area::Uncommitted));
     }
 
     /// The next file not read is read ahead: as its click then asks for it.

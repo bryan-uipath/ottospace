@@ -507,6 +507,41 @@ pub fn ref_name(name: &str) -> bool {
         && name.split('/').all(part)
 }
 
+/// Where Fetch stack keeps what it fetched: refs of ours, never `origin/*`.
+pub const OURS: &str = "refs/ottospace/stack/";
+
+/// A pull request's commit and branch as a ref of ours; its branch in it for `base_name`.
+pub fn ours_pr(oid: &str, branch: &str) -> String {
+    // `tip`: git holds no `a` beside an `a/b`.
+    format!("{OURS}{oid}/{branch}/tip")
+}
+
+/// Where the branch under a stack was when last fetched. Its change is read from `ours_pr` of that commit: a base's
+/// name is another once its commit is.
+pub fn ours_root(branch: &str) -> String {
+    format!("{OURS}root/{branch}/tip")
+}
+
+/// The commit and branch of a ref of ours (`ours_pr`).
+pub(crate) fn ours_of(base: &str) -> Option<(&str, &str)> {
+    base.strip_prefix(OURS)?.strip_suffix("/tip")?.split_once('/').filter(|(oid, _)| commit_id(oid))
+}
+
+/// The branch a ref of ours is of.
+pub(crate) fn ours_branch(base: &str) -> Option<&str> {
+    ours_of(base).map(|(_, branch)| branch)
+}
+
+/// Whether git may be asked for `base` by that name: a branch, or a ref of ours of one (longer than a branch may be).
+pub fn base_ref(base: &str) -> bool {
+    ref_name(base_name(base))
+}
+
+/// A base as it is said: one of ours by its branch.
+pub fn base_name(base: &str) -> &str {
+    ours_branch(base).unwrap_or(base)
+}
+
 /// The refs a change is read from, in turn, the first git has: the pull request's base (as
 /// fetched, then as a local branch), then the default branch.
 pub(crate) fn bases(pr_base: Option<&str>) -> Vec<String> {
@@ -559,6 +594,11 @@ impl Base {
     pub fn is_brief(&self) -> bool {
         self.base == BRIEF
     }
+
+    /// A checkout's change from a branch or the last commit: not a local file's, a brief, or a pinned pair of commits.
+    pub(crate) fn is_change(&self) -> bool {
+        self.base == LAST_COMMIT || (base_ref(&self.base) && !commit_id(&self.base))
+    }
 }
 
 /// A full commit id (`git rev-parse` of a pull request's head): what a change may end at besides `HEAD`.
@@ -602,8 +642,8 @@ pub enum Entry {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
     pub listing: Listing,
-    /// The bases last asked for: an answer for others is stale. `pr`: the first two are its pull
-    /// request's base.
+    /// The bases last asked for: an answer for others is stale. `pr`: the first two, after any of ours, are its
+    /// pull request's base.
     pub asked: Vec<String>,
     pub pr: bool,
     /// The commit it ends at (`Base::head`); none: `HEAD`.
@@ -635,6 +675,13 @@ impl Default for Change {
 }
 
 impl Change {
+    /// Whether it was read from its pull request's base, not a fallback.
+    pub fn from_pr(&self) -> bool {
+        let Listing::Read { base, .. } = &self.listing else { return false };
+        let theirs = |b: &&String| ours_branch(b).is_none();
+        self.pr && (ours_branch(base).is_some() || self.asked.iter().filter(theirs).take(2).any(|b| b == base))
+    }
+
     pub fn files(&self) -> &[File] {
         match &self.listing {
             Listing::Read { files, .. } => files,
@@ -642,19 +689,19 @@ impl Change {
         }
     }
 
-    /// Not committed yet.
+    /// Not committed yet; none of another pull request's change: they are on what is checked out.
     pub fn local_files(&self) -> &[File] {
-        self.local.as_ref().map_or(&[], |(files, _)| files)
+        self.local.as_ref().filter(|_| self.head.is_none()).map_or(&[], |(files, _)| files)
     }
 
     /// `lit` again, after either half changed: a file in both once, its lines added up, its `seen` both.
     pub(crate) fn relight(&mut self) {
-        self.lit = self.files().to_vec();
+        let mut lit = self.files().to_vec();
         let at: std::collections::HashMap<String, usize> =
-            self.lit.iter().enumerate().map(|(at, file)| (file.path.clone(), at)).collect();
-        for file in self.local.iter().flat_map(|(files, _)| files) {
-            let Some(both) = at.get(&file.path).map(|at| &mut self.lit[*at]) else {
-                self.lit.push(file.clone());
+            lit.iter().enumerate().map(|(at, file)| (file.path.clone(), at)).collect();
+        for file in self.local_files() {
+            let Some(both) = at.get(&file.path).map(|at| &mut lit[*at]) else {
+                lit.push(file.clone());
                 continue;
             };
             both.added = both.added.saturating_add(file.added);
@@ -665,6 +712,12 @@ impl Change {
                 both.status = file.status;
             }
         }
+        self.lit = lit;
+    }
+
+    /// What `file`'s diff is read from: this change's `base`, at the commit it ends at.
+    pub(crate) fn base_of(&self, root: &str, base: &str, file: &File) -> Base {
+        Base { root: root.into(), base: base.into(), from: file.from.clone(), head: self.head.clone() }
     }
 }
 
@@ -737,12 +790,6 @@ pub struct Review {
 impl Review {
     pub fn files(&self) -> &[File] {
         self.change.files()
-    }
-
-    /// Whether the change was read from its pull request's base, not the default branch's.
-    pub fn from_pr(&self) -> bool {
-        let Change { listing, asked, pr, .. } = &*self.change;
-        matches!(listing, Listing::Read { base, .. } if *pr && asked.iter().take(2).any(|b| b == base))
     }
 
     /// The rows, in reading order (`order`).

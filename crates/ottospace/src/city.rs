@@ -874,11 +874,17 @@ pub(crate) struct Ease {
     clock: Clock,
 }
 
+/// Whether cities are lights in the dark, their ground black.
+pub(crate) fn synthwave() -> bool {
+    crate::config::live().city_synthwave.unwrap_or(true) && !crate::look::theme().is_light()
+}
+
 /// An empty place in its controls' names: `tab`, `rail`, or its pane's id.
 pub(crate) fn place_id(at: At) -> String {
     match at {
         At::Tab(_) => "tab".into(),
         At::Rail => "rail".into(),
+        At::Curtain => "curtain".into(),
         At::Pane(id) => id.to_string(),
     }
 }
@@ -896,7 +902,7 @@ fn covering(bounds: Bounds<Pixels>, (w, h): (u32, u32)) -> Bounds<Pixels> {
 fn pane_of(floor: Floor) -> Option<ottospace_core::PaneId> {
     match floor {
         Floor::Pane(pane) => Some(pane),
-        Floor::Main | Floor::Rail => None,
+        Floor::Main | Floor::Rail | Floor::Curtain => None,
     }
 }
 
@@ -2100,6 +2106,7 @@ impl Workspace {
             Floor::Pane(id) => At::Pane(id),
             Floor::Main => At::Tab(self.model.tabs[self.model.active].id),
             Floor::Rail => At::Rail,
+            Floor::Curtain => At::Curtain,
         }
     }
 
@@ -2109,6 +2116,7 @@ impl Workspace {
             At::Pane(id) => Floor::Pane(id),
             At::Tab(_) => Floor::Main,
             At::Rail => Floor::Rail,
+            At::Curtain => Floor::Curtain,
         }
     }
 
@@ -2169,6 +2177,8 @@ impl Workspace {
         let read = self.city.take();
         self.refresh_roofs(&floors, &read, cx);
         let mut redraw = !read.is_empty();
+        // The rail's own picture changed or went: its panel does not wait for the typing to pause.
+        let mut rail = false;
         // The commits behind each city on show, once its files are: they never hold it up.
         ranged.retain(|dir| self.city.held.contains_key(dir));
         self.city.commits.ask(ranged, &read, roots.as_deref().unwrap_or_default());
@@ -2176,9 +2186,14 @@ impl Workspace {
         let hints = self.home.clone();
         let mut drawn = self.city_drawn.borrow_mut();
         let made: Vec<(PaintJob, Option<Result<Made, String>>)> = self.city_painter.made.try_iter().collect();
+        let spins = self.model.curtain_spins(crate::dial::calm());
         for ((floor, key, ..), picture) in made {
             drawn.sent.remove(&key);
-            redraw = true;
+            // A step of the Curtain's turn is on its layer already: drawing it again here would ask for the
+            // next at once, and draw the main window too.
+            let step = spins && floor == Floor::Curtain && key.live && key.rise == 1000;
+            redraw |= !(step && drawn.presented.get(&floor).is_some_and(|last| last.dir == key.dir));
+            rail |= floor == Floor::Rail;
             // Skipped: a newer picture of that place was asked for.
             let Some(picture) = picture else { continue };
             if let (Ok(_), Some(place)) = (&picture, drawn.places.get_mut(&floor)) {
@@ -2242,6 +2257,7 @@ impl Workspace {
         let Drawn { live_views, presented, live_shown, unshown, leaving, .. } = &mut *drawn;
         let gone: Vec<Floor> = live_views.keys().filter(|floor| !floors.contains(floor)).copied().collect();
         redraw |= !gone.is_empty();
+        rail |= gone.contains(&Floor::Rail);
         leaving
             .extend(gone.into_iter().filter_map(|floor| live_views.remove(&floor)).map(|(l, ..)| (l, Instant::now())));
         leaving.retain(|(_, since)| since.elapsed() < UNCOVER);
@@ -2299,6 +2315,9 @@ impl Workspace {
         if redraw {
             cx.notify();
         }
+        if rail {
+            self.redraw_backdrop(cx);
+        }
     }
 
     /// The backdrop of an empty place: the city of its folder once its picture is made, with
@@ -2309,12 +2328,14 @@ impl Workspace {
     pub(crate) fn render_city(&self, floor: Floor, at: At, lattice: AnyElement, cx: &mut Context<Self>) -> AnyElement {
         let Some(mut city) = self.city_for(at) else { return lattice };
         let behind_tab = self.model.behind_tab();
-        let behind = behind_tab.is_some_and(|tab| at == At::Tab(tab));
+        // The Curtain's too is a picture alone: no names, no pointer.
+        let behind = at == At::Curtain || behind_tab.is_some_and(|tab| at == At::Tab(tab));
         // An empty pane over its tab's city paints as an image: GPUI's beams and icons of the city
         // behind would show over a live layer of its own.
         let over_behind = matches!(at, At::Pane(pane) if behind_tab.is_some() && self.model.tab_of(pane) == behind_tab);
         self.city_glide_start(floor, at);
         let view = self.eased_view(at, city.view);
+        let view = if at == At::Curtain { view.orbited(self.curtain_yaw(), 0.) } else { view };
         let easing = self.city_easing(at);
         // Its camera moving: the user's drag of it that has moved, a reset easing back, or a
         // wheel or trackpad step under `WHEELING` ago (`city_wheel` draws again after it).
@@ -2411,7 +2432,8 @@ impl Workspace {
                         let subject = ottospace_core::talk::Subject::Task(task);
                         let mono = badges.iter().find(|(of, _)| *of == subject)?.1.clone();
                         let title = self.model.tasks.live(task)?.title.clone();
-                        let question = self.model.question_shown(task).filter(|_| needs);
+                        // Never on the Curtain, where anyone reads it.
+                        let question = self.model.question_shown(task).filter(|_| needs && floor != Floor::Curtain);
                         let line = question.map(|text| crate::conversation::asked(text).replace('\n', " ")).or(line);
                         let (key, colour) = (format!("task:{task}"), theme::identity(agent.colour));
                         Floating {
@@ -2625,8 +2647,9 @@ impl Workspace {
                 // Its live layer under GPUI's view, on its rectangle; the window transparent there.
                 let id = window.window_handle().window_id();
                 let in_main = window.window_handle() == main;
-                // The rail's has a window of its own (a test run draws it over the main one's content).
-                let live = in_main == (floor != Floor::Rail || here) && !small && !over_behind;
+                // The rail's and the Curtain's have windows of their own (a test run draws them over the main
+                // one's content).
+                let live = in_main == (!floor.apart() || here) && !small && !over_behind;
                 held.live_shown.remove(&floor);
                 // Another folder (a workspace switched): a new layer over the old, which goes
                 // `UNCOVER` later. Drawn into, the old one showed the new city through the last
@@ -2686,6 +2709,8 @@ impl Workspace {
                 // between the head and the foot; `lower` is of the whole picture's.
                 let frame = crate::config::live().developer.city_frame;
                 let middle = frame.filter(|f| (0.3..=0.8).contains(f)).unwrap_or(match () {
+                    // Over its repository's name.
+                    _ if floor == Floor::Curtain => 0.42,
                     _ if centred => 0.5,
                     _ if foot > px(0.) => 0.5 + scene::FOOT_LOWER,
                     _ => 0.5 + scene::LOWER,
@@ -2709,7 +2734,7 @@ impl Workspace {
                     glass: !crate::config::live().developer.city_opaque,
                     rest,
                     // Lights in the dark: none by day.
-                    synthwave: crate::config::live().city_synthwave.unwrap_or(true) && !crate::look::theme().is_light(),
+                    synthwave: synthwave(),
                     moving,
                     detail_at,
                     calm: crate::dial::calm(),
@@ -2738,7 +2763,7 @@ impl Workspace {
                 // Its plan come after its lattice waited: its city rises, once (none under Reduce
                 // Motion, nor after a frame of it was too slow).
                 // The rail's opens on a click, most often read by then: it rises too.
-                let first = (place.waited || floor == Floor::Rail) && place.first_ms.is_none() && place.rise.is_none();
+                let first = (place.waited || floor.apart()) && place.first_ms.is_none() && place.rise.is_none();
                 if read && key.is_some() && first && !crate::dial::calm() {
                     place.rise = Some(Clock::new(Anim::CityRise, pane_of(floor), RISE));
                 }
@@ -2955,7 +2980,7 @@ impl Workspace {
     }
 
     /// Whether `at`'s camera is on its way to the model's.
-    fn city_easing(&self, at: At) -> bool {
+    pub(crate) fn city_easing(&self, at: At) -> bool {
         self.city_ease.borrow().as_ref().is_some_and(|on| on.at == at)
     }
 
@@ -3556,9 +3581,11 @@ impl Workspace {
             .map(|at| (self.floor_of(at), at))
             .collect();
         floors.sort_by_key(|(floor, _)| match floor {
-            Floor::Main => (0, 0),
+            Floor::Main => (0, 1),
             Floor::Pane(id) => (1, *id),
             Floor::Rail => (2, 0),
+            // Over all the rest.
+            Floor::Curtain => (0, 0),
         });
         // The first that drew a picture, else the first laid out.
         let drawn = self.city_drawn.borrow();
@@ -3930,6 +3957,7 @@ impl Workspace {
         let mut places = self.model.empty_places();
         places.extend(self.city_under.map(|(pane, _)| At::Pane(pane)).filter(|at| !places.contains(at)));
         places.extend(self.model.behind_tab().map(At::Tab));
+        places.extend(self.curtain_lifting_city().map(|_| At::Curtain));
         places
     }
 
@@ -3967,6 +3995,7 @@ impl Workspace {
             At::Tab(tab) => self.model.behind_tab() != Some(tab),
             At::Rail => self.model.rail_page() == Some(ottospace_core::model::rail_review::Page::City),
             At::Pane(_) => true,
+            At::Curtain => false,
         }
     }
 
@@ -3982,6 +4011,7 @@ impl Workspace {
         self.model.city_at(at).or_else(|| match at {
             At::Pane(pane) => under(pane),
             At::Tab(tab) if self.model.behind_tab() == Some(tab) => self.model.city_behind().map(|(_, city)| city),
+            At::Curtain => self.curtain_lifting_city().map(|(_, dir)| self.model.city_in(at, dir)),
             At::Tab(_) | At::Rail => None,
         })
     }
@@ -4023,7 +4053,7 @@ impl Workspace {
         transparent.then(|| background_around(self.city_drawn.clone()))
     }
 
-    /// The side rail's backdrop's, in its own window. None in the main one (a test run).
+    /// The side rail's backdrop's, or the Curtain's, in its own window. None in the main one (a test run).
     pub(crate) fn rail_background(&self, window: &Window) -> Option<AnyElement> {
         // Opened again by this frame's city, if it draws one.
         self.city_drawn.borrow_mut().live_shown.clear();
@@ -4079,6 +4109,7 @@ fn on(floor: Floor) -> serde_json::Value {
         Floor::Pane(id) => serde_json::json!({ "pane": id }),
         Floor::Main => serde_json::json!("tab"),
         Floor::Rail => serde_json::json!("rail"),
+        Floor::Curtain => serde_json::json!("curtain"),
     }
 }
 

@@ -355,7 +355,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    "Removes worktree fix-login, unless it has changes", "Keeps worktree fix-login: a terminal is
    in it", or for one it did not make, "Keeps worktree …: the task did not make it". Done (also ⌘↵ in the conversation while the agent idles: mid-turn ⌘↵ sends now) makes the task done and
    stops its agent, mid-turn too; the composer's Stop (or Esc) stops only the turn. The
-   task leaves the rail, its workspace stays on the top row or closes with it. What is next is
+   task leaves the rail, its workspace closes with it, or once you leave it, unless a terminal, a file or an app is in it. What is next is
    live at once; over it, no sound, a neon ✓ draws itself with a little confetti (`done_style`), gone in
    0.9 s. With Reduce Motion the ✓ shows still, no confetti. A toast says
    `Done · <task>` with Undo for six seconds: Undo brings it back as it was, in front; New task
@@ -1218,7 +1218,7 @@ the way.
   through `/usr/bin/curl`: `https:` only, no redirects (a feed that has moved is not read: a
   toast asks for its final address), only from a host on the internet (looked up once,
   checked, and curl pinned to that address), at most 5 MB, 30 seconds. A proxy set in your
-  environment (`https_proxy`) applies. With `gh` for pull requests (`repos_prs`) and their review threads and description (`pr_threads`), for a review you submit and a thread you resolve (`pr_post`), and for a clone you start (From GitHub…), and a Whisper or Parakeet model your start downloads (`speech`), it is ottospace's only network access. The link is handed to curl on its standard input, not in
+  environment (`https_proxy`) applies. With `gh` for pull requests (`repos_prs`) and their review threads and description (`pr_threads`), for a review you submit and a thread you resolve (`pr_post`), for a clone you start (From GitHub…), with `git` for a stack you fetch (Fetch stack), and a Whisper or Parakeet model your start downloads (`speech`), it is ottospace's only network access. The link is handed to curl on its standard input, not in
   its arguments, and is never shown, logged or put in the state. A read that fails keeps the
   events of the last one, and is tried again 15 seconds later, then 30, doubling up to
   `calendar_refresh_minutes`. Each fetch is in the app's log (`<home>/log`): its try, then its
@@ -1530,7 +1530,7 @@ says so.
   **V** selects the caret's line, moves (`j`, `5k`, `}`, `/`) extend it, Esc ends it. **c** writes a
   comment on it, or on the lines of the text `v` or a drag picked (with none: on the change `]c` went to, else the caret's line; **gm**: the caret's line alone, or those picked; on a comment, goes to it first) in a field under its rows (↵ keeps it for later, **⌘↵** keeps it and sends it alone to the agent, the others left unsent; no words deletes it; on a comment,
   it writes that one again, or answers it once sent); kept, it shows in an inset: the document opens under its rows (on a spring; at once under Reduce Motion), a bracket in the gutter beside them, and moves pass over it. `]n` / `[n` select the next
-  and previous comment, `dc` closes the selected one, `o` moves its other end. Each is its workspace's, back after a restart ([Restoring the layout](#restoring-the-layout)).
+  and previous comment (`2/5` on each: which of yours it is), past the file's last on to your next in another file, a note or a pull request's too: its diff opens in this one's place, a file (with vim's keys) beside. `dc` closes the selected one, `o` moves its other end. Each is its workspace's, back after a restart ([Restoring the layout](#restoring-the-layout)).
   One just kept, gone to, or clicked, is a thread in focus: **r** or its box answers it (**⇧↵** a new line, **⌃G** types it in the [editor](#file-viewer), in a bigger box; ⌃G or ⌘S puts it back, where ↵ keeps it; left meanwhile, its words go to the clipboard), **⇥** says who sees it
   (**Agent**, or **Note**: only you see it, never sent; fixed once sent), **Collapse** (`za`) folds it to a chip on its
   line, **x** closes it (**Undo** for a few seconds). Only you close one: sent, it stays. The
@@ -1573,7 +1573,12 @@ says so.
   click goes to one. The bar over the list has a piece for each file (one bar for all where they have no room), wider the more it changes, filled as
   its changes are seen and full once ticked; a click opens it. Nothing waits for the marks. `]f` and
   `[f`, in the list or in that viewer, open the next or previous file's (a rename's across both
-  its paths). With `pr_threads` on, the first row is the brief: its pull request's title and description, drawn beside
+  its paths); in the second display's diff too, through its files. A stacked pull request's list has its stack over it, `main › #683 › #684 › #685`, the one shown lit (a long one on one
+  row: `main › … › #1723 › #1724 › … › #1730`, `8/14`, a `…`'s menu the rest), and so
+  have the second display's files: a click on another shows its change instead, as the Changes section's `▾` does, not checked out;
+  `]s` and `[s`, in the list or in a diff of it, go to the one over it or under it. The open diff stays on its file at the same lines while that
+  one changes it too, else shows its first file not done. `vs #684 ▾` picks the base. Where some of its commits are not on this Mac, **Fetch stack** (there and in Changes; your press only) gets them through your `git` into refs of ottospace's own (`refs/ottospace/stack/`): your branches, `origin/*` and tags stay as they are. A pick is the checkout's, in every view
+  of it, until another branch is checked out; it is not kept over a restart. With `pr_threads` on, the first row is the brief: its pull request's title and description, drawn beside
   as a page of its own, ticked as a file is (one edited since is no longer done). `gt` (or Tour in the header)
   asks the workspace's agent for a tour: the few changes that matter most, each a stop with its words under its
   line; none is there: the new-task box holds the ask, its task to join this workspace. It waits until you start it (`gt` again); `]t` and `[t`
@@ -2061,7 +2066,12 @@ then does nothing (a toast says so). A preference is a normal setting.
   ottospace's window. While it is up ⌘Tab, the Dock, the menu bar, Hide and (macOS 27) screen
   corners are off while ottospace is in front, set back as they were when it lifts; Force Quit
   (⌥⌘Esc) stays. Its window joins every Space while it is up (as it was again when it lifts); another app coming
-  forward brings ottospace back. While macOS
+  forward brings ottospace back. With an agent in a repository Repos lists (its worktrees too), the
+  prompt's display shows that repository's code city, opaque, in place of the face: first the one
+  with the most agents that need you, else at work; then each with an agent in turn, 18 s each, out of
+  the dark and back into it. On the power adapter it turns slowly, never under Reduce Motion. Under it its `owner/name` (its folder's name with no GitHub remote) and its
+  agents' counts, the name typed as its turn comes and taken back as it goes; no file, folder, task,
+  change or pull request is named, and no agent says in words what it does or asks (its icon shows its tool). A key or click dims it with the prompt. While macOS
   asks, its sheet's app is in front: the covers go just under its sheet, still over the Dock and
   menu bar when the sheet is above them (its level is logged, `curtain_sheet`); a sheet not found
   within a second, under it whatever its level. A click on it brings ottospace forward, so keys go
@@ -2072,7 +2082,7 @@ then does nothing (a toast says so). A preference is a normal setting.
   pointer brings it in calm, never the prompt, and it follows the pointer across every display (the
   eye on its side opens a little, the far one narrows; above lifts the lids, below lowers them),
   fading out 5 s after the pointer stops; with the prompt up, the squint follows it too. Touch ID's
-  yes lifts it at once: the eyes wink and it fades over a workspace already taking your keys and
+  yes lifts it at once: the eyes wink (a city stays as it was) and it fades over a workspace already taking your keys and
   clicks. Under Reduce Motion: at once, no peeks, the face still with the prompt; a pointer move shows it at
   once, its gaze jumping. Its words and
   face move a little each minute so nothing burns in (still under Reduce Motion). The first one ever says once that it is not a lock: Force Quit gets past it, ⌃⌘Q locks
@@ -2303,7 +2313,7 @@ done, out of the inbox (its conversation stays open if it is on show); `critical
 the level's icon while the run needs you, and its hover starts with the last verdict's level and headline,
 as plain text. Only ottospace reads a verdict: a client's is refused. Once a run writes a report
 (`report.html`, else `report.md`, in its folder), its row's ▤ opens the latest one, done or not, in
-the run's own workspace (made if none; a done run's closes with its last pane), not the one on show:
+the run's own workspace (made if none; a done run's closes with its last pane, or once left with none but its conversation), not the one on show:
 Markdown in a viewer (the same viewer next time); HTML in a page pane (`report · <routine>` in its header; the same pane next time) in the web build, which loads that
 file alone, read once: no other file, and of the network only images, stylesheets, fonts and media over `https:` from public hosts on port 443 (never this Mac's or its network's, never a script, fetch, WebSocket or WebRTC), its links open in your browser. If WebRTC cannot be taken out of it, it is never run: the pane says "Stopped for safety", with no Reload; a crash says "This page crashed", with Reload. Without Chromium, HTML opens in your browser.
 A verdict's `incident_key` keeps one open task an incident: a later run on the same key updates the
@@ -2577,8 +2587,8 @@ branch's change from its base: **Pull request #n** onto the pull request's base,
 onto the default branch, from the merge base, with `+n −m`. Each group is a tree, as GitHub draws a
 pull request's files: folders open, folders first, then files, by name; a folder holding only one
 folder shares its line (`crates/app/src`). The heading's base is a button (`vs #684 ▾`, or `b` in list mode): its
-menu reads the group from another base, this section only (Review lists and the city keep the pull
-request's): this pull request alone (the default), with each parent in turn, the whole stack, the
+menu reads the change from another base, everywhere it shows (this section, Review lists, the city, the
+second display): this pull request alone (the default), with each parent in turn, the whole stack, the
 last commit (`HEAD~1`); with no pull request, the default branch or the last commit. A pick shows
 the button in the accent colour and lasts while its branch is checked out; a parent that merged
 takes its pick back to the default, said under the heading. The heading names the pull request
@@ -2587,7 +2597,7 @@ another's branch, or another on its: `#685 3/4`), from the open pull requests Re
 while Changes is open). Its ▾ menu lists the stack in order and the checkout's task's other pull
 requests (its brief names them, open in the same repository), each with its title, the one shown
 checked, a stack's not the task's faded: taking another reads its change instead, from its base to
-its head commit, without checking it out (only if this checkout has that commit: nothing is
+its head commit, without checking it out, in Review, the city and on the second display too (only if this checkout has that commit: nothing is
 fetched); its rows open their diffs to it. Each file's icon takes its change's colour (added green, modified blue, renamed violet, its hover
 naming the file it was renamed from (a long path cut to fit, whole folders from its middle), removed red, its name struck out; untracked its own). A click or ↵ opens its
 diff in the viewer beside: a staged file's from the last commit (`git diff --cached`), an unstaged
@@ -3082,6 +3092,7 @@ first brainstorm:
 - [code-city/wall-names.md](ai/code-city/wall-names.md): folders' names on their plinths and labels over deeper folders and files, drawn by the city's renderer. Built.
 - [code-city/kinds.md](ai/code-city/kinds.md): a building's roof cap by its file's kind. Built.
 - [file-viewer.md](ai/file-viewer.md): the read-only file viewer pane, and what comes after it (the markdown pass, the explorer, comments).
+- [review/stacks.md](ai/review/stacks.md): reviewing a stack of pull requests (design): one at a time or as one change, each comment to the pull request that last changed its line.
 - [review/plan.md](ai/review/plan.md): reviewing a change (design): a checkout's PR diff from its merge base, seen as the city's changes layer, a change list ordered for reading, and a diff mode of the viewer.
 - [proof-shelf.md](ai/proof-shelf.md): a task's agent attaches proof as it works (before/after, the test verdict, a diagram, a snippet), and the task's brief shows the few pieces that matter. In: the API, the shelf's rules, the brief's shelf, the transcript's proof rows.
 - [bug-reporter.md](ai/bug-reporter.md): marking a bug in ottospace's own window and handing it to an agent.

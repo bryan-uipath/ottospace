@@ -39,6 +39,8 @@ pub(super) struct Diff {
     of: Option<Reads>,
     reading: Option<Reading>,
     pub(super) rows: Option<Drawn>,
+    /// The checkout and its open file whose row the list last scrolled to: another (`]f`), and it scrolls again.
+    pub(super) listed: Option<(String, (String, bool))>,
     /// Where its viewer was scrolled as last drawn.
     list: UniformListScrollHandle,
     /// Files likely next, read ahead of their click, the newest last.
@@ -307,6 +309,7 @@ impl Workspace {
             })),
             "diff": view.map(|view| &view.read),
             "keys": self.model.rail_keys(),
+            "stack": self.model.empty_folder(At::Rail).map(|root| self.stack_json(root, At::Rail)),
             "drawn": self.side_rail.diff.rows.is_some(),
         }))
     }
@@ -423,14 +426,16 @@ impl Workspace {
         // Opened by the checkout's name, the others are in the files' place.
         let places = self.rail_places_view(theme::RAISED, cx);
         let links = if places.is_none() { self.rail_links_view(cx) } else { None };
-        let counts = (places.is_none() && links.is_none()).then(|| self.rail_counts(&files));
-        let list = places.or(links).unwrap_or_else(|| self.rail_files(files.clone(), lines, cx));
+        let counts = (places.is_none() && links.is_none()).then(|| self.rail_counts(dir, &files));
+        let strip = counts.is_some().then(|| self.stack_strip(dir, At::Rail, cx)).flatten();
+        let list = places.or(links).unwrap_or_else(|| self.rail_files(dir, files.clone(), lines, moves, cx));
         let list = div().flex_1().min_h_0().child(list);
         // The map's room stays open: a live layer shows through it.
         let below = div().flex_1().min_h_0().flex().flex_col().bg(rgb(theme::RAISED));
         let below = below
             .children(self.rail_function_view(cx))
             .child(self.rail_head(dir, page, cx))
+            .children(strip)
             .children(counts)
             .child(list);
         let column = column.children(map.is_some().then(|| div().flex_none().h(px(MAP * share)))).child(below);
@@ -484,12 +489,12 @@ impl Workspace {
             .children((!open).then(|| dialog::segments(shapes, false)))
     }
 
-    fn rail_counts(&self, files: &[File]) -> impl IntoElement + use<> {
+    fn rail_counts(&self, dir: &str, files: &[File]) -> impl IntoElement + use<> {
         let (added, removed) = files.iter().fold((0, 0), |(a, r), f| (a + f.added, r + f.removed));
         let change = self.model.city_change(At::Rail);
         let listing = change.map(|change| &change.listing);
         let cut = matches!(listing, Some(Listing::Read { cut: true, .. }))
-            || change.and_then(|change| change.local.as_ref()).is_some_and(|(_, cut)| *cut);
+            || change.is_some_and(|change| change.head.is_none() && matches!(change.local, Some((_, true))));
         let says = match listing {
             None | Some(Listing::Reading | Listing::Unlisted) => "Reading the change…".to_string(),
             // With no base, what is not committed is there all the same.
@@ -499,15 +504,35 @@ impl Workspace {
                 format!("{} of {n}{more} {noun} read · +{added} −{removed}", self.model.rail_done())
             }
             Some(Listing::NoBase) => "No base branch to compare with".into(),
-            Some(Listing::Unread) => "git could not read the change".into(),
+            Some(Listing::Unread) => self.model.unread_why(dir),
             Some(Listing::Read { .. }) => "No changes from the base".into(),
         };
         let line = div().flex_none().h(px(HEAD)).px_3().flex().items_center();
         line.text_xs().text_color(rgb(theme::MUTED)).child(says)
     }
 
-    fn rail_files(&mut self, files: Rc<[File]>, lines: Rc<[Line]>, cx: &mut Context<Self>) -> AnyElement {
+    /// `moves`: the list's room changes, the city on its way.
+    fn rail_files(
+        &mut self,
+        dir: &str,
+        files: Rc<[File]>,
+        lines: Rc<[Line]>,
+        moves: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let open = self.model.rail_diff().map(|(path, _)| (path.to_string(), self.model.rail_is_local()));
+        let shown = open.clone().map(|open| (dir.to_string(), open));
+        if self.side_rail.diff.listed != shown {
+            let at = |line: &Line| matches!((line, &open), (Line::File { at, local, .. }, Some((path, of))) if files[*at].path == *path && local == of);
+            let row = lines.iter().position(at);
+            if let Some(at) = row {
+                self.side_rail.code_list.scroll_to_item(at, gpui::ScrollStrategy::Center);
+            }
+            // Not listed yet, or the map still taking the list's room: again at the next frame.
+            if row.is_some() && !moves {
+                self.side_rail.diff.listed = shown;
+            }
+        }
         let rows = {
             let lines = lines.clone();
             cx.processor(move |this: &mut Self, range: std::ops::Range<usize>, _, cx| {
@@ -637,6 +662,9 @@ impl Workspace {
             .children(self.model.rail_is_local().then(|| count("uncommitted".into(), theme::MUTED)))
             .children(lines)
             .child(tick);
+        // Its rows, threads' buttons and foot too; the file before's the same, so nothing shifts.
+        let inset =
+            |body: gpui::Div| body.when(over, |body| if side == Side::Left { body.ml(clear) } else { body.mr(clear) });
         let body = match (&view.read, self.side_rail.diff.rows.is_some()) {
             (Read::Diff { .. }, true) => {
                 let list = self.rail_list();
@@ -644,7 +672,7 @@ impl Workspace {
                 let shown = diff.come.as_mut().and_then(|come| come.frame(window)).unwrap_or(1.);
                 (diff.view, diff.list) = (Some(view.clone()), list);
                 let body = self.viewer_body(RAIL, &path, cx);
-                let body = div().relative().flex_1().min_h_0().opacity(shown).child(body);
+                let body = inset(div()).relative().flex_1().min_h_0().opacity(shown).child(body);
                 // Whatever in it is clicked: a comment's button too.
                 body.capture_any_mouse_down(cx.listener(|this, _, window, cx| this.rail_take(window, cx)))
             }
@@ -665,7 +693,7 @@ impl Workspace {
                             viewer::rail_rows(&was, rows).track_scroll(list).opacity(1. - ms / FADE_MS)
                         });
                         let rain = (ms >= RAIN_MS).then(|| rain((ms - RAIN_MS) / 1000., window));
-                        div().flex_1().min_h_0().overflow_hidden().children(was).children(rain)
+                        inset(div()).flex_1().min_h_0().overflow_hidden().children(was).children(rain)
                     }
                 }
             }

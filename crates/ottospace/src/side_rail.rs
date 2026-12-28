@@ -344,6 +344,11 @@ impl Workspace {
             || !test_run() && self.model.side_rail().is_some_and(|rail| rail.code) && self.side_rail.front.is_none()
     }
 
+    /// The code backdrop, drawn again at once, typing or not.
+    pub(crate) fn redraw_backdrop(&self, cx: &mut Context<Self>) {
+        self.side_rail.panels[6].redraw(cx);
+    }
+
     /// Each tick: what was pressed, where the pointer is, then the panels.
     pub(crate) fn side_rail_tick(&mut self, window: &Window, cx: &mut Context<Self>) {
         // With no rail (the Curtain, a display gone) what was pressed or slid is over.
@@ -498,6 +503,7 @@ impl Workspace {
                 self.side_rail.map = None;
                 self.side_rail.code_bars = Bars::default();
                 self.side_rail.code_list = UniformListScrollHandle::default();
+                self.side_rail.diff.listed = None;
                 // Whether an app is over it, and which is in front, may be news.
                 if !self.desktop_moving() {
                     self.read_desktop_now(window, cx);
@@ -1127,14 +1133,7 @@ impl Workspace {
             }
             "x" if alone && !field => drop(self.viewer_cut(window, cx)),
             "a" if alone && !field => drop(self.viewer_select_all(window, cx)),
-            "enter" if alone && self.model.comments_go().is_some() => {
-                let open = self.model.compose.is_some();
-                self.comments_go(Origin::User, window, cx);
-                // With no agent to hear them, the new-task box opened in ottospace's window.
-                if !open && self.model.compose.is_some() {
-                    self.side_rail_main_forward(cx);
-                }
-            }
+            "enter" if alone && self.comments_go(Origin::User, window, cx) => {}
             _ => {
                 let event = gpui::KeyDownEvent { keystroke: keystroke.clone(), is_held: false, native_key_code: None };
                 self.rail_diff_key(&event, window, cx)
@@ -1174,9 +1173,23 @@ impl Workspace {
         cx.notify();
     }
 
+    /// `window` is the code view's, on the rail's display.
+    fn side_rail_code_window(&self, window: &Window) -> bool {
+        self.side_rail.panels[6].handle() == Some(Window::window_handle(window))
+    }
+
+    /// Something done in `window` asks in ottospace's: forward, if `window` is the code view's.
+    pub(crate) fn side_rail_asked(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.side_rail_code_window(window) {
+            // The click's own take of the keyboard, not yet carried out, would have it back.
+            self.side_rail.diff_take = false;
+            self.side_rail_main_forward(cx);
+        }
+    }
+
     /// From the code backdrop, `action` opens something in ottospace's window: a file, a task.
     pub(crate) fn side_rail_opens(&self, action: &Action, window: &Window) -> bool {
-        self.side_rail.panels[6].handle() == Some(Window::window_handle(window))
+        self.side_rail_code_window(window)
             && matches!(action, Action::CityOpen { .. } | Action::TaskGo { .. } | Action::SessionOpen { .. })
     }
 
