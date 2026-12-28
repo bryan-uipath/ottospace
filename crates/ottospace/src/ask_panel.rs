@@ -10,6 +10,7 @@ use std::rc::Rc;
 use gpui::{AnyElement, Context, Div, Window, div, prelude::*, px};
 use ottospace_core::ax::Frame;
 use ottospace_core::dictation::{Press, Target};
+use ottospace_core::model::ask_bar::Offer;
 use ottospace_core::model::ask_bar::{Step, USER};
 use ottospace_core::tasks::TaskId;
 use ottospace_core::{Action, Origin, theme};
@@ -243,15 +244,18 @@ impl Workspace {
             })
         };
         let (on_send, on_drop) = (answer(true), answer(false));
-        // Its task would go to another machine: started on this one instead.
-        let ask = self.model.ask_moved(task).filter(|_| p.here);
-        let here = ask.map(|ask| {
-            let on_here = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
-                let offer = ottospace_core::model::ask_bar::Offer::Here;
+        // Its task would go to another machine: started on this one instead. A message: a new task instead.
+        let other = match () {
+            _ if p.here => Some((Offer::Here, "ask-here", "Start here", "On this Mac, in a new worktree")),
+            _ if p.new => Some((Offer::Task, "ask-new", "New task", "Your words, in a new worktree")),
+            _ => None,
+        };
+        let other = self.model.ask_moved(task).zip(other).map(|(ask, (offer, id, label, tip))| {
+            let on_other = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
                 this.dispatch(Action::AskBarOffer { ask, offer }, this.input, window, cx);
                 cx.notify();
             });
-            self.talk_button("ask-here", "Start here", "On this Mac, in a new worktree").on_click(on_here)
+            self.talk_button(id, label, tip).on_click(on_other)
         });
         let proposal = p.proposal.map(|line| {
             let send = self.talk_button("ask-send", "Send", "Carry it out as yours").on_click(on_send);
@@ -261,7 +265,7 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().flex().gap_1().child(send).children(here).child(drop))
+                .child(div().flex().gap_1().child(send).children(other).child(drop))
                 .child(text(line))
         });
         let target = p.target.map(|(id, name)| {
