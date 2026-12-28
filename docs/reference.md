@@ -1527,7 +1527,7 @@ says so.
   shows the file again. The state has the rows and changes, never a line.
 - **Diff comments** in a diff (in a file typed into: the gutter's bubble, or `gm` with vim's keys):
   **V** selects the caret's line, moves (`j`, `5k`, `}`, `/`) extend it, Esc ends it. **c** writes a
-  comment on it, or on the lines of the text `v` or a drag picked (with none: on the change `]c` went to, else the caret's line; **gm**: the caret's line alone, or those picked; on a comment, goes to it first) in a field under its rows (↵ keeps it, no words deletes it; on a comment,
+  comment on it, or on the lines of the text `v` or a drag picked (with none: on the change `]c` went to, else the caret's line; **gm**: the caret's line alone, or those picked; on a comment, goes to it first) in a field under its rows (↵ keeps it for later, **⌘↵** keeps it and sends it alone to the agent, the others left unsent; no words deletes it; on a comment,
   it writes that one again, or answers it once sent); kept, it shows in an inset: the document opens under its rows (on a spring; at once under Reduce Motion), a bracket in the gutter beside them, and moves pass over it. `]n` / `[n` select the next
   and previous comment, `dc` closes the selected one, `o` moves its other end. Each is its workspace's, back after a restart ([Restoring the layout](#restoring-the-layout)).
   One just kept, gone to, or clicked, is a thread in focus: **r** or its box answers it (**⇧↵** a new line, **⌃G** types it in the [editor](#file-viewer), in a bigger box; ⌃G or ⌘S puts it back, where ↵ keeps it; left meanwhile, its words go to the clipboard), **⇥** says who sees it

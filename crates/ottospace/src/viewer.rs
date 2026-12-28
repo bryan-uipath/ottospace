@@ -2815,6 +2815,15 @@ impl Workspace {
         cx.notify();
     }
 
+    /// ⌘↵: the comment being typed alone, else all not sent. Held, once: the rest would follow the one.
+    pub(crate) fn comments_go(&mut self, by: Origin, window: &Window, cx: &mut Context<Self>) -> bool {
+        let Some(action) = self.model.comments_go() else { return false };
+        if !ottospace_mac::window::key_repeating() {
+            self.dispatch(action, by, window, cx);
+        }
+        true
+    }
+
     /// The tray: the workspace's comments, by file, and the way they go (⌘↵) or ×.
     fn comment_tray(&self, cx: &mut Context<Self>) -> gpui::Div {
         let comments = self.model.space_comments();
@@ -3021,12 +3030,14 @@ impl Workspace {
             button(3 + to as u8, word.when(on, |d| d.font_weight(gpui::FontWeight::SEMIBOLD)))
                 .on_click(act(ThreadAct::To(to)))
         });
+        let editor = self.model.edits_comment();
         let seen = match typed.to {
-            Audience::Agent => "⌘↵ sends it once kept",
+            Audience::Agent if editor => "⌘↵ then sends it",
+            Audience::Agent if self.model.comments_have_agent() => "⌘↵ sends it now",
+            Audience::Agent => "⌘↵ starts a task with it",
             Audience::Me => "only you see it",
             Audience::Pr => "Submit review posts it",
         };
-        let editor = self.model.edits_comment();
         let says = match (editor, typed.tall) {
             (true, _) => "⌃G back, then ↵ keeps",
             (false, true) => "↵ keeps · ⌃G smaller",

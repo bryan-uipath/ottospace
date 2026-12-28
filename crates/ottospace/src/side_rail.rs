@@ -1114,8 +1114,7 @@ impl Workspace {
             }
             "x" if alone && !field => drop(self.viewer_cut(window, cx)),
             "a" if alone && !field => drop(self.viewer_select_all(window, cx)),
-            "enter" if alone && self.model.comments_send_takes() => {
-                self.dispatch(Action::DiffCommentsSend, Origin::User, window, cx);
+            "enter" if alone && self.comments_go(Origin::User, window, cx) => {
                 // With no agent to hear them, the new-task box is open in ottospace's window.
                 if self.model.compose.is_some() {
                     self.side_rail_main_forward(cx);

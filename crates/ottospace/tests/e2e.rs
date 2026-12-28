@@ -31480,6 +31480,10 @@ fn a_tasks_agent_answers_a_comment_in_its_thread() {
     let thread = &drawn["state"]["diff_comments"][0];
     assert_eq!((&thread["said"], &thread["sent"], &thread["agents"]), (&json!(2), &json!(2), &json!([1])), "{thread}");
     assert!(!drawn["state"]["diff_comments"].to_string().contains("SECRET"));
+    // Typed, ⌘↵ sends that one alone: another kept before waits.
+    otto.user_key("escape G g m l a t e r enter");
+    let sent = otto.user_key("g g ] n r m o r e cmd-enter")["state"]["diff_comments"].clone();
+    assert_eq!((&sent[0]["said"], &sent[0]["sent"], &sent[1]["sent"]), (&json!(3), &json!(3), &json!(0)), "{sent}");
     // Closed by the user, it takes no more.
     otto.user_key("x");
     assert!(reply(1, &pass)["error"].is_string());
