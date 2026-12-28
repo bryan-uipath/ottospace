@@ -488,7 +488,7 @@ const CODEX: RunnerSpec = RunnerSpec {
     // config key; `codex app-server` takes `-c` too).
     instructions: Instructions::Config { flag: "-c", key: "developer_instructions" },
     // `isolatedDynamicTools` (0.179), checked in its answer: an older one is refused.
-    asked: Some(Asked { model: "gpt-6-luna", effort: "low" }),
+    asked: Some(Asked { model: "gpt-6.1-terra", effort: "low" }),
     // `codex exec` has no such flag: its sandbox reads any file.
     no_tools: false,
     // `$CODEX_HOME/skills` and the shared `.agents/skills`.

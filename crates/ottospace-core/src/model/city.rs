@@ -721,9 +721,10 @@ impl Model {
         // Those that need the person, as `needs_you` counts them: a task of this checkout under
         // Needs you, not snoozed, drawn at work or not, over the file it was last at.
         let waiting: Vec<(TaskId, Agent)> = (self.tasks.list.iter())
-            .filter(|t| !tasks.iter().any(|(id, _)| *id == t.id))
+            // Few wait: asked first, as where a task works looks through every checkout.
+            .filter(|t| self.task_waits(t.id) && !tasks.iter().any(|(id, _)| *id == t.id))
             .filter_map(|t| {
-                let from = works(t.id).filter(|_| self.task_waits(t.id))?;
+                let from = works(t.id)?;
                 Some((t.id, Agent::waiting(Who::Task(t.id), t.colour, self.task_files_last(t.id), None, from)))
             })
             .collect();

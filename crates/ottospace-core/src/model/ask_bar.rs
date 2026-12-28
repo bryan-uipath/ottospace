@@ -597,8 +597,12 @@ impl Model {
                 let text = self.ask_here_stands(command, words).unwrap_or_default().into();
                 Decision::Reply { task: None, text }
             }
-            Decision::Command { command, at }
+            Decision::Command { command, at, ref changes }
                 if super::ask_here::of_pane(command)
+                    // The changed files are the checkout's, whichever of its panes is left.
+                    && (command != crate::commands::Command::ShowChanges
+                        || changes.is_none()
+                        || changes.as_deref() != self.changes_root())
                     && at.map_or(self.focused.is_some(), |at| self.pane(at).is_none()) =>
             {
                 Decision::Nothing { why: "what it was of is not there now: say it again".into() }
@@ -920,7 +924,8 @@ impl Model {
         let path = path.or_else(|| self.shared_place().0);
         let of = |path: &String| self.repos.iter().find(|r| super::worktrees::paths(r).any(|p| p == path));
         let repo = path.as_ref().and_then(of).map(|repo| repo.name.clone());
-        Context { task, pane: self.focused, repo, note: None, machines: true, before: None, read: false }
+        let changes = self.changes_root().map(str::to_string);
+        Context { task, pane: self.focused, repo, changes, note: None, machines: true, before: None, read: false }
     }
 
     /// The dispatcher's answer to ask `id`, if still the one waiting: the user's own words carried
@@ -2992,6 +2997,42 @@ mod tests {
             };
             let ran = effects.iter().any(|e| matches!(e, Effect::RunCommand { .. }));
             assert_eq!((ran, m.focused == Some(at)), (!gone, !gone), "behind: {behind}, gone: {gone}: {effects:?}");
+        }
+    }
+
+    /// The changed files are the checkout's: its pane closed, a yes still shows them there, and in no other checkout.
+    #[test]
+    fn the_changed_files_are_shown_after_the_pane_asked_of_closes() {
+        for elsewhere in [false, true] {
+            let mut m = with_task();
+            let of = |path: &str| super::super::Repo {
+                name: path.trim_start_matches("/code/").into(),
+                path: path.into(),
+                branch: None,
+                worktrees: vec![],
+            };
+            m.update(Action::SetRepos { repos: vec![of("/code/app"), of("/code/web")] });
+            for _ in 0..2 {
+                let open = Action::OpenRepo { path: "/code/app".into(), axis: super::super::Axis::Right };
+                m.update(open.sent_by(Origin::User));
+            }
+            let at = m.focused.expect("a pane");
+            assert_eq!(m.changes_root(), Some("/code/app"));
+            submit(&mut m, "bring up what is different");
+            let mut read = given();
+            read.looks.add(Sought::Brief { task: 1, name: "Rebase it".into() }, 200, "its text");
+            let show = Ok(r#"{"do":"command","id":"show_changes"}"#.into());
+            m.update(Action::AskBarRouted { id: 1, answer: show, given: read }.sent_by(Origin::System));
+            m.update(Action::Close { pane: Some(at) }.sent_by(Origin::User));
+            if elsewhere {
+                m.update(Action::NewTab.sent_by(Origin::User));
+                let open = Action::OpenRepo { path: "/code/web".into(), axis: super::super::Axis::Right };
+                m.update(open.sent_by(Origin::User));
+            }
+            assert_eq!((m.pane(at).is_none(), m.changes_root() == Some("/code/app")), (true, !elsewhere));
+            [100_000, 101_000].into_iter().for_each(|now| drop(tick(&mut m, now)));
+            let ran = key(&mut m, true).iter().any(|e| matches!(e, Effect::RunCommand { .. }));
+            assert_eq!(ran, !elsewhere);
         }
     }
 

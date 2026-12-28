@@ -575,7 +575,7 @@ pub(crate) fn authoring(dir: &str, name: &str, file: Option<&str>, now: Option<&
                      claude` (with no tools); its body is used only when a task is tagged @briefer.";
     let dispatcher = "The dispatcher answers Ask (⌘⌘), routes what the user says from a remote device and turns \
                      dictation into commands. On `runner: claude` the last two run under the user's Claude Code \
-                     permission rules; on `runner: codex` (no model: gpt-6-luna at low effort; `effort:` sets \
+                     permission rules; on `runner: codex` (no model: gpt-6.1-terra at low effort; `effort:` sets \
                      another) in a sandbox whatever their Codex config says: any file read but Codex's sign-in, \
                      nothing written outside the job's own folder, no network, no MCP server. It knows nothing of \
                      Claude's deny list: say so. \
@@ -1721,7 +1721,9 @@ mod tests {
         };
         let runs = |file: Saved| dispatcher(&[file], "haiku").map(|one| (one.runner, one.model, one.effort));
         let codex = |model: &str, effort: &str| Ok((RunnerId::Codex, model.to_string(), Some(effort.to_string())));
-        assert_eq!(runs(file(None, None)), codex("gpt-6-luna", "low"));
+        assert_eq!(runs(file(None, None)), codex("gpt-6.1-terra", "low"));
+        assert_eq!(runs(file(Some("gpt-6-luna"), None)), codex("gpt-6-luna", "low"));
+        assert_eq!(runs(file(None, Some("medium"))), codex("gpt-6.1-terra", "medium"));
         assert_eq!(runs(file(Some("gpt-6.2-sol"), Some("medium"))), codex("gpt-6.2-sol", "medium"));
         assert!(dispatcher(&[Saved::new("briefer".into(), Some("codex"), None, "")], "haiku").is_err());
     }

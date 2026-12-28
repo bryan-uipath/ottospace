@@ -808,7 +808,7 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show, whol
         review::STAGED => Some(&["-M", "--cached", "HEAD"]),
         review::UNSTAGED => Some(&["-M"]),
         review::CONFLICTED => Some(&["-M", "HEAD"]),
-        name if review::ref_name(name) || name == review::LAST_COMMIT => Some(&["-M", "--merge-base", name, "HEAD"]),
+        name if review::base_ref(name) || name == review::LAST_COMMIT => Some(&["-M", "--merge-base", name, "HEAD"]),
         _ => None,
     };
     // `HEAD` as the commit it is now: what the rows are of (`Patch::head`), whatever is committed meanwhile.
@@ -2842,9 +2842,20 @@ impl Workspace {
     pub(crate) fn comments_go(&mut self, by: Origin, window: &Window, cx: &mut Context<Self>) -> bool {
         let Some(action) = self.model.comments_go() else { return false };
         if !ottospace_mac::window::key_repeating() {
-            self.dispatch(action, by, window, cx);
+            self.tray_go(action, by, window, cx);
         }
         true
+    }
+
+    /// Comments on their way. From the second display's diff, what asks more first (the new-task box, "Submit
+    /// review?") is in ottospace's window: it comes forward.
+    fn tray_go(&mut self, action: Action, by: Origin, window: &Window, cx: &mut Context<Self>) {
+        let (review, composing) = (action == Action::ReviewSubmit, self.model.compose.is_some());
+        self.dispatch(action, by, window, cx);
+        let asks = if review { self.model.confirm.is_some() } else { !composing && self.model.compose.is_some() };
+        if asks {
+            self.side_rail_asked(window, cx);
+        }
     }
 
     /// The tray: the workspace's comments, by file, and the way they go (⌘↵) or ×.
@@ -2861,7 +2872,7 @@ impl Workspace {
         let said = format!("{} · {}", counted(n), files.join(" · "));
         let go = if self.model.comments_reach_agent() { "Send to agent ⌘↵" } else { "New task with them ⌘↵" };
         let send = tray_button(go, true, &self.marks, crate::Mark::CommentTray(0)).on_click(
-            cx.listener(|this, _, window, cx| drop(this.dispatch(Action::DiffCommentsSend, this.input, window, cx))),
+            cx.listener(|this, _, window, cx| this.tray_go(Action::DiffCommentsSend, this.input, window, cx)),
         );
         let discard = tray_button("×", false, &self.marks, crate::Mark::CommentTray(1)).on_click(
             cx.listener(|this, _, window, cx| drop(this.dispatch(Action::DiffCommentsDiscard, this.input, window, cx))),
@@ -2895,9 +2906,8 @@ impl Workspace {
         }
         let drafts = self.model.review_drafts()?;
         let said = format!("{} for PR #{}", drafts.count(), drafts.of.number);
-        let submit = tray_button("Submit review…", true, &self.marks, crate::Mark::CommentTray(3)).on_click(
-            cx.listener(|this, _, window, cx| drop(this.dispatch(Action::ReviewSubmit, this.input, window, cx))),
-        );
+        let submit = tray_button("Submit review…", true, &self.marks, crate::Mark::CommentTray(3))
+            .on_click(cx.listener(|this, _, window, cx| this.tray_go(Action::ReviewSubmit, this.input, window, cx)));
         let discard = tray_button("Discard", false, &self.marks, crate::Mark::CommentTray(4)).on_click(
             cx.listener(|this, _, window, cx| drop(this.dispatch(Action::ReviewDiscard, this.input, window, cx))),
         );
@@ -3435,10 +3445,11 @@ impl Workspace {
                 "streams": picture.stream.is_some(),
             }),
         };
+        let focused = if self.model.rail_keys() { Some(RAIL) } else { self.model.focused };
         // A test run's: where the comment tray's Send, × and Undo are drawn, on the focused viewer.
         let tray = |id: PaneId| {
             std::env::var_os("OTTOSPACE_E2E")?;
-            (self.model.focused == Some(id) && self.model.comment_foot_shows(id)).then_some(())?;
+            (focused == Some(id) && self.model.comment_foot_shows(id)).then_some(())?;
             let marks = self.marks.borrow();
             let at = |n: u8| marks.get(&crate::Mark::CommentTray(n)).copied().map(crate::rect);
             Some(
@@ -3448,7 +3459,7 @@ impl Workspace {
         // And its thread's in focus: its foot's controls; each folded one's chip, by its id.
         let threads = |id: PaneId| {
             std::env::var_os("OTTOSPACE_E2E")?;
-            (self.model.focused == Some(id)).then_some(())?;
+            (focused == Some(id)).then_some(())?;
             let marks = self.marks.borrow();
             let at = |mark: crate::Mark| marks.get(&mark).copied().map(crate::rect);
             let foot = |n: u8| at(crate::Mark::ThreadFoot(n));
@@ -4183,7 +4194,12 @@ impl Label {
         };
         let pr = c.github.as_ref().map(|on| on.of.number).or(c.spot.as_ref().map(|spot| spot.of.number));
         let to = named(c.to, pr);
-        Label { to, state: state.into() }
+        // Which of the user's it is, over every file: `]n` goes through them.
+        let state = match model.comment_place_of(c) {
+            Some((at, of)) => format!("{state} {at}/{of}").trim_start().to_string().into(),
+            None => state.into(),
+        };
+        Label { to, state }
     }
 
     /// Its width, each word's by `of`.
@@ -5496,6 +5512,7 @@ mod tests {
             shown: "a.rs".into(),
             diff: true,
             base: None,
+            compared: None,
             rows: [0, 2],
             said: vec!["why?".into()],
             sent: 0,
