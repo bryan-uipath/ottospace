@@ -10,7 +10,7 @@ use crate::commands::Command;
 /// Why a client's count of a key, or reset of the counts, is refused.
 pub const USERS_ALONE: &str = "only the user's own keys are counted";
 /// Why a client's counts are refused: the shell reads them from `keys.json`.
-pub const READ_ALONE: &str = "only ottospace reads keys.json";
+pub const READ_ALONE: &str = "only Taloplex reads keys.json";
 
 /// A key the user can learn, by a stable id (`keys.json`'s): one row of the key reference.
 /// Arrows and H J K L of one move are one binding, as is a numbered family (⌘1–9).

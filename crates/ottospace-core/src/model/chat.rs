@@ -19,7 +19,7 @@ use crate::transcript::{Event, Transcript, View};
 /// Why a client's send, answer, interrupt or switch is refused.
 pub const USERS_ALONE: &str = "only the user sends to, answers or interrupts a conversation's agent";
 /// Why a client's report of an agent's events is refused: only ottospace's own runner reports.
-pub const RUNNERS_ALONE: &str = "only ottospace's own runner reports an agent's events";
+pub const RUNNERS_ALONE: &str = "only Taloplex's own runner reports an agent's events";
 /// Why a client's collapse of a dial is refused: it is how the user keeps their drawer.
 pub const DIAL_USERS: &str = "only the user collapses or opens a conversation's dial";
 pub const DRILL_USERS: &str = "only the user opens a sub-agent's view or goes back";
@@ -5416,12 +5416,12 @@ pub(in crate::model) mod tests {
             _ => None,
         });
         assert_eq!(asked.as_deref(), Some("plan my week ~/notes folder"), "the user's own words");
-        let added = m.chat(&Subject::Task(task)).and_then(|chat| chat.added.clone()).expect("what ottospace added");
+        let added = m.chat(&Subject::Task(task)).and_then(|chat| chat.added.clone()).expect("what Taloplex added");
         assert_eq!(
             (added.via, added.tools.len(), added.briefed),
             (crate::agents::Via::Server, crate::agents::MCP_TOOLS.len(), false)
         );
-        assert!(added.guidance.is_some_and(|text| text.starts_with("You run inside ottospace")));
+        assert!(added.guidance.is_some_and(|text| text.starts_with("You run inside Taloplex")));
     }
 
     /// The bug of 0.1.0: each click on an ended task started it again, its prompt and "ended"

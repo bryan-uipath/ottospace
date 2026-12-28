@@ -324,7 +324,7 @@ fn look_up(
         let (reply, answered) = std::sync::mpsc::channel();
         let _ = asks.send((want, reply));
         let left = gives_up.saturating_duration_since(Instant::now());
-        let late = "ottospace did not answer in time".to_string();
+        let late = "Taloplex did not answer in time".to_string();
         answered.recv_timeout(left).unwrap_or_else(|_| (Sought::Refused { why: late.clone() }, Err(late)))
     });
     let text = said.as_ref().unwrap_or_else(|why| why);

@@ -136,7 +136,7 @@ impl Workspace {
                     }
                     None => control::error("the evidence was not kept: the same piece is gone"),
                 });
-                return drop(reply.send(answer.unwrap_or_else(|_| control::error("ottospace closed"))));
+                return drop(reply.send(answer.unwrap_or_else(|_| control::error("Taloplex closed"))));
             }
             let proof = Proof {
                 task,
@@ -167,7 +167,7 @@ impl Workspace {
                 // Its index not written: kept for now, gone after a restart. Say so.
                 let unsaved = this.error.as_ref().filter(|e| this.error != error && e.starts_with("evidence:"));
                 match (kept, unsaved) {
-                    (Some(_), Some(why)) => control::error(&format!("{why}: kept until ottospace quits, not saved")),
+                    (Some(_), Some(why)) => control::error(&format!("{why}: kept until Taloplex quits, not saved")),
                     (Some(p), None) => {
                         let mut row = placed(&this.model, task, p.n, copied.tree.as_deref()).unwrap_or_default();
                         (row["replaced"], row["same"]) = (json!(replaced), json!(false));
@@ -180,7 +180,7 @@ impl Workspace {
                     }
                 }
             });
-            let _ = reply.send(answer.unwrap_or_else(|_| control::error("ottospace closed")));
+            let _ = reply.send(answer.unwrap_or_else(|_| control::error("Taloplex closed")));
         })
         .detach();
     }

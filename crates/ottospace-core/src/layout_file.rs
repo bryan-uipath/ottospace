@@ -31,7 +31,7 @@ const MAX_FOLDED: usize = 256;
 pub const USERS_ALONE: &str = "only the user starts fresh or opens a restored pane's app";
 
 /// Why no one else says the file is written.
-pub const SHELLS_ALONE: &str = "only ottospace writes the layout";
+pub const SHELLS_ALONE: &str = "only Taloplex writes the layout";
 
 /// `layout.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

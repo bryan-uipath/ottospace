@@ -13,7 +13,7 @@ use crate::tasks::TaskId;
 /// Why a level, or the menu, set by anyone but the user is refused.
 pub const USERS_ALONE: &str = "only the user lets a task see an app";
 /// Why a client's record of an app's use is refused.
-pub const SHELLS_ALONE: &str = "only ottospace records what a task did in an app";
+pub const SHELLS_ALONE: &str = "only Taloplex records what a task did in an app";
 /// ⌘⌃V, the palette or a level with focus on no app pane.
 pub const FOCUS_APP: &str = "focus an app, web or terminal pane to set what tasks may do there";
 /// What See and act grants on an app's window.
@@ -28,10 +28,10 @@ pub const ACT_OPENER_MENU: &str = "Now only for the agent that opened it; choose
 pub const TERMINAL_SEE_ONLY: &str = "type into a terminal you opened (terminal_open), or ask the user to run it there";
 /// A request with no pass: no task asked.
 pub const NO_PASS: &str =
-    "only a task's agent reads an app pane: run it from the agent ottospace started for the task (its pass)";
+    "only a task's agent reads an app pane: run it from the agent Taloplex started for the task (its pass)";
 /// A `workspace` request with no task's pass and no pane in a workspace: nothing to answer for.
 pub const NO_WORKSPACE: &str =
-    "no workspace: ask from the agent ottospace started for a task (its pass), or name a pane (`$OTTOSPACE_PANE`)";
+    "no workspace: ask from the agent Taloplex started for a task (its pass), or name a pane (`$OTTOSPACE_PANE`)";
 /// The least time between two reads (or two looks) of one pane.
 pub const EVERY_MS: u64 = 1_000;
 /// Most reads (or looks) of one pane that wait their turn, a second each: one more is refused.

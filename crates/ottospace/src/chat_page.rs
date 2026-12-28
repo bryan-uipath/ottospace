@@ -635,7 +635,7 @@ impl Workspace {
 
     /// Starts ottospace again, where that may start Chromium.
     fn relaunch_button(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        ui::button("chromium-relaunch", ui::Button::Secondary("Relaunch ottospace".into()), ui::State::Rest)
+        ui::button("chromium-relaunch", ui::Button::Secondary("Relaunch Taloplex".into()), ui::State::Rest)
             .child(self.controls.mark("chromium-relaunch"))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, window, cx| this.relaunch(window, cx)))

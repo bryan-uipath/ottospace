@@ -7,7 +7,7 @@ use crate::changes::Pick;
 use crate::review::{Change, Listing, commit_id, ours_branch, ours_pr, ref_name};
 
 pub const USERS_ALONE: &str = "only the user fetches a stack";
-pub const SHELLS_ALONE: &str = "only ottospace says what of a stack is here";
+pub const SHELLS_ALONE: &str = "only Taloplex says what of a stack is here";
 
 /// What a stack is made of: each open pull request's commit and branch, and the branch under them all.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

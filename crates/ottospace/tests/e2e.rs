@@ -85,7 +85,7 @@ impl Otto {
             .envs(env.iter().any(|(name, _)| *name == "OTTOSPACE_HOME").then_some(("OTTOSPACE_E2E_WEB", "1")))
             .envs(env.iter().copied())
             .spawn()
-            .expect("launch ottospace");
+            .expect("launch Taloplex");
         support::launched(child.id(), &socket);
         let otto = Self { child, socket };
         otto.wait_for("the control socket", |o| UnixStream::connect(&o.socket).ok().map(|_| ()));
@@ -9535,7 +9535,7 @@ fn bad_requests_are_refused_and_quit_exits() {
         .env_remove("OTTOSPACE_CAPTURE_KEY")
         .env("OTTOSPACE_REPOS", "")
         .spawn()
-        .expect("launch ottospace");
+        .expect("launch Taloplex");
     std::thread::sleep(Duration::from_millis(1500));
     let kept = std::fs::read_to_string(&file);
     let _ = other.kill();
@@ -14444,7 +14444,7 @@ fn the_command_palette_runs_a_command_by_name_for_the_user_alone() {
         |row: &Value| json!({"command": row["command"], "name": row["name"], "group": row["group"], "key": row["key"]});
     assert_eq!(fields(&rows[0]), first);
     // The version left the status bar for About.
-    assert!(rows.iter().any(|row| row["name"] == "About ottospace" && row["group"] == "App"), "{rows:?}");
+    assert!(rows.iter().any(|row| row["name"] == "About Taloplex" && row["group"] == "App"), "{rows:?}");
     // Typing narrows the rows, best first. A client's key is refused, and its split waits.
     let reply = otto.user_key("t e r m space b e l");
     let typed = (&reply["state"]["palette"]["query"], &reply["palette_rows"][0]["name"]);
@@ -16663,7 +16663,7 @@ fn a_native_conversation_streams_asks_and_switches_to_the_terminal_and_back() {
     assert!(argv().lines().any(|a| a == "-p") && argv().contains("--session-id"), "{}", argv());
     assert!(stdin().contains("Task: fix login"), "the prompt goes on stdin, never in argv");
     // The first message is the task alone: ottospace's guidance is the MCP server's instructions.
-    assert!(!stdin().contains("You run inside ottospace"), "{}", stdin());
+    assert!(!stdin().contains("You run inside Taloplex"), "{}", stdin());
     assert!(!argv().contains("--append-system-prompt"), "said once, by the server: {}", argv());
     let entries = first["transcript"]["entries"].as_array().unwrap();
     let kinds: Vec<&str> = entries.iter().filter_map(|e| e["kind"].as_str()).collect();
@@ -24595,7 +24595,8 @@ fn an_agent_that_ends_before_replying_says_why() {
     let stderr = ("FAKE_STDERR", "Error: made-up failure; key sk-ant-api03-madeupmadeupmadeup");
     let (root, record, env) = native_setup("silent-end", &[("start.jsonl", start)], &[("FAKE_EXIT", "0"), stderr]);
     let otto = launch_env("silent-end", &env);
-    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    // A terminal in it: an empty workspace closes once left.
+    otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
@@ -25067,7 +25068,7 @@ fn a_session_send_to_a_terminal_session_is_copied_never_typed() {
     assert_eq!(send(here), json!({"ok": true, "status": "pending", "draft": 1}));
     let status = || ask(json!({"cmd": "session_drafts"}))["drafts"][0]["status"].clone();
     let copy = otto.wait_for("its Copy", |o| o.control_opt("chat-draft:1:1:copy"));
-    assert!(otto.control_opt("chat-draft:1:1:send").is_none(), "ottospace never writes there");
+    assert!(otto.control_opt("chat-draft:1:1:send").is_none(), "Taloplex never writes there");
     otto.click(at(copy, 0.5, 0.5), 1);
     assert_eq!(status(), "pending", "a client's click took it");
     otto.user_click(at(copy, 0.5, 0.5));
@@ -25823,7 +25824,7 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     // Its folder is closed still.
     review("app's change, picked", &|r| r["places"].is_null() && r["kept"] == false && r["lines"] == 1);
     lit(1, 0);
-    assert_eq!(panes(&otto), home_panes, "ottospace's window is as it was");
+    assert_eq!(panes(&otto), home_panes, "Taloplex's window is as it was");
     press("side-rail:keep");
     review("kept", &|r| r["kept"] == true);
     otto.call(json!({"cmd": "open_repo", "path": web}));
@@ -27927,7 +27928,7 @@ fn the_first_message_is_the_users_words_and_the_dot_holds_what_ottospace_added()
     });
     let context = json!({"items": 3, "via": "server", "tools": ottospace_core::agents::MCP_TOOLS.len(), "briefed": false, "folder": true, "open": false});
     assert_eq!((&chat(&otto)["context"], &chat(&otto)["asked_tags"]), (&context, &json!(1)), "`>app`: one pill");
-    assert!(!chat(&otto).to_string().contains("You run inside ottospace"), "never its words in the state");
+    assert!(!chat(&otto).to_string().contains("You run inside Taloplex"), "never its words in the state");
     // The top of the transcript in view: the dot, then the first message.
     let body = rect(&otto.drawn()["drawer"]["body"]);
     // The dot on screen: the transcript wheeled back until it shows (what comes in may move it).
@@ -30208,7 +30209,7 @@ fn a_transcript_whose_mic_is_lost_says_so_and_goes_on() {
     let otto = listen_otto_with("mic", fixture, &settings);
     otto.call(json!({"cmd": "split"}));
     otto.user_key("cmd-ctrl-t");
-    let said = "Transcript hears the app alone: ottospace may not use the microphone \
+    let said = "Transcript hears the app alone: Taloplex may not use the microphone \
                 (System Settings, Privacy & Security, Microphone)";
     // On the user's toast, not only in a reply: the shell found it, no step of a client's.
     let on_toast = |s: &Value| s["toast"]["cards"].as_array().is_some_and(|c| c.iter().any(|c| c["text"] == said));
@@ -30222,7 +30223,7 @@ fn a_transcript_whose_mic_is_lost_says_so_and_goes_on() {
     });
     assert!(text.contains("- Microphone: off\n"), "{text}");
     let (before, off, after) =
-        (text.find("made-up before"), text.find("*microphone off*: ottospace may not"), text.find("made-up after"));
+        (text.find("made-up before"), text.find("*microphone off*: Taloplex may not"), text.find("made-up after"));
     assert!(before < off && off < after && before.is_some(), "in order: {text}");
 }
 
@@ -37837,7 +37838,7 @@ fn the_projects_section_lists_a_made_up_folder_by_title() {
             let bar = o.call(json!({"cmd": "state"}))["projects_bar"].clone();
             (bar["trouble"] == (n == "gone")).then_some(())
         });
-        assert_eq!(own.exists(), n == "own", "a wrong notes_dir never falls back to ottospace's own");
+        assert_eq!(own.exists(), n == "own", "a wrong notes_dir never falls back to Taloplex's own");
         assert!(!notes.join("typo").exists());
         drop(otto);
         let _ = std::fs::remove_dir_all(&home);
@@ -42115,7 +42116,7 @@ fn an_armed_routine_fires_by_itself_out_of_sight_and_only_the_user_arms_it() {
     std::fs::write(home.join("routines.json"), forged).unwrap();
     otto.wait_for("the forged arms written back", |o| {
         let tasks = o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array()?.clone();
-        let asked = tasks.iter().any(|t| t["title"] == "routines.json was changed outside ottospace");
+        let asked = tasks.iter().any(|t| t["title"] == "routines.json was changed outside Taloplex");
         let arms: Value = serde_json::from_str(&std::fs::read_to_string(home.join("routines.json")).ok()?).ok()?;
         let arms = arms["arms"].as_array()?;
         let as_set = arms.len() == 1 && arms[0]["name"] == "made-up-tick" && arms[0]["hash"] == hash;
@@ -43258,7 +43259,7 @@ fn the_users_plus_on_routines_files_a_draft_whose_agent_is_told_how_to_write_it(
     let folder = task["folder"].as_str().map(|f| Path::new(f).canonicalize().unwrap());
     assert_eq!(folder.as_deref(), Some(routines.as_path()), "{task}");
     let argv = otto.wait_for("its agent started", |_| {
-        std::fs::read_to_string(record.join("argv")).ok().filter(|argv| argv.contains("ottospace routine"))
+        std::fs::read_to_string(record.join("argv")).ok().filter(|argv| argv.contains("Taloplex routine"))
     });
     assert!(argv.contains("never arm or run it") && argv.contains("not one of: none yet."), "{argv}");
     let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();

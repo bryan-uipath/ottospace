@@ -269,7 +269,7 @@ impl Workspace {
             cx.notify();
         }
         if let Some(err) = self.unsaved_texts.said() {
-            self.error = Some(format!("Unsaved changes are not kept if ottospace crashes: {err}"));
+            self.error = Some(format!("Unsaved changes are not kept if Taloplex crashes: {err}"));
             cx.notify();
         }
     }

@@ -15,7 +15,7 @@ use crate::pr_threads::Lines;
 /// Why a client may not submit the user's review, nor answer its question.
 pub const USERS_ALONE: &str = "only the user submits a review";
 /// Why a client may not say what was posted.
-pub const SHELLS_ALONE: &str = "only ottospace posts a review";
+pub const SHELLS_ALONE: &str = "only Taloplex posts a review";
 
 /// Where a comment is on a pull request's diff.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
