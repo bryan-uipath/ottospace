@@ -66,10 +66,11 @@ pub(crate) enum Recogniser {
 
 impl Recogniser {
     /// A recogniser of `rate` Hz mono samples, or why not. Waits on the system or the model's
-    /// load: off the main thread. `log` gets the code of a failed Apple start (`NotStarted::code`).
+    /// load: off the main thread. `dictated`: the user's words alone, so Parakeet gets faint ones too. `log` gets the code of a failed Apple start (`NotStarted::code`).
     pub(crate) fn new(
         ear: Ear,
         rate: f64,
+        dictated: bool,
         on: impl Fn(Heard) + Send + Sync + 'static,
         log: impl FnOnce(String),
     ) -> Result<Self, String> {
@@ -81,7 +82,7 @@ impl Recogniser {
                 })
             }
             // No why: FluidAudio's error may name a path. The user's notice has it.
-            Ear::Parakeet => parakeet::recogniser(rate, on).map(Recogniser::Whisper).inspect_err(|_| {
+            Ear::Parakeet => parakeet::recogniser(rate, dictated, on).map(Recogniser::Whisper).inspect_err(|_| {
                 event_log::event("parakeet_failed", serde_json::json!({ "model": speech::PARAKEET_FOLDER }))
             }),
         }

@@ -1,0 +1,32 @@
+# Brief another agent…, in a task row's menu and its header's ⋯ (the web bundle: `--bin
+# target/web/ottospace.app/Contents/MacOS/ottospace`): the box waits for the running agent's brief, then has it.
+# On a build without them the shots after `header` fail. Made-up words.
+{"env": {"OTTOSPACE_AGENTS_DIR": "{ROOT}/bin", "OTTOSPACE_E2E_WEB": "1"}}
+{"write": "repos/app/README.md", "text": "# app\n"}
+{"commit": "repos/app"}
+{"cmd": "split", "kind": "empty"}
+{"cmd": "task_new", "line": "Find what is using the bandwidth >app"}
+{"section": "tasks"}
+{"click": "task:1", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"until": "drawer.page.ready", "is": true}
+{"sleep_ms": 3000}
+{"section": "tasks"}
+{"settle": 500}
+{"click": "task:1", "at": [0.5, 0.3], "button": "right"}
+{"settle": 500}
+{"shot": "row-menu"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"settle": 300}
+{"cmd": "section", "section": "tasks", "as": "user"}
+{"settle": 600}
+{"shot": "header"}
+{"click": "talk:talk-more"}
+{"settle": 500}
+{"shot": "header-menu"}
+{"click": "row-menu:1"}
+{"settle": 700}
+{"shot": "writing"}
+{"until": "compose_note", "is": null}
+{"settle": 700}
+{"shot": "brief"}

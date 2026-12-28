@@ -580,6 +580,11 @@ impl Model {
         }
     }
 
+    /// What the user calls machine `id`; gone from the lists, its id.
+    pub fn host_name(&self, id: &HostId) -> String {
+        self.host_known(id).map_or_else(|| id.id.clone(), |h| h.name)
+    }
+
     /// The machine `id`, if it can be set up now (`hosts::unfit`).
     fn host_fits(&self, id: &HostId) -> Option<crate::hosts::Host> {
         if self.hosts.deleting.as_ref().is_some_and(|going| going.id == id.id) {
@@ -755,6 +760,12 @@ impl Model {
     /// they are, this is the worker paired, no other machine a secret would go to.
     pub fn host_varies(&self, host: &HostId) -> bool {
         self.host_runs(host) && !self.host_connects(host) && self.host_worker(host).is_some_and(|w| w.link == Link::Up)
+    }
+
+    /// Whether `host`'s desktop opens: its provider says where it is.
+    pub fn host_desktop(&self, host: &HostId) -> bool {
+        let there = self.workers_reach.providers.get(&host.provider).is_some_and(|p| p.desktop.is_some());
+        there && self.host_varies(host)
     }
 
     /// The change on its way to `host`'s variables.
@@ -2172,6 +2183,39 @@ pub(super) mod tests {
         assert!(m.host_rows().is_empty() && m.host_known(&id("up")).is_none());
     }
 
+    #[test]
+    fn a_machines_desktop_opens_in_a_pane_for_the_user_alone() {
+        use super::super::web::Page;
+        let mut m = Model::default();
+        let reach = |m: &mut Model, desktop: &str| {
+            let ssh = r#""list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"]"#;
+            let text = format!(r#"{{"workers": {{"providers": {{"lab": {{{ssh}{desktop}}}}}}}}}"#);
+            m.update(Action::SettingsRead { text, written: false });
+        };
+        reach(&mut m, "");
+        m.update(Action::ToggleSection { section: super::super::Section::Machines }.sent_by(Origin::User));
+        let host = HostId { provider: "lab".into(), id: "up".into() };
+        m.workers.push(Worker { host: Some(host.clone()), ..atlas() });
+        let page = Page::Desktop { host: host.clone() };
+        let open = Action::PageOpen { page: page.clone() };
+        m.update(open.clone().sent_by(Origin::User));
+        assert_eq!(m.page_pane(&page), None, "its provider names none");
+        reach(&mut m, r#", "desktop": {"port": 6080}"#);
+        assert_eq!(m.refusal(&open, Origin::Socket), Some(crate::hosts::USERS_DESKTOP));
+        m.workers[0].link = Link::Lost { since: 0 };
+        m.update(open.sent_by(Origin::User));
+        assert_eq!(m.page_pane(&page), None, "its link is down");
+        m.workers[0].link = Link::Up;
+        let menu = Action::RowMenu { row: crate::row_menu::MenuOf::Host(host), dots: None, keys: false };
+        m.update(menu.sent_by(Origin::User));
+        m.update(Action::RowMenuChoose { index: Some(0) }.sent_by(Origin::User));
+        let pane = m.page_pane(&page).unwrap();
+        assert_eq!(m.focused, Some(pane));
+        let state = serde_json::to_string(&m.panes).unwrap();
+        assert!(state.contains("desktop") && !state.contains("lab"), "never which: {state}");
+        assert!(!crate::agent_mode::grantable(&m.pane(pane).unwrap().kind), "no agent sees it");
+    }
+
     /// Variables…: names alone, the user's; one change at a time, and an older answer is not taken.
     #[test]
     fn a_machines_variables_are_the_users_to_open_and_change() {
@@ -2961,5 +3005,31 @@ pub(super) mod tests {
         m.making.push(making);
         m.update(Action::TaskMachine { task: id, machine: Some(WorkerId(9)) }.sent_by(Origin::User));
         assert_eq!(m.tasks.get(id).and_then(|t| t.machine), None);
+    }
+
+    /// The folder typed for a machine is the user's: a project's + puts no linked repository over it.
+    #[test]
+    fn a_projects_plus_keeps_the_machine_and_folder_a_kept_line_names() {
+        use crate::note_front::{Front, NoteLink, To};
+        let mut m = paired();
+        m.repos =
+            vec![crate::repos::Repo { path: "/code/web".into(), name: "web".into(), branch: None, worktrees: vec![] }];
+        let links = vec![NoteLink { text: "~/code/web".into(), place: To::Folder("/code/web".into()) }];
+        let project = crate::projects::Project {
+            path: "/n/projects/sync".into(),
+            title: "Sync".into(),
+            note: None,
+            modified: 1,
+            front: Front { links, ..Default::default() },
+        };
+        let set = Action::SetProjects { on: true, listed: vec![project], areas: vec![], ideas: None };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::OpenCompose { text: "fix zoom >app %atlas".into() });
+        m.put_compose_aside();
+        m.update(Action::ProjectNewTask { path: "/n/projects/sync".into() });
+        let draft = m.compose_draft().unwrap();
+        let of = (draft.repo.as_deref(), draft.machine.as_deref(), draft.project.as_deref());
+        assert_eq!(of, (Some("app"), Some("atlas"), Some("sync")));
+        assert_eq!(m.compose_line().map(String::as_str), Some("fix zoom >app %atlas"));
     }
 }

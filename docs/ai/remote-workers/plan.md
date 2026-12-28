@@ -206,7 +206,7 @@ One way to show an agent acting, on the Mac and on a worker (the owner, 2026-12-
   address; a cross on failure. A replay: the act is sent first; a target gone ends at the header
   with the act's words.
 - It never moves the real pointer or takes the keyboard, never delays the act; under Reduce
-  Motion it is drawn at once. `ottospace-core::act` decides; the shell draws. Flag `ghost_cursor`.
+  Motion it is drawn at once. `ottospace-core::act` decides; the shell draws.
   On the Mac it now waits where it acted, tagged, on app panes too: [ghost-cursor.md](../ghost-cursor.md).
 - **On a worker:** a click-through, non-activating overlay; the robot (a click shows the task and
   *Stop*), a strip with the running command, app control through accessibility actions, real

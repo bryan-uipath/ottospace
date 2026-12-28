@@ -114,9 +114,10 @@ impl Model {
     fn thread_keys(&self, pane: PaneId) -> Option<&DiffComment> {
         let view = self.viewers.get(&pane)?;
         let vim = |vim: &vim_edit::Vim| vim.mode == Mode::Normal && vim.pending().is_none() && vim.search().is_none();
+        let idle = view.bracket.is_none() && !view.delete && !view.fold && view.pending == Default::default();
         let free = match (&view.caret, &view.vim) {
-            (None, _) => view.bracket.is_none() && !view.delete && !view.fold && view.pending == Default::default(),
-            (Some(_), keys) => keys.as_ref().is_some_and(vim),
+            (None, _) => idle,
+            (Some(_), keys) => keys.as_ref().is_some_and(vim) && (idle || !view.diff),
         };
         self.focused_thread(pane).filter(|_| free)
     }
@@ -137,7 +138,7 @@ impl Model {
                 let picked = view.select.is_some() || view.change_rows().is_some();
                 view.delete || (picked && (view.bracket.is_none() || !view.diff))
             };
-            let comments = key == "c" && self.viewers.get(&id).is_some_and(on);
+            let comments = key == "c" && self.viewers.get(&id).is_some_and(|view| !view.vim_waits() && on(view));
             comments || (key != "escape" && self.thread_takes(id, key))
         })
     }
@@ -222,7 +223,7 @@ impl Model {
             return;
         }
         // A click on one takes the keyboard there, as one on a line does.
-        if self.keyboard_viewer() != Some(pane) {
+        if self.keyboard_viewer() != Some(pane) && pane != super::rail_review::RAIL {
             self.act(Action::Focus { pane }, effects);
         }
         let Some(at) = self.diff_comments.iter().position(|c| c.id == id) else { return };
@@ -246,7 +247,7 @@ impl Model {
         match act {
             ThreadAct::Focus => self.thread_focus(pane, id),
             ThreadAct::Reply => {
-                if !self.mark_input_may_start() {
+                if !self.comment_may_start(pane) {
                     return;
                 }
                 self.thread_focus(pane, id);
@@ -269,7 +270,7 @@ impl Model {
                 if words.chars().count() > MAX_COMMENT {
                     return effects.push(Effect::Notice { text: TOO_LONG.into() });
                 }
-                if !self.mark_input_may_start() {
+                if !self.comment_may_start(pane) {
                     return;
                 }
                 self.thread_focus(pane, id);
@@ -331,7 +332,8 @@ impl Model {
         match (&mut view.caret, head) {
             (Some(caret), Some(head)) => {
                 *caret = Caret::at(head);
-                view.select = None;
+                // A diff's lines stay lit with it.
+                view.select = view.diff.then_some(rows);
             }
             _ => view.select = Some(rows),
         }
@@ -387,7 +389,7 @@ impl Model {
         for pane in gone {
             if let Some(view) = self.viewers.get_mut(&pane) {
                 let closed = view.thread.is_some_and(|(id, _)| self.diff_comments.iter().all(|c| c.id != id));
-                if closed && view.caret.is_none() {
+                if view.diff && view.caret.is_some() || closed && view.caret.is_none() {
                     view.select = None;
                 }
                 view.thread = None;

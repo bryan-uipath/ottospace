@@ -34,8 +34,9 @@ pub(crate) struct AskPanel {
     display: Option<Frame>,
     /// What it drew last: drawn again when that changes.
     drawn: String,
-    /// ⌘↵ held as a hot key.
+    /// ⌘↵ held as a hot key; ⌥Esc too.
     send: bool,
+    close: bool,
     /// Another app in front: the card says ⌘↵ and ⌘⌘, not ↵ and Esc.
     away: bool,
     /// The panel holds the keyboard, taken from this app (its pid; none: ottospace's).
@@ -91,7 +92,22 @@ impl Workspace {
                 let quoted = div().flex_1().min_w_0().truncate().text_xs().text_color(rgb(theme::MUTED));
                 let quoted = quoted.child(format!("“{words}”"));
                 let card = div().relative().w(px(PILL)).h(px(PILL_HIGH)).px_3().rounded_full().bg(rgb(theme::RAISED));
-                // ×: the card goes, the ask goes on in a task of its own (as Esc, or ⌘⌘ again).
+                // Background: the card goes, the ask goes on in a task of its own.
+                let later = div()
+                    .id("ask-pill-later")
+                    .relative()
+                    .flex_none()
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(rgb(theme::MUTED))
+                    .hover(|style| style.text_color(rgb(theme::TEXT)))
+                    .child("Background")
+                    .child(mark(marks, Mark::AskPillLater))
+                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                        this.dispatch(Action::AskBarLater, Origin::User, window, cx);
+                        cx.notify();
+                    }));
+                // ×: the ask is cancelled (as Esc).
                 let close = div()
                     .id("ask-pill-close")
                     .relative()
@@ -113,7 +129,7 @@ impl Workspace {
                     );
                 let row = div().size_full().flex().items_center().gap_2().child(line).children(secs);
                 let card = card.border_1().border_color(rgb(theme::BORDER_STRONG)).child(mark(marks, Mark::AskPanel));
-                return Some(card.child(row.child(quoted).child(close)));
+                return Some(card.child(row.child(quoted).child(later).child(close)));
             }
             Step::Proposal { words, decision } => {
                 let shown = self.model.remote_say_shown(decision, USER);
@@ -140,10 +156,14 @@ impl Workspace {
                     .child(text(what))
                     .child(quoted)
                     .child(muted(format!("{keys} · the dispatcher's words")))
+                    .children(self.ask_life_line().map(muted))
             }
             Step::Outcome { words, said, here } => {
                 let how = here.then(|| muted("Done here, no dispatcher".into()));
-                div().flex().flex_col().gap_1().children(you_said(words)).child(text(said.to_string())).children(how)
+                let foot =
+                    [self.ask_hint(), self.ask_life_line()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                let body = div().flex().flex_col().gap_1().children(you_said(words)).child(text(said.to_string()));
+                body.children(how).child(muted(foot))
             }
         };
         let card = div().relative().w(px(WIDTH)).p_3().rounded_md().bg(rgb(theme::RAISED));
@@ -151,7 +171,7 @@ impl Workspace {
     }
 
     /// The keys the card says it takes now: ↵ and Esc in ottospace or while its panel holds the
-    /// keyboard, ⌘↵ and ⌘⌘ from another app. None while it waits, finishes or shows a line.
+    /// keyboard, ⌘↵ and ⌥Esc from another app, only while held. None while it waits or finishes.
     pub(crate) fn ask_hint(&self) -> Option<String> {
         match self.model.ask_step()? {
             Step::Listening => {
@@ -167,14 +187,40 @@ impl Workspace {
                     "snooze" => "snooze",
                     _ => "do it",
                 };
-                Some(if self.ask.away {
-                    format!("⌘↵ {key} · ⌘⌘ say again")
-                } else {
-                    format!("↵ {key} · esc drop")
-                })
+                let send = match (self.ask.away, self.ask.send) {
+                    (false, _) => Some("↵"),
+                    (true, held) => held.then_some("⌘↵"),
+                };
+                let keys = [send.map(|k| format!("{k} {key}")), self.ask_close_key().map(|k| format!("{k} drop"))];
+                Some(keys.into_iter().flatten().collect::<Vec<_>>().join(" · "))
             }
-            Step::Asking { .. } | Step::Outcome { .. } => None,
+            Step::Outcome { .. } => self.ask_close_key().map(|key| format!("{key} close")),
+            Step::Asking { .. } => None,
         }
+    }
+
+    /// The key that closes the card now: Esc where the window takes it, else ⌥Esc while held.
+    fn ask_close_key(&self) -> Option<&'static str> {
+        match !self.ask.away && self.model.ask_keys().escape {
+            true => Some("esc"),
+            false => self.ask.close.then_some("⌥esc"),
+        }
+    }
+
+    /// How long the card still shows, as the native card says it.
+    fn ask_life_line(&self) -> Option<String> {
+        let Some(life) = self.model.ask_life() else { return Some("stays until you close it".into()) };
+        let what = if life.keeps { "moves to Needs you" } else { "closes" };
+        Some(if life.paused { "paused".into() } else { format!("{what} in {} s", life.left) })
+    }
+
+    /// `card` telling the core when the user's pointer is over it: its time stands still.
+    fn ask_hover(&self, card: impl IntoElement, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let hover = cx.listener(|this: &mut Self, over: &bool, window, cx| {
+            this.dispatch(Action::AskBarHover { over: *over }, this.input, window, cx);
+            cx.notify();
+        });
+        div().id("ask-hover").on_hover(hover).child(card)
     }
 
     /// A moved ask's task, in its conversation's place (`Model::ask_preamble`): the words, the
@@ -219,24 +265,24 @@ impl Workspace {
         let at = div().absolute().top(px(48.)).left_0().right_0().flex().justify_center();
         // The page's slip, once it painted the card (the web build); else the native card.
         if let Some(page) = self.ask_page_card(&self.marks, cx) {
-            return Some(at.child(page));
+            return Some(at.child(self.ask_hover(page, cx)));
         }
         let card = self.ask_panel_card(&self.marks, cx)?.children(self.ask_page_unseen());
         // The pill takes no clicks: the workspace under it goes on taking them.
         let pill = matches!(self.model.ask_step(), Some(Step::Asking { .. }));
         let card = if pill { card } else { card.occlude() };
-        Some(at.child(card))
+        Some(at.child(self.ask_hover(card, cx)))
     }
 
     fn draw_ask_panel(&mut self, _: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let marks = self.ask.panel.marks.clone();
         marks.borrow_mut().clear();
         if let Some(page) = self.ask_page_card(&marks, cx) {
-            return page;
+            return self.ask_hover(page, cx).into_any_element();
         }
         let unseen = self.ask_page_unseen();
         let card = self.ask_panel_card(&marks, cx).map(|card| card.children(unseen));
-        card.map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
+        card.map_or_else(|| div().into_any_element(), |card| self.ask_hover(card, cx).into_any_element())
     }
 
     /// Each tick: the keyboard taken while Ask listens from another app, and given back after;
@@ -290,6 +336,15 @@ impl Workspace {
         if hotkey::take_ask_send() {
             self.dispatch(Action::AskBarKey { enter: true, chord: true }, Origin::User, window, cx);
         }
+        // ⌥Esc wherever Esc does not reach the card: another app in front, or a terminal of ours.
+        let keys = self.model.ask_keys();
+        let want = keys.dismiss && (self.ask.away || !keys.escape) && !test_run();
+        if want != self.ask.close && hotkey::ask_close(want) {
+            self.ask.close = want;
+        }
+        if hotkey::take_ask_close() {
+            self.dispatch(Action::AskBarKey { enter: false, chord: true }, Origin::User, window, cx);
+        }
         self.ask_page_sync();
         if test_run() {
             return;
@@ -315,7 +370,7 @@ impl Workspace {
         // The meter moves while it listens: drawn each tick then.
         let listening = self.model.dictation.as_ref().is_some_and(|on| on.target == Target::Ask);
         let drawn = if open && !listening {
-            format!("{:?}{}{page:?}", self.model.ask_step(), self.ask.away)
+            format!("{:?}{:?}{:?}{page:?}", self.model.ask_step(), self.ask_hint(), self.model.ask_life())
         } else {
             String::new()
         };
@@ -364,10 +419,13 @@ impl Workspace {
         self.model.ask_bar().filter(|_| test_run())?;
         let marks = self.marks.borrow();
         let (panel, close) = (marks.get(&Mark::AskPanel).copied(), marks.get(&Mark::AskPillClose).copied());
+        let later = marks.get(&Mark::AskPillLater).copied();
         let slip = self.ask_page_rects();
         // The page's ×, while it draws the card.
         let close =
             if slip["shown"] == true { slip["close"].clone() } else { serde_json::json!(close.map(crate::rect)) };
-        Some(serde_json::json!({ "panel": panel.map(crate::rect), "close": close, "slip": slip }))
+        let later =
+            if slip["shown"] == true { slip["later"].clone() } else { serde_json::json!(later.map(crate::rect)) };
+        Some(serde_json::json!({ "panel": panel.map(crate::rect), "close": close, "later": later, "slip": slip }))
     }
 }

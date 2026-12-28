@@ -780,6 +780,11 @@ pub fn next(buffer: &Buffer, at: usize) -> usize {
     text.get(at..).and_then(|rest| rest.graphemes(true).next()).map_or(text.len(), |g| at + g.len())
 }
 
+/// Where `a` types with the caret at `at`: after its character, never past its line's end.
+pub(crate) fn appends_at(buffer: &Buffer, at: usize) -> usize {
+    next(buffer, at).min(crate::vim_op::line_end(buffer, buffer.line_of(at))).max(at)
+}
+
 /// The selection Visual mode shows between its `anchor` and `head`: each end's character in it,
 /// or (`VisualLine`) every line it touches whole, its break too.
 pub fn selected(buffer: &Buffer, anchor: usize, head: usize, mode: Mode) -> Range<usize> {

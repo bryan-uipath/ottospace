@@ -236,14 +236,19 @@ works in or needs you in, those with changes (+/− from their base), the other 
 committed. Its order is set as it opens; one listed later goes last. A pick changes the second display alone; it gives way to the next workspace
 with a checkout of its own, unless pinned.
 
+The diff there is the native viewer (Bryan, 2026-12-27: "we can reuse our native editor"): its caret, vim's keys, and its
+comments, to an agent, as a note or on the pull request. It is a view with no pane (`rail_review::RAIL`), so every rule of a
+diff in a pane holds there. A click gives its window the keyboard; Esc gives it back to the app it came from.
+
 Next, each a pull request, in this order:
 
 1. **Faster and steadier.** Built: the rail's city draws straight to a live layer under its window, as the main window's; for its
    glide it is an image. The mountain line stays where it is in the picture as the city turns, also about a point panned to.
 2. **Another base** (stacked pull requests): the Changes section's `vs … ▾` menu in the files' head: this one alone, with each
    parent, the whole stack, the last commit. The diffs, ticks and lit buildings follow it.
-3. **What the change touches** ([mock](roads.html)). Built for one function: the changed ones are named over a file's diff; one
-   picked shows who calls it (gold) and what it uses (violet), listed in the files' place and as beams over the city, a
+3. **What the change touches** ([mock](roads.html)). Built for one function, the one the diff's caret is in (Bryan, 2026-12-27:
+   "i'd rather have it be automatic, when i navigate to a function"): named over the files, a click lists them; it
+   shows who calls it (gold) and what it uses (violet), listed in the files' place and as beams over the city, a
    folder's files sharing one from the lit folder. By name, off each file's tree (`uses.rs`; no compiler): a name several
    functions have and nothing tells apart is counted as "perhaps", with no beam. Only in languages
    whose calls it reads (`uses::reads`: not Go, C or C++). Of 400 functions here, 96.9% of the sure
