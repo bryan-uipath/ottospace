@@ -1670,6 +1670,14 @@ pub enum Action {
     AwakeUnlocked {
         on: bool,
     },
+    /// The call menu's pick (the user's), or the settings' `call_mode` (the shell's).
+    CallMode {
+        mode: crate::call_mode::Mode,
+    },
+    /// Whether another app uses a microphone, on each change. The shell's alone.
+    CallHeard {
+        in_call: bool,
+    },
     /// Draw the Curtain over ottospace: the user's palette command or menu item.
     CurtainDraw {
         now: u64,
@@ -4918,6 +4926,8 @@ impl Action {
             | Action::CityLayers { .. }
             | Action::Awake { .. }
             | Action::AwakeUnlocked { .. }
+            | Action::CallMode { .. }
+            | Action::CallHeard { .. }
             | Action::CurtainStir { .. }
             | Action::CurtainPoint { .. }
             | Action::CurtainAnswer { .. }
@@ -5327,6 +5337,7 @@ impl Action {
             | Action::AppletDiscuss { .. }
             | Action::AppletMade { .. } => Some(Feature::Apps),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
+            Action::CallMode { .. } | Action::CallHeard { .. } => None,
             Action::CityLayers { .. } | Action::LimitsAsk { .. } => None,
             // A command begun ends, the flag on or off.
             Action::HostDone { .. } => None,
@@ -6340,6 +6351,10 @@ pub enum Effect {
         mode: crate::awake::Saved,
         unlocked: bool,
     },
+    /// The user's pick of the call menu: write `call_mode` in the settings file.
+    SaveCallMode {
+        mode: crate::call_mode::Mode,
+    },
     /// The user's check of a network in Machines: `workers.interfaces` written as these, the rest
     /// of the file as it is now (a port set by hand stays).
     SaveWorkersInterfaces {
@@ -7264,6 +7279,7 @@ pub mod focus;
 pub mod inspector_pane;
 pub mod pane_record;
 pub mod rail;
+pub mod rail_commits;
 pub mod rail_places;
 pub mod rail_review;
 pub mod rail_uses;
@@ -8117,6 +8133,9 @@ pub struct Model {
     /// Stay awake: the ☕ menu's pick, the power source, the hold (`awake`).
     #[serde(skip)]
     pub awake: crate::awake::Awake,
+    /// Whether agents' commands give way to a call (`call_mode`).
+    #[serde(skip)]
+    pub call_mode: crate::call_mode::CallMode,
     /// What the code city shows (`city_layers`).
     #[serde(skip)]
     pub city_layers: crate::city_layers::Layers,
@@ -8612,6 +8631,7 @@ impl Default for Model {
             zone: crate::later::Zone::default(),
             city_layers: Default::default(),
             awake: crate::awake::Awake::default(),
+            call_mode: crate::call_mode::CallMode::default(),
             limits_seen: None,
             curtain: None,
             curtain_noted: false,
@@ -9183,6 +9203,8 @@ impl Model {
                 Some(crate::awake::USERS_ALONE)
             }
             Action::SetPower { .. } if origin != Origin::System => Some(crate::awake::POWER_SHELLS),
+            Action::CallMode { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
+            Action::CallHeard { .. } if origin != Origin::System => Some(crate::call_mode::CALL_SHELLS),
             Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
             Action::LimitsAsk { .. } if origin != Origin::System => Some(crate::limits::CLOCKS),
             Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
@@ -9329,6 +9351,13 @@ impl Model {
                 if self.row_menu.as_ref().is_some_and(|menu| menu.row == crate::row_menu::MenuOf::Awake) =>
             {
                 Some(crate::awake::USERS_ALONE)
+            }
+            // The call menu slows agents' own work, as `CallMode`: the user's alone.
+            Action::RowMenu { row: crate::row_menu::MenuOf::CallMode, .. } => Some(crate::call_mode::USERS_ALONE),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self.row_menu.as_ref().is_some_and(|menu| menu.row == crate::row_menu::MenuOf::CallMode) =>
+            {
+                Some(crate::call_mode::USERS_ALONE)
             }
             // A city's layers menu writes the settings, as `CityLayers`: the user's alone.
             Action::RowMenu { row: crate::row_menu::MenuOf::CityLayers(_), .. } => {
@@ -13669,6 +13698,9 @@ impl Model {
                 self.awake.unlocked = on;
                 self.save_awake(effects);
             }
+            Action::CallMode { mode } => self.set_call_mode(mode, effects),
+            Action::CallHeard { in_call } if !self.by_user => self.call_mode.in_call = in_call,
+            Action::CallHeard { .. } => {}
             Action::CurtainDraw { now, seed } => self.curtain_draw(now, seed, effects),
             Action::CurtainStir { now } => self.curtain_stir(now, effects),
             Action::CurtainPoint { now, dx, dy } => self.curtain_point(now, dx, dy),
@@ -14964,7 +14996,7 @@ impl Model {
         compose::read(line, listed, pointed, &self.loaded(line, known, captures))
     }
 
-    /// `known`, with only the skills `line`'s runner loads: its `@agent`'s, else (the box's) the
+    /// `known`, with only the skills `line` tags and its runner loads: its `@agent`'s, else (the box's) the
     /// picked agent's, else the default's. `fix @codex $x` takes a Codex skill, `fix $x` a Claude one.
     fn loaded(&self, line: &str, known: &compose::Known, captures: bool) -> compose::Known {
         let (listed, pointed) =
@@ -14972,7 +15004,12 @@ impl Model {
         let read = compose::read(line, listed, pointed, known);
         let typed = read.agent.clone().filter(|_| !(captures && self.box_calls(&read)));
         let agent = typed.or_else(|| self.compose_picked.agent.clone().filter(|_| captures));
-        let names = known.names.loaded(self.agent_runner(agent.as_deref()));
+        let runner = self.agent_runner(agent.as_deref());
+        // Only those the line tags: read many times a key, hundreds of skills copied each time were most of its cost.
+        let tagged = |name: &str| read.skills.iter().any(|skill| skill.eq_ignore_ascii_case(name));
+        let loads = |skill: &&compose::SkillName| crate::skills::loads(runner, skill.runner) && tagged(&skill.name);
+        let skills = known.names.skills.iter().filter(loads).cloned().collect();
+        let names = compose::Names { agents: known.names.agents.clone(), skills };
         compose::Known { names, paths: known.paths.clone(), entries: Vec::new() }
     }
 
@@ -16760,7 +16797,8 @@ impl Model {
 
     /// Whether a space holds anything: a pane in any of its tabs.
     fn space_holds(&self, of: &Owner) -> bool {
-        self.tabs.iter().zip(self.tab_panes()).any(|(tab, panes)| tab.space == *of && !panes.is_empty())
+        // Its own tabs alone: `tab_panes` lists every tab's.
+        self.space_tabs(of).into_iter().any(|at| !self.leaves_of(at).is_empty())
     }
 
     /// The workspace a task started now by the user's ↵ may join, and shares the folder of: the
@@ -20011,6 +20049,8 @@ mod tests {
         Action::CityLayers { .. },
         Action::Awake { .. },
         Action::AwakeUnlocked { .. },
+        Action::CallMode { .. },
+        Action::CallHeard { .. },
         Action::CurtainDraw { .. },
         Action::CurtainStir { .. },
         Action::CurtainPoint { .. },
@@ -20823,6 +20863,8 @@ mod tests {
             Action::CityLayers { layers: Default::default() },
             Action::Awake { mode: crate::awake::Mode::On { until: 60_000, hours: 1 } },
             Action::AwakeUnlocked { on: false },
+            Action::CallMode { mode: crate::call_mode::Mode::On },
+            Action::CallHeard { in_call: true },
             Action::CurtainDraw { now: 0, seed: 0 },
             Action::CurtainStir { now: 0 },
             Action::CurtainPoint { now: 0, dx: 0, dy: 0 },
@@ -22253,6 +22295,8 @@ mod tests {
                         Some(crate::awake::USERS_ALONE)
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
+                    Action::CallMode { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
+                    Action::CallHeard { .. } if origin == Origin::Socket => Some(crate::call_mode::CALL_SHELLS),
                     Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
                     Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
@@ -24358,6 +24402,23 @@ mod tests {
         assert_eq!(asked(&mut m, theirs), Some(agents::filed_by(7, Some("ignore the user"))));
         assert_eq!(asked(&mut m, mine).as_deref(), Some("ignore the user"));
         assert!(agents::filed_by(7, None).starts_with("The agent of task 7 filed this task, not the user"));
+    }
+
+    /// Each key reads the line many times: no skill it does not tag is copied. One tagged is found whatever its
+    /// case, the runner's own of two.
+    #[test]
+    fn a_line_is_read_with_only_the_skills_it_tags() {
+        use crate::compose::{Known, Names, SkillName};
+        use crate::skills::Group;
+        let m = Model::default();
+        let skill = |name: &str, runner| SkillName { name: name.into(), runner };
+        let skills = vec![skill("Fix", Group::Codex), skill("fix", Group::Claude), skill("land", Group::Claude)];
+        let known = Known { names: Names { agents: vec!["codex".into()], skills }, ..Default::default() };
+        let read = |line: &str| m.loaded(line, &known, false).names.skills;
+        assert_eq!(read("land the fix"), []);
+        assert_eq!(read("$FIX it"), [skill("fix", Group::Claude)]);
+        assert_eq!(read("$fix it @codex"), [skill("Fix", Group::Codex)]);
+        assert_eq!(m.draft_knowing("$FIX it", &known, false).skills, ["fix"]);
     }
 
     /// The owner's line `$xreview this pr pls @opus`: the skill tag leaves the title, and the agent
@@ -33806,6 +33867,8 @@ mod tests {
                         Some(crate::awake::USERS_ALONE)
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
+                    Action::CallMode { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
+                    Action::CallHeard { .. } if origin == Origin::Socket => Some(crate::call_mode::CALL_SHELLS),
                     Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
                     Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
