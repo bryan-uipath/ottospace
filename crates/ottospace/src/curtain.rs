@@ -9,9 +9,12 @@
 //! nothing forward: the state's `curtain_guard` and `counts.curtain_fronts` say what it would.
 //! Its face (`rules::face`): where it is at a moment is the core's; this draws it on the prompt's
 //! display and asks for a frame only when the core says (`face::wake`), on a timer, at most 30 a
-//! second (`counts.curtain_frames`). A lift's wink and fade play over the workspace, letting input through.
+//! second (`counts.curtain_frames`). With an agent in a listed repository it shows that repository's
+//! code city instead (`Model::curtain_shown`), named, on the prompt's display. A lift's
+//! wink and fade play over the workspace, letting input through.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -24,14 +27,21 @@ use gpui::{
 use ottospace_core::ax::Frame;
 use ottospace_core::curtain::face::{self, Face};
 use ottospace_core::curtain::{self as rules, Cover, Curtain};
+use ottospace_core::model::city::At;
 use ottospace_core::{Action, Origin, theme};
 
+use crate::home::Floor;
 use crate::look::on_dark::rgb;
 use crate::{Workspace, float_panel, now_ms};
 
 /// How dark a window over a display is, over the blur of what is behind it: shapes show, no text
 /// reads. Opaque under Reduce Transparency (no blur).
 const OVER_BLUR: u32 = 0x0b0c0e_bf;
+/// A city's repository's name, its agents' counts, and the room to the display's edges, in points.
+const NAME: f32 = 44.;
+const COUNTS: f32 = 18.;
+const EDGE: f32 = 72.;
+const NOTE: &str = "The Curtain is not a lock: Force Quit gets past it · ⌃⌘Q locks your Mac";
 /// The eyes' warm ivory (the mockup's).
 const IVORY: u32 = 0xecebe8;
 
@@ -41,7 +51,12 @@ struct Lifting {
     at: Instant,
     shows: Shows,
     covers: Vec<Cover>,
+    /// It showed a city: its windows fade as they were last drawn.
+    city: bool,
 }
+
+/// A repository's `owner/name` as read (none: its remote is not GitHub's), by its folder.
+type Named = (String, Option<String>);
 
 /// What the Curtain draws besides the counts and the prompt.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,6 +74,11 @@ pub struct Answers {
     /// Each answer with the `since` of the Curtain it was asked for.
     send: Sender<(u64, bool)>,
     take: Receiver<(u64, bool)>,
+    /// Each repository's `owner/name` once shown, none until read; and the reads' answers.
+    names: HashMap<String, Option<String>>,
+    named: (Sender<Named>, Receiver<Named>),
+    /// A city was up when it was last looked at: its lift fades that.
+    city: bool,
     /// Asks made (`counts.auth_asks`).
     pub asks: u64,
     /// Its windows over the displays, by place in `Model::curtain_covers`.
@@ -99,6 +119,9 @@ impl Default for Answers {
         Self {
             send,
             take,
+            names: HashMap::new(),
+            named: channel(),
+            city: false,
             asks: 0,
             covers: Vec::new(),
             level: (rules::COVER_LEVEL, 0),
@@ -269,6 +292,7 @@ impl Workspace {
             self.curtain.shown = shown;
             cx.notify();
         }
+        self.curtain_name(cx);
         let level = self.curtain_level();
         if std::env::var_os("OTTOSPACE_E2E").is_some() {
             self.curtain.level.0 = level;
@@ -292,7 +316,8 @@ impl Workspace {
             let prompts = want.iter().map(|cover| cover.prompt).collect();
             (self.model.agents().text(false), c.prompt(now_ms()), prompts, blurred(), self.curtain_shows(&c))
         });
-        let redraw = drawn != self.curtain.drawn;
+        // A city lifted fades as it was last drawn (`curtain_face_wake`).
+        let redraw = drawn != self.curtain.drawn && !self.curtain_city_lifts();
         self.curtain.drawn = drawn;
         let n = want.len().max(self.curtain.covers.len());
         self.curtain.covers.resize_with(n, Default::default);
@@ -337,6 +362,15 @@ impl Workspace {
         // Fading in as drawn: the whole window, its blur too.
         let veil = face::veil(curtain.since, now_ms(), crate::dial::calm());
         cover_alpha(window, veil, false);
+        let moved =
+            cx.listener(move |ws, e: &gpui::MouseMoveEvent, window, cx| ws.curtain_moved(Some(at), e, window, cx));
+        let base = div().size_full().on_any_mouse_down(cx.listener(stirred)).on_mouse_move(moved);
+        if self.cover_city(at) {
+            // Its city is on a live layer under the window's content; opaque round it.
+            window.set_background_appearance(WindowBackgroundAppearance::Transparent);
+            let around = self.rail_background(window);
+            return self.curtain_city(base.children(around), &curtain, cx).into_any_element();
+        }
         // GPUI's behind-window blur; dropped again if Reduce Transparency comes on while drawn.
         let blur = self.curtain.drawn.as_ref().is_none_or(|drawn| drawn.3);
         window.set_background_appearance(match blur {
@@ -344,9 +378,7 @@ impl Workspace {
             false => WindowBackgroundAppearance::Opaque,
         });
         let bg = if blur { rgba(OVER_BLUR) } else { rgba(0x0b0c0e_ff) };
-        let moved =
-            cx.listener(move |ws, e: &gpui::MouseMoveEvent, window, cx| ws.curtain_moved(Some(at), e, window, cx));
-        let base = div().size_full().bg(bg).on_any_mouse_down(cx.listener(stirred)).on_mouse_move(moved);
+        let base = base.bg(bg);
         let base = if cover.prompt { self.curtain_words(base, &curtain) } else { base };
         base.into_any_element()
     }
@@ -373,7 +405,8 @@ impl Workspace {
         let covers = std::mem::take(&mut self.curtain.wanted);
         let drift = rules::drift(since, now_ms(), false);
         let shows = self.curtain.shown.unwrap_or(Shows { note: false, low: false, drift });
-        self.curtain.lifting = Some(Lifting { at: Instant::now(), shows, covers });
+        self.curtain.lifting =
+            Some(Lifting { at: Instant::now(), shows, covers, city: std::mem::take(&mut self.curtain.city) });
         // Clicks pass through its windows at once, not from their next paint.
         for handle in self.curtain.covers.iter().filter_map(float_panel::Panel::handle) {
             cx.defer(move |cx| drop(handle.update(cx, |_, window, _| cover_alpha(window, 1., true))));
@@ -423,8 +456,14 @@ impl Workspace {
                 this.curtain.face_due = None;
                 this.curtain.frames += 1;
                 cx.notify();
+                // A lifted city's windows fade whole, nothing in them drawn again.
+                let fades = this.lift_now().filter(|_| this.curtain_city_lifts()).map(|(veil, ..)| veil);
                 for handle in this.curtain.covers.iter().filter_map(float_panel::Panel::handle) {
-                    cx.defer(move |cx| drop(handle.update(cx, |_, window, _| window.refresh())));
+                    let step = move |window: &mut Window| match fades {
+                        Some(veil) => cover_alpha(window, veil, true),
+                        None => window.refresh(),
+                    };
+                    cx.defer(move |cx| drop(handle.update(cx, |_, window, _| step(window))));
                 }
                 this.curtain_face_wake(cx);
             });
@@ -498,7 +537,11 @@ impl Workspace {
         match self.model.curtain {
             Some(c) => {
                 let shows = self.curtain_shows(&c);
-                serde_json::json!({ "note": shows.note, "low_battery": shows.low, "drift": [shows.drift.0, shows.drift.1] })
+                let city = self.model.curtain_shown().map(|city| {
+                    let name = self.curtain_repo(&city);
+                    serde_json::json!({ "name": name, "working": city.working, "needs_you": city.needs_you })
+                });
+                serde_json::json!({ "note": shows.note, "low_battery": shows.low, "drift": [shows.drift.0, shows.drift.1], "city": city })
             }
             None => serde_json::Value::Null,
         }
@@ -535,18 +578,115 @@ impl Workspace {
         self.words(base, face::face(curtain, now, calm), self.curtain_shows(curtain), prompt)
     }
 
+    /// Whether cover `at` shows a city: the prompt's display's alone.
+    pub(crate) fn cover_city(&self, at: usize) -> bool {
+        self.model.curtain_dir().is_some() && self.model.curtain_covers().get(at).is_some_and(|cover| cover.prompt)
+    }
+
+    /// Lifted with a city up, and its fade playing.
+    pub(crate) fn curtain_city_lifts(&self) -> bool {
+        self.model.curtain.is_none() && self.curtain.lifting.as_ref().is_some_and(|lifting| lifting.city)
+    }
+
+    /// The city's repository as its remote names it, `owner/name`; its folder's name until read, or
+    /// with no GitHub remote.
+    fn curtain_repo(&self, city: &rules::Shown) -> String {
+        self.curtain.names.get(city.dir).cloned().flatten().unwrap_or_else(|| city.name.clone())
+    }
+
+    /// Reads the shown city's repository's remote once, off the main thread.
+    fn curtain_name(&mut self, cx: &mut Context<Self>) {
+        for (dir, name) in self.curtain.named.1.try_iter().collect::<Vec<_>>() {
+            self.curtain.names.insert(dir, name);
+            cx.notify();
+        }
+        if self.model.curtain.is_none() {
+            return;
+        }
+        let dir = self.model.curtain_dir().map(String::from);
+        self.curtain.city = dir.is_some();
+        let Some(dir) = dir.filter(|dir| !self.curtain.names.contains_key(dir)) else { return };
+        self.curtain.names.insert(dir.clone(), None);
+        let send = self.curtain.named.0.clone();
+        std::thread::spawn(move || {
+            let _ = send.send((dir.clone(), remote_name(&dir)));
+            ottospace_mac::wake::post();
+        });
+    }
+
+    /// The city over all of `base`, its repository's name typed under it as at a terminal, with its
+    /// agents counted; no face. The prompt dims it.
+    fn curtain_city(&self, base: Div, curtain: &Curtain, cx: &mut Context<Self>) -> Div {
+        use crate::look::rgb;
+        let Some(city) = self.model.curtain_shown() else { return base };
+        let (name, shows) = (self.curtain_repo(&city), self.curtain_shows(curtain));
+        let prompt = face::prompt_alpha(curtain, now_ms(), crate::dial::calm());
+        let (owner, repo) = name.rsplit_once('/').map_or(("", name.as_str()), |(owner, repo)| (owner, repo));
+        let owner = (!owner.is_empty()).then(|| format!("{owner}/"));
+        let (working, needs) = city.parts();
+        let dot = (working.is_some() && needs.is_some()).then_some(" · ");
+        let small = |color: theme::Token| div().text_size(px(theme::TEXT_SM)).text_color(rgb(color));
+        let cursor = div().ml(px(3.)).w(px(NAME * 0.55)).h(px(NAME * 1.1)).bg(rgb(theme::PRIMARY));
+        let title = div()
+            .flex()
+            .items_center()
+            .font_family(crate::terminal::font_family())
+            .text_size(px(NAME))
+            .text_color(rgb(theme::TEXT))
+            .children(owner.map(|owner| div().text_color(rgb(theme::MUTED)).child(owner)))
+            .child(repo.to_string())
+            .child(cursor);
+        let counts = div()
+            .flex()
+            .text_size(px(COUNTS))
+            .text_color(rgb(theme::MUTED))
+            .children(working)
+            .children(dot)
+            .children(needs.map(|needs| div().text_color(rgb(theme::WARNING)).child(needs)));
+        let words = div()
+            .absolute()
+            .left(px(EDGE + shows.drift.0))
+            .bottom(px(EDGE - shows.drift.1))
+            .flex()
+            .flex_col()
+            .gap(px(theme::SPACE_2))
+            .child(title)
+            .child(counts)
+            .children(shows.note.then(|| small(theme::TEXT).child(NOTE)))
+            .children(shows.low.then(|| small(theme::WARNING).child(self.curtain_low_words())));
+        let asks = div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .opacity(prompt)
+            .bg(gpui::Hsla::from(rgb(theme::BACKGROUND)).opacity(0.6))
+            .child(
+                prompt_box()
+                    .bg(rgb(theme::BACKGROUND))
+                    .border_color(rgb(theme::BORDER_STRONG))
+                    .text_color(rgb(theme::TEXT)),
+            );
+        let picture = self.render_city(Floor::Curtain, At::Curtain, div().into_any_element(), cx);
+        let picture = div().absolute().inset_0().child(picture);
+        base.relative().child(picture).child(words).children((prompt > 0.).then_some(asks))
+    }
+
+    /// Stay awake's hold without Keep screen unlocked: no sleep, but the screen may lock.
+    fn curtain_low_words(&self) -> &'static str {
+        match self.model.awake.held {
+            ottospace_core::awake::Hold::System => "Battery low: your Mac may lock · ⌃⌘Q locks it",
+            _ => "Battery low: your Mac may sleep and lock · ⌃⌘Q locks it",
+        }
+    }
+
     /// The face, the counts, the note and low battery's line, the prompt as much as shows: its room
     /// kept while hidden, so the face never moves as it comes and goes.
     fn words(&self, base: Div, face: Face, shows: Shows, prompt: f32) -> Div {
         let counts = self.model.agents().text(false);
         let line =
             |text: String, color: theme::Token| div().text_size(px(theme::TEXT_SM)).text_color(rgb(color)).child(text);
-        let note = "The Curtain is not a lock: Force Quit gets past it · ⌃⌘Q locks your Mac";
-        // Stay awake's hold without Keep screen unlocked: no sleep, but the screen may lock.
-        let low = match self.model.awake.held {
-            ottospace_core::awake::Hold::System => "Battery low: your Mac may lock · ⌃⌘Q locks it",
-            _ => "Battery low: your Mac may sleep and lock · ⌃⌘Q locks it",
-        };
         let words = div()
             .relative()
             .left(px(shows.drift.0))
@@ -557,20 +697,9 @@ impl Workspace {
             .gap(px(theme::SPACE_3))
             .child(face_canvas(face, self.curtain.face_at.clone()))
             .child(line(counts, theme::MUTED))
-            .children(shows.note.then(|| line(note.into(), theme::TEXT)))
-            .children(shows.low.then(|| line(low.into(), theme::WARNING)))
-            .child(
-                div()
-                    .px(px(14.))
-                    .py(px(8.))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(rgb(theme::BORDER_STRONG))
-                    .text_size(px(theme::TEXT_SM))
-                    .text_color(rgb(theme::TEXT))
-                    .opacity(prompt)
-                    .child("Touch ID or your password lifts the Curtain"),
-            );
+            .children(shows.note.then(|| line(NOTE.into(), theme::TEXT)))
+            .children(shows.low.then(|| line(self.curtain_low_words().into(), theme::WARNING)))
+            .child(prompt_box().opacity(prompt));
         base.flex().items_center().justify_center().child(words)
     }
 
@@ -590,7 +719,12 @@ impl Workspace {
             base
         } else {
             let veil = face::veil(curtain.since, now_ms(), crate::dial::calm());
-            base.bg(rgb(0x0b0c0e)).opacity(veil).children([self.curtain_words(div().size_full(), curtain)])
+            let base = base.bg(rgb(0x0b0c0e)).opacity(veil);
+            if self.model.curtain_dir().is_some() {
+                let city = div().size_full().bg(crate::look::rgb(theme::BACKGROUND));
+                return gpui::deferred(base.child(self.curtain_city(city, curtain, cx))).with_priority(1);
+            }
+            base.children([self.curtain_words(div().size_full(), curtain)])
         };
         // After every other deferred element (a picker's list, a dropdown): nothing draws over it.
         gpui::deferred(curtain).with_priority(1)
@@ -599,10 +733,32 @@ impl Workspace {
     /// A lifted Curtain fading over the window, when it had no windows of its own: no click or key
     /// stops at it, the workspace under it already takes them.
     pub(crate) fn render_curtain_lift(&self) -> Option<AnyElement> {
-        let (veil, face, shows) = self.lift_now().filter(|_| !self.covered())?;
+        let (veil, face, shows) = self.lift_now().filter(|_| !self.covered() && !self.curtain_city_lifts())?;
         let base = div().absolute().inset_0().bg(rgb(0x0b0c0e)).opacity(veil);
         Some(gpui::deferred(self.words(base, face, shows, 0.)).with_priority(1).into_any_element())
     }
+}
+
+/// What a key or click asks for, in its box.
+fn prompt_box() -> Div {
+    div()
+        .px(px(14.))
+        .py(px(8.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(rgb(theme::BORDER_STRONG))
+        .text_size(px(theme::TEXT_SM))
+        .text_color(rgb(theme::TEXT))
+        .child("Touch ID or your password lifts the Curtain")
+}
+
+/// `owner/name` as the GitHub remote of the repository at `dir` has it, its capitals kept.
+fn remote_name(dir: &str) -> Option<String> {
+    let mut git = crate::child::git_read(std::path::Path::new(dir));
+    git.args(["config", "--get", "remote.origin.url"]);
+    let said = crate::child::run(git, Duration::from_secs(5), 4096).ok().filter(|said| said.ok)?;
+    ottospace_core::prs::slug(&said.out)?;
+    ottospace_core::prs::github_path(&said.out).map(|(owner, name)| format!("{owner}/{name}"))
 }
 
 /// The face: its two eye shapes (`face::outline`), warm ivory, as much as shows. Its room is kept

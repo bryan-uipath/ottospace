@@ -879,6 +879,7 @@ pub(crate) fn place_id(at: At) -> String {
     match at {
         At::Tab(_) => "tab".into(),
         At::Rail => "rail".into(),
+        At::Curtain => "curtain".into(),
         At::Pane(id) => id.to_string(),
     }
 }
@@ -896,7 +897,7 @@ fn covering(bounds: Bounds<Pixels>, (w, h): (u32, u32)) -> Bounds<Pixels> {
 fn pane_of(floor: Floor) -> Option<ottospace_core::PaneId> {
     match floor {
         Floor::Pane(pane) => Some(pane),
-        Floor::Main | Floor::Rail => None,
+        Floor::Main | Floor::Rail | Floor::Curtain => None,
     }
 }
 
@@ -2100,6 +2101,7 @@ impl Workspace {
             Floor::Pane(id) => At::Pane(id),
             Floor::Main => At::Tab(self.model.tabs[self.model.active].id),
             Floor::Rail => At::Rail,
+            Floor::Curtain => At::Curtain,
         }
     }
 
@@ -2109,6 +2111,7 @@ impl Workspace {
             At::Pane(id) => Floor::Pane(id),
             At::Tab(_) => Floor::Main,
             At::Rail => Floor::Rail,
+            At::Curtain => Floor::Curtain,
         }
     }
 
@@ -2164,6 +2167,10 @@ impl Workspace {
                     lit.push(one);
                 }
             }
+        }
+        // Lifted, the Curtain's fades with its last picture.
+        if self.curtain_city_lifts() {
+            floors.insert(Floor::Curtain);
         }
         self.city.ask(on_show);
         let read = self.city.take();
@@ -2309,7 +2316,8 @@ impl Workspace {
     pub(crate) fn render_city(&self, floor: Floor, at: At, lattice: AnyElement, cx: &mut Context<Self>) -> AnyElement {
         let Some(mut city) = self.city_for(at) else { return lattice };
         let behind_tab = self.model.behind_tab();
-        let behind = behind_tab.is_some_and(|tab| at == At::Tab(tab));
+        // The Curtain's too is a picture alone: no names, no pointer.
+        let behind = at == At::Curtain || behind_tab.is_some_and(|tab| at == At::Tab(tab));
         // An empty pane over its tab's city paints as an image: GPUI's beams and icons of the city
         // behind would show over a live layer of its own.
         let over_behind = matches!(at, At::Pane(pane) if behind_tab.is_some() && self.model.tab_of(pane) == behind_tab);
@@ -2623,8 +2631,8 @@ impl Workspace {
                 // Its live layer under GPUI's view, on its rectangle; the window transparent there.
                 let id = window.window_handle().window_id();
                 let in_main = window.window_handle() == main;
-                // The rail's has a window of its own (a test run draws it over the main one's content).
-                let live = in_main != (floor == Floor::Rail) && !small && !over_behind;
+                // The rail's and the Curtain's have a window of its own (a test run draws it over the main one's content).
+                let live = in_main != floor.apart() && !small && !over_behind;
                 held.live_shown.remove(&floor);
                 // Another folder (a workspace switched): a new layer over the old, which goes
                 // `UNCOVER` later. Drawn into, the old one showed the new city through the last
@@ -2684,6 +2692,8 @@ impl Workspace {
                 // between the head and the foot; `lower` is of the whole picture's.
                 let frame = crate::config::live().developer.city_frame;
                 let middle = frame.filter(|f| (0.3..=0.8).contains(f)).unwrap_or(match () {
+                    // Over its repository's name.
+                    _ if floor == Floor::Curtain => 0.42,
                     _ if centred => 0.5,
                     _ if foot > px(0.) => 0.5 + scene::FOOT_LOWER,
                     _ => 0.5 + scene::LOWER,
@@ -2736,7 +2746,7 @@ impl Workspace {
                 // Its plan come after its lattice waited: its city rises, once (none under Reduce
                 // Motion, nor after a frame of it was too slow).
                 // The rail's opens on a click, most often read by then: it rises too.
-                let first = (place.waited || floor == Floor::Rail) && place.first_ms.is_none() && place.rise.is_none();
+                let first = (place.waited || floor.apart()) && place.first_ms.is_none() && place.rise.is_none();
                 if read && key.is_some() && first && !crate::dial::calm() {
                     place.rise = Some(Clock::new(Anim::CityRise, pane_of(floor), RISE));
                 }
@@ -3552,9 +3562,11 @@ impl Workspace {
             .map(|at| (self.floor_of(at), at))
             .collect();
         floors.sort_by_key(|(floor, _)| match floor {
-            Floor::Main => (0, 0),
+            Floor::Main => (0, 1),
             Floor::Pane(id) => (1, *id),
             Floor::Rail => (2, 0),
+            // Over all the rest.
+            Floor::Curtain => (0, 0),
         });
         // The first that drew a picture, else the first laid out.
         let drawn = self.city_drawn.borrow();
@@ -3963,6 +3975,7 @@ impl Workspace {
             At::Tab(tab) => self.model.behind_tab() != Some(tab),
             At::Rail => self.model.rail_page() == Some(ottospace_core::model::rail_review::Page::City),
             At::Pane(_) => true,
+            At::Curtain => false,
         }
     }
 
@@ -3978,7 +3991,7 @@ impl Workspace {
         self.model.city_at(at).or_else(|| match at {
             At::Pane(pane) => under(pane),
             At::Tab(tab) if self.model.behind_tab() == Some(tab) => self.model.city_behind().map(|(_, city)| city),
-            At::Tab(_) | At::Rail => None,
+            At::Tab(_) | At::Rail | At::Curtain => None,
         })
     }
 
@@ -4019,7 +4032,7 @@ impl Workspace {
         transparent.then(|| background_around(self.city_drawn.clone()))
     }
 
-    /// The side rail's backdrop's, in its own window. None in the main one (a test run).
+    /// The side rail's backdrop's, or the Curtain's, in its own window. None in the main one (a test run).
     pub(crate) fn rail_background(&self, window: &Window) -> Option<AnyElement> {
         // Opened again by this frame's city, if it draws one.
         self.city_drawn.borrow_mut().live_shown.clear();
@@ -4075,6 +4088,7 @@ fn on(floor: Floor) -> serde_json::Value {
         Floor::Pane(id) => serde_json::json!({ "pane": id }),
         Floor::Main => serde_json::json!("tab"),
         Floor::Rail => serde_json::json!("rail"),
+        Floor::Curtain => serde_json::json!("curtain"),
     }
 }
 

@@ -408,6 +408,8 @@ pub enum At {
     Tab(u32),
     Pane(PaneId),
     Rail,
+    /// The Curtain: a listed repository's own city (`Model::curtain_city`), of the agents alone.
+    Curtain,
 }
 
 /// A session's call's station, as its reader names it (a quiet one running sub-agents: `agents`).
@@ -454,6 +456,7 @@ impl Model {
             Some(tree) => tree.leaves().into_iter().filter(|id| self.is_empty_pane(*id)).map(At::Pane).collect(),
         };
         places.extend(self.side_rail_code_frame().map(|_| At::Rail));
+        places.extend(self.curtain_dir().map(|_| At::Curtain));
         places
     }
 
@@ -501,6 +504,9 @@ impl Model {
     /// checkout, a workspace's default). Only a checkout listed in Repos. Home has none. The side rail's
     /// display is never left empty for want of one (`rail_kept`), and has the user's pick first (`rail_places`).
     pub fn empty_folder(&self, at: At) -> Option<&str> {
+        if at == At::Curtain {
+            return self.curtain_dir();
+        }
         let own = self.own_folder(at);
         if at == At::Rail { self.rail_picked().or(own).or_else(|| self.rail_kept()) } else { own }
     }
@@ -529,6 +535,7 @@ impl Model {
             At::Tab(id) => self.tabs.iter().position(|tab| tab.id == id).is_some_and(|i| self.tree_at(i).is_none()),
             At::Pane(id) => self.is_empty_pane(id),
             At::Rail => self.side_rail_code_frame().is_some(),
+            At::Curtain => self.curtain_dir().is_some(),
         };
         if !empty {
             return None;
@@ -615,7 +622,11 @@ impl Model {
     }
 
     pub(super) fn city_of(&self, at: At) -> Option<City<'_>> {
-        let dir = self.empty_folder(at)?;
+        self.city_in(at, self.empty_folder(at)?)
+    }
+
+    /// The city of `dir`, as `at` would draw it.
+    pub(crate) fn city_in<'a>(&'a self, at: At, dir: &'a str) -> Option<City<'a>> {
         let own = self.city_task(at);
         let dirs = self.city_dirs(at, dir);
         // A task's space: its own task, and those that joined it working in this checkout (one
@@ -818,7 +829,13 @@ impl Model {
                 over: false,
                 from,
             });
-        let agents: Vec<Agent> = tasks.into_iter().map(|(_, agent)| agent).chain(sessions).chain(in_panes).collect();
+        let mut agents: Vec<Agent> =
+            tasks.into_iter().map(|(_, agent)| agent).chain(sessions).chain(in_panes).collect();
+        // On the Curtain, for anyone passing: those at work or waiting, never what they do or ask.
+        if at == At::Curtain {
+            agents.retain(|agent| !agent.over);
+            agents.iter_mut().for_each(|agent| (agent.line, agent.edited) = (None, None));
+        }
         // A session's files are lit too, in its task's colour if a task has it, else in none: as a
         // chat's while a city follows its file (held a while), else the one it was last read at.
         let colour_of = |s: &crate::sessions::Found| self.tasks.adopter(&s.runner, &s.id).and_then(|task| task.colour);
@@ -1158,6 +1175,7 @@ impl Model {
             let draws = match at {
                 At::Pane(id) => self.pane_draws_city(*id) && !self.city_small.contains(id),
                 At::Rail => self.side_rail().is_some_and(|rail| rail.code_front),
+                At::Curtain => false,
                 At::Tab(_) => true,
             };
             draws && self.empty_folder(*at).is_some_and(|dir| dir.trim_end_matches('/') == root)
@@ -1264,6 +1282,10 @@ impl Model {
 
     /// The checkout whose last camera a place starts from: its folder's.
     fn camera_of(&self, at: At) -> Option<String> {
+        // The Curtain's is the whole city, always: no camera is kept.
+        if at == At::Curtain {
+            return None;
+        }
         Some(self.empty_folder(at)?.to_string())
     }
 
@@ -1436,7 +1458,7 @@ impl Model {
         self.cameras.places.retain(|(place, _), _| match place {
             At::Tab(id) => tabs.contains(id),
             At::Pane(id) => panes.contains(id),
-            At::Rail => true,
+            At::Rail | At::Curtain => true,
         });
         // A city behind panes too, kept from view by the rail's: back, it is as the user left it.
         let behind = self.behind_but_for_rail().map(At::Tab);
@@ -1475,7 +1497,7 @@ impl Model {
         let pane = match at {
             At::Pane(pane) => Some(pane),
             At::Tab(tab) if self.tabs.get(self.active).is_some_and(|shown| shown.id == tab) => None,
-            At::Tab(_) => return,
+            At::Tab(_) | At::Curtain => return,
             At::Rail => None,
         };
         if folder {
@@ -1497,7 +1519,7 @@ impl Model {
     /// The changes layer of `at`'s city of `dir` (`review`): the change's files, and the file a
     /// review list of `dir` on its tab has its cursor on.
     fn city_changes<'a>(&'a self, at: At, dir: &str) -> (&'a [crate::review::File], Option<&'a str>) {
-        let Some(change) = self.changes.get(dir) else { return (&[], None) };
+        let Some(change) = self.changes.get(dir).filter(|_| at != At::Curtain) else { return (&[], None) };
         // Not shown, a click on its file still opens its diff (`city_changed`).
         let changes = if self.city_layers.changes { change.files() } else { &[] };
         let cursor = self.review_list_on(dir, self.tab_at(at)).and_then(|p| match &self.reviews.get(&p)?.selected {
@@ -1511,7 +1533,7 @@ impl Model {
     /// in no task's space (as `city_dirs`), with no review list of it on that tab (its change alone shows).
     fn has_prs(&self, at: At, dir: &str) -> bool {
         let own = self.city_task(at).is_none() && self.repos.iter().any(|repo| repo.path == dir);
-        own && self.city_layers.prs && self.review_list_on(dir, self.tab_at(at)).is_none()
+        own && at != At::Curtain && self.city_layers.prs && self.review_list_on(dir, self.tab_at(at)).is_none()
     }
 
     fn city_prs(&self, at: At, dir: &str) -> Vec<&crate::prs::Pr> {
@@ -1628,6 +1650,7 @@ impl Model {
             At::Tab(tab) => Some(tab),
             At::Pane(pane) => self.tab_of(pane),
             At::Rail => self.tabs.get(self.active).map(|tab| tab.id),
+            At::Curtain => None,
         }
     }
 
@@ -2931,6 +2954,88 @@ src/main.rs:9:loop
         m.update(Action::OpenRepo { path: "/code/app".into(), axis: Axis::Right });
         m.update(Action::Close { pane: None });
         assert_eq!((dir(&m), from(&m)[0]), (Some("/code/app"), ("/code/app-fix", Some("src/main.rs"))));
+    }
+
+    /// The Curtain shows one repository's city: the one whose agents need the person, else at work. It
+    /// stays while it has as pressing a reason, and is none with no agent, or once lifted.
+    #[test]
+    fn the_curtain_shows_the_city_of_the_repository_that_needs_you_most() {
+        let draw = |m: &mut Model| {
+            m.update(Action::CurtainDraw { now: 1_000, seed: 7 }.sent_by(Origin::User));
+        };
+        let shown = |m: &Model| m.curtain_shown().map(|c| (c.name, c.working, c.needs_you));
+        let looks = |m: &mut Model, now: u64| {
+            m.update(Action::Tick { now }.sent_by(Origin::System));
+        };
+        let session = |id: &str, repo: &str| crate::sessions::Found {
+            held: true,
+            ..crate::model::tests::session("claude", id, repo, true, 2)
+        };
+        // No agent anywhere: the plain Curtain, its face.
+        let mut m = listed();
+        draw(&mut m);
+        assert_eq!((shown(&m), m.curtain.map(|c| c.city)), (None, Some(false)));
+        assert!(!m.empty_places().contains(&At::Curtain) && m.city_at(At::Curtain).is_none());
+        // One at work in a worktree comes: its repository's city, at the next look.
+        m.at_work = vec![session("s1", "/code/app-fix")];
+        assert_eq!(shown(&m), None, "not before the next look");
+        looks(&mut m, 1_000 + crate::curtain::PICK_MS);
+        assert_eq!(shown(&m), Some(("app".into(), 1, 0)));
+        assert!(m.empty_places().contains(&At::Curtain));
+        // More at work elsewhere: it stays.
+        m.at_work.extend([session("s2", "/code/web"), session("s3", "/code/web")]);
+        looks(&mut m, 20_000);
+        assert_eq!(shown(&m), Some(("app".into(), 1, 0)));
+        // Its own done: the other's.
+        m.at_work.remove(0);
+        looks(&mut m, 30_000);
+        assert_eq!(shown(&m), Some(("web".into(), 2, 0)));
+        // Unlisted: none at once.
+        m.update(Action::SetRepos { repos: vec![] });
+        assert_eq!(shown(&m), None);
+    }
+
+    /// The Curtain's city names nothing: no line of what an agent does or asks, no change, no pull request,
+    /// no agent whose work is over; the whole city, wherever the user left its camera.
+    #[test]
+    fn the_curtains_city_tells_no_one_what_agents_do_or_ask() {
+        let mut m = task_in_app();
+        m.update(Action::SetRepos { repos: listed().repos });
+        events(&mut m, vec![Event::TurnStarted, call("r", Station::Files, "src/lib.rs"), end("r")]);
+        let ask = Event::Permission {
+            ticket: 7,
+            tool: "Bash".into(),
+            label: "git".into(),
+            detail: Text::default(),
+            len: 3,
+            cut: false,
+            claim: Text::default(),
+            questions: Vec::new(),
+        };
+        events(&mut m, vec![ask]);
+        // One at work in another repository: the one that waits comes first.
+        m.at_work = vec![crate::sessions::Found {
+            held: true,
+            ..crate::model::tests::session("claude", "s2", "/code/web", true, 2)
+        }];
+        let at = m.empty_places()[0];
+        let turned = CameraStep::Orbit { yaw: 40., pitch: 0. };
+        m.update(Action::CityCamera { at, step: turned.clone() }.sent_by(Origin::User));
+        assert!(m.city_at(at).unwrap().agents[0].line.is_some(), "its own city says what it asks");
+        m.update(Action::CurtainDraw { now: 1_000, seed: 7 }.sent_by(Origin::User));
+        let shown = m.curtain_shown().unwrap();
+        assert_eq!((shown.dir, shown.working, shown.needs_you), ("/code/app", 0, 1));
+        assert_eq!(shown.parts(), (None, Some("1 needs you".into())));
+        let city = m.city_at(At::Curtain).unwrap();
+        assert!(city.agents.iter().all(|a| a.needs && a.line.is_none() && a.edited.is_none()));
+        assert!(city.changes.is_empty() && city.cursor.is_none() && city.prs.is_empty());
+        assert_eq!(city.view, View::default());
+        m.update(Action::CityCamera { at: At::Curtain, step: turned }.sent_by(Origin::User));
+        assert_eq!(m.city_view(At::Curtain), View::default(), "nothing turns it");
+        // Lifted: gone at once.
+        m.update(Action::CurtainStir { now: 2_000 }.sent_by(Origin::User));
+        m.update(Action::CurtainAnswer { since: 1_000, ok: true }.sent_by(Origin::System));
+        assert!(m.curtain_shown().is_none() && !m.empty_places().contains(&At::Curtain));
     }
 
     /// A repository's own city has its open pull requests, those whose files are read, the newest first; a

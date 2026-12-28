@@ -2061,7 +2061,12 @@ then does nothing (a toast says so). A preference is a normal setting.
   ottospace's window. While it is up ⌘Tab, the Dock, the menu bar, Hide and (macOS 27) screen
   corners are off while ottospace is in front, set back as they were when it lifts; Force Quit
   (⌥⌘Esc) stays. Its window joins every Space while it is up (as it was again when it lifts); another app coming
-  forward brings ottospace back. While macOS
+  forward brings ottospace back. With an agent in a repository Repos lists (its worktrees too), the
+  prompt's display shows that repository's code city, opaque, in place of the face: the one with the
+  most agents that need you, else at work, looked at again every 5 s; the one shown stays while it has
+  as pressing a reason. Under it its `owner/name` (its folder's name with no GitHub remote) and its
+  agents' counts; no file, folder, task, change or pull request is named, and no agent says what it
+  does or asks. A key or click dims it with the prompt. While macOS
   asks, its sheet's app is in front: the covers go just under its sheet, still over the Dock and
   menu bar when the sheet is above them (its level is logged, `curtain_sheet`); a sheet not found
   within a second, under it whatever its level. A click on it brings ottospace forward, so keys go
