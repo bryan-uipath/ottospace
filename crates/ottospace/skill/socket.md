@@ -456,7 +456,7 @@ States: `captured` (default), `triaged`, `running`, `needs_you`, `review`, `stal
   a remote worker's job and a dispatcher's job are given none). The reply, once on disk, has
   `agent` and `section`, never the words. A new session of that agent is given its general notes and the
   task's repository's, fenced in `<memory>`; the user may edit or delete any note.
-- `session_send` (`session_send` flag; a task's agent alone, its pass) drafts a message to another
+- `session_send` (a task's agent alone, its pass) drafts a message to another
   task's agent (`to`: `{"task":7}`) or to a session as `session_search` names it
   (`{"runner":"claude","session":"<id>"}`; one a task has is that task's), of any repository:
   `text` (up to 4000 characters), `why` (one line for the user, up to 280). It replies `pending` at
