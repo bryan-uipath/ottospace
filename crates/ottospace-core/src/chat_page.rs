@@ -72,6 +72,8 @@ pub struct AskSlip {
     pub life: Option<crate::model::ask_bar::Life>,
     /// While it listens: the answer the words reply to.
     pub replies: Option<String>,
+    /// The task the words are said over, and the key that dictates into it instead.
+    pub about: Option<String>,
     /// The tasks its question may mean, each a button (`ask_bar::Offer::Pick`).
     pub choices: Vec<(crate::tasks::TaskId, String)>,
     /// What else its answer offers: `reply` (⌘⌘), `task` (Make it a task), `open`, `undo`.
@@ -129,6 +131,7 @@ fn slip_part(slip: &AskSlip, part: &str) -> bool {
             "life" => slip.life.is_some(),
             "seal" => matches!(slip.step, "done" | "failed"),
             "replies" => slip.replies.is_some(),
+            "about" => slip.about.is_some(),
             _ => false,
         },
     }
@@ -1829,6 +1832,15 @@ pub struct Draft {
     pub caret: usize,
     pub marked: Option<[usize; 2]>,
     pub keys: bool,
+    /// Words being dictated, drawn at the caret: in the text only once kept.
+    pub said: Option<Said>,
+}
+
+/// What dictation heard so far, and its guess at the rest.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Said {
+    pub settled: String,
+    pub guess: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -3366,6 +3378,7 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
         // `chat-latest`: the page draws it while scrolled away from the newest.
         "field" | "composer" | "caret" | "dock" | "chat-latest" => true,
         "marked" => foot.draft.as_ref().is_some_and(|draft| draft.marked.is_some()),
+        "heard" => foot.draft.as_ref().is_some_and(|draft| draft.said.is_some()),
         "offer-restart" => foot.offer.is_some_and(|o| o.restart),
         "offer-resume" => foot.offer.is_some_and(|o| o.resume.is_some()),
         "offer-resume-cancel" => foot.offer.is_some_and(|o| o.resuming.is_some()),
@@ -3902,6 +3915,7 @@ mod tests {
             line: None,
             life: None,
             replies: None,
+            about: None,
             choices: vec![],
             offers: vec![],
             verb: "",
@@ -4741,7 +4755,14 @@ mod tests {
             more: 0,
             allowable: !cut,
             can_note: true,
-            note: note.then(|| Draft { text: String::new(), caret: 0, sel: [0, 0], marked: None, keys: true }),
+            note: note.then(|| Draft {
+                text: String::new(),
+                caret: 0,
+                sel: [0, 0],
+                marked: None,
+                keys: true,
+                said: None,
+            }),
         }
     }
 
@@ -5004,6 +5025,7 @@ mod tests {
             caret: 0,
             marked: None,
             keys,
+            said: None,
         };
         let one = asking(&[("Which?", &["Redis", "SQLite (Recommended)"], false)]);
         let card = ask_view(&one, &draft).expect("a question card");
@@ -5045,6 +5067,7 @@ mod tests {
             caret: 0,
             marked: None,
             keys,
+            said: None,
         };
         let none = |_| false;
         let mut shown = view(&Transcript::default(), &look(&none, &none));

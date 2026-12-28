@@ -104,6 +104,8 @@ impl Model {
                 }
                 // Back from an empty tab: no arrival left for the next step to take in (seed 577).
                 self.settle_place_box(origin, false, effects);
+                // The other tab's slots offer nothing now it is hidden again (seed 236).
+                self.settle_slots(effects);
             }
         }
         let shown = self.shown_panes();

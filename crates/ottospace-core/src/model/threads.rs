@@ -139,6 +139,9 @@ impl Model {
                 view.delete || (picked && (view.bracket.is_none() || !view.diff))
             };
             let comments = key == "c" && self.viewers.get(&id).is_some_and(|view| !view.vim_waits() && on(view));
+            // `gm`, `3gm`
+            let after_g = |view: &Viewer| view.diff && view.pending.pending().is_some_and(|typed| typed.ends_with('g'));
+            let comments = comments || key == "m" && self.viewers.get(&id).is_some_and(after_g);
             comments || (key != "escape" && self.thread_takes(id, key))
         })
     }
