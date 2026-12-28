@@ -5,13 +5,15 @@ use gpui::{
     AnyElement, AnyView, AppContext, Bounds, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, point, px, svg,
 };
-use ottospace_core::ax::Shortcut;
+use ottospace_core::ax::{Shortcut, Source, Target};
+use ottospace_core::model::city::At;
 use ottospace_core::model::rail_review::{Line, Step};
 use ottospace_core::model::rail_uses::Show;
 use ottospace_core::{Action, Origin, theme};
 
+use super::panel::menu_id;
 use super::review::counts;
-use super::{Act, Press};
+use super::{Act, Press, Rows, row_moved};
 use crate::look::rgb;
 use crate::{Tooltip, Workspace, commands};
 
@@ -39,17 +41,35 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A sneak label of the code view here: what its control's click does.
+    /// A sneak label of the rail or its code view: what its control's click does.
     pub(crate) fn code_click(&mut self, name: &str, window: &Window, cx: &mut Context<Self>) {
-        if !self.model.code_here() {
-            return;
+        let press = match name {
+            "code" => Some(Press::Code),
+            "grid" => Some(Press::Grid),
+            "comment" => Some(Press::Comment),
+            "new-task" => Some(Press::NewTask),
+            "pin" => Some(Press::Pin),
+            _ => name.strip_prefix("app-").and_then(|at| at.parse().ok()).map(Press::App),
+        };
+        if let Some(press) = press {
+            return self.side_rail_pressed(press);
+        }
+        // Its grid's: `grid-3`, `grid-pin-3`; an app's menu's: `menu-keep`.
+        if let Some(app) = name.strip_prefix("grid-") {
+            let (at, pin) = app.strip_prefix("pin-").map_or((app, false), |at| (at, true));
+            return at.parse().into_iter().for_each(|at| self.side_rail_choose(at, pin));
+        }
+        if let Some(name) = name.strip_prefix("menu-") {
+            let rows = self.model.side_rail_menu().map(|(_, rows)| rows).unwrap_or_default();
+            let row = rows.into_iter().find(|row| menu_id(*row) == name);
+            return row.into_iter().for_each(|row| self.side_rail_pressed(Press::Row(row)));
+        }
+        if let Some(part) = name.strip_prefix("stack:") {
+            let root = self.model.empty_folder(At::Rail).map(String::from);
+            return root.into_iter().for_each(|root| self.stack_click(root, At::Rail, part, window, cx));
         }
         let at = |kind: &str| name.strip_prefix(kind)?.parse::<usize>().ok();
-        let line = |at: usize| match self.model.rail_lines().into_iter().nth(at)? {
-            Line::Folder { path, local, .. } => Some((path, true, local)),
-            Line::File { at, local, .. } => Some((self.model.rail_files().get(at)?.path.clone(), false, local)),
-            Line::Group { .. } => None,
-        };
+        let line = |at: usize| self.rail_row_paths().into_iter().nth(at)?;
         if let Some((path, folder, local)) = at("file-").and_then(line) {
             return match folder {
                 true => self.rail_step(Step::Folder { path, local }, window, cx),
@@ -89,6 +109,54 @@ impl Workspace {
             }
         };
         self.rail_step(step, window, cx);
+    }
+
+    /// What each line of the files is: its path, whether it is a folder, and whether it is of what is not
+    /// committed yet.
+    fn rail_row_paths(&self) -> Vec<Option<(String, bool, bool)>> {
+        let files = self.model.rail_files();
+        let path = |line| match line {
+            Line::Folder { path, local, .. } => Some((path, true, local)),
+            Line::File { at, local, .. } => Some((files.get(at)?.path.clone(), false, local)),
+            Line::Group { .. } => None,
+        };
+        self.model.rail_lines().into_iter().map(path).collect()
+    }
+
+    /// What its numbered controls stand for now (`row_moved`).
+    fn side_rail_rows(&self) -> Rows {
+        let files = self.rail_row_paths().into_iter().map(|row| format!("{row:?}")).collect();
+        let places = self.model.rail_places().unwrap_or_default().into_iter().map(|place| place.path).collect();
+        let apps = self.side_rail.apps.iter().map(|app| app.app.clone()).collect();
+        let grid = self.model.side_rail_grid().iter().map(|(app, _)| app.path.clone()).collect();
+        // The first is the whole change.
+        let commits = self.model.rail_commits().iter().map(|commit| commit.id.clone());
+        let commits = std::iter::once(String::new()).chain(commits).collect();
+        let root = self.model.empty_folder(At::Rail);
+        let stack = root.map(|root| self.model.stack_strip(root)).unwrap_or_default();
+        let stack = root.map(String::from).into_iter().chain(stack.iter().map(|chip| format!("{:?}", chip.number)));
+        vec![
+            ("file", files),
+            ("place", places),
+            ("app", apps),
+            ("grid", grid),
+            ("commit", commits),
+            ("stack", stack.collect()),
+        ]
+    }
+
+    /// Sneak mode starts: its labels are for these.
+    pub(crate) fn side_rail_label_rows(&mut self) {
+        self.side_rail.rows = self.side_rail_rows();
+    }
+
+    /// Without the controls that stand for something else than when sneak mode started: a label's letters must
+    /// not reach that.
+    pub(crate) fn side_rail_unmoved(&self, mut targets: Vec<Target>) -> Vec<Target> {
+        let now = self.side_rail_rows();
+        let moved = |id: &str| row_moved(id, &self.side_rail.rows, &now);
+        targets.retain(|t| !matches!(&t.source, Source::Own { id } if moved(id)));
+        targets
     }
 
     pub(crate) fn render_code_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

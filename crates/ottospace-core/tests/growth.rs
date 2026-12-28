@@ -27,7 +27,7 @@ struct Size {
     tabs: usize,
 }
 
-type List = fn(&mut Size) -> &mut usize;
+type List = fn(&mut Size, usize);
 
 const FEW: Size = Size { workspaces: 4, done: 4, worktrees: 4, skills: 4, tabs: 4 };
 
@@ -104,18 +104,20 @@ fn costs(size: Size) -> [Duration; 3] {
 
 #[test]
 fn a_keys_cost_grows_no_faster_than_what_the_user_has() {
-    let lists: [(&str, usize, List); 5] = [
-        ("workspaces", 100, |s| &mut s.workspaces),
-        ("done tasks", 2000, |s| &mut s.done),
-        ("worktrees", 100, |s| &mut s.worktrees),
-        ("skills", 500, |s| &mut s.skills),
-        ("tabs", 100, |s| &mut s.tabs),
+    let lists: [(&str, usize, List); 6] = [
+        ("workspaces", 100, |s, n| s.workspaces = n),
+        ("done tasks", 2000, |s, n| s.done = n),
+        // A task looked up by walking them all, once a workspace: neither alone shows it.
+        ("workspaces, 40 done tasks each", 50, |s, n| (s.workspaces, s.done) = (n, 40 * n)),
+        ("worktrees", 100, |s, n| s.worktrees = n),
+        ("skills", 500, |s, n| s.skills = n),
+        ("tabs", 100, |s, n| s.tabs = n),
     ];
     let mut over = Vec::new();
     for (list, n, of) in lists {
         let sized = |n| {
             let mut size = FEW;
-            *of(&mut size) = n;
+            of(&mut size, n);
             size
         };
         // Over the limit, measured again: a busy moment passes, a square stays.
