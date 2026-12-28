@@ -441,7 +441,8 @@ fn the_forward_button_goes_forward_again() {
     let click = |id: &str| otto.user_click(at(otto.control(id), 0.5, 0.5));
     let selected =
         |reply: &Value| reply["spaces"].as_array().and_then(|s| s.iter().position(|s| s["selected"] == true));
-    let made = new_workspace_from_home(&otto);
+    // A terminal in it: an empty one closes once left, with nowhere to go forward to.
+    let made = plus_terminal(&otto);
     let (made, pane) = (selected(&made), made["focus"].clone());
     assert!(made.is_some());
     // Nothing forward: it stays, and the sidebar keeps the keyboard.
@@ -15512,6 +15513,57 @@ fn call_mode_slows_what_agents_run_and_puts_it_back() {
     otto.wait_for("it put back", |o| (call(o)["slowed"] == 0 && !slowed(agents)).then_some(()));
 }
 
+/// Kills a process group when dropped: what a test started goes with it, pass or fail.
+struct Kill(i32);
+impl Drop for Kill {
+    fn drop(&mut self) {
+        // SAFETY: plain integers.
+        unsafe { libc::killpg(self.0, libc::SIGKILL) };
+    }
+}
+
+/// In a call, heavy work is listed in the phone's menu; the user's pick runs it at full speed, the
+/// call still on, and a second pick slows it again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn call_mode_lists_heavy_work_and_a_push_gives_it_full_speed() {
+    if ottospace_mac::process::in_background(std::process::id() as i32) {
+        return eprintln!("skipped: call mode slows this test run");
+    }
+    let home = user_folder("full-speed", "").canonicalize().unwrap();
+    // A stand-in agent whose command spins on a fifth of the Mac, 90 s at most.
+    let spinners = std::thread::available_parallelism().map_or(1, |n| n.get().div_ceil(5));
+    let spin = format!("fork || last for 2..{spinners}; alarm 90; 1 while 1");
+    let agent = home.join("agent.sh");
+    std::fs::write(&agent, format!("perl -e '{spin}' & echo agent-command=$!; wait\n")).unwrap();
+    let otto = Otto::launch("full-speed");
+    otto.call(json!({"cmd": "split"}));
+    let line = format!("(exec -a claude /bin/bash '{}')\r", agent.display());
+    otto.call(json!({"cmd": "type", "text": line}));
+    let command = otto.wait_for("the agent's command", |o| {
+        let text = o.call(json!({"cmd": "capture", "pane": 1}))["text"].as_str()?.to_string();
+        text.lines().find_map(|l| l.trim().strip_prefix("agent-command=")?.parse::<i32>().ok())
+    });
+    let _kill = Kill(ottospace_mac::process::group(command).unwrap());
+    let slowed = || ottospace_mac::process::in_background(command);
+    let call = |o: &Otto| o.drawn()["status_bar"]["call"].clone();
+    let shown = otto.wait_for("the phone", |o| Some(call(o)).filter(|c| c["rect"].is_array()));
+    let p = at(rect(&shown["rect"]), 0.5, 0.5);
+    let pick = |row: usize| {
+        otto.user_click(p);
+        let menu = otto.drawn()["row_menu"].clone();
+        otto.user_click(at(rect(&menu["items"][row]["rect"]), 0.5, 0.5));
+    };
+    assert_eq!(shown["paced"], json!([]), "at full speed by the rules");
+    pick(2);
+    otto.wait_for("it slowed", |o| (call(o)["paced"] == json!(["slowed"]) && slowed()).then_some(()));
+    pick(3);
+    otto.wait_for("it pushed", |o| (call(o)["paced"] == json!(["pushed"]) && !slowed()).then_some(()));
+    assert_eq!(call(&otto)["on"], true);
+    pick(3);
+    otto.wait_for("it slowed again", |o| (call(o)["paced"] == json!(["slowed"]) && slowed()).then_some(()));
+}
+
 /// Auto keeps the Mac awake for an armed routine's run within 12 hours, no agent at work; its
 /// menu says when the run is.
 #[test]
@@ -28767,13 +28819,6 @@ fn stray_taken_over(exec: bool) {
     };
     let shell = if exec { holder } else { ottospace_mac::process::parent(holder).expect("the stray's shell") };
     // The stray goes with the test, pass or fail.
-    struct Kill(i32);
-    impl Drop for Kill {
-        fn drop(&mut self) {
-            // SAFETY: plain integers.
-            unsafe { libc::killpg(self.0, libc::SIGKILL) };
-        }
-    }
     let _kill = Kill(shell);
     std::fs::create_dir_all(claude.join("sessions")).unwrap();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
@@ -29571,7 +29616,7 @@ fn a_terminal_opened_on_home_is_in_a_new_workspace_and_home_holds_none() {
     otto.user_key("cmd-shift-p g o space t o space w e l c o m e");
     assert_eq!(otto.call(json!({"cmd": "state"}))["palette_rows"][0]["name"], "Go to Welcome");
     let back = otto.user_key("enter");
-    assert!(back["home"].is_object() && !top_row(&back)[0].1, "{back}");
+    assert!(back["home"].is_object(), "{back}");
 }
 
 /// A client's pane or tab while Home is selected is not Home's: the workspace selected last
@@ -42522,6 +42567,8 @@ fn a_routines_run_done_out_of_sight_takes_a_message_in_its_pane_and_resumes() {
         let pane = state["panes"].as_array()?.iter().find(|p| p["kind"]["type"] == "conversation")?["id"].as_u64()?;
         (!state["agents"].as_array()?.is_empty()).then_some(pane)
     });
+    // A terminal beside it: a done run's workspace closes once left, but for one.
+    otto.call(json!({"cmd": "split"}));
     // Back to the space it was started from, until the run is done.
     otto.user_key("ctrl--");
     otto.wait_for("the run out of sight", |o| o.control_opt(&format!("pane:{pane}")).is_none().then_some(()));
