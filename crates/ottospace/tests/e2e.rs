@@ -14948,7 +14948,8 @@ fn the_curtain_takes_every_key_and_only_the_systems_yes_lifts_it() {
     });
     // The first one says once that it is not a lock; its words in the middle at first.
     let drawn = |o: &Otto| o.call(json!({"cmd": "state"}))["curtain_drawn"].clone();
-    assert_eq!(drawn(&otto), json!({"note": true, "low_battery": false, "drift": [0.0, 0.0], "city": null}));
+    let first = json!({"note": true, "low_battery": false, "drift": [0.0, 0.0], "city": null, "board": null});
+    assert_eq!(drawn(&otto), first);
     // Another app in front: ottospace brought back (a test run brings nothing forward).
     otto.call(json!({"cmd": "app_activated"}));
     assert_eq!(fronts(&otto), 1);
@@ -15055,6 +15056,56 @@ fn the_curtain_shows_the_city_of_a_repository_with_an_agent() {
         o.call(json!({"cmd": "auth_answer", "ok": true}));
         none.then_some(())
     });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The other displays' board (`OTTOSPACE_CURTAIN_BOARD` draws it in the window): the command typed, then each
+/// repository with an agent, one cursor at a time, the last blinking.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_curtains_board_lists_each_repository_with_an_agent() {
+    let root = support::temp(&format!("ottospace-e2e-curtain-board-{}", std::process::id()));
+    let made = |name: &str| {
+        let repo = root.join(name);
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q"]);
+        git(&repo, &["remote", "add", "origin", &format!("git@github.com:Made-Up/{name}.git")]);
+        repo.canonicalize().unwrap()
+    };
+    let (app, web, idle) = (made("app"), made("web"), made("idle"));
+    let home = user_folder("curtain-board", &json!({"repos": [app, web, idle], "restore_layout": false}).to_string());
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("OTTOSPACE_CURTAIN_BOARD", "1"),
+    ];
+    let otto = Otto::launch_with("curtain-board", &env);
+    let board = |o: &Otto| o.call(json!({"cmd": "state"}))["curtain_drawn"]["board"].clone();
+    for repo in [&app, &web] {
+        otto.call(json!({"cmd": "open_repo", "path": repo}));
+        otto.call(json!({"cmd": "type", "text": "/bin/bash -c 'exec -a claude sleep 120'\r"}));
+    }
+    otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
+    let row = |name: &str, here: bool| json!({"name": name, "working": 1, "needs_you": 0, "here": here});
+    let rows = json!([row("Made-Up/app", true), row("Made-Up/web", false)]);
+    otto.wait_for("both listed, none for the one with no agent", |o| {
+        let board = board(o);
+        (board["rows"] == rows && board["typing"] == false && board["typed"] == 12).then_some(())
+    });
+    for lit in [false, true] {
+        otto.wait_for("its cursor blinks", |o| (board(o)["cursor"] == lit).then_some(()));
+    }
+    let moved = json!([row("Made-Up/app", false), row("Made-Up/web", true)]);
+    let (began, longest) = (Instant::now(), Duration::from_secs(30));
+    while board(&otto)["rows"] != moved {
+        assert!(began.elapsed() < longest, "its cursor goes with the city: {}", board(&otto));
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    otto.user_key("z");
+    let lifted = otto.call(json!({"cmd": "auth_answer", "ok": true}));
+    assert!(lifted["curtain_drawn"].is_null());
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
@@ -27045,6 +27096,33 @@ fn agent_permissions_writes_the_web_panes_profiles_rule() {
     assert_eq!(written(), json!({"web_profiles": {"work": {"agents": "off"}, "default": rule}}));
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Developer ▸ Compare Speech Engines: the user's ↵ records and stops, and each engine that can hears
+/// the clip (made up: `OTTOSPACE_SPEECH_FIXTURE`, no microphone). The state never has the words, and
+/// a client opens and drives none.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn compare_speech_engines_has_each_hear_the_users_one_recording() {
+    let said = r#"{"apple": {"text": "list all the vials", "ms": 180}, "parakeet": {"text": "List all the files.", "ms": 90}}"#;
+    let otto = Otto::launch_with("speech-compare", &[("OTTOSPACE_SPEECH_FIXTURE", said)]);
+    otto.call(json!({"cmd": "split"}));
+    let compare = |o: &Otto| o.call(json!({"cmd": "state"}))["speech_compare"].clone();
+    otto.user_key("cmd-shift-p c o m p a r e space s p e e c h");
+    otto.user_key("enter");
+    let ready = json!({"on": false, "engines": {"apple": "ready", "whisper": "missing", "parakeet": "ready"}});
+    assert_eq!(otto.wait_for("the comparison", |o| Some(compare(o)).filter(|c| !c.is_null())), ready);
+    otto.raw(&json!({"cmd": "key", "keys": "enter"}).to_string());
+    assert_eq!(compare(&otto), ready, "a client's ↵ records nothing");
+    assert_eq!(otto.user_key("enter")["speech_compare"]["on"], true);
+    otto.user_key("enter");
+    let heard = json!({"on": false, "engines": {"apple": "heard", "whisper": "missing", "parakeet": "heard"}});
+    otto.wait_for("both to hear it", |o| (compare(o) == heard).then_some(()));
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("vials"), "the words reached the state");
+    // A test run downloads none: it says so, and the row offers it again.
+    otto.user_click(at(otto.control("speech:get:whisper"), 0.5, 0.5));
+    otto.wait_for("the download refused", |o| (compare(o)["engines"]["whisper"] == "missing").then_some(()));
+    assert!(otto.user_key("escape")["speech_compare"].is_null());
 }
 
 /// `web_profiles` in the settings: `workspace` lists the profiles agents may use, with the user's

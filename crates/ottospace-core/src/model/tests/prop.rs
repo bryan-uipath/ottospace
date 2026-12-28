@@ -909,6 +909,26 @@ impl Gen<'_> {
         self.rng.pick(&[1, -1, 1, -1, 2, -3, 0, i32::MAX, i32::MIN])
     }
 
+    /// A step of Compare Speech Engines, its clip often the one on.
+    fn speech_act(&mut self) -> crate::speech_compare::Act {
+        use crate::speech::Engine;
+        use crate::speech_compare::{Act, Row, Stage};
+        let engine = self.rng.pick(&[Engine::Apple, Engine::Whisper, Engine::Parakeet]);
+        let (id, why) = (self.name(&["a", "b"]), self.rng.one_in(3).then(|| self.text()));
+        match self.rng.pick(&[0, 1, 1, 2, 3, 4, 5, 6]) {
+            0 => {
+                let stage = self.rng.pick(&[Stage::Ready, Stage::Missing { megabytes: 574 }, Stage::Off("off".into())]);
+                Act::Open { rows: vec![Row { engine, model: self.text(), used: false, stage }] }
+            }
+            1 => Act::Talk { id },
+            2 => Act::Recorded { id, why },
+            3 => Act::Heard { id, engine, said: why.map_or(Ok((self.text(), 200)), Err) },
+            4 => Act::Fetch { engine },
+            5 => Act::Fetched { engine, why },
+            _ => Act::Close,
+        }
+    }
+
     fn time(&mut self) -> u64 {
         let now = self.m.now;
         let later = [1, tasks::NOTICE_MS, 60_000, 200_000_000].map(|ms| now.saturating_add(ms));
@@ -1912,6 +1932,7 @@ const MAKERS: &[Make] = &[
     |g| Action::ProfileRulesPick { row: g.rng.pick(&crate::profile_rules::Row::ALL), option: g.index(3) },
     |_| Action::ProfileRulesSave,
     |_| Action::ProfileRulesClose,
+    |g| Action::SpeechCompare(g.speech_act()),
     |g| Action::WebNew { axis: g.axis() },
     |g| Action::WebTools { axis: g.axis() },
     |g| Action::WebAddressEdit { pane: g.pane() },
@@ -4494,6 +4515,7 @@ const WAYS_OUT: &[Action] = &[
     Action::CloneClose { cancel: false },
     Action::CookieImportClose,
     Action::ProfileRulesClose,
+    Action::SpeechCompare(crate::speech_compare::Act::Close),
     Action::InspectorFilter { on: false },
     Action::CloseKeys,
     Action::QuickLookClose,
@@ -10304,6 +10326,12 @@ impl Run {
                     let saved = user && matches!(action, Action::ProfileRulesSave) && shown;
                     ensure!(saved, "{origin:?}'s {action:?} wrote a profile's rule {change:?}");
                 }
+                // The microphone opens at the user's own ↵ alone, never beside dictation's.
+                Effect::SpeechCompare(crate::speech_compare::Do::Record { .. }) => {
+                    let asked = matches!(action, Action::SpeechCompare(crate::speech_compare::Act::Talk { .. }));
+                    ensure!(user && asked && m.dictation.is_none(), "{origin:?}'s {action:?} opened the microphone");
+                }
+                Effect::SpeechCompare(_) => {}
                 Effect::CookieWrite { pane, .. } => {
                     let rows = origin != Origin::Socket && matches!(action, Action::CookieImportRows { .. });
                     ensure!(rows, "{origin:?}'s {action:?} wrote cookies");
@@ -11587,6 +11615,7 @@ fn code(sent: &Envelope) -> String {
     const ENUM_OF: &[(&str, &str)] = &[
         ("change", "crate::todo::Change"),
         ("undo", "crate::todo::Change"),
+        ("engine", "crate::speech::Engine"),
         ("add", "projects::Add"),
         ("offer", "crate::model::ask_bar::Offer"),
         ("place", "To"),

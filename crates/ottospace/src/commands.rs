@@ -40,6 +40,7 @@ actions!(
         ShowCode,
         CopyState,
         CitySpin,
+        CompareSpeech,
         TypingTime,
         OpenSettings,
         EditSettings,
@@ -147,6 +148,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::InspectorRefresh => Box::new(InspectorRefresh),
         Command::CopyState => Box::new(CopyState),
         Command::CitySpin => Box::new(CitySpin),
+        Command::CompareSpeech => Box::new(CompareSpeech),
         Command::TypingTime => Box::new(TypingTime),
         Command::CalendarBack => Box::new(CalendarBack),
         Command::CalendarForward => Box::new(CalendarForward),
@@ -225,6 +227,7 @@ impl Workspace {
                 this.copy_text(state, None, ottospace_core::clip::Verb::Copied, cx);
             }))
             .on_action(cx.listener(|this, _: &CitySpin, window, cx| this.city_spin_start(this.input, window, cx)))
+            .on_action(cx.listener(|this, _: &CompareSpeech, window, cx| this.speech_compare_open(window, cx)))
             .on_action(cx.listener(|this, _: &PauseRoutines, window, cx| this.routines_pause(window, cx)))
             .on_action(cx.listener(|this, _: &ShowNotices, window, cx| this.show_notices(true, window, cx)))
             .on_action(cx.listener(|this, _: &DrawCurtain, window, cx| {

@@ -197,6 +197,7 @@ mod slot_icon;
 mod slot_panes;
 mod sneak;
 mod sneak_apps;
+mod speech_compare;
 mod speech_helper;
 mod stack_fetch;
 mod stack_strip;
@@ -1484,6 +1485,8 @@ struct Workspace {
     zoom_spent: bool,
     /// The key that worked the command card is held: its repeats go nowhere.
     dictate_card_spent: bool,
+    /// Compare Speech Engines' recording, while it is open.
+    speech_clip: Option<speech_compare::Clip>,
     /// Reads of the focused app pane's tree while sneak mode is on.
     sneak_reads: sneak_apps::Reads,
     ax_modes: ax_mode::AxModes,
@@ -2515,6 +2518,7 @@ impl Workspace {
             sneak_spent: false,
             zoom_spent: false,
             dictate_card_spent: false,
+            speech_clip: None,
             sneak_reads: sneak_apps::Reads::default(),
             ax_modes: ax_mode::AxModes::default(),
             wheel: app_wheel::Wheel::default(),
@@ -3373,6 +3377,7 @@ impl Workspace {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
                     }
                 }
+                Effect::SpeechCompare(todo) => self.speech_compare_effect(todo, window, cx),
                 Effect::SaveDefaultAgent { agent } => {
                     if let Err(why) = config::save_value("default_agent", &serde_json::json!(agent)) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -6657,6 +6662,7 @@ impl Workspace {
             "clone": std::env::var_os("OTTOSPACE_E2E").map(|_| self.clone_json()),
             "cookie_import": std::env::var_os("OTTOSPACE_E2E").map(|_| self.cookie_import_json()),
             "profile_rules": std::env::var_os("OTTOSPACE_E2E").map(|_| self.profile_rules_json()),
+            "speech_compare": std::env::var_os("OTTOSPACE_E2E").map(|_| self.speech_compare_json()),
             // The text field that has the keyboard (the new-task box's line or the picker's
             // filter), or null: its text, cursor and selection.
             "field": self.field_snapshot(),
@@ -7925,6 +7931,10 @@ impl Workspace {
         }
         if self.model.profile_rules.is_some() {
             self.profile_rules_key(event, window, cx);
+            return;
+        }
+        if self.model.speech_compare.is_some() {
+            self.speech_compare_key(event, window, cx);
             return;
         }
         if self.model.cookie_import.is_some() {
@@ -13706,6 +13716,7 @@ impl Render for Workspace {
         let normal = drawer;
         let pulled = self.model.talk_pulled();
         let window_width = f32::from(window.viewport_size().width);
+        let window_size = (window_width, f32::from(window.viewport_size().height));
         let shown_left = left + if self.model.sidebar().is_some() { self.slides.sidebar } else { 0. };
         let to = if pulled {
             ottospace_core::model::overlay::pulled_width(window_width, shown_left, drawer)
@@ -13903,6 +13914,7 @@ impl Render for Workspace {
             .children(self.model.clone.as_ref().map(|dialog| self.render_clone(dialog, cx)))
             .children(self.model.cookie_import.as_ref().map(|dialog| self.render_cookie_import(dialog, cx)))
             .children(self.model.profile_rules.as_ref().map(|dialog| self.render_profile_rules(dialog, cx)))
+            .children(self.model.speech_compare.as_ref().map(|compare| self.render_speech_compare(compare, cx)))
             .children(self.render_pointing())
             .when(self.model.keys, |d| d.child(self.render_keys(cx)))
             .children(self.render_quick_look(window, cx))
@@ -13910,8 +13922,8 @@ impl Render for Workspace {
             .children(self.render_bug(window, cx))
             .children(self.model.confirm.as_ref().map(|confirm| self.render_confirm(confirm, cx)))
             // Over everything: nothing under it takes a click.
-            .children(self.model.curtain.as_ref().map(|curtain| self.render_curtain(curtain, cx)))
-            .children(self.render_curtain_lift(cx))
+            .children(self.model.curtain.as_ref().map(|curtain| self.render_curtain(curtain, window_size, cx)))
+            .children(self.render_curtain_lift(window_size, cx))
             .children(self.gallery.map(ui::gallery::view))
             .children(seal)
             .child(self.hold_bar())

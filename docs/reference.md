@@ -567,7 +567,11 @@ Inspector](#accessibility-inspector), Copy State as JSON
 (the reply of `{"cmd":"state"}`, to the clipboard), Spin the City and Time Its Frames (the
 city on show turns once round, a step a frame, as a steady drag; a toast and
 the event log then give each frame's time, numbers only; Esc stops it; it runs under Reduce Motion
-too, as you asked for it), Time Typing in This Terminal (made-up keys into a throwaway `cat` in a
+too, as you asked for it), Compare Speech Engines (↵ records you once, up to 30 s, and ↵ stops; Apple's,
+Whisper's and Parakeet's recognisers then each hear that recording, one after another, with the
+words another did not hear marked and the time each took once loaded; Download fetches a missing
+model; Whisper's needs its `whisper` flag; the recording stays in memory until Esc, and what
+dictation uses does not change), Time Typing in This Terminal (made-up keys into a throwaway `cat` in a
 new pane beside the focused one, never your shell, each timed from the key to the frame that
 draws its echo; the pane then closes, and a toast and the event log give the times by stage and the
 display's refresh, numbers only; Esc stops it), Open the Settings File and Open the ottospace
@@ -2076,7 +2080,8 @@ then does nothing (a toast says so). A preference is a normal setting.
   with the most agents that need you, else at work; then each with an agent in turn, 18 s each, out of
   the dark and back into it. On the power adapter it turns slowly, never under Reduce Motion. Under it its `owner/name` (its folder's name with no GitHub remote) and its
   agents' counts, the name typed as its turn comes and taken back as it goes; no file, folder, task,
-  change or pull request is named, and no agent says in words what it does or asks (its icon shows its tool). A key or click dims it with the prompt. While macOS
+  change or pull request is named, and no agent says in words what it does or asks (its icon shows its tool). Every other display lists each repository with an agent, as a terminal
+  would: `agents --all` typed, then a row each with its counts, a blinking cursor at the one whose city shows. A key or click dims it with the prompt. While macOS
   asks, its sheet's app is in front: the covers go just under its sheet, still over the Dock and
   menu bar when the sheet is above them (its level is logged, `curtain_sheet`); a sheet not found
   within a second, under it whatever its level. A click on it brings ottospace forward, so keys go
