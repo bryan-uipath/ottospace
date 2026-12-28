@@ -6293,10 +6293,11 @@ pub enum Effect {
     },
     /// Bring ottospace back to the front: keys under the Curtain reach no hidden app.
     CurtainFront,
-    /// The system's yes lifted the Curtain drawn at `since`: its eyes wink and it fades over the
-    /// workspace, which already takes input (`curtain::face::lift`).
+    /// The system's yes lifted this Curtain: its eyes wink, or the city it showed (its folder) stays,
+    /// and it fades over the workspace, which already takes input (`curtain::face::lift`).
     CurtainLift {
-        since: u64,
+        curtain: crate::curtain::Curtain,
+        city: Option<String>,
     },
     /// The Curtain's first-use note was shown: write `curtain_noted` in the settings file.
     SaveCurtainNoted,

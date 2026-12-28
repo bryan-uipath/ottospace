@@ -14756,8 +14756,8 @@ fn the_curtain_shows_the_city_of_a_repository_with_an_agent() {
     otto.call(json!({"cmd": "type", "text": "/bin/bash -c 'exec -a claude sleep 120'\r"}));
     otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
     // Picked at its draw, or at the next look once the agent is seen.
-    let city = json!({"name": "Made-Up/App", "working": 1, "needs_you": 0});
-    otto.wait_for("its repository's city", |o| (shown(o) == city).then_some(()));
+    let city = json!({"name": "Made-Up/App", "working": 1, "needs_you": 0, "typed": 11, "dark": 0.0});
+    otto.wait_for("its repository's city, out of the dark, its name typed", |o| (shown(o) == city).then_some(()));
     let drawn = |o: &Otto| Some(state(o)["city"].clone()).filter(|c| c["on"] == "curtain" && !c["picture"].is_null());
     let picture = otto.wait_for("its picture", drawn);
     assert_eq!(picture["agents"].as_array().map(Vec::len), Some(1), "{}", picture["agents"]);

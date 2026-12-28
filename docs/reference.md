@@ -2067,11 +2067,11 @@ then does nothing (a toast says so). A preference is a normal setting.
   corners are off while ottospace is in front, set back as they were when it lifts; Force Quit
   (⌥⌘Esc) stays. Its window joins every Space while it is up (as it was again when it lifts); another app coming
   forward brings ottospace back. With an agent in a repository Repos lists (its worktrees too), the
-  prompt's display shows that repository's code city, opaque, in place of the face: the one with the
-  most agents that need you, else at work, looked at again every 5 s; the one shown stays
-  while none has more. Under it its `owner/name` (its folder's name with no GitHub remote) and its
-  agents' counts; no file, folder, task, change or pull request is named, and no agent says in words what
-  it does or asks (its icon shows its tool). Lifted, it goes at once. A key or click dims it with the prompt. While macOS
+  prompt's display shows that repository's code city, opaque, in place of the face: first the one
+  with the most agents that need you, else at work; then each with an agent in turn, 18 s each, out of
+  the dark and back into it. Under it its `owner/name` (its folder's name with no GitHub remote) and its
+  agents' counts, the name typed as its turn comes and taken back as it goes; no file, folder, task,
+  change or pull request is named, and no agent says in words what it does or asks (its icon shows its tool). A key or click dims it with the prompt. While macOS
   asks, its sheet's app is in front: the covers go just under its sheet, still over the Dock and
   menu bar when the sheet is above them (its level is logged, `curtain_sheet`); a sheet not found
   within a second, under it whatever its level. A click on it brings ottospace forward, so keys go
@@ -2082,7 +2082,7 @@ then does nothing (a toast says so). A preference is a normal setting.
   pointer brings it in calm, never the prompt, and it follows the pointer across every display (the
   eye on its side opens a little, the far one narrows; above lifts the lids, below lowers them),
   fading out 5 s after the pointer stops; with the prompt up, the squint follows it too. Touch ID's
-  yes lifts it at once: the eyes wink and it fades over a workspace already taking your keys and
+  yes lifts it at once: the eyes wink (a city stays as it was) and it fades over a workspace already taking your keys and
   clicks. Under Reduce Motion: at once, no peeks, the face still with the prompt; a pointer move shows it at
   once, its gaze jumping. Its words and
   face move a little each minute so nothing burns in (still under Reduce Motion). The first one ever says once that it is not a lock: Force Quit gets past it, ⌃⌘Q locks

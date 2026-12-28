@@ -126,5 +126,6 @@ Where the sections below disagree, **Decided** (at the end) wins, then **Slices*
 9. **The city replaces the face** (2026-12-27; changes 7 and 8). While an agent works or waits in a
    listed repository, its city fills the prompt's display, opaque, with no eyes. Its `owner/name` shows,
    in the terminal's type with the blue cursor; files, folders, tasks and what agents ask stay hidden.
-   One repository at a time. Next, each its own change: the active repositories in turn, faded, each
-   name typed and taken back; a slow turn on the power adapter alone; another repository on each display.
+   One repository at a time: those with an agent in turn, faded through dark, each name typed and taken
+   back. Next, each its own change: a slow turn on the power adapter alone; another repository on each
+   display.

@@ -630,7 +630,7 @@ impl Model {
     }
 
     /// The city of `dir`, as `at` would draw it.
-    pub(crate) fn city_in<'a>(&'a self, at: At, dir: &'a str) -> City<'a> {
+    pub fn city_in<'a>(&'a self, at: At, dir: &'a str) -> City<'a> {
         let own = self.city_task(at);
         let dirs = self.city_dirs(at, dir);
         // A task's space: its own task, and those that joined it working in this checkout (one
@@ -838,7 +838,13 @@ impl Model {
             tasks.into_iter().map(|(_, agent)| agent).chain(sessions).chain(in_panes).collect();
         // On the Curtain, for anyone passing: those at work or waiting, never what they do or ask.
         if at == At::Curtain {
-            agents.retain(|agent| !agent.over);
+            // Nor one at its prompt in its pane, its last turn over.
+            let quiet = |at: &crate::sessions::InPane| at.needs(self.now, crate::sessions::QUIET_MS).is_some();
+            let idle = |who: Who| match who {
+                Who::Pane { pane, .. } => self.in_panes.iter().any(|at| at.pane == pane && quiet(at)),
+                _ => false,
+            };
+            agents.retain(|agent| !agent.over && !idle(agent.who));
             agents.iter_mut().for_each(|agent| (agent.line, agent.edited) = (None, None));
         }
         // A session's files are lit too, in its task's colour if a task has it, else in none: as a
@@ -2960,8 +2966,8 @@ src/main.rs:9:loop
         assert_eq!((dir(&m), from(&m)[0]), (Some("/code/app"), ("/code/app-fix", Some("src/main.rs"))));
     }
 
-    /// The Curtain shows one repository's city: the one whose agents need the person, else at work. It
-    /// stays while it has as pressing a reason, and is none with no agent, or once lifted.
+    /// The Curtain shows one repository's city: first the one whose agents need the person, else at work;
+    /// then each with an agent, a turn each. None with no agent, or once lifted.
     #[test]
     fn the_curtain_shows_the_city_of_the_repository_that_needs_you_most() {
         let draw = |m: &mut Model| {
@@ -2986,22 +2992,74 @@ src/main.rs:9:loop
         looks(&mut m, 1_000 + crate::curtain::PICK_MS);
         assert_eq!(shown(&m), Some(("/code/app".into(), 1, 0)));
         assert!(m.empty_places().contains(&At::Curtain));
-        // As many elsewhere: it stays. More: the other's, and it stays as they are equal again.
-        m.at_work.push(session("s2", "/code/web"));
-        looks(&mut m, 20_000);
+        // Alone, it stays as long as it is.
+        looks(&mut m, 60_000);
+        assert_eq!((shown(&m), m.curtain.unwrap().turn.ends), (Some(("/code/app".into(), 1, 0)), None));
+        // More at work elsewhere: that one's turn, once this one's is over and it has left.
+        m.at_work.extend([session("s2", "/code/web"), session("s3", "/code/web")]);
+        looks(&mut m, 70_000);
+        let gone = 70_000 + crate::curtain::turn::OUT_MS;
+        looks(&mut m, gone - 1);
         assert_eq!(shown(&m), Some(("/code/app".into(), 1, 0)));
-        m.at_work.push(session("s3", "/code/web"));
-        looks(&mut m, 30_000);
+        assert!(!m.due(gone - 1) && m.due(gone));
+        looks(&mut m, gone);
         assert_eq!(shown(&m), Some(("/code/web".into(), 2, 0)));
-        m.at_work.pop();
-        looks(&mut m, 40_000);
-        assert_eq!(shown(&m), Some(("/code/web".into(), 1, 0)));
+        // Then the first again, after a whole turn.
+        let ends = gone + crate::curtain::turn::TURN_MS;
+        assert_eq!(m.curtain.unwrap().turn.ends, Some(ends));
+        looks(&mut m, ends);
+        assert_eq!(shown(&m), Some(("/code/app".into(), 1, 0)));
+        // Its agent done: it leaves at the next look.
+        m.at_work.remove(0);
+        looks(&mut m, 100_000);
+        looks(&mut m, 100_000 + crate::curtain::turn::OUT_MS);
+        assert_eq!(shown(&m), Some(("/code/web".into(), 2, 0)));
+        // None at work: its face, once the city has left.
+        let left = std::mem::take(&mut m.at_work);
+        looks(&mut m, 110_000);
+        looks(&mut m, 110_000 + crate::curtain::turn::OUT_MS);
+        assert_eq!((shown(&m), m.curtain.map(|c| c.city)), (None, Some(false)));
+        m.at_work = left;
+        looks(&mut m, 120_000);
+        assert_eq!(shown(&m), Some(("/code/web".into(), 2, 0)));
+        // Drawn at the clock's end, two at work: no overflow.
+        let mut end = listed();
+        end.at_work = vec![session("s1", "/code/app"), session("s2", "/code/web")];
+        end.update(Action::CurtainDraw { now: u64::MAX, seed: 7 }.sent_by(Origin::User));
+        assert_eq!(end.curtain.unwrap().turn.ends, Some(u64::MAX));
         // Unlisted: none at once, its face back at the next look.
         m.update(Action::SetRepos { repos: vec![] });
         assert_eq!(shown(&m), None);
-        assert!(m.due(50_000));
-        looks(&mut m, 50_000);
+        assert!(m.due(130_000));
+        looks(&mut m, 130_000);
         assert_eq!(m.curtain.map(|c| c.city), Some(false));
+    }
+
+    /// An agent CLI in a pane counts on the Curtain but for one at its prompt, its last turn long over.
+    #[test]
+    fn the_curtain_counts_no_agent_idle_at_its_prompt() {
+        let now = 100 * crate::sessions::QUIET_MS;
+        let counted = |ago: Option<u64>| {
+            let mut m = listed();
+            m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+            m.now = now;
+            let (pane, runner) = (1, "claude".to_string());
+            let agent = crate::sessions::PaneAgent { pane, runner: runner.clone(), cwd: "/code/app".into() };
+            m.pane_agents = vec![agent];
+            m.in_panes.extend(ago.map(|ago| crate::sessions::InPane {
+                pane,
+                runner,
+                id: "s".into(),
+                last_activity: Some(now - ago),
+                len: None,
+                waits_for: None,
+                cwd: None,
+                busy: false,
+            }));
+            m.curtain_counted("/code/app").working
+        };
+        assert_eq!((counted(None), counted(Some(0))), (1, 1), "its session not known, or at work");
+        assert_eq!(counted(Some(2 * crate::sessions::QUIET_MS)), 0);
     }
 
     /// The Curtain's city names nothing: no line of what an agent does or asks, no change, no pull request,
