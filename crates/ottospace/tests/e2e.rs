@@ -14846,7 +14846,8 @@ fn the_curtain_takes_every_key_and_only_the_systems_yes_lifts_it() {
     });
     // The first one says once that it is not a lock; its words in the middle at first.
     let drawn = |o: &Otto| o.call(json!({"cmd": "state"}))["curtain_drawn"].clone();
-    assert_eq!(drawn(&otto), json!({"note": true, "low_battery": false, "drift": [0.0, 0.0], "city": null}));
+    let first = json!({"note": true, "low_battery": false, "drift": [0.0, 0.0], "city": null, "board": null});
+    assert_eq!(drawn(&otto), first);
     // Another app in front: ottospace brought back (a test run brings nothing forward).
     otto.call(json!({"cmd": "app_activated"}));
     assert_eq!(fronts(&otto), 1);

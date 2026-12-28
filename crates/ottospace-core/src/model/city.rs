@@ -3015,7 +3015,8 @@ src/main.rs:9:loop
         let quiet = Model { at_work: vec![], repos: m.repos.clone(), ..Model::default() };
         assert_eq!(board(&quiet, "/code/web"), [("/code/web".to_string(), 0, true)]);
         let begun = m.curtain.unwrap();
-        assert_eq!((begun.listed, begun.turn.since), (begun.since, gone), "one board, turn after turn");
+        let first = begun.since + crate::curtain::PICK_MS;
+        assert_eq!((begun.listed, begun.turn.since), (first, gone), "one board from the first city on");
         // Then the first again, after a whole turn.
         let ends = gone + crate::curtain::turn::TURN_MS;
         assert_eq!(m.curtain.unwrap().turn.ends, Some(ends));
