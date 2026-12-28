@@ -58,7 +58,9 @@ let before = got.count
 mic.fails = 4
 let first = mic.turn
 mic.queue.sync { mic.reopen(first); mic.reopen(first) }
-Thread.sleep(forTimeInterval: 0.7)
+// As long as a slow Mac's timers take; a second chain would open one more by then.
+for _ in 0..<500 where mic.queue.sync(execute: { mic.begins < 6 }) { Thread.sleep(forTimeInterval: 0.01) }
+Thread.sleep(forTimeInterval: 0.2)
 mic.queue.sync {}
 check(mic.begins == 6, "one chain of tries: \(mic.begins)")
 tone(44100, 0.1, mic, turn: first)
@@ -66,7 +68,7 @@ check(got.count == before && notes.isEmpty, "the old engine's late buffer is dro
 tone(16000, 1, mic)
 let gap = got[before...].prefix { $0 == 0 }.count
 check(notes.count == 1 && notes[0] < -500, "heard again once, after its ms: \(notes)")
-check(abs(Double(gap) / 44100 - 0.65) < 0.3, "the gap is silence: \(Double(gap) / 44100) s")
+check(abs(Double(gap) / 44100 + Double(notes[0] + 2) / 1000) < 0.05, "the gap is silence: \(Double(gap) / 44100) s")
 let after = got[(before + gap)...]
 check(abs(Double(after.count) / 44100 - 1) < 0.1, "a second stays a second")
 check(abs(pitch(after) - 440) < 5, "its pitch: \(pitch(after)) Hz")
@@ -90,5 +92,6 @@ mic.heard -= 60
 change(mic)
 check(notes.isEmpty && mic.begins == 2, "tried at least once")
 Thread.sleep(forTimeInterval: Mic.giveUp + 0.5)
+for _ in 0..<500 where mic.queue.sync(execute: { mic.active }) { Thread.sleep(forTimeInterval: 0.01) }
 check(notes == [-1] && !mic.active, "given up once: \(notes)")
 check(mic.begins > 3, "opened again while silent: \(mic.begins)")

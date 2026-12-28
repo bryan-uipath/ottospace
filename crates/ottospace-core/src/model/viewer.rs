@@ -82,11 +82,11 @@ impl Model {
                 || Self::caret_takes(view, key)
                 || (view.caret.is_some() && Self::vim_takes(view, key))
                 || (key == "escape" && view.marked.is_some())
-                // A diff's hunk steps: `]c`, `[c`; a review's file steps, `]f`, `[f`.
+                // A diff's hunk steps: `]c`, `[c`; a review's file steps, `]f`, `[f`; its stack's, `]s`, `[s`.
                 // `gw`: its changes of white space; `gb`: its other side; `gs`: its breadcrumbs; `go`:
                 // where its moved code came from, or went.
                 || (view.diff && matches!(key, "w" | "b" | "s" | "o") && view.pending.after_g())
-                || (view.is_page() && (matches!(key, "]" | "[") || (key == "f" && view.bracket.is_some())))
+                || (view.is_page() && (matches!(key, "]" | "[") || (matches!(key, "f" | "s") && view.bracket.is_some())))
                 || (view.diff && key == "c" && view.bracket.is_some())
                 // Comments': `V`, a selection's keys, `]n`, `[n`.
                 || Self::viewer_comment_takes(view, key)
@@ -591,6 +591,12 @@ impl Model {
                 (Some(forward), "f") if view.is_page() => {
                     if let Some(list) = self.review_of(id) {
                         self.review_step(list, forward, effects);
+                    }
+                    return;
+                }
+                (Some(forward), "s") if view.is_page() => {
+                    if let Some(root) = view.base.as_ref().map(|base| base.root.clone()) {
+                        self.stack_step(&root, forward, effects);
                     }
                     return;
                 }

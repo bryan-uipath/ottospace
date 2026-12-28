@@ -2588,6 +2588,8 @@ impl Workspace {
         };
         // A city pane has no hints over it: its city in the middle, not low under them.
         let centred = at == At::Rail || self.model.dedicated_city(at);
+        // The code view in the main window's own place (`code_flip`).
+        let here = self.model.code_here();
         let rest = self.model.city_layers.rest;
         let picture = canvas(
             move |floor_bounds, window, cx| {
@@ -2624,7 +2626,7 @@ impl Workspace {
                 let id = window.window_handle().window_id();
                 let in_main = window.window_handle() == main;
                 // The rail's has a window of its own (a test run draws it over the main one's content).
-                let live = in_main != (floor == Floor::Rail) && !small && !over_behind;
+                let live = in_main == (floor != Floor::Rail || here) && !small && !over_behind;
                 held.live_shown.remove(&floor);
                 // Another folder (a workspace switched): a new layer over the old, which goes
                 // `UNCOVER` later. Drawn into, the old one showed the new city through the last

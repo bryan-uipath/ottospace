@@ -143,6 +143,9 @@ pub struct Settings {
     /// stand for today's, e.g. `weekly/{year}-w{week}.md`. Made at the first item. Default: `todo.md`.
     #[serde(default)]
     pub todo_note: Option<String>,
+    /// Agents may read your open to-dos and suggest one (`todos`); only you add or tick. Default: false.
+    #[serde(default)]
+    pub agents_todos: Option<bool>,
     /// Retired: `notes_dir` names the folder over it. Still read, so a file that has it is not
     /// refused; a toast says what to set.
     #[serde(default)]
@@ -1040,7 +1043,8 @@ pub(crate) fn clean(line: String) -> String {
     line
 }
 
-/// Dictation's translator (`docs/ai/dictation.md` §4): what words said at a shell prompt become.
+/// Dictation's translator (`docs/ai/dictation.md` §4): what words said at a shell prompt become; and
+/// what plays meanwhile.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Dictation {
@@ -1062,6 +1066,9 @@ pub struct Dictation {
     /// yes from before it was kept: `claude`.
     #[serde(default)]
     pub translate_for: Option<String>,
+    /// What plays on this Mac is paused while the mic is open, then played again. Off by default.
+    #[serde(default)]
+    pub pause_media: bool,
 }
 
 /// The dispatcher's call on Claude, under your Claude Code permission rules (`docs/ai/agents.md`, step 3b).
@@ -1370,6 +1377,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         transcribe_mic: _,
         notes_dir: _,
         todo_note: _,
+        agents_todos: _,
         projects_dir: _,
         repos_prs: _,
         wheel_to_apps: _,
@@ -2346,6 +2354,11 @@ mod tests {
             with_dictation_translate(r#"{"dictation": {"translate": true}}"#, Some(crate::runner::RunnerId::Claude))
                 .unwrap();
         assert_eq!(to(&said), Some(crate::runner::RunnerId::Claude));
+        // What plays is paused only when asked for, and the card's answer keeps that.
+        let pauses = |text: &str| Settings::read(text).0.dictation.unwrap_or_default().pause_media;
+        assert!(!pauses(r#"{"dictation": {"translate": true}}"#));
+        let claude = Some(crate::runner::RunnerId::Claude);
+        assert!(pauses(&with_dictation_translate(r#"{"dictation": {"pause_media": true}}"#, claude).unwrap()));
     }
 
     /// A yes is to one runner; one from before that was kept is Claude's.
@@ -2507,7 +2520,7 @@ mod tests {
             wrong,
             [
                 "features: \"remote\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, session_send, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage"
+                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));

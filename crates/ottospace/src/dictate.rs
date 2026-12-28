@@ -21,6 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::dictate_live::{self, Closing, LiveMic};
+use crate::dictate_media::Paused;
 use crate::ear::Ear;
 use crate::listen_meter::{self, Meter};
 use crate::look::rgb;
@@ -85,6 +86,8 @@ pub(crate) struct Said {
 pub(crate) struct Feed {
     id: String,
     lines: VecDeque<Said>,
+    /// As the real mic's (`LiveMic`).
+    _paused: Option<Paused>,
 }
 
 /// `OTTOSPACE_DICTATE_FIXTURE`, in a test run only.
@@ -191,7 +194,7 @@ impl Workspace {
         match effect {
             Effect::MicOpen { id } => match fixture() {
                 Some(Ok(lines)) => {
-                    self.dictate_feed = Some(Feed { id: id.clone(), lines });
+                    self.dictate_feed = Some(Feed { id: id.clone(), lines, _paused: Paused::start() });
                     self.dictate_replay(id.clone(), window, cx);
                 }
                 None if std::env::var_os("OTTOSPACE_E2E").is_none() => self.dictate_open(id.clone(), window, cx),

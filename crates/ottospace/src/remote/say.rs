@@ -7,7 +7,7 @@
 //! A say with no tools goes to one process kept between says (`Kept`), the
 //! dispatcher's model with no tools; one with tools starts its own, to keep its job. Each say a line in,
 //! its answer a line out, the says before it still in its context. Started again after
-//! `KEPT_SAYS` says, `KEPT_IDLE`, or another model, grants or token; a say it fails goes to a
+//! `KEPT_SAYS` says, `KEPT_IDLE`, a brief read, or another model, grants or token; a say it fails goes to a
 //! router started for it. In a test run its stand-in is `OTTOSPACE_SAY_WARM`.
 //!
 //! Ask shares that one process: started as ⌘⌘ listens (`Effect::AskWarm`), so the
@@ -207,8 +207,9 @@ impl Kept {
                 Step::Look(call) => {
                     self.looks += 1;
                     // A thread of its own holds one ask's words alone.
-                    self.read |= self.threads.is_none() && matches!(call.want, Some(Want::Brief { .. }));
+                    let brief = self.threads.is_none() && matches!(call.want, Some(Want::Brief { .. }));
                     let said = look(call.want);
+                    self.read |= brief && said.is_ok();
                     if gives_up <= Instant::now() {
                         return Err("the router took too long".into());
                     }
@@ -618,6 +619,7 @@ impl Workspace {
             note: context.note,
             machines: false,
             before: None,
+            read: false,
         };
         // A repository cloned since the last scan is a candidate, as `remote_file` reads them.
         self.model.update(Action::SetRepos { repos: crate::repos::scan() }.sent_by(Origin::System));

@@ -295,17 +295,25 @@ impl Workspace {
             })),
             "diff": view.map(|view| &view.read),
             "keys": self.model.rail_keys(),
+            "stack": self.model.empty_folder(At::Rail).map(|root| self.stack_json(root, At::Rail)),
             "drawn": self.side_rail.diff.rows.is_some(),
         }))
     }
 
-    pub(super) fn rail_step(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn rail_step(&mut self, step: Step, window: &Window, cx: &mut Context<Self>) {
         self.dispatch(Action::SideRail(Act::Review(step)), self.input, window, cx);
         cx.notify();
     }
 
+    /// A changed file's diff there, with the keyboard.
+    pub(super) fn rail_file(&mut self, path: String, window: &Window, cx: &mut Context<Self>) {
+        self.dispatch(Action::CityDiff { at: At::Rail, id: path, hunk: None }, self.input, window, cx);
+        self.rail_take(window, cx);
+        cx.notify();
+    }
+
     pub(super) fn rail_mark(&self, id: String) -> Option<impl IntoElement + use<>> {
-        test_run().then(|| self.controls.mark(format!("side-rail:{id}")))
+        (test_run() || self.model.code_here()).then(|| self.controls.mark(format!("side-rail:{id}")))
     }
 
     /// The files' column, far from the rail, and beside it the city; or a file's diff, the city a map over the
@@ -404,7 +412,8 @@ impl Workspace {
         // Opened by the checkout's name, the others are in the files' place.
         let places = self.rail_places_view(theme::RAISED, cx);
         let links = if places.is_none() { self.rail_links_view(cx) } else { None };
-        let counts = (places.is_none() && links.is_none()).then(|| self.rail_counts(&files));
+        let counts = (places.is_none() && links.is_none()).then(|| self.rail_counts(dir, &files));
+        let strip = counts.is_some().then(|| self.stack_strip(dir, At::Rail, cx)).flatten();
         let list = places.or(links).unwrap_or_else(|| self.rail_files(files.clone(), lines, cx));
         let list = div().flex_1().min_h_0().child(list);
         // The map's room stays open: a live layer shows through it.
@@ -412,6 +421,7 @@ impl Workspace {
         let below = below
             .children(self.rail_function_view(cx))
             .child(self.rail_head(dir, page, cx))
+            .children(strip)
             .children(counts)
             .child(list);
         let column = column.children(map.is_some().then(|| div().flex_none().h(px(MAP * share)))).child(below);
@@ -465,12 +475,12 @@ impl Workspace {
             .children((!open).then(|| dialog::segments(shapes, false)))
     }
 
-    fn rail_counts(&self, files: &[File]) -> impl IntoElement + use<> {
+    fn rail_counts(&self, dir: &str, files: &[File]) -> impl IntoElement + use<> {
         let (added, removed) = files.iter().fold((0, 0), |(a, r), f| (a + f.added, r + f.removed));
         let says = match self.model.city_change(At::Rail).map(|change| &change.listing) {
             None | Some(Listing::Reading | Listing::Unlisted) => "Reading the change…".to_string(),
             Some(Listing::NoBase) => "No base branch to compare with".into(),
-            Some(Listing::Unread) => "git could not read the change".into(),
+            Some(Listing::Unread) => self.model.unread_why(dir),
             Some(Listing::Read { .. }) if files.is_empty() => "No changes from the base".into(),
             Some(Listing::Read { cut, .. }) => {
                 let (n, more) = (files.len(), if *cut { "+" } else { "" });
@@ -567,12 +577,7 @@ impl Workspace {
                             }
                         }
                     }))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let diff = Action::CityDiff { at: At::Rail, id: path.clone(), hunk: None };
-                        this.dispatch(diff, this.input, window, cx);
-                        this.rail_take(window, cx);
-                        cx.notify();
-                    }))
+                    .on_click(cx.listener(move |this, _, window, cx| this.rail_file(path.clone(), window, cx)))
             }
         }
     }
@@ -603,7 +608,8 @@ impl Workspace {
             .children(self.rail_mark("diff-done".into()))
             .on_click(cx.listener(move |this, _, window, cx| this.rail_step(Step::DoneShown, window, cx)));
         // Clear of the rail, out over it.
-        let clear = px(if self.model.side_rail().is_some_and(|rail| rail.pinned) { 16. } else { WIDTH as f32 + 12. });
+        let over = self.model.side_rail().is_some_and(|rail| !rail.pinned);
+        let clear = px(if over { WIDTH as f32 + 12. } else { 16. });
         let head = div().flex_none().h(px(HEAD + 6.)).px_4().flex().items_center().gap_2().text_sm();
         let head = head
             .border_b_1()

@@ -72,6 +72,13 @@ fn closes(command: Command) -> bool {
     matches!(command, Command::ClosePane | Command::CloseTab | Command::HideSpace)
 }
 
+/// Whether `command` acts on the pane with the focus, or beside it: a yes given later is for the one asked of.
+pub(super) fn of_pane(command: Command) -> bool {
+    use Command::*;
+    matches!(command, SplitRight | SplitDown | NewWebPage | Equalize | SwapLeft | SwapRight | SwapUp | SwapDown)
+        || matches!(command, FileExplorer | CodeCity | ReviewChanges)
+}
+
 /// `command`'s id, as the router names it: `split_right`.
 fn id(command: Command) -> String {
     serde_json::to_value(command).ok().and_then(|id| id.as_str().map(str::to_string)).unwrap_or_default()
@@ -290,6 +297,17 @@ impl Model {
         }
     }
 
+    /// After the user's yes: the focus goes back to the pane `decision` was asked of, if it is of one.
+    /// E.g. they came by ⌘J, from another tab.
+    pub(super) fn ask_here_back(&mut self, decision: &Decision, effects: &mut Vec<Effect>) {
+        if let Decision::Command { command, at: Some(at) } = *decision
+            && of_pane(command)
+            && self.focused != Some(at)
+        {
+            self.focus(at, effects);
+        }
+    }
+
     /// Does it, as the user's: what the card says.
     pub(super) fn ask_here_carry(&mut self, decision: Decision, effects: &mut Vec<Effect>) -> String {
         match decision {
@@ -305,7 +323,7 @@ impl Model {
             }
             Decision::Command { command, .. } => {
                 effects.push(Effect::RunCommand { command });
-                command.name().trim_end_matches('…').to_string()
+                plain(command).to_string()
             }
             Decision::Windows(intent) => self.ask_move(intent, effects).unwrap_or_else(|| "Nothing to move".into()),
             _ => String::new(),

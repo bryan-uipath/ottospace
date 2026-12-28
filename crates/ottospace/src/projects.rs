@@ -20,7 +20,7 @@ use ottospace_core::model::shelve::ARCHIVES;
 use ottospace_core::note_front::{self, Front, Near, To};
 use ottospace_core::projects::{self, Add, FOLDERS, File, Group, MAX_ENTRIES, MAX_NOTE_BYTES, MAX_PROJECTS, Project};
 use ottospace_core::row_menu::MenuOf;
-use ottospace_core::tasks::{Group as State, TaskId};
+use ottospace_core::tasks::{Caller, Group as State, TaskId};
 use ottospace_core::todo::{self, Todo};
 use ottospace_core::{Action, Axis, Origin, Section, theme};
 
@@ -76,6 +76,10 @@ pub struct Reader {
     dir: Option<PathBuf>,
     /// Why the last read found no notes, for the section to say.
     trouble: Option<String>,
+    /// `projects` requests, answered by the next read.
+    pub(crate) told: Vec<Sender<String>>,
+    /// How many of `told` a read was asked for: one more asks for another.
+    asked_at: usize,
 }
 
 impl Reader {
@@ -104,7 +108,18 @@ impl Reader {
                 ottospace_mac::wake::post();
             }
         });
-        Self { asks, reads, last: None, open: false, folders: Vec::new(), tasks: false, dir: None, trouble: None }
+        Self {
+            asks,
+            reads,
+            last: None,
+            open: false,
+            folders: Vec::new(),
+            tasks: false,
+            dir: None,
+            trouble: None,
+            told: Vec::new(),
+            asked_at: 0,
+        }
     }
 }
 
@@ -124,6 +139,7 @@ impl Workspace {
             (self.projects.last, self.projects.dir, self.projects.trouble) = (None, dir.clone(), None);
         }
         // The week's focus editor and the new-task box list the projects too.
+        let asked = !self.projects.told.is_empty();
         let open = self.model.sidebar() == Some(Section::Projects)
             || self.model.focus_edit.is_some()
             || self.model.compose_line().is_some();
@@ -133,9 +149,14 @@ impl Workspace {
         let unfolded = folders.iter().any(|dir| !self.projects.folders.contains(dir));
         let opened = changed || (open && (!self.projects.open || unfolded)) || (tasks && !self.projects.tasks);
         (self.projects.open, self.projects.tasks) = (open, tasks);
+        if asked && dir.is_none() {
+            self.tell_projects();
+        }
         let now = now_ms();
+        let opened = opened || asked && self.projects.asked_at != self.projects.told.len();
         if let Some((dir, own)) = notes.filter(|_| projects::due(open || opened, opened, self.projects.last, now)) {
             self.projects.last = Some(now);
+            self.projects.asked_at = self.projects.told.len();
             let todo = config::todo_note(crate::local_days(now));
             let _ = self.projects.asks.send(Ask { dir, own, open: folders.clone(), todo });
             self.projects.folders = folders;
@@ -157,8 +178,16 @@ impl Workspace {
             let (note, listed) = todos.unzip();
             let set = Action::SetTodos { note, listed: listed.unwrap_or_default() };
             self.dispatch(set, Origin::System, window, cx);
+            self.tell_projects();
             cx.notify();
         }
+    }
+
+    /// The `projects` requests waiting, answered with the notes as just read.
+    fn tell_projects(&mut self) {
+        let told = serde_json::json!({ "ok": true, "projects": self.model.projects_told() }).to_string();
+        self.projects.told.drain(..).for_each(|reply| drop(reply.send(told.clone())));
+        self.projects.asked_at = 0;
     }
 
     /// ⌘I, ⌘⇧I: an empty file made in the notes for an idea, and its page `axis` of the focused pane, or (⌘⌃I) in
@@ -268,6 +297,75 @@ impl Workspace {
         self.projects.last = None;
     }
 
+    /// `todos`: the open items as the note has them now, or one suggested, for the user to add.
+    pub(crate) fn serve_todos(
+        &mut self,
+        suggest: Option<String>,
+        why: String,
+        pass: Option<&crate::pass::Pass>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> String {
+        if !config::agents_todos() {
+            return crate::control::error(
+                "the user has not let agents read their to-dos (`agents_todos` in settings.json)",
+            );
+        }
+        let Some(words) = suggest else {
+            return match todos_today() {
+                Ok((_, all)) => {
+                    let open = all.iter().filter(|todo| !todo.done);
+                    let told = open.map(|todo| serde_json::json!({ "text": todo.words, "under": todo.head }));
+                    let told: Vec<serde_json::Value> = told.collect();
+                    serde_json::json!({ "ok": true, "untrusted": true, "todos": told }).to_string()
+                }
+                Err(why) => crate::control::error(&why),
+            };
+        };
+        let Caller::Task(task) = self.caller(pass) else {
+            return crate::control::error(
+                "suggest needs a live task pass: the user answers it in that task's conversation",
+            );
+        };
+        let now = now_ms();
+        let asked = self.model.todo_suggestable(task, &words, now);
+        // Refused too: it counts in the hour's.
+        self.dispatch(Action::TodoSuggest { task, words, why, now }, Origin::Socket, window, cx);
+        if let Err(why) = asked {
+            return crate::control::error(&why);
+        }
+        let revision = self.model.todo_ask(task).map(|ask| ask.revision);
+        serde_json::json!({ "ok": true, "status": "pending", "revision": revision }).to_string()
+    }
+
+    /// An agent's suggestion the user added: `change` made in today's note, by the date now, and its card taken
+    /// away. Not written, the card stays.
+    pub(crate) fn todo_suggested(
+        &mut self,
+        revision: u32,
+        change: &todo::Change,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.todo_put(None, change) {
+            Ok(_) => drop(self.dispatch(Action::TodoAnswer { revision, add: false }, self.input, window, cx)),
+            Err(why) => self.broke(format!("Not in your to-do note: {why}")),
+        }
+        self.projects.last = None;
+        cx.notify();
+    }
+
+    /// `change` made in `note`, else today's to-do note, with no unsaved words in it: which, and what takes it back.
+    fn todo_put(&self, note: Option<&str>, change: &todo::Change) -> Result<(String, Option<todo::Change>), String> {
+        let note = match note {
+            Some(note) => note.to_string(),
+            None => todos_today()?.0,
+        };
+        self.model.note_unsaved(&note).map_or(Ok(()), |why| Err(why.to_string()))?;
+        let undo = todo_written(&note, change)?;
+        Ok((note, undo))
+    }
+
     /// A to-do said to Ask: `change` made in `note`, or in today's to-do note, and the core told.
     pub(crate) fn ask_todo(
         &mut self,
@@ -277,12 +375,8 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let written = note.map_or_else(todo_today, |note| Ok(note.to_string())).and_then(|note| {
-            self.model.note_unsaved(&note).map_or(Ok(()), |why| Err(why.to_string()))?;
-            Ok((todo_written(&note, change)?, note))
-        });
-        let (undo, written) = match written {
-            Ok((undo, note)) => (undo, Ok(note)),
+        let (undo, written) = match self.todo_put(note, change) {
+            Ok((note, undo)) => (undo, Ok(note)),
             Err(why) => (None, Err(why)),
         };
         self.projects.last = None;
@@ -1020,10 +1114,10 @@ fn ideas(dir: &Path) -> Option<projects::Ideas> {
     Some((dir.to_str()?.to_string(), ideas))
 }
 
-/// Today's to-do note, by its real path.
-fn todo_today() -> Result<String, String> {
+/// Today's to-do note, by its real path, and its items.
+fn todos_today() -> Result<(String, Vec<Todo>), String> {
     let (dir, _) = config::notes_dir().ok_or("there is no notes folder")?;
-    Ok(todos(&dir, &config::todo_note(crate::local_days(now_ms()))?)?.0)
+    todos(&dir, &config::todo_note(crate::local_days(now_ms()))?)
 }
 
 /// `change` made in the to-do note `note`, its folder made for a first item: what takes an item added back.
