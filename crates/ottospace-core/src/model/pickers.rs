@@ -132,41 +132,17 @@ fn picker_mark(name: &str) -> Option<char> {
 }
 
 /// The machine picker's first row.
-const HERE: &str = "this Mac";
+pub(super) const HERE: &str = "this Mac";
 
 impl Model {
     /// The pickers the open box shows, in the order drawn, Tab's too. The quick note has no clock (its ↵ files it).
     pub fn compose_pickers(&self) -> Vec<char> {
-        if self.compose.is_none() {
-            return Vec::new();
-        }
-        // An agent's file is written in the agents folder: only the choice of its workspace.
-        let place = self.compose_agent.is_none() || self.compose_where().is_some();
-        // A time only where it can be kept: this instance holds later.json.
-        let timed = self.later.read && self.quick.is_none();
-        let shown = [
-            ('>', place),
-            ('@', true),
-            ('!', !self.compose_efforts().is_empty()),
-            ('?', self.compose_modes()),
-            ('~', timed),
-            // One picked and removed since still shows, to pick another.
-            ('%', self.box_machines() || self.compose_picked.machine.is_some()),
-            ('#', self.compose_offers_project()),
-        ];
-        shown.into_iter().filter(|(_, on)| *on).map(|(mark, _)| mark).collect()
+        self.box_read().compose_pickers()
     }
 
     /// Whether `agent` starts in a permission mode the user can pick: its runner takes one.
     pub(super) fn takes_mode(&self, agent: &str) -> bool {
         self.agent(agent).runner.is_some_and(|runner| runner.spec().terminal.mode_flag.is_some())
-    }
-
-    /// The box's agent takes a permission mode, or one its call has. A worker's task: its `Start` carries none.
-    fn compose_modes(&self) -> bool {
-        let Some(plan) = self.compose_plan().filter(|_| !self.box_sends()) else { return false };
-        let called = || self.compose_draft().filter(|draft| self.box_calls(draft)).map(|draft| draft.agents);
-        self.takes_mode(&plan.agent) || called().is_some_and(|all| all.iter().any(|(name, _)| self.takes_mode(name)))
     }
 
     /// The mode the box's own agent (a call's mediator) starts in. The user's own ↵ alone: a client's line never starts
@@ -179,108 +155,24 @@ impl Model {
 
     /// The effort levels the box's agent takes (`Models::levels`): none, no effort picker.
     pub(super) fn compose_efforts(&self) -> Vec<String> {
-        let Some(plan) = self.compose_plan() else { return Vec::new() };
-        let (default, models, saved) = (self.default_agent(), &self.models, &self.saved_agents);
-        let launch = agents::launch(Some(&plan.agent), default, models, saved, String::new());
-        launch.map(|launch| models.levels(launch.runner, launch.model.as_deref())).unwrap_or_default()
+        self.box_read().compose_efforts()
     }
 
     /// The level the box's task would start at: the line's or picked, its saved agent's, the worker's.
-    fn compose_effort(&self, draft: &compose::Draft, agent: &str) -> Option<String> {
+    pub(super) fn compose_effort(&self, draft: &compose::Draft, agent: &str) -> Option<String> {
         let (default, effort) = (self.default_agent(), self.default_effort.as_deref());
         agents::effort(agent, draft.effort.as_deref(), default, effort, &self.models, &self.saved_agents)
     }
 
     /// What the pickers show, while the box has them.
     pub fn compose_choices(&self) -> Option<Choices> {
-        let draft = self.compose_draft()?;
-        let plan = self.compose_plan()?;
-        let place = plan.dir.map(|dir| match plan.branch {
-            Some(branch) => format!("{dir} · {branch}"),
-            None => dir,
-        });
-        let default = plan.agent.eq_ignore_ascii_case(self.default_agent());
-        let when = self.compose_pickers().contains(&'~').then(|| self.compose_picked.when.label(self.now, &self.zone));
-        let effort = self.compose_pickers().contains(&'!').then(|| match self.compose_effort(&draft, &plan.agent) {
-            Some(level) => format!("{level} effort"),
-            None => "effort".into(),
-        });
-        let project = if self.quick.is_some() { self.quick_project() } else { draft.project };
-        let machine = draft.machine.clone().unwrap_or_else(|| HERE.to_string());
-        let machine = self.compose_pickers().contains(&'%').then_some(machine);
-        let permission = self.compose_pickers().contains(&'?').then(|| match self.compose_picked.permission {
-            Some(mode) => mode.label().into(),
-            None => "mode".into(),
-        });
-        Some(Choices { project, place, machine, agent: plan.agent, default, effort, permission, when })
+        self.box_read().compose_choices()
     }
 
     /// The box's row of pickers, in the order drawn: where, who, how hard, in which mode, when, on which machine, and
     /// a project once some task has one.
     pub fn compose_shown(&self) -> Vec<Shown> {
-        let (Some(draft), Some(choices)) = (self.compose_draft(), self.compose_choices()) else { return Vec::new() };
-        let one = |mark: char| -> Option<Shown> {
-            let shown = |label: String, set: bool| Shown { mark, label, set, colour: None, badge: None, branch: None };
-            Some(match mark {
-                '>' => {
-                    let (label, badge, branch) = self.place_shown(&draft);
-                    Shown { badge, branch, ..shown(label, self.place_set(&draft)) }
-                }
-                '@' => {
-                    let label = self.agent_label(&choices.agent);
-                    let colour = self.shown_colour(&choices.agent);
-                    Shown { colour, ..shown(label, !choices.default) }
-                }
-                '!' => shown(choices.effort.clone()?, draft.effort.is_some()),
-                '?' => shown(choices.permission.clone()?, self.compose_picked.permission.is_some()),
-                '~' => shown(choices.when.clone()?, self.compose_picked.when != Clock::Now),
-                '%' => match &draft.machine {
-                    Some(name) => shown(format!("on {name}"), true),
-                    None => shown(HERE.into(), false),
-                },
-                _ => shown(choices.project.clone().unwrap_or_else(|| "no project".into()), choices.project.is_some()),
-            })
-        };
-        self.compose_pickers().into_iter().filter_map(one).collect()
-    }
-
-    /// Where the task goes, its badge and its branch: `app` (a new branch), `app` on `main`, `~/notes/`; with no worktree
-    /// to choose, `app · new workspace`, `new workspace`.
-    fn place_shown(&self, draft: &compose::Draft) -> (String, Option<Badge>, Option<String>) {
-        let choice = self.compose_worktree();
-        let (dir, branch) = self.compose_plan().map_or((None, None), |plan| (plan.dir, plan.branch));
-        // Both by the repository, also from a worktree of it: the branch says which checkout.
-        match (&choice, &branch) {
-            (Some(choice), _) if choice.there => {
-                return (choice.repo.clone(), Some(Badge::Branch), Some(choice.branch.clone()));
-            }
-            (Some(choice), _) if choice.new => return (choice.repo.clone(), Some(Badge::NewBranch), None),
-            (Some(choice), Some(_)) => return (choice.repo.clone(), Some(Badge::Branch), branch),
-            // Nothing to choose, e.g. a routine's: the checkout its line names.
-            (None, Some(_)) if self.compose_where().is_none() => {
-                if let Some(dir) = dir {
-                    return (self.repo_of(&dir).map_or(dir.clone(), str::to_string), Some(Badge::Branch), branch);
-                }
-            }
-            _ => {}
-        }
-        let place = match () {
-            // An agent's or routine's own folder is no choice to show.
-            _ if self.compose_agent.is_some() || self.compose_routine && draft.repo.is_none() => None,
-            _ if draft.machine.is_some() => Some(draft.repo.clone().unwrap_or_else(|| "pick a folder".into())),
-            // With no place, a project's task works in its notes: said here alone, never in the state's plan.
-            _ => dir.or_else(|| {
-                draft.project.as_deref().and_then(|name| self.project_home(name)).map(|_| "its notes folder".into())
-            }),
-        };
-        let folder = place.is_some() && branch.is_none() && draft.machine.is_none();
-        let label = match (place, self.compose_where()) {
-            (Some(place), Some(goes)) if choice.is_none() => format!("{place} · {goes}"),
-            (Some(place), _) => place,
-            (None, Some(goes)) => goes.into(),
-            (None, None) => "no repository".into(),
-        };
-        (label, folder.then_some(Badge::Folder), None)
+        self.box_read().compose_shown()
     }
 
     /// What picks the checkout at `path`: a repository's name, unless another has it too; else the path.
@@ -293,15 +185,7 @@ impl Model {
     /// The box says where: a place or a machine chosen, or any `>word` in its line (a pick would remove it).
     pub(crate) fn compose_place_said(&self) -> bool {
         let tagged = self.compose_untagged('>').is_some_and(|text| self.compose_line() != Some(&text));
-        tagged || self.compose_draft().is_some_and(|draft| draft.machine.is_some() || self.place_set(&draft))
-    }
-
-    /// Where it goes is the user's choice, not the box's default.
-    fn place_set(&self, draft: &compose::Draft) -> bool {
-        let stays = self.compose_where().is_some() && !self.compose_worktree;
-        // One a machine fills in is not the user's.
-        let named = draft.machine.is_none() && draft.repo.is_some() || self.compose_picked.repo.is_some();
-        stays || named || self.compose_picked.no_repo || self.compose_folder().is_some()
+        tagged || self.compose_draft().is_some_and(|draft| draft.machine.is_some() || self.box_read().place_set(&draft))
     }
 
     /// The colour Agents gives it; none for a plain runner that is not the default.
@@ -354,7 +238,7 @@ impl Model {
 
     /// The box offers a project dropdown once some task has a project, or this one does.
     pub fn compose_offers_project(&self) -> bool {
-        self.any_project() || self.compose_draft().is_some_and(|draft| draft.project.is_some())
+        self.box_read().compose_offers_project()
     }
 
     /// The tab of where's list, while a worktree can be made: what the box's choice is. None: no tabs.
@@ -749,18 +633,7 @@ impl Model {
 
     /// The short line at the box's right: a list's keys while one is open, else the one other thing ↵ can do.
     pub fn compose_tip(&self) -> Option<String> {
-        let status = self.compose_status()?;
-        let asks = self.capture.as_ref().is_some_and(|draft| draft.asked);
-        if asks || self.picker_menu().is_some() || self.dropdown().is_some() {
-            return Some(status);
-        }
-        let when = self.compose_picked.when;
-        Some(match self.compose_plan()?.starts {
-            _ if self.quick.is_some() => "⌘↵ starts it now".into(),
-            false => "nothing starts".into(),
-            true if when != Clock::Now => format!("starts {}", when.label(self.now, &self.zone)),
-            true => "⌘⇧↵ for later".into(),
-        })
+        self.box_read().compose_tip()
     }
 
     /// Whether ⌥↵ would make the agent highlighted in the open list the default: a runner, or a

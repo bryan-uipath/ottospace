@@ -164,7 +164,9 @@ impl Workspace {
             said: self.dictate_said(Spot::Compose),
         });
         let quick = m.quick_pills().is_some();
-        let picks = m.compose_shown().into_iter().map(|shown| BoxPick {
+        // The line read once for all of these.
+        let read = m.box_read();
+        let picks = read.compose_shown().into_iter().map(|shown| BoxPick {
             mark: shown.mark,
             label: shown.label,
             set: shown.set,
@@ -180,12 +182,12 @@ impl Workspace {
             crop: if let Attached::Snapshot(n) = attached { self.snapshot_crop(n) } else { None },
         });
         let goes = m.compose_space().filter(|_| m.compose_elsewhere()).map(|of| {
-            let name = m.compose_joined().map_or_else(|| "a new workspace".into(), |_| m.space_title(&of));
+            let name = read.compose_joined().map_or_else(|| "a new workspace".into(), |_| m.space_title(&of));
             (format!("This task goes to {name}"), format!("Switch to {}", m.space_title(m.space())))
         });
-        let when = m.compose_choices().and_then(|c| c.when);
+        let when = read.compose_choices().and_then(|c| c.when);
         let images = m.compose_images();
-        let call = m.compose_call();
+        let call = read.compose_call();
         // How a brief comes is news, a line of the box's; the note is what it could not do.
         let briefs = m.brief_says();
         // Said in the note: the hint goes where there is no room.
@@ -193,7 +195,7 @@ impl Workspace {
         Foot {
             draft,
             placeholder: self.compose_placeholder(quick).into(),
-            hint: m.compose_tip().filter(|_| asks.is_none()).unwrap_or_default(),
+            hint: read.compose_tip().filter(|_| asks.is_none()).unwrap_or_default(),
             images: images.iter().map(|image| image.id().to_string()).collect(),
             comments: images.iter().filter(|image| image.is_comment()).map(|image| image.id().to_string()).collect(),
             mic: self.dictate_mic_state(Spot::Compose),
