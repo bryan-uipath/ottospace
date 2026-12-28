@@ -31,13 +31,17 @@ main windows are that: their titles follow what is in them.
 
 **Zoom's roles are built in**, told by elimination:
 
-1. `Zoom Workplace`: home, left alone while another is open; alone, it fills the display.
+1. `Zoom Workplace`: home. In a meeting it is the chat (Zoom shows the meeting's chat there), unless `Meeting chat` is open: then
+   left alone. Alone, it fills the display. Close it for the layout with no chat.
 2. `Meeting chat`: chat.
 3. The id `zm.meeting.window.main`: the meeting. None has it: the ordinary window left that opened first.
 4. The next ordinary window left: the shared screen, which starts after its meeting.
 
 Read 2026-12-23, Zoom 7.3.0: a window titled by the meeting's topic, no id, beside the home window. So neither the title `Zoom Meeting`
 nor the id can be counted on alone. Not known: whether it was a meeting in full or one still starting.
+
+Read 2026-12-28, someone sharing: the meeting (`zm.meeting.window.main`) and the share, both `Zoom Meeting`, and the meeting's chat in
+`Zoom Workplace`, an ordinary window; no `Meeting chat`. A `windows` rule that ignores `Zoom Workplace` keeps it out of the layout.
 
 ## Seeing and changing it
 

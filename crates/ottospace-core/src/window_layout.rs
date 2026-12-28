@@ -19,6 +19,8 @@ pub struct Role {
     which: Which,
     /// It has a place only while no role before it has a window: Zoom's home.
     alone: bool,
+    /// Beside others it has this role instead, if no window has that: Zoom's home shows the meeting's chat.
+    instead: Option<&'static str>,
 }
 
 /// Which window has a role. Those told by title are told first, `Next` and `Others` from what is left.
@@ -37,7 +39,7 @@ enum Which {
 }
 
 const fn role(id: &'static str, name: &'static str, which: Which) -> Role {
-    Role { id, name, which, alone: false }
+    Role { id, name, which, alone: false, instead: None }
 }
 
 /// Zoom's: the meeting's title is its topic's, and not every version names its window.
@@ -46,9 +48,9 @@ static ZOOM: [Role; 6] = [
     role("meeting", "Meeting", Which::Main("zm.meeting.window.main")),
     role("chat", "Chat", Which::Title("Meeting chat*")),
     role("participants", "Participants", Which::Title("Participants*")),
-    Role { id: "home", name: "Home", which: Which::Title("Zoom Workplace"), alone: true },
+    Role { id: "home", name: "Home", which: Which::Title("Zoom Workplace"), alone: true, instead: Some("chat") },
     // Never taken for a share, should it be an ordinary window.
-    Role { id: "settings", name: "Settings", which: Which::Title("Settings"), alone: true },
+    Role { id: "settings", name: "Settings", which: Which::Title("Settings"), alone: true, instead: None },
 ];
 static BROWSER: [Role; 2] =
     [role("browser", "Browser", Which::Front), role("devtools", "DevTools", Which::Title("DevTools - *"))];
@@ -206,11 +208,15 @@ fn cast<'a>(roles: &[&'static Role], windows: &[&'a Seen]) -> Vec<Vec<&'a Seen>>
     }
     // One for an app's only window: not beside another's.
     let mut any = false;
-    for (role, own) in roles.iter().zip(&mut cast) {
+    for (at, role) in roles.iter().enumerate() {
         if role.alone && any {
-            own.clear();
+            let own = std::mem::take(&mut cast[at]);
+            let instead = roles.iter().position(|r| role.instead == Some(r.id));
+            if let Some(to) = instead.filter(|to| cast[*to].is_empty()) {
+                cast[to] = own;
+            }
         }
-        any |= !own.is_empty();
+        any |= !cast[at].is_empty();
     }
     // Of the highest role's, the largest has the big area, as it had after the last click or as it was saved.
     if let Some(first) = cast.iter_mut().find(|own| !own.is_empty()) {
@@ -334,9 +340,14 @@ mod tests {
         // The meeting's title is its topic; its share's too.
         let (meeting, share) = ((2, "", "Weekly sync"), (3, "", "Weekly sync"));
         let talk = zoom(&[meeting, home]);
-        assert_eq!((who(&talk), talk.places[0].to), (vec![("meeting", 2)], AREA));
-        assert_eq!(talk.left, ["Zoom Workplace"]);
-        assert_eq!(who(&zoom(&[chat, meeting, home])), [("meeting", 2), ("chat", 4)]);
+        assert_eq!((who(&talk), talk.left.len()), (vec![("meeting", 2), ("chat", 1)], 0), "home has the chat");
+        assert_eq!(who(&zoom(&[meeting, share, home])), [("share", 3), ("meeting", 2), ("chat", 1)]);
+        assert_eq!(who(&zoom(&[meeting, share])), [("share", 3), ("meeting", 2)]);
+        let popped = zoom(&[chat, meeting, home]);
+        assert_eq!(
+            (who(&popped), popped.left),
+            (vec![("meeting", 2), ("chat", 4)], vec!["Zoom Workplace".to_string()])
+        );
         let all = zoom(&[chat, meeting, share, home, (5, "", "Participants (4)")]);
         assert_eq!(who(&all), [("share", 3), ("meeting", 2), ("chat", 4), ("participants", 5)]);
         let frames: Vec<_> = all.places.iter().map(|p| p.to).collect();
@@ -415,6 +426,13 @@ mod tests {
         let all: Vec<&Seen> = windows.iter().collect();
         let taken = take(&ZOOM, &Layout::default(), &all, &all, AREA);
         assert_eq!((taken.rank.join(" "), taken.big), ("share chat meeting participants".into(), 0.7));
+        // The chat in Zoom's home: that one's size says.
+        let mut talk = seen(&[(2, "", "Weekly sync"), (1, "", "Zoom Workplace")]);
+        talk[0].frame = Frame::new(1600., 30., 400., 800.);
+        talk[1].frame = Frame::new(1000., 30., 600., 800.);
+        let talk: Vec<&Seen> = talk.iter().collect();
+        let beside = take(&ZOOM, &Layout::default(), &talk, &talk, AREA);
+        assert_eq!((beside.rank.join(" "), beside.big), ("share chat meeting participants".into(), 0.6));
         // One of them there: nothing to say how wide.
         assert_eq!(take(&ZOOM, &taken, &all, &all[..1], AREA), taken);
         // The largest first, of several with one role.
@@ -449,7 +467,7 @@ mod tests {
         let named = zoom(&[(2, "zm.meeting.window.main", "Participants planning"), (3, "", "Zoom Meeting")]);
         assert_eq!(who(&named), [("share", 3), ("meeting", 2)]);
         let meeting = zoom(&[(5, "", "Settings"), (2, "", "Weekly sync"), (1, "", "Zoom Workplace")]);
-        assert_eq!((who(&meeting), meeting.left.len()), (vec![("meeting", 2)], 2));
+        assert_eq!((who(&meeting), meeting.left.len()), (vec![("meeting", 2), ("chat", 1)], 1));
         assert_eq!(who(&zoom(&[(5, "", "Settings"), (1, "", "Zoom Workplace")])), [("home", 1)]);
     }
 
