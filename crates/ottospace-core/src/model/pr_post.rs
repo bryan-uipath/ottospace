@@ -262,7 +262,7 @@ impl Model {
 
     /// It is on its way to GitHub: not the user's to change until that ends.
     pub fn being_posted(&self, c: &DiffComment) -> bool {
-        self.posting.as_ref().is_some_and(|going| match &c.github {
+        self.posting.iter().any(|going| match &c.github {
             Some(on) => self.reply_on(c).is_some() && going.replies.iter().any(|reply| reply.thread == on.thread),
             None => going.fresh.iter().any(|fresh| fresh.id == c.id),
         })
@@ -330,11 +330,11 @@ impl Model {
         }
     }
 
-    /// What the user wrote for a pull request in the workspace on show: the focused viewer's, else
-    /// the first there is.
-    pub fn review_drafts(&self) -> Option<Drafts<'_>> {
+    /// What the user wrote for the pull request of the focused viewer in the workspace on show, else for the first
+    /// there is; for each of the whole stack shown there, the bottom one first.
+    pub fn review_drafts(&self) -> Vec<Drafts<'_>> {
         if !self.posts() {
-            return None;
+            return Vec::new();
         }
         let space = self.comments_space();
         let mut fresh: Vec<(&DiffComment, &Of)> = (self.diff_comments.iter())
@@ -343,18 +343,37 @@ impl Model {
             .collect();
         fresh.sort_by(|(a, _), (b, _)| (&a.path, a.rows).cmp(&(&b.path, b.rows)));
         let replies: Vec<&Reply> = self.pr_replies.iter().filter(|reply| reply.space == *space).collect();
-        let shown = self.keyboard_viewer().and_then(|pane| self.viewer_pr(pane));
+        // Focused, though the question over it has the keys: else what it asks of would be others.
+        let file = |id: &PaneId| self.pane(*id).is_some_and(|pane| matches!(pane.kind, super::Kind::File { .. }));
+        let on = self.keyboard_viewer().or(self.focused.filter(file));
+        let shown = on.and_then(|pane| self.viewer_pr(pane));
         let of = || fresh.iter().map(|(_, of)| *of).chain(replies.iter().map(|reply| &reply.of));
-        let of = of().find(|of| shown.as_ref().is_some_and(|on| same_pr(on, of))).or(of().next())?.clone();
-        let fresh = fresh.into_iter().filter(|(_, on)| same_pr(on, &of)).map(|(c, _)| c).collect();
-        let replies = replies.into_iter().filter(|reply| same_pr(&reply.of, &of)).collect();
-        Some(Drafts { of, fresh, replies })
+        let base = on.and_then(|pane| self.viewers.get(&pane)?.base.as_ref());
+        let its = |number: u32| of().find(|of| of.number == number && base.is_some_and(|base| base.root == of.root));
+        let mut all: Vec<&Of> = base.iter().flat_map(|base| &base.layers).filter_map(|(n, _)| its(*n)).collect();
+        if all.is_empty() {
+            all.extend(of().find(|of| shown.as_ref().is_some_and(|on| same_pr(on, of))).or(of().next()));
+        }
+        let drafts = |of: &Of| Drafts {
+            of: of.clone(),
+            fresh: fresh.iter().filter(|(_, on)| same_pr(on, of)).map(|(c, _)| *c).collect(),
+            replies: replies.iter().copied().filter(|reply| same_pr(&reply.of, of)).collect(),
+        };
+        all.into_iter().map(drafts).collect()
     }
 
-    /// Those as one review at the pull request's commit now, less any that cannot go: they stay.
-    /// `Err`: none can, and why; none: there are none.
-    pub fn submission(&self) -> Option<Result<Submission, String>> {
-        let drafts = self.review_drafts()?;
+    /// Those as one review of each pull request. `Err`: nothing of any can go, and why; none: there are none.
+    pub fn submissions(&self) -> Option<Result<Vec<Submission>, String>> {
+        let (all, why): (Vec<_>, Vec<_>) = self.review_drafts().into_iter().map(|on| self.submission(on)).unzip();
+        match why.into_iter().flatten().next() {
+            _ if all.is_empty() => None,
+            Some(why) if all.iter().all(|one| one.count() == 0) => Some(Err(why)),
+            _ => Some(Ok(all)),
+        }
+    }
+
+    /// `drafts` as a review at the pull request's commit now, less any that cannot go: they stay, and why.
+    fn submission(&self, drafts: Drafts) -> (Submission, Option<String>) {
         let mut of = drafts.of.clone();
         let open = self.checkout_open_prs(&of.root).unwrap_or_default().iter().find(|pr| pr.number == of.number);
         if let Some(head) = open.and_then(|pr| pr.head_ref_oid.clone()) {
@@ -390,35 +409,48 @@ impl Model {
                 format!("Your reply on {} is to a thread PR #{} no longer has", file(&reply.path), of.number)
             });
         }
-        if let Some(why) = why.filter(|_| fresh.is_empty() && replies.is_empty()) {
-            return Some(Err(why));
-        }
-        Some(Ok(Submission { of, fresh, replies: replies.into_iter().cloned().collect(), stays }))
+        (Submission { of, fresh, replies: replies.into_iter().cloned().collect(), stays }, why)
     }
 
     /// Submit review: asked first, with what it would post.
     pub(super) fn review_submit(&mut self, effects: &mut Vec<Effect>) {
-        if self.confirm.is_some() || self.posting.is_some() || self.mark_input.is_some() {
+        if self.confirm.is_some() || !self.posting.is_empty() || self.mark_input.is_some() {
             return;
         }
-        match self.submission() {
-            Some(Ok(submission)) => self.confirm = Some(Confirm { review: Some(submission), ..Confirm::default() }),
+        match self.submissions() {
+            Some(Ok(review)) => self.confirm = Some(Confirm { review, ..Confirm::default() }),
             Some(Err(text)) => effects.push(Effect::Notice { text }),
             None => {}
         }
     }
 
-    /// Yes to "Submit review?".
-    pub(super) fn review_post(&mut self, submission: Submission, effects: &mut Vec<Effect>) {
-        let left = self.review_left.iter().find(|left| same_pr(&left.submission.of, &submission.of)).cloned();
-        self.posting = Some(submission.clone());
-        effects.push(Effect::ReviewPost { submission, left });
+    /// Yes to "Submit review?": one after another.
+    pub(super) fn review_post(&mut self, reviews: Vec<Submission>, effects: &mut Vec<Effect>) {
+        self.posting = reviews.into_iter().filter(|one| one.count() > 0).collect();
+        self.post_next(effects);
+    }
+
+    /// The next review on its way; after the last, what went is told once.
+    fn post_next(&mut self, effects: &mut Vec<Effect>) {
+        if let Some(submission) = self.posting.first().cloned() {
+            let left = self.review_left.iter().find(|left| same_pr(&left.submission.of, &submission.of)).cloned();
+            return effects.push(Effect::ReviewPost { submission, left });
+        }
+        let went = std::mem::take(&mut self.posted);
+        if !went.is_empty() {
+            let n = went.iter().map(|(_, n)| n).sum();
+            let prs: Vec<String> = went.iter().map(|(number, _)| format!("#{number}")).collect();
+            effects.push(Effect::Told { text: format!("{} posted to PR {}", counted(n), prs.join(", ")) });
+        }
     }
 
     /// What came of it: what was posted is GitHub's now, its threads read with it (`SetPrThreads`);
     /// what was not stays.
     pub(super) fn review_posted(&mut self, outcome: Outcome, effects: &mut Vec<Effect>) {
-        let Some(going) = self.posting.take() else { return };
+        if self.posting.is_empty() {
+            return;
+        }
+        let going = self.posting.remove(0);
         let number = going.of.number;
         let was = self.review_left.iter().position(|left| same_pr(&left.submission.of, &going.of));
         let was = was.map(|at| self.review_left.remove(at));
@@ -429,7 +461,8 @@ impl Model {
                     self.review_left.push(same.unwrap_or(Left { review, submission: going }));
                 }
                 let text = format!("PR #{number}: {why}. Your comments are kept");
-                return effects.push(Effect::Notice { text });
+                effects.push(Effect::Notice { text });
+                return self.post_next(effects);
             }
             (Outcome::Posted(posted), _) => posted,
         };
@@ -446,17 +479,18 @@ impl Model {
                 .any(|on| (&on.space, &on.thread, &on.words) == (&reply.space, &reply.thread, &reply.words))
         });
         self.redraw_replies();
-        effects.push(Effect::Told { text: format!("{} posted to PR #{number}", posted.counted()) });
+        self.posted.push((number, posted.count()));
+        self.post_next(effects);
     }
 
     /// The tray's × for a pull request: what was written for it gone, Undo offered.
     pub(super) fn review_discard(&mut self) {
-        if self.posting.is_some() {
+        let drafts = self.review_drafts();
+        if !self.posting.is_empty() || drafts.is_empty() {
             return;
         }
-        let Some(drafts) = self.review_drafts() else { return };
-        let fresh: Vec<DiffComment> = drafts.fresh.into_iter().cloned().collect();
-        let replies: Vec<Reply> = drafts.replies.into_iter().cloned().collect();
+        let fresh: Vec<DiffComment> = drafts.iter().flat_map(|on| &on.fresh).map(|c| (*c).clone()).collect();
+        let replies: Vec<Reply> = drafts.iter().flat_map(|on| &on.replies).map(|on| (*on).clone()).collect();
         let space = self.comments_space().clone();
         self.diff_comments.retain(|c| fresh.iter().all(|gone| gone.id != c.id));
         self.pr_replies.retain(|reply| !replies.contains(reply));
@@ -521,7 +555,7 @@ mod tests {
     /// Submit review and its yes.
     fn submit(m: &mut Model) -> (Submission, Option<Left>) {
         m.update(Action::ReviewSubmit);
-        assert!(m.confirm.as_ref().is_some_and(|c| c.review.is_some()));
+        assert!(m.confirm.as_ref().is_some_and(|c| !c.review.is_empty()));
         match m.update(Action::QuitConfirm).as_slice() {
             [Effect::ReviewPost { submission, left }] => (submission.clone(), left.clone()),
             other => panic!("{other:?}"),
@@ -540,10 +574,10 @@ mod tests {
             m.update(Action::MarkSubmit);
             // Never the agent's to be sent; the tray offers the review.
             assert!(m.space_comments().is_empty() && m.comment_foot_shows(pane) == m.focused_thread(pane).is_some());
-            assert_eq!(m.review_drafts().map(|d| (d.of.number, d.count())), Some((7, 1)));
+            assert_eq!(m.review_drafts().first().map(|d| (d.of.number, d.count())), Some((7, 1)));
             // ⇥ goes on to the agent.
             keys(&mut m, "tab");
-            assert!(m.review_drafts().is_none() && m.space_comments().len() == 1);
+            assert!(m.review_drafts().is_empty() && m.space_comments().len() == 1);
         }
     }
 
@@ -593,12 +627,12 @@ mod tests {
             assert_eq!(m.typed_comment(pane).map(|typed| (typed.to, typed.adds)), Some((Audience::Pr, true)));
             m.update(Action::MarkSubmit);
             let said = if to == Audience::Agent { "it leaks" } else { "why" };
-            let drafts = m.review_drafts().unwrap();
+            let drafts = m.review_drafts().remove(0);
             assert_eq!(drafts.fresh.iter().map(|c| c.said.clone()).collect::<Vec<_>>(), [[said]]);
             assert_eq!(m.diff_comments.iter().find(|c| c.id == id).map(|c| c.to), Some(to), "it stays");
             // In focus, on the note's rows: `dc` takes it, not the note.
             keys(&mut m, "d c");
-            assert!(m.review_drafts().is_none() && m.diff_comments.iter().any(|c| c.id == id));
+            assert!(m.review_drafts().is_empty() && m.diff_comments.iter().any(|c| c.id == id));
         }
     }
 
@@ -702,10 +736,10 @@ mod tests {
         keys(&mut m, "x");
         m.update(Action::ReviewSubmit);
         m.update(Action::ReviewDiscard);
-        assert!(m.confirm.is_none() && m.review_drafts().is_some_and(|d| d.count() == 2));
+        assert!(m.confirm.is_none() && m.review_drafts().first().is_some_and(|d| d.count() == 2));
         let effects = posted(&mut m, Outcome::Posted(going));
         assert_eq!(effects, [Effect::Told { text: "2 comments posted to PR #7".into() }]);
-        assert!(m.review_drafts().is_none() && m.posting.is_none());
+        assert!(m.review_drafts().is_empty() && m.posting.is_empty());
         assert_eq!(m.drawn_comments(pane).iter().map(|c| c.said.len()).collect::<Vec<_>>(), [1]);
     }
 
@@ -727,7 +761,7 @@ mod tests {
         }
         submit(&mut m);
         posted(&mut m, Outcome::Posted(first));
-        let words: Vec<_> = m.review_drafts().unwrap().fresh.iter().map(|c| c.said[0].clone()).collect();
+        let words: Vec<_> = m.review_drafts().remove(0).fresh.iter().map(|c| c.said[0].clone()).collect();
         assert_eq!(words, ["two"]);
         assert_eq!(submit(&mut m).1, None);
     }
@@ -740,7 +774,7 @@ mod tests {
         // Pushed to since.
         let head = HEAD.replace('0', "f");
         m.update(prs(&head).sent_by(Origin::System));
-        assert!(matches!(m.submission(), Some(Err(why)) if why.contains("a.rs is not on the lines PR #7 has now")));
+        assert!(matches!(m.submissions(), Some(Err(why)) if why.contains("a.rs is not on the lines PR #7 has now")));
         m.update(Action::ReviewSubmit);
         assert!(m.confirm.is_none());
         // Its diff read at the new commit: found again there, and posted on it.
@@ -816,8 +850,8 @@ mod tests {
         let (going, _) = submit(&mut m);
         assert_eq!((going.count(), going.stays.clone()), (1, vec!["a.rs".to_string()]));
         posted(&mut m, Outcome::Posted(going));
-        assert_eq!(m.review_drafts().map(|d| (d.fresh.len(), d.replies.len())), Some((0, 1)));
-        assert!(matches!(m.submission(), Some(Err(why)) if why.contains("no longer has")));
+        assert_eq!(m.review_drafts().first().map(|d| (d.fresh.len(), d.replies.len())), Some((0, 1)));
+        assert!(matches!(m.submissions(), Some(Err(why)) if why.contains("no longer has")));
     }
 
     #[test]
@@ -828,7 +862,7 @@ mod tests {
         m.update(Action::MarkSubmit);
         let (going, _) = submit(&mut m);
         posted(&mut m, Outcome::Posted(Submission { replies: Vec::new(), ..going }));
-        assert_eq!(m.review_drafts().map(|d| (d.fresh.len(), d.replies.len())), Some((0, 1)));
+        assert_eq!(m.review_drafts().first().map(|d| (d.fresh.len(), d.replies.len())), Some((0, 1)));
     }
 
     #[test]
@@ -919,8 +953,8 @@ mod tests {
         m.update(prs(&HEAD.replace('0', "f")).sent_by(Origin::System));
         assert!(m.confirm.is_none());
         m.update(Action::ReviewDiscard);
-        assert!(m.review_drafts().is_none());
+        assert!(m.review_drafts().is_empty());
         m.update(Action::DiffCommentsUndo);
-        assert_eq!(m.review_drafts().map(|d| d.count()), Some(1));
+        assert_eq!(m.review_drafts().first().map(|d| d.count()), Some(1));
     }
 }

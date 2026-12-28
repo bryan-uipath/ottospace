@@ -32076,7 +32076,7 @@ fn a_review_is_posted_from_a_pull_requests_diff() {
     std::fs::write(root.join("refuse"), "").unwrap();
     otto.user_click(tray("submit"));
     let asked = look(&otto);
-    assert_eq!(asked["state"]["confirm"]["review"], json!({"number": 5, "comments": 2}), "{asked}");
+    assert_eq!(asked["state"]["confirm"]["review"], json!([{"number": 5, "comments": 2}]), "{asked}");
     let refused = otto.raw(&json!({"cmd": "key", "keys": "cmd-enter"}).to_string());
     assert_eq!(refused["ok"], false, "{refused}");
     otto.user_key("enter");
@@ -32084,7 +32084,8 @@ fn a_review_is_posted_from_a_pull_requests_diff() {
     // GitHub refuses it: taken back whole, and all of it kept.
     otto.user_key("cmd-enter");
     otto.wait_for("the refusal", |o| {
-        (o.call(json!({"cmd": "state"}))["state"]["posting"].is_null() && posted().contains("deletePull")).then_some(())
+        (o.call(json!({"cmd": "state"}))["state"]["posting"] == json!([]) && posted().contains("deletePull"))
+            .then_some(())
     });
     assert_eq!((said(&otto), root.join("posted.done").exists()), (7, false));
     // Again: posted, and read back as GitHub's.
@@ -32094,7 +32095,7 @@ fn a_review_is_posted_from_a_pull_requests_diff() {
     otto.user_key("cmd-enter");
     otto.wait_for("the review on GitHub", |o| {
         let going = o.call(json!({"cmd": "state"}))["state"]["posting"].clone();
-        (going.is_null() && root.join("posted.done").exists() && (threads(o).len(), said(o)) == (5, 7)).then_some(())
+        (going == json!([]) && root.join("posted.done").exists() && (threads(o).len(), said(o)) == (5, 7)).then_some(())
     });
     let sent: Vec<Value> = posted().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     let input = |n: usize| sent[n]["variables"]["input"].clone();
@@ -32165,13 +32166,13 @@ fn a_review_is_posted_from_the_second_displays_diff() {
         assert!(chip[0].as_f64().unwrap() + chip[2].as_f64().unwrap() <= rail.into(), "{id} is under the rail: {chip}");
     }
     otto.user_click(centre(&drawn["tray"]["submit"]));
-    until("asked first", &|s| s["state"]["confirm"]["review"] == json!({"number": 5, "comments": 1}));
+    until("asked first", &|s| s["state"]["confirm"]["review"] == json!([{"number": 5, "comments": 1}]));
     assert!(!root.join("posted.done").exists());
     otto.user_key("cmd-enter");
     otto.wait_for("the review on GitHub", |_| root.join("posted.done").exists().then_some(()));
     let sent = std::fs::read_to_string(root.join("posted")).unwrap();
     assert!(sent.contains("SECRET") && sent.contains("src/store.rs"), "{sent}");
-    until("nothing left to post", &|s| s["state"]["posting"].is_null() && view(s).is_none());
+    until("nothing left to post", &|s| s["state"]["posting"] == json!([]) && view(s).is_none());
 }
 
 /// A comment is there again after a restart, on its lines where they are now, and is answered.
@@ -41688,7 +41689,7 @@ fn a_stack_is_stepped_in_a_diff_and_every_view_of_the_checkout_follows() {
 }
 
 /// A comment on the whole stack goes to the pull request that last changed its line, or by ⇥ to another that shows
-/// it, each as its own review, on its own file's line.
+/// it; all of them submitted at once, a review each, on its own file's line.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_comment_on_the_whole_stack_is_posted_to_its_lines_pull_request() {
@@ -41761,31 +41762,27 @@ fn a_comment_on_the_whole_stack_is_posted_to_its_lines_pull_request() {
         let said = std::fs::read_to_string(root.join("posted")).unwrap_or_default();
         said.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
     };
-    let submit = |number: u32| {
-        let _ = std::fs::remove_file(root.join("posted"));
-        otto.user_key("escape");
-        let button = otto.wait_for("Submit review", |o| {
-            view(&look(o)).filter(|view| view["tray"]["submit"].is_array()).map(|view| view["tray"]["submit"].clone())
-        });
-        otto.user_click(centre(&button));
-        assert_eq!(look(&otto)["state"]["confirm"]["review"], json!({"number": number, "comments": 1}));
-        otto.user_key("cmd-enter");
-        otto.wait_for("it posted", |o| kept(o).is_empty().then_some(()));
-        // The toast that says so is over the tray.
-        otto.user_click(centre(&json!(
-            otto.wait_for("the toast", |o| { o.controls().into_iter().find(|(id, _)| id == "toast:0:close") }).1
-        )));
-        let sent = posted();
-        assert_eq!((sent.len(), &sent[0]["variables"]["number"]), (4, &json!(number)), "{sent:?}");
-        let thread = &sent[1]["variables"]["input"]["threads"][0];
-        (thread["path"].clone(), thread["line"].clone(), thread["body"].clone())
-    };
-    // Kept, a click on who it is for is ⇥: #684, whose file has it a line lower.
+    // Kept, a click on who it is for is ⇥: #684, whose file has it a line lower. Another, left as #683's.
     otto.user_click(centre(&to));
-    assert_eq!(submit(684), (json!("src/store.rs"), json!(3), json!("FIRST")));
-    // Again, left as #683's.
-    otto.user_key("g g / o n e enter g m tab tab S E C O N D enter");
-    assert_eq!(submit(683), (json!("src/store.rs"), json!(2), json!("SECOND")));
+    otto.user_key("escape g g / t h r e e enter g m tab tab S E C O N D enter escape");
+    assert_eq!(kept(&otto).len(), 2);
+    // One question; then a review each, the bottom one first.
+    let button = otto.wait_for("Submit reviews", |o| {
+        view(&look(o)).filter(|view| view["tray"]["submit"].is_array()).map(|view| view["tray"]["submit"].clone())
+    });
+    otto.user_click(centre(&button));
+    let asked = json!([{"number": 683, "comments": 1}, {"number": 684, "comments": 1}]);
+    assert_eq!(look(&otto)["state"]["confirm"]["review"], asked);
+    otto.user_key("cmd-enter");
+    otto.wait_for("both posted", |o| kept(o).is_empty().then_some(()));
+    let sent = posted();
+    let made = |sent: &[Value]| {
+        let thread = &sent[1]["variables"]["input"]["threads"][0];
+        (sent[0]["variables"]["number"].clone(), thread["path"].clone(), thread["line"].clone(), thread["body"].clone())
+    };
+    assert_eq!(sent.len(), 8, "{sent:?}");
+    assert_eq!(made(&sent[..4]), (json!(683), json!("src/store.rs"), json!(4), json!("SECOND")));
+    assert_eq!(made(&sent[4..]), (json!(684), json!("src/store.rs"), json!(3), json!("FIRST")));
 }
 
 /// A pull request whose commits are not on this Mac: Fetch stack, the user's press alone, brings them into refs of

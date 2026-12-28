@@ -267,8 +267,8 @@ pub struct Confirm {
     /// Not the quit question: "Close <task>'s workspace?" for this task's Done, whose workspace's
     /// terminals in `running` end with it.
     pub done: Option<TaskId>,
-    /// Not the quit question: "Submit review to PR #7?" (`pr_post`): yes posts it.
-    pub review: Option<pr_post::Submission>,
+    /// Not the quit question: "Submit review to PR #7?" (`pr_post`): yes posts it; a stack's, each its own. None: empty.
+    pub review: Vec<pr_post::Submission>,
     /// The quit question's agents quitting stops, by their conversation's name (`quit_agents`).
     pub agents: Vec<String>,
     /// The quit question's drafts quitting loses (`Model::unsent`).
@@ -328,7 +328,8 @@ impl Confirm {
             _ if !self.delete_all.is_empty() => ("Keep them", "Delete worktrees"),
             _ if self.routine.is_some() || self.note.is_some() => ("Keep it", "Move to Trash"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
-            _ if self.review.is_some() => ("Cancel", "Submit review"),
+            _ if self.review.len() > 1 => ("Cancel", "Submit reviews"),
+            _ if !self.review.is_empty() => ("Cancel", "Submit review"),
             _ => ("Cancel", "Quit"),
         };
         let (look, keys): (Look, &'static [&'static str]) = match self.destroys() {
@@ -371,8 +372,18 @@ impl Confirm {
         if self.note.is_some() {
             return "Delete it from your notes?".into();
         }
-        if let Some(review) = &self.review {
-            return format!("Submit review to PR #{}?", review.of.number);
+        match &self.review[..] {
+            [] => {}
+            [one] => return format!("Submit review to PR #{}?", one.of.number),
+            all => {
+                let n: usize = all.iter().map(pr_post::Submission::count).sum();
+                let prs = all.iter().filter(|one| one.count() > 0).count();
+                return format!(
+                    "Submit {} to {prs} pull request{}?",
+                    pr_post::counted(n),
+                    if prs == 1 { "" } else { "s" }
+                );
+            }
         }
         "Quit Taloplex?".into()
     }
@@ -388,7 +399,7 @@ impl Confirm {
 
     /// Its yes cannot be taken back, or others see it at once: ⌘↵, never ↵ alone, answers it.
     pub fn deliberate(&self) -> bool {
-        self.destroys() || self.review.is_some()
+        self.destroys() || !self.review.is_empty()
     }
 
     /// What quitting ends, one line each: a terminal ("pane 2 · cargo", "pane 3 · sleep
@@ -8272,8 +8283,11 @@ pub struct Model {
     /// The user's answers to them, not posted.
     #[serde(skip)]
     pub(crate) pr_replies: Vec<pr_post::Reply>,
-    /// The review on its way to GitHub.
-    pub posting: Option<pr_post::Submission>,
+    /// The review on its way to GitHub, then those that go after it.
+    pub posting: Vec<pr_post::Submission>,
+    /// What went of them so far: each pull request and how many comments, told together at the end.
+    #[serde(skip)]
+    pub(crate) posted: Vec<(u32, usize)>,
     /// GitHub's ids of the threads on their way to resolved, or reopened.
     #[serde(skip)]
     pub(crate) resolving: Vec<String>,
@@ -8682,7 +8696,8 @@ impl Default for Model {
             diff_comments: Vec::new(),
             pr_threads: Vec::new(),
             pr_replies: Vec::new(),
-            posting: None,
+            posting: Vec::new(),
+            posted: Vec::new(),
             resolving: Vec::new(),
             review_left: Vec::new(),
             next_comment: 0,
@@ -9679,7 +9694,7 @@ impl Model {
             {
                 Some(agents::USERS_ALONE)
             }
-            Action::QuitConfirm | Action::QuitCancel if self.confirm.as_ref().is_some_and(|c| c.review.is_some()) => {
+            Action::QuitConfirm | Action::QuitCancel if self.confirm.as_ref().is_some_and(|c| !c.review.is_empty()) => {
                 Some(pr_post::USERS_ALONE)
             }
             // "Done, and close its workspace?" too: Done is theirs.
@@ -10856,8 +10871,8 @@ impl Model {
         let routine = self.confirm.as_ref().and_then(|c| c.routine.as_ref());
         let routine_listed = routine.is_some_and(|(name, file)| self.routine_listed(name, file));
         // "Submit review?" goes once it would post anything else than it shows.
-        let review = self.confirm.as_ref().and_then(|c| c.review.as_ref());
-        let review_stands = review.is_some_and(|on| self.submission() == Some(Ok(on.clone())));
+        let review = self.confirm.as_ref().map(|c| &c.review).filter(|review| !review.is_empty());
+        let review_stands = review.is_some_and(|on| self.submissions().is_some_and(|now| now.as_ref() == Ok(on)));
         let panes = &self.panes;
         if let Some(confirm) = &mut self.confirm {
             confirm.running.retain(|r| panes.iter().any(|p| p.id == r.pane));
@@ -10880,7 +10895,7 @@ impl Model {
                 None if confirm.routine.is_some() => routine_listed,
                 // "Delete it?" goes once it is not listed.
                 None if let Some(path) = &confirm.note => self.projects.lists(path),
-                None if confirm.review.is_some() => review_stands,
+                None if !confirm.review.is_empty() => review_stands,
                 // "Done, and close its workspace?" goes once nothing in it runs, or the task is done already.
                 None if let Some(id) = confirm.done => {
                     !confirm.running.is_empty() && self.tasks.live(id).is_some_and(|t| t.state != State::Done)
@@ -12858,9 +12873,9 @@ impl Model {
                 self.note_trash(path, effects);
             }
             // Yes to "Submit review?".
-            Action::QuitConfirm if let Some(review) = self.confirm.as_ref().and_then(|c| c.review.clone()) => {
-                self.confirm = None;
-                self.review_post(review, effects);
+            Action::QuitConfirm if self.confirm.as_ref().is_some_and(|c| !c.review.is_empty()) => {
+                let reviews = self.confirm.take().map(|c| c.review).unwrap_or_default();
+                self.review_post(reviews, effects);
             }
             // Yes to "Delete N done worktrees?".
             Action::QuitConfirm if self.confirm.as_ref().is_some_and(|c| !c.delete_all.is_empty()) => {

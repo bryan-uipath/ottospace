@@ -3,7 +3,7 @@
 Bryan, 2026-12-27: "jump between PRs in a stack, and control which other PR or base we're comparing with"; "an option to
 combine the entire stack into one change"; a comment there goes to "the most recent PR in the stack that changed that line".
 
-Mockup: [stacks-mockup.html](stacks-mockup.html). Steps 1 to 3 are built, and of 4 all but one Submit for several. Builds on [plan.md](plan.md), the Changes section's menus
+Mockup: [stacks-mockup.html](stacks-mockup.html). Steps 1 to 4 are built. Builds on [plan.md](plan.md), the Changes section's menus
 (`changes::stack`, `changes::choices`) and `pr_post`.
 
 ## Decided (Bryan, 2026-12-27)
@@ -80,6 +80,8 @@ Each head must contain its parent's. If not, the combined diff also shows what i
 
 ## Submit
 
+Built (`Model::review_drafts`, `submissions`, `posting`).
+
 - One question: `6 comments to 3 pull requests`, each listed under its own.
 - One review each, bottom first, each all or nothing as today. One that fails keeps its comments, says so, and the
   rest still go.
@@ -112,8 +114,7 @@ user's own fetch passes it.
 2. **Fetch stack.** Built.
 3. **Whole stack, read only.** Built (`Model::stack_line`, `layers.rs`, the shell's `stack_owners.rs`). The toggle and `ga`, the numbers in the gutter, out of step. New comments go to the agent
    or a note.
-4. **Comments to their pull request.** Built (`layers::places`, `Model::seen_by`); submitted one pull request at a time.
-   Then submit to several.
+4. **Comments to their pull request.** Built (`layers::places`, `Model::seen_by`); submitted to several at once (`Model::submissions`).
 5. **Threads** of every layer.
 
 Core tests: a line edited in two layers, removed, renamed, re-indented, unchanged beside a change, a range over two

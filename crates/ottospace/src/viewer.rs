@@ -2965,12 +2965,20 @@ impl Workspace {
     /// that they are on their way.
     fn review_tray(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let row = || div().flex().flex_none().items_center().gap_2().text_color(rgb(theme::TEXT));
-        if let Some(going) = &self.model.posting {
-            return Some(row().child(format!("Posting {} to PR #{}…", going.counted(), going.of.number)));
+        if let [going, rest @ ..] = &self.model.posting[..] {
+            let then = rest.iter().map(|next| format!("#{}", next.of.number)).collect::<Vec<_>>().join(", ");
+            let then = if then.is_empty() { then } else { format!(" then {then}") };
+            return Some(row().child(format!("Posting {} to PR #{}…{then}", going.counted(), going.of.number)));
         }
-        let drafts = self.model.review_drafts()?;
-        let said = format!("{} for PR #{}", drafts.count(), drafts.of.number);
-        let submit = tray_button("Submit review…", true, &self.marks, crate::Mark::CommentTray(3))
+        let (said, submit) = match &self.model.review_drafts()[..] {
+            [] => return None,
+            [one] => (format!("{} for PR #{}", one.count(), one.of.number), "Submit review…"),
+            all => {
+                let n: usize = all.iter().map(|one| one.count()).sum();
+                (format!("{n} for {} PRs", all.len()), "Submit reviews…")
+            }
+        };
+        let submit = tray_button(submit, true, &self.marks, crate::Mark::CommentTray(3))
             .on_click(cx.listener(|this, _, window, cx| this.tray_go(Action::ReviewSubmit, this.input, window, cx)));
         let discard = tray_button("Discard", false, &self.marks, crate::Mark::CommentTray(4)).on_click(
             cx.listener(|this, _, window, cx| drop(this.dispatch(Action::ReviewDiscard, this.input, window, cx))),
