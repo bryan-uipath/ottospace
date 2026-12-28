@@ -99,12 +99,11 @@ fn behind(top: &Path, ours: &str, branch: &str) -> bool {
 /// but ssh and https. Its sign-in is the user's as they set it here (`core.sshCommand`, `credential.helper`).
 fn writer(top: &Path, hooks: &[String]) -> Command {
     let mut git = crate::child::git(top);
-    git.args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]);
-    git.args(["-c", "protocol.allow=never", "-c", "protocol.file.allow=always"]);
-    // A test run fetches from a folder alone, never over the network with the user's sign-in.
-    if std::env::var_os("OTTOSPACE_E2E").is_none() && !cfg!(test) {
-        git.args(["-c", "protocol.ssh.allow=always", "-c", "protocol.https.allow=always"]);
-    }
+    git.args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.alternateRefsCommand=true"]);
+    // Over the config's `protocol.<name>.allow`. A test run fetches from a folder alone, never over the network with
+    // the user's sign-in.
+    let test = std::env::var_os("OTTOSPACE_E2E").is_some() || cfg!(test);
+    git.env("GIT_ALLOW_PROTOCOL", if test { "file" } else { "file:ssh:https" });
     // By the environment: a hook's name may hold a `=`.
     git.env("GIT_CONFIG_COUNT", hooks.len().to_string());
     for (n, hook) in hooks.iter().enumerate() {
@@ -213,6 +212,10 @@ mod tests {
         git(&near, &["config", "hook.made=up.event", "reference-transaction"]);
         git(&near, &["config", "hook.made=up.command", &touch]);
         git(&near, &["config", "remote.origin.uploadpack", &format!("{touch}; git-upload-pack")]);
+        git(&near, &["config", "core.alternateRefsCommand", &format!("{touch}; true")]);
+        std::fs::write(near.join(".git/objects/info/alternates"), format!("{}\n", far.join(".git/objects").display()))
+            .unwrap();
+        // The objects are the far side's now: a commit neither has yet, so that it is asked for.
         let _ = std::fs::remove_file(&ran);
 
         fetch(&near, &stack, std::slice::from_ref(&oid)).unwrap();
@@ -230,6 +233,15 @@ mod tests {
         git(&far, &["commit", "-q", "--allow-empty", "-m", "four"]);
         git(&near, &["fetch", "-q"]);
         assert_eq!(check(&near, &stack).1, refs[..1]);
+
+        // Nor a remote helper, whatever the config allows.
+        let url = git(&near, &["config", "remote.origin.url"]);
+        let _ = std::fs::remove_file(&ran);
+        git(&near, &["config", "protocol.ext.allow", "always"]);
+        git(&near, &["config", "remote.origin.url", &format!("ext::sh -c touch% {}", ran.display())]);
+        assert!(fetch(&near, &stack, &[]).is_err());
+        assert!(!ran.exists(), "a remote helper ran");
+        git(&near, &["config", "remote.origin.url", &url]);
 
         // Nothing there: why, in git's words.
         let gone = Stack { prs: vec![("1".repeat(40), "x".into())], root: "main".into() };
