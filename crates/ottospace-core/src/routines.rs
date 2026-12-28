@@ -1900,6 +1900,8 @@ pub(crate) mod tests {
         };
         m.tasks.link(id, link);
         let pane = m.talk_pane(&run).expect("its pane");
+        // A terminal beside it: its done run's workspace stays.
+        m.update(Action::Split { axis: crate::Axis::Right, kind: Kind::Terminal });
         // In another task's space as it ends.
         let other = m.tasks.add("other".into(), 3, State::Captured);
         m.update(Action::TaskTalk { id: other });

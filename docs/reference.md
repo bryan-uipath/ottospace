@@ -355,7 +355,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    "Removes worktree fix-login, unless it has changes", "Keeps worktree fix-login: a terminal is
    in it", or for one it did not make, "Keeps worktree …: the task did not make it". Done (also ⌘↵ in the conversation while the agent idles: mid-turn ⌘↵ sends now) makes the task done and
    stops its agent, mid-turn too; the composer's Stop (or Esc) stops only the turn. The
-   task leaves the rail, its workspace stays on the top row or closes with it. What is next is
+   task leaves the rail, its workspace closes with it, or once you leave it, unless a terminal, a file or an app is in it. What is next is
    live at once; over it, no sound, a neon ✓ draws itself with a little confetti (`done_style`), gone in
    0.9 s. With Reduce Motion the ✓ shows still, no confetti. A toast says
    `Done · <task>` with Undo for six seconds: Undo brings it back as it was, in front; New task

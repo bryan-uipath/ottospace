@@ -10178,6 +10178,7 @@ impl Model {
         // It may have closed a conversation pane the user moved (seed 149): an emptied task's space too.
         let tabs = self.tabs.len();
         self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
+        self.close_spent_task_spaces(&mut effects);
         if self.tabs.len() != tabs {
             self.settle_spaces(origin, &home);
         }

@@ -41,6 +41,11 @@ The owner (2026-11-30): Done on an ephemeral task should clean up its worktree, 
   the workspace and its workbook back, on show if it was, with an empty tab (its panes are gone).
   New task here is offered only while the done task's workspace is on show: a task in another
   workspace (the repository's, ⌥⌘N).
+- Any other workspace made for a task (`Space::from_task`; the owner, 2026-12-27: "done tasks, or
+  empty" should go away) closes by itself once every task in it is done and at rest, it is off
+  show and Done's Undo is over (`close_spent_task_spaces`): one Done left on show, a routine's
+  run, those kept from before. One holding a terminal, a file or a window, or with a workbook bound to it, stays.
+  The task's row in Tasks opens it again.
 - `Task::made`: the worktree the new-task box made for it (`WorktreeAdded` of its `making`).
   Done asks `Effect::RemoveWorktree` while it is listed, unless another live task works there
   (`KEPT_TASK`) or a terminal is in it (`KEPT_TERMINAL`: decided in the core from the terminals'

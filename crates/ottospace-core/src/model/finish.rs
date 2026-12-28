@@ -2356,6 +2356,36 @@ mod tests {
         assert!(!m.done_here());
     }
 
+    /// A done task's workspace that Done left on show closes once left and its Undo over; one
+    /// holding a terminal stays, and its row in Tasks opens a closed one again.
+    #[test]
+    fn a_done_tasks_workspace_closes_once_left_unless_it_holds_a_terminal() {
+        for terminal in [false, true] {
+            let mut m = idle();
+            let of = m.space().clone();
+            let there = |m: &Model| m.spaces().iter().any(|space| space.of == of);
+            assert!(m.spaces().iter().any(|space| space.of == of && space.from_task));
+            if terminal {
+                m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+            }
+            m.update(Action::SpaceOpen { space: Owner::Home });
+            assert!(there(&m), "its task is not done");
+            m.update(Action::SpaceOpen { space: of.clone() });
+            m.update(Action::TaskDone { id: 1 });
+            m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+            let late = m.now + DONE_MS;
+            m.update(Action::SpaceOpen { space: Owner::Home });
+            assert!(there(&m), "its Undo is offered");
+            m.update(Action::SpaceOpen { space: of.clone() });
+            m.update(Action::Tick { now: late }.sent_by(Origin::System));
+            assert!(there(&m), "on show");
+            m.update(Action::SpaceOpen { space: Owner::Home });
+            assert_eq!(there(&m), terminal);
+            m.update(Action::TaskTalk { id: 1 });
+            assert_eq!(m.space(), &of);
+        }
+    }
+
     /// New task here is the user's alone: a client's or a timer's is refused and opens no box.
     #[test]
     fn only_the_user_takes_new_task_here() {
