@@ -2732,15 +2732,34 @@ pub enum Action {
     ChangesOpen {
         row: usize,
     },
-    /// The Changes section's branch group read from `base` (a ref of `Model::changes_choices`; none:
-    /// the default), as the user's pick in its base menu or a click on its stack strip.
+    /// The change of the checkout at `root` read from `base` (a ref of `Model::base_choices`; none:
+    /// the default), everywhere it shows, as the user's pick in its base menu.
     ChangesBase {
+        root: String,
         base: Option<String>,
     },
-    /// The Changes section's branch group shows the task's pull request `number`
-    /// (`Model::changes_prs`; none: the checkout's own), as the user's click on its chip.
+    /// The change of the checkout at `root` is pull request `number`'s (`Model::stack_prs`; none: the
+    /// checkout's own), everywhere it shows, as the user's click on its chip.
     ChangesPr {
+        root: String,
         number: Option<u32>,
+    },
+    /// Fetch stack: what of the stack at `root` is not on this Mac, fetched. Only the user's.
+    StackFetch {
+        root: String,
+    },
+    /// What of the stack at `root` is here (`Model::stack_asks`): how many commits are `missing`, and the refs of
+    /// ours. The shell's alone.
+    StackSeen {
+        root: String,
+        stack: stack_fetch::Stack,
+        missing: usize,
+        refs: Vec<String>,
+    },
+    /// `Effect::StackFetch` ended; `why` it failed. The shell's alone.
+    StackFetched {
+        root: String,
+        why: Option<stack_fetch::Why>,
     },
     /// The shell's quote of viewer `pane`'s `rows` (`Effect::CommentQuote`): each row as drawn and
     /// the file's lines they are, for the comment being written on them. The shell's alone.
@@ -5179,6 +5198,9 @@ impl Action {
             | Action::ChangesOpen { .. }
             | Action::ChangesBase { .. }
             | Action::ChangesPr { .. }
+            | Action::StackFetch { .. }
+            | Action::StackSeen { .. }
+            | Action::StackFetched { .. }
             | Action::DiffCommentQuote { .. }
             | Action::DiffCommentsAnchored { .. }
             | Action::SetPrThreads { .. }
@@ -5488,6 +5510,9 @@ impl Action {
             | Action::TodoFold { .. }
             | Action::ChangesBase { .. }
             | Action::ChangesPr { .. }
+            | Action::StackFetch { .. }
+            | Action::StackSeen { .. }
+            | Action::StackFetched { .. }
             | Action::ProjectOpen { .. }
             | Action::IdeaOpen { .. } | Action::ProjectLink { .. }
             | Action::ProjectAdd { .. }
@@ -6460,6 +6485,13 @@ pub enum Effect {
     CommentsAnchor {
         pane: PaneId,
     },
+    /// Fetch `stack` in the checkout at `root` into refs of ours, and drop ours of commits not in `keep` (none: drop none):
+    /// `Action::StackFetched`.
+    StackFetch {
+        root: String,
+        stack: stack_fetch::Stack,
+        keep: Option<Vec<String>>,
+    },
     /// Post `submission` to GitHub as one review under the user's account: `Action::ReviewPosted`.
     /// `left`: ours GitHub may hold from before, settled first.
     ReviewPost {
@@ -7236,6 +7268,8 @@ pub mod shelve;
 pub mod side_rail;
 mod space_history;
 pub mod spaces;
+pub mod stack;
+pub mod stack_fetch;
 pub mod stacks;
 pub mod start_picks;
 mod tab_name;
@@ -8092,6 +8126,14 @@ pub struct Model {
     /// The Changes section's local files and ticks. Not in the state: paths are the user's (`changes_bar`).
     #[serde(skip)]
     pub changes_bar: crate::changes::Changes,
+    /// What the user picked to see of each checkout's change, by its path. Not in the state, as its paths.
+    #[serde(skip)]
+    pub(crate) picks: std::collections::BTreeMap<String, crate::changes::Pick>,
+    /// What of each checkout's stack is on this Mac, and the checkouts it is being fetched for. Not in the state, as its paths.
+    #[serde(skip)]
+    pub(crate) stacks_held: std::collections::BTreeMap<String, stack_fetch::Held>,
+    #[serde(skip)]
+    pub(crate) stacks_fetching: std::collections::BTreeSet<String>,
     /// The changed files the user ticked, in review lists and the Changes section.
     #[serde(skip)]
     pub done: std::collections::BTreeSet<crate::changes::Done>,
@@ -8561,6 +8603,9 @@ impl Default for Model {
             skills: crate::skills::Skills::default(),
             history: crate::history::History::default(),
             changes_bar: crate::changes::Changes::default(),
+            picks: Default::default(),
+            stacks_held: Default::default(),
+            stacks_fetching: Default::default(),
             done: Default::default(),
             evidence: crate::evidence::Evidence::default(),
             recordings: Default::default(),
@@ -9452,6 +9497,10 @@ impl Model {
                 Some(pr_post::SHELLS_ALONE)
             }
             Action::ReviewSubmit | Action::ReviewDiscard if origin != Origin::User => Some(pr_post::USERS_ALONE),
+            Action::StackFetch { .. } if origin != Origin::User => Some(stack_fetch::USERS_ALONE),
+            Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
+                Some(stack_fetch::SHELLS_ALONE)
+            }
             Action::DiffCommentNow
             | Action::DiffCommentsSend
             | Action::DiffCommentsDiscard
@@ -10182,6 +10231,9 @@ impl Model {
         // It may have closed a conversation pane the user moved (seed 149): an emptied task's space too.
         let tabs = self.tabs.len();
         self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
+        if ticked {
+            self.close_spent_spaces(&mut effects);
+        }
         if self.tabs.len() != tabs {
             self.settle_spaces(origin, &home);
         }
@@ -10213,6 +10265,7 @@ impl Model {
         self.settle_pr_replies();
         self.settle_diff_comments(&mut effects);
         self.settle_tours(&mut effects);
+        self.settle_landing(origin == Origin::User, &mut effects);
         self.settle_threads();
         self.settle_reorder();
         self.settle_bug(&mut effects);
@@ -10234,7 +10287,7 @@ impl Model {
         self.settle_folds(&mut effects);
         self.settle_rail(&mut effects);
         self.settle_explorers(&mut effects);
-        self.settle_reviews();
+        self.settle_reviews(&mut effects);
         // After the lists: one closed this step ended its tour.
         self.settle_city_stop(&mut effects);
         self.settle_briefs();
@@ -12915,8 +12968,11 @@ impl Model {
             Action::ReviewTour { pane } => self.review_tour(pane, effects),
             Action::ChangesDone { row } => self.changes_turn_done(row),
             Action::ChangesOpen { row } => self.changes_open(row, effects),
-            Action::ChangesBase { base } => self.changes_base(base),
-            Action::ChangesPr { number } => self.changes_pick_pr(number),
+            Action::ChangesBase { root, base } => self.pick_base(&root, base),
+            Action::ChangesPr { root, number } => self.pick_pr(&root, number),
+            Action::StackFetch { root } => self.fetch_stack(root, effects),
+            Action::StackSeen { root, stack, missing, refs } => self.stack_seen(root, stack, missing, refs),
+            Action::StackFetched { root, why } => self.stack_fetched(&root, why, effects),
             Action::DiffCommentQuote { pane, rows, quote, lines, on } => {
                 self.comment_quote(pane, rows, quote, lines, on)
             }
@@ -15488,7 +15544,7 @@ impl Model {
         projects.sort_by_key(|(count, name)| (std::cmp::Reverse(*count), name.to_lowercase()));
         // Then the notes' own with no task yet, in the section's order: not for a line a client wrote,
         // which would find their names by typing.
-        let notes = !(self.compose.is_some() && (self.compose_theirs || self.compose_picked.theirs));
+        let notes = self.names_notes();
         // An idea or a resource is no project.
         let headings = self.project_headings().into_iter().filter(|(group, _)| notes && group.holds_tasks());
         for project in headings.flat_map(|(_, rows)| rows) {
@@ -15503,6 +15559,17 @@ impl Model {
         };
         let of = |(count, name): (usize, &str)| Candidate { name: name.into(), kind: "project", detail: detail(count) };
         projects.into_iter().map(of).collect()
+    }
+
+    /// `project_names` may list the notes' own: not for a line a client wrote.
+    fn names_notes(&self) -> bool {
+        !(self.compose.is_some() && (self.compose_theirs || self.compose_picked.theirs))
+    }
+
+    /// `project_names` has a row, without listing them: the box asks several times a frame.
+    pub(crate) fn any_project(&self) -> bool {
+        let noted = !self.projects.listed.is_empty() || !self.projects.areas.is_empty();
+        self.tasks.list.iter().any(|task| task.project.is_some()) || noted && self.names_notes()
     }
 
     /// The names a tag other than a path may take, the likelier first. Only names that read back
@@ -16391,6 +16458,7 @@ impl Model {
             || self.page_use_ends().is_some_and(|at| at <= now)
             || self.call_ends().is_some_and(|at| at <= now)
             || self.ideas_due().is_some_and(|at| at <= now)
+            || !self.spent_spaces().is_empty()
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -16419,8 +16487,9 @@ impl Model {
         let recorded = self.record_ends();
         let local = self.local_ends();
         let page_use = self.page_use_ends();
-        // A name wanted: due now.
-        let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
+        // A name wanted, a done task's space to close: due now.
+        let wanted = self.names_wanted().next().is_some() || self.needs_wanted().next().is_some();
+        let names = (wanted || !self.spent_spaces().is_empty()).then_some(0);
         let snoozed = self.finish.snoozed.iter().filter_map(|snooze| snooze.until).min();
         [
             self.tasks.next_due(),
@@ -18675,11 +18744,13 @@ impl Model {
         self.tasks.all().filter(|t| !t.dismissed).filter_map(|t| self.task_checkout(t)).collect()
     }
 
-    /// Whether a review list on show is of a checkout of `repo`: it opens with its pull request's words.
+    /// Whether a review list on show, or the second display's files, is of a checkout of `repo`: it opens with
+    /// its pull request's words, and shows its stack.
     pub fn reviews_repo(&self, repo: &Repo) -> bool {
         let of = |root: &str| repo.checkouts().iter().any(|c| c.path == root);
         let mut shown = self.shown_panes().into_iter().filter_map(|id| self.pane(id));
-        shown.any(|pane| matches!(&pane.kind, Kind::Review { root } if of(root)))
+        let rail = self.rail_page().and_then(|_| self.empty_folder(city::At::Rail));
+        rail.is_some_and(of) || shown.any(|pane| matches!(&pane.kind, Kind::Review { root } if of(root)))
     }
 
     /// The open pull request of the branch checked out at `path`, by `prs::pick`.
@@ -19754,6 +19825,9 @@ mod tests {
         Action::ChangesOpen { .. },
         Action::ChangesBase { .. },
         Action::ChangesPr { .. },
+        Action::StackFetch { .. },
+        Action::StackSeen { .. },
+        Action::StackFetched { .. },
         Action::DiffCommentQuote { .. },
         Action::DiffCommentsAnchored { .. },
         Action::SetPrThreads { .. },
@@ -20543,8 +20617,11 @@ mod tests {
             Action::ReviewTour { pane: 1 },
             Action::ChangesDone { row: 0 },
             Action::ChangesOpen { row: 0 },
-            Action::ChangesBase { base: None },
-            Action::ChangesPr { number: None },
+            Action::ChangesBase { root: text(), base: None },
+            Action::ChangesPr { root: text(), number: None },
+            Action::StackFetch { root: text() },
+            Action::StackSeen { root: text(), stack: Default::default(), missing: 0, refs: Vec::new() },
+            Action::StackFetched { root: text(), why: None },
             Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]), on: None },
             Action::DiffCommentsAnchored { pane: 1, moved: Vec::new() },
             Action::SetPrThreads {
@@ -22264,6 +22341,10 @@ mod tests {
                         Some(pr_post::SHELLS_ALONE)
                     }
                     Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
+                    Action::StackFetch { .. } => Some(stack_fetch::USERS_ALONE),
+                    Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
+                        Some(stack_fetch::SHELLS_ALONE)
+                    }
                     Action::DiffCommentsSend
                     | Action::DiffCommentNow
                     | Action::DiffCommentsDiscard
@@ -33810,6 +33891,10 @@ mod tests {
                         Some(pr_post::SHELLS_ALONE)
                     }
                     Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
+                    Action::StackFetch { .. } => Some(stack_fetch::USERS_ALONE),
+                    Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
+                        Some(stack_fetch::SHELLS_ALONE)
+                    }
                     Action::DiffCommentsSend
                     | Action::DiffCommentNow
                     | Action::DiffCommentsDiscard

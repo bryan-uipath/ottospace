@@ -1934,6 +1934,26 @@ mod tests {
         assert!(slot.contains("*the plan*") && !slot.contains("alice"), "{slot}");
     }
 
+    /// A done task's workspace closes by itself, not one whose app pane waits for its window.
+    #[test]
+    fn a_done_tasks_workspace_restored_waits_for_its_app() {
+        for app in [false, true] {
+            let mut m = Model::default();
+            task(&mut m, "fix zoom");
+            m.update(Action::TaskTalk { id: 1 });
+            if app {
+                let (bundle, name) = (Some("com.slack".into()), "Slack".into());
+                split(&mut m, Right, Kind::App { window: 9, title: "Slack".into(), bundle, name });
+            }
+            m.tasks.set_state(1, State::Done);
+            m.update(Action::SpaceOpen { space: Owner::Home });
+            let (r, _) = restored(&m, m.layout_file(&[], &[], 0), &[], false);
+            let of = Owner::Task { id: 1 };
+            assert!(r.spaces().iter().any(|space| space.of == of));
+            assert_eq!(r.spent_spaces(), if app { vec![] } else { vec![of] });
+        }
+    }
+
     #[test]
     fn a_terminal_shows_its_history_and_one_in_a_directory_gone_starts_at_home() {
         let m = workspace();

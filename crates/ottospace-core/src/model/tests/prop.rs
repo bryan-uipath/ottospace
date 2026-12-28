@@ -507,6 +507,10 @@ impl Gen<'_> {
             5 if self.rng.one_in(3) => MenuOf::Front(self.pane(), crate::front::Field::Model),
             5 if self.rng.coin() => MenuOf::Title(self.pane()),
             5 if self.rng.coin() => MenuOf::Crumb(self.file_pane(), self.rng.below(4) as u16),
+            5 if self.rng.coin() => {
+                let at = crate::model::city::At::Pane(self.pane());
+                if self.rng.coin() { MenuOf::ReviewBase(at) } else { MenuOf::ReviewStack(at, 0, self.rng.below(4)) }
+            }
             5 => MenuOf::Pane(self.pane()),
             3 => {
                 let names: Vec<String> = self.m.routines.listed.iter().map(|r| r.name.clone()).collect();
@@ -3134,9 +3138,22 @@ const MAKERS: &[Make] = &[
         Action::Thread { pane: g.file_pane(), thread: 1 + g.rng.below(4) as u32, act }
     },
     |g| Action::ChangesBase {
+        root: g.name(DIRS),
         base: [None, Some("main"), Some("HEAD~1"), Some("feature")][g.rng.below(4) as usize].map(String::from),
     },
-    |g| Action::ChangesPr { number: [None, Some(1), Some(7)][g.rng.below(3) as usize] },
+    |g| Action::ChangesPr { root: g.name(DIRS), number: [None, Some(1), Some(7)][g.rng.below(3) as usize] },
+    |g| Action::StackFetch { root: g.name(DIRS) },
+    |g| {
+        use crate::review::ours_pr;
+        // One asked for, with our refs or none; or one of a checkout not asked.
+        let asks = g.m.stack_asks(true);
+        let (root, stack) = asks.into_iter().next().unwrap_or_else(|| (g.name(DIRS), Default::default()));
+        let ours =
+            stack.prs.iter().map(|(oid, branch)| ours_pr(oid, branch)).chain([ours_pr(&"9".repeat(40), &stack.root)]);
+        let refs = if g.rng.coin() { ours.collect() } else { Vec::new() };
+        Action::StackSeen { root, stack, missing: g.rng.below(3) as usize, refs }
+    },
+    |g| Action::StackFetched { root: g.name(DIRS), why: g.rng.coin().then_some(crate::model::stack_fetch::Why::Slow) },
     |g| {
         use crate::changes::{Area, Local};
         use crate::review::Status;
@@ -5231,6 +5248,7 @@ fn check_members(m: &Model) -> Result<(), String> {
 
 fn check(m: &Model) -> Result<(), String> {
     check_members(m)?;
+    ensure!(m.any_project() == !m.project_names().is_empty(), "the box offers projects and lists none, or the reverse");
     // Under the code view no key goes to a pane.
     if m.code_here() {
         let talks = m.talk.as_ref().is_some_and(|t| t.keys && m.talk_pane(&t.task).is_some());
@@ -6412,6 +6430,13 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
                 m.sidebar() == Some(Section::Changes) && m.changes_root().is_some()
             }
+            MenuOf::ReviewBase(crate::model::city::At::Rail)
+            | MenuOf::ReviewStack(crate::model::city::At::Rail, ..) => m.rail_page().is_some(),
+            MenuOf::ReviewBase(crate::model::city::At::Pane(id))
+            | MenuOf::ReviewStack(crate::model::city::At::Pane(id), ..) => {
+                m.shown_panes().contains(id) && m.review(*id).is_some()
+            }
+            MenuOf::ReviewBase(_) | MenuOf::ReviewStack(..) => false,
             MenuOf::Awake => true,
             MenuOf::CityLayers(at) => m.empty_places().contains(at),
             MenuOf::DesktopApps | MenuOf::Notices => !items.is_empty(),
@@ -6447,14 +6472,14 @@ fn check(m: &Model) -> Result<(), String> {
         let on = menu.selected.is_none_or(|at| at < items.len());
         ensure!(on, "a menu on item {:?} of {}", menu.selected, items.len());
     }
-    // The Changes section's picked base is one of its choices, never the default's, while its
-    // checkout's pull requests are read (a failed read keeps it).
-    if let Some(pick) = &m.changes_bar.pick {
-        let root = m.changes_root();
-        let unread =
-            !m.prs.iter().any(|(_, prs, b)| !prs.is_empty() && b.iter().any(|b| Some(b.path.as_str()) == root));
-        let there = unread || m.changes_choices().iter().any(|c| c.base.as_ref() == Some(&pick.base));
-        ensure!(there, "a picked base {:?} that is no choice", pick.base);
+    // A picked pull request or base is one there is to pick, while its repository's pull requests are read (a
+    // failed read keeps it), on the branch it was picked on.
+    for (root, pick) in &m.picks {
+        let read = m.prs.iter().any(|(_, _, b)| b.iter().any(|b| b.path == *root));
+        let base = pick.base.is_none() || m.base_choices(root).iter().any(|c| c.base == pick.base);
+        let pr = pick.pr.is_none() || m.shown_pr(root).map(|pr| pr.number) == pick.pr;
+        ensure!(!read || (base && pr), "a pick {pick:?} that is no choice at {root}");
+        ensure!(m.repo_listed(root), "a pick at {root}, which Repos does not list");
     }
     // Workbooks: each is one file, named by its id, that reads back as it was written.
     let books = &m.workbooks.list;
@@ -6547,8 +6572,9 @@ fn check(m: &Model) -> Result<(), String> {
 fn check_reviews(m: &Model) -> Result<(), String> {
     for (root, change) in &m.changes {
         ensure!(m.repo_listed(root), "the change of {root:?}, not listed");
-        // Asked only from bases git takes as names.
-        ensure!(change.asked.iter().all(|base| crate::review::ref_name(base)), "{root:?} asked {:?}", change.asked);
+        // Asked only from bases git takes as names, or the last commit.
+        let named = |base: &String| crate::review::base_ref(base) || base == crate::review::LAST_COMMIT;
+        ensure!(change.asked.iter().all(named), "{root:?} asked {:?}", change.asked);
         if let crate::review::Listing::Read { files, base, .. } = &change.listing {
             ensure!(change.asked.contains(base), "{root:?} read from {base:?}, asked {:?}", change.asked);
             ensure!(files.len() <= crate::review::MAX_FILES, "{root:?} holds {} files", files.len());
@@ -9493,6 +9519,10 @@ impl Run {
                     user && matches!(action, Action::QuitConfirm) && m.posting.as_ref() == Some(submission),
                     "{origin:?}'s {action:?} posted a review"
                 ),
+                Effect::StackFetch { .. } => ensure!(
+                    user && matches!(action, Action::StackFetch { .. }),
+                    "{origin:?}'s {action:?} fetched a stack"
+                ),
                 Effect::ThreadResolve { .. } => ensure!(
                     user && matches!(action, Action::Thread { .. } | Action::ViewerKey { .. }),
                     "{origin:?}'s {action:?} resolved a thread"
@@ -10424,7 +10454,10 @@ impl Run {
                             &action,
                             Action::DesignSaid { news: super::super::design::DesignNews::Shut { .. }, .. }
                         );
-                    ensure!((user || answered || shut) && !text.is_empty(), "{origin:?} is told {text:?}")
+                    // Or why the user's save failed (seed 805).
+                    let failed = origin != Origin::Socket
+                        && matches!(&action, Action::ViewerSaved { saved: crate::caret::Saved::Failed { .. }, .. });
+                    ensure!((user || answered || shut || failed) && !text.is_empty(), "{origin:?} is told {text:?}")
                 }
                 // Only a window that did not come in time, by a tick.
                 // Or why the ask itself failed, as the shell said it.
@@ -10435,8 +10468,11 @@ impl Run {
                     // The shell found the transcript's mic stopped, while it heard the mic.
                     let mic_lost = origin == Origin::System
                         && matches!(&action, Action::ListenMicLost { id, .. } if mic_before.as_ref() == Some(id));
+                    // The user's Fetch stack failed.
+                    let fetched =
+                        origin != Origin::Socket && matches!(&action, Action::StackFetched { why: Some(_), .. });
                     ensure!(
-                        mic_lost || ((tick || failed) && waited.is_some() && m.new_window.is_none()),
+                        mic_lost || fetched || ((tick || failed) && waited.is_some() && m.new_window.is_none()),
                         "{action:?} said {text:?}"
                     )
                 }
@@ -11522,6 +11558,7 @@ fn code(sent: &Envelope) -> String {
         "Vitals",
         "Job",
         "Rect",
+        "Stack",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("change", "crate::todo::Change"),
@@ -12358,6 +12395,66 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// An idea made a project moved its pane to another file: its mark still stood for the pane.
+#[test]
+fn an_idea_made_a_project_leaves_no_mark_on_its_pane() {
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::Open {
+            kind: Kind::App {
+                window: 7,
+                title: "general".into(),
+                bundle: Some("com.slack".into()),
+                name: "Slack".into(),
+            },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .sent_by(Origin::User),
+        Action::MarkAdd {
+            of: MarkOf::Tab(None),
+            name: None,
+            key: Some('c'),
+            uid: "u3".into(),
+            cwds: vec![(1, "/code/app".into())],
+        }
+        .sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::CloseTab { index: None }.sent_by(Origin::User),
+        Action::MarkGo { mark: MarkRef::Key('c'), axis: Axis::Right }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::IdeaOpen { path: "/raw/ideas/1.md".into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None }
+            .sent_by(Origin::User),
+        Action::MarkToggle {
+            of: MarkOf::Pane(Some(6)),
+            uid: ">/src/export,İ/".into(),
+            cwds: vec![(3, "relative".into()), (6, "relative".into())],
+        }
+        .sent_by(Origin::System),
+        Action::IdeaMoved {
+            from: "/raw/ideas/1.md".into(),
+            to: "/projects/0/README.md".into(),
+            project: Some(Project {
+                path: "/projects/0".into(),
+                title: "#x  \t#123".into(),
+                note: Some("/projects/0/README.md".into()),
+                modified: 200000000,
+                front: Front {
+                    icon: None,
+                    priority: None,
+                    due: None,
+                    links: vec![NoteLink { text: "~/a".into(), place: To::File("/projects/4/a.md".into()) }],
+                    unread: vec![],
+                },
+            }),
+            text: "\u{200b}a".into(),
+            stamp: Some([2, 0, 1]),
+        }
+        .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
 
 /// Right Option opened the mic for a conversation whose draft was in the editor, and closed it at once.
 #[test]

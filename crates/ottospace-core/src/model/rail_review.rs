@@ -283,6 +283,10 @@ impl Model {
     /// What the shell is to read for that diff: another once the change moved, and it is read again.
     pub fn rail_reads(&self) -> Option<Reads> {
         let open = self.rail_open()?;
+        // Another pull request picked: this one's stays on show until that is read.
+        if self.change_pick(&open.root).is_some_and(|pick| pick.fresh) {
+            return None;
+        }
         let seen = self.rail_seen(&open.path);
         let pinned = open.pinned.as_ref() == Some(&seen);
         let now = self.city_diff_base(At::Rail, &open.path).filter(|_| !pinned);
@@ -415,6 +419,19 @@ impl Model {
         if self.side_rail.reading.city || !self.code_open() || self.rail_open().is_some() {
             return;
         }
+        self.rail_file_first();
+    }
+
+    /// Another pull request's change came: the open file not in it, its first not read is open instead.
+    pub(super) fn rail_follow(&mut self, root: &str) {
+        let path = self.rail_open().filter(|open| open.root == root).map(|open| open.path.clone());
+        let Some((path, (_, files))) = path.zip(self.rail_change()) else { return };
+        if !files.iter().any(|file| file.path == path) {
+            self.rail_file_first();
+        }
+    }
+
+    fn rail_file_first(&mut self) {
         let Some((root, files)) = self.rail_change() else { return };
         let order = self.rail_order(files);
         let unread = |at: &&usize| !self.done.contains(&Self::rail_tick(root, &files[**at]));
@@ -448,16 +465,32 @@ impl Model {
     /// `go` to the half of a move `to` in file `file` of the checkout (`from`: its own rename, never this one's):
     /// that file's diff, between the same commits.
     pub(super) fn rail_moved(&mut self, file: &str, from: Option<String>, to: (u32, bool)) {
+        if self.rail_turn(file, from)
+            && let Some(view) = self.viewers.get_mut(&RAIL)
+        {
+            view.start_move = Some(to);
+        }
+    }
+
+    /// File `path` is of the change listed there.
+    pub(super) fn rail_lists(&self, path: &str) -> bool {
+        self.rail_change().is_some_and(|(root, files)| files.iter().any(|file| path == joined(root, &file.path)))
+    }
+
+    /// The diff of file `file` of the checkout there, between the same commits as the open one's.
+    pub(super) fn rail_turn(&mut self, file: &str, from: Option<String>) -> bool {
         let Some((root, pinned)) = self.rail_open().map(|open| (open.root.clone(), open.pinned.is_some())) else {
-            return;
+            return false;
         };
         let rel = file.strip_prefix(root.trim_end_matches('/'));
         let rel = rel.and_then(|rel| rel.strip_prefix('/')).map(String::from);
-        let Some((path, base)) = rel.zip(self.viewer(RAIL).and_then(|view| view.base.clone())) else { return };
-        let mut view = Viewer::diff(&path, None, Some(Base { from, ..base }));
-        view.start_move = Some(to);
+        let Some((path, base)) = rel.zip(self.viewer(RAIL).and_then(|view| view.base.clone())) else { return false };
+        let listed = self.rail_change().and_then(|(_, files)| files.iter().find(|file| file.path == path));
+        let from = from.or_else(|| listed.and_then(|file| file.from.clone()));
+        let view = Viewer::diff(&path, None, Some(Base { from, ..base }));
         let pinned = pinned.then(|| self.rail_seen(&path));
         self.rail_set(Open { root, path, pinned, seen: None, outlined: false, anew: false }, view);
+        true
     }
 
     pub(super) fn rail_step(&mut self, step: Step, effects: &mut Vec<Effect>) {
@@ -1078,6 +1111,40 @@ mod tests {
         let one = crate::model::displays::Display { uid: "b".into(), frame, scale: 2., visible: None };
         m.update(Action::SetDisplays { displays: vec![one], main: Some("b".into()) }.sent_by(Origin::System));
         assert!(m.mark_input.is_none() && m.keyboard_viewer() != Some(RAIL));
+    }
+
+    /// `]n` there goes on to the user's comment on another file of the change, in the same display.
+    #[test]
+    fn comments_there_are_gone_through_across_files() {
+        let mut m = reading();
+        open(&mut m, "crates/app/src/a.rs");
+        let of = m.rail_reads().unwrap();
+        read(&mut m, of.clone(), diff(90));
+        let text = vec!["fn a() {"; 90].join("\n").into();
+        let text = Action::ViewerText { pane: RAIL, path: of.path.clone(), file: of.path, text, stamp: None };
+        m.update(text.sent_by(Origin::System));
+        m.update(Action::SideRail(Act::Review(Step::Keys { on: true })).sent_by(Origin::System));
+        let key = |m: &mut Model, key: &str| m.update(Action::ViewerKey { key: key.into() }.sent_by(Origin::User));
+        key(&mut m, "c");
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("one".into()) }.sent_by(Origin::User));
+        m.update(Action::MarkSubmit.sent_by(Origin::User));
+        let mut next = m.diff_comments[0].clone();
+        (next.id, next.path, next.shown) = (5, format!("{APP}/z.md"), "z.md".into());
+        // On a file the change has not: not opened there.
+        let mut gone = next.clone();
+        (gone.id, gone.path, gone.shown) = (6, format!("{APP}/crates/x.rs"), "crates/x.rs".into());
+        m.diff_comments.extend([next, gone]);
+        let panes = (m.panes.clone(), m.focused);
+        key(&mut m, "]");
+        key(&mut m, "n");
+        assert_eq!(m.rail_diff().map(|(path, _)| path), Some("z.md"));
+        let of = m.rail_reads().unwrap();
+        read(&mut m, of, diff(90));
+        assert_eq!(m.focused_thread(RAIL).map(|c| c.id), Some(5));
+        assert!(m.rail_keys() && (&m.panes, m.focused) == (&panes.0, panes.1));
+        key(&mut m, "[");
+        key(&mut m, "n");
+        assert_eq!(m.rail_diff().map(|(path, _)| path), Some("crates/app/src/a.rs"));
     }
 
     /// Another checkout picked there: a comment on its diff is its own workspace's, whatever is on show.

@@ -354,7 +354,7 @@ impl Model {
 
     /// The box offers a project dropdown once some task has a project, or this one does.
     pub fn compose_offers_project(&self) -> bool {
-        !self.project_names().is_empty() || self.compose_draft().is_some_and(|draft| draft.project.is_some())
+        self.any_project() || self.compose_draft().is_some_and(|draft| draft.project.is_some())
     }
 
     /// The tab of where's list, while a worktree can be made: what the box's choice is. None: no tabs.

@@ -212,7 +212,7 @@ fn read(gh: &Path, job: &Job) -> Result<(Vec<Pr>, Vec<Branch>), &'static str> {
         "--state",
         "open",
         "--limit",
-        "100",
+        &prs::MOST_OPEN.to_string(),
         "--json",
         "number,title,isDraft,headRefName,headRefOid,headRepository,headRepositoryOwner,isCrossRepository,\
          baseRefName,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,url",

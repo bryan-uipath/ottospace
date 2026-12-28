@@ -90,15 +90,15 @@ impl Model {
         let view = self.viewers.get(&pane).filter(|view| view.diff && self.features.on(Feature::PrThreads))?;
         let base = view.base.as_ref()?;
         let to_base = |pr: &&crate::prs::Pr| {
-            let from = pr.base_ref_name.as_deref().map(crate::changes::pick_bases);
-            from.is_some_and(|from| from.contains(&base.base))
+            pr.base_ref_name.as_deref().is_some_and(|of| crate::changes::reads_from(&base.base, of))
         };
         let pr = match &base.head {
             Some(head) => {
                 let on = |pr: &&crate::prs::Pr| pr.head_ref_oid.as_ref() == Some(head) && to_base(pr);
                 let all: Vec<_> = self.checkout_open_prs(&base.root)?.iter().filter(on).collect();
-                // Two of one commit: the one picked in Changes.
-                let picked = all.iter().find(|pr| Some(pr.number) == self.changes_bar.pr);
+                // Two of one commit: the one picked.
+                let picked =
+                    all.iter().find(|pr| Some(pr.number) == self.change_pick(&base.root).and_then(|pick| pick.pr));
                 *picked.or(all.first())?
             }
             None => {
@@ -109,10 +109,10 @@ impl Model {
         Of::new(&base.root, pr)
     }
 
-    /// The open pull request of the checkout at `root`, whose description its review list opens with:
+    /// The open pull request that shows at `root`, whose description its review list opens with:
     /// also with commits of the user's not pushed yet.
     pub(super) fn review_pr(&self, root: &str) -> Option<Of> {
-        let pr = self.checkout_pr(root).filter(|_| self.features.on(Feature::PrThreads))?;
+        let pr = self.shown_pr(root).filter(|_| self.features.on(Feature::PrThreads))?;
         Of::new(root, pr)
     }
 
