@@ -47,19 +47,16 @@ pub struct View {
     pub slip: Option<AskSlip>,
 }
 
-/// Ask's card as a slip (`Model::ask_slip`): one ask, its lines filling as it goes; a one-line pill
-/// while it waits.
+/// Ask's card as a slip (`Model::ask_slip`): one ask, its lines filling as it goes.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct AskSlip {
     /// The ask its proposal answers: Send and Drop name it (`Action::AskBarAnswer`).
     pub id: u64,
-    /// `listening`, `asking` (the pill), `held`, `sent` (filing), `answer`, `done`, `failed`.
+    /// `listening`, `asking`, `held`, `sent` (on its way), `answer`, `done`, `failed`.
     pub step: &'static str,
-    /// `Dispatcher → claude`.
-    pub what: String,
-    /// The head's word: `Listening`, `Needs you`, `Done here`.
+    /// The head's words, the step's: `Listening`, `Start this task?`, `Started Fix the login`, `Not done`.
     pub status: String,
-    /// `3 s` waiting; `1.8 s`, how long the dispatcher took.
+    /// `3 s` waiting.
     pub time: String,
     /// The words heard; while it listens, the settled ones, then its guess (`guess`).
     pub heard: String,
@@ -69,15 +66,25 @@ pub struct AskSlip {
     pub lines: Vec<crate::board::Line>,
     /// Its words wait for Send.
     pub held: bool,
-    /// The pill's line: `Asking the dispatcher…`, or one said meanwhile.
+    /// Its line while it waits: `Asking the dispatcher…`, or one said meanwhile.
     pub line: Option<String>,
     /// How long it still shows; none: until the user closes it.
     pub life: Option<crate::model::ask_bar::Life>,
+    /// While it listens: the answer the words reply to.
+    pub replies: Option<String>,
+    /// The tasks its question may mean, each a button (`ask_bar::Offer::Pick`).
+    pub choices: Vec<(crate::tasks::TaskId, String)>,
+    /// What else its answer offers: `reply` (⌘⌘), `task` (Make it a task), `open`.
+    pub offers: Vec<&'static str>,
+    /// What Send does, as its button says it: `Start task`, `Send message`.
+    pub verb: &'static str,
+    /// What it made, for its one reward: `go` (a task started), `idea`.
+    pub cheer: Option<&'static str>,
 }
 
 /// What a click on Ask's slip does: Send or Drop its held words; a line opened to read (the card
 /// waits); × closes it, a wait cancelled (`AskBarClose`); Later finishes a wait in the background
-/// (`AskBarLater`).
+/// (`AskBarLater`); Reply listens for one (`SayToggle`); an offer is the core's (`AskBarOffer`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SlipAct {
     Send,
@@ -85,11 +92,14 @@ pub enum SlipAct {
     Read,
     Close,
     Later,
+    Reply,
+    Offer(crate::model::ask_bar::Offer),
 }
 
 /// What control `act` of the slip does while drawn; none: it is not. `ask`: a click's id, which
 /// must be the one drawn (none: a rect's).
 fn slip_act(view: &View, ask: Option<u64>, act: &str) -> Option<SlipAct> {
+    use crate::model::ask_bar::Offer;
     let slip = view.slip.as_ref().filter(|slip| ask.is_none_or(|ask| slip.id == ask))?;
     match act {
         "send" if slip.held => Some(SlipAct::Send),
@@ -97,7 +107,13 @@ fn slip_act(view: &View, ask: Option<u64>, act: &str) -> Option<SlipAct> {
         "read" if !slip.lines.is_empty() => Some(SlipAct::Read),
         "close" => Some(SlipAct::Close),
         "later" if slip.step == "asking" => Some(SlipAct::Later),
-        _ => None,
+        "reply" if slip.offers.contains(&"reply") => Some(SlipAct::Reply),
+        "task" if slip.offers.contains(&"task") => Some(SlipAct::Offer(Offer::Task)),
+        "open" if slip.offers.contains(&"open") => Some(SlipAct::Offer(Offer::Open)),
+        _ => {
+            let task = act.strip_prefix("pick-")?.parse().ok()?;
+            slip.choices.iter().any(|(id, _)| *id == task).then_some(SlipAct::Offer(Offer::Pick(task)))
+        }
     }
 }
 
@@ -106,7 +122,13 @@ fn slip_act(view: &View, ask: Option<u64>, act: &str) -> Option<SlipAct> {
 fn slip_part(slip: &AskSlip, part: &str) -> bool {
     match part.strip_prefix("line:") {
         Some(n) => n.parse::<usize>().is_ok_and(|n| n < slip.lines.len()),
-        None => (part == "heard" && slip.step == "listening") || (part == "life" && slip.life.is_some()),
+        None => match part {
+            "heard" => slip.step == "listening",
+            "life" => slip.life.is_some(),
+            "seal" => matches!(slip.step, "done" | "failed"),
+            "replies" => slip.replies.is_some(),
+            _ => false,
+        },
     }
 }
 
@@ -3844,7 +3866,6 @@ mod tests {
         let slip = |held: bool| AskSlip {
             id: 4,
             step: if held { "held" } else { "done" },
-            what: "Dispatcher".into(),
             status: String::new(),
             time: String::new(),
             heard: "hurry".into(),
@@ -3854,6 +3875,11 @@ mod tests {
             held,
             line: None,
             life: None,
+            replies: None,
+            choices: vec![],
+            offers: vec![],
+            verb: "",
+            cheer: None,
         };
         let asked = |view: &View, id: u64, act: &str| {
             ask(&json!({"t": "slip", "key": "ask", "id": id, "do": act}).to_string(), view, "ask")

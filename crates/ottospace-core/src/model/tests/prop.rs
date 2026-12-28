@@ -3676,6 +3676,15 @@ const MAKERS: &[Make] = &[
     |_| Action::LayoutUndo,
     |_| Action::AskBarOpen,
     |_| Action::AskBarClose,
+    |g| {
+        use super::super::ask_bar::Offer;
+        let ask = g.m.ask_bar.as_ref().map_or(0, |bar| bar.id);
+        Action::AskBarOffer { ask, offer: g.rng.pick(&[Offer::Open, Offer::Task, Offer::Pick(1)]) }
+    },
+    |g| Action::AskIdeaFiled {
+        ask: g.m.ask_bar.as_ref().map_or(0, |bar| bar.id),
+        filed: if g.rng.coin() { Ok("/raw/ideas/a.md".into()) } else { Err("no room".into()) },
+    },
     |_| Action::AskBarLater,
     |g| Action::AskBarHover { over: g.rng.coin() },
     |g| Action::AskBarSubmit {
@@ -4517,6 +4526,7 @@ fn selects_tab(action: &Action) -> bool {
             // A moved ask's Send, and the task it filed: its conversation goes over to the target.
             | Action::AskTaskAnswer { .. }
             | Action::AskTaskFiled { .. }
+            | Action::AskIdeaFiled { .. }
             | Action::TaskTalk { .. }
             // A routine's run is shown in its task's space, as a task's talk is.
             | Action::RoutineRun { .. }
@@ -9636,7 +9646,12 @@ impl Run {
                 }
                 // Only the user's own words from Ask go to the dispatcher.
                 Effect::AskDispatch { .. } => {
-                    let ask = origin == Origin::User && matches!(action, Action::AskBarSubmit { .. });
+                    let ask = origin == Origin::User
+                        && matches!(
+                            action,
+                            Action::AskBarSubmit { .. }
+                                | Action::AskBarOffer { offer: super::super::ask_bar::Offer::Pick(_), .. }
+                        );
                     ensure!(ask || said_to_ask, "{origin:?}'s {action:?} dispatched")
                 }
                 // The router warmed only as the user opens Ask or says anything.
@@ -9651,16 +9666,28 @@ impl Run {
                     let confirmed = origin == Origin::User
                         && matches!(
                             action,
-                            Action::AskBarConfirm
+                            Action::AskBarOffer { offer: super::super::ask_bar::Offer::Task, .. }
+                                | Action::AskBarConfirm
                                 | Action::AskBarKey { enter: true, .. }
                                 | Action::AskBarAnswer { send: true, .. }
                                 | Action::AskTaskAnswer { send: true, .. }
                         );
                     ensure!(answered || confirmed, "{origin:?}'s {action:?} filed a task from Ask")
                 }
+                // An idea kept from Ask: the user's words, or the dispatcher's answer to them.
+                Effect::AskIdea { text, .. } => {
+                    let answered = origin != Origin::Socket && matches!(action, Action::AskBarRouted { .. });
+                    let said = origin == Origin::User && matches!(action, Action::AskBarSubmit { .. });
+                    ensure!((said || said_to_ask || answered) && !text.is_empty(), "{origin:?} kept an idea")
+                }
                 Effect::OpenApp { app, front } => {
                     let asked = matches!(&action, Action::AppOpen { app: asked, .. } if asked == app);
-                    let ask = origin == Origin::User && matches!(action, Action::AskBarSubmit { .. });
+                    let ask = origin == Origin::User
+                        && matches!(
+                            action,
+                            Action::AskBarSubmit { .. }
+                                | Action::AskBarOffer { offer: super::super::ask_bar::Offer::Pick(_), .. }
+                        );
                     let rail = {
                         use crate::model::side_rail::Act;
                         matches!(action, Action::SideRail(Act::App { .. } | Act::Snap { .. }))
@@ -10215,8 +10242,9 @@ impl Run {
                 }
                 Effect::SaveProjects { kept } => {
                     // What the model holds, after the user's drop or an open.
-                    let acts =
-                        matches!(action, Action::ReorderDrop | Action::ProjectOpen { .. } | Action::ListChoose { .. });
+                    let acts = matches!(action, Action::ReorderDrop | Action::ProjectOpen { .. } | Action::ListChoose { .. })
+                            // Ask's Open of the idea it kept.
+                            || matches!(action, Action::AskBarOffer { offer: super::super::ask_bar::Offer::Open, .. });
                     ensure!(
                         acts && *kept == m.projects.kept(),
                         "{origin:?}'s {action:?} wrote projects.json: {kept:?}"
@@ -10420,7 +10448,11 @@ impl Run {
                         // A proposal left alone goes to Needs you, by a tick (seed 262).
                         || matches!(action, Action::Tick { .. })
                         // The answer: refused only from a client (`ask_bar_refusal`).
-                        || (origin != Origin::Socket && matches!(action, Action::AskBarRouted { .. }));
+                        || (origin != Origin::Socket
+                            && matches!(
+                                action,
+                                Action::AskBarRouted { .. } | Action::AskRouted { .. } | Action::AskIdeaFiled { .. }
+                            ));
                     ensure!(
                         (user
                             && matches!(
@@ -11395,6 +11427,7 @@ fn code(sent: &Envelope) -> String {
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("add", "projects::Add"),
+        ("offer", "crate::model::ask_bar::Offer"),
         ("place", "To"),
         ("when", "crate::later::When"),
         ("outcome", "crate::model::pr_post::Outcome"),

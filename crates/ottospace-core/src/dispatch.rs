@@ -157,6 +157,13 @@ pub enum Did {
     Snoozed {
         said: String,
     },
+    /// Something else of ottospace's own on its way, then done: `Idea kept`.
+    Doing {
+        said: String,
+    },
+    Done {
+        said: String,
+    },
     /// Words back to the user: an answer, or (`asks`) a question.
     Said {
         text: String,
@@ -179,7 +186,7 @@ impl Did {
             Did::Held { text, todo } => vec![text, todo],
             Did::Sent { text } | Did::Said { text, .. } | Did::Dropped { text } => vec![text],
             Did::Filing { title } | Did::Filed { title } => vec![title],
-            Did::Snoozed { said } => vec![said],
+            Did::Snoozed { said } | Did::Doing { said } | Did::Done { said } => vec![said],
             Did::Not { why } => vec![why],
         }
     }
@@ -489,6 +496,8 @@ mod tests {
             Did::Filing { title: text() },
             Did::Filed { title: text() },
             Did::Snoozed { said: text() },
+            Did::Doing { said: text() },
+            Did::Done { said: text() },
             Did::Said { text: text(), asks: true },
             Did::Dropped { text: text() },
             Did::Not { why: text() },
