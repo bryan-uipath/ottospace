@@ -49,6 +49,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::ReviewStack(at, from, to) => Some(crate::stack_strip::control(*at, &format!("fold:{from}:{to}"))),
         MenuOf::ChangesPr => Some("changes:pr".into()),
         MenuOf::Awake => Some("status:awake".into()),
+        MenuOf::CallMode => Some("status:call".into()),
         MenuOf::CityLayers(at) => Some(format!("city:layers:{}", crate::city::place_id(*at))),
         MenuOf::Notices => Some("status:notices".into()),
         MenuOf::DesktopApps | MenuOf::DesktopApp(_) => Some("status:apps".into()),
