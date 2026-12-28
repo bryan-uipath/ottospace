@@ -797,6 +797,7 @@ impl Model {
             Decision::Message { task, .. } => {
                 // What they said before, alone, is not what they say now ("no, leave it").
                 context.task == Some(*task)
+                    && !(ask && elsewhere(words))
                     && mine.as_ref().is_some_and(|mine| {
                         mine == words.trim()
                             || (mine == whole && !refuses && !lower_words(words).iter().any(|w| is_no(w)))
@@ -935,8 +936,17 @@ fn said_day(words: &[String]) -> bool {
     (0..words.len()).any(|at| days.iter().any(|d| words[at..].starts_with(d)) && !(at > 0 && names(words[at - 1])))
 }
 
+/// The words say they turn to something else: "one other thing", "a new task". Where the user happens to be
+/// may not be where they go.
+fn elsewhere(words: &str) -> bool {
+    let words = lower_words(words);
+    let pairs = [("other", "thing"), ("another", "thing"), ("new", "task"), ("another", "task"), ("separate", "task")];
+    words.windows(2).any(|w| pairs.contains(&(w[0].as_str(), w[1].as_str())))
+        || words.iter().any(|w| ["separately", "unrelated"].contains(&w.as_str()))
+}
+
 /// A request of its own, not a short answer to what was said before: "yes, do it", "in web".
-fn stands_alone(words: &str) -> bool {
+pub(super) fn stands_alone(words: &str) -> bool {
     let words = lower_words(words).into_iter().filter(|w| !w.is_empty());
     let words: Vec<String> = words.skip_while(|w| w == "please").collect();
     let answers = ["yes", "yeah", "yep", "no", "ok", "okay", "sure", "in", "the", "that", "it", "do"];

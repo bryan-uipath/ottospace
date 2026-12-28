@@ -662,8 +662,11 @@ impl Model {
                     Went::Idea(path) => self.act(Action::ProjectOpen { path, axis: super::Axis::Right }, effects),
                 }
             }
-            Offer::Task if bar.answers() => {
-                let words = bar.context.whole(bar.heard.as_deref().unwrap_or_default());
+            Offer::Task if bar.answers() || self.may_be_new(&bar) => {
+                let heard = bar.heard.as_deref().unwrap_or_default();
+                // Not the message proposed but a new request: what was said before is not of it.
+                let anew = bar.proposal.is_some() && remote_say::stands_alone(heard);
+                let words = if anew { heard.to_string() } else { bar.context.whole(heard) };
                 let decision = self.remote_say_check(super::remote_say::task_of(&words, &bar.context), USER);
                 let (decision, offered) = self.balanced(decision, &words);
                 let to = self.decided_agent(&decision);
@@ -708,6 +711,12 @@ impl Model {
             let task = d.task;
             self.ask_task_answer(task, true, effects);
         }
+    }
+
+    /// The card's proposal is a message: its words may be a new task instead. Armed, as Send is.
+    fn may_be_new(&self, bar: &AskBar) -> bool {
+        let armed = bar.shown.is_some_and(|at| at.saturating_add(ARM_MS) <= self.now);
+        armed && matches!(bar.proposal, Some(Decision::Message { .. }))
     }
 
     /// The card's proposal has a Start here (`stays_too`).
@@ -1445,13 +1454,21 @@ impl Model {
                     Decision::NewTask { machine: Some(_), .. } => ("Start it on another machine?", "Start there"),
                     Decision::NewTask { later: true, .. } => ("File this task for later?", "File task"),
                     Decision::NewTask { .. } => ("Start this task?", "Start task"),
-                    Decision::Message { .. } => ("Send this message?", "Send message"),
+                    Decision::Message { .. } => ("Send it?", "Send message"),
                     Decision::Snooze { .. } => ("Snooze it?", "Snooze"),
                     Decision::Setting { .. } => ("Change this setting?", "Change it"),
                     _ => ("Do this?", "Do it"),
                 };
-                let offers = if self.card_stays(bar) { vec!["here"] } else { Vec::new() };
-                AskSlip { held: true, verb, offers, ..answered("held", status, words) }
+                let mut offers = if self.card_stays(bar) { vec!["here"] } else { Vec::new() };
+                // Where it goes, and the other thing it may be: the user is not always talking to what they look at.
+                let to = match decision {
+                    Decision::Message { task, .. } => {
+                        offers.push("task");
+                        format!("Send to “{}”?", self.named(&Subject::Task(*task)))
+                    }
+                    _ => status.into(),
+                };
+                AskSlip { held: true, verb, offers, ..answered("held", &to, words) }
             }
             Step::Outcome { words, said, here: true } => {
                 let mut s = slip("done", said, words);
@@ -2096,6 +2113,41 @@ mod tests {
         assert!(!waits("could you fix login", "yes, do it", "Fix login", "could you fix login"));
     }
 
+    /// The user looks at a task but speaks of something else: never sent to it unasked, and the card
+    /// says where it would go and makes it a new task instead.
+    #[test]
+    fn words_of_something_else_wait_and_may_be_a_new_task() {
+        let shown = Context { task: Some(1), machines: true, ..Context::default() };
+        let sent = |words: &str| {
+            let answer = format!(r#"{{"do":"message","task":1,"text":"{words}"}}"#);
+            with_task().remote_say_decide(&answer, words, &shown, USER).1
+        };
+        for other in
+            ["one other thing I'd like to explore is a diff view", "new task, add an export", "separately, fix it"]
+        {
+            assert!(!sent(other), "{other}");
+        }
+        assert!(sent("also add a test for that"));
+
+        let mut m = with_task();
+        let words = "explore a button that flips to the diff";
+        submit(&mut m, words);
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"look at a diff button"}"#);
+        let card = slip(&m);
+        assert_eq!((card.status.as_str(), card.verb), ("Send to “Rebase it”?", "Send message"));
+        assert_eq!(card.offers, ["task"]);
+        let new = |m: &mut Model| m.update(Action::AskBarOffer { ask: 1, offer: Offer::Task }.sent_by(Origin::User));
+        assert_eq!(new(&mut m), [], "not armed yet, as Send");
+        tick(&mut m, 1_000);
+        tick(&mut m, 1_000 + ARM_MS);
+        let filed = new(&mut m);
+        assert!(
+            matches!(&filed[..], [Effect::AskFile { line, .. }] if line.contains("flips to the diff")),
+            "{filed:?}"
+        );
+        assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_none()), "nothing is left to send");
+    }
+
     #[test]
     fn a_priority_said_is_the_one_kept() {
         let rank = |words: &str| {
@@ -2636,7 +2688,7 @@ mod tests {
         let steps = |m: &Model| m.ask_slip().unwrap().steps.into_iter().map(|s| s.name).collect::<Vec<_>>();
         routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up","why":"You named it."}"#);
         let slip = m.ask_slip().unwrap();
-        assert_eq!((slip.step, slip.id, slip.held, slip.status.as_str()), ("held", 1, true, "Send this message?"));
+        assert_eq!((slip.step, slip.id, slip.held, slip.status.as_str()), ("held", 1, true, "Send to “Rebase it”?"));
         assert_eq!(slip.life.map(|life| (life.left, life.keeps)), Some((30, true)));
         assert_eq!(slip.verb, "Send message");
         assert_eq!(steps(&m), ["Heard", "Your OK", "claude gets it"]);

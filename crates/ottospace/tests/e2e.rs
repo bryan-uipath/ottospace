@@ -5284,7 +5284,8 @@ fn asks_card_is_the_pages_slip_at_each_step() {
     assert_eq!(edge(&asking), edge(&listening), "{asking} {listening}");
     let held = at_step(&otto, "held");
     assert_eq!(edge(&held), edge(&listening), "{held} {listening}");
-    for part in ["line:0", "line:1", "line:2", "send", "drop", "life"] {
+    // A message may be a new task instead: the card offers it.
+    for part in ["line:0", "line:1", "line:2", "send", "task", "drop", "life"] {
         assert!(held[part].is_array(), "{part}: {held}");
     }
     // Armed (`ARM_MS`, the core's clock): a click before it sends nothing, as ↵.
