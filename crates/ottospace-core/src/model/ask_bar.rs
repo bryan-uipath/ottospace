@@ -1454,7 +1454,7 @@ impl Model {
                     Decision::NewTask { machine: Some(_), .. } => ("Start it on another machine?", "Start there"),
                     Decision::NewTask { later: true, .. } => ("File this task for later?", "File task"),
                     Decision::NewTask { .. } => ("Start this task?", "Start task"),
-                    Decision::Message { .. } => ("Send it?", "Send message"),
+                    Decision::Message { .. } => ("Send it?", "Send"),
                     Decision::Snooze { .. } => ("Snooze it?", "Snooze"),
                     Decision::Setting { .. } => ("Change this setting?", "Change it"),
                     _ => ("Do this?", "Do it"),
@@ -2134,7 +2134,7 @@ mod tests {
         submit(&mut m, words);
         routed(&mut m, 1, r#"{"do":"message","task":1,"text":"look at a diff button"}"#);
         let card = slip(&m);
-        assert_eq!((card.status.as_str(), card.verb), ("Send to “Rebase it”?", "Send message"));
+        assert_eq!((card.status.as_str(), card.verb), ("Send to “Rebase it”?", "Send"));
         assert_eq!(card.offers, ["task"]);
         let new = |m: &mut Model| m.update(Action::AskBarOffer { ask: 1, offer: Offer::Task }.sent_by(Origin::User));
         assert_eq!(new(&mut m), [], "not armed yet, as Send");
@@ -2690,7 +2690,7 @@ mod tests {
         let slip = m.ask_slip().unwrap();
         assert_eq!((slip.step, slip.id, slip.held, slip.status.as_str()), ("held", 1, true, "Send to “Rebase it”?"));
         assert_eq!(slip.life.map(|life| (life.left, life.keeps)), Some((30, true)));
-        assert_eq!(slip.verb, "Send message");
+        assert_eq!(slip.verb, "Send");
         assert_eq!(steps(&m), ["Heard", "Your OK", "claude gets it"]);
         // What it holds, and what Send does with it.
         assert_eq!(lines(&m), ["“tell the rebase to h”", "“hurry up”", "Send to Rebase it"]);
