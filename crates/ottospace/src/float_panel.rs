@@ -10,6 +10,8 @@ use gpui::{
     WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, point, prelude::*, px, size,
 };
 use ottospace_core::ax::Frame;
+use ottospace_core::cadence;
+use ottospace_core::model::city::At;
 
 use crate::{Marks, Workspace, ns_view};
 
@@ -49,16 +51,22 @@ impl Render for Backdrop {
     }
 }
 
-/// The workspace changed: the backdrop is drawn again, a little later while the person types in the main window.
+/// The workspace changed: the backdrop is drawn again, a little later while the person types in the main window,
+/// unless its city's camera moves (`]t`).
 fn backdrop_told(view: &mut View, cx: &mut Context<View>) {
+    if view.ws.upgrade().is_some_and(|ws| ws.read(cx).city_easing(At::Rail)) {
+        return cx.notify();
+    }
     if view.waits {
         return;
     }
     let since = ottospace_mac::app_input::last().map(|at| at.elapsed());
-    let Some(wait) = ottospace_core::cadence::backdrop_wait(since) else { return cx.notify() };
+    if !cadence::backdrop_waits(since) {
+        return cx.notify();
+    }
     view.waits = true;
     cx.spawn(async move |view, cx| {
-        cx.background_executor().timer(wait).await;
+        cx.background_executor().timer(cadence::BACKDROP_TYPING).await;
         let _ = view.update(cx, |view, cx| {
             view.waits = false;
             cx.notify();
@@ -84,12 +92,13 @@ pub(crate) struct Panel {
     pub(crate) level: Option<i64>,
     /// The side rail's code: under every app's window (`ottospace_mac::window::backdrop_panel`).
     pub(crate) backdrop: bool,
-    /// The side rail's, it takes clicks from the start; it is drawn again whenever the workspace is.
+    /// The side rail's, it takes clicks from the start; it is drawn again whenever the workspace is
+    /// (the backdrop: `backdrop_told`).
     pub(crate) clicks: bool,
     /// Keys it takes while key (Ask's ↵ and Esc), set before it opens.
     pub(crate) keys: Option<Keys>,
     /// It takes text: every ⌘ key pressed in it (the rest reach its own handlers), and it is drawn
-    /// again whenever the workspace is.
+    /// again as `clicks` says.
     pub(crate) typed: Option<Typed>,
     /// Every key pressed in it, caught before ottospace's bindings: ⌘Q meant for the app under it
     /// never quits ottospace.
@@ -112,6 +121,13 @@ impl Panel {
     /// Where it shows, once it has drawn what it shows (its marks noted).
     pub(crate) fn drawn(&self) -> Option<Frame> {
         self.frame.filter(|_| self.handle.is_some() && !self.marks.borrow().is_empty())
+    }
+
+    /// Drawn again after the step, a backdrop kept as it was drawn too.
+    pub(crate) fn redraw(&self, cx: &mut Context<Workspace>) {
+        if let Some(handle) = self.handle {
+            cx.defer(move |cx| drop(handle.update(cx, |_, window, _| window.refresh())));
+        }
     }
 
     /// Open at `want`, moved there, or closed (`None`); drawn again with `redraw`. Windows open
@@ -144,7 +160,7 @@ impl Panel {
                 if moved {
                     place(handle, frame, cx);
                 }
-                cx.defer(move |cx| drop(handle.update(cx, |_, window, _| window.refresh())));
+                self.redraw(cx);
             }
             Some(_) => {}
             None if !self.opening => {
@@ -197,8 +213,8 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
     let content = move |cx: &mut gpui::App| {
         cx.new(|cx| {
             if let Some(ws) = view.upgrade().filter(|_| typed.is_some() || clicks) {
-                let told = if backdrop { backdrop_told } else { |_: &mut View, cx: &mut Context<View>| cx.notify() };
-                cx.observe(&ws, move |view, _, cx| told(view, cx)).detach();
+                cx.observe(&ws, move |view, _, cx| if backdrop { backdrop_told(view, cx) } else { cx.notify() })
+                    .detach();
             }
             View { ws: view, draw, at, waits: false }
         })

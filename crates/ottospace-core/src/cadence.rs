@@ -101,9 +101,9 @@ impl Clock {
 /// draw of it is main thread time a key would wait for.
 pub const BACKDROP_TYPING: Duration = Duration::from_millis(250);
 
-/// How long the backdrop's redraw waits, `since_key` after the main window's last key. None: now.
-pub fn backdrop_wait(since_key: Option<Duration>) -> Option<Duration> {
-    since_key.filter(|since| *since < BACKDROP_TYPING).map(|_| BACKDROP_TYPING)
+/// Whether the backdrop's redraw waits `BACKDROP_TYPING`, `since_key` after the main window's last key.
+pub fn backdrop_waits(since_key: Option<Duration>) -> bool {
+    since_key.is_some_and(|since| since < BACKDROP_TYPING)
 }
 
 #[cfg(test)]
@@ -180,9 +180,8 @@ mod tests {
     #[test]
     fn the_backdrop_waits_only_while_keys_come() {
         let ms = Duration::from_millis;
-        assert_eq!(backdrop_wait(None), None);
-        assert_eq!(backdrop_wait(Some(ms(0))), Some(BACKDROP_TYPING));
-        assert_eq!(backdrop_wait(Some(ms(249))), Some(BACKDROP_TYPING));
-        assert_eq!(backdrop_wait(Some(BACKDROP_TYPING)), None);
+        assert!(!backdrop_waits(None));
+        assert!(backdrop_waits(Some(ms(0))) && backdrop_waits(Some(ms(249))));
+        assert!(!backdrop_waits(Some(BACKDROP_TYPING)));
     }
 }
