@@ -588,7 +588,7 @@ pub(crate) fn authoring(dir: &str, name: &str, file: Option<&str>, now: Option<&
                      claude` (with no tools); its body is used only when a task is tagged @briefer.";
     let dispatcher = "The dispatcher routes what the user says from a remote device and turns dictation into \
                      commands, under the user's Claude Code permission rules: those two jobs run only on `runner: claude`. It also \
-                     answers Ask (⌘⌘), on `runner: claude` or `runner: codex` (no model: gpt-6-luna at low \
+                     answers Ask (⌘⌘), on `runner: claude` or `runner: codex` (no model: gpt-6.1-terra at low \
                      effort; `effort:` sets another). With codex the other two are refused, so say so. Its body is used only when a task is tagged @dispatcher.";
     let briefer = match name {
         _ if name.eq_ignore_ascii_case(BRIEFER) => briefer,
@@ -1731,7 +1731,9 @@ mod tests {
         };
         let runs = |file: Saved| asker(&[file], "haiku").map(|one| (one.runner, one.model, one.effort));
         let codex = |model: &str, effort: &str| Ok((RunnerId::Codex, model.to_string(), Some(effort.to_string())));
-        assert_eq!(runs(file(None, None)), codex("gpt-6-luna", "low"));
+        assert_eq!(runs(file(None, None)), codex("gpt-6.1-terra", "low"));
+        assert_eq!(runs(file(Some("gpt-6-luna"), None)), codex("gpt-6-luna", "low"));
+        assert_eq!(runs(file(None, Some("medium"))), codex("gpt-6.1-terra", "medium"));
         assert_eq!(runs(file(Some("gpt-6.2-sol"), Some("medium"))), codex("gpt-6.2-sol", "medium"));
         assert!(dispatcher(&[file(None, None)], "haiku").is_err_and(|why| why.contains("answers Ask alone")));
         // On Claude, or with no file, as the other jobs.

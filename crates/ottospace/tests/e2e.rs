@@ -5484,7 +5484,7 @@ done
     let all = sent();
     let started: Vec<&Value> = all.iter().filter(|line| line["method"] == "thread/start").collect();
     let params = &started[0]["params"];
-    assert_eq!((&params["model"], &params["isolatedDynamicTools"]), (&json!("gpt-6-luna"), &json!(true)));
+    assert_eq!((&params["model"], &params["isolatedDynamicTools"]), (&json!("gpt-6.1-terra"), &json!(true)));
     assert_eq!((&params["environments"], &params["sandbox"]), (&json!([]), &json!("read-only")));
     let turns: Vec<&Value> = all.iter().filter(|line| line["method"] == "turn/start").collect();
     assert_eq!(turns[0]["params"]["effort"], "low");
@@ -5497,7 +5497,7 @@ done
     otto.call(json!({"cmd": "section", "section": "agents", "as": "user"}));
     otto.wait_for("the row", |o| {
         let rows = state(o)["agents_bar"]["rows"].as_array().cloned().unwrap_or_default();
-        rows.iter().any(|row| row["detail"] == "codex gpt-6-luna · low · Ask alone").then_some(())
+        rows.iter().any(|row| row["detail"] == "codex gpt-6.1-terra · low · Ask alone").then_some(())
     });
     // An older Codex, one signed out, or one that ran a command: said; Claude is not asked in its place.
     let not_held = "cannot be held to the two look-ups";

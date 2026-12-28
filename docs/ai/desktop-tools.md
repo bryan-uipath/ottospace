@@ -349,6 +349,9 @@ come first.
    The config's model provider still counts: it is how the user signs in, and where the words go.
    Real asks over made-up tasks, once each, median (range): `gpt-6-luna` at `low` 6 of 6 plain in 1.91 s
    (1.22 to 2.16), 5 of 8 that need a look-up; `claude-haiku-5-5` 6 of 8. The misses looked nothing up.
+   Seven later asks a model, once each: `gpt-6.1-terra` and `gpt-6.2-sol` at `low` 5 right, Haiku 4, Luna 2.
+   So a file that names no `model:` runs Terra: as many right as Sol, a little faster. A small sample: it
+   does not tell those two apart. A file's own `model:` and `effort:` win.
 
    **What is shown is what is sent.** `remote_say_check` writes a message's text, and a new task's title and
    text, as they are drawn (`transcript::clean`: no escape or control character, hidden and reordering

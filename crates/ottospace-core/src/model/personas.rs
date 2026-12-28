@@ -110,7 +110,7 @@ impl Model {
             PermissionMode::AcceptEdits => dispatcher.detail.push_str(" · acceptEdits"),
             PermissionMode::Inherit => dispatcher.detail.push_str(" · your Claude mode"),
         }
-        // Ask alone: `codex gpt-6-luna · low · Ask alone`, no mode of the jobs it does not run.
+        // Ask alone: `codex gpt-6.1-terra · low · Ask alone`, no mode of the jobs it does not run.
         if let (Ok(ask), Err(_)) = (self.ask_dispatcher(), self.dispatcher(false)) {
             let effort = ask.effort.as_deref().map(|effort| format!(" · {effort}")).unwrap_or_default();
             (dispatcher.detail, dispatcher.broken) =
@@ -477,7 +477,7 @@ mod tests {
         // On Codex it answers Ask, not its other jobs: said, not broken; Claude's mode is not its.
         let file = vec![Saved::new("dispatcher".into(), Some("codex"), None, "")];
         m.update(Action::SetSavedAgents { saved: file, dir: None }.sent_by(Origin::System));
-        assert_eq!(detail(&m).as_deref(), Some("codex gpt-6-luna · low · Ask alone"));
+        assert_eq!(detail(&m).as_deref(), Some("codex gpt-6.1-terra · low · Ask alone"));
         assert!(m.personas().iter().all(|p| p.kind != Kind::Dispatcher || !p.broken));
     }
 

@@ -825,7 +825,7 @@ review the export PR >canvas-app @codex $code-review /src/export
   they would ask about is refused; a call that ran a tool is kept as a done task, its folder
   `~/.ottospace/dispatcher/<session>`); another runner's runs none of its jobs, never the other's in its place
   (dictation's card says why); their bodies are not used there. Ask alone also runs on a `dispatcher.md` with
-  `runner: codex` (`gpt-6-luna` at `low` unless it names a `model:` or `effort:`), its other jobs then refused.
+  `runner: codex` (`gpt-6.1-terra` at `low` unless it names a `model:` or `effort:`), its other jobs then refused.
   Each ask is a new thread of `codex app-server` with the two look-ups and nothing else: no shell, file, web,
   MCP server, hook or `AGENTS.md`. A Codex too old for that (0.179 has it), signed out or missing says so on
   Ask's card; Claude is never asked in its place. `@bob` starts that runner and model, told those instructions:
