@@ -76,7 +76,7 @@ fn closes(command: Command) -> bool {
 pub(super) fn of_pane(command: Command) -> bool {
     use Command::*;
     matches!(command, SplitRight | SplitDown | NewWebPage | Equalize | SwapLeft | SwapRight | SwapUp | SwapDown)
-        || matches!(command, FileExplorer | CodeCity | ReviewChanges)
+        || matches!(command, FileExplorer | CodeCity | ReviewChanges | ShowChanges)
 }
 
 /// `command`'s id, as the router names it: `split_right`.

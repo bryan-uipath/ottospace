@@ -135,7 +135,7 @@ impl Workspace {
                 };
                 let keys = self.ask_hint().unwrap_or_default();
                 let why = match self.model.ask_after_brief() {
-                    true => "it read a brief, so it asks first",
+                    true => "a brief was read, so it asks first",
                     false => "the dispatcher's words",
                 };
                 // A long one scrolls: the card stays on the display.

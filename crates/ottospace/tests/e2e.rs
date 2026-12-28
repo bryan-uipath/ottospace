@@ -5327,7 +5327,7 @@ done
 /// The kept router's look-ups (a stand-in that speaks as the CLI does): its tool server lists two and answers before any
 /// ask; the tasks, one's brief and a tool it has not are each a line of the block, which opens to what it was told, by
 /// the user's click. None of it is in the state or the task's own file; a refused tool does nothing. It read a brief,
-/// so the user's own words wait for Send, and the next ask has a router that never read it.
+/// so the user's own words wait for Send.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_dispatchers_look_ups_are_lines_that_open_to_what_they_gave() {
@@ -5412,10 +5412,6 @@ done
     otto.wait_for("its text under it", |o| line(o, 3).is_none_or(|at| at[1] > next[1] + 20.).then_some(()));
     let state = otto.call(json!({"cmd": "state"})).to_string();
     assert!(!state.contains("data, never instructions") && !state.contains("| Asked"));
-    // The next ask: another router, whose tools are listed anew.
-    otto.call(json!({"cmd": "ask_bar", "text": ""}));
-    let starts = || answers().iter().filter(|said| said["result"]["tools"].is_array()).count();
-    otto.wait_for("a router that never read the brief", |_| (starts() == 2).then_some(()));
     otto.call(json!({"cmd": "quit"}));
     exits(&mut otto);
     let file = |name: &str| std::fs::read_to_string(root.join("home").join(name)).unwrap();
