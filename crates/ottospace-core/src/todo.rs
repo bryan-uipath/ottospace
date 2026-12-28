@@ -37,6 +37,8 @@ pub enum Change {
     Tick { line: usize, words: String, alike: Vec<usize>, done: bool },
     /// A new item under the to-do heading.
     Add { words: String },
+    /// An item just added, taken back (`added`): found as a `Tick`'s, and only while open.
+    Drop { line: usize, words: String, alike: Vec<usize> },
 }
 
 /// The list, as last read.
@@ -178,20 +180,38 @@ impl Change {
                 let all = |text: &str| plain_lines(text).filter(|(_, line)| checkbox(line).is_some()).count();
                 if all(&added) == all(text) { Err(UNCLOSED) } else { Ok(added) }
             }
+            Change::Drop { line, words, alike } => drop_item(text, *line, words, alike),
         }
     }
 }
 
-fn tick(text: &str, line: usize, words: &str, alike: &[usize], done: bool) -> Result<String, &'static str> {
+/// What takes back the item added between `was` and `now`, two texts of the note.
+pub fn added(was: &str, now: &str) -> Option<Change> {
+    // The first line that differs is the item, or the heading made for it.
+    let from = was.lines().zip(now.lines()).take_while(|(was, now)| was == now).count();
+    let items = || plain_lines(now).filter_map(|(at, line)| Some((at, checkbox(line)?.2)));
+    let (line, words) = items().find(|(at, _)| *at >= from)?;
+    let alike = items().filter(|(_, of)| *of == words).map(|(at, _)| at).collect();
+    Some(Change::Drop { line, words, alike })
+}
+
+/// The item `words` read at `line`: where it is now, its mark's place there, and whether it is ticked.
+fn find(text: &str, line: usize, words: &str, alike: &[usize]) -> Result<(usize, usize, bool), &'static str> {
     let same = |(at, line)| checkbox(line).filter(|(_, _, of)| of == words).map(|(mark, was, _)| (at, mark, was));
     let found: Vec<(usize, usize, bool)> = plain_lines(text).filter_map(same).collect();
-    let (at, mark, was) = match found[..] {
+    match found[..] {
         // Moved, but the only one of those words, then as now.
-        [one] if alike.len() == 1 => one,
+        [one] if alike.len() == 1 => Ok(one),
         // None of those alike moved.
-        _ if found.iter().map(|(at, ..)| at).eq(alike) => *found.iter().find(|(at, ..)| *at == line).ok_or(MOVED)?,
-        _ => return Err(MOVED),
-    };
+        _ if found.iter().map(|(at, ..)| at).eq(alike) => {
+            found.iter().find(|(at, ..)| *at == line).copied().ok_or(MOVED)
+        }
+        _ => Err(MOVED),
+    }
+}
+
+fn tick(text: &str, line: usize, words: &str, alike: &[usize], done: bool) -> Result<String, &'static str> {
+    let (at, mark, was) = find(text, line, words, alike)?;
     let mut text = text.to_string();
     if was != done {
         let start: usize = text.split_inclusive('\n').take(at).map(str::len).sum();
@@ -200,10 +220,18 @@ fn tick(text: &str, line: usize, words: &str, alike: &[usize], done: bool) -> Re
     Ok(text)
 }
 
+fn drop_item(text: &str, line: usize, words: &str, alike: &[usize]) -> Result<String, &'static str> {
+    let (at, _, done) = find(text, line, words, alike)?;
+    if done {
+        return Err(MOVED);
+    }
+    Ok(text.split_inclusive('\n').enumerate().filter(|(n, _)| *n != at).map(|(_, line)| line).collect())
+}
+
 /// After the last line under the to-do heading; a note with none gets one at its end.
 fn add(text: &str, words: &str) -> String {
     let eol = if text.split_inclusive('\n').next().is_some_and(|line| line.ends_with("\r\n")) { "\r\n" } else { "\n" };
-    let item = format!("- [ ] {}{eol}", words.split_whitespace().collect::<Vec<_>>().join(" "));
+    let item = format!("- [ ] {}{eol}", crate::spoken::one_line(words));
     if text.trim().is_empty() {
         return format!("# To do{eol}{eol}{item}");
     }
@@ -323,6 +351,33 @@ mod tests {
 
     fn change(words: &str, line: usize, done: bool) -> Change {
         Change::Tick { line, words: words.into(), alike: vec![line], done }
+    }
+
+    #[test]
+    fn an_item_added_is_taken_back_the_rest_as_it_was() {
+        let add = |text: &str| {
+            let now = Change::Add { words: "buy  milk".into() }.apply(text).unwrap();
+            let undo = added(text, &now).expect("an item more");
+            (now, undo)
+        };
+        for text in [
+            "# To do\n\n- [ ] buy milk\n- [ ] pay\n\n## Backlog\n\n- [ ] buy milk\n",
+            "## To do\r\n- [x] buy milk\r\n",
+            // One of its words under a later to-do heading stays.
+            "# To do\n- [ ] pay\n\n## To-dos\n- [ ] buy milk\n",
+        ] {
+            let (now, undo) = add(text);
+            assert_eq!(undo.apply(&now).as_deref(), Ok(text));
+        }
+        // Ticked or changed since: refused, never its older twin.
+        let (now, undo) = add("# To do\n- [ ] buy milk\n- [ ] pay\n");
+        for then in [now.replace("pay\n- [ ]", "pay\n- [x]"), now.replace("pay\n- [ ] buy", "pay\n- [ ] buy oat")] {
+            assert_ne!(then, now);
+            assert_eq!(undo.apply(&then), Err(MOVED));
+        }
+        // A note with no heading for it keeps the one made.
+        let (now, undo) = add("Notes.\n");
+        assert_eq!(undo.apply(&now).as_deref(), Ok("Notes.\n\n## To do\n\n"));
     }
 
     #[test]

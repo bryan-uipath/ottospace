@@ -255,7 +255,10 @@ impl Workspace {
 
     /// A to-do ticked or added, in its `note`; its folder made for a first one. Words not written stay in the field.
     pub(crate) fn todo_write(&mut self, note: &str, change: &todo::Change, window: &Window, cx: &mut Context<Self>) {
-        if self.note_unsaved(note) || !self.todo_written(note, change) {
+        let written = !self.note_unsaved(note)
+            // No path in the toast: its words reach socket replies.
+            && todo_written(note, change).map_err(|why| self.broke(format!("Not in your to-do note: {why}"))).is_ok();
+        if !written {
             if let todo::Change::Add { words } = change {
                 let edit = ottospace_core::edit::Edit::Insert(words.clone());
                 self.dispatch(Action::FieldEdit { edit }, self.input, window, cx);
@@ -265,25 +268,31 @@ impl Workspace {
         self.projects.last = None;
     }
 
-    fn todo_written(&mut self, note: &str, change: &todo::Change) -> bool {
-        let folder = Path::new(note).parent().unwrap_or(Path::new("/"));
-        let made = || {
-            if matches!(change, todo::Change::Add { .. }) {
-                fs::create_dir_all(folder)?;
-            }
-            // Its real path when it was read: no link put there since is followed.
-            Ok::<bool, std::io::Error>(folder.canonicalize()? == folder)
+    /// A to-do said to Ask: `change` made in `note`, or in today's to-do note, and the core told.
+    pub(crate) fn ask_todo(
+        &mut self,
+        ask: u64,
+        note: Option<&str>,
+        change: &todo::Change,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let written = note.map_or_else(todo_today, |note| Ok(note.to_string())).and_then(|note| {
+            self.model.note_unsaved(&note).map_or(Ok(()), |why| Err(why.to_string()))?;
+            Ok((todo_written(&note, change)?, note))
+        });
+        let (undo, written) = match written {
+            Ok((undo, note)) => (undo, Ok(note)),
+            Err(why) => (None, Err(why)),
         };
-        let done = match made() {
-            Ok(true) => crate::editing::note_change(note, |text| change.apply(text)),
-            Ok(false) => Err("its folder moved".into()),
-            Err(why) => Err(why.kind().to_string()),
-        };
-        // No path in the toast: its words reach socket replies.
-        if let Err(why) = &done {
-            self.broke(format!("Not in your to-do note: {why}"));
-        }
-        done.is_ok()
+        self.projects.last = None;
+        self.dispatch(
+            Action::AskTodoWritten { ask, change: change.clone(), written, undo },
+            Origin::System,
+            window,
+            cx,
+        );
+        cx.notify();
     }
 
     /// Text under the real path of `path` (the notes may be past a link) is not saved: said, and it stays.
@@ -1009,6 +1018,33 @@ fn ideas(dir: &Path) -> Option<projects::Ideas> {
     };
     let ideas = markdown_in(&dir, 4 * MAX_PROJECTS).into_iter().filter_map(idea).take(MAX_PROJECTS).collect();
     Some((dir.to_str()?.to_string(), ideas))
+}
+
+/// Today's to-do note, by its real path.
+fn todo_today() -> Result<String, String> {
+    let (dir, _) = config::notes_dir().ok_or("there is no notes folder")?;
+    Ok(todos(&dir, &config::todo_note(crate::local_days(now_ms()))?)?.0)
+}
+
+/// `change` made in the to-do note `note`, its folder made for a first item: what takes an item added back.
+/// `Err`: why not, no path in it.
+fn todo_written(note: &str, change: &todo::Change) -> Result<Option<todo::Change>, String> {
+    let folder = Path::new(note).parent().unwrap_or(Path::new("/"));
+    if matches!(change, todo::Change::Add { .. }) {
+        fs::create_dir_all(folder).map_err(|why| why.kind().to_string())?;
+    }
+    let (adds, mut undo) = (matches!(change, todo::Change::Add { .. }), None);
+    let made = |text: &str| {
+        let now = change.apply(text)?;
+        undo = adds.then(|| todo::added(text, &now)).flatten();
+        Ok(now)
+    };
+    // Its real path when it was read: no link put there since is followed.
+    match folder.canonicalize() {
+        Ok(real) if real == folder => crate::editing::note_change(note, made).map(|()| undo),
+        Ok(_) => Err("its folder moved".into()),
+        Err(why) => Err(why.kind().to_string()),
+    }
 }
 
 /// The to-do note `name` of the notes folder `dir`, by its real path, and its items; none before the first is

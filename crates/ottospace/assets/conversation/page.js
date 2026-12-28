@@ -656,6 +656,7 @@
     if (held) { act(s.verb, "send", keys.go, true); if (s.offers.includes("here")) act("Start here", "here"); if (s.offers.includes("task")) act("New task", "task"); act("Drop", "drop", keys.close); }
     for (const [task, name] of s.choices) act(name, "pick-" + task);
     if (s.offers.includes("open")) act("Open", "open");
+    if (s.offers.includes("undo")) act("Undo", "undo");
     if (s.offers.includes("reply")) act("Reply", "reply", "⌘⌘", !s.choices.length);
     if (!held && s.offers.includes("task")) act("Make it a task", "task");
     if (asking) act("Finish in background", "later");

@@ -42,6 +42,7 @@ use crate::row_menu::MenuOf;
 use crate::sessions::{Hidden, InPane, Link, PaneAgent, Seen, WaitsFor};
 use crate::skills::{Group, Scope, Skill};
 use crate::sneak_apps;
+use crate::todo::Change;
 use crate::transcript::{Event as Said, Outcome, Text, View};
 use crate::workbook::{self, History, Workbook, WorkbookId};
 use crate::workers::{Link as WorkerLink, Os, Said as WorkerSays, Vitals, Worker, WorkerId};
@@ -3680,13 +3681,26 @@ const MAKERS: &[Make] = &[
     |g| {
         use super::super::ask_bar::Offer;
         let ask = g.m.ask_bar.as_ref().map_or(0, |bar| bar.id);
-        Action::AskBarOffer { ask, offer: g.rng.pick(&[Offer::Open, Offer::Task, Offer::Here, Offer::Pick(1)]) }
+        Action::AskBarOffer {
+            ask,
+            offer: g.rng.pick(&[Offer::Open, Offer::Task, Offer::Here, Offer::Undo, Offer::Pick(1)]),
+        }
     },
     |_| Action::SettingUnwritten { key: "hide_dock".into(), why: "no room".into() },
     |g| Action::AskIdeaFiled {
         text: "a made-up idea".into(),
         ask: g.m.ask_bar.as_ref().map_or(0, |bar| bar.id),
         filed: if g.rng.coin() { Ok("/raw/ideas/a.md".into()) } else { Err("no room".into()) },
+    },
+    |g| {
+        let words = "a made-up to-do".to_string();
+        let undo = Change::Drop { line: 2, words: words.clone(), alike: vec![2] };
+        let (change, undo) = match g.rng.coin() {
+            true => (Change::Add { words }, Some(undo)),
+            false => (undo, None),
+        };
+        let written = if g.rng.coin() { Ok("/todo.md".into()) } else { Err("no room".into()) };
+        Action::AskTodoWritten { ask: g.m.ask_bar.as_ref().map_or(0, |bar| bar.id), change, written, undo }
     },
     |_| Action::AskBarLater,
     |g| Action::AskBarHover { over: g.rng.coin() },
@@ -4543,6 +4557,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::AskTaskAnswer { .. }
             | Action::AskTaskFiled { .. }
             | Action::AskIdeaFiled { .. }
+            | Action::AskTodoWritten { .. }
             | Action::SettingUnwritten { .. }
             | Action::TaskTalk { .. }
             // A routine's run is shown in its task's space, as a task's talk is.
@@ -9703,6 +9718,27 @@ impl Run {
                     let said = origin == Origin::User && matches!(action, Action::AskBarSubmit { .. });
                     ensure!((said || said_to_ask || answered) && !text.is_empty(), "{origin:?} kept an idea")
                 }
+                // A to-do of Ask's: added as an idea is, taken back by the user's Undo alone.
+                Effect::AskTodo { note, change, .. } => {
+                    let answered = origin != Origin::Socket && matches!(action, Action::AskBarRouted { .. });
+                    let undo = matches!(action, Action::AskBarOffer { offer: super::super::ask_bar::Offer::Undo, .. });
+                    let sent = matches!(
+                        action,
+                        Action::AskBarSubmit { .. }
+                            | Action::AskBarConfirm
+                            | Action::AskBarKey { enter: true, .. }
+                            | Action::AskBarAnswer { send: true, .. }
+                            | Action::AskTaskAnswer { send: true, .. }
+                    );
+                    let user = origin == Origin::User;
+                    let ok = match change {
+                        Change::Add { words } => {
+                            (user && sent || said_to_ask || answered) && note.is_none() && !words.is_empty()
+                        }
+                        _ => user && undo && note.is_some(),
+                    };
+                    ensure!(ok, "{origin:?}'s {action:?} changed the to-dos from Ask: {change:?}")
+                }
                 // A command Ask ran: at once if it is a quick one, else on the user's yes.
                 Effect::RunCommand { command } => {
                     let answered = origin != Origin::Socket
@@ -10491,7 +10527,10 @@ impl Run {
                         || (origin != Origin::Socket
                             && matches!(
                                 action,
-                                Action::AskBarRouted { .. } | Action::AskRouted { .. } | Action::AskIdeaFiled { .. }
+                                Action::AskBarRouted { .. }
+                                    | Action::AskRouted { .. }
+                                    | Action::AskIdeaFiled { .. }
+                                    | Action::AskTodoWritten { .. }
                             ));
                     ensure!(
                         (user
@@ -11466,6 +11505,8 @@ fn code(sent: &Envelope) -> String {
         "Rect",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
+        ("change", "crate::todo::Change"),
+        ("undo", "crate::todo::Change"),
         ("add", "projects::Add"),
         ("offer", "crate::model::ask_bar::Offer"),
         ("place", "To"),

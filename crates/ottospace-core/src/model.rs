@@ -3523,6 +3523,15 @@ pub enum Action {
         text: String,
         filed: Result<String, String>,
     },
+    /// Ask `ask`'s `change` was made in the to-do note at `written` (its real path), or why not
+    /// (`Effect::AskTodo`). Only the shell's.
+    AskTodoWritten {
+        ask: u64,
+        change: crate::todo::Change,
+        written: Result<String, String>,
+        /// What takes an added one back.
+        undo: Option<crate::todo::Change>,
+    },
     /// The task the dispatcher filed for ask `ask` (`Effect::AskFile`) was filed as `task`: its run
     /// is kept there, and a conversation on the moved ask goes over to it. Only the shell's.
     AskTaskFiled {
@@ -4971,6 +4980,7 @@ impl Action {
             | Action::AskUndo { .. }
             | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
+            | Action::AskTodoWritten { .. }
             | Action::AskIdeaFiled { .. }
             | Action::SettingUnwritten { .. }
             | Action::SetProjects { .. }
@@ -5397,6 +5407,7 @@ impl Action {
             | Action::AskUndo { .. }
             | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
+            | Action::AskTodoWritten { .. }
             | Action::AskIdeaFiled { .. }
             | Action::SettingUnwritten { .. }
             // Ask's task starts by it, with a worker or without.
@@ -6842,6 +6853,13 @@ pub enum Effect {
     AskIdea {
         ask: u64,
         text: String,
+    },
+    /// Ask `ask`'s to-do, added to the to-do note (`note` none: today's), or taken back out of `note`; then
+    /// `AskTodoWritten`.
+    AskTodo {
+        ask: u64,
+        note: Option<String>,
+        change: crate::todo::Change,
     },
     /// The terminal's visual-mode cursor turns on or off.
     Visual {
@@ -13388,6 +13406,7 @@ impl Model {
             | Action::AskUndo { .. }
             | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
+            | Action::AskTodoWritten { .. }
             | Action::SettingUnwritten { .. }
             | Action::AskIdeaFiled { .. }) => self.ask_bar_act(action, effects),
             Action::SetNotesFiles { resources, files } => {
@@ -19766,6 +19785,7 @@ mod tests {
         Action::AskBarOffer { .. },
         Action::AskTaskFiled { .. },
         Action::AskIdeaFiled { .. },
+        Action::AskTodoWritten { .. },
         Action::SettingUnwritten { .. },
         Action::TalkStart,
         Action::SetProjects { .. },
@@ -20576,6 +20596,12 @@ mod tests {
             Action::AskBarOffer { ask: 1, offer: ask_bar::Offer::Open },
             Action::AskTaskFiled { ask: 1, task: 2 },
             Action::AskIdeaFiled { ask: 1, text: text(), filed: Ok(text()) },
+            Action::AskTodoWritten {
+                ask: 1,
+                change: crate::todo::Change::Add { words: text() },
+                written: Ok(text()),
+                undo: None,
+            },
             Action::SettingUnwritten { key: text(), why: text() },
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new(), ideas: None },
@@ -21960,6 +21986,7 @@ mod tests {
                     | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. }
                     | Action::AskTaskFiled { .. }
+                    | Action::AskTodoWritten { .. }
                     | Action::AskIdeaFiled { .. }
                     | Action::SettingUnwritten { .. }
                     | Action::HereLoad { .. }
@@ -33503,6 +33530,7 @@ mod tests {
                     | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. }
                     | Action::AskTaskFiled { .. }
+                    | Action::AskTodoWritten { .. }
                     | Action::AskIdeaFiled { .. }
                     | Action::SettingUnwritten { .. }
                     | Action::HereLoad { .. }
