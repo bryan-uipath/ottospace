@@ -698,28 +698,31 @@ pub fn public_address(ip: IpAddr) -> bool {
     }
 }
 
-/// The address to pin a fetch to: the first the host resolved to, if every one is public. One
-/// that is not refuses the fetch, rather than picking the public one among them.
-pub fn pin_address(found: &[IpAddr]) -> Option<IpAddr> {
-    (found.iter().all(|ip| public_address(*ip))).then(|| found.first().copied()).flatten()
+/// Whether a fetch may be pinned to the addresses the host resolved to: some, and every one public.
+/// One that is not refuses the fetch, rather than leaving it out.
+pub fn may_pin(found: &[IpAddr]) -> bool {
+    !found.is_empty() && found.iter().all(|ip| public_address(*ip))
 }
 
 /// The config `curl --config -` reads on its standard input: the link is not in its arguments,
 /// so `ps` does not show it. `https:` only, no redirect (one could lead to this machine's
 /// network), no globbing of `[]{}`, a size cap and time limits. The status code goes to stderr
-/// (`fetch::Failure::of_curl`). `pin`: the address the host was resolved to and checked (`public_address`),
-/// which curl then connects to, so a second lookup cannot answer otherwise. `None` for a link
-/// `feed_refusal` refuses.
-pub fn curl_config(url: &str, pin: Option<IpAddr>) -> Option<String> {
+/// (`fetch::Failure::of_curl`). `pins`: every address the host was resolved to, checked (`may_pin`),
+/// so a second lookup cannot answer otherwise; all of them, so curl tries IPv4 when IPv6 does not
+/// answer. `None` for a link `feed_refusal` refuses.
+pub fn curl_config(url: &str, pins: &[IpAddr]) -> Option<String> {
     if feed_refusal(url).is_some() {
         return None;
     }
     let (host, port) = feed_host(url)?;
-    let resolve = match pin {
-        Some(IpAddr::V6(ip)) => format!("resolve = \"{host}:{port}:[{ip}]\"\n"),
-        Some(ip) => format!("resolve = \"{host}:{port}:{ip}\"\n"),
-        None => String::new(),
-    };
+    let ips: Vec<_> = (pins.iter())
+        .map(|ip| match ip {
+            IpAddr::V6(ip) => format!("[{ip}]"),
+            IpAddr::V4(ip) => ip.to_string(),
+        })
+        .collect();
+    let resolve =
+        if ips.is_empty() { String::new() } else { format!("resolve = \"{host}:{port}:{}\"\n", ips.join(",")) };
     // `joinable` leaves no quote, backslash or space in the link to escape.
     Some(format!(
         "silent\nfail\ngloboff\nproto = \"=https\"\nmax-redirs = 0\nmax-filesize = {}\nconnect-timeout = 10\n\
