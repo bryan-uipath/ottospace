@@ -1120,7 +1120,8 @@ impl Model {
             if let Some(ask) = &mut bar.ask {
                 // The card's head says it; its line, where.
                 let place = went.place().map_or_else(|| said.clone(), str::to_string);
-                (ask.did, ask.done) = (Did::Done { said: place }, self.now.saturating_sub(bar.at));
+                let done = self.now.saturating_sub(bar.at).max(ask.took);
+                (ask.did, ask.done) = (Did::Done { said: place }, done);
             }
             (bar.said, bar.went, bar.until, bar.left) = (Some(said), Some(went), None, None);
         } else if let Some(d) = self.dispatches.iter_mut().find(|d| d.id == ask) {
@@ -1740,7 +1741,8 @@ impl Model {
         if let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.said.as_ref() == Some(&saving)) {
             (bar.said, bar.until, bar.left) = (Some(said.into()), None, None);
             if let Some(ask) = &mut bar.ask {
-                (ask.did, ask.done) = (Did::Done { said: said.into() }, self.now.saturating_sub(bar.at));
+                let done = self.now.saturating_sub(bar.at).max(ask.took);
+                (ask.did, ask.done) = (Did::Done { said: said.into() }, done);
             }
         }
         for d in self.dispatches.iter_mut().filter(|d| d.outcome.as_ref() == Some(&saving)) {
@@ -2816,6 +2818,20 @@ mod tests {
         m.update(Action::AskTaskAnswer { task: 2, send: true }.sent_by(Origin::User));
         let crate::dispatch::What::Ask(kept) = &m.tasks.get(1).unwrap().runs[0].what else { panic!() };
         assert_eq!(kept.looks, looks);
+    }
+
+    /// A router slower than the ticks: what is done after its answer is not timed before it.
+    #[test]
+    fn what_was_done_is_never_timed_before_the_answer() {
+        let mut m = with_task();
+        submit(&mut m, "an idea for later");
+        let slow = Given { ms: 2_900, ..given() };
+        let answer = Ok(r#"{"do":"idea","text":"for later"}"#.into());
+        m.update(Action::AskBarRouted { id: 1, answer, given: slow }.sent_by(Origin::System));
+        let filed = Action::AskIdeaFiled { ask: 1, text: "for later".into(), filed: Ok("ideas.md".into()) };
+        m.update(filed.sent_by(Origin::System));
+        let ask = m.ask_bar.as_ref().and_then(|bar| bar.ask.as_ref()).expect("its card");
+        assert!(matches!(ask.did, Did::Done { .. }) && ask.done >= ask.took, "{} {}", ask.done, ask.took);
     }
 
     #[test]

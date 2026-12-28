@@ -5347,9 +5347,8 @@ done
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_codex_dispatcher_answers_ask_held_to_its_look_ups() {
-    use std::os::unix::fs::PermissionsExt;
     let (root, _record, mut env) = native_setup("ask-codex", &[], &[]);
-    let (codex, got, mode) = (root.join("codex"), root.join("got"), root.join("mode"));
+    let (got, mode) = (root.join("got"), root.join("mode"));
     // One line in, its answer out; `mode` says what goes wrong.
     let script = r#"#!/bin/sh
 threads=0
@@ -5379,15 +5378,12 @@ while IFS= read -r line; do
   esac
 done
 "#;
-    std::fs::write(&codex, script.replace("ROOT", root.to_str().unwrap())).unwrap();
-    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
-    env.push(("OTTOSPACE_SAY_WARM".into(), codex.to_str().unwrap().into()));
+    let codex = executable(&root, "codex", &script.replace("ROOT", root.to_str().unwrap()));
+    env.push(("OTTOSPACE_SAY_WARM".into(), codex));
     // Claude's one-shot router: it must never be asked.
     let claude = root.join("claude-asked");
-    let router = root.join("router");
-    std::fs::write(&router, format!("#!/bin/sh\ntouch '{}'\n", claude.display())).unwrap();
-    std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
-    env.push(("OTTOSPACE_SAY".into(), router.to_str().unwrap().into()));
+    let router = executable(&root, "router", &format!("#!/bin/sh\ntouch '{}'\n", claude.display()));
+    env.push(("OTTOSPACE_SAY".into(), router));
     std::fs::create_dir_all(root.join("home/agents")).unwrap();
     std::fs::write(root.join("home/agents/dispatcher.md"), "---\nrunner: codex\n---\n").unwrap();
     let otto = launch_env("ask-codex", &env);
