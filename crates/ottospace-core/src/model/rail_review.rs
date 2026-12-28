@@ -331,13 +331,17 @@ impl Model {
             .map(|file| file.path.as_str())
     }
 
-    /// `]f` or `[f` in the open diff: the next or previous file's, as listed; at the end, none.
+    /// `]f` or `[f` in the open diff: the next or previous file's, as listed; at the end, none. From one no longer
+    /// of the change, the first or last.
     pub(super) fn rail_file_step(&mut self, forward: bool) {
         let Some((open, (_, files))) = self.rail_open().zip(self.rail_change()) else { return };
         let order = self.rail_order(files);
-        let Some(at) = order.iter().position(|at| files[*at].path == open.path) else { return };
-        let next = if forward { at.checked_add(1) } else { at.checked_sub(1) };
-        let path = next.and_then(|at| order.get(at)).map(|at| files[*at].path.clone());
+        let next = match order.iter().position(|at| files[*at].path == open.path) {
+            Some(at) => at.checked_add_signed(if forward { 1 } else { -1 }).and_then(|at| order.get(at)),
+            None if forward => order.first(),
+            None => order.last(),
+        };
+        let path = next.map(|at| files[*at].path.clone());
         if let Some((path, base)) = path.and_then(|path| Some((path.clone(), self.city_diff_base(At::Rail, &path)?))) {
             self.rail_file(&path, base, None);
         }
@@ -1043,12 +1047,11 @@ mod tests {
         );
         list(&mut m, true);
         step(&mut m, Step::Folder { path: "b".into() });
-        let drawn = m.rail_order(m.rail_change().unwrap().1);
-        let drawn: Vec<String> = drawn.iter().map(|at| m.rail_change().unwrap().1[*at].path.clone()).collect();
-        while turn(&mut m, "[") != drawn[0] {}
-        let mut went = vec![drawn[0].clone()];
-        went.extend([(); 2].map(|_| turn(&mut m, "]")));
-        assert_eq!(went, drawn);
+        let went = ["[", "]", "]", "]"].map(|key| turn(&mut m, key));
+        assert_eq!(went, ["a/one.rs", "b/two.rs", "z.md", "z.md"]);
+        // Reverted meanwhile, the open one is in no list.
+        listed(&mut m, ["a/one.rs", "b/two.rs"].map(file).to_vec());
+        assert_eq!(["]", "["].map(|key| turn(&mut m, key)), ["a/one.rs", "a/one.rs"]);
         assert_eq!(m.keyboard_viewer(), Some(RAIL));
     }
 
