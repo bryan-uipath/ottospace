@@ -2878,7 +2878,7 @@ mod tests {
                     };
                     assert!(card.lines.iter().any(asks), "{words}: {:?}", card.lines);
                     // One key, once armed.
-                    [100_000, 101_000].map(|now| tick(&mut m, now));
+                    [100_000, 101_000].into_iter().for_each(|now| drop(tick(&mut m, now)));
                     key(&mut m, true);
                     assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_none()), "{words}");
                 }
@@ -2959,7 +2959,7 @@ mod tests {
         m.update(Action::AskBarRouted { id: 1, answer: split, given: read }.sent_by(Origin::System));
         m.update(web().sent_by(Origin::User));
         assert!(m.focused.is_some());
-        [100_000, 101_000].map(|now| tick(&mut m, now));
+        [100_000, 101_000].into_iter().for_each(|now| drop(tick(&mut m, now)));
         assert!(!key(&mut m, true).iter().any(|e| matches!(e, Effect::RunCommand { .. })));
     }
 
@@ -2985,7 +2985,7 @@ mod tests {
             if gone {
                 m.update(Action::Close { pane: Some(at) }.sent_by(Origin::User));
             }
-            [100_000, 101_000].map(|now| tick(&mut m, now));
+            [100_000, 101_000].into_iter().for_each(|now| drop(tick(&mut m, now)));
             let effects = match m.dispatches.first().map(|d| d.task) {
                 Some(task) => m.update(Action::AskTaskAnswer { task, send: true }.sent_by(Origin::User)),
                 None => key(&mut m, true),
