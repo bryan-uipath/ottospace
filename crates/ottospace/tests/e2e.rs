@@ -32991,6 +32991,49 @@ fn several_cursors_type_together_and_are_undone_together() {
     assert_eq!((others(&reply), view(&reply, 2)["cursor"].clone()), (json!([2, 7]), json!(13)));
 }
 
+/// ⌘Y asks the user's language server what the word at the caret is, unsaved text and all: started only
+/// once they turn it on for the repository, never by a client; gone when its repository is off again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_word_is_explained_by_the_users_language_server() {
+    let tsc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/language-hover/bin/tsc");
+    let settings = json!({"restore_layout": false, "editor": {"language_servers": {"typescript": tsc}}});
+    let home = user_folder("language", &settings.to_string());
+    let repo = home.join("harbour");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    let file = repo.join("tides.ts");
+    std::fs::write(&file, "tide;\n".repeat(3)).unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "language")];
+    let (otto, _) = editor_viewer_with("language", &file, 3, &env);
+    let hover = |o: &Otto, key: &str| {
+        let state = o.call(json!({"cmd": "state"}));
+        state["language"]["hover"].get(key).cloned()
+    };
+    assert_eq!(otto.raw(&json!({"cmd": "key", "keys": "cmd-y"}).to_string())["ok"], false, "a client's");
+    otto.user_key("cmd-y");
+    let asked = otto.wait_for("the question", |o| hover(o, "trust"));
+    assert!(asked.as_str().is_some_and(|repo| repo.ends_with("/harbour")), "{asked}");
+    assert_eq!(otto.raw(&json!({"cmd": "key", "keys": "enter"}).to_string())["ok"], false, "a client's");
+    assert_eq!(otto.call(json!({"cmd": "state"}))["language"]["servers"], json!([]));
+    otto.user_key("enter");
+    let text = otto.wait_for("the answer", |o| hover(o, "text"));
+    assert!(text.as_str().is_some_and(|text| text.contains("const tide")), "{text}");
+    let saved =
+        || serde_json::from_str::<Value>(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(saved()["language_repos"], json!([asked]));
+    // Typed: the hover goes, and the next is of the text as it now is.
+    let reply = otto.user_key("x");
+    assert_eq!(reply["language"]["hover"], Value::Null);
+    otto.user_key("left cmd-y");
+    let text = otto.wait_for("the new word", |o| hover(o, "text"));
+    assert!(text.as_str().is_some_and(|text| text.contains("const xtide")), "{text}");
+    assert_eq!(otto.user_key("escape")["language"]["hover"], Value::Null);
+    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    otto.wait_for("the server gone", |o| {
+        (o.call(json!({"cmd": "state"}))["language"]["servers"] == json!([])).then_some(())
+    });
+}
+
 /// Vim's keys in the editor (`editor.vim`): a file opens in Normal, a block caret; motions with
 /// counts land in sight; `i` types behind a bar, Esc back; `v` selects both ends; `/` searches. A
 /// client's letter moves nothing.
