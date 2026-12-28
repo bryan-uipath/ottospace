@@ -15512,6 +15512,15 @@ fn call_mode_slows_what_agents_run_and_puts_it_back() {
     otto.wait_for("it put back", |o| (call(o)["slowed"] == 0 && !slowed(agents)).then_some(()));
 }
 
+/// Kills a process group when dropped: what a test started goes with it, pass or fail.
+struct Kill(i32);
+impl Drop for Kill {
+    fn drop(&mut self) {
+        // SAFETY: plain integers.
+        unsafe { libc::killpg(self.0, libc::SIGKILL) };
+    }
+}
+
 /// In a call, heavy work is listed in the phone's menu; the user's pick runs it at full speed, the
 /// call still on, and a second pick slows it again.
 #[test]
@@ -15534,6 +15543,7 @@ fn call_mode_lists_heavy_work_and_a_push_gives_it_full_speed() {
         let text = o.call(json!({"cmd": "capture", "pane": 1}))["text"].as_str()?.to_string();
         text.lines().find_map(|l| l.trim().strip_prefix("agent-command=")?.parse::<i32>().ok())
     });
+    let _kill = Kill(ottospace_mac::process::group(command).unwrap());
     let slowed = || ottospace_mac::process::in_background(command);
     let call = |o: &Otto| o.drawn()["status_bar"]["call"].clone();
     let shown = otto.wait_for("the phone", |o| Some(call(o)).filter(|c| c["rect"].is_array()));
@@ -15551,12 +15561,6 @@ fn call_mode_lists_heavy_work_and_a_push_gives_it_full_speed() {
     assert_eq!(call(&otto)["on"], true);
     pick(3);
     otto.wait_for("it slowed again", |o| (call(o)["paced"] == json!(["slowed"]) && slowed()).then_some(()));
-    unsafe extern "C" {
-        fn killpg(group: i32, signal: i32) -> i32;
-    }
-    let group = ottospace_mac::process::group(command).unwrap();
-    // SAFETY: plain integers; the group is this test's own.
-    unsafe { killpg(group, 9) };
 }
 
 /// Auto keeps the Mac awake for an armed routine's run within 12 hours, no agent at work; its
@@ -28814,13 +28818,6 @@ fn stray_taken_over(exec: bool) {
     };
     let shell = if exec { holder } else { ottospace_mac::process::parent(holder).expect("the stray's shell") };
     // The stray goes with the test, pass or fail.
-    struct Kill(i32);
-    impl Drop for Kill {
-        fn drop(&mut self) {
-            // SAFETY: plain integers.
-            unsafe { libc::killpg(self.0, libc::SIGKILL) };
-        }
-    }
     let _kill = Kill(shell);
     std::fs::create_dir_all(claude.join("sessions")).unwrap();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
