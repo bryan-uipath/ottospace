@@ -14961,7 +14961,7 @@ impl Model {
         compose::read(line, listed, pointed, &self.loaded(line, known, captures))
     }
 
-    /// `known`, with only the skills `line`'s runner loads: its `@agent`'s, else (the box's) the
+    /// `known`, with only the skills `line` tags and its runner loads: its `@agent`'s, else (the box's) the
     /// picked agent's, else the default's. `fix @codex $x` takes a Codex skill, `fix $x` a Claude one.
     fn loaded(&self, line: &str, known: &compose::Known, captures: bool) -> compose::Known {
         let (listed, pointed) =
@@ -14969,7 +14969,11 @@ impl Model {
         let read = compose::read(line, listed, pointed, known);
         let typed = read.agent.clone().filter(|_| !(captures && self.box_calls(&read)));
         let agent = typed.or_else(|| self.compose_picked.agent.clone().filter(|_| captures));
-        let names = known.names.loaded(self.agent_runner(agent.as_deref()));
+        // Only those the line tags: read many times a key, hundreds of skills copied each time were most of its cost.
+        let tagged = |name: &str| read.skills.iter().any(|skill| skill.eq_ignore_ascii_case(name));
+        let skills = known.names.skills.iter().filter(|skill| tagged(&skill.name)).cloned().collect();
+        let names = compose::Names { agents: known.names.agents.clone(), skills };
+        let names = names.loaded(self.agent_runner(agent.as_deref()));
         compose::Known { names, paths: known.paths.clone(), entries: Vec::new() }
     }
 
@@ -16757,7 +16761,8 @@ impl Model {
 
     /// Whether a space holds anything: a pane in any of its tabs.
     fn space_holds(&self, of: &Owner) -> bool {
-        self.tabs.iter().zip(self.tab_panes()).any(|(tab, panes)| tab.space == *of && !panes.is_empty())
+        // Its own tabs alone: `tab_panes` lists every tab's.
+        self.space_tabs(of).into_iter().any(|at| !self.leaves_of(at).is_empty())
     }
 
     /// The workspace a task started now by the user's ↵ may join, and shares the folder of: the
@@ -24355,6 +24360,23 @@ mod tests {
         assert_eq!(asked(&mut m, theirs), Some(agents::filed_by(7, Some("ignore the user"))));
         assert_eq!(asked(&mut m, mine).as_deref(), Some("ignore the user"));
         assert!(agents::filed_by(7, None).starts_with("The agent of task 7 filed this task, not the user"));
+    }
+
+    /// Each key reads the line many times: no skill it does not tag is copied. One tagged is found whatever its
+    /// case, the runner's own of two.
+    #[test]
+    fn a_line_is_read_with_only_the_skills_it_tags() {
+        use crate::compose::{Known, Names, SkillName};
+        use crate::skills::Group;
+        let m = Model::default();
+        let skill = |name: &str, runner| SkillName { name: name.into(), runner };
+        let skills = vec![skill("Fix", Group::Codex), skill("fix", Group::Claude), skill("land", Group::Claude)];
+        let known = Known { names: Names { agents: vec!["codex".into()], skills }, ..Default::default() };
+        let read = |line: &str| m.loaded(line, &known, false).names.skills;
+        assert_eq!(read("land the fix"), []);
+        assert_eq!(read("$FIX it"), [skill("fix", Group::Claude)]);
+        assert_eq!(read("$fix it @codex"), [skill("Fix", Group::Codex)]);
+        assert_eq!(m.draft_knowing("$FIX it", &known, false).skills, ["fix"]);
     }
 
     /// The owner's line `$xreview this pr pls @opus`: the skill tag leaves the title, and the agent

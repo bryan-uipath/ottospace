@@ -221,8 +221,12 @@ impl Model {
     pub(crate) fn close_emptied_task_spaces(&mut self, held: &[(Owner, Vec<PaneId>)], effects: &mut Vec<Effect>) {
         let mut closed = false;
         for (of, panes) in held {
+            // Asked for every space at every step: first what is true of nearly all, no pane closed.
+            if panes.iter().all(|id| self.pane(*id).is_some()) {
+                continue;
+            }
             let tabs = self.space_tabs(of);
-            if tabs.is_empty() || self.space_holds(of) || panes.iter().all(|id| self.pane(*id).is_some()) {
+            if tabs.is_empty() || self.space_holds(of) {
                 continue;
             }
             if self.space_pending(of) {
