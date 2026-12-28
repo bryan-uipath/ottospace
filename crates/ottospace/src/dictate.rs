@@ -119,11 +119,11 @@ impl Workspace {
         self.dispatch(Action::DictateKey { down, id: new_id(at), at, shift }, Origin::User, window, cx);
     }
 
-    /// ⌘⌘: Ask listens, or stops and asks (`Action::SayToggle`). The user's own key.
+    /// ⌘⌘: Ask listens (`Action::SayToggle`). The user's own key.
     pub(crate) fn dictate_say(&mut self, at: u64, window: &Window, cx: &mut Context<Self>) {
         let state = |this: &Self| this.model.dictation.as_ref().map(|on| (on.id.clone(), on.press));
         let (was, unseen) = (state(self), !self.ask_seen());
-        self.dispatch(Action::SayToggle { id: new_id(at), at, unseen }, Origin::User, window, cx);
+        self.dispatch(Action::SayToggle { id: new_id(at), at }, Origin::User, window, cx);
         // What the press did, for a card that never came up.
         let did = match (was, state(self)) {
             (None, Some(_)) => "opened",
@@ -253,10 +253,15 @@ impl Workspace {
         let Some(terminal) = self.terminals.get(&pane) else { return };
         // Its own shell in front: not an editor or a program the pane was started as.
         let runs = if terminal.at_shell() { Runs::Shell } else { Runs::Program };
-        let translate = crate::config::live().dictation.as_ref().and_then(|dictation| dictation.translate_now());
+        let config = crate::config::live();
+        let dictation = config.dictation.as_ref();
+        let translate = dictation.and_then(|dictation| dictation.translate);
         match dictation::route(words, runs, as_said, translate) {
             Route::Type => self.dictate_paste(pane, &dictation::typed_for(words, runs, as_said)),
-            route => self.dictate_card_open(pane, words.to_string(), route == Route::Ask, window, cx),
+            Route::Card => {
+                let yes = dictation.and_then(|dictation| dictation.translate_for());
+                self.dictate_card_open(pane, words.to_string(), yes, window, cx)
+            }
         }
     }
 

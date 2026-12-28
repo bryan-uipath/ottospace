@@ -22,7 +22,7 @@ const INSTALL_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 pub(crate) const LOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 /// Kept, the mic hears this long past the release: a word's end is said as the key goes up, and
 /// the last buffer (about 100 ms) is not in yet. Cut by 200 ms, "ls" comes back another word.
-const TAIL: std::time::Duration = std::time::Duration::from_millis(150);
+pub(crate) const TAIL: std::time::Duration = std::time::Duration::from_millis(150);
 /// Why an open let go of before it finished says nothing: the user's own stop.
 pub(crate) const STOPPED: &str = "stopped while opening";
 

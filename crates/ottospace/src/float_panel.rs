@@ -212,9 +212,15 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
     let (cover, rail, backdrop, clicks, level, keys, typed) = kind.unwrap_or_default();
     let content = move |cx: &mut gpui::App| {
         cx.new(|cx| {
-            if let Some(ws) = view.upgrade().filter(|_| typed.is_some() || clicks) {
-                cx.observe(&ws, move |view, _, cx| if backdrop { backdrop_told(view, cx) } else { cx.notify() })
-                    .detach();
+            if let Some(ws) = view.upgrade().filter(|_| typed.is_some() || clicks || cover) {
+                // The Curtain's, while it shows a city: its pictures and agents come with the workspace's frames.
+                let shows = move |ws: &Workspace| !cover || ws.cover_city(at);
+                cx.observe(&ws, move |view, ws, cx| match backdrop {
+                    true => backdrop_told(view, cx),
+                    false if shows(ws.read(cx)) => cx.notify(),
+                    false => {}
+                })
+                .detach();
             }
             View { ws: view, draw, at, waits: false }
         })
@@ -267,6 +273,11 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
                         }
                     },
                     _ => unsafe { ottospace_mac::window::float_panel(view) },
+                }
+                // Ask's: its card draws its own edge.
+                if keys.is_some() {
+                    // SAFETY: as above.
+                    unsafe { ottospace_mac::window::bare_panel(view) };
                 }
                 if let Some(level) = level {
                     // SAFETY: as above.

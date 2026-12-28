@@ -87,7 +87,10 @@ impl Model {
                 Listing::Read { files, base, cut }
             }
         };
-        std::sync::Arc::make_mut(change).listing = listing;
+        let change = std::sync::Arc::make_mut(change);
+        (change.listing, change.listed_of, change.moved) = (listing, Some(change.asking), false);
+        change.commits.take_if(|_| !matches!(change.listing, Listing::Read { .. }));
+        change.relight();
         self.review_followed(&root, effects);
     }
 
@@ -423,7 +426,9 @@ impl Model {
             Kind::Review { root } => Some(root.clone()),
             _ => None,
         });
-        let places = self.empty_places().into_iter().chain(self.behind_tab().map(At::Tab));
+        // The Curtain's city shows no change.
+        let places = self.empty_places().into_iter().filter(|at| *at != At::Curtain);
+        let places = places.chain(self.behind_tab().map(At::Tab));
         let mut cities = places.filter_map(|at| self.empty_folder(at).map(String::from)).collect::<Vec<_>>();
         // And each a device follows the city of (`remote_city`).
         cities.extend(self.remote_city_dirs().into_iter().map(String::from));
@@ -473,8 +478,13 @@ impl Model {
             if change.listing == Listing::Unlisted || change.head != head || fresh {
                 change.listing = Listing::Reading;
             }
+            // Pushed to, its commits stay until they are read again; another's go.
+            if change.head.is_some() != head.is_some() {
+                change.commits = None;
+            }
             (change.asked, change.pr, change.head, change.asking) = (asked, from_pr, head, self.change_asks);
             change.layers = layers;
+            change.relight();
         }
         let panes: Vec<(PaneId, String)> = (self.panes.iter())
             .filter_map(|pane| match &pane.kind {

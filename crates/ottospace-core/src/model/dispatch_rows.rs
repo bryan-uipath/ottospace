@@ -7,7 +7,7 @@ use super::ask_bar::Dispatch;
 use super::lanes::BOARD;
 use crate::board::{Board, Held, Line, LineLook, Step, StepState};
 use crate::chat_page::Row;
-use crate::dispatch::{Asked, Did, Exact, Handover, Run, WHOLE, What};
+use crate::dispatch::{Asked, Did, Exact, Handover, Run, Sought, WHOLE, What};
 use crate::talk::Subject;
 use crate::tasks::TaskId;
 use crate::transcript::{Entry, Transcript, clean};
@@ -118,6 +118,32 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
     let mut lines = vec![heard];
     if let Some((said, ms)) = &ask.here {
         lines.push(line("editor", clean(said), "matched here, no dispatcher", *ms));
+    }
+    // Why it waits, though a plain ask might not (`Model::ask_decide`).
+    let asks = if matches!(ask.did, Did::Held { .. }) { "so it asks first" } else { "" };
+    if ask.read && !ask.looks.read_brief() && !asks.is_empty() {
+        lines.push(line("read", "The answer you replied to read a brief".into(), asks, 0));
+    }
+    for look in &ask.looks.list {
+        let (icon, text, quiet) = match &look.sought {
+            Sought::Tasks { found, left: 0 } => ("robot", "Listed the tasks".to_string(), format!("{found} found")),
+            Sought::Tasks { found, left } => {
+                ("robot", "Listed the tasks".into(), format!("{found} of {} given", found.saturating_add(*left)))
+            }
+            Sought::Brief { task, name } => {
+                let of = if name.is_empty() { format!("task {task}") } else { clean(name) };
+                ("read", format!("Read the brief of {of}"), asks.into())
+            }
+            Sought::Refused { why } => ("robot", "Asked for something it was not given".into(), clean(why)),
+        };
+        let mut l = line(icon, text, &quiet, look.at);
+        exact(&mut l, look.said.as_ref(), bare, Vec::new());
+        lines.push(l);
+    }
+    if ask.looks.over > 0 {
+        let text = format!("Asked for {} more", ask.looks.over);
+        let quiet = format!("refused: {} at most", crate::dispatch::LOOKS_MOST);
+        lines.push(Line { time: String::new(), ..line("robot", text, &quiet, 0) });
     }
     let its = |text: &str, look| {
         let quiet = if look == LineLook::Gone { "" } else { "its words, not yours" };
@@ -360,8 +386,7 @@ impl Model {
     /// A filed task as its line opens to it: its title then, and where it works.
     fn filed_facts(&self, ask: &Asked, task: &crate::tasks::Task) -> Vec<(&'static str, String)> {
         let Did::Filed { title } = &ask.did else { return Vec::new() };
-        let repo = task.repo.as_deref().and_then(|path| self.repo_name(path)).or_else(|| task.alias.clone());
-        let mut place = repo.unwrap_or_else(|| "no repository".into());
+        let mut place = self.lookup_repo(task).unwrap_or_else(|| "no repository".into());
         if task.fresh.is_some() || task.made.is_some() {
             place.push_str(", in a new worktree");
         }
@@ -504,6 +529,8 @@ mod tests {
             why: Some("You named it.".into()),
             given: Some(Exact::new("all it was given", 100)),
             earlier: 0,
+            looks: Default::default(),
+            read: false,
             answer: Some(Exact::new("{}", 100)),
             took: 1_800,
             done: 1_900,
@@ -596,6 +623,44 @@ mod tests {
         ask.given = None;
         let line = opened(&ask);
         assert!(line.body.is_none() && line.left.unwrap().contains("gone"));
+    }
+
+    #[test]
+    fn each_look_up_is_a_line_in_its_order_that_opens_to_what_it_gave() {
+        let mut ask = asked(Did::Sent { text: "go on".into() });
+        let none = lines(&ask, "claude", Some(1), Vec::new());
+        assert_eq!(none.len(), 3, "no line where it looked nothing up");
+        ask.looks.add(Sought::Tasks { found: 6, left: 0 }, 200, "all six");
+        ask.looks.add(Sought::Tasks { found: 6, left: 3 }, 300, "six of them");
+        ask.looks.add(Sought::Brief { task: 47, name: "Bump the\u{1b}[31m auth crate".into() }, 400, "its brief");
+        ask.looks.add(Sought::Refused { why: "no task 9 in the list".into() }, 500, "no task 9 in the list");
+        ask.looks.over = 2;
+        for card in [None, Some(1)] {
+            let lines = lines(&ask, "claude", card, Vec::new());
+            let said: Vec<(String, &str, Option<&str>)> = (lines[1..6].iter())
+                .map(|l| (format!("{} ({})", l.text, l.quiet), l.time.as_str(), l.body.as_deref()))
+                .collect();
+            let want = [
+                ("Listed the tasks (6 found)", "0.2 s", Some("all six")),
+                ("Listed the tasks (6 of 9 given)", "0.3 s", Some("six of them")),
+                ("Read the brief of Bump the auth crate ()", "0.4 s", Some("its brief")),
+                (
+                    "Asked for something it was not given (no task 9 in the list)",
+                    "0.5 s",
+                    Some("no task 9 in the list"),
+                ),
+                ("Asked for 2 more (refused: 8 at most)", "", None),
+            ];
+            assert_eq!(said, want.map(|(text, time, body)| (text.to_string(), time, body)));
+            assert_eq!(lines.len(), none.len() + 5);
+        }
+        // Its private file gone: which task, never its name.
+        let run =
+            Run { n: 1, at: 1, to: "claude".into(), before: None, what: What::Ask(ask), fresh: false, fold: None };
+        let What::Ask(ask) = run.facts().what else { panic!() };
+        let lines = lines(&ask, "claude", Some(1), Vec::new());
+        assert_eq!(lines[3].text, "Read the brief of task 47");
+        assert!(lines[3].body.is_none() && lines[3].left.as_ref().unwrap().contains("not kept here"));
     }
 
     #[test]

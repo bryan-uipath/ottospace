@@ -18,10 +18,14 @@ pub(crate) enum Ear {
 impl Ear {
     /// The one the settings and the flags choose now.
     pub(crate) fn chosen(features: &Features) -> Result<Ear, String> {
-        let settings = crate::config::live();
-        match speech::engine(settings.speech.as_ref(), features) {
+        Ear::of(speech::engine(crate::config::live().speech.as_ref(), features))
+    }
+
+    /// `engine`'s, with the settings' model.
+    pub(crate) fn of(engine: Engine) -> Result<Ear, String> {
+        match engine {
             Engine::Apple => Ok(Ear::Apple),
-            Engine::Whisper => speech::whisper_model(settings.speech.as_ref()).map(Ear::Whisper),
+            Engine::Whisper => speech::whisper_model(crate::config::live().speech.as_ref()).map(Ear::Whisper),
             // Checked before its 632 MB download: a build before Swift 6.2 has a stub.
             Engine::Parakeet if !ottospace_mac::parakeet::available() => {
                 Err("this build has no Parakeet: it needs Swift 6.2 (Xcode 26) to build".into())
@@ -92,6 +96,14 @@ impl Recogniser {
         match self {
             Recogniser::Apple(apple) => apple.feed(samples),
             Recogniser::Whisper(whisper) => whisper.feed(samples),
+        }
+    }
+
+    /// `samples` whole, then its input ends.
+    pub(crate) fn finish(self, samples: &[f32]) {
+        match self {
+            Recogniser::Apple(apple) => samples.chunks(4_800).for_each(|buffer| apple.feed(buffer)),
+            Recogniser::Whisper(whisper) => whisper.finish(samples),
         }
     }
 }

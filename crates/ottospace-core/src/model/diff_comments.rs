@@ -173,6 +173,7 @@ fn from(base: Option<&str>) -> String {
         Some(crate::review::STAGED) => "staged diff".into(),
         Some(crate::review::UNSTAGED) => "unstaged diff".into(),
         Some(crate::review::CONFLICTED) => "conflicted diff".into(),
+        Some(crate::review::UNCOMMITTED) => "uncommitted diff".into(),
         Some(crate::review::ARMED) => "diff since armed".into(),
         Some(base) => format!("diff vs {base}"),
     }
@@ -327,7 +328,7 @@ impl DiffComment {
     fn of(&self, space: &Owner, path: &str, view: &Viewer) -> bool {
         self.space == *space && self.path == path && self.diff == view.diff && {
             // One branch, whichever copy of it the diff was read from: `origin/x`, `x`, or ours of `x`.
-            let of = |base: &Option<String>| base.as_ref().map(|b| b.strip_prefix("origin/").unwrap_or(b).to_string());
+            let of = |base: &Option<String>| rows_of(base).map(|b| b.strip_prefix("origin/").unwrap_or(b).to_string());
             of(&self.base) == of(&base(view))
         }
     }
@@ -339,11 +340,19 @@ const NOT_CHECKED_OUT: &str = ", not checked out";
 /// A diff's base as kept and said; another pull request's commit with it (`main at 1a2b3c4, not
 /// checked out`): its rows are that commit's, not the checkout's.
 fn base(view: &Viewer) -> Option<String> {
-    use crate::review::base_name;
+    use crate::review::{base_name, commit_id};
+    let short = |id: &str| id[..id.len().min(7)].to_string();
     view.base.as_ref().map(|base| match base.head.as_deref() {
-        Some(head) => format!("{} at {}{NOT_CHECKED_OUT}", base_name(&base.base), &head[..head.len().min(7)]),
+        // A commit's own change: `9f8e7d6 at 1a2b3c4`, its parent and it.
+        Some(head) if commit_id(&base.base) => format!("{} at {}{NOT_CHECKED_OUT}", short(&base.base), short(head)),
+        Some(head) => format!("{} at {}{NOT_CHECKED_OUT}", base_name(&base.base), short(head)),
         None => base_name(&base.base).to_string(),
     })
+}
+
+/// The base alone: whether it is checked out does not change its rows.
+fn rows_of(base: &Option<String>) -> Option<&str> {
+    base.as_deref().map(|base| base.strip_suffix(NOT_CHECKED_OUT).unwrap_or(base))
 }
 
 pub(super) fn overlaps(rows: [u32; 2], with: [u32; 2]) -> bool {
@@ -789,13 +798,20 @@ impl Model {
         let file = std::path::Path::new(&path);
         let repo = || self.repos.iter().map(|repo| repo.path.clone()).find(|repo| file.starts_with(repo));
         let root = view.base.as_ref().map(|base| base.root.clone()).or_else(repo);
+        // One of the branch's own commits is in the checkout.
+        let own = view.base.as_ref().is_some_and(|base| {
+            let change = self.changes.get(&base.root).filter(|change| change.head.is_none());
+            let commits = change.and_then(|change| change.commits.as_ref()).map_or(&[][..], |(commits, _)| commits);
+            commits.iter().any(|commit| base.head.as_ref() == Some(&commit.id) && base.base == commit.parent)
+        });
+        let base = base(view);
         Some(DiffComment {
             id: 0,
             space: self.pane_space(pane)?.clone(),
             shown: crate::diff::shown_path(&path, root.as_deref()),
             path,
             diff: view.diff,
-            base: base(view),
+            base: if own { rows_of(&base).map(String::from) } else { base },
             compared: view.base.clone(),
             rows: [0, 0],
             said: Vec::new(),
@@ -876,7 +892,7 @@ impl Model {
         let prs = self.viewer_prs(id);
         match c.spot.as_ref().filter(|_| c.for_pr() && !prs.is_empty()) {
             Some(spot) => prs.iter().any(|of| same_pr(&spot.of, of)),
-            None => c.base == base(view),
+            None => rows_of(&c.base) == rows_of(&base(view)),
         }
     }
 

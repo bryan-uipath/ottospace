@@ -292,6 +292,11 @@ impl Model {
         }
         let branch = self.checkout_branch_name(root);
         self.picks.insert(root.to_string(), Pick { branch, pr, base, whole, gone: false, fresh: true });
+        // Its commits are others: none picked, until they are read.
+        if let Some(change) = self.changes.get_mut(root) {
+            let change = std::sync::Arc::make_mut(change);
+            (change.commits, change.commits_of) = (None, None);
+        }
     }
 
     /// The change at `root` is read again.
@@ -300,6 +305,7 @@ impl Model {
             let change = std::sync::Arc::make_mut(change);
             change.asked.clear();
             change.listing = Listing::Reading;
+            change.relight();
         }
         self.pick_fresh(root);
     }
@@ -421,7 +427,10 @@ impl Model {
             (!matches!(change.listing, Listing::Reading | Listing::Unlisted)).then(|| (root.clone(), change.clone()))
         };
         for (root, change) in self.picks.iter().filter_map(landed).collect::<Vec<_>>() {
-            if self.change_diffs(&root).any(|(id, ..)| self.typed_comment(id).is_some()) {
+            // The code view's may be of what is not committed.
+            let rail = self.rail_open().filter(|open| open.root == root).map(|_| super::rail_review::RAIL);
+            let typed = |id| self.typed_comment(id).is_some();
+            if self.change_diffs(&root).any(|(id, ..)| typed(id)) || rail.is_some_and(typed) {
                 continue;
             }
             if let Some(pick) = self.picks.get_mut(&root) {

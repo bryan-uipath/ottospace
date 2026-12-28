@@ -400,6 +400,56 @@ pub fn parse_change(out: &str) -> (Vec<File>, bool) {
     (files, cut)
 }
 
+/// A commit of a change, with what it alone changed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Commit {
+    pub id: String,
+    pub parent: String,
+    pub subject: String,
+    /// When, in milliseconds since 1970.
+    pub at: u64,
+    /// Each one's `seen` names the commit: a tick is of its change there alone.
+    pub files: Vec<File>,
+    /// It has more than are kept.
+    pub cut: bool,
+}
+
+/// How `git log` is to say a change's commits for `parse_commits`, with `--raw --numstat -z`.
+pub const COMMITS_FORMAT: &str = "--format=%x01%H%x00%P%x00%ct%x00%s";
+
+/// Those commits, as git orders them; `true`: some of it is not what git says so, and they are not all. One with
+/// no parent, or a merge's two, is left out. Read field by field: a subject or a path may hold any mark of ours.
+pub fn parse_commits(out: &str) -> (Vec<Commit>, bool) {
+    let parts: Vec<&str> = out.split('\0').collect();
+    let (mut commits, mut at) = (Vec::new(), 0);
+    while at < parts.len() && !(at + 1 == parts.len() && parts[at].is_empty()) {
+        let [id, parent, time, subject] = parts[at..].first_chunk().copied().unwrap_or_default();
+        let Some(id) = id.strip_prefix('\x01').filter(|id| commit_id(id)) else { return (commits, true) };
+        let from = at + 4;
+        at = from;
+        // Each file's record and its paths, then each one's counts: a rename's has two paths.
+        while let Some(part) = parts.get(at) {
+            let raw = part.trim_start_matches('\n').strip_prefix(':').and_then(|raw| raw.rsplit(' ').next());
+            at += match raw {
+                Some(status) if status.starts_with(['R', 'C']) => 3,
+                Some(_) => 2,
+                None if part.starts_with('\x01') || !part.contains('\t') => break,
+                None if part.ends_with('\t') => 3,
+                None => 1,
+            };
+        }
+        let files = parts[from..at.min(parts.len())].join("\0");
+        let (mut files, cut) = parse_change(files.trim_start_matches('\n'));
+        files.iter_mut().for_each(|file| file.seen = format!("{id} {}", file.seen));
+        let subject = subject.chars().filter(|c| !c.is_control()).take(200).collect();
+        if commit_id(parent) {
+            let at = time.parse::<u64>().unwrap_or(0).saturating_mul(1000);
+            commits.push(Commit { id: id.into(), parent: parent.into(), subject, at, files, cut });
+        }
+    }
+    (commits, false)
+}
+
 /// Lock files, snapshots and other files a tool writes: last in the list, folded.
 pub(crate) fn generated(path: &str) -> bool {
     const NAMES: &[&str] = &[
@@ -565,6 +615,8 @@ pub const STAGED: &str = ":staged";
 pub const UNSTAGED: &str = ":unstaged";
 /// A conflicted file's: the working tree from `HEAD` (`git diff HEAD`), markers and all.
 pub const CONFLICTED: &str = ":conflicted";
+/// A file's whole uncommitted change, staged or not, untracked too: the working tree from `HEAD`.
+pub const UNCOMMITTED: &str = ":uncommitted";
 /// A routine's file from its text as the user armed it: the copy kept under `Base::from`, its hash.
 pub const ARMED: &str = ":armed";
 /// The Changes section's pick of the last commit: no ref's name (`~`), read as one.
@@ -575,7 +627,7 @@ pub const BRIEF: &str = ":brief";
 pub const BRIEF_NAME: &str = "The brief";
 
 /// Where a diff view's change starts: a checkout's merge base with `base`, to its `HEAD`; or
-/// `STAGED`, `UNSTAGED`, `CONFLICTED`, `ARMED`.
+/// `STAGED`, `UNSTAGED`, `CONFLICTED`, `UNCOMMITTED`, `ARMED`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Base {
     pub root: String,
@@ -658,11 +710,39 @@ pub struct Change {
     /// Counts its asks: the shell reads it again for each (`changes` is what it reads, by pull,
     /// as the city's files are).
     pub asking: u64,
+    /// The checkout's uncommitted files, one a path, once read for the code view; `true`: more than are kept.
+    pub local: Option<(Vec<File>, bool)>,
+    /// The commit checked out then.
+    pub(crate) local_head: Option<String>,
+    /// Another commit is checked out since `listing` was read: it is being read again.
+    pub(crate) moved: bool,
+    /// The ask (`asking`) `listing` answers.
+    pub(crate) listed_of: Option<u64>,
+    /// Its commits, the newest first, once read for the code view; `true`: more than are kept.
+    pub commits: Option<(Vec<Commit>, bool)>,
+    /// The ask (`asking`) they were read for: another, and they are read again.
+    pub(crate) commits_of: Option<u64>,
+    /// What the code view's city lights: `files`, and `local` with them.
+    pub(crate) lit: Vec<File>,
 }
 
 impl Default for Change {
     fn default() -> Self {
-        Change { listing: Listing::Unlisted, asked: Vec::new(), pr: false, head: None, layers: Vec::new(), asking: 0 }
+        Change {
+            listing: Listing::Unlisted,
+            asked: Vec::new(),
+            pr: false,
+            head: None,
+            layers: Vec::new(),
+            asking: 0,
+            local: None,
+            local_head: None,
+            moved: false,
+            listed_of: None,
+            commits: None,
+            commits_of: None,
+            lit: Vec::new(),
+        }
     }
 }
 
@@ -679,6 +759,32 @@ impl Change {
             Listing::Read { files, .. } => files,
             _ => &[],
         }
+    }
+
+    /// Not committed yet; none of another pull request's change: they are on what is checked out.
+    pub fn local_files(&self) -> &[File] {
+        self.local.as_ref().filter(|_| self.head.is_none()).map_or(&[], |(files, _)| files)
+    }
+
+    /// `lit` again, after either half changed: a file in both once, its lines added up, its `seen` both.
+    pub(crate) fn relight(&mut self) {
+        let mut lit = self.files().to_vec();
+        let at: std::collections::HashMap<String, usize> =
+            lit.iter().enumerate().map(|(at, file)| (file.path.clone(), at)).collect();
+        for file in self.local_files() {
+            let Some(both) = at.get(&file.path).map(|at| &mut lit[*at]) else {
+                lit.push(file.clone());
+                continue;
+            };
+            both.added = both.added.saturating_add(file.added);
+            both.removed = both.removed.saturating_add(file.removed);
+            both.seen = format!("{}\n{}", both.seen, file.seen);
+            // New on the branch, it still is.
+            if both.status != Status::Added || file.status == Status::Removed {
+                both.status = file.status;
+            }
+        }
+        self.lit = lit;
     }
 
     /// What `file`'s diff is read from: this change's `base`, at the commit it ends at.
@@ -1079,5 +1185,28 @@ index 1111111..2222222 100644
             assert!(others.iter().all(|o| apart(ours, *o)), "{ours:06x}");
         }
         assert_eq!(Status::Renamed.colour(), Status::Modified.colour());
+    }
+
+    /// No subject and no path passes for a commit, or hides one.
+    #[test]
+    fn commits_are_read_field_by_field() {
+        let id = |c: &str| c.repeat(40);
+        let head = |c: &str, parent: &str, says: &str| format!("\x01{}\0{}\05\0{says}\0", id(c), id(parent));
+        let raw = |status: &str, path: &str| format!(":100644 100644 {} {} {status}\0{path}\0", id("1"), id("2"));
+        let fake = format!("\x01{}", id("9"));
+        let out = [
+            head("a", "b", &fake),
+            head("b", "c", "Move\u{7}"),
+            format!("\n{}{}", raw("R100", "old\0new"), raw("M", "\x01x")),
+            "3\t1\t\0old\0new\00\t0\t\x01x\0".to_string(),
+            head("c", "d", "Last"),
+        ];
+        let (commits, short) = parse_commits(&out.concat());
+        let says: Vec<_> = commits.iter().map(|c| (c.id.clone(), c.subject.as_str(), c.files.len())).collect();
+        assert_eq!(says, [(id("a"), &fake[1..], 0), (id("b"), "Move", 1), (id("c"), "Last", 0)]);
+        assert_eq!((commits[1].files[0].added, commits[1].at, short), (3, 5000, false));
+        assert_eq!(parse_commits(""), (Vec::new(), false));
+        let (commits, short) = parse_commits(&(head("a", "b", "One") + "what is this\0"));
+        assert!(commits.len() == 1 && short);
     }
 }
