@@ -40,7 +40,7 @@ pub struct Untrusted(String);
 
 impl Untrusted {
     /// At most `max` bytes of `text`, cut at a character boundary.
-    pub(crate) fn new(text: &str, max: usize) -> Self {
+    pub fn new(text: &str, max: usize) -> Self {
         let mut end = text.len().min(max);
         while !text.is_char_boundary(end) {
             end -= 1;
