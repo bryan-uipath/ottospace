@@ -106,7 +106,7 @@ impl Model {
         };
         self.worker_takes(w, Some(&repo), task.agent.as_deref().or(task.persona.as_deref()))?;
         if !w.moves {
-            return Err(format!("{} runs an older ottospace: set it up again in Machines", w.name));
+            return Err(format!("{} runs an older Taloplex: set it up again in Machines", w.name));
         }
         // A worker takes one at a time.
         let back = self.returning.iter().any(|r| r.worker == worker);
@@ -720,7 +720,7 @@ pub(super) mod tests {
                 other => panic!("{other:?}"),
             }
         };
-        assert!(why(&|w| w.moves = false).contains("older ottospace"));
+        assert!(why(&|w| w.moves = false).contains("older Taloplex"));
         assert!(why(&|w| w.aliases = vec!["web".into()]).contains("app"));
         assert!(why(&|w| w.runners = vec![RunnerId::Codex]).contains("claude"));
         assert!(why(&|w| w.link = Link::Lost { since: 0 }).contains("atlas"));
@@ -830,7 +830,7 @@ pub(super) mod tests {
             let at = items.iter().position(|i| *i == Item::MoveTo(0)).expect("offered");
             assert_eq!((m.menu_label(items[at]), m.row_menu_why(at)), ("Move to atlas".into(), None));
             m.workers[0].moves = false;
-            assert!(m.row_menu_why(at).is_some_and(|why| why.contains("older ottospace")));
+            assert!(m.row_menu_why(at).is_some_and(|why| why.contains("older Taloplex")));
             m.workers[0].moves = true;
             assert_eq!(m.row_menu_action(Some(at)), Some(Action::TaskMove { task: id, to: ATLAS }));
             m.update(Action::RowMenuClose);

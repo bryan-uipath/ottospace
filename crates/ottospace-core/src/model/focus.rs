@@ -11,7 +11,7 @@ use crate::tasks::TaskId;
 /// Why a client's step on the focus editor is refused: the week's focus is the user's.
 pub const USERS_ALONE: &str = "only the user sets the week's focus";
 /// Why a client may not say what week it is.
-pub const SHELLS_ALONE: &str = "only ottospace says what week it is";
+pub const SHELLS_ALONE: &str = "only Taloplex says what week it is";
 
 /// A row of the editor: a Projects entry (its path), or an area that is no entry's (a name an
 /// earlier build's proposal brought), kept as it is.

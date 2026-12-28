@@ -8,7 +8,7 @@ use crate::model::{Effect, Model};
 /// What a socket request to keep the Mac awake answers.
 pub const USERS_ALONE: &str = "only you keep the Mac awake";
 /// What a client's made-up power source answers.
-pub const POWER_SHELLS: &str = "only ottospace reads the power source";
+pub const POWER_SHELLS: &str = "only Taloplex reads the power source";
 
 /// Auto holds this long after the last agent stops: a gap between turns keeps it.
 pub const GRACE_MS: u64 = 5 * 60_000;

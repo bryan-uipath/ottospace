@@ -300,7 +300,7 @@ fn a_pop_up_floats_over_its_apps_pane_at_its_own_size_and_a_big_window_is_offere
     let spot = host_and_park(&otto);
     let body = wait_for("the pane layout", || pane(1));
     // The pane's content on the canary's screen.
-    let window = rect(&state()["window"]).expect("ottospace window frame");
+    let window = rect(&state()["window"]).expect("Taloplex window frame");
     let over_pane = |f: [f64; 4]| {
         let [x, y] = middle(f);
         x > window[0] + body[0]
@@ -344,7 +344,7 @@ fn a_pop_up_floats_over_its_apps_pane_at_its_own_size_and_a_big_window_is_offere
     let (left, right) = (window[0] - main.x, main.x + main.w - (window[0] + window[2]));
     let room = left.max(right) >= 140.0;
     if !room {
-        eprintln!("skipped the dialog beside ottospace: no room beside {window:?} on {main:?}");
+        eprintln!("skipped the dialog beside Taloplex: no room beside {window:?} on {main:?}");
     } else {
         let x = if right >= left { window[0] + window[2] + 10.0 } else { window[0] - 710.0 };
         let at = [x, window[1] + 100.0];
@@ -473,7 +473,7 @@ fn a_canary_window_is_hosted_entered_left_and_restored() {
     // Enter: the window is raised by its title bar, so its content sits exactly over the pane's
     // content and its own title bar covers the pane header.
     assert_eq!(otto.call(json!({"cmd": "enter", "pane": 1}))["mode"], "app");
-    let window = rect(&state()["window"]).expect("ottospace window frame");
+    let window = rect(&state()["window"]).expect("Taloplex window frame");
     let live = wait_for("the window to cover its pane", || {
         frame(0).filter(|f| close(f[0], window[0] + body[0]) && close(f[1], window[1] + body[1] - crop))
     });
@@ -614,7 +614,7 @@ fn a_quick_leave_is_not_undone_by_the_apps_own_activation() {
         // Past two front-app checks.
         std::thread::sleep(Duration::from_millis(1200));
         assert_eq!(otto.call(json!({"cmd": "state"}))["mode"], "normal", "the leave stays");
-        assert_eq!(front_app().0, otto.child.id(), "and ottospace has the keyboard: {}", in_front());
+        assert_eq!(front_app().0, otto.child.id(), "and Taloplex has the keyboard: {}", in_front());
     }
 }
 
@@ -706,7 +706,7 @@ fn a_hosted_pane_is_dragged_by_its_header() {
     assert_eq!(otto.call(json!({"cmd": "enter", "pane": 1}))["mode"], "app");
     let over = live("the window to cover its pane");
     let before = drawn();
-    let window = rect(&before["window"]).expect("ottospace window frame");
+    let window = rect(&before["window"]).expect("Taloplex window frame");
     let header = of(&before, "headers", 1).expect("the header");
     let header = [window[0] + header[0], window[1] + header[1], header[2], header[3]];
     let bar = crop().expect("a title bar");
@@ -780,7 +780,7 @@ fn a_hosted_pane_is_dragged_by_its_header() {
         // The app came forward: ottospace may give it pane 1 (its first window, live). Let that settle.
         std::thread::sleep(Duration::from_millis(1500));
         let before = drawn();
-        let window = rect(&before["window"]).expect("ottospace window frame");
+        let window = rect(&before["window"]).expect("Taloplex window frame");
         let on_screen = |p: [f64; 2]| [window[0] + p[0], window[1] + p[1]];
         let inside = |r: [f64; 4], p: [f64; 2]| r[0] < p[0] && p[0] < r[0] + r[2] && r[1] < p[1] && p[1] < r[1] + r[3];
         // From 2's header, which the other window leaves free, to a point of pane 1 under it.
@@ -910,7 +910,7 @@ fn a_window_that_refuses_the_pane_size_is_shown_unscaled_at_the_pane_top_left() 
         (a[2] + b[2] + c[2] <= whole[2] && c[0] > b[0] && b[0] > a[0]).then_some([a, b, c])
     };
     let [ordinary, small, narrow] = wait_for("three panes", settled);
-    let window = rect(&state()["window"]).expect("ottospace window frame");
+    let window = rect(&state()["window"]).expect("Taloplex window frame");
     // Where a pane's content is on the canary's screen, and whether a window's content starts there.
     let over = |f: &[f64; 4], body: &[f64; 4], crop: f64| {
         close(f[0], window[0] + body[0]) && close(f[1], window[1] + body[1] - crop)
@@ -1629,7 +1629,7 @@ fn host_and_park(otto: &Proc) -> [f64; 2] {
 fn wait_exit(proc: &mut Proc, what: &str) {
     let start = Instant::now();
     while proc.child.try_wait().expect("wait").is_none() {
-        assert!(start.elapsed() < TIMEOUT, "{what}: ottospace did not end");
+        assert!(start.elapsed() < TIMEOUT, "{what}: Taloplex did not end");
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -1883,7 +1883,7 @@ fn user_wheel(otto: &Proc, x: f64, y: f64) {
             in_front()
         )
     };
-    wait_or("ottospace's window to be active", held, || {
+    wait_or("Taloplex's window to be active", held, || {
         let active = state()["window_active"] == true;
         if !active {
             ask_forward(otto.child.id());
@@ -1912,7 +1912,7 @@ fn on_picture(otto: &Proc) -> [f64; 2] {
     let state = || otto.call(json!({"cmd": "state"}));
     let shown =
         wait_for("a frame of its stream", || rect(&state()["shown"]["1"]).filter(|s| s[2] > 100.0 && s[3] > 200.0));
-    let window = rect(&state()["window"]).expect("ottospace window frame");
+    let window = rect(&state()["window"]).expect("Taloplex window frame");
     // Clear of the menu bar and the Dock.
     let main = ottospace_mac::display::all()[0];
     let left = (window[0] + shown[0]).max(main.origin.x);
@@ -1937,7 +1937,7 @@ fn the_users_wheel_enters_a_parked_app_pane_and_its_first_scroll_reaches_the_app
     let spot = host_and_park(&otto);
     let parked = || rect(&state()["hosted"]["1"]).filter(|f| close(f[0], spot[0]));
     let [x, y] = on_picture(&otto);
-    let window = rect(&state()["window"]).expect("ottospace window frame");
+    let window = rect(&state()["window"]).expect("Taloplex window frame");
     let counts = || state()["counts"].clone();
 
     // A client's wheel enters nothing, and says why.
@@ -2431,7 +2431,7 @@ fn the_window_fills_its_display_an_apps_window_stops_at_the_dock_and_every_end_b
     host_and_park(&otto);
     bring_forward(otto.child.id(), "ottospace");
     let window = || rect(&state()["window"]);
-    let before = window().expect("ottospace's window frame");
+    let before = window().expect("Taloplex's window frame");
     let small = rect(&state()["bounds"]["1"]).expect("the pane");
     // The display the window's middle is on.
     let [x, y] = middle(before);
@@ -2466,7 +2466,7 @@ fn the_window_fills_its_display_an_apps_window_stops_at_the_dock_and_every_end_b
     };
     let parked = wait_or("the app's picture to fill its pane", frames, filled);
     std::thread::sleep(Duration::from_millis(1200));
-    report(&format!("fill, ottospace in front, 1.2 s on: {}", frames()));
+    report(&format!("fill, Taloplex in front, 1.2 s on: {}", frames()));
     assert!(filled().is_some(), "after a second: {}", frames());
 
     // In the app: its bars come back over ottospace's edges, and ottospace's window stays. The
@@ -2491,7 +2491,7 @@ fn the_window_fills_its_display_an_apps_window_stops_at_the_dock_and_every_end_b
         (&Value::Null, &json!(true)),
         "{now}"
     );
-    assert_eq!(rect(&now["window"]).filter(at(display)).is_some(), true, "ottospace's window moved: {}", now["window"]);
+    assert_eq!(rect(&now["window"]).filter(at(display)).is_some(), true, "Taloplex's window moved: {}", now["window"]);
     assert_eq!(rect(&now["bounds"]["1"]), Some(body), "the layout moved under the app");
     // Back in ottospace: parked as before, the picture to the pane's foot again.
     assert_eq!(otto.call(json!({"cmd": "leave"}))["mode"], "normal");
@@ -2501,8 +2501,8 @@ fn the_window_fills_its_display_an_apps_window_stops_at_the_dock_and_every_end_b
         wait_or("the window to park", frames, || rect(&state()["hosted"]["1"]).filter(|f| !close(f[0], live[0])));
     assert!(close(again[2], parked[2]) && close(again[3], parked[3]), "parked {again:?}, first {parked:?}");
     std::thread::sleep(Duration::from_millis(1200));
-    report(&format!("fill, back in ottospace: {}", frames()));
-    assert!(filled().is_some(), "back in ottospace: {}", frames());
+    report(&format!("fill, back in Taloplex: {}", frames()));
+    assert!(filled().is_some(), "back in Taloplex: {}", frames());
 
     // The pane resized (a split beside it, then closed): the window keeps the display's frame.
     otto.call(json!({"cmd": "split", "axis": "right", "kind": "empty"}));
@@ -2677,7 +2677,7 @@ fn picture_of(otto: &Proc, pane: u64) -> [f64; 2] {
     let state = || otto.call(json!({"cmd": "state"}));
     let key = pane.to_string();
     let shown = wait_for("a frame of its stream", || rect(&state()["shown"][&key]).filter(|s| s[2] > 100.0));
-    let window = rect(&state()["window"]).expect("ottospace window frame");
+    let window = rect(&state()["window"]).expect("Taloplex window frame");
     [window[0] + shown[0] + shown[2] / 2.0, window[1] + shown[1] + shown[3] / 2.0]
 }
 
@@ -3038,14 +3038,14 @@ fn a_parked_panes_picture_is_its_window_pixel_for_pixel() {
     let (scale, shown) = (count(&s, "scale"), rect(&s["shown"]["1"]).expect("shown"));
     let canary_scale = canary.call(json!({"cmd": "state"}))["windows"][0]["scale"].as_f64().unwrap_or(0.0);
     report(&format!(
-        "sharp: ottospace scale {scale}, parked display {}, canary window {canary_scale}, stream {}×{} px for {}×{} pt",
+        "sharp: Taloplex scale {scale}, parked display {}, canary window {canary_scale}, stream {}×{} px for {}×{} pt",
         count(&s, "parking_scale"),
         count(&s, "stream_width_1"),
         count(&s, "stream_height_1"),
         shown[2],
         shown[3]
     ));
-    assert_eq!(count(&s, "stream_scale_1"), scale, "the stream captures at ottospace's scale");
+    assert_eq!(count(&s, "stream_scale_1"), scale, "the stream captures at Taloplex's scale");
     // No free corner of ottospace's scale (a 2× laptop, a 1× external to its right, lower): the
     // window draws at another scale parked, and no picture of it matches its pixels one to one.
     if count(&s, "parking_scale") != scale {
@@ -3056,7 +3056,7 @@ fn a_parked_panes_picture_is_its_window_pixel_for_pixel() {
     // What ottospace draws: its own window, the preview's rect in pixels. This reply waits for a
     // frame drawn after the one held came.
     state();
-    let otto_window = s["frame"]["window"].as_u64().expect("ottospace's window number");
+    let otto_window = s["frame"]["window"].as_u64().expect("Taloplex's window number");
     let drawn = window_pixels(otto_window, &support::temp(&format!("otto-sharp-{}.bmp", std::process::id())));
     let px = |v: f64| (v * scale).round() as usize;
     let (w, h) = (px(shown[2]), px(shown[3]));
@@ -3104,7 +3104,7 @@ fn a_parked_panes_picture_is_its_window_pixel_for_pixel() {
     assert_eq!(otto.call(json!({"cmd": "enter", "pane": 1}))["mode"], "app");
     // Over its pane and drawn at ottospace's scale: it may have been parked on another display.
     let spot = point(&s["parking"]).expect("parking spot");
-    wait_for("the window to go live at ottospace's scale", || {
+    wait_for("the window to go live at Taloplex's scale", || {
         let away = rect(&state()["hosted"]["1"]).is_some_and(|f| !close(f[0], spot[0]));
         let at = canary.call(json!({"cmd": "state"}))["windows"][0]["scale"].as_f64() == Some(scale);
         (away && at).then_some(())

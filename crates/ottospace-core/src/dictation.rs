@@ -11,17 +11,12 @@ use crate::talk::Subject;
 /// A client neither opens the user's microphone nor ends what they are saying.
 pub const USERS_ALONE: &str = "only the user dictates";
 /// What was heard, and that the mic closed, is ottospace's to say.
-pub const SHELLS_ALONE: &str = "only ottospace says what it heard";
+pub const SHELLS_ALONE: &str = "only Taloplex says what it heard";
 /// The key went down with no box to take the words.
 pub const NO_TARGET: &str = "focus a terminal, a file, the new-task box or a reply to dictate";
 
 /// Kept, and no word came: said, never dropped in silence.
 pub const NOTHING_HEARD: &str = "nothing heard: hold Right ⌥, wait for Listening, then talk";
-
-/// A ⌘⌘ this soon after the one that opened Ask is the same press, repeated.
-pub const AGAIN_MS: u64 = 800;
-/// As long while its card is not drawn yet (a busy Mac).
-pub const UNSEEN_MS: u64 = 5_000;
 
 /// Shorter is a tap (hands-free); longer is held, and its release inserts.
 pub const HOLD_MS: u64 = 300;
@@ -56,20 +51,17 @@ pub enum Runs {
 pub enum Route {
     /// Typed as said (`typed_for`).
     Type,
-    /// The card asks once whether words may go to the translator.
-    Ask,
-    /// To the translator: a command card.
-    Translate,
+    /// A command card, which asks first unless the user said yes to its runner (`Action::DictateCard`).
+    Card,
 }
 
 /// The shell in front and not said with ⇧: a plain command said as itself (`spoken::plain`) is
-/// typed, no translator. Else translated, once the user said yes (`translate`
-/// `Some(true)`), asked first when they never said (`None`). Anything else, typed as said.
+/// typed, no translator, whatever the user answered. Else a card, unless they said no (`translate`
+/// `Some(false)`). Anything else, typed as said.
 pub fn route(words: &str, runs: Runs, as_said: bool, translate: Option<bool>) -> Route {
     match (runs, as_said, translate) {
         (Runs::Shell, false, _) if spoken::plain(words).is_some() => Route::Type,
-        (Runs::Shell, false, Some(true)) => Route::Translate,
-        (Runs::Shell, false, None) => Route::Ask,
+        (Runs::Shell, false, None | Some(true)) => Route::Card,
         _ => Route::Type,
     }
 }
@@ -225,8 +217,8 @@ impl Proposal {
 /// Where a card has got to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stage {
-    /// The one-time question: may words go to the translator?
-    Ask,
+    /// The question, once a runner: may words go to this one? As the card names it.
+    Ask(crate::agents::OneShot),
     Translating,
     Proposed(Proposal),
     /// A red command after the first ↵: the second inserts it.
@@ -252,7 +244,7 @@ pub struct Card {
 /// The state says where the card is, never its words or command.
 fn stage_name<S: serde::Serializer>(stage: &Stage, s: S) -> Result<S::Ok, S::Error> {
     s.serialize_str(match stage {
-        Stage::Ask => "ask",
+        Stage::Ask(_) => "ask",
         Stage::Translating => "translating",
         Stage::Proposed(Proposal { risk: Risk::Read, .. }) => "read",
         Stage::Proposed(Proposal { risk: Risk::Change, .. }) => "change",
@@ -402,8 +394,8 @@ mod tests {
     #[test]
     fn only_a_shell_translates_never_with_shift_and_asks_once() {
         let route_of = |runs, as_said, translate| route("List all files.", runs, as_said, translate);
-        assert_eq!(route_of(Runs::Shell, false, None), Route::Ask);
-        assert_eq!(route_of(Runs::Shell, false, Some(true)), Route::Translate);
+        assert_eq!(route_of(Runs::Shell, false, None), Route::Card);
+        assert_eq!(route_of(Runs::Shell, false, Some(true)), Route::Card);
         assert_eq!(route_of(Runs::Shell, false, Some(false)), Route::Type);
         assert_eq!(route_of(Runs::Shell, true, Some(true)), Route::Type);
         assert_eq!(route_of(Runs::Program, false, Some(true)), Route::Type);
@@ -423,8 +415,8 @@ mod tests {
         assert_eq!(typed_for("Else", Runs::Shell, true), "else");
         assert_eq!(typed_for("Get status.", Runs::Shell, true), "get status");
         // One that pushes or writes: the card.
-        assert_eq!(route("Git push", Runs::Shell, false, Some(true)), Route::Translate);
-        assert_eq!(route("git diff dash dash output equals a", Runs::Shell, false, None), Route::Ask);
+        assert_eq!(route("Git push", Runs::Shell, false, Some(true)), Route::Card);
+        assert_eq!(route("git diff dash dash output equals a", Runs::Shell, false, None), Route::Card);
     }
 
     #[test]

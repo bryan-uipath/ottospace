@@ -72,8 +72,8 @@ existing app panes / slots work). we could potentially have a button or shortcut
   button of its own: the app's icon is it. Key: `snap_key`, ⌃⌥S proposed.
 - **Unsnap**: the same key while the windows are still in place returns each to its frame before the
   snap. Once the user has moved one, the key snaps again.
-- **What a layout is, seeing and changing it**: ranked windows, `layouts.md`. No split tree, pane, header, parking or slot. A
-  window with no role is left alone; other apps are never moved. Unsnap is `LayoutUndo`, as built.
+- **What a layout is, seeing and changing it**: learned from what the user saves, `layouts.md`. No split tree, pane, header,
+  parking or slot. Other apps are never moved. Unsnap is `LayoutUndo`, as built.
 - **A window that refuses its size** keeps what it took, and may overlap.
 - **Mixed apps** (Slack ⅓, Outlook ⅔): a snapshot of the display, under a name, with its own icon.
 
@@ -117,9 +117,8 @@ Each a pull request of its own.
 1. **The rail.** Sliver, slide, pin, far edge, drag and swap; Comment and New task.
 2. **Apps.** Pinned icons, as many as the user pins, then the grid. A click opens the app, brings it to the front and fills
    the display's usable area.
-3. **Layouts.** Snap, unsnap, the map, for any app: ranked windows, see `layouts.md`. Not yet: the key, changing a filter, mixed
-   apps.
-4. **Zoom.** Its built-in arrangements, and hiding while its display is shared. First measured by hand in a
+3. **Layouts.** Snap, unsnap, the map, for any app: see `layouts.md`. Not yet: the key, mixed apps.
+4. **Zoom.** Hiding while its display is shared. First measured by hand in a
    real meeting: minimum sizes, the shared-display signal.
 5. **City** that follows the front workspace, with Hold. A new task then opens no city pane of its own
    (below). Built: the Code button, a backdrop: the city fills the display under every app (Bryan, 2026-12-23: "i
@@ -187,7 +186,17 @@ diff beside them, in one column as ottospace's own diffs.
   turn of the city wins until the next file.
 - **The diff is the rail's own** (`model/rail_review.rs`), no pane's: ottospace's window is as it was. It reads,
   folds and draws as a pane's does. White space is always shown (`gw` is for panes).
-- **The rail's change is the branch's committed one**, from its base: uncommitted work is not in it yet.
+- **The rail's change is the branch's committed one**, from its base, and above it **what is not committed**: one row
+  a file, the commit to the working tree, staged or not, a new file whole. A file in both is listed in both, each with
+  its own diff and tick; its building is lit once, and a click there opens what is not committed. Headings show only
+  while something is uncommitted. Read every 3 s while the code view is open, else every 10 s for its button's count
+  (`side_rail/local.rs`), by no filter the repository names; another commit checked out, the branch's change is read
+  again.
+- **Its commits** are under the files (`model/rail_commits.rs`): All changes, then each from the base that shows, merges
+  left out, the newest first, 200 at most. One picked, the files, diffs, ticks and lit buildings are what it alone changed
+  (its parent to it); the button still counts the whole. Another pull request picked has its own, all of them; one amended
+  away, the whole change shows. `]k` `[k` go in the order they were made, `‹ ›` too. One `git log` reads them all, once
+  each time the change is read, only while the code view is open. Next: the whole stack's under their pull requests.
 - **Sign off needs new core rules**: `pr_post` submits as `COMMENT` alone, with no words of its own. A verdict
   and a note join `Submission`; the question before it says both. On the user's own pull request only Comment
   (GitHub refuses the rest). New commits since it was read: refused, as today. Never an agent's act.
@@ -245,7 +254,7 @@ diff in a pane holds there. A click gives its window the keyboard; Esc gives it 
 With one display (Bryan, 2026-12-27: "in the title bar we could have a button for the diff city view, so we could flip between
 it"; [options](one-display.html), the flip chosen): the top row's Code button turns the workspace's panes over to the same view
 and back. The split tree is untouched, as under zen. With a second display it is the rail's own Code button. A long task title
-is cut before the button is; with little room the button is its icon alone. Next there: uncommitted files; "Open in Code" from
+is cut before the button is; with little room the button is its icon alone. Next there: "Open in Code" from
 Changes; Review folded in.
 
 Next, each a pull request, in this order:

@@ -12,7 +12,7 @@ use crate::ax::Frame;
 use crate::tasks::Caller;
 
 /// Why a client may not say what the desktop's windows are.
-pub const SHELLS_ALONE: &str = "only ottospace reads the desktop's windows";
+pub const SHELLS_ALONE: &str = "only Taloplex reads the desktop's windows";
 /// Why anyone but the user may not grant an app.
 pub const USERS_ALONE: &str = "only the user grants an app";
 /// After See and act in an app's menu: no tool acts on the desktop's apps yet.

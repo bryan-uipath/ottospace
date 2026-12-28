@@ -430,7 +430,7 @@ mod tests {
         let pick = |m: &mut Model| step(m, Step::Show { path: "/w/b".into() });
         pick(&mut m);
         assert_eq!((shown(&m), m.rail_pick_kept()), (Some("/w/b"), Some(false)));
-        assert_eq!(m.own_folder(At::Rail), Some("/code/app"), "ottospace's window: as it was");
+        assert_eq!(m.own_folder(At::Rail), Some("/code/app"), "Taloplex's window: as it was");
         assert!(!m.rail_is_last());
         // Through Home it stays; then the workspace it was picked over is a change as any other.
         go(&mut m, HOME_TAB);

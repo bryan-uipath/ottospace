@@ -12,7 +12,7 @@ use crate::review::{BRIEF, Base, Entry, File, Listing, Page, Pick, Review, Seen}
 use crate::viewer::Read;
 
 /// Why a client's report of a change is refused: only the shell reads it.
-pub(crate) const SHELLS_ALONE: &str = "only ottospace reads a checkout's change";
+pub(crate) const SHELLS_ALONE: &str = "only Taloplex reads a checkout's change";
 /// The brief's piece of the progress bar is as wide as a change of this many lines.
 const BRIEF_SIZE: u32 = 20;
 /// Said when Review finds no checkout to show.
@@ -86,7 +86,10 @@ impl Model {
                 Listing::Read { files, base, cut }
             }
         };
-        std::sync::Arc::make_mut(change).listing = listing;
+        let change = std::sync::Arc::make_mut(change);
+        (change.listing, change.listed_of, change.moved) = (listing, Some(change.asking), false);
+        change.commits.take_if(|_| !matches!(change.listing, Listing::Read { .. }));
+        change.relight();
         self.review_followed(&root, effects);
     }
 
@@ -459,7 +462,12 @@ impl Model {
             if change.listing == Listing::Unlisted || change.head != head || fresh {
                 change.listing = Listing::Reading;
             }
+            // Pushed to, its commits stay until they are read again; another's go.
+            if change.head.is_some() != head.is_some() {
+                change.commits = None;
+            }
             (change.asked, change.pr, change.head, change.asking) = (asked, from_pr, head, self.change_asks);
+            change.relight();
         }
         let panes: Vec<(PaneId, String)> = (self.panes.iter())
             .filter_map(|pane| match &pane.kind {

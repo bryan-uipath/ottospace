@@ -440,19 +440,19 @@ pub(crate) fn authoring(dir: &str, taken: &[String], room: usize, skills: &[Stri
         }
     };
     format!(
-        "Your task is to write new ottospace routines from the user's request: one, or as many as it asks \
+        "Your task is to write new Taloplex routines from the user's request: one, or as many as it asks \
          for (e.g. port each of a folder of routines). A routine is a Markdown \
-         file in {dir} that ottospace runs on a schedule as an unattended agent task.\n\n\
+         file in {dir} that Taloplex runs on a schedule as an unattended agent task.\n\n\
          Write one new file per routine, {dir}/<name>.md, <name> lowercase words joined by hyphens, each \
          its own, not one of: \
-         {taken}. At most {room} more fit (ottospace lists {MAX_ROUTINES}): if the request needs more, ask \
+         {taken}. At most {room} more fit (Taloplex lists {MAX_ROUTINES}): if the request needs more, ask \
          first. Check that no file has that path first: never overwrite one. Write nothing else: never edit an existing routine, routines.json or settings, and never \
          arm or run it (only the user arms it, with the circle on its row in Routines).\n\n\
          Each one's frontmatter, YAML between --- lines:\n\
          - name: <name>\n\
          - description: one line, what it watches for and why\n\
          - trigger: with cron: \"m h dom mon dow\", five fields, local time (\"30 7 * * 1-5\": weekdays at \
-         07:30). ottospace fires only cron triggers.\n\
+         07:30). Taloplex fires only cron triggers.\n\
          - model: only if the user named one, as runner/model (claude/claude-opus-5-5, \
          codex/gpt-6.2-astra@high); else leave it out for the default agent.\n\
          - agent: only if the user named one: a saved agent (bob), or a runner and model as a tag \
@@ -464,7 +464,7 @@ pub(crate) fn authoring(dir: &str, taken: &[String], room: usize, skills: &[Stri
          it out (a run asks for permission and waits).\n\n\
          Its body is what the run's agent follows alone, with no one to ask: what to check, where \
          (absolute paths, repositories, commands), what counts as normal, critical (a human should act \
-         soon) and immediate (harm is ongoing), and what its report shows. ottospace tells each run how \
+         soon) and immediate (harm is ongoing), and what its report shows. Taloplex tells each run how \
          to write its verdict and report: do not repeat that.{skills}\n\n\
          If the schedule or what to check is unclear, ask the user one question with your recommendation \
          before writing. Once written, read each file back, then reply with each one's path and schedule in \
@@ -473,9 +473,9 @@ pub(crate) fn authoring(dir: &str, taken: &[String], room: usize, skills: &[Stri
     )
 }
 /// The task filed when `routines.json` was written by something other than ottospace.
-pub const CHANGED: &str = "routines.json was changed outside ottospace";
-pub const CHANGED_WHY: &str = "Something other than ottospace wrote ~/.ottospace/routines.json, the list of \
-    armed routines: a run's agent, a script, or an edit by hand. ottospace kept the routines armed as you \
+pub const CHANGED: &str = "routines.json was changed outside Taloplex";
+pub const CHANGED_WHY: &str = "Something other than Taloplex wrote ~/.ottospace/routines.json, the list of \
+    armed routines: a run's agent, a script, or an edit by hand. Taloplex kept the routines armed as you \
     set them and wrote the file back. If you did not make the change, look at what your routines' runs did \
     lately: one may have tried to arm a routine of its own.";
 
@@ -483,7 +483,7 @@ pub const CHANGED_WHY: &str = "Something other than ottospace wrote ~/.ottospace
 /// Who started a run, as its instructions say: the user (Run) or its schedule (a fire).
 pub const FILED_BY: [&str; 2] = ["the user", "its schedule"];
 
-pub const SHELLS_ALONE: &str = "only ottospace reads its files";
+pub const SHELLS_ALONE: &str = "only Taloplex reads its files";
 
 /// The mode that asks nothing: shown on its row.
 pub(crate) const BYPASS: &str = "bypassPermissions";
@@ -872,11 +872,11 @@ impl Routine {
             other => other.kind().into(),
         };
         format!(
-            "You are running the routine `{}` (its file: {}, trigger: {trigger}) in ottospace, started by \
+            "You are running the routine `{}` (its file: {}, trigger: {trigger}) in Taloplex, started by \
              {by}. Its instructions follow. Never push to a protected branch. Every run ends with a report: \
              a single self-contained HTML file at the path in $OTTO_REPORT, or, if the routine does not call \
              for HTML, a short markdown summary at the path in $OTTO_REPORT_MD. An HTML report is drawn dark, \
-             as ottospace is: its <style> starts with this stylesheet, and any colour of its own uses its \
+             as Taloplex is: its <style> starts with this stylesheet, and any colour of its own uses its \
              variables and classes (card, chip, with err, warn, ok, info; muted), never a light background: \
              {REPORT_CSS}\n\nAlso write $OTTO_VERDICT as \
              JSON: {{\"level\":\"normal|critical|immediate\",\"incident_key\":\"stable id for this issue\",\
@@ -910,7 +910,7 @@ impl Routine {
         let others: Vec<String> = others.map(|(id, path)| format!("  - run #{id}: {path}")).collect();
         let others = if others.is_empty() { " none".to_string() } else { format!("\n{}", others.join("\n")) };
         format!(
-            "The user wants to ask about run #{run} of the ottospace routine `{}`. This is a talk about that \
+            "The user wants to ask about run #{run} of the Taloplex routine `{}`. This is a talk about that \
              run, not a run of the routine: do not carry out its instructions, and change neither its file, \
              its notes nor a report unless the user asks.\n\n\
              Read first:\n\
@@ -2514,7 +2514,10 @@ pub(crate) mod tests {
         assert_eq!(asked[0].state, crate::tasks::State::NeedsYou);
         // Renamed by the user, still open: not asked again.
         let id = asked[0].id;
-        m.tasks.list.iter_mut().filter(|t| t.id == id).for_each(|t| t.title = "arms?".into());
+        m.tasks.list.iter_mut().filter(|t| t.id == id).for_each(|t| {
+            t.title = "arms?".into();
+            t.body = Some(CHANGED_WHY.replace("Taloplex", "ottospace")); // filed under the app's old name
+        });
         m.update(Action::RoutineArmsChanged.sent_by(Origin::System));
         assert!(!m.tasks.list.iter().any(|t| t.title == CHANGED));
     }

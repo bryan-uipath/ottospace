@@ -18,53 +18,53 @@ const MORE: [&str; 7] =
 const MAX_ABOUT: usize = 260;
 
 /// Commands run at once: each shows or arranges something, and its key takes it back.
-const QUICK: &[Command] = &[
-    Command::SplitRight,
-    Command::SplitDown,
-    Command::NewWebPage,
-    Command::Equalize,
-    Command::SwapLeft,
-    Command::SwapRight,
-    Command::SwapUp,
-    Command::SwapDown,
-    Command::NewTab,
-    Command::NextTab,
-    Command::PrevTab,
-    Command::FileExplorer,
-    Command::CodeCity,
-    Command::ReviewChanges,
-    Command::ShowChanges,
-    Command::ZoomOut,
-    Command::NextNeedsYou,
-    Command::GoHome,
-    Command::GoBack,
-    Command::GoForward,
-    Command::DrawerToggle,
-    Command::DrawerWide,
-    Command::DialToggle,
-    Command::SidebarToggle,
-    Command::SidebarPin,
-    Command::FillDisplay,
-    Command::ShowKeys,
-    Command::ShowNotices,
-    Command::EditSettings,
-    Command::Features,
-    Command::ColorTheme,
+const QUICK: &[(Command, &str)] = &[
+    (Command::SplitRight, "Split the pane right"),
+    (Command::SplitDown, "Split the pane down"),
+    (Command::NewWebPage, "Open a browser pane beside this one"),
+    (Command::Equalize, "Even out the splits"),
+    (Command::SwapLeft, "Swap with the pane on the left"),
+    (Command::SwapRight, "Swap with the pane on the right"),
+    (Command::SwapUp, "Swap with the pane above"),
+    (Command::SwapDown, "Swap with the pane below"),
+    (Command::NewTab, "Open a new tab"),
+    (Command::NextTab, "Go to the next tab"),
+    (Command::PrevTab, "Go to the tab before"),
+    (Command::FileExplorer, "Open the file explorer"),
+    (Command::CodeCity, "Open the code city"),
+    (Command::ReviewChanges, "Open the review of these changes"),
+    (Command::ShowChanges, "Show or hide the changed files"),
+    (Command::ZoomOut, "Zoom out, or back in"),
+    (Command::NextNeedsYou, "Go to the next task that needs you"),
+    (Command::GoHome, "Go to Welcome"),
+    (Command::GoBack, "Go back"),
+    (Command::GoForward, "Go forward"),
+    (Command::DrawerToggle, "Open or fold the conversation"),
+    (Command::DrawerWide, "Widen the conversation, or put it back"),
+    (Command::DialToggle, "Show or hide the agent dial"),
+    (Command::SidebarToggle, "Open or fold the sidebar"),
+    (Command::SidebarPin, "Pin or float the sidebar"),
+    (Command::FillDisplay, "Fill the whole display, or restore the window"),
+    (Command::ShowKeys, "Show the keys"),
+    (Command::ShowNotices, "Show past notices"),
+    (Command::EditSettings, "Open the settings"),
+    (Command::Features, "Open Features"),
+    (Command::ColorTheme, "Open the color themes"),
 ];
 
 /// Commands that wait for the user's yes: each closes, stops or covers something.
-const ASKED: &[Command] = &[
-    Command::ClosePane,
-    Command::CloseTab,
-    Command::HideSpace,
-    Command::PauseRoutines,
-    Command::DrawCurtain,
-    Command::BringBack,
+const ASKED: &[(Command, &str)] = &[
+    (Command::ClosePane, "Close this pane"),
+    (Command::CloseTab, "Close this tab"),
+    (Command::HideSpace, "Hide this task or workspace"),
+    (Command::PauseRoutines, "Pause or resume routines"),
+    (Command::DrawCurtain, "Draw the curtain"),
+    (Command::BringBack, "Bring all windows back"),
 ];
 
 /// Whether `command` runs with no yes first.
 pub(super) fn quick(command: Command) -> bool {
-    QUICK.contains(&command)
+    QUICK.iter().any(|(quick, _)| *quick == command)
 }
 
 /// Whether `command` closes what has the focus.
@@ -72,14 +72,27 @@ fn closes(command: Command) -> bool {
     matches!(command, Command::ClosePane | Command::CloseTab | Command::HideSpace)
 }
 
+/// Whether `command` acts on the pane with the focus, or beside it: a yes given later is for the one asked of.
+pub(super) fn of_pane(command: Command) -> bool {
+    use Command::*;
+    matches!(command, SplitRight | SplitDown | NewWebPage | Equalize | SwapLeft | SwapRight | SwapUp | SwapDown)
+        || matches!(command, FileExplorer | CodeCity | ReviewChanges | ShowChanges)
+}
+
 /// `command`'s id, as the router names it: `split_right`.
 fn id(command: Command) -> String {
     serde_json::to_value(command).ok().and_then(|id| id.as_str().map(str::to_string)).unwrap_or_default()
 }
 
+/// What `command` does, for the card to ask: `Split the pane right`.
+fn plain(command: Command) -> &'static str {
+    let said = QUICK.iter().chain(ASKED).find(|(known, _)| *known == command);
+    said.map_or(command.name(), |(_, said)| said)
+}
+
 /// The command `name` names, if Ask runs it.
 pub(super) fn command(name: &str) -> Option<Command> {
-    QUICK.iter().chain(ASKED).copied().find(|command| id(*command) == name)
+    QUICK.iter().chain(ASKED).map(|(command, _)| *command).find(|command| id(*command) == name)
 }
 
 pub(super) fn settable() -> impl Iterator<Item = &'static str> {
@@ -177,7 +190,7 @@ impl Model {
             said.push_str(&format!("{key} = {now}: {}\n", about(key)));
         }
         said.push_str("commands:\n");
-        for command in QUICK.iter().chain(ASKED) {
+        for (command, _) in QUICK.iter().chain(ASKED) {
             // A toggle says how it stands, so "hide the sidebar" never opens it.
             let now = match command {
                 Command::SidebarToggle if self.sidebar().is_some() => " Open now.",
@@ -228,7 +241,7 @@ impl Model {
                 none("no such window or app here".into())
             }
             // Asked of what had the focus as they spoke: never of what has it since.
-            Decision::Command { command, at } if at != self.focused && closes(command) => {
+            Decision::Command { command, at, .. } if at != self.focused && closes(command) => {
                 none("something else has the focus now: say it again".into())
             }
             Decision::Command { command, .. } if self.ends_agent(command) => {
@@ -284,6 +297,18 @@ impl Model {
         }
     }
 
+    /// After the user's yes: the focus goes back to the pane `decision` was asked of, if it is of one.
+    /// E.g. they came by ⌘J, from another tab.
+    pub(super) fn ask_here_back(&mut self, decision: &Decision, effects: &mut Vec<Effect>) {
+        if let Decision::Command { command, at: Some(at), .. } = *decision
+            && of_pane(command)
+            && self.focused != Some(at)
+            && self.pane(at).is_some()
+        {
+            self.focus(at, effects);
+        }
+    }
+
     /// Does it, as the user's: what the card says.
     pub(super) fn ask_here_carry(&mut self, decision: Decision, effects: &mut Vec<Effect>) -> String {
         match decision {
@@ -299,7 +324,7 @@ impl Model {
             }
             Decision::Command { command, .. } => {
                 effects.push(Effect::RunCommand { command });
-                command.name().trim_end_matches('…').to_string()
+                plain(command).to_string()
             }
             Decision::Windows(intent) => self.ask_move(intent, effects).unwrap_or_else(|| "Nothing to move".into()),
             _ => String::new(),
@@ -313,20 +338,26 @@ impl Model {
                 let was = self.here_settings.get(key).map(String::as_str);
                 let value = &self.setting_then(key, value).unwrap_or_else(|| value.clone());
                 let start = crate::settings::at_restart(key, was, value);
-                let start = if start { "\nIt takes effect the next time ottospace starts." } else { "" };
+                let start = if start { "\nIt takes effect the next time Taloplex starts." } else { "" };
                 let (now, then) = (said_value(was), said_value(Some(value)));
                 (format!("{key}: {now} → {then}"), format!("{}{start}", brief(key)))
             }
-            Decision::Command { command, at } => {
+            Decision::Command { command, at, .. } => {
                 // Which one: the folder it is in, under what it does.
                 let pane = at.filter(|_| *command == Command::ClosePane).and_then(|id| self.pane(id));
                 let folder = pane.and_then(|pane| pane.cwd.as_deref()).map(|cwd| format!("\nIt is in {cwd}"));
-                (command.name().into(), format!("{}{}", command.description(), folder.unwrap_or_default()))
+                (plain(*command).into(), format!("{}{}", command.description(), folder.unwrap_or_default()))
             }
             Decision::Windows(intent) => {
+                let on = |region: Option<Region>| match region {
+                    Some(Region::Left) => " to the left",
+                    Some(Region::Right) => " to the right",
+                    Some(Region::Full) => " to the full screen",
+                    _ => "",
+                };
                 let what = match intent {
-                    Intent::Open { app, .. } => format!("Open {app}"),
-                    Intent::Place { app, .. } => format!("Move {app}"),
+                    Intent::Open { app, region } => format!("Open {app}{}", on(*region)),
+                    Intent::Place { app, region } => format!("Move {app}{}", on(Some(*region))),
                     Intent::Tile { apps } => format!("Tile {}", apps.join(" and ")),
                     Intent::Undo => "Undo the last move".into(),
                 };
@@ -392,7 +423,7 @@ mod tests {
         let mut m = m;
         let mut effects = Vec::new();
         let shown = m.ask_here_shown(&hide);
-        let start = "The Dock is hidden while ottospace runs.\nIt takes effect the next time ottospace starts.";
+        let start = "The Dock is hidden while Taloplex runs.\nIt takes effect the next time Taloplex starts.";
         assert_eq!(shown, ("hide_dock: default → on".into(), start.into()));
         let opacity = Decision::Setting { key: "opacity".into(), value: "0.8".into() };
         assert_eq!(m.ask_here_shown(&opacity).0, "opacity: default → 0.8");
@@ -476,7 +507,7 @@ mod tests {
     #[test]
     fn a_close_is_of_the_pane_asked_about_and_never_ends_an_agent() {
         let mut m = with("{}");
-        let close = |at| Decision::Command { command: Command::ClosePane, at };
+        let close = |at| Decision::Command { command: Command::ClosePane, at, changes: None };
         let (here, elsewhere) = (m.focused, Some(999));
         assert_eq!(m.ask_here_check(close(here)), close(here));
         assert!(matches!(m.ask_here_check(close(elsewhere)), Decision::Nothing { .. }), "the focus moved");
@@ -489,7 +520,7 @@ mod tests {
         let at = crate::sessions::InPane { pane, ..at };
         m.in_panes.push(at);
         for command in [Command::ClosePane, Command::CloseTab] {
-            let ends = m.ask_here_check(Decision::Command { command, at: Some(pane) });
+            let ends = m.ask_here_check(Decision::Command { command, at: Some(pane), changes: None });
             assert!(matches!(ends, Decision::Nothing { .. }), "{ends:?}");
         }
     }
@@ -533,7 +564,7 @@ mod tests {
             assert!(matches!(asked(&m, "x", &run(never)).0, Decision::Nothing { .. }), "{never}");
         }
         let mut effects = Vec::new();
-        m.ask_here_carry(Decision::Command { command: Command::SidebarToggle, at: None }, &mut effects);
+        m.ask_here_carry(Decision::Command { command: Command::SidebarToggle, at: None, changes: None }, &mut effects);
         assert_eq!(effects, [Effect::RunCommand { command: Command::SidebarToggle }]);
     }
 

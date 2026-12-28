@@ -247,7 +247,7 @@ impl Why {
     pub fn words(self) -> &'static str {
         match self {
             Why::Sheet => "a sheet or child window: it stays on its parent",
-            Why::Kind => "not a window ottospace places",
+            Why::Kind => "not a window Taloplex places",
             Why::Rule => "a windows rule",
             Why::Tiny => "under 100×100: an app's helper",
             Why::Dialog => "a dialog or panel, so it floats",

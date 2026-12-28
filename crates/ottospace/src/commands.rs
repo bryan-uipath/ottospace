@@ -40,6 +40,7 @@ actions!(
         ShowCode,
         CopyState,
         CitySpin,
+        CompareSpeech,
         TypingTime,
         OpenSettings,
         EditSettings,
@@ -147,6 +148,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::InspectorRefresh => Box::new(InspectorRefresh),
         Command::CopyState => Box::new(CopyState),
         Command::CitySpin => Box::new(CitySpin),
+        Command::CompareSpeech => Box::new(CompareSpeech),
         Command::TypingTime => Box::new(TypingTime),
         Command::CalendarBack => Box::new(CalendarBack),
         Command::CalendarForward => Box::new(CalendarForward),
@@ -225,6 +227,7 @@ impl Workspace {
                 this.copy_text(state, None, ottospace_core::clip::Verb::Copied, cx);
             }))
             .on_action(cx.listener(|this, _: &CitySpin, window, cx| this.city_spin_start(this.input, window, cx)))
+            .on_action(cx.listener(|this, _: &CompareSpeech, window, cx| this.speech_compare_open(window, cx)))
             .on_action(cx.listener(|this, _: &PauseRoutines, window, cx| this.routines_pause(window, cx)))
             .on_action(cx.listener(|this, _: &ShowNotices, window, cx| this.show_notices(true, window, cx)))
             .on_action(cx.listener(|this, _: &DrawCurtain, window, cx| {
@@ -815,7 +818,7 @@ fn palette_items(palette: &Palette, keymap: &Keymap) -> Vec<Item> {
 
 /// Opens the user's folder, or a file in it, as Finder would. A test run that named no folder has none.
 fn open_in_user_folder(file: Option<&str>) -> Result<(), String> {
-    let Some(home) = config::get().home.as_ref() else { return Err("no ottospace folder in this run".into()) };
+    let Some(home) = config::get().home.as_ref() else { return Err("no Taloplex folder in this run".into()) };
     let path = file.map_or_else(|| home.clone(), |file| home.join(file));
     if !path.exists() {
         return Err(format!("{} does not exist yet", path.display()));

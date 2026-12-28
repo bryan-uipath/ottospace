@@ -314,7 +314,7 @@ pub(crate) fn answer_ask() {
 /// run it from another terminal before mending the freeze.
 pub(crate) fn command(args: &[String]) -> ! {
     let picture = args.iter().any(|a| a == "--picture");
-    let Some(dir) = folder() else { fail("no ottospace home") };
+    let Some(dir) = folder() else { fail("no Taloplex home") };
     // The running app's, as `<home>/running` says: another instance with this home leaves it.
     let pid = config::get().home.as_deref().and_then(crate::running::recorded).map_or(String::new(), |p| p.to_string());
     let before = Instant::now();
@@ -334,7 +334,7 @@ pub(crate) fn command(args: &[String]) -> ! {
         }
         if before.elapsed() > Duration::from_secs(3) {
             let _ = std::fs::remove_file(dir.join(ASK));
-            fail("no ottospace answered: is it running, with this home?");
+            fail("no Taloplex answered: is it running, with this home?");
         }
         std::thread::sleep(Duration::from_millis(100));
     };

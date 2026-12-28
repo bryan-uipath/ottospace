@@ -137,7 +137,7 @@ impl Files {
         git.env("GIT_NO_LAZY_FETCH", "1").args(["-c", "protocol.allow=never"]);
         child::hooks_off(&mut git, &self.hooks);
         for who in ["AUTHOR", "COMMITTER"] {
-            git.env(format!("GIT_{who}_NAME"), "ottospace").env(format!("GIT_{who}_EMAIL"), "ottospace@localhost");
+            git.env(format!("GIT_{who}_NAME"), "Taloplex").env(format!("GIT_{who}_EMAIL"), "ottospace@localhost");
         }
         git
     }
@@ -199,7 +199,7 @@ impl Files {
     /// The app's branch goes from `old` to `new`, if it is still at `old`.
     fn advance(&self, new: &str, old: Option<&str>) -> Said<()> {
         // `""`: no commit yet.
-        self.ask(&["update-ref", "-m", "ottospace: Design", "HEAD", new, old.unwrap_or("")], "").map(drop)
+        self.ask(&["update-ref", "-m", "Taloplex: Design", "HEAD", new, old.unwrap_or("")], "").map(drop)
     }
 
     /// The user's index follows from `old` to `new` in `names`, but for what they staged. It may be
@@ -790,7 +790,7 @@ mod tests {
         assert_eq!(app(&files), "three");
         assert_eq!(
             files.ask(&["log", "--format=%an: %B"], "").unwrap(),
-            "ottospace: 2 changes\n\n- Bigger\n- Red and bold\n\nottospace: Before Design"
+            "Taloplex: 2 changes\n\n- Bigger\n- Red and bold\n\nTaloplex: Before Design"
         );
         assert_eq!(files.ask(&["status", "--porcelain"], "").unwrap(), "");
         assert_eq!(files.ask(&["ls-tree", "--name-only", "HEAD"], "").unwrap(), "app.json\nindex.html");

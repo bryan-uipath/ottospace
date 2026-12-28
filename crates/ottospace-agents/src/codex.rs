@@ -41,8 +41,8 @@ pub(crate) fn models_ask() -> crate::ModelsAsk {
 }
 
 /// `initialize`'s params: who asks.
-fn client_info() -> Value {
-    json!({"clientInfo": {"name": "ottospace", "title": "ottospace", "version": env!("CARGO_PKG_VERSION")}})
+pub(crate) fn client_info() -> Value {
+    json!({"clientInfo": {"name": "ottospace", "title": "Taloplex", "version": env!("CARGO_PKG_VERSION")}})
 }
 
 /// The models' `model/list` request id.
@@ -598,7 +598,7 @@ impl Codex {
 }
 
 /// A tool item's tool, station, label and detail. `None` for items that are not calls.
-fn describe(item: &Value) -> Option<(String, Station, String, Untrusted)> {
+pub(crate) fn describe(item: &Value) -> Option<(String, Station, String, Untrusted)> {
     let text = |key: &str| item[key].as_str().unwrap_or("");
     let detail = |text: &str| Untrusted::new(text, MAX_DETAIL);
     Some(match item["type"].as_str()? {
@@ -740,7 +740,7 @@ impl std::fmt::Debug for Codex {
 }
 
 /// The requests the server sends and waits on, from the schema's `ServerRequest`.
-const SERVER_REQUESTS: &[&str] = &[
+pub(crate) const SERVER_REQUESTS: &[&str] = &[
     "item/commandExecution/requestApproval",
     "item/fileChange/requestApproval",
     "item/tool/requestUserInput",

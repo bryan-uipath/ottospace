@@ -807,7 +807,7 @@ impl Workspace {
                         }
                     }
                 })
-                .unwrap_or_else(|_| control::error("ottospace is closing"));
+                .unwrap_or_else(|_| control::error("Taloplex is closing"));
             let _ = reply.send(answer);
         })
         .detach();
@@ -955,7 +955,7 @@ impl Workspace {
                     }
                 }
             });
-            let _ = reply.send(answer.unwrap_or_else(|_| control::error("ottospace is closing")));
+            let _ = reply.send(answer.unwrap_or_else(|_| control::error("Taloplex is closing")));
         })
         .detach();
     }
@@ -1088,7 +1088,7 @@ impl Workspace {
                     None => control::error("no page opened: its workspace is gone, or a rule changed"),
                 }
             });
-            reply(answer.unwrap_or_else(|_| control::error("ottospace is closing")));
+            reply(answer.unwrap_or_else(|_| control::error("Taloplex is closing")));
         })
         .detach();
     }
@@ -1595,7 +1595,7 @@ async fn web_eval(
 ) -> Result<(String, Result<serde_json::Value, String>), String> {
     use ottospace_core::ax_web::{EVAL_MOST, eval_failed, eval_over, evaled};
     let who = (task, pass, Level::Act);
-    let closing = |_| "ottospace is closing".to_string();
+    let closing = |_| "Taloplex is closing".to_string();
     // `Runtime.enable` names each live context before it answers; off again at once, and
     // what was heard always taken, so the next read of this page is not refused.
     let enabled = ask(this, cx, pane, who, "Runtime.enable", serde_json::json!({})).await;
@@ -1683,7 +1683,7 @@ async fn ask(
                 .devtools(pane, method, params)
                 .ok_or_else(|| "no page open in this pane: it opens once on show".to_string())
         })
-        .map_err(|_| "ottospace is closing".to_string())??;
+        .map_err(|_| "Taloplex is closing".to_string())??;
     let json = cx
         .background_executor()
         .spawn(async move { answer.recv_timeout(WEB_WAIT).ok().and_then(Result::ok) })
@@ -2004,13 +2004,13 @@ async fn web_act(
                 ottospace_core::ax_web::agent_address(&url, now)?;
                 ottospace_core::ax_web::agent_resolved(&found, now)?;
                 // Its answers passed: the page's steps there go without a second lookup.
-                this.update(cx, |this, _| this.web.checked(pane, named, now)).map_err(|_| "ottospace is closing")?;
+                this.update(cx, |this, _| this.web.checked(pane, named, now)).map_err(|_| "Taloplex is closing")?;
             }
             if this.read_with(cx, |this, _| this.web_goes.get(&pane) != Some(&go)).unwrap_or(true) {
                 return Err("a newer web_go on this pane came first: not sent".into());
             }
             // Where it was sent: a dev server's own certificate there passes (`ax_web::certificate_passes`).
-            this.update(cx, |this, _| this.web.asked(pane, &url)).map_err(|_| "ottospace is closing".to_string())?;
+            this.update(cx, |this, _| this.web.asked(pane, &url)).map_err(|_| "Taloplex is closing".to_string())?;
             let act = stamp(this, cx, may)?;
             let went = ask(this, cx, pane, who, "Page.navigate", json!({ "url": url })).await;
             // A page that could not load answers with `errorText` (`net::ERR_NAME_NOT_RESOLVED`): failed.

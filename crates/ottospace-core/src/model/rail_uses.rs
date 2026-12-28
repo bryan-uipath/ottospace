@@ -160,7 +160,7 @@ impl Model {
     pub fn rail_link_lines(&self) -> Vec<LinkLine> {
         let Some(links) = self.rail_function().and_then(|picked| picked.links.as_ref()) else { return Vec::new() };
         let files: HashSet<&str> =
-            self.city_change(At::Rail).into_iter().flat_map(|c| c.files()).map(|file| file.path.as_str()).collect();
+            self.city_change(At::Rail).into_iter().flat_map(|c| &c.lit).map(|file| file.path.as_str()).collect();
         let show = self.side_rail.reading.links;
         let both = [(false, &links.callers, show != Show::Uses), (true, &links.uses, show != Show::Callers)];
         let mut lines = Vec::new();
