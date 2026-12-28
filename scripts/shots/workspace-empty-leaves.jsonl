@@ -17,3 +17,8 @@
 {"sleep_ms":2500}
 {"print":"workbooks"}
 {"shot":"left"}
+{"cmd":"key","keys":"cmd-p","as":"user"}
+{"sleep_ms":300}
+{"cmd":"key","keys":"w o r k s p a c e","as":"user"}
+{"sleep_ms":600}
+{"shot":"found"}
