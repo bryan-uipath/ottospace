@@ -53,11 +53,20 @@ impl Context {
     }
 }
 
-/// `words` as a new task where the user is, no router: the card's Make it a task.
+/// `words` as a new task, no router: the card's Make it a task and New task.
 pub(crate) fn task_of(words: &str, context: &Context) -> Decision {
     let title = title_of(words.lines().next().unwrap_or_default()).unwrap_or_default();
     let (text, repo) = (words.to_string(), context.repo.clone());
-    Decision::NewTask { title, text, repo, agent: None, priority: None, project: None, machine: None, later: false }
+    Decision::NewTask {
+        title,
+        text,
+        repo,
+        agent: None,
+        priority: None,
+        project: None,
+        machine: None,
+        later: defers(words),
+    }
 }
 
 /// The router's one decision, as the device reads it back.
@@ -487,6 +496,21 @@ impl Model {
         self.repo_names().map(|(listed, _)| listed).find(|listed| listed.eq_ignore_ascii_case(name)).map(str::to_string)
     }
 
+    /// `words` as a new task (`task_of`): in the one listed repository they name ("in web"), else where the
+    /// user is, unless they rule it out.
+    pub(super) fn ask_new_task(&self, words: &str, context: &Context) -> Decision {
+        let named = |repo: &String| {
+            let inside = |before: &Vec<String>| before.last().is_some_and(|w| w == "in" || w == "into");
+            before_name(repo, words).iter().any(inside) && !negated(repo, words) && !kept_out(repo, words)
+        };
+        let said: Vec<String> = self.remote_repos().into_iter().filter(named).collect();
+        let repo = match &said[..] {
+            [one] => Some(one.clone()),
+            _ => context.repo.clone().filter(|repo| !kept_out(repo, words)),
+        };
+        self.remote_say_check(task_of(words, &Context { repo, ..context.clone() }), super::ask_bar::USER)
+    }
+
     /// `decision` checked against the model: a message to a task that takes one, or a new task in
     /// a listed repository by a saved agent; text non-empty and capped. Names come back as
     /// listed. Anything else is `none`, saying why.
@@ -797,7 +821,7 @@ impl Model {
             Decision::Message { task, .. } => {
                 // What they said before, alone, is not what they say now ("no, leave it").
                 context.task == Some(*task)
-                    && !(ask && elsewhere(words))
+                    && !(ask && elsewhere(whole))
                     && mine.as_ref().is_some_and(|mine| {
                         mine == words.trim()
                             || (mine == whole && !refuses && !lower_words(words).iter().any(|w| is_no(w)))
@@ -936,17 +960,39 @@ fn said_day(words: &[String]) -> bool {
     (0..words.len()).any(|at| days.iter().any(|d| words[at..].starts_with(d)) && !(at > 0 && names(words[at - 1])))
 }
 
-/// The words say they turn to something else: "one other thing", "a new task". Where the user happens to be
-/// may not be where they go.
+/// The words say they turn to something else: "one other thing", "I'd also like to". Where the user
+/// happens to be may not be where they go.
 fn elsewhere(words: &str) -> bool {
-    let words = lower_words(words);
-    let pairs = [("other", "thing"), ("another", "thing"), ("new", "task"), ("another", "task"), ("separate", "task")];
+    let words: Vec<String> = lower_words(words).into_iter().filter(|w| !w.is_empty()).collect();
+    let pairs = [
+        ("more", "thing"),
+        ("something", "else"),
+        ("new", "task"),
+        ("separate", "task"),
+        ("also", "like"),
+        ("also", "want"),
+        ("to", "explore"),
+    ];
+    // "another quick thing": a word may stand between.
+    let other = |at: usize| {
+        let next = words[at + 1..].iter().take(2);
+        ["other", "another"].contains(&words[at].as_str())
+            && next.into_iter().any(|w| ["thing", "idea", "task"].contains(&w.as_str()))
+    };
     words.windows(2).any(|w| pairs.contains(&(w[0].as_str(), w[1].as_str())))
+        || (0..words.len()).any(other)
         || words.iter().any(|w| ["separately", "unrelated"].contains(&w.as_str()))
 }
 
+/// The words a new task is of, `heard` said last: with what they reply to, unless they turn to something
+/// else. "Yes, a new task" is still about what was said before.
+pub(super) fn theirs(heard: &str, context: &Context) -> String {
+    let last = lower_words(heard).into_iter().filter(|w| !w.is_empty()).rev().take(2).any(|w| w == "task");
+    if elsewhere(heard) && !points_back(heard) && !last { heard.to_string() } else { context.whole(heard) }
+}
+
 /// A request of its own, not a short answer to what was said before: "yes, do it", "in web".
-pub(super) fn stands_alone(words: &str) -> bool {
+fn stands_alone(words: &str) -> bool {
     let words = lower_words(words).into_iter().filter(|w| !w.is_empty());
     let words: Vec<String> = words.skip_while(|w| w == "please").collect();
     let answers = ["yes", "yeah", "yep", "no", "ok", "okay", "sure", "in", "the", "that", "it", "do"];
