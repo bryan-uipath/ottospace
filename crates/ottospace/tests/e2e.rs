@@ -19133,26 +19133,28 @@ fn a_tasks_script_after_the_users_reload_is_still_held_to_its_reach_in_chromium(
     let loads = || seen.lock().unwrap().iter().filter(|path| *path == "/").count();
     let robot = otto.control(&format!("agent:{page}"));
     let left = otto.bounds(&[page])[0][0];
+    let press = |step: i32| otto.user_click([left + f64::from(step) * 6., robot[1] + robot[3] / 2.]);
     let before = loads();
-    let mut pressed = Instant::now();
-    let found = (1..20).any(|step| {
-        // Before the click before: a load may be seen one step late.
-        let last = pressed;
-        pressed = Instant::now();
-        otto.user_click([left + f64::from(step) * 6., robot[1] + robot[3] / 2.]);
-        std::thread::sleep(Duration::from_millis(250));
-        loads() > before && {
-            pressed = last;
-            true
-        }
+    let reload = (1..20).find(|step| {
+        press(*step);
+        // Long enough for a slow load: seen a step late, it would name a spot past ↻.
+        std::thread::sleep(Duration::from_millis(1000));
+        loads() > before
     });
-    assert!(found, "no ↻ in the header");
+    let reload = reload.expect("no ↻ in the header");
+    // Past the 2 s a navigation is the user's: only the press below makes one theirs.
+    std::thread::sleep(Duration::from_millis(2100));
     otto.wait_for("nothing stopped since", |o| {
-        Some(o.raw(&json!({"cmd": "app_read", "pane": page, "pass": pass, "query": "made-up reload"}).to_string()))
-            .filter(|r| r["ok"] == true && r["captured"]["stopped"].is_null())
+        Some(read(o)).filter(|r| r["ok"] == true && r["captured"]["stopped"].is_null())
     });
-    // Within the 2 s a navigation is the user's: later, the step is checked anyway.
-    eval("location = 'http://10.255.255.1/made-up'; 1");
+    // Marked, so the script below steps from the reloaded page, never from this one.
+    eval("window.madeUpOld = 1; 1");
+    let before = loads();
+    let pressed = Instant::now();
+    press(reload);
+    otto.wait_for("the reload", |_| (loads() > before).then_some(()));
+    // Within those 2 s: later, the step is checked anyway.
+    eval("window.madeUpOld ? 0 : (location = 'http://10.255.255.1/made-up', 1)");
     assert!(pressed.elapsed() < Duration::from_millis(1950), "too late to tell: {:?}", pressed.elapsed());
     stopped("the script's step stopped");
     drop(otto);
