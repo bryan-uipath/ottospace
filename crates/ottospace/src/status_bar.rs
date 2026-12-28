@@ -117,6 +117,12 @@ pub struct UsageReader {
     roots: std::sync::Arc<std::sync::Mutex<Vec<(Owner, i32)>>>,
     /// Whether the network is read (`network_usage`): set from the main thread.
     network: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Whether agents' commands give way to a call (`call_mode`): set from the main thread.
+    slow: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Whether a call is on, sent on a change; none in a test run.
+    pub(crate) call: Receiver<bool>,
+    /// How many processes are slowed.
+    slowed: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     _alive: Sender<()>,
 }
 
@@ -129,6 +135,11 @@ impl UsageReader {
         let weighing = roots.clone();
         let network = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let networked = network.clone();
+        let slow = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let slowing = slow.clone();
+        let slowed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = slowed.clone();
+        let (heard, call) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut last_power = None;
             let mut read_power = move || {
@@ -150,12 +161,21 @@ impl UsageReader {
             let cores = std::thread::available_parallelism().map_or(1, usize::from);
             let mut moved = ottospace_mac::network::Sampler::default();
             let mut sent = None;
+            let (mut last_call, mut giving) = (false, crate::call_mode::GivesWay::default());
             while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = stop.recv_timeout(USAGE_EVERY) {
                 if system {
                     read_power();
                 }
+                if system && let Some(now) = crate::call_mode::hear().filter(|now| *now != last_call) {
+                    last_call = now;
+                    let _ = heard.send(now);
+                    ottospace_mac::wake::nudge();
+                }
                 let mut usage = if system { sampler.sample() } else { Usage::default() };
                 let roots = weighing.lock().map(|roots| roots.clone()).unwrap_or_default();
+                let pids: Vec<i32> = roots.iter().map(|(_, pid)| *pid).collect();
+                let count = giving.sweep(&pids, slowing.load(std::sync::atomic::Ordering::Relaxed));
+                counted.store(count, std::sync::atomic::Ordering::Relaxed);
                 let now = ottospace_mac::process::ticks();
                 let (spaces, trees): (Vec<_>, Vec<_>) =
                     roots.into_iter().map(|(space, pid)| (space, ottospace_mac::process::tree(pid))).unzip();
@@ -202,7 +222,7 @@ impl UsageReader {
                 }
             }
         });
-        Self { reads, power, roots, network, _alive: alive }
+        Self { reads, power, roots, network, slow, call, slowed, _alive: alive }
     }
 }
 
@@ -246,6 +266,7 @@ pub struct Segments {
     pub agents: Stateful<Div>,
     pub notices: Stateful<Div>,
     pub awake: Stateful<Div>,
+    pub call: Stateful<Div>,
     pub apps: Stateful<Div>,
     pub fit: Fit,
 }
@@ -316,6 +337,7 @@ impl Workspace {
         if let Ok(mut held) = reader.roots.lock() {
             *held = roots;
         }
+        reader.slow.store(self.model.call_mode.on(), std::sync::atomic::Ordering::Relaxed);
     }
 
     /// The meeting the bar names now.
@@ -406,13 +428,13 @@ impl Workspace {
             limits_fuller: limits_width(LimitsForm::Fuller),
         };
         // The bar's padding, the gaps between what it holds and the line before the agents.
-        let shown = 5 + usize::from(place.is_some()) + usize::from(meeting.is_some()) + 1;
+        let shown = 6 + usize::from(place.is_some()) + usize::from(meeting.is_some()) + 1;
         // The pages agents use behind: never left out, so its room is taken first.
         let pages = self.pages_text();
         let middle = middle + pages.as_ref().map_or(0., |text| width(window, text) + ICON + GAP);
-        // The load's gap is in its width: it may be left out. So is the time left; the bell, the cup
-        // and the robot are not.
-        let room = f32::from(window.viewport_size().width) - 16. - GAP * (shown - 1) as f32 - 1. - middle - 36.;
+        // The load's gap is in its width: it may be left out. So is the time left; the bell, the
+        // phone, the cup and the robot are not.
+        let room = f32::from(window.viewport_size().width) - 16. - GAP * (shown - 1) as f32 - 1. - middle - 48.;
         let fit = status_bar::fit(room, widths);
         Segments {
             limits: limits.map(|shown| self.limits_segment(&shown, fit.limits)),
@@ -423,6 +445,7 @@ impl Workspace {
             agents: self.agents_segment(agents, fit.agents_short, cx),
             notices: self.notices_segment(cx),
             awake: self.awake_segment(left.filter(|_| !fit.awake_left_hidden), cx),
+            call: self.call_segment(cx),
             apps: self.apps_segment(cx),
             fit,
         }
@@ -693,6 +716,25 @@ impl Workspace {
             .on_click(cx.listener(|this, _, window, cx| this.click_status("awake", window, cx)))
     }
 
+    /// The phone: lit while agents' commands give way to a call, grey in Auto with none, crossed out
+    /// when Off. A click opens its menu.
+    fn call_segment(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let call = self.model.call_mode;
+        let color = if call.on() { theme::APP } else { theme::MUTED };
+        let off = call.mode == ottospace_core::call_mode::Mode::Off;
+        let path = if off { "icons/phone-off.svg" } else { "icons/phone.svg" };
+        let tip = if call.on() { "Call mode: agents' commands run slower" } else { "Call mode" };
+        div()
+            .id("status-call")
+            .relative()
+            .flex_none()
+            .cursor_pointer()
+            .child(svg().path(path).size(px(12.)).text_color(rgb(color)))
+            .child(self.controls.mark("status:call"))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
+            .on_click(cx.listener(|this, _, window, cx| this.click_status("call", window, cx)))
+    }
+
     /// The bell: the notices said before. No badge: it asks for nothing. Dimmed while there are none.
     fn notices_segment(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let none = self.model.notice_log.past().next().is_none();
@@ -748,6 +790,7 @@ impl Workspace {
                 self.dispatch(Action::Tick { now: now_ms() }, ottospace_core::Origin::System, window, cx);
                 self.open_row_menu(MenuOf::Awake, false, window, cx)
             }
+            "call" => self.open_row_menu(MenuOf::CallMode, false, window, cx),
             "notices" => self.show_notices(false, window, cx),
             "apps" => self.open_row_menu(MenuOf::DesktopApps, false, window, cx),
             _ => {}
@@ -822,6 +865,13 @@ impl Workspace {
                 "mode": match self.model.awake.mode { Mode::Off => "off", Mode::Auto => "auto", Mode::On { .. } => "on" },
                 "held": match self.model.awake.held { Hold::None => "none", Hold::System => "system", Hold::Unlocked => "unlocked" },
                 "left": self.awake_left().filter(|_| !fit.awake_left_hidden),
+            }),
+            // Call mode: `on` while agents' commands give way, and how many processes do.
+            "call": serde_json::json!({
+                "rect": self.controls.bounds("status:call").map(crate::rect),
+                "mode": self.model.call_mode.mode,
+                "on": self.model.call_mode.on(),
+                "slowed": self.usage_reader.as_ref().map_or(0, |r| r.slowed.load(std::sync::atomic::Ordering::Relaxed)),
             }),
             "shrink": fit.steps(),
         })
