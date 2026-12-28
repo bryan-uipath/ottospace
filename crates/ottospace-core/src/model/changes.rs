@@ -198,13 +198,13 @@ impl Model {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::layout::Axis;
     use crate::model::{Kind, Origin, Repo, Section};
     use crate::review::File;
 
-    const ROOT: &str = "/code/app";
+    pub(in crate::model) const ROOT: &str = "/code/app";
 
     /// A listed checkout on show (a terminal in it), the section open, its locals and branch read.
     fn opened() -> Model {
@@ -772,7 +772,7 @@ mod tests {
         assert_eq!(m.changes[ROOT].head.as_deref(), Some(OID));
     }
 
-    const HEADS: [&str; 4] = [
+    pub(in crate::model) const HEADS: [&str; 4] = [
         "1111111111111111111111111111111111111111",
         "2222222222222222222222222222222222222222",
         "3333333333333333333333333333333333333333",
@@ -780,7 +780,7 @@ mod tests {
     ];
 
     /// The checkout on #685 of `STACK`, each with its commit.
-    fn stacked() -> Model {
+    pub(in crate::model) fn stacked() -> Model {
         let mut m = opened();
         let stack: Vec<_> = STACK.iter().zip(HEADS).map(|((n, h, b), oid)| (*n, *h, *b, Some(oid))).collect();
         prs_at(&mut m, "feature", &stack);

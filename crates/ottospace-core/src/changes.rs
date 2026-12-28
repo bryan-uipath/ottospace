@@ -324,6 +324,11 @@ pub(crate) fn pick_bases(base: &str) -> Vec<String> {
     vec![format!("origin/{base}"), base.into()]
 }
 
+/// Whether a change read from `base` is from the branch `of`, whichever's copy.
+pub(crate) fn reads_from(base: &str, of: &str) -> bool {
+    crate::review::ours_branch(base) == Some(of) || pick_bases(of).iter().any(|b| b == base)
+}
+
 /// A row of the section: a file, by area and path.
 pub type Row = (Area, String);
 

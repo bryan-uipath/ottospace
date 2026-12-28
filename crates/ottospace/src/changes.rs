@@ -231,13 +231,9 @@ impl Workspace {
     /// The branch group's heading: its pull request's, else its base's. Other areas their label.
     fn branch_label(&self, area: Area, pr: Option<u32>) -> String {
         let branch = self.model.changes_branch();
-        let base = match branch.map(|b| &b.listing) {
-            Some(Listing::Read { base, .. }) => base.clone(),
-            _ => String::new(),
-        };
-        // The pull request's when picked, or read from its base (the first two asked), not a fallback.
+        // The pull request's when picked, or read from its base, not a fallback.
         let picked = self.changes_pick().is_some_and(|pick| pick.base.is_some());
-        let pr = pr.filter(|_| picked || branch.is_some_and(|b| b.pr && b.asked.iter().take(2).any(|a| *a == base)));
+        let pr = pr.filter(|_| picked || branch.is_some_and(|b| b.from_pr()));
         match (area, pr) {
             (Area::Branch, Some(n)) => format!("Pull request #{n}"),
             _ => area.label().to_string(),
@@ -281,6 +277,8 @@ impl Workspace {
         if self.changes_pick().is_some_and(|pick| pick.gone) {
             all.push(div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(PICK_GONE).into_any_element());
         }
+        let fetch = self.model.changes_root().and_then(|root| self.fetch_row(root, "changes:fetch".into(), cx));
+        all.extend(fetch.map(|row| row.px_2().text_xs().text_color(rgb(theme::MUTED)).into_any_element()));
         all
     }
 
