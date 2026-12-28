@@ -3478,7 +3478,7 @@ impl Workspace {
                     let done = self.worktrees.0.clone();
                     // Only in the folder the settings name now, whatever the core was told.
                     let root = Some(root.clone()).filter(|root| config::worktrees_dir().as_ref() == Some(root));
-                    let warm = self.model.features.on(Feature::WarmTarget);
+                    let warm = config::live().warm_target.unwrap_or(true);
                     let (repo, branch, path, from) = (repo.clone(), branch.clone(), path.clone(), from.clone());
                     worktree::start(repo, branch, path, root, *fresh, *there, *restore, from, warm, done);
                 }
