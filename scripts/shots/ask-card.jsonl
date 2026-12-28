@@ -1,4 +1,4 @@
-# Ask's card at each step: listening (⌘⌘, the words heard, the meter), asking (the pill),
+# Ask's card at each step: listening (⌘⌘, the words heard, the meter), asking,
 # the dispatcher's words held (`held`), then sent on ↵: the outcome. The web bundle (`--bin
 # target/web/ottospace.app/Contents/MacOS/ottospace`) draws it as the page's slip; without Chromium, the
 # native card.

@@ -226,10 +226,9 @@ come first.
    card instead: no panel opens on the user's screen.
 
    **Steps, and a warm router.** The card shows one step at a time (`Model::ask_step`): listening;
-   asking, a one-line pill (`Asking the dispatcher…`, swept by `ui::shimmer`, still under Reduce
-   Motion, and its seconds, the core due each whole second), which takes no key and, in a test
-   run's window, no click; the proposal; the outcome, under `You said: …`, a local match's saying
-   `Done here, no dispatcher`. An ask goes to say's kept router, one process
+   asking (`Asking the dispatcher…`, swept by `ui::shimmer`, still under Reduce Motion, and its
+   seconds, the core due each whole second); the proposal; the outcome, under the words, a local
+   match's saying `Done here, no dispatcher`. One width and one top edge throughout. An ask goes to say's kept router, one process
    shared with remote devices: Ask opening or ⌘⌘ listening starts it (`Effect::AskWarm`), so the
    words find it warm. An ask never waits behind a device's say (a start under way at most 500 ms):
    busy, or failed but for time, it goes to a router started for it; a device's say waits for an
@@ -244,8 +243,8 @@ come first.
    whole answer, so the card shows no partial "leaning" step: there is nothing to show in between.
    Each ask's time and router go to the event log (`ask_routed`), never its words.
 
-   **In the background, it goes on in a task.** Esc, ⌥Esc or the pill's × while it asks cancels it:
-   a late answer lands nowhere. The pill's Background (`Action::AskBarLater`), or ⌘⌘ to say something
+   **In the background, it goes on in a task.** Esc, ⌥Esc or × while it asks cancels it:
+   a late answer lands nowhere. Its Finish in background (`Action::AskBarLater`), or ⌘⌘ to say something
    else, never drops the ask: `Model::ask_bar_park` files a task of
    the dispatcher's (`dispatched`, Running) titled with the words, a notice saying so, and its
    answer lands there (`ask_bar::Dispatch`, kept while the app runs; never in the state). The
@@ -299,13 +298,18 @@ come first.
    **The slip on Ask's card.** In the web build Ask's card is the same slip, drawn by the
    conversation page in its slip mode (`chat_page/ask_slip.rs`, `body.ask`, `drawSlip`; styles in
    `page.css`), in the float panel and in a test run's window alike. It draws `Model::ask_slip`
-   (`chat_page::AskSlip`): listening (the words, the meter, the clock), the pill while it asks
-   (seconds), then the block's steps and lines, quoting the words heard: held with Send, Drop and the key
-   hint, or what it did. One line opens at a time; opened, the card waits to be read
+   (`chat_page::AskSlip`): its head says the step, and who has the
+   keyboard (`Keys::at`: `keys here`, `keys in your app`, `keys in your pane`; a bright border when
+   the card has it); its foot names each act with its key. It is one element while Ask is open: a
+   step eases its height (200 ms) and never its width or top. `ask-slip` is its box with 20 pt round it
+   (`ROOM`), so neither its glow nor its confetti is cut. A task started flies its mark off along
+   the top edge with the seal's confetti, an idea kept throws stars: once, over a card that is
+   already done, never under Reduce Motion. Between head and foot are the block's steps and lines,
+   quoting the words heard. One line opens at a time; opened, the card waits to be read
    (`Action::AskBarRead`: a proposal its 30 s again, a receipt two minutes). The page is kept warm while Ask is on; each time the card
    opens the native card draws until the page painted it (laid out unseen under it meanwhile), then
    the page's picture takes its place at its box's size (`ask-slip`). The keys stay Ask's
-   (`AskBarKey`, #1250): the page never has them. Send, Drop, Background and × are the user's clicks only,
+   (`AskBarKey`, #1250): the page never has them. Send, Drop, Reply, its choices, Finish in background and × are the user's clicks only,
    checked again by the core (`Action::AskBarAnswer`: the proposal on show, by id, Send once armed;
    `AskBarLater`, `AskBarClose`). The lite build, and a run with no browser, keep the native card.
 2. **Point**: `window_read` and `window_point` at See, drawn with comment-anywhere's overlay
