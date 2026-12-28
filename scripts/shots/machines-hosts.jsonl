@@ -25,7 +25,7 @@
 {"shot": "menu"}
 {"cmd": "key", "keys": "escape", "as": "user"}
 {"settle": 300}
-{"click": "machine-task:1"}
+{"click": "machine-task:0"}
 {"settle": 600}
 {"shot": "new-task"}
 {"cmd": "key", "keys": "escape", "as": "user"}

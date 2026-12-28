@@ -931,14 +931,30 @@ impl Model {
         self.workers.iter().any(|w| w.id == worker && w.host.as_ref().is_some_and(|h| h.id == going.id))
     }
 
-    /// A machine's New task…: the box as ⌘N opens it, that machine picked, whichever a line kept in it had.
+    /// Whether New task… is offered on `worker`: not while it is being deleted.
+    pub fn takes_new_task(&self, worker: WorkerId) -> bool {
+        self.workers.iter().any(|w| w.id == worker) && !self.leaving(worker)
+    }
+
+    /// A machine's New task…: the box as ⌘N opens it, or the open one brought here, that machine picked,
+    /// whichever its line had.
     fn machine_new_task(&mut self, worker: WorkerId, effects: &mut Vec<Effect>) {
-        let open = Action::OpenCompose { text: String::new() };
-        let Some(name) = self.workers.iter().find(|w| w.id == worker).map(|w| w.name.clone()) else { return };
-        if self.leaving(worker) || self.capture.is_some() || self.waits(&open).is_some() {
-            return;
+        let name = self.workers.iter().find(|w| w.id == worker).map(|w| w.name.clone());
+        let Some(name) = name.filter(|_| self.takes_new_task(worker) && self.capture.is_none()) else { return };
+        if self.compose.is_none() {
+            let open = Action::OpenCompose { text: String::new() };
+            if self.waits(&open).is_some() {
+                return;
+            }
+            self.act(open, effects);
+        } else if self.compose_elsewhere() {
+            self.compose_here();
         }
-        self.act(open, effects);
+        // A routine's, an agent's or a quick note's draft runs on no machine: kept, for a box of its own.
+        if !self.compose_pickers().contains(&'%') {
+            self.put_compose_aside();
+            self.open_box(String::new(), false, effects);
+        }
         self.compose_pick('%', Some(name));
     }
 
@@ -3306,5 +3322,40 @@ pub(super) mod tests {
         m.update(open);
         let draft = m.compose_draft().unwrap();
         assert_eq!((draft.title.as_str(), draft.machine.as_deref()), ("fix zoom", Some("atlas")));
+        // The box open: another machine's button picks that one, the words kept.
+        m.update(Action::MachineNewTask { worker: WorkerId(8) });
+        let draft = m.compose_draft().unwrap();
+        assert_eq!((draft.title.as_str(), draft.machine.as_deref()), ("fix zoom", Some("birch")));
+        // Being deleted: no button, no box.
+        m.update(Action::ComposeEscape);
+        let going = crate::hosts::HostId { provider: "lab".into(), id: "up".into() };
+        (m.workers[0].host, m.hosts.deleting) = (Some(going.clone()), Some(going));
+        let gone = m.workers[0].id;
+        assert!(!m.takes_new_task(gone));
+        m.update(Action::MachineNewTask { worker: gone });
+        assert_eq!(m.compose_line(), None);
+    }
+
+    /// A routine's draft runs on no machine: a machine's New task… keeps it, for a box of its own.
+    #[test]
+    fn a_machines_new_task_leaves_a_kept_routines_draft_for_later() {
+        let mut m = paired();
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::RoutineNew);
+        m.compose = Some(crate::model::Field::lines_of("every monday", 100));
+        let line = m.compose_line().cloned().unwrap();
+        assert!(m.compose_routine && !line.is_empty(), "{line}");
+        m.put_compose_aside();
+        m.update(Action::MachineNewTask { worker: WorkerId(9) });
+        assert_eq!((m.compose_routine, m.compose_picked.machine.as_deref()), (false, Some("atlas")));
+        // The task's own line put aside keeps the routine's under it.
+        m.compose = Some(crate::model::Field::lines_of("tidy", 100));
+        m.put_compose_aside();
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!((m.compose_line().map(String::as_str), m.compose_routine), (Some("tidy"), false));
+        m.update(Action::ComposeEscape);
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!((m.compose_line(), m.compose_routine), (Some(&line), true));
     }
 }

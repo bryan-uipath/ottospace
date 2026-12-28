@@ -625,9 +625,10 @@ impl Model {
                 return [Add::Project, Add::Area, Add::Idea, Add::Todo, Add::Folder].map(Item::ProjectsAdd).to_vec();
             }
             // None over a question its row asks: its ⋯ is not drawn then.
-            MenuOf::Machine(id) if self.hosts.asked != Some(Ask::Remove(*id)) => {
-                &[Item::MachineTask, Item::RemoveMachine]
-            }
+            MenuOf::Machine(id) if self.hosts.asked != Some(Ask::Remove(*id)) => match self.takes_new_task(*id) {
+                true => &[Item::MachineTask, Item::RemoveMachine],
+                false => &[Item::RemoveMachine],
+            },
             MenuOf::Host(id) if !self.hosts.asks_of(id) => {
                 let worker = self.host_worker(id).map(|w| w.id);
                 if worker.is_some_and(|w| self.hosts.asked == Some(Ask::Remove(w))) {
@@ -642,7 +643,7 @@ impl Model {
                 ];
                 let acts = acts.into_iter().flatten().filter(|(_, ask)| self.host_may(ask)).map(|(item, _)| item);
                 let first = [
-                    worker.filter(|w| !self.leaving(*w)).map(|_| Item::MachineTask),
+                    worker.is_some_and(|w| self.takes_new_task(w)).then_some(Item::MachineTask),
                     self.host_desktop(id).then_some(Item::Desktop),
                     self.host_adds(id).then_some(Item::AddRepo),
                     self.host_varies(id).then_some(Item::Variables),

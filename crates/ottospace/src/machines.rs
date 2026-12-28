@@ -709,7 +709,7 @@ impl Workspace {
             (Login::Claude, _) => "Signing in to Claude… Finish in the terminal opened, which then closes.".into(),
         });
         rows.extend(signs.into_iter().chain(said).map(hint));
-        let mut acts: Vec<_> = worker.map(|w| self.new_task_button(w.id, cx)).into_iter().collect();
+        let mut acts = Vec::from_iter(worker.and_then(|w| self.new_task_button(w.id, cx)));
         if signing.is_some_and(|s| s.code.is_some()) {
             acts.push(button("host-code", ghost_label("Copy code"), Action::HostSignHelp { copy: true }, cx));
             acts.push(button("host-page", ghost_label("Open GitHub"), Action::HostSignHelp { copy: false }, cx));
@@ -797,16 +797,16 @@ impl Workspace {
         rows
     }
 
-    /// A paired machine's + New task: the box with it picked, the repositories read first as ⌘N does.
-    fn new_task_button(&self, worker: WorkerId, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let id = format!("machine-task:{}", worker.0);
-        ui::button(SharedString::from(id.clone()), ghost_label("+ New task"), ui::State::Rest)
-            .child(self.controls.mark(id))
+    /// A paired machine's + New task: the box with it picked. None while it is being deleted.
+    fn new_task_button(&self, worker: WorkerId, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let at = self.model.workers.iter().position(|w| w.id == worker && self.model.takes_new_task(worker))?;
+        let button = ui::button(("machine-task", at), ghost_label("+ New task"), ui::State::Rest)
+            .child(self.controls.mark(format!("machine-task:{at}")))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 this.machine_new_task(worker, window, cx);
-            }))
-            .into_any_element()
+            }));
+        Some(button.into_any_element())
     }
 
     /// A machine row's button: its act alone, never the row's click too.
@@ -860,6 +860,8 @@ impl Workspace {
                 asks = !parts.ends.is_empty();
                 parts.ends.into_iter().chain(parts.dots).collect()
             } else {
+                let act = self.new_task_button(id, cx);
+                under.push(div().flex().justify_end().px_2().pb_1().children(act).into_any_element());
                 let dots = self.row_dots(("machine-more", at), format!("machine-more:{at}"), menu.clone(), cx);
                 vec![dots.into_any_element()]
             };
@@ -904,11 +906,6 @@ impl Workspace {
             // Listed as down: its provider's word for it.
             let status = down.and_then(|h| self.model.hosts.find(h)).filter(|h| !h.ready);
             rows.extend(status.map(|h| hint(format!("Its provider says: {}.", h.status))));
-            // A provider's has it among its own buttons.
-            if host.is_none() && !removing {
-                let act = self.new_task_button(id, cx);
-                rows.push(div().flex().justify_end().px_2().pb_1().child(act).into_any_element());
-            }
             rows.extend(under);
             if self.model.machines_open.contains(&id) {
                 let tasks = self.model.worker_tasks(id);
