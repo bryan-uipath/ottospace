@@ -331,11 +331,11 @@ instead of an HTTP and TLS crate: no new dependency, the system's TLS and proxy 
   (`https_proxy`) applies; then the proxy looks the host up and the pin below does not hold.
 - A redirect (a 3xx code) is no read: a redirect could point at this machine's network. The
   status bar says `calendar feed redirects: put its final https address in calendar_ics`.
-- The host is looked up once in the shell; the first address that `calendar::public_address`
-  accepts (not loopback, private, link-local, carrier NAT, multicast, documentation, unspecified,
-  or such an address inside IPv6) is given to curl as `resolve = "host:port:address"`, so curl
-  connects there and a second lookup cannot answer otherwise (no DNS-rebinding window). A host with
-  no public address is refused with `calendar feed: its host is not on the internet`.
+- The host is looked up once in the shell. If `calendar::public_address` accepts every address
+  (not loopback, private, link-local, carrier NAT, multicast, documentation, unspecified, or such
+  an address inside IPv6), all are given to curl as `resolve = "host:port:address,address"`, so a
+  second lookup cannot answer otherwise (no DNS-rebinding window) and curl tries IPv4 when IPv6
+  does not answer. One that is not public refuses the feed: `calendar feed: its host is not on the internet`.
 - The link is a secret (a private feed's address holds a token). It is in `settings.json` only;
   not in curl's arguments (so not in `ps`), not in the state, the trace or an error. curl is run
   `silent` without `show-error`, so its stderr holds only the status code, never a message that
