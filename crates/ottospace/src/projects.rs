@@ -255,13 +255,10 @@ impl Workspace {
 
     /// A to-do ticked or added, in its `note`; its folder made for a first one. Words not written stay in the field.
     pub(crate) fn todo_write(&mut self, note: &str, change: &todo::Change, window: &Window, cx: &mut Context<Self>) {
-        let unsaved = self.note_unsaved(note);
-        let written = if unsaved { Ok(()) } else { todo_written(note, change) };
-        // No path in the toast: its words reach socket replies.
-        if let Err(why) = &written {
-            self.broke(format!("Not in your to-do note: {why}"));
-        }
-        if unsaved || written.is_err() {
+        let written = !self.note_unsaved(note)
+            // No path in the toast: its words reach socket replies.
+            && todo_written(note, change).map_err(|why| self.broke(format!("Not in your to-do note: {why}"))).is_ok();
+        if !written {
             if let todo::Change::Add { words } = change {
                 let edit = ottospace_core::edit::Edit::Insert(words.clone());
                 self.dispatch(Action::FieldEdit { edit }, self.input, window, cx);
@@ -282,10 +279,19 @@ impl Workspace {
     ) {
         let written = note.map_or_else(todo_today, |note| Ok(note.to_string())).and_then(|note| {
             self.model.note_unsaved(&note).map_or(Ok(()), |why| Err(why.to_string()))?;
-            todo_written(&note, change).map(|()| note)
+            Ok((todo_written(&note, change)?, note))
         });
+        let (undo, written) = match written {
+            Ok((undo, note)) => (undo, Ok(note)),
+            Err(why) => (None, Err(why)),
+        };
         self.projects.last = None;
-        self.dispatch(Action::AskTodoWritten { ask, change: change.clone(), written }, Origin::System, window, cx);
+        self.dispatch(
+            Action::AskTodoWritten { ask, change: change.clone(), written, undo },
+            Origin::System,
+            window,
+            cx,
+        );
         cx.notify();
     }
 
@@ -1020,15 +1026,22 @@ fn todo_today() -> Result<String, String> {
     Ok(todos(&dir, &config::todo_note(crate::local_days(now_ms()))?)?.0)
 }
 
-/// `change` made in the to-do note `note`, its folder made for a first item. `Err`: why not, no path in it.
-fn todo_written(note: &str, change: &todo::Change) -> Result<(), String> {
+/// `change` made in the to-do note `note`, its folder made for a first item: what takes an item added back.
+/// `Err`: why not, no path in it.
+fn todo_written(note: &str, change: &todo::Change) -> Result<Option<todo::Change>, String> {
     let folder = Path::new(note).parent().unwrap_or(Path::new("/"));
     if matches!(change, todo::Change::Add { .. }) {
         fs::create_dir_all(folder).map_err(|why| why.kind().to_string())?;
     }
+    let (adds, mut undo) = (matches!(change, todo::Change::Add { .. }), None);
+    let made = |text: &str| {
+        let now = change.apply(text)?;
+        undo = adds.then(|| todo::added(text, &now)).flatten();
+        Ok(now)
+    };
     // Its real path when it was read: no link put there since is followed.
     match folder.canonicalize() {
-        Ok(real) if real == folder => crate::editing::note_change(note, |text| change.apply(text)),
+        Ok(real) if real == folder => crate::editing::note_change(note, made).map(|()| undo),
         Ok(_) => Err("its folder moved".into()),
         Err(why) => Err(why.kind().to_string()),
     }
