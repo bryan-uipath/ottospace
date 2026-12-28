@@ -626,7 +626,7 @@ impl Model {
     }
 
     /// The city of `dir`, as `at` would draw it.
-    pub(crate) fn city_in<'a>(&'a self, at: At, dir: &'a str) -> City<'a> {
+    pub fn city_in<'a>(&'a self, at: At, dir: &'a str) -> City<'a> {
         let own = self.city_task(at);
         let dirs = self.city_dirs(at, dir);
         // A task's space: its own task, and those that joined it working in this checkout (one
@@ -2956,8 +2956,8 @@ src/main.rs:9:loop
         assert_eq!((dir(&m), from(&m)[0]), (Some("/code/app"), ("/code/app-fix", Some("src/main.rs"))));
     }
 
-    /// The Curtain shows one repository's city: the one whose agents need the person, else at work. It
-    /// stays while it has as pressing a reason, and is none with no agent, or once lifted.
+    /// The Curtain shows one repository's city: first the one whose agents need the person, else at work;
+    /// then each with an agent, a turn each. None with no agent, or once lifted.
     #[test]
     fn the_curtain_shows_the_city_of_the_repository_that_needs_you_most() {
         let draw = |m: &mut Model| {
@@ -2982,21 +2982,41 @@ src/main.rs:9:loop
         looks(&mut m, 1_000 + crate::curtain::PICK_MS);
         assert_eq!(shown(&m), Some(("/code/app".into(), 1, 0)));
         assert!(m.empty_places().contains(&At::Curtain));
-        // As many elsewhere: it stays. More: the other's, and it stays as they are equal again.
-        m.at_work.push(session("s2", "/code/web"));
-        looks(&mut m, 20_000);
+        // Alone, it stays as long as it is.
+        looks(&mut m, 60_000);
+        assert_eq!((shown(&m), m.curtain.unwrap().turn.ends), (Some(("/code/app".into(), 1, 0)), None));
+        // More at work elsewhere: that one's turn, once this one's is over and it has left.
+        m.at_work.extend([session("s2", "/code/web"), session("s3", "/code/web")]);
+        looks(&mut m, 70_000);
+        let gone = 70_000 + crate::curtain::turn::OUT_MS;
+        looks(&mut m, gone - 1);
         assert_eq!(shown(&m), Some(("/code/app".into(), 1, 0)));
-        m.at_work.push(session("s3", "/code/web"));
-        looks(&mut m, 30_000);
+        assert!(!m.due(gone - 1) && m.due(gone));
+        looks(&mut m, gone);
         assert_eq!(shown(&m), Some(("/code/web".into(), 2, 0)));
-        m.at_work.pop();
-        looks(&mut m, 40_000);
-        assert_eq!(shown(&m), Some(("/code/web".into(), 1, 0)));
+        // Then the first again, after a whole turn.
+        let ends = gone + crate::curtain::turn::TURN_MS + crate::curtain::turn::OUT_MS;
+        assert_eq!(m.curtain.unwrap().turn.ends, Some(ends));
+        looks(&mut m, ends);
+        assert_eq!(shown(&m), Some(("/code/app".into(), 1, 0)));
+        // Its agent done: it leaves at the next look.
+        m.at_work.remove(0);
+        looks(&mut m, 100_000);
+        looks(&mut m, 100_000 + crate::curtain::turn::OUT_MS);
+        assert_eq!(shown(&m), Some(("/code/web".into(), 2, 0)));
+        // None at work: its face, once the city has left.
+        let left = std::mem::take(&mut m.at_work);
+        looks(&mut m, 110_000);
+        looks(&mut m, 110_000 + crate::curtain::turn::OUT_MS);
+        assert_eq!((shown(&m), m.curtain.map(|c| c.city)), (None, Some(false)));
+        m.at_work = left;
+        looks(&mut m, 120_000);
+        assert_eq!(shown(&m), Some(("/code/web".into(), 2, 0)));
         // Unlisted: none at once, its face back at the next look.
         m.update(Action::SetRepos { repos: vec![] });
         assert_eq!(shown(&m), None);
-        assert!(m.due(50_000));
-        looks(&mut m, 50_000);
+        assert!(m.due(130_000));
+        looks(&mut m, 130_000);
         assert_eq!(m.curtain.map(|c| c.city), Some(false));
     }
 

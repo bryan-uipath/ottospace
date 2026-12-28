@@ -11,6 +11,7 @@ use crate::model::city::At;
 use crate::model::{Effect, Model};
 
 pub mod face;
+pub mod turn;
 
 /// What a client's draw or key answers.
 pub const USERS_ALONE: &str = "only you draw the Curtain or open its prompt";
@@ -67,9 +68,12 @@ pub struct Curtain {
     /// It shows a city (`Model::curtain_dir`): no face over it.
     #[serde(skip)]
     pub city: bool,
-    /// When its city was last picked.
+    /// When whose city it shows was last looked at.
     #[serde(skip)]
     pub picked: u64,
+    /// Its city's turn.
+    #[serde(skip)]
+    pub turn: turn::Turn,
 }
 
 /// The city it shows: whose, and its agents, counted as they are drawn.
@@ -125,8 +129,9 @@ impl Model {
                 look: None,
                 city: false,
                 picked: since,
+                turn: turn::Turn::default(),
             });
-            self.curtain_pick();
+            self.curtain_pick(since);
             if note {
                 self.curtain_noted = true;
                 effects.push(Effect::SaveCurtainNoted);
@@ -197,30 +202,46 @@ impl Model {
             curtain.closed = Some(until);
             curtain.peeks_from = until.saturating_add(face::OUT_MS + face::QUIET_MS);
         }
-        if let Some(curtain) = self.curtain.as_mut().filter(|c| now >= c.picked.saturating_add(PICK_MS)) {
-            curtain.picked = now;
-            self.curtain_pick();
+        if self.curtain_pick_due().is_some_and(|at| now >= at) {
+            self.curtain_pick(now);
         }
     }
 
-    /// The repository its city is of: the one with the most agents that need the person, else at
-    /// work. The one shown stays while none has more: never a flicker between equals.
-    /// None with no agent in any: the plain Curtain.
-    fn curtain_pick(&mut self) {
-        let count = |dir: &str| {
-            let (working, needs) = self.curtain_agents(dir);
-            (needs, working)
+    /// Whose city it shows, looked at again `now`: first the repository with the most agents that need the
+    /// person, else at work; then each with one, in Repos' order, a turn each. One alone stays. None with
+    /// no agent in any: the plain Curtain.
+    fn curtain_pick(&mut self, now: u64) {
+        let active: Vec<(usize, (usize, usize))> = (self.repos.iter().enumerate())
+            .map(|(at, repo)| (at, self.curtain_agents(&repo.path)))
+            .filter(|(_, agents)| *agents != (0, 0))
+            .collect();
+        let on = self.curtain_dir().and_then(|dir| self.repos.iter().position(|repo| repo.path == dir));
+        let Some(curtain) = &mut self.curtain else { return };
+        curtain.picked = now;
+        let next = match on {
+            Some(on) => {
+                let here = active.iter().any(|(at, _)| *at == on);
+                if !curtain.turn_over(now, here, active.len() > usize::from(here)) {
+                    return;
+                }
+                active.iter().find(|(at, _)| *at > on).or(active.first())
+            }
+            // The first listed of equals.
+            None => active.iter().rev().max_by_key(|(_, (working, needs))| (*needs, *working)),
         };
-        let shown = self.curtain_dir().map(|dir| (count(dir), dir));
-        let all = self.repos.iter().map(|repo| (count(&repo.path), repo.path.as_str()));
-        // The first listed of equals.
-        let best = all.reduce(|a, b| if b.0 > a.0 { b } else { a }).filter(|(n, _)| *n != (0, 0));
-        let picked = shown.filter(|(n, _)| best.is_some_and(|(most, _)| *n == most)).or(best);
-        let picked = picked.map(|(_, dir)| dir.to_string());
-        if let Some(curtain) = &mut self.curtain {
-            curtain.city = picked.is_some();
+        curtain.city = next.is_some();
+        curtain.turn = turn::Turn { since: now, ends: None };
+        self.curtain_city = next.map(|(at, _)| self.repos[*at].path.clone());
+        // Whether others wait for theirs.
+        if let Some(curtain) = self.curtain.as_mut().filter(|c| c.city) {
+            curtain.turn_over(now, true, active.len() > 1);
         }
-        self.curtain_city = picked;
+    }
+
+    /// When whose city it shows is looked at again: each `PICK_MS`, and as its turn ends.
+    fn curtain_pick_due(&self) -> Option<u64> {
+        let curtain = self.curtain?;
+        Some(curtain.turn.ends.unwrap_or(u64::MAX).min(curtain.picked.saturating_add(PICK_MS)))
     }
 
     /// The agents of the repository at `dir`, its worktrees' too: at work, and waiting for the person.
@@ -238,16 +259,20 @@ impl Model {
 
     /// The city it shows, named and counted.
     pub fn curtain_shown(&self) -> Option<Shown<'_>> {
-        let dir = self.curtain_dir()?;
+        self.curtain_dir().map(|dir| self.curtain_counted(dir))
+    }
+
+    /// The city of the repository at `dir`, counted: a lifted Curtain's too, while it fades.
+    pub fn curtain_counted<'a>(&'a self, dir: &'a str) -> Shown<'a> {
         let (working, needs_you) = self.curtain_agents(dir);
-        Some(Shown { dir, working, needs_you })
+        Shown { dir, working, needs_you }
     }
 
     /// When a `Tick` is due: to close the prompt, or to look again whose city it shows.
     pub(crate) fn curtain_ends(&self) -> Option<u64> {
         let curtain = self.curtain?;
         // A city whose repository is no longer listed too: its face comes back.
-        let picks = (curtain.city || !self.repos.is_empty()).then(|| curtain.picked.saturating_add(PICK_MS));
+        let picks = self.curtain_pick_due().filter(|_| curtain.city || !self.repos.is_empty());
         curtain.prompt_until.into_iter().chain(picks).min()
     }
 

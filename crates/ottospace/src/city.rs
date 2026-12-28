@@ -3935,6 +3935,7 @@ impl Workspace {
         let mut places = self.model.empty_places();
         places.extend(self.city_under.map(|(pane, _)| At::Pane(pane)).filter(|at| !places.contains(at)));
         places.extend(self.model.behind_tab().map(At::Tab));
+        places.extend(self.curtain_lifting_city().map(|_| At::Curtain));
         places
     }
 
@@ -3988,7 +3989,8 @@ impl Workspace {
         self.model.city_at(at).or_else(|| match at {
             At::Pane(pane) => under(pane),
             At::Tab(tab) if self.model.behind_tab() == Some(tab) => self.model.city_behind().map(|(_, city)| city),
-            At::Tab(_) | At::Rail | At::Curtain => None,
+            At::Curtain => self.curtain_lifting_city().map(|(_, dir)| self.model.city_in(at, dir)),
+            At::Tab(_) | At::Rail => None,
         })
     }
 

@@ -264,6 +264,7 @@ pub fn wake(c: &Curtain, now: u64, still: bool) -> Option<u64> {
     if still {
         return look_ends;
     }
+    let turns = c.city.then(|| c.turn.wake(now)).flatten();
     let shown = face(c, now, still);
     let easing = c.look.is_some_and(|l| now < l.at.saturating_add(POINT_MS)) && shown.alpha > 0.;
     // A look's fade only while it is what shows (never under the prompt).
@@ -279,7 +280,7 @@ pub fn wake(c: &Curtain, now: u64, still: bool) -> Option<u64> {
     // The prompt or a look on: their end starts a fade out; peeks wait until after them.
     let next_peek =
         Some(peeks(c, now).1).filter(|at| *at < u64::MAX && c.prompt_until.is_none() && look_ends.is_none() && !c.city);
-    [c.prompt_until, look_ends, next_peek].into_iter().flatten().min()
+    [c.prompt_until, look_ends, next_peek, turns].into_iter().flatten().min()
 }
 
 /// Eye `side` (0 left, 1 right) as a polygon, in points from the face's middle (y down): a circle
@@ -521,7 +522,8 @@ mod tests {
 
     #[test]
     fn over_a_city_it_never_shows_and_only_the_prompt_asks_for_frames() {
-        let c = Curtain { city: true, ..drawn(7).1 };
+        // Its city long there.
+        let c = Curtain { city: true, since: 100_000, peeks_from: 101_500, ..drawn(7).1 };
         let rest = c.since + FADE_IN_MS;
         assert_eq!(wake(&c, c.since, false), Some(c.since + FRAME_MS), "the curtain still fades in");
         assert_eq!((face(&c, c.peeks_from + 600, false), wake(&c, rest, false)), (HIDDEN, None), "no peek");

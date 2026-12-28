@@ -51,6 +51,8 @@ struct Lifting {
     at: Instant,
     shows: Shows,
     covers: Vec<Cover>,
+    /// The Curtain as it was, and its city's folder, if it showed one: that fades, in place of the wink.
+    city: Option<(Curtain, String)>,
 }
 
 /// What the Curtain draws besides the counts and the prompt.
@@ -73,6 +75,8 @@ pub struct Answers {
     take: Receiver<(u64, bool)>,
     /// Each shown repository's name, by its folder: empty until read.
     names: HashMap<String, String>,
+    /// The Curtain last up with a city, and that city's folder.
+    city: Option<(Curtain, String)>,
     /// Asks made (`counts.auth_asks`).
     pub asks: u64,
     /// Its windows over the displays, by place in `Model::curtain_covers`.
@@ -114,6 +118,7 @@ impl Default for Answers {
             send,
             take,
             names: HashMap::new(),
+            city: None,
             asks: 0,
             covers: Vec::new(),
             level: (rules::COVER_LEVEL, 0),
@@ -284,6 +289,9 @@ impl Workspace {
             self.curtain.shown = shown;
             cx.notify();
         }
+        if let Some(curtain) = self.model.curtain {
+            self.curtain.city = self.model.curtain_dir().map(|dir| (curtain, dir.to_string()));
+        }
         self.curtain_name(cx);
         let level = self.curtain_level();
         if std::env::var_os("OTTOSPACE_E2E").is_some() {
@@ -344,7 +352,7 @@ impl Workspace {
     /// A click anywhere opens the prompt.
     fn draw_cover(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.model.curtain.is_none() {
-            return self.draw_lifting_cover(at, window);
+            return self.draw_lifting_cover(at, window, cx);
         }
         let covers = self.model.curtain_covers();
         let (Some(curtain), Some(cover)) = (self.model.curtain, covers.get(at)) else {
@@ -357,10 +365,7 @@ impl Workspace {
             cx.listener(move |ws, e: &gpui::MouseMoveEvent, window, cx| ws.curtain_moved(Some(at), e, window, cx));
         let base = div().size_full().on_any_mouse_down(cx.listener(stirred)).on_mouse_move(moved);
         if self.cover_city(at) {
-            // Its city is on a live layer under the window's content; opaque round it.
-            window.set_background_appearance(WindowBackgroundAppearance::Transparent);
-            let around = self.rail_background(window);
-            return self.curtain_city(base.children(around), &curtain, cx).into_any_element();
+            return self.cover_with_city(base, &curtain, window, cx);
         }
         // GPUI's behind-window blur; dropped again if Reduce Transparency comes on while drawn.
         let blur = self.curtain.drawn.as_ref().is_none_or(|drawn| drawn.3);
@@ -374,13 +379,23 @@ impl Workspace {
         base.into_any_element()
     }
 
+    /// Its city is on a live layer under the window's content; opaque round it.
+    fn cover_with_city(&self, base: Div, curtain: &Curtain, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        window.set_background_appearance(WindowBackgroundAppearance::Transparent);
+        let around = self.rail_background(window);
+        self.curtain_city(base.children(around), curtain, cx).into_any_element()
+    }
+
     /// A window of a lifted Curtain while its fade plays: clicks pass through to what is under it.
-    fn draw_lifting_cover(&self, at: usize, window: &mut Window) -> AnyElement {
+    fn draw_lifting_cover(&self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some((veil, face, shows)) = self.lift_now() else { return div().into_any_element() };
         let Some(cover) = self.curtain.lifting.as_ref().and_then(|lifting| lifting.covers.get(at).copied()) else {
             return div().into_any_element();
         };
         cover_alpha(window, veil, true);
+        if let Some((curtain, _)) = self.curtain_lifting_city().filter(|_| cover.prompt) {
+            return self.cover_with_city(div().size_full(), curtain, window, cx);
+        }
         let bg = if blurred() { rgba(OVER_BLUR) } else { rgba(0x0b0c0e_ff) };
         let base = div().size_full().bg(bg);
         let base = if cover.prompt { self.words(base, face, shows, 0.) } else { base };
@@ -388,15 +403,15 @@ impl Workspace {
     }
 
     /// `Effect::CurtainLift`: its wink and fade over the workspace, which already takes input.
-    /// None under Reduce Motion, or with a city up: gone at once.
+    /// None under Reduce Motion: gone at once.
     pub(crate) fn curtain_lift(&mut self, since: u64, cx: &mut Context<Self>) {
-        if crate::dial::calm() || self.curtain.shown.is_some_and(|shows| shows.city) {
+        if crate::dial::calm() {
             return;
         }
         let covers = std::mem::take(&mut self.curtain.wanted);
         let drift = rules::drift(since, now_ms(), false);
         let shows = self.curtain.shown.unwrap_or(Shows { note: false, low: false, drift, city: false });
-        self.curtain.lifting = Some(Lifting { at: Instant::now(), shows, covers });
+        self.curtain.lifting = Some(Lifting { at: Instant::now(), shows, covers, city: self.curtain.city.take() });
         // Clicks pass through its windows at once, not from their next paint.
         for handle in self.curtain.covers.iter().filter_map(float_panel::Panel::handle) {
             cx.defer(move |cx| drop(handle.update(cx, |_, window, _| cover_alpha(window, 1., true))));
@@ -523,7 +538,9 @@ impl Workspace {
                 let shows = self.curtain_shows(&c);
                 let city = self.model.curtain_shown().map(|city| {
                     let name = self.curtain_repo(&city);
-                    serde_json::json!({ "name": name, "working": city.working, "needs_you": city.needs_you })
+                    let turn = c.turn.look(now_ms(), name.chars().count(), crate::dial::calm());
+                    serde_json::json!({ "name": name, "working": city.working, "needs_you": city.needs_you,
+                        "typed": turn.typed, "dark": turn.dark })
                 });
                 serde_json::json!({ "note": shows.note, "low_battery": shows.low, "drift": [shows.drift.0, shows.drift.1], "city": city })
             }
@@ -564,7 +581,15 @@ impl Workspace {
 
     /// Whether cover `at` shows a city: the prompt's display's alone.
     pub(crate) fn cover_city(&self, at: usize) -> bool {
+        if let Some(lifting) = self.curtain.lifting.as_ref().filter(|_| self.model.curtain.is_none()) {
+            return lifting.city.is_some() && lifting.covers.get(at).is_some_and(|cover| cover.prompt);
+        }
         self.model.curtain_dir().is_some() && self.model.curtain_covers().get(at).is_some_and(|cover| cover.prompt)
+    }
+
+    /// A lifted Curtain's city while it fades: the Curtain as it was, and the city's folder.
+    pub(crate) fn curtain_lifting_city(&self) -> Option<&(Curtain, String)> {
+        self.curtain.lifting.as_ref().filter(|_| self.model.curtain.is_none())?.city.as_ref()
     }
 
     /// The city's repository as its GitHub remote names it, `owner/name`, or by its folder with none;
@@ -594,13 +619,17 @@ impl Workspace {
     }
 
     /// The city over all of `base`, its repository's name typed under it as at a terminal, with its
-    /// agents counted; no face. The prompt dims it.
+    /// agents counted, as far as its turn is (`rules::turn`); no face. The prompt dims it.
     fn curtain_city(&self, base: Div, curtain: &Curtain, cx: &mut Context<Self>) -> Div {
         use crate::look::rgb;
-        let Some(city) = self.model.curtain_shown() else { return base };
+        let lifting = self.curtain_lifting_city().map(|(_, dir)| self.model.curtain_counted(dir));
+        let Some(city) = self.model.curtain_shown().or(lifting) else { return base };
         let (name, shows) = (self.curtain_repo(&city), self.curtain_shows(curtain));
         let prompt = face::prompt_alpha(curtain, now_ms(), crate::dial::calm());
+        let turn = curtain.turn.look(now_ms(), name.chars().count(), crate::dial::calm());
         let (owner, repo) = name.split_at(name.rfind('/').map_or(0, |at| at + 1));
+        let typed = |part: &str, after: usize| part.chars().take(turn.typed.saturating_sub(after)).collect::<String>();
+        let (owner, repo) = (typed(owner, 0), typed(repo, owner.chars().count()));
         let (working, needs) = city.parts();
         let dot = (working.is_some() && needs.is_some()).then_some(" · ");
         let small = |color: theme::Token| div().text_size(px(theme::TEXT_SM)).text_color(rgb(color));
@@ -611,11 +640,12 @@ impl Workspace {
             .font_family(crate::terminal::font_family())
             .text_size(px(NAME))
             .text_color(rgb(theme::TEXT))
-            .child(div().text_color(rgb(theme::MUTED)).child(owner.to_string()))
-            .child(repo.to_string())
+            .child(div().text_color(rgb(theme::MUTED)).child(owner))
+            .child(repo)
             .child(cursor);
         let counts = div()
             .flex()
+            .opacity(turn.counts)
             .text_size(px(COUNTS))
             .text_color(rgb(theme::MUTED))
             .children(working)
@@ -648,7 +678,9 @@ impl Workspace {
             );
         let picture = self.render_city(Floor::Curtain, At::Curtain, div().into_any_element(), cx);
         let picture = div().absolute().inset_0().child(picture);
-        base.relative().child(picture).child(words).children((prompt > 0.).then_some(asks))
+        // Over its live layer too, which is under the window's content.
+        let dark = div().absolute().inset_0().bg(gpui::Hsla::from(rgb(theme::BACKGROUND)).opacity(turn.dark));
+        base.relative().child(picture).child(dark).child(words).children((prompt > 0.).then_some(asks))
     }
 
     /// Stay awake's hold without Keep screen unlocked: no sleep, but the screen may lock.
@@ -709,10 +741,17 @@ impl Workspace {
 
     /// A lifted Curtain fading over the window, when it had no windows of its own: no click or key
     /// stops at it, the workspace under it already takes them.
-    pub(crate) fn render_curtain_lift(&self) -> Option<AnyElement> {
+    pub(crate) fn render_curtain_lift(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (veil, face, shows) = self.lift_now().filter(|_| !self.covered())?;
         let base = div().absolute().inset_0().bg(rgb(0x0b0c0e)).opacity(veil);
-        Some(gpui::deferred(self.words(base, face, shows, 0.)).with_priority(1).into_any_element())
+        let lifted = match self.curtain_lifting_city() {
+            Some((curtain, _)) => {
+                let all = div().size_full().bg(crate::look::rgb(theme::BACKGROUND));
+                base.child(self.curtain_city(all, curtain, cx))
+            }
+            None => self.words(base, face, shows, 0.),
+        };
+        Some(gpui::deferred(lifted).with_priority(1).into_any_element())
     }
 }
 
