@@ -63,7 +63,7 @@ change beside it: every building is a file, taller the more often it changes.
 
 | | |
 |---|---|
-| **Say it from any app** | Tap ⌘ twice, say what you want. A new task starts at once, in a worktree of its own. Needs macOS 26. |
+| **Say it from any app** | Tap ⌘ twice, say what you want. A task for the repository you are in starts at once, in a worktree of its own. Needs macOS 26. |
 | **The Curtain** | Cover the screen while agents work. A face peeks out, squints at a key press and winks when Touch ID lifts it. |
 | **Circle the bug** | Freeze a window, draw on it, and the picture and its text become a task's brief. |
 | **Real Mac windows** | Tile Slack, Xcode or Figma beside your terminals and web pages. |

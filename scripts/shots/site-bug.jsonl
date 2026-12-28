@@ -16,8 +16,7 @@
 {"cmd":"key","keys":"cmd-b","as":"user"}
 {"keys_typed":"{URL}"}
 {"cmd":"key","keys":"enter","as":"user"}
-{"settle":800}
-{"settle":300}
+{"settle":1100}
 {"cmd":"split","axis":"down"}
 {"settle":800}
 {"keep_reply":{"cmd":"app_read","pane":3,"pass":"{PASS}"},"at":"captured.tree.children.0.ref","as":"TEMPO"}

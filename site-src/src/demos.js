@@ -35,17 +35,18 @@ class Chat {
   }
   state() { return this.card || this.ask ? 'need' : this.working || this.busy ? 'run' : this.over ? 'done' : 'idle'; }
   head() {
-    const st = this.state(), need = st === 'need', turn = !!(this.working || this.busy), rest = turn || need ? null : this.last(), on = rest?.icon ?? this.line.icon;
+    const st = this.state(), need = st === 'need', done = st === 'done', rest = need || st === 'run' ? null : this.last(), on = rest?.icon ?? this.line.icon;
     return { badge: this.badge, number: this.number ?? null, state: st, title: this.title, prompt: null, tip: this.title, place: { repo: this.repo, path: null, pr: this.pr ?? null, pr_merged: false, branch: this.branch ?? null, full: '~/code/' + this.repo }, drawer: false, pulled: false, view: !this.working, strip: true, collapsed: !!this.lanes, faces: this.faces ?? null, lanes: this.lanes ?? [], spent: null,
-      controls: [...(need ? [] : [{ id: 'talk-snooze', label: 'Snooze ▾', kbd: null, tip: 'Snooze', look: 'plain' }]), ...(turn || need ? [{ id: 'talk-stop', label: 'Stop', kbd: 'esc', tip: 'Stop', look: 'stop' }] : []), { id: 'talk-done', label: '✓ Done', kbd: '⌘↵', tip: 'Done', look: 'done' }, { id: 'talk-more', label: '⋯', kbd: null, tip: 'More', look: 'plain' }],
-      status: need ? { key: 'need', tone: 'wait', icon: 'you', act: null, text: 'Needs you · ' + (this.card ? short(this.card.lines[0][1]) : 'a question'), time: null } : { key: st + on + this.line.text, tone: st === 'run' ? 'run' : 'idle', icon: on, act: null, text: st === 'run' ? this.line.text : rest.text, time: st === 'run' ? this.line.time : null },
+      controls: [...(need || done || this.parked ? [] : [{ id: 'talk-snooze', label: 'Snooze ▾', kbd: null, tip: 'Snooze', look: 'plain' }]), ...(need || st === 'run' ? [{ id: 'chat-stop', label: 'Stop', kbd: 'esc', tip: 'Stop', look: 'stop' }] : []), ...(done ? [] : [{ id: 'talk-done', label: '✓ Done', kbd: '⌘↵', tip: 'Done', look: 'done' }]), { id: 'talk-more', label: '⋯', kbd: null, tip: 'More', look: 'plain' }],
+      status: need ? { key: 'need', tone: 'wait', icon: 'you', act: null, text: 'Needs you · ' + (this.card ? short(this.card.lines[0][1]) : 'AskUserQuestion'), time: null } : { key: st + on + this.line.text, tone: st === 'run' ? 'run' : 'idle', icon: on, act: null, text: st === 'run' ? this.line.text : rest.text, time: st === 'run' ? this.line.time : null },
       dots: STATIONS.map(s => ({ station: s, tip: s, lit: need && s === 'you' ? 'wait' : st === 'run' && s === on ? 'on' : this.used.includes(s) ? 'used' : 'none' })),
       context: { used: this.context, level: 'calm', tip: 'Context' } };
   }
-  // At rest the header says the last call, and when.
+  // At rest the header says the last call or message, and when; over, how many calls it took.
   last() {
-    const c = this.rows.flatMap(r => r.calls ?? [r]).findLast(r => r.kind === 'call'), icon = { read: 'files', edit: 'files', search: 'files', shell: 'shell', web: 'network' }[c?.icon] ?? 'model';
-    return { icon, text: [{ files: 'Files', shell: 'Shell', network: 'Network', model: 'Model' }[icon], c && (icon === 'shell' ? short(c.code ?? c.words) : c.words), 'just now'].filter(Boolean).join(' · ') };
+    const all = this.rows.flatMap(r => r.calls ?? [r]), c = all.findLast(r => ['call', 'answer', 'you'].includes(r.kind)), icon = { read: 'files', edit: 'files', search: 'files', shell: 'shell', web: 'network' }[c?.icon] ?? 'you';
+    const n = all.filter(r => r.kind === 'call').length, what = c?.icon === 'ask' ? 'AskUserQuestion' : icon === 'shell' ? short(c.code ?? c.what ?? c.words) : c?.file ? c.words.split('/').pop() : c?.words;
+    return { icon, text: this.over ? `Done · ${n} call${n === 1 ? '' : 's'}` : [icon[0].toUpperCase() + icon.slice(1), what, 'just now'].filter(Boolean).join(' · ') };
   }
   foot() {
     const run = !!this.working;
@@ -66,7 +67,7 @@ class Chat {
     this.push(); return this;
   }
   add(...rows) { this.rows.push(...rows); this.push(); return rows[0]; }
-  fresh(o) { this.sent.clear(); this.rows = []; this.card = this.ask = this.working = null; this.over = false; this.queue = []; this.set(o); }
+  fresh(o) { this.sent.clear(); this.rows = []; this.card = this.ask = this.working = null; this.over = this.parked = false; this.queue = []; this.set(o); }
   answer(verdict, words, message) {
     const c = this.card ?? this.ask; if (!c) return;
     const icon = this.card ? 'shell' : 'ask', what = this.card ? c.lines[0][1] : c.title;
@@ -222,7 +223,7 @@ DEMOS.bug = el => {
   });
   chat.onanswer = v => {
     win.where(badge('red', null), 'Saving resets the tempo');
-    chat.add(say(v === 'allowed' ? 'Pushed. Your page still runs the fix: try another tempo.' : 'Not pushed. The branch stays on this Mac.')); chat.set({ over: true, card: null });
+    chat.add(say(v === 'allowed' ? 'Pushed. Your page still runs the fix: try another tempo.' : 'Not pushed. The branch stays on this Mac.')); chat.set({ card: null });
     win.counts({ clear: true });
   };
   start();
@@ -244,14 +245,14 @@ DEMOS.fleet = el => {
     { id: 'IS', c: 'orange', t: 'Index samples', st: 'run', repo: 'echo', branch: 'sample-index', rows: () => [you('search should find samples by how they sound'), say('Building the index now. 2,140 of 3,000 samples read.'), call('shell', 'Bash', 'Read each sample once', { code: 'npm run index -- --resume', state: 'running', time: '1:12' })], line: { icon: 'shell', text: 'Shell · npm run index', time: '1:12' } },
     { id: 'RP', c: 'teal', t: 'Render peaks', st: 'run', repo: 'echo', branch: 'peaks', rows: () => [you('draw the waveform from peaks, not samples'), say('Peaks are written beside each loop now. I’m drawing from them.'), call('edit', 'Edit', 'src/wave.ts', { file: true, added: 34, removed: 58, time: '2s' })], line: { icon: 'files', text: 'Edit · wave.ts', time: '0:18' } },
     { id: 'ID', c: 'pink', t: 'Icons for dark mode', st: 'later', at: '9:00', repo: 'app', rows: () => [you('redraw the icons that vanish in dark mode')] },
-    { id: 'RN', c: 'lime', t: 'Release notes', st: 'done', at: '10:12', repo: 'app', rows: () => [you('write the notes for 2.8'), say('Written, from the 14 pull requests since 2.7.')] },
-    { id: 'FT', c: 'tan', t: 'Flaky player test', st: 'done', at: '9:41', repo: 'echo', rows: () => [you('the player test fails one run in ten'), say('It read the clock twice. It reads it once now, and passed 200 runs in a row.')] },
+    { id: 'RN', c: 'lime', t: 'Release notes', st: 'done', at: '10:12', repo: 'app', rows: () => [you('write the notes for 2.8'), call('shell', 'Bash', 'The pull requests since 2.7', { code: 'gh pr list --state merged' }), say('Written, from the 14 pull requests since 2.7.')] },
+    { id: 'FT', c: 'tan', t: 'Flaky player test', st: 'done', at: '9:41', repo: 'echo', rows: () => [you('the player test fails one run in ten'), group('Found it, and fixed it', [call('read', 'Read', 'src/player.test.ts', { file: true }), call('edit', 'Edit', 'src/player.test.ts', { file: true, added: 2, removed: 2 }), call('shell', 'Bash', 'The test, 200 times', { code: 'npm test -- player', time: '48s' })], { time: '1m' }), say('It read the clock twice. It reads it once now, and passed 200 runs in a row.')] },
   ];
   const GROUPS = [['need', 'Needs you'], ['run', 'Running'], ['later', 'Later'], ['done', 'Done today']];
   const win = windowOf(el, { cls: 'side', section: 'tasks', space: 'app', path: 'app', first: 'list',
     panes: `<aside class="pane list" data-pane="list" data-tab="Tasks" aria-label="Tasks"><header class="lh">TASKS<b class="n"></b><span class="seg"><i class="on">State</i><i>Project</i></span><span class="ends">${ic('plus')}${ic('pin')}</span></header><div class="lb"></div><footer class="lf"></footer></aside>` + pane('chat', '', frame, { tab: 'Conversation' }) });
   let now, answered = 0, total = 3;
-  const chat = new Chat($('iframe', win.app), { badge: 'LR', number: 'T21', title: 'Login redirect', repo: 'app', onfocus: () => win.focus('chat') });
+  const chat = new Chat($('iframe', win.app), { badge: 'LR', title: 'Login redirect', repo: 'app', onfocus: () => win.focus('chat') });
   const draw = () => {
     const by = st => T.filter(t => t.st === st), need = by('need').length;
     $('.lb', win.app).innerHTML = GROUPS.map(([st, name]) => { const rows = by(st); return rows.length ? `<div class="gh ${st}"><span>▾</span>${name} <em>· ${rows.length}</em></div><div class="gr">` + rows.map(t => `<button class="tr${t === now ? ' on' : ''}" data-id="${t.id}">${badge(t.c, t.st)}<span class="tt">${t.p ? `<b>${t.p}</b>` : ''}${t.t}${t.st === 'need' ? `<small>${t.needs}</small>` : ''}</span>${t.at ? `<time>${t.at}</time>` : ''}</button>`).join('') + '</div>' : ''; }).join('');
@@ -261,8 +262,10 @@ DEMOS.fleet = el => {
   };
   const open = (t, by) => {
     now = t; const run = t.st === 'run';
-    chat.fresh({ badge: t.id, number: 'T' + (21 + T.indexOf(t)), title: t.t, repo: t.repo, branch: t.branch ?? null, rows: t.kept ?? (t.kept = t.rows()), line: t.line ?? { icon: 'model', text: 'Model', time: null }, working: run ? { label: 'Working', elapsed_ms: 72000, tokens: '' } : null, over: t.st === 'done',
+    chat.fresh({ badge: t.id, number: 'T' + (21 + T.indexOf(t)), title: t.t, repo: t.repo, branch: t.branch ?? null, rows: t.kept ?? (t.kept = t.rows()), line: t.line ?? { icon: 'model', text: 'Model', time: null }, working: run ? { label: 'Working', elapsed_ms: 72000, tokens: '' } : null, over: t.st === 'done', parked: t.st === 'later',
       card: t.st === 'need' && t.card ? t.q ??= t.card() : null, ask: t.st === 'need' && t.ask ? t.q ??= t.ask() : null, count: [answered + 1, total], level: Math.min(answered + 1, 3) });
+    // The app shows limits only for an agent that lives.
+    win.app.classList.toggle('nolim', t.st === 'done' || t.st === 'later');
     $('[data-pane=chat] .ph b', win.app).textContent = t.t; win.where(badge(t.st === 'need' ? 'var(--warn)' : t.c), t.t); draw();
     if (by) { win.show('chat', true); win.focus('chat'); }
   };
@@ -342,7 +345,7 @@ DEMOS.personas = el => {
     $('.lb', win.app).innerHTML = `<div class="gr"><div class="gh">Built-in <em>· 3</em></div>${row('worker', ['red', 'claude'], 'worker')}${row('dispatcher', ['indigo', 'claude haiku'])}${row('briefer', ['orange', 'claude haiku'])}<div class="gh">Yours <em>· 2</em></div>${row('ada', ['purple', A.ada.run], 'ada')}${row('max', ['tan', A.max.run], 'max')}</div>`;
     chat.fresh({ badge: a.badge, number: a.no, title: a.task, model: a.model, rows: a.kept ??= a.rows(), working: a.st === 'run' ? { label: 'Working', elapsed_ms: 74000, tokens: '' } : null, line: { icon: 'model', text: 'Model', time: '0:12' } });
     $('[data-pane=chat] .ph b', win.app).textContent = a.task; $('[data-pane=file] .ph b', win.app).textContent = k + '.md';
-    $('.picks', win.app).innerHTML = ['runner', 'model', 'effort'].map(n => `<span>${a.md.find(l => l.startsWith(n))?.split(': ')[1] ?? n} ▾</span>`).join('');
+    $('.picks', win.app).innerHTML = ['runner', 'model', 'effort'].map(n => `<span>${a.md.find(l => l.startsWith(n))?.split(': ')[1].replace('claude-opus-5-5', 'opus-5.5') ?? 'default'} ▾</span>`).join('');
     const lines = ['---', ...a.md, '---', '', ...a.body];
     $('.src', win.app).innerHTML = lines.map((l, i) => `<div><b>${i + 1}</b><span>${l === '---' ? `<i class="co">---</i>` : i <= a.md.length ? l.replace(/^(\w+:)(.*)/, '<i class="ke">$1</i><i class="st">$2</i>') : esc(l) || ' '}</span></div>`).join('');
     win.where(badge(a.c), a.task); win.counts({ run: 2 }); if (by) win.show('chat', true);
@@ -375,7 +378,7 @@ DEMOS.call = el => {
     const lanes = [lane(1, 'worker', ID.red, over ? 'done' : given ? 'run' : 'idle', over ? 'answered' : given ? 'working 0:04' : 'waiting', 'The task: the call’s posts, then the answer'),
       ...M.map((m, i) => lane(i + 2, m.n, m.c, through(i) ? 'done' : 'run', through(i) ? 'answered ' + m.time : 'working ' + now, m.n + '’s own conversation'))];
     const works = me ? !mine : given && !over;
-    chat.fresh({ lanes, to: me ? 'to ' + me.n : given ? null : 'to everyone', over: over || !!me, working: works ? { label: 'Working', elapsed_ms: me ? [31000, 48000][step] : 4000, tokens: '' } : null,
+    chat.fresh({ lanes, to: me ? 'to ' + me.n : given ? null : 'to everyone', working: works ? { label: 'Working', elapsed_ms: me ? [31000, 48000][step] : 4000, tokens: '' } : null,
       // While the worker waits, its header says what a member does.
       busy: !me && !given, line: me ? { icon: me.icon, text: me.doing, time: now } : given ? { icon: 'model', text: 'Model', time: '0:04' } : { icon: M[step].icon, text: `${M[step].n}: ${M[step].doing}`, time: now },
       draft: null, queue: [], ...kept[tab],
