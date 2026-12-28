@@ -121,8 +121,23 @@ pub enum Offer {
 /// What an ask made: a task filed (started or not), or an idea's file.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Went {
-    Task(TaskId),
+    /// `detail`: where it works, as it was filed (`app · new worktree`); `started`: its agent starts.
+    Task {
+        task: TaskId,
+        detail: Option<String>,
+        started: bool,
+    },
     Idea(String),
+}
+
+impl Went {
+    /// Where it is: `app · new worktree`.
+    fn place(&self) -> Option<&str> {
+        match self {
+            Went::Idea(_) => Some("in your notes"),
+            Went::Task { detail, .. } => detail.as_deref(),
+        }
+    }
 }
 
 /// A task on its way to be filed for an ask (`Effect::AskFile`), and what becomes of it then.
@@ -573,10 +588,10 @@ impl Model {
                 let Some(went) = bar.went else { return };
                 self.ask_bar = None;
                 match went {
-                    Went::Task(task) if self.tasks.live(task).is_some() => {
+                    Went::Task { task, .. } if self.tasks.live(task).is_some() => {
                         self.talk_to(Subject::Task(task), false, effects)
                     }
-                    Went::Task(_) => {}
+                    Went::Task { .. } => {}
                     Went::Idea(path) => self.act(Action::ProjectOpen { path, axis: super::Axis::Right }, effects),
                 }
             }
@@ -868,6 +883,8 @@ impl Model {
         // Its machine removed since the user said yes: filed, never started on this Mac instead.
         let lost = wanted && self.tasks.get(task).is_none_or(|task| task.machine.is_none());
         self.ask_fresh(task);
+        // Read before it starts: its new worktree, once made, is what it is in.
+        let detail = self.ask_where(task);
         let started = !later && !lost && self.ask_start(task, effects);
         let title = self.named(&Subject::Task(task));
         let said = match (started, later) {
@@ -876,7 +893,7 @@ impl Model {
             (false, false) if lost => format!("Filed {title}: its machine is gone"),
             (false, false) => format!("Filed {title}: no agent could start it"),
         };
-        self.ask_went(ask, Went::Task(task), said, effects);
+        self.ask_went(ask, Went::Task { task, detail, started }, said, effects);
     }
 
     /// A task Ask filed is for a new worktree of its repository, now or when it is started later: no two
@@ -909,7 +926,9 @@ impl Model {
     fn ask_went(&mut self, ask: u64, went: Went, said: String, effects: &mut Vec<Effect>) {
         if let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.id == ask) {
             if let Some(ask) = &mut bar.ask {
-                (ask.did, ask.done) = (Did::Done { said: said.clone() }, self.now.saturating_sub(bar.at));
+                // The card's head says it; its line, where.
+                let place = went.place().map_or_else(|| said.clone(), str::to_string);
+                (ask.did, ask.done) = (Did::Done { said: place }, self.now.saturating_sub(bar.at));
             }
             (bar.said, bar.went, bar.until, bar.left) = (Some(said), Some(went), None, None);
         } else if let Some(d) = self.dispatches.iter_mut().find(|d| d.id == ask) {
@@ -1239,14 +1258,18 @@ impl Model {
         use crate::board::{Line, Step as S, StepState};
         use crate::chat_page::AskSlip;
         let bar = self.ask_bar.as_ref()?;
-        let took = bar.ask.as_ref().map(|ask| format!("{:.1} s", ask.took as f64 / 1_000.));
+        // Cheered: an idea kept, a task only once its agent starts.
+        let cheer = match &bar.went {
+            Some(Went::Idea(_)) => Some("idea"),
+            Some(Went::Task { started: true, .. }) => Some("go"),
+            _ => None,
+        };
         let slip = |step, status: &str, heard: Option<&str>| AskSlip {
             id: bar.id,
             life: self.ask_life(),
             step,
-            what: "Dispatcher".into(),
             status: status.into(),
-            time: took.clone().unwrap_or_default(),
+            time: String::new(),
             heard: heard.unwrap_or_default().into(),
             guess: String::new(),
             steps: Vec::new(),
@@ -1256,15 +1279,15 @@ impl Model {
             replies: None,
             choices: Vec::new(),
             offers: Vec::new(),
+            verb: "",
+            cheer: None,
         };
-        let to = bar.to.as_ref();
-        // The card of an answered ask: `to`, its agent, in the head.
+        // The card of an answered ask, `bar.to` its agent.
         let answered = |step, status: &str, words| {
             let mut s = slip(step, status, words);
             if let Some(ask) = &bar.ask {
-                (s.steps, s.lines) = self.slip_lines(ask, to.map(String::as_str).unwrap_or_default());
+                (s.steps, s.lines) = self.slip_lines(ask, bar.to.as_deref().unwrap_or_default());
             }
-            s.what.extend(to.map(|to| format!(" → {to}")));
             s
         };
         Some(match self.ask_step()? {
@@ -1272,7 +1295,7 @@ impl Model {
                 let on = self.dictation.as_ref()?;
                 let status = if on.press == Press::Closing { "Finishing" } else { "Listening" };
                 let mut s = slip("listening", status, Some(on.settled()));
-                (s.guess, s.time) = (on.volatile().into(), String::new());
+                s.guess = on.volatile().into();
                 s.replies = bar.back.as_ref().and_then(|back| back.said.clone());
                 s.steps = vec![S::new("Heard", StepState::On), S::new("Decides", StepState::Todo)];
                 s
@@ -1283,34 +1306,44 @@ impl Model {
                 s.line = Some(said.unwrap_or("Asking the dispatcher…").into());
                 s
             }
-            Step::Proposal { words, .. } => AskSlip { held: true, ..answered("held", "Needs you", words) },
+            Step::Proposal { words, decision } => {
+                let (status, verb) = match decision {
+                    Decision::NewTask { later: true, .. } => ("File this task for later?", "File task"),
+                    Decision::NewTask { .. } => ("Start this task?", "Start task"),
+                    Decision::Message { .. } => ("Send this message?", "Send message"),
+                    Decision::Snooze { .. } => ("Snooze it?", "Snooze"),
+                    _ => ("Do this?", "Do it"),
+                };
+                AskSlip { held: true, verb, ..answered("held", status, words) }
+            }
             Step::Outcome { words, said, here: true } => {
-                let mut s = slip("done", "Done here", words);
+                let mut s = slip("done", said, words);
                 s.steps = vec![S::new("Heard", StepState::Done), S::new("Done here", StepState::Done)];
                 let heard =
                     words.map(|words| Line { icon: "you", text: format!("“{}”", clean(words)), ..Line::default() });
                 let done = Line {
                     icon: "editor",
-                    text: clean(said),
+                    text: clean(bar.went.as_ref().and_then(Went::place).unwrap_or(said)),
                     quiet: "matched here, no dispatcher".into(),
                     ..Line::default()
                 };
                 s.lines = heard.into_iter().chain([done]).collect();
                 s.offers = bar.went.iter().map(|_| "open").collect();
+                s.cheer = cheer;
                 s
             }
-            Step::Outcome { words, here: false, .. } => {
+            Step::Outcome { words, said, here: false } => {
                 // Done only for what was carried out: a filing still on its way, an answer or a
                 // question back is not.
                 let (step, status) = match bar.ask.as_ref().map(|ask| &ask.did) {
                     None | Some(Did::Not { .. } | Did::Held { .. } | Did::Dropped { .. }) => ("failed", "Not done"),
-                    Some(Did::Filing { .. } | Did::Filed { .. }) => ("sent", "Filing"),
-                    Some(Did::Doing { .. }) => ("sent", "Working"),
+                    Some(Did::Filing { .. } | Did::Filed { .. } | Did::Doing { .. }) => ("sent", said),
                     Some(Did::Said { asks: false, .. }) => ("answer", "Answer"),
-                    Some(Did::Said { asks: true, .. }) => ("answer", "Asks you"),
-                    Some(Did::Sent { .. } | Did::Snoozed { .. } | Did::Done { .. }) => ("done", "Done"),
+                    Some(Did::Said { asks: true, .. }) => ("answer", "Which one?"),
+                    Some(Did::Sent { .. } | Did::Snoozed { .. } | Did::Done { .. }) => ("done", said),
                 };
                 let mut s = answered(step, status, words);
+                s.cheer = cheer;
                 s.choices = self.ask_choices();
                 s.offers = match (bar.answers(), &bar.went) {
                     (true, _) => vec!["reply", "task"],
@@ -1320,6 +1353,21 @@ impl Model {
                 s
             }
         })
+    }
+
+    /// Where a task just filed is to work, as its card says it: `app · new worktree`.
+    fn ask_where(&self, id: TaskId) -> Option<String> {
+        let task = self.tasks.get(id)?;
+        let repo =
+            task.repo.as_ref().and_then(|p| self.repos.iter().find(|r| super::worktrees::paths(r).any(|q| q == p)));
+        let machine = task.machine.and_then(|m| self.workers.iter().find(|w| w.id == m));
+        let parts = [
+            repo.map(|repo| repo.name.clone()),
+            task.fresh.as_ref().map(|_| "new worktree".to_string()),
+            machine.map(|w| format!("on {}", w.name)),
+        ];
+        let detail = parts.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        (!detail.is_empty()).then_some(detail)
     }
 
     /// The agent `decision` goes to, if to one.
@@ -1616,6 +1664,10 @@ mod tests {
         assert!(m.talk.as_ref().is_none_or(|talk| !talk.open), "the user's view stays");
         assert_eq!((said(&m), slip(&m).step), (Some("Started Fix the flaky test"), "done"));
         assert_eq!(slip(&m).offers, ["open"]);
+        assert_eq!(
+            (slip(&m).lines.last().map(|l| l.text.as_str()), slip(&m).cheer),
+            (Some("app · new worktree"), Some("go"))
+        );
         offer(&mut m, Offer::Open);
         assert_eq!((m.ask_bar.is_none(), m.talk.as_ref().map(|t| t.task.task())), (true, Some(Some(2))));
     }
@@ -1629,6 +1681,7 @@ mod tests {
         let filed = routed(&mut m, 1, &filed);
         assert_eq!(file(&mut m, &filed), []);
         assert_eq!(said(&m), Some("Filed for later: Fix the flaky test"));
+        assert_eq!(slip(&m).cheer, None, "nothing started");
         assert_eq!(m.tasks.get(2).and_then(|t| t.fresh.as_ref()).map(|f| f.repo.as_str()), Some("/code/app"));
         let mut m = with_task();
         submit(&mut m, "plan my week");
@@ -2190,9 +2243,9 @@ mod tests {
         let steps = |m: &Model| m.ask_slip().unwrap().steps.into_iter().map(|s| s.name).collect::<Vec<_>>();
         routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up","why":"You named it."}"#);
         let slip = m.ask_slip().unwrap();
-        assert_eq!((slip.step, slip.id, slip.held, slip.time.as_str()), ("held", 1, true, "2.5 s"));
+        assert_eq!((slip.step, slip.id, slip.held, slip.status.as_str()), ("held", 1, true, "Send this message?"));
         assert_eq!(slip.life.map(|life| (life.left, life.keeps)), Some((30, true)));
-        assert_eq!(slip.what, "Dispatcher → claude");
+        assert_eq!(slip.verb, "Send message");
         assert_eq!(steps(&m), ["Heard", "Your OK", "claude gets it"]);
         // What it holds, and what Send does with it.
         assert_eq!(lines(&m), ["“tell the rebase to h”", "“hurry up”", "Send to Rebase it"]);
@@ -2206,14 +2259,14 @@ mod tests {
         tick(&mut m, 13_000 + ARM_MS);
         key(&mut m, true);
         let slip = m.ask_slip().unwrap();
-        assert_eq!((slip.step, slip.status.as_str(), slip.held), ("done", "Done", false));
+        assert_eq!((slip.step, slip.status.as_str(), slip.held), ("done", "Sent to Rebase it", false));
         assert_eq!(steps(&m), ["Heard", "Sent", "claude has it"]);
         assert_eq!(lines(&m), ["“tell the rebase to h”", "“hurry up”", "Sent to claude"]);
         assert_eq!(slip.lines[2].quiet, "you pressed Send");
         // A local match: done here, no dispatcher.
         submit(&mut m, "tile slack and zoom");
         let slip = m.ask_slip().unwrap();
-        assert_eq!((slip.step, slip.status.as_str(), slip.what.as_str()), ("done", "Done here", "Dispatcher"));
+        assert_eq!((slip.step, slip.status.as_str()), ("done", "Tiled Slack and Zoom"));
         assert_eq!(lines(&m), ["“tile slack and zoom”", "Tiled Slack and Zoom"]);
         assert_eq!(slip.lines[1].quiet, "matched here, no dispatcher");
         // The dispatcher failed: not done, and no reason or answer of its own is claimed.
@@ -2225,7 +2278,7 @@ mod tests {
         // A filing on its way, an answer or a question back: not done.
         submit(&mut m, "fix the flaky test");
         routed(&mut m, 3, r#"{"do":"new_task","title":"Fix the flaky test","text":"fix the flaky test"}"#);
-        assert_eq!(m.ask_slip().map(|s| (s.step, s.status)), Some(("sent", "Filing".into())));
+        assert_eq!(m.ask_slip().map(|s| (s.step, s.status)), Some(("sent", "Starting Fix the flaky test…".into())));
         assert_eq!(lines(&m)[1], "It gave no reason.");
         submit(&mut m, "what waits");
         routed(&mut m, 4, r#"{"do":"reply","task":1,"text":"Rebase it waits on you."}"#);

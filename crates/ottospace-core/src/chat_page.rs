@@ -47,19 +47,16 @@ pub struct View {
     pub slip: Option<AskSlip>,
 }
 
-/// Ask's card as a slip (`Model::ask_slip`): one ask, its lines filling as it goes; a one-line pill
-/// while it waits.
+/// Ask's card as a slip (`Model::ask_slip`): one ask, its lines filling as it goes.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct AskSlip {
     /// The ask its proposal answers: Send and Drop name it (`Action::AskBarAnswer`).
     pub id: u64,
-    /// `listening`, `asking` (the pill), `held`, `sent` (filing), `answer`, `done`, `failed`.
+    /// `listening`, `asking`, `held`, `sent` (on its way), `answer`, `done`, `failed`.
     pub step: &'static str,
-    /// `Dispatcher → claude`.
-    pub what: String,
-    /// The head's word: `Listening`, `Needs you`, `Done here`.
+    /// The head's words, the step's: `Listening`, `Start this task?`, `Started Fix the login`, `Not done`.
     pub status: String,
-    /// `3 s` waiting; `1.8 s`, how long the dispatcher took.
+    /// `3 s` waiting.
     pub time: String,
     /// The words heard; while it listens, the settled ones, then its guess (`guess`).
     pub heard: String,
@@ -69,7 +66,7 @@ pub struct AskSlip {
     pub lines: Vec<crate::board::Line>,
     /// Its words wait for Send.
     pub held: bool,
-    /// The pill's line: `Asking the dispatcher…`, or one said meanwhile.
+    /// Its line while it waits: `Asking the dispatcher…`, or one said meanwhile.
     pub line: Option<String>,
     /// How long it still shows; none: until the user closes it.
     pub life: Option<crate::model::ask_bar::Life>,
@@ -79,6 +76,10 @@ pub struct AskSlip {
     pub choices: Vec<(crate::tasks::TaskId, String)>,
     /// What else its answer offers: `reply` (⌘⌘), `task` (Make it a task), `open`.
     pub offers: Vec<&'static str>,
+    /// What Send does, as its button says it: `Start task`, `Send message`.
+    pub verb: &'static str,
+    /// What it made, for its one reward: `go` (a task started), `idea`.
+    pub cheer: Option<&'static str>,
 }
 
 /// What a click on Ask's slip does: Send or Drop its held words; a line opened to read (the card
@@ -124,6 +125,7 @@ fn slip_part(slip: &AskSlip, part: &str) -> bool {
         None => match part {
             "heard" => slip.step == "listening",
             "life" => slip.life.is_some(),
+            "seal" => matches!(slip.step, "done" | "failed"),
             "replies" => slip.replies.is_some(),
             _ => false,
         },
@@ -3864,7 +3866,6 @@ mod tests {
         let slip = |held: bool| AskSlip {
             id: 4,
             step: if held { "held" } else { "done" },
-            what: "Dispatcher".into(),
             status: String::new(),
             time: String::new(),
             heard: "hurry".into(),
@@ -3877,6 +3878,8 @@ mod tests {
             replies: None,
             choices: vec![],
             offers: vec![],
+            verb: "",
+            cheer: None,
         };
         let asked = |view: &View, id: u64, act: &str| {
             ask(&json!({"t": "slip", "key": "ask", "id": id, "do": act}).to_string(), view, "ask")
