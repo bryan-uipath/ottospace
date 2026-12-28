@@ -5,6 +5,7 @@
 
 use serde::Serialize;
 
+use super::pr_comments::Of;
 use super::pr_post::{On, Reply, Spot, counted, same_pr};
 use super::spaces::Owner;
 use super::threads::Audience;
@@ -91,7 +92,7 @@ pub struct DiffComment {
     /// Where it would be posted (`pr_post`), if its diff is a pull request's.
     #[serde(skip)]
     pub spot: Option<Spot>,
-    /// Each pull request it could be: `spot` is the one it is for. As last found; empty: `spot` alone.
+    /// Each pull request it could be: `spot` is the one it is for. As last found.
     #[serde(skip)]
     pub spots: Vec<Spot>,
 }
@@ -99,8 +100,8 @@ pub struct DiffComment {
 /// The shell's quote of a viewer's selection (`Effect::CommentQuote`), for the comment written on it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Quote {
-    pane: PaneId,
-    rows: [u32; 2],
+    pub(super) pane: PaneId,
+    pub(super) rows: [u32; 2],
     quote: Vec<String>,
     lines: Option<[u32; 2]>,
     /// Where it could be posted, the one it is for first.
@@ -280,6 +281,34 @@ impl DiffComment {
         }
     }
 
+    /// Seen by `to`, pull request `number` where that is one's: on no line of one, the user's note.
+    fn keep_for(&mut self, to: Audience, number: Option<u32>) {
+        self.aim(number);
+        let posts = self.spot.as_ref().is_some_and(|spot| spot.lines.is_some());
+        self.to = if to == Audience::Pr && !posts { Audience::Me } else { to };
+    }
+
+    /// Written again on `rows`, it goes there: not a pull request's already on them.
+    pub(super) fn moves_to(&self, rows: [u32; 2]) -> bool {
+        let stays = self.for_pr() && self.rows == rows && (!self.outdated || self.on_stack());
+        !stays && !self.shared() && self.said.len() < 2
+    }
+
+    /// Its `spot` and `spots` once found at `spots`. A pull request's stays that one's, and on its lines there while
+    /// they are of the same commit: another view may show fewer of them, or none.
+    pub fn found_at(&self, mut spots: Vec<Spot>) -> (Option<Spot>, Vec<Spot>) {
+        let Some(was) = self.spot.as_ref().filter(|_| self.for_pr()) else { return (spots.first().cloned(), spots) };
+        spots.retain(|spot| spot.lines.is_some());
+        let at = spots.iter().position(|spot| same_pr(&spot.of, &was.of)).unwrap_or_else(|| {
+            spots.insert(0, was.clone());
+            0
+        });
+        if spots[at].of.head == was.of.head && was.lines.is_some() {
+            spots[at] = was.clone();
+        }
+        (Some(spots[at].clone()), spots)
+    }
+
     /// Another has seen it: who does is fixed.
     pub fn shared(&self) -> bool {
         self.sent > 0 || self.github.is_some()
@@ -340,12 +369,18 @@ impl Model {
         // The user's for a pull request, on any commit of it: written on, found again on the next.
         // Never on another's of the same base.
         // On a whole stack, each of its pull requests'.
-        let shown = || self.viewer_pr(pane).into_iter().chain(self.viewer_layers(pane));
-        let shown: Vec<_> = shown().filter(|_| self.diff_comments.iter().any(DiffComment::for_pr)).collect();
+        let any = self.diff_comments.iter().any(DiffComment::for_pr);
+        let shown = if any { self.viewer_prs(pane) } else { Vec::new() };
+        let whole = view.base.as_ref().filter(|base| !base.layers.is_empty());
+        // By its name in its pull request; in a whole stack, by the one before it was renamed too.
+        let named = |c: &DiffComment, spot: &Spot, of: &Of| {
+            let from = whole.is_some_and(|base| c.path == *path || base.from.as_ref() == Some(&spot.path));
+            from || of.within(path) == Some(&spot.path)
+        };
         let here = |c: &DiffComment| match &c.spot {
             Some(spot) if c.for_pr() && !shown.is_empty() => {
-                let its = shown.iter().any(|of| same_pr(&spot.of, of));
-                its && view.diff && c.space == *space && c.path == *path
+                let its = shown.iter().any(|of| same_pr(&spot.of, of) && named(c, spot, of));
+                its && view.diff && c.space == *space
             }
             _ => c.of(space, path, view),
         };
@@ -543,12 +578,20 @@ impl Model {
         if !self.comment_may_start(id) {
             return Vec::new();
         }
+        self.comment_quote = None;
         self.mark_input = Some(MarkInput::Comment { pane: id, comment, reply: false, to, pr: None, tall: false, text });
         let typed = self.typed_comment(id).map(|typed| typed.id);
         if let Some(view) = self.viewers.get_mut(&id) {
             view.reveal = typed;
         }
         vec![Effect::CommentQuote { pane: id, rows }]
+    }
+
+    /// Viewer `pane`'s comments looked for again, and where the one typed there could be posted.
+    pub(super) fn comments_find(&self, pane: PaneId, effects: &mut Vec<Effect>) {
+        effects.push(Effect::CommentsAnchor { pane });
+        let quote = self.comment_quote.as_ref().filter(|quote| quote.pane == pane);
+        effects.extend(quote.map(|quote| Effect::CommentQuote { pane, rows: quote.rows }));
     }
 
     /// The shell's quote of `rows` in viewer `pane`, for the comment being written there.
@@ -566,20 +609,28 @@ impl Model {
         let fits = quote.len() as u64 == u64::from(rows[1] - rows[0]) + 1;
         let spots = self.comment_spots(pane, on.as_ref());
         let on = spots.first().filter(|spot| fits && spot.lines.is_some()).map(|spot| spot.of.clone());
-        let first = on.as_ref().is_some_and(|of| self.posts_first(pane, of));
+        // Asked again: who it is for is the user's by now.
+        let again = self.comment_quote.as_ref().is_some_and(|quote| (quote.pane, quote.rows) == (pane, rows));
+        let first = !again && on.as_ref().is_some_and(|of| self.posts_first(pane, of));
+        let old = self.typed_on().and_then(|id| self.diff_comments.iter().find(|c| c.id == id));
+        let (new, stays) = (old.is_none(), old.is_some_and(|c| !c.moves_to(rows)));
+        let was = old.filter(|c| c.for_pr()).and_then(|c| Some(c.spot.as_ref()?.of.number));
+        let has = |number: &u32| spots.iter().any(|spot| spot.lines.is_some() && spot.of.number == *number);
+        if let Some(MarkInput::Comment { to, pr, .. }) =
+            self.mark_input.as_mut().filter(|_| writing && picked && !stays)
+        {
+            // The one picked, while its lines are in these.
+            *pr = pr.or(was).filter(has);
+            if new && first {
+                *to = Audience::Pr;
+            } else if on.is_none() && *to == Audience::Pr {
+                // Written up (`gp`), or again, but its rows are not the pull request's alone.
+                *to = Audience::Me;
+            }
+        }
         if writing && picked && fits {
             let quote = quote.iter().map(|row| quoted(row)).collect();
             self.comment_quote = Some(Quote { pane, rows, quote, lines, spots });
-        }
-        if let Some(MarkInput::Comment { comment: None, to, .. }) =
-            self.mark_input.as_mut().filter(|_| writing && picked)
-        {
-            if first {
-                *to = Audience::Pr;
-            } else if on.is_none() && *to == Audience::Pr {
-                // Written up (`gp`), but its rows are not the pull request's alone.
-                *to = Audience::Me;
-            }
         }
     }
 
@@ -587,8 +638,7 @@ impl Model {
     pub(super) fn comments_anchored(&mut self, pane: PaneId, moved: Vec<Anchored>) {
         let ids: Vec<u32> = self.viewer_comments(pane).iter().map(|c| c.id).collect();
         let rows = self.viewers.get(&pane).map_or(0, Viewer::rows);
-        let from = self.viewers.get(&pane).and_then(base);
-        let compared = self.viewers.get(&pane).and_then(|view| view.base.clone());
+        let place = self.comment_place(pane);
         for to in moved.into_iter().filter(|to| ids.contains(&to.id)) {
             let spots = self.comment_spots(pane, to.on.as_ref());
             let Some(c) = self.diff_comments.iter_mut().find(|c| c.id == to.id) else { continue };
@@ -605,16 +655,11 @@ impl Model {
                 None if rows > 0 => (c.rows, c.outdated) = (c.rows.map(|row| row.min(rows - 1)), true),
                 None => c.outdated = true,
             }
-            // A pull request's stays that one's: on the lines of the commit it was last found at.
-            if !c.for_pr() {
-                (c.spot, c.spots) = (spots.first().cloned(), spots);
-                continue;
-            }
-            (c.base, c.compared) = (from.clone(), compared.clone());
-            let its =
-                |spot: &&Spot| spot.lines.is_some() && c.spot.as_ref().is_some_and(|was| same_pr(&was.of, &spot.of));
-            if let Some(spot) = spots.iter().find(its).cloned() {
-                (c.spot, c.spots) = (Some(spot), spots);
+            (c.spot, c.spots) = c.found_at(spots);
+            // A pull request's is on whichever view of it shows.
+            if let Some(place) = place.as_ref().filter(|_| c.for_pr()) {
+                (c.path, c.shown) = (place.path.clone(), place.shown.clone());
+                (c.base, c.compared) = (place.base.clone(), place.compared.clone());
             }
         }
     }
@@ -703,8 +748,7 @@ impl Model {
                 c.said.push(text.into());
             }
             if !c.shared() {
-                c.to = to;
-                c.aim(pr);
+                c.keep_for(to, pr);
             }
             let id = c.id;
             return self.thread_kept(pane, id);
@@ -713,10 +757,10 @@ impl Model {
         let quoted = self.comment_quote.take().filter(|q| q.pane == pane && Some(q.rows) == picked);
         // Written again where it is: its lines and their quote stay.
         let again = comment.and_then(|id| self.diff_comments.iter_mut().find(|c| c.id == id));
-        let stays = |c: &DiffComment| quoted.is_none() || (c.for_pr() && !c.outdated && Some(c.rows) == picked);
+        let stays = |c: &DiffComment| quoted.as_ref().is_none_or(|q| !c.moves_to(q.rows));
         if let Some(c) = again.filter(|c| !text.is_empty() && stays(c)) {
-            (c.said, c.to) = (vec![text.into()], to);
-            c.aim(pr);
+            c.said = vec![text.into()];
+            c.keep_for(to, pr);
             let id = c.id;
             return self.thread_kept(pane, id);
         }
@@ -724,9 +768,6 @@ impl Model {
         let Some(place) = self.comment_place(pane) else { return };
         let Some(view) = self.viewers.get_mut(&pane) else { return };
         view.select = None;
-        // Written again, still the one's it was.
-        let was = self.diff_comments.iter().find(|c| Some(c.id) == comment && c.for_pr());
-        let pr = pr.or(was.and_then(|c| Some(c.spot.as_ref()?.of.number)));
         self.diff_comments.retain(|c| Some(c.id) != comment);
         if text.is_empty() {
             return;
@@ -736,7 +777,7 @@ impl Model {
         let (quote, lines, spots) = quoted.map_or_else(Default::default, |q| (q.quote, q.lines, q.spots));
         let (said, spot) = (vec![text.into()], spots.first().cloned());
         let mut c = DiffComment { id, rows, said, to, quote, lines, spot, spots, ..place };
-        c.aim(pr);
+        c.keep_for(to, pr);
         self.diff_comments.push(c);
         self.thread_kept(pane, id);
     }
@@ -832,8 +873,9 @@ impl Model {
             return false;
         }
         // With commits not pushed, the diff is no pull request's: by its base then.
-        match c.spot.as_ref().filter(|_| c.for_pr()).zip(self.viewer_pr(id)) {
-            Some((spot, of)) => same_pr(&spot.of, &of),
+        let prs = self.viewer_prs(id);
+        match c.spot.as_ref().filter(|_| c.for_pr() && !prs.is_empty()) {
+            Some(spot) => prs.iter().any(|of| same_pr(&spot.of, of)),
             None => c.base == base(view),
         }
     }

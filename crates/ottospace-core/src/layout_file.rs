@@ -1113,8 +1113,11 @@ mod tests {
         };
         let mut sent = one(4, Audience::Agent, &["why?", "so", "and this"]);
         (sent.sent, sent.agents, sent.asked) = (2, vec![1], Some(1));
-        let posted =
-            crate::model::diff_comments::DiffComment { spot: Some(spot), ..one(6, Audience::Pr, &["for all"]) };
+        let posted = crate::model::diff_comments::DiffComment {
+            spots: vec![spot.clone()],
+            spot: Some(spot),
+            ..one(6, Audience::Pr, &["for all"])
+        };
         m.diff_comments = vec![sent, one(5, Audience::Me, &["mine"]), posted];
         m.pr_replies = vec![Reply { space: space.clone(), ..Reply::new(of, "a.rs", "T", "yes") }];
         m.next_comment = 8;

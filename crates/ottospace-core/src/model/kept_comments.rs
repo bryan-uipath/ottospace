@@ -190,8 +190,8 @@ impl Model {
                 outdated: c.outdated,
                 tour: false,
                 github: None,
+                spots: c.spot.iter().cloned().collect(),
                 spot: c.spot,
-                spots: Vec::new(),
             });
         }
         for r in replies.iter().filter(|r| words(&r.words) && sound(&r.of) && !r.thread.is_empty()).cloned() {

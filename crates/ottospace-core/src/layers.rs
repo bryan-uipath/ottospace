@@ -14,8 +14,8 @@ pub struct Layer {
     pub patch: Patch,
     /// The file there, from the repository's top.
     pub path: String,
-    /// It ends at its pull request's own commit: its lines are those GitHub has.
-    pub whole: bool,
+    /// Its pull request's own commit, if it ends there: its lines are those GitHub has.
+    pub head: Option<String>,
 }
 
 /// Where picked rows are in one pull request's own diff, as GitHub takes a comment.
@@ -38,15 +38,18 @@ struct Changed {
     added: Vec<u32>,
 }
 
+/// The numbers of the lines of `rows` that are `of`.
+fn numbers(rows: &[Row], of: Sign) -> impl Iterator<Item = u32> {
+    rows.iter().filter_map(move |row| match row {
+        Row::Line { sign, old, new, .. } if *sign == of => old.or(*new),
+        _ => None,
+    })
+}
+
 impl Changed {
     fn of(layer: &Layer) -> Self {
-        let side = |of: Sign| {
-            layer.patch.rows.iter().filter_map(move |row| match row {
-                Row::Line { sign, old, new, .. } if *sign == of => old.or(*new),
-                _ => None,
-            })
-        };
-        Self { number: layer.number, removed: side(Sign::Removed).collect(), added: side(Sign::Added).collect() }
+        let side = |of: Sign| numbers(&layer.patch.rows, of).collect();
+        Self { number: layer.number, removed: side(Sign::Removed), added: side(Sign::Added) }
     }
 
     /// Each hunk GitHub shows, as the new side's lines `[first, end)` of each change in it, of `rows` with no
@@ -54,13 +57,7 @@ impl Changed {
     fn hunks(&self, rows: &[Row]) -> Vec<Vec<[u32; 2]>> {
         let mut all: Vec<Vec<[u32; 2]>> = Vec::new();
         for change in rows.split(|row| matches!(row, Row::Hunk { .. })) {
-            let of = |side: Sign| {
-                let on = move |row: &Row| match row {
-                    Row::Line { sign, old, new, .. } if *sign == side => old.or(*new),
-                    _ => None,
-                };
-                change.iter().filter_map(on)
-            };
+            let of = |side: Sign| numbers(change, side);
             let here = match (of(Sign::Added).min(), of(Sign::Added).max(), of(Sign::Removed).max()) {
                 (Some(first), Some(last), _) => [first, last + 1],
                 // Lines taken away alone: before the one now in their place.
@@ -180,11 +177,11 @@ pub fn places(rows: &[Row], [first, last]: [u32; 2], layers: &[Layer]) -> Vec<Pl
         }
     }
     let place = |(on, layer): (Vec<On>, &Layer)| {
-        let number = layer.number.filter(|_| layer.whole)?;
+        let number = layer.number.filter(|_| layer.head.is_some())?;
         let about = on.iter().rfind(|on| on.own).or(on.last())?;
-        let mut kept = on.iter().filter(|on| (on.side, on.hunk) == (about.side, about.hunk));
-        let start = kept.next()?;
-        let end = kept.next_back().unwrap_or(start);
+        // By its lines' order there: the whole diff may show them in another.
+        let kept = || on.iter().filter(|on| (on.side, on.hunk) == (about.side, about.hunk));
+        let (start, end) = (kept().min_by_key(|on| on.line)?, kept().max_by_key(|on| on.line)?);
         let lines = [(start.side, start.line), (end.side, end.line)];
         let place = Place { number, path: layer.path.clone(), lines, text: end.text.to_string() };
         Some((on.iter().any(|on| on.own), place))
@@ -193,13 +190,44 @@ pub fn places(rows: &[Row], [first, last]: [u32; 2], layers: &[Layer]) -> Vec<Pl
     own.into_iter().chain(beside).map(|(_, place)| place).collect()
 }
 
+/// The rows of the whole stack's diff that `lines` of layer `at`'s own diff are. None: one is not in the whole.
+pub fn rows_of(rows: &[Row], layers: &[Layer], at: usize, lines: Lines) -> Option<[u32; 2]> {
+    let changed: Vec<Changed> = layers.iter().map(Changed::of).collect();
+    let down = |line: u32, under: &[Changed]| {
+        under.iter().rev().try_fold(line, |line, layer| carried(line, &layer.added, &layer.removed))
+    };
+    let row = |(side, line): (Side, u32)| {
+        let up = || changed[at + 1..].iter().try_fold(line, |line, layer| carried(line, &layer.removed, &layer.added));
+        let new = (side == Side::Right).then(up).flatten();
+        // Taken away there or above: by its line in the base.
+        let old = match (new, side) {
+            (Some(_), _) => None,
+            (_, Side::Right) => Some(down(line, &changed[..=at])?),
+            (_, Side::Left) => Some(down(line, &changed[..at])?),
+        };
+        let is = |row: &Row| match row {
+            Row::Line { old: was, new: now, .. } => {
+                if new.is_some() {
+                    *now == new
+                } else {
+                    *was == old
+                }
+            }
+            Row::Hunk { .. } => false,
+        };
+        rows.iter().position(is).map(|row| row as u32)
+    };
+    let (a, b) = (row(lines[0])?, row(lines[1])?);
+    Some([a.min(b), a.max(b)])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::review::parse;
 
     fn layer(number: u32, patch: &str) -> Layer {
-        Layer { number: Some(number), patch: parse(patch), path: format!("{number}.rs"), whole: true }
+        Layer { number: Some(number), patch: parse(patch), path: format!("{number}.rs"), head: Some("a".into()) }
     }
 
     fn said(whole: &str, layers: &[Layer]) -> Vec<Option<u32>> {
@@ -249,7 +277,24 @@ mod tests {
         assert_eq!((one_.0, one_.1, one_.2.as_str()), (1, [(Right, 3), (Right, 4)], "c"));
         assert_eq!(spots(whole, [0, 0], &all), []);
         // One whose last commit the stack has not: not its lines, so not its comment.
-        assert_eq!(spots(whole, [5, 5], &[Layer { whole: false, ..one }, two]), [on(2, Right, 4, "x")]);
+        assert_eq!(spots(whole, [5, 5], &[Layer { head: None, ..one }, two]), [on(2, Right, 4, "x")]);
+    }
+
+    /// The whole diff shows `-B` before `+X`; #1 has `X` first.
+    #[test]
+    fn a_comments_lines_are_in_its_pull_requests_order() {
+        // A B C › A X B C › A X C
+        let layers = [layer(1, "@@ -1,0 +2 @@\n+X\n"), layer(2, "@@ -3 +2,0 @@\n-B\n")];
+        let whole = "@@ -1,3 +1,3 @@\n A\n-B\n+X\n C\n";
+        let on = spots(whole, [2, 3], &layers);
+        assert_eq!(on[0], (2, [(Side::Left, 3); 2], "B".into()));
+        assert_eq!(on[1], (1, [(Side::Right, 2), (Side::Right, 3)], "B".into()));
+        // `-B` is #2's line 3, not the base's, which is `C`.
+        let rows = parse(whole).rows;
+        assert_eq!(rows_of(&rows, &layers, 1, [(Side::Left, 3); 2]), Some([2, 2]));
+        // Added by #1, taken by #2: in the whole there is none.
+        let layers = [layer(1, "@@ -1,0 +2 @@\n+X\n"), layer(2, "@@ -2 +1,0 @@\n-X\n")];
+        assert_eq!(rows_of(&rows, &layers, 0, [(Side::Right, 2); 2]), None);
     }
 
     /// A line past three from any change is on no pull request's page; two changes near each other are one hunk.
@@ -310,7 +355,7 @@ mod tests {
                 file = now;
                 files.push(file.clone());
                 let patch = Patch { rows, ..Default::default() };
-                layers.push(Layer { number: Some(number), patch, whole: true, ..Default::default() });
+                layers.push(Layer { number: Some(number), patch, head: Some("a".into()), ..Default::default() });
             }
             let line = |sign, old, new| Row::Line { sign, old, new, text: String::new() };
             let gone = took.keys().map(|at| line(Sign::Removed, Some(*at), None));
@@ -332,6 +377,13 @@ mod tests {
                     let (side, line) = on.lines[1];
                     let of = &files[on.number as usize - usize::from(side == Side::Left)];
                     assert_eq!(of[line as usize - 1], line_of(&rows[at]));
+                    // And back to that row.
+                    let layer = on.number as usize - 1;
+                    assert_eq!(rows_of(&rows, &layers, layer, on.lines), Some([at as u32; 2]));
+                }
+                for on in places(&rows, [rng.below(at + 1) as u32, at as u32], &layers) {
+                    let [(from, start), (to, end)] = on.lines;
+                    assert!(from == to && start <= end, "{on:?}");
                 }
             }
         }

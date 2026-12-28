@@ -147,7 +147,8 @@ pub(crate) fn of(
         }
         // Less than its pull request's: another left it before its last commit.
         let whole = base.layers.iter().any(|(of, oid)| Some(*of) == *number && oid == to);
-        layers.push(Layer { number: *number, patch, path: names[at].clone(), whole });
+        let head = whole.then(|| to.clone());
+        layers.push(Layer { number: *number, patch, path: names[at].clone(), head });
     }
     Some((owners(&patch.rows, &layers), layers))
 }
@@ -194,7 +195,7 @@ mod tests {
         let here = |patch: &Patch, owners: &[Option<u32>], layers: &[Layer]| {
             for (at, owner) in owners.iter().enumerate() {
                 let places = ottospace_core::layers::places(&patch.rows, [at as u32; 2], layers);
-                let whole = layers.iter().any(|layer| layer.number == *owner && layer.whole);
+                let whole = layers.iter().any(|layer| layer.number == *owner && layer.head.is_some());
                 let Some(number) = owner.filter(|_| whole) else { continue };
                 let on = &places[0];
                 assert_eq!(on.number, number);

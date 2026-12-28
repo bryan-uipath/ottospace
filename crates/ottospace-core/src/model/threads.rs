@@ -52,6 +52,22 @@ pub enum ThreadAct {
     WriteUp,
 }
 
+impl ThreadAct {
+    /// Shown to `to`: a pull request by its number.
+    pub fn shows(to: Audience, pr: Option<u32>) -> Self {
+        pr.filter(|_| to == Audience::Pr).map_or(Self::To(to), Self::Pr)
+    }
+
+    /// Who it shows a comment to; none: another act.
+    pub fn shown(self) -> Option<(Audience, Option<u32>)> {
+        match self {
+            Self::To(to) => Some((to, None)),
+            Self::Pr(number) => Some((Audience::Pr, Some(number))),
+            _ => None,
+        }
+    }
+}
+
 /// The comment being typed in a viewer, as its inset draws it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Typed {
@@ -73,7 +89,7 @@ impl Model {
     /// Who sees thread `id` of viewer `pane` after ⇥, `to` before it, pull request `pr` where that is one's.
     pub fn seen_next(&self, pane: PaneId, id: u32, to: Audience, pr: Option<u32>) -> ThreadAct {
         let all = self.seen_by(pane, id);
-        let now = pr.filter(|_| to == Audience::Pr).map_or(ThreadAct::To(to), ThreadAct::Pr);
+        let now = ThreadAct::shows(to, pr);
         let at = all.iter().position(|on| *on == now).map_or(0, |at| at + 1);
         all[at % all.len()]
     }
@@ -85,11 +101,12 @@ impl Model {
         };
         let rows = self.viewers.get(&pane).filter(|_| *on == pane)?.selected()?;
         let thread = comment.and_then(|id| self.diff_comments.iter().find(|c| c.id == id));
-        let was = thread.filter(|c| c.for_pr()).and_then(|c| c.spot.as_ref());
-        let quoted = self.comment_quote.as_ref().and_then(|quote| quote.spots.first());
-        let spot = was.or(quoted).or(thread.and_then(|c| c.spot.as_ref()));
+        let id = comment.unwrap_or(self.next_comment + 1);
+        let spots = self.spots_of(pane, id);
+        let was = thread.and_then(|c| c.spot.as_ref()).filter(|was| spots.contains(was));
+        let spot = was.or(spots.first());
         Some(Typed {
-            id: comment.unwrap_or(self.next_comment + 1),
+            id,
             rows: thread.map_or(rows, |c| c.rows),
             to: *to,
             pr: pr.or(spot.map(|spot| spot.of.number)),
@@ -167,7 +184,7 @@ impl Model {
     /// What `c` says for its pull request: the agent's last answer, or the user's whole note. None:
     /// neither, or its lines are not the pull request's in viewer `pane`.
     pub fn written_up(&self, pane: PaneId, c: &DiffComment) -> Option<String> {
-        if c.outdated || c.github.is_some() || !self.posts_on(pane, &c.spot) {
+        if c.outdated || c.github.is_some() || !c.spot.as_ref().is_some_and(|spot| self.posts_on(pane, spot)) {
             return None;
         }
         match c.to {
@@ -213,11 +230,7 @@ impl Model {
         if !may {
             return;
         }
-        let to = match act {
-            ThreadAct::To(to) => Some((to, None)),
-            ThreadAct::Pr(number) => Some((Audience::Pr, Some(number))),
-            _ => None,
-        };
+        let to = act.shown();
         let typed = self.typed_comment(pane);
         // The comment being typed: who sees it, kept with it.
         if let (Some((audience, number)), Some(typed)) = (to, typed) {
@@ -284,6 +297,7 @@ impl Model {
                     view.select = Some(rows);
                 }
                 let reply = again.is_none();
+                self.comment_quote = None;
                 self.mark_input =
                     Some(MarkInput::Comment { pane, comment: Some(id), reply, to, pr: None, tall: false, text });
             }
@@ -300,6 +314,7 @@ impl Model {
                 self.thread_focus(pane, id);
                 let text = Field::lines_of(&words, MAX_COMMENT);
                 let (comment, to, pr) = (None, Audience::Pr, None);
+                self.comment_quote = None;
                 self.mark_input = Some(MarkInput::Comment { pane, comment, reply: false, to, pr, tall: false, text });
                 if let Some(view) = self.viewers.get_mut(&pane) {
                     (view.select, view.reveal) = (Some(rows), Some(self.next_comment + 1));

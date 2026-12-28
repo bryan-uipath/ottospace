@@ -155,15 +155,9 @@ impl Model {
         self.features.on(Feature::PrPost) && self.features.on(Feature::PrThreads)
     }
 
-    /// The pull request comments in viewer `pane` may go to: its threads were read there.
-    fn viewer_posts(&self, pane: PaneId) -> Option<(Of, bool)> {
-        let of = self.viewer_pr(pane).filter(|_| self.posts())?;
-        self.pr_threads.iter().find(|read| read.of == of).map(|read| (read.of.clone(), read.mine))
-    }
-
     /// The pull requests comments in viewer `pane` may go to, as last read: its own, or a whole stack's.
     fn posts_to(&self, pane: PaneId) -> Vec<&super::pr_comments::Read> {
-        let all = self.viewer_pr(pane).into_iter().chain(self.viewer_layers(pane));
+        let all = self.viewer_prs(pane).into_iter();
         all.filter(|_| self.posts()).filter_map(|of| self.pr_threads.iter().find(|read| read.of == of)).collect()
     }
 
@@ -171,6 +165,10 @@ impl Model {
     pub fn comment_spots(&self, pane: PaneId, on: Option<&On>) -> Vec<Spot> {
         if let Some(On::Stack(places)) = on {
             let to = self.posts_to(pane);
+            // Its own not read yet: none, never another in its place.
+            if !places.first().is_some_and(|own| to.iter().any(|read| read.of.number == own.number)) {
+                return Vec::new();
+            }
             let spot = |place: &crate::layers::Place| {
                 let of = to.iter().find(|read| read.of.number == place.number)?.of.clone();
                 let text = Some(place.text.chars().take(super::diff_comments::MAX_COMMENT - 1).collect());
@@ -180,7 +178,7 @@ impl Model {
         }
         let lines = on.and_then(|on| if let On::Pr(lines) = on { Some(*lines) } else { None });
         let spot = || {
-            let (of, _) = self.viewer_posts(pane)?;
+            let of = self.viewer_pr(pane).and(self.posts_to(pane).first())?.of.clone();
             let path = of.within(&self.file_path(pane)?)?.to_string();
             Some(Spot { of, path, lines, text: None })
         };
@@ -195,17 +193,26 @@ impl Model {
     }
 
     /// A comment at `spot` may be posted from viewer `pane`.
-    pub(super) fn posts_on(&self, pane: PaneId, spot: &Option<Spot>) -> bool {
-        let spot = spot.as_ref().filter(|spot| spot.lines.is_some());
-        spot.is_some_and(|spot| self.posts_to(pane).iter().any(|read| same_pr(&read.of, &spot.of)))
+    pub(super) fn posts_on(&self, pane: PaneId, spot: &Spot) -> bool {
+        spot.lines.is_some() && self.posts_to(pane).iter().any(|read| same_pr(&read.of, &spot.of))
+    }
+
+    /// Where thread `id` of viewer `pane` could be posted, or what is typed there: written again on other rows, theirs.
+    pub(super) fn spots_of(&self, pane: PaneId, id: u32) -> &[Spot] {
+        let quote = self.comment_quote.as_ref().filter(|quote| quote.pane == pane);
+        let quoted = quote.map_or(&[][..], |quote| &quote.spots);
+        let moves = |c: &DiffComment| self.typed_on() == Some(id) && quote.is_some_and(|quote| c.moves_to(quote.rows));
+        match self.diff_comments.iter().find(|c| c.id == id) {
+            Some(c) if !moves(c) => &c.spots,
+            _ => quoted,
+        }
     }
 
     /// Who may see thread `id` of viewer `pane`, or the new comment typed there: ⇥ goes round them.
     pub fn audiences(&self, pane: PaneId, id: u32) -> Vec<Audience> {
-        let posts = match self.diff_comments.iter().find(|c| c.id == id) {
-            Some(c) => c.github.is_none() && c.said.len() < 2 && self.posts_on(pane, &c.spot),
-            None => self.comment_quote.as_ref().is_some_and(|quote| self.posts_on(pane, &quote.spots.first().cloned())),
-        };
+        let c = self.diff_comments.iter().find(|c| c.id == id);
+        let posts = c.is_none_or(|c| c.github.is_none() && c.said.len() < 2)
+            && self.spots_of(pane, id).iter().any(|spot| self.posts_on(pane, spot));
         let all = [Audience::Agent, Audience::Me, Audience::Pr];
         all.into_iter().filter(|to| *to != Audience::Pr || posts).collect()
     }
@@ -213,12 +220,8 @@ impl Model {
     /// Each who may see it, in the order ⇥ goes round them: a pull request by its number, the one its lines are
     /// for first.
     pub fn seen_by(&self, pane: PaneId, id: u32) -> Vec<ThreadAct> {
-        let spots = match self.diff_comments.iter().find(|c| c.id == id) {
-            Some(c) if c.spots.is_empty() => c.spot.as_slice(),
-            Some(c) => &c.spots,
-            None => self.comment_quote.as_ref().map_or(&[][..], |quote| &quote.spots),
-        };
-        let prs = || spots.iter().filter(|spot| spot.lines.is_some()).map(|spot| ThreadAct::Pr(spot.of.number));
+        let spots = self.spots_of(pane, id).iter();
+        let prs = || spots.clone().filter(|spot| self.posts_on(pane, spot)).map(|spot| ThreadAct::Pr(spot.of.number));
         let each = |to: Audience| match to {
             Audience::Pr => prs().collect(),
             to => vec![ThreadAct::To(to)],
@@ -431,7 +434,10 @@ impl Model {
             (Outcome::Posted(posted), _) => posted,
         };
         // Written again since: still the user's to post.
-        let gone = |c: &DiffComment| posted.fresh.iter().any(|f| f.id == c.id && f.words == c.said.join("\n\n"));
+        // Or another's now.
+        let its = |c: &DiffComment| c.spot.as_ref().is_none_or(|spot| same_pr(&spot.of, &posted.of));
+        let same = |c: &DiffComment| posted.fresh.iter().any(|f| f.id == c.id && f.words == c.said.join("\n\n"));
+        let gone = |c: &DiffComment| its(c) && same(c);
         self.diff_comments.retain(|c| !(c.for_pr() && gone(c)));
         self.pr_replies.retain(|reply| {
             !posted

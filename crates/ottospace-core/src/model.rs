@@ -12983,7 +12983,7 @@ impl Model {
             Action::ChangesWhole { root, whole } => self.pick_whole(&root, whole, effects),
             Action::StackFetch { root } => self.fetch_stack(root, effects),
             Action::StackSeen { root, stack, missing, refs, behind } => {
-                self.stack_seen(root, stack, missing, refs, behind)
+                self.stack_seen(root, stack, missing, refs, behind, effects)
             }
             Action::StackFetched { root, why } => self.stack_fetched(&root, why, effects),
             Action::DiffCommentQuote { pane, rows, quote, lines, on } => {

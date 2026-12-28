@@ -24,6 +24,7 @@ use ottospace_core::caret::{Caret, Pointer};
 use ottospace_core::diff::Sign;
 use ottospace_core::glide::{self, Glide, Ride};
 use ottospace_core::insets::{Inset, Insets, Shown};
+use ottospace_core::layers::Layer;
 use ottospace_core::model::diff_comments::DiffComment;
 use ottospace_core::model::editor::DRAFT;
 use ottospace_core::model::pr_post::On;
@@ -837,7 +838,11 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show, whol
                     let (owners, layers) = head
                         .as_deref()
                         .filter(|_| !base.layers.is_empty())
-                        .and_then(|head| crate::stack_owners::of(&top, base, head, rel, &patch))
+                        .map(|head| {
+                            // Git could not say: a step of no one's, so no line is taken for a pull request's.
+                            let of = crate::stack_owners::of(&top, base, head, rel, &patch);
+                            of.unwrap_or_else(|| (Vec::new(), vec![Layer::default()]))
+                        })
                         .unwrap_or_default();
                     (read, Some(Loaded::Diff(review::Patch { head, owners, layers, ..patch }, marks)))
                 }
@@ -1064,7 +1069,9 @@ fn comment_at(c: &DiffComment, texts: &[String], patch: Option<&review::Patch>) 
     let rows = kept.iter().map(|at| patch.rows[*at].clone()).collect();
     let fewer: Vec<String> = kept.iter().filter_map(|at| texts.get(*at).cloned()).collect();
     let was = c.rows.map(|row| kept.partition_point(|at| *at < row as usize) as u32);
-    let at = comment_on(c, was, &fewer, Some(&review::Patch { rows, head: patch.head.clone(), ..Default::default() }));
+    let (head, layers) = (patch.head.clone(), patch.layers.clone());
+    let few = review::Patch { rows, head, layers, ..Default::default() };
+    let at = comment_on(c, was, &fewer, Some(&few));
     // One on such a line alone.
     at.map(|at| at.map(|n| kept[n as usize] as u32)).or_else(|| comment_on(c, c.rows, texts, Some(patch)))
 }
@@ -1082,9 +1089,19 @@ fn comment_on(c: &DiffComment, was: [u32; 2], texts: &[String], patch: Option<&r
         let same = patch.zip(c.lines).and_then(|(patch, lines)| quoted_at(&c.quote, lines, patch, texts));
         return same.or_else(|| anchor(&c.quote, texts, was));
     }
-    let there = c.spot.as_ref().zip(patch).filter(|(spot, patch)| patch.head.as_ref() == Some(&spot.of.head));
-    match there.and_then(|(spot, patch)| Some((spot.lines?, patch))) {
-        Some((lines, patch)) => ottospace_core::pr_threads::rows_of(lines, &patch.rows),
+    // Its lines are its own pull request's: a whole stack's are other ones.
+    let there = c.spot.as_ref().zip(patch).and_then(|(spot, patch)| {
+        let (lines, head) = (spot.lines?, Some(&spot.of.head));
+        if patch.layers.is_empty() {
+            let its = patch.head.as_ref() == head;
+            return its.then(|| ottospace_core::pr_threads::rows_of(lines, &patch.rows));
+        }
+        let its = |layer: &Layer| (layer.number, layer.head.as_ref()) == (Some(spot.of.number), head);
+        let at = patch.layers.iter().position(|layer| its(layer) && layer.path == spot.path)?;
+        Some(ottospace_core::layers::rows_of(&patch.rows, &patch.layers, at, lines))
+    });
+    match there {
+        Some(at) => at,
         // Alone among the lines of its hunks: the whole file has many a `}`.
         None => {
             let held = |(at, text): (usize, &String)| match patch {
@@ -3070,10 +3087,10 @@ impl Workspace {
         } else {
             "Comment"
         };
-        let now = who(typed.to, typed.pr);
+        let now = ThreadAct::shows(typed.to, typed.pr);
         let all = if typed.shared { vec![now] } else { self.model.seen_by(id, thread) };
         let each = all.into_iter().enumerate().map(|(at, on)| {
-            let (to, pr) = of_act(on).unwrap_or_default();
+            let (to, pr) = on.shown().unwrap_or_default();
             let lit = on == now;
             let word = div().text_color(rgb(if lit { colour(to) } else { theme::MUTED })).child(named(to, pr));
             let word = word.when(lit, |d| d.font_weight(gpui::FontWeight::SEMIBOLD));
@@ -3303,8 +3320,7 @@ impl Workspace {
                 was.is_some_and(|c| {
                     let spots = self.model.comment_spots(pane, to.on.as_ref());
                     let moved = to.rows != Some(c.rows) || c.outdated || to.lines != c.lines;
-                    let known = if c.spots.is_empty() { c.spot.as_slice() } else { &c.spots };
-                    moved || (known != spots && (!c.for_pr() || to.on.is_some()))
+                    moved || c.found_at(spots) != (c.spot.clone(), c.spots.clone())
                 })
             })
             .collect();
@@ -4247,20 +4263,6 @@ impl Label {
 
 /// The button of who a comment not sent is for.
 const TO: u8 = 32;
-
-/// `to` as an act; a pull request's by its number.
-fn who(to: Audience, pr: Option<u32>) -> ThreadAct {
-    pr.filter(|_| to == Audience::Pr).map_or(ThreadAct::To(to), ThreadAct::Pr)
-}
-
-/// Who `act` shows a comment to; none: another act.
-fn of_act(act: ThreadAct) -> Option<(Audience, Option<u32>)> {
-    match act {
-        ThreadAct::To(to) => Some((to, None)),
-        ThreadAct::Pr(number) => Some((Audience::Pr, Some(number))),
-        _ => None,
-    }
-}
 
 /// The agent, as a thread names it.
 const AGENT: &str = "Agent";
@@ -5566,13 +5568,9 @@ mod tests {
     }
 
     /// A comment over an edited moved line quotes the file's own lines: found with the move said or not.
-    #[test]
-    fn a_comment_over_an_edited_moved_line_stays_on_it() {
-        let plain = review::parse("@@ -0,0 +1,3 @@\n+/// Made up.\n+pub fn a() {\n+}\n").whole();
-        let mut said = plain.clone();
-        let was = review::Row::Line { sign: Sign::Removed, old: None, new: None, text: "fn a() {".into() };
-        said.rows.insert(1, was);
-        let mut c = DiffComment {
+    /// A comment kept on the first two lines of a made-up diff.
+    fn written() -> DiffComment {
+        DiffComment {
             id: 1,
             space: ottospace_core::model::spaces::Owner::Home,
             path: "/w/a.rs".into(),
@@ -5594,12 +5592,55 @@ mod tests {
             github: None,
             spot: None,
             spots: Vec::new(),
-        };
+        }
+    }
+
+    #[test]
+    fn a_comment_over_an_edited_moved_line_stays_on_it() {
+        let plain = review::parse("@@ -0,0 +1,3 @@\n+/// Made up.\n+pub fn a() {\n+}\n").whole();
+        let mut said = plain.clone();
+        let was = review::Row::Line { sign: Sign::Removed, old: None, new: None, text: "fn a() {".into() };
+        said.rows.insert(1, was);
+        let mut c = written();
         let at = |c: &DiffComment, patch: &review::Patch| comment_at(c, &diff_texts(&patch.rows), Some(patch));
         assert_eq!((at(&c, &said), at(&c, &plain)), (Some([0, 2]), Some([0, 1])));
         // On what the line was, alone: there while it is.
         (c.quote, c.rows, c.lines) = (vec!["-fn a() {".into()], [1, 1], None);
         assert_eq!((at(&c, &said), at(&c, &plain)), (Some([1, 1]), None));
+    }
+
+    /// On a whole stack a pull request's comment is on its own line of it, never one that has its number or reads the same.
+    #[test]
+    fn a_pull_requests_comment_is_on_its_own_line_of_the_whole_stack() {
+        let layer = |number: u32, patch: &str| Layer {
+            number: Some(number),
+            patch: review::parse(patch),
+            path: "a.rs".into(),
+            head: Some(number.to_string()),
+        };
+        // a } b c › x a } y } b c › x a } y b c: #2 takes the second brace, and `c`.
+        let layers = vec![
+            layer(1, "@@ -0,0 +1 @@\n+x\n@@ -2,0 +4,2 @@\n+y\n+}\n"),
+            layer(2, "@@ -5 +4,0 @@\n-}\n@@ -7 +5,0 @@\n-c\n"),
+        ];
+        let whole = review::parse("@@ -1,4 +1,5 @@\n+x\n a\n }\n+y\n b\n-c\n");
+        let whole = review::Patch { head: Some("2".into()), layers, ..whole };
+        let at = |number: u32, head: &str, line: (Side, u32), quote: &str| {
+            let of = ottospace_core::model::pr_comments::Of {
+                root: "/w".into(),
+                slug: "o/app".into(),
+                number,
+                head: head.into(),
+            };
+            let lines = Some([line; 2]);
+            let spot = ottospace_core::model::pr_post::Spot { of, path: "a.rs".into(), lines, text: None };
+            let c = DiffComment { to: Audience::Pr, quote: vec![quote.into()], spot: Some(spot), ..written() };
+            comment_at(&c, &diff_texts(&whole.rows), Some(&whole))
+        };
+        assert_eq!(at(2, "2", (Side::Left, 7), "-c"), Some([6, 6]));
+        assert_eq!(at(1, "1", (Side::Right, 3), " }"), Some([3, 3]));
+        assert_eq!(at(1, "1", (Side::Right, 5), " }"), None, "gone from the whole, though another reads the same");
+        assert_eq!(at(1, "0", (Side::Right, 9), "+y"), Some([4, 4]), "pushed to since: by what it quotes");
     }
 
     #[test]
