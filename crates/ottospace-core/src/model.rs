@@ -174,6 +174,8 @@ pub enum Mode {
     Talk,
     /// A waiting agent's card in a code city: keys answer it (`city_card`).
     Card,
+    /// The code view in the panes' place (`code_flip`): keys go to its diff, none to a hidden pane.
+    Code,
 }
 
 /// A terminal that runs something quitting would end.
@@ -7165,6 +7167,7 @@ pub mod chat;
 pub mod city;
 pub mod city_card;
 mod clone;
+pub mod code_flip;
 pub mod comment;
 mod cookie_import;
 pub mod design;
@@ -8596,6 +8599,8 @@ impl Model {
             Mode::Visual
         } else if self.list.is_some() || self.rail_focus.is_some() {
             Mode::List
+        } else if self.code_here() {
+            Mode::Code
         } else {
             Mode::Normal
         }
@@ -9417,6 +9422,7 @@ impl Model {
             _ if action.zooms() => Some(zoom::USERS_ALONE),
             action if self.zoom.is_some() && action.takes_keyboard() => Some(zoom::ZOOMED_OUT),
             action if self.zen.is_some() && zen::intrudes(action) => Some(zen::IN_ZEN),
+            Action::Enter { .. } if self.code_here() => Some(code_flip::IN_CODE),
             // Done, Snooze and Done's Undo are the user's.
             Action::TaskDone { .. }
             | Action::TaskDoneAsked { .. }
@@ -9924,7 +9930,7 @@ impl Model {
             return Vec::new();
         }
         let sent = self.done_new_task(self.close_tab_asked(self.space_click(self.app_wheel(sent))));
-        let sent = self.agent_open_route(sent);
+        let sent = self.code_close(self.agent_open_route(sent));
         if let Some(go) = self.quit_go(&sent) {
             return go.into_iter().flat_map(|action| self.update(action.sent_by(Origin::User))).collect();
         }
@@ -9940,6 +9946,7 @@ impl Model {
         let (origin, line) = (sent.origin, self.compose_line().cloned());
         let overlays = self.overlay_before(&sent);
         let zen = self.zen_before();
+        let code = self.code_before(&sent);
         let states: Vec<(TaskId, State)> = self.tasks.all().map(|task| (task.id, task.state)).collect();
         let fronts_were: Vec<TaskId> = self.spaces.iter().filter_map(|space| self.front(&space.of)).collect();
         let task_spaces_held = self.task_spaces_held(origin);
@@ -10100,6 +10107,7 @@ impl Model {
         if zenned {
             self.settle_place_box(origin, placed, &mut effects);
         }
+        self.settle_code(code, origin);
         // After the overlays: closing one gives the chat back the keyboard, which hides the transcript (seed 1559).
         self.settle_listen();
         self.settle_program_edits(origin, &mut effects);
@@ -12387,7 +12395,7 @@ impl Model {
             Action::Sneak { .. } if self.sneak.is_some() => self.sneak = None,
             Action::SneakEnter { .. } if self.sneak.is_some() => {}
             Action::Sneak { targets } | Action::SneakEnter { targets } => {
-                if matches!(self.mode(), Mode::Normal | Mode::List | Mode::Talk | Mode::Card)
+                if matches!(self.mode(), Mode::Normal | Mode::List | Mode::Talk | Mode::Card | Mode::Code)
                     && !self.keys
                     && self.quick_look.is_none()
                 {

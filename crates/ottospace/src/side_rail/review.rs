@@ -305,7 +305,7 @@ impl Workspace {
     }
 
     pub(super) fn rail_mark(&self, id: String) -> Option<impl IntoElement + use<>> {
-        test_run().then(|| self.controls.mark(format!("side-rail:{id}")))
+        (test_run() || self.model.code_here()).then(|| self.controls.mark(format!("side-rail:{id}")))
     }
 
     /// The files' column, far from the rail, and beside it the city; or a file's diff, the city a map over the
@@ -603,7 +603,8 @@ impl Workspace {
             .children(self.rail_mark("diff-done".into()))
             .on_click(cx.listener(move |this, _, window, cx| this.rail_step(Step::DoneShown, window, cx)));
         // Clear of the rail, out over it.
-        let clear = px(if self.model.side_rail().is_some_and(|rail| rail.pinned) { 16. } else { WIDTH as f32 + 12. });
+        let over = self.model.side_rail().is_some_and(|rail| !rail.pinned);
+        let clear = px(if over { WIDTH as f32 + 12. } else { 16. });
         let head = div().flex_none().h(px(HEAD + 6.)).px_4().flex().items_center().gap_2().text_sm();
         let head = head
             .border_b_1()

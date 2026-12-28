@@ -25169,6 +25169,70 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     review("let go, there until the next workspace", &|r| r["kept"] == false);
 }
 
+/// With one display the top row's Code button puts the code view in the panes' place, its diff too, and
+/// Esc brings the same panes back; no key reaches a hidden pane.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_side_rails_code_view_takes_the_panes_place_with_one_display() {
+    let root = support::temp("code-flip");
+    let app = root.join("app");
+    let commit = |message: &str| {
+        git(&app, &["add", "-A"]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message]);
+    };
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    std::fs::write(app.join("src/a.rs"), "made-up line\n".repeat(40)).unwrap();
+    commit("one");
+    git(&app, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(app.join("src/a.rs"), "made-up change\n".repeat(40)).unwrap();
+    commit("the change");
+    let app = app.canonicalize().unwrap();
+    let home = user_folder("code-flip", &json!({"repos": [app], "restore_layout": false}).to_string());
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("OTTOSPACE_FEATURES", "side_rail"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+    ];
+    let otto = Otto::launch_with("code-flip", &env);
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1512, 982], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in], "main": "built-in"}));
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    let press = |id: &str| {
+        let [x, y, w, h] = otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id)).1;
+        click_with(&otto, [x + w / 2., y + h / 2.], &[], true)
+    };
+    let until = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| Some(o.call(json!({"cmd": "state"}))).filter(|s| is(s)))
+    };
+    let before = until("the change counted", &|s| s["code_button"]["added"] == 40);
+    let panes = before["state"]["panes"].clone();
+    press("top:code");
+    until("the city in the panes' place", &|s| {
+        s["code_button"]["here"] == true && s["city"]["on"] == "rail" && !s["city"]["picture"].is_null()
+    });
+    press("side-rail:file-1");
+    until("a.rs's diff there", &|s| {
+        s["rail_review"]["open"] == "src/a.rs" && s["rail_review"]["drawn"] == true && s["rail_review"]["keys"] == true
+    });
+    assert_eq!(otto.user_key("j")["state"]["panes"], panes, "no pane is taken");
+    otto.user_key("escape");
+    until("the city alone", &|s| s["rail_review"]["page"] == "city");
+    otto.user_key("escape");
+    let after = until("the panes back", &|s| s["code_button"]["here"] == false && s["code_button"]["on"] == false);
+    assert_eq!(after["state"]["panes"], panes);
+    // A second display: the same button is the side rail's.
+    let right = json!({"uid": "right", "frame": [1512, 0, 1920, 1080], "scale": 1});
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1512, 982], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
+    press("top:code");
+    until("the code view there", &|s| {
+        s["side_rail"]["code"] == true && s["code_button"]["on"] == true && s["code_button"]["here"] == false
+    });
+}
+
 /// A pinned app's icon on the rail fills the rail's display with the app's front window, by its bundle
 /// id: its file and its name differ.
 #[test]

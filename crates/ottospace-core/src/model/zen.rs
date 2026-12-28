@@ -47,8 +47,11 @@ pub(super) struct Before {
 }
 
 impl Model {
-    /// The panes drawn: the zen one alone, else every one of the tab on show.
+    /// The panes drawn: the zen one alone, none under the code view, else every one of the tab on show.
     pub fn drawn_panes(&self) -> Vec<PaneId> {
+        if self.code_here() {
+            return Vec::new();
+        }
         self.zen.as_ref().map_or_else(|| self.shown_panes(), |zen| vec![zen.pane])
     }
 

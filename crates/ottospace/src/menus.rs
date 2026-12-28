@@ -96,7 +96,7 @@ pub fn app_menus() -> Vec<Menu> {
             .chain(mark_tab)
             .chain(transcribe)
             .chain([item("Pause or Resume Routines", commands::PauseRoutines)])
-            .chain([item("Show Changes", commands::ShowChanges)])
+            .chain([item("Show Changes", commands::ShowChanges), item("Show Code", commands::ShowCode)])
             .chain([item("Past Notices", commands::ShowNotices)])
             .chain(agent)
             .chain([

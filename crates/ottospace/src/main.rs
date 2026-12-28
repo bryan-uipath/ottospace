@@ -1227,6 +1227,7 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-alt-r", TalkWide, None),
         KeyBinding::new("cmd-shift-l", SidebarToggle, None),
         KeyBinding::new("cmd-shift-g", crate::commands::ShowChanges, None),
+        KeyBinding::new("cmd-ctrl-c", crate::commands::ShowCode, None),
         KeyBinding::new("cmd-enter", TalkGo, None),
         KeyBinding::new("cmd-shift-a", DialToggle, None),
         KeyBinding::new("cmd-ctrl-t", listen::Transcribe, None),
@@ -6961,6 +6962,8 @@ impl Workspace {
             "city_card": std::env::var_os("OTTOSPACE_E2E").and_then(|_| self.city_card_state()),
             // Test runs only: the side rail: its display's place, side, out, pinned. Null outside one.
             "side_rail": std::env::var_os("OTTOSPACE_E2E").and_then(|_| self.model.side_rail()),
+            // Test runs only: the top row's Code button (`on`, `here`, its counts). Null outside one, or with none.
+            "code_button": self.code_button_state(),
             // Test runs only: the change read on the side rail's display. Null outside one.
             "rail_review": self.rail_review_state(),
             // Test runs only: what a copy or paste lights while its notice shows (`Clip::lights`;
@@ -7932,6 +7935,9 @@ impl Workspace {
         }
         if self.model.mode() == Mode::Talk {
             return self.talk_key(event, window, cx);
+        }
+        if self.model.mode() == Mode::Code {
+            return self.code_here_key(event, window, cx);
         }
         // A watched session's transcript, selected: Esc clears it, never the focused terminal's.
         if self.chat_page_key(&key.key, crate::mods(key.modifiers)) {
@@ -12050,6 +12056,7 @@ impl Workspace {
     /// Comment, then new tab and split buttons: a new empty tab, or the picker for that split. Then Fill the
     /// Whole Display, its arrows out while off and in while on.
     fn render_top_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let code = self.render_code_button(cx);
         // Each the same: an icon, its sneak label, its tip.
         let keymap = cx.key_bindings();
         let keymap = keymap.borrow();
@@ -12114,6 +12121,7 @@ impl Workspace {
             .flex()
             .items_center()
             .gap_1()
+            .children(code)
             .child(comment)
             .children(splits)
             .child(fill)
@@ -12307,6 +12315,7 @@ impl Workspace {
             | Mode::Confirm
             | Mode::Annotate
             | Mode::Card
+            | Mode::Code
             | Mode::Talk => ("", ""),
             Mode::App => ("APP", app_hint.as_str()),
             Mode::Visual => ("SELECT", "esc"),
@@ -13355,6 +13364,12 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &crate::commands::ShowChanges, window, cx| {
                 this.dispatch(Action::ToggleSection { section: Section::Changes }, this.input, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &crate::commands::ShowCode, window, cx| {
+                // Held down, it does not flicker.
+                if this.input == Origin::User && !ottospace_mac::window::key_repeating() {
+                    this.code_press(window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &crate::commands::RenameTab, window, cx| {
                 this.dispatch(Action::TabEdit { tab: None }, this.input, window, cx);
             }))
@@ -13615,6 +13630,9 @@ impl Render for Workspace {
         let zen = self.render_zen(cx);
         let zoned = zen.is_none();
         let covered = covered || !zoned;
+        // The code view, in the panes' place too (`code_flip`).
+        let code = self.render_code_here(window, cx);
+        let covered = covered || code.is_some();
         // The tab on show: the live tree.
         let panes = Instant::now();
         let slide = self.pane_edge(covered, window);
@@ -13684,6 +13702,7 @@ impl Render for Workspace {
         let whole = self.chip_reserve(window);
         // The comment button and its gap: 32.
         let free = centre - (TRAFFIC_LIGHTS - left).max(0.) - 140. - 32. - go_back::BACK_ROOM;
+        let free = free - self.code_button_room(free);
         let reserve = if whole <= free - TITLED_SPACE { whole } else { self.chip_badge().min(whole) };
         let room = free - reserve;
         // The city's live layers under this window (`city_live_layer`): the background is painted
@@ -13788,6 +13807,7 @@ impl Render for Workspace {
                                                             .relative()
                                                             .overflow_hidden()
                                                             .children(home)
+                                                            .children(code)
                                                             .children(behind)
                                                             .children(tree)
                                                             .children(slide)
