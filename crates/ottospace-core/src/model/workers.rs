@@ -1102,7 +1102,7 @@ impl Model {
 
     /// Whether the box's line names a machine: one still paired, or picked and removed since.
     pub(super) fn box_sends(&self) -> bool {
-        self.compose_draft().is_some_and(|draft| draft.machine.is_some())
+        self.box_read().box_sends()
     }
 
     /// `name` (a `>` tag's) as `worker` grants it: its own alias first, else a worktree's repository.

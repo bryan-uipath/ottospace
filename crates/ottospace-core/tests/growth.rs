@@ -75,7 +75,8 @@ fn model(size: Size) -> Model {
 
 /// The new-task box as its page asks for it (`box_foot`, the shell's), each draw.
 fn draw(m: &Model) {
-    std::hint::black_box((m.compose_shown(), m.compose_choices(), m.compose_tip(), m.compose_call()));
+    let read = m.box_read();
+    std::hint::black_box((read.compose_shown(), read.compose_choices(), read.compose_tip(), read.compose_call()));
     std::hint::black_box((m.compose_spans(), m.compose_attached(), m.compose_asks(), m.compose_space()));
 }
 
