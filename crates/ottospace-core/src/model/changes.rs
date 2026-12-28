@@ -1068,4 +1068,45 @@ mod tests {
         answer(&mut m, "origin/store", &["a.rs"]);
         assert!(!m.reviews[&list].tour.asked);
     }
+
+    /// A long stack on one row: what shows and its neighbours, the ends, a `…` for the rest; whole if it fits.
+    #[test]
+    fn a_long_stack_folds_to_one_row() {
+        use crate::changes::{Bit, fold};
+        let said = |me, room| {
+            let bits = fold(&[10.; 15], me, 5., room, 0.);
+            let say = |bit: &Bit| match bit {
+                Bit::Chip(at) => at.to_string(),
+                Bit::Fold(from, to) => format!("({from}-{to})"),
+            };
+            bits.iter().map(say).collect::<Vec<_>>().join(" ")
+        };
+        assert!(!said(8, 150.).contains('('), "all fit");
+        assert_eq!(said(8, 60.), "0 (1-6) 7 8 9 (10-13) 14");
+        assert_eq!(said(8, 80.), "0 (1-5) 6 7 8 9 10 (11-13) 14");
+        assert_eq!(said(0, 60.), "0 1 2 3 (4-13) 14");
+        assert_eq!(said(14, 60.), "0 (1-10) 11 12 13 14");
+        assert_eq!(said(8, 40.), "(0-6) 7 8 9 (10-14)", "the ends go first");
+        assert_eq!(said(8, 1.), "(0-7) 8 (9-14)", "never none");
+        assert_eq!(said(14, 1.), "(0-13) 14", "nor at an end");
+        assert_eq!(said(0, 1.), "0 (1-14)");
+        // The room for `3/3` is a whole row's to use.
+        assert_eq!(fold(&[10.; 3], 2, 5., 25., 5.), [0, 1, 2].map(Bit::Chip));
+        assert_eq!(fold(&[], 0, 5., 10., 0.), []);
+    }
+
+    /// A `…`'s menu: the pull requests it stands for, each shown by a pick.
+    #[test]
+    fn a_folded_pull_request_is_picked_from_its_menu() {
+        use crate::row_menu::{Item, MenuOf};
+        let mut m = stacked();
+        m.update(Action::ReviewOpen { root: Some(ROOT.into()) });
+        let list = m.focused.unwrap();
+        let row = MenuOf::ReviewStack(crate::model::city::At::Pane(list), 1, 2);
+        m.update(Action::RowMenu { row: row.clone(), dots: None, keys: true });
+        assert_eq!(m.menu_items(&row), [Item::Pr(683), Item::Pr(684)]);
+        assert!(!m.menu_faded(Item::Pr(683)));
+        m.update(Action::RowMenuChoose { index: Some(0) });
+        assert_eq!(picked(&m).pr, Some(683));
+    }
 }

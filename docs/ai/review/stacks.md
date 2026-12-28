@@ -18,6 +18,8 @@ Mockup: [stacks-mockup.html](stacks-mockup.html). Step 1 is built. Builds on [pl
 
 - **Strip**, over the files: `main › #683 › #684 › #685`, then **One PR | Whole stack**. The pull request shown is lit; in
   Whole stack all are.
+- **A long stack** stays on one row (`changes::fold`): the one shown, its neighbours, the ends while there is room, a `…`
+  for each run left out, its menu them by number and title; then where it is, `8/14`.
 - **Jump:** a click on a chip, or `]s` / `[s` up and down the stack.
 - **Switch:** the toggle, or `ga` (all; proposed). Back from the whole stack returns to the pull request you came from.
 - **Your place is kept** on both: the same file, at the same line (carried through the layers below), else its nearest

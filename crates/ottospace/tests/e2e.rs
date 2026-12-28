@@ -40892,6 +40892,69 @@ fn a_stack_is_stepped_in_a_diff_and_every_view_of_the_checkout_follows() {
     otto.wait_for("the base picked", |o| (o.drawn()["rail_review"]["stack"]["base"]["picked"] == true).then_some(()));
 }
 
+/// Fourteen pull requests on one row: the ends, the one that shows, and a `…` whose menu picks one it stands for.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_long_stack_stays_on_one_row_and_its_dots_pick_the_rest() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = support::temp(&format!("ottospace-e2e-review-long-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["remote", "add", "origin", "git@github.com:o/app.git"]);
+    let mut prs = Vec::new();
+    for n in 0..=14 {
+        let (head, base) = (format!("b{n}"), if n == 1 { "main".into() } else { format!("b{}", n - 1) });
+        if n > 0 {
+            git(&app, &["checkout", "-q", "-b", &head]);
+        }
+        std::fs::write(app.join(format!("f{n}.rs")), "made-up\n").unwrap();
+        git(&app, &["add", "-A"]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", &head]);
+        let out = Command::new("git").arg("-C").arg(&app).args(["rev-parse", "HEAD"]).output().unwrap();
+        let oid = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if n > 0 {
+            prs.push(json!({"number": 1000 + n, "title": "Secret", "headRefName": head, "baseRefName": base,
+                "headRefOid": oid, "headRepository": {"name": "app"}, "headRepositoryOwner": {"login": "o"},
+                "isCrossRepository": false, "url": format!("https://github.com/o/app/pull/{}", 1000 + n)}));
+        }
+    }
+    std::fs::write(root.join("answer.json"), json!(prs).to_string()).unwrap();
+    let gh = root.join("gh");
+    let script = format!("#!/bin/sh\n[ \"$1\" = auth ] && exit 0\ncat '{}'\n", root.join("answer.json").display());
+    std::fs::write(&gh, script).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let app = app.canonicalize().unwrap();
+    let env = [
+        ("OTTOSPACE_REPOS", app.to_str().unwrap()),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("review-long", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.user_key("cmd-shift-p r e v i e w space c h a n g e s enter");
+    // The strip once `me` is lit and the row is laid out: its chips drawn share one line with the base's button.
+    let strip = |o: &Otto, me: usize| {
+        let stack = o.drawn()["reviews"].as_object()?.values().next()?["stack"].clone();
+        let chips = stack["chips"].as_array().filter(|chips| chips.get(me).is_some_and(|c| c["place"] == "me"))?;
+        let base = stack["base"]["button"].as_array()?[1].as_f64()?;
+        let drawn: Vec<f64> = chips.iter().filter_map(|chip| chip["row"][1].as_f64()).collect();
+        let folds = stack["folds"].as_array().filter(|folds| !folds.is_empty())?;
+        let one = drawn.len() > 1 && drawn.iter().all(|y| (y - base).abs() < 4.);
+        (one && chips[me]["row"].is_array() && folds.iter().all(|f| f["button"].is_array())).then(|| folds.clone())
+    };
+    let folds = otto.wait_for("the top, on one row", |o| strip(o, 14));
+    assert_eq!(folds.len(), 1, "one run left out: {folds:?}");
+    otto.user_click(at(rect(&folds[0]["button"]), 0.5, 0.5));
+    let item = |o: &Otto| o.controls().into_iter().find(|(id, _)| id == "row-menu:2").map(|(_, at)| at);
+    let [x, y, w, h] = otto.wait_for("its menu", item);
+    otto.user_click([x + w / 2., y + h / 2.]);
+    // The third it stands for: from place `from`, the root aside.
+    let me = (folds[0]["from"].as_u64().unwrap().max(1) + 2) as usize;
+    otto.wait_for("the one picked", |o| strip(o, me));
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_changes_section_switches_between_a_tasks_pull_requests() {

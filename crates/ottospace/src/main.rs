@@ -1294,6 +1294,8 @@ struct Workspace {
     retired_pictures: Vec<std::sync::Arc<gpui::RenderImage>>,
     /// The line at the top of each diff being read again (`viewer::diff_again`), and its path.
     diffs_held: std::collections::HashMap<PaneId, (String, u32, String)>,
+    /// How wide each stack strip was last drawn, by its control: what fits on its row.
+    strips_wide: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
     /// Lines to be at the top of their views once their new rows are taken.
     lines_held: Vec<(PaneId, u32)>,
     /// Windows the picker's second step asked to host (`Effect::HostPicked`).
@@ -2410,6 +2412,7 @@ impl Workspace {
             editor_frames: Rc::default(),
             retired_pictures: Vec::new(),
             diffs_held: Default::default(),
+            strips_wide: Default::default(),
             lines_held: Vec::new(),
             window_picks: 0,
             new_window_asks: [0; 3],
