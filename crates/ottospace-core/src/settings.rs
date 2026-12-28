@@ -106,7 +106,7 @@ pub struct Settings {
     /// The directory tasks are kept in. Default: `tasks` beside the settings file.
     #[serde(default)]
     pub tasks: Option<String>,
-    /// The colours of the app, with the `themes` flag on: `"ottospace"` (the default),
+    /// The colours of the app: `"ottospace"` (the default),
     /// `"ottospace light"`, `"Dark Modern"`, `"Dracula"`,
     /// `"GitHub Light"`, or
     /// `{ "file": "~/themes/mine.json" }`, a VS Code colour theme's file, or an installed one's id,
@@ -2477,7 +2477,7 @@ mod tests {
             wrong,
             [
                 "features: \"remote\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, session_send, pr_threads, pr_post, side_rail, themes, calls, apps, terminal_editor, network_usage"
+                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, session_send, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));
