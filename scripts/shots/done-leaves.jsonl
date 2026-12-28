@@ -7,17 +7,20 @@
 {"until":"repos_bar.0"}
 {"cmd":"task_new","line":"plan the space week >app"}
 {"cmd":"task_new","line":"draw the moon >app"}
-{"cmd":"section","section":"tasks"}
+{"section":"tasks"}
 {"click":"task:1","at":[0.3,0.3]}
 {"sleep_ms":800}
+{"section":"tasks"}
 {"click":"task:2","at":[0.3,0.3]}
 {"sleep_ms":800}
+{"section":"tasks"}
 {"click":"task:1","at":[0.3,0.3]}
 {"sleep_ms":800}
 {"shot":"both"}
 {"click":"talk:talk-done"}
 {"sleep_ms":7000}
 {"shot":"done-on-show"}
+{"section":"tasks"}
 {"click":"task:2","at":[0.3,0.3]}
 {"sleep_ms":1500}
 {"print":"spaces"}

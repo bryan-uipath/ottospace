@@ -3,7 +3,7 @@
 //! hidden leaves the row; nothing in it ends. Home holds no pane: what lands there goes to a
 //! workspace (`settle_home`). See `docs/ai/spaces.md`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -242,14 +242,20 @@ impl Model {
     /// rest, off show, Done's Undo over, nothing of the user's in them. Those Done left (`done_closes`) and a
     /// routine's runs. The task's row in Tasks opens one again.
     pub(crate) fn spent_spaces(&self) -> Vec<Owner> {
-        // Asked at every turn of the loop: the tasks are looked through once.
+        // Asked at every turn of the loop: the tasks and the tabs are looked through once.
         let done: HashSet<TaskId> = self.tasks.list.iter().filter(|t| !t.undone()).map(|t| t.id).collect();
         let over = |space: &&Space| {
             let own = space.of.task().filter(|_| space.from_task && space.of != *self.space());
             own.is_some_and(|id| done.contains(&id) && space.joined.iter().all(|id| done.contains(id)))
         };
-        let over: Vec<&Owner> = self.spaces.iter().filter(over).map(|space| &space.of).collect();
-        over.into_iter().filter(|of| self.space_bare(of) && !self.space_kept(of)).cloned().collect()
+        let mut spent: HashMap<&Owner, &Space> = self.spaces.iter().filter(over).map(|s| (&s.of, s)).collect();
+        for (at, tab) in self.tabs.iter().enumerate() {
+            let Some(space) = spent.get(&tab.space) else { continue };
+            if !self.with_stacked(self.leaves_of(at)).into_iter().all(|id| self.pane_bare(id, space)) {
+                spent.remove(&tab.space);
+            }
+        }
+        spent.into_keys().filter(|of| !self.space_kept(of)).cloned().collect()
     }
 
     /// `spent_spaces` closed, with their tabs.
@@ -260,19 +266,18 @@ impl Model {
         }
     }
 
-    /// Its panes are only empty ones no window is to fill, cities and its own tasks' conversations.
-    fn space_bare(&self, of: &Owner) -> bool {
-        let members = self.members(of);
-        let bare = |id: PaneId| match self.pane(id).map(|p| &p.kind) {
+    /// Nothing of the user's: an empty pane no window is to fill, a city, a conversation of the space's own tasks.
+    fn pane_bare(&self, id: PaneId, space: &Space) -> bool {
+        match self.pane(id).map(|p| &p.kind) {
             Some(Kind::Empty) => {
                 !self.offer_waits(id) && !self.marks.unfilled().iter().any(|waiting| waiting.pane == id)
             }
             Some(Kind::City) => true,
-            Some(Kind::Conversation { subject }) => subject.task().is_some_and(|id| members.contains(&id)),
+            Some(Kind::Conversation { subject }) => {
+                subject.task().is_some_and(|id| space.of.task() == Some(id) || space.joined.contains(&id))
+            }
             _ => false,
-        };
-        let tabs = self.space_tabs(of).into_iter();
-        tabs.flat_map(|at| self.with_stacked(self.leaves_of(at))).all(bare)
+        }
     }
 
     /// Something still needs it: an agent at work or to resume, an Undo, a workbook bound to it, the
