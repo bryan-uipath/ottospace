@@ -37,8 +37,9 @@ fn chip_wide(chip: &Chip) -> f32 {
 }
 
 impl Workspace {
-    /// The strip at `at` as it fits on its row: its chips, and those folded.
-    fn stack_bits(&self, root: &str, at: At) -> (Vec<Chip>, Vec<Bit>) {
+    /// The strip at `at` as it fits on its row: its chips, those folded, and whether its buttons take a row of
+    /// their own: too narrow for the one that shows, a `…` either side, beside them.
+    fn stack_bits(&self, root: &str, at: At) -> (Vec<Chip>, Vec<Bit>, bool) {
         let chips = self.model.stack_strip(root);
         if chips.is_empty() {
             return Default::default();
@@ -48,14 +49,17 @@ impl Workspace {
         let me = chips.iter().position(|chip| chip.place == Place::Me).unwrap_or(0);
         let wide = self.strips_wide.borrow().get(&control(at, "strip")).copied().unwrap_or(360.);
         let base = (self.model.base_label(root).chars().count() as f32 * 6.).min(120.);
-        let bits = fold(&widths, me, DOTS + SEP, wide + SEP - BASE - PLACE - WHOLE - base, PLACE);
-        (chips, bits)
+        let beside = wide + SEP - BASE - PLACE - WHOLE - base;
+        let apart = beside < widths[me] + 2. * (DOTS + SEP);
+        let room = if apart { wide + SEP - 16. - PLACE } else { beside };
+        let bits = fold(&widths, me, DOTS + SEP, room, PLACE);
+        (chips, bits, apart)
     }
 
     /// The strip of the checkout at `root`; none unless its pull request is stacked, or what was picked there
     /// went (its note, and the base to leave it by).
     pub(crate) fn stack_strip(&self, root: &str, at: At, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        let (chips, bits) = self.stack_bits(root, at);
+        let (chips, bits, apart) = self.stack_bits(root, at);
         let gone = self.model.change_pick(root).is_some_and(|pick| pick.gone);
         if chips.is_empty() && !gone {
             return None;
@@ -169,11 +173,16 @@ impl Workspace {
         // Never a second row: a name wider than told is cut.
         let bits = div().flex_1().min_w_0().overflow_hidden().flex().items_center().gap_1().children(bits);
         let place = place.map(|place| div().flex_none().child(place));
-        let row = div().flex().items_center().gap_1().child(bits).children(place).children(whole).child(base);
+        let row = div().flex().items_center().gap_1().child(bits).children(place);
+        let (row, under) = match apart {
+            true => (row, Some(div().pt_1().flex().justify_between().children(whole).child(base))),
+            false => (row.children(whole).child(base), None),
+        };
         Some(
             strip
                 .child(laid.absolute().inset_0())
                 .child(row)
+                .children(under)
                 .children(gone)
                 .children(behind)
                 .children(fetch)
@@ -290,7 +299,7 @@ impl Workspace {
 
     /// A strip as the state gives it: each chip's place and rect, each `…`'s, the base's; never a number or a name.
     pub(crate) fn stack_json(&self, root: &str, at: At) -> serde_json::Value {
-        let (strip, bits) = self.stack_bits(root, at);
+        let (strip, bits, _) = self.stack_bits(root, at);
         if strip.is_empty() {
             return serde_json::Value::Null;
         }
