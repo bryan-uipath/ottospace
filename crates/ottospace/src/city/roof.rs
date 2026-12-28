@@ -277,7 +277,7 @@ fn read(dir: &str, rel: &str, base: Option<review::Base>, roots: &[String]) -> O
         Some((ancestor, head)) => ["-M", ancestor.as_str()].into_iter().chain(head.as_deref()).collect(),
         None => vec!["HEAD"],
     };
-    let show = crate::viewer::Show { space: true, whole: false };
+    let show = crate::viewer::Show { space: true, whole: false, filters: true };
     let patch = crate::child::git_unfiltered(&top).map(|git| crate::viewer::patch_by(git, &between, &rels, show));
     let edits = match patch {
         Some(Ok(patch)) if !patch.gone => edits(patch, lines),

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, Context, Pixels, StyledText, UniformListScrollHandle, Window, div, prelude::*, px, svg, uniform_list,
 };
+use ottospace_core::changes::Area;
 use ottospace_core::model::city::At;
 use ottospace_core::model::rail_review::{Line, Page, RAIL, Reads, Step};
 use ottospace_core::model::side_rail::{Act, Side, WIDTH};
@@ -43,7 +44,7 @@ pub(super) struct Diff {
     /// Files likely next, read ahead of their click, the newest last.
     ahead: Vec<Ahead>,
     /// The last one asked for that has to wait its turn; whether the open one was read ahead.
-    due: Option<String>,
+    due: Option<(Area, String)>,
     early: bool,
     /// The whole change `Model::rail_change_id` names, one read for every file's moved code.
     whole: (u64, Whole),
@@ -92,6 +93,15 @@ pub(super) fn counts(added: u32, removed: u32) -> gpui::Div {
     let added = (added > 0).then(|| count(format!("+{added}"), theme::ADDED));
     let removed = (removed > 0).then(|| count(format!("−{removed}"), theme::REMOVED));
     div().flex_none().flex().gap_1().children(added).children(removed)
+}
+
+/// The heading over the uncommitted files, or the committed ones.
+fn rail_group(at: usize, local: bool, files: usize, added: u32, removed: u32) -> gpui::Stateful<gpui::Div> {
+    let row = div().id(("side-rail-file", at)).h(px(ROW)).w_full().px_3().flex().items_center().gap_2().text_xs();
+    row.text_color(rgb(theme::MUTED))
+        .child(if local { "Uncommitted" } else { "Committed" })
+        .child(div().flex_1().child(files.to_string()))
+        .child(counts(added, removed))
 }
 
 /// `of`'s diff, read off the main thread.
@@ -162,15 +172,15 @@ impl Workspace {
         if self.model.rail_page().is_some() && self.side_rail.diff.whole.0 != id {
             self.side_rail.diff.whole = (id, Whole::default());
             // Listed: its first file, and with it the change's moved code, ready for the first click.
-            if let Some(first) = self.model.rail_next().map(String::from) {
-                self.rail_ahead(first);
+            if let Some(first) = self.model.rail_next().map(|(area, path)| (area, path.to_string())) {
+                self.rail_ahead(first.0, first.1);
             }
         }
         let diff = &mut self.side_rail.diff;
         if Arc::strong_count(&diff.busy) <= AT_ONCE
             && let Some(due) = diff.due.take()
         {
-            self.rail_ahead(due);
+            self.rail_ahead(due.0, due.1);
         }
         // Out of sight, it stays as it is: back again, the user is where they were.
         let Some(of) = self.model.rail_reads() else {
@@ -228,15 +238,15 @@ impl Workspace {
         for told in tells {
             self.dispatch(told, Origin::System, window, cx);
         }
-        if let Some(next) = self.model.rail_next().map(String::from) {
-            self.rail_ahead(next);
+        if let Some(next) = self.model.rail_next().map(|(area, path)| (area, path.to_string())) {
+            self.rail_ahead(next.0, next.1);
         }
         cx.notify();
     }
 
     /// File `path`'s diff read before its click; with too many on their way, once one is done.
-    fn rail_ahead(&mut self, path: String) {
-        let (of, change) = (self.model.rail_reads_of(&path), self.model.rail_change_id());
+    fn rail_ahead(&mut self, area: Area, path: String) {
+        let (of, change) = (self.model.rail_reads_of(area, &path), self.model.rail_change_id());
         let open = self.model.rail_reads();
         let diff = &mut self.side_rail.diff;
         let Some(of) = of.filter(|of| open.as_ref() != Some(of)) else { return };
@@ -244,7 +254,7 @@ impl Workspace {
             return;
         }
         if Arc::strong_count(&diff.busy) > AT_ONCE {
-            diff.due = Some(path);
+            diff.due = Some((area, path));
             return;
         }
         let read = read_of(of.clone(), self.model.checkout_roots(), diff.whole.1.clone(), diff.busy.clone());
@@ -283,9 +293,11 @@ impl Workspace {
             "tree": self.model.rail_tree(),
             "lines": self.model.rail_lines().len(),
             "read": self.model.rail_done(),
+            "uncommitted": self.model.city_change(At::Rail).map(|change| change.local_files().len()),
             "last": self.model.rail_is_last(),
             "kept": self.model.rail_pick_kept(),
             "open": path,
+            "open_uncommitted": self.model.rail_is_local(),
             "function": self.model.rail_function().map(|picked| serde_json::json!({
                 "name": picked.of.name,
                 "missed": picked.missed,
@@ -305,8 +317,8 @@ impl Workspace {
     }
 
     /// A changed file's diff there, with the keyboard.
-    pub(super) fn rail_file(&mut self, path: String, window: &Window, cx: &mut Context<Self>) {
-        self.dispatch(Action::CityDiff { at: At::Rail, id: path, hunk: None }, self.input, window, cx);
+    pub(super) fn rail_file(&mut self, path: String, local: bool, window: &Window, cx: &mut Context<Self>) {
+        self.dispatch(Action::SideRail(Act::Review(Step::File { path, local })), self.input, window, cx);
         self.rail_take(window, cx);
         cx.notify();
     }
@@ -474,27 +486,32 @@ impl Workspace {
 
     fn rail_counts(&self, files: &[File]) -> impl IntoElement + use<> {
         let (added, removed) = files.iter().fold((0, 0), |(a, r), f| (a + f.added, r + f.removed));
-        let says = match self.model.city_change(At::Rail).map(|change| &change.listing) {
+        let change = self.model.city_change(At::Rail);
+        let listing = change.map(|change| &change.listing);
+        let cut = matches!(listing, Some(Listing::Read { cut: true, .. }))
+            || change.and_then(|change| change.local.as_ref()).is_some_and(|(_, cut)| *cut);
+        let says = match listing {
             None | Some(Listing::Reading | Listing::Unlisted) => "Reading the change…".to_string(),
-            Some(Listing::NoBase) => "No base branch to compare with".into(),
-            Some(Listing::Unread) => "git could not read the change".into(),
-            Some(Listing::Read { .. }) if files.is_empty() => "No changes from the base".into(),
-            Some(Listing::Read { cut, .. }) => {
-                let (n, more) = (files.len(), if *cut { "+" } else { "" });
+            // With no base, what is not committed is there all the same.
+            Some(_) if !files.is_empty() => {
+                let (n, more) = (files.len(), if cut { "+" } else { "" });
                 let noun = if n == 1 { "file" } else { "files" };
                 format!("{} of {n}{more} {noun} read · +{added} −{removed}", self.model.rail_done())
             }
+            Some(Listing::NoBase) => "No base branch to compare with".into(),
+            Some(Listing::Unread) => "git could not read the change".into(),
+            Some(Listing::Read { .. }) => "No changes from the base".into(),
         };
         let line = div().flex_none().h(px(HEAD)).px_3().flex().items_center();
         line.text_xs().text_color(rgb(theme::MUTED)).child(says)
     }
 
     fn rail_files(&mut self, files: Rc<[File]>, lines: Rc<[Line]>, cx: &mut Context<Self>) -> AnyElement {
-        let open = self.model.rail_diff().map(|(path, _)| path.to_string());
+        let open = self.model.rail_diff().map(|(path, _)| (path.to_string(), self.model.rail_is_local()));
         let rows = {
             let lines = lines.clone();
             cx.processor(move |this: &mut Self, range: std::ops::Range<usize>, _, cx| {
-                let row = |at: usize| this.rail_row(at, &lines[at], &files, open.as_deref(), cx).into_any_element();
+                let row = |at: usize| this.rail_row(at, &lines[at], &files, open.as_ref(), cx).into_any_element();
                 range.map(row).collect()
             })
         };
@@ -511,14 +528,15 @@ impl Workspace {
         at: usize,
         line: &Line,
         files: &[File],
-        open: Option<&str>,
+        open: Option<&(String, bool)>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let tree = self.model.rail_tree();
-        let (path, depth, done) = match line {
-            Line::Folder { path, depth, done, .. } => (path.clone(), *depth, *done),
-            Line::File { at, depth, done } => {
-                (files.get(*at).map(|file| file.path.clone()).unwrap_or_default(), *depth, *done)
+        let (path, depth, done, local) = match line {
+            Line::Group { local, files, added, removed } => return rail_group(at, *local, *files, *added, *removed),
+            Line::Folder { path, depth, done, local, .. } => (path.clone(), *depth, *done, *local),
+            Line::File { at, depth, done, local } => {
+                (files.get(*at).map(|file| file.path.clone()).unwrap_or_default(), *depth, *done, *local)
             }
         };
         let folder = matches!(line, Line::Folder { .. });
@@ -528,10 +546,10 @@ impl Workspace {
                 .children(self.rail_mark(format!("done-{at}")))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.rail_step(Step::Done { path: path.clone(), folder }, window, cx);
+                    this.rail_step(Step::Done { path: path.clone(), folder, local }, window, cx);
                 }))
         };
-        let shown = matches!(line, Line::File { .. }) && open == Some(path.as_str());
+        let shown = matches!(line, Line::File { .. }) && open.is_some_and(|open| *open == (path.clone(), local));
         let row = div().id(("side-rail-file", at)).h(px(ROW)).w_full().pr_3().flex().items_center().gap_2().text_sm();
         let row = row
             .pl(px(12. + depth.min(8) as f32 * 14.))
@@ -541,16 +559,18 @@ impl Workspace {
             .children(self.rail_mark(format!("file-{at}")));
         let faded = |d: gpui::Div| d.flex_1().min_w_0().flex().items_center().gap_2().when(done, |d| d.opacity(0.55));
         match line {
+            Line::Group { .. } => row,
             Line::Folder { name, shut, added, removed, .. } => {
                 let says = faded(div())
                     .text_color(rgb(theme::MUTED))
                     .child(ui::fold_mark(!shut).text_color(rgb(theme::MUTED)))
                     .child(cut_text(name.clone()).flex_1());
                 row.child(says).children(shut.then(|| counts(*added, *removed))).child(tick).on_click(cx.listener(
-                    move |this, _, window, cx| this.rail_step(Step::Folder { path: path.clone() }, window, cx),
+                    move |this, _, window, cx| this.rail_step(Step::Folder { path: path.clone(), local }, window, cx),
                 ))
             }
             Line::File { at, .. } => {
+                let area = if local { Area::Uncommitted } else { Area::Branch };
                 let Some(file) = files.get(*at) else { return row };
                 let (dir, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
                 let letter = div().flex_none().w(px(10.)).text_xs().text_color(rgb(crate::look::change(file.status)));
@@ -570,11 +590,11 @@ impl Workspace {
                         let path = path.clone();
                         move |this, over: &bool, _, _| {
                             if *over {
-                                this.rail_ahead(path.clone())
+                                this.rail_ahead(area, path.clone())
                             }
                         }
                     }))
-                    .on_click(cx.listener(move |this, _, window, cx| this.rail_file(path.clone(), window, cx)))
+                    .on_click(cx.listener(move |this, _, window, cx| this.rail_file(path.clone(), local, window, cx)))
             }
         }
     }
@@ -614,6 +634,7 @@ impl Workspace {
             .map(|head| if side == Side::Left { head.pl(clear) } else { head.pr(clear) })
             .child(div().flex_none().max_w(gpui::relative(0.6)).truncate().child(name.to_string()))
             .child(cut_text(dir.to_string()).flex_1().text_xs().text_color(rgb(theme::MUTED)))
+            .children(self.model.rail_is_local().then(|| count("uncommitted".into(), theme::MUTED)))
             .children(lines)
             .child(tick);
         let body = match (&view.read, self.side_rail.diff.rows.is_some()) {

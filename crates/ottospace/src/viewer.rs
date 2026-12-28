@@ -717,7 +717,7 @@ fn read_diff(path: &str, roots: &[String], space: bool) -> (Read, Option<Loaded>
     let Some(rel) = real.strip_prefix(&top).ok().map(|rel| rel.to_string_lossy().into_owned()) else {
         return (Read::Unreadable, None);
     };
-    match git_diff(&top, &["HEAD"], &[&rel], path, Show { space, whole: true }, &Whole::default()) {
+    match git_diff(&top, &["HEAD"], &[&rel], path, Show { space, whole: true, filters: true }, &Whole::default()) {
         (Read::NoChange, None) if gone => (Read::Missing, None),
         (Read::NoChange, None) => (Read::NoChange, worktree_lines(path)),
         read => read,
@@ -735,7 +735,7 @@ fn worktree_lines(path: &str) -> Option<Loaded> {
 /// No line changed: the file on the diff's right side (the working tree, the index, the reviewed
 /// commit), as code. None: no file there, empty or not text.
 fn right_side(top: &str, base: &review::Base, rel: &str, path: &str) -> Option<Loaded> {
-    if matches!(base.base.as_str(), review::UNSTAGED | review::CONFLICTED) {
+    if matches!(base.base.as_str(), review::UNSTAGED | review::CONFLICTED | review::UNCOMMITTED) {
         return worktree_lines(path);
     }
     Some(lines_of(path, Shows::Code, revision_text(top, base, rel)?, false))
@@ -743,7 +743,7 @@ fn right_side(top: &str, base: &review::Base, rel: &str, path: &str) -> Option<L
 
 pub(super) fn revision_text(top: &str, base: &review::Base, rel: &str) -> Option<String> {
     let rev = match base.base.as_str() {
-        review::UNSTAGED | review::CONFLICTED => return None,
+        review::UNSTAGED | review::CONFLICTED | review::UNCOMMITTED => return None,
         review::STAGED => String::new(),
         _ => base.head.clone().unwrap_or_else(|| "HEAD".into()),
     };
@@ -759,7 +759,7 @@ pub(super) fn revision_text(top: &str, base: &review::Base, rel: &str) -> Option
 /// The change to the file at `path` from the merge base of a review list's base to `HEAD` (`git
 /// diff --merge-base`): by its path in the list's checkout, so a removed file has one too.
 fn read_base_diff(path: &str, base: &review::Base, roots: &[String], space: bool) -> (Read, Option<Loaded>) {
-    read_base(path, base, roots, Show { space, whole: true }, &Whole::default())
+    read_base(path, base, roots, Show { space, whole: true, filters: true }, &Whole::default())
 }
 
 /// A diff's rows, and each one's coloured runs.
@@ -767,7 +767,8 @@ pub(crate) type Drawn = (Rc<review::Patch>, Rc<Vec<Vec<Mark>>>);
 
 /// The side rail's diff: read off the main thread. `whole`: the change's, shared by its files.
 pub(crate) fn read_rail(of: &Reads, roots: &[String], whole: &Whole) -> (Read, Option<RailRead>) {
-    let (read, loaded) = read_base(&of.path, &of.base, roots, Show { space: !of.spaceless, whole: true }, whole);
+    let (read, loaded) =
+        read_base(&of.path, &of.base, roots, Show { space: !of.spaceless, whole: true, filters: true }, whole);
     let read_as = |loaded| if let Loaded::Diff(patch, marks) = loaded { Some((patch, marks)) } else { None };
     (read, loaded.and_then(read_as))
 }
@@ -807,7 +808,7 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show, whol
     let revs: Option<&[&str]> = match base.base.as_str() {
         review::STAGED => Some(&["-M", "--cached", "HEAD"]),
         review::UNSTAGED => Some(&["-M"]),
-        review::CONFLICTED => Some(&["-M", "HEAD"]),
+        review::CONFLICTED | review::UNCOMMITTED => Some(&["-M", "HEAD"]),
         name if review::ref_name(name) || name == review::LAST_COMMIT => Some(&["-M", "--merge-base", name, "HEAD"]),
         _ => None,
     };
@@ -830,7 +831,17 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show, whol
     match (rel.filter(plain), moved.as_deref().or(revs)) {
         (Some(rel), Some(revs)) => {
             let rels: Vec<&str> = from.into_iter().chain([rel]).collect();
+            // Read ahead of any click: by no filter the repository names.
+            let local = base.base == review::UNCOMMITTED;
+            let show = Show { filters: !local, ..show };
             match git_diff(&top, revs, &rels, path, show, whole) {
+                // A new file: all of it.
+                (Read::NoChange, None) if local && untracked(&top, rel) => {
+                    match git_diff(&top, &[NO_INDEX], &["/dev/null", rel], path, show, &Whole::default()) {
+                        (Read::NoChange, None) => (Read::NoChange, worktree_lines(path)),
+                        read => read,
+                    }
+                }
                 (Read::NoChange, None) => (Read::NoChange, right_side(&top, base, rel, path)),
                 (read, Some(Loaded::Diff(patch, marks))) => {
                     (read, Some(Loaded::Diff(review::Patch { head, ..patch }, marks)))
@@ -840,6 +851,13 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show, whol
         }
         _ => (Read::Unreadable, None),
     }
+}
+
+/// Whether git does not track `rel` in the checkout at `top`.
+fn untracked(top: &str, rel: &str) -> bool {
+    let mut git = crate::child::git_read(Path::new(top));
+    git.env("GIT_LITERAL_PATHSPECS", "1").args(["ls-files", "--others", "-z", "--", rel]);
+    crate::child::run(git, DIFF_TIME, 64 * 1024).is_ok_and(|said| said.ok && !said.out.is_empty())
 }
 
 /// `git diff` of two files, in no repository.
@@ -859,7 +877,14 @@ fn read_armed_diff(
         Some((dir.to_str()?.to_string(), copy.to_str()?.to_string()))
     });
     let Some((dir, copy)) = copy else { return (Read::Missing, None) };
-    match git_diff(&dir, &[NO_INDEX], &[&copy, path], path, Show { space, whole: true }, &Whole::default()) {
+    match git_diff(
+        &dir,
+        &[NO_INDEX],
+        &[&copy, path],
+        path,
+        Show { space, whole: true, filters: true },
+        &Whole::default(),
+    ) {
         (Read::NoChange, None) => (Read::NoChange, worktree_lines(path)),
         read => read,
     }
@@ -876,7 +901,7 @@ fn head_commit(top: &str) -> Option<String> {
 /// One file's patch from a review base, for a remote device: `None` binary or no line changed;
 /// `Err` what kept it unread (`TooLarge`, `Unreadable`).
 pub(crate) fn base_patch(path: &str, base: &review::Base, roots: &[String]) -> Result<Option<review::Patch>, Read> {
-    match read_base(path, base, roots, Show { space: true, whole: false }, &Whole::default()) {
+    match read_base(path, base, roots, Show { space: true, whole: false, filters: true }, &Whole::default()) {
         (_, Some(Loaded::Diff(patch, _))) => Ok(Some(patch)),
         (Read::Binary | Read::NoChange, _) => Ok(None),
         (read, _) => Err(read),
@@ -889,11 +914,17 @@ pub(crate) fn base_patch(path: &str, base: &review::Base, roots: &[String]) -> R
 pub(super) struct Show {
     pub(super) space: bool,
     pub(super) whole: bool,
+    /// The clean filters the repository's own config names run, as git's own diff does.
+    pub(super) filters: bool,
 }
 
 /// `git diff` of `rels` between `revs`.
 fn git_patch(top: &str, revs: &[&str], rels: &[&str], show: Show) -> Result<review::Patch, Read> {
-    patch_by(crate::child::git_read(Path::new(top)), revs, rels, show)
+    let git = match show.filters {
+        true => crate::child::git_read(Path::new(top)),
+        false => crate::child::git_unfiltered(Path::new(top)).ok_or(Read::Unreadable)?,
+    };
+    patch_by(git, revs, rels, show)
 }
 
 /// `git_patch` by `diff`, a `git_read` or a `git_unfiltered` of the checkout.
@@ -5318,6 +5349,14 @@ mod tests {
         assert_eq!(read_base_diff(&path, &base(review::UNSTAGED), &roots, true).0, Read::NoChange, "combined: no rows");
         let read = read_base_diff(&path, &base(review::CONFLICTED), &roots, true).0;
         assert!(matches!(read, Read::Diff { added, .. } if added >= 3), "{read:?}");
+        // Not committed, a new file too: all of it. Committed: no line.
+        fs::write(top.join("new.rs"), "one\ntwo\n").expect("a new file");
+        let local = |name: &str| read_base_diff(&format!("{root}/{name}"), &base(review::UNCOMMITTED), &roots, true).0;
+        assert!(matches!(local("new.rs"), Read::Diff { added: 2, removed: 0, .. }), "{:?}", local("new.rs"));
+        git(&["add", "."]);
+        assert!(matches!(local("new.rs"), Read::Diff { added: 2, removed: 0, .. }), "staged");
+        git(&["commit", "-qam", "merged"]);
+        assert_eq!(local("new.rs"), Read::NoChange);
     }
 
     /// A diff read without its changes of white space: fewer lines, and the whole beside them; with no

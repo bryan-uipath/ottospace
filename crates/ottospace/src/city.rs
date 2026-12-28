@@ -3266,8 +3266,10 @@ impl Workspace {
                             }
                             return;
                         }
-                        // Not committed: no diff has it, so its file, there.
-                        Some(roof::Spot::Edit(lines, None)) => {
+                        // Not committed: no diff has it but the code view's, so its file, there.
+                        Some(roof::Spot::Edit(lines, None))
+                            if drag.at != At::Rail || !self.model.city_changed(At::Rail, &id) =>
+                        {
                             let open = Action::CityOpen { at: drag.at, id, folder: false, lines: Some(lines) };
                             self.dispatch(open, self.input, window, cx);
                             return;

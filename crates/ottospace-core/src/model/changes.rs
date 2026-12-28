@@ -229,7 +229,8 @@ impl Model {
         }
         self.change_asks += 1;
         let listing = crate::review::Listing::Reading;
-        let change = crate::review::Change { listing, asked, pr: from_pr, head, asking: self.change_asks };
+        let change =
+            crate::review::Change { listing, asked, pr: from_pr, head, asking: self.change_asks, ..Default::default() };
         self.changes_bar.own = Some(std::sync::Arc::new(change));
     }
 
@@ -330,7 +331,11 @@ impl Model {
             self.changes_bar = Changes { root: Some(root), ..Default::default() };
         }
         let mut files = files.map(|files| {
-            let plain = |f: &Local| f.area != Area::Branch && !f.path.is_empty() && f.path.split('/').all(listable);
+            let plain = |f: &Local| {
+                !matches!(f.area, Area::Uncommitted | Area::Branch)
+                    && !f.path.is_empty()
+                    && f.path.split('/').all(listable)
+            };
             files.into_iter().filter(plain).take(MAX_LOCAL).collect::<Vec<_>>()
         });
         if let Some(files) = files.as_mut() {
@@ -404,6 +409,8 @@ impl Model {
                 let base = Base { root, base: base.into(), from, head: None };
                 self.open_diff(full, anchor, Some(base), effects);
             }
+            // The code view's own.
+            Area::Uncommitted => {}
             Area::Branch => {
                 let Some(change) = self.changes_branch() else { return };
                 let Listing::Read { base, files, .. } = &change.listing else { return };

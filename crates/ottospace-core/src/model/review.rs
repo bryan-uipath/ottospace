@@ -89,7 +89,9 @@ impl Model {
                 Listing::Read { files, base, cut }
             }
         };
-        std::sync::Arc::make_mut(change).listing = listing;
+        let change = std::sync::Arc::make_mut(change);
+        change.listing = listing;
+        change.relight();
         if head.is_none() {
             self.review_followed(&root, effects);
         }
