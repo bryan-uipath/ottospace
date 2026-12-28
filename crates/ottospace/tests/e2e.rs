@@ -26056,13 +26056,18 @@ fn a_pinned_app_on_the_side_rail_fills_the_rails_display() {
     };
     press("side-rail:grid");
     grid(true);
-    press("side-rail:grid-pin-0");
+    // By their sneak labels, as a click.
+    let label = |id: &str| {
+        at(id);
+        otto.user_key(&letters(&sneak(&otto).1[id]))
+    };
+    label("side-rail:grid-pin-0");
     otto.wait_for("the pin gone from the settings", |_| {
         let text = std::fs::read_to_string(root.join("home/settings.json")).unwrap();
         let settings: Value = serde_json::from_str(&text).ok()?;
         (settings["rail_apps"] == json!(["Not There"])).then_some(())
     });
-    press("side-rail:grid-0");
+    label("side-rail:grid-0");
     grid(false);
     // One not on this Mac has no cell there: its own icon unpins it, once it is known to be missing.
     otto.wait_for("no pin left", |o| {
@@ -26137,6 +26142,17 @@ fn many_pinned_apps_scroll_on_the_side_rail_and_a_drag_reorders_them() {
     otto.call(json!({"cmd": "mouse", "action": "wheel", "x": x, "y": y, "dy": -500, "as": "user"}));
     fades(true, false);
     assert!(middle("side-rail:app-29")[1] < middle("side-rail:grid")[1], "the last is above the grid's button");
+    // One pinned before them while labels are up: each place is another app's, so its label goes; the rest stay.
+    let labelled = |o: &Otto, id: &str| {
+        let sneak = o.call(json!({"cmd": "state"}))["sneak"]["targets"].to_string();
+        sneak.contains(&format!("\"side-rail:{id}\""))
+    };
+    otto.user_key("cmd-;");
+    otto.wait_for("an app's label", |o| labelled(o, "app-29").then_some(()));
+    moved.insert(0, "Made Up First".into());
+    std::fs::write(&file, json!({"rail_apps": moved}).to_string()).unwrap();
+    otto.wait_for("its label gone", |o| (!labelled(o, "app-29")).then_some(()));
+    assert!(labelled(&otto, "grid"));
 }
 
 /// An app's windows arranged on the rail's display are saved from its icon's menu (the settings file too);
@@ -32215,7 +32231,14 @@ fn a_review_is_posted_from_the_second_displays_diff() {
     for (id, chip) in drawn["threads"]["chips"].as_object().unwrap() {
         assert!(chip[0].as_f64().unwrap() + chip[2].as_f64().unwrap() <= rail.into(), "{id} is under the rail: {chip}");
     }
-    otto.user_click(centre(&drawn["tray"]["submit"]));
+    // By its sneak label, as the rail's own and the city's are.
+    let label = |id: &str| otto.user_key(&letters(&sneak(&otto).1[id]));
+    label("side-rail:pin");
+    until("the rail pinned", &|s| s["side_rail"]["pinned"] == true);
+    label("side-rail:list");
+    until("the files as a list", &|s| s["rail_review"]["tree"] == false);
+    let submit = sneak(&otto).1.into_iter().find(|(id, _)| id.starts_with("tray:submit:")).expect("its label");
+    otto.user_key(&letters(&submit.1));
     until("asked first", &|s| s["state"]["confirm"]["review"] == json!([{"number": 5, "comments": 1}]));
     assert!(!root.join("posted.done").exists());
     otto.user_key("cmd-enter");

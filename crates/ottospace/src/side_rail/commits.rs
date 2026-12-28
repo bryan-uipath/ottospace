@@ -102,7 +102,7 @@ impl Workspace {
                 .child(gpui::svg().path(icon).size(px(10.)).text_color(rgb(theme::MUTED)))
                 .when(!there, |button| button.opacity(0.35))
                 .when(there, |button| button.cursor_pointer().hover(|s| s.bg(rgb(theme::BORDER))))
-                .children(self.rail_mark(id.into()))
+                .child(self.rail_mark(id.into()))
                 .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into()))))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
@@ -120,7 +120,7 @@ impl Workspace {
             .child(ui::fold_mark(open).text_color(rgb(theme::MUTED)))
             .child("Commits")
             .child(div().flex_1().child(says))
-            .children(self.rail_mark("commits".into()))
+            .child(self.rail_mark("commits".into()))
             .child(step("commit-before", "icons/go-back.svg", "The commit before ([k)", false))
             .child(step("commit-after", "icons/go-forward.svg", "The commit after (]k)", true))
             .on_click(cx.listener(move |this, _, window, cx| this.rail_step(Step::Commits { on: !open }, window, cx)));
@@ -160,7 +160,7 @@ impl Workspace {
             .cursor_pointer()
             .when(shown, |row| row.bg(rgb(theme::SELECTED)))
             .hover(|s| s.bg(rgb(theme::BORDER)))
-            .children(self.rail_mark(format!("commit-{at}")));
+            .child(self.rail_mark(format!("commit-{at}")));
         let row = match commit {
             None => row.child(div().flex_1().child("All changes")),
             Some(commit) => {

@@ -13938,7 +13938,7 @@ impl Render for Workspace {
             .children(self.render_slot_dialog(cx))
             .children(self.render_pairing_dialog(cx))
             .children(self.render_week_focus(cx))
-            .children(self.model.sneak.as_ref().map(sneak::labels))
+            .children(self.model.sneak.as_ref().map(|sneak| sneak::labels(sneak, None)))
             .children(self.model.picker.as_ref().map(|picker| self.render_picker(picker, cx)))
             .children(self.model.palette.as_ref().map(|palette| self.render_palette(palette, cx)))
             .children(self.model.clone.as_ref().map(|dialog| self.render_clone(dialog, cx)))
